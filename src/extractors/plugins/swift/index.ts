@@ -12,7 +12,7 @@ import { swiftTestTargets } from "./test-targets.js";
 import { extractClassesWithSpec } from "../shared/regex-base.js";
 import { extractVaporRoutes } from "./routes.js";
 import { addMemberFlowLocals, parseSwiftReturnType } from "./local-flow.js";
-import { CONSTRUCTION_CHAIN_CALL, SELF_MEMBER_CALL, SWIFT_CODE, TRAILING_CLOSURE_CALL } from "./code.js";
+import { CONSTRUCTION_CHAIN_CALL, PROPERTY_BODY, SELF_MEMBER_CALL, SWIFT_CODE, swiftPropertyBody, TRAILING_CLOSURE_CALL } from "./code.js";
 import { extractSwiftDataSources } from "./data-sources.js";
 import { extractSwiftRequestAccess } from "./request-schema.js";
 import {
@@ -254,12 +254,12 @@ export const swiftSpec: RegexLangSpec = {
     {
       // A computed or observed property runs code on access: one function named for the property, as the
       // tree-sitter reader makes it (`var ready: Bool { … }`, `var mode: Int { get { … } set { … } }`,
-      // `var level = 0 { didSet { … } }`). A protocol requirement (`{ get set }`) has no body, and a closure
-      // initializer (`= {`) is no accessor.
-      pattern: /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|internal|fileprivate|open|package|static|class|final|override|nonisolated)(?:\([^)]*\))?\s+)*var\s+([a-zA-Z_]\w*)\s*(?::\s*[^={]+?)?\s*(?:=\s*[^{=]+?)?\s*\{(?!\s*(?:(?:get|set)(?:\s+(?:async|throws))*\s*)+\}\s*$)/,
+      // `var level = 0 { didSet { … } }`). A protocol requirement (`{ get set }`) has no body, and a binding whose value
+      // meets a brace (`guard let a = b, var c = Club(a) else {`, `var ids = clubs.map {`) is no property.
+      pattern: PROPERTY_BODY,
       isExported: (line) => !/^\s*(?:private|fileprivate)\b/.test(line),
       isAsync: () => false,
-      accept: SWIFT_CODE.startsInCode,
+      accept: swiftPropertyBody,
     },
   ],
 

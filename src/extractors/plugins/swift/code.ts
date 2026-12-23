@@ -24,6 +24,68 @@ export const SWIFT_LEXICON: BraceLexicon = {
 /** Block ends counted over code only; the call scan reads `"""` blocks, raw strings and comments blanked. */
 export const SWIFT_CODE = braceCodeHooks(SWIFT_LEXICON);
 
+/** A line that opens a property's block: the name (1), its type (2), the initializer before the block (3); not a requirement's `{ get set }`. */
+export const PROPERTY_BODY =
+  /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|internal|fileprivate|open|package|static|class|final|override|nonisolated|lazy)(?:\([^)]*\))?\s+)*var\s+([a-zA-Z_]\w*)\s*(:\s*[^={]+?)?\s*(=\s*[^{=]+?)?\s*\{(?!\s*(?:(?:get|set)(?:\s+(?:async|throws))*\s*)+\}\s*$)/;
+
+/** The braces of code and the declaration words before them: the last word before a `{` says what the block is (`let actor = …` names no type, nor does the `let` of `<let seats: Int>`). */
+const BLOCK_TOKENS = /[{};]|(?<![\w.`])(?:(?:class|struct|enum|actor|extension|protocol)(?=\s+[A-Za-z_`])|(?:func|init|deinit|subscript|var|(?<![<,]\s*)let)(?![\w`]))/g;
+
+/** A line of conditional compilation: the branches it separates are read one at a time, each from the braces open before the first. */
+const CONDITION_LINE = /^\s*#(if|elseif|else|endif)\b/;
+
+const memberRows = new WeakMap<readonly string[], Uint8Array>();
+
+/** 1 for each line that starts directly in a type's body, among its members; 0 in a function, an accessor, a closure and at the top of the file. */
+function membersAt(lines: readonly string[]): Uint8Array {
+  let rows = memberRows.get(lines);
+  if (rows) return rows;
+  memberRows.set(lines, (rows = new Uint8Array(lines.length)));
+  let blocks: boolean[] = [];
+  const conditions: boolean[][] = [];
+  let word = "";
+  const code = SWIFT_CODE.codeLines(lines);
+  for (let i = 0; i < code.length; i++) {
+    if (blocks.at(-1)) rows[i] = 1;
+    const condition = CONDITION_LINE.exec(code[i]!)?.[1];
+    if (condition) {
+      if (condition === "if") conditions.push([...blocks]);
+      else if (condition === "endif") conditions.pop();
+      else blocks = [...(conditions.at(-1) ?? blocks)];
+      word = "";
+      continue;
+    }
+    for (const [token] of code[i]!.matchAll(BLOCK_TOKENS)) {
+      if (token === "{") blocks.push(/^(?:class|struct|enum|actor|extension|protocol)$/.test(word));
+      else if (token === "}") blocks.pop();
+      else if (token !== ";") {
+        word = token;
+        continue;
+      }
+      word = "";
+    }
+  }
+  return rows;
+}
+
+/**
+ * Whether the `{` of a `PROPERTY_BODY` line opens the property's own code: an accessor block (`var ready: Bool {`), or
+ * after an initializer one that observes (`= 0 { didSet {`). Another block after an initializer is the value's closure or
+ * the body of the condition the name is bound in; only a type's stored property (`var check: Rule = { … }`, a `lazy` one
+ * too) keeps a function of its own for it, since no function around it owns the calls. A name with neither a type nor a
+ * value (`if let club, var seat {`) is a binding. Read in code: a brace in a string opens nothing.
+ */
+export function swiftPropertyBody(lines: readonly string[], i: number): boolean {
+  const code = SWIFT_CODE.codeLines(lines);
+  const m = PROPERTY_BODY.exec(code[i] ?? "");
+  if (!m) return false;
+  if (!m[3]) return !!m[2];
+  let row = i;
+  let rest = code[i]!.slice(m[0].length);
+  while (!rest.trim() && row + 1 < code.length) rest = code[++row]!;
+  return /^\s*(?:willSet|didSet)\b/.test(rest) || membersAt(lines)[i] === 1;
+}
+
 /** Lower-case words that open a block or declare something: `if x {`, `get {`, `didSet {`. */
 const NOT_A_CALL = new Set(
   "if guard else do catch defer switch repeat while for in get set willSet didSet init deinit subscript func var let return throw throws rethrows where async await try case default some any is as lazy weak unowned mutating nonmutating override static class struct enum protocol extension import typealias associatedtype operator precedencegroup convenience required final open public private internal fileprivate inout actor nonisolated isolated macro package consuming borrowing".split(" "),

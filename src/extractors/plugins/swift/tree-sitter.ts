@@ -31,6 +31,9 @@ const FUNCTIONS: ReadonlySet<string> = new Set(["function_declaration", "protoco
 /** Type declarations: what their bodies call outside a method is no function's. */
 const TYPES: ReadonlySet<string> = new Set(["class_declaration", "protocol_declaration"]);
 
+/** The bodies a type's own members stand in. */
+const TYPE_BODIES: ReadonlySet<string> = new Set(["class_body", "enum_class_body"]);
+
 /** Lower-case words that open a block (`if x {`, `get {`): never a trailing-closure call, as the spec's pattern reads them. */
 const NOT_A_CALL: ReadonlySet<string> = new Set(
   "if guard else do catch defer switch repeat while for in get set willSet didSet init deinit subscript func var let return throw try await".split(" "),
@@ -82,7 +85,8 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     } else if (type === "property_declaration") {
       // A computed property (`var body: some View { … }`, `get`/`set`) or observed one (`didSet`) runs code on access:
       // one function named for the property, owning the calls of every accessor.
-      const property = accessorProperty(node);
+      // So does a stored one built by a closure (`lazy var board: Board = { … }()`).
+      const property = accessorProperty(node) ?? closureProperty(node);
       if (property) {
         calls = [];
         scope = nameScope(node, owner === null || owner === topLevel ? null : around);
@@ -165,6 +169,25 @@ function accessorProperty(node: TSNode): { name: string; row: number } | null {
     else if (child.type === "computed_property" || child.type === "willset_didset_block") hasBody = hasStatements(child);
   }
   return hasBody && name && row >= 0 ? { name, row } : null;
+}
+
+/**
+ * The name and keyword row of a type's stored `var` whose value is a closure, run (`= { … }()`) or held (`= { … }`), as
+ * the spec's pattern reads one; null for a `let`, a local, a file's own variable and any other value.
+ */
+function closureProperty(node: TSNode): { name: string; row: number } | null {
+  if (!TYPE_BODIES.has(node.parent?.type ?? "")) return null;
+  const value = node.childForFieldName("value");
+  const closure = value?.type === "call_expression" ? value.namedChild(0) : value;
+  if (closure?.type !== "lambda_literal" || !hasStatements(closure)) return null;
+  let name = "";
+  let row = -1;
+  for (let i = 0; i < node.namedChildCount; i++) {
+    const child = node.namedChild(i)!;
+    if (child.type === "value_binding_pattern" && child.text === "var") row = child.startPosition.row;
+    else if (child.type === "pattern" && !name) name = child.namedChild(0)?.type === "simple_identifier" ? child.namedChild(0)!.text : "";
+  }
+  return name && row >= 0 ? { name, row } : null;
 }
 
 function hasStatements(node: TSNode): boolean {
