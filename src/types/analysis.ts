@@ -3990,8 +3990,10 @@ export interface DataSourceInfo {
   /**
    * For `database`: the call is made on a variable holding one row
    * (`self.club1.save()`, `match.delete()`) whose model the plugin could not
-   * tell, so the segment before the verb names no entity — `enrichFileDataSources`
-   * leaves `entity` empty instead of reading the variable's name as a table.
+   * tell, or on a part of the driver handle that is no table
+   * (`db.migrate.latest()`), so the segment before the verb names no entity —
+   * `enrichFileDataSources` leaves `entity` empty instead of reading the
+   * receiver's name as a table.
    */
   receiverIsInstance?: boolean;
   /**

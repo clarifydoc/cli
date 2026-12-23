@@ -931,6 +931,78 @@ describe("JS ORM rows need ORM evidence", () => {
   });
 });
 
+describe("JS parts of a driver handle that are no table", () => {
+  it("reads pg-promise's SQL formatter as no access, and the statements sent beside it as before (real-repo FP)", async () => {
+    const ds = await dbOf(`const { Pool } = require("pg");
+      const pgp = require("pg-promise")();
+      async function saveClubs(rows, cs) {
+        const text = pgp.helpers.insert(rows, cs) + suffix;
+        await db.none(db.$config.pgp.helpers.update(rows, cs));
+        await db.one("SELECT name FROM players WHERE id = $1", [1]);
+        return pgp.any("SELECT id FROM clubs");
+      }`);
+    expect(ds.map((d) => [d.name, d.entity])).toEqual([["db.none", undefined], ["db.one", "players"], ["pgp.any", "clubs"]]);
+  });
+
+  it("reads the SQL function module of Kysely and Knex as no access (real-repo FP)", async () => {
+    const ds = await dbOf(`import { Kysely } from "kysely";
+      const big = this.db.selectFrom("clubs").having((eb) => eb.fn.count("players.id"), ">", 1).execute();
+      const now = db.fn.now();
+      const all = db.fn.countAll<number>().as("total");`);
+    expect(ds.map((d) => [d.name, d.entity])).toEqual([["this.db.selectFrom", "clubs"]]);
+  });
+
+  it("reads a list joined with a separator as no access, and a table joined to another as before", async () => {
+    const ds = await dbOf(`const names = client.club_names.join(", ");
+      const lines = db.names.join("\\n").trim();
+      const bare = db.names.join();
+      await db.clubs.join("players").find({ id: 1 });
+      await db.players.join({ clubs: { on: { id: "club_id" } } }).count();
+      await db.referees.join(spec).find({});`);
+    const rows = ds.map((d) => d.name.replace(/\(.*\)/, "()"));
+    expect(rows.sort()).toEqual(["db.clubs.join", "db.clubs.join().find", "db.players.join", "db.players.join().count", "db.referees.join", "db.referees.join().find"]);
+  });
+
+  it("reads a built-in or mock method of a handle's member as no access (real-repo FP)", async () => {
+    const ds = await dbOf(`const run = db.transaction.bind(db);
+      db.ready.then(() => 1);
+      client.label.trim();
+      client.publish.mockRejectedValue(new Error("offside"));
+      client.publish.mock.calls.filter((c) => c);
+      db.query("SELECT * FROM clubs").then(show);
+      prisma.club.findMany().then(show);`);
+    expect(ds.map((d) => d.name)).toEqual(expect.arrayContaining(["db.query", "prisma.club.findMany"]));
+    expect(ds.filter((d) => !/^(?:db\.query|prisma\.club\.findMany)\b/.test(d.name))).toEqual([]);
+  });
+
+  it("keeps Knex's migrations, seeds and schema checks as access that names no table (real-repo FP)", async () => {
+    const ds = await dbOf(`await db.migrate.latest();
+      await db.migrate.make("add_clubs");
+      await db.migrate.forceFreeMigrationsLock();
+      await db.seed.run();
+      await db.schema.hasTable("clubs");
+      await db.schema.table("clubs", addCity);
+      await db.schema.raw("DROP EXTENSION pitch");
+      await db.schema.withSchema("league").createTable("clubs", addCity);`);
+    expect(ds.filter((d) => !d.receiverIsInstance).map((d) => d.name)).toEqual([]);
+    expect(ds.map((d) => d.name)).toEqual(expect.arrayContaining(["db.migrate.latest", "db.migrate.make", "db.migrate.forceFreeMigrationsLock", "db.seed.run", "db.schema.hasTable", "db.schema.table", "db.schema.raw"]));
+  });
+
+  it("keeps a model that shares such a name", async () => {
+    const ds = await dbOf(`import { PrismaClient } from "@prisma/client";
+      await prisma.helpers.update({ data });
+      await prisma.fn.count();
+      await db.fn.count({ where: { id: 1 } });
+      await tx.fn.count();
+      await prisma.migrate.findMany();
+      await prisma.seed.create({ data });
+      await prisma.schema.createMany({ data });`);
+    expect(ds.map((d) => [d.name, d.receiverIsInstance])).toEqual(
+      ["prisma.helpers.update", "prisma.fn.count", "db.fn.count", "tx.fn.count", "prisma.migrate.findMany", "prisma.seed.create", "prisma.schema.createMany"].map((n) => [n, undefined]),
+    );
+  });
+});
+
 describe("SWR keys are the request", () => {
   it("reads useSWR's key as a GET of that URL — string, template, or the first element of an array key", async () => {
     const calls = await apiCallsOf(`

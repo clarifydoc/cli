@@ -2483,6 +2483,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
           !emittedApiCall &&
           ormChain &&
           isOrmCall(ormChain) &&
+          !isHandleValueCall(ormChain, node) &&
           // `items.find(x => …)` is an array's; `signal.update(v => …)` an Angular signal's (or a store's).
           !((fnName === "find" || fnName === "update") && firstArgIsFunction(node)) &&
           // A later link of a Kysely chain (`.values(…)`, `.returningAll()`) is the clause verb's access, already read.
@@ -2497,6 +2498,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
             name: ormChain,
             target: null,
             ...(table ? { entity: table } : {}),
+            ...(SCHEMA_API_HEAD.test(chainHead(ormChain)) ? { receiverIsInstance: true } : {}),
             line: node.startPosition.row + 1,
             ...(access ? { access } : {}),
             ...(whereFields ? { whereFields } : {}),
@@ -3438,6 +3440,67 @@ const ORM_SEGMENT_RE = /(Repo|Repository|repo|repository|Model|model|Dao|DAO|dao
 
 function isModelLikeRoot(seg: string): boolean {
   return /^[A-Z][A-Za-z0-9_]*$/.test(seg) && !CAP_BUILTINS.has(seg);
+}
+
+/** The written member chain of a call before its first argument list, index or type argument: `db.fn.count<number>("id").as` → `db.fn.count`. */
+function chainHead(name: string): string {
+  return name.split(/[([<]/, 1)[0]!.replace(/\s+/g, "");
+}
+
+/**
+ * A driver handle's part that builds SQL text and sends nothing: pg-promise's formatter (`pgp.helpers.insert(rows, cs)`,
+ * `db.$config.pgp.helpers.update(…)`) and the function module of Kysely (`eb.fn.count("players.id")`) and Knex (`db.fn.now()`).
+ */
+const SQL_BUILDER_HEAD = /(?:^|\.)(?:pgp\.helpers\.\w+|\w+\.fn\.(?:agg|any|avg|coalesce|count|countAll|jsonAgg|max|min|sum|toJson|now|uuid|uuidToBin|binToUuid))$/;
+
+/**
+ * A built-in or test-double method of what a handle's member holds — a function (`db.transaction.bind(db)`), a promise
+ * (`db.ready.then(…)`), a text or list (`client.label.trim()`), a mock (`client.publish.mockRejectedValue(…)`,
+ * `client.publish.mock.calls.filter(…)`): the member is a value, no table, and nothing is asked of the database.
+ */
+const MEMBER_VALUE_HEAD = /\.[\w$]+\.(?:bind|then|catch|finally|split|trim|startsWith|endsWith|mock[A-Z]\w*|mock\.(?:calls|results)\.\w+)$/;
+
+/**
+ * A handle's part that works on the schema, not on a table's rows: Knex's migrations and seeds (`db.migrate.latest()`,
+ * `db.seed.run()`) and the schema builder of Knex and Kysely (`db.schema.hasTable("clubs")`). It reaches the
+ * database, but the segment before the verb names no table.
+ */
+const SCHEMA_API_HEAD = /\.(?:migrate\.(?:make|latest|rollback|up|down|list|status|currentVersion|unlock|forceFreeMigrationsLock)|seed\.(?:make|run)|schema\.(?:table|raw|withSchema|(?:create|alter|drop|rename|refresh|has)(?:Materialized)?(?:Table|Column|View|Index|Schema|Type)\w*))$/;
+
+/** A Prisma client's segment is always a model (`prisma.fn.count()` counts the model `Fn`). */
+const PRISMA_CHAIN = /(?:^|\.)_?prisma\w*\./i;
+
+/** The innermost call a member chain goes on from: `db.clubs.join("players").find({})` → the `join` call. */
+function firstCallOfChain(call: Node): Node {
+  let first = call;
+  let receiver = call.childForFieldName("function");
+  while (receiver?.type === "member_expression") {
+    receiver = receiver.childForFieldName("object");
+    if (receiver?.type !== "call_expression") continue;
+    first = receiver;
+    receiver = receiver.childForFieldName("function");
+  }
+  return first;
+}
+
+/**
+ * True when a call on a driver handle asks nothing of the database: it builds SQL text, or it is a method of the value
+ * a member holds. The first argument tells the two shared names apart: `db.names.join(", ")` joins a list and
+ * `db.clubs.join("players")` a table (Massive); `eb.fn.count("id")` builds SQL and `db.fn.count({ where })` counts a
+ * Prisma model `Fn`.
+ */
+function isHandleValueCall(chain: string, call: Node): boolean {
+  const head = chainHead(chain);
+  if (MEMBER_VALUE_HEAD.test(head)) return true;
+  const joins = /\.[\w$]+\.join$/.test(head);
+  if (!joins && !SQL_BUILDER_HEAD.test(head)) return false;
+  const arg = firstCallOfChain(call).childForFieldName("arguments")?.namedChildren.find((a) => a?.type !== "comment");
+  if (joins) {
+    const separator = literalString(arg ?? null);
+    return !arg || (separator !== null && !/^[A-Za-z_][\w.]*$/.test(separator));
+  }
+  if (head.endsWith(".fn.count") && (!arg || arg.type === "object")) return false;
+  return !PRISMA_CHAIN.test(head);
 }
 
 /**
