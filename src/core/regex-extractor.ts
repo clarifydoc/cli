@@ -42,6 +42,7 @@ export function extractWithRegex(
   analysis.classes = structure.classes;
   if (parsed?.moduleValueFlow?.length) analysis.moduleValueFlow = parsed.moduleValueFlow;
   if (parsed?.functionTypeAliases?.length) analysis.functionTypeAliases = parsed.functionTypeAliases;
+  if (parsed?.tupleTypeAliases?.length) analysis.tupleTypeAliases = parsed.tupleTypeAliases;
   analysis.imports = spec.extractImports ? spec.extractImports(lines) : extractImportsWithSpec(lines, spec);
   analysis.exports = deriveExportsFromFnClasses(analysis.functions, analysis.classes);
   const reExports = spec.extractReExports?.(lines);

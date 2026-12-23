@@ -1417,6 +1417,13 @@ export interface CallExtractionHooks {
    */
   libraryMemberResult?(type: string, member: string, handed?: string): string | null;
   /**
+   * Members whose value is never of the type they are read from (Swift's `rawValue`: no `Kind` is the raw value of a `Kind`).
+   * An overload that hands one of its own parameter on to a namesake calls a sibling, never itself, and any other member read
+   * there without a call says nothing of which (`paint(view.parent)`). Unset: every member read counts as converting, as a
+   * call does (Scala writes `n.toString` without parentheses).
+   */
+  convertingMembers?: ReadonlySet<string>;
+  /**
    * What a static method of a library class returns, as a declared type (Java `Path.of(name)` is a `Path`), for an argument
    * written so. Asked only for a capitalized name the project declares no class of. Null where not known.
    */
@@ -1486,10 +1493,11 @@ export interface CallExtractionHooks {
   /**
    * A closure or lambda argument (`CallInfo.argKinds` `->N`) takes only a parameter typed as a function: a project interface
    * that declares one method fits it (ranked above a type nothing is known of), a project class that is not abstract never
-   * does (Groovy: `value("key") { … }` is `value(String, Action)`, never `value(String, KickoffOptions)`). Unset: a closure
+   * does (Groovy: `value("key") { … }` is `value(String, Action)`, never `value(String, KickoffOptions)`). `"functions"`: no
+   * interface fits it either, only a function type (Swift); a type nothing declares may be an alias of one. Unset: a closure
    * argument says nothing about a parameter's class.
    */
-  closureFitsFunctionalTypes?: boolean;
+  closureFitsFunctionalTypes?: boolean | "functions";
   /**
    * Whether a parameter written so takes only an argument of its own type or a subtype, never a converted one (C++: a
    * pointer, `Boot*`): a bare call whose variable argument is plainly another type then links nothing (the linker's
@@ -1633,10 +1641,11 @@ export interface CallExtractionHooks {
    * Whether the language refuses an argument of the kind `kind` (an `overloadTypeKey` key or `null`) where a parameter is
    * written `paramType`, as far as its own rules say (Kotlin: `null` for a type without `?`, a `Double` for a `Float`);
    * undefined leaves it to the widenings and supertypes core knows. Read where an explicit import may take a call
-   * (`importsBindOverOwnFunctions`), and by the overload pass for `null` alone: one a value-keyed parameter does not refuse
-   * (Java `Integer`, C# `int?`, both keyed `int`) stays possible there.
+   * (`importsBindOverOwnFunctions`), and by the overload pass for `null` (one a value-keyed parameter does not refuse, Java
+   * `Integer`, C# `int?`, both keyed `int`, stays possible there) and for a closure (`->N`, `openNames` the
+   * type parameters of the overload's function and class and the project's aliases of a tuple: Swift's `{ a, b in … }` fills a `((Club, Int)) -> Void`).
    */
-  refusesArgument?(kind: string, paramType: string): boolean | undefined;
+  refusesArgument?(kind: string, paramType: string, openNames?: ReadonlySet<string>): boolean | undefined;
 }
 
 /**
@@ -3006,6 +3015,8 @@ export interface ParsedStructure {
   moduleValueFlow?: ValueFlowFact[];
   /** The names the file declares as function types (`FileAnalysis.functionTypeAliases`). */
   functionTypeAliases?: string[];
+  /** The names the file declares as a tuple or as nothing (`FileAnalysis.tupleTypeAliases`). */
+  tupleTypeAliases?: string[];
   /** Syntax errors the parser recovered from. Any makes core keep the regex reading of the file. */
   syntaxErrors: number;
   /**

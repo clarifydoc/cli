@@ -113,11 +113,11 @@ export function isValueKind(kind: string, extra?: readonly string[]): boolean {
   return kind === NUMERIC_KIND || isValueKey(kind, extra);
 }
 
-/** `->N:void` / `->N:value` / `->N` / `->` as arity (null = open) and result (null = either). */
-function lambdaShape(key: string): { arity: number | null; result: "void" | "value" | null } | null {
-  const m = /^->(\d+)?(?::(void|value))?$/.exec(key);
+/** `->N:void` / `->N:value` / `->N` / `->` as arity (null = open) and result (null = either); `->N!` a function type that may throw. */
+function lambdaShape(key: string): { arity: number | null; result: "void" | "value" | null; throws: boolean } | null {
+  const m = /^->(?:(\d+)(!)?)?(?::(void|value))?$/.exec(key);
   if (!m) return null;
-  return { arity: m[1] != null ? Number(m[1]) : null, result: (m[2] as "void" | "value" | undefined) ?? null };
+  return { arity: m[1] != null ? Number(m[1]) : null, result: (m[3] as "void" | "value" | undefined) ?? null, throws: !!m[2] };
 }
 
 /** What the scorer knows of the project's classes: the supertypes of a type by simple name. */
@@ -198,6 +198,8 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (aLambda) {
     if (!pLambda) return isValueKey(param, extra) ? 0 : 1;
     if (aLambda.arity != null && pLambda.arity != null && aLambda.arity !== pLambda.arity) return 0;
+    // A function that may throw is never one that may not; a parameter of no stated arity (an alias) says neither.
+    if (aLambda.throws && !pLambda.throws && pLambda.arity != null) return 0;
     if (aLambda.result && pLambda.result && aLambda.result !== pLambda.result) return 0;
     return aLambda.arity != null && aLambda.result && pLambda.result ? 3 : 2;
   }

@@ -30,6 +30,8 @@ export interface FileScope {
   moduleNames: Map<string, Kind>;
   /** The typealiases that name a function type (`typealias Task = (Club) -> Void`), which other files' held values may be typed by. */
   functionAliases: string[];
+  /** The typealiases of a tuple or `Void`: a function of one such parameter takes a closure of any count (`FileAnalysis.tupleTypeAliases`). */
+  tupleAliases: string[];
   src: string;
 }
 
@@ -110,12 +112,15 @@ export function fileScopeOf(root: TSNode, src: string): FileScope {
   const typeNames = new Set<string>();
   const decls: TSNode[] = [];
   const functionAliases: string[] = [];
+  const tupleAliases: string[] = [];
   const stack = [root];
   while (stack.length) {
     const n = stack.pop()!;
-    if (n.type === "typealias_declaration" && namedChildren(n).some((c) => c.type === "function_type")) {
+    if (n.type === "typealias_declaration") {
       const id = namedChildren(n).find((c) => c.type === "type_identifier");
-      if (id) functionAliases.push(id.text);
+      const aliased = namedChildren(n).at(-1);
+      if (id && namedChildren(n).some((c) => c.type === "function_type")) functionAliases.push(id.text);
+      else if (id && (aliased?.type === "tuple_type" || aliased?.text === "Void")) tupleAliases.push(id.text);
     }
     if (n.type === "class_declaration" || n.type === "protocol_declaration") {
       decls.push(n);
@@ -132,7 +137,7 @@ export function fileScopeOf(root: TSNode, src: string): FileScope {
     const p = propertyOf(n, typeNames);
     if (p && !p.computed) moduleNames.set(p.name, p.kind);
   }
-  return { types, typeNames, moduleNames, functionAliases, src };
+  return { types, typeNames, moduleNames, functionAliases, tupleAliases, src };
 }
 
 const TEAR_OFF = /^[a-z_$][\w$]*$/;

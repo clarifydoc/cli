@@ -7,7 +7,7 @@ import { heldCallSite } from "../../shared/call-graph.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 import { callStep, markElementReceiver, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { swiftDiCallPatterns } from "./di.js";
-import { argKind, nameScope, recordBindings, settleArgKinds, type NameScope } from "./arg-kinds.js";
+import { argKind, closureKind, nameScope, recordBindings, settleArgKinds, type NameScope } from "./arg-kinds.js";
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
 import type { CallInfo, ValueFlowFact } from "../../../types/analysis.js";
 import { idStep } from "../shared/callee-names.js";
@@ -139,6 +139,7 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     topLevelCalls,
     ...(moduleFlow.length ? { moduleValueFlow: moduleFlow } : {}),
     ...(file.functionAliases.length ? { functionTypeAliases: file.functionAliases } : {}),
+    ...(file.tupleAliases.length ? { tupleTypeAliases: file.tupleAliases } : {}),
     syntaxErrors: countSyntaxErrors(root),
   };
 }
@@ -222,22 +223,22 @@ const call = (name: string, leafName: string, at: TSNode): PatternCallName => ({
 });
 
 /**
- * A call's argument list: `value_arguments` in `(…)` (a `[…]` one is a subscript), whether a closure trails, and how many
+ * A call's argument list: `value_arguments` in `(…)` (a `[…]` one is a subscript), whether a closure trails, and which
  * do, with the labels of those after the first (`load(id) { } failed: { }` passes two).
  */
-function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trailing: boolean; closures: number; closureLabels: string[] } | null {
+function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trailing: boolean; closures: TSNode[]; closureLabels: string[] } | null {
   const suffix = node.namedChild(1);
   if (!suffix || suffix.type !== "call_suffix") return null;
   let args: TSNode | null = null;
-  let closures = 0;
+  const closures: TSNode[] = [];
   const closureLabels: string[] = [];
   for (let i = 0; i < suffix.namedChildCount; i++) {
     const part = suffix.namedChild(i)!;
     if (part.type === "value_arguments") args ??= part;
-    else if (part.type === "lambda_literal") closures++;
+    else if (part.type === "lambda_literal") closures.push(part);
     else if (part.type === "simple_identifier") closureLabels.push(part.text);
   }
-  return { args, subscript: args?.child(0)?.type === "[", trailing: closures > 0, closures, closureLabels };
+  return { args, subscript: args?.child(0)?.type === "[", trailing: closures.length > 0, closures, closureLabels };
 }
 
 /**
@@ -407,9 +408,9 @@ function argumentsOf(suffix: Trailing & { args: TSNode | null }, node: TSNode): 
   const labels: string[] = [];
   const kinds: string[] = [];
   // Each trailing closure is an argument: the first fills the parameter past the last label, each later one its own label's.
-  const { closures, closureLabels } = suffix.closures ? suffix : trailsAfterEffects(node);
-  const trailing = closures > 0;
-  let count = closures;
+  const { closures, closureLabels } = suffix.closures.length > 0 ? suffix : trailsAfterEffects(node);
+  const trailing = closures.length > 0;
+  let count = closures.length;
   const only = suffix.args?.namedChildCount === 1 ? suffix.args.namedChild(0) : null;
   const named = only?.type === "value_argument" && !trailing ? namedChildren(only) : [];
   if (named.length > 0 && named.every((c) => c.type === "value_argument_label")) {
@@ -425,11 +426,12 @@ function argumentsOf(suffix: Trailing & { args: TSNode | null }, node: TSNode): 
     if (label) labels.push(label);
     kinds.push(argKind(parts.find((c) => c.type !== "value_argument_label")));
   }
+  kinds.push(...closures.map(closureKind));
   return { argCount: count, approximate: true, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...(labels.length ? { argLabels: labels } : {}), ...(trailing ? { trailing: true as const } : {}), ...(closureLabels.length ? { trailingLabels: closureLabels } : {}) };
 }
 
-/** The closures written after a call's parentheses: their number, and the labels of those after the first. */
-interface Trailing { closures: number; closureLabels: string[] }
+/** The closures written after a call's parentheses: each one, and the labels of those after the first. */
+interface Trailing { closures: TSNode[]; closureLabels: string[] }
 
 /**
  * `let m = Monitor(center: c) { … }`, `try await wait(of: u) { … }`: the grammar may hang the closure on a call of the
@@ -437,7 +439,7 @@ interface Trailing { closures: number; closureLabels: string[] }
  * trailing arguments.
  */
 function trailsAfterEffects(node: TSNode): Trailing {
-  const none: Trailing = { closures: 0, closureLabels: [] };
+  const none: Trailing = { closures: [], closureLabels: [] };
   let at = node;
   while (at.parent && (at.parent.type === "try_expression" || at.parent.type === "await_expression")) at = at.parent;
   const outer = at.parent;

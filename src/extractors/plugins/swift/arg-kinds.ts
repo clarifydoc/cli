@@ -33,24 +33,43 @@ const TYPE_PREFIX = /^(?:@\w+(?:\([^()]*\))?|inout|borrowing|consuming|sending|i
 /** Whether a type is written with a function type (`() -> Void`, an optional or a list of one): a closure may fill it (`calls.isFunctionType`). */
 export const swiftFunctionType = (type: string): boolean => type.includes("->");
 
-/**
- * `String?` → `string`, `[Club]` → `Club[]`, `any League.Scoring` → `Scoring`, `@escaping (Club, Int) -> Void` → `->2`, a
- * dictionary → `Dictionary`, an `@autoclosure () -> Bool` → `boolean`; `?` for a tuple, a composition (`A & B`), `Self`.
- */
-export function swiftOverloadTypeKey(type: string): string {
+/** A type without `@escaping`, `inout`, …; `evaluated`: one of them was `@autoclosure`. */
+function withoutPrefixes(type: string): { type: string; evaluated: boolean } {
   let t = type.trim();
-  if (t.startsWith("->")) return t;
   let evaluated = false;
   for (let prefix = TYPE_PREFIX.exec(t); prefix; prefix = TYPE_PREFIX.exec(t)) {
     if (prefix[0].startsWith("@autoclosure")) evaluated = true;
     t = t.slice(prefix[0].length);
   }
+  return { type: t, evaluated };
+}
+
+/** `(Club, Int) async throws -> Void` → its parameters and result, and whether it may throw (`throws(Never)` may not); null for a type that is no function's. */
+function functionTypeOf(t: string): { params: string[]; throws: boolean; result: string } | null {
   const arrow = typeArrowAt(t);
-  if (arrow >= 0) {
-    if (evaluated) return swiftOverloadTypeKey(t.slice(arrow + 2));
-    const params = t.slice(0, arrow).replace(/\)[^)]*$/, "").replace(/^\s*\(/, "").trim();
-    return `->${splitTopLevel(params, { brackets: "()[]<>", quotes: "" }).length}`;
+  if (arrow < 0) return null;
+  const head = t.slice(0, arrow);
+  let depth = 0;
+  let end = 0;
+  for (; end < head.length; end++) {
+    if (head[end] === "(") depth++;
+    else if (head[end] === ")" && --depth === 0) break;
   }
+  const params = splitTopLevel(head.slice(head.indexOf("(") + 1, end).trim(), { brackets: "()[]<>", quotes: "" }).map((p) => p.trim());
+  return { params, throws: /\bthrows\b(?!\s*\(\s*Never\s*\))/.test(head.slice(end)), result: t.slice(arrow + 2) };
+}
+
+/**
+ * `String?` → `string`, `[Club]` → `Club[]`, `any League.Scoring` → `Scoring`, `@escaping (Club, Int) -> Void` → `->2` (`->2!` where it may throw), a
+ * dictionary → `Dictionary`, an `@autoclosure () -> Bool` → `boolean`; `?` for a tuple, a composition (`A & B`), `Self`.
+ */
+export function swiftOverloadTypeKey(type: string): string {
+  let t = type.trim();
+  if (t.startsWith("->")) return t;
+  const { type: bare, evaluated } = withoutPrefixes(t);
+  t = bare;
+  const fn = functionTypeOf(t);
+  if (fn) return evaluated ? swiftOverloadTypeKey(fn.result) : `->${fn.params.length}${fn.throws ? "!" : ""}`;
   t = t.replace(/\.\.\.$/, "");
   while (/[?!\s]$/.test(t)) t = t.slice(0, -1);
   if (t.startsWith("(") && t.endsWith(")")) {
@@ -69,9 +88,56 @@ export function swiftOverloadTypeKey(type: string): string {
   return Object.hasOwn(VALUE_KEYS, name) ? VALUE_KEYS[name]! : name || "?";
 }
 
-/** `calls.refusesArgument`: `nil` fills an optional, whatever its value type; the rest is left to what core knows. */
-export const swiftRefusesArgument = (kind: string, paramType: string): boolean | undefined =>
-  kind === "null" && (/[?!]$/.test(paramType.trim()) || /^(?:Swift\.)?Optional\s*</.test(paramType.trim())) ? false : undefined;
+/** The names the standard library and Combine give their type parameters: written in an extension of a library type, where no declaration of the project says so. */
+const LIBRARY_TYPE_PARAMETERS: ReadonlySet<string> = new Set(["Element", "Key", "Value", "Wrapped", "Success", "Failure", "Output", "Input", "Bound"]);
+
+/**
+ * `calls.refusesArgument`: `nil` fills an optional, whatever its value type; a closure fills no metatype (`Club.Type`), list,
+ * dictionary or tuple. A function type of one parameter that is a tuple, `Void` or a name that may stand for either
+ * (`openNames`: a type parameter, an alias of a tuple) takes a closure written out with any number of parameters:
+ * `{ club, seat in … }` is a `((Club, Int)) -> Void`, `{ }` a `(Void) -> Void`. The rest is left to what core knows.
+ */
+export function swiftRefusesArgument(kind: string, paramType: string, openNames?: ReadonlySet<string>): boolean | undefined {
+  let t = paramType.trim();
+  if (kind === "null") return /[?!]$/.test(t) || /^(?:Swift\.)?Optional\s*</.test(t) ? false : undefined;
+  if (!kind.startsWith("->")) return undefined;
+  const bare = withoutPrefixes(t);
+  if (bare.evaluated) return undefined;
+  t = bare.type;
+  const fn = functionTypeOf(t);
+  if (fn) {
+    const only = fn.params.length === 1 ? withoutPrefixes(fn.params[0]!).type.replace(/^_\s+\w+\s*:\s*/, "") : null;
+    const name = only?.split(".").pop() ?? "";
+    const open = only !== null && (only.startsWith("(") || /^(?:Swift\.)?Void$/.test(only) || !!openNames?.has(name) || LIBRARY_TYPE_PARAMETERS.has(name));
+    return open ? false : undefined;
+  }
+  while (/[?!\s]$/.test(t)) t = t.slice(0, -1);
+  if (t.startsWith("(") && t.endsWith(")")) {
+    const inner = splitTopLevel(t.slice(1, -1).trim(), { brackets: "()[]<>", quotes: "" });
+    return inner.length === 1 ? swiftRefusesArgument(kind, inner[0]!, openNames) : true;
+  }
+  return t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t) ? true : undefined;
+}
+
+const NUMBER_MEMBERS: Readonly<Record<string, string>> = {
+  intValue: "Int", uintValue: "UInt", int8Value: "Int8", uint8Value: "UInt8", int16Value: "Int16", uint16Value: "UInt16",
+  int32Value: "Int32", uint32Value: "UInt32", int64Value: "Int64", uint64Value: "UInt64",
+  doubleValue: "Double", floatValue: "Float", boolValue: "Bool", stringValue: "String", decimalValue: "Decimal",
+};
+
+/** What a member of Foundation's boxed values gives. */
+const LIBRARY_MEMBERS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  NSNumber: NUMBER_MEMBERS,
+  NSDecimalNumber: NUMBER_MEMBERS,
+  NSString: { length: "Int", integerValue: "Int", intValue: "Int32", longLongValue: "Int64", doubleValue: "Double", floatValue: "Float", boolValue: "Bool" },
+};
+
+/** `calls.libraryMemberResult`: `id.int64Value` of an `id: NSNumber?` is an `Int64`. */
+export function swiftLibraryMemberResult(type: string, member: string): string | null {
+  const name = /^(?:Foundation\.)?(NS\w+)[?!]*$/.exec(type.trim())?.[1];
+  const members = name && Object.hasOwn(LIBRARY_MEMBERS, name) ? LIBRARY_MEMBERS[name] : undefined;
+  return members && Object.hasOwn(members, member) ? members[member]! : null;
+}
 
 const LITERALS: Readonly<Record<string, string>> = {
   integer_literal: "int", hex_literal: "int", oct_literal: "int", bin_literal: "int", real_literal: "double",
@@ -85,7 +151,56 @@ function typeKind(name: string): string {
   return key === "object" ? "?" : key === name ? `+${name}` : key;
 }
 
-/** One argument's kind, or `?`. A member read, a call's result, an operator and a closure say nothing here. */
+/** What has bodies and `$n` of its own inside a closure. */
+const OWN_BODIES: ReadonlySet<string> = new Set(["lambda_literal", "function_declaration", "class_declaration", "computed_property"]);
+
+/** The block of a `defer { … }`, which the grammar reads as a call with a trailing closure: a statement of the body around it. */
+const isDeferred = (node: TSNode): boolean =>
+  node.type === "lambda_literal" && node.parent?.type === "call_suffix" && node.parent.namedChildCount === 1 && node.parent.parent?.namedChild(0)?.text === "defer";
+
+/**
+ * `->N` for a closure of N parameters: those it names, else the highest `$n` its own body reads (a closure or function
+ * inside it has its own), none for one that reads none. `->N!` for one that throws: it says so, or writes a `try` or
+ * `throw` outside every `do`, whose `catch` may take the error, and outside a call's arguments, one of which the callee may
+ * evaluate itself (an `@autoclosure`: `checkCalm(try kick())`). `?` where the grammar could not read it whole.
+ */
+export function closureKind(closure: TSNode): string {
+  if (closure.hasError) return "?";
+  const stated = namedChildren(closure).find((c) => c.type === "lambda_function_type");
+  const list = stated && namedChildren(stated).find((c) => c.type === "lambda_function_type_parameters");
+  let throws = !!stated && namedChildren(stated).some((c) => c.type === "throws");
+  let count = 0;
+  const stack = namedChildren(closure).filter((c) => c.type === "statements").map((node) => ({ node, caught: false }));
+  while (stack.length > 0) {
+    const { node, caught } = stack.pop()!;
+    if (OWN_BODIES.has(node.type) && !isDeferred(node)) continue;
+    if (node.type === "simple_identifier") count = Math.max(count, Number(/^\$(\d+)$/.exec(node.text)?.[1] ?? -1) + 1);
+    throws ||= !caught && (node.type === "throw_keyword" || (node.type === "try_operator" && node.text === "try"));
+    // `try? f()` and `try! f()` end the error where they stand, and no error leaves a `defer`.
+    const ends = node.type === "do_statement" || node.type === "value_arguments" || node.type === "lambda_literal" || (node.type === "try_expression" && node.namedChild(0)?.text !== "try");
+    for (const child of namedChildren(node)) stack.push({ node: child, caught: caught || ends });
+  }
+  return `->${stated ? (list ? namedChildren(list).filter((c) => c.type === "lambda_parameter").length : 0) : count}${throws ? "!" : ""}`;
+}
+
+/** `club?.bay.plate`, `self.bay!.plate` → `.club.bay.plate`, `.self.bay.plate`: members read from a name, which the linker types; `?` for any other. */
+function memberChain(value: TSNode): string {
+  const names: string[] = [];
+  let at = value;
+  for (;;) {
+    if (at.type === "postfix_expression" && at.child(1)?.type === "bang") at = at.namedChild(0)!;
+    else if (at.type === "navigation_expression") {
+      const member = at.namedChild(1)?.namedChild(0);
+      if (member?.type !== "simple_identifier" || !/^\w+$/.test(member.text)) return "?";
+      names.unshift(member.text);
+      at = at.namedChild(0)!;
+    } else break;
+  }
+  const head = at.type === "self_expression" ? "self" : at.type === "simple_identifier" && /^[a-z_]\w*$/.test(at.text) ? at.text : null;
+  return head && names.length > 0 ? `.${head}.${names.join(".")}` : "?";
+}
+
+/** One argument's kind, or `?`. A call's result and an operator say nothing here. */
 export function argKind(value: TSNode | undefined): string {
   if (!value) return "?";
   const literal = LITERALS[value.type];
@@ -99,7 +214,9 @@ export function argKind(value: TSNode | undefined): string {
       if (sign === "&") return operand?.type === "simple_identifier" ? argKind(operand) : "?";
       return (sign === "-" || sign === "+") && operand && /^(?:integer|real)_literal$/.test(operand.type) ? LITERALS[operand.type]! : "?";
     }
-    case "postfix_expression": return value.child(1)?.type === "bang" && value.namedChild(0)?.type === "simple_identifier" ? argKind(value.namedChild(0)!) : "?";
+    case "postfix_expression": return value.child(1)?.type === "bang" && /^(?:simple_identifier|navigation_expression)$/.test(value.namedChild(0)?.type ?? "") ? argKind(value.namedChild(0)!) : "?";
+    case "navigation_expression": return memberChain(value);
+    case "lambda_literal": return closureKind(value);
     case "as_expression": {
       const type = value.namedChild(value.namedChildCount - 1);
       return type?.type === "user_type" ? typeKind(type.text) : "?";
@@ -196,7 +313,10 @@ function mayBeAnother(name: string, scope: NameScope): boolean {
 export function settleArgKinds(calls: readonly PatternCallName[], scope: NameScope): void {
   for (const { args } of calls) {
     if (!args?.argKinds) continue;
-    args.argKinds = args.argKinds.map((k) => (k.startsWith("@") && mayBeAnother(k.slice(1), scope) ? "?" : k));
+    args.argKinds = args.argKinds.map((k) => {
+      const name = /^[@.](\w+)/.exec(k)?.[1];
+      return name && name !== "self" && mayBeAnother(name, scope) ? "?" : k;
+    });
     if (args.argKinds.every((k) => k === "?")) delete args.argKinds;
   }
 }

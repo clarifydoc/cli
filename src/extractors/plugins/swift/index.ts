@@ -339,12 +339,16 @@ export const swiftSpec: RegexLangSpec = {
     {
       pattern: new RegExp(String.raw`^\s*${WRAPPERS}${MODIFIERS}(let|var)\s+([a-zA-Z_]\w*)\s*:\s*([^={]+?)\s*(=|\{|$)`),
       build: (m, line) => {
-        const type = m[5]!.trim();
+        // `let gate: Int  // the gate's own`: the `=` or `{` the pattern stopped at may stand in the comment too.
+        const written = m[5]!.replace(/\/\*.*?\*\//g, " ");
+        const comment = written.search(/\/[/*]/);
+        const type = (comment < 0 ? written : written.slice(0, comment)).trim();
+        const initialized = comment < 0 && m[6] === "=";
         const prop = memberOf(m);
-        prop.type = type;
+        prop.type = type || null;
         const optional = type.endsWith("?") || type.endsWith("!") || /^Optional</.test(type);
-        if (m[6] !== "=" && !optional && !prop.isStatic) prop.isRequired = true;
-        if (m[6] === "=") {
+        if (!initialized && !optional && !prop.isStatic) prop.isRequired = true;
+        if (initialized) {
           const q = initializerQualifier(line.slice(m[0].length));
           if (q) prop.qualifier = q;
         }

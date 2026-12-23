@@ -306,6 +306,11 @@ export interface FileAnalysis {
    * some file of the same language says that name is one. Omitted when the file declares none.
    */
   functionTypeAliases?: string[];
+  /**
+   * Names the file declares as a tuple or as nothing (Swift `typealias Entry = (car: Car, bay: Bay)`, `typealias None = Void`):
+   * a function type of one such parameter takes a closure of any number of parameters. Omitted when the file declares none.
+   */
+  tupleTypeAliases?: string[];
   filePath: string;
   language: Language;
   frameworks: string[];

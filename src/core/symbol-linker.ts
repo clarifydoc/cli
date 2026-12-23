@@ -2498,13 +2498,27 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const partGroups = new Map<string, { declaring: Set<string>; unpaired: Overload[] }>();
   /** The functions an anonymous function's body holds (`FunctionInfo.localTo`), by file, name and line: a link onto one is that scope's, no overload's pick. */
   const scopeBound = new Set<string>();
+  // Each plugin's reading of a declared type, once per spelling: a call asks for every parameter of every overload.
+  const typeKeys = new Map<(t: string) => string, (t: string) => string>();
+  const oncePerType = (read: (t: string) => string): ((t: string) => string) => {
+    const known = typeKeys.get(read);
+    if (known) return known;
+    const keys = new Map<string, string>();
+    const once = (t: string): string => {
+      let key = keys.get(t);
+      if (key === undefined) keys.set(t, (key = read(t)));
+      return key;
+    };
+    typeKeys.set(read, once);
+    return once;
+  };
   for (const a of analyses) {
     const calls = pluginFor(a.language)?.calls;
     // A second definition is no overload where the language has none (a TS overload signature, a typing stub).
     if (calls?.noOverloads) continue;
     receiverPassed = !calls?.receiverNeverPassed;
     resultsApplied = !!calls?.resultApplication;
-    const typeKey = calls?.overloadTypeKey;
+    const typeKey = calls?.overloadTypeKey && oncePerType(calls.overloadTypeKey);
     const strict = calls?.strictArity;
     const flags = calls?.conversionRanks || calls?.explicitSpecializations ? { ranked: rankingOf(calls), explicit: calls.explicitSpecializations } : undefined;
     const labelled = !!manifestFor(a.language as Language)?.bindingLabels;
@@ -2852,6 +2866,33 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return wrapped;
   };
   let lambdaTarget: ((name: string) => boolean | null) | undefined;
+  let functionAliases: ReadonlySet<string> | undefined;
+  /** The key a closure is compared with where only a function type takes one: a type of the project takes none, a name nothing declares may be an alias of a function type. */
+  const onlyFunctions = (key: string): string => {
+    if (!/^[A-Za-z_][\w.]*$/.test(key) || key === "object" || isValueKey(key)) return key;
+    functionAliases ??= new Set(analyses.flatMap((a) => a.functionTypeAliases ?? []));
+    return typesOf().declares(key) && !functionAliases.has(key) ? NOT_A_LAMBDA_TARGET : "->";
+  };
+  let tupleAliases: readonly string[] | undefined;
+  const closureRefusals = new WeakMap<Overload, { openNames: ReadonlySet<string>; answers: Map<string, boolean | undefined> }>();
+  /**
+   * What the language of `o` says of a closure of `kind` where `o` writes `type` (`calls.refusesArgument`). That a parameter
+   * takes a closure of any number of parameters (`false`) is said of one written out alone: a value keeps the count it is
+   * declared with.
+   */
+  const refusesClosure = (o: Overload, kind: string, type: string, writtenOut: boolean): boolean | undefined => {
+    const refuses = callsOf(o.file)?.refusesArgument;
+    if (!refuses) return undefined;
+    let known = closureRefusals.get(o);
+    if (!known) {
+      tupleAliases ??= analyses.flatMap((a) => a.tupleTypeAliases ?? []);
+      closureRefusals.set(o, (known = { openNames: new Set([...(o.typeParameters ?? []), ...tupleAliases]), answers: new Map() }));
+    }
+    const asked = `${kind} ${type}`;
+    if (!known.answers.has(asked)) known.answers.set(asked, refuses(kind, type, known.openNames));
+    const refused = known.answers.get(asked);
+    return refused === false && !writtenOut ? undefined : refused;
+  };
   // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
   let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
   const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo): string => {
@@ -3024,8 +3065,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * The line of the tied overload that holds the call, where the call is its one call of the name on the line and passes, at
    * some position, a call or chain (an untyped `.text` kind) naming the holder's own parameter of that position
    * (`all(registry.get(type))` in `all(Class<H> type)`): that argument is the parameter converted, so the holder is not the
-   * call's. Where every tied sibling takes any object at that position (`booked(Object)` beside `booked(Class<?> kind)`
-   * calling `booked(kind.getSuperclass())`) nothing says so: the converted value may be the holder's own type, the tie stands.
+   * call's. Where the language names the members that convert (`calls.convertingMembers`), any other read alone
+   * (`paint(view.parent)`) says nothing: it may well be the next of the holder's own type. Where every tied sibling
+   * takes any object at that position (`booked(Object)` beside `booked(Class<?> kind)` calling `booked(kind.getSuperclass())`)
+   * nothing says so: the converted value may be the holder's own type, the tie stands.
    * `undefined` otherwise.
    */
   const convertingHolder = (link: SymbolLink, lines: readonly number[], list: readonly Overload[]): number | undefined => {
@@ -3039,8 +3082,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const t = o.params[i]?.type;
       return !t || !o.typeKey || keyIn(o.typeKey, o.file, t, o.ranked) !== "object";
     });
+    const converting = callsOf(site.file)?.convertingMembers;
     const converts = (site.call.argKinds ?? []).some((k, i) => {
       const name = params[i]?.name;
+      if (converting && !k.includes("(") && !converting.has(k.slice(k.lastIndexOf(".") + 1))) return false;
       return !!name && k.startsWith(".") && (k.match(/[A-Za-z_$][\w$]*/g) ?? ([] as string[])).includes(name) && specific(i);
     });
     return converts ? site.fn.line : undefined;
@@ -3466,8 +3511,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const received = receiverArguments(site);
       // A closure argument fits a project interface of one method, never a project class that is no function type (the caller's language says so).
       const closureTyped = !!callsOf(site.file)?.closureFitsFunctionalTypes && kinds.some((k) => k.startsWith("->"));
-      const closureParameter = (key: string | null, kind: string | undefined): string | null => {
+      const closureParameter = (key: string | null, kind: string | undefined, o: Overload, params: readonly ParamInfo[], a: number): string | null => {
         if (!closureTyped || !key || !kind?.startsWith("->")) return key;
+        if (callsOf(site.file)?.closureFitsFunctionalTypes === "functions") {
+          // Without labels to line them up, an argument after a parameter left to its default stands at another's position.
+          if (params === o.params && params.length > n) return "->";
+          const type = params[a]?.type;
+          const refused = type ? refusesClosure(o, kind, type, !!site.call.argKinds?.[a]?.startsWith("->")) : undefined;
+          return refused === undefined ? onlyFunctions(key) : refused ? NOT_A_LAMBDA_TARGET : "->";
+        }
         const target = (lambdaTarget ??= lambdaTargets(analyses))(key);
         return target === true ? "->" : target === false ? NOT_A_LAMBDA_TARGET : key;
       };
@@ -3508,7 +3560,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
             const headOf = (k: string): string => k.replace(/<.*$/s, "");
             if (kinds[a] && kinds[a] !== key && (key.includes("<") || kinds[a]!.includes("<")) && headOf(kinds[a]!) === headOf(key)) return null;
             return o.typeParameters?.has(plainParamType(p.type)) && kinds[a] !== key ? null : key;
-          }).map((key, a) => refusedTemporary(closureParameter(key, kinds[a]), a)),
+          }).map((key, a) => refusedTemporary(closureParameter(key, kinds[a], o, params, a), a)),
           variadic,
           // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
           ...(variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
@@ -4716,12 +4768,15 @@ function variableType(name: string, site: ArgumentSite, analysis: FileAnalysis, 
 function memberDeclaredType(owner: DeclaredType, member: ChainSegment, ctx: LinkContext): DeclaredType | null {
   if (/\[\]\??$|\.\.\.$/.test(owner.type.trim())) return null;
   const point = projectPoint(owner, ctx);
-  if (!point) {
+  const library = (): DeclaredType | null => {
     const type = pluginFor((ctx.languageOf.get(owner.file) ?? "") as Language)?.calls?.libraryMemberResult?.(owner.type, member.name);
     // The element of a `List<T>` is what `T` stands for, which its name does not say.
     return type && !declaredTypeParameter(ctx, owner.file, type) ? { type, file: owner.file } : null;
-  }
+  };
+  if (!point) return library();
   const declared: DeclaredType | null = member.call ? argumentMethodReturn(ctx, point, member.name) : fieldDeclaredType(ctx, point, member.name) ?? getterDeclaredReturn(ctx, point, member.name);
+  // A library type the project only extends keeps the members the library gives it.
+  if (!declared && ctx.classFiles.get(point.typeName)?.every((f) => ctx.classAt.get(memberKey(f, point.typeName))?.extension)) return library();
   if (!declared || declared.typeParameters?.includes(typeHeadName(declared.type))) return null;
   if (!declaredTypeParameter(ctx, declared.file, declared.type)) return declared;
   // A type parameter of the class itself is what the receiver's type argument at its place says; an ancestor's is not bound here.

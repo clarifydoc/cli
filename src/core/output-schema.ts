@@ -129,6 +129,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   taintFacts: "optional",
   moduleValueFlow: "optional",
   functionTypeAliases: "optional",
+  tupleTypeAliases: "optional",
   inlineModules: "optional",
   configKeyReads: "optional",
   filePathReads: "optional",

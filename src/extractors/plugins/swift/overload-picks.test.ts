@@ -440,3 +440,172 @@ extension Lifting {
     expect(picks(a, "add", "Bay.parse")).toEqual(["Bay.add@4 EXTRACTED"]);
   });
 });
+
+describe("Swift overloads of one label told apart by the member an argument reads", () => {
+  const GARAGE = `struct Bay {
+    let plate: String
+    let seats: Int64
+}
+
+final class Garage {
+    func find(plate: Int) {}
+    func find(plate: String) {}
+    func find(plate: Int64) {}
+}
+`;
+  const COMMENTED = "extension Garage {\n    struct Gate {\n        let number: Int  // the gate's own\n        let lamps: Int64 /* in all */\n        let name: String // = the club's\n    }\n}\n";
+  const garage = (body: string, more = "") => analyze({ "Garage.swift": GARAGE + COMMENTED, "Mechanic.swift": `import Foundation
+
+${more}final class Mechanic {
+    let garage: Garage
+    let spare: Bay
+    func run(_ id: NSNumber, _ other: NSNumber?, _ bay: Bay?, _ name: NSString, _ gate: Garage.Gate) {
+        ${body}
+    }
+}
+` });
+
+  it.each([
+    ["the wide number of a boxed one", "garage.find(plate: id.int64Value)", 9],
+    ["the plain number of a boxed one", "garage.find(plate: id.intValue)", 7],
+    ["the text of a boxed number that may be nil", "garage.find(plate: other!.stringValue)", 8],
+    ["a library string's length", "garage.find(plate: name.length)", 7],
+    ["a field of the project's type", "garage.find(plate: bay!.plate)", 8],
+    ["an unwrapped field", "garage.find(plate: bay!.seats)", 9],
+    ["a field read through self", "garage.find(plate: self.spare.seats)", 9],
+    ["a field with a comment after its type", "garage.find(plate: gate.number)", 7],
+    ["a field with a comment block after its type", "garage.find(plate: gate.lamps)", 9],
+    ["a field whose comment holds a sign", "garage.find(plate: gate.name)", 8],
+  ])("takes the one of the member's type: %s", async (_what, body, line) => {
+    expect(picks(await garage(body), "garage.find", "Mechanic.run")).toEqual([`Garage.find@${line} INFERRED`]);
+  });
+
+  it("keeps the library's member where the project extends the boxed type, and takes the project's own", async () => {
+    const more = "extension NSNumber {\n    var badge: String { stringValue }\n}\n\n";
+    expect(picks(await garage("garage.find(plate: id.int64Value)", more), "garage.find", "Mechanic.run")).toEqual(["Garage.find@9 INFERRED"]);
+    expect(picks(await garage("garage.find(plate: id.badge)", more), "garage.find", "Mechanic.run")).toEqual(["Garage.find@8 INFERRED"]);
+  });
+
+  it.each([
+    ["a member nothing declares", "garage.find(plate: id.shirt)"],
+    ["a value a nearer binding holds", "if let id = pick() { garage.find(plate: id.int64Value) }"],
+    ["a value a closure is handed", "each { id in garage.find(plate: id.int64Value) }"],
+  ])("ties on %s", async (_what, body) => {
+    expect(picks(await garage(body), "garage.find", "Mechanic.run").map((l) => l.replace(/^.* /, ""))).toEqual(["AMBIGUOUS/3"]);
+  });
+
+  it("an overload handing on a member of its own parameter stays tied: one of another type, or the next of its own", async () => {
+    for (const call of ["play(car.trailer)", "play(car.trailer!)", "play(car.trailer.trailer)"]) {
+      const src = `final class League {\n    func play(_ car: UICar) {\n        ${call}\n    }\n    func play(_ badge: Badge) {}\n}\nfinal class Badge {}\n`;
+      expect(picks(await analyze({ "League.swift": src }), "play", "League.play"), call).toEqual(["League.play@5 AMBIGUOUS/2"]);
+    }
+  });
+
+  it("an overload handing on the raw value of its own parameter calls its sibling", async () => {
+    const src = "final class League {\n    func play(_ kind: Kind?) { play(kind?.rawValue) }\n    func play(_ name: Label) {}\n}\n";
+    expect(picks(await analyze({ "League.swift": src }), "play", "League.play")).toEqual(["League.play@3 EXTRACTED"]);
+  });
+});
+
+describe("Swift overloads told apart by the closure an argument is", () => {
+  const league = (overloads: string[], body: string, more = "") => analyze({ "League.swift": `final class League {
+${overloads.map((o) => `    ${o} {}\n`).join("")}}
+${more}`, "Referee.swift": `final class Referee {
+    let league: League
+    func run<T>(_ block: @escaping (Match) throws -> T, _ calm: @escaping (Match) -> T) {
+        ${body}
+    }
+}
+` });
+  const picked = async (...args: Parameters<typeof league>) => picks(await league(...args), "league.play", "Referee.run").map((l) => l.replace("League.play@", "").replace(" INFERRED", ""));
+
+  const DONE = ["func play(_ day: Int, done: (() -> Void)?)", "func play(_ day: Int, done: @escaping (Result<Int, Error>) -> Void)", "func play(_ day: Int, done: (Int, Int) -> Void)"];
+  it.each([
+    ["reads nothing", "league.play(1, done: { whistle() })", "2"],
+    ["reads `$0`", "league.play(1, done: { note($0) })", "3"],
+    ["reads `$1`", "league.play(1, done: { note($1) })", "4"],
+    ["names its parameters", "league.play(1, done: { home, away in note(home) })", "4"],
+    ["ignores its parameter", "league.play(1, done: { _ in whistle() })", "3"],
+    ["captures", "league.play(1, done: { [weak self] result in self?.note(result) })", "3"],
+    ["holds a closure reading `$0`", "league.play(1, done: { each { note($0) } })", "2"],
+    ["reads `$0` in what it defers", "league.play(1, done: { defer { note($0) } })", "3"],
+    ["trails the call", "league.play(1) { note($0) }", "3"],
+    ["trails the call, reading nothing", "league.play(1) { whistle() }", "2"],
+  ])("by the parameters it takes: one that %s", async (_what, body, line) => {
+    expect(await picked(DONE, body)).toEqual([line]);
+  });
+
+  it("a second trailing closure is its own label's argument", async () => {
+    const two = ["func play(kick: () -> Void, end: () -> Void)", "func play(kick: () -> Void, end: (Int) -> Void)"];
+    expect(await picked(two, "league.play { whistle() } end: { note($0) }")).toEqual(["3"]);
+    expect(await picked(two, "league.play { whistle() } end: { whistle() }")).toEqual(["2"]);
+  });
+
+  it("a function that may throw is no argument of a parameter whose function may not (real-repo FP)", async () => {
+    const save = ["func play<T>(_ block: (Match) -> T, done: ((T) -> Void)?)", "func play<T>(_ block: (Match) throws -> T, done: ((Result<T, Error>) -> Void)?)", "func play(_ block: (Match) -> Void, done: (() -> Void)?)"];
+    expect(await picked(save, "league.play(block, done: { note($0) })")).toEqual(["3"]);
+    // One that may not throw fills both, and `{ }` neither: `$0` leaves the two that hand a value on.
+    expect(await picked(save, "league.play(calm, done: { note($0) })")).toEqual(["2 AMBIGUOUS/2"]);
+    const typed = ["func play(_ block: (Match) throws(Foul) -> Int)", "func play(_ block: (Match) throws(Never) -> String)"];
+    expect(await picked(typed, "league.play(block)")).toEqual(["2"]);
+  });
+
+  it.each([
+    ["writes a `try`", "{ try note(match($0)) }", "^3$"],
+    ["throws", "{ guard $0.isOpen else { throw Foul.late } }", "^3$"],
+    ["says so", "{ match throws in note(match) }", "^3$"],
+    ["iterates over what may throw", "{ for try await goal in $0 { note(goal) } }", "^3$"],
+    ["catches its errors", "{ do { try kick($0) } catch { whistle() } }", "AMBIGUOUS/2"],
+    ["ends its errors", "{ note(try? kick($0)) }", "AMBIGUOUS/2"],
+    ["hands a `try` to an argument the callee may evaluate", "{ checkCalm(try kick($0)) }", "AMBIGUOUS/2"],
+    ["hands a `try` to a macro", "{ match in #check(try kick(match) == 1) }", "AMBIGUOUS/2"],
+    ["throws in what it defers", "{ defer { do { try kick($0) } catch {} } }", "AMBIGUOUS/2"],
+    ["writes a `try` around the call", "{ match in try note(try kick(match)) }", "^3$"],
+    ["holds a closure that throws", "{ note($0); later { try kick() } }", "AMBIGUOUS/2"],
+  ])("a closure that throws is no argument of a parameter whose function may not (real-repo FP): one that %s", async (_what, closure, line) => {
+    expect(await picked(["func play(_ kick: (Match) -> Void)", "func play(_ kick: (Match) throws -> Int)"], `league.play(${closure})`)).toEqual([expect.stringMatching(line)]);
+  });
+
+  it("a function of a pair an alias names takes a closure of two before a type that takes anything", async () => {
+    expect(await picked(["func play(_ kick: (Score) -> Void)", "func play(_ kick: Any)"], "league.play({ home, away in note(home) })", "typealias Score = (home: Int, away: Int)\n")).toEqual(["2"]);
+  });
+
+  it("a closure fills no value, list, metatype or type of the project", async () => {
+    const other = "struct Match {}\nprotocol Scoring { func score() }\n";
+    for (const type of ["Match", "String", "[Match]", "Match.Type", "[String: Match]", "Scoring", "(Int, Int)"]) {
+      expect(await picked([`func play(_ kick: ${type})`, "func play(_ kick: (Match) -> Void)"], "league.play({ note($0) })", other), type).toEqual(["3"]);
+    }
+  });
+
+  it.each([
+    ["an alias of a function type", ["func play(_ kick: Whistle)", "func play(_ kick: (Int) -> Void)"], "{ note($0) }", "typealias Whistle = (Match) -> Void\n"],
+    ["a type nothing declares", ["func play(_ kick: Kickoff)", "func play(_ kick: (Int) -> Void)"], "{ note($0) }", ""],
+    ["a function of one pair", ["func play(_ kick: ((Int, Int)) -> Void)", "func play(_ kick: (Int, Int) -> Void)"], "{ home, away in note(home) }", ""],
+    ["a function of one pair an alias names", ["func play(_ kick: (Score) -> Void)", "func play(_ kick: (Int, Int) -> Void)"], "{ home, away in note(home) }", "typealias Score = (home: Int, away: Int)\n"],
+    ["a function of one pair an alias inside a type names", ["func play(_ kick: (Match.Score) -> Void)", "func play(_ kick: (Int, Int) -> Void)"], "{ home, away in note(home) }", "enum Match {\n    typealias Score = (home: Int, away: Int)\n}\n"],
+    ["a function of nothing an alias of Void names", ["func play(_ kick: (Nothing) -> Void)", "func play(_ kick: () -> Int)"], "{ whistle() }", "typealias Nothing = Void\n"],
+    ["a function of nothing written as one of Void", ["func play(_ kick: (Void) -> Void)", "func play(_ kick: () -> Int)"], "{ whistle() }", ""],
+    ["a function of a type parameter", ["func play<T>(_ kick: (T) -> Void)", "func play(_ kick: () -> Int)"], "{ whistle() }", ""],
+  ])("ties beside %s", async (_what, overloads, closure, more) => {
+    expect(await picked(overloads, `league.play(${closure})`, more)).toEqual([expect.stringMatching(/AMBIGUOUS\/2$/)]);
+  });
+});
+
+describe("a Swift function value passed to overloads that take a function", () => {
+  it("takes the count it is declared with: only a closure written out fills a type parameter's function with any (real-repo FP)", async () => {
+    const src = `final class League {
+    func save(_ done: (() -> Void)?) {}
+    func save<T>(_ done: ((T) -> Void)?) {}
+    func open(_ then: () -> Void, _ later: (() -> Void)?) {
+        save(then)
+        self.save(later)
+    }
+    func close() { save { whistle() } }
+}
+`;
+    const a = await analyze({ "League.swift": src });
+    expect(picks(a, "save", "League.open")).toEqual(["League.save@2 EXTRACTED"]);
+    expect(picks(a, "self.save", "League.open")).toEqual(["League.save@2 EXTRACTED"]);
+    expect(picks(a, "save", "League.close")).toEqual([expect.stringMatching(/AMBIGUOUS\/2$/)]);
+  });
+});
