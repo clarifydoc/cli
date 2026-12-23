@@ -4,6 +4,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
+import { attachVulnerableReach } from "./vuln-reach.js";
+import type { ExternalPackage, FileAnalysis, SymbolLink } from "../types/analysis.js";
 
 /** OSV answers are injected: no network. Each advisory is stated the way OSV's Go records state them. */
 const advisories: Record<string, unknown> = {
@@ -206,4 +208,32 @@ func main() {
     expect(reach?.calls?.map((c) => c.caller).sort()).toEqual(["List", "main"]);
     expect(reach?.calls?.some((c) => c.from)).toBe(false);
   }, 60000);
+});
+
+describe("the function a route runs, where another file declares its handler's name", () => {
+  const reachOf = (handlerLink: Partial<SymbolLink>) => {
+    const fn = (name: string, line: number, calls: object[] = []) => ({ name, line, endLine: line + 2, calls });
+    const file = (filePath: string, over: object) => ({ filePath, language: "go", functions: [], classes: [], imports: [], routes: [], ...over }) as unknown as FileAnalysis;
+    const route = { path: "/cars", httpMethod: "POST", kind: "api", handler: "ParkCar", calls: [], middleware: [], line: 4 };
+    const analyses = [
+      file("routes.go", { routes: [route] }),
+      file("handlers.go", {}),
+      file("garage/bay.go", {
+        imports: [{ source: "example.com/garagekit", specifiers: ["garagekit"], line: 3 }],
+        classes: [{ name: "Bay", line: 5, endLine: 20, methods: [fn("ParkCar", 8, [{ name: "garagekit.ParseCar", line: 9 }])] }],
+      }),
+      file("pit/pit.go", { functions: [fn("OpenPit", 5)] }),
+    ];
+    const packages = [{ name: "example.com/garagekit", ecosystem: "go", advisories: [{ id: "GO-2026-0001", functions: [{ path: "example.com/garagekit", symbols: ["ParseCar"] }] }] }] as unknown as ExternalPackage[];
+    const link = { sourceFile: "routes.go", sourceSymbol: "route:POST /cars", sourceLine: 4, callName: "ParkCar", targetLine: 8, confidence: "EXTRACTED", ...handlerLink } as SymbolLink;
+    attachVulnerableReach(packages, analyses, [link], [{ ...route, filePath: "routes.go" }] as never);
+    const reach = packages[0]!.advisories![0]!.reach!;
+    return `${reach.status} ${reach.calls?.[0]?.from ?? "-"}`;
+  };
+
+  it("is the one of that name where the linker only guessed it or named a value, and not where the route runs another", () => {
+    expect(reachOf({ targetFile: "garage/bay.go", targetSymbol: "Bay.ParkCar", confidence: "AMBIGUOUS", strategy: "route-scan" })).toBe("reachable POST /cars");
+    expect(reachOf({ targetFile: "handlers.go", targetSymbol: "ParkCar", targetLine: 6 })).toBe("reachable POST /cars");
+    expect(reachOf({ targetFile: "pit/pit.go", targetSymbol: "OpenPit", targetLine: 5 })).toBe("called -");
+  });
 });

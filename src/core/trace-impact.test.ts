@@ -137,6 +137,38 @@ describe("computeTraceImpact — routes", () => {
     expect(impacts.get("srv/repo.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
   });
 
+  it("starts at what the route runs where the linker found it to be another function than the one bearing the name", () => {
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        link("srv/routes.ts", "route:POST /players", "srv/squad.ts", "signPlayer", "savePlayer"),
+        link("srv/controllers.ts", "savePlayer", "srv/repo.ts", "insert"),
+        link("srv/squad.ts", "signPlayer", "srv/transfers.ts", "record"),
+      ],
+      screens: [],
+      routes: [route("srv/routes.ts", "/players", "POST", "savePlayer", 3)],
+      symbolDataAccess: [],
+      analyses: [fns("srv/routes.ts"), fns("srv/controllers.ts", ["savePlayer", 10, 20]), fns("srv/squad.ts", ["signPlayer", 1, 5])],
+    });
+    expect(impacts.get("srv/transfers.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
+    expect(impacts.get("srv/repo.ts")?.routeCount ?? 0).toBe(0);
+  });
+
+  it("a contract route joined to the spelling a code route registers reaches what that route runs, never the client of its name", () => {
+    const join = { ...link("league.json", "route:GET /clubs", "api.go", "repo.ShowClub", "showClub"), strategy: "spec-join" as const };
+    const impactOf = (...clients: FileAnalysis[]) => computeTraceImpact({
+      symbolLinks: [join, link("api.go", "route:GET /clubs", "repo/club.go", "ShowClub", "repo.ShowClub"), link("repo/club.go", "ShowClub", "repo/store.go", "load"), link("web/client.js", "showClub", "web/http.js", "send")],
+      screens: [],
+      routes: [route("league.json", "/clubs", "GET", clients.length ? "showClub" : "ShowClub", 9)],
+      symbolDataAccess: [],
+      analyses: [{ ...fns("api.go"), routes: [route("api.go", "/clubs", "GET", "repo.ShowClub", 1)] }, fns("repo/club.go", ["ShowClub", 3, 8]), ...clients],
+    });
+    const routesOf = (impacts: Map<string, TraceImpactInfo>, file: string) => impacts.get(file)?.routes.map((r) => r.path) ?? [];
+    expect(routesOf(impactOf(), "repo/store.go")).toEqual(["/clubs"]);
+    const beside = impactOf(fns("web/client.js", ["showClub", 1, 3]));
+    expect(routesOf(beside, "repo/store.go")).toEqual(["/clubs"]);
+    expect(routesOf(beside, "web/http.js")).toEqual([]);
+  });
+
   it("never guesses: an unresolvable handler only labels the declaring file", () => {
     const impacts = computeTraceImpact({
       symbolLinks: [link("srv/routes.ts", "unrelated", "srv/service.ts", "save")],

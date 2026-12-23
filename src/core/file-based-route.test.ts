@@ -66,6 +66,29 @@ describe("Next.js App Router route handlers", () => {
   });
 });
 
+describe("a route file exporting a handler under the method's name", () => {
+  const rows = (functions: object[], exports: object[]) =>
+    inferNextRoutes("app/api/clubs/route.ts", { functions, exports } as unknown as FileAnalysis, ["nextjs"]).map((r) => `${r.httpMethod} ${r.handler}:${r.line}`);
+  const listClubs = { name: "listClubs", line: 3, endLine: 5 };
+
+  it("names the file's own function and its line", () => {
+    const aliased = [{ name: "GET", sourceName: "listClubs", line: 7 }, { name: "POST", sourceName: "listClubs", line: 7 }];
+    expect(rows([listClubs], aliased)).toEqual(["GET listClubs:3", "POST listClubs:3"]);
+    // An unexported function that bears the method's name is not the handler beside the alias.
+    expect(rows([{ name: "GET", line: 1, endLine: 2 }, listClubs], aliased.slice(0, 1))).toEqual(["GET listClubs:3"]);
+  });
+
+  it("keeps the method's name at the exporting line for a value, an import and a re-export", () => {
+    expect(rows([], [{ name: "GET", line: 4 }])).toEqual(["GET GET:4"]);
+    expect(rows([], [{ name: "GET", sourceName: "listCups", line: 2 }])).toEqual(["GET GET:2"]);
+    expect(rows([listClubs], [{ name: "GET", sourceName: "listClubs", source: "./clubs", line: 6 }])).toEqual(["GET GET:6"]);
+  });
+
+  it("never names a function another one nests", () => {
+    expect(rows([{ name: "build", line: 1, endLine: 6 }, listClubs], [{ name: "GET", sourceName: "listClubs", line: 8 }])).toEqual(["GET GET:8"]);
+  });
+});
+
 describe("Expo Router", () => {
   const file = (exports: string[] = []) =>
     ({ functions: exports.map((name, i) => ({ name, line: i + 3 })), exports: [] }) as unknown as FileAnalysis;

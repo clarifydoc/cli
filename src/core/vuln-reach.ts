@@ -1,7 +1,7 @@
 import type { EntryPointInfo, ExternalPackage, FileAnalysis, RouteInfo, SymbolLink, VulnerableReach } from "../types/analysis.js";
 import { buildSymbolAdjacency, edgeKey, keyOf } from "./symbol-graph.js";
 import { inlineRouteDefinitions } from "./route-symbol.js";
-import { handlerKeyByName, routeHandlerKey, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
+import { handlerKeyByName, routeHandlerKey, ranInstead, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
 import { isTestFile } from "./test-file-detector.js";
 import { packageMatchingFor } from "../extractors/registry.js";
 
@@ -53,6 +53,7 @@ export function attachVulnerableReach(
   // The project's functions by leaf name, for a handler declared in another file (`intake.Handle`): the one
   // function of that name, as the data-flow pass reads it — never one of several.
   const byLeaf = uniqueSymbolByLeaf(analyses, spansFor);
+  const instead = ranInstead(symbolLinks, analyses);
   // A file's functions by leaf name, for a middleware the route names by its plain name.
   const leavesCache = new Map<string, Map<string, SymbolSpan[]>>();
   const leavesOf = (file: string, spans: SymbolSpan[]): Map<string, SymbolSpan[]> => {
@@ -74,7 +75,12 @@ export function attachVulnerableReach(
     // The data-flow pass's rule: the function the route is declared on, never the one that only registers it.
     const a = analysisOf.get(r.filePath);
     const spans = a ? spansFor(a) : [];
-    const key = routeHandlerKey(r, spans, byLeaf, a);
+    // Where the linker found it to run something else, the route symbol leading there is the root (below).
+    const elsewhere = (leaf: string): string | null => {
+      const named = byLeaf(leaf);
+      return named && instead(r, named) ? null : named;
+    };
+    const key = routeHandlerKey(r, spans, elsewhere, a);
     const label = `${r.httpMethod ?? "ANY"} ${r.path}`.trim();
     if (key && !roots.has(key)) roots.set(key, { label });
     // A call every request makes: the middleware the route names (its own and what its router mounts).

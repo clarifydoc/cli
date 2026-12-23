@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { handlerKeyByName, routeHandlerKey, moveInheritedCallsToSubclasses, joinInheritedAndHttpLinks, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
+import { handlerKeyByName, routeHandlerKey, ranInstead, moveInheritedCallsToSubclasses, joinInheritedAndHttpLinks, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
 import type { ApiRouteLink, FileAnalysis, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
 
 /**
@@ -73,6 +73,57 @@ describe("synthesizeApiRouteSymbolLinks", () => {
     );
     expect(l?.targetFile).toBe("server/controllers/carController.js");
     expect(l?.targetSymbol).toBe("listCars");
+  });
+
+  it("goes to the route's own symbol where the linker found the route to run something else, or only guessed the name", () => {
+    const routes = fa("server/routes/cars.js", { routes: [{ path: "/api/cars", httpMethod: "GET", kind: "api", handler: "listCars", calls: [], middleware: [], middlewareCalls: ["guard"], line: 5 }] as never });
+    const controller = fa("server/controllers/carController.js", { functions: [fn("listCars", 8, 20)] });
+    const others = [
+      fa("server/garage.js", { functions: [fn("parkCar", 3, 6)] }),
+      fa("server/guard.js", { functions: [fn("guard", 1, 3)] }),
+      fa("server/controllers/bays.js", { functions: [fn("<setup>", 1, 9)] }),
+    ];
+    const target = (over: Partial<SymbolLink>[]) => {
+      const own = over.map((o) => ({ sourceFile: "server/routes/cars.js", sourceSymbol: "route:GET /api/cars", sourceLine: 5, callName: "listCars", targetFile: "server/controllers/carController.js", targetSymbol: "listCars", targetLine: 8, confidence: "EXTRACTED", ...o }) as SymbolLink);
+      const [l] = synthesizeApiRouteSymbolLinks([link({ target: "server/routes/cars.js", targetLine: 5, handler: "listCars" })], [frontend, routes, controller, ...others], own);
+      return l?.targetSymbol;
+    };
+    expect(target([{ targetFile: "server/garage.js", targetSymbol: "parkCar" }])).toBe("route:GET /api/cars");
+    // A value bearing another name (an alias of a barrel's export), or one the route's own file declares where the route is.
+    expect(target([{ targetFile: "server/index.js", targetSymbol: "listBays" }])).toBe("route:GET /api/cars");
+    expect(target([{ targetFile: "server/routes/cars.js", targetLine: 5 }])).toBe("route:GET /api/cars");
+    expect(target([{ confidence: "AMBIGUOUS" }])).toBe("route:GET /api/cars");
+    // The linker agrees, found nothing, named only the imported file, a value of the name (a barrel's
+    // `export const listCars = cars.listCars`, one above the route) or the route's middleware: the name stands.
+    expect(target([{ targetFile: "server/index.js", targetSymbol: "<component>" }])).toBe("listCars");
+    expect(target([{ targetFile: "server/controllers/bays.js", targetSymbol: "<setup>" }])).toBe("listCars");
+    expect(target([{ targetFile: "server/index.js", targetSymbol: "listCars" }])).toBe("listCars");
+    expect(target([{ targetFile: "server/routes/cars.js", targetLine: 2 }])).toBe("listCars");
+    expect(target([{}])).toBe("listCars");
+    expect(target([])).toBe("listCars");
+    expect(target([{ callName: "guard", targetFile: "server/guard.js", targetSymbol: "guard" }])).toBe("listCars");
+    expect(target([{ targetFile: "server/garage.js", targetSymbol: "Car", relation: "reference" }])).toBe("listCars");
+  });
+
+  it("takes the linker's guess for a receiver's method, which no import names", () => {
+    const guess = { sourceFile: "main.go", sourceSymbol: "route:POST /intake", sourceLine: 4, callName: "intake.Handle", targetFile: "garage/intake.go", targetSymbol: "Intake.Handle", targetLine: 7, confidence: "AMBIGUOUS" } as SymbolLink;
+    const route = { filePath: "main.go", path: "/intake", httpMethod: "POST", kind: "api", handler: "intake.Handle", calls: [], middleware: [], line: 4 } as never;
+    const instead = ranInstead([guess], [fa("garage/intake.go", { classes: [{ name: "Intake", methods: [fn("Handle", 7, 9)] }] as never })]);
+    expect(instead(route, "garage/intake.go::Intake.Handle", true)).toBeNull();
+    expect(instead(route, "pit/pit.go::Pit.Handle", true)).toEqual({ file: "main.go", symbol: "route:POST /intake", line: 4 });
+  });
+
+  it("follows a contract row's join to the spelling a code route registers on to what that route runs", () => {
+    const contract = { filePath: "league.json", path: "/clubs", httpMethod: "GET", kind: "api", handler: "showClub", calls: [], middleware: [], line: 9 } as never;
+    const row = { path: "/clubs", httpMethod: "GET", kind: "api", handler: "repo.ShowClub", calls: [], middleware: [], line: 12 };
+    const join = { sourceFile: "league.json", sourceSymbol: "route:GET /clubs", sourceLine: 9, callName: "showClub", targetFile: "api.go", targetSymbol: "repo.ShowClub", targetLine: 12, confidence: "INFERRED", strategy: "spec-join" } as SymbolLink;
+    const run = { sourceFile: "api.go", sourceSymbol: "route:GET /clubs", sourceLine: 12, callName: "repo.ShowClub", targetFile: "repo/club.go", targetSymbol: "ShowClub", targetLine: 3, confidence: "INFERRED" } as SymbolLink;
+    const files = [fa("api.go", { routes: [row] as never }), fa("repo/club.go", { functions: [fn("ShowClub", 3, 8)] }), fa("web/client.js", { functions: [fn("showClub", 1, 3)] })];
+    // The client's function shares the operation's name; the server's is what the code route runs.
+    expect(ranInstead([join, run], files)(contract, "web/client.js::showClub")).toEqual({ file: "api.go", symbol: "route:GET /clubs", line: 12, confidence: "INFERRED" });
+    expect(ranInstead([join, run], files)(contract, "repo/club.go::ShowClub")).toBeNull();
+    // The code route leads nowhere: nothing says the name is wrong.
+    expect(ranInstead([join], files)(contract, "web/client.js::showClub")).toBeNull();
   });
 
   it("does NOT guess when the handler name exists in several files", () => {

@@ -492,6 +492,17 @@ export function buildSymbolLinks(
           analysis, ctx, true,
         ) ?? resolveDottedOwnerHandler(sourceFile, sourceSymbol, route.handler, route.line, analysis, ctx)
           ?? resolveRegistrarHandler(sourceFile, sourceSymbol, route.handler, route.line, analysis, ctx);
+        // A name the route's file only passes on (`export { listClubs as GET }`, `export { GET } from "./clubs"`) is
+        // what its export leads to; one that leads nowhere in the project stays the file's own export row.
+        if (handlerLink?.targetFile === sourceFile && symbolIndex.get(sourceFile)?.get(route.handler)?.reexport) {
+          const passed = forwardedDefinition(ctx, sourceFile, route.handler, 0, new Set());
+          // A function nested in another shares its name with a value the module exports (`const show = build()`): no proof it is the one.
+          const nested = passed?.file === sourceFile ? handlerInFile(analysis, passed.def.name, route.line) : undefined;
+          if (passed && !passed.namespace && (nested === undefined || nested?.confidence === "EXTRACTED")) {
+            const { targetColumn: _column, ...rest } = handlerLink;
+            handlerLink = { ...rest, targetFile: passed.file, targetSymbol: passed.def.name, targetLine: passed.def.line };
+          }
+        }
         // A handler named by its class (`BookController.create`, Play's
         // `OrderController.list`) is that class's method or nothing: a
         // same-named method of ANOTHER class, found by name alone, is a

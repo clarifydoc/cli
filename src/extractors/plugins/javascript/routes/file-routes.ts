@@ -45,22 +45,31 @@ export function routeFromSegments(dir: string): string {
   return "/" + mapped.join("/");
 }
 
-/** The exported HTTP-method handlers of a file (`export function GET`, `export const POST = …`). */
-function exportedMethods(analysis: FileAnalysis): string[] {
-  const methods = new Set<string>();
-  for (const fn of analysis.functions) if (HTTP_VERBS.has(fn.name)) methods.add(fn.name);
-  for (const exp of analysis.exports) if (HTTP_VERBS.has(exp.name)) methods.add(exp.name);
-  return [...methods];
+/** The function of that name the file declares at its top level, never one nested in another function. */
+function moduleFunction(analysis: FileAnalysis, name: string): FileAnalysis["functions"][number] | undefined {
+  return analysis.functions.find((f) => f.name === name && !analysis.functions.some((o) => o !== f && !o.name.startsWith("<") && o.line <= f.line && f.endLine <= o.endLine));
+}
+
+/**
+ * The exported HTTP-method handlers of a file (`export function GET`, `export const POST = …`), each with the function
+ * it runs and its line: `export { listClubs as GET }` runs the file's own `listClubs`. One that is no function of the
+ * file (`export const { GET, POST } = handlers`, an imported or re-exported handler) keeps the method's name at the
+ * line exporting it, and the linker follows that export.
+ */
+function exportedMethods(analysis: FileAnalysis): Array<{ method: string; handler: string; line: number }> {
+  const methods = new Map<string, { method: string; handler: string; line: number }>();
+  for (const fn of analysis.functions) if (HTTP_VERBS.has(fn.name) && !methods.has(fn.name)) methods.set(fn.name, { method: fn.name, handler: fn.name, line: fn.line });
+  for (const exp of analysis.exports) {
+    if (!HTTP_VERBS.has(exp.name)) continue;
+    const own = exp.sourceName && !exp.source ? moduleFunction(analysis, exp.sourceName) : undefined;
+    if (own) methods.set(exp.name, { method: exp.name, handler: own.name, line: own.line });
+    else if (!methods.has(exp.name)) methods.set(exp.name, { method: exp.name, handler: exp.name, line: exp.line ?? 1 });
+  }
+  return [...methods.values()];
 }
 
 function methodRoutes(path: string, analysis: FileAnalysis): RouteInfo[] {
-  return exportedMethods(analysis).map((method) =>
-    route(path, "api", {
-      httpMethod: method,
-      handler: method,
-      line: analysis.functions.find((f) => f.name === method)?.line ?? 1,
-    }),
-  );
+  return exportedMethods(analysis).map(({ method, handler, line }) => route(path, "api", { httpMethod: method, handler, line }));
 }
 
 /**

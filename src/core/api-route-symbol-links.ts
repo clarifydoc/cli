@@ -1,9 +1,9 @@
 import { routeSymbolName } from "./route-symbol.js";
 import { normalizeRoutePath } from "./route-linker.js";
 import { isSpecJoin } from "../types/analysis.js";
-import type { ApiRouteLink, FileAnalysis, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
+import type { ApiRouteLink, Confidence, FileAnalysis, RouteInfo, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
 import { queueHoleKey } from "./data-access-graph.js";
-import { keyOf } from "./symbol-graph.js";
+import { keyOf, weakest } from "./symbol-graph.js";
 import { dedupExactSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { requiresServiceTie } from "../extractors/registry.js";
 import { handlerMatches } from "./route-handler-scope.js";
@@ -37,7 +37,8 @@ import { classHolder } from "./class-nesting.js";
  *    Flask); else the route's `handler` name looked up in the target file,
  *    then project-wide when globally unique (Express's
  *    `router.post('/login', loginUser)` where loginUser lives in a
- *    controllers file).
+ *    controllers file) and the linker did not find the route to run
+ *    something else (`ranInstead`).
  */
 
 export interface SymbolSpan {
@@ -116,6 +117,90 @@ export function uniqueSymbolByLeaf(analyses: readonly FileAnalysis[], spansFor: 
   };
 }
 
+/** Where a route leads when it does not run the function bearing its handler's name: a route's own symbol. */
+export interface RouteAnchor {
+  file: string;
+  symbol: string;
+  line: number;
+  /** The confidence of the join that led to another route's symbol. */
+  confidence?: Confidence;
+}
+
+/**
+ * Whether a route runs something else than `key`, the project's one function of its handler's name: the linker followed the
+ * name from the route's file (`route:<METHOD> <path>` links on) and did not land on it. Answers the route symbol to start at
+ * instead: the route's own, or, where a contract row joined the spelling a code route registers (`repo.ShowClub`, no
+ * function's name), that code route's, which links on to the function.
+ *
+ * Null, the name stands, where the links say nothing else: there are none, they lead to the route's middleware, to a file
+ * whose function is not named (`<component>`, `<setup>`), or to a value of that name (`export const listClubs =
+ * clubs.listClubs.bind(clubs)`), whose function nobody states. A value is an answer when the route's file declares it no earlier than
+ * the route (`export const { GET } = handlers` in a file whose place is the route; a registration comes after the value it
+ * names) or it bears another name (an import's alias).
+ *
+ * A guess on the bare name that lands on `key` agrees with it. `sure` refuses it, for a link that claims more than the guess: a
+ * name taken from a package is no function of the project. A receiver's method (`intake.Handle`) has no import to follow, so
+ * there a guess is all the linker can offer. The indexes are built on first use.
+ */
+export function ranInstead(
+  symbolLinks: readonly SymbolLink[],
+  analyses: readonly FileAnalysis[],
+): (route: RouteInfo & { filePath: string }, key: string, sure?: boolean) => RouteAnchor | null {
+  let linksOf: Map<string, SymbolLink[]> | null = null;
+  const index = (): Map<string, SymbolLink[]> => {
+    const out = new Map<string, SymbolLink[]>();
+    for (const l of symbolLinks) {
+      if (!l.sourceSymbol.startsWith("route:") || l.relation === "reference" || l.navigational) continue;
+      const from = keyOf(l.sourceFile, l.sourceSymbol);
+      (out.get(from) ?? out.set(from, []).get(from)!).push(l);
+    }
+    return out;
+  };
+  /** The route's links without those to its middleware. */
+  const own = (route: RouteInfo & { filePath: string }): SymbolLink[] => {
+    const links = (linksOf ??= index()).get(keyOf(route.filePath, routeSymbolName(route))) ?? [];
+    const middleware = links.length === 0 ? [] : [...(route.middlewareCalls ?? []), ...(route.inheritedMiddleware ?? []).flatMap((m) => m.calls)];
+    return links.filter((l) => l.callName === route.handler || !middleware.includes(l.callName));
+  };
+  let analysisOf: Map<string, FileAnalysis> | null = null;
+  const analysis = (file: string): FileAnalysis | undefined => (analysisOf ??= new Map(analyses.map((a) => [a.filePath, a]))).get(file);
+  const declared = new Map<string, Set<string>>();
+  const declares = (l: SymbolLink): boolean => {
+    let names = declared.get(l.targetFile);
+    if (!names) {
+      const a = analysis(l.targetFile);
+      declared.set(l.targetFile, (names = new Set(a ? [...spansOf(a).map((s) => s.symbol), ...(a.classes ?? []).map((c) => c.name)] : [])));
+    }
+    return names.has(l.targetSymbol) && !l.targetSymbol.startsWith("<");
+  };
+  const lands = (l: SymbolLink, key: string): boolean => keyOf(l.targetFile, l.targetSymbol) === key;
+  const leafOf = (symbol: string): string => symbol.split(".").pop()!;
+
+  return (route, key, sure = false) => {
+    const self: RouteAnchor = { file: route.filePath, symbol: routeSymbolName(route), line: route.line };
+    const guessable = !sure || !!route.handler?.includes(".");
+    let found: RouteAnchor | null = null;
+    for (const l of own(route)) {
+      if (lands(l, key)) {
+        if (guessable || l.confidence !== "AMBIGUOUS") return null;
+        found ??= self;
+      } else if (declares(l)) {
+        found ??= self;
+      } else if (isSpecJoin(l.strategy)) {
+        const code = (analysis(l.targetFile)?.routes ?? []).filter((r) => r.kind === "api" && r.handler === l.targetSymbol && r.line === l.targetLine);
+        const row = code.length === 1 ? { ...code[0]!, filePath: l.targetFile } : null;
+        const on = row ? own(row).filter(declares) : [];
+        if (on.some((o) => lands(o, key))) return null;
+        if (row && on.length > 0) found ??= { file: l.targetFile, symbol: routeSymbolName(row), line: row.line, confidence: l.confidence };
+      } else if (!l.targetSymbol.startsWith("<")) {
+        const bound = l.targetFile === route.filePath && route.line <= l.targetLine;
+        if (bound || leafOf(l.targetSymbol) !== leafOf(key.slice(key.indexOf("::") + 2))) found ??= self;
+      }
+    }
+    return found;
+  };
+}
+
 /** Spans in `spans` matching a bare handler name (`login` or `Auth.login`). */
 export function byName(spans: SymbolSpan[], name: string): SymbolSpan[] {
   return spans.filter((s) => s.symbol === name || s.symbol.endsWith(`.${name}`));
@@ -182,7 +267,10 @@ export function routeHandlerKey(
 export function synthesizeApiRouteSymbolLinks(
   links: ApiRouteLink[],
   analyses: FileAnalysis[],
-  /** The symbol links so far: a service-tied contract row (gRPC) goes on to the handler its spec join found. */
+  /**
+   * The symbol links so far: a handler another file declares yields to what the route's own link found (`ranInstead`), and a
+   * service-tied contract row (gRPC) goes on to the handler its spec join found.
+   */
   symbolLinks: readonly SymbolLink[] = [],
 ): SymbolLink[] {
   if (links.length === 0) return [];
@@ -219,6 +307,8 @@ export function synthesizeApiRouteSymbolLinks(
     // Unique-or-nothing: a name defined in several files is not guessable.
     return candidates.length === 1 ? candidates[0]! : null;
   };
+
+  const instead = ranInstead(symbolLinks, analyses);
 
   let specJoins: Map<string, SymbolLink> | null = null;
   const specJoinOf = (file: string, routeSymbol: string): SymbolLink | undefined => {
@@ -299,6 +389,7 @@ export function synthesizeApiRouteSymbolLinks(
 
     // Target: enclosing span at the route line, else handler-name resolution.
     let targetFile = link.target;
+    let confidence = link.confidence;
     let tgt = innermostAt(spansFor(link.target), link.targetLine);
     // The route the link landed on: by line, path and method (a CRUD set anchored on
     // its class's line shares one path), else by line and path, else the one route at
@@ -347,8 +438,15 @@ export function synthesizeApiRouteSymbolLinks(
       } else if (local.length >= 1) {
         tgt = local[0]!; // same-file: first match (duplicates within a file are rare)
       } else {
+        // A name another file declares. Where the linker found the route to run something else, a route's symbol leads there.
         const global = globalLookup(link.handler);
-        if (global) {
+        const route = global && routeRow();
+        const other = global && route ? instead({ ...route, filePath: link.target }, keyOf(global.file, global.span.symbol), true) : null;
+        if (other) {
+          tgt = { symbol: other.symbol, line: other.line, endLine: other.line };
+          targetFile = other.file;
+          if (other.confidence) confidence = weakest(confidence, other.confidence);
+        } else if (global) {
           tgt = global.span;
           targetFile = global.file;
         }
@@ -377,7 +475,7 @@ export function synthesizeApiRouteSymbolLinks(
       targetFile,
       targetSymbol: tgt.symbol,
       targetLine: tgt.line,
-      confidence: link.confidence,
+      confidence,
       strategy: "api-route",
       relation: "http",
     });
