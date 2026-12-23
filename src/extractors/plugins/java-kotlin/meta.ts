@@ -21,6 +21,7 @@ const androidScreenClasses = screenClassResolver("android-screen-classes", ["jav
 ]), (base) => (base.endsWith("Activity") ? "AndroidActivity" : "AndroidFragment"));
 import { javaTaint, kotlinTaint } from "./taint.js";
 import { kotlinFacadeClass, kotlinFacadeFunctions } from "./kotlin-facade.js";
+import { kotlinPackageHeads } from "./package-heads.js";
 import { haloGvkResolver } from "./routes/halo.js";
 import { jaxrsSubResourceResolver } from "./routes/jaxrs-resolver.js";
 import { ktorRouteFnResolver } from "./routes/ktor.js";
@@ -153,7 +154,7 @@ function jvmMeta(language: Language, opts: {
       ...(language === "kotlin" ? { facadeClass: kotlinFacadeClass, facadeFunctions: (tree, _text, filePath) => kotlinFacadeFunctions(tree, filePath), moduleValues: (tree) => kotlinModuleValues(tree), moduleBindings: (tree) => kotlinModuleBindings(tree) } : {}),
       // `package com.example.league;` — what an `import com.example.league.Club` names, whatever directory holds the file.
       packageName: (tree) => jvmPackageName(tree),
-      ...(language === "kotlin" ? { localTypes: (tree: Tree) => kotlinLocalTypeNames(tree) } : {}),
+      ...(language === "kotlin" ? { localTypes: (tree: Tree) => kotlinLocalTypeNames(tree), packageHeads: kotlinPackageHeads } : {}),
       // JUnit/TestNG marks are kept for test files only, nested classes under their owners (see ../shared/test-attributes.ts).
       testCases: (fns, classes, isTest) => {
         scopeTestMarks(fns, classes, isTest);

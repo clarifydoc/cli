@@ -993,6 +993,8 @@ export interface AstExtractorHooks {
    * (Kotlin: `ClubsKt` for `Clubs.kt`, or the `@file:JvmName` it states). Read only for a file that has such functions.
    */
   facadeClass?(sourceText: string, filePath: string): string | null;
+  /** The heads of the package paths the file calls through, with no binding of the name in the file → `FileAnalysis.packageHeads`. Read once the file's calls and package are known. */
+  packageHeads?(tree: Tree, analysis: import("./analysis.js").FileAnalysis): string[];
   /**
    * Members the file's top-level declarations give its facade class that no function states — Kotlin's `val x` /
    * `var x` read through `ClubsKt.getX()` / `setX(…)`. Appended to `FileAnalysis.functions` (marked `synthetic`, so

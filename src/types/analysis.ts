@@ -860,6 +860,12 @@ export interface FileAnalysis {
    */
   facadeClass?: string;
   /**
+   * First names of the dotted paths the file calls through that nothing in the file binds (Kotlin `com` of
+   * `com.example.league.whistle(1)`): such a head is a package, unless a file sharing the caller's scope declares it. Omitted when
+   * there is none, and for a language that does not state it.
+   */
+  packageHeads?: string[];
+  /**
    * The package or namespace the file's declarations belong to, as the
    * language writes it (Scala `package league.clubs`, chained clauses joined;
    * C# `namespace League.Clubs;`). Where imports name packages rather than

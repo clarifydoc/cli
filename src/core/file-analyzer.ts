@@ -737,6 +737,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     if (packageBlocks && packageBlocks.length > 0) analysis.packageBlocks = packageBlocks;
     const localTypes = hooks?.localTypes?.(tree);
     if (localTypes && localTypes.length > 0) analysis.localTypes = localTypes;
+    const packageHeads = hooks?.packageHeads?.(tree, analysis);
+    if (packageHeads && packageHeads.length > 0) analysis.packageHeads = packageHeads;
 
     // Classify calls using import context, language patterns, and variable
     // aliases — and what this file defines itself, so a call into the file's

@@ -6086,6 +6086,8 @@ interface LinkMemos {
   codeContracts?: Map<string, Array<{ file: string; symbol: string; line: number }>>;
   methodLeaves?: Map<string, Array<{ file: string; symbol: string; className: string }>>;
   bindingFilesByDir?: Map<string, FileAnalysis[]>;
+  /** What every declared package holds, and the names a class makes nearer than a package (`packageIndex`). */
+  packageIndex?: PackageIndex;
   globalMembers?: Map<string, Array<{ a: FileAnalysis; g: GlobalMemberDef }>>;
   /** `typeRefFor` per (type, file, sub-project, written type), kept only where the answer did not ask for the namespace scope. */
   typeRef?: Map<string, { typeName: string; typeFile: string } | null>;
@@ -12697,6 +12699,12 @@ function resolveCallToDefinitionBody(
   // only in other namespaces, the receiver is no project class, so no namesake's member is the target.
   if (!def && parts.length === 2 && call.receiverType && !call.receiverQualifier &&
     writtenThroughForeignNamespace(ctx, analysis, sourceSymbol, call, parts[0]!)) return null;
+
+  // `com.example.league.whistle(1)`, `league.Kit(3)`: a member of the package the path names, whatever namesakes are in reach.
+  if (!def && isQualified) {
+    const member = packagePathLeaf(ctx, analysis, sourceSymbol, parts, call, mkLink);
+    if (member) return member;
+  }
 
   // ── Strategy 4: ClassName.method resolution for static/class methods ──
   // For calls like "UserService.find_by_id" — searches all files for the class.
@@ -19487,6 +19495,105 @@ function packagePathMember(ctx: LinkContext, analysis: FileAnalysis, parts: stri
   // as an import of the class (`writtenFromRoot`); one completed from the caller's package stays a guess.
   if (link?.confidence !== "INFERRED" || link.strategy !== "class-name" || owner!.relative || !writtenFromRoot(ctx, analysis, sourceSymbol, parts[0]!)) return link;
   return { ...link, confidence: "EXTRACTED", strategy: "deep-qualified", relation: relationForStrategy("deep-qualified") };
+}
+
+/** The top-level names of one declared package, each with the files that declare it. */
+interface PackageMembers {
+  functions: Map<string, Array<{ a: FileAnalysis; fn: FunctionInfo }>>;
+  classes: Map<string, Array<{ a: FileAnalysis; cls: ClassInfo }>>;
+  /** The values its files share with the whole package (`FileAnalysis.moduleBindings`). */
+  values: Set<string>;
+}
+
+interface PackageIndex {
+  /** By language family and package name. */
+  packages: Map<string, PackageMembers>;
+  /** Family and name of every class member that is a value, and of every class. */
+  memberNames: Set<string>;
+}
+
+/**
+ * A call written through a declared package to what the package itself holds: its top-level function
+ * (`com.example.league.whistle(1)`), or a class constructed through a package of one name (`league.Kit(3)`; a longer path is the
+ * constructor step's). The file says the head is bound by nothing in it (`FileAnalysis.packageHeads`). A value or object the
+ * caller's package or a glob import puts in scope comes before a package, and so does a member of any receiver around the call: an
+ * outer class's or a companion's, or one a lambda is given (`with(game) { league.whistle(1) }`), which the call does not show. So a
+ * head that any class of the project has as a member is left alone. Of several declarations the one that takes the call is meant;
+ * two that do are AMBIGUOUS. Null for a path no file declares.
+ */
+function packagePathLeaf(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, parts: readonly string[], call: CallInfo, mkLink: MkLink): SymbolLink | null {
+  const head = parts[0]!;
+  if (!analysis.packageHeads?.includes(head)) return null;
+  const leaf = parts[parts.length - 1]!;
+  const family = extensionFamily(analysis.filePath);
+  const { packages, memberNames } = packageIndex(ctx);
+  const members = packages.get(`${family}\0${parts.slice(0, -1).join(".")}`);
+  if (!members || memberNames.has(`${family}\0${head}`)) return null;
+  const inScope = [analysis.packageName, ...analysis.imports.filter((i) => i.glob).map((i) => i.source)];
+  if (inScope.some((name) => name && packages.get(`${family}\0${name}`)?.values.has(head))) return null;
+  const inTest = isTestFile(analysis.filePath, analysis.language);
+  const reachable = <T extends { a: FileAnalysis }>(rows: readonly T[] | undefined): T[] => (rows ?? []).filter(({ a }) => inTest || !isTestFile(a.filePath, a.language));
+  const functions = reachable(members.functions.get(leaf)).filter(({ a, fn }) => a === analysis || fn.visibility !== "private");
+  const classes = reachable(members.classes.get(leaf));
+  // The caller's own sub-project answers first.
+  const own = ({ a }: { a: FileAnalysis }): boolean => a.projectId === analysis.projectId;
+  const nearOnly = functions.some(own) || classes.some(own);
+  const nearFunctions = nearOnly ? functions.filter(own) : functions;
+  const nearClasses = nearOnly ? classes.filter(own) : classes;
+  if (nearFunctions.length > 0) {
+    // A class and a function of one name (a factory beside its class): the name does not say which.
+    if (nearClasses.length > 0) return null;
+    const calls = pluginFor(analysis.language as Language)?.calls;
+    const passed = calls ? passedArguments(ctx, analysis, sourceSymbol, call, calls) : null;
+    const count = call.argCountApproximate ? undefined : call.argCount;
+    const takers = nearFunctions.filter(({ a, fn }) => count === undefined || takesCall(ctx, fn, a.filePath, count, passed));
+    const first = takers[0];
+    return first ? mkLink(first.a.filePath, first.fn.name, first.fn.line, takers.length === 1 ? "EXTRACTED" : "AMBIGUOUS", "deep-qualified") : null;
+  }
+  const first = nearClasses[0];
+  if (!first || parts.length > 2) return null;
+  const ctor = ownConstructor(first.cls, first.a.language, true);
+  return mkLink(first.a.filePath, ctor ? `${leaf}.${ctor.name}` : leaf, ctor?.line ?? first.cls.line, nearClasses.length === 1 ? "EXTRACTED" : "AMBIGUOUS", "constructor");
+}
+
+/** Every package a project file declares with its members by name, and the names a class of the project has as a member. */
+function packageIndex(ctx: LinkContext): PackageIndex {
+  if (ctx.memos.packageIndex) return ctx.memos.packageIndex;
+  const packages = new Map<string, PackageMembers>();
+  const memberNames = new Set<string>();
+  const push = <T>(map: Map<string, T[]>, name: string, row: T): void => {
+    const rows = map.get(name);
+    if (rows) rows.push(row);
+    else map.set(name, [row]);
+  };
+  for (const a of ctx.analyses) {
+    const family = extensionFamily(a.filePath);
+    for (const cls of a.classes) {
+      memberNames.add(`${family}\0${cls.name}`);
+      for (const p of cls.properties) memberNames.add(`${family}\0${p.name}`);
+    }
+    if (!a.packageName) continue;
+    const key = `${family}\0${a.packageName}`;
+    const members: PackageMembers = packages.get(key) ?? { functions: new Map(), classes: new Map(), values: new Set() };
+    packages.set(key, members);
+    for (const fn of a.functions) if (!fn.synthetic && !fn.params.some((p) => p.isReceiver)) push(members.functions, fn.name, { a, fn });
+    for (const cls of topLevelClasses(a)) push(members.classes, cls.name, { a, cls });
+    for (const b of a.moduleBindings ?? []) if (b.exported) members.values.add(b.name);
+  }
+  return (ctx.memos.packageIndex = { packages, memberNames });
+}
+
+/** The classes of a file no other class of it encloses (`topLevelClass` for all of them at once), one per name. */
+function topLevelClasses(analysis: FileAnalysis): ClassInfo[] {
+  const seen = new Set<string>();
+  let outer: ClassInfo | undefined;
+  return [...analysis.classes].sort((a, b) => a.line - b.line || b.endLine - a.endLine).filter((cls) => {
+    const nested = !!outer && cls.endLine <= outer.endLine && (outer.line < cls.line || cls.endLine < outer.endLine);
+    if (!outer || cls.endLine > outer.endLine) outer = cls;
+    if (nested || seen.has(cls.name)) return false;
+    seen.add(cls.name);
+    return true;
+  });
 }
 
 /**

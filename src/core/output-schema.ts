@@ -107,6 +107,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   packageVariables: "optional",
   declaredNamespace: "optional",
   facadeClass: "optional",
+  packageHeads: "optional",
   packageName: "optional",
   packageBlocks: "optional",
   localTypes: "optional",
