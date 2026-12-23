@@ -216,6 +216,13 @@ export function argKind(value: TSNode | undefined): string {
     }
     case "postfix_expression": return value.child(1)?.type === "bang" && /^(?:simple_identifier|navigation_expression)$/.test(value.namedChild(0)?.type ?? "") ? argKind(value.namedChild(0)!) : "?";
     case "navigation_expression": return memberChain(value);
+    // `day - 1`: a value and a number written out give the value's own type (`Int`, a `Date` moved by seconds).
+    case "additive_expression":
+    case "multiplicative_expression": {
+      const sides = [value.namedChild(0), value.namedChild(value.namedChildCount - 1)];
+      const valued = sides.filter((s) => !/^(?:integer|real)_literal$/.test(s?.type ?? ""));
+      return valued.length === 1 && /^(?:simple_identifier|navigation_expression)$/.test(valued[0]?.type ?? "") ? argKind(valued[0]!) : "?";
+    }
     case "lambda_literal": return closureKind(value);
     case "as_expression": {
       const type = value.namedChild(value.namedChildCount - 1);

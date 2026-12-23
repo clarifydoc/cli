@@ -2361,8 +2361,10 @@ export interface LanguagePluginManifest {
    * A `self.<constructor>(…)` call inside an initializer hands the construction to another initializer of the type
    * (Swift `self.init(…)`), where elsewhere it re-runs a method like any call (Lua `self:init()`): the linker never
    * links such a call to the initializer that writes it unless the labels it writes are exactly that initializer's own.
+   * Any other call tied between overloads, one of them the function that writes it, rests on another of them: an
+   * overload forwards to a sibling far more often than it recurses. The tie stands, and a call one overload takes keeps it.
    */
-  initializerDelegation?: boolean;
+  overloadsDelegate?: boolean;
   /**
    * Generic types an `await` unwraps to their first type argument — what a
    * local initialized by `await repo.FindAsync(id)` holds when `FindAsync`

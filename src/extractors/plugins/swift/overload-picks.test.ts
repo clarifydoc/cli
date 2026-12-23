@@ -59,6 +59,7 @@ final class Garage {
     ["a construction", "garage.find(plate: Car())", 6],
     ["a conversion", "garage.find(plate: String(bay))", 5],
     ["a cast", "garage.find(plate: any as! Car)", 6],
+    ["a value and a number", "garage.find(plate: 2 * bay)", 4],
   ])("takes the one of the argument's kind: %s", async (_what, body, line) => {
     expect(picks(await garage(body), "garage.find", "Mechanic.run")).toEqual([`Garage.find@${line} INFERRED`]);
   });
@@ -66,6 +67,8 @@ final class Garage {
   it("ties where a nearer name hides the typed one, and where nothing types the argument", async () => {
     const tie = (l: string[]) => l.map((x) => x.replace(/^.* /, ""));
     expect(tie(picks(await garage("if let car = pick() { garage.find(plate: car) }"), "garage.find", "Mechanic.run"))).toEqual(["AMBIGUOUS/4"]);
+    expect(tie(picks(await garage("garage.find(plate: bay - seat)"), "garage.find", "Mechanic.run"))).toEqual(["AMBIGUOUS/4"]);
+    expect(tie(picks(await garage("if let bay = pick() { garage.find(plate: bay - 1) }"), "garage.find", "Mechanic.run"))).toEqual(["AMBIGUOUS/4"]);
     expect(tie(picks(await garage("garage.find(plate: any.plate)"), "garage.find", "Mechanic.run"))).toEqual(["AMBIGUOUS/4"]);
   });
 
@@ -607,5 +610,44 @@ describe("a Swift function value passed to overloads that take a function", () =
     expect(picks(a, "save", "League.open")).toEqual(["League.save@2 EXTRACTED"]);
     expect(picks(a, "self.save", "League.open")).toEqual(["League.save@2 EXTRACTED"]);
     expect(picks(a, "save", "League.close")).toEqual([expect.stringMatching(/AMBIGUOUS\/2$/)]);
+  });
+});
+
+describe("a Swift call written in an overload of its own name (real-repo FP)", () => {
+  /** What `League.play` calls under `callName` when `body` stands in the overload on line 2, `more` holding the others from line 4. */
+  const inside = async (first: string, body: string, more: string[], callName = "play") =>
+    picks(await analyze({ "League.swift": `final class League {\n    ${first} {\n        ${body}\n    }\n${more.map((o) => `    ${o} {}`).join("\n")}\n}\n` }), callName, "League.play");
+
+  it("rests on another overload while the arguments tie it with its own, the first of them", async () => {
+    for (const call of ["play(pick())", "self.play(pick())"]) {
+      const src = `final class League {\n    func play(_ name: String) {}\n    func play(_ car: Car) {}\n    func play(_ day: Int) { ${call} }\n}\n`;
+      expect(picks(await analyze({ "League.swift": src }), call.replace(/\(.*/, ""), "League.play"), call).toEqual(["League.play@2 AMBIGUOUS/3"]);
+    }
+    expect(await inside("func play(_ day: Int)", "play(pick())", ["func play(_ name: String)"])).toEqual(["League.play@5 AMBIGUOUS/2"]);
+    // The last overload, which a call rests on until its arguments are read, takes another label: the link rests anew.
+    expect(await inside("func play(_ day: Int)", "play(pick())", ["func play(_ name: String)", "func play(at bay: Int)"])).toEqual(["League.play@5 AMBIGUOUS/2"]);
+  });
+
+  it("rests on the overload that declares a function where it passes a closure, never on a library's type", async () => {
+    const src = (last: string) => `final class League {\n    func play(_ goal: Encodable) { play { kick() } }\n    func play(_ goal: Any) { play { kick() } }\n${last}    func play(_ goal: () throws -> Goal) {}\n    func play(_ goal: Whistling) {}\n}\n`;
+    expect(picks(await analyze({ "League.swift": src("") }), "play", "League.play")).toEqual(["League.play@4 AMBIGUOUS/4"]);
+    expect(picks(await analyze({ "League.swift": src("    func play<T>(_ goal: (T) -> Void) {}\n") }), "play", "League.play")).toEqual(["League.play@4 AMBIGUOUS/5"]);
+  });
+
+  it("rests neither of two overloads that forward on itself", async () => {
+    const src = "final class League {\n    func play(_ name: String) {}\n    func play(_ car: Car) { play(pick()) }\n    func play(_ day: Int) { play(pick()) }\n}\n";
+    expect(picks(await analyze({ "League.swift": src }), "play", "League.play")).toEqual(["League.play@4 AMBIGUOUS/3", "League.play@2 AMBIGUOUS/3"]);
+  });
+
+  it.each([
+    ["the arguments name it", "func play(_ day: Int)", "play(4)", ["func play(_ name: String)"]],
+    ["a value less one names it", "func play(_ day: Int)", "play(day - 1)", ["func play(_ name: String)", "func play(_ share: Double)"]],
+    ["the labels name it", "func play(day: Int, late: Bool = false)", "play(day: pick())", ["func play(name: String)"]],
+    ["it leaves a default no other overload has", "func play(_ day: Int, _ late: Bool = false)", "play(pick())", ["func play(_ name: String, at bay: Int)"]],
+    ["its own trailing closure names it", "func play(after day: Int, _ done: @escaping () -> Void)", "play(after: 1) { whistle() }", ["func play(after day: Int)"]],
+    ["it is the only one", "func play(_ day: Int)", "play(pick())", []],
+    ["the namesake is another count's", "func play(_ day: Int)", "play(day - 1)", ["func play(_ day: Int, _ name: String)"]],
+  ])("keeps its own overload where %s", async (_what, first, body, more) => {
+    expect(await inside(first, body, more)).toEqual([expect.stringMatching(/^League\.play@2 (INFERRED|EXTRACTED)$/)]);
   });
 });

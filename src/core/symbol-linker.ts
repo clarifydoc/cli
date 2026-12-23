@@ -968,7 +968,7 @@ export function buildSymbolLinks(
   };
   /**
    * `self.init(…)` written in the very initializer it would reach, where the language reads such a call as handing the
-   * construction to another initializer (`initializerDelegation`, Swift): unless the labels it writes are exactly that
+   * construction to another initializer (`overloadsDelegate`, Swift): unless the labels it writes are exactly that
    * initializer's own and no other's (a recursion, as written), the call is another initializer's (a library type's memberwise one
    * where the project only extends the type). Elsewhere `self:init()` re-runs a method like any other call.
    */
@@ -981,7 +981,7 @@ export function buildSymbolLinks(
     const cut = target.lastIndexOf(".");
     if (cut <= 0 || target.slice(cut + 1) !== name) return false;
     const manifest = manifestFor(ctx.languageOf.get(link.sourceFile) as Language);
-    if (!manifest?.initializerDelegation) return false;
+    if (!manifest?.overloadsDelegate) return false;
     const cls = ctx.classAt.get(memberKey(link.targetFile, target.slice(0, cut)));
     // By name and line: a class written on one line declares every member there.
     const own = cls?.methods.find((m) => m.name === name && m.line === link.targetLine);
@@ -2649,10 +2649,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /**
    * What the arguments chose: a body, a tie among several, or `none` (every overload the class holds misfits a value argument
    * and a library's may be the one called). `unconfirmed`: the class reaches a library supertype and no argument's kind
-   * confirms the chosen overloads (`unconfirmedBy`), so a library overload of the name may be the one called.
+   * confirms the chosen overloads (`unconfirmedBy`), so a library overload of the name may be the one called. `closest`:
+   * the lines of a tie that declare a function type where the call passes a closure, the others a type nothing declares.
    */
   /** `classOnly`: a construction whose one constructor of the count an argument misfits reaches the class, no constructor read here. */
-  type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | { classOnly: true; ctorLine: number } | undefined;
+  type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true; closest?: number[] } | { none: true } | { classOnly: true; ctorLine: number } | undefined;
   type Site = { call: CallInfo; /** Where the calls it stands for start on the line. */ columns: Array<number | undefined>; /** The caller, with the locals the call sees. */ fn: FunctionInfo; /** With every local of its own, where a block hides some from the call. */ whole?: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
   /** The site of each counted call row (filled with `sitesOf`): calls of one function that pass alike share one. */
@@ -3597,7 +3598,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // The class's one constructor of the count, which an argument of a class kind misfits: the link stays on the class.
       if (ranksLone) return possible.length > 0 || !classArgumentMisfit(fits[0]!, kinds, passed(fits[0]!)) ? { line: fits[0]!.line } : { classOnly: true, ctorLine: fits[0]!.line };
       const family = possible.length > 0 ? possible : fits;
-      const choice = tiedExactly(family, fits[0]!.ranked);
+      const tie = tiedExactly(family, fits[0]!.ranked);
+      const takesClosure = (o: Overload): boolean => {
+        const { params } = compared(o);
+        return kinds.every((k, a) => {
+          const type = k.startsWith("->") ? params[a]?.type : undefined;
+          return !k.startsWith("->") || (!!type && (/^->./.test(typeKey(type)) || refusesClosure(o, k, type, true) === false));
+        });
+      };
+      const closest = tie && "tie" in tie && closureTyped && calls?.closureFitsFunctionalTypes === "functions" ? family.filter((o) => tie.lines.includes(o.line) && takesClosure(o)).map((o) => o.line) : [];
+      const choice = closest.length > 0 ? { ...(tie as { tie: number; lines: number[] }), closest } : tie;
       return choice && library && family.every((o) => unconfirmedBy(o, kinds, site.call.argKinds)) ? { ...choice, unconfirmed: true } : choice;
     }
     return tiedExactly(fits, fits[0]?.ranked);
@@ -4262,19 +4272,23 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           return;
         }
         // A reference tied with the overload written around it (`clubs.map(this::toDto)` inside `toDto(List)`) hands the
-        // elements on to a sibling far more often than to itself: it rests on one, the tie stands.
-        const around = referencesAt(link).map((s) => s.fn.line);
-        if (!scoped && link.sourceFile === link.targetFile && link.sourceSymbol === link.targetSymbol && around.includes(link.targetLine)) {
-          const others = held.filter((l) => !around.includes(l));
-          if (others.length > 0) link.targetLine = Math.min(...others);
-        }
+        // elements on to a sibling far more often than to itself: it rests on one, the tie stands. So does a call where the
+        // language's overloads forward to each other (`overloadsDelegate`).
+        const forwards = !!manifestFor(ctx?.languageOf.get(link.sourceFile) as Language)?.overloadsDelegate;
+        const inOwn = !scoped && link.sourceFile === link.targetFile && link.sourceSymbol === link.targetSymbol;
+        const around = inOwn ? [...referencesAt(link), ...(forwards ? sitesOfLink(link) : [])].map((s) => s.fn.line) : [];
+        const others = held.filter((l) => !around.includes(l));
+        const apart = others.length > 0 ? others : held;
+        // A closure rests on a function type sooner than on a type nothing declares (`Any`, a library's).
+        const closest = apart.filter((l) => choice.closest?.includes(l));
+        const rests = closest.length > 0 ? closest : apart;
         // Resting anew, a tie keeps to a body of the group's own file where it holds one: a prototype's (`defined`) is elsewhere,
         // and one of no body (`bodyless`) holds none to rest on.
-        if (!scoped && !held.includes(link.targetLine)) {
+        if (!scoped && !rests.includes(link.targetLine)) {
           const part = chosenWhole.get(link)?.part;
-          const inPart = part === undefined ? [] : held.filter((l) => list!.some((o) => o.line === l && o.defined?.file === part));
-          const bodies = inPart.length > 0 ? inPart : held.filter((l) => !list!.some((o) => o.line === l && o.defined));
-          link.targetLine = Math.min(...(bodies.length > 0 ? bodies : held));
+          const inPart = part === undefined ? [] : rests.filter((l) => list!.some((o) => o.line === l && o.defined?.file === part));
+          const bodies = inPart.length > 0 ? inPart : rests.filter((l) => !list!.some((o) => o.line === l && o.defined));
+          link.targetLine = Math.min(...(bodies.length > 0 ? bodies : rests));
         }
         if (lines.length === 1) delete link.overloadsFit;
         else {
