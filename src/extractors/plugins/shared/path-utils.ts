@@ -75,7 +75,12 @@ export function stripAngleGroups(s: string): string {
  */
 export function relativeModulePath(spec: string): string {
   // A bundler's query or fragment (`./pitch.js?raw`, `./icon.svg?url#a`) is no part of the file's name.
-  if (spec.startsWith(".")) spec = spec.replace(/[?#][^/]*$/, "");
+  // Searched from the last `/` on: a pattern anchored at the end would be retried from every `#` of a long run of them.
+  if (spec.startsWith(".")) {
+    const name = spec.lastIndexOf("/") + 1;
+    const cut = spec.slice(name).search(/[?#]/);
+    if (cut >= 0) spec = spec.slice(0, name + cut);
+  }
   const m = /^(\.+)([A-Za-z_][\w.]*)?$/.exec(spec);
   if (!m) return spec;
   const ups = m[1]!.length - 1;

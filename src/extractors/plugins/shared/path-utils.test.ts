@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeRegex, stripAngleGroups, trimTrailingSlashes } from "./path-utils.js";
+import { escapeRegex, stripAngleGroups, trimTrailingSlashes, relativeModulePath } from "./path-utils.js";
 import { asDoubleQuotedLiteral } from "./sql-string-sources.js";
 
 describe("escapeRegex", () => {
@@ -34,5 +34,26 @@ describe("asDoubleQuotedLiteral", () => {
     expect(asDoubleQuotedLiteral(String.raw`SELECT "x" FROM t WHERE p = '\'`)).toBe(String.raw`"SELECT \"x\" FROM t WHERE p = '\\'"`);
     const literal = /^"((?:[^"\\]|\\.)*)"$/;
     expect(literal.test(asDoubleQuotedLiteral(String.raw`a\"b`))).toBe(true);
+  });
+});
+
+describe("relativeModulePath: a bundler's query or fragment", () => {
+  it("is no part of the file's name", () => {
+    expect(relativeModulePath("./pitch.js?raw")).toBe("./pitch.js");
+    expect(relativeModulePath("./crest.svg?url#a")).toBe("./crest.svg");
+    expect(relativeModulePath("../kit/#home")).toBe("../kit/");
+    expect(relativeModulePath("./a?b/c#d")).toBe("./a?b/c");
+  });
+
+  it("is left alone in a folder's name and in a package's", () => {
+    expect(relativeModulePath("./c#/club")).toBe("./c#/club");
+    expect(relativeModulePath("league#club")).toBe("league#club");
+  });
+
+  it("is looked for once, also in a long run of the characters that start one", () => {
+    const spec = `./${"#".repeat(200_000)}/club`;
+    const start = performance.now();
+    expect(relativeModulePath(spec)).toBe(spec);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
