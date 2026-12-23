@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildSymbolLinks } from "./symbol-linker.js";
-import { implementingOverloads, statesParametersOf } from "./fanout-overloads.js";
+import { implementingOverloads, mayBeDefaultOf, statesParametersOf } from "./fanout-overloads.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo } from "../types/analysis.js";
 
 /**
@@ -361,6 +361,26 @@ describe("a body states the parameters of a requirement (statesParametersOf)", (
     const iface = file("league/Store.java", [cls("Store", { kind: "interface", methods: [method("save", 3, ["Goal"]), method("save", 4, ["Card"])] })]);
     const impl = file("league/SeatStore.java", [cls("SeatStore", { implements: ["Store"], methods: [method("save", 10, ["Seat"])] })]);
     expect(fanout([iface, impl])).toEqual(["Store.save:3 -> SeatStore.save:10"]);
+  });
+});
+
+describe("a body in another part of the type may be a requirement's default (mayBeDefaultOf)", () => {
+  const key = (t: string): string => (/^\((.*)\) -> /.exec(t) ? `->${/^\(\s*\)/.test(t) ? 0 : 1}` : t);
+  it("takes the requirement's count, its labels where they bind, and no function type of another number of parameters", () => {
+    const wash = method("wash", 1, ["Car", "() -> Void"]);
+    expect(mayBeDefaultOf(wash, method("wash", 5, ["Car", "() -> Void"]), key)).toBe(true);
+    expect(mayBeDefaultOf(wash, method("wash", 5, ["Car", "(T) -> Void"]), key)).toBe(false);
+    // Any other type may be the same one spelled in two ways, as may one nothing keys.
+    expect(mayBeDefaultOf(wash, method("wash", 5, ["Vehicle", "Finish"]), key)).toBe(true);
+    expect(mayBeDefaultOf(wash, method("wash", 5, ["Car", "(T) -> Void"]), undefined)).toBe(true);
+    expect(mayBeDefaultOf(wash, method("wash", 5, ["Car"]), key)).toBe(false);
+    const rinse = method("rinse", 1, ["int", "() -> Void"]);
+    expect(mayBeDefaultOf(rinse, method("rinse", 5, ["string", "() -> Void"]), key)).toBe(false);
+    expect(mayBeDefaultOf(rinse, method("rinse", 5, ["Seats", "() -> Void"]), key)).toBe(true);
+    const on = { ...method("park", 1, ["Bay"]), params: [{ ...param("Bay"), argumentLabel: "on" }] };
+    const near = { ...method("park", 5, ["Bay"]), params: [{ ...param("Bay"), argumentLabel: "near" }] };
+    expect(mayBeDefaultOf(on, near, key, true)).toBe(false);
+    expect(mayBeDefaultOf(on, near, key)).toBe(true);
   });
 });
 

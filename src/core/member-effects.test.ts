@@ -4,7 +4,9 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
-import type { ProjectAnalysis, ThrownTypeRow } from "../types/analysis.js";
+import { addTransitiveThrows } from "./member-effects.js";
+import { scanFiles } from "./scan-testkit.js";
+import type { ProjectAnalysis, SymbolLink, ThrownTypeRow } from "../types/analysis.js";
 
 /** Direct throws only — transitive rows are asserted separately. */
 function directThrown(summary: ProjectAnalysis): ThrownTypeRow[] {
@@ -1495,6 +1497,48 @@ describe("member effects, transitive throws", () => {
     expect(via).toContain("Club.close ClubClosed");
     expect(via.some((r) => r.startsWith("Club.decoy"))).toBe(false);
     expect(via.some((r) => r.startsWith("Other."))).toBe(false);
+  });
+
+  it("tells the function each caller hands over by the parameter the helper calls, and a helper's own table reaches every caller", async () => {
+    const scan = await scanFiles({
+      "src/garage.ts": [
+        "export class CarStolen extends Error {}",
+        "export class TankEmpty extends Error {}",
+        "function check(): void { throw new CarStolen(); }",
+        "function refuel(): void { throw new TankEmpty(); }",
+        "function run(task: () => void): void {",
+        "  task();",
+        "}",
+        "export function open(): void { run(check); }",
+        "export function close(): void { run(refuel); }",
+        "function pick(name: string): void {",
+        "  const jobs: Record<string, () => void> = { check: check, refuel: refuel };",
+        "  jobs[name]();",
+        "}",
+        "export function serve(name: string): void { pick(name); }",
+      ].join("\n"),
+    });
+    await scan.done();
+    const of = (fn: string): string[] => (scan.summary.thrownTypes ?? []).filter((t) => t.transitive && t.function === fn).map((t) => t.type).sort();
+    expect(of("run")).toEqual(["CarStolen", "TankEmpty"]);
+    expect(of("open")).toEqual(["CarStolen"]);
+    expect(of("close")).toEqual(["TankEmpty"]);
+    expect(of("pick")).toEqual(["CarStolen", "TankEmpty"]);
+    expect(of("serve")).toEqual(["CarStolen", "TankEmpty"]);
+  });
+
+  it("what one of several functions a parameter may be throws reaches the caller that names it, never the others (real-repo FP)", () => {
+    const link = (source: string, sourceLine: number, target: string, targetLine: number): SymbolLink =>
+      ({ sourceFile: "garage.ts", sourceSymbol: source, sourceLine, callName: target, targetFile: "garage.ts", targetSymbol: target, targetLine, confidence: "INFERRED", relation: "calls" });
+    const held = (target: string, targetLine: number): SymbolLink => ({ ...link("run", 30, target, targetLine), callName: "task", strategy: "value-flow" });
+    const via = (...links: SymbolLink[]): string[] =>
+      addTransitiveThrows([{ type: "CarStolen", function: "check", file: "garage.ts", line: 50 }], [link("open", 1, "run", 30), ...links], () => new Set(["task"])).filter((t) => t.transitive).map((t) => `${t.function}:${t.line}`);
+    expect(via(held("check", 50))).toEqual(["open:1", "run:30"]);
+    expect(via(held("check", 50), held("wash", 60))).toEqual(["run:30"]);
+    expect(via(held("check", 50), held("wash", 60), link("run", 31, "check", 50))).toEqual(["open:1", "run:30"]);
+    expect(via(held("check", 50), held("wash", 60), { ...link("open", 2, "check", 50), relation: "passes" })).toEqual(["open:1", "run:30"]);
+    const ofTable = (target: string, targetLine: number): SymbolLink => ({ ...held(target, targetLine), callName: "jobs[name]" });
+    expect(via(ofTable("check", 50), ofTable("wash", 60))).toEqual(["open:1", "run:30"]);
   });
 });
 

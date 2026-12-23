@@ -94,7 +94,7 @@ import { buildSymbolLinks, type AttributeWriteSite } from "./symbol-linker.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
-import { addTransitiveThrows, joinMemberEffects } from "./member-effects.js";
+import { addTransitiveThrows, heldName, joinMemberEffects } from "./member-effects.js";
 import { joinAttributeWrites } from "./attribute-writes.js";
 import { applyHttpClientBases } from "./http-client-bases.js";
 import { aggregateComplexity } from "./complexity-analyzer.js";
@@ -2015,14 +2015,19 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const effectFiles = (f: string): boolean => !isUnauthored(f) && !isTestFile(f, effectLanguages.get(f));
   const memberEffects = joinMemberEffects(allAnalyses, effectFiles, rowLines);
   if (memberEffects.thrownTypes.length > 0) {
-    // The functions a transitive throw may be listed on: those of the files the direct rows come from, as they name them.
-    const effectFunctions = new Set<string>();
+    // The functions a transitive throw may be listed on: those of the files the direct rows come from, as they name them, each with its
+    // parameters' names (of every overload).
+    const effectFunctions = new Map<string, Set<string>>();
+    const addFunction = (key: string, params: readonly { name: string }[]): void => {
+      const names = effectFunctions.get(key) ?? (effectFunctions.set(key, new Set()), effectFunctions.get(key)!);
+      for (const p of params) names.add(heldName(p.name));
+    };
     for (const a of allAnalyses) {
       if (!effectFiles(a.filePath)) continue;
-      for (const fn of a.functions) effectFunctions.add(`${a.filePath}\0${fn.name}`);
-      for (const cls of a.classes) for (const m of cls.methods) effectFunctions.add(`${a.filePath}\0${cls.name}.${m.name}`);
+      for (const fn of a.functions) addFunction(`${a.filePath}\0${fn.name}`, fn.params);
+      for (const cls of a.classes) for (const m of cls.methods) addFunction(`${a.filePath}\0${cls.name}.${m.name}`, m.params);
     }
-    memberEffects.thrownTypes = addTransitiveThrows(memberEffects.thrownTypes, symbolLinks, (file, symbol) => effectFunctions.has(`${file}\0${symbol}`));
+    memberEffects.thrownTypes = addTransitiveThrows(memberEffects.thrownTypes, symbolLinks, (file, symbol) => effectFunctions.get(`${file}\0${symbol}`));
   }
 
   // Non-code files the code opens by a literal path.

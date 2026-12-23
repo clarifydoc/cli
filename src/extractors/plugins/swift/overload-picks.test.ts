@@ -609,6 +609,28 @@ describe("a Swift function value passed to overloads that take a function", () =
     const a = await analyze({ "League.swift": src });
     expect(picks(a, "save", "League.open")).toEqual(["League.save@2 EXTRACTED"]);
     expect(picks(a, "self.save", "League.open")).toEqual(["League.save@2 EXTRACTED"]);
+    // `{ }` fills `(T) -> Void` with a `T` of `Void` too: the overload that writes `() -> Void` is called before it.
+    expect(picks(a, "save", "League.close")).toEqual(["League.save@2 EXTRACTED"]);
+  });
+
+  it("an empty closure's call is the overload written `() -> Void`, not the one a type parameter would fill", async () => {
+    const picksOf = async (overloads: string[], call: string) => picks(await analyze({ "League.swift": `final class League {\n${overloads.map((o) => `    ${o} {}\n`).join("")}    func close() { ${call} }\n}\n` }), "save", "League.close");
+    const generic = "func save<T>(_ day: Int, done: ((T) -> Void)?)";
+    expect(await picksOf([generic, "func save(_ day: Int, done: @escaping (() -> Void))"], "save(pick()) { whistle() }")).toEqual(["League.save@3 EXTRACTED"]);
+    expect(await picksOf([generic, "func save(_ day: Int, done: (() -> ())?)"], "save(pick()) { whistle() }")).toEqual(["League.save@3 EXTRACTED"]);
+    // `$0` is a value handed on; a result the body may not give, or another argument the two type apart, leaves the tie.
+    expect(await picksOf([generic, "func save(_ day: Int, done: (() -> Void)?)"], "save(pick()) { note($0) }")).toEqual(["League.save@2 EXTRACTED"]);
+    expect(await picksOf([generic, "func save(_ day: Int, done: () -> Int)"], "save(pick()) { whistle() }")).toEqual([expect.stringMatching(/AMBIGUOUS\/2$/)]);
+    expect(await picksOf([generic, "func save(_ club: Club, done: () -> Void)"], "save(pick()) { whistle() }")).toEqual([expect.stringMatching(/AMBIGUOUS\/2$/)]);
+  });
+
+  it.each([
+    ["awaits", "(T) async -> Void", "() -> Void", "{ await load() }"],
+    ["may await", "(T) -> Void", "() async -> Void", "{ whistle() }"],
+    ["returns a value", "(T) -> U", "() -> Void", "{ return shirt() }"],
+    ["hands a `try` to what may evaluate it", "(T) throws -> Void", "() -> Void", "{ checkCalm(try kick()) }"],
+  ])("a closure whose body may fill the type parameter's function only leaves the tie: one that %s", async (_what, open, written, closure) => {
+    const a = await analyze({ "League.swift": `final class League {\n    func save<T, U>(_ done: @escaping ${open}) {}\n    func save(_ done: @escaping ${written}) {}\n    func close() { save ${closure} }\n}\n` });
     expect(picks(a, "save", "League.close")).toEqual([expect.stringMatching(/AMBIGUOUS\/2$/)]);
   });
 });

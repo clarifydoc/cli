@@ -16,22 +16,30 @@ describe("overloadsFitting", () => {
   });
 
   it("binds the pick alone when the others differ in parameter types: substitute(kickoff, 3)", () => {
-    expect(overloadsFitting(group, {}, first).map((d) => d.line)).toEqual([1]);
+    expect(overloadsFitting(group, {}, [first]).map((d) => d.line)).toEqual([1]);
   });
 
   it("drops a pick the call's labels do not fit", () => {
     // labels that do not bind (keyword arguments): any order, a positional argument ahead of them
-    expect(overloadsFitting(group, { labels: ["n"] }, third).map((d) => d.line)).toEqual([1, 5]);
+    expect(overloadsFitting(group, { labels: ["n"] }, [third]).map((d) => d.line)).toEqual([1, 5]);
     // labels that bind: `cb` before `n` is required and unnamed, so only the definition naming `n` first fits
-    expect(overloadsFitting(group, { labels: ["n"], bound: true }, third).map((d) => d.line)).toEqual([5]);
+    expect(overloadsFitting(group, { labels: ["n"], bound: true }, [third]).map((d) => d.line)).toEqual([5]);
   });
 
-  it("adds the twins of the pick with the same parameter types, and every fitting one for a requirement", () => {
+  it("adds the twins of the pick with the same parameter types, and the defaults a requirement may run", () => {
     const twin = def(20, [["cb", "Whistle"], ["n", "int"]]);
-    expect(overloadsFitting([first, second, twin], {}, first).map((d) => d.line)).toEqual([1, 20]);
-    const requirement = def(30, [["cb", "(Car) -> Void"]], { requirement: true });
+    expect(overloadsFitting([first, second, twin], {}, [first]).map((d) => d.line)).toEqual([1, 20]);
+    const requirement = def(30, [["cb", "(Car) -> Void"]], { mayRun: (other) => other.line === 40 });
     const body = def(40, [["cb", "(Car) throws -> T"]]);
-    expect(overloadsFitting([requirement, body], {}, requirement).map((d) => d.line)).toEqual([30, 40]);
+    const other = def(50, [["cb", "() -> Void"]]);
+    expect(overloadsFitting([requirement, body, other], {}, [requirement]).map((d) => d.line)).toEqual([30, 40]);
+    expect(overloadsFitting([requirement, body, other], {}, [body]).map((d) => d.line)).toEqual([40]);
+  });
+
+  it("binds the overloads a tie left, and of them the ones the call's labels fit", () => {
+    expect(overloadsFitting(group, {}, [first, third]).map((d) => d.line)).toEqual([1, 9]);
+    expect(overloadsFitting(group, { labels: ["n"] }, [first, third]).map((d) => d.line)).toEqual([1]);
+    expect(overloadsFitting(group, { labels: ["n"] }, [third]).map((d) => d.line)).toEqual([1, 5]);
   });
 });
 
@@ -65,7 +73,7 @@ describe("labels in order", () => {
     const home = labelled(7, [["home"], ["away"]]);
     const kept = labelled(8, [["n"], ["first"]]);
     expect(overloadsFitting([home], { labels: ["away", "home"] }).map((d) => d.line)).toEqual([7]);
-    expect(overloadsFitting([kept], { labels: ["first"] }, kept).map((d) => d.line)).toEqual([8]);
+    expect(overloadsFitting([kept], { labels: ["first"] }, [kept]).map((d) => d.line)).toEqual([8]);
     expect(overloadsFitting([home], { labels: ["away", "home"], bound: true })).toEqual([]);
   });
 

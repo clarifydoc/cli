@@ -18,8 +18,8 @@ export interface FitDef {
   variadic?: boolean;
   min?: number;
   max?: number;
-  /** A declaration other definitions implement (a protocol requirement): it fits whatever they fit. */
-  requirement?: boolean;
+  /** On a declaration without a body of its own (a protocol requirement): whether a call that picks it may run `other`, a default written for it. */
+  mayRun?(other: FitDef): boolean;
 }
 
 /**
@@ -191,14 +191,17 @@ export function overloadsLabelsFit<D extends FitDef>(group: readonly D[], call: 
 
 /**
  * The definitions of `group` whose parameters accept the call (its count where stated, each label it writes).
- * With `picked` (the definition the arguments' kinds chose): the pick joins the result only when it accepts the call; then
- * so does every definition that cannot be told from it — the same parameter types (the twins of one name under `#ifdef`),
- * or any accepting definition when the pick is a requirement others implement. A pick that does not accept the call is
- * dropped. Empty when none fits: a caller reads the whole group then (the reading that merges them).
+ * With `picked` (the definitions the arguments' kinds left: one, or several of a tie): a pick joins the result only when it
+ * accepts the call; then so does every definition that cannot be told from it — the same parameter types (the twins of one
+ * name under `#ifdef`), or a default the pick is the requirement of (`FitDef.mayRun`). A pick that does not accept the call
+ * is dropped, and where none does the call's labels alone choose. Empty when none fits: a caller reads the whole group then
+ * (the reading that merges them).
  */
-export function overloadsFitting<D extends FitDef>(group: readonly D[], call: FitCall, picked?: D): D[] {
+export function overloadsFitting<D extends FitDef>(group: readonly D[], call: FitCall, picked: readonly D[] = []): D[] {
   const fit = group.filter((d) => accepts(d, call));
-  if (!picked || !fit.includes(picked)) return fit;
-  const signature = typeSignature(picked);
-  return fit.filter((d) => d === picked || picked.requirement || (signature !== null && typeSignature(d) === signature));
+  const picks = picked.filter((d) => fit.includes(d));
+  if (picks.length === 0) return fit;
+  const signatures = new Set(picks.map(typeSignature));
+  signatures.delete(null);
+  return fit.filter((d) => picks.includes(d) || picks.some((p) => p.mayRun?.(d)) || signatures.has(typeSignature(d)));
 }

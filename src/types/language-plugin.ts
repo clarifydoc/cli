@@ -1646,6 +1646,12 @@ export interface CallExtractionHooks {
    * type parameters of the overload's function and class and the project's aliases of a tuple: Swift's `{ a, b in … }` fills a `((Club, Int)) -> Void`).
    */
   refusesArgument?(kind: string, paramType: string, openNames?: ReadonlySet<string>): boolean | undefined;
+  /**
+   * Of two overloads a `{ }` ties, one that writes a function of no parameters (`() -> Void`) and one it fills only by a type
+   * parameter standing for `Void` (`(T) -> Void`): whether the first is called whatever the closures' bodies do. `written` and
+   * `open` are the types the two write for the call's closure arguments, in order. Unset: the tie stands.
+   */
+  emptyClosurePicks?(written: readonly string[], open: readonly string[]): boolean;
 }
 
 /**

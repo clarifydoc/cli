@@ -52,3 +52,114 @@ describe("value-flow: overloads of a callee keep their own formals", () => {
     ].sort());
   });
 });
+
+/** The value-flow links of a project of the given files, as `source@line -> target`. */
+async function flowsOf(files: Readonly<Record<string, string>>): Promise<{ flows: string[]; calls: string[] }> {
+  const dir = await mkdtemp(join(tmpdir(), "clarifydoc-closures-"));
+  try {
+    const root = join(dir, "league");
+    await mkdir(root, { recursive: true });
+    for (const [name, text] of Object.entries(files)) await writeFile(join(root, name), text);
+    await analyze({ projectRoot: root, outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
+    const links = (await loadReportSummary(join(dir, "out"))).symbolLinks ?? [];
+    return {
+      flows: links.filter((l) => l.strategy === "value-flow").map((l) => `${l.sourceLine} ${l.callName} -> ${l.targetSymbol}`).sort(),
+      calls: links.filter((l) => /\bwash$/.test(l.callName)).map((l) => `${l.sourceSymbol.replace(/\(.*$/, "")}@${l.sourceLine} -> ${l.targetLine}${l.overloadsFit ? ` (${l.overloadsFit} fit)` : ""}`).sort(),
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+describe("value-flow: a closure reaches only the overloads whose function type takes it", () => {
+  it("a protocol's requirement and its extension's generic overloads keep their callers' completions apart (real-repo FP)", async () => {
+    const { flows, calls } = await flowsOf({
+      "Bay.swift": [
+        "import Foundation",
+        "",
+        "public protocol Bay {",
+        "    func wash(_ block: @escaping (Car) -> Void, completion: (() -> Void)?, on queue: DispatchQueue)",
+        "}",
+        "",
+        "public extension Bay {",
+        "    func wash<T>(_ block: @escaping (Car) -> T, completion: ((T) -> Void)?, on queue: DispatchQueue) {",
+        "        wash(block, completion: { (result: Result<T, Error>) in",
+        "            completion?(try! result.get())",
+        "        }, on: queue)",
+        "    }",
+        "    func wash<T>(_ block: @escaping (Car) throws -> T, completion: ((Result<T, Error>) -> Void)?, on queue: DispatchQueue) {",
+        "        var result: Result<T, Error>?",
+        "        wash({ car in result = Result(catching: { try block(car) }) }, completion: {",
+        "            guard let result else { return }",
+        "            completion?(result)",
+        "        }, on: queue)",
+        "    }",
+        "}",
+        "public class Car {}",
+        "",
+      ].join("\n"),
+      "Garage.swift": [
+        "import Foundation",
+        "",
+        "public class Garage {",
+        "    let bay: Bay",
+        "    init(bay: Bay) { self.bay = bay }",
+        "    func close() {",
+        "        bay.wash({ car in self.scrub(car) }, completion: { self.sweep() }, on: .main)",
+        "    }",
+        "    func leave(done: @escaping () -> Void) {",
+        "        bay.wash({ car in self.scrub(car) }, completion: done, on: .main)",
+        "    }",
+        "    func lock() { leave(done: { self.bolt() }) }",
+        "    func size() {",
+        "        bay.wash({ car in self.measure(car) }, completion: { size in self.note(size) }, on: .main)",
+        "    }",
+        "    func check() {",
+        "        bay.wash({ car in try self.inspect(car) }, completion: { result in self.report(result) }, on: .main)",
+        "    }",
+        "    func scrub(_ car: Car) {}",
+        "    func sweep() {}",
+        "    func bolt() {}",
+        "    func measure(_ car: Car) -> Int { return 1 }",
+        "    func note(_ size: Int) {}",
+        "    func inspect(_ car: Car) throws -> Int { return 1 }",
+        "    func report(_ result: Result<Int, Error>) {}",
+        "}",
+        "",
+      ].join("\n"),
+    });
+    // `{ }` could fill `(T) -> Void` with a `T` of `Void`: the requirement writes the type out, so the call is its.
+    expect(calls).toContain("Garage.close@7 -> 4");
+    expect(calls).toContain("Garage.leave@10 -> 4");
+    // The generic overload hands its completion on inside a closure given to the throwing one, which so runs both.
+    expect(flows).toEqual([
+      "10 completion -> Garage.note",
+      "15 block -> Garage.inspect",
+      "15 block -> Garage.measure",
+      "17 completion -> Garage.note",
+      "17 completion -> Garage.report",
+    ]);
+  });
+
+  it("an argument that leaves two of three overloads reaches those two", async () => {
+    const { flows } = await flowsOf({
+      "Booth.java": [
+        "class Goal {}",
+        "class Card {}",
+        "class Booth {",
+        "  void call(Goal goal, Runnable then) { then.run(); }",
+        "  void call(Card card, Runnable then) { then.run(); }",
+        "  void call(int minute, Runnable then) { then.run(); }",
+        "}",
+        "class Commentator {",
+        "  void open(Booth booth) { booth.call(null, this::cheer); }",
+        "  void close(Booth booth) { booth.call(90, this::rest); }",
+        "  void cheer() {}",
+        "  void rest() {}",
+        "}",
+        "",
+      ].join("\n"),
+    });
+    expect(flows).toEqual(["4 then.run -> Commentator.cheer", "5 then.run -> Commentator.cheer", "6 then.run -> Commentator.rest"]);
+  });
+});

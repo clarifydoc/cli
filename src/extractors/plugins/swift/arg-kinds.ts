@@ -58,15 +58,15 @@ const typesOf = (list: string): string[] => splitTopLevel(list.trim(), { bracket
 /** The types a parenthesized type holds (one: the type itself, several: a tuple); null for a type without parentheses. */
 const parenthesized = (t: string): string[] | null => (t.startsWith("(") && t.endsWith(")") ? typesOf(t.slice(1, -1)) : null);
 
-/** `(Club, Int) async throws -> Void` → its parameters and result, and whether it may throw (`throws(Never)` may not); null for a type that is no function's. */
-function functionTypeOf(t: string): { params: string[]; throws: boolean; result: string } | null {
+/** `(Club, Int) async throws -> Void` → its parameters and result, whether it is `async` and whether it may throw (`throws(Never)` may not); null for a type that is no function's. */
+function functionTypeOf(t: string): { params: string[]; async: boolean; throws: boolean; result: string } | null {
   const arrow = typeArrowAt(t);
   if (arrow < 0) return null;
   const head = t.slice(0, arrow);
   const open = head.indexOf("(");
   const close = matchingParen(head, open);
   const end = close < 0 ? head.length : close;
-  return { params: typesOf(head.slice(open + 1, end)), throws: /\bthrows\b(?!\s*\(\s*Never\s*\))/.test(head.slice(end)), result: t.slice(arrow + 2) };
+  return { params: typesOf(head.slice(open + 1, end)), async: /\basync\b/.test(head.slice(end)), throws: /\bthrows\b(?!\s*\(\s*Never\s*\))/.test(head.slice(end)), result: t.slice(arrow + 2) };
 }
 
 /**
@@ -122,6 +122,35 @@ export function swiftRefusesArgument(kind: string, paramType: string, openNames?
   const parts = parenthesized(t);
   if (parts) return parts.length === 1 ? swiftRefusesArgument(kind, parts[0]!, openNames) : true;
   return t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t) ? true : undefined;
+}
+
+/** The function type a parameter is written with, `@escaping`, optional or in parentheses; null for another type and an `@autoclosure`. */
+function writtenFunction(type: string): ReturnType<typeof functionTypeOf> {
+  const { type: bare, evaluated } = withoutPrefixes(type);
+  if (evaluated) return null;
+  const fn = functionTypeOf(bare);
+  if (fn) return fn;
+  const inner = /^\((.*)\)[?!]*$/s.exec(bare.trim())?.[1];
+  return inner?.includes("->") ? writtenFunction(inner) : null;
+}
+
+const VOID = /^(?:(?:Swift\.)?Void|\(\s*\))$/;
+
+/**
+ * `calls.emptyClosurePicks`: `() -> Void` before `(T) -> Void`. A body that awaits, throws or returns a value may fill one of
+ * the two only, so a pair of types that differ in `async`, an open one alone that may throw, and an open one with a result other than `Void`
+ * (`(T) -> U`) leave the tie; the parameter that stands for `Void` is `Void` as a result too (`(Match) -> T` beside it).
+ */
+export function swiftEmptyClosurePicks(written: readonly string[], open: readonly string[]): boolean {
+  const pairs = written.map((type, i) => (type === open[i] ? null : { own: writtenFunction(type), other: writtenFunction(open[i]!) }));
+  const standsForVoid = new Set(pairs.flatMap((p) => (p?.own?.params.length === 0 && p.other?.params.length === 1 ? [p.other.params[0]!] : [])));
+  return pairs.every((p) => {
+    if (!p) return true;
+    const { own, other } = p;
+    if (!own || !other || own.async !== other.async || (other.throws && !own.throws)) return false;
+    const result = other.result.trim();
+    return VOID.test(own.result.trim()) && (VOID.test(result) || standsForVoid.has(result));
+  });
 }
 
 const NUMBER_MEMBERS: Readonly<Record<string, string>> = {

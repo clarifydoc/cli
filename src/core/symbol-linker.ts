@@ -1,5 +1,5 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
-import { bodyAnswering, implementingOverloads, statesParametersOf } from "./fanout-overloads.js";
+import { bodyAnswering, implementingOverloads, mayBeDefaultOf, statesParametersOf } from "./fanout-overloads.js";
 import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { declaresEvidenceName, evidenceFullName, filesByTypePath } from "./class-evidence.js";
@@ -61,7 +61,7 @@ import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, isTemporaryKind, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
+import { argFit, BRACED_LIST, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesDiffer, functionAritiesMatch, isTemporaryKind, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
 import { aliasedThrough, bindingRank, bindsBetter, settleValue, type BoundValue } from "./value-binding.js";
 import { markOverloadLink, markTwinCaller, normalizedCallName, symbolLinkKey } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
@@ -2397,8 +2397,9 @@ const PAST_EVERY_LINE = 1e9;
  * states parameters (an extension method also takes its receiver as the first
  * argument). Returns the links whose
  * target is overloaded (whose `targetLine` tells which overload they reach).
+ * `ties` is given, per link left with a tie, the lines of the tied overloads' bodies in the file it lands in.
  */
-function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
+function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext, ties?: Map<SymbolLink, readonly number[]>): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
   type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; objectBinding?: ValueBinding; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** `FunctionInfo.property`. */ property?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** The receiver a plain call passes first (`FunctionInfo.params` `isReceiver`), which `params` leaves out. */ receiverParam?: ParamInfo; /** Runs on the class, not on an instance of it. */ onClass?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. `symbol`: the name it bears there, where that is not the member's (`pairedWith.member`). */ defined?: { file: string; line: number; symbol?: string }; /** With `defined`: the other bodies the declaration has (one per `#if` branch or platform). */ twins?: Array<{ file: string; line: number; symbol?: string }>; /** The line of its declaration in its own file, for a body written after the class. */ declaredAt?: number; /** Declared, with no body the reading holds (`ClassInfo.declaredMembers`): a candidate no link rests on. */ bodyless?: true; /** With `bodyless`: builds the class from a value of it. */ copies?: true };
   const overloads = new Map<string, Overload[]>();
@@ -2872,6 +2873,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!known.answers.has(asked)) known.answers.set(asked, refuses(kind, type, known.openNames));
     const refused = known.answers.get(asked);
     return refused === false && !writtenOut ? undefined : refused;
+  };
+  /**
+   * `family` without the overloads a closure of no parameters (`{ }`) fills only by a type parameter standing for `Void`
+   * (`(T) -> Void`), where another one of the same other parameters takes such a closure as written and the language calls
+   * that one whatever the bodies of the closures do (`calls.emptyClosurePicks`).
+   */
+  const withoutVoidFills = (family: Overload[], kinds: readonly string[], argKinds: readonly string[]): Overload[] => {
+    const picks = callsOf(family[0]?.file ?? "")?.emptyClosurePicks;
+    if (!picks || family.length < 2 || !kinds.some((k) => functionAritiesMatch(k, "->0"))) return family;
+    const closures = kinds.flatMap((k, a) => (k.startsWith("->") ? [a] : []));
+    const typeAt = (o: Overload, a: number): string => (o.params.length === kinds.length ? o.params[a]!.type ?? "" : "").replace(/\s+/g, " ").trim();
+    const arityMatches = (o: Overload, a: number): boolean => !!o.typeKey && functionAritiesMatch(kinds[a]!, o.typeKey(typeAt(o, a)));
+    const written = family.filter((o) => closures.every((a) => arityMatches(o, a)));
+    if (written.length === 0) return family;
+    const byVoid = (o: Overload): boolean => closures.some((a) => functionAritiesMatch(kinds[a]!, "->0") && !arityMatches(o, a) && refusesClosure(o, kinds[a]!, typeAt(o, a), !!argKinds[a]?.startsWith("->")) === false);
+    // Where another argument's parameter is typed otherwise, that argument may be what chooses.
+    const alike = (o: Overload, p: Overload): boolean => kinds.every((k, a) => k.startsWith("->") || (typeAt(o, a) !== "" && typeAt(o, a) === typeAt(p, a)));
+    return family.filter((o) => !byVoid(o) || !written.some((p) => alike(o, p) && picks(closures.map((a) => typeAt(p, a)), closures.map((a) => typeAt(o, a)))));
   };
   // A parameter or variable typed by an alias (`typedef uint32_t Address`) is keyed by what the alias stands for.
   let aliases: ReturnType<typeof buildOverloadAliases> | undefined;
@@ -3593,8 +3612,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (possible.length === 0 && library && fits.every((o) => valueMisfit(o, kinds))) return { none: true };
       // The class's one constructor of the count, which an argument of a class kind misfits: the link stays on the class.
       if (ranksLone) return possible.length > 0 || !classArgumentMisfit(fits[0]!, kinds, passed(fits[0]!)) ? { line: fits[0]!.line } : { classOnly: true, ctorLine: fits[0]!.line };
-      const family = possible.length > 0 ? possible : fits;
-      let choice = tiedExactly(family, fits[0]!.ranked);
+      const fitting = possible.length > 0 ? possible : fits;
+      const family = withoutVoidFills(fitting, kinds, site.call.argKinds);
+      let choice: Choice = family.length === 1 && fitting.length > 1 ? { line: family[0]!.line } : tiedExactly(family, fits[0]!.ranked);
       if (choice && "tie" in choice && closureTyped && calls?.closureFitsFunctionalTypes === "functions") {
         const takesClosure = (o: Overload): boolean => {
           const { params } = compared(o);
@@ -3694,6 +3714,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const libraryDeclares = new Set<string>();
   /** The redirects onto an implementation (`interface-redirect`) left on a tie, with the lines of the tied overloads. */
   const tiedRedirects = new Map<SymbolLink, number[]>();
+  /** The overloads each tie of a link left (`overloadsFit`), for `ties`. */
+  const tiedOn = new Map<SymbolLink, readonly Overload[]>();
   /** An overload's parameters as the overload pass keys them (`Club, int`): what an implementation's overload shares with the interface's. */
   const signatureOf = (o: Overload): string => o.params.map((p) => (p.type ? (o.typeKey ? keyIn(o.typeKey, o.file, p.type, o.ranked) : p.type) : "?")).join(",");
   /**
@@ -4294,11 +4316,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         if (lines.length === 1) delete link.overloadsFit;
         else {
           link.overloadsFit = lines.length;
+          tiedOn.set(link, list.filter((o) => lines.includes(o.line)));
           link.confidence = "AMBIGUOUS";
           if (!scoped && link.strategy === "interface-redirect") tiedRedirects.set(link, lines);
         }
       } else if (offHidden) {
         link.overloadsFit = list.length;
+        tiedOn.set(link, list);
         link.confidence = "AMBIGUOUS";
       }
       return;
@@ -4336,6 +4360,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     } else unfit.add(link);
   }
   if (tiedRedirects.size > 0) restRedirectsWithTheirCall();
+  /** Where an overload's bodies stand: its own place, or that of the definitions its declaration has. */
+  const bodiesOf = (o: Overload): Array<{ file: string; line: number; symbol?: string }> => [o.defined ?? { file: o.file, line: o.line }, ...(o.twins ?? [])];
   // A link resting on a declaration moves to its body, a pick or a tie alike (`Overload.defined`): of several (`twins`) the one
   // in the caller's own file, else in the part the link came from, else it is a tie of them. One that chose an overload of no
   // body (`bodyless`) names the class where that is a constructor, and else reaches nothing here: every body of the name is
@@ -4351,17 +4377,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (!restOnClass(link)) unfit.add(link);
       continue;
     }
-    const bodies: Array<{ file: string; line: number; symbol?: string }> = [at.defined ?? { file: at.file, line: at.line }, ...(at.twins ?? [])];
+    const bodies = bodiesOf(at);
     const own = bodies.find((b) => b.file === link.sourceFile) ?? (whole ? bodies.find((b) => b.file === whole.part) : undefined);
     const body = own ?? bodies[0]!;
     if (!own && bodies.length > 1 && !link.overloadsFit) {
       link.overloadsFit = bodies.length;
+      tiedOn.set(link, [at]);
       link.confidence = "AMBIGUOUS";
     }
     if (!whole && at.defined && link.sourceFile === link.targetFile) link.navigational = true;
     link.targetFile = body.file;
     link.targetLine = body.line;
     if (body.symbol) link.targetSymbol = body.symbol;
+  }
+  if (ties) {
+    for (const [link, tied] of tiedOn) {
+      if (link.overloadsFit === undefined) continue;
+      ties.set(link, tied.filter((o) => !o.bodyless).flatMap(bodiesOf).filter((b) => b.file === link.targetFile).map((b) => b.line));
+    }
   }
   if (unfit.size > 0) {
     // In place, one pass: a spread of a six-figure link list into splice overflows the call stack.
@@ -10055,6 +10088,7 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
   const heldCalls = heldCallLinks(links, ctx);
   let kept: ReadonlySet<SymbolLink> = new Set();
   let overloaded: ReadonlySet<SymbolLink> = new Set();
+  const ties = new Map<SymbolLink, readonly number[]>();
   if (overloadedTargets.size > 0 || heldCalls.copies.length > 0) {
     const copies: SymbolLink[] = [];
     picked = links.map((l) => {
@@ -10064,7 +10098,7 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       return copy;
     });
     for (const l of heldCalls.copies) copies.push(l);
-    overloaded = pickOverloads(copies, ctx.analyses, analysisAt, ctx);
+    overloaded = pickOverloads(copies, ctx.analyses, analysisAt, ctx, ties);
     for (const l of overloaded) markOverloadLink(l);
     kept = new Set(copies);
   }
@@ -10073,6 +10107,12 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     twins: ctx.lineTwins,
     links: picked,
     heldCallTargets: (seed, target) => heldCalls.targetsOf(seed, target, kept, overloaded),
+    tiedOverloads: (link) => ties.get(link),
+    mayBeDefault(file, requirement, body) {
+      const language = ctx.languageOf.get(file) as Language;
+      const calls = pluginFor(language)?.calls;
+      return !!calls?.noOverloads || mayBeDefaultOf(requirement, body, calls?.overloadTypeKey?.bind(calls), !!manifestFor(language)?.bindingLabels);
+    },
     resolveSeed(file, symbol, name, line, within) {
       const analysis = analysisAt.get(file);
       if (!analysis) return null;

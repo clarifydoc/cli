@@ -117,6 +117,10 @@ export interface ValueFlowHost {
   classOfType(file: string, type: string): { file: string; name: string } | null;
   /** The class `name` of `file` extends, located in the project. */
   parentOf(file: string, name: string): { file: string; name: string } | null;
+  /** The lines of the overloads of its target a tied link fits (`overloadsFit`), in the target's file. Undefined where they are not known. */
+  tiedOverloads?(link: SymbolLink): readonly number[] | undefined;
+  /** Whether `body`, written outside the interface that declares `requirement` in the same file, may be the default a call of it runs. */
+  mayBeDefault?(file: string, requirement: FunctionInfo, body: FunctionInfo): boolean;
   /** The class `name` declares in `file`. */
   classAt(file: string, name: string): ClassInfo | undefined;
   /** The file (and the name it exports) an imported local name leads to; `namespace` for `import * as x`. */
@@ -399,31 +403,40 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     for (const s of group) s.cellSym = twins.isTwin(s.fn) ? twins.idOf(s.symbol, s.fn) : `${s.symbol}#${s.fn!.line}`;
   }
   /**
-   * A callee: `file\0symbol`, with the `line` of the overload the linker chose, or the `scope` of the one function meant where
-   * twins share a line; one object each, so a Set holds each once.
+   * A callee: `file\0symbol`, with the `lines` of the overloads the linker left (one, or those of a tie), or the `scope` of
+   * the one function meant where twins share a line; one object each, so a Set holds each once.
    */
-  interface Callee { key: string; line?: number; scope?: Scope }
-  const calleeObjects = new Map<string, Map<number | Scope | undefined, Callee>>();
-  const calleeOf = (key: string, line?: number, scope?: Scope): Callee => {
-    let byLine = calleeObjects.get(key);
-    if (!byLine) calleeObjects.set(key, (byLine = new Map()));
-    let callee = byLine.get(scope ?? line);
-    if (!callee) byLine.set(scope ?? line, (callee = scope ? { key, scope } : line === undefined ? { key } : { key, line }));
+  interface Callee { key: string; lines?: readonly number[]; scope?: Scope }
+  const calleeObjects = new Map<string, Map<string | Scope | undefined, Callee>>();
+  const calleeOf = (key: string, lines?: readonly number[], scope?: Scope): Callee => {
+    let known = calleeObjects.get(key);
+    if (!known) calleeObjects.set(key, (known = new Map()));
+    const id = scope ?? lines?.join();
+    let callee = known.get(id);
+    if (!callee) known.set(id, (callee = scope ? { key, scope } : lines === undefined ? { key } : { key, lines }));
     return callee;
   };
   /**
-   * The callee of `file\0symbol` with the `line` of one overload attached when the symbol has several definitions and one starts at `line` (a link the
-   * linker picked an overload for, or a function value that is that definition); with no line it binds each.
-   * `addCallee` binds the definitions that fit the call's arguments (`overloadsFitting`), the pick among them.
+   * The callee of `file\0symbol` with the lines of its overloads that start at one of `lines` (those the linker left for a
+   * call, or the definition a function value is); with none of them it binds each definition.
+   * `addCallee` binds the definitions that fit the call's arguments (`overloadsFitting`), the picks among them.
    */
-  const calleeAt = (key: string, line: number | undefined): Callee => (line !== undefined && overloadGroups.get(key)?.some((g) => g.fn!.line === line) ? calleeOf(key, line) : calleeOf(key));
+  const calleeAt = (key: string, lines: readonly number[] | undefined): Callee => {
+    const own = lines && overloadGroups.get(key)?.map((g) => g.fn!.line).filter((l) => lines.includes(l));
+    return own?.length ? calleeOf(key, own) : calleeOf(key);
+  };
   /** The one function starting at `line` and `column` that a scope chose among twins (never an overload's pick), or null. */
   const twinAt = (key: string, line: number, column: number | undefined): Callee | null => {
     if (column === undefined) return null;
     const scope = overloadGroups.get(key)?.find((g) => g.fn!.line === line && g.fn!.column === column);
     return scope && twins.isTwin(scope.fn) ? calleeOf(key, undefined, scope) : null;
   };
-  const fitDef = (s: Scope): FitDef & { scope: Scope } => ({ scope: s, line: s.fn!.line, params: s.fn!.params.filter((p) => !p.isReceiver), variadic: s.fn!.variadic, requirement: s.cls?.kind === "interface" });
+  type ScopeDef = FitDef & { scope: Scope };
+  /** A scope as the fit test reads it. An interface's method runs a default written in another part of its type, never another method of the interface. */
+  const fitDef = (s: Scope): ScopeDef => ({
+    scope: s, line: s.fn!.line, params: s.fn!.params.filter((p) => !p.isReceiver), variadic: s.fn!.variadic,
+    ...(s.cls?.kind === "interface" ? { mayRun: (other: ScopeDef) => other.scope.cls !== s.cls && (host.mayBeDefault?.(s.file, s.fn!, other.scope.fn!) ?? true) } : {}),
+  });
 
   // ── Cells ────────────────────────────────────────────────────────────────
   const cellIds = new Map<string, number>();
@@ -731,9 +744,10 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   for (const l of host.links) {
     if (l.relation !== "calls" && l.relation !== "instantiates" && l.relation !== "dispatch") continue;
     if (l.navigational) continue;
-    // A call whose overload the linker told carries that overload's line, so its arguments bind that overload's formals only.
+    // A call whose overload the linker told carries that overload's line, one it left with a tie the lines of the tied ones:
+    // its arguments bind the formals of those only.
     const target = `${l.targetFile}\0${l.targetSymbol}`;
-    const callee = twinAt(target, l.targetLine, l.targetColumn) ?? calleeAt(target, l.overload === true && l.overloadsFit === undefined ? l.targetLine : undefined);
+    const callee = twinAt(target, l.targetLine, l.targetColumn) ?? calleeAt(target, l.overloadsFit !== undefined ? host.tiedOverloads?.(l) : l.overload === true ? [l.targetLine] : undefined);
     for (const caller of twins.idsAt(l.sourceFile, l.sourceSymbol, l.sourceLine, l.sourceColumn, l.callName)) {
       const key = callSiteKey(l.sourceFile, caller, l.sourceLine, l.callName);
       let set = staticCallees.get(key);
@@ -845,7 +859,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   };
 
   /** The fit view of each overload group, built once. */
-  const fitDefsOf = new Map<Scope[], Array<FitDef & { scope: Scope }>>();
+  const fitDefsOf = new Map<Scope[], ScopeDef[]>();
   const addCallee = (site: string, callee: Callee, argumentsOnly = false): void => {
     let set = calleesOfSite.get(site);
     if (!set) calleesOfSite.set(site, (set = new Set()));
@@ -854,14 +868,14 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     const args = argsOfSite.get(site);
     const results = argumentsOnly ? undefined : resultsOfSite.get(site);
     if (!args && !results) return;
-    const { key: bare, line: chosenLine } = callee;
-    // The picked overload and every definition that fits the call as well; where none fits, each (the merged reading).
+    const { key: bare, lines: chosen } = callee;
+    // The picked overloads and every definition that fits the call as well; where none fits, each (the merged reading).
     let fitting: number[] | undefined;
-    const group = chosenLine === undefined ? undefined : overloadGroups.get(bare);
+    const group = chosen && overloadGroups.get(bare);
     if (group) {
       const defs = fitDefsOf.get(group) ?? fitDefsOf.set(group, group.map(fitDef)).get(group)!;
       const labels = (args ?? []).flatMap((a) => (a.name !== undefined && a.name !== BLOCK_ARG ? [a.name] : []));
-      fitting = overloadsFitting(defs, { labels }, defs.find((d) => d.line === chosenLine)).map((d) => d.line);
+      fitting = overloadsFitting(defs, { labels }, defs.filter((d) => chosen.includes(d.line))).map((d) => d.line);
       if (fitting.length === 0) fitting = undefined;
       // Every definition fits: the call reaches the group as a whole, the one callee a call that told no overload has.
       else if (fitting.length === group.length) { addCallee(site, calleeOf(bare), argumentsOnly); return; }
@@ -1088,7 +1102,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
       for (const t of held) {
         const target = targets[t]!;
         const callee = `${target.file}\0${target.symbol}`;
-        addCallee(inv.key, twinAt(callee, target.line, target.column) ?? calleeAt(callee, target.line));
+        addCallee(inv.key, twinAt(callee, target.line, target.column) ?? calleeAt(callee, [target.line]));
       }
     }
     if (head > 4096 && head * 2 > queue.length) { queue.splice(0, head); head = 0; }

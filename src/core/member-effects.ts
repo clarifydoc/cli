@@ -406,20 +406,25 @@ const TRANSITIVE_HOPS = 2;
 /** The link relations along which a callee's exception reaches the caller: a call, a construction, a framework dispatch. */
 const THROWING_RELATIONS: ReadonlySet<string | undefined> = new Set([undefined, "calls", "instantiates", "dispatch"]);
 
+/** The variable a call reads its function from, without a sigil: `task` of `task.get`, `$task`; a parameter's name reads the same. */
+export const heldName = (name: string): string => /[\p{L}\p{N}_]+/u.exec(name)?.[0] ?? "";
+
 /**
  * After `joinMemberEffects`, walk `symbolLinks` from each function to its callees' thrown types and append rows with
  * `transitive: true`: callees one hop away first, then two (`TRANSITIVE_HOPS`), at most `MAX_FACTS` rows per function.
  * Only call-shaped links that are not AMBIGUOUS count (an import reference, an HTTP or queue hop, a handler passed by
- * name, an interface fan-out state no call), and only from what `isFunction` accepts: a function or method of the
+ * name, an interface fan-out state no call), and only from what `parametersOf` knows: a function or method of the
  * files the direct rows come from, spelled as they spell it — so a test or vendored caller and a link's pseudo-source
  * (a route anchor, an import reference) get none. A row's `line` is the call site in the caller's own file
  * that leads to the throw (the first hop's `sourceLine`), so the row is placed inside the function it names. A type
- * the function throws itself is not restated, and an unlinked namesake never appears.
+ * the function throws itself is not restated, and an unlinked namesake never appears. Where a function calls a parameter
+ * that may be several functions (`value-flow`), what one of them throws is its own row and that of a caller which names
+ * that function itself: each caller handed it one of them. A choice among functions of its own (a table) reaches every caller.
  */
 export function addTransitiveThrows(
   thrown: ThrownTypeRow[],
   links: readonly SymbolLink[],
-  isFunction: (file: string, symbol: string) => boolean = () => true,
+  parametersOf: (file: string, symbol: string) => ReadonlySet<string> | undefined = () => new Set(),
 ): ThrownTypeRow[] {
   const key = (file: string, symbol: string): string => `${file}\0${symbol}`;
   const byFn = new Map<string, ThrownTypeRow[]>();
@@ -430,19 +435,30 @@ export function addTransitiveThrows(
   }
   if (byFn.size === 0) return thrown;
   /** Each caller's callees, one entry per callee: the first call site's line (links come in a stable order). */
-  const edges = new Map<string, Map<string, { file: string; symbol: string; line: number }>>();
+  const edges = new Map<string, Map<string, { line: number; held: boolean }>>();
+  const heldCall = (l: SymbolLink): string => `${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}`;
+  /** How many functions each call of a held value may run, and the functions each caller names itself. */
+  const heldTargets = new Map<string, number>();
+  const named = new Set<string>();
+  for (const l of links) {
+    if (l.strategy === "value-flow") heldTargets.set(heldCall(l), (heldTargets.get(heldCall(l)) ?? 0) + 1);
+    else if (l.relation === "passes" && l.confidence !== "AMBIGUOUS") named.add(`${key(l.sourceFile, l.sourceSymbol)}\0${key(l.targetFile, l.targetSymbol)}`);
+  }
   for (const l of links) {
     if (l.confidence === "AMBIGUOUS" || l.navigational || !THROWING_RELATIONS.has(l.relation)) continue;
     if (l.sourceFile === l.targetFile && l.sourceSymbol === l.targetSymbol) continue;
     const from = key(l.sourceFile, l.sourceSymbol);
     const to = key(l.targetFile, l.targetSymbol);
     const callees = edges.get(from) ?? (edges.set(from, new Map()), edges.get(from)!);
-    if (!callees.has(to)) callees.set(to, { file: l.targetFile, symbol: l.targetSymbol, line: l.sourceLine });
+    const held = l.strategy === "value-flow" && heldTargets.get(heldCall(l))! > 1 && !!parametersOf(l.sourceFile, l.sourceSymbol)?.has(heldName(l.callName));
+    const known = callees.get(to);
+    if (!known) callees.set(to, { line: l.sourceLine, held });
+    else if (!held) known.held = false;
   }
   const out = [...thrown];
   for (const [from, callees] of edges) {
     const [file, symbol] = from.split("\0") as [string, string];
-    if (!isFunction(file, symbol)) continue;
+    if (!parametersOf(file, symbol)) continue;
     const types = new Set((byFn.get(from) ?? []).map((t) => t.type));
     let count = types.size;
     /** One level at a time, so a callee one hop away answers before a deeper one; each entry keeps its first hop's call line. */
@@ -459,7 +475,7 @@ export function addTransitiveThrows(
           count++;
           out.push({ type: t.type, function: symbol, file, line, ...(t.classFile ? { classFile: t.classFile } : {}), ...(t.caseOf ? { caseOf: t.caseOf } : {}), transitive: true });
         }
-        if (hop < TRANSITIVE_HOPS) for (const [nk] of edges.get(k) ?? []) next.push({ k: nk, line });
+        if (hop < TRANSITIVE_HOPS) for (const [nk, c] of edges.get(k) ?? []) if (!c.held || named.has(`${from}\0${nk}`)) next.push({ k: nk, line });
       }
       level = next;
     }

@@ -120,6 +120,18 @@ function lambdaShape(key: string): { arity: number | null; result: "void" | "val
   return { arity: m[1] != null ? Number(m[1]) : null, result: (m[3] as "void" | "value" | undefined) ?? null, throws: !!m[2] };
 }
 
+/** Whether two keys are function types that take the same stated number of parameters. */
+export function functionAritiesMatch(a: string, b: string): boolean {
+  const count = lambdaShape(a)?.arity;
+  return count != null && count === lambdaShape(b)?.arity;
+}
+
+/** Whether two keys are function types that take a different number of parameters (`->0` and `->1`); an open count (`->`) says nothing. */
+export function functionAritiesDiffer(a: string, b: string): boolean {
+  const [x, y] = [lambdaShape(a)?.arity, lambdaShape(b)?.arity];
+  return x != null && y != null && x !== y;
+}
+
 /** What the scorer knows of the project's classes: the supertypes of a type by simple name. */
 export interface TypeHierarchy {
   /**

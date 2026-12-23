@@ -1,4 +1,5 @@
 import type { FunctionInfo, ParamInfo } from "../types/analysis.js";
+import { functionAritiesDiffer, isValueKey } from "./overload-args.js";
 import { arityOf } from "./overload-fit.js";
 
 /** What else decides which overloads implement one interface method. */
@@ -208,6 +209,26 @@ export function statesParametersOf(
     const h = have[i]!;
     if (!w.type || !h.type) return false;
     return spelled(w.type) === spelled(h.type) || (!w.typeParameter && !h.typeParameter && keyOf(w.type) === keyOf(h.type));
+  });
+}
+
+/**
+ * Whether a body in another part of the requirement's type (a protocol extension) may be the default a call of the
+ * requirement runs: it takes the requirement's arguments, under its labels where labels bind, no function type at a
+ * position takes another number of parameters (`((T) -> Void)?` is no default for `(() -> Void)?`), and no value type stands
+ * where the requirement writes another (`String` for `Int`). Any other type decides nothing: an alias, an associated type
+ * or a type parameter may spell one type in two ways.
+ */
+export function mayBeDefaultOf(requirement: Requirement, body: FunctionInfo, typeKey: ((t: string) => string) | undefined, labelsBind = false): boolean {
+  const want = ownParams(requirement.params);
+  const have = ownParams(body.params);
+  if (!takesCount(body, want.length) || (labelsBind && labelsOf(want) !== labelsOf(have))) return false;
+  if (!typeKey) return true;
+  return want.every((w, i) => {
+    const h = have[i];
+    if (!w.type || !h?.type) return true;
+    const [wanted, had] = [typeKey(w.type), typeKey(h.type)];
+    return !functionAritiesDiffer(wanted, had) && (wanted === had || !isValueKey(wanted) || !isValueKey(had));
   });
 }
 
