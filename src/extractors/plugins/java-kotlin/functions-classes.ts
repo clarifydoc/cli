@@ -13,7 +13,7 @@ import {
   extractAnnotations as sharedExtractAnnotations,
   getNameFromNode,
 } from "../../shared/node-helpers.js";
-import { callChainText, extractCalls } from "../../shared/call-graph.js";
+import { callChainText, extractCalls, stateHanded } from "../../shared/call-graph.js";
 import { ownerTypePath, simpleTypeName } from "../../shared/type-parser.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
 import { annotationNodes, classRefName, isInjectMarked, pointQualifier } from "./di-annotations.js";
@@ -774,6 +774,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
       const argCalls = extractCalls(delegationNode ?? null, language);
       calls.unshift(...argCalls, delegation);
     }
+    if (elements?.handedOf) stateHanded(calls, elements.handedOf);
     for (const call of calls) {
       const literals = chainClassLiterals(call.name);
       if (literals) call.chainArgTypes = literals;

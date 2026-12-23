@@ -12,6 +12,7 @@ import {
   stateOfType,
   valueOfChain,
 } from "../shared/element-chain.js";
+import { repeatedReferencesOf, stateHanded } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { CSHARP_BUILTINS } from "./builtins.js";
 import { bareTypeName, iterationSource } from "./local-types.js";
@@ -66,12 +67,21 @@ const RULES: ChainRules = {
     ["SkipWhile", [0]], ["OrderBy", [0]], ["OrderByDescending", [0]], ["ThenBy", [0]], ["ThenByDescending", [0]], ["GroupBy", [0]],
     ["ToDictionary", [0]], ["Sum", [0]], ["Max", [0]], ["Min", [0]], ["Average", [0]], ["ForEach", [0]], ["Find", [0]],
     ["FindAll", [0]], ["Exists", [0]], ["FindIndex", [0]], ["RemoveAll", [0]], ["MaxBy", [0]], ["MinBy", [0]], ["DistinctBy", [0]],
-    ["TrueForAll", [0]],
+    ["TrueForAll", [0]], ["ConvertAll", [0]],
   ]),
   mapCallbacks: new Map(),
   optionalCallbacks: set(),
   valueCallbacks: set(),
 };
+
+/** What a C# library type's operators (`Select`, `ForEach`) hand their function, as written (`calls.handedArguments`): `IEnumerable<Club>` → `Club`; null for any other type. */
+export function csharpHandedArguments(type: string): string[] | null {
+  const parsed = RULES.parseType(type);
+  return parsed?.kind === "coll" && parsed.elem ? [parsed.elem] : null;
+}
+
+/** LINQ operators that also take a function of the element and its index (`clubs.Select((club, i) => …)`). */
+const INDEXED = set("Select", "SelectMany", "Where", "TakeWhile", "SkipWhile");
 
 /** The root name of a chain text. */
 function parseRoot(text: string): string | null {
@@ -112,7 +122,19 @@ export interface CsharpElementFacts {
   locals: LocalType[];
   /** Type a call's receiver where the call states it: an element access, a local function's result, an indexer. */
   typeReceiver(call: CallInfo): void;
+  /** What the call a method group is an argument of hands it (`CallInfo.handed`); null for a call that is no method group. */
+  handedOf(call: CallInfo): NonNullable<CallInfo["handed"]> | null;
 }
+
+/** State what the method groups in a property's body are handed; the other element facts are a method's. */
+export function stateMethodGroups(property: Node, body: Node, nodesOf: (body: Node) => readonly Node[], calls: CallInfo[]): void {
+  if (!calls.some(isMethodGroup)) return;
+  const facts = csharpElementFacts(property, body, [], nodesOf(body), calls);
+  if (facts) stateHanded(calls, facts.handedOf);
+}
+
+/** A method group handed to a call (`clubs.Select(ToDto)`): a name passed on, with no arguments of its own. */
+const isMethodGroup = (call: CallInfo): boolean => call.passed === "argument" && call.argCount === undefined && call.column !== undefined;
 
 /**
  * The bindings a C# member body makes whose type a loop, a LINQ / `ForEach` callback, a `catch` or an element
@@ -123,7 +145,7 @@ export interface CsharpElementFacts {
  * reader in `shared/element-chain.ts`, and `collectionElementOf` reads the element of a declared collection for a
  * loop variable.
  */
-export function csharpElementFacts(method: Node, body: Node, params: readonly ParamInfo[], nodes: readonly Node[]): CsharpElementFacts | null {
+export function csharpElementFacts(method: Node, body: Node, params: readonly ParamInfo[], nodes: readonly Node[], calls: CallInfo[] = []): CsharpElementFacts | null {
   const table = new Map<string, ElementState>();
   const setState = (name: string | undefined | null, type: string | null | undefined): void => {
     const s = name ? stateOfType(type, RULES) : null;
@@ -167,7 +189,76 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
     binders.set(name, s);
   };
 
+  /** The method a lone argument is handed to and the receiver it is called on; null for any other argument. */
+  const calleeOf = (argument: Node | null): { method: string; receiver: Node } | null => {
+    const args = argument?.parent;
+    const call = args?.parent;
+    if (argument?.type !== "argument" || args?.type !== "argument_list" || call?.type !== "invocation_expression" || args.namedChildren.length !== 1) return null;
+    const fn = call.childForFieldName("function");
+    if (fn?.type !== "member_access_expression") return null;
+    const nameNode = fn.childForFieldName("name");
+    const method = nameNode?.type === "generic_name" ? nameNode.namedChildren.find((c) => c.type === "identifier")?.text : nameNode?.text;
+    const receiver = fn.childForFieldName("expression");
+    return method && receiver ? { method, receiver } : null;
+  };
+  /** The collection a LINQ chain draws its elements from: the calls that keep the element (`Where`, `OrderBy`) peeled off. */
+  const keptSource = (expr: Node): Node => {
+    let at = expr;
+    for (let guard = 0; guard < 16; guard++) {
+      const fn: Node | null = at.type === "invocation_expression" ? at.childForFieldName("function") : null;
+      const inner = fn?.type === "member_access_expression" && RULES.keeps.has(fn.childForFieldName("name")?.text ?? "") ? fn.childForFieldName("expression") : null;
+      if (!inner) return at;
+      at = inner;
+    }
+    return at;
+  };
+  /** `CallInfo.handed` of each method group, by its position. */
+  const groups = new Map<string, NonNullable<CallInfo["handed"]>>();
+  const handedTo = (argument: Node): NonNullable<CallInfo["handed"]> => {
+    const callee = calleeOf(argument);
+    const positions = callee ? RULES.callbacks.get(callee.method) : undefined;
+    if (!callee || !positions) return {};
+    const { method: by, receiver } = callee;
+    const known = { by, count: positions.length, ...(INDEXED.has(by) ? { more: "int" } : {}) };
+    const root = parseRoot(codeText(receiver));
+    if (root && lambdaNames().has(root)) return known;
+    // An extension's own receiver (`this IEnumerable<Kit> kits`) is a parameter like the others here.
+    const state = chainState(codeText(receiver), (name) => rootState(name) ?? stateOfType(params.find((p) => p.isReceiver && p.name === name)?.type, RULES) ?? undefined, RULES);
+    if (state?.kind === "coll") return state.elem ? { ...known, type: state.elem } : known;
+    if (state) return {};
+    const source = keptSource(receiver);
+    const from = source.type === "identifier" ? { from: source.text } : iterationSource(source);
+    return from ? { ...known, from: from.from, element: true, ...("awaited" in from && from.awaited ? { awaited: true as const } : {}) } : known;
+  };
+  /** Every name a lambda of the body binds. */
+  let boundByLambdas: Set<string> | null = null;
+  const lambdaNames = (): Set<string> => {
+    if (boundByLambdas) return boundByLambdas;
+    const out = (boundByLambdas = new Set<string>());
+    for (const node of nodes) {
+      if (node.type !== "lambda_expression") continue;
+      for (const c of node.namedChildren) {
+        if (c.type === "implicit_parameter") out.add(c.text);
+        else if (c.type === "parameter_list") for (const p of c.namedChildren) out.add(p.childForFieldName("name")?.text ?? p.text);
+      }
+    }
+    return out;
+  };
+
+  // The method groups in document order: each is read once the declarations before it are.
+  const handedOn = new Set([...calls.filter(isMethodGroup), ...repeatedReferencesOf(calls)].map((c) => `${c.line}:${c.column}`));
+  const passed = handedOn.size === 0 ? [] : body.descendantsOfType("argument").flatMap((argument) => {
+    const value = argument.namedChildren.length === 1 ? argument.namedChildren[0]! : null;
+    const key = value ? `${value.startPosition.row + 1}:${value.startPosition.column}` : "";
+    return handedOn.has(key) ? [{ key, argument }] : [];
+  });
+  let read = 0;
+  const readGroupsBefore = (index: number): void => {
+    for (; read < passed.length && passed[read]!.argument.startIndex < index; read++) groups.set(passed[read]!.key, handedTo(passed[read]!.argument));
+  };
+
   for (const node of nodes) {
+    readGroupsBefore(node.startIndex);
     // Nested local functions are scopes of their own.
     switch (node.type) {
       case "variable_declaration": {
@@ -232,19 +323,8 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
             }
           }
         }
-        const argument = node.parent;
-        const args = argument?.parent;
-        const call = args?.parent;
-        let found: ReturnType<typeof callbackElement> = null;
-        if (argument?.type === "argument" && args?.type === "argument_list" && call?.type === "invocation_expression" && args.namedChildren.length === 1) {
-          const fn = call.childForFieldName("function");
-          if (fn?.type === "member_access_expression") {
-            const nameNode = fn.childForFieldName("name");
-            const method = nameNode?.type === "generic_name" ? nameNode.namedChildren.find((c) => c.type === "identifier")?.text : nameNode?.text;
-            const receiver = fn.childForFieldName("expression");
-            if (method && receiver) found = callbackElement(codeText(receiver), method, rootState, RULES);
-          }
-        }
+        const callee = calleeOf(node.parent);
+        const found = callee ? callbackElement(codeText(callee.receiver), callee.method, rootState, RULES) : null;
         names.forEach((n, i) => {
           // A typed parameter is the existing reading's (`(IRepo r) => …`).
           if (!n.typed) bind(n.name, found && found.positions.includes(i) ? found.type : null);
@@ -253,6 +333,8 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
       }
     }
   }
+
+  readGroupsBefore(Infinity);
 
   const locals: LocalType[] = [];
   for (const [name, types] of binders) {
@@ -278,5 +360,6 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
       if (rewritten) call.name = `${rewritten}.${split.method}`;
     }
   };
-  return locals.length > 0 || /[([]/.test(body.text) ? { locals, typeReceiver } : null;
+  const handedOf = (call: CallInfo): NonNullable<CallInfo["handed"]> | null => (isMethodGroup(call) ? groups.get(`${call.line}:${call.column}`) ?? null : null);
+  return locals.length > 0 || /[([]/.test(body.text) ? { locals, typeReceiver, handedOf } : null;
 }

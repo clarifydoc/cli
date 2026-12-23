@@ -2336,7 +2336,7 @@ function memberElsewhere(ctx: LinkContext, a: FileAnalysis, owner: ClassInfo, na
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
+  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** The receiver a plain call passes first (`FunctionInfo.params` `isReceiver`), which `params` leaves out. */ receiverParam?: ParamInfo; /** Runs on the class, not on an instance of it. */ onClass?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. */ defined?: { file: string; line: number } };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2364,6 +2364,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(labelled ? { labelled: true as const } : {}),
       ...(owner && fn.visibility === "private" ? { private: true as const } : {}),
       ...(owner && fn.classLevel ? { classLevel: true as const } : {}),
+      ...(receiverPassed && fn.params.some((p) => p.isReceiver) ? { receiverParam: fn.params.find((p) => p.isReceiver)! } : {}),
+      ...(fn.isStatic || fn.classLevel || fn.seesOuterTypeParameters === false ? { onClass: true as const } : {}),
       ...(namespace ? { namespace } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
       ...(fn.requiresTemplateArgs ? { requiresTemplateArgs: true as const } : {}),
@@ -2497,6 +2499,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       uncountedOf.set(file, uncounted);
       const scopes = new Map<string, CallInfo | null>();
       writtenScopesOf.set(file, scopes);
+      const references = new Map<string, Site[]>();
+      referencesOf.set(file, references);
       const a = analysisAt.get(file);
       const record = (declared: FunctionInfo, cls: ClassInfo | null): void => {
         let fn: FunctionInfo | undefined;
@@ -2506,6 +2510,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           const scope = call.read ? undefined : scopes.get(key);
           if (scope === undefined && !call.read) scopes.set(key, call);
           else if (scope && (scope.receiverType !== call.receiverType || scope.globalScope !== call.globalScope || scope.namespaceQualified !== call.namespaceQualified)) scopes.set(key, null);
+          if (call.handed) (references.get(key) ?? references.set(key, []).get(key)!).push({ call, fn: readAtLine(declared, call.line), cls, file });
           if (call.argCount === undefined) {
             // A member read that runs a getter passes nothing to count: it is no call the reading could not read.
             if (!call.read) uncounted.add(key);
@@ -2547,6 +2552,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
     }
     return byKey.get(`${line}\u0000${callName}`) ?? [];
+  };
+  /** Per file, the references by `${line}\0${callName}` whose plugin says what runs them (`CallInfo.handed`); filled with `sitesOf`. */
+  const referencesOf = new Map<string, Map<string, Site[]>>();
+  const referencesAt = (link: SymbolLink): readonly Site[] => {
+    sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    return referencesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`) ?? [];
   };
   /** Per file, `${line}\0${callName}` of the calls stating no argument count (filled with `sitesOf`). */
   const uncountedOf = new Map<string, Set<string>>();
@@ -2654,7 +2665,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's. Whether
     // an argument confirms it is no part of the choice: one call that confirms it confirms the link, which stands for them all.
     const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
-    const results = sites.map((site) => chooseAt(list, routeSite(site, link), link, classLink));
+    const references = referencesAt(link);
+    const results = [
+      ...sites.map((site) => chooseAt(list, routeSite(site, link), link, classLink)),
+      ...references.map((site) => chooseReferenced(list, routeSite(site, link), link, classLink)),
+    ];
     if (results.length === 0) return undefined;
     const bare = (r: Choice): string => JSON.stringify(r && "unconfirmed" in r ? { ...r, unconfirmed: undefined } : r);
     const first = bare(results[0]);
@@ -3098,6 +3113,48 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!(link.relation === "reference" || (link.strategy && TYPED_RECEIVER_STRATEGIES.has(link.strategy)))) return first;
     const again = chooseIn(list.filter((o) => !o.enclosed), site, link, classLink);
     return again && "line" in again ? again : first;
+  };
+  /**
+   * The overload a method reference or method group means (`clubs.map(this::toDto)`): the one that takes what the call it is
+   * handed to runs it with (`CallInfo.handed`), chosen as for a call passing those arguments. A reference to an instance method
+   * through its type (`Club::describe`, `handed.throughType`) is handed the instance first, and an extension method its receiver. A tie of every
+   * overload where nothing says what is handed, where the project declares a method of the consumer's name and the type
+   * handed is unknown (it may be that one, which hands on what it likes), or where none takes it. Where the call may hand one
+   * argument more (`handed.more`), the overloads either reading chooses are tied.
+   */
+  const chooseReferenced = (list: Overload[], site: Site, link: SymbolLink, classLink: boolean): Choice => {
+    const { by, count, more, throughType } = site.call.handed!;
+    const any = (): Choice => {
+      const lines = [...new Set(list.map((o) => o.line))];
+      return lines.length > 1 ? { tie: lines.length, lines } : { line: lines[0]! };
+    };
+    const typeKey = list[0]!.typeKey;
+    if (count === undefined || !typeKey || !ctx) return any();
+    const types = count > 0 ? referenceArgumentTypes(site, link, ctx) : null;
+    if (!types && by && projectDeclaresMethod(ctx, by)) return any();
+    const ranked = list[0]!.ranked;
+    const keys = types?.map((t) => (t ? keyIn(typeKey, t.file, t.type, ranked) : "?")) ?? ["?"];
+    const handed = keys.length > 1 ? keys : Array<string>(count).fill(keys[0]!);
+    const signatures = [handed];
+    // One argument more is a second reading; one the receiver's type decides is settled where that type is read.
+    if (more && !(more === "?" && types)) signatures.push([...handed, more === "?" ? more : keyIn(typeKey, link.sourceFile, more, ranked)]);
+    const dot = link.targetSymbol.lastIndexOf(".");
+    const owner = dot > 0 ? link.targetSymbol.slice(0, dot) : "";
+    const taking = list.map((o) => {
+      const first = o.receiverParam ?? (throughType && owner && !o.onClass ? { name: "this", type: leafOf(owner), defaultValue: null } : undefined);
+      return first ? { ...o, params: [first, ...o.params], min: o.min + 1, max: o.max + 1, stated: true } : o;
+    });
+    const chosen = (from: Overload[], kinds: string[]): Choice => {
+      const choice = chooseAt(from, { ...site, call: { ...site.call, argCount: kinds.length, argKinds: kinds } }, link, classLink);
+      return choice && ("line" in choice || "tie" in choice) ? choice : undefined;
+    };
+    // The count is no certain fact, so an overload an argument misfits is never the one for being the only one of the count.
+    const choices = signatures.flatMap((kinds) => chosen(taking.filter((o) => !misfitBy(o, kinds)), kinds) ?? []);
+    if (choices.length === 1) return choices[0];
+    const lines = [...new Set(choices.flatMap((c) => ("line" in c! ? [c.line] : (c as { lines: number[] }).lines)))].sort((a, b) => a - b);
+    if (lines.length > 0) return lines.length > 1 ? { tie: lines.length, lines } : choices[0];
+    const refused = chosen(taking, handed);
+    return refused && "tie" in refused ? refused : any();
   };
   /**
    * The arguments cannot tell `family` apart. Where the language ranks overloads by how specialized they are (`ranked`,
@@ -3630,6 +3687,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         // the tie is among its siblings, never the overload holding the call.
         const holder = convertingHolder(link, lines, list);
         if (holder !== undefined) lines = lines.filter((l) => l !== holder);
+        // A reference tied with the overload written around it (`clubs.map(this::toDto)` inside `toDto(List)`) hands the
+        // elements on to a sibling far more often than to itself: it rests on one, the tie stands.
+        const around = referencesAt(link).map((s) => s.fn.line);
+        if (!scoped && link.sourceFile === link.targetFile && link.sourceSymbol === link.targetSymbol && around.includes(link.targetLine)) {
+          const others = lines.filter((l) => !around.includes(l));
+          if (others.length > 0) link.targetLine = Math.min(...others);
+        }
         // Resting anew, a tie keeps to a body of the group's own file where it holds one: a prototype's (`defined`) is elsewhere.
         if (!scoped && !lines.includes(link.targetLine)) {
           const bodies = lines.filter((l) => !list!.some((o) => o.line === l && o.defined));
@@ -3943,6 +4007,41 @@ function argumentType(chain: readonly ChainSegment[], site: ArgumentSite, analys
   const handed = argumentType(lambda, site, analysis, link, ctx, depth + 1);
   const type = handed ? pluginFor(analysis.language)?.calls?.libraryMemberResult?.(owner?.type ?? "", last.name, handed.type) : null;
   return type ? { type, file: handed!.file } : null;
+}
+
+/**
+ * The types of what a method reference is handed (`CallInfo.handed`), as written, with the file each is written in: the type
+ * the plugin states, else what the `from` chain declares, or what that type's operators hand on (`calls.handedArguments`). One
+ * entry stands for every argument; several are one each, null for one nothing says. Null where nothing declares any.
+ */
+function referenceArgumentTypes(site: ArgumentSite, link: SymbolLink, ctx: LinkContext): Array<DeclaredType | null> | null {
+  const analysis = ctx.analysisAt.get(link.sourceFile);
+  const handed = site.call.handed;
+  if (!analysis || !handed) return null;
+  const language = analysis.language as Language;
+  const typed = (type: string, file: string): DeclaredType | null =>
+    type && !DYNAMIC_TYPES.has(type) && !WILDCARD_TYPE.test(type.trim()) && !declaredTypeParameter(ctx, file, type) ? { type, file } : null;
+  const known = (type: string, file: string): DeclaredType[] | null => {
+    const one = typed(type, file);
+    return one && [one];
+  };
+  if (handed.type) return known(handed.type, link.sourceFile);
+  const from = handed.from;
+  if (!from) return null;
+  return atCallSite(ctx, link, site.call, () => {
+    const chain = handed.argTypes || handed.awaited ? null : receiverChainOf(`${from}.x`, language);
+    const declared = chain ? argumentType(chain, site, analysis, link, ctx, 0) : null;
+    if (declared && !handed.element) return known(declared.type, declared.file);
+    const args = declared ? pluginFor(language)?.calls?.handedArguments?.(declared.type) ?? null : null;
+    if (args) return args.length > 1 ? args.map((t) => typed(t, declared!.file)) : known(args[0]!, declared!.file);
+    const consumer = site.cls?.name ?? "";
+    const { sourceFile, sourceSymbol } = link;
+    const point = (handed.argTypes ? genericHeadChainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, from, handed.argTypes, handed.element === true) : null)
+      ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, {
+        from, ...(handed.element ? { element: true as const } : {}), ...(handed.awaited ? { awaited: true } : {}), ...(handed.argTypes ? { argTypes: handed.argTypes } : {}),
+      }, 0);
+    return point?.typeName && point.typeFile ? known(point.typeName, point.typeFile) : null;
+  });
 }
 
 /** Whether a class of the project declares a method of the name, one of an instance built in place (`FunctionInfo.localTo`) aside. */

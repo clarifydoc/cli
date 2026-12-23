@@ -510,6 +510,9 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   const results: CallInfo[] = [];
   const seen = new Set<string>();
   const held: HeldCall[] = [];
+  /** By dedupe key, the row of a reference written without arguments, where the plugin says what references are handed. */
+  const references = hooks.handedArguments ? new Map<string, CallInfo>() : null;
+  const repeated: RepeatedReference[] = [];
   for (const c of candidates) {
     // A name handed on that the scope binds (a parameter, a local, `props` in `props.onSave`)
     // is a value, never the project function of that name.
@@ -539,7 +542,11 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
-    if (seen.has(seenKey) || seen.has(site)) continue;
+    if (seen.has(seenKey) || seen.has(site)) {
+      const first = seen.has(site) ? undefined : references?.get(seenKey);
+      if (first) repeated.push({ first, line: c.line, column: c.column });
+      continue;
+    }
     seen.add(site);
     const call: CallInfo = { name: c.name, kind: "internal", target: null, line: c.line, column: c.column };
     if (c.passed) call.passed = c.passed;
@@ -579,14 +586,16 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     }
     seen.add(seenKey);
     results.push(call);
+    if (references && call.argCount === undefined && (!c.passed || c.passed === "argument")) references.set(seenKey, call);
   }
   if (held.length > 0) HELD_NOISE_CALLS.set(results, held);
   // A name the body also invokes is a call; handing it on (or reading it) as well adds nothing — except as a
   // dispatch map's value, which is what a call through the map reaches.
   const invoked = new Set(results.filter((r) => !r.passed && !r.read).map((r) => r.name));
   const redundant = (r: CallInfo) => ((!!r.passed && r.passed !== "property") || r.read === true) && invoked.has(r.name);
-  if (!results.some(redundant)) return results;
-  const kept = results.filter((r) => !redundant(r));
+  const kept = results.some(redundant) ? results.filter((r) => !redundant(r)) : results;
+  if (repeated.length > 0) REPEATED_REFERENCES.set(kept, repeated.filter((r) => kept.includes(r.first)));
+  if (kept === results) return results;
   // Held noise calls are re-inserted at their recorded positions; keep those valid.
   if (held.length > 0) {
     HELD_NOISE_CALLS.delete(results);
@@ -617,6 +626,46 @@ export interface HeldCall {
  * behaviour exactly: the calls stay dropped.
  */
 const HELD_NOISE_CALLS = new WeakMap<CallInfo[], HeldCall[]>();
+
+/** A later use of a name handed on (`cars.map(this::toDto)` after `clubs.map(this::toDto)`), folded into the row `first`. */
+interface RepeatedReference { first: CallInfo; line: number; column: number }
+const REPEATED_REFERENCES = new WeakMap<CallInfo[], RepeatedReference[]>();
+
+/** Where a name of `calls` is handed on again after the use its row stands for (recorded for a plugin with `handedArguments`). */
+export function repeatedReferencesOf(calls: CallInfo[]): ReadonlyArray<{ line: number; column: number }> {
+  return REPEATED_REFERENCES.get(calls) ?? [];
+}
+
+/**
+ * State what each reference of `calls` is handed (`CallInfo.handed`, read by `handedOf` from the call's position), a call held
+ * back as noise included. A name handed on several times is one row while every use is handed the same; a use handed something
+ * else may run another overload and gets a row of its own, at its place among the calls.
+ */
+export function stateHanded(calls: CallInfo[], handedOf: (call: CallInfo) => CallInfo["handed"] | null): void {
+  for (const call of [...calls, ...heldCallsOf(calls)]) {
+    const handed = handedOf(call);
+    if (handed) call.handed = handed;
+  }
+  const stated = new Map<CallInfo, Set<string>>();
+  for (const { first, line, column } of REPEATED_REFERENCES.get(calls) ?? []) {
+    if (!first.handed) continue;
+    const call: CallInfo = { ...first, line, column };
+    const handed = handedOf(call);
+    if (!handed) continue;
+    const known = stated.get(first) ?? stated.set(first, new Set([JSON.stringify(first.handed)])).get(first)!;
+    const key = JSON.stringify(handed);
+    if (known.has(key)) continue;
+    known.add(key);
+    call.handed = handed;
+    const after = (c: CallInfo): boolean => c.line > line || (c.line === line && (c.column ?? 0) > column);
+    const from = calls.indexOf(first);
+    const later = calls.findIndex((c, i) => i > from && after(c));
+    const at = later < 0 ? calls.length : later;
+    for (const h of HELD_NOISE_CALLS.get(calls) ?? []) if (h.index > at || (h.index === at && after(h.call))) h.index++;
+    calls.splice(at, 0, call);
+  }
+  REPEATED_REFERENCES.delete(calls);
+}
 
 /** Hold `call` back from `results` (regex-path counterpart of the tree-sitter walk). */
 export function holdNoiseCall(results: CallInfo[], call: CallInfo): void {

@@ -150,6 +150,14 @@ const KOTLIN_RULES: ChainRules = {
   valueCallbacks: set("let", "also", "takeIf", "takeUnless"),
 };
 
+/** What a Java library type's operators (`map`, `forEach`, `filter`) hand their function, as written (`calls.handedArguments`): `Page<Club>` → `Club`, `Map<String, Club>` its key and value; null for any other type. */
+export function javaHandedArguments(type: string): string[] | null {
+  const g = genericParts(type);
+  if (!g) return null;
+  if (g.args.length === 2) return MAPS.has(g.name) ? g.args : null;
+  return g.args.length === 1 && (g.name === "[]" || JAVA_COLLECTIONS.has(g.name) || JAVA_OPTIONALS.has(g.name) || PAGES.has(g.name)) ? g.args : null;
+}
+
 export const jvmRules = (language: JkLang): ChainRules => (language === "java" ? JAVA_RULES : KOTLIN_RULES);
 
 /**
@@ -182,6 +190,21 @@ const KOTLIN_NOT_PEELED = set("sort", "or", "take", "takeLast", "repeat");
 /** Whether `name` is an operator peeled off a lambda's source in `language` (see {@link REACTIVE_KEEPS}). */
 const peeledOperator = (name: string, language: JkLang): boolean =>
   language === "java" ? REACTIVE_KEEPS.has(name) || JAVA_REACTIVE_PICKS.has(name) : REACTIVE_KEEPS.has(name) && !KOTLIN_NOT_PEELED.has(name);
+/** Reactor and `CompletableFuture` operators handing their function the error. */
+const ERROR_CALLBACKS = set("onErrorResume", "onErrorMap", "doOnError", "exceptionally");
+/** Methods of the JDK and Reactor running their function with nothing. */
+const SUPPLIER_CALLBACKS = set("orElseGet", "orElseThrow", "defer", "fromSupplier", "fromCallable", "fromRunnable", "supplyAsync", "runAsync");
+/** Callbacks of `ChainRules.callbacks` handing their function more than its positions say (Reactor `handle((club, sink) -> …)`). */
+const UNCOUNTED_CALLBACKS = set("handle");
+/** Operators some library type runs with two arguments: `Map.forEach` (key, value), a `WebClient` builder's `filter` (request, next). */
+const PAIRED_CALLBACKS = set("forEach", "filter");
+/** A receiver read off a stream, whose operators hand one element, and what may end the stream again (`collect(toMap(…))`). */
+const STREAMED = /\.\s*(?:stream|parallelStream)\s*\(\s*\)/;
+const STREAM_ENDED = /\.\s*(?:collect|reduce|get|orElse\w*)\s*\(/;
+/** A method read off a type (`Club::describe`, `League.Club::describe`, `Box<Club>::open`), not off a constant (`MAPPER::toDto`) or a `new`. */
+const THROUGH_TYPE = /^(?:\w+\s*\.\s*)*[A-Z][A-Z\d_]*[a-z]\w*\s*(?:<[^:]*>)?\s*::\s*(?!new\b)/;
+/** Library types besides the collections whose one type argument an operator hands its function. */
+const PAGES = set("Page", "Slice");
 const MAP_LIKE = set("map", "mapNotNull");
 const FLATMAP_LIKE = set("flatMap", "flatMapSequential", "concatMap", "flatMapMany", "switchMap", "flatMapIterable", "concatMapIterable");
 
@@ -363,6 +386,8 @@ export interface ElementFacts {
   receiverOf(call: CallInfo): string | null;
   /** What a lambda around the call hands its parameter, when the call's receiver is that parameter and the body does not type it. */
   receiverFromOf?(call: CallInfo): NonNullable<CallInfo["receiverFrom"]> | null;
+  /** What the call a method reference is an argument of hands it (`CallInfo.handed`); null for a call that is no reference. */
+  handedOf?(call: CallInfo): NonNullable<CallInfo["handed"]> | null;
   /** The type an `is`/`instanceof` arm around the call gives its receiver name, null outside every arm. */
   narrowedOf?(call: CallInfo): string | null;
 }
@@ -539,6 +564,43 @@ export function jvmElementFacts(
         });
       }
     });
+  };
+  /** `CallInfo.handed` of each Java method reference, by its position. */
+  const references = new Map<string, NonNullable<CallInfo["handed"]>>();
+  /**
+   * What a method reference is handed, read as a lambda's parameter in its place is (`bindLambda`): the element of a
+   * collection the body types, else what the receiver's own chain reads. `{}` where the reference is no lone argument
+   * of an operator the rules know. A receiver headed by a name some lambda binds states the count alone.
+   */
+  const handedTo = (ref: Node): NonNullable<CallInfo["handed"]> => {
+    const callee = lambdaCallee(ref);
+    if (!callee) return {};
+    const { method: by, receiver, node } = callee;
+    if (ERROR_CALLBACKS.has(by)) return { by, count: 1, type: "Throwable" };
+    if (SUPPLIER_CALLBACKS.has(by)) return { by, count: 0 };
+    const positions = UNCOUNTED_CALLBACKS.has(by) ? undefined : rules.callbacks.get(by);
+    if (!positions) return {};
+    const count = positions.length;
+    const head = /^(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)/.exec(receiver.trim())?.[1];
+    // A receiver nothing types may be of a library type that hands on two.
+    let unread: { more?: string } = PAIRED_CALLBACKS.has(by) && (!STREAMED.test(receiver) || STREAM_ENDED.test(receiver)) ? { more: "?" } : {};
+    if (!head || lambdaBound().has(head)) return { by, count, ...unread };
+    const state = chainState(receiver, rootState, rules) ?? chainState(codeText(keptSource(node)), rootState, rules);
+    if (state?.kind === "map") return rules.mapCallbacks.has(by) ? { by, count: 2 } : {};
+    if (state?.kind === "coll" || state?.kind === "optional") return { by, count, ...(state.elem ? { type: state.elem } : {}) };
+    // A local's type arguments are read here alone (`Page<Club> clubs`): its fact names the head only.
+    const written = state?.kind === "value" ? javaHandedArguments(state.type) : null;
+    if (written?.length === 1) return { by, count, type: written[0]! };
+    // Of a type with several type arguments (`KStream<String, Club>`) nothing says which the operator hands on.
+    if (state?.kind === "value" && (genericParts(state.type)?.args.length ?? 0) > 1) unread = { more: "?" };
+    const source = elementSourceOf(node);
+    // `Optional.of(clubs)` holds the collection itself, which a lambda's parameter is not typed as.
+    const kept = callParts(keptSource(node));
+    const held = kept && !source && WRAP_VALUE.get(codeText(kept.object))?.has(kept.method) ? keptSource(node).childForFieldName("arguments")?.namedChildren : undefined;
+    if (held?.length === 1 && isName(held[0]!) && !lambdaBound().has(held[0]!.text)) return { by, count, from: held[0]!.text };
+    if (source) return { by, count, ...unread, from: source.from, ...(source.element ? { element: true as const } : {}), ...(source.argTypes ? { argTypes: source.argTypes } : {}) };
+    const from = elementSource(keptSource(node)) ?? (isName(keptSource(node)) ? keptSource(node).text : null);
+    return { by, count, ...unread, ...(from ? { from, element: true as const } : {}) };
   };
   /** The innermost lambda scope around a call that binds `name`; undefined when no lambda binds it there. */
   const scopeAt = (name: string, call: CallInfo): (typeof lambdaScopes)[number] | undefined => {
@@ -810,6 +872,9 @@ export function jvmElementFacts(
       case "lambda_literal":
         bindLambda(n);
         break;
+      case "method_reference":
+        references.set(`${n.startPosition.row + 1}:${n.startPosition.column}`, { ...handedTo(n), ...(THROUGH_TYPE.test(codeText(n)) ? { throughType: true as const } : {}) });
+        break;
       case "instanceof_expression": {
         const named = n.namedChildren;
         if (named.length === 3) bind(named[2]!.text, classOf(named[1]!.text));
@@ -1022,7 +1087,8 @@ export function jvmElementFacts(
     if (!split || !/^[A-Za-z_$][\w$]*$/.test(split.receiver) || scopedType(split.receiver, call) !== undefined) return null;
     return narrowedAt(split.receiver, call);
   };
-  return locals.length > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
+  const handedOf = (call: CallInfo): NonNullable<CallInfo["handed"]> | null => (call.argCount === undefined ? references.get(`${call.line}:${call.column}`) ?? null : null);
+  return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
 }
 
 /** A Kotlin branch body that always leaves the block: its last statement is a `return`, `throw`, `break` or `continue`. */

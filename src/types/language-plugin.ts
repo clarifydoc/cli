@@ -1388,6 +1388,12 @@ export interface CallExtractionHooks {
    */
   overloadTypeKey?(type: string): string;
   /**
+   * What the operators of a library type hand the function passed to them, as written, one entry per argument: `Page<Club>`,
+   * `List<Club>` → `["Club"]`, Java's `Map<String, Club>` → `["String", "Club"]`. Null for any other type. Read for a method reference's argument (`CallInfo.handed`) before `collectionElementOf`, which
+   * states what a loop over the type gives.
+   */
+  handedArguments?(type: string): string[] | null;
+  /**
    * A generator (`res <- league.update(club)`, a local stated `awaited`) binds the one type argument of a project's own generic
    * wrapper the callee declares (`Box[Update]` binds `Update`): the wrapper is a monad the comprehension runs through (Scala).
    * Unset where an `await` of a non-async declared result yields the result itself.

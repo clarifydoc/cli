@@ -5,6 +5,7 @@ import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
+import { javaHandedArguments } from "./element-types.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
 import { javaArgKinds, javaOverloadTypeKey, javaRefusesArgument, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
@@ -246,6 +247,7 @@ export const javaCallHooks: CallExtractionHooks = {
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: javaArgKinds,
   overloadTypeKey: javaOverloadTypeKey,
+  handedArguments: javaHandedArguments,
   valueSupertypes: javaValueSupertypes,
   refusesArgument: javaRefusesArgument,
   libraryAncestors: jvmLibraryAncestors,

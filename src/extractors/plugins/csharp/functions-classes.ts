@@ -12,10 +12,10 @@ import {
   hasModifier as sharedHasModifier,
   extractCsharpAttributes,
 } from "../../shared/node-helpers.js";
-import { extractCalls } from "../../shared/call-graph.js";
+import { extractCalls, stateHanded } from "../../shared/call-graph.js";
 import { csharpPropertyReads } from "./property-reads.js";
 import { csharpArgKinds, typeCsharpVariableArgs } from "./arg-kinds.js";
-import { csharpElementFacts } from "./element-types.js";
+import { csharpElementFacts, stateMethodGroups } from "./element-types.js";
 import { classValueContext, csharpFieldInitFacts, csharpValueFlow, fileDelegateNames } from "./value-flow.js";
 import type { ClassValueContext } from "./value-flow.js";
 import { csharpMemberEffects } from "./member-effects.js";
@@ -347,6 +347,8 @@ export class CSharpExtractor extends FunctionClassExtractor {
       ? list
       : node.namedChildren.find((c) => c.type === "arrow_expression_clause");
     if (!body) return null;
+    const calls = extractCalls(body, "csharp");
+    if (this.scope) stateMethodGroups(node, body, (b) => this.scope!.ownNodes(b), calls);
     return {
       name: prop.name,
       params: [],
@@ -354,7 +356,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
       isAsync: false,
       isExported: prop.visibility === "public",
       decorators: [],
-      calls: extractCalls(body, "csharp"),
+      calls,
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
     };
@@ -421,7 +423,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
     if (localTypes) fn.localTypes = localTypes;
     if (typeBounds.size > 0) for (const l of fn.localTypes ?? []) if (l.type) l.type = boundedType(l.type, typeBounds) ?? l.type;
     // What a loop, a LINQ callback, a `catch` or an element access states (see element-types.ts).
-    const elements = body && this.scope ? csharpElementFacts(node, body, params, this.scope.ownNodes(body)) : null;
+    const elements = body && this.scope ? csharpElementFacts(node, body, params, this.scope.ownNodes(body), fn.calls) : null;
     if (elements) {
       for (const l of elements.locals) {
         const same = fn.localTypes?.filter((t) => t.name === l.name) ?? [];
@@ -433,6 +435,7 @@ export class CSharpExtractor extends FunctionClassExtractor {
         (fn.localTypes ??= []).push(l);
       }
       for (const call of fn.calls) elements.typeReceiver(call);
+      stateHanded(fn.calls, elements.handedOf);
     }
     // `: this(name)` / `: base(n, 1)` runs the constructor the arguments choose: a construction of the own
     // or the base class (the linker's `constructor` strategy), read before the body's own calls.

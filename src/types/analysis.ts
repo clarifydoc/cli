@@ -1772,6 +1772,17 @@ export interface CallInfo {
    */
   receiverFrom?: { from: string; element?: true; argTypes?: Array<string | null> };
   /**
+   * On a method reference or method group (`clubs.map(this::toDto)`, `clubs.Select(ToDto)`), which writes no arguments: what
+   * the call it is an argument of runs it with, so the linker can choose between overloads. `by` is that call's method,
+   * `count` how many arguments it hands over. Each argument is of `type`, as written, or of the type `from` declares, spelled
+   * as `receiverFrom.from` is (`element`: its element; `awaited`: once awaited; `argTypes` as there). Without a type only the
+   * count is known; `{}` where nothing is, so any overload may be meant. `more`: the call may hand one argument after them, of
+   * this type (C# `Select`'s index, `int`), or `?` where the receiver's type decides it and the plugin could not read that (a
+   * Java `forEach`: a map hands key and value). `throughType`: the method is read off a type where the
+   * language then hands an instance method its instance first (Java `Club::describe`). Absent: the plugin does not read references so.
+   */
+  handed?: { by?: string; count?: number; more?: string; throughType?: true; type?: string; from?: string; element?: true; awaited?: true; argTypes?: Array<string | null> };
+  /**
    * The class literals handed to the first call of the name's receiver chain, one entry per argument, null where an
    * argument is no literal (`registry.get(Club.class).getName` → `["Club"]`). The linker binds a type parameter of the
    * callee from a literal only through its `FunctionInfo.generic.params` entry at that position, so
