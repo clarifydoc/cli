@@ -86,6 +86,24 @@ export function swiftPropertyBody(lines: readonly string[], i: number): boolean 
   return /^\s*(?:willSet|didSet)\b/.test(rest) || membersAt(lines)[i] === 1;
 }
 
+/** Files whose blanking ran off their end: a `/*` of a regex literal or of a string inside an interpolation opened a comment nothing closes. */
+const runaway = new WeakMap<readonly string[], boolean>();
+
+/** Whether a class is declared in code, not in a comment block or a `"""` template. True where the file's blanking ran off its end. */
+export function writtenInCode(lines: readonly string[], cls: { name: string; line: number }): boolean {
+  const code = SWIFT_CODE.codeLines(lines);
+  // The name: a head may follow a comment's end on its line (`*/ struct Club {`).
+  if (SWIFT_CODE.startsInCode(lines, cls.line - 1) || (code[cls.line - 1] ?? "").includes(cls.name.split(/[.:]/).pop()!)) return true;
+  let off = runaway.get(lines);
+  if (off === undefined) {
+    let last = lines.length - 1;
+    while (last >= 0 && /^\s*(?:\/\/|$)/.test(lines[last]!)) last--;
+    off = last >= 0 && !(code[last] ?? "").trim() && !lines[last]!.trimEnd().endsWith("*/");
+    runaway.set(lines, off);
+  }
+  return off;
+}
+
 /** Lower-case words that open a block or declare something: `if x {`, `get {`, `didSet {`. */
 const NOT_A_CALL = new Set(
   "if guard else do catch defer switch repeat while for in get set willSet didSet init deinit subscript func var let return throw throws rethrows where async await try case default some any is as lazy weak unowned mutating nonmutating override static class struct enum protocol extension import typealias associatedtype operator precedencegroup convenience required final open public private internal fileprivate inout actor nonisolated isolated macro package consuming borrowing".split(" "),

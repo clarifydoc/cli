@@ -43,6 +43,8 @@ export const swiftManifest: LanguagePluginManifest = {
   extensions: [".swift"],
   // One type spans files here: `extension`s add to a type from other files.
   typesSpanFiles: true,
+  // `extension CGSize { … }` adds to a library's type: `CGSize(width: 1, height: 2)` builds the library's, never the extension.
+  partsExtendLibraryTypes: true,
   // A type another directory of the module declares is in scope without an import (member effects look it up beyond the writer's directory).
   typesBeyondDirectory: true,
   // `Player(name:)` runs the class's `init`.

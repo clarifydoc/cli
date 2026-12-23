@@ -212,7 +212,8 @@ export function blocksOf(lines: string[]): Block[] {
       name: m[2]!,
       superclass: m[3] ?? null,
       protocols: (m[4] ?? "").split(",").map((p) => p.trim()).filter((p) => /^\w+$/.test(p)),
-      category: m[5] !== undefined,
+      // `@interface NSArray <ObjectType>` may write its `(Mapping)` on the line below.
+      category: m[5] !== undefined || (m[3] === undefined && !lines[i]!.slice(m[0].length).trim() && /^\s*\(\s*\w*\s*\)/.test(lines[i + 1] ?? "")),
       line: i + 1,
       endLine: end,
     });

@@ -105,3 +105,36 @@ describe("Rust module paths, `mod` declarations and one-line impls", () => {
     expect(named).toEqual(expect.arrayContaining(["src/club.rs", "src/tools.rs", "src/garage/mod.rs", "src/a/mod.rs", "src/b/mod.rs", "src/util/mod.rs"]));
   });
 });
+
+describe("the module above a file in a directory without a `mod.rs`", () => {
+  it("is the file beside the directory that declares it, never above a file another one loads by `#[path]` (real-repo gap)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cd-rust-beside-"));
+    try {
+      for (const [rel, text] of Object.entries({
+        "Cargo.toml": `[package]\nname = "league"\nversion = "0.1.0"\nedition = "2021"\n`,
+        "src/main.rs": "mod league;\nmod rival;\nfn main() { league::card::whistle(); }\n",
+        "src/league.rs": `pub mod card;\nmod referee;\npub fn whistle() {}\nmod squad;\n#[path = "league/bay.rs"]\nmod bay;\n#[path = "league/winger.rs"]\nmod substitute;\npub fn score() {}\npub fn kick() {}\n`,
+        "src/league/squad.rs": "fn seat() { super::score(); }\n",
+        "src/league/card.rs": "pub use super::referee::whistle;\nmod tests {\n    use super::*;\n}\n",
+        "src/league/referee.rs": "pub fn whistle() {}\n",
+        "src/league/bay.rs": "fn park() { super::score(); }\n",
+        "src/league/winger.rs": `#[path = "winger_tests.rs"]\nmod tests;\nfn kick() {}\n`,
+        "src/league/winger_tests.rs": "use super::kick;\nfn check() { kick(); }\n",
+        "src/rival.rs": "pub fn score() {}\n",
+      })) {
+        await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+        await writeFile(join(dir, "app", rel), text);
+      }
+      await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+      const summary = await loadReportSummary(join(dir, "out"));
+      const calls = summary.symbolLinks.filter((l) => l.strategy !== "reference").map((l) => `${l.sourceFile}:${l.sourceLine} ${l.callName} -> ${l.targetFile}`);
+      expect(calls).toContain("src/league/squad.rs:1 super::score -> src/league.rs");
+      // The named re-export, not the namesake the test module's glob would bring from the module above.
+      expect(calls).toContain("src/main.rs:3 league::card::whistle -> src/league/referee.rs");
+      expect(calls).toContain("src/league/bay.rs:1 super::score -> src/league.rs");
+      expect(calls.filter((l) => l.startsWith("src/league/winger_tests.rs") && l.endsWith("src/league.rs"))).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});

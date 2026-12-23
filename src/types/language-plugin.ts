@@ -2116,6 +2116,13 @@ export interface LanguagePluginManifest {
    */
   libraryPartsNeedInterfaceInScope?: boolean;
   /**
+   * A part (`ClassInfo.extension`) may add to a type of a library (Swift `extension CGSize`, an Objective-C category):
+   * a part of a type no project file declares states nothing of that type, so a construction naming it links an
+   * initializer the part adds, or nothing. The languages stating it extend each other's classes. Unset: a part belongs
+   * to a project type, whose declaration the reading may miss.
+   */
+  partsExtendLibraryTypes?: boolean;
+  /**
    * The command that runs these tests with the language's usual runner — by
    * test function where the runner can filter by name, else by file. Null
    * when it cannot say. Used by the impact report ("tests to run").

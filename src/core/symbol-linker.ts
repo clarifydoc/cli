@@ -10985,11 +10985,177 @@ function resolveCallToDefinition(
   ctx.callAt = { file: sourceFile, symbol: sourceSymbol, line: call.line, column: call.column };
   if (call.selfMember) ctx.tailHead = call.name.split(".")[0];
   try {
-    return resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+    const link = resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+    return link && offTypePart(ctx, analysis, sourceFile, call, link, reference);
   } finally {
     ctx.callAt = outer;
     ctx.tailHead = outerTail;
   }
+}
+
+/**
+ * A link resting on a part that only adds to a type (`ClassInfo.extension`: `extension Club { … }`, an `impl` block): the
+ * part is not what a call naming the type builds. The type's own declaration takes the link where the caller sees one,
+ * with the initializer the class or one of its parts declares for the call. A type no project file declares is a library's
+ * where the language's parts extend those (`partsExtendLibraryTypes`): the call builds it through an initializer a part
+ * adds (`extension Color { init(hex:) }`) or through the library's own, which is no link. Elsewhere the declaration is one
+ * the reading did not see (a macro's, a generated file's) and the part stands for it. A `reference` (a route's
+ * handler) moves to the declaration only.
+ */
+function offTypePart(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, link: SymbolLink, reference: boolean): SymbolLink | null {
+  const name = link.targetSymbol;
+  if (!ctx.classAt.has(memberKey(link.targetFile, name))) return link;
+  const part = classPartsNamed(ctx, link.targetFile).get(name)?.find((c) => isTypePart(c) && c.line === link.targetLine);
+  if (!part) return link;
+  const { targetColumn: _, ...rest } = link;
+  const extendsLibrary = !!manifestFor(ctx.languageOf.get(link.targetFile) as Language)?.partsExtendLibraryTypes;
+  const declared: PartDeclaration | null = extendsLibrary ? declarationSeen(ctx, analysis, name, link.targetFile) : declarationOfPart(ctx, analysis, call, part, link.targetFile);
+  if (!declared) return reference || !extendsLibrary ? link : partInitializer(ctx, analysis, call, rest, name);
+  const moved: SymbolLink = { ...rest, targetFile: declared.file, targetSymbol: declared.cls.name, targetLine: declared.cls.line };
+  if (declared.file !== sourceFile) {
+    if (moved.confidence === "EXTRACTED" && !declared.stated) moved.confidence = "INFERRED";
+    if (!reference) Object.assign(moved, { strategy: "constructor", relation: relationForStrategy("constructor") });
+  }
+  if (reference) return moved;
+  if (!manifestFor(analysis.language as Language)?.bindingLabels) {
+    // A constructor defined out of the class (`Club::Club(int id)` in a `.cc` beside the header) is the element that runs.
+    const ctor = call.construction === "literal" ? undefined : ownConstructor(part, ctx.languageOf.get(link.targetFile), /^new\s/i.test(call.name));
+    const fits = ctor && call.argCount !== undefined
+      ? overloadsFitting(part.methods.filter((m) => m.name === ctor.name).map((m) => ({ line: m.line, params: m.params.filter((p) => !p.isReceiver), variadic: m.variadic })), { count: call.argCount })
+      : [];
+    // A part starting at its constructor: the overload pass names the one the call takes.
+    if (fits.some((f) => f.line === link.targetLine)) return link;
+    if (fits.length > 0) return { ...rest, targetSymbol: `${name}.${ctor!.name}`, targetLine: fits[0]!.line, strategy: "constructor", relation: relationForStrategy("constructor") };
+    return constructionLink(moved, call, ctx, declared.cls);
+  }
+  return partInitializer(ctx, analysis, call, moved, name, declared) ?? moved;
+}
+
+/** Whether a class element only adds to a type declared elsewhere: a part, or a block of methods (an Objective-C `@implementation NSArray (Mapping)`). */
+function isTypePart(cls: ClassInfo): boolean {
+  return !!(cls.extension || cls.addsMethods);
+}
+
+/** A type's declaration beside a part of it; `stated`: every step to it is an import binding the name or a paired prototype, no guess. */
+interface PartDeclaration { file: string; cls: ClassInfo; stated?: boolean }
+
+/** The declaration of the type `name` that `file` writes, a part not counted. */
+function declarationIn(ctx: LinkContext, file: string | null, name: string): PartDeclaration | null {
+  const cls = file ? classPartsNamed(ctx, file).get(name)?.find((c) => !isTypePart(c)) : undefined;
+  return cls ? { file: file!, cls } : null;
+}
+
+/**
+ * The declaration a `part` in `partFile` adds to, where a part belongs to a project type: the one the caller's own import
+ * of the name leads to, else the one the part's file names: its own, the header its definitions pair with or that it
+ * includes, or what its imports bind. Null where none of these reads: the declaration is one the reading missed (a macro's, a
+ * generated header's, another package's), and a namesake elsewhere in the project is not it.
+ */
+function declarationOfPart(ctx: LinkContext, analysis: FileAnalysis, call: CallInfo, part: ClassInfo, partFile: string): PartDeclaration | null {
+  const path = call.name.replace(/^new\s+/i, "").replace(/<.*$/s, "").split(/\.|::/);
+  const written = path.pop()!;
+  // `MatchEvent::Goal { … }` builds what the type `MatchEvent` holds (an enum's variant), never the type `Goal` this part adds to.
+  const holder = path.at(-1);
+  if (holder && ctx.classFiles.has(holder) && !part.name.split(/\.|::/).includes(holder)) return null;
+  if (analysis.filePath !== partFile && analysis.imports.some((i) => i.specifiers.includes(written))) {
+    const own = importedDeclaration(ctx, analysis.filePath, written);
+    if (own) return own;
+  }
+  const near = declarationIn(ctx, partFile, part.name);
+  if (near) return { ...near, stated: true };
+  const paired = part.methods.find((m) => m.pairedWith)?.pairedWith?.file;
+  const header = paired ? declarationIn(ctx, paired, part.name) : null;
+  if (header) return { ...header, stated: true };
+  if (!importsShareScope(ctx.languageOf.get(partFile))) return importedDeclaration(ctx, partFile, part.name);
+  // A definition stands in the namespace of its class or in one around it; a namespace the reading missed excludes nothing.
+  const included = (ctx.classFiles.get(part.name) ?? []).flatMap((f) => (f !== partFile && includeClosure(ctx, partFile).has(f) && declarationIn(ctx, f, part.name)) || [])
+    .filter((d) => !part.namespace || !d.cls.namespace || d.cls.namespace === part.namespace || d.cls.namespace.startsWith(`${part.namespace}::`));
+  const bodies = included.filter((d) => d.cls.methods.length > 0 || d.cls.properties.length > 0);
+  return included.length === 1 ? included[0]! : bodies.length === 1 ? bodies[0]! : null;
+}
+
+/**
+ * The type declaration the imports of `file` bind `name` to, by the language's own import rules (`resolveImport`) and
+ * through files that only hand the type on or hold a part of it. The bindings of the name decide alone, else the wildcard
+ * imports; several declarations decide nothing, and nothing read is null, never a namesake. `reached`: what each file of
+ * this one question led to, so a file two imports name is read once and a circle ends.
+ */
+function importedDeclaration(ctx: LinkContext, file: string, name: string, reached = new Map<string, PartDeclaration | null>()): PartDeclaration | null {
+  const manifest = manifestFor(ctx.languageOf.get(file) as Language);
+  const imports = ctx.analysisAt.get(file)?.imports;
+  if (!manifest?.resolveImport || !imports) return null;
+  const at = `${file}\0${name}`;
+  const known = reached.get(at);
+  if (known !== undefined) return known;
+  reached.set(at, null);
+  const follow = (imp: ImportInfo, exported: string): PartDeclaration | null => {
+    const target = manifest.resolveImport!(file, imp.source, exported, importResolveContext(ctx));
+    if (!target || target === file || ctx.filePathMap.get(target) !== target) return null;
+    const there = declarationIn(ctx, target, exported);
+    return there ? { ...there, stated: true } : importedDeclaration(ctx, target, exported, reached);
+  };
+  // `use super::*` states no wildcard of its own (`ImportInfo.glob`): it is the module around, named by a relative word alone.
+  const wildcard = (i: ImportInfo): boolean => !!i.glob || i.specifiers.includes("*") ||
+    (i.specifiers.length === 0 && !!manifest.relativeTypeQualifiers && i.source.split(/::|\./).every((s) => manifest.relativeTypeQualifiers!.includes(s)));
+  const binding = imports.filter((i) => i.specifiers.includes(name));
+  const found = binding.length > 0 ? binding.map((i) => follow(i, ownValue(i.aliases, name) ?? name)) : imports.filter(wildcard).map((i) => follow(i, name));
+  const read = found.filter((d) => d !== null);
+  if (read.length === 0 || read.some((d) => d.cls !== read[0]!.cls)) return null;
+  const answer = { ...read[0]!, stated: binding.length > 0 && read.length === found.length && read.every((d) => d.stated) };
+  reached.set(at, answer);
+  return answer;
+}
+
+/**
+ * The project's declaration of the type `name` that a part in `partFile` adds to, where a part may add to a library's type
+ * (`partsExtendLibraryTypes`), as the caller sees it: the part's own file's, else the one its name means, else the one of a
+ * language whose types such parts extend too (a Swift `extension` of a class Objective-C declares). Of a class declared in
+ * a header and implemented in another file, the file holding its methods.
+ */
+function declarationSeen(ctx: LinkContext, analysis: FileAnalysis, name: string, partFile: string): PartDeclaration | null {
+  const near = declarationIn(ctx, partFile, name) ?? declarationIn(ctx, typeFileFor(ctx, name, analysis.filePath, analysis.projectId), name);
+  if (near) return near;
+  const language = (f: string): string => ctx.languageOf.get(f) ?? "";
+  const shared = (f: string): boolean => !!manifestFor(language(f) as Language)?.partsExtendLibraryTypes;
+  const seen = nameableClassFiles(ctx, name, analysis.filePath).flatMap((f) =>
+    (sameTypeSpace(partFile, language(partFile), f, language(f)) || (shared(partFile) && shared(f))) && partVisible(ctx, analysis, f) ? declarationIn(ctx, f, name) ?? [] : []);
+  const bodies = seen.filter((d) => d.cls.methods.length > 0);
+  return seen.length === 1 ? seen[0]! : bodies.length === 1 ? bodies[0]! : null;
+}
+
+/**
+ * The initializer of the type `name` a construction's labels fit: one the declaration writes (`declared`), else one its parts
+ * add (`Kit(number: 7)` beside `extension Kit { init(number: Int) }`) in a file the caller sees: of several, the caller's own
+ * or its module's one, else the part `link` rests on or the module's first, as a guess. Else the declaration's first, which
+ * the overload pass settles. Null where neither writes one, the call states no arguments, or its language's labels do not bind.
+ */
+function partInitializer(ctx: LinkContext, analysis: FileAnalysis, call: CallInfo, link: SymbolLink, name: string, declared?: { file: string; cls: ClassInfo }): SymbolLink | null {
+  if (call.argCount === undefined || !manifestFor(analysis.language as Language)?.bindingLabels) return null;
+  const fit: FitCall = { ...(call.argCountApproximate ? {} : { count: call.argCount }), ...boundCall(call) };
+  const resting = (file: string, init: { name: string; line: number }): SymbolLink => ({
+    ...link, targetFile: file, targetSymbol: `${name}.${init.name}`, targetLine: init.line, strategy: "constructor", relation: relationForStrategy("constructor"),
+    confidence: file === analysis.filePath || link.confidence !== "EXTRACTED" ? link.confidence : "INFERRED",
+  });
+  const taken = (file: string, classes: readonly ClassInfo[]): SymbolLink | null => {
+    const inits = classes.flatMap((c) => c.methods.filter((m) => isConstructor(m, c) && (m.visibility !== "private" || file === analysis.filePath)));
+    const hit = overloadsFitting(inits.map((m) => ({ line: m.line, params: m.params.filter((p) => !p.isReceiver), variadic: m.variadic, name: m.name })), fit)[0];
+    return hit ? resting(file, hit) : null;
+  };
+  const own = declared && ctx.languageOf.get(declared.file) === analysis.language ? declared : undefined;
+  // Every declaration of the name in that file: `#if` twins write their own initializers.
+  const written = own && taken(own.file, classPartsNamed(ctx, own.file).get(name)!.filter((c) => !isTypePart(c)));
+  if (written) return written;
+  const added = [...new Set(ctx.classFiles.get(name) ?? [])].flatMap((file) =>
+    ctx.languageOf.get(file) === analysis.language && partVisible(ctx, analysis, file) ? taken(file, (classPartsNamed(ctx, file).get(name) ?? []).filter(isTypePart)) ?? [] : []);
+  const module = (f: string): string => ctx.analysisAt.get(f)?.packageName ?? `\0${ctx.projectOf.get(f) ?? ""}`;
+  const beside = added.filter((l) => module(l.targetFile) === module(analysis.filePath));
+  const nearest = added.length === 1 ? added[0] : added.find((l) => l.targetFile === analysis.filePath) ?? (beside.length === 1 ? beside[0] : undefined);
+  if (nearest) return nearest;
+  const rested = added.find((l) => l.targetFile === link.targetFile) ?? beside[0];
+  if (rested) return { ...rested, confidence: "AMBIGUOUS" };
+  // None fits a type writing its own: the overload pass settles what the call builds (an inherited one, a library's namesake).
+  const first = own?.cls.methods.find((m) => isConstructor(m, own.cls));
+  return first ? resting(own!.file, first) : null;
 }
 
 /**
@@ -20931,7 +21097,8 @@ function linkThroughPoint(
   // A library type the project only extends (the point is one of its `extension` parts): every part the caller sees,
   // then the parts of its library supertypes.
   if (!point.typeFile) return null;
-  if (ctx.classAt.get(memberKey(point.typeFile, point.typeName))?.extension) {
+  const typed = ctx.classAt.get(memberKey(point.typeFile, point.typeName));
+  if (typed && isTypePart(typed)) {
     const library = libraryTypeMember(ctx, analysis, sourceFile, point.typeName, method, fit);
     return library ? mkLink(library.file, library.symbol, library.line, "INFERRED", "injection") : null;
   }
@@ -21034,9 +21201,10 @@ function extensionMethodFor(
 
 /**
  * The `extension` parts of each type no file of its language family declares outright (a library's type), by family and
- * name, with the members each adds. A part implementing a library's supertype written with type arguments (Rust
- * `impl PartialEq<Car> for i32`) adds that supertype's members beside the library's own impls of it (`PartialEq<i32>`):
- * the part keeps only the members a project supertype it implements declares.
+ * name, with the members each adds. A block that adds methods (`addsMethods`, an Objective-C category) declares no type.
+ * A part implementing a library's supertype written with type arguments (Rust `impl PartialEq<Car> for i32`) adds that
+ * supertype's members beside the library's own impls of it (`PartialEq<i32>`): the part keeps only the members a project
+ * supertype it implements declares.
  */
 function libraryTypeParts(ctx: LinkContext): Map<string, Array<{ file: string; cls: ClassInfo; methods: FunctionInfo[] }>> {
   let index = ctx.memos.libraryTypeParts;
@@ -21048,7 +21216,7 @@ function libraryTypeParts(ctx: LinkContext): Map<string, Array<{ file: string; c
       const family = extensionFamily(a.filePath);
       for (const cls of a.classes) {
         const key = `${family}/${cls.name}`;
-        if (!cls.extension) {
+        if (!isTypePart(cls)) {
           const names = declared.get(key) ?? declared.set(key, new Set()).get(key)!;
           for (const m of cls.methods) names.add(m.name);
         } else if (cls.methods.length > 0) parts.push({ key, family, file: a.filePath, cls });

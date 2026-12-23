@@ -27,6 +27,8 @@ export const objcManifest: LanguagePluginManifest = {
   extensions: [".m", ".mm"],
   // One type spans files here: categories and the `@implementation` file add to a class declared elsewhere.
   typesSpanFiles: true,
+  // `@interface UILabel (Badge)` adds to a library's class: `[UILabel new]` builds the library's, never the category.
+  partsExtendLibraryTypes: true,
   // `[club sign:p]` is no send of `sign:fee:`: the whole selector names the method. Swift calls it by the name it imports it under.
   bindingLabels: "own",
   // `[[Club alloc] init]` / `[Club new]` on a class declaring no `init` of its own construct it: the link is to the class,

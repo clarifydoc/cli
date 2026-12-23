@@ -74,32 +74,39 @@ export function resolveRustImport(importingFile: string, source: string, specifi
   }
   // `super::super::x`: each `super` one module — one directory — up.
   const up = (d: string) => (d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "");
-  let dir = segs[0] === "super" ? up(base) : base;
+  let below = "";
+  let dir = base;
+  const climb = (): void => {
+    below = lastSegment(dir);
+    dir = up(dir);
+  };
+  if (segs[0] === "super") climb();
   let path = rest;
   while (segs[0] === "super" && path[0] === "super") {
-    dir = up(dir);
+    climb();
     path = path.slice(1);
   }
-  return finishModulePath(dir, path, specifier, ctx, depth);
+  return finishModulePath(dir, path, specifier, ctx, depth, below);
 }
 
-/** The module file the path `path` names below `dir`, then the file that declares `specifier` (re-exports followed). */
-function finishModulePath(dir: string, path: string[], specifier: string | undefined, ctx: ImportResolveContext, depth: number): string | null {
-  const module = moduleFile(dir, path, ctx);
+/** The module file the path `path` names below `dir`, then the file that declares `specifier` (re-exports followed). `below`: see `moduleFile`. */
+function finishModulePath(dir: string, path: string[], specifier: string | undefined, ctx: ImportResolveContext, depth: number, below = ""): string | null {
+  const module = moduleFile(dir, path, ctx, below);
   if (!module) return null;
   // `use crate::garage::tools;` binds the module `tools` itself.
   const child = specifier && !ctx.declares(module, specifier) ? exactModuleFile(dir, [...path, specifier], ctx) : null;
   if (child) return child;
   if (!specifier || ctx.declares(module, specifier)) return module;
-  // `pub use chat_sql::*` — the module re-exports a child's items.
-  for (const glob of ctx.globImportsOf(module)) {
-    const child = resolveRustImport(module, glob.replace(/::\*$/, ""), undefined, ctx, depth + 1);
-    if (child && child !== module && ctx.declares(child, specifier)) return child;
-  }
-  // `pub use inner::sweep;` — the module re-exports one item of another under its own name.
+  // `pub use inner::sweep;` — the module re-exports one item of another under its own name, which hides
+  // the namesake a glob beside it brings (a test module's `use super::*` stands among the file's imports).
   const named = depth < MAX_REEXPORT_HOPS ? ctx.namedImportOf?.(module, specifier) : null;
   if (named && named.name === specifier) {
     const child = resolveRustImport(module, named.source, specifier, ctx, depth + 1);
+    if (child && child !== module && ctx.declares(child, specifier)) return child;
+  }
+  // `pub use chat_sql::*` — the module re-exports a child's items.
+  for (const glob of ctx.globImportsOf(module)) {
+    const child = resolveRustImport(module, glob.replace(/::\*$/, ""), undefined, ctx, depth + 1);
     if (child && child !== module && ctx.declares(child, specifier)) return child;
   }
   return module;
@@ -235,16 +242,24 @@ function workspaceCrate(name: string, ctx: ImportResolveContext): string | null 
   return tie ? null : best;
 }
 
-/** `a/b.rs` or `a/b/mod.rs` under `dir`; the directory's own `lib.rs`/`mod.rs` for an empty path. */
-function moduleFile(dir: string, path: string[], ctx: ImportResolveContext): string | null {
+/**
+ * `a/b.rs` or `a/b/mod.rs` under `dir`; for an empty path the directory's own `lib.rs`/`mod.rs`, else the `<dir>.rs`
+ * beside it. `below`: the module a `super` path climbed from, which that file must declare (`mod bay;`, also with
+ * `#[path = "league/bay.rs"]`): a file another one loads by `#[path]` has its loader above it, not the module its
+ * directory is named after.
+ */
+function moduleFile(dir: string, path: string[], ctx: ImportResolveContext, below = ""): string | null {
   if (path.length === 0) {
     for (const f of ["lib.rs", "mod.rs", "main.rs"]) if (ctx.files.has(join(dir, f))) return join(dir, f);
-    return null;
+    const beside = `${dir}.rs`;
+    if (!dir || !ctx.files.has(beside)) return null;
+    const declared = below ? ctx.namedImportOf?.(beside, below)?.source : "self";
+    return declared === "self" || declared === `./${lastSegment(dir)}/${below}.rs` || declared === `./${lastSegment(dir)}/${below}/mod.rs` ? beside : null;
   }
   const rel = path.join("/");
   for (const f of [`${rel}.rs`, `${rel}/mod.rs`]) if (ctx.files.has(join(dir, f))) return join(dir, f);
   // The last segment is an item, not a module (`use crate::util::is_hidden`).
-  return path.length > 1 ? moduleFile(dir, path.slice(0, -1), ctx) : moduleFile(dir, [], ctx);
+  return path.length > 1 ? moduleFile(dir, path.slice(0, -1), ctx, below) : moduleFile(dir, [], ctx, below);
 }
 
 /** `a/b.rs` or `a/b/mod.rs` under `dir`, exactly — no fallback to a parent module. */

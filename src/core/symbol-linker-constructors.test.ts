@@ -373,3 +373,104 @@ describe("struct literals of foreign or non-literal shape", () => {
     expect(buildSymbolLinks(analyses).filter((l) => l.relation === "instantiates")).toEqual([]);
   });
 });
+
+describe("a construction beside a part of the type (`ClassInfo.extension`)", () => {
+  it("Rust: a literal in an impl block of another file builds the struct its import names", async () => {
+    const analyses = await analyzeAll({
+      "src/main.rs": "mod models;\nmod rows;\nmod kits;\nfn main() {}\n",
+      "src/models.rs": "pub struct ClubRow { pub name: String }\n",
+      "src/rows.rs": "use crate::models::ClubRow;\nimpl ClubRow {\n    pub fn blank() -> ClubRow { ClubRow { name: String::new() } }\n}\n",
+      // The struct a macro writes is not read: its impl block stands for it.
+      "src/kits.rs": "kit_type!(KitRow);\nimpl KitRow {\n    pub fn blank() -> KitRow { KitRow { shirt: 1 } }\n}\n",
+    }, "rust");
+    expect(callsFrom(analyses, "src/rows.rs").filter((l) => l.includes(" ClubRow "))).toEqual(["3 ClubRow -> src/models.rs::ClubRow@1 [constructor]"]);
+    expect(callsFrom(analyses, "src/kits.rs").filter((l) => l.includes(" KitRow "))).toEqual(["3 KitRow -> src/kits.rs::KitRow@2 [constructor]"]);
+  });
+
+  it("C++: the header's class, or the constructor its `.cc` defines for the count", async () => {
+    const analyses = await analyzeAll({
+      "club/club.h": "class Club {\n public:\n  Club(int id, int founded);\n  void Sign();\n};\nclass Stadium {\n public:\n  Stadium() = default;\n  void Open();\n};\n",
+      "club/club.cc": [
+        "#include \"club.h\"",
+        "Club::Club(int id, int founded) {}",
+        "void Club::Sign() {}",
+        "void Stadium::Open() {}",
+        "void Build() {",
+        "  Club* c = new Club(1, 1900);",
+        "  Stadium* s = new Stadium();",
+        "}",
+        "",
+      ].join("\n"),
+    }, "cpp");
+    expect(callsFrom(analyses, "club/club.cc").filter((l) => /Club|Stadium/.test(l)).map((l) => l.replace(/ \[.*/, ""))).toEqual([
+      "6 Club -> club/club.cc::Club.Club@2",
+      "7 Stadium -> club/club.h::Stadium@6",
+    ]);
+  });
+
+  /** The links of `callName` from `from`, with what they claim. */
+  const built = (analyses: FileAnalysis[], from: string, callName: string): string[] =>
+    buildSymbolLinks(analyses).filter((l) => l.sourceFile === from && l.callName === callName && l.sourceSymbol !== "(reference)")
+      .map((l) => `${l.sourceLine} ${l.targetFile}@${l.targetLine} ${l.relation} ${l.confidence}`);
+
+  it("Rust: a type a macro or another package declares keeps its part, never a namesake of another module (real-repo FP)", async () => {
+    const analyses = await analyzeAll({
+      "src/main.rs": "mod ids;\nmod table;\nmod pitch;\nmod sides;\nfn main() {}\n",
+      "src/ids.rs": "macro_rules! id_type { ($n:ident) => { pub struct $n(pub u64); } }\nid_type!(ClubId);\nimpl ClubId {\n    pub fn zero() -> ClubId { ClubId(0) }\n}\n",
+      "src/table.rs": "use crate::ids::ClubId;\npub fn first() -> ClubId { ClubId(1) }\n",
+      "src/sides.rs": "use league_proto::Side;\nimpl From<u32> for Side {\n    fn from(n: u32) -> Side { Side { n } }\n}\n",
+      "src/pitch.rs": "pub struct ClubId(pub String);\npub struct Side { pub left: bool }\n",
+    }, "rust");
+    expect(built(analyses, "src/ids.rs", "ClubId")).toEqual(["4 src/ids.rs@3 calls EXTRACTED"]);
+    expect(built(analyses, "src/table.rs", "ClubId")).toEqual(["2 src/ids.rs@3 calls EXTRACTED"]);
+    expect(built(analyses, "src/sides.rs", "Side").filter((l) => l.includes("pitch.rs"))).toEqual([]);
+  });
+
+  it("Rust: the declaration the part's import binds is certain, the one a wildcard brings a guess, the caller's own renamed import first", async () => {
+    const analyses = await analyzeAll({
+      "src/main.rs": "mod models;\nmod rows;\nmod old;\nmod tables;\nfn main() {}\n",
+      "src/models.rs": "pub struct Row { pub name: String }\npub struct Tally { pub goals: u32 }\n",
+      "src/old.rs": "pub struct Row { pub old: String }\n",
+      "src/rows.rs": "use crate::models::Row;\nimpl Row {\n    pub fn blank() -> Row { Row { name: String::new() } }\n}\n",
+      "src/tables.rs": "use crate::models::*;\nimpl Tally {\n    pub fn nil() -> Tally { Tally { goals: 0 } }\n}\n",
+      "src/import.rs": "use crate::old::Row as OldRow;\npub fn read() -> OldRow { OldRow { old: String::new() } }\n",
+    }, "rust");
+    expect(built(analyses, "src/rows.rs", "Row")).toEqual(["3 src/models.rs@1 instantiates EXTRACTED"]);
+    expect(built(analyses, "src/tables.rs", "Tally")).toEqual(["3 src/models.rs@2 instantiates INFERRED"]);
+    expect(built(analyses, "src/import.rs", "OldRow")).toEqual(["2 src/old.rs@1 instantiates INFERRED"]);
+  });
+
+  it("Rust: a name bound twice, once by a test module, follows the import that leads to the declaration (real-repo regression)", async () => {
+    const analyses = await analyzeAll({
+      "src/main.rs": "mod league;\nmod score;\nmod report;\nfn main() {}\n",
+      "src/score.rs": "pub struct Goal { pub minute: u32 }\npub struct Card { pub minute: u32 }\n",
+      "src/league.rs": "mod bench;\npub use crate::score::Card;\n",
+      "src/league/bench.rs": "use super::Card;\nuse crate::score::Goal;\nimpl Goal {\n    fn first() -> Goal { Goal { minute: 1 } }\n}\nimpl Card {\n    fn first() -> Card { Card { minute: 1 } }\n}\nmod tests {\n    use super::{Goal};\n    fn check() -> Goal { Goal { minute: 2 } }\n}\n",
+    }, "rust");
+    expect(built(analyses, "src/league/bench.rs", "Goal").map((l) => l.split(" ")[1])).toEqual(["src/score.rs@1", "src/score.rs@1"]);
+    expect(built(analyses, "src/league/bench.rs", "Card").map((l) => l.split(" ")[1])).toEqual(["src/score.rs@2"]);
+  });
+
+  it("Rust: a variant of an enum is not the type of its name a part adds to (real-repo FP)", async () => {
+    const analyses = await analyzeAll({
+      "src/main.rs": "mod score;\nmod event;\nmod report;\nfn main() {}\n",
+      "src/score.rs": "pub struct Goal { pub minute: u32 }\n",
+      "src/event.rs": "use crate::score;\npub enum Event { None, Goal { minute: u32 } }\npub struct Info { pub minute: u32 }\nimpl From<Info> for score::Goal {\n    fn from(i: Info) -> Self { score::Goal { minute: i.minute } }\n}\n",
+      "src/report.rs": "use crate::event::{Event, Info};\nfn build() -> Event { Event::Goal { minute: 3 } }\n",
+    }, "rust");
+    expect(built(analyses, "src/event.rs", "score::Goal").map((l) => l.split(" ")[1])).toEqual(["src/score.rs@1"]);
+    expect(built(analyses, "src/report.rs", "Event::Goal").filter((l) => l.includes("score.rs"))).toEqual([]);
+  });
+
+  it("C++: a class of a header not read keeps its part, never a namesake of another namespace or of a header not included", async () => {
+    const analyses = await analyzeAll({
+      "car/car.cc": "#include \"generated/car.pb.h\"\n#include \"club/club.h\"\nnamespace garage {\nPoint Point::turn() const { return Point(1, 2); }\nWheel* Wheel::copy() { return new Wheel(1); }\n}\n",
+      "club/club.h": "#pragma once\nnamespace league {\nstruct Point { int x; int y; Point flip() const; };\n}\n",
+      "car/other.h": "#pragma once\nnamespace shop { class Wheel { public: Wheel(int a); }; }\n",
+      "club/club.cc": "#include \"club/club.h\"\nnamespace league {\nPoint Point::flip() const { return Point(y, x); }\n}\n",
+    }, "cpp");
+    expect(built(analyses, "car/car.cc", "Point").map((l) => l.split(" ")[1])).toEqual(["car/car.cc@4"]);
+    expect(built(analyses, "car/car.cc", "Wheel").map((l) => l.split(" ")[1])).toEqual(["car/car.cc@5"]);
+    expect(built(analyses, "club/club.cc", "Point").map((l) => l.split(" ")[1])).toEqual(["club/club.h@3"]);
+  });
+});

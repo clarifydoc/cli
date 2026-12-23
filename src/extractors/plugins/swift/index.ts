@@ -12,7 +12,7 @@ import { swiftTestTargets } from "./test-targets.js";
 import { extractClassesWithSpec } from "../shared/regex-base.js";
 import { extractVaporRoutes } from "./routes.js";
 import { addMemberFlowLocals, parseSwiftReturnType } from "./local-flow.js";
-import { CONSTRUCTION_CHAIN_CALL, PROPERTY_BODY, SELF_MEMBER_CALL, SWIFT_CODE, swiftPropertyBody, TRAILING_CLOSURE_CALL } from "./code.js";
+import { CONSTRUCTION_CHAIN_CALL, PROPERTY_BODY, SELF_MEMBER_CALL, SWIFT_CODE, swiftPropertyBody, TRAILING_CLOSURE_CALL, writtenInCode } from "./code.js";
 import { extractSwiftDataSources } from "./data-sources.js";
 import { extractSwiftRequestAccess } from "./request-schema.js";
 import {
@@ -393,7 +393,8 @@ export const swiftSpec: RegexLangSpec = {
    * ones as calls.
    */
   extractClasses: (lines: string[], _fns: FunctionInfo[]): ClassInfo[] => {
-    const classes = extractClassesWithSpec(lines, swiftSpec);
+    // Not a type in a documentation block or a string template, whose lines carry no marker of their own.
+    const classes = extractClassesWithSpec(lines, swiftSpec).filter((c) => writtenInCode(lines, c));
     for (const cls of classes) {
       const header = lines[cls.line - 1] ?? "";
       const conformances = parseConformance(header);
