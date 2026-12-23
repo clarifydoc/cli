@@ -88,6 +88,8 @@ export interface BodylessDeclaration extends DefaultedDeclaration {
   block: number;
   /** Written after `friend`: no member of the class around it. */
   friend: boolean;
+  /** Written after `static`: a member of the class itself, called on no object. */
+  isStatic: boolean;
   /** Written under a template head of its own. */
   templated: boolean;
 }
@@ -130,6 +132,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
   const open: number[] = [];
   let friend = false;
   let templated = false;
+  let isStatic = false;
   const n = text.length;
   let line = 1;
   let name = "";
@@ -156,6 +159,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
       before = last;
       if (name === "friend") friend = true;
       else if (name === "template") templated = true;
+      else if (name === "static") isStatic = true;
       else if (name === "operator") {
         const op = operatorName(text, e);
         if (op) { name = op.name; e = op.at; }
@@ -167,7 +171,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
     last = i;
     if (c === "{") { open.push(braces.length); braces.push(line); }
     else if (c === "}") open.pop();
-    if (c === ";" || c === "{" || c === "}") friend = templated = false;
+    if (c === ";" || c === "{" || c === "}") friend = templated = isStatic = false;
     if (c !== "(" || !name || NOT_A_NAME.has(name)) { name = ""; i++; continue; }
     // The balanced parameter list, read once.
     const list = i;
@@ -194,7 +198,7 @@ export function bodylessDeclarations(text: string, wanted: (name: string, inner:
     const tail = declarationTail(text, i);
     if (tail === null || inExpression(text, before)) continue;
     const params = splitBracketedArgs(inner).map((p) => cppSpec.parseParam!(p)).filter((p): p is ParamInfo => !!p);
-    out.push({ name: declared, line: startLine, params, inner, tail, block: open[open.length - 1] ?? -1, friend, templated });
+    out.push({ name: declared, line: startLine, params, inner, tail, block: open[open.length - 1] ?? -1, friend, templated, isStatic });
   }
   return out;
 }

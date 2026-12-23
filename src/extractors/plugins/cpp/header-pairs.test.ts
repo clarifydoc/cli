@@ -37,8 +37,8 @@ describe("C++ header ↔ implementation pairing", () => {
     expect(n).toBe(2);
     const stub = impl.classes.find((c) => c.name === "Club");
     expect(stub?.methods.map((m) => m.pairedWith)).toEqual([
-      { file: "Club.h", line: 5 },
-      { file: "Club.h", line: 6 },
+      { file: "Club.h", line: 5, objectBinding: "changeable" },
+      { file: "Club.h", line: 6, objectBinding: "changeable" },
     ]);
     expect(pendingLinks).toHaveLength(4);
     expect(pendingLinks.filter((l) => l.strategy === "header-pair" && l.callName === "declaration")).toHaveLength(2);

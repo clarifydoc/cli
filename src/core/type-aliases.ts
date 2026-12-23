@@ -18,6 +18,8 @@ interface AliasDef {
   target: string;
   /** The alias's type as written (`squad.Lineup[Kind]`), where the package qualifier is still on it. */
   written?: string;
+  /** The same with the pointer or reference the alias is of (`TypeAliasInfo.written`). */
+  whole?: string;
 }
 
 export interface TypeAliasIndex {
@@ -39,7 +41,7 @@ export function buildTypeAliasIndex(analyses: readonly FileAnalysis[], filePathM
       const def = (target: string): AliasDef => ({ file: a.filePath, target, ...(alias.fileScoped ? { fileScoped: true } : {}) });
       const target = receiverTypeName(alias.type, a.language as Language);
       if (!target && receiverTypeCandidates(alias.type, a.language as Language)) appendTo(unions, alias.name, def(alias.type));
-      else if (target && target !== alias.name) appendTo(byName, alias.name, { ...def(target), written: alias.type });
+      else if (target && target !== alias.name) appendTo(byName, alias.name, { ...def(target), written: alias.type, whole: alias.written ?? alias.type });
     }
   }
   return finishIndex(analyses, filePathMap, byName, unions);
@@ -94,8 +96,8 @@ export function followTypeAlias(
   typeName: string,
   sourceFile: string,
   isClass: (name: string, nearFile: string) => boolean,
-  /** Set to the file and written type of the last alias followed: that file's imports give the written target its qualifier. */
-  via?: { file?: string; written?: string },
+  /** Set to the file and written type of the last alias followed: that file's imports give the written target its qualifier. `steps`: takes the written type of each alias on the way. */
+  via?: { file?: string; written?: string; steps?: string[] },
 ): string {
   if (!index) return typeName;
   let name = typeName;
@@ -114,6 +116,7 @@ export function followTypeAlias(
     if (via) {
       via.file = near;
       via.written = def.written;
+      if (def.whole !== undefined) via.steps?.push(def.whole);
     }
   }
   return name;

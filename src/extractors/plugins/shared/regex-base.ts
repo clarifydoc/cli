@@ -799,6 +799,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     stateVisibility(fn, pattern?.visibility, line);
     if (span.isConstructor) fn.isConstructor = true;
     if (span.specializedOn) fn.specializedOn = span.specializedOn;
+    if (span.objectBinding) fn.objectBinding = span.objectBinding;
     if (span.testCase) fn.testCase = span.testCase;
     if (span.valueFlow?.length) fn.valueFlow = span.valueFlow;
     attachRequestAccess(fn, lines, span.line, span.endLine, spec);
@@ -1410,7 +1411,7 @@ export type CallRecorder = (
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean },
+  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean; objectValue?: string },
 ) => void;
 
 /**
@@ -1442,6 +1443,8 @@ export interface CallArguments {
   approximate?: true;
   /** `CallInfo.argPointee`. */
   pointee?: string;
+  /** `CallInfo.argValues`. */
+  values?: string;
 }
 
 /**
@@ -1456,6 +1459,8 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
   // The call kept under each name: one whose receiver a later occurrence spells only in part (`receiverCut`) is
   // marked, since the one record stands for both.
   const kept = new Map<string, CallInfo>();
+  // The same, for a call held back as stdlib noise that states what its object is as a value.
+  const heldWithObject = new Map<string, CallInfo>();
   return (name, shortName, line, column, receiver) => {
     // A pattern returns no name for a match that calls nothing (a CSS built-in).
     // A keyword names no call (`if (x)`); after a dot it is a member name (`cond.And(`, `p.then(`).
@@ -1474,7 +1479,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
     const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
     const args = receiver?.args;
-    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.rebound ? `^${args.rebound.join(",")}` : ""}${args.from ? `<-${JSON.stringify(args.from)}` : ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? "{}" : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
+    const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.rebound ? `^${args.rebound.join(",")}` : ""}${args.from ? `<-${JSON.stringify(args.from)}` : ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? "{}" : ""}${args.values ? `=${args.values}` : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {
       if (args) {
         call.argCount = args.argCount;
@@ -1487,13 +1492,17 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
         if (args.trailing) call.trailingClosure = true;
         if (args.templateArgs) call.templateArgs = args.templateArgs;
         if (args.pointee) call.argPointee = args.pointee;
+        if (args.values) call.argValues = args.values;
         if (args.approximate) call.argCountApproximate = true;
       }
       return call;
     };
     if (seen.has(seenKey)) {
-      const first = receiver?.receiverCut ? kept.get(seenKey) : undefined;
-      if (first) first.receiverCut = true;
+      const first = kept.get(seenKey);
+      if (first && receiver?.receiverCut) first.receiverCut = true;
+      // One row stands for both: what its object is as a value is stated only where the two agree.
+      const stating = first ?? heldWithObject.get(seenKey);
+      if (stating?.objectValue && stating.objectValue !== receiver?.objectValue) delete stating.objectValue;
       return;
     }
     seen.add(seenKey);
@@ -1506,6 +1515,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
       if (receiver?.fallbackReceiverType) call.fallbackReceiverType = receiver.fallbackReceiverType;
       if (receiver?.fallbackTrait) call.fallbackTrait = receiver.fallbackTrait;
       if (receiver?.globalScope) call.globalScope = true;
+      if (receiver?.objectValue) call.objectValue = receiver.objectValue;
       return call;
     };
     const keep = (call: CallInfo): void => {
@@ -1534,6 +1544,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
       // that declares that name (`restoreTypedReceiverCalls`), so a suite's `format(…)` helper keeps its callers.
       const held = flagged(withArgs({ name, kind: "internal", target: null, line, column }));
       if (bareSelf && !/[.:>]/.test(name) && !held.globalScope) held.bareSelf = true;
+      if (held.objectValue) heldWithObject.set(seenKey, held);
       (name.includes(".") ? holdNoiseCall : holdBareNoiseCall)(calls, held);
       return;
     }

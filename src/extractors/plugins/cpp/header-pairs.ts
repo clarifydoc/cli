@@ -14,7 +14,7 @@ import { readTextFile } from "../../../core/read-text-file.js";
 import { insideRoot } from "../../../core/inside-root.js";
 import { markOverloadLink } from "../../../core/symbol-dedup.js";
 import { ownerIndex, parameterTypes } from "../../../core/owner-paths.js";
-import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo, SymbolLink } from "../../../types/analysis.js";
+import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo, SymbolLink, ValueBinding } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
 import { paramKey } from "./arg-kinds.js";
 import { namesTemplateParameter } from "./classes.js";
@@ -55,6 +55,16 @@ interface MemberPrototype extends BodylessDeclaration {
   key: string;
   /** The parameter types as written: what tells `const Kit&` from `Kit&&`, whose keys are one. */
   written: string;
+  /** What it takes as its object (`FunctionInfo.objectBinding`): what tells `at(int)` from `at(int) const`. */
+  objectBinding: ValueBinding;
+}
+
+/** What a member prototype takes as its object: nothing for a `static` one, else by what follows its parameters (`const`, `const &`, `&&`). */
+function prototypeBinding({ tail, isStatic }: BodylessDeclaration): ValueBinding {
+  if (isStatic) return "any";
+  const [, readonly, reference] = /^(const\b)?(?:\s*volatile\b)?\s*(&&?)?/.exec(tail)!;
+  if (reference === "&&") return readonly ? "temporary-readonly" : "temporary";
+  return readonly ? "readonly" : reference ? "named" : "changeable";
 }
 
 /** The prototypes of a header's classes, by class and name. */
@@ -83,7 +93,7 @@ function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet
         p.type = null;
       }
     }
-    (byBlock.get(d.block) ?? byBlock.set(d.block, []).get(d.block)!).push({ ...d, key: paramKey(d.params), written: writtenTypes(d.params) });
+    (byBlock.get(d.block) ?? byBlock.set(d.block, []).get(d.block)!).push({ ...d, key: paramKey(d.params), written: writtenTypes(d.params), objectBinding: prototypeBinding(d) });
   }
   const out: ClassPrototypes = new Map();
   if (byBlock.size === 0) return out;
@@ -101,8 +111,8 @@ function memberPrototypes(header: FileAnalysis, text: string, names: ReadonlySet
 
 /**
  * The prototype a definition's parameters name: the one of its folded key, of several (`const Kit&` beside `Kit&&`) the one of
- * its types as written. Prototypes written alike (one per `#if` branch) are the first; none where only a qualifier after the
- * list tells them apart (`at(int)` beside `at(int) const`).
+ * its types as written, and then, where the reading states what the definition takes as its object, the one taking the same (`at(int) const` beside
+ * `at(int)`). Prototypes written alike (one per `#if` branch) are the first.
  */
 function prototypeOf(fn: FunctionInfo, candidates: readonly MemberPrototype[]): MemberPrototype | null {
   const key = paramKey(fn.params);
@@ -110,6 +120,8 @@ function prototypeOf(fn: FunctionInfo, candidates: readonly MemberPrototype[]): 
   if (hits.length > 1) {
     const written = writtenTypes(fn.params);
     hits = hits.filter((p) => p.written === written);
+    // A definition after its class repeats no `static`: with no qualifier it is either's.
+    if (hits.length > 1 && fn.objectBinding) hits = hits.filter((p) => p.objectBinding === fn.objectBinding || (fn.objectBinding === "unqualified" && (p.objectBinding === "changeable" || p.objectBinding === "any")));
   }
   return hits.length > 0 && hits.every((p) => p.tail === hits[0]!.tail) ? hits[0]! : null;
 }
@@ -186,15 +198,15 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
     for (const stub of stubs) {
       for (const def of stub.methods) {
         // A header the file includes declares the class; for a fragment (`club_impl.inc`) it is the header including it.
-        let hit: { file: string; line: number } | null = null;
+        let hit: NonNullable<FunctionInfo["pairedWith"]> | null = null;
         for (const headers of [includes.get(a.filePath)!, includers.get(a.filePath)]) {
-          const hits: Array<{ file: string; line: number }> = [];
+          const hits: Array<NonNullable<FunctionInfo["pairedWith"]>> = [];
           for (const file of headers ?? []) {
             const header = targets.byPath.get(file)!;
             const cls = header.classes.find((c) => c.name === stub.name && !c.extension);
             if (!cls) continue;
             const proto = prototypeOf(def, (await prototypesOf(header)).get(cls)?.get(def.name) ?? []);
-            if (proto) hits.push({ file, line: proto.line });
+            if (proto) hits.push({ file, line: proto.line, objectBinding: proto.objectBinding });
           }
           if (hits.length === 1) hit = hits[0]!;
           if (hits.length > 0) break;
@@ -267,13 +279,13 @@ async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (heade
             continue;
           }
           claimed.push(proto);
-          m.pairedWith = { file: a.filePath, line: proto.line };
+          m.pairedWith = { file: a.filePath, line: proto.line, objectBinding: proto.objectBinding };
         }
         for (const p of prototypes) {
           const count = p.params.length;
           if (p.templated || /= delete$/.test(p.tail) || open.has(count) || unpaired.has(`${leaf(cls.name)}\0${name}\0${count}`)) continue;
           // One written alike (an `#if` branch's) is the same overload.
-          if (claimed.some((c) => c.key === p.key && c.written === p.written)) continue;
+          if (claimed.some((c) => c.key === p.key && c.written === p.written && c.objectBinding === p.objectBinding)) continue;
           claimed.push(p);
           members.push(prototypeFunction(p));
         }
@@ -285,7 +297,7 @@ async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (heade
 
 /** A prototype as a function of no body. */
 function prototypeFunction(p: MemberPrototype): FunctionInfo {
-  return { name: p.name, params: p.params, returnType: null, isAsync: false, isExported: true, decorators: [], calls: [], line: p.line, endLine: p.line };
+  return { name: p.name, params: p.params, returnType: null, isAsync: false, isExported: true, decorators: [], calls: [], line: p.line, endLine: p.line, objectBinding: p.objectBinding };
 }
 
 /** Two-way symbol links for every header ↔ definition pair (traces and explain can follow them). */

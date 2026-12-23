@@ -47,6 +47,8 @@ export interface PatternCallName {
   qualified?: true;
   /** A call written with a leading `::` (`CallInfo.globalScope`). */
   globalScope?: true;
+  /** What the object the member is called on is as a value (`CallInfo.objectValue`). */
+  objectValue?: string;
   /** The arguments the call passes, as the parse reads them; calls of one name differing in them are separate rows. */
   args?: CallArguments;
 }
@@ -157,7 +159,7 @@ export function recordPatternCalls(
       for (const b of bound.slice(at)) calls.push({ ...b, boundLocally: true });
       continue;
     }
-    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.selfMember || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope || c.qualified
+    const receiver = c.receiverType || c.receiverQualifier || c.receiverCut || c.receiverIsElement || c.selfMember || c.fallbackName || c.fallbackTrait || c.keepNoise || c.globalScope || c.qualified || c.objectValue
       ? {
         ...(c.receiverType ? { receiverType: c.receiverType } : {}),
         ...(c.receiverQualifier ? { receiverQualifier: c.receiverQualifier } : {}),
@@ -170,6 +172,7 @@ export function recordPatternCalls(
         ...(c.keepNoise ? { keepNoise: true } : {}),
         ...(c.globalScope ? { globalScope: true } : {}),
         ...(c.qualified ? { qualified: true } : {}),
+        ...(c.objectValue ? { objectValue: c.objectValue } : {}),
       }
       : undefined;
     add(c.name, c.leafName, c.line, c.column, c.args ? { ...receiver, args: c.args } : receiver);

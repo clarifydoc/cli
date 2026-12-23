@@ -255,6 +255,7 @@ function adoptParsedMembers(classes: ClassInfo[], functions: FunctionInfo[], spa
       if (fn === m) continue;
       m.calls = fn.calls;
       m.endLine = fn.endLine;
+      if (fn.objectBinding) m.objectBinding = fn.objectBinding;
       if (fn.valueFlow) m.valueFlow = fn.valueFlow;
       else delete m.valueFlow;
       if (fn.localTypes) m.localTypes = fn.localTypes;

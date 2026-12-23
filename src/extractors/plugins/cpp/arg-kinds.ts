@@ -6,6 +6,8 @@
  * `basic_string` (`wstring` and `u8string` keep their own keys: a wide string is no `string_view`), which a literal reaches only by a conversion; `string_view` keeps its own key, so a `std::string` argument
  * tells the `const std::string&` overload from the `string_view` one; any other type is its simple name.
  */
+import type { ValueBinding } from "../../../types/analysis.js";
+import type { AliasedValue } from "../../../types/language-plugin.js";
 
 import type { ParamInfo } from "../../../types/analysis.js";
 
@@ -120,6 +122,47 @@ export function cppPointeeConst(written: string): boolean | null {
   // One star, and only qualifiers (`const`, `volatile`, `__restrict`) after it.
   if (stars.length !== 2 || /[&\[]/.test(bare) || /[^\s\w]/.test(stars[1]!) || stars[1]!.split(/\s+/).some((w) => w !== "" && !POINTER_QUALIFIER.test(w))) return null;
   return /\bconst\b/.test(stars[0]!);
+}
+
+/**
+ * What a parameter written `const Kit&`, `Kit&` or `Kit&&` takes by reference, and the type under the reference (its `const` a
+ * space away, blanks left out: a pointer's own `const` stands after its last star); null for one taken by value.
+ */
+export function cppParameterBinding(written: string): { binding: ValueBinding; referent: string } | null {
+  const reference = /(&&?)\s*$/.exec(written);
+  if (!reference || withoutTypeArguments(written).includes("(")) return null;
+  const type = written.slice(0, reference.index);
+  const bare = withoutTypeArguments(type);
+  const readonly = /\bconst\b/.test(bare.slice(bare.lastIndexOf("*") + 1));
+  return {
+    binding: reference[1] === "&&" ? (readonly ? "temporary-readonly" : "temporary") : readonly ? "readonly" : "named",
+    referent: (bare.includes("*") ? type : type.replace(/^\s*(?:const\s+)?/, "").replace(/(?:\s|\b)const\s*$/, "")).replace(/\s+/g, ""),
+  };
+}
+
+/** The standard and common owning pointers, whose `->` and `*` reach the pointee. */
+export const OWNING_POINTERS: readonly string[] = ["unique_ptr", "shared_ptr", "QSharedPointer", "QScopedPointer", "QPointer", "scoped_refptr", "intrusive_ptr", "ComPtr", "CComPtr", "not_null", "observer_ptr"];
+const OWNING_POINTER = new RegExp(`^(?:[\\w\\s:]*[\\s:])?(?:${OWNING_POINTERS.join("|")})\\s*<([^;]*)>[\\s&]*$`);
+
+/** Whether what an owning pointer of this type points to is only read (`unique_ptr<const Kit>`); null for any other type. */
+export function owningPointerReadonly(type: string): boolean | null {
+  const pointee = OWNING_POINTER.exec(type.replace(/\bconst\s*$/, ""))?.[1];
+  return pointee === undefined ? null : /^const\b|\bconst$/.test(withoutTypeArguments(pointee).split(",")[0]!.trim());
+}
+
+/**
+ * What an alias of a type written so holds (`calls.aliasedValue`): `const Kit&` a reference to one only read, `Kit*` and
+ * `std::shared_ptr<Kit>` a pointer to one that may be changed, `Bench<const Kit>` a value. Null for a function or array type, a
+ * pointer to a pointer, and a type a trait or a type parameter makes (`std::add_const_t<Kit>`, `typename T::reference`).
+ */
+export function cppAliasedValue(written: string): AliasedValue | null {
+  const held = owningPointerReadonly(written);
+  if (held !== null) return { held: "pointer", readonly: held };
+  const bare = withoutTypeArguments(written).trim();
+  if (/[(\[]|\b(?:typename|auto|decltype)\b|::\s*(?:\w*(?:reference|pointer)|type)\b/.test(bare) || /_t\s*</.test(written)) return null;
+  const stars = bare.split("*");
+  if (stars.length > 2) return null;
+  return { held: stars.length === 2 ? "pointer" : bare.endsWith("&") ? "reference" : "value", readonly: /\bconst\b/.test(stars[0]!) };
 }
 
 /**

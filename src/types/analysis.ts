@@ -1347,6 +1347,8 @@ export interface NamespaceAliasInfo {
 export interface TypeAliasInfo {
   name: string;
   type: string;
+  /** The type as written where `type` is what it points or refers to (C++ `using ClubRef = const Club&;`: `const Club&` beside `Club`). */
+  written?: string;
   line: number;
   /** Means the name only inside its own file (a C# `using A = B;` that is not `global`). */
   fileScoped?: boolean;
@@ -1969,6 +1971,21 @@ export interface CallInfo {
    */
   argPointee?: string;
   /**
+   * What each argument is as a value, one character per argument: `m` a named value the call may change, `c` a named value
+   * it may only read, `l` a named one of which that is not known, `r` a temporary or a value given away (C++ `std::move(kit)`),
+   * `-` any other expression. Absent when no argument states one. Of overloads whose parameters differ only in what they
+   * bind (`calls.parameterBinding`) the linker takes the one the value binds best (`core/value-binding.ts`).
+   */
+  argValues?: string;
+  /**
+   * What the object a member is called on is as a value, spelled as `argValues` spells an argument (`m`, `c`, `l`, `r`), for
+   * a language whose members state the object they take (`FunctionInfo.objectBinding`): `kit.wash()` on a constant `kit` is
+   * `c`, a bare `wash()` in a member that only reads its object too. `M` and `C`: the head of the name is a field its class
+   * declares in another file, reached in a member that may change its object or only reads it (`PropertyInfo.reaches`,
+   * `isReadonly` settle it). Absent when the source does not say.
+   */
+  objectValue?: string;
+  /**
    * The template arguments the call writes on its callee (`convert<int>(x)` → `["int"]`), as written (C++): the linker
    * picks the explicit specialization (`FunctionInfo.specializedOn`) they name.
    */
@@ -2137,6 +2154,15 @@ export interface ParamColumn {
   confidence: Confidence;
 }
 
+/**
+ * What a member's object or a parameter taken by reference binds to: `readonly` any value, only to read it (C++ `const T&`, a
+ * `const` member), `named` a named value it may change (`T&`, a `&` member), `temporary` a temporary or a value given away
+ * (`T&&`, a `&&` member), `temporary-readonly` one it only reads (`const T&&`). Of a member's object only: `changeable` any
+ * object it may change (a C++ member with no qualifier), `any` no object at all (a `static` one), `unqualified` one of these
+ * two, where the declaration that says which stands elsewhere (`int Club::size() { … }`).
+ */
+export type ValueBinding = "readonly" | "named" | "temporary" | "temporary-readonly" | "changeable" | "any" | "unqualified";
+
 export interface FunctionInfo {
   name: string;
   params: ParamInfo[];
@@ -2228,9 +2254,9 @@ export interface FunctionInfo {
    * too. Set in memory by the header-pairs and prototype-pairs passes each run — never written to per-file JSON (the
    * join depends on the header's text). The durable join of a member is the two-way `header-pair` symbol link; both
    * ends use the definition's overload id. Core's overload pass reads it as an overload declared on that line.
-   * Omitted when unpaired.
+   * Omitted when unpaired. `objectBinding`: what the declaration says the member takes as its object (`static` stands only there).
    */
-  pairedWith?: { file: string; line: number };
+  pairedWith?: { file: string; line: number; objectBinding?: ValueBinding };
   /**
    * A Vue Options-API member the framework runs to derive or react to state, never a person's action: a `computed` getter
    * or a `watch` callback. A call inside it runs when a value changes or is read, never on a person's action.
@@ -2238,6 +2264,12 @@ export interface FunctionInfo {
   reactiveGetter?: "computed" | "watch";
   /** A `static` method of its class: `this` inside it is the class, not an instance. Set by the JS/TS plugin; omitted otherwise. */
   isStatic?: true;
+  /**
+   * What a member takes as the object it is called on, as its declaration says after its parameters (C++ `const`, `&`, `&&`,
+   * nothing): two overloads that differ only there are told apart by the object (`CallInfo.objectValue`). Omitted where the
+   * reading does not state it: such a member is neither refused nor preferred for its object.
+   */
+  objectBinding?: ValueBinding;
   /** Whether the member sees the type parameters of its class, stated per language: `false` for a Java or TypeScript `static` method, `true` for a C# one (each closed generic type has its own statics). Omitted: the default, it does. */
   seesOuterTypeParameters?: boolean;
   /** Declared on a pointer receiver (Go `func (c *Club) Sign()`): only the pointer type's method set holds it. Omitted for a value receiver and for languages without the distinction. */
@@ -2702,6 +2734,12 @@ export interface PropertyInfo {
   isReadonly: boolean;
   /** The field is declared as a pointer to `type` (C/C++ `Word* w_`, whose `type` drops the pointer): the overload pass keys it as a pointer, never as the value. */
   pointer?: true;
+  /**
+   * What a member call through the field reaches as a value, where the object holding the field does not decide it (a C++
+   * pointer, reference or smart pointer, a `mutable` field): `readonly` (`const Kit* kit_`) or `mutable`. Omitted for a
+   * field held by value: read-only in a member that only reads its object.
+   */
+  reaches?: "readonly" | "mutable";
   /**
    * Attributes/annotations on the member, full text with arguments
    * (`Required`, `JsonPropertyName("start_date")`). Optional; populated by

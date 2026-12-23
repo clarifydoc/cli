@@ -15,6 +15,11 @@ const TITLE_ONLY: ReadonlySet<string> = new Set(["TEST_CASE", "SCENARIO", "BOOST
 /** Catch2 `TEST_CASE_METHOD(Fixture, "title")`: the fixture is the suite. */
 const FIXTURE_AND_TITLE = "TEST_CASE_METHOD";
 
+/** Whether the test a macro of this name makes is a member of the class its first argument names. */
+export function runsInFixture(macro: string): boolean {
+  return macro === FIXTURE_AND_TITLE || (macro !== "TEST" && SUITE_AND_TEST.has(macro));
+}
+
 /** `"parks the car"` → `parks the car`; an identifier stays. */
 function titleOf(typeText: string | null | undefined): string {
   const t = (typeText ?? "").trim();

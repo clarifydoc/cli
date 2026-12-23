@@ -21,7 +21,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
-import { cppOverloadTypeKey, numericLiteralKind, POINTER_QUALIFIER } from "./arg-kinds.js";
+import { cppOverloadTypeKey, numericLiteralKind, owningPointerReadonly, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -59,9 +59,9 @@ const DIRECT_INIT_CALL: CallPattern = {
  * is where its text alone says (`CallInfo.argKinds`): a plain name `@name` (typed by the linker from the function's
  * parameters, locals and fields, as a call's), a numeric literal the type its suffix says (`7ull` `ulong`, `2.5L` `ldouble`; a user-defined `10ms` none),
  * a character `char`, a string literal `string`, `true`/`false`
- * `boolean`, `nullptr` `null`; `?` otherwise.
+ * `boolean`, `nullptr` `null`; `?` otherwise. `std::move(name)` is `@name`, given away (`CallInfo.argValues`).
  */
-function declaredArguments(statement: string): { argCount: number; argKinds?: string[] } | undefined {
+function declaredArguments(statement: string): { argCount: number; argKinds?: string[]; values?: string } | undefined {
   const open = /\s[A-Za-z_]\w*\s*([({])/.exec(statement);
   if (!open) return undefined;
   const from = open.index + open[0].length;
@@ -69,9 +69,11 @@ function declaredArguments(statement: string): { argCount: number; argKinds?: st
   if (to < from) return undefined;
   const inner = statement.slice(from, to);
   if (inner.trim() === "") return { argCount: 0 };
-  const pieces = splitTopLevel(inner, { tail: "keep" });
-  const kinds = pieces.map((p) => directArgumentKind(p.trim()));
-  return { argCount: pieces.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}) };
+  const pieces = splitTopLevel(inner, { tail: "keep" }).map((p) => p.trim());
+  const moved = pieces.map((p) => /^std\s*::\s*move\s*\(\s*([A-Za-z_]\w*)\s*\)$/.exec(p)?.[1]);
+  const kinds = pieces.map((p, i) => directArgumentKind(moved[i] ?? p));
+  const values = kinds.map((k, i) => (moved[i] ? "r" : k.startsWith("@") ? "l" : k === "?" || k === "string" ? "-" : "r")).join("");
+  return { argCount: pieces.length, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...(/[^-]/.test(values) ? { values } : {}) };
 }
 
 /**
@@ -91,6 +93,18 @@ function markFriendOperands(lines: readonly string[], classes: readonly ClassInf
       left.isOperand = true;
     }
   }
+}
+
+/**
+ * What a call through a field declared as `line` reaches where the object holding it does not decide (`PropertyInfo.reaches`):
+ * the target of a pointer, an owning pointer or a reference by its own `const`, a `mutable` or `static` field always one to change.
+ */
+function reachedByField(line: string, type: string, pointer: boolean): { reaches?: "readonly" | "mutable" } {
+  const held = owningPointerReadonly(type);
+  if (held !== null) return { reaches: held ? "readonly" : "mutable" };
+  const head = /^\s*(?:alignas\s*\([^()]*\)\s*)?((?:mutable\s+|static\s+|const\s+)*)/.exec(line)?.[1] ?? "";
+  if (pointer || type.trimEnd().endsWith("&")) return { reaches: /\bconst\b/.test(`${head}${withoutTypeArguments(type).split("*")[0]!}`) ? "readonly" : "mutable" };
+  return /\b(?:mutable|static)\b/.test(head) && !/\bconst\b/.test(head) ? { reaches: "mutable" } : {};
 }
 
 /** One direct-initialization argument's kind, read from its text (see `declaredArguments`). */
@@ -619,6 +633,7 @@ export const cppSpec: RegexLangSpec = {
           isStatic: /^\s*(?:alignas\s*\([^()]*\)\s*)?static\b/.test(m.input ?? ""),
           isReadonly: /^\s*(?:alignas\s*\([^()]*\)\s*)?(?:[\w\s]*\s)?const\b/.test(m.input ?? ""),
           ...(pointer ? { pointer: true as const } : {}),
+          ...reachedByField(m.input ?? "", `${rawType}${separator}`, pointer),
         };
       },
     },

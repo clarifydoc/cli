@@ -29,6 +29,7 @@ import type {
   MigrationInfo,
   CallInfo,
   DeclarationSpan,
+  ValueBinding,
   ValueFlowFact,
   SymbolLink,
 } from "./analysis.js";
@@ -1076,6 +1077,12 @@ export interface PreprocessOutcome {
   codeOnly?: true;
 }
 
+/** What a type alias holds (`CallExtractionHooks.aliasedValue`), and whether what is held, or what a pointer reaches, is only read. */
+export interface AliasedValue {
+  held: "value" | "reference" | "pointer";
+  readonly: boolean;
+}
+
 /**
  * Call-extraction hooks: everything language-specific about finding and
  * classifying calls. Registered into `shared/call-graph.ts` by the registry
@@ -1497,6 +1504,19 @@ export interface CallExtractionHooks {
    * overload is told apart by the constness of a pointee.
    */
   pointeeConst?(typeAsWritten: string): boolean | null;
+  /**
+   * What a parameter written so takes by reference (C++ `const Kit&` `readonly`, `Kit&` `named`, `Kit&&` `temporary`) and the
+   * type under the reference (`Kit`); null for one taken by value. Overloads whose parameters differ only in the binding are
+   * told apart by what the arguments are as values (`CallInfo.argValues`). Unset: no overload is told apart so.
+   */
+  parameterBinding?(typeAsWritten: string): { binding: ValueBinding; referent: string } | null;
+  /**
+   * What an alias's type as written holds (`TypeAliasInfo.type`): a value (`const Kit`), a reference (`const Kit&`) or a
+   * pointer (`Kit*`, `std::shared_ptr<const Kit>`), and whether what is held, or reached through it, is only read. Null where
+   * the text does not say (`std::add_const_t<Kit>`, a function type). A variable declared with an alias is told read-only or
+   * changeable by it (`CallInfo.objectValue`, `argValues`). Unset: such a variable is only known to be named.
+   */
+  aliasedValue?(typeAsWritten: string): AliasedValue | null;
   /**
    * The template parameter a parameter written so forwards (C++ `T&&` → `T`), else null: where nothing types the parameter it
    * takes a temporary (`std::string(x)`) as it is, before any overload that converts one. The overload pass then ties the two:
@@ -2932,6 +2952,8 @@ export interface ParsedFunctionSpan {
   isConstructor?: true;
   /** The template arguments of an explicit specialization (`FunctionInfo.specializedOn`). */
   specializedOn?: string[];
+  /** What the member takes as its object (`FunctionInfo.objectBinding`). */
+  objectBinding?: ValueBinding;
   /** The class whose body declares it, by name: a member the class pass could not read is still adopted by it, even on the class's own line. */
   owner?: string;
   calls: CallInfo[];

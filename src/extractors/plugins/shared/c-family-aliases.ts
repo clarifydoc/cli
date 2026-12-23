@@ -58,6 +58,12 @@ function pointeeOf(type: string): string {
   return m[1]!.replace(/^(?:(?:const|volatile)\s+)+/, "");
 }
 
+/** An alias's type as `TypeAliasInfo` states it: what a pointer or reference is of, with the whole type beside it. */
+function aliasedType(type: string): Pick<TypeAliasInfo, "type" | "written"> {
+  const pointee = pointeeOf(type);
+  return pointee === type ? { type } : { type: pointee, written: type };
+}
+
 /** A class whose whole body is on one line: `struct Garage { typedef Boot* Shelf; void tidy(Shelf); };` (its name, its body without nested braces). */
 const ONE_LINE_CLASS = /^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct|union)\s+(?:[A-Z][A-Z0-9_]+\s+)?([A-Za-z_]\w*)\s*(?::[^{};]*)?\{([^{}]*)\}/;
 
@@ -74,9 +80,9 @@ function readAliasStatement(line: string, classPath: readonly string[], lineNo: 
   const alias = using ? { name: using[1]!, type: using[2]! } : typedef ? { name: typedef[2]!, type: typedef[1]! }
     : nsAlias ? { name: nsAlias[1]!, type: nsAlias[2]!.replace(/\s+/g, "") } : null;
   if (!alias) return;
-  const type = nsAlias ? alias.type : pointeeOf(alias.type.replace(/\b(?:struct|class|union|enum|typename)\s+/g, "").replace(/\s+/g, " ").trim());
+  const stated = nsAlias ? { type: alias.type } : aliasedType(alias.type.replace(/\b(?:struct|class|union|enum|typename)\s+/g, "").replace(/\s+/g, " ").trim());
   const name = scoped(classPath, alias.name);
-  if (name && type && type !== alias.name) out.push({ name, type, line: lineNo });
+  if (name && stated.type && stated.type !== alias.name) out.push({ name, ...stated, line: lineNo });
 }
 
 interface Scope {
@@ -123,8 +129,8 @@ export function extractCFamilyTypeAliases(lines: readonly string[]): TypeAliasIn
       // A type macro at file level (or inside a namespace or class) is an alias for what its body names.
       const macro = stack.every((s) => s.kind !== "block") ? TYPE_MACRO.exec(line) : null;
       if (macro && typeMacroBody(macro[2]!) && !/\\$/.test(lines[i]!)) {
-        const type = pointeeOf(macro[2]!.replace(/\b(?:struct|class|union|enum)\s+/g, "").replace(/\s+/g, " ").trim());
-        if (type !== macro[1]) out.push({ name: macro[1]!, type, line: i + 1 });
+        const stated = aliasedType(macro[2]!.replace(/\b(?:struct|class|union|enum)\s+/g, "").replace(/\s+/g, " ").trim());
+        if (stated.type !== macro[1]) out.push({ name: macro[1]!, ...stated, line: i + 1 });
       }
       continue;
     }

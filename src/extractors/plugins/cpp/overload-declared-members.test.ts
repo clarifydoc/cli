@@ -111,8 +111,8 @@ describe("C++ overloads a class declares", () => {
     expect(to("plain")).toEqual(["league/garage.h: class Badge {"]);
     // A defaulted copy constructor is no rival for an argument nobody types.
     expect(to("unknownMotto")).toContain("league/garage.cc: Badge::Badge(std::string_view motto) {}");
-    // `const Bus&` and `Bus&&` stay a tie; neither inline body is in it.
-    expect(to("loadBus")).toEqual(["ambiguous 2: league/garage.cc: void Bus::Load(const Bus& other) {}"]);
+    // A named bus is no temporary: `const Bus&`, never `Bus&&`.
+    expect(to("loadBus")).toEqual(["league/garage.cc: void Bus::Load(const Bus& other) {}"]);
     expect(to("loadText")).toEqual(["league/garage.h: inline void Bus::Load(std::string_view text) { Paint(1); }"]);
     expect(to("loadKit")).toEqual(["league/garage.h: inline void Bus::Load(Kit kit) { Paint(2.0f); }"]);
     expect(to("loadSeats")).toEqual(["league/garage.cc: void Bus::Load(int seats) {}"]);
