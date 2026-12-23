@@ -7416,10 +7416,10 @@ function twinAsWritten(ctx: LinkContext, sourceFile: string, line: number | unde
   return from && target ? namedTwin(from, target, line, written, className, { side, inherited: inheritedNames(ctx), ...(header ? { header } : {}) }) : null;
 }
 
-/** Class `className` of `file` by the key of the twin `written` means, its last name as `spelled` there (`twinAsWritten`); the name itself where the file declares it in one scope or nothing says which. */
+/** Class `className` of `file` by the key of the twin `written` means, its last name as `spelled` there (`twinAsWritten`); the name itself where the file declares it once or nothing says which. */
 function twinNameAsWritten(ctx: LinkContext, sourceFile: string, line: number | undefined, written: string | null | undefined, file: string, className: string, spelled = className, header?: ClassInfo): string {
   const target = ctx.analysisAt.get(file);
-  if (!target || !inSeveralScopes(target, className)) return className;
+  if (!target || !twinClassNames(target.classes)?.has(className)) return className;
   const twin = twinAsWritten(ctx, sourceFile, line, pathTo(written, spelled), file, className, "class", header);
   return twin && twin !== header ? classKey(twin) : className;
 }
