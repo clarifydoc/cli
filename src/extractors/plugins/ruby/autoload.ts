@@ -76,11 +76,12 @@ export function rubyTypeNamedByReceiver(receiver: string): string | null {
 /**
  * The full path a class or module is declared at: the classes and modules
  * whose span encloses it in its file, outermost first, then its own name as
- * written (`class League::Report` inside `module Cup` is `Cup::League::Report`).
+ * written (`class League::Report` inside `module Cup` is `Cup::League::Report`,
+ * `class ::Report` there is `Report`).
  */
 function constantPath(cls: ClassInfo, classes: readonly ClassInfo[]): string {
   const own = cls.name.replace(/^::/, "");
-  if (cls.name.startsWith("::")) return own;
+  if (cls.fromTopLevel || cls.name.startsWith("::")) return own;
   const enclosing = classes
     .filter((m) => m !== cls && m.line <= cls.line && cls.endLine <= m.endLine && !(m.line === cls.line && m.endLine === cls.endLine))
     .sort((a, b) => a.line - b.line || b.endLine - a.endLine);

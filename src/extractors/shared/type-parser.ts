@@ -455,6 +455,9 @@ function stripDecoration(input: string, _language: Language): string {
     if (s.startsWith("chan<- ")) { s = s.slice(7).trim(); continue; }
     if (s.startsWith("chan ")) { s = s.slice(5).trim(); continue; }
 
+    // A path from the top level: C++ / Ruby `::Club` → `Club`
+    if (s.startsWith("::")) { s = s.slice(2).trim(); continue; }
+
     // Rust trait objects
     if (s.startsWith("dyn ")) { s = s.slice(4).trim(); continue; }
     if (s.startsWith("impl ")) { s = s.slice(5).trim(); continue; }

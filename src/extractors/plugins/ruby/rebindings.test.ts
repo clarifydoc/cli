@@ -200,6 +200,35 @@ def top_outside(player, mascots)
   pace
 end
 `,
+  "lib/trial.rb": `class Trial
+  def same_class(late)
+    player = Player.new
+    if (player = Player.new)
+      player.sprint
+    end
+  end
+
+  # @param player [Player]
+  def same_class_arguments(player)
+    return unless (player = Player.new("a", [1]))
+    player.sprint()
+  end
+
+  def other_class(late)
+    player = Player.new
+    if (player = Mascot.new)
+      player.sprint
+    end
+  end
+
+  def result_of_new(late)
+    player = Player.new
+    if (player = Player.new.captain)
+      player.sprint
+    end
+  end
+end
+`,
   "lib/training.rb": `class Training
   def both_spellings
     coach = Academy::Coach.new
@@ -337,6 +366,11 @@ describe("Ruby: a typed name the body binds anew", () => {
     expect(reached("top_outside")).toEqual(["Player.sprint"]);
   });
 
+  it("keeps the type of a name bound again to an object of the same class, and of no other", () => {
+    expect(["same_class", "same_class_arguments", "other_class", "result_of_new"].map((m) => [m, reached(`Trial.${m}`)]))
+      .toEqual([["same_class", ["Player.sprint"]], ["same_class_arguments", ["Player.sprint"]], ["other_class", []], ["result_of_new", []]]);
+  });
+
   it("keeps the plain call of a line that also reads the member with `&.`", () => {
     expect(reached("Training.both_spellings")).toEqual(["Coach.rank"]);
   });
@@ -390,7 +424,16 @@ describe("Ruby: what a body binds", () => {
     ["a, @b, *c = pair", ["a 1-end", "c 1-end"]],
     ["while (a = pop)", ["a 0-end"]],
     ["a = pop\na = a.reload\na == 1\na ||= 2", ["a 1-end assign"]],
-    ["for a in [b]", []],
+    ["for a in [b]", ["a 1-end"]],
+    ["for a, b in pairs\na.kick\nend", ["a 1-end", "b 1-end"]],
+    ["for a in [b] do a.kick end", ["a 0-end"]],
+    ["others.each { |a|\na.kick }\nb", ["a 1-1"]],
+    ["others.each do |a|\na.kick end\nb", ["a 1-1"]],
+    ["others.each { |a|\na.kick\n}\nb", ["a 1-1"]],
+    ["go if (a = a.reload)", []],
+    ["go if (a = a.reload.captain)", ["a 0-end"]],
+    ["call [\nothers => a\n]", []],
+    ["others => { a: }", ["a 0-end"]],
     ["call(a, b: c, d => e)", []],
   ])("%s", (src, expected) => {
     expect(named(src)).toEqual(expected);

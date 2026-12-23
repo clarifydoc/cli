@@ -1559,7 +1559,11 @@ export interface EntryPart {
 
 export interface CallInfo {
   name: string;
-  /** C/C++ `::bind(…)`: the call names the global namespace's function; a class or namespace member of the name is never its target. */
+  /**
+   * The call is written from the top level: C/C++ `::bind(…)` names the global namespace's function, so a class or
+   * namespace member of the name is never its target; Ruby `::Club.find(id)` calls the top-level `Club`, whatever
+   * `League::Club` the caller sits beside. `name` is spelled without the `::`.
+   */
   globalScope?: true;
   /**
    * C/C++ `detail::rank(…)` read back to its bare name because the file opens `detail`: the path written (`detail`). A
@@ -1672,6 +1676,12 @@ export interface CallInfo {
    * of the file's own namesake object, found by the full name, is not its definition.
    */
   receiverRebound?: true;
+  /**
+   * The head of a dotted call is a local typed elsewhere in the function (`player = Player.new`) whose name is bound
+   * anew at this site by something that states no type (Ruby `->(player) { player.rank }`, `in { player: }`): the
+   * local's type is not the receiver's.
+   */
+  receiverUntyped?: true;
   /**
    * The call is written on the file's own export object (CommonJS `exports.kickOff()`, `module.exports.kickOff()`): the
    * exported name, and the file's own name for what an export statement gives it (`exports.kickOff = begin` → `begin`;
@@ -3074,6 +3084,10 @@ export interface ClassInfo {
    * or named type (`type Status int`): a class that holds the methods declared on it.
    */
   kind?: "class" | "interface" | "enum" | "type";
+  /** Declared as a module other classes mix in (Ruby `module`), never constructed: it may hold members of a class of its last name (`Overlay::Club` prepended to `Club`). Omitted for a class. */
+  module?: true;
+  /** Declared from the top level inside another body (Ruby `class ::Club` in `module League`): its path is its own name. */
+  fromTopLevel?: true;
   /**
    * The object of a type and its companion written as two same-named declarations (Scala `object Club` beside
    * `class Club`): a value of the type never reaches a member only the object declares, `Club.of(…)` does. Omitted for the

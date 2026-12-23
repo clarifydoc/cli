@@ -31,10 +31,10 @@ const CONST = String.raw`(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*`;
 /** A constant named like a container: `Container`, `AppContainer`, `MyApp::Container`. */
 const CONTAINER_CONST = String.raw`(?:::)?(?:[A-Z]\w*::)*(?:[A-Z]\w*)?Container\b`;
 
-/** `UserRepo.new` / `Repos::UserRepo.new(db)` at the start of `text` → `Repos::UserRepo`. */
+/** `UserRepo.new` / `Repos::UserRepo.new(db)` at the start of `text` → `Repos::UserRepo`; a leading `::` (the top level) is kept. */
 export function constructedClass(text: string): string | null {
   const m = new RegExp(String.raw`^(${CONST})\.new\b(?![?!])`).exec(text.trim());
-  return m ? m[1]!.replace(/^::/, "") : null;
+  return m ? m[1]! : null;
 }
 
 /** `Repos::UserRepo` → `UserRepo`: the bare simple name bindings compare by. */
@@ -161,7 +161,7 @@ export function declaredReturnType(lines: readonly string[], defIdx: number): st
   const at = sigText.search(/\.?\breturns\s*\(/);
   const body = at >= 0 ? balanced(sigText, sigText.indexOf("(", at)) : null;
   const type = body !== null ? rubyTypeText(body) : null;
-  return type && /^(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*(?: \| nil)?$/.test(type) ? type.replace(/^::/, "") : null;
+  return type && /^(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*(?: \| nil)?$/.test(type) ? type : null;
 }
 
 /** The text inside the bracket that opens at `open`, or null when it never closes. */
@@ -225,7 +225,7 @@ interface ValueFact {
 export function rubyCallChain(text: string): string | null {
   const m = new RegExp(String.raw`^(${CONST})((?:\.[a-z_]\w*[?!]?(?:\s*\([^()]*\))?)+)$`).exec(text.trim());
   if (!m || /^\.new\b/.test(m[2]!)) return null;
-  return m[1]!.replace(/^::/, "") + m[2]!.replace(/\.([a-z_]\w*[?!]?)(?:\s*\([^()]*\))?/g, ".$1()");
+  return m[1]! + m[2]!.replace(/\.([a-z_]\w*[?!]?)(?:\s*\([^()]*\))?/g, ".$1()");
 }
 const UNKNOWN = "unknown" as const;
 const NONE = "none" as const;
@@ -817,7 +817,7 @@ export const RUBY_DI_CALL_PATTERNS: CallPattern[] = [
     // `UserRepo.new.find(id)` / `UserRepo.new(db).find` — a member of the
     // object just constructed.
     pattern: new RegExp(String.raw`(?<![\w.@$:])(${CONST})\.new\b(?:\s*\([^()]*\))?\.([a-z_]\w*[?!]?)(?![\w?!])`),
-    buildName: (m) => ({ name: `new.${m[2]}`, leafName: m[2]!, receiverType: m[1]!.replace(/^::/, "") }),
+    buildName: (m) => ({ name: `new.${m[2]}`, leafName: m[2]!, receiverType: m[1]! }),
   },
   {
     // `AppContainer[:user_repo].find(id)` / `AppContainer.resolve(:user_repo).find`.

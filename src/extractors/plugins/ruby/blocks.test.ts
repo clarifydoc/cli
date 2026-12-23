@@ -141,4 +141,22 @@ describe("ruby non-code blanking", () => {
     const lines = ['url = "#{base_uri}/clubs"', "sql = <<~SQL", "  SELECT name FROM clubs", "SQL", "load(sql)"];
     expect(rubyCodeLinesOf(lines)).toEqual(['url = "" base_uri"/clubs"', "sql =       ", " ".repeat(lines[2]!.length), "   ", "load(sql)"]);
   });
+
+  it("empties a string that spans lines and keeps its interpolations", () => {
+    const lines = ["text = 'the", "  club.rank' + badge", "more = \"", "  club.rank #{club.bench", "  } club.sell", "\"", "load(text)"];
+    const out = rubyCodeLinesOf(lines);
+    expect(out.map((l, i) => l.length === lines[i]!.length)).toEqual(lines.map(() => true));
+    expect(out.map((l) => l.trim().replace(/\s+/g, " "))).toEqual(["text = ''", "'' + badge", "more =", "\"\" club.bench", "\"\"", "", "load(text)"]);
+  });
+
+  it("leaves no quote open where a line ends right after an opening quote or an interpolation", () => {
+    const lines = ['a = "', 'x #{b}', 'y"', "if c", '  d = "#{e}', '"', "end"];
+    for (const l of rubyCodeLinesOf(lines)) expect([l, (l.match(/"/g) ?? []).length % 2]).toEqual([l, 0]);
+    expect(endsOf(lines.join("\n"), 4)).toEqual({ 4: 7 });
+  });
+
+  it("reads the closing quote of a string over lines as the end of the text, with code after it", () => {
+    expect(endsOf(`def first(club)\n  text = "\n some words\n" if club\n  club.rank\nend\n\ndef second\n  1\nend`, 1, 8)).toEqual({ 1: 6, 8: 10 });
+    expect(endsOf(`class Fixtures\n  ROWS = "\nSELECT id\n"\n  def list\n    1\n  end\nend`, 1, 5)).toEqual({ 1: 8, 5: 7 });
+  });
 });

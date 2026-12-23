@@ -58,7 +58,7 @@ import { stripHashComment } from "../shared/text-scan.js";
 import { extractRubyModuleValueFlow, extractRubyValueFlow } from "./value-flow.js";
 import { addRubySyntaxCalls } from "./syntax-calls.js";
 import { addTypedReads, typedMembers, variablesNamedIn, withoutMust } from "./typed-reads.js";
-import { markRebound, rebindingsOf, type Rebinding } from "./rebindings.js";
+import { markRebound, rebindingsOf, typedNames, type Rebinding } from "./rebindings.js";
 
 /** The helper name of a `resources … as: :teams` route: `teams`, `team`, `new_team`, `edit_team`. */
 /**
@@ -586,7 +586,7 @@ function addSuperCalls(lines: readonly string[], fn: FunctionInfo): void {
 }
 
 /** A chain off a class through a model finder or query (`Club.find()`, `Club.where().first()`). */
-const MODEL_FINDER_CHAIN = new RegExp(`^[A-Z][\\w:]*\\.(?:${rubyModelFinders.members.map(escapeRegex).join("|")})\\(\\)`);
+const MODEL_FINDER_CHAIN = new RegExp(`^(?:::)?[A-Z][\\w:]*\\.(?:${rubyModelFinders.members.map(escapeRegex).join("|")})\\(\\)`);
 
 /**
  * `builder.perform` on a local the method constructed (`builder = PlayerBuilder.new(…)`):
@@ -646,7 +646,11 @@ function rewriteConstantLocals(lines: readonly string[], fn: FunctionInfo): void
     if (new RegExp(String.raw`\|[^|\n]*(?<![\w@])${name}\b[^|\n]*\|`).test(body)) continue;
     const constant = values[0]!.replace(/^::/, "");
     if (values.length !== 1 || !constant || !/[a-z]/.test(constant.split("::").pop()!) || fn.params.some((p) => p.name.replace(/^[*&]+/, "") === name)) continue;
-    for (const c of fn.calls) if (c.name.startsWith(`${name}.`) && !c.receiverType) c.name = constant + c.name.slice(name.length);
+    for (const c of fn.calls) {
+      if (!c.name.startsWith(`${name}.`) || c.receiverType) continue;
+      c.name = constant + c.name.slice(name.length);
+      if (values[0]!.startsWith("::")) c.globalScope = true;
+    }
   }
 }
 
@@ -1023,9 +1027,12 @@ const NON_MODEL_CONSTANTS = new Set([
 const PARENLESS_CONST_CALL_RE = new RegExp(
   // The `?`/`!` of a predicate or bang method is part of its name (`is_holiday?`
   // is not `is_holiday`); a `!=` after the name is an operator.
-  // A leading `::` names the top level (`::Contacts::FilterService.new`); the path is the same.
+  // A leading `::` names the top level (`::Contacts::FilterService.new`); the name is the same, `fromTopLevel` states it.
   `(?<![\\w.@$:])(?:::)?(?!(?:${[...NON_MODEL_CONSTANTS].join("|")})\\b)([A-Z]\\w*(?:::[A-Z]\\w*)*)\\.([a-z_]\\w*(?:[?!](?!=))?)`,
 );
+
+/** `::Club.find(id)`: the constant is the top level's, whatever namespace the call sits in (`CallInfo.globalScope`). */
+const fromTopLevel = (m: RegExpMatchArray): { globalScope?: true } => (m[0].startsWith("::") ? { globalScope: true } : {});
 
 /**
  * What may follow a paren-less command call's method name to start its first argument: a number, string,
@@ -1511,7 +1518,7 @@ export const rubySpec: RegexLangSpec = {
       // pass uses — without parens there is nothing else to tell a stdlib
       // constant from a model.
       pattern: PARENLESS_CONST_CALL_RE,
-      buildName: (m) => ({ name: `${m[1]}.${m[2]}`, leafName: m[2] }),
+      buildName: (m) => ({ name: `${m[1]}.${m[2]}`, leafName: m[2], ...fromTopLevel(m) }),
     },
     {
       // A predicate or bang method called with parens and no receiver —
@@ -1529,7 +1536,7 @@ export const rubySpec: RegexLangSpec = {
       pattern: new RegExp(
         String.raw`(?<![\w.@$:])(?:::)?(?!(?:${[...NON_MODEL_CONSTANTS].join("|")})\b)([A-Z]\w*(?:::[A-Z]\w*)*)(?!\.new\b)((?:\.[a-z_]\w*[?!]?(?:\s*\([^()]*\))?){1,4})\.([a-z_]\w*[?!]?)(?![\w?!])(?=\s*(?:\(|$|#|[,)\]}]|\b(?:if|unless|do)\b|\{))`,
       ),
-      buildName: (m) => ({ name: `${m[1]}${m[2]!.replace(/\.([a-z_]\w*[?!]?)(?:\s*\([^()]*\))?/g, ".$1()")}.${m[3]}`, leafName: m[3] }),
+      buildName: (m) => ({ name: `${m[1]}${m[2]!.replace(/\.([a-z_]\w*[?!]?)(?:\s*\([^()]*\))?/g, ".$1()")}.${m[3]}`, leafName: m[3], ...fromTopLevel(m) }),
     },
     {
       // A command call on a local — `club.promote 1`, `club&.relegate :season`: the receiver and
@@ -1596,6 +1603,7 @@ export const rubySpec: RegexLangSpec = {
     const lines = joinConstantClassHeaders(source);
     const classes = extractClassesWithSpec(lines, rubySpec);
     if (classes.length === 0) return classes;
+    for (const cls of classes) if (/^\s*(?:(?:class|module)\s+)?::[A-Z]/.test(lines[cls.line - 1] ?? "")) cls.fromTopLevel = true;
     // A concern's `class_methods do` block is the `ClassMethods` module its includers are extended with.
     addConcernClassMethods(lines, classes);
 
@@ -1633,7 +1641,8 @@ export const rubySpec: RegexLangSpec = {
       }
       const readers = new Set(cls.methods.filter((m) => m.returnedFrom && !m.classLevel).map((m) => m.name));
       // A controller's or a module's (a concern's) methods may be `before_action` filters.
-      const mayFilter = /Controller$/.test(cls.name) || /^\s*module\b/.test(lines[cls.line - 1] ?? "");
+      if (/^\s*module\b/.test(lines[cls.line - 1] ?? "")) cls.module = true;
+      const mayFilter = cls.module || /Controller$/.test(cls.name);
       const names = classMethodNames(code, cls);
       const members = typedMembers(cls);
       for (const m of cls.methods) {
@@ -1649,7 +1658,7 @@ export const rubySpec: RegexLangSpec = {
         addReaderHeads(asserted, m, readers, bound, members.stated, variables);
         addAnonymousClassCalls(code, m);
         addTypedReads(bodyLines(code, m), m, reboundOf.get(m)!, { members, bound, variables });
-        markRebound(m, reboundOf.get(m)!);
+        const typed = typedNames(m);
         const elements = addBlockParamTypes(code, m, associations, bound);
         addTypedLocalCalls(asserted, m, elements);
         addLocalFromReaderChain(code, m);
@@ -1660,6 +1669,7 @@ export const rubySpec: RegexLangSpec = {
         addSymbolListDispatchCalls(lines, code, cls, m);
         addBareStatementCalls(code, m, bound, names.declaredReaders);
         addSuperCalls(code, m);
+        markRebound(m, reboundOf.get(m)!, typed, bodyLines(code, m));
         const valueFlow = extractRubyValueFlow(code, m, cls, inlineBodyOf(code, m));
         if (valueFlow) m.valueFlow = valueFlow;
       }
@@ -1755,11 +1765,11 @@ export const rubySpec: RegexLangSpec = {
     withRubyArgOrigins(lines, fns);
     const code = rubyCodeLinesOf(lines);
     for (const fn of fns) {
-      if (!fn.testCase && (fn.params.length > 0 || code.slice(fn.line - 1, fn.endLine).some((l) => l.includes("T.")))) {
-        const rebindings = fn.params.length > 0 ? rebindingsOf(bodyLines(code, fn), lines, () => rubyBlockEndsOf(code)) : [];
-        addTypedReads(bodyLines(code, fn), fn, rebindings);
-        markRebound(fn, rebindings);
-      }
+      const typed = typedNames(fn);
+      const body = bodyLines(code, fn);
+      const rebindings = typed.locals.size > 0 || (!fn.testCase && fn.params.length > 0) ? rebindingsOf(body, lines, () => rubyBlockEndsOf(code)) : [];
+      if (!fn.testCase && (fn.params.length > 0 || code.slice(fn.line - 1, fn.endLine).some((l) => l.includes("T.")))) addTypedReads(body, fn, rebindings);
+      markRebound(fn, rebindings, typed, body);
       const valueFlow = extractRubyValueFlow(code, fn, null, inlineBodyOf(code, fn));
       if (valueFlow) fn.valueFlow = valueFlow;
     }

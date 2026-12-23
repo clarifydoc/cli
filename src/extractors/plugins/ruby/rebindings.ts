@@ -1,16 +1,16 @@
-import type { FunctionInfo } from "../../../types/analysis.js";
+import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals, splitBracketedArgs } from "../shared/regex-base.js";
 import { matchingParen } from "../shared/text-scan.js";
 import type { RubyBlockEnds } from "./blocks.js";
 
 /**
  * A place where a method's body binds a name anew: over the lines `from`..`to` (0-based, inclusive) the name is no
- * longer the parameter or the reader it was.
+ * longer the parameter, the reader or the typed local it was.
  *
  *  - `scope`: a block's `|player|`, a lambda's `->(player) { … }` / `-> player do … end` (the block's lines); a pattern
  *    (`in { player: }`, `in Robot => player`, `in [player, *]`, `match => { player: }`), an assignment inside an
- *    expression (`if (player = other)`), `rescue => player`, a named group (`/(?<player>\w+)/ =~ text`) and a multiple
- *    assignment (`player, rest = pair`), from there to the end of the method;
+ *    expression (`if (player = other)`), `rescue => player`, a named group (`/(?<player>\w+)/ =~ text`), a multiple
+ *    assignment (`player, rest = pair`) and a loop (`for player in robots`), from there to the end of the method;
  *  - `assign`: a statement `player = …` that does not hand the same object back. A declared type is already withheld
  *    from such a name (`applyDeclaredParamTypes`), so only the reads that need certainty ask for it.
  */
@@ -19,6 +19,10 @@ export interface Rebinding {
   from: number;
   to: number;
   kind: "scope" | "assign";
+  /** The class the binder states for it: `rescue Garage::Failure => error`. */
+  type?: string;
+  /** The class an assignment inside an expression constructs: `if (player = Player.new("a"))`. */
+  constructs?: string;
 }
 
 type Body = ReadonlyArray<readonly [number, string]>;
@@ -65,8 +69,17 @@ function patternText(text: string): string {
   return text.slice(0, guard ? guard.index : end);
 }
 
-/** `x.reload`, `x.dup`: what is assigned back to `x` is the same kind of object. */
-const sameObject = (name: string, value: string): boolean => value.startsWith(`${name}.`) && /^(?:reload|dup|clone|itself|freeze)\b/.test(value.slice(name.length + 1));
+/** `x.reload`, `x.dup.freeze`: what is assigned back to `x` is the same kind of object, not what a further call on it returns (`x.reload.captain`). */
+const SAME_KIND = /^(?:\.(?:reload|dup|clone|itself|freeze)\b(?:\([^()]*\))?)+(?!\s*(?:&?\.|[(?!|&]))/;
+const sameObject = (name: string, value: string): boolean => value.startsWith(`${name}.`) && SAME_KIND.test(value.slice(name.length));
+
+/** `Player.new("a")` as the whole of an assigned value → `Player`; not what a call on the new object returns. */
+function constructedWhole(value: string): string | undefined {
+  const made = /^((?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)\.new\b(?![?!])\s*/.exec(value);
+  if (!made) return undefined;
+  const close = value[made[0].length] === "(" ? matchingParen(value, made[0].length) : made[0].length - 1;
+  return close >= 0 && /^\s*(?:$|[)};]|then\b)/.test(value.slice(close + 1)) ? made[1] : undefined;
+}
 
 /** The offset of the `}` each `{` of `text` closes at. */
 function braceEnds(text: string): Map<number, number> {
@@ -101,10 +114,13 @@ export function rebindingsOf(body: Body, lines: readonly string[], ends: () => R
     const eol = text.indexOf("\n", inside);
     const sameLine = text.slice(inside, eol < 0 ? undefined : eol).trim() !== "";
     const from = line + count(text, "\n", opener, inside) + (sameLine ? 0 : 1);
-    put(names, from, closer === line ? line : sameLine && closer === from ? closer : closer - 1);
+    // `player.rank }`: a closing line that holds the block's last statement is the block's.
+    const before = close !== undefined ? text.slice(text.lastIndexOf("\n", close) + 1, close) : /^(.*?)\bend\b/.exec(rowOf.get(closer) ?? "")?.[1];
+    put(names, from, closer === line || (sameLine && closer === from) || before?.trim() ? closer : closer - 1);
   };
   const rowStart: number[] = [];
   for (let k = 0, at = 0; k < code.length; k++) { rowStart.push(at); at += code[k]!.length + 1; }
+  const rowOf = new Map(code.map((row, k) => [body[k]![0], row]));
 
   let previous = "";
   code.forEach((row, k) => {
@@ -131,12 +147,15 @@ export function rebindingsOf(body: Body, lines: readonly string[], ends: () => R
     }
     const when = /^\s*in\s+(?=\S)/.exec(row) ?? (/^\s*for\b/.test(row) ? null : /\S\s+in\s+(?=[[{A-Z])/.exec(row));
     if (when) put(patternNames(patternText(text.slice(start + when.index + when[0].length, start + when.index + when[0].length + MAX_LIST))), line);
+    // The collection is read before the names are bound; a body on the same line comes after.
+    const loop = /^\s*for\s+(.+?)\s+in\s(.*)$/.exec(row);
+    if (loop) put(listNames(loop[1]!), /(?:\bdo\b|;)\s*\S/.test(loop[2]!) ? line : line + 1);
     if (!row.includes("=")) return;
     // `match => { player: }` as a statement; an entry of a hash written over lines stands beside a `,` or under its opener.
     const rightward = /^\s*@?[a-z_][\w.]*(?:\([^()]*\))?\s*=>\s*/.exec(row);
-    if (rightward && !/[,{(]$/.test(before) && !row.trimEnd().endsWith(",")) put(patternNames(patternText(text.slice(start + rightward[0].length, start + rightward[0].length + MAX_LIST))), line);
-    const rescued = /\brescue\b[^#]*=>\s*([a-z_]\w*)/.exec(row);
-    if (rescued) put([rescued[1]!], line);
+    if (rightward && !/[,{([]$/.test(before) && !row.trimEnd().endsWith(",")) put(patternNames(patternText(text.slice(start + rightward[0].length, start + rightward[0].length + MAX_LIST))), line);
+    const rescued = /\brescue\b(?:\s+((?:::)?[A-Z][\w:]*)(?=\s*=>))?[^#]*=>\s*([a-z_]\w*)/.exec(row);
+    if (rescued) out.push({ name: rescued[2]!, from: line, to: END, kind: "scope", ...(rescued[1] ? { type: rescued[1] } : {}) });
     if (row.includes("=~")) put([...(lines[line] ?? "").matchAll(/\(\?<([a-z_]\w*)>/g)].map((m) => m[1]!), line);
     const first = /(?<![=!<>~+\-*\/|&%^])=(?![=~>])/.exec(row)?.index ?? -1;
     const targets = first > 0 ? row.slice(0, first) : "";
@@ -147,8 +166,14 @@ export function rebindingsOf(body: Body, lines: readonly string[], ends: () => R
       const bar = head.lastIndexOf("|");
       // A default in a block's own list (`|lap, player = nil|`) binds for the block, as read above.
       if (bar >= 0 && /(?:\{|\bdo)$/.test(head.slice(0, bar).trimEnd())) continue;
-      if (head.trim()) { if (!several || m.index > first) put([m[1]!], line); }
-      else if (!sameObject(m[1]!, row.slice(m.index + m[0].length).trimStart())) put([m[1]!], line + 1, END, "assign");
+      const value = row.slice(m.index + m[0].length).trimStart();
+      if (sameObject(m[1]!, value)) continue;
+      if (head.trim()) {
+        if (several && m.index <= first) continue;
+        const constructs = constructedWhole(value);
+        out.push({ name: m[1]!, from: line, to: END, kind: "scope", ...(constructs ? { constructs } : {}) });
+      }
+      else put([m[1]!], line + 1, END, "assign");
     }
   });
   return out;
@@ -165,17 +190,67 @@ export function isRebound(rebindings: readonly Rebinding[], name: string, line: 
   return rebindings.some((r) => r.name === name && line >= r.from && line <= r.to && (certain || r.kind === "scope"));
 }
 
-/**
- * Marks the calls on a parameter's name that stand where the body binds the name anew (`CallInfo.boundLocally`): the
- * declared type is not theirs. The parameter keeps it everywhere else (`club.save` above `clubs.each { |club| … }`).
- */
-export function markRebound(fn: FunctionInfo, rebindings: readonly Rebinding[]): void {
-  if (fn.params.length === 0 || rebindings.length === 0) return;
+/** The names a body's rebindings may take a type from: its parameters, and the locals `fn.localTypes` types so far. */
+export function typedNames(fn: FunctionInfo): { formals: ReadonlySet<string>; locals: ReadonlySet<string> } {
   const formals = new Set(fn.params.map((p) => p.name));
-  const mine = rebindings.filter((r) => formals.has(r.name));
-  if (mine.length === 0) return;
+  return { formals, locals: new Set((fn.localTypes ?? []).filter((l) => !l.field && !formals.has(l.name) && (l.type || l.from || l.qualifier)).map((l) => l.name)) };
+}
+
+/**
+ * Marks the calls on a parameter's or a typed local's name that stand where the body binds the name anew
+ * (`CallInfo.boundLocally`): the stated type is not theirs. The name keeps it everywhere else (`club.save` above
+ * `clubs.each { |club| … }`): a call row stands for every site of its name, so where the first site is rebound and a
+ * later one is not, that one gets a row of its own. A local assigned again after the rebinding (`player = Player.new`)
+ * is what it was typed as.
+ */
+export function markRebound(fn: FunctionInfo, rebindings: readonly Rebinding[], names: ReturnType<typeof typedNames>, body: Body): void {
+  if (rebindings.length === 0) return;
+  // `if (player = Player.new("b"))` on a `player` that already is one: nothing changes.
+  const stated = (name: string): string[] => [
+    ...fn.params.filter((p) => p.name === name).map((p) => p.type ?? ""),
+    ...(fn.localTypes ?? []).filter((l) => l.name === name && !l.field).map((l) => l.type),
+  ];
+  const mine = rebindings.filter((r) => (names.formals.has(r.name) || names.locals.has(r.name))
+    && !(r.constructs && stated(r.name).every((type) => type === r.constructs)));
+  if (!mine.some((r) => r.kind === "scope")) return;
+  const reboundAt = (name: string, line: number): boolean => mine.some((r) => r.name === name && r.kind === "scope" && line >= r.from && line <= r.to
+    && !(names.locals.has(name) && mine.some((a) => a.name === name && a.kind === "assign" && a.from > r.from && a.from <= line)));
+  const free: CallInfo[] = [];
+  const freed = new Set<string>();
   for (const c of fn.calls) {
-    const head = c.name.split(".")[0]!.replace(/^@/, "");
-    if (!c.receiverType && formals.has(head) && isRebound(mine, head, c.line - 1)) c.boundLocally = true;
+    const dot = c.name.indexOf(".");
+    const head = (dot < 0 ? c.name : c.name.slice(0, dot)).replace(/^@/, "");
+    if (c.receiverType || !(names.formals.has(head) || names.locals.has(head)) || !reboundAt(head, c.line - 1)) continue;
+    if (dot >= 0 && !freed.has(c.name)) {
+      freed.add(c.name);
+      const site = laterSite(c.name.slice(dot + 1), head, body, c.line - 1, (line) => !reboundAt(head, line));
+      if (site !== undefined && !fn.calls.some((o) => o.name === c.name && o.line === site + 1)) free.push({ ...c, line: site + 1 });
+    }
+    const type = mine.filter((r) => r.name === head && r.kind === "scope" && c.line - 1 >= r.from && c.line - 1 <= r.to).sort((a, b) => b.from - a.from)[0]?.type;
+    if (type && dot >= 0 && c.name.indexOf(".", dot + 1) < 0) {
+      c.receiverType = type;
+      continue;
+    }
+    c.boundLocally = true;
+    if (names.locals.has(head)) c.receiverUntyped = true;
   }
+  for (const c of free) {
+    delete c.column;
+    fn.calls.push(c);
+  }
+}
+
+/** The first line after `from` that `wanted` accepts and that writes `head.member` for a `member` of one name. */
+function laterSite(member: string, head: string, body: Body, from: number, wanted: (line: number) => boolean): number | undefined {
+  if (!/^\w+[?!]?$/.test(member)) return undefined;
+  const spelled = [`${head}.${member}`, `${head}&.${member}`];
+  for (const [line, text] of body) {
+    if (line <= from || !wanted(line)) continue;
+    const code = blankStringLiterals(text);
+    for (const s of spelled) {
+      const at = code.indexOf(s);
+      if (at >= 0 && !/[\w.@$:]/.test(code[at - 1] ?? "") && !/[\w?!]/.test(code[at + s.length] ?? "")) return line;
+    }
+  }
+  return undefined;
 }

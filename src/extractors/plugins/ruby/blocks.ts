@@ -46,6 +46,10 @@ interface Frame {
   singleLine?: boolean;
   /** Literal: a plain quoted string kept as written (`keepQuoted`). */
   keep?: boolean;
+  /** Literal, kept: where the part being read starts, its opening quote or the `}` it reopened at. */
+  from?: number;
+  /** Literal, kept: a line ended inside the part being read. */
+  spansLines?: boolean;
   /** Code: an interpolation of a kept string, kept as code; the quote it reopens at its `}`. */
   reopen?: string;
 }
@@ -54,7 +58,9 @@ export interface BlankOptions {
   /**
    * Plain `'…'` / `"…"` strings stay as written: the call patterns read
    * `render "x"` themselves, and blank strings on their own. Only what they
-   * cannot see through is blanked.
+   * cannot see through is blanked. A string that spans lines is blanked too, down
+   * to an empty string on its first and last line: a line inside it carries no
+   * quote of its own, so nothing there tells its text from code.
    */
   keepQuoted?: boolean;
   /**
@@ -83,6 +89,15 @@ export function blankRubyNonCode(source: string, options: BlankOptions = {}): st
     for (let k = from; k < to && k < out.length; k++) if (out[k] !== "\n") out[k] = ch;
   };
   const fillIn = (from: number, to: number): void => blank(from, to, fill);
+  /** Empties the part of a kept string between the quotes at `from` and `to` when a line ends inside it. */
+  const emptyIfMultiLine = ({ from, spansLines, close: quote }: Frame, to: number): void => {
+    if (from === undefined || quote === undefined || !spansLines) return;
+    blank(from + 1, to);
+    if (out[from + 1] !== "\n") out[from + 1] = quote;
+    else out[from] = " ";
+    if (out[to - 1] !== "\n") out[to - 1] = quote;
+    else out[to] = " ";
+  };
   const stack: Frame[] = [{ kind: "code", depth: 0, interp: false }];
   const heredocs: Array<{ id: string; indented: boolean }> = [];
 
@@ -100,11 +115,13 @@ export function blankRubyNonCode(source: string, options: BlankOptions = {}): st
 
     if (frame.kind === "literal") {
       if (c === "\n" && frame.singleLine) { stack.pop(); continue; }
+      if (c === "\n" || (c === "\\" && source[i + 1] === "\n")) frame.spansLines = true;
       if (c === "\\") { hide(i, i + 2); i += 2; continue; }
       if (frame.interp && c === "#" && source[i + 1] === "{") {
         if (frame.keep && interpolationAsCode) {
           out[i] = frame.close!;
           out[i + 1] = " ";
+          emptyIfMultiLine(frame, i);
           stack.push({ kind: "code", depth: 0, interp: true, reopen: frame.close });
         } else {
           hide(i, i + 2);
@@ -119,6 +136,7 @@ export function blankRubyNonCode(source: string, options: BlankOptions = {}): st
         let end = i + 1;
         if (frame.regex) while (end < source.length && /[a-z]/.test(source[end]!)) end++;
         hide(i, end);
+        emptyIfMultiLine(frame, i);
         stack.pop();
         i = end;
         continue;
@@ -178,6 +196,7 @@ export function blankRubyNonCode(source: string, options: BlankOptions = {}): st
       if (frame.reopen) out[i] = frame.reopen;
       else fillIn(i, i + 1);
       stack.pop();
+      if (frame.reopen) Object.assign(stack[stack.length - 1]!, { from: i, spansLines: false });
       i++;
       continue;
     }
@@ -192,7 +211,7 @@ export function blankRubyNonCode(source: string, options: BlankOptions = {}): st
     if (c === "\"" || c === "'" || c === "`") {
       const kept = keepQuoted && !hidden && c !== "`";
       if (!kept) fillIn(i, i + 1);
-      stack.push({ kind: "literal", close: c, depth: 0, interp: c !== "'", keep: kept });
+      stack.push({ kind: "literal", close: c, depth: 0, interp: c !== "'", keep: kept, ...(kept ? { from: i } : {}) });
       i++;
       continue;
     }
@@ -458,7 +477,7 @@ const codeMemo = new WeakMap<readonly string[], readonly string[]>();
 
 /**
  * The file's lines for the call scan: heredoc bodies, `%w[]` / `%()` / `%r{}`
- * literals, comments and `=begin` blocks blanked; plain `'…'` / `"…"` strings
+ * literals, comments and `=begin` blocks blanked, as is a string that spans lines; other plain `'…'` / `"…"` strings
  * kept as written (the scan reads `render "x"` itself), their `#{…}` opened up
  * as code. Computed once per file.
  */
