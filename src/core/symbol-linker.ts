@@ -347,6 +347,7 @@ export function buildSymbolLinks(
   if (hasValueFlowFacts(analyses)) {
     ctx.lineTwins = new LineTwins(analyses);
     ctx.invokeSites = valueFlowInvokeSites(analyses, callableQuestions(ctx), ctx.lineTwins);
+    ctx.invokeFiles = new Set([...ctx.invokeSites.keys()].map((site) => site.slice(0, site.indexOf("\0"))));
   }
   const interfaceImplMap = ctx.interfaceImplMap;
   const links: SymbolLink[] = [];
@@ -906,61 +907,52 @@ export function buildSymbolLinks(
     const ix = twinCallers.get(link.targetFile);
     return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine, link.targetColumn) !== link.targetSymbol;
   };
-  /** A caller (`Class.member`) its file declares several times: its declarations, each with the class part holding it. */
-  type OverloadedCaller = { keywordConstructor: boolean; constructs: boolean; declarations: Array<{ fn: FunctionInfo; cls: ClassInfo }> };
-  /** Per file of a language that overloads members (`overloadedMembers`): its overloaded callers. Null: none. */
-  const overloadCallers = new Map<string, { callers: ReadonlyMap<string, OverloadedCaller>; lexical: boolean; ix: OwnerIndex } | null>();
+  /** Per file of a language that overloads members (`overloadedMembers`): its overloaded callers (`Class.member`). Null: none. */
+  const overloadCallers = new Map<string, { callers: ReadonlyMap<string, FunctionInfo[]>; lexical: boolean; ix: OwnerIndex } | null>();
   /** What the dedupe knows of a link one of several namesake callers makes: that caller's id, and how its rows fold. */
-  type HeldLink = { id: string; row: "own" | "shared" | "guess" | "repeat" };
+  type HeldLink = { id: string; row: "own" | "guess" | "repeat" };
   /**
    * The overload of the caller that holds a link: two overloads of one caller reaching one callee are two calls, each an
-   * `own` row, never one folded into the earlier one's. Undefined: the caller has one declaration.
+   * `own` row, never one folded into the earlier one's. Undefined: the caller has one declaration, or its overloads share the
+   * row. They do where the overload pass chose among the callee's overloads, for a constructor written by a keyword (Kotlin's
+   * `constructor`) and where class lines are no block (`lexicalClassRanges` unset); there, members written apart from their
+   * class's lines share it too.
    *
    * The overloads stay one caller for a `guess`, a tie (`overloadsFit`), which stands beside a sibling's settled row and
    * never beside its own overload's; and for a link that would only `repeat` a settled row to its callee, whichever
    * overload holds that one: an `AMBIGUOUS` link, a fan-out from a requirement whose parameters the body does not state
    * (`answersRequirement`), and a constructor's tie resting on a variable-arity callee, which a language takes last of the
    * overloads that fit (`base(message)` fits `(string)` and `(string, params object[])` alike; the sibling's
-   * `base(message, args)` is the second's caller). They `share` a row where the overload pass chose among the callee's overloads, for a constructor
-   * written by a keyword (Kotlin's `constructor`) and where class lines are no block (`lexicalClassRanges` unset); there,
-   * members written apart from their class's lines share it too.
+   * `base(message, args)` is the second's caller).
    */
   const overloadCaller = (link: SymbolLink): HeldLink | undefined => {
     let entry = overloadCallers.get(link.sourceFile);
     if (entry === undefined) {
       const a = ctx.analysisAt.get(link.sourceFile);
       const manifest = a ? manifestFor(a.language as Language) : undefined;
-      const callers = new Map<string, OverloadedCaller>();
-      for (const cls of a && manifest?.overloadedMembers ? a.classes : []) {
-        for (const fn of cls.methods) {
-          const symbol = `${cls.name}.${fn.name}`;
-          const known = callers.get(symbol);
-          if (known) known.declarations.push({ fn, cls });
-          else {
-            const constructs = !!fn.isConstructor || isConstructor(fn, cls);
-            const classNamed = fn.name === cls.name || cls.name.endsWith(`::${fn.name}`);
-            callers.set(symbol, { constructs, keywordConstructor: constructs && !classNamed, declarations: [{ fn, cls }] });
-          }
-        }
-      }
-      for (const [symbol, c] of callers) if (c.declarations.length < 2) callers.delete(symbol);
-      entry = a && callers.size > 0 ? { callers, lexical: !!manifest?.lexicalClassRanges, ix: ownerIndex(a) } : null;
+      const callers = a && manifest?.overloadedMembers ? methodOverloads(ctx, a) : undefined;
+      entry = a && callers && callers.size > 0 ? { callers, lexical: !!manifest?.lexicalClassRanges, ix: ownerIndex(a) } : null;
       overloadCallers.set(link.sourceFile, entry);
     }
-    const caller = entry?.callers.get(link.sourceSymbol);
-    if (!entry || !caller) return undefined;
+    const declarations = entry?.callers.get(link.sourceSymbol);
+    if (!entry || !declarations) return undefined;
     const id = entry.ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
     // Overloads the ids do not tell apart are one caller.
     if (id === link.sourceSymbol) return undefined;
-    if (link.overloadsFit) return { id, row: caller.constructs && landsOnVariadic(ctx, link) ? "repeat" : "guess" };
+    const first = declarations[0]!;
+    const parts = classPartsNamed(ctx, link.sourceFile).get(link.sourceSymbol.slice(0, -first.name.length - 1)) ?? [];
+    const owner = parts.find((c) => c.methods.includes(first));
+    const constructs = !!first.isConstructor || (!!owner && isConstructor(first, owner));
+    if (link.overloadsFit) return { id, row: constructs && landsOnVariadic(ctx, link) ? "repeat" : "guess" };
     const chosen = overloaded.has(link);
-    if (chosen && entry.lexical && !caller.constructs) return { id, row: "own" };
+    if (chosen && entry.lexical && !constructs) return { id, row: "own" };
     if (link.strategy === "interface-fanout") return { id, row: answersRequirement(ctx, link) ? "own" : "repeat" };
     if (link.confidence === "AMBIGUOUS") return { id, row: "repeat" };
-    if (chosen && (!entry.lexical || caller.keywordConstructor)) return { id, row: "shared" };
+    const classNamed = !!owner && (first.name === owner.name || owner.name.endsWith(`::${first.name}`));
+    if (chosen && (!entry.lexical || (constructs && !classNamed))) return undefined;
     const holds = (o: { line: number; endLine: number }, line: number): boolean => o.line <= line && line <= o.endLine;
-    const inClass = entry.lexical || caller.declarations.some(({ fn, cls }) => holds(fn, link.sourceLine) && holds(cls, fn.line));
-    return { id, row: inClass ? "own" : "shared" };
+    const inClass = entry.lexical || parts.some((c) => c.methods.some((m) => m.name === first.name && holds(m, link.sourceLine) && holds(c, m.line)));
+    return inClass ? { id, row: "own" } : undefined;
   };
   /**
    * `self.init(…)` written in the very initializer it would reach, where the language reads such a call as handing the
@@ -996,7 +988,7 @@ export function buildSymbolLinks(
     return `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${link.targetColumn !== undefined ? `:${link.targetColumn}` : ""}${via}`;
   };
   // Which overload holds each link is known before the rows are folded: an own row stands for the links that repeat it.
-  const heldLinks = new Map<SymbolLink, HeldLink>();
+  const rows: Array<{ link: SymbolLink; pinned: boolean; callKey: string; held: HeldLink | undefined }> = [];
   const ownRows = new Set<string>();
   for (const link of links) {
     if (delegatesToItself(link)) continue;
@@ -1004,17 +996,13 @@ export function buildSymbolLinks(
     if (link.targetColumn !== undefined && link.targetFile === link.sourceFile && !(twinCallers.get(link.targetFile)?.functionsAt(link.targetSymbol, link.targetLine).length! > 1)) delete link.targetColumn;
     const fileTwin = callerTwin(link);
     const held = fileTwin ? { id: fileTwin, row: "own" as const } : overloadCaller(link);
-    if (held) heldLinks.set(link, held);
-    if (fileTwin || held?.row !== "own") continue;
-    const callKey = callKeyOf(link, overloaded.has(link) || twinTarget(link));
-    ownRows.add(callKey).add(`${callKey}^${held.id}`);
-  }
-  for (const link of links) {
-    if (delegatesToItself(link)) continue;
     const pinned = overloaded.has(link) || twinTarget(link);
-    const held = heldLinks.get(link);
-    const twin = held?.row === "own" ? held.id : "";
     const callKey = callKeyOf(link, pinned);
+    rows.push({ link, pinned, callKey, held });
+    if (!fileTwin && held?.row === "own") ownRows.add(callKey).add(`${callKey}^${held.id}`);
+  }
+  for (const { link, pinned, callKey, held } of rows) {
+    const twin = held?.row === "own" ? held.id : "";
     if (held?.row === "repeat" && ownRows.has(callKey)) continue;
     if (held?.row === "guess" && ownRows.has(`${callKey}^${held.id}`)) continue;
     if (pinned && !link.overload) markOverloadLink(link);
@@ -1639,13 +1627,21 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     ...(!prev ? { first: overloadEntry(method) } : {}),
     ...(prev ? { overloads: addOverload(prev, method) } : {}),
     ...(method.classLevel && (!prev || prev.classLevel) ? { classLevel: true as const } : {}),
-    // A member of an instance the companion builds (Scala's implicit `new Monad[Task] { def flatMap … }`) does serve a value of the type.
-    ...(cls.companionObject && !method.localTo && (!prev || prev.companionOnly) ? { companionOnly: true as const } : {}),
+    ...(onCompanionObject(cls, method) && (!prev || prev.companionOnly) ? { companionOnly: true as const } : {}),
     ...(method.returnsInstance && (!prev || prev.returnsInstance) ? { returnsInstance: true as const } : {}),
   };
   defs.set(key, def);
   return def;
 }
+
+/**
+ * Whether a method belongs to the type's companion object (`ClassInfo.companionObject`), so no value of the type reaches it. A
+ * member of an instance the companion builds (Scala's implicit `new Monad[Task] { def flatMap … }`) does serve such a value.
+ */
+const onCompanionObject = (cls: ClassInfo, method: FunctionInfo): boolean => !!cls.companionObject && !method.localTo;
+
+/** Whether a value of the type reaches the definition: it is no class-level member and not the companion object's alone. */
+const reachesInstance = (def: SymbolDef): boolean => !def.classLevel && !def.companionOnly;
 
 /** A property read through its accessor method (`property Points read GetPoints`): the property's name answers with that method, so a read or call of it lands there. */
 function registerReadAccessors(defs: Map<string, SymbolDef>, keyPrefix: string, cls: ClassInfo): void {
@@ -2674,12 +2670,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const typed = site.typing ? { ...link, sourceSymbol: site.typing } : link;
     return (site.call.argKinds ?? []).map((k, i) => {
       if (site.call.reboundArgs?.includes(i)) return "?";
-      // A chain headed by a name the route itself binds would be typed by the callable's flat list, which may be another
-      // case's: `argumentChainKind` alone reads it, from the site's own locals.
-      if (k.startsWith(".")) {
-        const known = ctx && !site.routeNames?.has(/^\w+/.exec(k.slice(1))?.[0] ?? "") ? memberKind(k.slice(1), site, typed, ctx, keyOf) : "?";
-        return known === "?" && ctx ? argumentChainKind(k.slice(1), site, typed, ctx, keyOf) : known;
-      }
+      if (k.startsWith(".")) return ctx ? memberKind(k.slice(1), site, typed, ctx, keyOf) : "?";
       if (k.startsWith("+")) return typesOf().ancestors(k.slice(1)) !== null ? keyOf(k.slice(1)) : "?";
       if (!k.startsWith("@")) return k;
       const declared = variableKind(k.slice(1), site, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site.file), true);
@@ -3353,7 +3344,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     sitesAt(link.sourceFile, link.sourceLine, link.callName);
     const call = writtenScopesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`);
     if (!call) return undefined;
-    const path = call.namespaceQualified ?? (writtenThroughNamespace(call, link.targetSymbol) ? call.receiverType!.replace(/^::/, "") : undefined);
+    const path = call.namespaceQualified ?? receiverNamespace(call, link.targetSymbol);
     let kept: Overload[];
     if (call.globalScope) kept = list.filter((o) => !o.namespace);
     else if (path) {
@@ -3670,10 +3661,7 @@ function calledTemplateFunction(ctx: LinkContext, analysis: FileAnalysis, source
   if (!m) return null;
   const path = m[1]!.replace(/\s+/g, "").slice(0, -2);
   const leaf = m[2]!;
-  const call: CallInfo = path
-    ? { name: `${path.split("::").at(-1)}.${leaf}`, kind: "internal", target: null, line: ctx.callAt?.line ?? 0, receiverType: path }
-    : { name: leaf, kind: "internal", target: null, line: ctx.callAt?.line ?? 0 };
-  return functionThroughNamespace(ctx, analysis, sourceSymbol, call, leaf, !!path);
+  return functionThroughNamespace(ctx, analysis, sourceSymbol, { line: ctx.callAt?.line ?? 0 }, leaf, path || null);
 }
 
 /** Names the free functions of `language` bear that declare no namespace (`LinkMemos.globalFunctionNames`). */
@@ -3782,23 +3770,28 @@ function inheritedFieldWalk(ctx: LinkContext, cls: ClassInfo, file: string, name
   return undefined;
 }
 
-/**
- * An argument written as a member access or call chain (`CallInfo.argKinds` `.c.id`, `.club.name()`), typed the way a
- * receiver chain is: the declared type of the field or the declared result of the method its last hop names, read from
- * the calling function's scope. `?` where nothing declares it.
- */
-function memberKind(chainText: string, site: { fn: FunctionInfo; cls: ClassInfo | null; call: CallInfo }, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
-  const analysis = ctx.analysisAt.get(link.sourceFile);
-  const chain = analysis ? receiverChainOf(`${chainText}.x`, analysis.language) : null;
-  if (!analysis || !chain || chain.length > MAX_RECEIVER_CHAIN + 1) return "?";
-  // The caller's parameters and locals are those of the overload holding the call (`add(Builder b)` beside `add(Spec s)`).
+/** Runs `read` with the call in `ctx.callAt`: the caller's parameters and locals are those of the overload holding it (`add(Builder b)` beside `add(Spec s)`). */
+function atCallSite<T>(ctx: LinkContext, link: SymbolLink, call: CallInfo, read: () => T): T {
   const outer = ctx.callAt;
-  ctx.callAt = { file: link.sourceFile, symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
+  ctx.callAt = { file: link.sourceFile, symbol: link.sourceSymbol, line: call.line, column: call.column };
   try {
-    return memberKindAt(chain, site.cls?.name ?? "", analysis, link, ctx, typeKey);
+    return read();
   } finally {
     ctx.callAt = outer;
   }
+}
+
+/**
+ * An argument written as a member access or call chain (`CallInfo.argKinds` `.c.id`, `.club.name()`), typed the way a
+ * receiver chain is: the declared type of the field or the declared result of the method its last hop names, read from
+ * the calling function's scope; else hop by hop (`argumentChainKind`). `?` where nothing declares it. A chain headed by a
+ * name the route itself binds is read hop by hop alone, from the site's own locals: the callable's flat list may type
+ * another case's.
+ */
+function memberKind(chainText: string, site: ArgumentSite, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
+  const routeOwn = site.routeNames?.has(/^\w+/.exec(chainText)?.[0] ?? "");
+  return argumentChainKind(chainText, site, link, ctx, typeKey, (chain, analysis) =>
+    routeOwn || chain.length > MAX_RECEIVER_CHAIN + 1 ? "?" : memberKindAt(chain, site.cls?.name ?? "", analysis, link, ctx, typeKey));
 }
 
 /** `memberKind` once the call being typed stands in `ctx.callAt`. */
@@ -3815,7 +3808,7 @@ function memberKindAt(chain: ChainSegment[], consumer: string, analysis: FileAna
   return point?.typeName && point.typeFile ? typeKey(point.typeName) : "?";
 }
 
-/** What `argumentChainKind` reads a call site by; `routeNames` are the names a route's own body binds. */
+/** What `memberKind` and `argumentChainKind` read a call site by; `routeNames` are the names a route's own body binds. */
 type ArgumentSite = { fn: FunctionInfo; cls: ClassInfo | null; call: CallInfo; routeNames?: ReadonlySet<string> };
 
 /** A type argument that names no type: a wildcard (`_`, `_ <: Club`, `? extends Club`). */
@@ -3829,20 +3822,21 @@ const MAX_ARGUMENT_HOPS = 12;
  * end in a library type (`ConnectionIO[Club]`), pass a library member the plugin states the result of
  * (`calls.libraryMemberResult`), read a parameterless getter, and bind a class's type parameter by the type arguments its
  * receiver is declared with (`Attached[Update].value`, declared `R`, is an `Update`). `?` where a hop states nothing or the
- * type is a placeholder.
+ * type is a placeholder. `first`: the reading asked before this one, over the same chain and at the same call.
  */
-function argumentChainKind(text: string, site: ArgumentSite, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string): string {
+function argumentChainKind(
+  text: string, site: ArgumentSite, link: SymbolLink, ctx: LinkContext, typeKey: (t: string) => string,
+  first: (chain: ChainSegment[], analysis: FileAnalysis) => string = () => "?",
+): string {
   const analysis = ctx.analysisAt.get(link.sourceFile);
   const chain = analysis ? receiverChainOf(`${text}.x`, analysis.language) : null;
   if (!analysis || !chain) return "?";
-  const outer = ctx.callAt;
-  ctx.callAt = { file: link.sourceFile, symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
-  try {
+  return atCallSite(ctx, link, site.call, () => {
+    const known = first(chain, analysis);
+    if (known !== "?") return known;
     const declared = argumentType(chain, site, analysis, link, ctx, 0);
     return declared && !DYNAMIC_TYPES.has(declared.type) ? typeKey(declared.type) : "?";
-  } finally {
-    ctx.callAt = outer;
-  }
+  });
 }
 
 /** The declared type of an argument chain, as written, with the file it is written in; never a type parameter (`argumentChainKind`). */
@@ -3921,9 +3915,7 @@ function memberDeclaredType(owner: DeclaredType, member: ChainSegment, ctx: Link
 
 /** The result a parameterless getter of the point's class declares (`FunctionInfo.getter`), read without a call. */
 function getterDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): DeclaredType | null {
-  const hit = point.typeFile ? findMethodInClass(ctx, point.typeName, point.typeFile, name) : null;
-  const owner = hit ? ctx.analysisAt.get(hit.file) : undefined;
-  return hit && owner && routinesAt(owner, hit.symbol).some((r) => r.fn.getter) ? methodDeclaredReturn(ctx, point, name) : null;
+  return runsGetter(ctx, point, name) ? methodDeclaredReturn(ctx, point, name) : null;
 }
 
 /** The type arguments a written type states (`Attached[Update]`, `Box<Club>`), empty for none. */
@@ -3986,14 +3978,7 @@ function boundType(ctx: LinkContext, link: SymbolLink, site: { fn: FunctionInfo;
   const types = new Set([...((site.whole ?? site.fn).localTypes ?? []).filter((l) => l.name === name), ...site.fn.params.filter((p) => !p.isReceiver && p.name === name)].map((b) => b.type ?? ""));
   const analysis = ctx.analysisAt.get(link.sourceFile);
   if (types.size !== 1 || !analysis) return null;
-  const outer = ctx.callAt;
-  ctx.callAt = { file: link.sourceFile, symbol: link.sourceSymbol, line: site.call.line, column: site.call.column };
-  let point: InjectionPoint | null;
-  try {
-    point = scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name);
-  } finally {
-    ctx.callAt = outer;
-  }
+  const point = atCallSite(ctx, link, site.call, () => scopedName(ctx, analysis, link.sourceFile, link.sourceSymbol, site.cls?.name ?? "", name));
   if (!point?.typeName || DYNAMIC_TYPES.has(point.typeName)) return null;
   if (point.typeFile) {
     const declared = declaredTypeName(ctx, point.typeFile, point.typeName);
@@ -5398,6 +5383,8 @@ interface LinkContext {
    * Keyed by the id `lineTwins` gives the caller.
    */
   invokeSites?: Map<string, InvokeVerdict>;
+  /** The files holding one of `invokeSites`: few do, and a call of any other file is asked nothing. */
+  invokeFiles?: ReadonlySet<string>;
   /** The same-named functions that share lines, told apart by the column of a call; built with `invokeSites`. */
   lineTwins?: LineTwins;
   /**
@@ -5566,8 +5553,7 @@ function definitionsBeside(
     if (!def || def.name.includes(".")) continue;
     // A stub that only extends a class declared elsewhere (an out-of-line constructor) defines no type: the header's class does.
     if (ctx.classAt.get(memberKey(file, def.name))?.extension) continue;
-    const fn = ctx.analysisAt.get(file)?.functions.find((f) => f.name === def.name && f.line === def.line);
-    if (fn?.isExported === false) continue;
+    if (functionAt(ctx, { file, def })?.isExported === false) continue;
     out.push({ file, def });
   }
   return out;
@@ -7077,11 +7063,11 @@ function callableNesting(analysis: FileAnalysis): Map<FunctionInfo, ScopeNode> {
   return new Map(nodes.map((n) => [n.fn, n]));
 }
 
-/** Whether a call sits inside a span (`FunctionInfo.localTo`): by column on the span's first and last lines. */
-function spanHolds(span: NonNullable<FunctionInfo["localTo"]>, call: CallInfo): boolean {
-  if (call.line < span.line || call.line > span.endLine) return false;
-  if (call.column === undefined) return true;
-  return !(call.line === span.line && call.column < span.column) && !(call.line === span.endLine && call.column >= span.endColumn);
+/** Whether a place (a call, a link's target) sits inside a span: by column on the span's first and last lines, by line alone where it states none. */
+function spanHolds(span: DeclarationSpan, at: { line: number; column?: number }): boolean {
+  if (at.line < span.line || at.line > span.endLine) return false;
+  if (at.column === undefined) return true;
+  return !(at.line === span.line && at.column < span.column) && !(at.line === span.endLine && at.column >= span.endColumn);
 }
 
 /**
@@ -8913,19 +8899,21 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
   }
   return solveValueFlow({
     analyses: ctx.analyses,
+    twins: ctx.lineTwins,
     links: picked,
     resolveSeed(file, symbol, name, line, within) {
       const analysis = analysisAt.get(file);
       if (!analysis) return null;
       // A held in-place function (`<toast.action@17>`) is the file's own function of that name.
-      const own = analysis.functions.find((f) => f.name === name);
+      const named = functionsNamed(ctx, analysis).get(name) ?? [];
+      const own = named[0];
       if (own && name.startsWith("<")) return { file, symbol: own.name, line: own.line };
       // A function nested in the seeding one (`def make(): def _handler(): …; return _handler`) is that one, never a
       // namesake nested in another function of the file.
       // (A twin's nested functions start on its own line: its columns say which are its, `callableNesting`.)
       const host = NAME.test(name) ? within ?? findEnclosingCallable(ctx, analysis, symbol) : null;
       if (host) {
-        const nested = analysis.functions.filter((f) => f.name === name && (within ? holdsByColumn(within, f) : f.line > host.line && f.endLine <= host.endLine));
+        const nested = named.filter((f) => (within ? holdsByColumn(within, f) : f.line > host.line && f.endLine <= host.endLine));
         if (nested.length === 1) return { file, symbol: nested[0]!.name, line: nested[0]!.line, ...(within ? { column: nested[0]!.column } : {}) };
       }
       const head = name.split(/[.:]/)[0]!;
@@ -9276,7 +9264,7 @@ function statedFactoryOf(ctx: LinkContext, symbolIndex: Map<string, Map<string, 
     def = fwd.def;
   }
   const analysis = ctx.analysisAt.get(file);
-  const fn = analysis?.functions.find((f) => f.name === def!.name && f.line === def!.line);
+  const fn = functionAt(ctx, { file, def });
   if (!analysis || !fn?.returnedMembers || fn.returnedSpreads?.length) return null;
   return { file, def, analysis, members: fn.returnedMembers };
 }
@@ -9679,7 +9667,7 @@ function resolveReadName(
   if (link.relation === "instantiates" && !getter) return link;
   if (link.relation !== "calls") return null;
   const target = ctx.analysisAt.get(link.targetFile);
-  const declared = target ? routinesAt(target, link.targetSymbol) : [];
+  const declared = target ? routinesAt(ctx, target, link.targetSymbol) : [];
   // `club.label` on a value reaches the class's own member, `Club.label` the companion object's.
   const path = call.name.split(".");
   const onObject = path.length > 1 && path[path.length - 2] === link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
@@ -9726,13 +9714,14 @@ function resolveWithSubjectMember(
  * The functions or methods (`Class.method`) `symbol` names in the file: overloads, and those of every class row of the name
  * (a class and its companion object, a forward declaration and the full class). Empty for a class or anything else.
  */
-function routinesAt(analysis: FileAnalysis, symbol: string): Array<{ fn: FunctionInfo; /** The companion object's own (`ClassInfo.companionObject`), no member of an instance it builds. */ ofCompanion?: true }> {
-  const functions = analysis.functions.filter((f) => f.name === symbol);
-  if (functions.length > 0) return functions.map((fn) => ({ fn }));
+function routinesAt(ctx: LinkContext, analysis: FileAnalysis, symbol: string): Array<{ fn: FunctionInfo; /** The companion object's own (`onCompanionObject`). */ ofCompanion?: true }> {
+  const functions = functionsNamed(ctx, analysis).get(symbol);
+  if (functions) return functions.map((fn) => ({ fn }));
   const dot = symbol.indexOf(".");
   if (dot <= 0) return [];
-  const [owner, name] = [symbol.slice(0, dot), symbol.slice(dot + 1)];
-  return analysis.classes.flatMap((c) => (c.name === owner ? c.methods.filter((m) => m.name === name).map((fn) => ({ fn, ...(c.companionObject && !fn.localTo ? { ofCompanion: true as const } : {}) })) : []));
+  const name = symbol.slice(dot + 1);
+  return (classPartsNamed(ctx, analysis.filePath).get(symbol.slice(0, dot)) ?? [])
+    .flatMap((c) => c.methods.filter((m) => m.name === name).map((fn) => ({ fn, ...(onCompanionObject(c, fn) ? { ofCompanion: true as const } : {}) })));
 }
 
 /**
@@ -9902,7 +9891,7 @@ function holdsFieldNamed(ctx: LinkContext, link: SymbolLink, field: string): boo
 
 /** What the plugins' facts say of the call site (`LinkContext.invokeSites`); one no column places among twins takes what they say together (`mergedVerdict`). */
 function invokeVerdict(ctx: LinkContext, file: string, symbol: string, call: CallInfo): InvokeVerdict | undefined {
-  if (!ctx.invokeSites) return undefined;
+  if (!ctx.invokeSites || !ctx.invokeFiles?.has(file)) return undefined;
   let verdict: InvokeVerdict | undefined;
   for (const id of ctx.lineTwins?.idsAt(file, symbol, call.line, call.column, call.name) ?? [symbol]) {
     verdict = mergedVerdict(verdict, ctx.invokeSites.get(callSiteKey(file, id, call.line, call.name)));
@@ -9912,9 +9901,7 @@ function invokeVerdict(ctx: LinkContext, file: string, symbol: string, call: Cal
 
 /** Whether a link lands on a function written inside one of the declarations a call's name is bound to (`ValueFlowFact` invoke, `declared`). */
 function onDeclaration(spans: readonly DeclarationSpan[], link: SymbolLink): boolean {
-  const { targetLine: line, targetColumn: column } = link;
-  return spans.some((s) => s.line <= line && line <= s.endLine
-    && (column === undefined || ((line > s.line || column >= s.column) && (line < s.endLine || column < s.endColumn))));
+  return spans.some((s) => spanHolds(s, { line: link.targetLine, column: link.targetColumn }));
 }
 
 function resolveCallAt(
@@ -10335,7 +10322,8 @@ function resolveCallUnscoped(
   // The symbol index holds one definition per name: where that is a namespace's, the global one of the same file is meant.
   if (link && call.globalScope && !declaredGlobally(ctx, link)) {
     const at: SymbolLink = link;
-    const global = at.targetSymbol === call.name ? ctx.analysisAt.get(at.targetFile)?.functions.find((f) => f.name === call.name && declaredGlobally(ctx, { ...at, targetLine: f.line })) : undefined;
+    const target = at.targetSymbol === call.name ? ctx.analysisAt.get(at.targetFile) : undefined;
+    const global = target && functionsNamed(ctx, target).get(call.name)?.find((f) => declaredGlobally(ctx, { ...at, targetLine: f.line }));
     link = global ? { ...at, targetLine: global.line } : null;
   }
   // `detail::rank(…)` read back to `rank` (`CallInfo.namespaceQualified`): a namespace lookup finds no class member, and
@@ -11565,7 +11553,8 @@ function resolveCallToDefinitionBody(
 
   // ── Strategy 6a′: a function named through its namespace (C++ `league::util::to_hex(x)`) ──
   if (!def && call.kind === "internal" && hasFunctionNamespaces(ctx, analysis.language)) {
-    const fn = functionThroughNamespace(ctx, analysis, sourceSymbol, call, leafName, isQualified);
+    const path = isQualified ? receiverNamespace(call, leafName) : null;
+    const fn = path === undefined ? null : functionThroughNamespace(ctx, analysis, sourceSymbol, call, leafName, path);
     // A wrapper calling its namesake of another namespace (`league::rank` in `rank`) is no call of itself.
     if (fn && !(fn.file === sourceFile && fn.def.name === sourceSymbol && !(isQualified && inAnotherNamespace(ctx, analysis, sourceSymbol, fn)))) {
       return mkLink(fn.file, fn.def.name, fn.def.line, fn.file === sourceFile && !fn.contested ? "EXTRACTED" : "INFERRED", "direct");
@@ -12746,7 +12735,7 @@ function namespacedFunction(
   /** Where a candidate has no definition, a using-declaration introducing it counts (nearest candidate first, as the compiler looks up). */
   withReexports = false,
   /** The call naming it: its argument count tells overloads defined in several files apart, and its own file's `static` functions count. */
-  call?: CallInfo,
+  call?: NamespaceCall,
 ): NamespacedHit | null {
   if (!ctx.namespacedFunctions) {
     const index = new Map<string, Array<{ file: string; def: SymbolDef }>>();
@@ -12787,9 +12776,10 @@ function namespacedFunction(
     ctx.namespacedFunctions = index;
   }
   for (const c of candidates) {
-    const key = `${analysis.language}\0${namespaceKey(c, analysis.language)}`;
+    const name = namespaceKey(c, analysis.language);
+    const key = `${analysis.language}\0${name}`;
     const shared = ctx.namespacedFunctions.get(key);
-    const local = call ? ctx.memos.fileLocalFunctions?.get(`${analysis.filePath}\0${namespaceKey(c, analysis.language)}`) : undefined;
+    const local = call ? ctx.memos.fileLocalFunctions?.get(`${analysis.filePath}\0${name}`) : undefined;
     const hits = local && shared ? [...shared, ...local] : local ?? shared;
     if (hits) return hits.length === 1 ? hits[0]! : oneFileOverloads(ctx, hits) ?? (call ? acceptingOverload(ctx, analysis, hits, call) : null);
     if (withReexports) {
@@ -12838,7 +12828,7 @@ function oneFileOverloads(ctx: LinkContext, hits: ReadonlyArray<{ file: string; 
  * as a certainty (`contested`). Null where no own one does, where the count is unknown or read off a macro's tokens, or
  * where the language has no overloads.
  */
-function acceptingOverload(ctx: LinkContext, analysis: FileAnalysis, hits: ReadonlyArray<{ file: string; def: SymbolDef }>, call: CallInfo): NamespacedHit | null {
+function acceptingOverload(ctx: LinkContext, analysis: FileAnalysis, hits: ReadonlyArray<{ file: string; def: SymbolDef }>, call: NamespaceCall): NamespacedHit | null {
   if (call.argCount === undefined || call.argCountApproximate || pluginFor(analysis.language)?.calls?.noOverloads) return null;
   const accepting = hits.filter((h) => {
     const fn = functionAt(ctx, h);
@@ -12853,7 +12843,8 @@ function acceptingOverload(ctx: LinkContext, analysis: FileAnalysis, hits: Reado
 
 /** The free function a definition names, by its line. */
 function functionAt(ctx: LinkContext, hit: { file: string; def: SymbolDef }): FunctionInfo | undefined {
-  return ctx.analysisAt.get(hit.file)?.functions.find((f) => f.name === hit.def.name && f.line === hit.def.line);
+  const analysis = ctx.analysisAt.get(hit.file);
+  return analysis && functionsNamed(ctx, analysis).get(hit.def.name)?.find((f) => f.line === hit.def.line);
 }
 
 /** Whether a function sits in a namespace other than its namesake `sourceSymbol`'s, the caller. */
@@ -12959,7 +12950,7 @@ function outwardNames(ns: string | undefined, path: string): string[] {
 function aliasedQualifier(
   ctx: LinkContext,
   analysis: FileAnalysis,
-  call: CallInfo,
+  call: NamespaceCall,
   path: string,
   callerNs: string | undefined,
 ): { path: string; depth: number } | null | undefined {
@@ -13107,10 +13098,10 @@ function withoutInlineNamespaces(ctx: LinkContext, language: string, ns: string)
   return segs.filter((_, k) => !inline.has(segs.slice(0, k + 1).join("::"))).join("::");
 }
 
-/** Is `call` the function `leaf` written through a namespace path (`league::util::to_hex(…)`, named `util.to_hex`)? */
-function writtenThroughNamespace(call: CallInfo, leaf: string): boolean {
-  const path = call.receiverType?.replace(/^::/, "");
-  return !!path && NAMESPACE_PATH.test(path) && call.name === `${path.split("::").at(-1)}.${leaf}`;
+/** The namespace path a call writes its function `leaf` through (`league::util::to_hex(…)`, named `util.to_hex` with the path as its receiver type), without a leading `::`. */
+function receiverNamespace(call: CallInfo, leaf: string): string | undefined {
+  const path = call.receiverType?.trim().replace(/^::/, "");
+  return path && NAMESPACE_PATH.test(path) && call.name === `${path.split("::").at(-1)}.${leaf}` ? path : undefined;
 }
 
 /** `league`, `league::util`: a namespace path as a C++ qualifier or `using namespace` directive writes it. */
@@ -13135,9 +13126,12 @@ function namespaceKey(name: string, language: string): string {
   return manifest?.caseInsensitiveCallables || manifest?.caseInsensitiveNames ? key.toLowerCase() : key;
 }
 
+/** What tells a namespace lookup's candidates apart at the call: its line (an alias's reach) and its argument count. */
+type NamespaceCall = Pick<CallInfo, "line" | "argCount" | "argCountApproximate">;
+
 /**
- * A free function a call names through its namespace — `league::util::to_hex(x)` (the call's receiver type is the
- * path), or a bare `to_hex(x)` after `using namespace league::util;` — joined on the namespace each definition
+ * A free function a call names through its namespace — `league::util::to_hex(x)` (`path` the `league::util` it writes),
+ * or, with no `path`, a bare `to_hex(x)` after `using namespace league::util;` — joined on the namespace each definition
  * declares (`FunctionInfo.namespace`). A qualified name is looked up from the caller's own namespace outwards, as
  * the compiler does. Only functions some file declares in a namespace are candidates, so a library's (`std::`) never
  * meets project code.
@@ -13146,15 +13140,13 @@ function functionThroughNamespace(
   ctx: LinkContext,
   analysis: FileAnalysis,
   sourceSymbol: string,
-  call: CallInfo,
+  call: NamespaceCall,
   leafName: string,
-  isQualified: boolean,
+  path: string | null,
 ): NamespacedHit | null {
   const callerNs = callerNamespace(ctx, analysis, sourceSymbol);
   const outward = (path: string): string[] => outwardNames(callerNs, path);
-  if (isQualified) {
-    const path = call.receiverType?.trim().replace(/^::/, "");
-    if (!path || !NAMESPACE_PATH.test(path) || call.name !== `${path.split("::").at(-1)}.${leafName}`) return null;
+  if (path !== null) {
     // A library namespace (`std`) is no project namespace: the caller's scope never makes its names a project function's.
     if (inLibraryNamespace(analysis.language, path)) return null;
     const qualified = outward(`${path}::${leafName}`);
@@ -13192,11 +13184,10 @@ function functionThroughNamespace(
  * all read as global.
  */
 function namespacesOwnFunction(ctx: LinkContext, analysis: FileAnalysis, link: SymbolLink, call: CallInfo, path: string): SymbolLink | null {
-  const written = { ...call, name: `${path.split("::").at(-1)}.${call.name}`, receiverType: path };
-  const own = functionThroughNamespace(ctx, analysis, link.sourceSymbol, written, call.name, true);
+  const own = functionThroughNamespace(ctx, analysis, link.sourceSymbol, call, call.name, path);
   if (own) return own.file === link.targetFile && own.def.line === link.targetLine ? link : { ...link, targetFile: own.file, targetSymbol: own.def.name, targetLine: own.def.line, confidence: "INFERRED", strategy: "direct", relation: relationForStrategy("direct") };
   const names = outwardNames(callerNamespace(ctx, analysis, link.sourceSymbol), `${path}::${call.name}`);
-  return names.some((n) => ctx.namespacedFunctions?.has(`${analysis.language}\0${namespaceKey(n, analysis.language)}`)) ? null : link;
+  return namespacedFunctionNamed(ctx, analysis, names) ? null : link;
 }
 
 /**
@@ -15222,15 +15213,16 @@ function promotedMemberPoint(ctx: LinkContext, className: string, classFile: str
   }
 }
 
+/** Whether a member read without parentheses runs a def the plugin marked a parameterless getter (`FunctionInfo.getter`): a method or a field of the name is a value. */
+function runsGetter(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): boolean {
+  const hit = point.typeFile ? findMethodInClass(ctx, point.typeName, point.typeFile, name) : null;
+  const owner = hit ? ctx.analysisAt.get(hit.file) : undefined;
+  return !!hit && !!owner && routinesAt(ctx, owner, hit.symbol).some((r) => r.fn.getter);
+}
+
 /** A paren-less member read naming a def marked `getter` (`FunctionInfo.getter`) on the hop's type: what that def returns, as a call hop does. */
 function getterResult(ctx: LinkContext, point: InjectionPoint, name: string): InjectionPoint | null {
-  if (!point.typeFile) return null;
-  const hit = findMethodInClass(ctx, point.typeName, point.typeFile, name);
-  if (!hit) return null;
-  // Only a def the plugin marked a parameterless getter is read without a call; a method or a field of the name is a value.
-  const owner = ctx.analysisAt.get(hit.file);
-  if (!owner || !routinesAt(owner, hit.symbol).some((r) => r.fn.getter)) return null;
-  return methodResult(ctx, point, name);
+  return runsGetter(ctx, point, name) ? methodResult(ctx, point, name) : null;
 }
 
 /**
@@ -15242,7 +15234,7 @@ function beanGetterHit(ctx: LinkContext, language: string | undefined, point: Pi
   for (const getter of getters ?? []) {
     const hit = findMethodInClass(ctx, point.typeName, point.typeFile!, getter);
     const owner = hit ? ctx.analysisAt.get(hit.file) : undefined;
-    if (hit && owner && routinesAt(owner, hit.symbol)[0]?.fn.params.length === 0) return getter;
+    if (hit && owner && routinesAt(ctx, owner, hit.symbol)[0]?.fn.params.length === 0) return getter;
   }
   return null;
 }
@@ -15562,7 +15554,7 @@ function importedFunctionLink(
   // A chain's head names the function bare (`LiveCommentary().stream`) where the row keeps the namespace it is written
   // through (`league::LiveCommentary(…)`, named `league.LiveCommentary`): that row, when no bare one is written.
   const writes = (fn: FunctionInfo | null | undefined): CallInfo | undefined =>
-    fn?.calls.find((c) => c.name === name && reaches(c)) ?? fn?.calls.find((c) => reaches(c) && writtenThroughNamespace(c, name));
+    fn?.calls.find((c) => c.name === name && reaches(c)) ?? fn?.calls.find((c) => reaches(c) && receiverNamespace(c, name) !== undefined);
   const own = findEnclosingCallable(ctx, analysis, sourceSymbol);
   let written = writes(own);
   // A function written in place (a held callback, `<watch@12>`) types a local it closes over by an initializer the
@@ -20306,7 +20298,7 @@ function methodAlongAncestors(
     const def = symbolIn(ctx, file, `${name}.${method}`);
     // Strictly on one side: an instance never reaches a class-level member (Ruby `def self.x`, a Kotlin
     // companion's, a Scala companion object's) — look further up —, a class object reaches only those.
-    if (def && (!classLevelOnly || (side === "class" ? !!def.classLevel : !def.classLevel && !def.companionOnly)) && !unusable?.(file, def.name)) {
+    if (def && (!classLevelOnly || (side === "class" ? !!def.classLevel : reachesInstance(def))) && !unusable?.(file, def.name)) {
       // A base's property read through its accessor (`Count` → `GetCount`) runs the accessor as the
       // class the lookup started from overrides it, as a virtual getter dispatches.
       const accessor = depth > 0 ? accessorOverride(ctx, def.name, method, className, classFile, nearFile) : null;

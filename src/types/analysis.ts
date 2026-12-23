@@ -1515,7 +1515,7 @@ export type ValueFlowFact =
    */
   | { kind: "invoke"; cell: ValueCell; call: string; line: number; held?: "module"; ifFnType?: string; unresolved?: true; nearer?: true; declared?: DeclarationSpan };
 
-/** Where a declaration stands: 1-based lines, 0-based columns, the end exclusive. */
+/** Where a declaration, or the scope it is visible in, stands: 1-based lines, 0-based columns, the end exclusive. */
 export interface DeclarationSpan {
   line: number;
   endLine: number;
@@ -2357,7 +2357,7 @@ export interface FunctionInfo {
    * the span of the instance's body, which the linker reads where the language states `calls.enclosedMethodsAreLocal`
    * (Scala).
    */
-  localTo?: { line: number; endLine: number; column: number; endColumn: number };
+  localTo?: DeclarationSpan;
   /**
    * Declared in another function whose every mention of its name is a call that function's own body makes (`function
    * report() {} report();`): never stored, returned, handed on, assigned, or called from a callback that may itself be

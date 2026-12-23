@@ -100,10 +100,23 @@ function generatorAt(code: string, at: number): ReadChain | null {
  * wrapped over lines or not, or any chain ended by `attempt`, whose value holds the error or the result (an `Either`). `code`
  * starts past the `<-`. Any other chain (`clubs.find(id).map(…)`) holds what this reading cannot name.
  */
-export function generatorChain(code: string): string | null {
+function generatorChain(code: string): string | null {
   const read = generatorAt(code, 0);
   if (!read || code.slice(0, read.end).includes("/*")) return null;
   return /^(?:\w+\.)*\w+\(\)$|\.attempt(?:\(\))?$/.test(read.chain) ? read.chain : null;
+}
+
+/** A generator over a plain name, first on its line or behind the comprehension's `for (`: `club <-`, the name in group 1. */
+export const GENERATOR_HEAD = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-/;
+
+/**
+ * The local the generator on line `at` of `code` binds and the call it holds the value of (`generatorChain`), read over at
+ * most `lines` lines; null for a pattern, or a generator over anything else.
+ */
+export function generatorBinding(code: readonly string[], at: number, lines: number): { name: string; from: string } | null {
+  const head = GENERATOR_HEAD.exec(code[at]!);
+  const from = head && generatorChain(code.slice(at, at + lines).join("\n").slice(head[0].length));
+  return from ? { name: head[1]!, from } : null;
 }
 
 /** Whether the next line of code goes on with an operator (`⏎  ++ more`): the expression before it is not the whole value. */

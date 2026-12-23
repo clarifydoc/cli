@@ -16,14 +16,14 @@ export class LineTwins {
   constructor(analyses: readonly FileAnalysis[]) {
     for (const a of analyses) {
       const named = new Map<string, FunctionInfo[]>();
+      const placed = (fn: FunctionInfo): boolean => fn.column !== undefined && fn.endColumn !== undefined && fn.name !== "<setup>";
       const add = (symbol: string, fn: FunctionInfo): void => {
-        if (fn.column === undefined || fn.endColumn === undefined || fn.name === "<setup>") return;
         const list = named.get(symbol);
         if (list) list.push(fn);
         else named.set(symbol, [fn]);
       };
-      for (const f of a.functions) add(f.name, f);
-      for (const c of a.classes) for (const m of c.methods) add(`${c.name}.${m.name}`, m);
+      for (const f of a.functions) if (placed(f)) add(f.name, f);
+      for (const c of a.classes) for (const m of c.methods) if (placed(m)) add(`${c.name}.${m.name}`, m);
       for (const [symbol, list] of named) if (list.length > 1) this.group(`${a.filePath}\0${symbol}`, symbol, list);
     }
   }
@@ -52,8 +52,13 @@ export class LineTwins {
     return (fn && this.ids.get(fn)) ?? symbol;
   }
 
+  /** Whether the function is one of several of its name that share lines. */
+  isTwin(fn: FunctionInfo | null): boolean {
+    return fn !== null && this.ids.has(fn);
+  }
+
   /** The twin of `symbol` holding the place, innermost first; undefined where none does or the symbol has no twins. */
-  holding(file: string, symbol: string, line: number, column: number | undefined): FunctionInfo | undefined {
+  private holding(file: string, symbol: string, line: number, column: number | undefined): FunctionInfo | undefined {
     const group = this.groups.get(`${file}\0${symbol}`);
     if (!group || column === undefined) return undefined;
     const at = place(line, column);

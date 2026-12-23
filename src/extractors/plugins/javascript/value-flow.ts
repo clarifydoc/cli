@@ -47,10 +47,10 @@
 
 import { receivedArguments } from "./call-verb.js";
 import type { Node, Tree } from "web-tree-sitter";
-import type { CallInfo, DeclarationSpan, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
+import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { javascriptCallHooks } from "./call-hooks.js";
 import { dispatchMapCallee, dispatchMapMember } from "./dispatch-maps.js";
-import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt, declarationAt, parameterAround, parameterNames as boundParameterNames, reboundBefore } from "./block-scope.js";
+import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt, declarationAt, parameterAround, parameterNames as boundParameterNames, reboundBefore, spanOf } from "./block-scope.js";
 import { heldFunction } from "./held-functions.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 
@@ -299,11 +299,6 @@ function shadowed(node: Node, name: string): boolean {
     for (const d of p.descendantsOfType("variable_declarator")) if (d?.childForFieldName("name")?.text === name) return true;
   }
   return false;
-}
-
-/** Where a declaration stands, 1-based lines (`ValueFlowFact` invoke, `declared`). */
-function spanOf(node: Node): DeclarationSpan {
-  return { line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, column: node.startPosition.column, endColumn: node.endPosition.column };
 }
 
 function dedupe(facts: ValueFlowFact[]): ValueFlowFact[] {
@@ -892,7 +887,7 @@ class Flow {
     // The invoke: a call that runs a held value.
     if (node.type !== "call_expression" || !callee) return;
     if (callee.type === "identifier") {
-      this.invokeName(node, callee.text, callee.text, line);
+      this.invokeName(node, callee.text);
       return;
     }
     if (callee.type === "subscript_expression") {
@@ -918,7 +913,7 @@ class Flow {
         if (callName) this.facts.push({ kind: "invoke", cell: held, call: callName, line });
       } else if (held && this.moduleView?.names.has(held.name)) {
         // `garage.apply()` on a module's object is its own method, no call of what the name holds.
-        if (this.callName(node) === held.name) this.invokeName(node, held.name, held.name, line);
+        if (this.callName(node) === held.name) this.invokeName(node, held.name);
       }
       return;
     }
@@ -962,7 +957,7 @@ class Flow {
   }
 
   /** The invoke of a plain name (`run()`, `run.call(club)`): what the name is bound to where the call `node` stands. */
-  private invokeName(node: Node, name: string, call: string, line: number): void {
+  private invokeName(node: Node, name: string): void {
     // Only where the name is bound at the site: a sibling block's `const save` does not hide the module's `save`.
     const here = this.names.has(name) && (this.formals.has(name) || this.iterNames.has(name) || boundAtSite(node, name));
     // A name some function of the file assigns at the top level is that module cell only where no parameter (a destructured prop
@@ -973,7 +968,7 @@ class Flow {
     // A function a scope between the site and the top level declares by that name is what the call runs, not what the module's holds.
     const nearer = writtenAtTop && !unresolved && boundBelowModuleAt(node, name);
     const declared = unresolved ? null : declarationAt(node, name);
-    this.facts.push({ kind: "invoke", cell: { name }, call, line, ...(unresolved ? { unresolved: true as const } : {}), ...(nearer ? { nearer: true as const } : {}), ...(declared ? { declared: spanOf(declared) } : {}) });
+    this.facts.push({ kind: "invoke", cell: { name }, call: name, line: node.startPosition.row + 1, ...(unresolved ? { unresolved: true as const } : {}), ...(nearer ? { nearer: true as const } : {}), ...(declared ? { declared: spanOf(declared) } : {}) });
   }
 
   /** `a.b(…)` on a local object the function itself stores `b` into: that call runs the stored value. */

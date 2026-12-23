@@ -163,32 +163,29 @@ function boundNames(before: string): string[] {
  * it, a `case` clause's with the next clause, a generator's with the body of its comprehension.
  */
 function scopeEnd(text: string, binder: Binder, limit: number): number {
-  if (binder.kind !== "generator") return closingFrom(text, binder.at, limit, binder.kind === "lambda");
+  if (binder.kind !== "generator") return closingFrom(text, binder.at, limit, binder.kind === "lambda" ? (k) => clauseAt(text, k) : undefined);
   // Past the generators' own bracket, `yield`, then the body: one expression.
-  let k = closingFrom(text, binder.at, limit, false) + 1;
+  let k = closingFrom(text, binder.at, limit) + 1;
   while (k < limit && /\s/.test(text[k] ?? "x")) k++;
   if (text.startsWith("yield", k)) k += 5;
   while (k < limit && /\s/.test(text[k] ?? "x")) k++;
-  let depth = 0;
-  for (; k < limit && k < text.length; k++) {
-    const c = text[k]!;
-    if (c === "{" || c === "(" || c === "[") depth++;
-    else if (c === "}" || c === ")" || c === "]") {
-      if (--depth < 0) return k;
-    } else if (c === "\n" && depth === 0 && !/^\s*\./.test(text.slice(k, k + 200))) return k;
-  }
-  return Math.min(k, limit);
+  return closingFrom(text, k, limit, (at) => text[at] === "\n" && !/^\s*\./.test(text.slice(at, at + 200)));
 }
 
-/** The offset of the bracket closing around `at`, or with `clauses` of the next `case` beside it, at most `limit`. */
-function closingFrom(text: string, at: number, limit: number, clauses: boolean): number {
+/** Whether a `case` clause starts at `k`. */
+function clauseAt(text: string, k: number): boolean {
+  return text[k] === "c" && text.startsWith("case ", k) && /\s/.test(text[k - 1] ?? "");
+}
+
+/** The offset of the bracket closing around `at`, or of the first place beside it (in no bracket opened since) that `stops` the walk, at most `limit`. */
+function closingFrom(text: string, at: number, limit: number, stops?: (k: number) => boolean): number {
   let depth = 0;
   for (let k = at; k < limit && k < text.length; k++) {
     const c = text[k]!;
     if (c === "{" || c === "(" || c === "[") depth++;
     else if (c === "}" || c === ")" || c === "]") {
       if (--depth < 0) return k;
-    } else if (clauses && depth === 0 && c === "c" && text.startsWith("case ", k) && /\s/.test(text[k - 1] ?? "")) return k;
+    } else if (depth === 0 && stops?.(k)) return k;
   }
   return Math.min(limit, text.length);
 }

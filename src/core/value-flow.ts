@@ -96,6 +96,8 @@ export interface ValueFlowHost {
   analyses: readonly FileAnalysis[];
   /** The links the name tiers produced; their call sites say what each call reaches. */
   links: readonly SymbolLink[];
+  /** The same-named functions of `analyses` that share lines, where the host has them already (built here otherwise). */
+  twins?: LineTwins;
   /**
    * A function named as written, resolved from `symbol`'s scope without guessing: null when it is none. `within`: the
    * function of that symbol the name is written in, where it states its columns.
@@ -321,10 +323,11 @@ interface ArgUse { index: number; cell: number; name?: string; elements?: boolea
  * outgrows `MAX_TARGETS` with those extra arguments is poisoned and loses every target, so what the plain solve found stays.
  */
 export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
-  const first = solve(host, false);
+  const twins = host.twins ?? new LineTwins(host.analyses);
+  const first = solve(host, twins, false);
   if (!first.again) return first.links;
   const seen = new Set(first.links.map(linkKey));
-  const more = solve(host, true).links.filter((l) => !seen.has(linkKey(l)));
+  const more = solve(host, twins, true).links.filter((l) => !seen.has(linkKey(l)));
   return more.length > 0 ? [...first.links, ...more] : first.links;
 }
 
@@ -334,7 +337,7 @@ function linkKey(l: SymbolLink): string {
 }
 
 /** `again` (the plain solve only): a second solve with the repeated calls' arguments could add a link. */
-function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[]; again: boolean } {
+function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { links: SymbolLink[]; again: boolean } {
   const { analyses } = host;
   if (!hasValueFlowFacts(analyses)) return { links: [], again: false };
 
@@ -345,7 +348,6 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   const budget = BASE_BUDGET + factCount * BUDGET_PER_FACT;
 
   const analysisAt = new Map(analyses.map((a) => [a.filePath, a]));
-  const twins = new LineTwins(analyses);
   /** The key of a call site inside a scope's function. */
   const siteOf = (s: Scope, line: number, call: string): string => callSiteKey(s.file, twins.idOf(s.symbol, s.fn), line, call);
   /** `file\0symbol` → its scope, for formals and returns. */
@@ -384,10 +386,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   }
   for (const [key, group] of overloadGroups) {
     if (group.length < 2) { overloadGroups.delete(key); continue; }
-    for (const s of group) {
-      const id = twins.idOf(s.symbol, s.fn);
-      s.cellSym = id === s.symbol ? `${s.symbol}#${s.fn!.line}` : id;
-    }
+    for (const s of group) s.cellSym = twins.isTwin(s.fn) ? twins.idOf(s.symbol, s.fn) : `${s.symbol}#${s.fn!.line}`;
   }
   /**
    * A callee: `file\0symbol`, with the `line` of the overload the linker chose, or the `scope` of the one function meant where
@@ -412,7 +411,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   const twinAt = (key: string, line: number, column: number | undefined): Callee | null => {
     if (column === undefined) return null;
     const scope = overloadGroups.get(key)?.find((g) => g.fn!.line === line && g.fn!.column === column);
-    return scope && twins.idOf(scope.symbol, scope.fn) !== scope.symbol ? calleeOf(key, undefined, scope) : null;
+    return scope && twins.isTwin(scope.fn) ? calleeOf(key, undefined, scope) : null;
   };
   const fitDef = (s: Scope): FitDef & { scope: Scope } => ({ scope: s, line: s.fn!.line, params: s.fn!.params.filter((p) => !p.isReceiver), variadic: s.fn!.variadic, requirement: s.cls?.kind === "interface" });
 
@@ -951,7 +950,7 @@ function solve(host: ValueFlowHost, withRepeated: boolean): { links: SymbolLink[
   }
   /** A place on `line` inside a twin's own columns, for the link of a call it makes: the call's, else where the function begins there. */
   const columnOf = (s: Scope, line: number, call: string): { column?: number } => {
-    if (!s.fn || twins.idOf(s.symbol, s.fn) === s.symbol) return {};
+    if (!s.fn || !twins.isTwin(s.fn)) return {};
     return { column: s.fn.calls.find((c) => c.line === line && c.name === call)?.column ?? (line === s.fn.line ? s.fn.column! : 0) };
   };
   const dropped = (s: Scope, f: ValueFlowFact): boolean =>

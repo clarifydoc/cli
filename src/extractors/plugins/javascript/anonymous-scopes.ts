@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { FunctionInfo } from "../../../types/analysis.js";
-import { bindingScopeAt, parametersOnce } from "./block-scope.js";
+import { bindingScopeAt, parametersOnce, spanOf } from "./block-scope.js";
 
 /**
  * `FunctionInfo.localTo`: a function declared in the body of an anonymous function (an AMD `define(function () {…})`,
@@ -33,7 +33,7 @@ export function anonymousHolder(decl: Node, name: string): FunctionInfo["localTo
   if (!scope || !EXPRESSIONS.has(scope.type)) return undefined;
   const body = scope.childForFieldName("body");
   if (!body || handedOn(body, name, wrapperOf(scope))) return undefined;
-  return { line: scope.startPosition.row + 1, endLine: scope.endPosition.row + 1, column: scope.startPosition.column, endColumn: scope.endPosition.column };
+  return spanOf(scope);
 }
 
 /**

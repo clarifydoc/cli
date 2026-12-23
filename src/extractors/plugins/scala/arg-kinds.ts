@@ -3,7 +3,7 @@ import type { CallArguments } from "../shared/regex-base.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { codeOf } from "../shared/code-lines.js";
 import { escapeRegex } from "../shared/path-utils.js";
-import { argumentChain, generatorChain } from "./value-chains.js";
+import { argumentChain, generatorBinding } from "./value-chains.js";
 
 /**
  * What a Scala call passes (`CallInfo.argCount` / `argKinds` / `argLists`) and how a declared type folds to the key the overload
@@ -279,11 +279,12 @@ function binds(pattern: string, name: string): boolean {
   return pattern.includes(name) && new RegExp(`(?<![\\w$.\`])${escapeRegex(name)}(?![\\w$.\`(])`).test(pattern);
 }
 
-/** Whether `extractScalaLocalTypes` states the local the comprehension's generator `at` binds: first on its line, over one call. */
+/**
+ * Whether `extractScalaLocalTypes` states the local the comprehension's generator `at` binds: first on its line, over one call
+ * (`generatorBinding`, here over all of the generator's lines).
+ */
 function statedGenerator(comprehension: TSNode, list: TSNode, at: number): boolean {
   const one = list.namedChild(at)!;
-  const head = /^[a-z]\w*\s*<-/.exec(one.text);
-  if (!head) return false;
   const row = one.startPosition.row;
   if (at > 0 && list.namedChild(at - 1)!.endPosition.row === row) return false;
   if (comprehension.startPosition.row === row) {
@@ -291,7 +292,7 @@ function statedGenerator(comprehension: TSNode, list: TSNode, at: number): boole
     while (around && around.startIndex === comprehension.startIndex) around = around.parent;
     if (around?.startPosition.row === row) return false;
   }
-  return generatorChain(one.text.slice(head[0].length).split("\n").map(codeOf).join("\n")) !== null;
+  return generatorBinding(one.text.split("\n").map(codeOf), 0, Infinity) !== null;
 }
 
 /** The `case` clause a call with a variable or member-access argument sits in, as a scope: each clause of a handler binds its own `res`. */

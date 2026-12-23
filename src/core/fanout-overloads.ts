@@ -82,9 +82,7 @@ export function implementingOverloads(
   if (siblings.length > 0) {
     const shapeFits = (r: Requirement, c: FunctionInfo): boolean => {
       if (req.labelsBind && labelsOf(r.params) !== labelsOf(c.params)) return false;
-      const n = ownParams(r.params).length;
-      const { min, max } = arityOf(ownParams(c.params), c.variadic);
-      return n >= min && n <= max;
+      return takesCount(c, ownParams(r.params).length);
     };
     const own = candidates.filter((c) => {
       const shaped = shapeFits(iface, c);
@@ -109,10 +107,7 @@ export function implementingOverloads(
   if (want.length === 0 && candidates.every((c) => ownParams(c.params).length === 0)) return told;
   let pool = candidates.filter((c) => ownParams(c.params).length === want.length);
   if (pool.length === 0) {
-    pool = candidates.filter((c) => {
-      const { min, max } = arityOf(ownParams(c.params), c.variadic);
-      return want.length >= min && want.length <= max;
-    });
+    pool = candidates.filter((c) => takesCount(c, want.length));
     // An interface method read with no parameters where every overload takes some: a signature-only member the reading
     // states none of (`abstract member Find: int -> Car option`), so its count tells nothing.
     if (pool.length === 0 && want.length === 0) return told;
@@ -153,10 +148,7 @@ export function bodyAnswering(iface: FunctionInfo, declarations: readonly Functi
   const sameKind = declarations.filter((d) => !!d.isStatic === !!iface.isStatic && d.accessor === iface.accessor);
   const pool = sameKind.length > 0 ? sameKind : declarations;
   const n = ownParams(iface.params).length;
-  const taking = pool.filter((d) => {
-    const { min, max } = arityOf(ownParams(d.params), d.variadic);
-    return n >= min && n <= max;
-  });
+  const taking = pool.filter((d) => takesCount(d, n));
   return (taking.length > 0 ? taking : pool).at(-1);
 }
 
@@ -174,8 +166,12 @@ export function statesParametersOf(
   const want = ownParams(requirement.params);
   const have = ownParams(body.params);
   if (want.length !== have.length || (labelsBind && labelsOf(want) !== labelsOf(have))) return false;
-  const none: ReadonlySet<string> = new Set();
-  return pairScores(want, have, none, none, typeKey ?? bareType).every((v, i) => v > 0 || (!!want[i]!.type && !!have[i]!.type && spelled(want[i]!.type!) === spelled(have[i]!.type!)));
+  const keyOf = typeKey ?? bareType;
+  return want.every((w, i) => {
+    const h = have[i]!;
+    if (!w.type || !h.type) return false;
+    return spelled(w.type) === spelled(h.type) || (!w.typeParameter && !h.typeParameter && keyOf(w.type) === keyOf(h.type));
+  });
 }
 
 /** The type parameters in scope of a method: its type's, with its own where it declares any. */
@@ -231,6 +227,12 @@ function labelsOf(params: readonly ParamInfo[]): string {
 /** The parameters a call passes: no receiver, no phantom constraint. */
 function ownParams(params: readonly ParamInfo[]): ParamInfo[] {
   return params.filter((p) => !p.isReceiver && !p.phantom);
+}
+
+/** Whether a declaration can be called with `n` arguments (defaults, a variable-arity tail). */
+function takesCount(fn: FunctionInfo, n: number): boolean {
+  const { min, max } = arityOf(ownParams(fn.params), fn.variadic);
+  return n >= min && n <= max;
 }
 
 /** A written type without blanks, a nullable mark, parameter modifiers, annotations or package qualifiers. */

@@ -61,7 +61,6 @@ interface RoutineBody {
 interface DeclaredMethod {
   fn: FunctionInfo;
   key: string;
-  signature: string;
 }
 
 /** A declared method takes its implementation's calls, span and locals. */
@@ -70,6 +69,11 @@ function adoptBody(fn: FunctionInfo, body: RoutineBody): void {
   fn.line = body.line;
   fn.endLine = body.endLine;
   if (body.localTypes.length > 0) fn.localTypes = body.localTypes;
+}
+
+/** The parameter and result types of a routine header, by which an implementation is told from the other overloads'. */
+function signatureOf({ params, returnType }: Pick<FunctionInfo, "params" | "returnType">): string {
+  return `${params.map((p) => p.type ?? "").join(";")}:${returnType ?? ""}`.replace(/\s+/g, "").toLowerCase();
 }
 
 /** Marks the bare calls and reads of a local procedure among `local` (lower-cased names). */
@@ -128,7 +132,7 @@ export class PascalExtractor extends FunctionClassExtractor {
         if (declProc && this.isPascalMethodDef(declProc)) {
           const key = this.getMethodKey(declProc);
           if (key && this.findChildByType(child, "block")) {
-            const implementation = { signature: this.signatureOf(declProc), body: this.routineBody(child) };
+            const implementation = { signature: signatureOf(this.headerOf(declProc)), body: this.routineBody(child) };
             const overloads = this.implementations.get(key);
             if (overloads) overloads.push(implementation);
             else this.implementations.set(key, [implementation]);
@@ -463,7 +467,8 @@ export class PascalExtractor extends FunctionClassExtractor {
         continue;
       }
       const left = [...written];
-      const unmatched = overloads.filter(({ fn, signature }) => {
+      const unmatched = overloads.filter(({ fn }) => {
+        const signature = signatureOf(fn);
         const at = left.findIndex((w) => w.signature === signature);
         if (at < 0) return true;
         adoptBody(fn, left.splice(at, 1)[0]!.body);
@@ -474,12 +479,6 @@ export class PascalExtractor extends FunctionClassExtractor {
         if (next) adoptBody(fn, next.body);
       }
     }
-  }
-
-  /** The parameter and result types of a routine header, by which an implementation is told from the other overloads'. */
-  private signatureOf(declProc: Node): string {
-    const { params, returnType } = this.headerOf(declProc);
-    return `${params.map((p) => p.type ?? "").join(";")}:${returnType ?? ""}`.replace(/\s+/g, "").toLowerCase();
   }
 
   private parsePascalClass(
@@ -513,7 +512,7 @@ export class PascalExtractor extends FunctionClassExtractor {
       // declaration is one line — useless for attribution/navigation). The
       // key is the name as declared: a constructor is `TFoo.Create` in the
       // implementation even though it is reported as `constructor`.
-      declared.push({ fn, key: `${path}.${this.declaredName(member)}`, signature: this.signatureOf(member) });
+      declared.push({ fn, key: `${path}.${this.declaredName(member)}` });
       methods.push(fn);
     };
 

@@ -1,7 +1,7 @@
 import type { DiBinding, FunctionInfo } from "../../../types/analysis.js";
 import type { CallPattern } from "../shared/regex-base.js";
 import { codeOf, closeOf, window, continuedBelow, statementsWithLine } from "../shared/code-lines.js";
-import { generatorChain, initializerChain } from "./value-chains.js";
+import { generatorBinding, initializerChain } from "./value-chains.js";
 export { codeOf, closeOf, window, continuedBelow };
 
 /**
@@ -268,8 +268,6 @@ function initializerRead(rhs: string): string | null {
 /** Heads a member-read initializer never starts with: `super` and the literals are no value the project declares. */
 const LITERAL_HEADS: ReadonlySet<string> = new Set(["super", "null", "true", "false"]);
 
-const GENERATOR_RE = /^[^\S\r\n]*(?:for\s*[({]\s*)?([a-z]\w*)[^\S\r\n]*<-/;
-
 /** How many lines a generator's call may run over: its arguments wrap, a body does not. */
 const GENERATOR_LINES = 12;
 
@@ -277,12 +275,11 @@ const GENERATOR_LINES = 12;
  * A local a for-comprehension generator over one call binds (`res <- league.update(club)`, the call or its arguments on
  * following lines too): the name is bound to what the call's effect holds, so the local is stated as that call,
  * awaited (`F[TransferResult]` → `TransferResult`, per `asyncResultTypes`). A generator over anything else (a collection,
- * a chain of calls no `attempt` ends, a pattern) states nothing (`generatorChain`).
+ * a chain of calls no `attempt` ends, a pattern) states nothing (`generatorBinding`).
  */
 function generatorLocal(code: readonly string[], at: number): NonNullable<FunctionInfo["localTypes"]>[number] | null {
-  const m = GENERATOR_RE.exec(code[at]!);
-  const from = m && generatorChain(code.slice(at, at + GENERATOR_LINES).join("\n").slice(m[0].length));
-  return from ? { name: m[1]!, type: "", from, awaited: true } : null;
+  const bound = generatorBinding(code, at, GENERATOR_LINES);
+  return bound && { name: bound.name, type: "", from: bound.from, awaited: true };
 }
 
 // ─── Registrations ─────────────────────────────────────────────────────────

@@ -2,6 +2,7 @@ import { verbCallee } from "./call-verb.js";
 import { localRequireBinding } from "./imports-exports.js";
 import { enclosingFunctionNode } from "../../shared/node-helpers.js";
 import type { Node } from "web-tree-sitter";
+import type { DeclarationSpan } from "../../../types/analysis.js";
 
 /**
  * Block scope for a call site (`CallExtractionHooks.boundAt`): which declarations of the function body hide a name
@@ -24,7 +25,7 @@ const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", 
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; published?: Set<string>; declared?: Set<string>; declarations: Map<number, Map<string, Node | null>> }
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; classNames?: ReadonlySet<string>; published?: Set<string>; declared?: Set<string>; declarations: Map<number, Map<string, Node | null>> }
 /** One memo per tree, dropped with it: a tree object never reads another file's facts. */
 const memos = new WeakMap<object, ScopeMemo>();
 const memo = (node: Node): ScopeMemo => {
@@ -32,6 +33,11 @@ const memo = (node: Node): ScopeMemo => {
   if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map(), loadedVars: new Map(), loadedAnywhere: new Map(), wrapperExports: new Map(), declarations: new Map() });
   return m;
 };
+
+/** Where a node stands: 1-based lines, 0-based columns, the end exclusive. */
+export function spanOf(node: Node): DeclarationSpan {
+  return { line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, column: node.startPosition.column, endColumn: node.endPosition.column };
+}
 
 /**
  * Whether the file publishes `name` under `path` (`YAHOO.widget.Club = Club`) and declares `function name` itself: the assignments of a plain name to a member
@@ -423,12 +429,22 @@ function shorthandParameter(fn: Node, name: string): boolean {
   return walk(list);
 }
 
+/** The names the file's class expressions give themselves (`var Club = class e {…}`), read once per tree: almost every file has none. */
+function classExpressionNames(node: Node): ReadonlySet<string> {
+  const m = memo(node);
+  if (m.classNames) return m.classNames;
+  const root = node.tree.rootNode;
+  const names = /\bclass\b/.test(root.text) ? root.descendantsOfType("class").map((c) => c?.childForFieldName("name")?.text) : [];
+  return (m.classNames = new Set(names.filter((n) => n !== undefined)));
+}
+
 /**
  * True where `name` at `site` is the name a class expression around it gives itself (`var Club = class e { static make() { return
  * new e(); } }`): visible in that class alone, and the class is listed under the name it is bound to, so no function or class of
  * the file is meant. A class bound under its own name (`const Club = class Club {}`) is the one listed.
  */
 function ownClassNameAt(site: Node, name: string): boolean {
+  if (!classExpressionNames(site).has(name)) return false;
   for (let p = site.parent; p && p.type !== "program"; p = p.parent) {
     if (p.type === "class") {
       if (p.childForFieldName("name")?.text !== name) continue;
