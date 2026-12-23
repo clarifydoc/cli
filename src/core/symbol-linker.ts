@@ -10807,6 +10807,8 @@ function resolveWithSubjectMember(
   ctx: LinkContext,
 ): SymbolLink | null {
   const { withSubjects, ...bare } = call;
+  // `.Captain.Save()` was cut before its first dot, where the subject stands.
+  if (bare.withMember) delete bare.receiverCut;
   for (const subject of withSubjects ?? []) {
     const link = resolveCallToDefinition(sourceFile, sourceSymbol, { ...bare, name: `${subject}.${call.name}`, receiverType: undefined }, analysis, ctx);
     if (!link || !link.targetSymbol.includes(".") || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) continue;
@@ -11752,6 +11754,8 @@ function resolveCallToDefinitionBody(
   if (call.withSubjects && !reference) {
     const viaSubject = resolveWithSubjectMember(sourceFile, sourceSymbol, call, analysis, ctx);
     if (viaSubject) return viaSubject;
+    // Written with the subject's dot (`.save()`), the name is the subject's member and no bare name.
+    if (call.withMember) return null;
   }
   const mapped = reference ? undefined : dispatchMapCall(sourceFile, sourceSymbol, call, analysis, ctx);
   if (mapped !== undefined) return mapped;

@@ -91,6 +91,14 @@ describe("resolvedCallRows", () => {
     expect([...linked].map((c) => `${c.line}:${c.name}`).sort()).toEqual(["2:view", "4:referee", "9:referee"]);
   });
 
+  it("tells a member of another object's With block from the caller's own", () => {
+    const calls = [row("goals", 4), row("goals", 9, { withMember: true, withSubjects: ["club"] }), row("goals", 12)];
+    expect([...resolvedCallRows(calls, (line) => line === 4)].map((c) => c.line).sort()).toEqual([12, 4]);
+    // Two objects of one procedure: the one linked says nothing of the other.
+    const two = [row("goals", 4, { withMember: true, withSubjects: ["club"] }), row("goals", 9, { withMember: true, withSubjects: ["fan"] })];
+    expect([...resolvedCallRows(two, (line) => line === 4)].map((c) => c.line)).toEqual([4]);
+  });
+
   it("resolves nothing where no row of the caller is linked", () => {
     expect(resolvedCallRows([row("referee", 4), row("referee", 9)], () => false).size).toBe(0);
   });

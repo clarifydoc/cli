@@ -6,6 +6,7 @@ import { extractWinFormsScreens } from "./winforms-screens.js";
 import { extractVbDataSources } from "./data-sources.js";
 import { extractVbRoutes } from "./routes.js";
 import { extractVbProjectGlobals, extractVbImplicitMembers, extractVbOpenNamespaces, markVbAccessors, markVbLocalCalls, vbBaseMembers } from "./module-members.js";
+import { CARRIES_ON } from "./with-blocks.js";
 import { readVbType, splitVbAttributes } from "./request-schema.js";
 import {
   extractVbDiBindings,
@@ -99,7 +100,7 @@ const VB_STATEMENT_CALL: CallPattern = {
       String.raw`(?=[ \t]*$|[ \t]+(?![+\-*\/\\^&<>]?=|(?:And|AndAlso|Or|OrElse|Xor|Is|IsNot|Like|Mod|Then|To|Step|As|In)\b|[+\-*\/\\^&<>]|_\s*$)\S)`,
     "i",
   ),
-  notAfter: /(?:\s_|[,(&+\-*\/{=<>.]|\b(?:And|AndAlso|Or|OrElse|Xor|Is|IsNot|Like|Mod|Not|In|Of|As|To|Step|Handles|Implements|Into|Equals))\s*$/i,
+  notAfter: CARRIES_ON,
   buildName: (m) => {
     const name = m[1]!;
     return { name, leafName: name.slice(name.lastIndexOf(".") + 1) };
@@ -138,9 +139,11 @@ const vbBase: RegexLangSpec = {
   parseParam: (p) => {
     const trimmed = p.trim().replace(/^_\s+/, "").replace(/^(?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)+/, "").replace(/^_\s+/, "").replace(/\s_$/, "").trimEnd();
     if (!trimmed) return null;
-    const m = trimmed.match(/^(?:(?:ByVal|ByRef|Optional|ParamArray)\s+)*(\w+)(\s+As\s+)?/i);
+    const m = trimmed.match(/^(?:(?:ByVal|ByRef|Optional|ParamArray)\s+)*(\w+)(\s*\(\s*\))?(\s+As\s+)?/i);
     if (!m) return null;
-    const type = m[2] ? readVbType(trimmed, m[0].length)?.type ?? null : null;
+    const stated = m[3] ? readVbType(trimmed, m[0].length)?.type ?? null : null;
+    // `clubs() As Club` is written `clubs As Club()` too.
+    const type = stated && m[2] ? `${stated}()` : stated;
     const def = trimmed.match(/=\s*(.+)$/);
     const param: ParamInfo = { name: m[1]!, type, defaultValue: def ? def[1]!.trim() : null };
     const qualifier = vbParamQualifier(p);

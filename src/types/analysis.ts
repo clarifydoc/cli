@@ -1652,7 +1652,8 @@ export interface CallInfo {
   /**
    * The call is written with its receiver left out, `.Name(…)` inside a `With` block: a member of the block's
    * object. The name is not a bare call, so no procedure of the project's global scope
-   * (`FileAnalysis.projectGlobals`) answers it.
+   * (`FileAnalysis.projectGlobals`) answers it. With `withSubjects` the object is not the file's own: a subject's declared
+   * type has the member, or nothing answers; without it the member may be the caller's own (`With Me`).
    */
   withMember?: true;
   /**
@@ -1700,10 +1701,12 @@ export interface CallInfo {
    */
   passed?: "argument" | "attribute" | "return" | "property";
   /**
-   * A bare name called inside Pascal `with Club do Save;`: the subjects of the enclosing `with` statements, innermost
+   * A name called inside Pascal `with Club do Save;`: the subjects of the enclosing `with` statements, innermost
    * first, each a name or dotted name (`Club`, `Dm.Club`). Any of them may own the name as a member, which the
    * language prefers to a routine of the same name; the linker answers it only when a subject's declared type
-   * has the member (a subject of unknown type decides nothing), else it reads the name as any bare call.
+   * has the member (a subject of unknown type decides nothing), else it reads the name as any bare call. Not where the
+   * name is written with the subject's dot (`withMember`, VB `.Save(1)`): the subject owns it, one the text does not name
+   * being an empty list.
    */
   withSubjects?: string[];
   /**
