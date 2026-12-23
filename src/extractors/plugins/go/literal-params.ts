@@ -11,8 +11,8 @@ export interface GoLiteralParams {
   typed: Array<{ name: string; type: string }>;
   /** The body as read: comments cut, strings blanked, lines kept. */
   text: string;
-  /** Per name each literal binding it, outer before inner: its body's offsets in `text` and the type written, null where that is no named type. */
-  bound: Map<string, Array<{ from: number; to: number; type: string | null }>>;
+  /** Per name each literal binding it, outer before inner: the offsets in `text` of its parameter list and its body, and the type written, null where that is no named type. */
+  bound: Map<string, Array<{ open: number; from: number; to: number; type: string | null }>>;
 }
 
 /** A type a member call can be resolved on: one (qualified) name, optionally behind a pointer. */
@@ -31,10 +31,6 @@ const BODY_START = /^\s*(?:\([^()]*\)|[\w.*[\]]+)?\s*\{/;
 export function goLiteralParams(body: readonly string[]): GoLiteralParams {
   const text = body.map((l) => blankStringLiterals(stripGoComment(l))).join("\n");
   const names = new Set<string>();
-  const types = new Map<string, Set<string>>();
-  const untyped = new Set<string>();
-  // Where each name is bound: from a literal's `func(` to the end of its body.
-  const spans = new Map<string, Array<[number, number]>>();
   const bound: GoLiteralParams["bound"] = new Map();
   for (const m of text.matchAll(/(?<![\w.])func\s*\(/g)) {
     const open = m.index! + m[0].length - 1;
@@ -42,7 +38,7 @@ export function goLiteralParams(body: readonly string[]): GoLiteralParams {
     if (close < 0 || !BODY_START.test(text.slice(close + 1, close + 200))) continue;
     const bodyOpen = text.indexOf("{", close);
     const bodyClose = matchingClose(text, bodyOpen);
-    const span: [number, number] = [open, bodyClose < 0 ? text.length : bodyClose];
+    const to = bodyClose < 0 ? text.length : bodyClose;
     const tokens = splitGoTopLevel(text.slice(open + 1, close));
     if (!tokens.some((t) => /^[A-Za-z_]\w*\s+\S/.test(t))) {
       // Unnamed parameters (`func(*Garage)`) or none: nothing is bound.
@@ -61,28 +57,29 @@ export function goLiteralParams(body: readonly string[]): GoLiteralParams {
       else continue;
       names.add(name);
       if (name === "_") continue;
-      (spans.get(name) ?? spans.set(name, []).get(name)!).push(span);
-      (bound.get(name) ?? bound.set(name, []).get(name)!).push({ from: bodyOpen, to: span[1], type: pending && NAMED_TYPE.test(pending) ? pending : null });
-      if (pending && NAMED_TYPE.test(pending)) (types.get(name) ?? types.set(name, new Set()).get(name)!).add(pending);
-      else untyped.add(name);
-    }
-  }
-  // A name the function also uses outside the literals binding it may be something else there (a package value, an
-  // outer local): it is no literal's alone, so nothing is said about it.
-  for (const [name, where] of spans) {
-    for (const use of text.matchAll(new RegExp(`(?<![\\w.])${name}(?!\\w)`, "g"))) {
-      if (where.some(([from, to]) => use.index! >= from && use.index! <= to)) continue;
-      names.delete(name);
-      types.delete(name);
-      break;
+      (bound.get(name) ?? bound.set(name, []).get(name)!).push({ open, from: bodyOpen, to, type: pending && NAMED_TYPE.test(pending) ? pending : null });
     }
   }
   const typed: GoLiteralParams["typed"] = [];
-  for (const [name, set] of types) {
-    if (untyped.has(name) || new Set([...set].map((t) => t.replace(/^\*/, ""))).size !== 1) continue;
-    typed.push({ name, type: [...set][0]! });
+  for (const [name, where] of bound) {
+    // A name the function also uses outside the literals binding it may be something else there (a package value, an
+    // outer local): it is no literal's alone, so nothing is said about it.
+    if (usedOutside(text, name, where)) {
+      names.delete(name);
+      continue;
+    }
+    const { type } = where[0]!;
+    if (type && where.every((b) => b.type?.replace(/^\*/, "") === type.replace(/^\*/, ""))) typed.push({ name, type });
   }
   return { names, typed, text, bound };
+}
+
+/** Whether `text` names `name` anywhere but in the literals binding it, parameter lists included. */
+function usedOutside(text: string, name: string, where: ReadonlyArray<{ open: number; to: number }>): boolean {
+  for (const use of text.matchAll(new RegExp(`(?<![\\w.])${name}(?!\\w)`, "g"))) {
+    if (!where.some(({ open, to }) => use.index! >= open && use.index! <= to)) return true;
+  }
+  return false;
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { ClassInfo, FileAnalysis } from "../types/analysis.js";
 import type { ClassIndex, ClassRef, ImportIndex, SupertypeRef } from "../types/project.js";
-import { closestByDir } from "./symbol-linker.js";
+import { closestByDir } from "./definition-pick.js";
 import { createWrittenSupertypes, type OutsideImports } from "./written-supertypes.js";
 import { buildFilePathMap, resolveTarget } from "../extractors/shared/link-scoring.js";
 import { bareSupertypeName, declaredSupertypes, sameTypeSpace } from "./typed-receivers.js";

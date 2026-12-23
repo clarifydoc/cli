@@ -49,3 +49,8 @@ export function packageAt(analysis: FileAnalysis | undefined, line: number | und
   if (line !== undefined) for (const b of analysis.packageBlocks ?? []) if (b.line <= line && line <= b.endLine && (!best || b.line >= best.line)) best = b;
   return best?.name ?? analysis.packageName ?? "";
 }
+
+/** The package or namespace a declaration of `analysis` belongs to ("" for none); `line`, where it stands, is asked only of a file with several. */
+export function declaredPackageAt(analysis: FileAnalysis | undefined, line: () => number | undefined): string {
+  return analysis?.packageBlocks ? packageAt(analysis, line()) : analysis?.packageName ?? analysis?.declaredNamespace ?? "";
+}

@@ -46,6 +46,9 @@ export interface HunkPair {
 
 const isGap = ([s, e]: LineRange): boolean => e < s;
 
+/** Whether one of `ranges` holds a line of `from..to`. */
+const touches = (ranges: readonly LineRange[], from: number, to = from): boolean => ranges.some(([a, b]) => a <= to && b >= from);
+
 /**
  * Parse `git diff -U0` output into changed line ranges of the NEW side (or,
  * with `side: "old"`, of the old one — for an edit not made yet, judged
@@ -146,9 +149,7 @@ export function parseUnifiedHunks(diff: string, side: "new" | "old" = "new"): Ch
       ...(body?.old ? { oldBlank: body.old } : {}),
       ...(body?.new ? { newBlank: body.new } : {}),
     });
-    const start = Number(side === "old" ? m[1] : m[3]);
-    const countText = side === "old" ? m[2] : m[4];
-    const count = countText === undefined ? 1 : Number(countText);
+    const [start, count] = side === "old" ? [oldStart, oldCount] : [newStart, newCount];
     // When reading the new side, record old-side ranges for symbol matching:
     // deletes/edits as the lines they touched; a pure insertion as the line it follows.
     if (side === "new") {
@@ -385,6 +386,8 @@ function namedIn(held: SideSpans, side: SideSpans): Map<SpanFn, SpanFn> {
   return out;
 }
 
+const inImportBlock = ({ imports }: SideSpans, [s, e]: LineRange): boolean => !!imports && s >= imports[0] && e <= imports[1];
+
 const innermost = <T extends { line: number; endLine: number }>(spans: readonly T[], [s, e]: LineRange): T | undefined =>
   spans.filter((sp) => sp.line <= e && sp.endLine >= s).sort((x, y) => x.endLine - x.line - (y.endLine - y.line))[0];
 
@@ -442,7 +445,7 @@ export function symbolsInHunks(
     }
     // Edits inside the file's import block change what IT imports, not what it offers its importers —
     // unless the file declares nothing and is only a barrel of imports.
-    const inImports = !!side.imports && s >= side.imports[0] && e <= side.imports[1];
+    const inImports = inImportBlock(side, [s, e]);
     // Lines right above a definition — a decorator written (or being written) there —
     // are that definition's: the change is to it, whoever calls it. A blank last line parts them from it. (Inside a type
     // they stay the type's: a member added between two others is judged by the type's comparison.) Only where the language's plugin states its module-level
@@ -1001,7 +1004,7 @@ export function editedLines(
   other: (file: string, pairs: readonly HunkPair[]) => (line: number) => boolean = () => () => false,
 ): (file: string, line: number) => boolean {
   const byFile = new Map<string, (line: number) => boolean>();
-  const within = (ranges: readonly LineRange[]) => (line: number): boolean => ranges.some(([a, b]) => a <= line && line <= b);
+  const within = (ranges: readonly LineRange[]) => (line: number): boolean => touches(ranges, line);
   const judgeOf = (file: string): ((line: number) => boolean) => {
     const pairs = hunks.pairs?.get(file);
     if (!pairs) return within(writtenRanges(hunks, file));
@@ -1022,16 +1025,14 @@ function editedInOther(file: string, held: HunkSpans | undefined, before: HunkSp
     if (!version || !spans) return [];
     const side = sideSpans(file, spans);
     const ranges = pairs.flatMap((p) => (isGap(p[of]) || p[of === "old" ? "oldBlank" : "newBlank"] === "all" ? [] : [p[of]]));
-    const inImports = ([s, e]: LineRange): boolean => !!side.imports && s >= side.imports[0] && e <= side.imports[1];
-    return [{ there: namedIn(side, version), ranges, outside: ranges.some((r) => !innermost(side.fns, r) && !inImports(r)) }];
+    return [{ there: namedIn(side, version), ranges, outside: ranges.some((r) => !innermost(side.fns, r) && !inImportBlock(side, r)) }];
   });
-  const touches = (ranges: readonly LineRange[], from: number, to: number): boolean => ranges.some(([a, b]) => a <= to && b >= from);
   return (line) => {
     const fn = version && innermost(version.fns, [line, line]);
     if (!fn) return sides.some((s) => s.outside);
     const found = sides.flatMap(({ there, ranges }) => (there.has(fn) ? [{ at: there.get(fn)!, ranges }] : []));
     const alike = found.find(({ at }) => at.endLine - at.line === fn.endLine - fn.line);
-    if (alike) return touches(alike.ranges, alike.at.line + line - fn.line, alike.at.line + line - fn.line);
+    if (alike) return touches(alike.ranges, alike.at.line + line - fn.line);
     return found.some(({ at, ranges }) => touches(ranges, at.line, at.endLine)) || (sides.length > 0 && found.length === 0);
   };
 }

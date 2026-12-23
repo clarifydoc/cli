@@ -56,13 +56,9 @@ export async function readFileSides(
   const manifest = await loadManifestRaw(analysisDir);
   const changed = files.filter((f) => hunks.pairs?.has(f) && insideRoot(root, f) !== null && (manifest?.entries[f] || getLanguageForFile(f) || isShebangScriptPlace(f)));
   const out = new Map<string, FileSides>();
-  const onDisk = async (f: string): Promise<Buffer | null> => {
-    const abs = insideRoot(root, f);
-    return abs === null ? null : readFile(abs).catch(() => null);
-  };
   const wanted = new Set<string>();
   for (const f of changed) {
-    const disk = await onDisk(f);
+    const disk = await readFile(insideRoot(root, f)!).catch(() => null);
     if (contents) {
       const next = contents.get(f);
       out.set(f, { analyzed: "unknown", old: disk, new: typeof next === "string" ? Buffer.from(next) : null });

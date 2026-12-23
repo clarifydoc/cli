@@ -14,6 +14,11 @@ async function rowPrinter(summary: import("./types/analysis.js").ProjectAnalysis
   return (row) => visibleName(joinBrokenNames(row, names));
 }
 
+/** The message of a failed command: it may quote the analyzed code. */
+function printError(err: unknown): void {
+  console.error("Error:", visibleText((err as Error).message));
+}
+
 /** All of stdin, as UTF-8 text. */
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -211,7 +216,7 @@ program
         if (failed > 0) process.exitCode = 2;
       }
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exit(1);
     }
   });
@@ -257,7 +262,7 @@ program
       console.log(`  Time:    ${(result.elapsedMs / 1000).toFixed(1)}s`);
       console.log(`  Output:  ${result.outputPath}`);
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exit(1);
     }
   });
@@ -279,7 +284,7 @@ program
       });
       console.log(`Report generated: ${reportPath}`);
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exit(1);
     }
   });
@@ -363,7 +368,7 @@ program
       else if (options.md) console.log(renderImpactMarkdown(visibleNames(impact)) + (surface ? `\n${sd!.renderSurfaceMarkdown(visibleNames(surface), { base: "baseline", head: "working tree" })}` : ""));
       else console.log(renderImpactText(visibleNames(impact)) + (surface ? `\n${sd!.renderSurfaceText(visibleNames(surface))}` : ""));
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exit(1);
     }
   });
@@ -727,7 +732,7 @@ program
       const rows = sequenceRows(summary);
       process.stdout.write(visibleText(buildSequence(summary, seed, await withFrames(seed, rows), rows)));
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exitCode = 1;
     }
   });
@@ -784,7 +789,7 @@ program
         console.log(`wrote ${file}`);
       }
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exitCode = 1;
     }
   });
@@ -864,7 +869,7 @@ rulesCommand
       }
       console.log(`Wrote ${added.length ? `${configPath} and ` : ""}${baselineFile}.\nGate with: clarifydoc analyze ${path} --sarif out.sarif --baseline ${baselineFile} --fail-on import-rule`);
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exitCode = 1;
     }
   });
@@ -909,7 +914,7 @@ program
         console.log(onOneLine(`${f.id}  ${f.text}${f.file ? `  (${f.file}${f.line ? `:${f.line}` : ""})` : ""}`));
       }
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exitCode = 1;
     }
   });
@@ -1077,7 +1082,7 @@ program
       if (options.failOn === "breaking" && d.counts.breaking > 0) process.exitCode = 2;
       if (options.failOn === "risky" && d.counts.breaking + d.counts.risky > 0) process.exitCode = 2;
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exitCode = 1;
     }
   });
@@ -1126,7 +1131,7 @@ program
       out(r.text.endsWith("\n") ? r.text : r.text + "\n");
       if (r.isError) process.exitCode = 1;
     } catch (err) {
-      console.error("Error:", visibleText((err as Error).message));
+      printError(err);
       process.exitCode = 1;
     }
   });

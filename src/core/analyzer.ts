@@ -90,7 +90,8 @@ import {
   isApiContractLanguage,
   EXTENSION_TO_LANGUAGE,
 } from "../extractors/registry.js";
-import { buildSymbolLinks, libraryImportTest, type AttributeWriteSite } from "./symbol-linker.js";
+import { libraryImportTest } from "./definition-pick.js";
+import { buildSymbolLinks, type AttributeWriteSite } from "./symbol-linker.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";

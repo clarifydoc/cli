@@ -58,7 +58,7 @@ import { stripHashComment } from "../shared/text-scan.js";
 import { extractRubyModuleValueFlow, extractRubyValueFlow } from "./value-flow.js";
 import { addRubySyntaxCalls } from "./syntax-calls.js";
 import { addTypedReads, typedMembers, variablesNamedIn, withoutMust } from "./typed-reads.js";
-import { markRebound, rebindingsOf, typedNames, type Rebinding } from "./rebindings.js";
+import { hasRebindableCall, markRebound, rebindingsOf, typedNames, type Rebinding } from "./rebindings.js";
 
 /** The helper name of a `resources … as: :teams` route: `teams`, `team`, `new_team`, `edit_team`. */
 /**
@@ -1767,8 +1767,11 @@ export const rubySpec: RegexLangSpec = {
     for (const fn of fns) {
       const typed = typedNames(fn);
       const body = bodyLines(code, fn);
-      const rebindings = typed.locals.size > 0 || (!fn.testCase && fn.params.length > 0) ? rebindingsOf(body, lines, () => rubyBlockEndsOf(code)) : [];
-      if (!fn.testCase && (fn.params.length > 0 || code.slice(fn.line - 1, fn.endLine).some((l) => l.includes("T.")))) addTypedReads(body, fn, rebindings);
+      const readsTypes = !fn.testCase && (fn.params.length > 0 || code.slice(fn.line - 1, fn.endLine).some((l) => l.includes("T.")));
+      // Nested example groups hold the same lines over and over: read only what one of the two below uses.
+      const rebinds = readsTypes ? typed.locals.size > 0 || fn.params.length > 0 : typed.locals.size > 0 && hasRebindableCall(fn, typed);
+      const rebindings = rebinds ? rebindingsOf(body, lines, () => rubyBlockEndsOf(code)) : [];
+      if (readsTypes) addTypedReads(body, fn, rebindings);
       markRebound(fn, rebindings, typed, body);
       const valueFlow = extractRubyValueFlow(code, fn, null, inlineBodyOf(code, fn));
       if (valueFlow) fn.valueFlow = valueFlow;

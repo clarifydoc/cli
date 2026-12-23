@@ -12,14 +12,13 @@
  */
 import { symbolAnswersTo } from "../../core/owner-paths.js";
 import { ownerIndex } from "../../core/owner-paths.js";
-import { readFile } from "fs/promises";
-import { join } from "path";
 import { cutText } from "../../core/visible-text.js";
 import type { McpTool } from "../protocol.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, PropertyInfo, SymbolLink } from "../../types/analysis.js";
 import { symbolKey } from "../store.js";
 import { confidenceNote, fenced, joinLines, loc, numberArg, plural, requiredStringArg, stringArg } from "../format.js";
 import { isTestPath, mustResolveFile, nearSymbols, requireAnalysis, resolveSymbolArg, stalenessHint, type ToolContext } from "./context.js";
+import { Sources } from "./rename-plan.js";
 import { bestNamed } from "../search-rank.js";
 import { noResults } from "../empty.js";
 import { packageApiText } from "../package-api.js";
@@ -208,17 +207,7 @@ export function extractTool(ctx: ToolContext): McpTool {
       }
 
       // Read the bodies and spend the budget in walk order; the seed always prints.
-      const sources = new Map<string, string[] | null>();
-      const linesOf = async (f: string): Promise<string[] | null> => {
-        if (!sources.has(f)) {
-          try {
-            sources.set(f, (await readFile(join(ctx.store.projectRoot, f), "utf-8")).replace(/^\uFEFF/, "").split(/\r?\n/));
-          } catch {
-            sources.set(f, null);
-          }
-        }
-        return sources.get(f) ?? null;
-      };
+      const sources = new Sources(ctx.store.projectRoot);
       // Each file's content against the manifest before any of its lines is quoted: a span read from a file
       // that changed since is looked up again by name in what the file says now.
       const moved = await ctx.store.changedSinceAnalysis(new Set(spans.map((s) => s.file)));
@@ -259,7 +248,7 @@ export function extractTool(ctx: ToolContext): McpTool {
             refound.add(span.file);
           } else unverified = true;
         }
-        const lines = await linesOf(span.file);
+        const lines = await sources.lines(span.file);
         if (!lines) continue;
         const lineCount = analyses.get(span.file)?.lineCount;
         // No manifest to judge by: the line count is the only sign left.

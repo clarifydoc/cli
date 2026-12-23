@@ -82,6 +82,7 @@ function textualHits(line: string, code: string, name: string): number {
   return identifierHits(line, name).length - identifierHits(code, name).length;
 }
 
+/** The lines of the project's files as they are on disk, each file read once; null for one that cannot be read. */
 export class Sources {
   private readonly cache = new Map<string, string[] | null>();
   constructor(private readonly root: string) {}

@@ -196,6 +196,14 @@ export function typedNames(fn: FunctionInfo): { formals: ReadonlySet<string>; lo
   return { formals, locals: new Set((fn.localTypes ?? []).filter((l) => !l.field && !formals.has(l.name) && (l.type || l.from || l.qualifier)).map((l) => l.name)) };
 }
 
+/** The name a call is written on: `player` of `player.rank`, `@player.rank` and a bare `player`. */
+const callHead = (c: CallInfo): string => c.name.split(".", 1)[0]!.replace(/^@/, "");
+
+/** Whether `markRebound` has a call to judge: one on a parameter's or a typed local's name that states no type of its own. */
+export function hasRebindableCall(fn: FunctionInfo, names: ReturnType<typeof typedNames>): boolean {
+  return fn.calls.some((c) => !c.receiverType && (names.formals.has(callHead(c)) || names.locals.has(callHead(c))));
+}
+
 /**
  * Marks the calls on a parameter's or a typed local's name that stand where the body binds the name anew
  * (`CallInfo.boundLocally`): the stated type is not theirs. The name keeps it everywhere else (`club.save` above
@@ -212,21 +220,24 @@ export function markRebound(fn: FunctionInfo, rebindings: readonly Rebinding[], 
   ];
   const mine = rebindings.filter((r) => (names.formals.has(r.name) || names.locals.has(r.name))
     && !(r.constructs && stated(r.name).every((type) => type === r.constructs)));
-  if (!mine.some((r) => r.kind === "scope")) return;
-  const reboundAt = (name: string, line: number): boolean => mine.some((r) => r.name === name && r.kind === "scope" && line >= r.from && line <= r.to
-    && !(names.locals.has(name) && mine.some((a) => a.name === name && a.kind === "assign" && a.from > r.from && a.from <= line)));
+  const scopes = mine.filter((r) => r.kind === "scope");
+  const assigns = mine.filter((r) => r.kind === "assign");
+  if (scopes.length === 0) return;
+  const scopesAt = (name: string, line: number): Rebinding[] => scopes.filter((r) => r.name === name && line >= r.from && line <= r.to);
+  const reboundAt = (name: string, line: number): boolean => scopesAt(name, line)
+    .some((r) => !(names.locals.has(name) && assigns.some((a) => a.name === name && a.from > r.from && a.from <= line)));
   const free: CallInfo[] = [];
   const freed = new Set<string>();
   for (const c of fn.calls) {
     const dot = c.name.indexOf(".");
-    const head = (dot < 0 ? c.name : c.name.slice(0, dot)).replace(/^@/, "");
+    const head = callHead(c);
     if (c.receiverType || !(names.formals.has(head) || names.locals.has(head)) || !reboundAt(head, c.line - 1)) continue;
     if (dot >= 0 && !freed.has(c.name)) {
       freed.add(c.name);
       const site = laterSite(c.name.slice(dot + 1), head, body, c.line - 1, (line) => !reboundAt(head, line));
       if (site !== undefined && !fn.calls.some((o) => o.name === c.name && o.line === site + 1)) free.push({ ...c, line: site + 1 });
     }
-    const type = mine.filter((r) => r.name === head && r.kind === "scope" && c.line - 1 >= r.from && c.line - 1 <= r.to).sort((a, b) => b.from - a.from)[0]?.type;
+    const type = scopesAt(head, c.line - 1).sort((a, b) => b.from - a.from)[0]?.type;
     if (type && dot >= 0 && c.name.indexOf(".", dot + 1) < 0) {
       c.receiverType = type;
       continue;

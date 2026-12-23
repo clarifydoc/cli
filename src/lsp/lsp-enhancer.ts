@@ -16,7 +16,8 @@ import type { DiscoveredFile } from "../core/file-discovery.js";
 import { LspManager } from "./lsp-manager.js";
 import { linkStandsFor, resolvedCallRows, symbolLinkKey } from "../core/symbol-dedup.js";
 import type { DefinitionResult, ReferenceResult } from "./lsp-client.js";
-import { buildInterfaceImplMap, closestByDir, type InterfaceImplInfo } from "../core/symbol-linker.js";
+import { closestByDir } from "../core/definition-pick.js";
+import { buildInterfaceImplMap, type InterfaceImplInfo } from "../core/symbol-linker.js";
 
 export interface LspEnhancerOptions {
   projectRoot: string;

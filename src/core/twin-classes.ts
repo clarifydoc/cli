@@ -155,14 +155,23 @@ export function functionTwin(analysis: FileAnalysis, line: number, name: string,
 export function heldTwinAt(analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
   if (!twinClassNames(analysis.classes)?.has(name)) return undefined;
   const { holders } = nestingOf(analysis);
-  let out: ClassInfo | undefined;
+  return narrowest(analysis.classes, (c) => (c.name === name && holders.has(c) ? codeAt(c, line) : undefined));
+}
+
+/** Whether a function holds `cls` beside a namesake of the file, and no narrower one of the name has the code at `line`. */
+export function isHeldTwin(analysis: FileAnalysis, cls: ClassInfo, line = cls.line): boolean {
+  return heldTwinAt(analysis, cls.name, line) === cls;
+}
+
+/** The one of `items` whose block, where it has one, is the narrowest; the first of several alike. */
+function narrowest<T>(items: Iterable<T>, blockOf: (item: T) => Block | undefined): T | undefined {
+  let out: T | undefined;
   let span = Infinity;
-  for (const c of analysis.classes) {
-    if (c.name !== name || !holders.has(c)) continue;
-    const around = codeAt(c, line);
-    if (!around || size(around) >= span) continue;
-    out = c;
-    span = size(around);
+  for (const item of items) {
+    const block = blockOf(item);
+    if (!block || size(block) >= span) continue;
+    out = item;
+    span = size(block);
   }
   return out;
 }
@@ -178,15 +187,8 @@ export function heldTwinAround(analysis: FileAnalysis, line: number): ClassInfo 
   const { around } = nestingOf(analysis);
   let hit = around.get(line);
   if (hit === undefined) {
-    let cls: ClassInfo | null = null;
-    let span = Infinity;
-    for (const c of analysis.classes) {
-      const code = c.synthetic ? undefined : codeAt(c, line);
-      if (!code || size(code) >= span) continue;
-      cls = c;
-      span = size(code);
-    }
-    around.set(line, (hit = cls && heldTwinAt(analysis, cls.name, line) === cls ? cls : null));
+    const cls = narrowest(analysis.classes, (c) => (c.synthetic ? undefined : codeAt(c, line)));
+    around.set(line, (hit = cls && isHeldTwin(analysis, cls, line) ? cls : null));
   }
   return hit ?? undefined;
 }
@@ -242,10 +244,8 @@ function importBlock(from: FileAnalysis, imp: ImportInfo): Block | null {
   const { importBlocks } = nestingOf(from);
   let block = importBlocks.get(imp);
   if (block === undefined) {
-    block = null;
-    for (const b of [...from.classes, ...from.functions, ...from.classes.flatMap((c) => c.methods)]) {
-      if (b.line <= imp.line && imp.line <= b.endLine && (!block || size(b) < size(block))) block = b;
-    }
+    const blocks: Block[] = [...from.classes, ...from.functions, ...from.classes.flatMap((c) => c.methods)];
+    block = narrowest(blocks, (b) => (b.line <= imp.line && imp.line <= b.endLine ? b : undefined)) ?? null;
     importBlocks.set(imp, block);
   }
   return block;

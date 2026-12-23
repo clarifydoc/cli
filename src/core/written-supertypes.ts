@@ -2,10 +2,10 @@ import type { ClassInfo, FileAnalysis, ImportInfo, Language } from "../types/ana
 import { manifestFor } from "../extractors/registry.js";
 import { buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { ownValue } from "../extractors/shared/own-value.js";
-import { filesByTypePath, packageAt } from "./class-evidence.js";
+import { declaredPackageAt, filesByTypePath, packageAt } from "./class-evidence.js";
+import { libraryImportTest, pickDefinition } from "./definition-pick.js";
 import { isExternalImportSource } from "./import-index.js";
 import { isWildcardImport } from "./import-scope.js";
-import { libraryImportTest, pickDefinition } from "./symbol-linker.js";
 import { bareSupertypeName, sameTypeSpace } from "./typed-receivers.js";
 
 /**
@@ -48,7 +48,7 @@ function placesIn(a: FileAnalysis): { byName: Map<string, ClassPlaces>; pathOf: 
     let places = out.get(c.name);
     if (!places) out.set(c.name, (places = { decls: [], at: [] }));
     places.decls.push(c);
-    const pkg = a.packageBlocks ? packageAt(a, c.line) : a.packageName ?? a.declaredNamespace ?? "";
+    const pkg = declaredPackageAt(a, () => c.line);
     const path = pkg && [pkg, ...holders.map((o) => o.name)].join(".");
     pathOf.set(c, path);
     places.at.push({ path, nested: holders.length > 0 });
@@ -56,14 +56,14 @@ function placesIn(a: FileAnalysis): { byName: Map<string, ClassPlaces>; pathOf: 
   return { byName: out, pathOf };
 }
 
-/** The files declaring a class of each name, in the analyses' order. */
-function filesByClassName(analyses: readonly FileAnalysis[]): Map<string, string[]> {
+/** The files declaring a class of each name, in the analyses' order; the first `cap` of them, for a reader that needs no complete list. */
+export function filesByClassName(analyses: readonly FileAnalysis[], cap = Infinity): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const a of analyses) {
     for (const c of a.classes) {
       const list = out.get(c.name);
       if (!list) out.set(c.name, [a.filePath]);
-      else if (list.at(-1) !== a.filePath) list.push(a.filePath);
+      else if (list.length < cap && list.at(-1) !== a.filePath) list.push(a.filePath);
     }
   }
   return out;

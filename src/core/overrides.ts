@@ -80,10 +80,13 @@ const splitId = (id: ClassId): { file: string; name: string } => {
 /** The ids of a file's symbols, read once per analysis: question after question asks for the same files. */
 const idIndexes = new WeakMap<object, OwnerIndex>();
 
-function idsOf(a: Pick<FileAnalysis, "classes">): OwnerIndex {
-  let ids = idIndexes.get(a);
-  if (!ids) idIndexes.set(a, (ids = ownerIndex(a as FileAnalysis)));
-  return ids;
+const idsOf = (a: Pick<FileAnalysis, "classes">): OwnerIndex => once(idIndexes, a, () => ownerIndex(a as FileAnalysis));
+
+/** What `memo` holds for `key`, made on first ask. */
+function once<K, V extends object>(memo: { get(key: K): V | undefined; set(key: K, value: V): unknown }, key: K, make: () => V): V {
+  let value = memo.get(key);
+  if (!value) memo.set(key, (value = make()));
+  return value;
 }
 
 /** A method a class declares, under the id the links name it by. */
@@ -154,10 +157,7 @@ class Hierarchy {
 
   /** How the methods of one name a class declares answer the ones a class above it does. */
   pairing(above: Declared, below: Declared, method: string): Promise<Pairing> {
-    const key = `${method}|${above.id}|${below.id}`;
-    let pairing = this.pairings.get(key);
-    if (!pairing) this.pairings.set(key, (pairing = pairingOf(above, below, this.fanoutOf(method, { source: above.file, target: below.file }))));
-    return pairing;
+    return once(this.pairings, `${method}|${above.id}|${below.id}`, () => pairingOf(above, below, this.fanoutOf(method, { source: above.file, target: below.file })));
   }
 
   /**
@@ -165,16 +165,12 @@ class Hierarchy {
    * owner path (`Left.Builder`) or a top-level class's own name.
    */
   classAt(id: ClassId): Promise<ClassAt | null> {
-    let cls = this.classes.get(id);
-    if (!cls) this.classes.set(id, (cls = this.readClass(id)));
-    return cls;
+    return once(this.classes, id, () => this.readClass(id));
   }
 
   private async readClass(id: ClassId): Promise<ClassAt | null> {
     const { file, name } = splitId(id);
-    let read = this.files.get(file);
-    if (!read) this.files.set(file, (read = this.classesOf(file).then((a) => a && { analysis: a, ids: idsOf(a) })));
-    const at = await read;
+    const at = await once(this.files, file, () => this.classesOf(file).then((a) => a && { analysis: a, ids: idsOf(a) }));
     if (!at) return null;
     const classes = at.analysis.classes ?? [];
     const named = classes.filter((c) => at.ids.classSymbol(c.name, c.line) === name);
@@ -183,10 +179,7 @@ class Hierarchy {
   }
 
   declared(id: ClassId, method: string): Promise<Declared> {
-    const key = `${method}|${id}`;
-    let declared = this.members.get(key);
-    if (!declared) this.members.set(key, (declared = this.readDeclared(id, method)));
-    return declared;
+    return once(this.members, `${method}|${id}`, () => this.readDeclared(id, method));
   }
 
   private async readDeclared(id: ClassId, method: string): Promise<Declared> {
@@ -243,14 +236,7 @@ async function pairingOf(above: Declared, below: Declared, fanout: readonly Symb
   /** A pairing that reads the members only where no edge names them, each upper method once. */
   const told = (read: (method: Member) => readonly Member[]): Pairing => {
     const answers = new Map(linked as Map<Member, readonly Member[]>);
-    return {
-      fannedOut,
-      answering: (method) => {
-        let rows = answers.get(method);
-        if (!rows) answers.set(method, (rows = read(method)));
-        return rows;
-      },
-    };
+    return { fannedOut, answering: (method) => once(answers, method, () => read(method)) };
   };
   const lone = above.members.length < 2 && members.length < 2;
   if (!manifest || (lone && !manifest.overloadedMembers)) return told(() => members);
