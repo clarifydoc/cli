@@ -55,9 +55,23 @@ export function attributeRepositoryAccesses(analyses: FileAnalysis[], knobs: Rep
   if (classes.size === 0) return;
   const functionsNamed = new Map<string, FunctionInfo[]>();
   for (const a of own) for (const f of a.functions ?? []) (functionsNamed.get(f.name) ?? functionsNamed.set(f.name, []).get(f.name)!).push(f);
-  const bare = (type: string | null | undefined): string | null => receiverTypeName(type, knobs.language);
-  const basesOf = (name: string): string[] =>
-    (classes.get(name) ?? []).flatMap((cls) => [cls.extends ?? "", ...(cls.implements ?? [])]).filter(Boolean);
+  // Both are asked for the same few types at every dotted call, so each answer is kept for the pass.
+  const bareNames = new Map<string, string | null>();
+  const bare = (type: string | null | undefined): string | null => {
+    if (!type) return receiverTypeName(type, knobs.language);
+    let name = bareNames.get(type);
+    if (name === undefined) bareNames.set(type, (name = receiverTypeName(type, knobs.language)));
+    return name;
+  };
+  const baseNames = new Map<string, string[]>();
+  const basesOf = (name: string): string[] => {
+    let bases = baseNames.get(name);
+    if (!bases) {
+      bases = (classes.get(name) ?? []).flatMap((cls) => [cls.extends ?? "", ...(cls.implements ?? [])]).filter(Boolean);
+      baseNames.set(name, bases);
+    }
+    return bases;
+  };
 
   const written = (type: string | null | undefined): string | null => {
     const t = type?.trim();

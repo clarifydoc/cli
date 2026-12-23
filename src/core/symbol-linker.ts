@@ -5629,6 +5629,8 @@ interface LinkContext {
    * the name each declares it under. Built on first use.
    */
   typePaths?: Map<string, Array<{ file: string; name: string; line?: number }>>;
+  /** The `typePaths` entries by the last name of their path (`Valve` for `League::Valve`), built on first use. */
+  typePathsByLeaf?: Map<string, Array<{ path: string; decls: Array<{ file: string; name: string; line?: number }> }>>;
   /** Every name a segment of a `typePaths` path spells (`League`, `Club`), built on first use. */
   constantNames?: Set<string>;
   /** Every run of consecutive names of a package some file declares (`a.b.c` gives `a`, `b`, `a.b`, `b.c`, …), built on first use. */
@@ -18448,6 +18450,20 @@ function classesNestedAlong(classes: readonly ClassInfo[], owners: readonly Clas
   return current;
 }
 
+/** The type paths whose last name is `leaf`: every written path asks, so the table is not read through each time. */
+function typePathsEndingIn(ctx: LinkContext, typePaths: NonNullable<LinkContext["typePaths"]>, leaf: string) {
+  if (!ctx.typePathsByLeaf) {
+    ctx.typePathsByLeaf = new Map();
+    for (const [path, decls] of typePaths) {
+      const last = path.split("::").at(-1)!;
+      const list = ctx.typePathsByLeaf.get(last);
+      if (list) list.push({ path, decls });
+      else ctx.typePathsByLeaf.set(last, [{ path, decls }]);
+    }
+  }
+  return ctx.typePathsByLeaf.get(leaf) ?? [];
+}
+
 /** The name `file` declares the class at path `written` under (`Club` for `League::Club` in `module League`), else `written`. */
 function declaredTypeName(ctx: LinkContext, file: string, written: string): string {
   if (writtenThroughOwner(ctx.languageOf.get(file), written)) return ownerPathType(ctx, written, file, undefined)?.typeName ?? (namespacedOwnerPath(ctx.languageOf.get(file)) ? written.slice(written.lastIndexOf(".") + 1) : written);
@@ -18459,7 +18475,7 @@ function declaredTypeName(ctx: LinkContext, file: string, written: string): stri
   if (inNamespace && (inNamespace === path.slice(0, cut) || inNamespace.endsWith(`::${path.slice(0, cut)}`))) return path.slice(cut + 2);
   if (!ctx.typePaths) return written;
   const names = new Set<string>();
-  for (const [p, decls] of ctx.typePaths) {
+  for (const { path: p, decls } of typePathsEndingIn(ctx, ctx.typePaths, path.split("::").at(-1)!)) {
     if (p !== path && !p.endsWith(`::${path}`)) continue;
     for (const d of decls) if (d.file === file) names.add(d.name);
   }
