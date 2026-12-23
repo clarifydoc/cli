@@ -1,4 +1,7 @@
 import type { ImportResolveContext } from "../../../types/language-plugin.js";
+import { ancestorDirs } from "../shared/path-utils.js";
+import { join as normalizedJoin } from "./foreign-bindings.js";
+import { parseModuleRef } from "./module-refs.js";
 import { crateSrcOf, exactModuleFile, join, selfDirOf } from "./module-resolver.js";
 
 /**
@@ -50,15 +53,13 @@ function moduleTree(ctx: ImportResolveContext): ModuleTree {
   };
   for (const file of ctx.files) {
     if (!file.endsWith(".rs")) continue;
-    for (const ref of ctx.pathReferencesOf?.(file) ?? []) {
-      const at = ref.indexOf(":");
-      const kind = ref.slice(0, at);
-      const target = ref.slice(at + 1);
-      if (kind === "mod") {
-        const path = target.split("/");
+    for (const written of ctx.pathReferencesOf?.(file) ?? []) {
+      const ref = parseModuleRef(written);
+      if (ref?.kind === "mod") {
+        const path = ref.target.split("/");
         // A crate root outside the usual places and a `#[path]` file hold their children beside themselves.
         add(tree.parents, exactModuleFile(selfDirOf(file, ctx), path, ctx) ?? exactModuleFile(dirOf(file), path, ctx), file);
-      } else add(kind === "include" ? tree.includers : tree.parents, relative(dirOf(file), target), file);
+      } else if (ref) add(ref.kind === "include" ? tree.includers : tree.parents, normalizedJoin(dirOf(file), ref.target), file);
     }
   }
   return tree;
@@ -70,13 +71,17 @@ function modulesAbove(file: string, tree: ModuleTree, ctx: ImportResolveContext)
   if (known) return known;
   const out = new Set([file]);
   for (const f of out) {
-    for (const up of tree.parents.get(f) ?? []) out.add(up);
+    for (const up of parentsOf(f, tree, ctx)) out.add(up);
     for (const host of tree.includers.get(f) ?? []) out.add(host);
-    const by = parentByDirectory(f, ctx);
-    if (by) out.add(by);
   }
   tree.above.set(file, out);
   return out;
+}
+
+/** The modules directly above a file: those declaring it, and the one its directory puts it below. */
+function parentsOf(file: string, tree: ModuleTree, ctx: ImportResolveContext): string[] {
+  const by = parentByDirectory(file, ctx);
+  return [...(tree.parents.get(file) ?? []), ...(by ? [by] : [])];
 }
 
 /**
@@ -85,14 +90,12 @@ function modulesAbove(file: string, tree: ModuleTree, ctx: ImportResolveContext)
  */
 function parentByDirectory(file: string, ctx: ImportResolveContext): string | null {
   if (/(?:^|\/)(?:lib|main)\.rs$/.test(file)) return null;
-  let dir = dirOf(file);
-  for (;;) {
+  for (const dir of ancestorDirs(file)) {
     for (const f of [`${dir}.rs`, ...["mod.rs", "lib.rs", "main.rs"].map((root) => join(dir, root))]) {
       if (f !== file && ctx.files.has(f)) return f;
     }
-    if (dir === "") return null;
-    dir = dirOf(dir);
   }
+  return null;
 }
 
 /** Whether a file is in the module `scope` names from `declaringFile`, or below it (`LanguagePluginManifest.seesRestrictedMember`). */
@@ -105,10 +108,10 @@ export function seesRestrictedRustMember(declaringFile: string, scope: string, f
   const path = scope.split("::").filter((s) => s && s !== "self");
   while (path[0] === "super") {
     path.shift();
-    const up = [...modules].flatMap((m) => [...(tree.parents.get(m) ?? []), ...[parentByDirectory(m, ctx)].filter((p) => p !== null)]);
-    modules = withIncluders([...modules, ...up], tree);
+    modules = withIncluders([...modules, ...[...modules].flatMap((m) => parentsOf(m, tree, ctx))], tree);
   }
-  if (path.length === 0 || inside(modules)) return inside(modules);
+  if (inside(modules)) return true;
+  if (path.length === 0) return false;
   // `crate`, `crate::league`: from each crate that builds the file (a `#[path]` can load it into several).
   const named = path[0] === "crate" ? path.slice(1) : path;
   const crates = cratesOf(declaringFile, tree, ctx);
@@ -134,14 +137,3 @@ function withIncluders(files: readonly string[], tree: ModuleTree): Set<string> 
 }
 
 const dirOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-
-/** `path` written in a file of `dir`, from the project root; null when it leaves the root. */
-function relative(dir: string, path: string): string | null {
-  const out = dir ? dir.split("/") : [];
-  for (const seg of path.split("/")) {
-    if (seg === "..") {
-      if (out.pop() === undefined) return null;
-    } else if (seg !== "." && seg !== "") out.push(seg);
-  }
-  return out.join("/");
-}

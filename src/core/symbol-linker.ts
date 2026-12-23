@@ -768,20 +768,11 @@ export function buildSymbolLinks(
     const family = interfaceFamily(info);
     const impls = family.length === 1 ? info.impls : uniqueImpls(family.flatMap((f) => f.impls));
     if (impls.length < 1) continue;
-    // The interface's own declaration, never an extension of it later in its file (`extension Scorer { … }`): the
-    // extension's bodies are no requirements, and the methods the fan-out reads are the declaration's.
-    const ifaceCls = interfaceDeclaration(ctx, info);
-    // By name and line, in order: overloads written on one line are each their own.
-    const declarations = new Map<string, FunctionInfo[]>();
-    for (const m of ifaceCls?.methods ?? []) {
-      const at = declarations.get(`${m.name}\0${m.line}`);
-      if (at) at.push(m);
-      else declarations.set(`${m.name}\0${m.line}`, [m]);
-    }
+    const ifaceCls = info.declaration;
     for (const ifaceMethod of info.methods) {
       if (ifaceMethod.inherited) continue; // its own interface's fan-out links it
       const ifaceSymbol = `${info.interfaceName}.${ifaceMethod.name}`;
-      const ifaceFn = declarations.get(`${ifaceMethod.name}\0${ifaceMethod.line}`)?.shift();
+      const ifaceFn = ifaceMethod.fn;
       // Each overload of the interface reaches the implementation's overload of its parameters, never the last one declared.
       const implementing = (target: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, target, ifaceFn, ifaceCls, info.interfaceFile);
       for (const impl of impls) {
@@ -2434,12 +2425,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
     }
     // A class nested in a generic one (a Java inner class over the outer `T`) writes the outer parameters as placeholders too.
-    const generic = a.classes.filter((c) => (c.typeParameters ?? c.typeParameterNames)?.length);
+    const generic = a.classes.filter((c) => classTypeParameters(c).length > 0);
     for (const cls of a.classes) {
       const enclosed = enclosedMethods(cls);
       const within = calls?.enclosedMethodsAreLocal ? enclosingSpans(cls, enclosed) : new Map<FunctionInfo, EnclosingSpan>();
       const outerNames = generic.length > 0 && !flags?.ranked
-        ? generic.filter((g) => holdsClass(g, cls)).flatMap((g) => g.typeParameters ?? g.typeParameterNames ?? [])
+        ? generic.filter((g) => holdsClass(g, cls)).flatMap(classTypeParameters)
         : undefined;
       // A function-typed property read as a member (`var pick: (Step) -> Void = { … }`) is called with no labels: its
       // parameters, written as types, bind none.
@@ -3931,7 +3922,7 @@ function memberDeclaredType(owner: DeclaredType, member: ChainSegment, ctx: Link
   if (!declaredTypeParameter(ctx, declared.file, declared.type)) return declared;
   // A type parameter of the class itself is what the receiver's type argument at its place says; an ancestor's is not bound here.
   const cls = ctx.analysisAt.get(point.typeFile)?.classes.find((c) => c.name === point.typeName && (c.properties.some((p) => p.name === member.name) || c.methods.some((m) => m.name === member.name)));
-  const at = (cls?.typeParameterNames ?? cls?.typeParameters ?? []).indexOf(declared.type.trim());
+  const at = cls ? classTypeParameters(cls).indexOf(declared.type.trim()) : -1;
   const bound = at < 0 ? undefined : typeArgumentsOf(owner.type)[at];
   return bound && /^[A-Za-z_][\w.:]*\s*(?:$|[<[])/.test(bound) && !WILDCARD_TYPE.test(bound) && !declaredTypeParameter(ctx, owner.file, bound) ? { type: bound, file: owner.file } : null;
 }
@@ -4267,20 +4258,16 @@ function ownConstructor(cls: ClassInfo, language: string | undefined, spelledNew
  * declaring none keeps the link. A JSX element names a component class
  * without calling it (no arguments are read), so it stays on the class.
  */
-function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext): SymbolLink {
+function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext, cls = ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol))): SymbolLink {
   // A struct literal builds the struct itself: no constructor function runs, whatever `new`/`New` the type declares.
   if (call.construction === "literal") {
-    const built = ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol));
     const leaf = call.name.split(/\.|::/).pop();
-    return built && leaf === link.targetSymbol.split(/\.|::/).pop()
+    return cls && leaf === link.targetSymbol.split(/\.|::/).pop()
       ? { ...link, strategy: "constructor", relation: relationForStrategy("constructor") }
       : link;
   }
   const spelledNew = /^new\s/i.test(call.name);
   if ((call.argCount === undefined || call.argCountApproximate) && !spelledNew) return link;
-  // The class the scopes chose (`SymbolLink.declared`) is the one written on that line, where the file's index holds a later namesake.
-  const cls = (link.declared ? ctx.analysisAt.get(link.targetFile)?.classes.find((c) => c.name === link.targetSymbol && c.line === link.targetLine) : undefined)
-    ?? ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol));
   if (!cls) return link;
   const callLeaf = call.name.replace(/^new\s+/i, "").replace(/<.*$/s, "").split(/\.|::|\\/).pop();
   const classLeaf = link.targetSymbol.split(/\.|::/).pop();
@@ -5196,6 +5183,8 @@ interface LinkMemos {
   inheritedField?: Map<ClassInfo, Map<string, string | null>>;
   /** `typeArgumentsOver` results, by class and generic type. */
   typeArgumentsOver?: Map<ClassInfo, Map<ClassInfo, Array<Record<string, string>>>>;
+  /** `renamedExportsOf`, per file. */
+  renamedExports?: Map<string, Map<string, string | undefined>>;
   /** Per file, the type parameter names its classes and functions declare (`declaredTypeParameter`). */
   typeParameterNames?: Map<string, ReadonlySet<string>>;
   /** `libraryTypeParts`: the `extension` parts of each type no file of its family declares outright, by family and name. */
@@ -8554,7 +8543,8 @@ export function buildInterfaceImplMap(
         const entry: InterfaceImplInfo = {
           interfaceName: cls.name,
           interfaceFile: a.filePath,
-          methods: cls.methods.map((m) => ({ name: m.name, line: m.line, arity: m.params.length, sig: signatureOf(m) })),
+          declaration: cls,
+          methods: cls.methods.map((m) => ({ name: m.name, line: m.line, arity: m.params.length, sig: signatureOf(m), fn: m })),
           impls: [],
         };
         if (cls.structural) entry.structural = true;
@@ -8817,13 +8807,18 @@ export function interfacesNamed(map: Map<string, InterfaceImplInfo>): Map<string
 export interface InterfaceImplInfo {
   interfaceName: string;
   interfaceFile: string;
+  /**
+   * The class the entry was built from, never an extension of the interface later in its file (`extension Scorer { … }`),
+   * whose bodies are no requirements. Absent for a defined type (`over`).
+   */
+  declaration?: ClassInfo;
   /** Satisfied structurally (see `ClassInfo.structural`). */
   structural?: boolean;
   /**
    * `arity`: declared parameter count, which a structural implementation must match;
-   * `inherited`: an embedded interface's method, declared there.
+   * `fn`: the declaration itself; `inherited`: an embedded interface's method, declared there.
    */
-  methods: { name: string; line: number; arity?: number; sig?: MethodSignature; inherited?: true }[];
+  methods: { name: string; line: number; arity?: number; sig?: MethodSignature; fn: FunctionInfo; inherited?: true }[];
   impls: {
     className: string;
     classFile: string;
@@ -10003,6 +9998,25 @@ function onDeclaration(spans: readonly DeclarationSpan[], link: SymbolLink): boo
   return spans.some((s) => spanHolds(s, { line: link.targetLine, column: link.targetColumn }));
 }
 
+/**
+ * A link to a function or class of the caller's own file, held to the declaration the scopes bind the called name to (`span`,
+ * the call's `declaredAt`). Null where it lands on a namesake written elsewhere in the file.
+ */
+function pinnedToDeclaration(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, span: DeclarationSpan, link: SymbolLink, reference: boolean): SymbolLink | null {
+  if (onDeclaration([span], link)) return { ...link, declared: true };
+  // The class written there, where the index holds a later one of its name.
+  const cls = analysis.classes.find((c) => c.name === call.name && spanHolds(span, { line: c.line }));
+  if (cls) {
+    const { targetColumn: _, ...rest } = link;
+    const built = link.strategy === "constructor" ? { strategy: "direct" as const, relation: relationForStrategy("direct") } : {};
+    const onClass: SymbolLink = { ...rest, ...built, targetSymbol: cls.name, targetLine: cls.line, declared: true };
+    return reference ? onClass : constructionLink(onClass, call, ctx, cls);
+  }
+  // A declarer hands the function on (INFERRED), or a factory gives it back.
+  if (link.confidence === "INFERRED" || link.strategy === "factory-via") return link;
+  return handedToHolder(ctx, analysis, sourceSymbol, call, link) ? { ...link, confidence: "INFERRED" } : null;
+}
+
 function resolveCallAt(
   sourceFile: string,
   sourceSymbol: string,
@@ -10052,23 +10066,9 @@ function resolveCallAt(
   // the factory runs, not what a call of the binding invokes.
   // The one function of the name its declarer hands on (`INFERRED`) is no scope's reading: a declaration elsewhere may hold it.
   if (invoke && link && link.strategy !== "factory-via" && (link.targetFile !== sourceFile || (invoke !== "same-file" && link.confidence !== "INFERRED" && !onDeclaration(invoke, link)))) return null;
-  const span = call.declaredAt;
   // The name's own function or class, or the constructor of that class.
-  if (link && span && link.targetFile === sourceFile && (link.targetSymbol === call.name || (link.strategy === "constructor" && link.targetSymbol.startsWith(`${call.name}.`)))) {
-    const cls = onDeclaration([span], link) ? undefined : analysis.classes.find((c) => c.name === call.name && spanHolds(span, { line: c.line }));
-    if (onDeclaration([span], link)) link = { ...link, declared: true };
-    // The class written there, where the index holds a later one of its name.
-    else if (cls) {
-      const { targetColumn: _, ...rest } = link;
-      const built = link.strategy === "constructor" ? { strategy: "direct" as const, relation: relationForStrategy("direct") } : {};
-      const onClass: SymbolLink = { ...rest, ...built, targetSymbol: cls.name, targetLine: cls.line, declared: true };
-      link = reference ? onClass : constructionLink(onClass, call, ctx);
-    }
-    // A function of the name written elsewhere in the file is a namesake, unless a declarer hands it on (INFERRED) or a factory gives it back.
-    else if (link.confidence !== "INFERRED" && link.strategy !== "factory-via") {
-      if (!handedToHolder(ctx, analysis, sourceSymbol, call, link)) return null;
-      link = { ...link, confidence: "INFERRED" };
-    }
+  if (link && call.declaredAt && link.targetFile === sourceFile && (link.targetSymbol === call.name || (link.strategy === "constructor" && link.targetSymbol.startsWith(`${call.name}.`)))) {
+    link = pinnedToDeclaration(ctx, analysis, sourceSymbol, call, call.declaredAt, link, reference);
   }
   if (!link || link.targetFile !== sourceFile || !call.line || !pluginFor(analysis.language)?.lexicalCallScope) return link;
   const dot = link.targetSymbol.indexOf(".");
@@ -10778,9 +10778,9 @@ function resolveCallToDefinitionBody(
   let def = isQualified
     ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name))
     : imported ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
-  // The module's own declaration of the name is not what it exports under it (the index's row of the export itself is followed below).
-  const renamed = imported && !isQualified && !def?.reexport && def?.name === (exported ?? call.name) ? renamedExport(ctx, targetFile, exported ?? call.name) : undefined;
-  if (renamed) def = memberSymbolIn(ctx, targetFile, renamed, true);
+  // The index's row of the export itself is followed below.
+  const asExported = imported && !isQualified ? exportedSymbol(ctx, targetFile, exported ?? call.name, def) : undefined;
+  if (asExported) def = asExported.def;
   // `Club.create()` on a class of the file that declares a class-level `create` beside an instance one: the
   // class-level member (`Club.self.create`), as the class-name tier reads a call on the class from another file.
   if (def && isQualified && parts.length === 2 && targetFile === sourceFile && !call.receiverRebound && ctx.classAt.has(memberKey(sourceFile, parts[0]!))) {
@@ -10844,7 +10844,7 @@ function resolveCallToDefinitionBody(
   let defStrategy: SymbolLinkStrategy = "direct";
   // The bare name several classes of the target file declare (so the file has no bare entry for it).
   const severalHere = !isQualified && !reference && severalDeclared(symbolIndex, targetFile, leafName);
-  if (!def && !renamed && !isQualified && !bareIsFunction) {
+  if (!def && !asExported?.renamed && !isQualified && !bareIsFunction) {
     def = symbolIn(ctx, targetFile, leafName);
     // Several classes of the file declare the name (so it has no bare entry) and a language lets a free function's body be
     // another class's member: the one declaring class the caller's own test suite (`FunctionInfo.testCase.path`) states is it.
@@ -12778,11 +12778,24 @@ function callableAt(ctx: LinkContext, file: string, name: string): boolean {
 }
 
 /**
- * The module's own name behind an export it renames (`export { signPlayer as sp }`): what an importer of `sp` gets, though the
- * file declares another `sp` it does not export.
+ * What an importer of `name` gets from `file`, whose index answers `def`: where the module exports another symbol of its own under
+ * the name (`export { signPlayer as sp }`), that one (`renamed`), never a `sp` the file declares and does not export.
+ * (`definitionIn`, which walks a barrel's re-exports, answers the declaration.)
  */
-function renamedExport(ctx: LinkContext, file: string, name: string): string | undefined {
-  return ctx.analysisAt.get(file)?.exports.find((e) => e.kind === "re-export" && !e.source && e.name === name)?.sourceName;
+function exportedSymbol(ctx: LinkContext, file: string, name: string, def: SymbolDef | undefined): { def: SymbolDef | undefined; renamed: boolean } {
+  const own = def && !def.reexport && def.name === name ? renamedExportsOf(ctx, file).get(name) : undefined;
+  return own ? { def: memberSymbolIn(ctx, file, own, true), renamed: true } : { def, renamed: false };
+}
+
+/** The names a file exports symbols of its own under, by a clause (`export { signPlayer as sp }`), each with the symbol's own name where it is another; the first row of a name counts. */
+function renamedExportsOf(ctx: LinkContext, file: string): ReadonlyMap<string, string | undefined> {
+  const memo = (ctx.memos.renamedExports ??= new Map());
+  let out = memo.get(file);
+  if (!out) {
+    memo.set(file, (out = new Map()));
+    for (const e of ctx.analysisAt.get(file)?.exports ?? []) if (e.kind === "re-export" && !e.source && !out.has(e.name)) out.set(e.name, e.sourceName);
+  }
+  return out;
 }
 
 /** A definition a re-export leads to; `namespace` when the name stands for a whole module (`export * as ns from`). */
@@ -15072,11 +15085,10 @@ function typeArgumentMember(ctx: LinkContext, point: InjectionPoint, seg: ChainS
   if (!generic || generic.args.length === 0) return null;
   const className = declaredTypeName(ctx, point.typeFile, point.typeName);
   // The declaration taking that many type arguments: a file may declare `LazyRef<TChild>` and `LazyRef<TParent, TChild>`.
-  const arity = (c: ClassInfo): number => (c.typeParameters ?? c.typeParameterNames)?.length ?? 0;
-  const twins = (ctx.analysisAt.get(point.typeFile)?.classes ?? []).filter((c) => c.name === className && arity(c) === generic.args.length);
+  const twins = (ctx.analysisAt.get(point.typeFile)?.classes ?? []).filter((c) => c.name === className && classTypeParameters(c).length === generic.args.length);
   const cls = twins.length === 1 ? twins[0]! : undefined;
-  const names = cls?.typeParameters ?? cls?.typeParameterNames;
-  if (!cls || !names) return null;
+  if (!cls) return null;
+  const names = classTypeParameters(cls);
   const language = ctx.languageOf.get(point.typeFile);
   let declared: string | null | undefined;
   if (seg.call) {
@@ -20031,18 +20043,6 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
 }
 
 /**
- * The class an interface entry was built from: `classAt` keeps the last declaration of a name in a file, which may be an
- * extension of the interface written after it. Where the file holds the name more than once, the interface declaring the
- * entry's methods at their lines.
- */
-function interfaceDeclaration(ctx: LinkContext, info: InterfaceImplInfo): ClassInfo | undefined {
-  const held = ctx.classAt.get(memberKey(info.interfaceFile, info.interfaceName));
-  if (!held || held.kind === "interface") return held;
-  const own = (classPartsNamed(ctx, info.interfaceFile).get(info.interfaceName) ?? []).filter((c) => c.kind === "interface");
-  return own.find((c) => info.methods.every((m) => m.inherited || c.methods.some((x) => x.name === m.name && x.line === m.line))) ?? held;
-}
-
-/**
  * The overloads of `target`'s class an interface method fans out to (`implementingOverloads`): each with its own line, the
  * target alone where nothing tells them apart, none where no overload of the class takes the method's parameters. In a
  * language with no overloads (`calls.noOverloads`) the one body that answers it (`bodyAnswering`).
@@ -20081,7 +20081,7 @@ function fanoutOverloads(
     labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: cls.memberTypeAliases,
     ...(generic ? {
       typeArguments: typeArgumentsOver(ctx, cls, target.file, ifaceCls!, ifaceFile),
-      elsewhere: partialParts(ctx, cls, target.file).flatMap((c) => (c === cls ? [] : c.methods.filter((m) => m.name === name))),
+      elsewhere: otherParts(ctx, cls, target.file).flatMap((c) => c.methods.filter((m) => m.name === name)),
     } : {}),
   });
   return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
@@ -21383,9 +21383,8 @@ function buildReverseReferenceLinks(
         const name = own ?? ownValue(imp.aliases, spec) ?? spec;
         let def = targetSymbols.get(name);
         let defFile = targetFile;
-        // As the calls of the import read it: the module's own `name` is not what it exports under it.
-        const renamed = own === undefined && def && !def.reexport && def.name === name ? renamedExport(ctx, targetFile, name) : undefined;
-        if (renamed) def = memberSymbolIn(ctx, targetFile, renamed, true);
+        // As the calls of the import read it.
+        if (own === undefined) def = exportedSymbol(ctx, targetFile, name, def).def;
         const forwarded = !def || def.reexport
           ? defaultBinding(imp, spec) && !def ? defaultDefinition(ctx, targetFile, 0, new Set()) : forwardedDefinition(ctx, targetFile, name, 0, new Set())
           : null;
@@ -21472,15 +21471,14 @@ function classTypeParameters(cls: ClassInfo): readonly string[] {
   return cls.typeParameterNames ?? cls.typeParameters ?? [];
 }
 
-/** The declarations of one class written in several (`ClassInfo.partial`), of its namespace and sub-project; the class alone otherwise. */
-function partialParts(ctx: LinkContext, cls: ClassInfo, file: string): ClassInfo[] {
-  if (!cls.partial) return [cls];
+/** The other declarations of a class written in several (`ClassInfo.partial`), of its namespace and sub-project. */
+function otherParts(ctx: LinkContext, cls: ClassInfo, file: string): ClassInfo[] {
+  if (!cls.partial) return [];
   const spaceOf = (c: ClassInfo, f: string): string => c.namespace ?? packageAt(ctx.analysisAt.get(f), c.line);
   const space = spaceOf(cls, file);
-  const others = [...(ctx.classFiles.get(cls.name) ?? [])]
+  return [...(ctx.classFiles.get(cls.name) ?? [])]
     .filter((f) => ctx.languageOf.get(f) === ctx.languageOf.get(file) && ctx.projectOf.get(f) === ctx.projectOf.get(file))
     .flatMap((f) => (classPartsNamed(ctx, f).get(cls.name) ?? []).filter((c) => c !== cls && c.partial && spaceOf(c, f) === space));
-  return [cls, ...others];
 }
 
 /** What stands for a type parameter whose argument the reading does not state (`walkClosedTypes`). */
@@ -21522,7 +21520,7 @@ function closedAncestors(ctx: LinkContext, written: string, fromFile: string): M
 /**
  * What a class closes the type parameters of a generic type above it over, parameter → type argument as written, once per
  * way it does: `Referee : IOfficiate<GoalEvent>, IOfficiate<CardEvent>` twice, `ClubRepo : Repo<Club>` once through
- * `Repo<T> : IRepo<T>`. The bases are those every part of the class names (`partialParts`). Empty where they state no type
+ * `Repo<T> : IRepo<T>`. The bases are those every part of the class names (`otherParts`). Empty where they state no type
  * arguments or none is that type; a letter whose argument a base on the way leaves out is left out.
  */
 function typeArgumentsOver(ctx: LinkContext, cls: ClassInfo, file: string, above: ClassInfo, aboveFile: string): Array<Record<string, string>> {
@@ -21535,7 +21533,7 @@ function typeArgumentsOver(ctx: LinkContext, cls: ClassInfo, file: string, above
   const target = memberKey(aboveFile, above.name);
   const names = classTypeParameters(above);
   const seen = new Set<string>();
-  for (const base of partialParts(ctx, cls, file).flatMap((c) => [c.extends, ...c.implements])) {
+  for (const base of [cls, ...otherParts(ctx, cls, file)].flatMap((c) => [c.extends, ...c.implements])) {
     if (!base) continue;
     walkClosedTypes(ctx, base, file, (key, args) => {
       const way = `${key}\0${args.join("\0")}`;

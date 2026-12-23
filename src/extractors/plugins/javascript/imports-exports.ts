@@ -572,10 +572,13 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
             const alias = spec.childForFieldName("alias")?.text ?? reserved;
             const info: ExportInfo = { name: alias ?? original, kind: "re-export", line };
             if (source !== undefined) info.source = source;
-            // `const Wrapped = memo(Club); export { Wrapped as default }`: the default is the component the wrapper is handed.
-            const wrapped = source === undefined && alias === "default" ? wrappedAlias(original, (n) => constantInitializer(node, n)) : original;
-            // `const Wired = connect(map)(Club); export { Wired as Club }`: what an importer gets runs the module's own `Club`, so no other name is stated.
-            if (alias && alias !== original && !(source === undefined && alias !== "default" && madeFrom(node, original, alias))) info.sourceName = wrapped;
+            if (alias && alias !== original) {
+              if (source !== undefined) info.sourceName = original;
+              // `const Wrapped = memo(Club); export { Wrapped as default }`: the default is the component the wrapper is handed.
+              else if (alias === "default") info.sourceName = wrappedAlias(original, (n) => constantInitializer(node, n));
+              // `const Wired = connect(map)(Club); export { Wired as Club }`: what an importer gets runs the module's own `Club`, so no other name is stated.
+              else if (!madeFrom(node, original, alias)) info.sourceName = original;
+            }
             exports.push(info);
           }
         } else if (part.type === "namespace_export" && source !== undefined) {

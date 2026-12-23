@@ -8,6 +8,7 @@
  */
 
 import { convexDbAccess, convexReference } from "./convex-data.js";
+import { argumentNodes } from "./call-verb.js";
 import { VUE_MACROS } from "./vue-macros.js";
 import { namesConvex } from "./routes/convex.js";
 import { classifyVerbCall } from "./routes/verb-call.js";
@@ -3494,7 +3495,7 @@ function isHandleValueCall(chain: string, call: Node): boolean {
   if (MEMBER_VALUE_HEAD.test(head)) return true;
   const joins = /\.[\w$]+\.join$/.test(head);
   if (!joins && !SQL_BUILDER_HEAD.test(head)) return false;
-  const arg = firstCallOfChain(call).childForFieldName("arguments")?.namedChildren.find((a) => a?.type !== "comment");
+  const arg = argumentNodes(firstCallOfChain(call))[0];
   if (joins) {
     const separator = literalString(arg ?? null);
     return !arg || (separator !== null && !/^[A-Za-z_][\w.]*$/.test(separator));

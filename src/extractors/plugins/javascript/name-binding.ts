@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { DeclarationSpan } from "../../../types/analysis.js";
-import { bindingAt, spanOf } from "./block-scope.js";
+import { FUNCTION_VALUES, bindingAt, spanOf } from "./block-scope.js";
 
 /**
  * `CallInfo.declaredAt`: where the one declaration a called name is bound to stands, stated only where the file declares a
@@ -8,9 +8,6 @@ import { bindingAt, spanOf } from "./block-scope.js";
  * of the syntax tree say it. A minified bundle, whose every scope reuses the same few letters, is where it matters most.
  */
 
-/** Values that make the name they are bound to a function of the file: written in place, or through a call that wraps one (`useCallback(() => …)`). */
-const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
-const CALLABLE_VALUES: ReadonlySet<string> = new Set([...FUNCTION_VALUES, "call_expression"]);
 const IMPORTED: ReadonlySet<string> = new Set(["import_specifier", "import_clause", "namespace_import"]);
 const DECLARATIONS = [...IMPORTED, "function_declaration", "generator_function_declaration", "class_declaration", "abstract_class_declaration", "variable_declarator", "assignment_expression", "export_specifier"];
 
@@ -43,7 +40,11 @@ function fileNames(node: Node): TreeNames {
       else into.set(left!.text, [d]);
       continue;
     }
-    if (d.type === "variable_declarator" && !CALLABLE_VALUES.has(d.childForFieldName("value")?.type ?? "")) continue;
+    if (d.type === "variable_declarator") {
+      // A function of the file written in place, or through a call that wraps one (`useCallback(() => …)`).
+      const value = d.childForFieldName("value")?.type;
+      if (!value || (value !== "call_expression" && !FUNCTION_VALUES.has(value))) continue;
+    }
     // An import declares its local name: `t` of `{ lap as t }`, else `lap`, and the clause's own (`import kit from …`).
     const name = IMPORTED.has(d.type) ? d.childForFieldName("alias") ?? d.childForFieldName("name") ?? d.namedChildren.find((c) => c.type === "identifier") : d.childForFieldName(d.type === "export_specifier" ? "alias" : "name");
     if (!name || (name.type !== "identifier" && name.type !== "type_identifier")) continue;

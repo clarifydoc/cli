@@ -115,13 +115,12 @@ export function implementingOverloads(
     return takes(c, sideOf(r, ifaceNames).length);
   };
   if (siblings.length > 0) {
+    const bounds: Bindings[] = req.typeArguments?.length ? closed : [{}];
     const own = candidates.filter((c) => {
-      const shaped = shapeFits(iface, c);
-      const bounds: Bindings[] = req.typeArguments?.length ? closed : [{}];
-      const readings = shaped ? bounds.map((b) => pairsOf(iface, c, b)) : [];
+      const readings = shapeFits(iface, c) ? bounds.map((b) => pairsOf(iface, c, b)) : [];
       if (readings.some((pairs) => !pairs.includes(-1))) {
         // Fitting both, an overload is the method's that declares as many type parameters (`Get<T>(url)`, never `Get(url)`).
-        return sameArity(c) || !siblings.some((s) => typeParameterCount(s) === typeParameterCount(c) && shapeFits(s, c) && bounds.every((b) => scoreOf(s, c, b) >= scoreOf(iface, c, b)));
+        return sameArity(c) || !siblings.some((s) => typeParameterCount(s) === typeParameterCount(c) && shapeFits(s, c) && bounds.every((b, i) => scoreOf(s, c, b) >= typeScore(readings[i]!)));
       }
       const mine = readings[0];
       // A misfit by stated types alone may be a spelling the key cannot join (an alias, an associated type, `Self`): a
@@ -204,8 +203,12 @@ export function statesParametersOf(
   const want = ownParams(requirement.params);
   const have = ownParams(body.params);
   if (want.length !== have.length || (labelsBind && labelsOf(want) !== labelsOf(have))) return false;
-  const side = (params: ParamInfo[]): ReadParam[] => readParams({ params }, [], typeKey ?? bareType);
-  return pairScores(side(want), side(have), [], {}).every((v, i) => v > 0 || (!!want[i]!.type && !!have[i]!.type && spelled(want[i]!.type!) === spelled(have[i]!.type!)));
+  const keyOf = typeKey ?? bareType;
+  return want.every((w, i) => {
+    const h = have[i]!;
+    if (!w.type || !h.type) return false;
+    return spelled(w.type) === spelled(h.type) || (!w.typeParameter && !h.typeParameter && keyOf(w.type) === keyOf(h.type));
+  });
 }
 
 /** One parameter as the pairing reads it. */

@@ -23,9 +23,10 @@ const FUNCTION_BOUNDARIES: ReadonlySet<string> = new Set([
 const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "method_definition", "class_body", "program"]);
 /** A block directly under one of these is a function's (or a class's) own body, not a block scope of its own. */
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
-const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
+/** Values that are a function (or class) written in place. */
+export const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; classNames?: ReadonlySet<string>; published?: Set<string>; declared?: Set<string>; declarations: Map<number, Map<string, Node | null>> }
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; classNames?: ReadonlySet<string>; published?: Set<string>; declared?: Set<string>; declarations: Map<number, Map<string, Node | null>>; blockFunctions?: Map<number, Set<string>> }
 /** One memo per tree, dropped with it: a tree object never reads another file's facts. */
 const memos = new WeakMap<object, ScopeMemo>();
 const memo = (node: Node): ScopeMemo => {
@@ -633,20 +634,23 @@ export function boundBelowModuleAt(site: Node, name: string): boolean {
   return false;
 }
 
-/** The functions declared in the blocks of `fn`'s body, not directly in it nor in a nested function. */
-function blockFunctionNames(fn: Node): Set<string> {
-  const out = new Set<string>();
-  const walk = (n: Node, direct: boolean): void => {
-    for (const c of n.namedChildren) {
-      if (!direct && (c.type === "function_declaration" || c.type === "generator_function_declaration")) {
-        const name = c.childForFieldName("name");
-        if (name) out.add(name.text);
-      }
-      if (!FUNCTION_BOUNDARIES.has(c.type)) walk(c, n.id === fn.id && c.type === "statement_block");
+/** The functions declared in the blocks of `fn`'s body, not directly in it nor in a nested function; read once per tree, as few functions hold any. */
+function blockFunctionNames(fn: Node): ReadonlySet<string> | undefined {
+  const m = memo(fn);
+  if (!m.blockFunctions) {
+    m.blockFunctions = new Map();
+    for (const d of fn.tree.rootNode.descendantsOfType(["function_declaration", "generator_function_declaration"])) {
+      const name = d.childForFieldName("name");
+      const block = d.parent;
+      let owner = block;
+      while (owner && !FUNCTION_BOUNDARIES.has(owner.type)) owner = owner.parent;
+      if (!name || !owner || (block!.type === "statement_block" && block!.parent?.id === owner.id)) continue;
+      const names = m.blockFunctions.get(owner.id);
+      if (names) names.add(name.text);
+      else m.blockFunctions.set(owner.id, new Set([name.text]));
     }
-  };
-  walk(fn, false);
-  return out;
+  }
+  return m.blockFunctions.get(fn.id);
 }
 
 /** Every name the statements (or, for a function, its hoisted `var`s) of `scope` declare, with the declaration; null for a name two of them do. */
@@ -676,7 +680,7 @@ function declarationsOf(scope: Node, hoisted: boolean): Map<string, Node | null>
   if (hoisted) {
     for (const d of declaratorsOf(scope, true)) bind(d);
     // A function a block declares is the block's own in a module, the whole function's in a sloppy script: not told apart.
-    for (const name of blockFunctionNames(scope)) out.set(name, null);
+    for (const name of blockFunctionNames(scope) ?? []) out.set(name, null);
   } else for (const stmt of scope.namedChildren) read(stmt);
   m.declarations.set(scope.id, out);
   return out;

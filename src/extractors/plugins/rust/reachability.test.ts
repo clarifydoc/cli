@@ -2,7 +2,8 @@ import { describe, it, expect, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { rustReachability, extractRustModuleRefs } from "./reachability.js";
+import { extractRustModuleRefs } from "./module-refs.js";
+import { rustReachability } from "./reachability.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 
 const dirs: string[] = [];

@@ -9,7 +9,7 @@ import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
 import { extractRustRoutes } from "./routes.js";
 import { extractRustDataSources } from "./data-sources.js";
 import { extractRustPathArgCalls } from "./request-wrappers.js";
-import { extractRustModuleRefs } from "./reachability.js";
+import { extractRustModuleRefs } from "./module-refs.js";
 import { extractRustClasses } from "./classes.js";
 import { extractEventRegistrations } from "./event-dispatch.js";
 import { extractRustImports } from "./imports.js";
@@ -85,7 +85,7 @@ const RUST_LITERALS = {
 
 export const rustSpec: RegexLangSpec = {
   // `mod x;` / `#[path]` / `include!` — the module tree dead-code analysis
-  // walks (see reachability.ts).
+  // walks (see module-refs.ts).
   extractPathReferences: extractRustModuleRefs,
   extractTypeAliases: extractRustTypeAliases,
   language: "rust",

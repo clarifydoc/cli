@@ -214,6 +214,9 @@ function isAnonymousFnExpression(node: Node, anonymous: ReadonlySet<string>, nam
 }
 const DEFAULT_NAMED_BINDING: ReadonlySet<string> = new Set(["variable_declarator"]);
 
+/** The part of a dedupe key that keeps calls of one name bound to different declarations (`CallInfo.declaredAt`) apart. */
+const declaredKey = (at: CallInfo["declaredAt"] | null): string => (at ? `\0at:${at.line}:${at.column}` : "");
+
 /**
  * Whether a function's name is that of one written in place and handed on — a held callback
  * (`CallExtractionHooks.heldFunction`: `<toast.action@17>`, `<items[].run@3#2>`) or a template's
@@ -532,7 +535,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
     // So is a member chain run through a verb (`club.kick.call(x)`, whose owner the site does not state) beside a plain
     // call of the chain; a bare one (`kick.call(null, x)`) is a call of `kick` like `kick(x)`.
-    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.declaredAt && !c.bound && !c.callback ? `\0at:${c.declaredAt.line}:${c.declaredAt.column}` : "") + (c.verb && c.name.includes(".") ? "\0verb" : "");
+    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (!c.bound && !c.callback ? declaredKey(c.declaredAt) : "") + (c.verb && c.name.includes(".") ? "\0verb" : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
@@ -769,7 +772,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
       const onCallback = !!name && !key && callbackBound(node, name);
       const declaredAt = name && !key ? hooks!.declaredAt?.(node, name) : null;
       // Where the module is a script run top to bottom, each line calling the name is its own row (`topLevelRowPerLine`).
-      const claim = name && !key ? handedKey(node, name) + (onCallback ? "\0callback" : "") + (declaredAt ? `\0at:${declaredAt.line}:${declaredAt.column}` : "") + (hooks!.topLevelRowPerLine ? `\0@${node.startPosition.row}` : "") : "";
+      const claim = name && !key ? handedKey(node, name) + (onCallback ? "\0callback" : "") + declaredKey(declaredAt) + (hooks!.topLevelRowPerLine ? `\0@${node.startPosition.row}` : "") : "";
       if (name && key && !seen.has(`${name}\0${key}`)) {
         seen.add(`${name}\0${key}`);
         results.push({ name, kind: "internal", target: null, line: node.startPosition.row + 1, column: node.startPosition.column, key });
@@ -841,7 +844,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
     // A name a callback written in place binds (its parameter) is that value, never the module's function of the name.
     if (!p.ownMember && callbackBound(p.node, head)) continue;
     const declaredAt = hooks.declaredAt?.(p.node, p.name);
-    const k = `${p.name}\0passed${declaredAt ? `\0at:${declaredAt.line}:${declaredAt.column}` : ""}`;
+    const k = `${p.name}\0passed${declaredKey(declaredAt)}`;
     if (seen.has(k)) continue;
     seen.add(k);
     results.push({ name: p.name, kind: "internal", target: null, line: p.node.startPosition.row + 1, column: p.node.startPosition.column, passed: "argument", ...(declaredAt ? { declaredAt } : {}) });
