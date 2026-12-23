@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "fs";
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { denormalizeProject } from "./element-registry.js";
-import { lintAnalysis, type LintFinding } from "./analysis-lint.js";
+import { lintAnalysis, loadFileAnalyses, type LintFinding } from "./analysis-lint.js";
 import type { FileAnalysis, ProjectAnalysis } from "../types/analysis.js";
 
 /** `LINT_OUTPUT_DIR` points the gate at a freshly generated set (the committed one lags the extractors between regenerations). */
@@ -20,6 +22,20 @@ function load(dir: string): { project: ProjectAnalysis; files: Map<string, FileA
 }
 
 const fixtures = existsSync(OUT) ? readdirSync(OUT).filter((d) => existsSync(join(OUT, d, "project-summary.json"))) : [];
+
+describe("loadFileAnalyses", () => {
+  it("lists the files in the order asked for, whichever is read first", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-lint-"));
+    try {
+      const paths = Array.from({ length: 24 }, (_, i) => `club${i}.ts`);
+      // The first ones are the largest, so their reads end last.
+      await Promise.all(paths.map((p, i) => writeFile(join(dir, `${p}.json`), JSON.stringify({ path: p, pad: "x".repeat(i < 4 ? 4_000_000 : 1) }))));
+      expect([...(await loadFileAnalyses(dir, [...paths, "missing.ts"])).keys()]).toEqual(paths);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("lintAnalysis rules", () => {
   const base = { files: ["a.ts", "b.ts"], subProjects: [{ id: "root" }], fileProjects: { "a.ts": "root" }, routeMap: [], apiCalls: [], symbolLinks: [] } as unknown as ProjectAnalysis;

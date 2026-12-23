@@ -8,6 +8,7 @@ import { noResults } from "../empty.js";
 import { bestNamed } from "../search-rank.js";
 import { findRoutes, routeAnchor } from "../../core/sequence.js";
 import { measuredLabel, measuredTestsFor, testsReaching } from "../../core/impact-diff.js";
+import { cutText } from "../../core/visible-text.js";
 import { roleLine } from "../role.js";
 import { routeFactId } from "../../core/fact-ids.js";
 import { byOrdinal } from "../../core/ordinal.js";
@@ -378,9 +379,9 @@ function stripNext(text: string): string {
 /** A section cut at a line boundary to `tokens`. */
 function cut(section: string, tokens: number): string {
   const max = tokens * 4;
-  const head = section.slice(0, max);
+  const head = cutText(section, max);
   const at = head.lastIndexOf("\n");
-  return `${head.slice(0, at > 0 ? at : max)}\n… (cut to fit)`;
+  return `${at > 0 ? head.slice(0, at) : head}\n… (cut to fit)`;
 }
 
 /** A god file's seams: each group's functions, what it touches and what moving it out costs. */

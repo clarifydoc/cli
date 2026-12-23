@@ -43,6 +43,7 @@ import type {
   JsonSchemaNode,
 } from "../types/analysis.js";
 import type { AnalyzeResult } from "../core/analyzer.js";
+import { brokenNames, type BrokenNames } from "./broken-names.js";
 import { discoverFiles } from "../core/file-discovery.js";
 import { loadReportSummary } from "../core/report-payload.js";
 import { setProjectTestDirectories } from "../core/test-file-detector.js";
@@ -94,6 +95,8 @@ export interface AnalysisIndex {
   entitiesByName: Map<string, EntityGraphNode[]>;
   /** `file::symbol` (both lowercased) → symbol links defined at that symbol. */
   reachBySymbol: Map<string, SymbolReachSummary>;
+  /** Names holding a line break, which an answer shows on one line. */
+  brokenNames: BrokenNames;
 }
 
 export interface LoadedAnalysis {
@@ -443,6 +446,11 @@ export class AnalysisStore {
     } finally {
       if (this.loading?.key === key) this.loading = null;
     }
+  }
+
+  /** The names of the analysis last loaded that hold a line break; undefined while none is. */
+  brokenNames(): BrokenNames | undefined {
+    return this.cached?.index.brokenNames;
   }
 
   /**
@@ -837,7 +845,7 @@ export function buildIndex(summary: ProjectAnalysis): AnalysisIndex {
     else entitiesByName.set(key, [node]);
   }
 
-  return { byFile, pathLookup, entitiesByName, reachBySymbol };
+  return { byFile, pathLookup, entitiesByName, reachBySymbol, brokenNames: brokenNames(summary, byFile.keys()) };
 }
 
 export function symbolKey(file: string, symbol: string): string {

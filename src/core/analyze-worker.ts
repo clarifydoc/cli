@@ -10,6 +10,7 @@ import { analyzeFileOutcome, type FileTask } from "./file-analyzer.js";
 import { loopShapes } from "./query-in-loop.js";
 import type { LoopShapeTask } from "./loop-shape-batch.js";
 import { writeOutputFilesSync, type OutputWriteTask } from "./output-writer.js";
+import { visibleName } from "./visible-text.js";
 
 interface WorkerRequest {
   id: number;
@@ -38,7 +39,7 @@ parentPort.on("message", (msg: WorkerRequest) => {
           ? writeOutputFilesSync(msg.task.write)
           : await analyzeFileOutcome(msg.task);
     } catch (err) {
-      console.error(`  Worker error analyzing ${msg.task.file.relativePath}: ${(err as Error).message}`);
+      console.error(`  Worker error analyzing ${visibleName(msg.task.file.relativePath)}: ${visibleName((err as Error).message)}`);
     }
     // A file's output JSON (a task with `deferWrite`) changes hands without a copy.
     const json = result && typeof result === "object" && "json" in result ? (result as { json?: Uint8Array }).json : undefined;

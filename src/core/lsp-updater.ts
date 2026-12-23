@@ -23,6 +23,7 @@ import {
 import { analyzeBlastRadius } from "./blast-radius.js";
 import { denormalizeProject, denormalizeFileAnalysis } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";
+import { visibleName } from "./visible-text.js";
 
 /** Inputs to `updateLsp`: the analysis to enhance and the LSP run settings. */
 export interface UpdateLspOptions {
@@ -101,7 +102,7 @@ export async function updateLsp(options: UpdateLspOptions): Promise<UpdateLspRes
       perFileAnalyses.push(denormalizeFileAnalysis(JSON.parse(raw)));
     } catch (err) {
       if (verbose) {
-        console.warn(`  Skipping ${relPath}: ${(err as Error).message}`);
+        console.warn(`  Skipping ${visibleName(relPath)}: ${visibleName((err as Error).message)}`);
       }
     }
   }

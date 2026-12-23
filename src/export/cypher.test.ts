@@ -1,10 +1,22 @@
 import { describe, it, expect } from "vitest";
 import { toCypher } from "./cypher.js";
+import { visibleExport } from "./index.js";
 import type { ExportGraph } from "./graph-model.js";
 
 function graph(partial: Partial<ExportGraph>): ExportGraph {
   return { kind: "classes", description: "Classes.", directed: true, nodes: [], edges: [], ...partial };
 }
+
+describe("visibleExport", () => {
+  it("spells a hidden character as the format does, so a redirected document loads with the same names", () => {
+    const text = "src/bay\u200f.ts";
+    expect(visibleExport("files.cypher", `{id: '${text}'}`)).toBe("{id: 'src/bay\\u200f.ts'}");
+    expect(visibleExport("files.graphml", `<node id="${text}"/>`)).toBe('<node id="src/bay&#x200f;.ts"/>');
+    expect(JSON.parse(visibleExport("openapi.json", JSON.stringify({ text })))).toEqual({ text });
+    expect(visibleExport("FLOWS.md", text)).toBe("src/bay\\u{200f}.ts");
+    expect(visibleExport("files.nodes.csv", text)).toBe("src/bay\\u{200f}.ts");
+  });
+});
 
 describe("toCypher", () => {
   it("merges a node on its id alone, then sets its type label and properties", () => {

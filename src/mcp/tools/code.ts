@@ -7,6 +7,7 @@ import { describeDrivers, describeGates } from "../../core/refactor-pressure.js"
 import { aggregateOnlyNote, perTestSources, testsOfCoverageFunction, type TestCoverageReport } from "../../core/test-coverage.js";
 import { routeOperation } from "../../core/openapi-export.js";
 import { describeReasons } from "../../core/risk-verdict.js";
+import { visibleJson } from "../../core/visible-text.js";
 import type { McpTool } from "../protocol.js";
 import { byOrdinal } from "../../core/ordinal.js";
 import { isSpelledCallSite, readsLikeValue, resolvedCallRows } from "../../core/symbol-dedup.js";
@@ -252,7 +253,7 @@ export function routesTool(ctx: ToolContext): McpTool {
           extra.push(`    reaches: ${es.join(", ")}${eh ? ` … +${eh}` : ""}`);
         }
         if (withSchema && route.requestSchema) {
-          extra.push(`    body: ${JSON.stringify(route.requestSchema)}`);
+          extra.push(`    body: ${visibleJson(route.requestSchema)}`);
         }
         return [head, ...extra].join("\n");
       });
@@ -2090,7 +2091,7 @@ export function contractTool(ctx: ToolContext): McpTool {
           ...(filterLines.length ? ["parameters filter on:", ...filterLines] : []),
           "",
           "```json",
-          JSON.stringify(operation, null, 2),
+          visibleJson(operation, 2),
           "```",
           !route.requestSchema && (route.params ?? []).some((p) => p.binding === "body")
             ? "(body type not resolved to a class in this project — see clarifydoc_search for the type name)"

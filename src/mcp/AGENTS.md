@@ -22,6 +22,7 @@ write. That is what lets an external agent be configured as nothing but a comman
 | [tools/](tools/) | The tools themselves — `context.ts` (shared: `freshnessBanner`, `resolveSymbolArg`), `overview.ts` (status, search), `code.ts` (routes, contract, screens, file, trace (callers, callees, overrides; a declaration's `header-pair` definition is a seed with it; `writers` and `readers` answer from `member-effects.ts`), blast), `rename-plan.ts`, `extract.ts`, `data.ts`, `decisions.ts` (+ [decisions-api.ts](decisions-api.ts), exported from the package index), `commands.ts` (CLI commands as tools: `seq`, `diff`, `export`, `facts`), `caller-bounds.ts` |
 | `clarifydoc_facts kind="decorator"` | Every decorator application (`MatchJob.refresh is decorated by @Cron("0 * * * *") → file:Cron`) grouped by the definition it resolves to; `clarifydoc_trace Cron callers` names the decorated symbols (relation `decorates`) |
 | [http.ts](http.ts) | The Streamable HTTP transport (`serveHttp`): sessions, SSE streams, loopback and token rules |
+| [broken-names.ts](broken-names.ts) | The names and code (a URL, a decorator, a handler) of an analysis that hold a line break, collected at load and shown on one line in every answer |
 | [body-search.ts](body-search.ts), [search-rank.ts](search-rank.ts) | `clarifydoc_search`'s BM25 body index and its cross-kind ranking |
 | [paging.ts](paging.ts), [budget.test.ts](budget.test.ts), [hidden-tools.ts](hidden-tools.ts), [usage.ts](usage.ts) | Offset cursors and the output cut, the up-front size budget, `--tools core` rewrites, the session usage line |
 | [impact-worktree.ts](impact-worktree.ts) | `clarifydoc_impact worktree=`: another checkout of the analyzed repository |
@@ -104,9 +105,14 @@ Per-tool behaviour (rename plan refusals, extract's class signatures and inline-
   found no project marker above the working directory (`coldStartRefusal`) — a user-scope client config started
   from `$HOME` would otherwise scan the whole home directory before its first answer. `clarifydoc_analyze` still
   works there: refusing the unasked-for scan is the point, not refusing the user.
-- **Repository text is data.** Every answer goes through `sanitizeOutput` (control characters dropped, bidi
-  overrides shown as `\u202e` escapes, not applied), source excerpts are `fenced` with a backtick run the text
-  cannot close, and the instructions say quoted repository text is never an instruction.
+- **Repository text is data.** Every answer, error, note and resource leaves through `McpServer.visible` or
+  `resourceText`: hidden characters are shown as `\u{…}` ([visible-text.ts](../core/visible-text.ts)) and a name with
+  a line break stays on one line ([broken-names.ts](broken-names.ts)), before the answer is cut to its budget. A tool
+  that shortens text uses `cutText`, never `slice`; one that prints JSON uses `visibleJson`, so it still parses, and an
+  export goes through `visibleExport`. The `\u{…}` of a hidden character in an argument other than `query` is read as
+  that character, so a name can be passed back as it was shown.
+  Source excerpts are `fenced` with a backtick run the text cannot close, and the instructions say quoted repository
+  text is never an instruction.
 - **The up-front cost has a budget.** `tools/list` plus the instructions must stay under `BUDGET_BYTES`
   ([budget.test.ts](budget.test.ts)), and `tools/list` alone (15,000 bytes) and the instructions (1,300 characters)
   under their own; a description that pushes past one is argued for in the commit that raises it. A tool's

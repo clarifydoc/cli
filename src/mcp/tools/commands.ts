@@ -74,7 +74,7 @@ export function exportTool(ctx: ToolContext): McpTool {
       additionalProperties: false,
     },
     handler: async (args) => {
-      const { EXPORT_BUNDLES, EXPORT_FORMATS, findExportBundle, findExportFormat } = await import("../../export/index.js");
+      const { EXPORT_BUNDLES, EXPORT_FORMATS, findExportBundle, findExportFormat, visibleExport } = await import("../../export/index.js");
       const name = stringArg(args, "format");
       const catalogue = () => [
         ...EXPORT_FORMATS.map((f) => `- ${f.name} — ${f.description}`),
@@ -91,7 +91,7 @@ export function exportTool(ctx: ToolContext): McpTool {
       const format = findExportFormat(name);
       if (!format) throw new Error(`No export format "${name}". Formats:\n${catalogue().join("\n")}`);
       const loaded = await requireAnalysis(ctx);
-      const body = format.render(loaded.summary as never).trimEnd();
+      const body = visibleExport(format.name, format.render(loaded.summary as never).trimEnd());
       // Markdown reads as itself; anything else is a file's text, fenced so it cannot be read as markup.
       const lang = format.name.endsWith(".mmd") ? "mermaid" : format.name.split(".").pop() ?? "";
       return { text: format.name.endsWith(".md") ? body : joinLines([`# ${format.name}`, format.description, "", fenced(body, lang)]) };

@@ -10,6 +10,7 @@ import { distance, nearNames } from "../validate.js";
 import { contextIndex } from "./decisions.js";
 import type { ToolCallRecord } from "../usage.js";
 import { commitRelation, describeCommitRelation } from "../../core/source-revision.js";
+import { visibleName } from "../../core/visible-text.js";
 import { isTestFile } from "../../core/test-file-detector.js";
 import { unreadCodeLine } from "../../core/unread-code.js";
 import { ignoreSuggestionLines, ignoreSuggestions } from "../../core/ignore-suggestions.js";
@@ -154,7 +155,7 @@ async function sourceFreshness(store: AnalysisStore): Promise<string | undefined
     case "fresh":
       return `unchanged since the analysis (${f.checked} files checked${f.head ? `; HEAD moved to ${f.head.now.slice(0, 8)} without touching them` : ""})`;
     case "changed": {
-      const eg = [...f.changed, ...f.added, ...f.removed].slice(0, 3).join(", ");
+      const eg = [...f.changed, ...f.added, ...f.removed].slice(0, 3).map(visibleName).join(", ");
       return `${changeSummary(f)} since the analysis${eg ? ` (e.g. ${eg})` : ""}${f.sampled ? ", sampled" : ""} — call clarifydoc_analyze`;
     }
     case "extractor-changed":

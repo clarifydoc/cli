@@ -9,6 +9,7 @@ import { symbolAnswersTo } from "../../core/owner-paths.js";
 import { ownerIndex } from "../../core/owner-paths.js";
 import { readFile } from "fs/promises";
 import { join } from "path";
+import { cutText } from "../../core/visible-text.js";
 import type { McpTool } from "../protocol.js";
 import type { AnalysisStore, LoadedAnalysis } from "../store.js";
 import { bulletList, fenced, joinLines, plural, section, stringArg } from "../format.js";
@@ -139,8 +140,8 @@ export function contextDocsTool(ctx: ToolContext): McpTool {
       if (path) {
         const doc = index.docs.find((d) => d.path === path.replace(/^\.\//, ""));
         if (!doc) throw new Error(`"${path}" is not one of this project's context documents — call clarifydoc_context_docs with no arguments to list them.`);
-        const body = await readFile(join(root, doc.path), "utf8").catch(() => null);
-        if (body === null) throw new Error(`Could not read ${doc.path}.`);
+        const body = (await readFile(join(root, doc.path), "utf8").catch(() => null))?.replace(/^\uFEFF/, "");
+        if (body === undefined) throw new Error(`Could not read ${doc.path}.`);
         const s = index.staleness.get(doc.path);
         return {
           text: joinLines([
@@ -149,7 +150,7 @@ export function contextDocsTool(ctx: ToolContext): McpTool {
             ...(doc.description ? [`consult: ${doc.description}`] : []),
             ...(s ? [stalenessNote(s), ...(s.governs.length ? [`files it names: ${s.governs.slice(0, 12).join(", ")}${s.governs.length > 12 ? ", …" : ""}`] : [])] : []),
             "",
-            fenced(body.slice(0, MAX_READ), doc.path.endsWith(".md") ? "markdown" : ""),
+            fenced(cutText(body, MAX_READ), doc.path.endsWith(".md") ? "markdown" : ""),
             ...(body.length > MAX_READ ? [`… ${body.length - MAX_READ} more characters not shown.`] : []),
           ]),
         };
@@ -202,7 +203,7 @@ export function contextDocsTool(ctx: ToolContext): McpTool {
           const lower = `${d.title}\n${d.description ?? ""}\n${body}`.toLowerCase();
           if (!terms.every((t) => lower.includes(t))) continue;
           const lines = body.split(/\r?\n/).map((l, i) => ({ n: i + 1, l })).filter(({ l }) => terms.some((t) => l.toLowerCase().includes(t))).slice(0, 3);
-          hits.push(`- ${docRow(d, index.staleness.get(d.path))}`, ...lines.map(({ n, l }) => `  - L${n}: ${l.trim().slice(0, 160)}`));
+          hits.push(`- ${docRow(d, index.staleness.get(d.path))}`, ...lines.map(({ n, l }) => `  - L${n}: ${cutText(l.trim(), 160)}`));
         }
         const all = (await index.markers()).markers;
         const markers = all.filter((m) => terms.every((t) => `${m.tag} ${m.text} ${m.file}`.toLowerCase().includes(t)));

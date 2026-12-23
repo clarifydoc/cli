@@ -18,6 +18,7 @@
 import { Worker } from "worker_threads";
 import os from "os";
 import v8 from "v8";
+import { visibleName } from "./visible-text.js";
 import type { FileTask, FileResult, SkippedFile } from "./file-analyzer.js";
 
 /** A file its worker died on, and why: the run goes on without it. */
@@ -293,11 +294,11 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
     if (item) {
       clearTimeout(item.timer);
       if (this.started || fatal) {
-        console.error(`  Analysis worker died on ${item.task.file.relativePath} (${reason}); file skipped`);
+        console.error(`  Analysis worker died on ${visibleName(`${item.task.file.relativePath} (${reason})`)}; file skipped`);
         item.resolve({ failed: reason });
         this.respawn();
       } else {
-        console.error(`  Analysis worker failed (${reason}); analyzing ${item.task.file.relativePath} in-process`);
+        console.error(`  Analysis worker failed (${visibleName(reason)}); analyzing ${visibleName(item.task.file.relativePath)} in-process`);
         void this.fallback(item.task).then(item.resolve);
       }
     }

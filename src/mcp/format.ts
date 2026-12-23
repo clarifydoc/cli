@@ -8,6 +8,8 @@
  * numbers and booleans), so they are coerced rather than trusted.
  */
 
+import { visibleName, visibleText } from "../core/visible-text.js";
+
 /** Coerce a tool argument to a trimmed string, or undefined when absent. */
 export function stringArg(args: Record<string, unknown>, name: string): string | undefined {
   const value = args[name];
@@ -89,7 +91,8 @@ export function enumArg<T extends string>(
 /** `path:line`, the form editors and agents can jump to. */
 export function loc(file: string | undefined | null, line?: number | null): string {
   if (!file) return "?";
-  return line && line > 0 ? `${file}:${line}` : file;
+  const path = visibleName(file);
+  return line && line > 0 ? `${path}:${line}` : path;
 }
 
 /** Cap a list, returning the visible slice and how many were withheld. */
@@ -294,16 +297,15 @@ export function fenced(text: string, lang = ""): string {
   return `${fence}${lang}\n${text.replace(/\n$/, "")}\n${fence}`;
 }
 
+/** The joiner `mdText` writes after `@`, `http` and `www`, so that no mention or link fires where the text is posted. */
+const MENTION_GUARD = /(?<=@|https?|ftp|www)\u200d/i;
+
 /**
  * Repository text is data, and some of it is built to be read as something
- * else. Control characters a terminal or a model would act on are dropped
- * (tab and newline stay), and the bidirectional overrides that make code
- * read differently than it runs ("Trojan source") are shown as `‮`
- * escapes instead of applied.
+ * else: hidden characters are shown, not passed on (`visibleText`). With
+ * `mentionGuards` the text was escaped for Markdown already, and the joiners
+ * that escaping wrote stay.
  */
-export function sanitizeOutput(text: string): string {
-  return text
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u0080-\u009f]/g, "")
-    .replace(/[‪-‮⁦-⁩‎‏؜]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+export function sanitizeOutput(text: string, { mentionGuards = false } = {}): string {
+  return mentionGuards ? text.split(MENTION_GUARD).map(visibleText).join("\u200d") : visibleText(text);
 }

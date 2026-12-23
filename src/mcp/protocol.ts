@@ -17,6 +17,8 @@
 
 import { appendFileSync } from "fs";
 import { validateArguments } from "./validate.js";
+import { meantName, visibleJsonText, visibleName } from "../core/visible-text.js";
+import { joinBrokenNames, type BrokenNames } from "./broken-names.js";
 import { sanitizeOutput, takeClampNotes } from "./format.js";
 import type { ToolCallRecord } from "./usage.js";
 import { DEFAULT_ANSWER_TOKENS, bindCursors, fitAnswer, parseCursor, staleCursorNote } from "./paging.js";
@@ -50,6 +52,18 @@ export interface JsonRpcResponse {
 export interface ToolResult {
   text: string;
   isError?: boolean;
+  /** The text holds the joiners `mdText` writes after `@` and `http`: they are ours and go out as they are. */
+  mentionGuards?: boolean;
+}
+
+/**
+ * The arguments with every name as the analysis holds it: an answer shows a hidden character as `\u{…}`, and the agent
+ * passes the name back that way. A `query` stays as written, since the escape may be the source text searched for, and
+ * so does an object, which holds file contents.
+ */
+function meantArguments(args: Record<string, unknown>): Record<string, unknown> {
+  const meant = (v: unknown): unknown => (typeof v === "string" ? meantName(v) : v);
+  return Object.fromEntries(Object.entries(args).map(([k, v]) => [k, k === "query" ? v : Array.isArray(v) ? v.map(meant) : meant(v)]));
 }
 
 /** What a handler may use besides its arguments. */
@@ -124,6 +138,8 @@ export interface McpServerOptions {
   rewrite?: (text: string) => string;
   /** A line to end a tool's answer with (a freshness warning), or null for none. */
   annotate?: (tool: string) => Promise<string | null>;
+  /** The names of the loaded analysis that hold a line break; an answer shows each on one line. */
+  brokenNames?: () => BrokenNames | undefined;
   /** The revision of the analysis answers are read from, which page cursors are bound to; null when there is none. */
   revision?: () => Promise<string | null>;
   /** Cut longer answers at a line (default `CLARIFYDOC_MCP_MAX_TOKENS`, else 20000). A call's own `maxTokens` overrides it. */
@@ -379,9 +395,10 @@ export class McpServer {
     if (problems.length) {
       this.log(`tools/call ${name} rejected: ${problems.join(" ")}`);
       this.calls.push({ tool: name, chars: 0, ms: 0, isError: true, empty: false });
-      return { content: [{ type: "text", text: `Invalid arguments for ${name}:\n${problems.map((p) => `- ${p}`).join("\n")}` }], isError: true };
+      return { content: [{ type: "text", text: this.visible(`Invalid arguments for ${name}:\n${problems.map((p) => `- ${p}`).join("\n")}`) }], isError: true };
     }
 
+    args = meantArguments(args);
     const started = Date.now();
     const token = (params._meta as { progressToken?: unknown } | undefined)?.progressToken;
     const notify = this.notifier;
@@ -392,7 +409,7 @@ export class McpServer {
             progress: (message, done, total) => {
               // The spec wants `progress` to grow with every notification.
               step = Math.max(step + 1, done ?? 0);
-              notify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: step, ...(total ? { total: Math.max(total, step) } : {}), message } });
+              notify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: step, ...(total ? { total: Math.max(total, step) } : {}), message: visibleName(message) } });
             },
           }
         : {};
@@ -402,10 +419,12 @@ export class McpServer {
       logCall(name, args, result, Date.now() - started);
       this.calls.push({ tool: name, chars: result.text.length, ms: Date.now() - started, isError: result.isError === true, empty: isEmpty(result.text) });
       const clamped = takeClampNotes(args);
-      const text = await this.shape(this.out(clamped.length ? `${clamped.join(" ")}\n\n${result.text}` : result.text), args, cursor);
+      // Shown before it is cut: an escape is longer than the character it stands for.
+      const shown = this.visible(clamped.length ? `${clamped.join(" ")}\n\n${result.text}` : result.text, result.mentionGuards);
+      const text = await this.shape(shown, args, cursor);
       const note = this.options.annotate ? await this.options.annotate(name).catch(() => null) : null;
       return {
-        content: [{ type: "text", text: sanitizeOutput(note ? `${text}\n\n${this.out(note)}` : text) }],
+        content: [{ type: "text", text: note ? `${text}\n\n${this.visible(note)}` : text }],
         ...(result.isError ? { isError: true } : {}),
       };
     } catch (e) {
@@ -415,13 +434,24 @@ export class McpServer {
       logCall(name, args, { text: msg, isError: true }, Date.now() - started);
       this.calls.push({ tool: name, chars: msg.length, ms: Date.now() - started, isError: true, empty: false });
       this.log(`tools/call ${name} failed: ${msg}`);
-      return { content: [{ type: "text", text: `Error: ${this.out(msg)}` }], isError: true };
+      return { content: [{ type: "text", text: `Error: ${this.visible(msg)}` }], isError: true };
     }
   }
 
   /** Text as it leaves the server: through the options' `rewrite`, when there is one. */
   private out(text: string): string {
     return this.options.rewrite ? this.options.rewrite(text) : text;
+  }
+
+  /** Text holding words of the repository, as it leaves the server: each name on one line, hidden characters shown. */
+  private visible(text: string, mentionGuards = false): string {
+    const names = this.options.brokenNames?.();
+    return sanitizeOutput(this.out(names ? joinBrokenNames(text, names) : text), { mentionGuards });
+  }
+
+  /** A resource's text: JSON keeps parsing to the same value, anything else is shown like an answer. */
+  private resourceText(text: string, mimeType: string | undefined): string {
+    return mimeType === "application/json" ? visibleJsonText(this.out(text)) : this.visible(text);
   }
 
   /**
@@ -447,7 +477,7 @@ export class McpServer {
     if (typeof uri !== "string") throw rpcError(INVALID_PARAMS, "resources/read requires a string `uri`");
     const resource = this.resources.get(uri);
     if (resource) {
-      const text = this.out(await resource.read());
+      const text = this.resourceText(await resource.read(), resource.mimeType);
       return { contents: [{ uri, mimeType: resource.mimeType, text }] };
     }
     for (const t of this.templates) {
@@ -455,7 +485,7 @@ export class McpServer {
       if (!vars) continue;
       const text = await t.read(vars);
       if (text === null) break;
-      return { contents: [{ uri, mimeType: t.mimeType, text: this.out(text) }] };
+      return { contents: [{ uri, mimeType: t.mimeType, text: this.resourceText(text, t.mimeType) }] };
     }
     throw rpcError(INVALID_PARAMS, `Unknown resource: ${uri}`);
   }

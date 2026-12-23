@@ -90,6 +90,15 @@ describe("buildControlFlow — a function written as a parameter default", () =>
   });
 });
 
+describe("buildControlFlow — a long label", () => {
+  it("is not cut through an emoji", async () => {
+    const cfg = await only(`function cheer(n: number) {\n  if (n) { shout("${"\u{1f3c6}".repeat(60)}"); }\n  if (n) { shout("a${"\u{1f3c6}".repeat(60)}"); }\n}`);
+    const cut = cfg.nodes.filter((n) => n.label.endsWith("…"));
+    expect(cut).toHaveLength(2);
+    for (const n of cut) expect(n.label).not.toMatch(/\p{Cs}/u);
+  });
+});
+
 describe("buildControlFlow — a branch in a default parameter value", () => {
   const cases: { language: TreeSitterLanguage; file: string; source: string; complexity: number }[] = [
     {

@@ -9,9 +9,9 @@ describe("repository text is data", () => {
     expect(block.startsWith("````\n")).toBe(true);
     expect(block.endsWith("\n````")).toBe(true);
   });
-  it("drops control characters and shows bidi overrides instead of applying them", () => {
-    expect(sanitizeOutput("a\u0007b\tc\nd\u001b[31me")).toBe("ab\tc\nd[31me");
-    expect(sanitizeOutput("if (isAdmin‮) {")).toBe("if (isAdmin\\u202e) {");
+  it("shows control characters and bidi overrides instead of applying them", () => {
+    expect(sanitizeOutput("a\u0007b\tc\nd\u001b[31me")).toBe("a\\u{7}b\tc\nd\\u{1b}[31me");
+    expect(sanitizeOutput("if (isAdmin\u202e) {")).toBe("if (isAdmin\\u{202e}) {");
     expect(sanitizeOutput("plain text — fine")).toBe("plain text — fine");
   });
 });

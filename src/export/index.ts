@@ -9,6 +9,7 @@ import { toCycloneDx } from "./sbom.js";
 import { entitiesCsv, graphEdgesCsv, graphNodesCsv, routesCsv } from "./csv.js";
 import { obsidianVault, type BundleFile } from "./obsidian.js";
 import { screenSpecs } from "./screen-specs.js";
+import { visibleJsonText, visibleText, visibleXmlText } from "../core/visible-text.js";
 
 /**
  * The export catalogue: every artifact an analysis's graph can leave the tool
@@ -147,6 +148,16 @@ export function renderExport(name: string, summary: unknown): string {
   const format = findExportFormat(name);
   if (!format) throw new Error(`Unknown export "${name}". Known: ${EXPORT_FORMATS.map((f) => f.name).join(", ")}`);
   return format.render(summary as Summary);
+}
+
+/**
+ * A rendered document as it is shown on a terminal or to an agent, its hidden characters spelled. JSON, Cypher and GraphML
+ * have a spelling of their own, so what was printed still loads with the same names; a file written to a folder is raw.
+ */
+export function visibleExport(name: string, document: string): string {
+  const type = findExportFormat(name)?.contentType ?? "";
+  if (type === CYPHER || /^application\/\S*json/.test(type)) return visibleJsonText(document);
+  return type === GRAPHML ? visibleXmlText(document) : visibleText(document);
 }
 
 /**

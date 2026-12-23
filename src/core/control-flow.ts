@@ -13,6 +13,7 @@ import {
   DEFAULT_CONTROL_FLOW_FIELDS,
   DEFAULT_WILDCARD_LABELS,
 } from "../extractors/shared/control-flow-defaults.js";
+import { cutText } from "./visible-text.js";
 import { branchesAt, findBodyNode, makeEndRowMemo } from "./complexity-analyzer.js";
 
 /**
@@ -106,7 +107,7 @@ export interface FunctionRef {
 function collapse(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();
   if (one.length <= MAX_LABEL) return one;
-  return `${one.slice(0, MAX_LABEL - 1)}…`;
+  return `${cutText(one, MAX_LABEL - 1)}…`;
 }
 
 /**

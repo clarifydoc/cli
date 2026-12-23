@@ -13,6 +13,8 @@
  * at a line, below that, keeps the way on.
  */
 
+import { cutText } from "../core/visible-text.js";
+
 /** Rough characters per token, as the extract tool counts its budget. */
 const CHARS_PER_TOKEN = 4;
 
@@ -51,7 +53,7 @@ export function fitAnswer(text: string, maxTokens: number): string {
   const limit = maxTokens * CHARS_PER_TOKEN;
   if (text.length <= limit) return text;
   const cut = text.lastIndexOf("\n", limit);
-  const kept = text.slice(0, cut > 0 ? cut : limit);
+  const kept = cut > 0 ? text.slice(0, cut) : cutText(text, limit);
   const left = text.slice(kept.length).split("\n").filter((l) => l.trim()).length;
   // A code fence the cut left open is closed before the marker, with a run as long as its opener's; a JSON
   // document is no document any more, and says so.

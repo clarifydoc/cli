@@ -647,7 +647,7 @@ class ProgressReporter {
     this.mark(message);
     this.emitStage(message);
     if (this.verbose) {
-      console.log(message);
+      console.log(visibleText(message));
     } else if (!this.quiet) {
       this.writeStatus(message);
     }
@@ -665,20 +665,20 @@ class ProgressReporter {
 
   /** Log a detail line (only shown in verbose mode). */
   detail(message: string): void {
-    if (this.verbose) console.log(message);
+    if (this.verbose) console.log(visibleName(message));
   }
 
   /** A line the user should see however the run is shown: to stderr, unless progress is machine-read. */
   warn(message: string): void {
     if (this.quiet) return;
     this.clear();
-    console.warn(message);
+    console.warn(visibleText(message));
   }
 
   /** Print a final line that stays visible. */
   finalize(message: string): void {
     this.clear();
-    console.log(message);
+    console.log(visibleText(message));
   }
 
   /** Clear the in-place status line (non-verbose only). */
@@ -691,7 +691,8 @@ class ProgressReporter {
   }
 
   private writeStatus(message: string): void {
-    const line = message.length > 79 ? message.slice(0, 76) + "..." : message;
+    const shown = visibleName(message);
+    const line = shown.length > 79 ? cutText(shown, 76) + "..." : shown;
     const padding = Math.max(0, this.lastLine.length - line.length);
     process.stdout.write("\r" + line + " ".repeat(padding));
     this.active = true;
@@ -2942,7 +2943,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   progress.step("Writing project summary...");
   // A file whose JSON could not be written stays out of the manifest, so the next run analyzes it again.
   for (const { key, error } of await outputWritten) {
-    console.error(`  Error writing the analysis of ${key}: ${error}`);
+    console.error(`  Error writing the analysis of ${visibleName(key)}: ${visibleText(String(error))}`);
     delete newManifestEntries[key];
   }
   // Last: every pass above matched a symbol to its declaration by name. From here a nested or function-local
@@ -4592,6 +4593,7 @@ import { importSarif } from "./sarif-import.js";
 import { assessCoverage } from "./coverage.js";
 import { applyExtractPatterns } from "./config-patterns.js";
 import { hasMarker } from "./markers.js";
+import { cutText, visibleName, visibleText } from "./visible-text.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
 /**

@@ -246,6 +246,7 @@ export function buildMcpServer(config: McpServerConfig = {}): BuiltMcpServer {
     // Every answer says when the analysis no longer describes the source —
     // except the two that are about exactly that.
     annotate: async (tool) => (tool === "clarifydoc_status" || tool === "clarifydoc_analyze" ? null : banner()),
+    brokenNames: () => store.brokenNames(),
     revision: async () => ((await store.exists()) ? revisionOf((await store.load()).summary.analyzedAt) : null),
   });
 

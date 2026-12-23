@@ -37,6 +37,7 @@ import { featureEnabled } from "./feature-flags.js";
 import type { CallInfo, ClassInfo, FunctionInfo, ImportInfo, RouteFact } from "../types/analysis.js";
 import { isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
 import { restoreTypedReceiverCalls } from "./typed-receivers.js";
+import { visibleName, visibleText } from "./visible-text.js";
 import {
   createEmptyAnalysis,
   type FileAnalysis,
@@ -469,7 +470,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const generated = isGeneratedSource(rawSource);
     if (generated && rawSource.length > GENERATED_MAX_CHARS) {
       const skip = `generated, ${(rawSource.length / 1e6).toFixed(1)} MB`;
-      if (verbose) console.log(`    Skipping ${file.relativePath}: ${skip}`);
+      if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${skip}`);
       // Its head still names what it loads: read as a file of its own, never stored.
       const head = await analyzeFileOutcome({ ...task, sourceHead: GENERATED_HEAD_CHARS, sourceText: rawSource.slice(0, GENERATED_HEAD_CHARS + 1), deferWrite: true, reportSkips: false });
       const imports = head && "analysis" in head ? [...new Set(head.analysis.imports.map((i) => i.source))] : [];
@@ -502,7 +503,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       // the files that aren't its format instead of emitting empty analyses.
       const pre = await preprocessFile(file.language, rawSource, file.relativePath, { absolutePath: file.absolutePath, projectRoot: task.projectRoot });
       if (pre && "skip" in pre) {
-        if (verbose) console.log(`    Skipping ${file.relativePath}: ${pre.skip}`);
+        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${pre.skip}`);
         return task.reportSkips ? { skipped: pre.skip } : null;
       }
       const regexSource = pre?.sourceText ?? rawSource;
@@ -564,7 +565,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const pre = filePlugin?.preprocess?.(rawSource, file.relativePath, { absolutePath: file.absolutePath, projectRoot: task.projectRoot });
     if (pre) {
       if ("skip" in pre) {
-        if (verbose) console.log(`    Skipping ${file.relativePath}: ${pre.skip}`);
+        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${pre.skip}`);
         return task.reportSkips ? { skipped: pre.skip } : null;
       }
       sourceText = pre.sourceText;
@@ -590,7 +591,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       // analysis, because the result is otherwise indistinguishable from a
       // first-class regex language — and the realistic trigger is a grammar
       // that failed to load, which degrades EVERY file of that language at once.
-      if (verbose) console.log(`    Parse failed for ${file.relativePath}, using regex fallback`);
+      if (verbose) console.log(`    Parse failed for ${visibleName(file.relativePath)}, using regex fallback`);
       const { extractWithRegex } = await import("./regex-extractor.js");
       const analysis = extractWithRegex(rawSource, file.relativePath, file.language);
       restoreTypedReceiverCalls(analysis, pluginFor(analysis.language)?.caseInsensitiveNames === true);
@@ -1031,10 +1032,10 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     };
   } catch (err) {
     console.error(
-      `  Error analyzing ${file.relativePath}: ${(err as Error).message}`,
+      `  Error analyzing ${visibleName(file.relativePath)}: ${visibleName((err as Error).message)}`,
     );
     if (verbose) {
-      console.error((err as Error).stack);
+      console.error(visibleText((err as Error).stack ?? ""));
     }
     return null;
   }

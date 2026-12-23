@@ -21,6 +21,7 @@
  * `signature=` reads parameters and return types from the per-file JSON of the candidates only.
  */
 
+import { cutText } from "../core/visible-text.js";
 import { splitTokens } from "./search-rank.js";
 
 export interface BodyDoc {
@@ -164,7 +165,7 @@ export class BodyIndex {
           bestCount = count;
         }
       }
-      hits.push({ doc, score, best: { n: best.n, text: best.text.trim().slice(0, 140) } });
+      hits.push({ doc, score, best: { n: best.n, text: cutText(best.text.trim(), 140) } });
     }
     hits.sort((a, b) => b.score - a.score || (a.doc.file < b.doc.file ? -1 : a.doc.file > b.doc.file ? 1 : a.doc.line - b.doc.line));
     return hits.slice(0, limit);

@@ -5,6 +5,7 @@ import { describeDrivers, describeGates } from "../../core/refactor-pressure.js"
 import { byOrdinal } from "../../core/ordinal.js";
 import { inlineRouteDefinitions } from "../../core/route-symbol.js";
 import { DEFAULT_BASE_PREFIXES } from "../../core/route-linker.js";
+import { visibleName, visibleNames } from "../../core/visible-text.js";
 import { asksAboutTests, normalize, rankCandidates, type Candidate, type RankedCandidate, type SearchKind } from "../search-rank.js";
 import { BodyIndex, thrownTypes, type BodyHit } from "../body-search.js";
 import { glob } from "../../core/glob.js";
@@ -1446,13 +1447,14 @@ async function proposedImpact(ctx: ToolContext, summary: Parameters<typeof impor
   const { checkPatch, renderPatchCheck } = await import("../../core/patch-check.js");
   const check = renderPatchCheck(await checkPatch(root, ctx.store.analysisDir, summary.symbolLinks ?? [], contents));
   return {
+    mentionGuards: true,
     text: joinLines([
       origin,
-      renderImpactMarkdown(impact),
+      renderImpactMarkdown(visibleNames(impact)),
       check ? `\n${check}` : "",
       "",
       "Nothing was written: this is the analysis's answer for the content you proposed.",
-      impact.unknownFiles.length ? `New to the analysis: ${cap(impact.unknownFiles, 10).shown.join(", ")}` : "",
+      impact.unknownFiles.length ? `New to the analysis: ${cap(impact.unknownFiles, 10).shown.map(visibleName).join(", ")}` : "",
     ]),
   };
 }
@@ -1558,9 +1560,10 @@ export function impactTool(ctx: ToolContext): McpTool {
       }
       const impact = computeImpactDiff(loaded.summary, changed, { baseLabel: label, ...(added ? { addedFiles: added } : {}), ...(renamed ? { renamedFiles: renamed } : {}), ...(notes ? { notes } : {}), ...(symbols ? { symbols } : {}) });
       return {
+        mentionGuards: true,
         text: joinLines([
           origin,
-          renderImpactMarkdown(impact),
+          renderImpactMarkdown(visibleNames(impact)),
           "",
           facts([
             // Absolute first: an agent compares it with a commit time; "3 h ago" goes stale in its context.
@@ -1568,7 +1571,7 @@ export function impactTool(ctx: ToolContext): McpTool {
             ["unknown to the analysis", impact.unknownFiles.length],
           ]),
           impact.unknownFiles.length
-            ? `Not in the analysis (new or unanalyzed): ${cap(impact.unknownFiles, 10).shown.join(", ")}` +
+            ? `Not in the analysis (new or unanalyzed): ${cap(impact.unknownFiles, 10).shown.map(visibleName).join(", ")}` +
               (impact.unknownFiles.length > 10 ? ` … +${impact.unknownFiles.length - 10}` : "") +
               " — run clarifydoc_analyze to include them."
             : "",

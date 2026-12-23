@@ -3,8 +3,16 @@ import { enableFeatures, KNOWN_FEATURES } from "./core/feature-flags.js";
 import { TOOL_VERSION } from "./core/version.js";
 import { resolve, relative, join, basename, dirname } from "path";
 import { existsSync } from "fs";
+import { visibleJson, visibleName, visibleNames, visibleText } from "./core/visible-text.js";
 // The analyzer, the git readers and the control-flow modules are imported inside the commands that use them: `--version`,
 // `hook` and `mcp` must not load the extractors or the tree-sitter runtime (`cli-startup.test.ts` checks it).
+
+/** Prints a row about the analysis on one line: code in it written over several lines as one, a name with its break shown. */
+async function rowPrinter(summary: import("./types/analysis.js").ProjectAnalysis): Promise<(row: string) => string> {
+  const { brokenNames, joinBrokenNames } = await import("./mcp/broken-names.js");
+  const names = brokenNames(summary, summary.files ?? []);
+  return (row) => visibleName(joinBrokenNames(row, names));
+}
 
 /** All of stdin, as UTF-8 text. */
 async function readStdin(): Promise<string> {
@@ -99,13 +107,13 @@ program
         ...(options.historySecrets ? { historySecrets: true } : {}),
         osv: options.osv,
         stableOutput: options.stableOutput,
-        ...(progressJson ? { onProgress: (e: object) => process.stderr.write(JSON.stringify(e) + "\n") } : {}),
+        ...(progressJson ? { onProgress: (e: object) => process.stderr.write(visibleJson(e) + "\n") } : {}),
       });
 
       if (options.dryRun) {
         console.log(`Would analyze ${result.fileCount} files:`);
         for (const f of result.files) {
-          console.log(`  ${f}`);
+          console.log(`  ${visibleName(f)}`);
         }
       } else {
         console.log(
@@ -203,7 +211,7 @@ program
         if (failed > 0) process.exitCode = 2;
       }
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exit(1);
     }
   });
@@ -249,7 +257,7 @@ program
       console.log(`  Time:    ${(result.elapsedMs / 1000).toFixed(1)}s`);
       console.log(`  Output:  ${result.outputPath}`);
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exit(1);
     }
   });
@@ -271,7 +279,7 @@ program
       });
       console.log(`Report generated: ${reportPath}`);
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exit(1);
     }
   });
@@ -349,13 +357,13 @@ program
       if (options.brief) {
         const { reviewPriorities, renderImpactBrief } = await import("./core/impact-diff.js");
         const priorities = reviewPriorities(summary, impact);
-        if (options.json) console.log(JSON.stringify({ ...impact, priorities }, null, 2));
-        else console.log(renderImpactBrief(impact, priorities, options.md));
-      } else if (options.json) console.log(JSON.stringify(surface ? { ...impact, surface } : impact, null, 2));
-      else if (options.md) console.log(renderImpactMarkdown(impact) + (surface ? `\n${sd!.renderSurfaceMarkdown(surface, { base: "baseline", head: "working tree" })}` : ""));
-      else console.log(renderImpactText(impact) + (surface ? `\n${sd!.renderSurfaceText(surface)}` : ""));
+        if (options.json) console.log(visibleJson({ ...impact, priorities }, 2));
+        else console.log(renderImpactBrief(visibleNames(impact), visibleNames(priorities), options.md));
+      } else if (options.json) console.log(visibleJson(surface ? { ...impact, surface } : impact, 2));
+      else if (options.md) console.log(renderImpactMarkdown(visibleNames(impact)) + (surface ? `\n${sd!.renderSurfaceMarkdown(visibleNames(surface), { base: "baseline", head: "working tree" })}` : ""));
+      else console.log(renderImpactText(visibleNames(impact)) + (surface ? `\n${sd!.renderSurfaceText(visibleNames(surface))}` : ""));
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exit(1);
     }
   });
@@ -408,14 +416,14 @@ program
           process.exitCode = 1;
           return;
         }
-        console.log(text);
+        console.log(visibleText(text));
         return;
       }
       const results = checkCaretAssertions(summary, files);
       const bad = formatCaretFailures(results);
-      if (opts.json) console.log(JSON.stringify({ results: results.map((r) => ({ file: r.assertion.file, line: r.assertion.commentLine, kind: r.assertion.kind, text: r.assertion.text, status: r.status, message: r.message, found: r.found })) }, null, 2));
+      if (opts.json) console.log(visibleJson({ results: results.map((r) => ({ file: r.assertion.file, line: r.assertion.commentLine, kind: r.assertion.kind, text: r.assertion.text, status: r.status, message: r.message, found: r.found })) }, 2));
       else {
-        for (const line of bad) console.log(line);
+        for (const line of bad) console.log(visibleText(line));
         console.log(results.length === 0 ? "No caret assertions found." : `${results.length - bad.length} of ${results.length} caret assertion(s) passed.`);
       }
       if (bad.length > 0) process.exitCode = 1;
@@ -423,9 +431,10 @@ program
     }
     const findings = lintAnalysis(summary, await loadFileAnalyses(dir, summary.files ?? []));
     if (opts.json) {
-      console.log(JSON.stringify({ findings, byRule: countByRule(findings) }, null, 2));
+      console.log(visibleJson({ findings, byRule: countByRule(findings) }, 2));
     } else {
-      for (const f of findings) console.log(`${f.rule}  ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}  ` : ""}${f.message}`);
+      const onOneLine = await rowPrinter(summary);
+      for (const f of findings) console.log(onOneLine(`${f.rule}  ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}  ` : ""}${f.message}`));
       console.log(findings.length === 0 ? "No contradictions found." : `${findings.length} finding(s): ${Object.entries(countByRule(findings)).map(([r, n]) => `${r} ${n}`).join(", ")}`);
     }
     if (findings.length > 0) process.exitCode = 1;
@@ -453,21 +462,21 @@ program
 
     const detected = await detectProject(path);
     if (opts.json) {
-      console.log(JSON.stringify(detected, null, 2));
+      console.log(visibleJson(detected, 2));
       return;
     }
 
     const { frameworks } = detected;
     console.log("Project info:");
     console.log(`  Root: ${detected.root}`);
-    console.log(`  File extensions: ${detected.fileExtensions.join(", ")}`);
+    console.log(`  File extensions: ${visibleName(detected.fileExtensions.join(", "))}`);
 
     if (frameworks.length === 0) {
       console.log("  No frameworks detected.");
     } else {
       console.log("  Detected frameworks:");
       for (const fw of frameworks) {
-        console.log(`    - ${fw.name} (${fw.detectedVia})`);
+        console.log(`    - ${visibleName(`${fw.name} (${fw.detectedVia})`)}`);
       }
     }
   });
@@ -526,7 +535,7 @@ program
         if (result.available.length === 0) return;
         console.error("Functions in this file:");
         for (const fn of result.available) {
-          console.error(`  ${fn.functionName}  (lines ${fn.line}-${fn.endLine}, complexity ${fn.complexity})`);
+          console.error(`  ${visibleName(fn.functionName)}  (lines ${fn.line}-${fn.endLine}, complexity ${fn.complexity})`);
         }
       };
 
@@ -554,21 +563,21 @@ program
         const { readFile } = await import("fs/promises");
         const slice = backwardSlice(cfg, (source ?? (await readFile(target, "utf-8"))).split(/\r?\n/), sliceLine);
         if (!slice) {
-          console.error(`No statement of ${cfg.functionName} covers line ${sliceLine}.`);
+          console.error(`No statement of ${visibleName(cfg.functionName)} covers line ${sliceLine}.`);
           process.exitCode = 1;
           return;
         }
         if (options.format === "json") {
-          console.log(JSON.stringify({ filePath: result.filePath, functionName: cfg.functionName, approximate: cfg.approximate === true, ...slice }, null, 2));
+          console.log(visibleJson({ filePath: result.filePath, functionName: cfg.functionName, approximate: cfg.approximate === true, ...slice }, 2));
           return;
         }
-        console.log(`Backward slice of ${cfg.functionName} at line ${sliceLine}${slice.variables.length ? ` — values: ${slice.variables.join(", ")}` : ""}${cfg.approximate ? " (approximate graph)" : ""}`);
+        console.log(visibleName(`Backward slice of ${cfg.functionName} at line ${sliceLine}${slice.variables.length ? ` — values: ${slice.variables.join(", ")}` : ""}${cfg.approximate ? " (approximate graph)" : ""}`));
         const width = String(Math.max(...slice.statements.map((s) => s.line), 1)).length;
         for (const s of slice.statements) {
           const first = s.text.split("\n")[0]!;
-          console.log(`  ${String(s.line).padStart(width)}  ${first}${s.text.includes("\n") ? " …" : ""}  (${s.why})`);
+          console.log(`  ${String(s.line).padStart(width)}  ${visibleText(first)}${s.text.includes("\n") ? " …" : ""}  (${visibleName(s.why)})`);
         }
-        if (slice.fromOutside.length) console.log(`From parameters or the enclosing scope: ${slice.fromOutside.join(", ")}`);
+        if (slice.fromOutside.length) console.log(`From parameters or the enclosing scope: ${visibleName(slice.fromOutside.join(", "))}`);
         return;
       }
 
@@ -590,7 +599,7 @@ program
       // has no room for.
       if (options.format === "json") {
         console.log(
-          JSON.stringify(
+          visibleJson(
             {
               filePath: result.filePath,
               language: result.language,
@@ -599,7 +608,6 @@ program
                 return { cfg, mermaid: diagram.text, note: diagram.note };
               }),
             },
-            null,
             2,
           ),
         );
@@ -607,11 +615,11 @@ program
       }
       for (const cfg of result.cfgs) {
         if (options.format === "markdown") {
-          console.log(toMarkdown(cfg));
+          console.log(visibleText(toMarkdown(cfg)));
           continue;
         }
         const diagram = toMermaidFlowchart(cfg, { classDefs: options.styled });
-        console.log(diagram.text);
+        console.log(visibleText(diagram.text));
         // The note goes to stderr so `clarifydoc cfg … > flow.mmd` stays valid
         // Mermaid while the caveats still reach a human at a terminal.
         if (diagram.note) console.error(`note: ${diagram.note}.`);
@@ -688,7 +696,7 @@ program
           console.log(`Every flow matches ${options.check} (${Object.keys(current.flows).length} routes).`);
           return;
         }
-        process.stdout.write(changed.join(""));
+        process.stdout.write(visibleText(changed.join("")));
         process.exitCode = 1;
         return;
       }
@@ -710,16 +718,16 @@ program
           const old = seedIn(baseSummary, options.route ? seed.title : undefined, seed.file);
           before = sequenceTree(baseSummary, old, base);
         } catch (err) {
-          process.stdout.write(`${seed.title}: not in the base analysis (${(err as Error).message.split("\n")[0]}) — the whole flow is new.\n`);
+          process.stdout.write(`${visibleName(`${seed.title}: not in the base analysis (${(err as Error).message.split("\n")[0]}) — the whole flow is new.`)}\n`);
           return;
         }
-        process.stdout.write(renderSequenceDiff(seed.title, diffSequences(before, head)));
+        process.stdout.write(visibleText(renderSequenceDiff(visibleName(seed.title), diffSequences(before, head))));
         return;
       }
       const rows = sequenceRows(summary);
-      process.stdout.write(buildSequence(summary, seed, await withFrames(seed, rows), rows));
+      process.stdout.write(visibleText(buildSequence(summary, seed, await withFrames(seed, rows), rows)));
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exitCode = 1;
     }
   });
@@ -734,7 +742,7 @@ program
   .option("--out-dir <dir>", "Write the files here (default: print one format to stdout, or write several to the current directory)")
   .option("--list", "List the formats", false)
   .action(async (path: string, options) => {
-    const { EXPORT_BUNDLES, EXPORT_FORMATS, findExportBundle, renderExport } = await import("./export/index.js");
+    const { EXPORT_BUNDLES, EXPORT_FORMATS, findExportBundle, renderExport, visibleExport } = await import("./export/index.js");
     if (options.list) {
       for (const f of EXPORT_FORMATS) console.log(`${f.name.padEnd(22)} ${f.description}`);
       for (const b of EXPORT_BUNDLES) console.log(`${`${b.name}/`.padEnd(22)} ${b.description}`);
@@ -753,7 +761,7 @@ program
       }
       const names: string[] = options.format ?? ["ARCHITECTURE.md", "DATA-MODEL.md", "FLOWS.md"];
       if (names.length === 1 && !options.outDir && !findExportBundle(names[0]!)) {
-        process.stdout.write(renderExport(names[0]!, summary));
+        process.stdout.write(visibleExport(names[0]!, renderExport(names[0]!, summary)));
         return;
       }
       const { mkdir, writeFile } = await import("fs/promises");
@@ -776,7 +784,7 @@ program
         console.log(`wrote ${file}`);
       }
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exitCode = 1;
     }
   });
@@ -824,7 +832,7 @@ rulesCommand
       const graph = summary.componentGraph ?? {};
       const drafted = ri.initialRules(graph, options.depth);
       const { added, kept } = ri.mergeRules(existing, drafted.rules);
-      console.log(`${drafted.units} folder(s) at depth ${options.depth}, ${drafted.edges} dependency edge(s), ${drafted.cycles.length} cycle group(s)${drafted.cycles.map((c) => `\n  cycle: ${c.join(", ")}`).join("")}`);
+      console.log(`${drafted.units} folder(s) at depth ${options.depth}, ${drafted.edges} dependency edge(s), ${drafted.cycles.length} cycle group(s)${drafted.cycles.map((c) => `\n  cycle: ${visibleName(c.join(", "))}`).join("")}`);
       if (kept.length) console.log(`Kept as the config has them (same name): ${kept.length} rule(s)`);
       const baselineFile = resolve(options.baselineFile ?? join(projectRoot, ".clarifydoc", "baseline.sarif"));
       if (added.length === 0) {
@@ -833,7 +841,7 @@ rulesCommand
         console.log(`\n${configPath} — rules to add (${added.length}):`);
         for (const r of added) {
           const { description: _d, ...shown } = r;
-          console.log(JSON.stringify(shown, null, 2).split("\n").map((l) => `+ ${l}`).join("\n"));
+          console.log(visibleJson(shown, 2).split("\n").map((l) => `+ ${l}`).join("\n"));
         }
       }
       // The baseline covers every drafted rule (kept ones too), so --write again rebuilds a lost baseline.
@@ -856,7 +864,7 @@ rulesCommand
       }
       console.log(`Wrote ${added.length ? `${configPath} and ` : ""}${baselineFile}.\nGate with: clarifydoc analyze ${path} --sarif out.sarif --baseline ${baselineFile} --fail-on import-rule`);
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exitCode = 1;
     }
   });
@@ -882,6 +890,7 @@ program
         throw new Error(`No analysis found at ${analysisDir}.\nRun first: clarifydoc analyze ${path} -o ${options.output}`);
       }
       const facts = factsOf(summary);
+      const onOneLine = await rowPrinter(summary);
       if (options.check) {
         const text = options.check === "-" ? await readStdin() : await (await import("fs/promises")).readFile(resolve(options.check), "utf8");
         const cited = checkCitations(text, facts);
@@ -890,17 +899,17 @@ program
           return;
         }
         const missing = cited.filter((c) => !c.fact);
-        for (const c of cited) console.log(c.fact ? `  ${c.id}  ${c.fact.text}${c.fact.file ? ` (${c.fact.file}${c.fact.line ? `:${c.fact.line}` : ""})` : ""}` : `✗ ${c.id}  (line ${c.line}) — no such fact in this analysis`);
+        for (const c of cited) console.log(onOneLine(c.fact ? `  ${c.id}  ${c.fact.text}${c.fact.file ? ` (${c.fact.file}${c.fact.line ? `:${c.fact.line}` : ""})` : ""}` : `✗ ${c.id}  (line ${c.line}) — no such fact in this analysis`));
         console.log(missing.length ? `${missing.length} of ${cited.length} cited facts are not in the analysis.` : `All ${cited.length} cited facts are in the analysis.`);
         if (missing.length) process.exitCode = 1;
         return;
       }
       for (const f of facts.values()) {
         if (options.kind && f.kind !== options.kind) continue;
-        console.log(`${f.id}  ${f.text}${f.file ? `  (${f.file}${f.line ? `:${f.line}` : ""})` : ""}`);
+        console.log(onOneLine(`${f.id}  ${f.text}${f.file ? `  (${f.file}${f.line ? `:${f.line}` : ""})` : ""}`));
       }
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exitCode = 1;
     }
   });
@@ -1062,13 +1071,13 @@ program
         pair = [await loadAnalysisAt(base, options.output), await loadAnalysisAt(head, options.output)];
       }
       const d = diffSurface(...pair);
-      if (options.json) console.log(JSON.stringify(d, null, 2));
-      else if (options.md) process.stdout.write(renderSurfaceMarkdown(d, { base: baseLabel, head: headLabel }));
-      else process.stdout.write(renderSurfaceText(d));
+      if (options.json) console.log(visibleJson(d, 2));
+      else if (options.md) process.stdout.write(renderSurfaceMarkdown(visibleNames(d), { base: baseLabel, head: headLabel }));
+      else process.stdout.write(renderSurfaceText(visibleNames(d)));
       if (options.failOn === "breaking" && d.counts.breaking > 0) process.exitCode = 2;
       if (options.failOn === "risky" && d.counts.breaking + d.counts.risky > 0) process.exitCode = 2;
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exitCode = 1;
     }
   });
@@ -1117,7 +1126,7 @@ program
       out(r.text.endsWith("\n") ? r.text : r.text + "\n");
       if (r.isError) process.exitCode = 1;
     } catch (err) {
-      console.error("Error:", (err as Error).message);
+      console.error("Error:", visibleText((err as Error).message));
       process.exitCode = 1;
     }
   });

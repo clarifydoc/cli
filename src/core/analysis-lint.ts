@@ -264,15 +264,16 @@ export function countByRule(findings: readonly LintFinding[]): Record<string, nu
 
 /** The per-file analyses an output directory holds (`<dir>/<path>.json`), for the rules that need a file's functions. */
 export async function loadFileAnalyses(dir: string, paths: readonly string[]): Promise<Map<string, FileAnalysis>> {
-  const out = new Map<string, FileAnalysis>();
-  await Promise.all(
-    paths.map(async (p) => {
+  const read = await Promise.all(
+    paths.map(async (p): Promise<[string, FileAnalysis][]> => {
       try {
-        out.set(p, JSON.parse(await readFile(join(dir, `${p}.json`), "utf-8")) as FileAnalysis);
+        return [[p, JSON.parse(await readFile(join(dir, `${p}.json`), "utf-8")) as FileAnalysis]];
       } catch {
         // Not written (an incremental run keeps its cache elsewhere): the file-level rules skip it.
+        return [];
       }
     }),
   );
-  return out;
+  // In the order asked for, not the order the reads finished in: the findings are listed by it.
+  return new Map(read.flat());
 }

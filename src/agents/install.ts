@@ -6,6 +6,7 @@ import { AGENT_GUIDANCE } from "../mcp/guidance.js";
 import { execGitSync, LOCAL_GIT_VARIABLES } from "../core/git-safe.js";
 import { atomicWriteSync } from "../core/atomic-write.js";
 import { TOOL_VERSION } from "../core/version.js";
+import { visibleName } from "../core/visible-text.js";
 import { parseJsonc, upsertJsoncMember } from "./jsonc.js";
 import { HOOK_EVENTS } from "./hooks.js";
 
@@ -826,17 +827,17 @@ export function projectFacts(summary: {
   const commands = (summary.projectCommands ?? []).filter((c) => c.kind === "build" || c.kind === "test");
   const roots = [...new Set(commands.map((c) => c.root))].sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, 4);
   for (const root of roots) {
-    const here = commands.filter((c) => c.root === root).map((c) => `${c.kind}: \`${c.command}\``);
-    out.push(`${root ? `In \`${root}/\`` : "At the root"} — ${here.join(", ")}.`);
+    const here = commands.filter((c) => c.root === root).map((c) => `${c.kind}: \`${visibleName(c.command)}\``);
+    out.push(`${root ? `In \`${visibleName(root)}/\`` : "At the root"} — ${here.join(", ")}.`);
   }
-  const hubs = (summary.godNodes ?? []).slice(0, 5).map((g) => `\`${g.file}\``);
+  const hubs = (summary.godNodes ?? []).slice(0, 5).map((g) => `\`${visibleName(g.file)}\``);
   if (hubs.length) out.push(`Hub files — a change there travels far, check \`clarifydoc_blast_radius\` first: ${hubs.join(", ")}.`);
   // Fixed again and again (the risk verdict's fix_prone rule): read their history before changing them.
   const fixProne = (summary.fileChurn ?? [])
     .filter((f) => (f.fixes ?? 0) >= 3 && (f.fixes ?? 0) / Math.max(1, f.commits) >= 0.3)
     .sort((a, b) => (b.fixes ?? 0) - (a.fixes ?? 0) || a.file.localeCompare(b.file))
     .slice(0, 5);
-  if (fixProne.length) out.push(`Fixed again and again — what broke there before may break again: ${fixProne.map((f) => `\`${f.file}\` (${f.fixes} fixes)`).join(", ")}.`);
+  if (fixProne.length) out.push(`Fixed again and again — what broke there before may break again: ${fixProne.map((f) => `\`${visibleName(f.file)}\` (${f.fixes} fixes)`).join(", ")}.`);
   const missed = (summary.apiRouteLinkStats?.unmatched ?? 0) + (summary.apiRouteLinkStats?.refused?.methodMismatch ?? 0);
   if (missed) out.push(`${missed} API call(s) reach no route — \`clarifydoc_routes gaps=true\` lists them.`);
   if (summary.contractFindings?.length) out.push(`${summary.contractFindings.length} request body/route disagreement(s) — in \`clarifydoc_routes gaps=true\`.`);

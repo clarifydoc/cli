@@ -14,6 +14,7 @@ import { symbolAnswersTo } from "../../core/owner-paths.js";
 import { ownerIndex } from "../../core/owner-paths.js";
 import { readFile } from "fs/promises";
 import { join } from "path";
+import { cutText } from "../../core/visible-text.js";
 import type { McpTool } from "../protocol.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, PropertyInfo, SymbolLink } from "../../types/analysis.js";
 import { symbolKey } from "../store.js";
@@ -211,7 +212,7 @@ export function extractTool(ctx: ToolContext): McpTool {
       const linesOf = async (f: string): Promise<string[] | null> => {
         if (!sources.has(f)) {
           try {
-            sources.set(f, (await readFile(join(ctx.store.projectRoot, f), "utf-8")).split(/\r?\n/));
+            sources.set(f, (await readFile(join(ctx.store.projectRoot, f), "utf-8")).replace(/^\uFEFF/, "").split(/\r?\n/));
           } catch {
             sources.set(f, null);
           }
@@ -291,7 +292,7 @@ export function extractTool(ctx: ToolContext): McpTool {
         blocks.push(
           `## ${span.symbol}() — ${span.file}:${from}-${span.endLine}${span.depth ? ` (hop ${span.depth})` : ""}${how}`,
           ...(unverified ? ["⚠ Lines unverified: the file changed since the analysis and no definition of this name is in it now."] : []),
-          fenced(span.depth === 0 && tokens > maxTokens ? `${body.slice(0, maxTokens * CHARS_PER_TOKEN)}\n… (cut at the budget)` : body),
+          fenced(span.depth === 0 && tokens > maxTokens ? `${cutText(body, maxTokens * CHARS_PER_TOKEN)}\n… (cut at the budget)` : body),
           "",
         );
       }
@@ -406,5 +407,5 @@ function declarationText(lines: string[], line: number): string | null {
   }
   if (cut >= 0) text = text.slice(0, cut);
   text = text.replace(/\s+/g, " ").trim();
-  return text.length > MAX_SIGNATURE_CHARS ? `${text.slice(0, MAX_SIGNATURE_CHARS)}…` : text;
+  return text.length > MAX_SIGNATURE_CHARS ? `${cutText(text, MAX_SIGNATURE_CHARS)}…` : text;
 }
