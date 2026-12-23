@@ -6236,6 +6236,8 @@ interface LinkMemos {
   scopedName?: Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>;
   /** A file's classes of each name with their methods by name (the first of a method name wins), for `findEnclosingCallable`. */
   classMethodsByName?: Map<string, Map<string, Map<string, FunctionRow>>>;
+  /** `typePartsOf` results, by part. */
+  typePartsOf?: Map<ClassInfo, ClassInfo[]>;
   /** A file's class declarations by name, every part in declaration order (`classPartsNamed`). */
   classParts?: Map<string, Map<string, ClassInfo[]>>;
   /** Per type name, the declarations the project's files write, their parts not counted (`declarationSeen`). */
@@ -8599,6 +8601,15 @@ function memberClassOf(ctx: LinkContext, file: string, def: SymbolDef): string |
   return null;
 }
 
+/** `memberClassOf` over every part of a type: `classAt` keeps the last (an extension below the class), and the method may stand in another. */
+function memberPartOf(ctx: LinkContext, file: string, def: SymbolDef): string | null {
+  const owner = memberClassOf(ctx, file, def);
+  if (owner !== null) return owner;
+  const name = def.name.slice(0, Math.max(0, def.name.lastIndexOf(".")));
+  const parts = classPartsNamed(ctx, file).get(name);
+  return parts?.some(isTypePart) && parts.some((c) => c.methods.some((m) => m.line === def.line)) ? name : null;
+}
+
 /** The names a written supertype ends a path with: `Desk` in `views.Desk`, `Trained` and `Club` in `Trained(Club)`. */
 const NAMED_IN_BASE = /[\p{L}_$][\p{L}\p{N}_$]*(?![\p{L}\p{N}_$]|\s*(?:\.|::))/gu;
 
@@ -8854,31 +8865,32 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const cls = ctx.classAt.get(key);
-  const nested = cls?.extends ? classByPath(ctx, cls.extends, classFile, className) : undefined;
+  const written = statedBase(ctx, className, classFile);
+  const nested = written ? classByPath(ctx, written, classFile, className) : undefined;
   if (nested !== undefined) {
     const base = nested && { parentClass: nested.typeName, parentFile: nested.typeFile };
     cache.set(key, base);
     return base;
   }
   // `Base<T>` / `Base[T]` names the class `Base`.
-  const parent = cls?.extends ? bareClassName(cls.extends) : "";
+  const parent = written ? bareClassName(written) : "";
   const located = parent && parent !== className
     ? locateClass(ctx, parent, classFile, ctx.projectOf.get(classFile) ?? "root") ?? onlyConcrete(ctx, parent, cls?.kind === "interface", classFile)
     : null;
-  const parentFile = located && cls?.extends && !qualifierFits(ctx, cls.extends, located) ? null : located;
+  const parentFile = located && written && !qualifierFits(ctx, written, located) ? null : located;
   // A base the file declares in several functions (`home() { class Ground … }`, `away() { class Ground … }`): the one
   // the class's own scope sees, by its twin key. That declaration rebinds the name over an import of it; a class of the
   // base's own name that sees no earlier one has no base in the file (never itself).
   let parentClass = parent;
   let baseFile = parentFile;
   const analysis = cls && parent ? ctx.analysisAt.get(classFile) : undefined;
-  if (analysis && cls?.extends && twinClassNames(analysis.classes)?.has(parent)) {
+  if (analysis && cls && written && twinClassNames(analysis.classes)?.has(parent)) {
     // Only a base written bare is looked up by scope. One written through a class of the file (`Outer.Ground`) is the
     // namesake that class's lines hold. One written through anything else (a module: `league.Ground`) is never a class
     // a function holds: the module a namespace import binds to the qualifier, where that file declares the name (its
     // module-level one); else, where the file has no other class of the name and no import binds the qualifier, the one
     // other file's that declares it.
-    const path = cls.extends.replace(/[<[(].*$/s, "").trim().split(/\.|::|\\/);
+    const path = written.replace(/[<[(].*$/s, "").trim().split(/\.|::|\\/);
     const owner = path.length > 1 ? path[path.length - 2]! : undefined;
     // Through a class only where the whole qualifier is the file's own (`Outer.Club`; `league.Outer.Club` is the module's).
     const throughClass = owner !== undefined && analysis.classes.some((c) => c.name === path[0]);
@@ -11162,13 +11174,26 @@ function declarationOfPart(ctx: LinkContext, analysis: FileAnalysis, call: CallI
   }
   const near = declarationIn(ctx, partFile, part.name);
   if (near) return { ...near, stated: true };
-  const paired = part.methods.find((m) => m.pairedWith)?.pairedWith?.file;
-  const header = paired ? declarationIn(ctx, paired, part.name) : null;
+  const header = pairedDeclaration(ctx, part);
   if (header) return { ...header, stated: true };
-  if (!importsShareScope(ctx.languageOf.get(partFile))) return importedDeclaration(ctx, partFile, part.name);
-  // A definition stands in the namespace of its class or in one around it; a namespace the reading missed excludes nothing.
+  return importsShareScope(ctx.languageOf.get(partFile)) ? includedDeclaration(ctx, part, partFile) : importedDeclaration(ctx, partFile, part.name);
+}
+
+/** The declaration in the header a definition of the `part` pairs with (`FunctionInfo.pairedWith`). */
+function pairedDeclaration(ctx: LinkContext, part: ClassInfo): PartDeclaration | null {
+  const paired = part.methods.find((m) => m.pairedWith)?.pairedWith?.file;
+  return paired ? declarationIn(ctx, paired, part.name) : null;
+}
+
+/** Whether `part` can add to `decl` by its namespace: that of the class or one around it; a namespace the reading missed excludes nothing. */
+function namespaceHolds(part: ClassInfo, decl: ClassInfo): boolean {
+  return !part.namespace || !decl.namespace || decl.namespace === part.namespace || decl.namespace.startsWith(`${part.namespace}::`);
+}
+
+/** The one declaration a `part` in `partFile` adds to among the files that one includes, transitively. */
+function includedDeclaration(ctx: LinkContext, part: ClassInfo, partFile: string): PartDeclaration | null {
   const included = (ctx.classFiles.get(part.name) ?? []).flatMap((f) => (f !== partFile && includeClosure(ctx, partFile).has(f) && declarationIn(ctx, f, part.name)) || [])
-    .filter((d) => !part.namespace || !d.cls.namespace || d.cls.namespace === part.namespace || d.cls.namespace.startsWith(`${part.namespace}::`));
+    .filter((d) => namespaceHolds(part, d.cls));
   const bodies = included.filter((d) => d.cls.methods.length > 0 || d.cls.properties.length > 0);
   return included.length === 1 ? included[0]! : bodies.length === 1 ? bodies[0]! : null;
 }
@@ -12429,6 +12454,10 @@ function resolveCallToDefinitionBody(
       const chain: Array<ClassInfo | undefined> = [cls];
       const named = (owner: string) => chain.some((c) => c && [c.extends, ...(c.implements ?? [])].some((t) => !!t && writtenTypeLeaf(t) === owner));
       let parentInfo = parentClassOf(ctx, clsKey, sourceFile);
+      // Past a type whose base another part states, a type declared beside a base is no member: the constructor lookup below
+      // names the initializer the call runs.
+      const partAt = (name: string, file: string): boolean => { const c = ctx.classAt.get(memberKey(file, name)); return !!c && isTypePart(c); };
+      let apart = partAt(clsKey, sourceFile);
       const visited = new Set<string>();
       while (parentInfo && !visited.has(memberKey(parentInfo.parentFile, parentInfo.parentClass))) {
         visited.add(memberKey(parentInfo.parentFile, parentInfo.parentClass));
@@ -12437,11 +12466,13 @@ function resolveCallToDefinitionBody(
           // The base's own member — never another class's of the base's file (`class Coach : Staff` beside
           // `class Scout { void Report() }`: `Report()` in Coach is no inherited call).
           // A base reached by its twin key answers by that key alone: the bare name is another namesake's too.
-          const bare = parentInfo.parentClass.includes("@L") ? undefined : memberSymbolIn(ctx, parentInfo.parentFile, leafName);
-          const bareOwner = bare ? memberClassOf(ctx, parentInfo.parentFile, bare) : null;
+          const beside = parentInfo.parentClass.includes("@L") ? undefined : memberSymbolIn(ctx, parentInfo.parentFile, leafName);
+          const bare = beside && apart && classPartsNamed(ctx, parentInfo.parentFile).get(beside.name)?.some((c) => c.line === beside.line) ? undefined : beside;
+          const bareOwner = bare ? memberPartOf(ctx, parentInfo.parentFile, bare) : null;
           chain.push(ctx.classAt.get(memberKey(parentInfo.parentFile, parentInfo.parentClass)));
           const foreign = bare && (bareOwner !== null ? bareOwner !== parentInfo.parentClass && !named(bareOwner) : nestedElsewhere(ctx, parentInfo.parentFile, bare));
-          const reached = foreign ? resolvedHere() : null;
+          // The class's own lookup starts at the class: what it declares itself is no answer to a call on `super`.
+          const reached = foreign && !(onSuper && bareOwner === cls.name) ? resolvedHere() : null;
           const parentDef = (bare && (!foreign || (reached?.file === parentInfo.parentFile && reached.symbol === bare.name)) ? bare : undefined)
             ?? symbolIn(ctx, parentInfo.parentFile, `${parentInfo.parentClass}.${leafName}`);
           if (parentDef) {
@@ -12457,6 +12488,7 @@ function resolveCallToDefinitionBody(
           }
         }
         // Walk further up the chain
+        apart ||= partAt(parentInfo.parentClass, parentInfo.parentFile);
         parentInfo = parentClassOf(ctx, parentInfo.parentClass, parentInfo.parentFile);
       }
     }
@@ -21949,14 +21981,50 @@ function fanoutOverloads(
   const placeholders = ifaceCls ? classTypeParameters(ifaceCls) : [];
   // Read only for a method that writes a type parameter of its interface as a parameter.
   const generic = placeholders.length > 0 && ifaceFn.params.some((p) => placeholders.includes(p.typeParameter ?? p.type?.trim().replace(/\?$/, "") ?? ""));
-  const fit = implementingOverloads(ifaceFn, placeholders, candidates, classTypeParameters(cls), typeKey, {
-    labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: cls.memberTypeAliases,
+  // The type's own `<…>` list stands on its declaration, its aliases on any part: `cls` may be an extension.
+  const whole = typePartsOf(ctx, cls, target.file);
+  const typeParams = classTypeParameters(whole.find((c) => !c.extension) ?? cls);
+  const fit = implementingOverloads(ifaceFn, placeholders, candidates, typeParams, typeKey, {
+    labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: memberAliasesOf(whole),
     ...(generic ? {
       typeArguments: typeArgumentsOver(ctx, cls, target.file, ifaceCls!, ifaceFile),
       elsewhere: otherParts(ctx, cls, target.file).flatMap((c) => c.methods.filter((m) => m.name === name)),
     } : {}),
   });
   return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
+}
+
+/**
+ * The declaration and the extensions of the type `cls` is a part of, in its file and the other files of its sub-project
+ * (`struct Brake { typealias Pad = Data }` here, `extension Brake: BrakeKit` there). A type another file keeps to itself
+ * (`private struct Brake`) is not it. Where a file sees what it includes, a part and the declaration its header states
+ * (`includedDeclaration`), never a namesake it does not include. `cls` alone where several declarations share the name:
+ * nothing says whose an extension is.
+ */
+function typePartsOf(ctx: LinkContext, cls: ClassInfo, file: string): ClassInfo[] {
+  const memo = (ctx.memos.typePartsOf ??= new Map());
+  let parts: ClassInfo[] | undefined = memo.get(cls);
+  if (!parts && importsShareScope(ctx.languageOf.get(file))) {
+    const declared = isTypePart(cls) ? declarationIn(ctx, file, cls.name) ?? pairedDeclaration(ctx, cls) ?? includedDeclaration(ctx, cls, file) : null;
+    memo.set(cls, (parts = declared ? [declared.cls, cls] : [cls]));
+  }
+  if (!parts) {
+    const files = ctx.classFiles.get(cls.name) ?? [];
+    const kept = privateClassIn(ctx, file, cls.name);
+    const beside = (f: string): boolean => f === file || (!kept && ctx.languageOf.get(f) === ctx.languageOf.get(file) &&
+      ctx.projectOf.get(f) === ctx.projectOf.get(file) && !privateClassIn(ctx, f, cls.name));
+    parts = files.length < CLASS_FILES_CAP ? files.filter(beside).flatMap((f) => classPartsNamed(ctx, f).get(cls.name) ?? []) : [cls];
+    if (parts.filter((c) => !isTypePart(c)).length > 1) parts = [cls];
+    memo.set(cls, parts);
+  }
+  return parts;
+}
+
+/** The aliases the parts of a type declare (`ClassInfo.memberTypeAliases`); a name two parts alias differently binds nothing. */
+function memberAliasesOf(parts: readonly ClassInfo[]): Record<string, string> {
+  const found = new Map<string, string | null>();
+  for (const [name, type] of parts.flatMap((c) => Object.entries(c.memberTypeAliases ?? {}))) found.set(name, !found.has(name) || found.get(name) === type ? type : null);
+  return Object.fromEntries([...found].filter((e): e is [string, string] => e[1] !== null));
 }
 
 /** The member `Class.name` a file declares at a line, in any part of the class it holds. */
@@ -22359,7 +22427,7 @@ function methodAlongAncestors(
         }
       }
     }
-    const stated = ctx.classAt.get(key)?.extends;
+    const stated = statedBase(ctx, name, file);
     const written = bareClassName(stated ?? baseOfSplitType(ctx, name, file));
     const viaImplements = (): { file: string; symbol: string; line: number } | null => {
       if (!throughImplements) return null;
@@ -22439,7 +22507,7 @@ function baseChain(ctx: LinkContext, className: string, classFile: string): Arra
   let file = classFile;
   for (let depth = 0; depth < MAX_BASE_DEPTH && !out.some((c) => c.name === name && c.file === file); depth++) {
     out.push({ name, file });
-    const stated = ctx.classAt.get(memberKey(file, name))?.extends;
+    const stated = statedBase(ctx, name, file);
     const nested = stated ? classByPath(ctx, stated, file, name) : undefined;
     if (nested !== undefined) {
       if (!nested) break;
@@ -23018,14 +23086,27 @@ function onlyConcrete(ctx: LinkContext, name: string, fromInterface: boolean, ne
   return files.length === 1 ? files[0]! : null;
 }
 
-/** The base class another part of a split type (same directory) declares. */
+/**
+ * The superclass the class `name` of `file` states. Where the part `classAt` keeps there is an extension, the one its
+ * declaration states: above it in the file (`class Steward: Official { … } extension Steward { … }`), else in another file
+ * of the sub-project (`typePartsOf`).
+ */
+function statedBase(ctx: LinkContext, name: string, file: string): string | null | undefined {
+  const cls = ctx.classAt.get(memberKey(file, name));
+  if (!cls || !isTypePart(cls) || cls.extends) return cls?.extends;
+  const stating = (parts: readonly ClassInfo[]): string | null | undefined => parts.find((c) => c.extends && namespaceHolds(cls, c))?.extends;
+  return stating(typePartsHere(ctx, file, name)) ?? stating(typePartsOf(ctx, cls, file));
+}
+
+/** The base class another part of a split type (same directory) declares: no private namesake's, none of another namespace. */
 function baseOfSplitType(ctx: LinkContext, className: string, classFile: string): string | null {
   if (!typesSpanFiles(ctx.languageOf.get(classFile))) return null;
   const dir = classFile.slice(0, classFile.lastIndexOf("/") + 1);
+  const own = ctx.classAt.get(memberKey(classFile, className));
   for (const f of ctx.classFiles.get(className) ?? []) {
     if (f === classFile || f.slice(0, f.lastIndexOf("/") + 1) !== dir) continue;
-    const ext = ctx.classAt.get(memberKey(f, className))?.extends;
-    if (ext) return ext;
+    const part = ctx.classAt.get(memberKey(f, className));
+    if (part?.extends && !privateClassIn(ctx, f, className) && (!own || namespaceHolds(own, part))) return part.extends;
   }
   return null;
 }

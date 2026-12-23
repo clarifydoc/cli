@@ -592,3 +592,21 @@ def away():
     expect(show([pitch, club], "super().kick")).toEqual([]);
   });
 });
+
+describe("super where no base of the project declares the name", () => {
+  it("is no call to the method it stands in, whatever base the file declares beside the class", async () => {
+    const a = await analyze("python", "garage.py", `from pitkit import Workshop
+
+class Garage(Workshop):
+    def wash(self):
+        pass
+
+class Paddock(Garage):
+    def open(self):
+        super().open()
+        super().wash()
+`);
+    expect(show([a], "super().open")).toEqual([]);
+    expect(show([a], "super().wash")).toEqual(["Paddock.open -> garage.py:Garage.wash@4"]);
+  });
+});

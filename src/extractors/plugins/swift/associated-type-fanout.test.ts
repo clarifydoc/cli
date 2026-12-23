@@ -161,4 +161,57 @@ enum HomeKit: KitConverter { typealias Shirt = Data; typealias Boot = Int
     const links = buildSymbolLinks([a!]).filter((l) => l.strategy === "interface-fanout").map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}:${l.targetLine}`);
     expect(links).toEqual(["KitConverter.fit -> HomeKit.fit:6"]);
   });
+
+  const brakeKit = `import Foundation
+
+protocol BrakeKit {
+    associatedtype Pad
+    func fit(_ pad: Pad) -> Int
+}
+extension BrakeKit { func bleed() {} }
+`;
+  const fits = `    func fit(_ pad: Data) -> Int { return pad.count }
+    func fit(_ label: String) -> Int { return label.count }
+`;
+  const fanout = async (files: Record<string, string>): Promise<string[]> =>
+    buildSymbolLinks(await analyzeAll(files))
+      .filter((l) => l.strategy === "interface-fanout")
+      .map((l) => `${l.sourceSymbol}:${l.sourceLine} -> ${l.targetFile} ${l.targetSymbol}:${l.targetLine}`)
+      .sort();
+
+  it("an alias on any part of the type binds the placeholder: the body, an extension beside it, another file's", async () => {
+    expect(await fanout({
+      "BrakeKit.swift": brakeKit,
+      "Ceramic.swift": `struct CeramicBrake {\n    typealias Pad = Data\n${fits}}\nextension CeramicBrake: BrakeKit {}\n`,
+      "Drum.swift": `struct DrumBrake: BrakeKit {\n${fits}}\nextension DrumBrake {\n    typealias Pad = Data\n}\nextension DrumBrake {\n    func polish() {}\n}\n`,
+      "Steel.swift": `struct SteelBrake {\n${fits}}\n`,
+      "Steel+Kit.swift": `extension SteelBrake: BrakeKit {\n    typealias Pad = String\n}\n`,
+    })).toEqual([
+      "BrakeKit.fit:5 -> Ceramic.swift CeramicBrake.fit:3",
+      "BrakeKit.fit:5 -> Drum.swift DrumBrake.fit:2",
+      "BrakeKit.fit:5 -> Steel.swift SteelBrake.fit:3",
+    ]);
+  });
+
+  it("an alias nobody can tell binds nothing: written twice under `#if`, or on a part of one of two namesakes", async () => {
+    expect(await fanout({
+      "BrakeKit.swift": brakeKit,
+      "Disc.swift": `struct DiscBrake: BrakeKit {\n#if os(iOS)\n    typealias Pad = Data\n#else\n    typealias Pad = String\n#endif\n${fits}}\n`,
+      "Hand.swift": `private struct HandBrake: BrakeKit {\n${fits}}\n`,
+      "Spare.swift": `private struct HandBrake {}\nextension HandBrake {\n    typealias Pad = String\n}\n`,
+    })).toEqual([
+      "BrakeKit.fit:5 -> Disc.swift DiscBrake.fit:7",
+      "BrakeKit.fit:5 -> Disc.swift DiscBrake.fit:8",
+      "BrakeKit.fit:5 -> Hand.swift HandBrake.fit:2",
+      "BrakeKit.fit:5 -> Hand.swift HandBrake.fit:3",
+    ]);
+  });
+
+  it("an alias of another file's private namesake binds nothing on an extension of a type declared elsewhere", async () => {
+    expect(await fanout({
+      "BrakeKit.swift": brakeKit,
+      "Hand.swift": `import CarKit\nextension HandBrake: BrakeKit {\n${fits}}\n`,
+      "Spare.swift": `private struct HandBrake {\n    typealias Pad = String\n}\n`,
+    })).toEqual(["BrakeKit.fit:5 -> Hand.swift HandBrake.fit:3", "BrakeKit.fit:5 -> Hand.swift HandBrake.fit:4"]);
+  });
 });

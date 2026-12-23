@@ -3010,10 +3010,10 @@ export interface ClassInfo {
    */
   typeParameterNames?: string[];
   /**
-   * The type aliases the class's own body declares (Swift `typealias SwiftType = Data`), name → the aliased type as
-   * written. Where one is named as a placeholder of an interface the class implements (a protocol's `associatedtype`),
-   * it binds that placeholder: the interface's method fans out to the overload over the bound type only. Omitted when
-   * the body declares none.
+   * The type aliases this declaration's own body declares (Swift `typealias SwiftType = Data`), name → the aliased type
+   * as written; an extension states its own. Where one is named as a placeholder of an interface the type implements (a
+   * protocol's `associatedtype`), whichever part says so, it binds that placeholder: the interface's method fans out to
+   * the overload over the bound type only. Omitted when the body declares none.
    */
   memberTypeAliases?: Record<string, string>;
   /**

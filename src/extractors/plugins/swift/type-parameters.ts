@@ -113,22 +113,25 @@ export function swiftAssociatedTypes(cls: ClassInfo, lines: readonly string[]): 
 /**
  * The type aliases a type's own body declares (`typealias SwiftType = Data`), name → the aliased type as written:
  * how a conforming type binds a protocol's associated type (`ClassInfo.memberTypeAliases`). A generic alias
- * (`typealias Pair<T> = …`) binds none; a nested type's aliases are its own. Read only on a type that states a base
- * or a conformance.
+ * (`typealias Pair<T> = …`) binds none, nor does one an `#if` writes twice differently; a nested type's aliases are its
+ * own. Read on every type and extension: the conformance may stand on another part of it.
  */
 export function swiftMemberTypeAliases(cls: ClassInfo, lines: readonly string[]): Record<string, string> | undefined {
-  if (cls.kind === "interface" || (cls.implements.length === 0 && !cls.extends)) return undefined;
-  let out: Record<string, string> | undefined;
+  if (cls.kind === "interface") return undefined;
+  const found = new Map<string, string | null>();
   for (const statement of ownBodyStatements(cls, lines)) {
     const m = /^(?:(?:public|internal|fileprivate|private|open|package)\s+)?typealias\s+([A-Za-z_]\w*)\s*=(.+)$/.exec(statement);
-    if (m) (out ??= {})[m[1]!] = m[2]!.trim();
+    if (!m) continue;
+    const type = m[2]!.trim();
+    found.set(m[1]!, found.has(m[1]!) && found.get(m[1]!) !== type ? null : type);
   }
-  return out;
+  const bound = [...found].filter((e): e is [string, string] => e[1] !== null);
+  return bound.length > 0 ? Object.fromEntries(bound) : undefined;
 }
 
 /**
  * Set `typeParameterNames` on a class (a protocol's associated types included) and on each of its methods and on the free
- * functions, and `memberTypeAliases` on a conforming type.
+ * functions, and `memberTypeAliases` on a type or extension.
  */
 export function applySwiftTypeParameters(lines: readonly string[], classes: readonly ClassInfo[], fns: readonly FunctionInfo[]): void {
   for (const cls of classes) {
