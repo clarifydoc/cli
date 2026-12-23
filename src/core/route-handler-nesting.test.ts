@@ -365,16 +365,21 @@ describe("a route's bare handler that a value brings out of the function nesting
     }
   });
 
-  it("keeps it inside an exported anonymous function, whose body no row states", async () => {
+  it("reads the factory call in the body of an exported anonymous function", async () => {
     const mount = (path: string) => `${NESTED}module.exports = (app, db) => {\n  const { showCar } = buildGarage(db);\n  app.get("${path}", showCar);\n  app.post("${path}", showCar, (req, res) => res.end());\n};\n`;
     const { links, handlers } = await routesOf({ "cars.js": mount("/cars"), "bays.js": mount("/bays") });
     expect(links.sort()).toEqual([
-      "route:GET /bays -> bays.js buildGarage.showCar@2 INFERRED",
-      "route:GET /cars -> cars.js buildGarage.showCar@2 INFERRED",
-      "route:POST /bays -> bays.js buildGarage.showCar@2 INFERRED",
-      "route:POST /cars -> cars.js buildGarage.showCar@2 INFERRED",
+      "route:GET /bays -> bays.js buildGarage.showCar@2 EXTRACTED",
+      "route:GET /cars -> cars.js buildGarage.showCar@2 EXTRACTED",
+      "route:POST /bays -> bays.js buildGarage.showCar@2 EXTRACTED",
+      "route:POST /cars -> cars.js buildGarage.showCar@2 EXTRACTED",
     ]);
     expect(handlers[0]).toBe("/cars buildGarage.showCar");
+  });
+
+  it("keeps it inside an anonymous function whose body no row states", async () => {
+    const { links } = await routesOf({ "cars.js": `${NESTED}module.exports = [(app, db) => {\n  const { showCar } = buildGarage(db);\n  app.get("/cars", showCar);\n}];\n` });
+    expect(links).toEqual(["route:GET /cars -> cars.js buildGarage.showCar@2 INFERRED"]);
   });
 
   it("keeps it where the module binds an imported name again, and only then", async () => {

@@ -621,9 +621,18 @@ export function buildSymbolLinks(
             // the trace view instead of silently having no handler link.
             // `import { showCar as displayCar }`: the file declares the exported name.
             const exported = ownValue(handlerImport?.aliases, handlerName);
-            const def = (exported ? compSyms.get(exported) : undefined) ?? compSyms.get(handlerName) ?? compSyms.get("<setup>") ?? compSyms.get(base)
+            // The default binding of an API module is the function it exports, whatever either file calls it
+            // (`module.exports = async (req, res) => …`, `export default listClubs`).
+            const viaDefault = route.kind === "api" && handlerImport && handlerName === route.handler && defaultBinding(handlerImport, handlerName)
+              ? defaultDefinition(ctx, compFile, 0, new Set()) : null;
+            const served = viaDefault && namesFunctionRow(ctx, viaDefault) ? viaDefault : null;
+            const named = (exported ? compSyms.get(exported) : undefined) ?? compSyms.get(handlerName);
+            // A name the module exports for another symbol is never its private namesake (`module.exports = { list: svc.fetchAll }`).
+            const asExported = route.kind === "api"
+              ? exportedSymbol(ctx, compFile, exported ?? handlerName, named) : { def: named, renamed: false };
+            const def = served?.def ?? asExported.def ?? (asExported.renamed ? undefined : compSyms.get("<setup>") ?? compSyms.get(base))
               ?? { name: "<component>", line: 1 };
-            pushRouteLink(compFile, def, "EXTRACTED", "route-component");
+            pushRouteLink(served?.file ?? compFile, def, "EXTRACTED", "route-component");
             componentLinked = true;
           }
           // File-based routing: the route's own file IS the page component
@@ -672,6 +681,8 @@ export function buildSymbolLinks(
             for (const filePath of filesDefining(ctx, handlerName)) {
               const syms = symbolIndex.get(filePath)!;
               const def = syms.get(handlerName)!;
+              // Another file's private function of a name that file exports for something else is out of reach.
+              if (filePath !== sourceFile && exportedSymbol(ctx, filePath, handlerName, def).renamed) continue;
               // The file's own namesake is nested where the route does not see it.
               if (inFile === null && filePath === sourceFile && analysis.functions.some((f) => f.line === def.line && f.name === def.name)) continue;
               const tgtFamily = extensionFamily(filePath);
@@ -12288,10 +12299,10 @@ function resolveCallToDefinitionBody(
     const defaultImport = importsHere.some((i) => i.source === call.target && defaultBinding(i, head));
     const viaDefault = defaultImport ? defaultDefinition(ctx, targetFile, 0, new Set()) : null;
     // `import * as utils from "./utils"; utils.format()` — the member by its own name.
-    const viaNamespace = isQualified && importsHere.some((i) => i.isNamespace && i.specifiers.includes(head));
+    const viaNamespace = isQualified && bindsWholeModule(ctx, importsHere, head, targetFile);
     // A default the module names like the binding (`import Club from "./club"`) is the plain lookup's.
     const sameDef = !!def && !!viaDefault && viaDefault.file === targetFile && viaDefault.def.name === def.name;
-    const fwd = viaDefault && !sameDef && (viaDefault.def.name !== "default" || !def || def.reexport) ? viaDefault
+    const fwd = viaDefault && !sameDef && (viaDefault.def.name !== "default" || !def || def.reexport || (!isQualified && namesFunctionRow(ctx, viaDefault))) ? viaDefault
       : !def || def.reexport ? forwardedDefinition(ctx, targetFile, isQualified && !viaNamespace ? head : exported ?? leafName, 0, new Set())
       : null;
     // `export * as paintShop from "./spray"; paintShop.sprayCar()` — the member of the module it names.
@@ -12574,6 +12585,11 @@ function resolveCallToDefinitionBody(
             defStrategy = "deep-qualified";
             break;
           }
+        }
+        // `chain.begin()` on the module itself, which exports another value under the name than its own private `begin`.
+        if (suffixDef && parts.length === 2 && bindsWholeModule(ctx, importsHere, parts[0]!, targetFile)) {
+          const own = exportedSymbol(ctx, targetFile, leafName, suffixDef);
+          if (own.renamed && !own.def) return null;
         }
         if (suffixDef) {
           // A name the file only imports and passes on (`from .staleness import compute_staleness`): its definition.
@@ -12969,6 +12985,12 @@ function resolveCallToDefinitionBody(
         const syms = symbolIndex.get(impFile);
         let d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName)
           ?? (syms && severalDeclared(symbolIndex, impFile, leafName) ? declarerUnderWrittenPath(ctx, impFile, syms, parts, leafName) : undefined);
+        // What the module exports under the name, never its own private one of it (as the member read on the module above).
+        if (d && parts.length === 2 && bindsWholeModule(ctx, importsHere, head, impFile)) {
+          const own = exportedSymbol(ctx, impFile, leafName, d);
+          if (own.renamed && !own.def) return null;
+          d = own.def;
+        }
         // A qualifier the include's stem names and the row states as its namespace receiver (`league::Check` through
         // `league.h`): a member of a class the header declares is no `ns::name`'s target unless the path writes its class
         // (`Club::create` through `Club.h`) or the member is the class's constructor (`league::Club(3)`). A local of the
@@ -14222,6 +14244,21 @@ function importedDefinition(ctx: LinkContext, file: string, local: string, depth
  */
 function defaultBinding(imp: { isDefault: boolean; specifiers: readonly string[]; aliases?: Record<string, string> }, local: string): boolean {
   return (imp.isDefault && imp.specifiers[0] === local) || ownValue(imp.aliases, local) === "default";
+}
+
+/** Whether a definition is a function row of its file, not only an export row (`export default { … }`). */
+function namesFunctionRow(ctx: LinkContext, at: { file: string; def: SymbolDef }): boolean {
+  return !!ctx.analysisAt.get(at.file)?.functions.some((f) => f.name === at.def.name && f.line === at.def.line);
+}
+
+/**
+ * Whether `head` stands for the module `target` itself (`import * as utils from "./utils"`, `const utils =
+ * require("./utils")`), so `utils.format` is what the module exports under that name. A required module that is one value
+ * (`module.exports = format`: a default row) is that value instead.
+ */
+function bindsWholeModule(ctx: LinkContext, imports: readonly ImportInfo[], head: string, target: string): boolean {
+  return imports.some((i) => i.specifiers.includes(head) && (i.isNamespace
+    || (i.commonJs === true && i.isDefault && i.specifiers[0] === head && !ctx.analysisAt.get(target)?.exports.some((e) => e.kind === "default"))));
 }
 
 /** A function a namespace lookup names; `contested` where definitions of other files take the call as well (`acceptingOverload`). */
@@ -23791,7 +23828,9 @@ function buildReverseReferenceLinks(
         const own = defaultBinding(imp, spec)
           ? analysisAt.get(targetFile)?.exports.find((e) => e.kind === "default")?.sourceName
           : undefined;
-        const name = own ?? ownValue(imp.aliases, spec) ?? spec;
+        const anonymous = own === undefined && defaultBinding(imp, spec) ? targetSymbols.get("default") : undefined;
+        // A function the module exports without a name is that one, never a namesake it keeps to itself.
+        const name = own ?? (anonymous && namesFunctionRow(ctx, { file: targetFile, def: anonymous }) ? "default" : ownValue(imp.aliases, spec) ?? spec);
         let def = targetSymbols.get(name);
         let defFile = targetFile;
         // As the calls of the import read it.

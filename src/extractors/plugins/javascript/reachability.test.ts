@@ -183,6 +183,17 @@ describe("JS reachability — tool-loaded files named by convention or config", 
     expect(m.passiveReason?.(analysis("app/javascript/histoire.setup.ts"), "app/javascript/histoire.setup.ts", none)).toBe("Histoire setup");
   });
 
+  it("keeps the config files Ember's build loads by name alive, under Ember only (real-repo FP)", async () => {
+    const m = await model([]);
+    const passive = (path: string, frameworks: string[]) =>
+      m.passiveReason?.(analysis(path, { imports: [], exports: [{ name: "default" }] as never }), path, new Set(frameworks), () => undefined);
+    for (const p of ["config/environment.js", "web/config/targets.js", "ember-cli-build.js"]) {
+      expect(passive(p, ["ember"]), p).toBe("Ember build config");
+      expect(passive(p, ["react"]), p).toBeNull();
+    }
+    expect(passive("app/config/garage.js", ["ember"])).toBeNull();
+  });
+
   it("anchors the locale files @nuxtjs/i18n loads from langDir (real-repo FP)", async () => {
     const m = await model(
       ["frontend/app/lang/locales/en-US.ts", "frontend/app/lang/locales/da-DK.ts", "frontend/app/lang/locales/unused.ts", "frontend/app/other/en-US.ts"],

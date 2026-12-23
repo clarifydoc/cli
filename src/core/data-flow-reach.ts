@@ -12,7 +12,7 @@ import type { EntryPointInfo,
   SymbolReachSummary,
 } from "../types/analysis.js";
 import { buildSymbolAdjacency, edgeKey, fileOf, keyOf, nodeKey, stateNode, strongerFirst, usageGate } from "./symbol-graph.js";
-import { byName, innermostAt, routeHandlerKey, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
+import { byName, innermostAt, routeHandlerKey, routeOwnLinks, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
 import { byOrdinal } from "./ordinal.js";
 
 /**
@@ -642,22 +642,7 @@ export function computeDataFlows(
   // Project-wide handler-name index (unique-or-nothing), built lazily.
   const globalLookup = uniqueSymbolByLeaf(analyses, (a) => spansFor(a.filePath));
 
-  // Route symbols that link to something: the handler the linker resolved, the calls of an inline body.
-  const linkedRoutes = new Set<string>();
-  const linksFrom = new Map<string, SymbolLink[]>();
-  // The middleware a route names (`RouteInfo.middlewareCalls`, `inheritedMiddleware`): a link to one says nothing about the route's handler.
-  const middlewareOf = new Map<string, Set<string>>();
-  for (const r of routes) {
-    const names = [...(r.middlewareCalls ?? []), ...(r.inheritedMiddleware ?? []).flatMap((m) => m.calls)].filter((n) => n !== r.handler);
-    if (r.kind === "api" && names.length) middlewareOf.set(keyOf(r.filePath, routeSymbolName(r)), new Set(names));
-  }
-  for (const l of symbolLinks) {
-    if (l.sourceSymbol.startsWith("route:") && l.relation !== "reference" && !l.navigational) {
-      const k = keyOf(l.sourceFile, l.sourceSymbol);
-      if (!middlewareOf.get(k)?.has(l.callName)) linkedRoutes.add(k);
-      (linksFrom.get(k) ?? linksFrom.set(k, []).get(k)!).push(l);
-    }
-  }
+  const { linkedRoutes, linksFrom, middlewareOf } = routeOwnLinks(routes, symbolLinks);
 
   const seen = new Set<string>();
   const out: DataFlowPath[] = [];

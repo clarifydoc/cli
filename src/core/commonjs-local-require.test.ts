@@ -209,6 +209,37 @@ function top() {
 }
 module.exports = { local, top };
 `,
+  "src/captain.js": `const board = require("./board");
+function begin() { return "private"; }
+function tossCoin() { return 1; }
+function pickSide() { return 2; }
+module.exports = { begin: tossCoin, pickSide: board.chooseSide };
+`,
+  "src/board.js": `function chooseSide() { return 3; }
+module.exports = { chooseSide };
+`,
+  "src/captain-user.js": `const captain = require("./captain");
+const { begin, pickSide } = require("./captain");
+function whole() { captain.pickSide(); return captain.begin(); }
+function named() { return begin(); }
+function other() { return pickSide(); }
+module.exports = { whole, named, other };
+`,
+  "src/assigned.js": `let match, warmUp, either;
+match = require("./match");
+try { ({ warmUp } = require("./training")); } catch (e) {}
+if (match) { either = require("./match"); } else { either = require("./training"); }
+function play() { return match.kickOff(); }
+function prepare() { return warmUp(); }
+function undecided() { return either.kickOff(); }
+module.exports = { play, prepare, undecided };
+`,
+  "src/lone.js": `module.exports = function blowWhistle() { return 1; };
+`,
+  "src/assigned-lone.js": `let lone;
+function load() { if (!lone) lone = require("./lone"); return lone(); }
+module.exports = { load };
+`,
   "src/garage.js": `function openGarage() { return 1; }
 module.exports = {
   openGarage,
@@ -306,6 +337,27 @@ describe("a module's own class or function exported under another name", () => {
   it("is reached through a function's own require and a top-level one alike (real-repo FP)", () => {
     expect(reached("local")).toEqual(["Winger -> wingers.js:Winger INFERRED", "begin -> wingers.js:signWinger EXTRACTED"]);
     expect(reached("top")).toEqual(["TopWinger -> wingers.js:Winger INFERRED", "finish -> wingers.js:sellWinger EXTRACTED"]);
+  });
+});
+
+describe("a module's private function beside another value exported under its name", () => {
+  it("is not what a requirer calls, by the name or on the whole module", () => {
+    expect(calls("captain-user.js", "whole")).toEqual(["captain.begin -> captain.js:tossCoin EXTRACTED"]);
+    expect(calls("captain-user.js", "named")).toEqual(["begin -> captain.js:tossCoin EXTRACTED"]);
+    expect(calls("captain-user.js", "other")).toEqual([]);
+  });
+});
+
+describe("a require assigned to a variable declared before", () => {
+  it("binds the variable, whole or destructured", () => {
+    expect(calls("assigned.js", "play")).toEqual(["match.kickOff -> match.js:kickOff EXTRACTED"]);
+    expect(calls("assigned.js", "prepare")).toEqual(["warmUp -> training.js:warmUp EXTRACTED"]);
+  });
+  it("is what a bare call of the variable runs", () => {
+    expect(calls("assigned-lone.js", "load")).toEqual(["lone -> lone.js:blowWhistle EXTRACTED"]);
+  });
+  it("binds neither of two modules", () => {
+    expect(calls("assigned.js", "undecided")).toEqual([]);
   });
 });
 

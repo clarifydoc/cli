@@ -121,6 +121,14 @@ const TOOL_LOADED: readonly Rule[] = [
   [/(?:^|\/)environments\/environment[\w.-]*\.ts$/, "Angular environment (swapped by fileReplacements)"],
 ];
 
+/** `TOOL_LOADED` rules only true under their framework. Keyed by framework id. */
+const FRAMEWORK_TOOL_LOADED: Readonly<Record<string, readonly Rule[]>> = {
+  ember: [
+    [/(?:^|\/)config\/(?:environment|targets)\.js$/, "Ember build config"],
+    [/(?:^|\/)ember-cli-build\.[cm]?js$/, "Ember build config"],
+  ],
+};
+
 /** Directory conventions only true under their framework. Keyed by framework id. */
 const FRAMEWORK_ENTRIES: Readonly<Record<string, readonly Rule[]>> = {
   nextjs: [
@@ -586,8 +594,11 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
       return null;
     },
 
-    passiveReason(analysis: FileAnalysis, relPath: string): string | null {
+    passiveReason(analysis: FileAnalysis, relPath: string, frameworks: ReadonlySet<string>): string | null {
       for (const [re, reason] of TOOL_LOADED) if (re.test(relPath)) return reason;
+      for (const fw of frameworks) {
+        for (const [re, reason] of FRAMEWORK_TOOL_LOADED[fw] ?? []) if (re.test(relPath)) return reason;
+      }
       // Passive, not an entry: the platform loads a bundle, but that starts no program of this project, so it must
       // not anchor one (a project with no other entry stays unjudged, its static resources unaccused).
       const bundle = platformBundle(analysis.filePath);

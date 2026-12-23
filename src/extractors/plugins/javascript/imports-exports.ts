@@ -5,8 +5,10 @@ import { enclosingFunctionNode, FUNCTION_NODE, paramNames, stripQuotes } from ".
 import { spawnImports } from "../shared/process-spawns.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { ownValue } from "../../shared/own-value.js";
-import { peelTypes, wrappedDefaultName } from "./wrapped-functions.js";
+import { commonJsExport } from "./commonjs-exports.js";
+import { exportedFunction, FUNCTION_EXPRESSIONS, handlerOf, peelTypes, wrappedDefaultName, wrappedFunction } from "./wrapped-functions.js";
 import { tableEntry } from "./functions-classes.js";
+import { bindingScopeAt, boundBelowModuleAt } from "./block-scope.js";
 import { moduleLoaders } from "./loaded-members.js";
 import { jsLoadTimeNames } from "./load-time.js";
 
@@ -126,6 +128,9 @@ export function markUnusedBindings(sourceText: string, imports: ImportBindings[]
   }
 }
 
+/** `chain = require(…)`, `({ kickOff } = require(…))` as a statement of its own, under an `if` or in a sequence: no `const`, `let` or `var` before the name. */
+const ASSIGNED_REQUIRE_RE = /(?:^|[;{(),])[ \t]*(?:[\w$]+|\{[^{}]*\})[ \t]*=[ \t]*require\b/m;
+
 export class JavaScriptImportExportExtractor extends ImportExportExtractor {
   readonly languages: Language[] = ["typescript", "javascript"];
 
@@ -135,6 +140,8 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
   private mayRegisterRequire = false;
   /** Any `require(` (or `require (`) in the text: a nested one (`if (x) require("./y")`, inside a function) is still an import. */
   private mayHaveRequire = false;
+  /** A `require` may be assigned to a variable declared before (`chain = require("./chain")`). */
+  private mayAssignRequire = false;
 
   /** Each static import's local bindings and the statement's text range, for the unused check. */
   private bindings: ImportBindings[] = [];
@@ -142,6 +149,7 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
   extractImports(tree: Tree, sourceText: string, opts: { embedded?: boolean } = {}): ImportInfo[] {
     this.mayHaveDynamicImport = sourceText.includes("import(");
     this.mayHaveRequire = /\brequire\s*\(/.test(sourceText);
+    this.mayAssignRequire = this.mayHaveRequire && ASSIGNED_REQUIRE_RE.test(sourceText);
     this.mayRegisterRequire = this.mayHaveRequire && /\.(?:register|use)\s*\(/.test(sourceText);
     this.bindings = [];
     const imports = stripInlineLoaders(super.extractImports(tree, sourceText, opts));
@@ -218,6 +226,15 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
       const bound: ImportInfo[] = [];
       this.collectNestedRequires(node, imports, seen, null, bound);
       dropScopeTwins(bound);
+      if (this.mayAssignRequire && node.type === "program") {
+        for (const { assign, binding } of assignedRequires(node)) {
+          const { source, specifiers, isDefault, aliases } = binding;
+          const known = imports.find((i) => i.source === source && i.commonJs && i.specifiers.length === 0);
+          const row: ImportInfo = known ?? { source, specifiers, isDefault, isNamespace: false, isType: false, line: assign.startPosition.row + 1, commonJs: true, ...(enclosingFunctionNode(assign) ? { dynamic: true as const } : {}) };
+          Object.assign(row, { specifiers, isDefault, ...(Object.keys(aliases).length > 0 ? { aliases } : {}) });
+          if (!known) imports.push(row);
+        }
+      }
     }
   }
 
@@ -506,8 +523,8 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
       // CommonJS `module.exports = function kickoff() {…}` / `module.exports = kickoff`: the
       // module's default, as `export default kickoff` — what `const k = require("./kickoff")` binds.
       if (child.type === "expression_statement") {
-        const local = cjsDefaultName(child.namedChild(0));
-        if (local) exports.push({ name: "default", kind: "default", line: child.startPosition.row + 1, sourceName: local });
+        const own = cjsDefault(child.namedChild(0));
+        if (own) exports.push({ name: "default", kind: "default", line: child.startPosition.row + 1, ...own });
         // `module.exports = { build }`: a CommonJS barrel's names, each the `const { build } = require(...)` it forwards.
         else cjsBarrelExports(child.namedChild(0), node, child.startPosition.row + 1, exports);
         continue;
@@ -648,13 +665,19 @@ function dropScopeTwins(bound: readonly ImportInfo[]): void {
   for (const imp of bound) imp.specifiers = imp.specifiers.filter((name) => sources.get(key(imp, name)) !== null);
 }
 
-/** `module.exports = function kickoff() {…}` / `= class Kickoff {…}` / `= kickoff` → `kickoff`; anything else → null. */
-function cjsDefaultName(node: Node | null): string | null {
-  if (node?.type !== "assignment_expression" || node.childForFieldName("left")?.text.replace(/\s+/g, "") !== "module.exports") return null;
-  const right = node.childForFieldName("right");
-  if (right?.type === "identifier") return right.text;
-  if (right?.type === "function_expression" || right?.type === "class") return right.childForFieldName("name")?.text ?? null;
-  return null;
+/**
+ * The default `module.exports = value` states: `function kickoff() {…}`, `class Kickoff {…}` and `kickoff` under that
+ * name, a function without one (`async (req, res) => …`, `withAuth(async (req, res) => …)`) as the row alone. Null for
+ * anything else, an object's names above all (`cjsBarrelExports`).
+ */
+function cjsDefault(assign: Node | null): { sourceName?: string } | null {
+  const exported = commonJsExport(assign);
+  if (!exported || exported.name !== null) return null;
+  const { value } = exported;
+  const name = value.type === "identifier" ? value.text
+    : value.type === "function_expression" || value.type === "class" ? value.childForFieldName("name")?.text : undefined;
+  if (name) return { sourceName: name };
+  return exportedFunction(value) ? {} : null;
 }
 
 /**
@@ -674,34 +697,41 @@ function cjsDefaultName(node: Node | null): string | null {
  * the same way.
  */
 function cjsBarrelExports(assign: Node | null, program: Node, line: number, exports: ExportInfo[]): void {
-  if (assign?.type !== "assignment_expression") return;
-  const left = assign.childForFieldName("left")?.text.replace(/\s+/g, "") ?? "";
-  if (!/^(?:module\.)?exports(?:\.|$)/.test(left)) return;
+  const exported = commonJsExport(assign);
+  if (!exported) return;
   const { required, declared } = moduleNames(program);
   if (required.size === 0 && declared.size === 0) return;
-  const forwards = (name: string, local: string): boolean => required.has(local) || (name !== local && declared.has(local));
-  const right = assign.childForFieldName("right");
-  if (left === "module.exports") {
-    if (right?.type !== "object") return;
-    for (const p of right.namedChildren) {
-      if (p.type === "shorthand_property_identifier") {
-        if (required.has(p.text)) exports.push({ name: p.text, kind: "re-export", line });
-      } else if (p.type === "pair") {
-        const key = p.childForFieldName("key");
-        const value = p.childForFieldName("value");
-        if (value?.type !== "identifier" || !key || (key.type !== "property_identifier" && key.type !== "string")) continue;
-        const name = stripQuotes(key.text);
-        if (!forwards(name, value.text)) continue;
-        exports.push({ name, kind: "re-export", line, ...(name !== value.text ? { sourceName: value.text } : {}) });
-      }
+  const state = (name: string, value: Node | null): void => {
+    const local = value?.type === "identifier" ? value.text : null;
+    const forwards = local !== null && (required.has(local) || (name !== local && declared.has(local)));
+    if (forwards || (value && declared.has(name) && standsForAnother(value, name, program, required))) {
+      exports.push({ name, kind: "re-export", line, ...(name !== value!.text ? { sourceName: value!.text } : {}) });
     }
-    return;
-  }
+  };
   // `exports.build = build` / `module.exports.build = build`
-  const member = /^(?:module\.)?exports\.([A-Za-z_$][\w$]*)$/.exec(left);
-  if (!member || right?.type !== "identifier" || !forwards(member[1]!, right.text)) return;
-  const name = member[1]!;
-  exports.push({ name, kind: "re-export", line, ...(name !== right.text ? { sourceName: right.text } : {}) });
+  if (exported.name !== null) return state(exported.name, exported.value);
+  if (exported.value.type !== "object") return;
+  for (const p of exported.value.namedChildren) {
+    if (p.type === "shorthand_property_identifier") {
+      if (required.has(p.text)) exports.push({ name: p.text, kind: "re-export", line });
+    } else if (p.type === "pair") {
+      const key = p.childForFieldName("key");
+      if (key?.type === "property_identifier" || key?.type === "string") state(stripQuotes(key.text), p.childForFieldName("value"));
+    }
+  }
+}
+
+/**
+ * Whether a value exported as `name` is surely not the module's own private `name`: a member of a required module
+ * (`{ begin: chain.beginChain }`) or a constant not made from it (`const wired = wrap(other); … { begin: wired }`). The
+ * row then names the value as written, so an importer's `begin()` is no call of the private one.
+ */
+function standsForAnother(value: Node, name: string, program: Node, required: ReadonlySet<string>): boolean {
+  if (value.type === "member_expression") {
+    const head = value.childForFieldName("object");
+    return head?.type === "identifier" && required.has(head.text) && head.text !== name;
+  }
+  return value.type === "identifier" && value.text !== name && constantInitializer(program, value.text) !== null && !madeFrom(program, value.text, name);
 }
 
 interface ModuleNames { required: Set<string>; declared: Set<string> }
@@ -766,9 +796,14 @@ function stripInlineLoaders(imports: ImportInfo[]): ImportInfo[] {
  * (`const { kickOff: start } = require("./match")`) or one (`const start = require("./match").kickOff`). Null for any
  * other declarator, and for a pattern that binds no member by name.
  */
-function requireBinding(decl: Node): { source: string; specifiers: string[]; isDefault: boolean; aliases: Record<string, string> } | null {
-  const name = decl.childForFieldName("name");
-  const value = decl.childForFieldName("value");
+function requireBinding(decl: Node): RequireBinding | null {
+  return requiredAs(decl.childForFieldName("name"), decl.childForFieldName("value"));
+}
+
+interface RequireBinding { source: string; specifiers: string[]; isDefault: boolean; aliases: Record<string, string> }
+
+/** `requireBinding` of a target and its value: a declarator's, or an assignment's two sides. */
+function requiredAs(name: Node | null, value: Node | null): RequireBinding | null {
   if (!name || !value) return null;
   if (value.type === "member_expression" && name.type === "identifier") {
     const object = value.childForFieldName("object");
@@ -792,9 +827,89 @@ function requireBinding(decl: Node): { source: string; specifiers: string[]; isD
  * `requireBinding` of a declarator inside a function, whose names are that function's (`ImportInfo.scope`). Null at the
  * module's own level, and in a bundle's module (`bundledRequire`).
  */
-export function localRequireBinding(decl: Node): ReturnType<typeof requireBinding> {
+export function localRequireBinding(decl: Node): RequireBinding | null {
   const own = requireBinding(decl);
   return own && enclosingFunctionNode(decl) && !bundledRequire(decl) ? own : null;
+}
+
+/** What an unset variable is declared or reset with. */
+const UNSET: ReadonlySet<string> = new Set(["null", "undefined", "void 0"]);
+
+/**
+ * The modules the program's variables are given by assignment (`let chain; … chain = require("./chain");`,
+ * `({ kickOff } = require("./match"))`, also inside a `try` or a function that loads it late), each with its assignment.
+ * Only a variable the module declares once without a value and assigns nothing but that one module (or
+ * null / undefined): any other write leaves the name undecided, and so does a parameter or nearer variable of the name
+ * anywhere in the file, since the row binds it file-wide.
+ */
+function assignedRequires(program: Node): readonly AssignedRequire[] {
+  let out = assignedRequiresOf.get(program.tree);
+  if (!out) assignedRequiresOf.set(program.tree, (out = readAssignedRequires(program)));
+  return out;
+}
+
+interface AssignedRequire { assign: Node; binding: RequireBinding }
+const assignedRequiresOf = new WeakMap<Node["tree"], readonly AssignedRequire[]>();
+
+/** The names `assignedRequires` reads as imports: a call of one runs the module, not a value the variable holds. */
+export function assignedRequireNames(program: Node): string[] {
+  return assignedRequires(program).flatMap((r) => r.binding.specifiers);
+}
+
+function readAssignedRequires(program: Node): AssignedRequire[] {
+  const writes = program.descendantsOfType(["assignment_expression", "augmented_assignment_expression", "update_expression", "for_in_statement"]) as Node[];
+  const given = writes.flatMap((assign) => {
+    const binding = assign.type === "assignment_expression" ? requiredAs(assign.childForFieldName("left"), assign.childForFieldName("right")) : null;
+    return binding && !bundledRequire(assign) ? [{ assign, binding }] : [];
+  });
+  if (given.length === 0) return [];
+  const unset = new Map<string, number>();
+  for (const stmt of program.namedChildren) {
+    if (stmt.type !== "lexical_declaration" && stmt.type !== "variable_declaration") continue;
+    for (const d of stmt.namedChildren) {
+      const name = d.type === "variable_declarator" ? d.childForFieldName("name") : null;
+      if (name?.type !== "identifier") continue;
+      const value = d.childForFieldName("value");
+      unset.set(name.text, !value || UNSET.has(value.text) ? (unset.get(name.text) ?? 0) + 1 : 2);
+    }
+  }
+  const bindings = new Map(given.map((g) => [g.assign.id, g.binding]));
+  // The writes of each name; `chain.ready = true` writes a member, not the name.
+  const writesOf = new Map<string, Node[]>();
+  for (const w of writes) {
+    const left = w.childForFieldName("left") ?? w.childForFieldName("argument");
+    if (!left || left.type === "member_expression" || left.type === "subscript_expression") continue;
+    for (const name of new Set(left.text.match(/[\w$]+/g))) {
+      if (unset.get(name) === 1) (writesOf.get(name) ?? writesOf.set(name, []).get(name)!).push(w);
+    }
+  }
+  const from = (b: RequireBinding, name: string): string => `${b.source}\0${ownValue(b.aliases, name) ?? (b.isDefault ? "" : name)}`;
+  const names = new Set(given.flatMap((g) => g.binding.specifiers));
+  const nearer = new Set<string>();
+  for (const id of program.descendantsOfType(["identifier", "shorthand_property_identifier_pattern"])) {
+    if (id && names.has(id.text) && !nearer.has(id.text) && boundBelowModuleAt(id, id.text)) nearer.add(id.text);
+  }
+  // One verdict per name: its requires agree with each other, or none of them counts.
+  const verdicts = new Map<string, boolean>();
+  const settled = (name: string, binding: RequireBinding): boolean => {
+    let verdict = verdicts.get(name);
+    if (verdict === undefined) verdicts.set(name, (verdict = agreed(name, binding)));
+    return verdict;
+  };
+  const agreed = (name: string, binding: RequireBinding): boolean => unset.get(name) === 1 && !nearer.has(name) && (writesOf.get(name) ?? []).every((w) => {
+    if (w.type !== "assignment_expression" || bindingScopeAt(w, name) !== "module") return false;
+    const other = bindings.get(w.id);
+    return other ? from(other, name) === from(binding, name) : w.childForFieldName("left")?.type === "identifier" && UNSET.has(w.childForFieldName("right")?.text ?? "");
+  });
+  const out: AssignedRequire[] = [];
+  const stated = new Set<string>();
+  for (const { assign, binding } of given) {
+    const specifiers = binding.specifiers.filter((name) => !stated.has(name) && settled(name, binding));
+    for (const name of specifiers) stated.add(name);
+    const aliases = Object.fromEntries(Object.entries(binding.aliases).filter(([local]) => specifiers.includes(local)));
+    if (specifiers.length > 0) out.push({ assign, binding: { ...binding, specifiers, aliases } });
+  }
+  return out;
 }
 
 /**
@@ -998,17 +1113,33 @@ function constantInitializer(root: Node, name: string): Node | null {
   return known.written.has(name) ? null : init;
 }
 
-/** The names a value is made from: itself, a branch of a choice, or what a call it is the result of is handed (`connect(map)(Club)`, ``styled(Club)`…` ``). */
-function handedNames(value: Node, into = new Set<string>()): Set<string> {
-  const at = peelTypes(value);
-  if (at.type === "identifier") into.add(at.text);
-  else if (at.type === "ternary_expression") {
-    for (const branch of [at.childForFieldName("consequence"), at.childForFieldName("alternative")]) if (branch) handedNames(branch, into);
-  } else if (at.type === "call_expression") {
-    const callee = at.childForFieldName("function");
-    if (callee?.type === "call_expression") handedNames(callee, into);
-    const args = at.childForFieldName("arguments");
-    if (args?.type === "arguments") for (const a of args.namedChildren) handedNames(a!, into);
+/** Values that are what they state, whatever they mention: a function runs under its own name, a literal is called by nobody. */
+const OWN_VALUE: ReadonlySet<string> = new Set([...FUNCTION_EXPRESSIONS, "class", "object", "array", "string", "template_string", "number", "regex"]);
+
+/**
+ * The names a value may be made from: itself, or any name the expression mentions (`connect(map)(Club)`, ``styled(Club)`…` ``,
+ * `begin.bind(board)`, `wrap(10, () => begin())`, `early || begin`), since what a call makes of them is not read. Not the
+ * function a bare call runs outside a closure (`make(club)` is what `make` answers), nor what a callback of a curried call's
+ * settings reads (`connect((s) => pick(s))(Club)` wraps `Club`), and none for a value of its own (`OWN_VALUE`).
+ */
+function handedNames(value: Node): Set<string> {
+  const into = new Set<string>();
+  const start = peelTypes(value);
+  // A constant that names the function its wrapper is handed (`forge(async () => begin())`, `memo((kit) => …)`) is that function.
+  if (OWN_VALUE.has(start.type) || wrappedFunction(start) || handlerOf(start, false)) return into;
+  const open: { at: Node; closure: boolean; settings: boolean }[] = [{ at: start, closure: false, settings: false }];
+  for (let next = open.pop(); next; next = open.pop()) {
+    const { at } = next;
+    if (next.settings && FUNCTION_EXPRESSIONS.has(at.type)) continue;
+    // A closure's own parameter or local (`lazy(() => load().then((t) => t.view))`) is no name of the module.
+    if ((at.type === "identifier" || at.type === "shorthand_property_identifier") && !into.has(at.text)
+      && !(next.closure && bindingScopeAt(at, at.text, start) === "inner")) into.add(at.text);
+    const closure = next.closure || FUNCTION_EXPRESSIONS.has(at.type);
+    const run = closure ? null : at.childForFieldName(at.type === "new_expression" ? "constructor" : "function");
+    for (const child of at.namedChildren) {
+      const ran = child!.id === run?.id;
+      if (!(ran && run?.type === "identifier")) open.push({ at: child!, closure, settings: next.settings || (ran && run?.type === "call_expression") });
+    }
   }
   return into;
 }

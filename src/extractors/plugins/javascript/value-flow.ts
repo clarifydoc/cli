@@ -52,6 +52,7 @@ import { javascriptCallHooks } from "./call-hooks.js";
 import { dispatchMapCallee, dispatchMapMember } from "./dispatch-maps.js";
 import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt, declarationAt, parameterAround, parameterNames as boundParameterNames, reboundBefore, spanOf } from "./block-scope.js";
 import { heldFunction } from "./held-functions.js";
+import { assignedRequireNames } from "./imports-exports.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 
 /**
@@ -285,6 +286,8 @@ export function moduleFlowOf(tree: Tree): ModuleFlow {
       if (a && left?.type === "identifier" && names.has(left.text) && !shadowed(a, left.text)) written.add(left.text);
     }
   }
+  // `let match; match = require("./match")`: the name is that import, so a call of it follows the module, not a cell.
+  if (written.size > 0) for (const name of assignedRequireNames(tree.rootNode)) written.delete(name);
   flow.finish();
   const flowOf: ModuleFlow = { facts: dedupe(flow.facts), names, written, known };
   flowMemo.set(tree, flowOf);

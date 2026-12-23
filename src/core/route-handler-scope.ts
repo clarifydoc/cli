@@ -117,7 +117,7 @@ function handedBack(at: FileScopes, analysis: FileAnalysis, named: ScopeNode[], 
 
 /**
  * Whether the file calls a function declaring `n`: one it never calls hands nothing back to it. Where no row holds a call on
- * the route's line, the code around the route is unread (the body of an exported anonymous function) and may call anything.
+ * the route's line, the code around the route is unread (the body of an anonymous function no row states) and may call anything.
  */
 const mayHandBack = (at: FileScopes, n: ScopeNode, line: number): boolean => !at.callLines.has(line) || declarers(n).some((d) => at.called.has(d));
 

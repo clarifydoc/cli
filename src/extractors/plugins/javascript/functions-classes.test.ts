@@ -693,6 +693,17 @@ function later() { exports.inner = () => 1; }`;
     expect(byName.has("season")).toBe(false);
     expect(byName.has("inner")).toBe(false);
   });
+
+  it("names a function the module is, or a wrapper is handed, that has no name of its own", async () => {
+    const names = async (src: string): Promise<string[]> =>
+      new JavaScriptExtractor().extractFunctions(await parseSource(src, "javascript" as any, "club.js"), src).map((f) => `${f.name}:${f.line}${f.isExported ? " exported" : ""}`);
+    expect(await names(`module.exports = async (req, res) => { res.end(); };`)).toEqual(["default:1 exported"]);
+    expect(await names(`module.exports = exports = function () {\n  function lineUp() {}\n};`)).toEqual(["default:1 exported", "lineUp:2"]);
+    expect(await names(`exports.listClubs = withAuth(async (req, res) => {\n  const pick = () => 1;\n});`)).toEqual(["listClubs:1 exported", "pick:2"]);
+    // Called for its result, or set by a function of its own: no function of the module.
+    expect(await names(`module.exports = buildLeague(20);`)).toEqual([]);
+    expect(await names(`define(function () { module.exports = () => 1; });`)).toEqual([]);
+  });
 });
 
 describe("locals a returned object spreads", () => {

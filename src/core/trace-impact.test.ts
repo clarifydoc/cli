@@ -181,6 +181,54 @@ describe("computeTraceImpact — routes", () => {
     expect(impacts.get("srv/service.ts")?.routeCount ?? 0).toBe(0);
   });
 
+  it("starts at the route's own link, not at the unnamed function that registers it", () => {
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        link("srv/routes.ts", "default", "srv/players.ts", "pick"),
+        link("srv/routes.ts", "default", "srv/cars.ts", "park"),
+        link("srv/routes.ts", "route:GET /players", "srv/players.ts", "pick"),
+        link("srv/routes.ts", "route:GET /cars", "srv/cars.ts", "park"),
+      ],
+      screens: [],
+      routes: [route("srv/routes.ts", "/players", "GET", null, 2), route("srv/routes.ts", "/cars", "GET", null, 3)],
+      symbolDataAccess: [],
+      analyses: [fns("srv/routes.ts", ["default", 1, 4])],
+    });
+    expect(impacts.get("srv/players.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
+    expect(impacts.get("srv/cars.ts")!.routes.map((r) => r.path)).toEqual(["/cars"]);
+  });
+
+  it("keeps what a named function around the route reaches: an inline handler's calls may be its", () => {
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        link("srv/routes.ts", "mountPlayers", "srv/players.ts", "pick"),
+        link("srv/routes.ts", "route:GET /players", "srv/reply.ts", "send"),
+      ],
+      screens: [],
+      routes: [route("srv/routes.ts", "/players", "GET", null, 2)],
+      symbolDataAccess: [],
+      analyses: [fns("srv/routes.ts", ["mountPlayers", 1, 4])],
+    });
+    expect(impacts.get("srv/players.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
+    expect(impacts.get("srv/reply.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
+  });
+
+  it("still finds the handler by name where the route links to its middleware alone", () => {
+    const guarded = { ...route("srv/routes.ts", "/players", "POST", "savePlayer", 3), middlewareCalls: ["requireCaptain"] };
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        link("srv/routes.ts", "route:POST /players", "srv/guard.ts", "requireCaptain", "requireCaptain"),
+        link("srv/controllers.ts", "savePlayer", "srv/repo.ts", "insert"),
+      ],
+      screens: [],
+      routes: [guarded],
+      symbolDataAccess: [],
+      analyses: [fns("srv/routes.ts"), fns("srv/controllers.ts", ["savePlayer", 10, 20])],
+    });
+    expect(impacts.get("srv/repo.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
+    expect(impacts.get("srv/guard.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
+  });
+
   it("ignores frontend routes (screens cover that side)", () => {
     const impacts = computeTraceImpact({
       symbolLinks: [],

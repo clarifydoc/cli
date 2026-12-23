@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { commonJsExport } from "./commonjs-exports.js";
 import { escapeRegex } from "../shared/path-utils.js";
 
 /** Function expressions — anonymous ones run on the enclosing function's behalf. */
@@ -158,6 +159,15 @@ export function handlerOf(value: Node, exported: boolean): Node | null {
 }
 
 /**
+ * The function a CommonJS module runs as an export's value: written in place (`module.exports = async (req, res) => …`) or
+ * handed to a wrapper (`exports.listClubs = withAuth(async (req, res) => …)`, `handlerOf`). Null for a component wrapper.
+ */
+export function exportedFunction(value: Node): Node | null {
+  if (FUNCTION_EXPRESSIONS.has(value.type)) return value;
+  return value.type === "call_expression" && !wrappedFunction(value) ? handlerOf(value, true) : null;
+}
+
+/**
  * Whether a function expression is the handler a module-level binding names through a wrapper
  * (`handlerOf`): that binding is a function of its own, so its calls are not the module's top level.
  */
@@ -165,6 +175,13 @@ export function boundHandler(fn: Node): boolean {
   const call = fn.parent?.type === "arguments" ? fn.parent.parent : null;
   // `export default withAuth(async (req, res) => …)`: the module's default function.
   if (call?.type === "call_expression" && call.parent?.type === "export_statement" && call.parent.parent?.type === "program") return !wrappedFunction(call) && handlerOf(call, true)?.id === fn.id;
+  // `module.exports = withAuth(async (req, res) => …)`, `exports.listClubs = withAuth(…)`: the CommonJS module's.
+  let assign = call?.type === "call_expression" ? call.parent : null;
+  while (assign?.type === "assignment_expression" && assign.parent?.type === "assignment_expression") assign = assign.parent;
+  if (assign?.type === "assignment_expression" && assign.parent?.type === "expression_statement" && assign.parent.parent?.type === "program") {
+    const exported = commonJsExport(assign);
+    return exported !== null && exportedFunction(exported.value)?.id === fn.id;
+  }
   const declarator = call?.parent;
   if (call?.type !== "call_expression" || declarator?.type !== "variable_declarator" || declarator.childForFieldName("name")?.type !== "identifier") return false;
   const declaration = declarator.parent;

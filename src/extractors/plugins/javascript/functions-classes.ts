@@ -51,7 +51,8 @@ import {
   type InjectedType,
 } from "./di.js";
 import { jsDocImplements, jsDocIsInterface, jsDocParamTypes, jsDocReturnType, jsDocTypeTag, precedingJsDoc } from "./jsdoc.js";
-import { FUNCTION_EXPRESSIONS, handlerOf, nestedHandlerOf, wrappedCalleeName, wrappedFunction } from "./wrapped-functions.js";
+import { commonJsExport } from "./commonjs-exports.js";
+import { exportedFunction, FUNCTION_EXPRESSIONS, handlerOf, nestedHandlerOf, wrappedCalleeName, wrappedFunction } from "./wrapped-functions.js";
 import { optionsWatchers } from "./reactive-cells.js";
 import { isMemberLoaderBody, loadedDefaultSource, loadedMemberCall } from "./loaded-members.js";
 import { recordEntries, recordIndexOrigin, recordMemberChain, switchRecordEntries } from "./dispatch-maps.js";
@@ -466,9 +467,6 @@ const SEPARATE_SCOPES: ReadonlySet<string> = new Set([
  * (TanStack Query's `queryFn` / `mutationFn`, any `…Fn` option).
  */
 const FUNCTION_OPTION_KEY = /^["']?\w*Fn["']?$/;
-
-/** A CommonJS export member, `exports.listClubs` / `module.exports.listClubs`: the member's name. */
-const CJS_EXPORT_MEMBER = /^(?:module\.)?exports\.([A-Za-z_$][\w$]*)$/;
 
 /**
  * One walk over a function body for what `extractCalls` does not collect:
@@ -2845,13 +2843,11 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       }
 
       // CommonJS `module.exports = { … }` — the same namespace object.
-      if (moduleLevel && child.type === "expression_statement") {
-        const assign = child.namedChild(0);
-        const right = assign?.type === "assignment_expression" ? assign.childForFieldName("right") : null;
-        const isModuleExports = right !== null && assign!.childForFieldName("left")?.text === "module.exports";
-        const options = isModuleExports ? vueComponentOptions(right!) : null;
+      const cjs = moduleLevel && child.type === "expression_statement" ? commonJsExport(child.namedChild(0)) : null;
+      if (cjs && cjs.name === null) {
+        const options = vueComponentOptions(cjs.value);
         if (options) this.extractVueOptionsMembers(options, functions);
-        else if (isModuleExports && right!.type === "object") this.extractObjectMembers(null, right!, functions, true, 0);
+        else if (cjs.value.type === "object") this.extractObjectMembers(null, cjs.value, functions, true, 0);
       }
 
       // A script that wraps itself in an IIFE (`(function () { … })();`) declares at the top of that body;
@@ -2884,13 +2880,14 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           // CommonJS exports: `exports.listClubs = async (req, res) => {…}` and
           // `module.exports.createClub = function () {…}` are the module's `listClubs` /
           // `createClub`, which a requirer calls as `ctl.listClubs(…)`; `module.exports =
-          // function kickoff() {…}` is the module itself, named by its own name.
-          const member = moduleLevel && isFunction
-            ? CJS_EXPORT_MEMBER.exec(path)?.[1] ?? (path === "module.exports" ? right!.childForFieldName("name")?.text : undefined)
-            : undefined;
-          if (member) {
-            functions.push(this.parseJsArrowOrExpr(member, right!, true));
-            if (this.extractFunctionValueBody(right!, functions)) continue;
+          // function kickoff() {…}` is the module itself, named by its own name, and
+          // `module.exports = async (req, res) => {…}`, without one, its `default`.
+          const exported = cjs ? exportedFunction(cjs.value) : null;
+          const member = exported && (cjs!.name ?? (exported.id === cjs!.value.id ? exported.childForFieldName("name")?.text : undefined) ?? "default");
+          if (exported && member && !(member === "default" && functions.some((f) => f.name === "default"))) {
+            functions.push(this.parseJsArrowOrExpr(member, exported, true));
+            // Behind a wrapper the call's other arguments are left to the descent.
+            if (exported.id === cjs!.value.id && this.extractFunctionValueBody(exported, functions)) continue;
           } else if (path && right && isFunction &&
             !/^(?:module\.)?exports\b|^this\./.test(path) && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(path)) {
             const parts = path.split(".");

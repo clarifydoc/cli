@@ -232,9 +232,12 @@ describe("CommonJS module shapes", () => {
   it("records `module.exports = <named function | name>` as the module's default", async () => {
     expect((await exportsOf(`module.exports = function kickoff(team) { return team; };`, "javascript")).map(brief)).toEqual(["default default kickoff"]);
     expect((await exportsOf(`function whistle() {}\nmodule.exports = whistle;`, "javascript")).map(brief)).toEqual(["default default whistle"]);
-    // An object of members, or an anonymous function, names no single definition.
+    // A function without a name is the default all the same, as `export default async () => …` is; an object of members names no single definition.
+    expect((await exportsOf(`module.exports = async (req, res) => {};`, "javascript")).map(brief)).toEqual(["default default"]);
+    expect((await exportsOf(`exports = module.exports = function () {};`, "javascript")).map(brief)).toEqual(["default default"]);
+    expect((await exportsOf(`module.exports = withAuth(async (req, res) => {});`, "javascript")).map(brief)).toEqual(["default default"]);
     expect(await exportsOf(`module.exports = { whistle };\nexports.x = 1;`, "javascript")).toEqual([]);
-    expect(await exportsOf(`module.exports = function () {};`, "javascript")).toEqual([]);
+    expect(await exportsOf(`module.exports = buildLeague({ clubs: 20 });`, "javascript")).toEqual([]);
   });
 
   it("states `exports.build = build` over a required name as a source-less re-export", async () => {
@@ -242,6 +245,49 @@ describe("CommonJS module shapes", () => {
     expect((await exportsOf(src, "javascript")).map(brief)).toEqual(["build re-export", "forge re-export maker"]);
     // A local declaration is no barrel entry; ESM barrels stay on their own path.
     expect(await exportsOf(`function build() {}\nexports.build = build;`, "javascript")).toEqual([]);
+  });
+
+  it("states what is exported under a private function's name when it is another value", async () => {
+    const src = (value: string): string => `const chain = require("./chain");\nfunction begin() {}\nconst wired = forge(chain);\nconst guarded = guard(begin);\nmodule.exports = { begin: ${value} };\n`;
+    const rows = async (value: string): Promise<string[]> => (await exportsOf(src(value), "javascript")).map(brief);
+    expect(await rows("chain.beginChain")).toEqual(["begin re-export chain.beginChain"]);
+    expect(await rows("wired")).toEqual(["begin re-export wired"]);
+    // Made from the function itself, or read in a way that says nothing: no statement.
+    expect(await rows("guarded")).toEqual([]);
+    expect(await rows("pick(begin)")).toEqual([]);
+  });
+
+  it("states no other value where the exported one may be made from the private function", async () => {
+    const rows = async (made: string, end: string): Promise<string[]> =>
+      (await exportsOf(`function begin() {}\nconst made = ${made};\n${end}\n`, "javascript")).filter((e) => e.sourceName).map(brief);
+    for (const end of ["module.exports = { begin: made };", "export { made as begin };"]) {
+      for (const made of ["begin.bind(null)", "wrap(10, () => begin())", "new Proxy(begin, {})", "early || begin", "compose([begin, whistle])", "guard({ run: begin })", "guard({ begin })"]) {
+        expect(await rows(made, end), `${made} ${end}`).toEqual([]);
+      }
+      // A function of its own that only calls it, and what the name's own call answers.
+      for (const made of ["lazy(() => load().then((begin) => begin.view), 1)", "debounce(() => begin(), 10)", "forge(async () => begin())", "() => begin()", "begin(1)"]) {
+        expect(await rows(made, end), `${made} ${end}`).toEqual(["begin re-export made"]);
+      }
+    }
+  });
+
+  it("binds a variable a require is assigned to, unless something else is assigned to it too", async () => {
+    const bound = async (src: string): Promise<string[]> => {
+      const tree = await parseSource(src, "javascript" as any, "x.js");
+      return new JavaScriptImportExportExtractor().extractImports(tree, src).flatMap((i) => i.specifiers.map((s) => `${s}<-${i.source}${i.isDefault ? "" : ` {${i.aliases?.[s] ?? s}}`}`)).sort();
+    };
+    expect(await bound(`let chain;\nchain = require("./chain");\n`)).toEqual(["chain<-./chain"]);
+    expect(await bound(`let chain = null;\nfunction load() { if (!chain) chain = require("./chain"); return chain; }\n`)).toEqual(["chain<-./chain"]);
+    expect(await bound(`let kickOff, start;\ntry { ({ kickOff, begin: start } = require("./match")); } catch (e) {}\n`)).toEqual(["kickOff<-./match {kickOff}", "start<-./match {begin}"]);
+    // Two modules, another value, a value handed in, a nearer variable: undecided.
+    expect(await bound(`let m;\nif (x) { m = require("./match"); } else { m = require("./training"); }\n`)).toEqual([]);
+    expect(await bound(`let m;\nm = require("./match");\nfunction set(x) { m = x; }\n`)).toEqual([]);
+    expect(await bound(`let m;\nm = require("./match");\n[m] = [1];\n`)).toEqual([]);
+    expect(await bound(`let m = make();\nm = require("./match");\n`)).toEqual([]);
+    expect(await bound(`let m;\nfunction load(m) { m = require("./match"); }\n`)).toEqual([]);
+    // The row binds the name in the whole file, so a function that has its own `m` leaves it undecided too.
+    expect(await bound(`let m;\nm = require("./match");\nfunction play(m) { return m.kickOff(); }\n`)).toEqual([]);
+    expect(await bound(`let m;\nm = require("./match");\nfunction play() { const { m } = club; return m(); }\n`)).toEqual([]);
   });
 
   it("keeps which member a renamed destructured require binds", async () => {

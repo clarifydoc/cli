@@ -223,6 +223,35 @@ export function handlerKeyByName(
   return global && (!handler.includes(".") || global.split("::")[1]?.includes(".")) ? global : null;
 }
 
+/** What the API routes' own symbols (`routeSymbolName`) link to, each map keyed by the route's symbol key. */
+export interface RouteOwnLinks {
+  /** The routes that link to something they run: the handler the linker resolved, the calls of an inline body. */
+  linkedRoutes: Set<string>;
+  /** Every link that leaves a route. */
+  linksFrom: Map<string, SymbolLink[]>;
+  /** The middleware a route names (`RouteInfo.middlewareCalls`, `inheritedMiddleware`): a link to one says nothing about the route's handler. */
+  middlewareOf: Map<string, Set<string>>;
+}
+
+/** The links that leave route symbols, told apart by whether they lead to what the route runs or to its middleware. */
+export function routeOwnLinks(routes: ReadonlyArray<RouteInfo & { filePath: string }>, symbolLinks: readonly SymbolLink[]): RouteOwnLinks {
+  const linkedRoutes = new Set<string>();
+  const linksFrom = new Map<string, SymbolLink[]>();
+  const middlewareOf = new Map<string, Set<string>>();
+  for (const r of routes) {
+    const names = [...(r.middlewareCalls ?? []), ...(r.inheritedMiddleware ?? []).flatMap((m) => m.calls)].filter((n) => n !== r.handler);
+    if (r.kind === "api" && names.length) middlewareOf.set(keyOf(r.filePath, routeSymbolName(r)), new Set(names));
+  }
+  for (const l of symbolLinks) {
+    if (l.sourceSymbol.startsWith("route:") && l.relation !== "reference" && !l.navigational) {
+      const k = keyOf(l.sourceFile, l.sourceSymbol);
+      if (!middlewareOf.get(k)?.has(l.callName)) linkedRoutes.add(k);
+      (linksFrom.get(k) ?? linksFrom.set(k, []).get(k)!).push(l);
+    }
+  }
+  return { linkedRoutes, linksFrom, middlewareOf };
+}
+
 /**
  * The symbol key of the function a route runs, read from the route and its file alone: the function the route is
  * declared ON (`innermostAt` + `declaredOn` — never the one that only registers it, a `main` calling
