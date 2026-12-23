@@ -94,7 +94,7 @@ import { buildSymbolLinks, type AttributeWriteSite } from "./symbol-linker.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
-import { addTransitiveThrows, heldName, joinMemberEffects } from "./member-effects.js";
+import { addTransitiveThrows, joinMemberEffects } from "./member-effects.js";
 import { joinAttributeWrites } from "./attribute-writes.js";
 import { applyHttpClientBases } from "./http-client-bases.js";
 import { aggregateComplexity } from "./complexity-analyzer.js";
@@ -2015,12 +2015,13 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const effectFiles = (f: string): boolean => !isUnauthored(f) && !isTestFile(f, effectLanguages.get(f));
   const memberEffects = joinMemberEffects(allAnalyses, effectFiles, rowLines);
   if (memberEffects.thrownTypes.length > 0) {
-    // The functions a transitive throw may be listed on: those of the files the direct rows come from, as they name them, each with its
-    // parameters' names (of every overload).
-    const effectFunctions = new Map<string, Set<string>>();
-    const addFunction = (key: string, params: readonly { name: string }[]): void => {
-      const names = effectFunctions.get(key) ?? (effectFunctions.set(key, new Set()), effectFunctions.get(key)!);
-      for (const p of params) names.add(heldName(p.name));
+    // The functions a transitive throw may be listed on: those of the files the direct rows come from, as they name them, each with the
+    // parameters of every overload.
+    const effectFunctions = new Map<string, Array<FunctionInfo["params"]>>();
+    const addFunction = (key: string, params: FunctionInfo["params"]): void => {
+      const overloads = effectFunctions.get(key);
+      if (overloads) overloads.push(params);
+      else effectFunctions.set(key, [params]);
     };
     for (const a of allAnalyses) {
       if (!effectFiles(a.filePath)) continue;

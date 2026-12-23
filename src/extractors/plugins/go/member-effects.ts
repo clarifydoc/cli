@@ -1,12 +1,13 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { EffectsCollector, addRegexReads, type Effects } from "../shared/member-effects-kit.js";
+import { BINARY_OP } from "./assign-op.js";
 import { bracketDelta, splitGoTopLevel, stripGoComment } from "./syntax.js";
 
 const MAX_WRITES = 40;
 const LVALUE = String.raw`\*?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\[[^\]]*\])?`;
 /** An assignment statement: a list of lvalues, then `=`, a compound `op=`, `++` or `--` (never `:=`, `==`, `<=`, `!=`). */
-const ASSIGN_RE = new RegExp(String.raw`^\s*(${LVALUE}(?:\s*,\s*${LVALUE})*)\s*(?:(?:<<|>>|&\^|[-+*/%&|^])?=(?!=)|\+\+|--)`);
+const ASSIGN_RE = new RegExp(String.raw`^\s*(${LVALUE}(?:\s*,\s*${LVALUE})*)\s*(?:${BINARY_OP}?=(?!=)|\+\+|--)`);
 
 /** The names `var` declarations in `lines` bind (`var a, b T`, a `var ( … )` block at its own depth), with the line; `indented` also reads those inside a body. */
 function varNames(lines: readonly string[], indented: boolean): Array<{ name: string; line: number }> {

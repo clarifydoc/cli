@@ -142,28 +142,26 @@ export function handlerKeyByName(
  * The symbol key of the function a route runs, read from the route and its file alone: the function the route is
  * declared ON (`innermostAt` + `declaredOn` — never the one that only registers it, a `main` calling
  * `r.GET("/clubs", h.List)`), else the handler name in the declaring file, else the project's one function of that
- * leaf name. A route carrying its own inline body's calls and no handler runs that body, so no function. Shared by
- * the data-flow pass and the vulnerable-reach pass, which must agree on which function a route runs.
+ * leaf name (`handlerKeyByName` where a function around it only registers it). A route carrying its own inline body's
+ * calls and no handler runs that body, so no function. Shared by the data-flow pass and the vulnerable-reach pass, which
+ * must agree on which function a route runs.
  *
  * @param route - A route row with its declaring file
  * @param spans - Spans of the route's file, from `spansOf`
  * @param globalLookup - `uniqueSymbolByLeaf` over the project
- * @param registeredElsewhere - A route the function around its line only REGISTERS (`main` calling
- *   `r.GET("/clubs", h.List)`) is rooted at the handler's own name through `handlerKeyByName`, not at nothing
  * @param analysis - The route's file: a handler name it only nests out of the route's sight names no function here
  */
 export function routeHandlerKey(
   route: { filePath: string; line: number; handler?: string | null; calls?: readonly unknown[] },
   spans: SymbolSpan[],
   globalLookup: (leaf: string) => string | null,
-  registeredElsewhere = false,
-  analysis?: FileAnalysis,
+  analysis: FileAnalysis | undefined,
 ): string | null {
   if (!route.handler && (route.calls?.length ?? 0) > 0) return null;
   const at = innermostAt(spans, route.line);
   if (at) {
     if (declaredOn(at, route.handler, route.line)) return keyOf(route.filePath, at.symbol);
-    if (!registeredElsewhere || !route.handler) return null;
+    if (!route.handler) return null;
     const own = handlerMatches(analysis, spans, route);
     return own && handlerKeyByName(route.filePath, own, route.handler, globalLookup);
   }

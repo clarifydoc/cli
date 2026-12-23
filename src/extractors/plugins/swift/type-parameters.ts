@@ -1,4 +1,5 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
+import { agreedEntries } from "../../shared/agreed-entries.js";
 
 /**
  * The generic parameters a Swift declaration binds (`func pick<Player>(_ p: Player)`, `struct Squad<Car>`,
@@ -118,15 +119,13 @@ export function swiftAssociatedTypes(cls: ClassInfo, lines: readonly string[]): 
  */
 export function swiftMemberTypeAliases(cls: ClassInfo, lines: readonly string[]): Record<string, string> | undefined {
   if (cls.kind === "interface") return undefined;
-  const found = new Map<string, string | null>();
+  const aliases: Array<[string, string]> = [];
   for (const statement of ownBodyStatements(cls, lines)) {
     const m = /^(?:(?:public|internal|fileprivate|private|open|package)\s+)?typealias\s+([A-Za-z_]\w*)\s*=(.+)$/.exec(statement);
-    if (!m) continue;
-    const type = m[2]!.trim();
-    found.set(m[1]!, found.has(m[1]!) && found.get(m[1]!) !== type ? null : type);
+    if (m) aliases.push([m[1]!, m[2]!.trim()]);
   }
-  const bound = [...found].filter((e): e is [string, string] => e[1] !== null);
-  return bound.length > 0 ? Object.fromEntries(bound) : undefined;
+  const bound = agreedEntries(aliases);
+  return Object.keys(bound).length > 0 ? bound : undefined;
 }
 
 /**

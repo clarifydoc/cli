@@ -1,4 +1,5 @@
 import type { CallInfo, ClassInfo, FunctionInfo, ProjectGlobal } from "../../../types/analysis.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 import { matchingParen } from "../shared/text-scan.js";
 import { vbCodeText } from "./di.js";
 import { DECLARES, moduleVariableLists, typeReaders } from "./object-types.js";
@@ -310,19 +311,4 @@ function assignsTo(text: string, column: number, name: string): boolean | "objec
 }
 
 /** The declarators of a `Dim` list: split at commas outside parentheses. */
-function splitDeclarators(list: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let k = 0; k < list.length; k++) {
-    const ch = list[k];
-    if (ch === "(") depth++;
-    else if (ch === ")") depth--;
-    else if (ch === "," && depth === 0) {
-      out.push(list.slice(start, k));
-      start = k + 1;
-    }
-  }
-  out.push(list.slice(start));
-  return out;
-}
+const splitDeclarators = (list: string): string[] => splitTopLevel(list, { brackets: "()", quotes: "", tail: "keep" });

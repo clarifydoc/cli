@@ -1532,7 +1532,7 @@ describe("member effects, transitive throws", () => {
       ({ sourceFile: "garage.ts", sourceSymbol: source, sourceLine, callName: target, targetFile: "garage.ts", targetSymbol: target, targetLine, confidence: "INFERRED", relation: "calls" });
     const held = (target: string, targetLine: number): SymbolLink => ({ ...link("run", 30, target, targetLine), callName: "task", strategy: "value-flow" });
     const via = (...links: SymbolLink[]): string[] =>
-      addTransitiveThrows([{ type: "CarStolen", function: "check", file: "garage.ts", line: 50 }], [link("open", 1, "run", 30), ...links], () => new Set(["task"])).filter((t) => t.transitive).map((t) => `${t.function}:${t.line}`);
+      addTransitiveThrows([{ type: "CarStolen", function: "check", file: "garage.ts", line: 50 }], [link("open", 1, "run", 30), ...links], () => [[{ name: "task" }]]).filter((t) => t.transitive).map((t) => `${t.function}:${t.line}`);
     expect(via(held("check", 50))).toEqual(["open:1", "run:30"]);
     expect(via(held("check", 50), held("wash", 60))).toEqual(["run:30"]);
     expect(via(held("check", 50), held("wash", 60), link("run", 31, "check", 50))).toEqual(["open:1", "run:30"]);

@@ -346,12 +346,13 @@ async function declareMembers(cpp: readonly FileAnalysis[], prototypesOf: (heade
           m.pairedWith = declarationAt(a.filePath, proto);
         }
         for (const p of prototypes) {
-          const count = p.params.length;
-          if (p.templated && name === leaf(cls.name) && !/= delete$/.test(p.tail) && !claimed.includes(p)) {
-            members.push({ ...prototypeFunction(p), templated: true });
+          if (/= delete$/.test(p.tail)) continue;
+          if (p.templated) {
+            if (name === leaf(cls.name) && !claimed.includes(p)) members.push({ ...prototypeFunction(p), templated: true });
             continue;
           }
-          if (p.templated || /= delete$/.test(p.tail) || open.has(count) || unpaired.has(`${leaf(cls.name)}\0${name}\0${count}`)) continue;
+          const count = p.params.length;
+          if (open.has(count) || unpaired.has(`${leaf(cls.name)}\0${name}\0${count}`)) continue;
           // One written alike (an `#if` branch's) is the same overload.
           if (claimed.some((c) => c.key === p.key && c.written === p.written && c.objectBinding === p.objectBinding)) continue;
           claimed.push(p);

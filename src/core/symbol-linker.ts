@@ -42,7 +42,7 @@ import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguageP
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { classEncloses, classHolder, classHolders, classesOpenAt } from "./class-nesting.js";
-import { classKey, inSeveralScopes, namedTwin, pathTo, twinClassNames, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
+import { addSupertypeNames, classKey, inSeveralScopes, namedTwin, pathTo, twinClassNames, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -69,6 +69,7 @@ import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
+import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
 import { callableNesting, freeFunctionsByName, innermost, nearerScope, spanHolds, type ScopeNode } from "./callable-nesting.js";
@@ -3666,6 +3667,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const tiedRedirects = new Map<SymbolLink, number[]>();
   /** The overloads each tie of a link left (`overloadsFit`), for `ties`. */
   const tiedOn = new Map<SymbolLink, readonly Overload[]>();
+  /** Leave `link` a tie of `count` bodies, those of `tied`. */
+  const leaveTied = (link: SymbolLink, count: number, tied: readonly Overload[]): void => {
+    link.overloadsFit = count;
+    link.confidence = "AMBIGUOUS";
+    if (ties) tiedOn.set(link, tied);
+  };
   /** An overload's parameters as the overload pass keys them (`Club, int`): what an implementation's overload shares with the interface's. */
   const signatureOf = (o: Overload): string => o.params.map((p) => (p.type ? (o.typeKey ? keyIn(o.typeKey, o.file, p.type, o.ranked) : p.type) : "?")).join(",");
   /**
@@ -4266,15 +4273,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         }
         if (lines.length === 1) delete link.overloadsFit;
         else {
-          link.overloadsFit = lines.length;
-          tiedOn.set(link, list.filter((o) => lines.includes(o.line)));
-          link.confidence = "AMBIGUOUS";
+          leaveTied(link, lines.length, list.filter((o) => lines.includes(o.line)));
           if (!scoped && link.strategy === "interface-redirect") tiedRedirects.set(link, lines);
         }
       } else if (offHidden) {
-        link.overloadsFit = list.length;
-        tiedOn.set(link, list);
-        link.confidence = "AMBIGUOUS";
+        leaveTied(link, list.length, list);
       }
       return;
     }
@@ -4332,9 +4335,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const own = bodies.find((b) => b.file === link.sourceFile) ?? (whole ? bodies.find((b) => b.file === whole.part) : undefined);
     const body = own ?? bodies[0]!;
     if (!own && bodies.length > 1 && !link.overloadsFit) {
-      link.overloadsFit = bodies.length;
-      tiedOn.set(link, [at]);
-      link.confidence = "AMBIGUOUS";
+      leaveTied(link, bodies.length, [at]);
     }
     if (!whole && at.defined && link.sourceFile === link.targetFile) link.navigational = true;
     link.targetFile = body.file;
@@ -7410,17 +7411,11 @@ function inheritedNames(ctx: LinkContext): InheritedNames {
     let names = memo.get(start);
     if (names) return names;
     memo.set(start, (names = new Set()));
-    const queue = [{ cls: start, file: analysis.filePath }];
-    for (const { cls, file } of queue) {
-      for (const base of [cls.extends, ...cls.implements]) {
-        const name = bareSupertypeName(base);
-        if (!name || names.has(name)) continue;
-        names.add(name);
-        const at = typeFileFor(ctx, name, file, ctx.projectOf.get(file) ?? "");
-        const found = at ? ctx.classAt.get(memberKey(at, name)) : undefined;
-        if (at && found) queue.push({ cls: found, file: at });
-      }
-    }
+    addSupertypeNames(names, { cls: start, file: analysis.filePath }, (name, by) => {
+      const file = typeFileFor(ctx, name, by.file, ctx.projectOf.get(by.file) ?? "");
+      const cls = file ? ctx.classAt.get(memberKey(file, name)) : undefined;
+      return file && cls ? [{ cls, file }] : [];
+    });
     return names;
   };
 }
@@ -7432,12 +7427,18 @@ function twinAsWritten(ctx: LinkContext, sourceFile: string, line: number | unde
   return from && target ? namedTwin(from, target, line, written, className, { side, inherited: inheritedNames(ctx), ...(header ? { header } : {}) }) : null;
 }
 
+/** Class `className` of `file` by the key of the twin `written` means, its last name as `spelled` there (`twinAsWritten`); the name itself where the file declares it in one scope or nothing says which. */
+function twinNameAsWritten(ctx: LinkContext, sourceFile: string, line: number | undefined, written: string | null | undefined, file: string, className: string, spelled = className, header?: ClassInfo): string {
+  const target = ctx.analysisAt.get(file);
+  if (!target || !inSeveralScopes(target, className)) return className;
+  const twin = twinAsWritten(ctx, sourceFile, line, pathTo(written, spelled), file, className, "class", header);
+  return twin && twin !== header ? classKey(twin) : className;
+}
+
 /** The base class `written` in the header of `name` (declared in `file`) names, by its own key where its file `baseFile` declares it in two scopes. */
 function baseAsWritten(ctx: LinkContext, file: string, name: string, written: string | null | undefined, base: string, baseFile: string): string {
-  if (!twinClassNames(ctx.analysisAt.get(baseFile)?.classes ?? [])?.has(base)) return base;
-  const header = ctx.classAt.get(memberKey(file, name));
-  const twin = header && written ? twinAsWritten(ctx, file, header.line, pathTo(written, base), baseFile, base, "class", header) : null;
-  return twin && twin !== header ? classKey(twin) : base;
+  const header = written ? ctx.classAt.get(memberKey(file, name)) : undefined;
+  return header ? twinNameAsWritten(ctx, file, header.line, written, baseFile, base, base, header) : base;
 }
 
 /**
@@ -8834,7 +8835,7 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
       } else if (parent === cls.name) baseFile = null;
     }
   }
-  if (baseFile && !parentClass.includes("@L")) parentClass = baseAsWritten(ctx, classFile, className, cls?.extends, parentClass, baseFile);
+  if (baseFile) parentClass = baseAsWritten(ctx, classFile, className, cls?.extends, parentClass, baseFile);
   const out = baseFile ? { parentClass, parentFile: baseFile } : null;
   cache.set(key, out);
   return out;
@@ -9529,6 +9530,8 @@ export function buildInterfaceImplMap(
   analyses: FileAnalysis[],
 ): Map<string, InterfaceImplInfo> {
   const map = new Map<string, InterfaceImplInfo>();
+  // Two objects of a file may each declare an interface of one name: an entry for each, by its own key.
+  const keyOf = (a: FileAnalysis, cls: ClassInfo): string => memberKey(a.filePath, inSeveralScopes(a, cls.name) ? classKey(cls) : cls.name);
 
   // Seed entries for every interface we know about.
   for (const a of analyses) {
@@ -9542,8 +9545,7 @@ export function buildInterfaceImplMap(
           impls: [],
         };
         if (cls.structural) entry.structural = true;
-        // Two objects of the file may each declare one of this name: an entry for each, by its own key.
-        map.set(memberKey(a.filePath, inSeveralScopes(a, cls.name) ? classKey(cls) : cls.name), entry);
+        map.set(keyOf(a, cls), entry);
       }
     }
   }
@@ -9650,7 +9652,7 @@ export function buildInterfaceImplMap(
   for (const a of analyses) {
     for (const cls of a.classes) {
       if (cls.kind === "interface") {
-        const sub = map.get(memberKey(a.filePath, cls.name)) ?? map.get(memberKey(a.filePath, classKey(cls)));
+        const sub = map.get(keyOf(a, cls));
         for (const ifaceName of declaredSupertypes(cls, a)) {
           const entry = definitionFor(ifaceName, a, cls);
           if (entry && sub && entry !== sub) (entry.extendedBy ??= []).push(sub);
@@ -15775,9 +15777,8 @@ function resolveThroughDeclaredType(
     if (typeName && typeFile && !direct && !throughNamespace && call.receiverType) {
       typeName = lexicalTwinKey(ctx, analysis, call.line, call.receiverType.trim(), typeFile, typeName) ?? typeName;
     }
-    if (typeName && typeFile && written && !typeName.includes("@L") && twinClassNames(ctx.analysisAt.get(typeFile)?.classes ?? [])?.has(typeName)) {
-      const twin = twinAsWritten(ctx, writtenIn, writtenIn === sourceFile ? call.line : undefined, pathTo(written.replace(/\[.*$/s, ""), typeName), typeFile, typeName);
-      if (twin) typeName = classKey(twin);
+    if (typeName && typeFile && written) {
+      typeName = twinNameAsWritten(ctx, writtenIn, writtenIn === sourceFile ? call.line : undefined, written.replace(/\[.*$/s, ""), typeFile, typeName);
     }
     const point: InjectionPoint = {
       typeName: typeName ?? "",
@@ -18812,10 +18813,9 @@ function typeRefFor(
 
 /** `ref` by the key of the twin the written type means (`twinAsWritten`): two objects of its file each declare the class. */
 function ontoWrittenTwinRef(ctx: LinkContext, ref: { typeName: string; typeFile: string }, typeName: string, sourceFile: string, written: string | null | undefined): { typeName: string; typeFile: string } {
-  if (ref.typeName.includes("@L") || !twinClassNames(ctx.analysisAt.get(ref.typeFile)?.classes ?? [])?.has(ref.typeName)) return ref;
   const line = ctx.callAt?.file === sourceFile ? ctx.callAt.line : undefined;
-  const twin = twinAsWritten(ctx, sourceFile, line, pathTo(written, typeName), ref.typeFile, ref.typeName);
-  return twin ? { ...ref, typeName: classKey(twin) } : ref;
+  const twin = twinNameAsWritten(ctx, sourceFile, line, written, ref.typeFile, ref.typeName, typeName);
+  return twin === ref.typeName ? ref : { ...ref, typeName: twin };
 }
 
 function declaredInOtherNamespace(
@@ -22024,29 +22024,26 @@ function fanoutOverloads(
  */
 function typePartsOf(ctx: LinkContext, cls: ClassInfo, file: string): ClassInfo[] {
   const memo = (ctx.memos.typePartsOf ??= new Map());
-  let parts: ClassInfo[] | undefined = memo.get(cls);
-  if (!parts && importsShareScope(ctx.languageOf.get(file))) {
+  const hit = memo.get(cls);
+  if (hit) return hit;
+  let parts: ClassInfo[];
+  if (importsShareScope(ctx.languageOf.get(file))) {
     const declared = isTypePart(cls) ? declarationIn(ctx, file, cls.name) ?? pairedDeclaration(ctx, cls) ?? includedDeclaration(ctx, cls, file) : null;
-    memo.set(cls, (parts = declared ? [declared.cls, cls] : [cls]));
-  }
-  if (!parts) {
+    parts = declared ? [declared.cls, cls] : [cls];
+  } else {
     const files = ctx.classFiles.get(cls.name) ?? [];
     const kept = privateClassIn(ctx, file, cls.name);
     const beside = (f: string): boolean => f === file || (!kept && ctx.languageOf.get(f) === ctx.languageOf.get(file) &&
       ctx.projectOf.get(f) === ctx.projectOf.get(file) && !privateClassIn(ctx, f, cls.name));
     parts = files.length < CLASS_FILES_CAP ? files.filter(beside).flatMap((f) => classPartsNamed(ctx, f).get(cls.name) ?? []) : [cls];
     if (parts.filter((c) => !isTypePart(c)).length > 1) parts = [cls];
-    memo.set(cls, parts);
   }
+  memo.set(cls, parts);
   return parts;
 }
 
 /** The aliases the parts of a type declare (`ClassInfo.memberTypeAliases`); a name two parts alias differently binds nothing. */
-function memberAliasesOf(parts: readonly ClassInfo[]): Record<string, string> {
-  const found = new Map<string, string | null>();
-  for (const [name, type] of parts.flatMap((c) => Object.entries(c.memberTypeAliases ?? {}))) found.set(name, !found.has(name) || found.get(name) === type ? type : null);
-  return Object.fromEntries([...found].filter((e): e is [string, string] => e[1] !== null));
-}
+const memberAliasesOf = (parts: readonly ClassInfo[]): Record<string, string> => agreedEntries(parts.flatMap((c) => Object.entries(c.memberTypeAliases ?? {})));
 
 /** The member `Class.name` a file declares at a line, in any part of the class it holds. */
 function memberDeclaredAt(ctx: LinkContext, file: string, symbol: string, line: number): FunctionInfo | undefined {
@@ -22453,10 +22450,8 @@ function methodAlongAncestors(
     const viaImplements = (): { file: string; symbol: string; line: number } | null => {
       if (!throughImplements) return null;
       for (const base of new Set(typePartsHere(ctx, file, name).flatMap((c) => c.implements))) {
-        const imp = importedTypeRef(ctx, bareClassName(base), file, ctx.projectOf.get(file) ?? "root");
-        const baseName = imp?.typeName ?? bareClassName(base);
-        const baseFile = imp ? imp.typeFile : locateClass(ctx, baseName, file, ctx.projectOf.get(file) ?? "root");
-        const hit = baseFile ? methodAlongAncestors(ctx, baseAsWritten(ctx, file, name, base, baseName, baseFile), baseFile, method, nearFile, seen, side, classLevelOnly, true, unusable) : null;
+        const at = locateBase(ctx, name, file, base, bareClassName(base));
+        const hit = at ? methodAlongAncestors(ctx, at.name, at.file, method, nearFile, seen, side, classLevelOnly, true, unusable) : null;
         if (hit) return hit;
       }
       return null;
@@ -22470,18 +22465,13 @@ function methodAlongAncestors(
       file = nested.typeFile;
       continue;
     }
-    // `class Turbo extends Motor` for `import { Engine as Motor }`: the module's `Engine`.
-    const imported = importedTypeRef(ctx, written, file, ctx.projectOf.get(file) ?? "root");
-    let base = imported?.typeName ?? written;
     // A class extends a class: an interface of the same name (`Contracts\Repository`
     // beside the abstract `Repository`) is no candidate when the name ties.
-    const baseFile = imported ? imported.typeFile : locateClass(ctx, base, file, ctx.projectOf.get(file) ?? "root")
-      ?? onlyConcrete(ctx, base, ctx.classAt.get(key)?.kind === "interface", file);
-    if (!baseFile) return viaImplements();
-    base = baseAsWritten(ctx, file, name, stated, base, baseFile);
-    if (throughImplements) return methodAlongAncestors(ctx, base, baseFile, method, nearFile, seen, side, classLevelOnly, true, unusable) ?? viaImplements();
-    name = base;
-    file = baseFile;
+    const base = locateBase(ctx, name, file, stated, written, (b) => onlyConcrete(ctx, b, ctx.classAt.get(key)?.kind === "interface", file));
+    if (!base) return viaImplements();
+    if (throughImplements) return methodAlongAncestors(ctx, base.name, base.file, method, nearFile, seen, side, classLevelOnly, true, unusable) ?? viaImplements();
+    name = base.name;
+    file = base.file;
   }
   return null;
 }
@@ -22522,6 +22512,19 @@ function accessorOverride(
   return findMethodInClass(ctx, className, classFile, accessor, nearFile);
 }
 
+/**
+ * The class `base` that `name` of `file` states as a supertype, under the name its own file declares (`class Turbo extends Motor`
+ * for `import { Engine as Motor }`: the module's `Engine`), a twin by its key (`baseAsWritten`). `written`: the supertype as the
+ * header has it. `orElse` finds the file of a name no import binds and the lookup leaves open. Null outside the project.
+ */
+function locateBase(ctx: LinkContext, name: string, file: string, written: string | null | undefined, base: string, orElse?: (base: string) => string | null): { name: string; file: string } | null {
+  const projectId = ctx.projectOf.get(file) ?? "root";
+  const imported = importedTypeRef(ctx, base, file, projectId);
+  const found = imported?.typeName ?? base;
+  const baseFile = imported ? imported.typeFile : locateClass(ctx, found, file, projectId) ?? orElse?.(found);
+  return baseFile ? { name: baseAsWritten(ctx, file, name, written, found, baseFile), file: baseFile } : null;
+}
+
 /** A class and the classes it extends, nearest first. */
 function baseChain(ctx: LinkContext, className: string, classFile: string): Array<{ name: string; file: string }> {
   const out: Array<{ name: string; file: string }> = [];
@@ -22538,12 +22541,10 @@ function baseChain(ctx: LinkContext, className: string, classFile: string): Arra
       continue;
     }
     const written = bareClassName(stated ?? null);
-    const imported = written ? importedTypeRef(ctx, written, file, ctx.projectOf.get(file) ?? "root") : undefined;
-    const base = imported?.typeName ?? written;
-    const baseFile = imported ? imported.typeFile : base ? locateClass(ctx, base, file, ctx.projectOf.get(file) ?? "root") : null;
-    if (!base || !baseFile) break;
-    name = baseAsWritten(ctx, file, name, stated, base, baseFile);
-    file = baseFile;
+    const base = written ? locateBase(ctx, name, file, stated, written) : null;
+    if (!base) break;
+    name = base.name;
+    file = base.file;
   }
   return out;
 }

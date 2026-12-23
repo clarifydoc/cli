@@ -123,18 +123,23 @@ export function inSeveralScopes(target: FileAnalysis, name: string): boolean {
   return twinsOf(target, name) !== null;
 }
 
-/** The names the classes of one file extend, followed through that file's own classes. */
-const inheritedInFile: InheritedNames = (cls, analysis) => {
-  const names = new Set<string>();
-  const queue = [cls];
-  for (const c of queue) {
-    for (const base of [c.extends, ...c.implements]) {
+/** Adds to `names` every supertype `start` states, and those of each class `declared` finds for one (its name, and the class stating it). */
+export function addSupertypeNames<T extends { cls: ClassInfo }>(names: Set<string>, start: T, declared: (name: string, by: T) => readonly T[]): void {
+  const queue = [start];
+  for (const by of queue) {
+    for (const base of [by.cls.extends, ...by.cls.implements]) {
       const name = bareSupertypeName(base);
       if (!name || names.has(name)) continue;
       names.add(name);
-      queue.push(...analysis.classes.filter((x) => x.name === name));
+      queue.push(...declared(name, by));
     }
   }
+}
+
+/** The names the classes of one file extend, followed through that file's own classes. */
+const inheritedInFile: InheritedNames = (cls, analysis) => {
+  const names = new Set<string>();
+  addSupertypeNames(names, { cls }, (name) => analysis.classes.filter((c) => c.name === name).map((c) => ({ cls: c })));
   return names;
 };
 

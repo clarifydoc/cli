@@ -1,7 +1,7 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import { isBuiltinType } from "../../shared/builtin-types.js";
 import { matchingParen, splitTopLevelCommas } from "../shared/text-scan.js";
-import { readVbType } from "./request-schema.js";
+import { readVbType, splitGeneric } from "./request-schema.js";
 import { bodyStart, continuesStatement } from "./with-blocks.js";
 
 /**
@@ -49,12 +49,9 @@ function typeLeaf(type: string): string {
 /** The type of one item of an array or a generic collection the pattern lists, else null. */
 function itemType(type: string | null, collections: RegExp): string | null {
   if (!type) return null;
-  const array = /\(\s*\)$/.exec(type);
-  if (array) return type.slice(0, array.index);
-  const open = type.indexOf("(");
-  if (open < 0 || !collections.test(typeLeaf(type))) return null;
-  const args = /^\(\s*Of\s+(.*)\)$/is.exec(type.slice(open))?.[1];
-  return args ? splitTopLevelCommas(args).pop()!.trim() : null;
+  const { name, args, array } = splitGeneric(type);
+  if (array) return name;
+  return collections.test(typeLeaf(type)) ? args.at(-1) ?? null : null;
 }
 
 /** One declarator (`mPeer As Squad`, `peers(3) As New Squad`, `c = Build()`), or null when it is none. */

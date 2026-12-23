@@ -416,8 +416,8 @@ describe("readers that find a route's handler by name agree with its link", () =
     const route = { ...server.routes[0]!, filePath: "server.js" };
     expect(handlerInFile(server, "showCar", route.line)).toBeNull();
     const spans = server.functions.map((f) => ({ symbol: f.name, line: f.line, endLine: f.endLine }));
-    expect(routeHandlerKey(route, spans, () => null)).not.toBeNull();
-    expect(routeHandlerKey(route, spans, () => null, true, server)).toBeNull();
+    expect(routeHandlerKey(route, spans, () => null, undefined)).not.toBeNull();
+    expect(routeHandlerKey(route, spans, () => null, server)).toBeNull();
 
     const link = { source: "client.js", sourceLine: 2, method: "GET", url: "/api/cars", target: "server.js", targetLine: route.line, handler: "showCar", routePath: "/api/cars", confidence: "EXTRACTED" as const };
     const [client] = synthesizeApiRouteSymbolLinks([link], analyses);

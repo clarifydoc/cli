@@ -156,7 +156,7 @@ const ARRAY_GENERICS = new Set([
 const MAP_GENERICS = new Set(["dictionary", "idictionary", "ireadonlydictionary", "sorteddictionary", "immutabledictionary"]);
 
 /** `Foo(Of A, B(Of C))` → `{ name: "Foo", args: ["A", "B(Of C)"] }`; `String()` → `{ name: "String", array: true }`. */
-function splitGeneric(type: string): { name: string; args: string[]; array: boolean } {
+export function splitGeneric(type: string): { name: string; args: string[]; array: boolean } {
   const t = type.trim();
   if (/\(\s*\)$/.test(t)) return { name: t.replace(/\(\s*\)$/, "").trim(), args: [], array: true };
   const m = t.match(/^([\w.]+)\s*\(\s*Of\s+(.*)\)$/is);

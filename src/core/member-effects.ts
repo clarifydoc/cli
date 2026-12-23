@@ -407,7 +407,7 @@ const TRANSITIVE_HOPS = 2;
 const THROWING_RELATIONS: ReadonlySet<string | undefined> = new Set([undefined, "calls", "instantiates", "dispatch"]);
 
 /** The variable a call reads its function from, without a sigil: `task` of `task.get`, `$task`; a parameter's name reads the same. */
-export const heldName = (name: string): string => /[\p{L}\p{N}_]+/u.exec(name)?.[0] ?? "";
+const heldName = (name: string): string => /[\p{L}\p{N}_]+/u.exec(name)?.[0] ?? "";
 
 /**
  * After `joinMemberEffects`, walk `symbolLinks` from each function to its callees' thrown types and append rows with
@@ -424,7 +424,7 @@ export const heldName = (name: string): string => /[\p{L}\p{N}_]+/u.exec(name)?.
 export function addTransitiveThrows(
   thrown: ThrownTypeRow[],
   links: readonly SymbolLink[],
-  parametersOf: (file: string, symbol: string) => ReadonlySet<string> | undefined = () => new Set(),
+  parametersOf: (file: string, symbol: string) => ReadonlyArray<ReadonlyArray<{ name: string }>> | undefined = () => [],
 ): ThrownTypeRow[] {
   const key = (file: string, symbol: string): string => `${file}\0${symbol}`;
   const byFn = new Map<string, ThrownTypeRow[]>();
@@ -437,6 +437,11 @@ export function addTransitiveThrows(
   /** Each caller's callees, one entry per callee: the first call site's line (links come in a stable order). */
   const edges = new Map<string, Map<string, { line: number; held: boolean }>>();
   const heldCall = (l: SymbolLink): string => `${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}`;
+  /** Whether the call reads its function from a parameter of the caller, of any overload of it. */
+  const holdsParameter = (l: SymbolLink): boolean => {
+    const name = heldName(l.callName);
+    return !!parametersOf(l.sourceFile, l.sourceSymbol)?.some((params) => params.some((p) => heldName(p.name) === name));
+  };
   /** How many functions each call of a held value may run, and the functions each caller names itself. */
   const heldTargets = new Map<string, number>();
   const named = new Set<string>();
@@ -450,7 +455,7 @@ export function addTransitiveThrows(
     const from = key(l.sourceFile, l.sourceSymbol);
     const to = key(l.targetFile, l.targetSymbol);
     const callees = edges.get(from) ?? (edges.set(from, new Map()), edges.get(from)!);
-    const held = l.strategy === "value-flow" && heldTargets.get(heldCall(l))! > 1 && !!parametersOf(l.sourceFile, l.sourceSymbol)?.has(heldName(l.callName));
+    const held = l.strategy === "value-flow" && heldTargets.get(heldCall(l))! > 1 && holdsParameter(l);
     const known = callees.get(to);
     if (!known) callees.set(to, { line: l.sourceLine, held });
     else if (!held) known.held = false;

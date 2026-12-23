@@ -642,7 +642,7 @@ function conditionPairs(expr: string, scope: Scope, line0: number | undefined, d
 function fieldWrites(scope: Scope, name: string, line0: number): string[] {
   const out = new Set<string>();
   const re = new RegExp(String.raw`(?:^|[^\w.])${name}\.([A-Z]\w*)\s*(?:,\s*[\w_.]+\s*)*(?:${ASSIGN_OP}|\+\+|--)`, "g");
-  for (const m of scope.code.matchAll(re)) if (scope.start + 1 + (scope.code.slice(0, m.index).match(/\n/g)?.length ?? 0) < line0) out.add(m[1]!);
+  for (const m of scope.code.matchAll(re)) if (lineOf(scope, m.index!) < line0) out.add(m[1]!);
   return [...out];
 }
 

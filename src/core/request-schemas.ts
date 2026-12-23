@@ -161,11 +161,16 @@ export function attachHandlerParams(routes: RouteRow[], analyses: FileAnalysis[]
     // Where the file nests a function of the name, the one the route's line stands for: none for an imported name.
     const inFile = own && handlerInFile(own, handler, route.line);
     if (inFile) return inFile.confidence === "AMBIGUOUS" ? null : { fn: inFile.fn, filePath: route.filePath };
-    const classes = (own?.classes ?? []).filter((c) => inFile !== null || (c.line <= route.line && route.line <= c.endLine));
-    const local = [...(inFile === null ? [] : own?.functions ?? []), ...classes.flatMap((c) => c.methods ?? [])]
-      .find((f) => f.name === handler);
+    const methods = (classes: readonly ClassInfo[] | undefined): FunctionInfo[] => (classes ?? []).flatMap((c) => c.methods ?? []);
+    if (inFile === null) {
+      // Imported, or out of the route's sight: a method of the class around the route, else another file's.
+      const around = methods(own?.classes?.filter((c) => c.line <= route.line && route.line <= c.endLine)).find((f) => f.name === handler);
+      if (around) return { fn: around, filePath: route.filePath };
+      return uniqueInProject(byName.get(handler)?.filter((r) => r.filePath !== route.filePath), projectId);
+    }
+    const local = [...(own?.functions ?? []), ...methods(own?.classes)].find((f) => f.name === handler);
     if (local) return { fn: local, filePath: route.filePath };
-    return uniqueInProject(inFile === null ? byName.get(handler)?.filter((r) => r.filePath !== route.filePath) : byName.get(handler), projectId);
+    return uniqueInProject(byName.get(handler), projectId);
   };
 
   let filled = 0;

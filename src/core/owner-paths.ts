@@ -21,6 +21,7 @@ import { manifestFor } from "../extractors/registry.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, Language, ParamInfo, ProjectAnalysis } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
 import { handlerInFile } from "./route-handler-scope.js";
+import { twinClassNames } from "./twin-classes.js";
 
 interface Node {
   kind: "class" | "fn";
@@ -118,7 +119,7 @@ const contains = (outer: Node, inner: Node): boolean => {
 export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language as Language)?.lexicalClassRanges): OwnerIndex {
   const classes = (a.classes ?? []).filter((c) => !c.synthetic && c.line > 0 && c.endLine >= c.line);
   // Where only a name the file declares in two scopes is spelled by its owner (`twinClassesByOwner`): the names written twice.
-  const twinNames = !lexical && manifestFor(a.language as Language)?.twinClassesByOwner ? namesWrittenTwice(classes) : null;
+  const twinNames = !lexical && manifestFor(a.language as Language)?.twinClassesByOwner ? twinClassNames(classes) : null;
   const overloading = !!manifestFor(a.language as Language)?.overloadedMembers;
   const modules: ModuleNode[] = (a.inlineModules ?? []).filter((m) => m.name && m.line > 0 && m.endLine >= m.line).map((m) => ({ ...m }));
   const maybeNestedFns = (a.functions?.length ?? 0) + (a.complexities?.length ?? 0) >= 2;
@@ -368,14 +369,6 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       return cls.length ? classByKey.get(`${name}|${cls[0]!.line}`)?.q ?? name : name;
     },
   };
-}
-
-/** The names more than one of `classes` bears; null for the usual file with none. */
-function namesWrittenTwice(classes: readonly ClassInfo[]): ReadonlySet<string> | null {
-  const seen = new Set<string>();
-  const twice = new Set<string>();
-  for (const c of classes) (seen.has(c.name) ? twice : seen).add(c.name);
-  return twice.size > 0 ? twice : null;
 }
 
 /**

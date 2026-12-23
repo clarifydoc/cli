@@ -343,9 +343,8 @@ describe("routeHandlerKey / handlerKeyByName — a route registered inside anoth
   const lookup = (leaf: string) => (leaf === "List" ? "clubs/handler.go::Handler.List" : leaf === "Open" ? "garage/open.go::Open" : null);
   const route = { filePath: "main.go", line: 10, handler: "h.List" };
 
-  it("roots at nothing by default and at the handler's own name when asked", () => {
-    expect(routeHandlerKey(route, spans, lookup)).toBeNull();
-    expect(routeHandlerKey(route, spans, lookup, true)).toBe("clubs/handler.go::Handler.List");
+  it("roots at the handler's own name", () => {
+    expect(routeHandlerKey(route, spans, lookup, undefined)).toBe("clubs/handler.go::Handler.List");
   });
 
   it("a handler naming a receiver is no free function of that leaf; a bare name may be", () => {
