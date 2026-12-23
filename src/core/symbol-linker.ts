@@ -1006,9 +1006,10 @@ export function buildSymbolLinks(
   const ownRows = new Set<string>();
   for (const link of links) {
     if (delegatesToItself(link)) continue;
+    // Fills `twinCallers` for the file, which the column below is read from.
+    const fileTwin = callerTwin(link);
     // A column says which function of the name on the line; it is no part of the key where the line starts only one.
     if (link.targetColumn !== undefined && link.targetFile === link.sourceFile && !(twinCallers.get(link.targetFile)?.functionsAt(link.targetSymbol, link.targetLine).length! > 1)) delete link.targetColumn;
-    const fileTwin = callerTwin(link);
     const held = fileTwin ? { id: fileTwin, row: "own" as const } : overloadCaller(link);
     const pinned = overloaded.has(link) || twinTarget(link);
     const callKey = callKeyOf(link, pinned);

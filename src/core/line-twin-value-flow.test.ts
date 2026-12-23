@@ -55,6 +55,15 @@ describe("value flow through same-named functions on one line", () => {
   });
 });
 
+describe("the first link a file makes", () => {
+  it("still says which of the functions on the line it lands on", async () => {
+    const links = await linksOf({
+      "match.js": "function home(){function e(){return 1}return e}function away(){function e(){return 2}e()}\n",
+    });
+    expect(from(links, "away e>")).toEqual(["away e>away.e@1 EXTRACTED"]);
+  });
+});
+
 describe("LineTwins", () => {
   const fn = (name: string, line: number, column?: number, endColumn?: number, calls: string[] = []): FunctionInfo =>
     ({ name, line, endLine: line, column, endColumn, params: [], calls: calls.map((c) => ({ name: c, kind: "internal", target: null, line })) }) as unknown as FunctionInfo;
