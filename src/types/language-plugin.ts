@@ -1455,6 +1455,11 @@ export interface CallExtractionHooks {
    */
   convertingConstructors?: boolean;
   /**
+   * Every class can be built from a value of itself without declaring how (C++ copy and move constructors): a construction
+   * from one argument of the class's own type that none of its constructors takes links the class, never one of them.
+   */
+  implicitCopies?: boolean;
+  /**
    * With `conversionRanks`: the primitive keys any of which converts implicitly to any other (C++ arithmetic types:
    * `int` to `char`, `double` to `int`), ranked a conversion, below every widening and promotion core knows, above no
    * other. A key outside the list never converts.

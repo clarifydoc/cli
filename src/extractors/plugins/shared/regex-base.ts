@@ -1411,7 +1411,7 @@ export type CallRecorder = (
   shortName: string,
   line: number,
   column: number,
-  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean; objectValue?: string },
+  receiver?: { receiverType?: string; receiverQualifier?: string; key?: string; receiverCut?: boolean; receiverIsElement?: boolean; selfMember?: boolean; args?: CallArguments; fallbackName?: string; fallbackReceiverType?: string; fallbackTrait?: string; keepNoise?: boolean; globalScope?: boolean; qualified?: boolean; objectValue?: string; delegates?: true },
 ) => void;
 
 /**
@@ -1516,6 +1516,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
       if (receiver?.fallbackTrait) call.fallbackTrait = receiver.fallbackTrait;
       if (receiver?.globalScope) call.globalScope = true;
       if (receiver?.objectValue) call.objectValue = receiver.objectValue;
+      if (receiver?.delegates) call.delegates = true;
       return call;
     };
     const keep = (call: CallInfo): void => {

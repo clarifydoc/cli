@@ -1986,6 +1986,11 @@ export interface CallInfo {
    */
   objectValue?: string;
   /**
+   * The call hands the construction its caller runs to another constructor of the class (C++ `Club(int id) : Club(id, "")`):
+   * never the constructor that writes it.
+   */
+  delegates?: true;
+  /**
    * The template arguments the call writes on its callee (`convert<int>(x)` → `["int"]`), as written (C++): the linker
    * picks the explicit specialization (`FunctionInfo.specializedOn`) they name.
    */

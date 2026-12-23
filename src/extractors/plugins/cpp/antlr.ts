@@ -434,7 +434,9 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         const named = byPattern === undefined ? nameCall([idStep(name)], CHAIN_DEPTH) : byPattern;
         // Its arguments are a call's (`: Base()` passes none), so the constructor they fit is chosen like any call's.
         const scope = scopeOf(calls);
-        if (named) calls.push(withArguments(named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope), otherViewIn(scope), scope)));
+        // `: Club(id, "")` in a constructor of `Club` hands the construction to another one of the class.
+        const delegates = !!named && !!scope.owner && named.name === stripTypeArguments(scope.owner).split("::").at(-1);
+        if (named) calls.push(withArguments(delegates ? { ...named, delegates: true } : named, argumentsOf(ctx.expressionList(), stream, undefined, undefined, undefined, undefined, declaredIn(scope), otherViewIn(scope), scope)));
       }
     } else if (calls && ctx instanceof SelectionStatementContext && ctx.If() && ctx.If()!.symbol.text !== "if") {
       // `IF_CONSTEXPR(c) { … } else { … }`: a macro standing for `if`, called by its name, its arguments an `if`'s.
@@ -1450,7 +1452,10 @@ function calleeTemplateArgs(callee: ParseTree | undefined, text: string): string
 function argumentsOf(list: { initializerList(): { initializerClause(): InitializerClauseContext[]; Ellipsis(): TerminalNode[] } } | null, stream: readonly Token[], templateArgs?: string[], deref?: (name: string) => string | null, builtin?: (name: string) => string | null, pointee?: (name: string) => string | null, declared?: (name: string) => boolean, otherView?: (qualifier: string) => boolean, scope?: Scope): CallArguments | undefined {
   const clauses = list?.initializerList().initializerClause() ?? [];
   if (list && list.initializerList().Ellipsis().length > 0) return undefined;
-  const kinds = clauses.map((c) => argumentKind(c, stream, deref, builtin, declared, otherView));
+  const kinds = clauses.map((c) => {
+    const kind = argumentKind(c, stream, deref, builtin, declared, otherView);
+    return scope && kind.startsWith("@*") && derefsByOperator(scope, kind.slice(2)) ? "?" : kind;
+  });
   const values = scope ? clauses.map((c) => argumentValue(c, stream, scope)).join("") : "";
   const constness = pointee ? kinds.map((k) => (k.startsWith("@") && !k.startsWith("@*") ? pointee(k.slice(1)) ?? "-" : "-")).join("") : "";
   return {
@@ -1460,6 +1465,12 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
     ...(/[cm]/.test(constness) ? { pointee: constness } : {}),
     ...(/[^-]/.test(values) ? { values } : {}),
   };
+}
+
+/** Whether `*name` runs the `operator*` of the class `name` is a value of: what it gives is that operator's result. */
+function derefsByOperator(scope: Scope, name: string): boolean {
+  const d = lookupIn(scope, name);
+  return !!d && !!d.cls && !d.pointer && !d.iterOf && owningPointerReadonly(d.text) === null;
 }
 
 /**

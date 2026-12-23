@@ -2561,8 +2561,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   // …or where it is written inside another method its language keeps local: a bare call outside that method does not reach it.
   // One only declared in the file holds no body a link rests on there.
   const lone = (list: readonly Overload[]): boolean => list.length < 2 && ((!list[0]!.strict && !list[0]!.within && !(list[0]!.labelled && list[0]!.stated)) || !!list[0]!.defined);
+  // The one constructor of a class, for a language that copies a value of the class with none (`copiesImplicitly`).
+  const loneConstructors = new Map<string, Overload[]>();
+  for (const [cls, constructor] of ctorsOf) {
+    const key = `${cls.slice(0, cls.indexOf("\u0000"))}\u0000${constructor}`;
+    const list = overloads.get(key);
+    if (list && lone(list) && pluginFor(analysisAt.get(list[0]!.file)?.language as Language)?.calls?.implicitCopies) loneConstructors.set(key, list);
+  }
   for (const [key, list] of overloads) if (lone(list)) overloads.delete(key);
-  if (overloads.size === 0 && wholeClass.size === 0) return touched;
+  if (overloads.size === 0 && wholeClass.size === 0 && loneConstructors.size === 0) return touched;
   const unfit = new Set<SymbolLink>();
 
   // The argument count and kinds of the call behind a link, with the function and class it is made from (whose
@@ -2730,12 +2737,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return { ...site, typing: scope, routeNames: names, fn: bound(site.fn), ...(site.whole ? { whole: bound(site.whole) } : {}) };
   };
   const routesBySymbol = new Map<string, Map<string, RouteInfo[]>>();
-  /** Move a link onto a constructor to the class it builds, where the target's file declares it. */
-  const restOnClass = (link: SymbolLink): boolean => {
+  /** Move a link onto a constructor to the class it builds, where `file` (the target's) declares it. */
+  const restOnClass = (link: SymbolLink, file = link.targetFile): boolean => {
     const owner = link.targetSymbol.slice(0, Math.max(link.targetSymbol.lastIndexOf("."), 0));
     if (!owner || !isConstructor({ name: link.targetSymbol.slice(owner.length + 1) } as FunctionInfo, { name: owner } as ClassInfo)) return false;
-    const cls = analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && !c.extension);
+    const cls = analysisAt.get(file)?.classes.find((c) => c.name === owner && !c.extension);
     if (!cls) return false;
+    link.targetFile = file;
     link.targetSymbol = cls.name;
     link.targetLine = cls.line;
     return true;
@@ -3167,18 +3175,40 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     });
   };
   /**
+   * Whether a construction from one value of the class itself runs the copy the language gives every class
+   * (`calls.implicitCopies`): none of its constructors takes a value of the class, or of a type nobody states.
+   */
+  const copiesImplicitly = (list: Overload[], site: Site, link: SymbolLink): boolean => {
+    const { file, typeKey, ranked } = list[0]!;
+    const owner = link.targetSymbol.slice(0, Math.max(link.targetSymbol.lastIndexOf("."), 0));
+    if (site.call.argCount !== 1 || !site.call.argKinds || !typeKey || !owner || !callsOf(file)?.implicitCopies) return false;
+    const headOf = (key: string): string => (pointerParts(key)?.element ?? key).replace(/<.*$/s, "");
+    const own = headOf(typeKey(owner));
+    if (kindsOf(site, link, typeKey, ranked)[0]!.replace(/<.*>$/s, "") !== own) return false;
+    return !list.some((o) => {
+      const p = o.params[0];
+      if (o.min > 1 || o.max < 1) return false;
+      if (!p?.type) return !p?.typeAsWritten?.includes("<") || headOf(typeKey(p.typeAsWritten)) === own;
+      return o.typeParameters?.has(plainParamType(p.type)) || headOf(keyIn(typeKey, o.file, p.type, o.ranked)) === own;
+    });
+  };
+  /**
    * `classLink`: the link names the class a construction builds (`Club(3)` beside `class Club`), and moves onto a
    * constructor only where the arguments allow it: the one constructor of the count that an argument cannot fill
    * (`RgbKit kit(colour)` with an `HslKit` beside `RgbKit(uint8_t)`) is no choice, since the one the call means is a
    * constructor the reading holds elsewhere (declared here, defined in another file).
    */
-  const chooseIn = (list: Overload[], site: Site, link: SymbolLink, classLink = false): Choice => {
+  const chooseIn = (all: Overload[], site: Site, link: SymbolLink, classLink = false): Choice => {
     const n = site.call.argCount;
     if (n === undefined) return undefined;
+    // A constructor handing its construction on (`CallInfo.delegates`) hands it to another one.
+    const others = site.call.delegates ? all.filter((o) => ![{ file: o.file, line: o.line }, o.defined, ...(o.twins ?? [])].some((d) => d?.file === site.file && d.line === site.fn.line)) : all;
+    const list = others.length > 0 ? others : all;
     const named = labelsOf(site, list, link);
     let fits = overloadsFitting(list, { count: n, ...named });
     // A copy constructor the reading holds no body of (a defaulted one) is a candidate only for a value of the class.
     if (fits.some((o) => o.copies)) fits = fits.filter((o) => !o.copies || !!site.call.argKinds && !!o.typeKey && kindsOf(site, link, o.typeKey, o.ranked)[0] === o.typeKey(o.params[0]!.type!));
+    if (classLink && copiesImplicitly(list, site, link)) return { classOnly: true, ctorLine: list[0]!.line };
     // A getter whose result takes the list (`def wall: Guard` beside `wall(a, b)`, called `wall { … }`) is the call's where no
     // overload of the count, one the arguments do not misfit and that needs no further list, can be. Not one whose result
     // takes only other arguments (`calls.resultApplication.takes`: `def crest: String`, called `crest("late")`).
@@ -3868,6 +3898,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         if (!scoped && !seen.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...seen.map((o) => o.line));
         touched.add(link);
       }
+    }
+    const only = list ? undefined : loneConstructors.get(`${link.targetFile}\u0000${link.targetSymbol}`);
+    if (only) {
+      const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+      // The class stands where the constructor is declared, which a body in another file is paired with.
+      const declaring = only[0]!.defined ? only[0]!.file : analysisAt.get(link.targetFile)?.classes.flatMap((c) => c.methods).find((m) => m.line === only[0]!.line)?.pairedWith?.file;
+      if (sites.length > 0 && sites.every((x) => copiesImplicitly(only, x, link))) restOnClass(link, declaring);
+      return;
     }
     if (list?.length) {
       // `Club(3)` → `Club.constructor` (Kotlin): the call names the class, the overloads its constructors.
@@ -4663,6 +4701,8 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
   const declared = new Set<string>();
   // Per class simple name, where the language builds a class from its constructor's one argument (`calls.convertingConstructors`): the keys that argument may have.
   const builds = new Map<string, Set<string>>();
+  // Per class simple name, the value keys its language converts among (`calls.convertsAmong`): one of them reaches a constructor taking another.
+  const among = new Map<string, readonly string[]>();
   // Per class simple name, the keys a temporary of which does not build it (`ClassInfo.refusesTemporaryOf`).
   const refuses = new Map<string, Set<string>>();
   for (const a of analyses) {
@@ -4671,6 +4711,7 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
     for (const cls of a.classes) {
       if (!cls.extension && !cls.addsMethods) declared.add(cls.name);
       if (typeKey) for (const key of convertingKeys(cls, typeKey)) (builds.get(simple(cls.name)) ?? builds.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(key);
+      if (typeKey && calls?.convertsAmong) among.set(simple(cls.name), calls.convertsAmong);
       if (typeKey) for (const t of cls.refusesTemporaryOf ?? []) (refuses.get(simple(cls.name)) ?? refuses.set(simple(cls.name), new Set()).get(simple(cls.name))!).add(typeKey(t));
       const set = supers.get(cls.name) ?? new Set<string>();
       for (const t of [cls.extends, ...cls.implements]) if (t) set.add(simple(t));
@@ -4690,7 +4731,12 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
   }
   const memo = new Map<string, { names: ReadonlySet<string>; closed: boolean; libraryReached?: boolean } | null>();
   const hierarchy: TypeHierarchy = {
-    buildsFrom: (type, arg) => builds.get(simple(type))?.has(arg) ?? false,
+    buildsFrom(type, arg) {
+      const keys = builds.get(simple(type));
+      if (!keys || keys.has(arg)) return !!keys;
+      const values = among.get(simple(type));
+      return !!values?.includes(arg) && values.some((v) => keys.has(v));
+    },
     // The class itself or a subtype of it is never refused: a temporary of the class binds to its `const&` parameter.
     refusesTemporary: (type, arg) =>
       !!refuses.get(simple(type))?.has(arg) && simple(arg) !== simple(type) && !hierarchy.ancestors(arg)?.names.has(simple(type)),
@@ -4723,11 +4769,12 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): TypeHierarchy 
 
 /**
  * The keys of the one argument a class's constructors may be called with (`Club(const char* name, int founded = 1900)`
- * gives `string`): every other parameter has a default. A parameter of no stated type (a template's `T&&`) gives none.
+ * gives `string`): every other parameter has a default, the bodies the reading holds and the constructors only declared alike.
+ * A parameter of a template's own type (`T&&`) gives none: a constraint nobody states most often says what it takes.
  */
 function convertingKeys(cls: ClassInfo, typeKey: (t: string) => string): string[] {
   const keys: string[] = [];
-  for (const m of cls.methods) {
+  for (const m of [...cls.methods, ...(cls.declaredMembers ?? [])]) {
     if (!isConstructor(m, cls)) continue;
     const params = m.params.filter((p) => !p.phantom);
     const first = params[0];
