@@ -433,7 +433,7 @@ export class PythonDataSourceExtractor extends DataSourceExtractor {
         // A manager held in a local (`manager = Doc.global_objects if deleted else Doc.objects`): its model.
         const heldManager = parts.length >= 2 && /^[a-z_]\w*$/.test(parts[0]!) && parts[0] !== "self" && this.managerAssigned()
           ? heldManagerModel(parts[0]!, node) : null;
-        const djangoManager = (/\.\w*objects\./.test(fnName) && managerModel(fnName) !== null) || heldManager !== null;
+        const djangoManager = (/\.\w*objects\s*\./.test(fnName) && managerModel(fnName) !== null) || heldManager !== null;
         // `db.session.get(Club, id)`: a session read of the model it is handed (a string or `url` first argument is no model).
         const sessionGet = leaf === "get" && PY_DB_RECEIVER_RE.test(receiver) && sessionModelArg(node, leaf) !== null;
         const isQuery =
@@ -999,7 +999,8 @@ function relatedManager(fnName: string, leaf: string): boolean {
  * A custom manager is named like the default one (`Doc.global_objects`, `Doc.all_objects`).
  */
 function managerModel(fnName: string): string | null {
-  const m = /(?:^|\.)([A-Z]\w*)\.(?:\w*objects|query)\./.exec(fnName.replace(/\([^()]*\)/g, "()"));
+  // (A chain broken over lines keeps the break before its dot: `Order.objects\n  .filter(…)`.)
+  const m = /(?:^|\.)([A-Z]\w*)\.(?:\w*objects|query)\s*\./.exec(fnName.replace(/\([^()]*\)/g, "()"));
   return m ? m[1]! : null;
 }
 

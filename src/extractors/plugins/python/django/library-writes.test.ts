@@ -259,6 +259,367 @@ describe("DRF library effects", () => {
   });
 });
 
+/** A ModelSerializer over `Club` with the given body, and the ViewSet and generic view that save through it. */
+const CLUB_SAVES: Record<string, string> = {
+  Plain: "",
+  // Bodies that write another table and nothing of the view's model.
+  Signing: `
+    def create(self, validated_data):
+        return Player.objects.create(**validated_data)`,
+  Transfer: `
+    def update(self, instance, validated_data):
+        Player.objects.filter(club=instance).update(**validated_data)
+        return instance`,
+  Loan: `
+    def save(self, **kwargs):
+        return Player.objects.create(**self.validated_data)`,
+  Checked: `
+    def create(self, validated_data):
+        names = [str(n) for n in validated_data.pop("names", [])]
+        club = Club.objects.filter(name__in=names).first()
+        if club is None:
+            raise serializers.ValidationError("no club")
+        with transaction.atomic():
+            player = Player(name=names[0], club=club)
+            player.save()
+        return player`,
+  // Bodies that still save the view's model, or may.
+  Super: `
+    def create(self, validated_data):
+        club = super().create(validated_data)
+        Player.objects.create(club=club)
+        return club`,
+  Retry: `
+    def create(self, validated_data):
+        def run():
+            return super(RetrySerializer, self).create(validated_data)
+        Player.objects.create()
+        return retry(run)`,
+  Meta: `
+    def create(self, validated_data):
+        Player.objects.create()
+        club = self.Meta.model(**validated_data)
+        club.save()
+        return club`,
+  Helper: `
+    def create(self, validated_data):
+        Player.objects.create()
+        return self._keep(validated_data)
+
+    def _keep(self, data):
+        return super().create(data)`,
+  Rename: `
+    def update(self, instance, validated_data):
+        Player.objects.create()
+        instance.name = validated_data["name"]
+        instance.save()
+        return instance`,
+  Service: `
+    def create(self, validated_data):
+        Player.objects.create()
+        return register(validated_data)`,
+  Alias: `
+    def create(self, validated_data):
+        return Side.objects.create(**validated_data)`,
+  Child: `
+    def create(self, validated_data):
+        return YouthClub.objects.create(**validated_data)`,
+  Manager: `
+    def create(self, validated_data):
+        club = Club.objects.register(name=validated_data["name"])
+        return Player.objects.create(club=club)`,
+  Chain: `
+    def create(self, validated_data):
+        club = Club.objects.opened(validated_data["name"]).first()
+        return Player.objects.create(club=club)`,
+  Second: `
+    def create(self, validated_data):
+        club = Club.published.create(name=validated_data["name"])
+        return Player.objects.create(club=club)`,
+  Build: `
+    def create(self, validated_data):
+        club = Club.build(validated_data["name"])
+        return Player.objects.create(club=club)`,
+  Local: `
+    def create(self, validated_data):
+        name = validated_data.pop("name")
+        Player.objects.create()
+        return register(name)`,
+  Data: `
+    def save(self, **kwargs):
+        data = self.validated_data
+        Player.objects.create()
+        return register(data)`,
+  Other: `
+    def create(self, validated_data):
+        saver = PlainSerializer(data={})
+        saver.save()
+        return Player.objects.create()`,
+  After: `
+    def create(self, validated_data):
+        return Player.objects.create()
+
+    def save(self, **kwargs):
+        saved = super().save(**kwargs)
+        Club.published.create(name=saved.name)
+        return saved`,
+};
+const CLUB_SAVE_NAMES = Object.keys(CLUB_SAVES);
+
+const OWN_CODE_FILES: Record<string, string> = {
+  "requirements.txt": "django==5.0\ndjangorestframework==3.15\n",
+  "config/settings.py": `ROOT_URLCONF = "config.urls"\nINSTALLED_APPS = ["league"]\n`,
+  "config/urls.py": `from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+from league import views
+
+router = DefaultRouter()
+${CLUB_SAVE_NAMES.map((n) => `router.register(r"${n.toLowerCase()}", views.${n}ViewSet)`).join("\n")}
+
+urlpatterns = [
+    path("api/", include(router.urls)),
+${CLUB_SAVE_NAMES.map((n) => `    path("new/${n.toLowerCase()}/", views.${n}CreateView.as_view()),`).join("\n")}
+${["Helper", "Shared", "Nested", "Spare", "Idle", "OwnList", "Make", "Hooks", "Handed", "Silent", "Builder", "Same", "Pair", "Wrapped"].map((n) => `    path("view/${n.toLowerCase()}/", views.${n}View.as_view()),`).join("\n")}
+]
+`,
+  "league/models.py": `${FILES["league/models.py"]!}\n\nclass YouthClub(Club):\n    age = models.IntegerField()\n\n\nclass Side(models.Model):\n    name = models.TextField()\n`,
+  "league/serializers.py": `from django.db import transaction
+from rest_framework import serializers
+from league.models import Club, Player, YouthClub
+from league.models import Club as Side
+from league.office import register, retry
+${CLUB_SAVE_NAMES.map((n) => `
+
+class ${n}Serializer(serializers.ModelSerializer):
+    class Meta:
+        model = Club
+        fields = "__all__"
+${CLUB_SAVES[n]}
+`).join("")}`,
+  "league/office.py": `def register(data):\n    return data\n\n\ndef retry(run):\n    return run()\n`,
+  "league/views.py": `from rest_framework import generics, mixins, viewsets
+from rest_framework.response import Response
+from league import serializers
+from league.base import UpdateAPIView as OfficeUpdateView
+from league.models import Badge, Car, Club, Garage
+${CLUB_SAVE_NAMES.map((n) => `
+
+class ${n}ViewSet(viewsets.ModelViewSet):
+    queryset = Club.objects.all()
+    serializer_class = serializers.${n}Serializer
+
+
+class ${n}CreateView(generics.CreateAPIView):
+    queryset = Club.objects.all()
+    serializer_class = serializers.${n}Serializer
+`).join("")}
+
+class PageMixin:
+    def _shared(self, request):
+        return self.list(request)
+
+
+class HelperView(mixins.ListModelMixin, generics.GenericAPIView):
+    queryset = Badge.objects.all()
+
+    def get(self, request):
+        return self._first(request)
+
+    def _first(self, request):
+        return self._second(request)
+
+    def _second(self, request):
+        return self._first(request) or self.list(request)
+
+
+class SharedView(PageMixin, mixins.ListModelMixin, generics.GenericAPIView):
+    queryset = Badge.objects.all()
+
+    def get(self, request):
+        return self._shared(request)
+
+
+class NestedView(mixins.ListModelMixin, generics.GenericAPIView):
+    queryset = Badge.objects.all()
+
+    def get(self, request):
+        def run():
+            return self.list(request)
+        return run()
+
+
+class SpareView(mixins.ListModelMixin, generics.GenericAPIView):
+    queryset = Badge.objects.all()
+
+    def get(self, request):
+        def spare():
+            return self.list(request)
+        return Response({})
+
+
+class IdleView(mixins.ListModelMixin, generics.GenericAPIView):
+    queryset = Badge.objects.all()
+
+    def get(self, request):
+        return Response({})
+
+    def _page(self, request):
+        return self.list(request)
+
+
+class OwnListView(mixins.ListModelMixin, generics.GenericAPIView):
+    queryset = Badge.objects.all()
+
+    def get(self, request):
+        return self._page(request)
+
+    def _page(self, request):
+        return self.list(request)
+
+    def list(self, request):
+        return Response({})
+
+
+class MakeView(mixins.CreateModelMixin, generics.GenericAPIView):
+    queryset = Badge.objects.all()
+
+    def post(self, request):
+        return self._make(request)
+
+    def _make(self, request):
+        return self.create(request)
+
+
+class HooksView(generics.ListCreateAPIView):
+    def get_queryset(self):
+        return Garage.objects.filter(name="x")
+
+    def perform_create(self, serializer):
+        Car.objects.create(name="x")
+
+
+class HandedView(generics.CreateAPIView):
+    queryset = Garage.objects.all()
+
+    def post(self, request):
+        return super().post(request)
+
+
+class SilentView(generics.CreateAPIView):
+    queryset = Garage.objects.all()
+
+    def post(self, request):
+        return Response({})
+
+
+class BuilderView(generics.CreateAPIView):
+    queryset = Club.objects.all()
+    serializer_class = serializers.SigningSerializer
+
+    def get_serializer(self, *args, **kwargs):
+        return serializers.PlainSerializer(*args, **kwargs)
+
+
+class SameView(generics.CreateAPIView):
+    queryset = Club.objects.all()
+    serializer_class = serializers.SigningSerializer
+
+    def get_serializer(self, *args, **kwargs):
+        return serializers.SigningSerializer(*args, **kwargs)
+
+
+class PairView(generics.CreateAPIView):
+    queryset = Club.objects.all()
+    serializer_class = serializers.SigningSerializer
+
+    def get_serializer(self, *args, **kwargs):
+        build, extra = self.serializer_class, {}
+        return build(*args, **extra, **kwargs)
+
+
+class WrappedView(OfficeUpdateView):
+    queryset = Garage.objects.all()
+
+    def put(self, request):
+        return self.update(request)
+`,
+  "league/compat.py": "from rest_framework.generics import UpdateAPIView\n",
+  "league/base.py": `from league.compat import UpdateAPIView as LibraryUpdateView
+
+
+class UpdateAPIView(LibraryUpdateView):
+    pass
+`,
+};
+
+describe("DRF actions behind a view's own code, and a serializer's own create", () => {
+  let dir: string;
+  let summary: ProjectAnalysis;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cd-drf-own-code-"));
+    for (const [rel, text] of Object.entries(OWN_CODE_FILES)) {
+      await mkdir(dirname(join(dir, "app", rel)), { recursive: true });
+      await writeFile(join(dir, "app", rel), text);
+    }
+    await analyze({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    summary = await loadReportSummary(join(dir, "out"));
+  }, 180_000);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const data = (route: string) =>
+    [...new Set((summary.dataFlows ?? []).filter((f) => f.entryKind === "route" && f.entryLabel === route).map((f) => `${f.effect} ${f.resource}`))].sort();
+  const writes = (route: string) => data(route).filter((d) => d.startsWith("db-write")).map((d) => d.slice("db-write ".length));
+
+  it("a serializer whose own create writes another table does not write the view's model", () => {
+    for (const route of ["POST /api/signing/", "POST /new/signing/", "POST /api/loan/", "POST /api/checked/", "PUT /api/transfer/{pk}/", "PATCH /api/transfer/{pk}/"]) {
+      expect([route, writes(route)]).toEqual([route, ["Player"]]);
+    }
+    // The step it does not write is the library's.
+    expect(writes("PUT /api/signing/{pk}/")).toEqual(["Club"]);
+    expect(writes("POST /api/transfer/")).toEqual(["Club"]);
+    expect(writes("DELETE /api/loan/{pk}/")).toEqual(["Club"]);
+  });
+
+  it("a create that hands on to super(), or may save the view's model, still writes it", () => {
+    const kept = ["POST /api/plain/", "POST /api/super/", "POST /new/super/", "POST /api/retry/", "POST /api/meta/", "POST /api/helper/", "PUT /api/rename/{pk}/", "POST /api/service/", "POST /api/alias/", "POST /api/child/", ...["manager", "chain", "second", "build", "local", "data", "other", "after"].map((n) => `POST /api/${n}/`)];
+    expect(kept.filter((route) => !writes(route).includes("Club"))).toEqual([]);
+  });
+
+  it("a library action is reached through the view's own methods and the functions nested in them", () => {
+    expect(data("GET /view/helper/")).toEqual(["db-read Badge"]);
+    expect(data("GET /view/shared/")).toEqual(["db-read Badge"]);
+    expect(data("GET /view/nested/")).toEqual(["db-read Badge"]);
+    expect(writes("POST /view/make/")).toEqual(["Badge"]);
+  });
+
+  it("runs no action behind a method or nested function nothing calls, nor one the project wrote itself", () => {
+    const dispatched = (route: string) => (summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === `route:${route}` && l.strategy === "dispatch:drf-action").map((l) => l.targetSymbol);
+    expect(dispatched("GET /view/helper/")).toEqual(["HelperView"]);
+    for (const route of ["GET /view/spare/", "GET /view/idle/", "GET /view/ownlist/"]) expect([route, dispatched(route)]).toEqual([route, []]);
+  });
+
+  it("a generic view's verb runs the hooks the project overrides, also behind its own verb's super()", () => {
+    expect(data("GET /view/hooks/")).toEqual(["db-read Garage"]);
+    expect(writes("POST /view/hooks/")).toEqual(["Car"]);
+    expect(writes("POST /view/handed/")).toEqual(["Garage"]);
+    expect(writes("POST /view/silent/")).toEqual([]);
+  });
+
+  it("a view building another serializer than its serializer_class does not run that class's create", () => {
+    expect(writes("POST /view/builder/")).toEqual(["Club"]);
+  });
+
+  it("a view building its serializer_class in its own way still runs that class's create", () => {
+    for (const route of ["POST /view/same/", "POST /view/pair/"]) expect([route, writes(route)]).toEqual([route, ["Club", "Player"]]);
+  });
+
+  it("a project class named like the library class it wraps keeps that class as its base", () => {
+    expect(writes("PUT /view/wrapped/")).toEqual(["Garage"]);
+  });
+});
+
 const ALLAUTH_FILES: Record<string, string> = {
   "requirements.txt": "django==5.0\ndjango-allauth==65.0\n",
   "config/settings.py": `ROOT_URLCONF = "config.urls"\nINSTALLED_APPS = ["league"]\n`,

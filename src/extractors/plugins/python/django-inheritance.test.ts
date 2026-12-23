@@ -36,6 +36,40 @@ class Club(NamedModel):
 class Fixture(OwnedModel):
     home = models.ForeignKey(Club, on_delete=models.CASCADE, related_name="home_fixtures")
     kickoff = models.DateTimeField()
+
+
+class SquadForm(NamedModel):
+    pass
+`,
+  "league/forms.py": `from django import forms
+from rest_framework import serializers
+
+
+class ClubForm(forms.ModelForm):
+    pass
+
+
+class YouthClubForm(ClubForm):
+    pass
+
+
+class ClubSerializer(serializers.ModelSerializer):
+    pass
+`,
+  "league/office.py": `from external_kit import ScoutForm
+from league.forms import ClubSerializer, YouthClubForm
+from league.models.clubs import SquadForm
+
+
+def file_all(data):
+    serializer = ClubSerializer(data=data)
+    serializer.save()
+    form = YouthClubForm(data)
+    form.save()
+    squad = SquadForm(name="x")
+    squad.save()
+    scout = ScoutForm(data)
+    scout.save()
 `,
 };
 
@@ -61,5 +95,11 @@ describe("Django models with project bases", () => {
     expect(node("Club")?.columns.map((c) => c.name).sort()).toEqual(["name"]);
     expect(node("Fixture")?.columns.map((c) => c.name).sort()).toEqual(["kickoff"]);
     expect(summary.entityGraph!.edges.some((e) => e.source.endsWith("::Club") && e.target.endsWith("::Fixture") || e.source.endsWith("::Fixture") && e.target.endsWith("::Club"))).toBe(true);
+  });
+
+  it("a saved serializer or form names no table, a model so named does (real-repo FP)", () => {
+    const written = summary.dataAccessGraph!.edges.filter((e) => e.source.includes("office.py")).map((e) => e.target.split("::").pop()).filter((name) => name !== "(unresolved)").sort();
+    // (`ScoutForm` is declared outside the project: nothing says what it is.)
+    expect(written).toEqual(["ScoutForm", "SquadForm"]);
   });
 });

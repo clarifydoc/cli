@@ -22,6 +22,7 @@ import {
 } from "./facts.js";
 import { libraryUrlconfEntries } from "./library-writes.js";
 import { djangoRoute, joinDjango } from "./paths.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 const VERBS = ["get", "post", "put", "patch", "delete", "head", "options"] as const;
 
@@ -322,7 +323,8 @@ export const djangoUrlconfResolver: RouteResolver = {
       const urlconf = ctx.fileOf(file);
       const extra = { ...(marker ? { prefixUnresolved: marker } : {}), registeredAt: { file, line: reg.line } };
       const ts = slash ? "/" : "";
-      const prefix = reg.prefix.replace(/^\^|\/?\$$/g, "");
+      // The prefix may hold its own parameters: `clubs/(?P<club_id>\d+)/players`, or `clubs/<int:club_id>/players`.
+      const prefix = djangoRoute(reg.prefix.replace(/^\^|\/?\$$/g, ""), /[(\\]/.test(reg.prefix));
       const listPath = joinDjango(base, prefix, ts);
       if (!ref) {
         if (urlconf) emit({ analysis: urlconf, line: reg.line }, { path: listPath, httpMethod: null, kind: "api", handler: reg.viewset, ...extra });
@@ -388,6 +390,15 @@ export const djangoUrlconfResolver: RouteResolver = {
       const source = ctx.importIndex.localFor(file, name);
       const imported = source ? routers.get(source)?.get(name) : undefined;
       return imported && source ? { file: source, entry: imported } : null;
+    };
+
+    /** The project module `name` is in `file` (`from league import api`), null for a value imported out of one (`from league.api import api`). */
+    const moduleImported = (file: string, name: string): string | null => {
+      const target = ctx.importIndex.localFor(file, name);
+      const imp = ctx.fileOf(file)?.imports.find((i) => i.specifiers.includes(name));
+      if (!target || !imp || imp.isNamespace) return target;
+      const written = [...imp.source.split(".").filter(Boolean), ownValue(imp.aliases, name) ?? name].join("/");
+      return `/${target.replace(/(?:\/__init__)?\.py$/, "")}`.endsWith(`/${written}`) ? target : null;
     };
 
     /**
@@ -483,6 +494,10 @@ export const djangoUrlconfResolver: RouteResolver = {
         } else if (t.kind === "router") {
           const r = routerIn(file, t.name);
           for (const reg of r?.entry.registers ?? []) expandRegistration(r!.file, path, reg, r!.entry.router?.trailingSlash ?? true, nextMarker, r!.entry.router, under(null));
+          // `include(api.urls)` over no router: `api` is a module, and `urls` the list it builds (`urls = router.urls + [path(…)]`).
+          const module = r ? null : moduleImported(file, t.name);
+          const conf = module ? urlconfs.get(module)?.get("urls") : undefined;
+          if (conf && module) walk(module, conf, path, nextMarker, depth + 1, under(module));
         } else if (t.kind === "model-views") {
           mountModelViews(file, path, e.line, t, nextMarker, under(null));
         }

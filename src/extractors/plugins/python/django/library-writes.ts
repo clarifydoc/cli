@@ -1,9 +1,10 @@
 import type { DataSourceInfo, FileAnalysis } from "../../../../types/analysis.js";
 import type { ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
-import { actionsCalled, type ClassAt, declaredAlong, DRF_GENERIC_VIEW, PythonClassIndex } from "./drf.js";
+import { actionsCalled, type ClassAt, declaredAlong, DRF_GENERIC_VIEW, DRF_SERIALIZER, PythonClassIndex, verbAction } from "./drf.js";
 import type { UrlEntry } from "./facts.js";
 import { serializerSites } from "./serializer-dispatch.js";
+import { PY_BUILTIN_CALLS } from "../di.js";
 import { routeSymbolName } from "../../../../core/route-symbol.js";
 import { ownValue } from "../../../shared/own-value.js";
 
@@ -22,8 +23,9 @@ import { ownValue } from "../../../shared/own-value.js";
  *
  * Both are stated as `database` rows the route / function owns (`DataSourceInfo.handler` naming the route's
  * anchor, or the call's own line), with `access: "write"`, so the data flows say `db-write`. A `queryset` or
- * `Meta.model` the project does not state, a `get_serializer_class` picking one at run time, or a serializer
- * with an own `create`/`update` (its body's accesses count) adds nothing.
+ * `Meta.model` the project does not state adds nothing, nor does a serializer whose own `create` / `update` runs
+ * instead of the library's: its body's accesses count. A view's route loses the row only where that body states a
+ * write of another table and nothing it could save the view's model with (`writesElsewhere`).
  */
 
 /**
@@ -132,6 +134,8 @@ const WRITE_ACTIONS = new Set(["create", "update", "partial_update", "destroy"])
 /** A generic API view's methods that write, by the verb the route carries. */
 const WRITE_VERBS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const VERB_ACTION: Record<string, string> = { POST: "create", PUT: "update", PATCH: "partial_update", DELETE: "destroy" };
+/** The serializer method each saving action ends in. */
+const SAVE_STEP: Record<string, "create" | "update"> = { create: "create", update: "update", partial_update: "update" };
 /** The hook each write action calls to do its work. */
 const PERFORM: Record<string, string> = { create: "perform_create", update: "perform_update", destroy: "perform_destroy" };
 const MODEL_SERIALIZER = /^(?:ModelSerializer|HyperlinkedModelSerializer)$/;
@@ -146,6 +150,70 @@ function libraryRuns(chain: readonly ClassAt[], name: string, from = 0): boolean
     from = decl.at + 1;
   }
   return false;
+}
+
+/** Whether a model is `base` or inherits from it (its table's rows are `base`'s too), never one it only relates to. */
+function buildsOn(index: PythonClassIndex, model: ClassAt, base: ClassAt, depth = 0): boolean {
+  if (model.cls === base.cls) return true;
+  if (depth > 8) return false;
+  const { cls, file } = model;
+  // (A Django class's `implements` also carries the models its `ForeignKey(Club)` fields name.)
+  const related = new Set((file.entityRelations ?? []).filter((r) => r.fromEntity === cls.name).map((r) => r.toEntity.split(".").pop()));
+  return [cls.extends, ...cls.implements.filter((b) => !related.has(b.split(".").pop()))].some((written) => {
+    const at = written ? index.classNamed(written, file) : null;
+    return at !== null && buildsOn(index, at, base, depth + 1);
+  });
+}
+
+/** `league.models.Player.objects.filter(…).update`, its arguments taken out: the model, and the calls down its default manager. */
+const MANAGER_CHAIN = /^((?:\w+\.)*[A-Z]\w*)\.objects((?:\.\w+)+)$/;
+const MANAGER_READS = new Set([
+  "get", "all", "filter", "exclude", "first", "last", "latest", "earliest", "exists", "count", "in_bulk", "aggregate", "annotate", "none",
+  "values", "values_list", "order_by", "distinct", "only", "defer", "select_related", "prefetch_related", "select_for_update", "using", "iterator",
+]);
+const MANAGER_WRITES = new Set(["create", "bulk_create", "bulk_update", "update", "update_or_create", "get_or_create", "delete"]);
+/** What saves no row: an error the body raises, a transaction it opens, the data, context or instance it is handed read or passed on. */
+const SAVES_NOTHING = /^(?:(?:\w+\.)*[A-Z]\w*(?:Error|Exception)|transaction\.atomic|(?:validated_data|self\.(?:validated_data|initial_data|context))\.(?:get|pop|items|keys|values|copy)|self\.(?:validated_data|instance))$/;
+
+/**
+ * Whether a project serializer's own `create` / `update` (or `save`) runs instead of the library's and writes other
+ * project tables than `model`, the view's: `def create(self, validated_data): return Player.objects.create(**validated_data)`.
+ * Every call of the body must be one this can read: a standard verb on a model's default manager, a row of a known
+ * model saved or built, or a call that saves nothing. Any other (`super().create(…)`, `Club.build(…)`,
+ * `Club.objects.register(…)`, `register(name)`, `instance.save()`) may save the view's model, which then stays written.
+ */
+function writesElsewhere(index: PythonClassIndex, serializer: ClassAt, step: "create" | "update", model: string): boolean {
+  const { chain, external } = index.chainOf(serializer);
+  const own = declaredAlong(chain, "save") ?? declaredAlong(chain, step);
+  if (!own || !external.every((b) => DRF_SERIALIZER.test(b))) return false;
+  const { file } = chain[own.at]!;
+  const viewModel = index.classNamed(model, file);
+  if (!viewModel) return false;
+  /** Whether `written` names a project model whose rows are none of the view's model's. */
+  const other = (written: string): boolean => {
+    const at = index.classNamed(written, file);
+    return at !== null && index.chainOf(at).chain.some((c) => c.cls.markers?.includes("entity"))
+      && !buildsOn(index, at, viewModel) && !buildsOn(index, viewModel, at);
+  };
+  let writes = false;
+  for (const c of own.fn.calls) {
+    if (SAVES_NOTHING.test(c.name) || PY_BUILTIN_CALLS.has(c.name)) continue;
+    let bare = c.name.replace(/\s+/g, "");
+    for (let inner = ""; inner !== bare; ) bare = (inner = bare).replace(/\([^()]*\)/g, "");
+    const chained = MANAGER_CHAIN.exec(bare);
+    if (chained) {
+      const verbs = chained[2]!.slice(1).split(".");
+      const saves = verbs.some((v) => MANAGER_WRITES.has(v));
+      if (!verbs.every((v) => MANAGER_READS.has(v) || MANAGER_WRITES.has(v)) || (saves && !other(chained[1]!))) return false;
+      writes ||= saves;
+      continue;
+    }
+    // `player.save()` on a local the file builds from one model, else the bare constructor `Player(…)`.
+    const row = /^[a-z_]\w*\.(?:save|delete)$/.test(c.name) ? file.dataSources.find((d) => d.kind === "database" && d.line === c.line && d.name === c.name) : undefined;
+    if (!other(row?.entity ?? c.name)) return false;
+    writes ||= row !== undefined;
+  }
+  return writes;
 }
 
 const addRow = (a: FileAnalysis, row: DataSourceInfo): void => {
@@ -199,6 +267,10 @@ export const drfLibraryWrites: RouteResolver = {
           if (!libraryRuns(chain, action, from) || !steps.every((step) => libraryRuns(chain, step))) return;
           const entity = modelOf(chain)?.split(".").pop();
           if (!entity) return;
+          const step = SAVE_STEP[action];
+          // (A project `get_serializer` may build another serializer than the `serializer_class`.)
+          const serializer = step && !declaredAlong(chain, "get_serializer") ? index.viewSerializer(chain) : null;
+          if (step && serializer && writesElsewhere(index, serializer, step, entity)) return;
           addRow(a, {
             kind: "database", name: `${className}: ${action}`, target: entity, entity, access: "write",
             line: r.line, handler: `route:${r.httpMethod} ${r.path}`, calls: [],
@@ -206,7 +278,9 @@ export const drfLibraryWrites: RouteResolver = {
         };
         if (dot < 0 && WRITE_VERBS.has(method)) write(VERB_ACTION[method]!, [served]);
         else if (dot >= 0 && r.owner && WRITE_ACTIONS.has(served)) write(served);
-        for (const c of actionsCalled(chain, external, served)) if (WRITE_ACTIONS.has(c.action)) write(c.action, [], c.from);
+        // The view's own verb handing on to the library's: `def post(self, request): return super().post(request)`.
+        else if (dot >= 0 && WRITE_VERBS.has(method) && served === method.toLowerCase() && verbAction(external, served)) write(VERB_ACTION[method]!, [served]);
+        for (const c of actionsCalled(index, chain, external, served)) if (WRITE_ACTIONS.has(c.action)) write(c.action, [], c.from);
       }
     }
 

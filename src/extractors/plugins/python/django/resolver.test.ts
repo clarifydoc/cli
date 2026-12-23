@@ -637,3 +637,68 @@ describe("django-urlconf: where a route moved onto its view was registered", () 
     for (const at of tags) expect(at).toEqual({ file: "config/urls.py", line: 7 });
   });
 });
+
+describe("django-urlconf: include() of a list a module builds", () => {
+  it("walks the module's own urls, and reads the parameters of a register prefix (real-repo FP)", async () => {
+    const out = await analyze({
+      "config/settings.py": `ROOT_URLCONF = "config.urls"\n`,
+      "config/urls.py": `
+from django.urls import include, path
+from league import api
+from league import bays as service
+from league.garage import garage
+urlpatterns = [
+    path("v1/", include(api.urls)),
+    path("v1/bays/", include(service.urls)),
+    path("v1/garage/", include(garage.urls)),
+]
+`,
+      // No router and no `urlpatterns`: a plain list.
+      "league/bays.py": `
+from django.urls import path
+from league.api import KickoffView
+urls = [path("repair/", KickoffView.as_view())]
+`,
+      // `garage` is an object of the module, its `urls` not the module's list.
+      "league/garage.py": `
+from django.urls import path
+from league.api import KickoffView
+urls = [path("hidden/", KickoffView.as_view())]
+garage = GarageSite()
+`,
+      "league/api.py": `
+from django.urls import path
+from rest_framework.routers import SimpleRouter
+from rest_framework.views import APIView
+from rest_framework.viewsets import ReadOnlyModelViewSet
+
+class PlayerViewSet(ReadOnlyModelViewSet):
+    pass
+
+class RefereeViewSet(ReadOnlyModelViewSet):
+    pass
+
+class KickoffView(APIView):
+    def post(self, request):
+        return None
+
+router = SimpleRouter()
+router.register(r"clubs/(?P<club_id>\\d+)/players", PlayerViewSet, basename="players")
+router.register("clubs/<int:club_id>/referees", RefereeViewSet, basename="referees")
+router.register(r"rules\\.v2", RefereeViewSet, basename="rules")
+urls = router.urls + [path("kickoff/", KickoffView.as_view())]
+`,
+    });
+    const paths = rows(out).filter((r) => r.includes("/v1/")).map((r) => r.split(" @")[0]!.split(" ").slice(0, 2).join(" ")).sort();
+    expect(paths).toEqual([
+      "GET /v1/clubs/{club_id}/players/",
+      "GET /v1/clubs/{club_id}/players/{pk}/",
+      "GET /v1/clubs/{club_id}/referees/",
+      "GET /v1/clubs/{club_id}/referees/{pk}/",
+      "GET /v1/rules.v2/",
+      "GET /v1/rules.v2/{pk}/",
+      "POST /v1/bays/repair/",
+      "POST /v1/kickoff/",
+    ]);
+  });
+});

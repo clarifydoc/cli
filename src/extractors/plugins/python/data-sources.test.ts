@@ -139,6 +139,13 @@ describe("Python database calls", () => {
     expect(rows).toEqual(["Car.objects.filter(paid=True).first → Car", "Car.objects.filter → Car", "Player.query.filter_by → Player", "cars.objects.all → -"]);
   });
 
+  it("names the model of a chain broken over lines after its manager (real-repo FP)", async () => {
+    const src = ["def cars():", "    return (", "        Car.objects", "        .filter(paid=True)", "        .first()", "    )"].join("\n");
+    const tree = await parseSource(src, "python" as never, "x.py");
+    const rows = new PythonDataSourceExtractor().extract(tree, src).filter((d) => d.kind === "database").map((d) => d.entity ?? "-");
+    expect([...new Set(rows)]).toEqual(["Car"]);
+  });
+
   it("reads every verb on a model's manager, its writes as writes (real-repo FP)", async () => {
     const src = [
       "club = Club.objects.get(pk=pk)",

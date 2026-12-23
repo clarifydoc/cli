@@ -4,6 +4,7 @@ import { splitTypeArgs } from "../shared/element-chain.js";
 import { underscore } from "../shared/inflection.js";
 import { alembicSchemaOf } from "./alembic-schema.js";
 import { fkRelation, replaySchema } from "../shared/schema-replay.js";
+import { PythonClassIndex } from "./django/drf.js";
 import type { ClassInfo, EntityRelation, FileAnalysis, FunctionInfo, Language, PropertyInfo } from "../../../types/analysis.js";
 
 /**
@@ -69,6 +70,7 @@ export class PythonEntityExtractor extends EntityExtractor {
   override reconcileProject(analyses: FileAnalysis[]): void {
     attributeRepositoryAccesses(analyses, PY_REPOSITORY_KNOBS);
     resolveEntityAttributes(analyses);
+    unnameSavedForms(analyses);
     inheritDjangoModels(analyses);
     resolveDjangoRelatedManagers(analyses);
     resolveDjangoUserModel(analyses);
@@ -1298,6 +1300,29 @@ function resolveDjangoUserModel(analyses: FileAnalysis[]): void {
       if (model) ds.entity = ds.target = model;
       else { delete ds.entity; ds.target = null; }
     }
+  }
+}
+
+/**
+ * `serializer = ClubSerializer(data=…); serializer.save()`, `form.save()` on a local: the class the local is built from
+ * saves a model of its own and is no table. Only a project class that inherits a library's serializer or form is one;
+ * a model may be named `TransferForm` too.
+ */
+function unnameSavedForms(analyses: FileAnalysis[]): void {
+  const python = analyses.filter((a) => a.language === "python");
+  const saved = python.flatMap((file) => file.dataSources
+    .filter((ds) => ds.kind === "database" && ds.entity && /(?:Serializer|Form)$/.test(ds.entity) && /^[\w.]+\.save$/.test(ds.name))
+    .map((ds) => ({ file, ds })));
+  if (saved.length === 0) return;
+  const index = new PythonClassIndex(python);
+  for (const { file, ds } of saved) {
+    const cls = index.classNamed(ds.entity!, file);
+    if (!cls) continue;
+    const { chain, external } = index.chainOf(cls);
+    if (chain.some((c) => c.cls.markers?.includes("entity")) || !external.some((b) => /(?:Serializer|Form)$/.test(b))) continue;
+    delete ds.entity;
+    ds.target = null;
+    ds.receiverIsInstance = true;
   }
 }
 

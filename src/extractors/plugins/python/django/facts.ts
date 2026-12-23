@@ -136,7 +136,7 @@ export function collectDjangoTextFacts(sourceText: string, facts: RouteFact[]): 
 }
 
 /** Cheap text gate: only files mentioning one of these get walked. */
-export const DJANGO_GATE = /urlpatterns|register_model_view|routes\[0\]\.mapping|\.register\(|ROOT_URLCONF|lookup_field|lookup_url_kwarg|http_method_names|permission_classes|REST_FRAMEWORK|serializer_class|Serializer\b|validators\s*=/;
+export const DJANGO_GATE = /urlpatterns|\burls\s*=|register_model_view|routes\[0\]\.mapping|\.register\(|ROOT_URLCONF|lookup_field|lookup_url_kwarg|http_method_names|permission_classes|REST_FRAMEWORK|serializer_class|Serializer\b|validators\s*=/;
 
 const URL_FUNCS = new Set(["path", "re_path", "url"]);
 

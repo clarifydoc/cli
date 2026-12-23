@@ -1,7 +1,8 @@
 import type { Node } from "web-tree-sitter";
-import type { ClassInfo, FileAnalysis, FunctionInfo } from "../../../../types/analysis.js";
+import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo } from "../../../../types/analysis.js";
 import { resolvePythonImport } from "../module-resolver.js";
 import { DJ_VIEW_CLASS, DRF_SERIALIZER_FIELDS, type DjViewClassFact, type DrfSerializerFieldsFact } from "./facts.js";
+import { PY_BUILTIN_CALLS } from "../di.js";
 import { ownValue } from "../../../shared/own-value.js";
 
 /**
@@ -53,22 +54,55 @@ const ACTION_BASES: Record<string, RegExp> = {
   destroy: /^(?:DestroyModelMixin|(?:Retrieve|RetrieveUpdate)?DestroyAPIView|ModelViewSet)$/,
 };
 
-const ACTION_CALL = /^(self|super\s*\([^)]*\))\s*\.\s*(\w+)$/;
+/** The actions behind each verb of the generic API views (`CreateAPIView.post` runs `create`). */
+const VERB_ACTIONS: Record<string, readonly string[]> = {
+  get: ["list", "retrieve"],
+  post: ["create"],
+  put: ["update"],
+  patch: ["partial_update"],
+  delete: ["destroy"],
+};
+
+/** The action the library's own method for a verb (`get`, `post`, …) runs over these bases: only DRF's `…APIView`s declare one. */
+export function verbAction(external: readonly string[], verb: string): string | null {
+  const actions = ownValue(VERB_ACTIONS, verb) ?? [];
+  for (const b of external) {
+    const action = b.endsWith("APIView") ? actions.find((a) => ACTION_BASES[a]!.test(b)) : undefined;
+    if (action) return action;
+  }
+  return null;
+}
+
+/** A call on the instance or on its base (`self.list`, `super().create`): the receiver and the method. */
+export const OWN_CALL = /^(self|super\s*\([^)]*\))\s*\.\s*(\w+)$/;
 
 /**
  * The library's actions a view's own method runs by name (`def get(self, request): return self.list(request)`), each
  * with the place in the chain its lookup starts at: the start for `self`, past the class holding the method for
- * `super()`. Only an action one of the chain's bases outside the project supplies counts; the method's own
- * `super().<itself>()` is no other action's (`follow` reads that one).
+ * `super()`. The project methods it calls on the instance are read too, each once (`get` → `self._page(request)` →
+ * `self.list(request)`), and the functions nested in one. Only an action one of the chain's bases outside the project
+ * supplies counts; a method's own `super().<itself>()` is no other action's (`follow` reads that one).
  */
-export function actionsCalled(chain: readonly ClassAt[], external: readonly string[], method: string): Array<{ action: string; from: number; line: number }> {
-  const at = declaredAlong(chain, method);
-  const out: Array<{ action: string; from: number; line: number }> = [];
-  for (const c of at?.fn.calls ?? []) {
-    const m = ACTION_CALL.exec(c.name);
-    const bases = m && m[2] !== method ? ownValue(ACTION_BASES, m[2]!) : undefined;
-    if (!bases || !external.some((b) => bases.test(b)) || out.some((o) => o.action === m![2])) continue;
-    out.push({ action: m![2]!, from: m![1] === "self" ? 0 : at!.at + 1, line: c.line });
+export function actionsCalled(index: PythonClassIndex, chain: readonly ClassAt[], external: readonly string[], method: string): Array<{ action: string; from: number }> {
+  const out: Array<{ action: string; from: number }> = [];
+  const start = declaredAlong(chain, method);
+  const bodies = start ? [start] : [];
+  const seen = new Set(bodies.map((b) => b.fn));
+  for (const { at, fn } of bodies) {
+    for (const c of index.callsWithin(chain[at]!, fn)) {
+      const m = OWN_CALL.exec(c.name);
+      if (!m || m[2] === fn.name) continue;
+      const action = m[2]!;
+      const from = m[1] === "self" ? 0 : at + 1;
+      const next = declaredAlong(chain, action, from);
+      if (next && !seen.has(next.fn)) {
+        seen.add(next.fn);
+        bodies.push(next);
+      }
+      const bases = ownValue(ACTION_BASES, action);
+      if (!bases || !external.some((b) => bases.test(b)) || out.some((o) => o.action === action && o.from === from)) continue;
+      out.push({ action, from });
+    }
   }
   return out;
 }
@@ -160,6 +194,7 @@ export class PythonClassIndex {
   private readonly files = new Map<string, FileAnalysis>();
   private fileSet: ReadonlySet<string> | undefined;
   private readonly chains = new Map<ClassInfo, { chain: ClassAt[]; external: string[] }>();
+  private readonly bodyCalls = new Map<FunctionInfo, CallInfo[]>();
   private readonly viewFacts = new Map<string, DjViewClassFact>();
   private readonly serializerFields = new Map<string, DrfSerializerFieldsFact>();
 
@@ -206,7 +241,12 @@ export class PythonClassIndex {
       } else continue;
       const a = target ? this.files.get(target) : undefined;
       // An import of no project module (a package's) names a library class; one re-exporting it from elsewhere, unknown.
-      return { file: a && declares(a, name) ? a : null, name, imported: !a };
+      // (`from league.models import Club as Side`: `Side` is the module's `Club`, where the module declares it. The
+      // namesake a wrapper imports so, `class CreateAPIView(LibraryView)`, may be the wrapper itself: no other is looked for.)
+      const renamed = parts.length === 0 && exported !== name;
+      const declared = renamed ? exported : name;
+      const declaring = a && declares(a, declared) ? a : null;
+      return { file: declaring, name: declared, imported: !a || (renamed && !declaring) };
     }
     return { file: null, name, imported: false };
   }
@@ -254,6 +294,26 @@ export class PythonClassIndex {
     return out;
   }
 
+  /** The calls of a class's method, with those of the functions nested in it that it calls or hands on. */
+  callsWithin(c: ClassAt, fn: FunctionInfo): CallInfo[] {
+    const memo = this.bodyCalls.get(fn);
+    if (memo) return memo;
+    const out = [...fn.calls];
+    const nested = c.file.functions.filter((f) => f !== fn && f.line > fn.line && f.endLine <= fn.endLine);
+    for (let added = true; added; ) {
+      added = false;
+      for (const f of nested.splice(0)) {
+        if (!out.some((call) => call.name === f.name)) nested.push(f);
+        else {
+          out.push(...f.calls);
+          added = true;
+        }
+      }
+    }
+    this.bodyCalls.set(fn, out);
+    return out;
+  }
+
   /** The class-body attributes the route facts read off a class (`serializer_class`, …). */
   viewFact(c: ClassAt): DjViewClassFact | undefined {
     return this.viewFacts.get(`${c.file.filePath}::${c.cls.name}`);
@@ -274,7 +334,7 @@ export class PythonClassIndex {
     const out: ClassAt[] = [];
     for (const written of this.serializerFields.get(`${c.file.filePath}::${c.cls.name}`)?.nested ?? []) {
       const child = this.classNamed(written, c.file);
-      if (child && this.chainOf(child).external.some((b) => DRF_SERIALIZER.test(b))) out.push(child);
+      if (child && this.isSerializer(child)) out.push(child);
     }
     return out;
   }
@@ -299,9 +359,24 @@ export class PythonClassIndex {
     return meta === "__all__" || !!meta?.includes(name);
   }
 
+  private isSerializer(c: ClassAt): boolean {
+    return this.chainOf(c).external.some((b) => DRF_SERIALIZER.test(b));
+  }
+
+  /** Whether the view's own `get_serializer` builds project serializers other than `stated` and calls nothing that may build that one. */
+  private buildsAnother(chain: readonly ClassAt[], stated: ClassAt): boolean {
+    const own = declaredAlong(chain, "get_serializer");
+    const calls = own?.fn.calls.filter((c) => !PY_BUILTIN_CALLS.has(c.name) && !/^kwargs\.\w+$|^self\.get_serializer_context$/.test(c.name)) ?? [];
+    return calls.length > 0 && calls.every((c) => {
+      const built = this.classNamed(c.name, chain[own!.at]!.file);
+      return built !== null && built.cls !== stated.cls && this.isSerializer(built);
+    });
+  }
+
   /**
    * The serializer a view hands its data to: the nearest `serializer_class` along its chain — when that is a
-   * project serializer and no project class overrides `get_serializer_class` (which picks one at run time).
+   * project serializer and no project class overrides `get_serializer_class` (which picks one at run time) or has a
+   * `get_serializer` that only builds another.
    */
   viewSerializer(chain: readonly ClassAt[]): ClassAt | null {
     if (chain.some((c) => c.cls.methods.some((m) => m.name === "get_serializer_class"))) return null;
@@ -309,7 +384,7 @@ export class PythonClassIndex {
       const written = this.viewFact(c)?.serializerClass;
       if (!written) continue;
       const ser = this.classNamed(written, c.file);
-      return ser && this.chainOf(ser).external.some((b) => DRF_SERIALIZER.test(b)) ? ser : null;
+      return ser && this.isSerializer(ser) && !this.buildsAnother(chain, ser) ? ser : null;
     }
     return null;
   }
