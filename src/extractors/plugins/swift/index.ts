@@ -97,6 +97,49 @@ function privateDeclaration(line: string): boolean {
   return at > 0 && /\b(?:private|fileprivate)\b(?!\s*\()/.test(line.slice(0, at));
 }
 
+/** Whether `line` declares `name` with `override`, which replaces a member its superclass declares; several on one line each have their own. */
+function overridingDeclaration(line: string, name: string): boolean {
+  let overriding = false;
+  for (const m of line.matchAll(/\boverride\b|\b(?:func|var)\s+`?([^\s(<:`]+)|\b(init|subscript)\b/g)) {
+    const declared = m[1] ?? m[2];
+    if (declared === undefined) overriding = true;
+    else if (declared === name) return overriding;
+    else overriding = false;
+  }
+  return false;
+}
+
+/** Attributes and modifiers alone on a line, those of the declaration below it. */
+const MODIFIERS_ONLY = /^\s*(?:(?:@\w+(?:\([^()]*\))?|override|final|open|public|package|internal|fileprivate|private|class|static|nonisolated|dynamic)(?:\s+|$))+$/;
+
+/** Whether the member `m` is declared with `override`, on its own line or among the modifiers written on lines above it. */
+function overriding(lines: readonly string[], m: FunctionInfo): boolean {
+  if (overridingDeclaration(lines[m.line - 1] ?? "", m.name)) return true;
+  for (let i = m.line - 2; i >= 0 && MODIFIERS_ONLY.test(lines[i]!); i--) if (/\boverride\b/.test(lines[i]!)) return true;
+  return false;
+}
+
+/** The words before a type's or an extension's keyword, where they keep it to its file: `private final class`, `fileprivate struct`. */
+const PRIVATE_TYPE_RE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:final|indirect|nonisolated|distributed)\s+)*(?:private|fileprivate)\s+(?:(?:final|indirect|nonisolated|distributed)\s+)*(class|struct|enum|actor|protocol|extension)\b/;
+
+/**
+ * A `private` or `fileprivate` type is nameable in its own file only, and so is a type inside one or inside a
+ * `private extension`: marked `private`, with the parts this file adds to it (`extension Row { … }`).
+ */
+function markPrivateTypes(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  const kept = classes.map((c) => PRIVATE_TYPE_RE.exec(lines[c.line - 1] ?? "")?.[1]);
+  if (!kept.some(Boolean)) return;
+  const holders = classes.filter((_, i) => kept[i]);
+  const names = new Set<string>();
+  const open = new Set<string>();
+  classes.forEach((c, i) => {
+    if (isSwiftExtension(lines, c)) return;
+    const own = kept[i] || holders.some((h) => h !== c && h.line < c.line && c.endLine <= h.endLine);
+    (own ? names : open).add(c.name);
+  });
+  for (const c of classes) if (names.has(c.name) && !open.has(c.name)) c.markers = [...(c.markers ?? []), "private"];
+}
+
 /** Where `line` declares `name` (its first declaration when none is of the name), and with which keyword. */
 function declarationOf(line: string, name: string): { at: number; keyword: string } | null {
   const all = [...line.matchAll(/\b(func|var)\s+`?([^\s(<:`]+)/g)];
@@ -375,6 +418,7 @@ export const swiftSpec: RegexLangSpec = {
       dropWrappedInitializers(lines, cls);
     }
     nestedTypeNames(lines, classes);
+    markPrivateTypes(lines, classes);
     // `extension Club { … }` adds to a type declared elsewhere: a part, not the type's declaration.
     for (const cls of classes) {
       if (!isSwiftExtension(lines, cls)) continue;
@@ -393,6 +437,7 @@ export const swiftSpec: RegexLangSpec = {
   // A method's loops and narrowings over the typed members of its own class (`for p in self.players`).
   postProcessClasses: (lines, classes) => {
     for (const cls of classes) for (const m of cls.methods) addMemberFlowLocals(lines, cls.properties, m);
+    for (const cls of classes) for (const m of cls.methods) if (overriding(lines, m)) m.overrides = true;
     // A property declared with a function type written out (`let action: () -> Void`, `(Int) -> Void`, an optional of
     // one) is a callable member: a call through it, from any file, runs what the project stored in it.
     for (const cls of classes) for (const p of cls.properties) if (p.type && swiftFunctionType(p.type)) p.callable = true;

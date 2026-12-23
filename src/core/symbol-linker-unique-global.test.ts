@@ -234,4 +234,27 @@ describe("symbol-linker — two namesake classes as near the caller, the one it 
     const [link] = from(buildSymbolLinks([a, b, caller]), "kickoff", "Player.create");
     expect(link?.targetFile).toBe("b/Player.java");
   });
+
+  // `crest.removeFromParent()` on a value of a library type: the one project definition overrides that library's own member.
+  it("never takes an overriding member, unless the receiver is named for its class", () => {
+    const decl = (extra: Partial<FunctionInfo>) =>
+      file("league/ClubCard.swift", "swift", { classes: [{ ...cls("ClubCard", 1, 3, [fn("removeFromParent", 2, 2, [], extra)]), extends: "UIView" }] });
+    const caller = file("league/Board.swift", "swift", {
+      functions: [fn("show", 1, 5, [call("crest.removeFromParent", 2), call("clubCard.removeFromParent", 3), call("board.clubCard.removeFromParent", 4)])],
+    });
+    const callsLinked = (extra: Partial<FunctionInfo>) => buildSymbolLinks([decl(extra), caller]).filter((l) => l.targetSymbol === "ClubCard.removeFromParent").map((l) => l.callName);
+    expect(callsLinked({})).toEqual(["crest.removeFromParent", "clubCard.removeFromParent", "board.clubCard.removeFromParent"]);
+    expect(callsLinked({ overrides: true })).toEqual(["clubCard.removeFromParent", "board.clubCard.removeFromParent"]);
+  });
+
+  it("takes no member of a class marked private in another file, nested by path included", () => {
+    const decl = (markers: string[]) =>
+      file("league/Table.swift", "swift", {
+        classes: [{ ...cls("Whistle", 1, 3, [fn("blow", 2, 2)]), markers }, { ...cls("Table::Row", 4, 6, [fn("shade", 5, 5)]), markers }],
+      });
+    const caller = file("league/Board.swift", "swift", { functions: [fn("show", 1, 4, [call("item.blow", 2), call("item.shade", 3)])] });
+    const sources = (markers: string[]) => buildSymbolLinks([decl(markers), caller]).map((l) => `${l.sourceSymbol} ${l.callName}`).sort();
+    expect(sources([])).toEqual(["show item.blow", "show item.shade"]);
+    expect(sources(["private"])).toEqual([]);
+  });
 });

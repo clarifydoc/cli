@@ -2248,6 +2248,11 @@ export interface FunctionInfo {
    */
   convenience?: true;
   /**
+   * The declaration says it replaces a member of a base (Swift `override func`), so a base declares the name too: the
+   * project's, or a library's where no project class does. Omitted where the source does not say.
+   */
+  overrides?: true;
+  /**
    * The code a property runs on access, named for the property (Swift `var blow: Whistle { … }`, a `didSet`): `params` is
    * empty, and a call of the name hands its arguments to the property's value. Stated where labels bind (`bindingLabels`).
    */

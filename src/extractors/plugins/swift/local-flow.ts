@@ -1,4 +1,5 @@
 import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
+import { splitTypeArgs } from "../shared/element-chain.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { lineOfOffset, lineStarts } from "../shared/text-scan.js";
 import { elementType } from "./collection-types.js";
@@ -237,6 +238,9 @@ function plainType(type: string | null | undefined): string | null {
 const ELEMENT_CALLBACKS = "forEach|map|compactMap|filter|first|last|contains|allSatisfy|firstIndex|lastIndex|drop|prefix|min|max|sorted|sort|removeAll|reduce|flatMap";
 const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["filter", "sorted", "reversed", "dropFirst", "dropLast", "prefix", "suffix", "shuffled", "lazy", "drop"]);
 
+/** The head of a closure that writes its parameters in parentheses, up to its `in`: the list (1), which holds no nested parenthesis. */
+const TYPED_CLOSURE = /\{[ \t\n]*(?:\[[^\][{}]*\][ \t\n]*)?\(([^(){}]*)\)[ \t]*(?:async[ \t]+)?(?:throws[ \t]+)?(?:->[^\n{}]*?[ \t])?in\b/g;
+
 interface Known {
   /** Names whose declared type is stated: parameters and typed locals. */
   types: Map<string, string>;
@@ -279,6 +283,14 @@ export function swiftFlowLocals(code: string, known: Known): Local[] {
     const before = code.slice(code.lastIndexOf("\n", m.index) + 1, m.index);
     const label = /^\s*(?:@unknown\s+)?case\b[^:]*$/.exec(before);
     out.push({ name: m[1]!, type: m[2]!, ...(label ? scope(m.index - before.length + before.indexOf("case"), "case") : {}) });
+  }
+  // `eachClub { (club: Club, _) in … }`: a closure's parameter states its type, over the closure's lines.
+  for (const m of code.matchAll(TYPED_CLOSURE)) {
+    for (const entry of splitTypeArgs(m[1]!)) {
+      const p = /^\s*(?:_\s+)?([a-z_]\w*)\s*:\s*(.+)$/s.exec(entry);
+      const type = plainType(p?.[2]);
+      if (type) out.push({ name: p![1]!, type, ...scope(m.index, "next") });
+    }
   }
   // `for p in squad.list()`, `for p in self.repo.players()`: the element of the collection the call is declared to return.
   for (const f of code.matchAll(/\bfor\s+(?:case\s+)?(?:let\s+)?([a-z_]\w*)\s+in\s+([^{\n]+?)\s*(?:\{|$|\bwhere\b)/gm)) {

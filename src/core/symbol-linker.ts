@@ -132,6 +132,8 @@ interface SymbolDef {
   passesElement?: number;
   /** `FunctionInfo.visibility` is `private` on every definition of the name in its class: only its own class (and file) calls it. */
   privateMember?: true;
+  /** `FunctionInfo.overrides` on every definition of the name in its class: a base declares the member too. */
+  overridesBase?: true;
   /** `FunctionInfo.restrictedTo`, where every definition of the name in its class states the same module. */
   restrictedTo?: string;
   /** This method comes from a trait impl (`FunctionInfo.traitImpl`). */
@@ -1683,6 +1685,7 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     ...(method.explicitInterface ? { explicitOnly: true as const } : {}),
     ...(method.traitImpl ? { traitImpl: true as const } : {}),
     ...(method.visibility === "private" && (!prev || prev.privateMember) ? { privateMember: true as const } : {}),
+    ...(method.overrides && (!prev || prev.overridesBase) ? { overridesBase: true as const } : {}),
     ...(method.restrictedTo && (!prev || prev.restrictedTo === method.restrictedTo) ? { restrictedTo: method.restrictedTo } : {}),
     returnType: overloadReturn(prev, method.returnType),
     ...(method.declaredReturnType && !prev ? { declaredReturn: method.declaredReturnType } : {}),
@@ -8969,7 +8972,10 @@ function buildMemberTypes(
     if (new Set(hits.map(packageOf)).size !== 1) return null;
     return pickDefinition(typeName, hits, from.filePath, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(from.filePath).has(f));
   };
+  const ownsName = (cls: ClassInfo | undefined, file: string): boolean =>
+    !!cls && (typesSpanFiles(languageOfFile.get(file)) ? hasMarker(cls, "private") : !cls.extension);
   // A class inside an anonymous namespace (`fileLocal`) is its own file's: the consumer's own one stands, another file's never.
+  // Where a type spans files, a class the file marks `private` is still the one its name means there: no other file adds to it.
   // `writer`: the file and line of the class whose body writes the type, where that is not the consumer (a base's member).
   // `writtenAs`: the local name an import renames to `typeName` (`Side` of `import { Club as Side }`), where the file writes that.
   const fileOf = (typeName: string, consumerFile: string, skipOwnLocal = false, writer?: { file: string; line?: number }, writtenAs?: string): string | null =>
@@ -8979,7 +8985,7 @@ function buildMemberTypes(
     importedDecl(typeName, writer?.file ?? consumerFile) ??
     // The consumer's own declaration of the name (a class nested in its object, beside a namesake of another file) is the
     // type its name means there, as `typeFileForInner` reads it; not where one type spans files (partial classes, Go).
-    (!skipOwnLocal && declAt.get(memberKey(consumerFile, typeName)) && !declAt.get(memberKey(consumerFile, typeName))!.extension && !typesSpanFiles(languageOfFile.get(consumerFile)) ? consumerFile : null) ??
+    (!skipOwnLocal && ownsName(declAt.get(memberKey(consumerFile, typeName)), consumerFile) ? consumerFile : null) ??
     nestedPackageDecl(typeName, consumerFile, writer) ??
     pickDefinition(typeName, declaredFirst(typeName, inSpace((classToFiles.get(typeName) ?? []).filter((f) => !confinedAway(typeName, consumerFile, f) && ((f === consumerFile && !(skipOwnLocal && declAt.get(memberKey(f, typeName))?.fileLocal)) || !declAt.get(memberKey(f, typeName))?.fileLocal || closureOf(consumerFile).has(f))), consumerFile)), consumerFile, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(consumerFile).has(f));
 
@@ -12801,6 +12807,9 @@ function resolveCallToDefinitionBody(
         // A private method is its class's own (and its companion's, in its file): another file's call of the name is coincidence
         // — unless that file declares the class too (a C# partial class).
         !(entry.def.privateMember && entry.def.name.includes(".") && !ctx.classAt.has(memberKey(sourceFile, entry.def.name.split(".")[0]!))) &&
+        // An overriding member is one of many: its base declares the name, a library's where the project has no other. Any value
+        // of that base answers the call, so the name says nothing of this class unless the call's site speaks of it.
+        !(entry.def.overridesBase && !overrideInSight(ctx, analysis, sourceSymbol, call, parts, entry.def.name)) &&
         // A member its declaration keeps to a module is no other module's, the class's parts there included.
         seesRestricted(ctx, analysis, entry, sourceFile) &&
         // `super.x()` reaches a base: a class a function declares is no base outside that function.
@@ -12970,7 +12979,7 @@ function resolveCallToDefinitionBody(
         // A path call's type no import or written path reaches (`pathCallTypesNeedScope`) is a namesake or a guess.
         const outOfScope = !!tgtClass && isPathCall(analysis, call) && !pathCallInScope(ctx, analysis, sourceFile, call, tgtClass, entry.file);
         // A member of a class its declaration marks `private` is reached from its own file only.
-        const privateOwner = !!tgtClass && privateClassElsewhere(ctx, entry.file, sourceFile, tgtClass.split(/::|\./).pop()!);
+        const privateOwner = !!tgtClass && privateClassElsewhere(ctx, entry.file, sourceFile, ctx.classAt.has(memberKey(entry.file, tgtClass)) ? tgtClass : tgtClass.split(/::|\./).pop()!);
         if (!elementRead && !untypedReceiver && !blindToClass && !outOfScope && !privateOwner && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
           // A receiver the linker types (a local typed by its initializer, a chain through declared
           // members) that does not declare the member: never another class's member of the name.
@@ -20031,8 +20040,9 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // three test modules each declaring a `SymbolicInterpreter` helper are three
   // classes, and each module's `interp = SymbolicInterpreter()` is its own.
   // Not where one type spans files (partial classes): there the richest
-  // declaration below stands for the type.
-  if (declOf(sourceFile, typeName) && !typesSpanFiles(languageOf(sourceFile))) return sourceFile;
+  // declaration below stands for the type — unless the file keeps its own class
+  // private, which no other file adds to.
+  if (declOf(sourceFile, typeName) && (!typesSpanFiles(languageOf(sourceFile)) || privateClassIn(ctx, sourceFile, typeName))) return sourceFile;
   // A class the file declares inside a function body or lambda (`localTypes`) is what its bare name means there: no project
   // class, and never a namesake another file declares.
   if (source?.localTypes?.includes(typeName) && !declOf(sourceFile, typeName)) return null;
@@ -20364,6 +20374,52 @@ function resolveEntryCall(sourceFile: string, sourceSymbol: string, call: CallIn
 /** A name's words, split at case changes and `_`: `fixtureList` → `fixture`, `list`; `HTTPServer` → `http`, `server`. */
 function classWords(name: string): string[] {
   return (name.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z\d]+/g) ?? []).map((w) => w.toLowerCase());
+}
+
+/**
+ * Whether a call's site speaks of the class declaring the overriding member `symbol`: its receiver is named for the class,
+ * it is `super` in a class that may stand below it, or its receiver is a name in a function that hands a closure to one
+ * declared to call it with the class (`eachCard { item in item.reload() }`, `func eachCard(_ visit: (ClubCard) -> Void)`).
+ */
+function overrideInSight(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, parts: string[], symbol: string): boolean {
+  if (namedForClassOf(symbol, parts[parts.length - 2]!)) return true;
+  const owner = lastNameOf(symbol.slice(0, Math.max(0, symbol.lastIndexOf("."))));
+  if (!owner || parts.length !== 2) return false;
+  if (parts[0]!.trim() === "super") {
+    const own = callerClass(ctx, analysis, sourceSymbol, call.line);
+    return !own || superMayReach(ctx, analysis, own, owner);
+  }
+  const isFunctionType = pluginFor(analysis.language as Language)?.calls?.isFunctionType;
+  if (!isFunctionType) return false;
+  const named = new RegExp(String.raw`(?<![\w$])${escapeRegex(owner)}(?![\w$])`);
+  return (findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls ?? []).some((c) => {
+    if (c.line > call.line || !c.trailingClosure) return false;
+    const hit = leafEntryFor(ctx.leafCatalog.get(c.name.split(".").pop()!), analysis.filePath, analysis.language);
+    const at = hit && ctx.analysisAt.get(hit.file);
+    return !!at && !!findEnclosingCallable(ctx, at, hit.def.name)?.params.some((p) => !!p.type && isFunctionType(p.type) && named.test(p.type));
+  });
+}
+
+/**
+ * Whether `super` in the class `name` may reach the class `owner`: the superclass chain, by last name as written, comes to it
+ * or to a base whose own bases are not known (unread, or a name no project class has and the language states no library
+ * class for, which may be an alias). Refused only where the chain is known to end in the library without it.
+ */
+function superMayReach(ctx: LinkContext, analysis: FileAnalysis, name: string, owner: string): boolean {
+  const known = pluginFor(analysis.language as Language)?.librarySupertypes;
+  const chain = new Set([name]);
+  for (const at of chain) {
+    const bases = (ctx.classFiles.get(at) ?? []).flatMap((f) => ctx.analysisAt.get(f)?.classes.filter((c) => c.name === at && c.extends) ?? []).map((c) => writtenTypeLeaf(c.extends!));
+    if (bases.includes(owner) || (bases.length === 0 && !known?.(at))) return true;
+    for (const base of bases) chain.add(base);
+  }
+  return false;
+}
+
+/** Whether the segment before a call's leaf (`clubCard`, `clubCard(at:)`) is spelled like the class of the member `symbol` (`ClubCard.reload`). */
+function namedForClassOf(symbol: string, receiver: string): boolean {
+  const owner = symbol.slice(0, Math.max(0, symbol.lastIndexOf("."))).split(/::|\./).pop()!;
+  return owner !== "" && namesClass(owner, receiverSegment(receiver.replace(/\(.*$/s, "")));
 }
 
 /**
