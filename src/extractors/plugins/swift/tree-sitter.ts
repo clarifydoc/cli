@@ -11,6 +11,7 @@ import { argKind, nameScope, recordBindings, settleArgKinds, type NameScope } fr
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
 import type { CallInfo, ValueFlowFact } from "../../../types/analysis.js";
 import { idStep } from "../shared/callee-names.js";
+import { respellSwift } from "./respell.js";
 
 /** Names, in the facts of closures, the row each call is folded into, now that the calls are recorded. */
 function settleHeldCalls(facts: readonly ValueFlowFact[], calls: readonly CallInfo[]): void {
@@ -40,7 +41,7 @@ const NOT_A_CALL: ReadonlySet<string> = new Set(
  * calls, loaded on first use (the grammar is the wasm `npm run setup` builds).
  */
 export function loadSwiftReader(): Promise<(source: string) => ParsedStructure> {
-  return treeSitterReader("swift", readSwiftTree);
+  return treeSitterReader("swift", readSwiftTree, respellSwift);
 }
 
 /**
@@ -216,6 +217,23 @@ function suffixOf(node: TSNode): { args: TSNode | null; subscript: boolean; trai
   return { args, subscript: args?.child(0)?.type === "[", trailing: closures > 0, closures, closureLabels };
 }
 
+/**
+ * What a callee or its receiver is applied to: the grammar binds `+`, `-`, `*`, `/` and `%` before the call after them, so
+ * `total + bay.width()` reads as a call of `total + bay.width`; the call is the last operand's.
+ */
+function lastOperand(node: TSNode): TSNode {
+  let at = node;
+  while (at.type === "additive_expression" || at.type === "multiplicative_expression") {
+    const operand = at.childForFieldName("rhs");
+    if (!operand) break;
+    at = operand;
+  }
+  return at;
+}
+
+/** `.init`, `.large`: a member of the type the context expects. */
+const isImplicitMember = (node: TSNode): boolean => node.type === "prefix_expression" && node.namedChildCount === 1 && node.namedChild(0)!.type === "simple_identifier" && node.text.startsWith(".");
+
 /** A callee as steps; `"s".f(` and a tuple field `x.0.f(` are receivers the patterns read the bare method on. */
 function stepsOf(node: TSNode): CalleeStep[] {
   switch (node.type) {
@@ -266,6 +284,12 @@ function stepsOf(node: TSNode): CalleeStep[] {
       const inner = stepsOf(callee);
       return [...inner, callStep(inner)];
     }
+    case "additive_expression":
+    case "multiplicative_expression": {
+      // The type of `offset + .init(x: 1)` is stated nowhere here.
+      const operand = lastOperand(node);
+      return isImplicitMember(operand) || operand === node ? [{ kind: "other", bare: false }] : stepsOf(operand);
+    }
     default:
       // `Self.registry.remove(` reads the class's own static member, as `self.` reads an instance one.
       if (node.text === "Self") return [idStep("Self", node)];
@@ -293,15 +317,15 @@ function callName(node: TSNode, text: string): PatternCallName | null {
 function implicitMemberCall(node: TSNode): PatternCallName | null | undefined {
   if (node.parent?.type === "consume_expression") return undefined;
   const callee = node.namedChild(0);
-  const member = callee?.type === "prefix_expression" && callee.namedChildCount === 1 ? callee.namedChild(0) : null;
-  if (member?.type !== "simple_identifier" || !callee!.text.startsWith(".")) return undefined;
+  if (!callee || !isImplicitMember(callee)) return undefined;
+  const member = callee.namedChild(0)!;
   const suffix = suffixOf(node);
   if (!suffix || suffix.subscript) return null;
   // `self = .init(…)`, an initializer handing over to another of its type: `self.init(…)`.
   const assigned = node.parent?.type === "assignment" && node.parent.namedChild(0)?.text === "self";
-  if (assigned) return member.text === "init" ? { ...call("self.init", "init", callee!), args: argumentsOf(suffix, node) } : null;
+  if (assigned) return member.text === "init" ? { ...call("self.init", "init", callee), args: argumentsOf(suffix, node) } : null;
   const type = contextType(node);
-  return type ? { ...call(`${type}.${member.text}`, member.text, callee!), args: argumentsOf(suffix, node) } : null;
+  return type ? { ...call(`${type}.${member.text}`, member.text, callee), args: argumentsOf(suffix, node) } : null;
 }
 
 /**
@@ -395,8 +419,8 @@ function trailsAfterEffects(node: TSNode): Trailing {
 
 function calleeName(node: TSNode, text: string): PatternCallName | null {
   const suffix = suffixOf(node);
-  const callee = node.namedChild(0);
-  if (!suffix || !callee || suffix.subscript) return null;
+  const callee = node.namedChild(0) && lastOperand(node.namedChild(0)!);
+  if (!suffix || !callee || suffix.subscript || (callee.id !== node.namedChild(0)!.id && isImplicitMember(callee))) return null;
   // A container lookup a DI pattern names, read off the callee's own text.
   const source = `${text.slice(callee.startIndex, suffix.args?.startIndex ?? callee.endIndex)}(`;
   const container = patternNamedCall(source, swiftDiCallPatterns, callee.startPosition.row + 1, callee.startPosition.column);
@@ -417,10 +441,11 @@ function calleeName(node: TSNode, text: string): PatternCallName | null {
 /** `Club(id: 1).save(`, `League.Club().save(`: the member called on the value its path constructs. */
 function onConstruction(callee: TSNode): boolean {
   if (callee.type !== "navigation_expression") return false;
-  const made = callee.childForFieldName("target");
+  const target = callee.childForFieldName("target");
+  const made = target && lastOperand(target);
   if (made?.type === "constructor_expression") return true;
   if (made?.type !== "call_expression" || suffixOf(made)?.subscript) return false;
-  const type = made.namedChild(0)!;
+  const type = lastOperand(made.namedChild(0)!);
   return (type.type === "simple_identifier" || type.type === "navigation_expression") && /^(?:[A-Z]\w*\.)*[A-Z]\w*$/.test(type.text);
 }
 

@@ -51,6 +51,197 @@ describe("Swift nested types are named by their path", () => {
   });
 });
 
+describe("Swift types nested in the caller's own class", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "Sources/MatchScreen.swift": `class MatchScreen {
+    let header: Header
+    func show() {
+        Sizes.margin(1)
+        Sizes.Badge.width(2)
+        Sizes.Badge.shadow(3)
+        Sizes.Badge.tint(4)
+        Sizes.Badge(side: 5)
+        header.open()
+        header.badge.pin()
+    }
+    enum Sizes {
+        static func margin(_ step: Int) {}
+        struct Badge {
+            init(side: Int) {}
+            static func width(_ step: Int) {}
+        }
+    }
+}
+extension MatchScreen {
+    class Header {
+        let badge: Badge
+        func open() {}
+    }
+}
+class Badge {
+    func pin() {}
+    static func shadow(_ step: Int) {}
+}
+`,
+      "Sources/MatchSizes.swift": `extension MatchScreen.Sizes.Badge {
+    static func tint(_ step: Int) {}
+}
+`,
+      "Sources/ClubScreen.swift": `class ClubScreen {
+    enum Sizes {
+        static func margin(_ step: Int) {}
+        enum Badge {
+            static func width(_ step: Int) {}
+            static func shadow(_ step: Int) {}
+        }
+    }
+    class Header {
+        func open() {}
+    }
+}
+`,
+      "Sources/Coach.swift": `class Coach {
+    func run() {
+        Sizes.margin(1)
+        Sizes.Badge.width(2)
+    }
+}
+`,
+    }));
+  });
+  afterAll(async () => done());
+
+  it("are the head of a static call before any namesake", () => {
+    expect(targets(summary, "MatchScreen.show", "Sizes.margin")).toEqual(["Sources/MatchScreen.swift:MatchScreen.Sizes.margin:class-name"]);
+    expect(targets(summary, "MatchScreen.show", "Sizes.Badge.width")).toEqual(["Sources/MatchScreen.swift:MatchScreen.Sizes.Badge.width:class-name"]);
+    expect(targets(summary, "MatchScreen.show", "Sizes.Badge.tint")).toEqual(["Sources/MatchSizes.swift:MatchScreen.Sizes.Badge.tint:class-name"]);
+    expect(targets(summary, "MatchScreen.show", "Sizes.Badge")).toEqual(["Sources/MatchScreen.swift:MatchScreen.Sizes.Badge.init:constructor"]);
+  });
+  it("leave a member the nested type lacks, and a caller outside the class, without a namesake's", () => {
+    expect(targets(summary, "MatchScreen.show", "Sizes.Badge.shadow")).toEqual([]);
+    expect(targets(summary, "Coach.run", "Sizes.margin")).toEqual([]);
+    expect(targets(summary, "Coach.run", "Sizes.Badge.width")).toEqual([]);
+  });
+  it("are the type of a property that names them bare", () => {
+    expect(targets(summary, "MatchScreen.show", "header.open")).toEqual(["Sources/MatchScreen.swift:MatchScreen.Header.open:injection"]);
+    expect(targets(summary, "MatchScreen.show", "header.badge.pin")).toEqual(["Sources/MatchScreen.swift:Badge.pin:injection"]);
+  });
+});
+
+describe("Swift types nested in the caller's own class, declared in another package", () => {
+  it("keep a member this package's own extension does not hold", async () => {
+    const { summary, done } = await scan({
+      "Modules/Package.swift": `// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "LeagueKit", targets: [.target(name: "LeagueKit")])\n`,
+      "Modules/Sources/LeagueKit/League.swift": `public class League {
+    public enum Table {
+        case home
+        public static func draw() {}
+    }
+}
+`,
+      "App/Package.swift": `// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "App", dependencies: [.package(path: "../Modules")], targets: [.target(name: "App", dependencies: ["LeagueKit"])])\n`,
+      "App/Sources/App/LeagueApp.swift": `import LeagueKit
+extension League.Table {
+    static func appRows(_ n: Int) {}
+}
+extension League {
+    func show() {
+        Table.appRows(1)
+        Table.draw()
+    }
+}
+`,
+    });
+    try {
+      expect(targets(summary, "League.show", "Table.appRows")).toEqual(["App/Sources/App/LeagueApp.swift:League.Table.appRows:class-name"]);
+      expect(targets(summary, "League.show", "Table.draw")).toEqual(["Modules/Sources/LeagueKit/League.swift:League.Table.draw:class-name"]);
+    } finally {
+      await done();
+    }
+  });
+});
+
+describe("a Swift class its own file extends", () => {
+  it("keeps the member another package's extension adds to it", async () => {
+    const { summary, done } = await scan({
+      "Modules/Package.swift": `// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "WhistleKit", targets: [.target(name: "WhistleKit")])\n`,
+      "Modules/Sources/WhistleKit/Whistle.swift": `open class Whistle {
+    public init() {}
+}
+private extension Whistle {
+    func tune() {}
+}
+`,
+      "App/Whistle+Match.swift": `import WhistleKit
+extension Whistle {
+    func blowKickoff() {}
+}
+`,
+      "App/Referee.swift": `import WhistleKit
+class Referee {
+    let whistle = Whistle()
+    func start() { whistle.blowKickoff() }
+}
+`,
+    });
+    try {
+      expect(targets(summary, "Referee.start", "whistle.blowKickoff")).toEqual(["App/Whistle+Match.swift:Whistle.blowKickoff:injection"]);
+    } finally {
+      await done();
+    }
+  });
+  it("keeps the properties it declares and those its base hands down", async () => {
+    const { summary, done } = await scan({
+      "Sources/MatchRemote.swift": `class RemoteBase {
+    var leagueApi: LeagueApi
+}
+class MatchRemote: RemoteBase {
+    var clubApi: ClubApi
+}
+extension MatchRemote {
+    var cupApi: CupApi { CupApi() }
+}
+extension MatchRemote {
+    func fetch() {}
+}
+`,
+      "Sources/Apis.swift": `class LeagueApi { func cancel() {} }
+class ClubApi { func cancel() {} }
+class CupApi { func cancel() {} }
+`,
+      "Sources/MatchStore.swift": `class MatchStore {
+    var remote: MatchRemote?
+    func stop() {
+        remote?.leagueApi.cancel()
+        remote?.clubApi.cancel()
+        remote?.cupApi.cancel()
+    }
+}
+class CupRemote: MatchRemote {
+    func stop() {
+        clubApi.cancel()
+        cupApi.cancel()
+        leagueApi.cancel()
+    }
+}
+`,
+    });
+    try {
+      for (const from of ["MatchStore.stop", "CupRemote.stop"]) {
+        const head = from === "MatchStore.stop" ? "remote." : "";
+        expect(targets(summary, from, `${head}leagueApi.cancel`)).toEqual(["Sources/Apis.swift:LeagueApi.cancel:injection"]);
+        expect(targets(summary, from, `${head}clubApi.cancel`)).toEqual(["Sources/Apis.swift:ClubApi.cancel:injection"]);
+        expect(targets(summary, from, `${head}cupApi.cancel`)).toEqual(["Sources/Apis.swift:CupApi.cancel:injection"]);
+      }
+    } finally {
+      await done();
+    }
+  });
+});
+
 describe("Swift loops over class members and call results", () => {
   let summary: ProjectAnalysis;
   let done: () => Promise<void>;

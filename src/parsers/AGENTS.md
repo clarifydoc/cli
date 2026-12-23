@@ -39,7 +39,7 @@ The only tree path (no feature flag; a leftover `no-flat-tree` in `CLARIFYDOC_FE
 - `flat-tree.test.ts` compares every member to the real tree on all fixtures, including web-tree-sitter's quirks: `descendantsOfType` includes the node itself, `nextSibling` passes over an empty MISSING sibling, `childForFieldName` of an ERROR node is null. `descendantForIndex` is not copied (its edge answers differ by grammar), so callers descend through `children`.
 - `parseErrorsOf` and `runQuery` know a flat tree. A hidden zero-width MISSING token an external scanner inserts is never visited by the cursor, so `flattenTree` asks the real nodes for `hasError` when the real root has it and the copy does not (`readErrorFlags`).
 - A language joins the set only when its corpus output is byte-identical on the flat copy and the real tree (`--stable-output`).
-- The regex languages' tree-sitter front ends (`treeSitterReader`) and the Go, Rust and Ruby taint readers (`regexTaintOf`) parse through `getGrammarParser` and read a flat copy through `readableTree` (the `FLAT_GRAMMAR_KEYS` grammar keys).
+- The regex languages' tree-sitter front ends (`treeSitterReader`) and the Go, Rust and Ruby taint readers (`regexTaintOf`) parse through `getGrammarParser` and read a flat copy through `readableTree` (the `FLAT_GRAMMAR_KEYS` grammar keys). A front end may pass `treeSitterReader` a `respell` for valid spellings its grammar refuses; the rewritten text is read only when it parses without an error.
 - A reader must never compare nodes by object identity or look one up in a second `children` call: a real node is a fresh wrapper per call, a `FlatNode` is not, so such a line reads differently on the two trees.
 
 ## language-map.ts

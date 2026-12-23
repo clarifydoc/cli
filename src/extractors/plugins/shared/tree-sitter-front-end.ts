@@ -5,13 +5,28 @@ import { normalizeSource } from "../../../parsers/normalize-source.js";
 /**
  * A regex language's tree-sitter front end (`meta.treeSitter`): the registered grammar's parser, loaded once,
  * reading normalized source (so rows are the lines `splitLines` counts) and freeing each tree after `read`.
+ * `respell` writes a file the grammar refuses with the valid spellings it cannot read written another way, names staying
+ * on their line and column (null: nothing to rewrite); that text is read instead only when it parses without an error.
  */
-export async function treeSitterReader(grammar: string, read: (root: TSNode, text: string) => ParsedStructure): Promise<(source: string) => ParsedStructure> {
+export async function treeSitterReader(
+  grammar: string,
+  read: (root: TSNode, text: string) => ParsedStructure,
+  respell?: (text: string) => string | null,
+): Promise<(source: string) => ParsedStructure> {
   const parser = await getGrammarParser(grammar);
   return (source) => {
-    const text = normalizeSource(source);
-    const parsed = parser.parse(text);
+    let text = normalizeSource(source);
+    let parsed = parser.parse(text);
     if (!parsed) throw new Error(`tree-sitter-${grammar} returned no tree`);
+    const respelled = parsed.rootNode.hasError ? respell?.(text) : null;
+    if (respelled) {
+      const second = parser.parse(respelled);
+      if (second && !second.rootNode.hasError) {
+        parsed.delete();
+        parsed = second;
+        text = respelled;
+      } else second?.delete();
+    }
     const tree = readableTree(parsed, text, grammar);
     try {
       return read(tree.rootNode, text);

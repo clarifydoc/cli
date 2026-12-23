@@ -8672,6 +8672,9 @@ function buildMemberTypes(
   // Every definition of a class name (a name can recur across services/features).
   const classToFiles = new Map<string, string[]>();
   const declAt = new Map<string, FileAnalysis["classes"][number]>();
+  // The declaration of a type its own file extends below it (a Swift `extension` under its class), where `declAt` holds
+  // the last such part: the part states no base and none of the declaration's properties.
+  const extendedBelow = new Map<string, FileAnalysis["classes"][number]>();
   const languageOfFile = new Map(analyses.map((a) => [a.filePath, a.language as string]));
   // Where a type spans the files of a directory (Go: a stub per file holding methods), one directory is one
   // definition: a name past the cap still keeps a candidate for each directory declaring it, so the consumer's own
@@ -8699,7 +8702,11 @@ function buildMemberTypes(
         }
       }
       if (arr.length < CLASS_CANDIDATE_CAP && !arr.includes(a.filePath)) arr.push(a.filePath);
-      declAt.set(memberKey(a.filePath, cls.name), cls);
+      const at = memberKey(a.filePath, cls.name);
+      const prior = declAt.get(at);
+      if (!cls.extension) extendedBelow.delete(at);
+      else if (prior && !prior.extension) extendedBelow.set(at, prior);
+      declAt.set(at, cls);
     }
   }
 
@@ -8897,7 +8904,7 @@ function buildMemberTypes(
           importer = analysisOf.get(via.file!)!;
         }
         // `Crew* crew_;` in `Garage`, whose `Garage::Crew` another file declares: the nested class (see `nestedTypeRef`).
-        const typeNameWritten = bare ? nestedMemberType(cls.name, bare, declaredIn, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath)) ?? bare : bare;
+        const typeNameWritten = bare ? nestedMemberType(cls.name, bare, declaredIn, (n) => inSpace(classToFiles.get(n) ?? [], a.filePath), !!pluginFor(a.language)?.nestedTypesScopeBare) ?? bare : bare;
         // A member injected by key alone (dry-auto_inject `Import["repo"]`,
         // Swift `@Injected(\.repo) var repo`) has no declared type — its
         // registration decides everything.
@@ -9014,8 +9021,10 @@ function buildMemberTypes(
       let child: FileAnalysis["classes"][number] | null = cls;
       while (base && baseFile && !seen.has(memberKey(baseFile, base))) {
         seen.add(memberKey(baseFile, base));
-        const baseCls = declAt.get(memberKey(baseFile, base))!;
-        for (const prop of baseCls.properties) {
+        const extended = extendedBelow.get(memberKey(baseFile, base));
+        const baseCls = extended ?? declAt.get(memberKey(baseFile, base))!;
+        const { classes } = analysisOf.get(baseFile)!;
+        for (const prop of extended ? classes.flatMap((c) => (c === extended || (c.extension && c.name === extended.name) ? c.properties : [])) : baseCls.properties) {
           // A type the subclass hands its base is written in the subclass's file; the base's own, in the base's.
           const handed = child ? handedType(child, baseCls, prop.name) : null;
           add(prop.name, handed ?? prop.type, prop.qualifier, false, a.filePath, handed ? a : analysisOf.get(baseFile) ?? a, undefined, handed ? cls : baseCls);
@@ -9042,7 +9051,9 @@ function buildMemberTypes(
         // A merge left empty must not keep the earlier declaration's map.
         if (prior && members.size === 0) out.delete(memberKey(a.filePath, cls.name));
       }
-      if (members.size > 0) out.set(memberKey(a.filePath, cls.name), members);
+      // The declaration's map holds what its file's extending parts declare (`partners`) and what its bases hand down: a
+      // part of that file, which states no base, never takes its place.
+      if (members.size > 0 && !(cls.extension && extendedBelow.has(memberKey(a.filePath, cls.name)))) out.set(memberKey(a.filePath, cls.name), members);
     }
   }
 
@@ -12226,7 +12237,8 @@ function resolveCallToDefinitionBody(
     // unless a function returning that library type builds the class (`func (r *Render) Init() io.WriteCloser { return &processor{} }`).
     !receiverFromLibrary(ctx, analysis, sourceFile, sourceSymbol, call, parts[parts.length - 2])) {
     const nestedMiss = { value: false };
-    const link = classNameMember(ctx, analysis, sourceFile, parts, mkLink, call.line, isPathCall(analysis, call) ? call : undefined, nestedMiss);
+    const link = nestedHeadMember(ctx, sourceFile, sourceSymbol, parts, mkLink, nestedMiss) ??
+      (nestedMiss.value ? null : classNameMember(ctx, analysis, sourceFile, parts, mkLink, call.line, isPathCall(analysis, call) ? call : undefined, nestedMiss));
     if (link) return link;
     // The owner path names a nested type that has no such member: a namesake's member is no guess for it.
     if (nestedMiss.value) return null;
@@ -12280,6 +12292,10 @@ function resolveCallToDefinitionBody(
     let path = dealias(ctx, parts.join("::"), sourceFile);
     // Where the path is written with a dot a module may lead it (`Club.League.Table`): the longest tail some class is declared at.
     if (pluginFor(analysis.language as Language)?.nestedTypeSeparator === ".") {
+      // `Sizes.Badge(…)` in a class that nests `Sizes`: read from there first.
+      const head = nestedTypeRef(ctx, sourceSymbol.split(".")[0]!, parts[0]!, sourceFile, false);
+      const fromHead = head ? [head.typeName, ...parts.slice(1)].join("::") : "";
+      if (ctx.classFiles.has(fromHead)) path = fromHead;
       while (!ctx.classFiles.has(path) && path.includes("::")) path = path.slice(path.indexOf("::") + 2);
     }
     const ref = ctx.classFiles.has(path) ? typeRefFor(ctx, path, sourceFile, analysis.projectId) : null;
@@ -18745,12 +18761,15 @@ function aliasedClassMember(ctx: LinkContext, analysis: FileAnalysis, head: stri
   return hit ? mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "class-name") : null;
 }
 
-/** `T` in class `X` (or `X::Y`) → `X::T` when exactly such a nested class is declared, in another file than `file`. */
-function nestedMemberType(owner: string, typeName: string, file: string, declaring: (name: string) => string[]): string | null {
+/**
+ * `T` in class `X` (or `X::Y`) → `X::T` when exactly such a nested class is declared, in another file than `file`, or in
+ * `file` too where the plugin leaves the bare name as written (`bare`, manifest `nestedTypesScopeBare`).
+ */
+function nestedMemberType(owner: string, typeName: string, file: string, declaring: (name: string) => string[], bare: boolean): string | null {
   if (typeName.includes("::") || !/^[A-Z]/.test(typeName)) return null;
   for (let scope = owner; scope; scope = scope.includes("::") ? scope.slice(0, scope.lastIndexOf("::")) : "") {
     const files = declaring(`${scope}::${typeName}`);
-    if (files.length > 0) return files.includes(file) ? null : `${scope}::${typeName}`;
+    if (files.length > 0) return !bare && files.includes(file) ? null : `${scope}::${typeName}`;
   }
   return null;
 }
@@ -18776,6 +18795,38 @@ function nestedTypeRef(
     const typeFile = typeFileFor(ctx, name, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
     if (typeFile) return { typeName: name, typeFile };
   }
+  return null;
+}
+
+/**
+ * `Sizes.width()` or `Sizes.Badge.width()` where the caller's own class, or one around it, nests a type `Sizes`: the
+ * nearest such type is the head, and the rest of the path is read inside it. Only where a nested type is in scope by its
+ * bare name (`nestedTypesScopeBare`). A path that names a type without bases and without that member sets `miss`: a
+ * namesake elsewhere is no guess for it. A construction, or a path through a value, is left to the lookups after this one.
+ */
+function nestedHeadMember(ctx: LinkContext, sourceFile: string, sourceSymbol: string, parts: string[], mkLink: MkLink, miss: { value: boolean }): SymbolLink | null {
+  const language = ctx.languageOf.get(sourceFile) as Language | undefined;
+  if (!language || !pluginFor(language)?.nestedTypesScopeBare || sourceSymbol.startsWith("route:")) return null;
+  const owners = parts.slice(0, -1);
+  const member = parts[parts.length - 1]!;
+  if (!owners.every((p) => /^[A-Z]\w*$/.test(p)) || isConstructorCall(language, member)) return null;
+  const head = nestedTypeRef(ctx, sourceSymbol.split(".")[0]!, owners[0]!, sourceFile, false);
+  if (!head) return null;
+  const path = [head.typeName, ...owners.slice(1)].join("::");
+  const file = owners.length === 1 ? head.typeFile : typeFileFor(ctx, path, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
+  if (!file || ctx.classFiles.has(`${path}::${member}`)) return null;
+  // The type's own file first, then those that extend it.
+  const project = ctx.projectOf.get(file);
+  const declaring = [file, ...ctx.classFiles.get(path)!.filter((f) => f !== file && ctx.projectOf.get(f) === project)];
+  // Parts another sub-project holds are not read here, so nothing is settled about a member these lack.
+  let bases = ctx.classFiles.get(path)!.some((f) => ctx.projectOf.get(f) !== project);
+  for (const f of declaring) {
+    const hit = findMethodInClass(ctx, path, f, member, sourceFile, "class");
+    if (hit) return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "class-name");
+    const cls = ctx.classAt.get(memberKey(f, path));
+    bases ||= !cls || !!cls.extends || cls.implements.length > 0 || !!cls.mixins?.length;
+  }
+  miss.value = !bases;
   return null;
 }
 

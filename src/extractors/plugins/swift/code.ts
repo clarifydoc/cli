@@ -4,7 +4,7 @@ import type { CallPattern } from "../shared/regex-base.js";
 const EXTENDED_STRING = /(#+)("""|")/y;
 
 /** Swift's literal forms: `"""` blocks, quoted strings, and `#"…"#` / `#"""…"""#` raw strings. */
-const SWIFT_LEXICON: BraceLexicon = {
+export const SWIFT_LEXICON: BraceLexicon = {
   lineComments: ["//"],
   blockComment: { open: "/*", close: "*/", nests: true },
   strings: [

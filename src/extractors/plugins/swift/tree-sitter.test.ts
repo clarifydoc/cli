@@ -69,6 +69,18 @@ describe("Swift through tree-sitter", () => {
     expect(park.calls.find((c) => c.name === "Club.squad")).toMatchObject({ receiverType: "Club" });
   });
 
+  it("names the call after a binary operator, which the grammar applies to the whole expression", () => {
+    const calls = (body: string) => readSwift(`func f() {\n${body}\n}\n`).functions[0]!.calls.map((c) => [c.name, c.argCount]);
+    expect(calls("let x = total + spare()")).toEqual([["spare", 0]]);
+    expect(calls("let x = total - bay.width(for: car, in: garage)")).toEqual([["bay.width", 2]]);
+    expect(calls("let x = total / size().height")).toEqual([["size", 0]]);
+    expect(calls("let x = a() * b.c() + d.e(1)")).toEqual([["a", 0], ["b.c", 0], ["d.e", 1]]);
+    expect(calls("let x = 2 % wheels.count().rounded()")).toEqual([["wheels.count().rounded", 0], ["wheels.count", 0]]);
+    expect(calls("let x = total + Car(id: 1).width()")).toEqual([["Car.width", 0], ["Car", 1]]);
+    // The type a leading dot stands for after an operator is stated nowhere.
+    expect(calls("let x = total + .init(width: 1)")).toEqual([]);
+  });
+
   it("states an element read as a fact of the call, apart from the name's spelling", () => {
     const calls = (body: string) => readSwift(`func f() {\n${body}\n}\n`).functions[0]!.calls;
     expect(calls("let x = cars[0].start()")).toMatchObject([{ name: "cars[].start", receiverIsElement: true }]);
