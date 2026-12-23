@@ -14,7 +14,7 @@ import type {
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import type { DiscoveredFile } from "../core/file-discovery.js";
 import { LspManager } from "./lsp-manager.js";
-import { resolvedCallRows, symbolLinkKey } from "../core/symbol-dedup.js";
+import { linkStandsFor, resolvedCallRows, symbolLinkKey } from "../core/symbol-dedup.js";
 import type { DefinitionResult, ReferenceResult } from "./lsp-client.js";
 import { buildInterfaceImplMap, closestByDir, type InterfaceImplInfo } from "../core/symbol-linker.js";
 
@@ -380,7 +380,7 @@ async function recordImplementations(
     const client = a ? source.clientFor(a.language) : null;
     if (!a || !client?.getImplementation || client.supportsImplementation === false) continue;
     const fn = a.functions.find((f) => f.name === l.sourceSymbol) ?? a.classes.flatMap((c) => c.methods).find((m) => m.name === l.sourceSymbol.split(".").pop());
-    const call = fn?.calls.find((c) => c.line === l.sourceLine && c.name === l.callName) ?? { name: l.callName, line: l.sourceLine } as CallInfo;
+    const call = fn?.calls.find((c) => c.line === l.sourceLine && c.name === l.callName && linkStandsFor(l, c)) ?? { name: l.callName, line: l.sourceLine } as CallInfo;
     const pos = await findQueryPosition(sourceLines, l.sourceFile, call);
     try {
       const found = await client.getImplementation(l.sourceFile, pos.line - 1, pos.column);

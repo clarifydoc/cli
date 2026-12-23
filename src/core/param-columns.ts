@@ -1,6 +1,7 @@
 import { routeSymbolName } from "./route-symbol.js";
 import type { CallInfo, ClassInfo, Confidence, DataSourceInfo, FileAnalysis, FunctionInfo, ParamColumn, RouteInfo, SymbolLink } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
+import { linkStandsFor } from "./symbol-dedup.js";
 
 /**
  * Which route parameter a data statement filters on — the backend half of
@@ -141,7 +142,7 @@ export function computeParamColumns(input: {
    * rules, so it is followed only for an argument handed by name.
    */
   const linksOfCall = (file: string, symbol: string, call: CallInfo, byName: boolean): SymbolLink[] =>
-    (linksFrom.get(`${file}::${symbol}`) ?? []).filter((l) => l.sourceLine === call.line && leaf(l.callName) === leaf(call.name) && (byName || !l.strategy?.startsWith("dispatch:")));
+    (linksFrom.get(`${file}::${symbol}`) ?? []).filter((l) => l.sourceLine === call.line && leaf(l.callName) === leaf(call.name) && linkStandsFor(l, call) && (byName || !l.strategy?.startsWith("dispatch:")));
 
   /**
    * The fields of class `name` a binder writes the request value `slot` into. Of several classes of

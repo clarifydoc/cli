@@ -68,4 +68,12 @@ describe("C++ call of an out-of-line overload", () => {
       .map((l) => `${l.sourceLine} -> ${l.targetFile}:${l.targetLine}`);
     expect(links).toEqual(["22 -> src/club.cc:9"]);
   });
+
+  it("beside a real recursion on its line, the call it cannot take still reaches the source file", () => {
+    const both = header.replace("return IsHome(transfer_.kind, transfer_.var);", "return IsHome(transfer_.kind, transfer_.var) || IsHome(transfer_);");
+    const links = buildSymbolLinks([read(both, "include/league/club.h"), read(source, "src/club.cc")])
+      .filter((l) => l.sourceFile === "include/league/club.h" && l.callName === "IsHome")
+      .map((l) => `${l.sourceLine} -> ${l.targetFile}:${l.targetLine}`);
+    expect(links.sort()).toEqual(["22 -> include/league/club.h:21", "22 -> src/club.cc:9"]);
+  });
 });

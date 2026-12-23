@@ -1,5 +1,6 @@
 import type { ApiRouteLink, CallArgOrigin, CallInfo, Confidence, FileAnalysis, FunctionInfo, ParamOrigin, PropBinding, RouteInfo, ScreenInfo, SymbolLink, ValueStep } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
+import { linkStandsFor } from "./symbol-dedup.js";
 
 /**
  * Which value feeds a slot of an API call's URL — the screen's route
@@ -143,7 +144,7 @@ export function computeParamOrigins(input: {
   const callOf = (link: SymbolLink): CallInfo | undefined => {
     const src = fnNamed(link.sourceFile, link.sourceSymbol);
     const leaf = (link.callName ?? "").split(".").pop();
-    return src?.fn.calls.find((c) => c.line === link.sourceLine && (!leaf || c.name.split(".").pop() === leaf))
+    return src?.fn.calls.find((c) => c.line === link.sourceLine && (!leaf || c.name.split(".").pop() === leaf) && linkStandsFor(link, c))
       ?? src?.fn.calls.find((c) => c.line === link.sourceLine);
   };
 

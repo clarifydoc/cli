@@ -140,6 +140,8 @@ export interface NormSymbolLink {
   viaUsage?: Array<[number, number, ...number[]]>;
   /** `SymbolLink.overloadsFit`. */
   overloadsFit?: number;
+  /** `SymbolLink.callColumns`. */
+  callColumns?: number[];
   /** `SymbolLink.viaMacro`. */
   viaMacro?: string;
   /** `SymbolLink.decorator`. */
@@ -832,6 +834,7 @@ export function normalizeProject(p: ProjectAnalysis): NormalizedProjectAnalysis 
     if (l.strategy !== undefined) out.strategy = l.strategy;
     if (l.relation !== undefined) out.relation = l.relation;
     if (l.overloadsFit !== undefined) out.overloadsFit = l.overloadsFit;
+    if (l.callColumns !== undefined) out.callColumns = l.callColumns;
     if (l.viaMacro !== undefined) out.viaMacro = l.viaMacro;
     if (l.decorator !== undefined) out.decorator = l.decorator;
     if (l.jump) out.jump = true;
@@ -1039,6 +1042,7 @@ export function denormalizeProject(obj: unknown): ProjectAnalysis {
     if (nl.strategy !== undefined) out.strategy = nl.strategy;
     if (nl.relation !== undefined) out.relation = nl.relation;
     if (nl.overloadsFit !== undefined) out.overloadsFit = nl.overloadsFit;
+    if (nl.callColumns !== undefined) out.callColumns = nl.callColumns;
     if (nl.viaMacro !== undefined) out.viaMacro = nl.viaMacro;
     if (nl.decorator !== undefined) out.decorator = nl.decorator;
     if (nl.jump) out.jump = true;

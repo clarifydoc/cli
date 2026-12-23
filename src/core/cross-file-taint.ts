@@ -1,4 +1,5 @@
 import type { FileAnalysis, SecurityIssue, SymbolLink } from "../types/analysis.js";
+import { linkStandsFor } from "./symbol-dedup.js";
 
 /**
  * Request input followed into a function another file declares.
@@ -10,7 +11,8 @@ import type { FileAnalysis, SecurityIssue, SymbolLink } from "../types/analysis.
  * function it reaches — the one symbol link from that call — and an argument
  * meets the parameter at its position: a finding at the sink in the other
  * file, its steps running through both (the caller's carry their file).
- * One file hop; a call the linker resolves to several functions is skipped.
+ * One file hop; a call the linker resolves to several functions is skipped, and two calls of one name on a line are
+ * each followed into their own overload.
  */
 export function crossFileTaint(analyses: readonly FileAnalysis[], symbolLinks: readonly SymbolLink[]): SecurityIssue[] {
   const summaries = new Map<string, NonNullable<FileAnalysis["taintFacts"]>["summaries"]>();
@@ -28,12 +30,14 @@ export function crossFileTaint(analyses: readonly FileAnalysis[], symbolLinks: r
   const seen = new Set<string>();
   for (const a of analyses) {
     for (const call of a.taintFacts?.calls ?? []) {
-      const links = (linksAt.get(`${a.filePath}\u0000${call.line}`) ?? []).filter((l) => leaf(l.callName) === leaf(call.callee));
+      const links = (linksAt.get(`${a.filePath}\u0000${call.line}`) ?? []).filter((l) => leaf(l.callName) === leaf(call.callee) && linkStandsFor(l, call));
       const targets = new Set(links.map((l) => `${l.targetFile}\u0000${l.targetLine}`));
       if (targets.size !== 1) continue;
       const link = links[0]!;
       if (link.targetFile === a.filePath) continue; // the file's own pass followed it
-      const fn = summaries.get(link.targetFile)!.find((s) => s.name === leaf(link.targetSymbol) && Math.abs(s.line - link.targetLine) <= 3);
+      // The nearest one: overloads stand a few lines apart too.
+      const away = (s: { line: number }): number => Math.abs(s.line - link.targetLine);
+      const fn = summaries.get(link.targetFile)!.filter((s) => s.name === leaf(link.targetSymbol) && away(s) <= 3).sort((x, y) => away(x) - away(y))[0];
       if (!fn) continue;
       for (const arg of call.args) {
         for (const sink of fn.sinks) {

@@ -87,8 +87,8 @@ describe("a private overload beside the one a caller's overloads reach", () => {
   });
 });
 
-/** Two calls on one line that the visible overloads do not settle: a tie among those, never the private one it rested on. */
-describe("a line whose calls the visible overloads do not settle", () => {
+/** Calls the caller sees no private overload for: each of two on one line chooses a visible one, and one nothing settles is a tie among those. */
+describe("calls beside a private overload they cannot see", () => {
   let scan: Awaited<ReturnType<typeof scanFiles>>;
   beforeAll(async () => {
     scan = await scanFiles({
@@ -127,6 +127,10 @@ describe("a line whose calls the visible overloads do not settle", () => {
       def x = parent ? Club.enrol(parent, drillAction) : Club.enrol(drillAction)
       x
     }
+
+    def draw(List picks) {
+      Club.enrol(*picks)
+    }
   }
   `,
     });
@@ -135,8 +139,16 @@ describe("a line whose calls the visible overloads do not settle", () => {
     await scan.done();
   });
 
-  it("rests on a visible overload as a tie", () => {
-    const seen = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === "MatchSpec.create").map((l) => `${l.targetSymbol}:${l.targetLine}:${l.confidence}`);
-    expect(seen).toEqual(["Club.enrol(Runnable):13:AMBIGUOUS"]);
+  const from = (caller: string): string[] =>
+    (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === caller).map((l) => `${l.targetSymbol}:${l.targetLine}:${l.confidence}`).sort();
+
+  it("each call of one line reaches the visible overload it passes", () => {
+    expect(from("MatchSpec.create")).toEqual(["Club.enrol(Integer,Runnable):17:INFERRED", "Club.enrol(Runnable):13:INFERRED"]);
+  });
+
+  it("a call nothing settles rests on a visible overload as a tie", () => {
+    const seen = from("MatchSpec.draw");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/^Club\.enrol\((?:Integer|Runnable|Integer,Runnable)\):\d+:AMBIGUOUS$/);
   });
 });

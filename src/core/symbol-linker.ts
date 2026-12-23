@@ -58,7 +58,7 @@ import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { lambdaTargets } from "./lambda-targets.js";
 import { argFit, BRACED_LIST, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, isTemporaryKind, isValueKey, isValueKind, pointerParts, possibleOverloads, rankingOf, type Ranking, type TypeHierarchy } from "./overload-args.js";
-import { markOverloadLink, markTwinCaller } from "./symbol-dedup.js";
+import { markOverloadLink, markTwinCaller, normalizedCallName, symbolLinkKey } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type TypeAliasIndex } from "./type-aliases.js";
@@ -331,6 +331,7 @@ export function buildSymbolLinks(
     foldedSymbols: new Map(),
     analyses,
     extraLinks: [],
+    callOf: new WeakMap(),
     ...(attributeWrites ? { attributeWrites } : {}),
     interfaceImplMap: buildInterfaceImplMap(typeDecls),
     classCatalog: buildClassCatalog(typeDecls),
@@ -427,13 +428,13 @@ export function buildSymbolLinks(
     const isSpecFile = isApiContractLanguage(analysis.language);
     // A call's link, then the links of the calls a macro it lands on makes.
     const linkCall = (sourceSymbol: string, call: CallInfo): void => {
-      const link = resolveCallToDefinition(sourceFile, sourceSymbol, call, analysis, ctx);
+      const link = resolveOwnCall(sourceFile, sourceSymbol, call, analysis, ctx);
       if (!link) {
         // A copybook's bare call is a paragraph of each program that copies it and defines it.
         if (!call.entry && textualInclude(analysis.language)) links.push(...includedByLinks(ctx, analysis, sourceSymbol, call));
         return;
       }
-      links.push(call.linkAs ? stampLinkAs(link, call.linkAs) : link);
+      links.push(call.linkAs ? madeBy(ctx, stampLinkAs(link, call.linkAs), call) : link);
       macroBodyLinks(ctx, analysis, sourceFile, sourceSymbol, call, link, links);
     };
 
@@ -728,19 +729,15 @@ export function buildSymbolLinks(
       // so its calls resolve in the method's scope and are the route's.
       const scope = route.calls.length > 0 ? callableAtLine(analysis, route.line) : null;
       for (const call of route.calls) {
-        const link = resolveCallToDefinition(
-          sourceFile, scope ?? sourceSymbol, call, analysis, ctx,
-        );
-        if (link) links.push(scope ? { ...link, sourceSymbol } : link);
+        const link = resolveOwnCall(sourceFile, scope ?? sourceSymbol, call, analysis, ctx);
+        if (link) links.push(scope ? madeBy(ctx, { ...link, sourceSymbol }, call) : link);
       }
     }
 
     // Data source callbacks (lifecycle hooks, watchers)
     for (const ds of analysis.dataSources) {
       for (const call of ds.calls) {
-        const link = resolveCallToDefinition(
-          sourceFile, ds.name, call, analysis, ctx,
-        );
+        const link = resolveOwnCall(sourceFile, ds.name, call, analysis, ctx);
         if (link) links.push(link);
       }
     }
@@ -1010,6 +1007,8 @@ export function buildSymbolLinks(
     rows.push({ link, pinned, callKey, held });
     if (!fileTwin && !ontoNamesake && held?.row === "own") ownRows.add(callKey).add(`${callKey}^${held.id}`);
   }
+  /** Per row, the lines and columns of the calls it stands for, where the overload pass read the row's call. */
+  const callsOfRow = new Map<number, Array<{ line: number; column: number }>>();
   for (const { link, pinned, callKey, held } of rows) {
     const twin = held?.row === "own" ? held.id : "";
     if (held?.row === "repeat" && ownRows.has(callKey)) continue;
@@ -1017,6 +1016,11 @@ export function buildSymbolLinks(
     if (pinned && !link.overload) markOverloadLink(link);
     const key = `${callKey}${twin && `^${twin}`}`;
     const existingIdx = seen.get(key);
+    const column = overloaded.has(link) ? callMadeFor(ctx, link)?.column : undefined;
+    if (column !== undefined) {
+      const row = existingIdx ?? deduped.length;
+      (callsOfRow.get(row) ?? callsOfRow.set(row, []).get(row)!).push({ line: link.sourceLine, column });
+    }
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);
       deduped.push(link);
@@ -1042,8 +1046,34 @@ export function buildSymbolLinks(
       deduped[existingIdx] = kept;
     }
   }
+  stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
   return deduped;
+}
+
+/**
+ * States `SymbolLink.callColumns` on each row whose line holds a call of its caller and name that a row of another target
+ * stands for. Names and rows are compared as the later dedupe does (`v?.note` is `v!!.note`), which joins the columns of
+ * the rows it merges.
+ */
+function stateCallColumns(rows: SymbolLink[], callsOfRow: ReadonlyMap<number, ReadonlyArray<{ line: number; column: number }>>): void {
+  const lineKey = (l: SymbolLink, line: number): string => `${l.sourceFile}\0${l.sourceSymbol}\0${line}\0${normalizedCallName(l.callName)}`;
+  const onLine = new Map<string, Set<number>>();
+  const ofLink = new Map<string, Set<number>>();
+  const add = (to: Map<string, Set<number>>, key: string, column: number): void => void (to.get(key) ?? to.set(key, new Set()).get(key)!).add(column);
+  const linkKey = (l: SymbolLink, line: number): string => `${symbolLinkKey(l)}\0${line}`;
+  for (const [row, calls] of callsOfRow) {
+    for (const { line, column } of calls) {
+      add(onLine, lineKey(rows[row]!, line), column);
+      add(ofLink, linkKey(rows[row]!, line), column);
+    }
+  }
+  for (const [row, calls] of callsOfRow) {
+    const link = rows[row]!;
+    const own = new Set(calls.filter((c) => c.line === link.sourceLine).map((c) => c.column));
+    if (own.size === 0 || ofLink.get(linkKey(link, link.sourceLine))!.size === onLine.get(lineKey(link, link.sourceLine))!.size) continue;
+    link.callColumns = [...own].sort((a, b) => a - b);
+  }
 }
 
 /**
@@ -2241,8 +2271,9 @@ function defaultBodies(classes: readonly ClassInfo[], iface: ClassInfo): Set<str
  * A call a function makes of its own name with an argument count its own parameters cannot take (`decode(node, type,
  * context)` inside a two-parameter `decode`, an extension whose bare call runs on its receiver's member) is no recursion:
  * its link is dropped. Read where the language overloads by declared parameter types (`calls.overloadTypeKey`), for a link
- * onto the very function holding the call, when every call of the name on the line states an exact count; an extension's
- * receiver counts as a first argument unless the language says it is never passed (`calls.receiverNeverPassed`). Where the
+ * onto the very function holding the call, when the link's call (of a link that knows none, every call of the name on the
+ * line) states an exact count; an extension's receiver counts as a first argument unless the language says it is never
+ * passed (`calls.receiverNeverPassed`). Where the
  * language splits a type over files (`typesSpanFiles`) and the class has exactly one definition of the name in another
  * file of its language, project and namespace that takes the count (`Club::IsHome(Kind, const Var&)` defined out of
  * line, beside the inline `IsHome(const Transfer&)` calling it), the link moves there instead.
@@ -2260,7 +2291,8 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
     const name = dot > 0 ? l.targetSymbol.slice(dot + 1) : l.targetSymbol;
     const fn = fns.find((f) => f.name === name && f.line === l.targetLine);
     if (!fn || l.sourceLine < fn.line || l.sourceLine > (fn.endLine ?? fn.line)) continue;
-    const sites = fn.calls.filter((c) => c.line === l.sourceLine && c.name === l.callName);
+    const own = ctx && callMadeFor(ctx, l);
+    const sites = own && fn.calls.includes(own) ? [own] : fn.calls.filter((c) => c.line === l.sourceLine && c.name === l.callName);
     if (sites.length === 0 || sites.some((c) => c.argCount === undefined || c.argCountApproximate)) continue;
     const params = passedParams(fn.params);
     const { min, max } = arityOf(params, fn.variadic);
@@ -2540,8 +2572,44 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   /** `classOnly`: a construction whose one constructor of the count an argument misfits reaches the class, no constructor read here. */
   type Choice = { line: number; unconfirmed?: true } | { tie: number; lines: number[]; unconfirmed?: true } | { none: true } | { classOnly: true; ctorLine: number } | undefined;
-  type Site = { call: CallInfo; /** The caller, with the locals the call sees. */ fn: FunctionInfo; /** With every local of its own, where a block hides some from the call. */ whole?: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
+  type Site = { call: CallInfo; /** Where the calls it stands for start on the line. */ columns: Array<number | undefined>; /** The caller, with the locals the call sees. */ fn: FunctionInfo; /** With every local of its own, where a block hides some from the call. */ whole?: FunctionInfo; cls: ClassInfo | null; file: string; /** The callable whose scope types the call, where a route's body made it. */ typing?: string; /** With `typing`: the names the route's own body binds. */ routeNames?: ReadonlySet<string> };
   const sitesOf = new Map<string, Map<string, Site[]>>();
+  /** The site of each counted call row (filled with `sitesOf`): calls of one function that pass alike share one. */
+  const siteOfCall = new Map<CallInfo, Site>();
+  /** Whether two calls of one name on a line pass the same: what they pass chooses one overload for both. */
+  const passesAlike = (x: CallInfo, y: CallInfo): boolean => x.argCount === y.argCount && x.argLists === y.argLists && x.passesContext === y.passesContext && x.argKinds?.join() === y.argKinds?.join() && x.reboundArgs?.join() === y.reboundArgs?.join() && x.templateArgs?.join() === y.templateArgs?.join()
+    && x.argLabels?.join() === y.argLabels?.join() && x.trailingClosure === y.trailingClosure;
+  /** Every call row of the functions read so far (filled with `sitesOf`). */
+  const callRows = new Set<CallInfo>();
+  /**
+   * Whether a link's row is a second reading of a call its function lists too (a route's body, a hook's callback): it may
+   * state less than the function's own row (no `handed`, an argument's name where the function knows its type), so its site
+   * is found by the column it starts at, else by what it passes.
+   */
+  const secondReading = (link: SymbolLink, call: CallInfo): boolean => link.sourceSymbol.startsWith("route:") || !callRows.has(call);
+  const ownCall = (link: SymbolLink): CallInfo | undefined => ctx && callMadeFor(ctx, link);
+  /**
+   * The calls a link stands for: its own call where it knows it, so two calls of one name on a line each choose, else every
+   * distinct call of its name on its line. A row stating no count is another function's reading of the counted call at its
+   * column (a macro's block read as a function of its own), else it stands with the counted ones beside it, unless the
+   * language says such a call may mean any overload (`calls.uncountedCallsTie`): then nothing is counted for it.
+   */
+  const sitesOfLink = (link: SymbolLink): readonly Site[] => {
+    const all = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const call = all.length > 0 ? ownCall(link) : undefined;
+    if (!call) return all;
+    const second = secondReading(link, call);
+    const atColumn = (c: CallInfo): Site | undefined => (c.column === undefined ? undefined : all.find((s) => s.columns.includes(c.column)));
+    if (call.argCount === undefined) {
+      if (second) return all;
+      if (call.handed) return [];
+      const counted = atColumn(call);
+      if (counted) return [counted];
+      return !call.read && callsOf(link.sourceFile)?.uncountedCallsTie ? [] : all;
+    }
+    const own = second ? (atColumn(call) ?? all.find((s) => passesAlike(s.call, call))) : siteOfCall.get(call);
+    return own ? [own] : all;
+  };
   /** Every distinct call of `callName` on `line`: a link names a line, not a column, so two calls there are both its candidates. */
   const sitesAt = (file: string, line: number, callName: string): Site[] => {
     let sites = sitesOf.get(file);
@@ -2559,23 +2627,29 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         let inBlocks: boolean | undefined;
         for (const call of declared.calls) {
           const key = `${call.line}\u0000${call.name}`;
+          callRows.add(call);
           const scope = call.read ? undefined : scopes.get(key);
           if (scope === undefined && !call.read) scopes.set(key, call);
           else if (scope && (scope.receiverType !== call.receiverType || scope.globalScope !== call.globalScope || scope.namespaceQualified !== call.namespaceQualified)) scopes.set(key, null);
-          if (call.handed) (references.get(key) ?? references.set(key, []).get(key)!).push({ call, fn: readAtLine(declared, call.line), cls, file });
+          if (call.handed) (references.get(key) ?? references.set(key, []).get(key)!).push({ call, columns: [call.column], fn: readAtLine(declared, call.line), cls, file });
           if (call.argCount === undefined) {
             // A member read that runs a getter passes nothing to count: it is no call the reading could not read.
             if (!call.read) uncounted.add(key);
             continue;
           }
           const had = sites!.get(key) ?? sites!.set(key, []).get(key)!;
-          const same = (h: Site) => h.call.argCount === call.argCount && h.call.argLists === call.argLists && h.call.passesContext === call.passesContext && h.call.argKinds?.join() === call.argKinds?.join() && h.call.reboundArgs?.join() === call.reboundArgs?.join() && h.call.templateArgs?.join() === call.templateArgs?.join()
-            && h.call.argLabels?.join() === call.argLabels?.join() && h.call.trailingClosure === call.trailingClosure;
           fn ??= ctx && a ? calledTemplateView(ctx, a, cls ? `${cls.name}.${declared.name}` : declared.name, declared) : declared;
-          if (had.some(same)) continue;
+          const twin = had.find((h) => passesAlike(h.call, call));
+          if (twin && (twin.whole ?? twin.fn) === fn) {
+            siteOfCall.set(call, twin);
+            twin.columns.push(call.column);
+            continue;
+          }
           inBlocks ??= statesBlocks(fn);
           const seen = inBlocks ? readAtLine(fn, call.line) : fn;
-          had.push({ call, fn: seen, ...(seen !== fn ? { whole: fn } : {}), cls, file });
+          const site: Site = { call, columns: [call.column], fn: seen, ...(seen !== fn ? { whole: fn } : {}), cls, file };
+          siteOfCall.set(call, site);
+          if (!twin) had.push(site);
         }
       };
       if (a) {
@@ -2609,7 +2683,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const referencesOf = new Map<string, Map<string, Site[]>>();
   const referencesAt = (link: SymbolLink): readonly Site[] => {
     sitesAt(link.sourceFile, link.sourceLine, link.callName);
-    return referencesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`) ?? [];
+    const all = referencesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`) ?? [];
+    const call = all.length > 0 ? ownCall(link) : undefined;
+    if (!call) return all;
+    return secondReading(link, call) ? all : all.filter((s) => s.call === call);
   };
   /** Per file, `${line}\0${callName}` of the calls stating no argument count (filled with `sitesOf`). */
   const uncountedOf = new Map<string, Set<string>>();
@@ -2621,7 +2698,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * says such a call may mean any of them (`calls.uncountedCallsTie`). Undefined otherwise.
    */
   const uncountedTie = (list: Overload[], link: SymbolLink): Choice => {
-    if (!callsOf(link.sourceFile)?.uncountedCallsTie || sitesAt(link.sourceFile, link.sourceLine, link.callName).length > 0) return undefined;
+    if (!callsOf(link.sourceFile)?.uncountedCallsTie || sitesOfLink(link).length > 0) return undefined;
     if (!uncountedOf.get(link.sourceFile)?.has(`${link.sourceLine}\u0000${link.callName}`)) return undefined;
     const lines = [...new Set(list.filter((o) => !o.bodyless).map((o) => o.line))];
     return lines.length > 1 ? { tie: lines.length, lines } : undefined;
@@ -2731,9 +2808,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * `process(long)` with `42`).
    */
   const choose = (list: Overload[], link: SymbolLink, classLink = false): Choice => {
-    // Several calls of the name on the link's line (`f(a) || f(a, b)`): only a choice they all agree on is the link's. Whether
+    // A link that knows its call chooses for it alone (`sitesOfLink`). One another pass made, or the value-flow solver's copy,
+    // stands for every call of the name on its line (`f(a) || f(a, b)`): only a choice they all agree on is the link's. Whether
     // an argument confirms it is no part of the choice: one call that confirms it confirms the link, which stands for them all.
-    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const sites = sitesOfLink(link);
     const references = referencesAt(link);
     const results = [
       ...sites.map((site) => chooseAt(list, routeSite(site, link), link, classLink)),
@@ -2743,8 +2821,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const bare = (r: Choice): string => JSON.stringify(r && "unconfirmed" in r ? { ...r, unconfirmed: undefined } : r);
     const first = bare(results[0]);
     if (results.every((r) => bare(r) === first)) return results.find((r) => !(r && "unconfirmed" in r)) ?? results[0];
-    // Calls whose labels each choose a body (`Part(latitude: a, precision: p)` beside `Part(longitude: b, precision: p)`): the
-    // link, one per name and line, rests on the first call's.
+    // Calls whose labels each choose a body (`Part(latitude: a, precision: p)` beside `Part(longitude: b, precision: p)`): such a
+    // link rests on the first call's.
     if (list[0]?.labelled && results.every((r) => r && "line" in r)) return results[0];
     // Calls that choose apart (`pack(pack(kit) + n, m)`) where the link rests on a body none of them fits: it is a tie among
     // what they chose, never the body they all refuse. Only calls of one caller, and a body of the group: on a minified line
@@ -2799,7 +2877,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const convertingHolder = (link: SymbolLink, lines: readonly number[], list: readonly Overload[]): number | undefined => {
     if (link.sourceFile !== link.targetFile || link.sourceSymbol !== link.targetSymbol || lines.length < 2) return undefined;
-    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const sites = sitesOfLink(link);
     const site = sites.length === 1 ? sites[0]! : undefined;
     if (!site || !lines.includes(site.fn.line)) return undefined;
     const params = site.fn.params.filter((p) => !p.isReceiver);
@@ -3275,13 +3353,17 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * The link to the interface is the one other link of the call (same caller, line and call) to a method of the name.
    */
   const restRedirectsWithTheirCall = (): void => {
+    const oneCall = (l: SymbolLink, m: SymbolLink): boolean => {
+      const [x, y] = [ownCall(l), ownCall(m)];
+      return !x || !y || x === y;
+    };
     const callKey = (l: SymbolLink): string => `${l.sourceFile}\u0000${l.sourceSymbol}\u0000${l.sourceLine}\u0000${l.callName}`;
     const byCall = new Map<string, SymbolLink[]>();
     for (const l of touched) if (l.strategy !== "interface-redirect" && !unfit.has(l)) (byCall.get(callKey(l)) ?? byCall.set(callKey(l), []).get(callKey(l))!).push(l);
     for (const [redirect, lines] of tiedRedirects) {
       if (unfit.has(redirect)) continue;
       const leaf = leafOf(redirect.targetSymbol);
-      const declared = (byCall.get(callKey(redirect)) ?? []).filter((l) => leafOf(l.targetSymbol) === leaf);
+      const declared = (byCall.get(callKey(redirect)) ?? []).filter((l) => leafOf(l.targetSymbol) === leaf && oneCall(l, redirect));
       if (declared.length !== 1) continue;
       const chosen = overloads.get(`${declared[0]!.targetFile}\u0000${declared[0]!.targetSymbol}`)?.find((o) => o.line === declared[0]!.targetLine);
       const own = overloads.get(`${redirect.targetFile}\u0000${redirect.targetSymbol}`);
@@ -3302,7 +3384,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const dot = link.targetSymbol.lastIndexOf(".");
     const up = dot > 0 ? typesOf().ancestors(link.targetSymbol.slice(0, dot)) : null;
     if (!up) return null;
-    const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
+    const counts = sitesOfLink(link).map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
     if (counts.length === 0 || counts.some((n) => n === undefined)) return null;
     const foreign = [...up.names].filter((n) => typesOf().ancestors(n) === null).sort().join(",");
     return [...new Set(counts)].map((n) => `${link.targetSymbol.slice(dot + 1)}\u0000${n}\u0000${foreign}`);
@@ -3325,7 +3407,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (link.strategy === "direct" && head >= 0) {
       const word = link.callName.slice(0, head);
       if (word !== "this" && word !== "self" && !manifestFor(analysisAt.get(link.sourceFile)?.language as Language)?.selfReceivers?.includes(word)) return false;
-      declared = sitesAt(link.sourceFile, link.sourceLine, link.callName).flatMap((x) => boundType(ctx, link, x, word) ?? []);
+      declared = sitesOfLink(link).flatMap((x) => boundType(ctx, link, x, word) ?? []);
     }
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
@@ -3423,7 +3505,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const at = owner ? ctx.classAt.get(memberKey(link.targetFile, owner)) : undefined;
     const cls = at?.extension ? analysisAt.get(link.targetFile)?.classes.find((c) => c.name === owner && !c.extension) : at;
     if (!cls || cls.extension || !cls.extends || link.targetLine < cls.line || link.targetLine > cls.endLine || !typesOf().ancestors(owner)?.libraryReached) return false;
-    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const sites = sitesOfLink(link);
     return sites.length > 0 && sites.every((x) => x.call.argCount === 0 && !x.call.trailingClosure && !x.call.argLabels?.length);
   };
   /**
@@ -3455,7 +3537,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (link.relation === "instantiates" || !list.every((o) => o.stated)) return false;
     const dot = link.targetSymbol.lastIndexOf(".");
     if (dot <= 0 || ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol) return false;
-    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const sites = sitesOfLink(link);
     if (sites.length === 0 || sites.some((x) => x.call.argCount === undefined)) return false;
     const labels = sites.map((x) => labelsOf(x, list, link));
     if (!sites.every((x, i) => overloadsLabelsFit(list, labels[i]!).length > 0 && overloadsFitting(list, { count: x.call.argCount!, ...labels[i]! }).length === 0)) return false;
@@ -3550,7 +3632,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const throughWrittenNamespace = (link: SymbolLink, list: Overload[]): Overload[] | undefined => {
     if (link.targetSymbol.includes(".") || !list.some((o) => o.namespace !== list[0]!.namespace)) return undefined;
     sitesAt(link.sourceFile, link.sourceLine, link.callName);
-    const call = writtenScopesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`);
+    const own = ownCall(link);
+    const call = own && !secondReading(link, own) ? own : writtenScopesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`);
     if (!call) return undefined;
     const path = call.namespaceQualified ?? receiverNamespace(call, link.targetSymbol);
     let kept: Overload[];
@@ -3663,7 +3746,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const lines = exposedLines(`${link.targetFile}\u0000${link.targetSymbol}`);
       const seen = lines ? list.filter((o) => lines.has(o.line)) : [];
       const takesCount = (n: number | undefined): boolean => n === undefined || seen.some((o) => n >= o.min && n <= o.max);
-      if (seen.length > 0 && seen.length < list.length && sitesAt(link.sourceFile, link.sourceLine, link.callName).every((s) => takesCount(s.call.argCount))) {
+      if (seen.length > 0 && seen.length < list.length && sitesOfLink(link).every((s) => takesCount(s.call.argCount))) {
         list = seen;
         if (!scoped && !seen.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...seen.map((o) => o.line));
         touched.add(link);
@@ -3698,7 +3781,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const narrowed = inner.length > 0 ? inner.filter((o) => o.within![0] === deepest) : reach;
         if (narrowed.length === 0) {
           // The class inherits the name (`blow(4)` beside a local `def blow` of another method): the supertype's method is the call's.
-          const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).flatMap((x) => (x.call.argCountApproximate || x.call.argCount === undefined ? [] : [x.call.argCount]));
+          const counts = sitesOfLink(link).flatMap((x) => (x.call.argCountApproximate || x.call.argCount === undefined ? [] : [x.call.argCount]));
           if (climbToSupertype(link, counts, undefined, undefined, true)) visit(link);
           else unfit.add(link);
           return;
@@ -3716,7 +3799,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A call no definition's arity accepts: the name is another's (a library's). Where arity is checked
       // (`strictArity`) a lone definition counts too; elsewhere a group whose plugin states parameters does.
       if (list[0]!.strict || list.some((o) => o.stated)) {
-        const counts = sitesAt(link.sourceFile, link.sourceLine, link.callName).map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
+        const counts = sitesOfLink(link).map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
         // An extension method called as a plain function (`Total(club, 3)`) passes its receiver as the first argument.
         const accepts = (o: { min: number; max: number; receiver: boolean }, n: number): boolean => (n >= o.min && n <= o.max) || (o.receiver && n - 1 >= o.min && n - 1 <= o.max);
         // The link names a line, not a column: a nested namesake that starts on it is a candidate too.
@@ -3749,7 +3832,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A lone definition whose labels bind: the call's labels decide only whether it is the call's.
       if (list.length < 2) {
         const lone = list;
-        const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+        const sites = sitesOfLink(link);
         if (sites.length > 0 && sites.every((x) => overloadsLabelsFit(lone, labelsOf(x, lone, link)).length === 0)) refuse(link, sites);
         return;
       }
@@ -3771,7 +3854,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       if (choice && "none" in choice) {
         if (inheritedEmptyInit(link, list)) return;
-        refuse(link, sitesAt(link.sourceFile, link.sourceLine, link.callName), true);
+        refuse(link, sitesOfLink(link), true);
         return;
       }
       if (choice && "unconfirmed" in choice) {
@@ -3849,7 +3932,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   for (let i = 0; i < unconfirmedLinks.length; i++) {
     const { link, keys } = unconfirmedLinks[i]!;
     if (!keys.some((k) => libraryDeclares.has(k))) continue;
-    const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
+    const sites = sitesOfLink(link);
     const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
     const confirmed = (o: Overload): boolean => !!o.typeKey && sites.every((x) => confirmedBy(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
     if (counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], confirmed)) {
@@ -5733,6 +5816,12 @@ interface LinkContext {
    * caller to the interface method a redirected/bound call goes through.
    */
   extraLinks: SymbolLink[];
+  /**
+   * The call row each link was made for (`resolveOwnCall`). A link names its call by line and name only, so two calls of one
+   * name on a line (`w.note(player); w.note(club)`) are told apart by it: each chooses its own overload. A link another pass
+   * makes has none, and stands for every call of its name on its line.
+   */
+  callOf: WeakMap<SymbolLink, CallInfo>;
   /** The sink `buildSymbolLinks` was handed for attribute assignments; absent when nobody reads them. */
   attributeWrites?: AttributeWriteSite[];
   interfaceImplMap: Map<string, InterfaceImplInfo>;
@@ -9241,6 +9330,29 @@ function shadowedByScope(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   return !!cls && (cls.properties.some((p) => p.name === name) || inheritedFieldType(ctx, cls, analysis.filePath, name) !== undefined);
 }
 
+/** Records the call row `link` was made for (`LinkContext.callOf`). */
+function madeBy(ctx: LinkContext, link: SymbolLink, call: CallInfo | undefined): SymbolLink {
+  if (call) ctx.callOf.set(link, call);
+  return link;
+}
+
+/**
+ * The call row a link was made for; undefined where another pass made the link, and for a link the call added for another
+ * one (the `store.find` of `store.find(club).ifPresent(…)`), whose name or line is not the call's.
+ */
+function callMadeFor(ctx: LinkContext, link: SymbolLink): CallInfo | undefined {
+  const call = ctx.callOf.get(link);
+  return call && call.line === link.sourceLine && call.name === link.callName ? call : undefined;
+}
+
+/** `resolveCallToDefinition` for a call row of its caller: the link, and those the call adds beside it (`extraLinks`), know the row. */
+function resolveOwnCall(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): SymbolLink | null {
+  const extra = ctx.extraLinks.length;
+  const link = resolveCallToDefinition(sourceFile, sourceSymbol, call, analysis, ctx);
+  for (let i = extra; i < ctx.extraLinks.length; i++) madeBy(ctx, ctx.extraLinks[i]!, call);
+  return link && madeBy(ctx, link, call);
+}
+
 /** Resolutions that guess by name alone: a name handed on (`passes`) never takes one. */
 const GUESSING_STRATEGIES: ReadonlySet<SymbolLinkStrategy> = new Set(["unique-global", "unique-global-blind", "type-argument"]);
 
@@ -9267,7 +9379,8 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     return located ? { file: located, name } : null;
   };
   // The overload each call means is picked later, on the finished links; the solver binds a call's arguments to the
-  // formals of that overload only, so it reads copies on which the pick has been made.
+  // formals of that overload only, so it reads copies on which the pick has been made. A copy knows no call of its own
+  // (`callOf`): the solver's arguments are stated per line and name, so the calls of one name on a line bind together.
   // Only the calls into a name the file declares more than once are copied and picked; the rest are read as they are.
   const overloadedTargets = new Set<string>();
   if (hasValueFlowFacts(ctx.analyses)) {
@@ -20616,8 +20729,9 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     const overrides = overridesBelow(ctx, root.name, root.file, method, sourceIsTest);
     if (overrides.length !== 1) continue;
     const target = overrides[0]!;
-    added.push({ ...l, strategy: "injection", relation: "reference" });
-    links[i] = {
+    const call = ctx.callOf.get(l);
+    added.push(madeBy(ctx, { ...l, strategy: "injection", relation: "reference" }, call));
+    links[i] = madeBy(ctx, {
       ...l,
       targetFile: target.file,
       targetSymbol: target.symbol,
@@ -20625,7 +20739,7 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
       confidence: "INFERRED",
       strategy: "interface-redirect",
       relation: relationForStrategy("interface-redirect"),
-    };
+    }, call);
   }
   links.push(...added);
 

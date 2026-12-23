@@ -1,5 +1,6 @@
 import { manifestFor } from "../extractors/registry.js";
 import type { ClassInfo, DataSourceInfo, FileAnalysis, FunctionInfo, ProjectAnalysis } from "../types/analysis.js";
+import { linkStandsFor } from "./symbol-dedup.js";
 
 /**
  * Assertions beside the source. A comment line under a source line, in the
@@ -150,7 +151,7 @@ export function factsOfFile(analysis: ProjectAnalysis, path: string, fa: FileAna
   };
   const addCall = (c: FunctionInfo["calls"][number]) => {
     const leaf = leafOf(c.name);
-    const link = links.find((l) => !l.viaMacro && l.sourceLine === c.line && (l.callName === c.name || leafOf(l.callName) === leaf));
+    const link = links.find((l) => !l.viaMacro && l.sourceLine === c.line && (l.callName === c.name || leafOf(l.callName) === leaf) && linkStandsFor(l, c));
     const target = link ? `${link.targetFile}::${link.targetSymbol}` : undefined;
     facts.push({ line: c.line, kind: "call", label: target ? `-> ${target}` : "", anchor: leaf, column: c.column, detail: { target } });
   };

@@ -804,7 +804,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
             const from = isTainted(codeText(arg), arg.text);
             return from ? [{ index, from: from.line, path: from.path }] : [];
           });
-          if (args.length) ctx.facts.calls.push({ line, callee: c.callee, args });
+          if (args.length) ctx.facts.calls.push({ line, column: node.startPosition.column, callee: c.callee, args });
         }
       }
     }

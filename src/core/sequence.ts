@@ -29,7 +29,7 @@ import { inlineRouteDefinitions } from "./route-symbol.js";
  * (`sequenceReading` → `SequenceOptions.sources`), since extractors keep one call row per callee and the linker
  * one link per caller and callee. `callSitesIn` finishes a call where its parentheses close
  * (`save(build(make()))` is make, build, save; a chain runs left to right). Every site of a name with one link is
- * drawn; a name with several links takes the site on its own line; `await` marks the call it introduces; a link
+ * drawn; a name with several links takes the site on its own line (of several on one line, by `SymbolLink.callColumns`); `await` marks the call it introduces; a link
  * no site matches keeps its line. Frames come from the CFG (`Cfg.regions`: a `try` with its `catch`/`finally` as
  * `critical` + `option`; `CfgNode.column`/`endColumn` split a one-line `if/else` into `alt`/`else`), by columns
  * only for a function whose sites were read, else lines.
@@ -186,6 +186,18 @@ export function sequenceRows(summary: ProjectAnalysis): SequenceRows {
   return { calls, access };
 }
 
+/**
+ * Of the links of one name on one line, the one of the call whose name is written at `column`: a call starts at or before its
+ * name (`SymbolLink.callColumns`) and after the name of the call written before it (`before`), so the nearest start between
+ * the two is its own. A link stating no column stands for the calls no start is stated for (`horn.note(p)` after
+ * `whistle.note(p); whistle.note(c)`).
+ */
+function linkAtSite(links: readonly SymbolLink[], column: number, before: number): SymbolLink | undefined {
+  const starts = links.flatMap((l) => l.callColumns ?? []).filter((c) => c > before && c <= column);
+  const start = starts.length > 0 ? Math.max(...starts) : undefined;
+  return links.find((l) => start !== undefined && l.callColumns?.includes(start)) ?? links.find((l) => !l.callColumns);
+}
+
 /** A sequence diagram from a seed symbol (`route:GET /x` in its file, or `Class.method`). */
 export function buildSequence(summary: ProjectAnalysis, seed: { file: string; symbol: string; title: string }, opts: SequenceOptions = {}, rows = sequenceRows(summary)): string {
   const depth = opts.depth ?? 8;
@@ -221,6 +233,14 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
     const range = routeSpans.get(`${file}::${symbol}`) ?? src?.functions.get(symbol);
     if (!src || !range) return legacy();
     const sites = callSitesIn(src.lines, range.line, range.endLine, src.blank);
+    // Per site, the column of the name's site before it on the line.
+    const nameBefore = new Map<(typeof sites)[number], number>();
+    const lastAt = new Map<string, number>();
+    for (const site of [...sites].sort((a, b) => a.column - b.column)) {
+      const key = `${site.line}\0${site.name}`;
+      nameBefore.set(site, lastAt.get(key) ?? -1);
+      lastAt.set(key, site.column);
+    }
     const byLeaf = new Map<string, SymbolLink[]>();
     for (const l of links) {
       const leaf = leafName(l.callName);
@@ -231,7 +251,7 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
     for (const site of sites) {
       const mine = byLeaf.get(site.name);
       if (!mine) continue;
-      const link = mine.length === 1 ? mine[0]! : mine.find((l) => l.sourceLine === site.line);
+      const link = mine.length === 1 ? mine[0]! : linkAtSite(mine.filter((l) => l.sourceLine === site.line), site.column, nameBefore.get(site)!);
       if (!link) continue;
       placed.add(link);
       out.push({ link, pos: site.line * POS + site.column, key: site.endLine * POS + site.endColumn, awaited: site.awaited });

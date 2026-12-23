@@ -212,8 +212,8 @@ template <typename... A> int go(A... a) {
   it.each([
     ["rank(a...) + ::rank(a...)", "::rank(a...) + rank(a...)"],
     ["rank(3) + ::rank(3)", "::rank(3) + rank(3)"],
-  ])("narrows neither to the other's scope, in any order: %s", (one, other) => {
-    expect(rank(one)).toEqual(["table.cpp:5 -> table.cpp:1 ?", "table.cpp:5 -> table.cpp:3 ?"]);
+  ])("narrows each to its own scope, in any order: %s", (one, other) => {
+    expect(rank(one)).toEqual(["table.cpp:5 -> table.cpp:1", "table.cpp:5 -> table.cpp:3 ?"]);
     expect(rank(other)).toEqual(rank(one));
   });
 

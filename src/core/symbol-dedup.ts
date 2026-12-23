@@ -15,7 +15,8 @@ import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js
  * overkill at our scale).
  */
 
-function normalize(s: string): string {
+/** A call name as the dedupe compares it: `v?.note` and `v!!.note` are one. */
+export function normalizedCallName(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
@@ -48,6 +49,11 @@ export function isSpelledCallSite(l: Pick<SymbolLink, "relation" | "sourceSymbol
  */
 export function readsLikeValue(c: CallInfo): boolean {
   return !!c.read || (!!c.syntax && /[A-Za-z_]\w*[?!]?$/.test(c.name));
+}
+
+/** Whether `link`, a link of the call's caller, line and name, is that very call's (`SymbolLink.callColumns`). */
+export function linkStandsFor(link: Pick<SymbolLink, "callColumns">, call: Pick<CallInfo, "column">): boolean {
+  return !link.callColumns || call.column === undefined || link.callColumns.includes(call.column);
 }
 
 /** What a call row claims beyond its name and place: rows alike in it resolve alike. */
@@ -212,7 +218,7 @@ export function symbolLinkKey(link: SymbolLink): string {
     link.sourceSymbol,
     link.targetFile,
     link.targetSymbol,
-    normalize(link.callName),
+    normalizedCallName(link.callName),
     link.overload ? link.targetLine : "",
     link.targetColumn ?? "",
     link.twin ?? "",
@@ -262,6 +268,11 @@ function dedupInto(
       // read the row's line as the call's site), then the earliest source line, so the report points at the first
       // occurrence rather than a later duplicate.
       kept = link;
+    }
+    // One line's calls stand in the one row left (`v!!.note(kit)` and `v?.note(kit)`).
+    if (existing.callColumns && link.callColumns && existing.sourceLine === link.sourceLine) {
+      const callColumns = [...new Set([...existing.callColumns, ...link.callColumns])].sort((a, b) => a - b);
+      if (callColumns.length > kept.callColumns!.length) kept = { ...kept, callColumns };
     }
     // The edge returns to the binding sites of both, and to any entry when either states none.
     if (existing.viaUsage || link.viaUsage) {

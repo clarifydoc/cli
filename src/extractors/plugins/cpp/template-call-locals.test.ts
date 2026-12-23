@@ -275,7 +275,7 @@ void open_gates() {
 });
 
 describe("C++ calls of one name on one line that choose apart", () => {
-  it("rest their link on a tie among their choices, not on a body neither fits (real-repo FP)", () => {
+  it("each reach the body they choose, never one neither fits (real-repo FP)", () => {
     const pack = `#pragma once
 namespace league {
 struct Kit {};
@@ -302,7 +302,7 @@ class Store {
     const links = buildSymbolLinks([read("pack.h", pack)])
       .filter((l) => l.callName === "pack")
       .map((l) => `${l.sourceLine} -> ${l.targetLine} ${l.confidence}`);
-    expect(links).toEqual(["17 -> 5 AMBIGUOUS"]);
+    expect(links.sort()).toEqual(["17 -> 5 EXTRACTED", "17 -> 6 EXTRACTED"]);
   });
 });
 

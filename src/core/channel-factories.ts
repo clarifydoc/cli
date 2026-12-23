@@ -1,5 +1,6 @@
 import type { CallInfo, DataSourceInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
 import { innermostAt, spansOf } from "./api-route-symbol-links.js";
+import { linkStandsFor } from "./symbol-dedup.js";
 
 /**
  * A channel FACTORY publishes (or consumes) on the channel its caller names:
@@ -61,7 +62,7 @@ export function expandChannelFactories(analyses: readonly FileAnalysis[], links:
     const caller = rows ? byFile.get(link.sourceFile) : undefined;
     if (!rows || !caller) continue;
     const leaf = leafOf(link.callName);
-    const call = callsOf(caller).get(link.sourceLine)?.find((c) => leafOf(c.name) === leaf);
+    const call = callsOf(caller).get(link.sourceLine)?.find((c) => leafOf(c.name) === leaf && linkStandsFor(link, c));
     if (!call?.args) continue;
     for (const { row, index } of rows) {
       const arg = call.args[index] ?? "";

@@ -5393,6 +5393,12 @@ export interface SymbolLink {
    */
   overloadsFit?: number;
   /**
+   * Where on `sourceLine` the calls this link stands for start (`CallInfo.column`), stated only where the line holds another
+   * call of the name by the same caller that chose another overload (`w.note(player); w.note(club)`: two links of one line and
+   * name). Absent, the link stands for every call of its name on its line. Read through `linkStandsFor`.
+   */
+  callColumns?: number[];
+  /**
    * The function-like macro whose body makes this call: `transfer` uses `SAVE_CLUB(x)` and so reaches the
    * `club_store_save` the macro's body calls. `sourceLine` is the use, `callName` the body's name.
    */
@@ -7260,7 +7266,7 @@ export interface TaintFacts {
   /** Functions that are not handlers, with the parameters (as argument positions) that reach a sink. */
   summaries: Array<{ name: string; line: number; sinks: Array<{ param: number; line: number; category: SecurityCategory; cwe: string; what: string; callee: string; path: TaintStep[] }> }>;
   /** Handler calls into functions the file does not declare, with the arguments carrying request input. */
-  calls: Array<{ line: number; callee: string; args: Array<{ index: number; from: number; path: TaintStep[] }> }>;
+  calls: Array<{ line: number; /** Where the call starts on the line (`CallInfo.column`). */ column?: number; callee: string; args: Array<{ index: number; from: number; path: TaintStep[] }> }>;
   /** Sinks (line and category) a handler's check cleared: the pattern rule of that category on that line defers. Read by the merge, never stored. */
   guarded?: Array<{ line: number; category: SecurityCategory }>;
 }
