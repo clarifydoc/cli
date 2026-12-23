@@ -1,6 +1,7 @@
 import { argOriginsOf } from "./arg-origins.js";
 import { argumentNodes, receivedArguments, verbCallee } from "./call-verb.js";
 import { blockFunctionAt, boundAtSite, callbackParameterAt, closureFunctionNames, moduleBindingAt, ownExportAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
+import { declaredAt } from "./name-binding.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { receiverTypeOfCall } from "./di.js";
@@ -292,6 +293,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
   callbackBoundAt: callbackParameterAt,
   throughVerbAt: (node) => verbCallee(node)?.verb ?? false,
   blockFunctionAt,
+  declaredAt,
   argsOf: handedArgs,
   indexOriginOf: (node, name) => (name.includes("[]") ? recordIndexOrigin(node.childForFieldName("function") ?? node) : null),
   argOriginsOf: (node) => {

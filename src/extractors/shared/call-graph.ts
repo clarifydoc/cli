@@ -356,6 +356,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     bound?: boolean;
     /** The plugin's answer to `CallExtractionHooks.blockFunctionAt`: the block whose function value the name reaches. */
     block?: string;
+    /** The plugin's answer to `CallExtractionHooks.declaredAt`. */
+    declaredAt?: CallInfo["declaredAt"] | null;
     /** The plugin's answer to `CallExtractionHooks.receiverReboundAt`. */
     rebound?: boolean;
     /** `CallExtractionHooks.callbackBoundAt` answered true. */
@@ -389,6 +391,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       const block = hooks.blockFunctionAt(node, name);
       if (block) candidates[candidates.length - 1]!.block = block;
     }
+    if (hooks.declaredAt) candidates[candidates.length - 1]!.declaredAt = hooks.declaredAt(node, name);
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
     const ownExport = isReference ? null : hooks.ownExportOf?.(node, name);
     if (ownExport) candidates[candidates.length - 1]!.ownExport = ownExport;
@@ -529,7 +532,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
     // So is a member chain run through a verb (`club.kick.call(x)`, whose owner the site does not state) beside a plain
     // call of the chain; a bare one (`kick.call(null, x)`) is a call of `kick` like `kick(x)`.
-    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.verb && c.name.includes(".") ? "\0verb" : "");
+    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (c.declaredAt && !c.bound && !c.callback ? `\0at:${c.declaredAt.line}:${c.declaredAt.column}` : "") + (c.verb && c.name.includes(".") ? "\0verb" : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
@@ -546,6 +549,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.verb) call.throughVerb = c.verb;
     if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || boundByEnclosing(ancestors, c.name))) call.boundLocally = true;
     if (c.callback) { call.boundLocally = true; call.callbackParam = true; }
+    if (c.declaredAt) call.declaredAt = c.declaredAt;
     if (c.args) call.args = c.args;
     if (c.argCount != null) call.argCount = c.argCount;
     if (c.argOrigins?.length) call.argOrigins = c.argOrigins;
@@ -763,8 +767,9 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
       };
       // A bare name bound by a parameter of the callback the module runs in place is its own claim, asked once.
       const onCallback = !!name && !key && callbackBound(node, name);
+      const declaredAt = name && !key ? hooks!.declaredAt?.(node, name) : null;
       // Where the module is a script run top to bottom, each line calling the name is its own row (`topLevelRowPerLine`).
-      const claim = name && !key ? handedKey(node, name) + (onCallback ? "\0callback" : "") + (hooks!.topLevelRowPerLine ? `\0@${node.startPosition.row}` : "") : "";
+      const claim = name && !key ? handedKey(node, name) + (onCallback ? "\0callback" : "") + (declaredAt ? `\0at:${declaredAt.line}:${declaredAt.column}` : "") + (hooks!.topLevelRowPerLine ? `\0@${node.startPosition.row}` : "") : "";
       if (name && key && !seen.has(`${name}\0${key}`)) {
         seen.add(`${name}\0${key}`);
         results.push({ name, kind: "internal", target: null, line: node.startPosition.row + 1, column: node.startPosition.column, key });
@@ -780,6 +785,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
         // A parameter of the callback the module runs in place (`each(list, function (side, referee) { referee(side); })`) is a
         // value handed in, as in a function body.
         if (onCallback) { call.boundLocally = true; call.callbackParam = true; }
+        if (declaredAt) call.declaredAt = declaredAt;
         const ownExport = hooks!.ownExportOf?.(node, name);
         if (ownExport) call.ownExport = ownExport;
         // Same rules as `extractCalls`: a lookup chained into the call names
@@ -834,10 +840,11 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
     if (!p.ownMember && !callables.has(head)) continue;
     // A name a callback written in place binds (its parameter) is that value, never the module's function of the name.
     if (!p.ownMember && callbackBound(p.node, head)) continue;
-    const k = `${p.name}\0passed`;
+    const declaredAt = hooks.declaredAt?.(p.node, p.name);
+    const k = `${p.name}\0passed${declaredAt ? `\0at:${declaredAt.line}:${declaredAt.column}` : ""}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    results.push({ name: p.name, kind: "internal", target: null, line: p.node.startPosition.row + 1, column: p.node.startPosition.column, passed: "argument" });
+    results.push({ name: p.name, kind: "internal", target: null, line: p.node.startPosition.row + 1, column: p.node.startPosition.column, passed: "argument", ...(declaredAt ? { declaredAt } : {}) });
   }
   return results;
 }

@@ -559,6 +559,7 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
   for (const l of project.symbolLinks ?? []) {
     delete l.twin;
     delete l.overload;
+    delete l.declared;
     if (indexes.size === 0) {
       delete l.sourceColumn;
       delete l.targetColumn;

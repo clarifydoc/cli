@@ -62,6 +62,7 @@ import { callbackTarget } from "./call-hooks.js";
 import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
 import { typeParameterNamesOf } from "../shared/type-parameter-bounds.js";
 import { aliasTypeNames, functionTypeNames } from "./type-binders.js";
+import { declaredField } from "./name-binding.js";
 import { anonymousHolder } from "./anonymous-scopes.js";
 import { iifeLocal } from "./iife-locals.js";
 
@@ -804,7 +805,7 @@ function scanBody(
     if (type === "pair" && children[0] && FUNCTION_OPTION_KEY.test(children[0].text)) {
       const value = children[children.length - 1];
       if (value && (value.type === "identifier" || value.type === "member_expression") && !value.text.includes("(")) {
-        extraCalls.push({ name: value.text.replace(/\s+/g, ""), kind: "internal", target: null, line: value.startPosition.row + 1 });
+        extraCalls.push({ name: value.text.replace(/\s+/g, ""), kind: "internal", target: null, line: value.startPosition.row + 1, ...declaredField(value, value.text) });
       }
     }
 
@@ -2453,7 +2454,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           isExported: false,
           decorators: [],
           calls: value.type === "identifier"
-            ? [{ name: value.text, kind: "internal", target: null, line: value.startPosition.row + 1, column: value.startPosition.column }]
+            ? [{ name: value.text, kind: "internal", target: null, line: value.startPosition.row + 1, column: value.startPosition.column, ...declaredField(value, value.text) }]
             : extractCalls(value, "typescript"),
           line: pair.startPosition.row + 1,
           endLine: pair.endPosition.row + 1,
@@ -3002,7 +3003,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
                 isAsync: false,
                 isExported,
                 decorators: [],
-                calls: [{ name: wrappedCalleeName(value)!, kind: "internal", target: null, line: value.startPosition.row + 1 }],
+                calls: [{ name: wrappedCalleeName(value)!, kind: "internal", target: null, line: value.startPosition.row + 1, ...declaredField(value, wrappedCalleeName(value)!) }],
                 line: decl.startPosition.row + 1,
                 endLine: decl.endPosition.row + 1,
                 ...spanColumns(decl),
@@ -3343,7 +3344,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
           isAsync: false,
           isExported: false,
           decorators: [],
-          calls: [{ name: ref.text, kind: "internal", target: null, line, column: ref.startPosition.column }],
+          calls: [{ name: ref.text, kind: "internal", target: null, line, column: ref.startPosition.column, ...declaredField(ref, ref.text) }],
           line,
           endLine: line,
         });

@@ -3373,6 +3373,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     return kept.length > 0 && kept.length < list.length ? kept : undefined;
   };
   const visit = (link: SymbolLink): void => {
+    if (link.declared) {
+      if (overloads.has(`${link.targetFile}\u0000${link.targetSymbol}`)) touched.add(link);
+      return;
+    }
     // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
     const bound = scopeBound.size > 0 ? `${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}` : null;
     // The nesting's own link names the column where the function states one: a link without it onto such a function came by name.
@@ -4274,7 +4278,9 @@ function constructionLink(link: SymbolLink, call: CallInfo, ctx: LinkContext): S
   }
   const spelledNew = /^new\s/i.test(call.name);
   if ((call.argCount === undefined || call.argCountApproximate) && !spelledNew) return link;
-  const cls = ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol));
+  // The class the scopes chose (`SymbolLink.declared`) is the one written on that line, where the file's index holds a later namesake.
+  const cls = (link.declared ? ctx.analysisAt.get(link.targetFile)?.classes.find((c) => c.name === link.targetSymbol && c.line === link.targetLine) : undefined)
+    ?? ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol));
   if (!cls) return link;
   const callLeaf = call.name.replace(/^new\s+/i, "").replace(/<.*$/s, "").split(/\.|::|\\/).pop();
   const classLeaf = link.targetSymbol.split(/\.|::/).pop();
@@ -5182,6 +5188,10 @@ interface LinkMemos {
   packageSubmodule?: Map<string, string | null>;
   /** `localClassDefinition`: the file's classes of a name with the function holding each, by file and name. */
   classOwners?: Map<string, Array<{ c: ClassInfo; owner: ScopeNode | null }>>;
+  /** Per file, name and line of a function, the parameters it is handed to by name (`handedToHolder`). */
+  handedOnBy?: Map<string, HandedReach>;
+  /** Per file, the calls that hand a name on (`CallInfo.passed`), by that name, with the function making each. */
+  passedCalls?: Map<string, Map<string, Array<{ fn: FunctionInfo; call: CallInfo }>>>;
   /** `inheritedFieldType` results per class, by file and field name (null: none). */
   inheritedField?: Map<ClassInfo, Map<string, string | null>>;
   /** `typeArgumentsOver` results, by class and generic type. */
@@ -5350,6 +5360,8 @@ interface LinkContext {
   macroReach?: Map<string, Array<Map<string, Array<{ file: string; macro: MacroInfo }>>>>;
   /** Per file, how its callables nest (null: none nests in another), built on first use. */
   nestedScopes?: Map<string, NestedScopes | null>;
+  /** Per file nothing nests in, its functions by name (`declaredFunction`). */
+  flatFunctions?: Map<string, Map<string, ScopeNode[]>>;
   /** What a plugin's import resolver asks of the project, built on first use. */
   importResolve?: ImportResolveContext;
   /** Free functions by language + namespace-qualified name (lowercased), built on first use. */
@@ -7038,17 +7050,22 @@ function nestedScopesOf(ctx: LinkContext, analysis: FileAnalysis): NestedScopes 
   const byFunction = callableNesting(analysis);
   let out: NestedScopes | null = null;
   if ([...byFunction.values()].some((n) => n.parent || n.fn.iifeLocal || n.fn.localTo)) {
-    const free = new Set(analysis.functions);
-    const functionsByName = new Map<string, ScopeNode[]>();
-    for (const n of byFunction.values()) {
-      if (!free.has(n.fn)) continue;
-      const list = functionsByName.get(n.name);
-      if (list) list.push(n);
-      else functionsByName.set(n.name, [n]);
-    }
-    out = { nodes: [...byFunction.values()], byFunction, functionsByName };
+    out = { nodes: [...byFunction.values()], byFunction, functionsByName: freeFunctionsByName(analysis, byFunction) };
   }
   ctx.nestedScopes.set(analysis.filePath, out);
+  return out;
+}
+
+/** The functions of a file (its methods aside) by name, each placed in the nesting. */
+function freeFunctionsByName(analysis: FileAnalysis, byFunction: ReadonlyMap<FunctionInfo, ScopeNode>): Map<string, ScopeNode[]> {
+  const out = new Map<string, ScopeNode[]>();
+  for (const fn of analysis.functions) {
+    const n = byFunction.get(fn);
+    if (!n) continue;
+    const list = out.get(n.name);
+    if (list) list.push(n);
+    else out.set(n.name, [n]);
+  }
   return out;
 }
 
@@ -7261,7 +7278,8 @@ function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper
         const through = throughCall(c.name);
         if (!through) continue;
         const leaf = leafOfName(through.name);
-        const candidates = byLeaf.get(leaf) ?? [];
+        // Where the plugin read which declaration the callee's name is bound to, only the function written there runs.
+        const candidates = ((byLeaf.get(leaf) ?? []) as ScopeNode[]).filter((n) => !c.declaredAt || through.name !== c.name || spanHolds(c.declaredAt, { line: n.line, column: n.fn.column }));
         // The formals this call hands the helper to: a stated argument that is a name holding it, or an object a member of which
         // such a name is copied into, for the local a destructuring formal binds from that member.
         const formals = new Map<FunctionInfo, Array<{ name: string; free: boolean }>>();
@@ -7309,6 +7327,21 @@ function handedReach(scopes: NestedScopes, from: readonly FunctionInfo[], helper
 }
 
 /**
+ * The function the declaration a call's name is bound to (`CallInfo.declaredAt`) gives the name: the first of the name written in
+ * its span, unless a function inside the declaration holds it. Undefined where the name holds a value, or a function not listed.
+ */
+function declaredFunction(ctx: LinkContext, analysis: FileAnalysis, name: string, span: DeclarationSpan): ScopeNode | undefined {
+  let byName = nestedScopesOf(ctx, analysis)?.functionsByName ?? ctx.flatFunctions?.get(analysis.filePath);
+  if (!byName) (ctx.flatFunctions ??= new Map()).set(analysis.filePath, (byName = freeFunctionsByName(analysis, callableNesting(analysis))));
+  let first: ScopeNode | undefined;
+  for (const n of byName.get(name) ?? []) {
+    if (spanHolds(span, { line: n.line, column: n.fn.column }) && (!first || n.line < first.line || (n.line === first.line && (n.fn.column ?? 0) < (first.fn.column ?? 0)))) first = n;
+  }
+  const holder = first?.parent ? { line: first.parent.line, column: first.parent.fn.column } : first?.fn.localTo;
+  return holder && spanHolds(span, holder) ? undefined : first;
+}
+
+/**
  * The function a bare call names where functions nest in its file: one
  * declared inside the caller (the shallowest), else the one in the innermost
  * scope enclosing the caller — its own siblings, then its parents', then the
@@ -7326,6 +7359,9 @@ function nestedDefinition(
   sourceSymbol: string,
   call: CallInfo,
 ): { node: ScopeNode; confidence: Confidence } | null | undefined {
+  // The plugin read the scopes themselves: the function written there is the one, whatever the spans of its namesakes say.
+  const stated = call.declaredAt && declaredFunction(ctx, analysis, call.name, call.declaredAt);
+  if (stated) return { node: stated, confidence: "EXTRACTED" };
   const scopes = nestedScopesOf(ctx, analysis);
   // A function value bound by a block (`FunctionInfo.blockScope`) is read only from inside that block.
   const named = scopes?.functionsByName.get(call.name);
@@ -9920,6 +9956,48 @@ function invokeVerdict(ctx: LinkContext, file: string, symbol: string, call: Cal
   return verdict;
 }
 
+/**
+ * Whether the parameter a call's name is bound to (`CallInfo.declaredAt`), one of a function around the caller, holds the function
+ * `link` lands on: a function of the file that hands it on by name states it, call by call, down to that parameter
+ * (`createLap(doc, logLap)`, where `createLap`'s own `onStart` calls `logLap`). The holder's own calls are the value flow's to link.
+ */
+function handedToHolder(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, link: SymbolLink): boolean {
+  const scopes = nestedScopesOf(ctx, analysis);
+  if (!scopes) return false;
+  const span = call.declaredAt!;
+  let holder: ScopeNode | undefined;
+  for (const n of spanningNodes(scopes, call.line)) {
+    if (n.line <= span.line && span.endLine <= n.endLine && n.fn.params.some((p) => p.name === call.name) && (!holder || n.depth > holder.depth)) holder = n;
+  }
+  if (!holder || holder.name === sourceSymbol) return false;
+  const memo = (ctx.memos.handedOnBy ??= new Map<string, HandedReach>());
+  const key = `${analysis.filePath}\0${call.name}\0${link.targetLine}`;
+  let reach = memo.get(key);
+  if (!reach) {
+    const from = new Set((passedCallsOf(ctx, analysis).get(call.name) ?? []).filter(({ call: c }) => !c.declaredAt || onDeclaration([c.declaredAt], link)).map(({ fn }) => fn));
+    memo.set(key, (reach = handedReach(scopes, [...from], call.name, 0)));
+  }
+  return reach.holders.get(holder.fn)?.has(call.name) === true;
+}
+
+/** The calls of a file that hand a name on, by the name; indexed once per file. */
+function passedCallsOf(ctx: LinkContext, analysis: FileAnalysis): ReadonlyMap<string, ReadonlyArray<{ fn: FunctionInfo; call: CallInfo }>> {
+  const memo = (ctx.memos.passedCalls ??= new Map());
+  const known = memo.get(analysis.filePath);
+  if (known) return known;
+  const out = new Map<string, Array<{ fn: FunctionInfo; call: CallInfo }>>();
+  for (const fn of analysis.functions) {
+    for (const call of fn.calls) {
+      if (!call.passed) continue;
+      const list = out.get(call.name);
+      if (list) list.push({ fn, call });
+      else out.set(call.name, [{ fn, call }]);
+    }
+  }
+  memo.set(analysis.filePath, out);
+  return out;
+}
+
 /** Whether a link lands on a function written inside one of the declarations a call's name is bound to (`ValueFlowFact` invoke, `declared`). */
 function onDeclaration(spans: readonly DeclarationSpan[], link: SymbolLink): boolean {
   return spans.some((s) => spanHolds(s, { line: link.targetLine, column: link.targetColumn }));
@@ -9933,6 +10011,10 @@ function resolveCallAt(
   ctx: LinkContext,
   reference = false,
 ): SymbolLink | null {
+  // A name a scope of the file binds is no import of it (`CallInfo.declaredAt`), whichever the scan met first.
+  if (call.declaredAt && call.kind === "cross-file" && !call.via && !call.member && analysis.imports.some((i) => i.source === call.target && i.specifiers.includes(call.name))) {
+    call = { ...call, kind: "internal", target: null };
+  }
   // A call on a local a project factory made (`CallInfo.via`) keeps its factory link beside the value-flow one.
   const invoke = !call.passed && !call.via ? invokeVerdict(ctx, sourceFile, sourceSymbol, call) : undefined;
   if (invoke === "suppress") return null;
@@ -9970,6 +10052,24 @@ function resolveCallAt(
   // the factory runs, not what a call of the binding invokes.
   // The one function of the name its declarer hands on (`INFERRED`) is no scope's reading: a declaration elsewhere may hold it.
   if (invoke && link && link.strategy !== "factory-via" && (link.targetFile !== sourceFile || (invoke !== "same-file" && link.confidence !== "INFERRED" && !onDeclaration(invoke, link)))) return null;
+  const span = call.declaredAt;
+  // The name's own function or class, or the constructor of that class.
+  if (link && span && link.targetFile === sourceFile && (link.targetSymbol === call.name || (link.strategy === "constructor" && link.targetSymbol.startsWith(`${call.name}.`)))) {
+    const cls = onDeclaration([span], link) ? undefined : analysis.classes.find((c) => c.name === call.name && spanHolds(span, { line: c.line }));
+    if (onDeclaration([span], link)) link = { ...link, declared: true };
+    // The class written there, where the index holds a later one of its name.
+    else if (cls) {
+      const { targetColumn: _, ...rest } = link;
+      const built = link.strategy === "constructor" ? { strategy: "direct" as const, relation: relationForStrategy("direct") } : {};
+      const onClass: SymbolLink = { ...rest, ...built, targetSymbol: cls.name, targetLine: cls.line, declared: true };
+      link = reference ? onClass : constructionLink(onClass, call, ctx);
+    }
+    // A function of the name written elsewhere in the file is a namesake, unless a declarer hands it on (INFERRED) or a factory gives it back.
+    else if (link.confidence !== "INFERRED" && link.strategy !== "factory-via") {
+      if (!handedToHolder(ctx, analysis, sourceSymbol, call, link)) return null;
+      link = { ...link, confidence: "INFERRED" };
+    }
+  }
   if (!link || link.targetFile !== sourceFile || !call.line || !pluginFor(analysis.language)?.lexicalCallScope) return link;
   const dot = link.targetSymbol.indexOf(".");
   if (dot <= 0) return link;
@@ -10678,6 +10778,9 @@ function resolveCallToDefinitionBody(
   let def = isQualified
     ? (call.receiverRebound && targetFile === sourceFile ? undefined : fileSymbols.get(call.name))
     : imported ? memberSymbolIn(ctx, targetFile, exported ?? call.name, true) : symbolIn(ctx, targetFile, exported ?? call.name);
+  // The module's own declaration of the name is not what it exports under it (the index's row of the export itself is followed below).
+  const renamed = imported && !isQualified && !def?.reexport && def?.name === (exported ?? call.name) ? renamedExport(ctx, targetFile, exported ?? call.name) : undefined;
+  if (renamed) def = memberSymbolIn(ctx, targetFile, renamed, true);
   // `Club.create()` on a class of the file that declares a class-level `create` beside an instance one: the
   // class-level member (`Club.self.create`), as the class-name tier reads a call on the class from another file.
   if (def && isQualified && parts.length === 2 && targetFile === sourceFile && !call.receiverRebound && ctx.classAt.has(memberKey(sourceFile, parts[0]!))) {
@@ -10741,7 +10844,7 @@ function resolveCallToDefinitionBody(
   let defStrategy: SymbolLinkStrategy = "direct";
   // The bare name several classes of the target file declare (so the file has no bare entry for it).
   const severalHere = !isQualified && !reference && severalDeclared(symbolIndex, targetFile, leafName);
-  if (!def && !isQualified && !bareIsFunction) {
+  if (!def && !renamed && !isQualified && !bareIsFunction) {
     def = symbolIn(ctx, targetFile, leafName);
     // Several classes of the file declare the name (so it has no bare entry) and a language lets a free function's body be
     // another class's member: the one declaring class the caller's own test suite (`FunctionInfo.testCase.path`) states is it.
@@ -12672,6 +12775,14 @@ function aliasedDefinition(ctx: LinkContext, file: string, name: string, depth: 
 /** Whether `file` defines `name` as a function or class. */
 function callableAt(ctx: LinkContext, file: string, name: string): boolean {
   return ctx.classAt.has(memberKey(file, name)) || !!ctx.analysisAt.get(file)?.functions.some((f) => f.name === name);
+}
+
+/**
+ * The module's own name behind an export it renames (`export { signPlayer as sp }`): what an importer of `sp` gets, though the
+ * file declares another `sp` it does not export.
+ */
+function renamedExport(ctx: LinkContext, file: string, name: string): string | undefined {
+  return ctx.analysisAt.get(file)?.exports.find((e) => e.kind === "re-export" && !e.source && e.name === name)?.sourceName;
 }
 
 /** A definition a re-export leads to; `namespace` when the name stands for a whole module (`export * as ns from`). */
@@ -21272,6 +21383,9 @@ function buildReverseReferenceLinks(
         const name = own ?? ownValue(imp.aliases, spec) ?? spec;
         let def = targetSymbols.get(name);
         let defFile = targetFile;
+        // As the calls of the import read it: the module's own `name` is not what it exports under it.
+        const renamed = own === undefined && def && !def.reexport && def.name === name ? renamedExport(ctx, targetFile, name) : undefined;
+        if (renamed) def = memberSymbolIn(ctx, targetFile, renamed, true);
         const forwarded = !def || def.reexport
           ? defaultBinding(imp, spec) && !def ? defaultDefinition(ctx, targetFile, 0, new Set()) : forwardedDefinition(ctx, targetFile, name, 0, new Set())
           : null;

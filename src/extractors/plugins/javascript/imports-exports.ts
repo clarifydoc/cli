@@ -574,7 +574,8 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
             if (source !== undefined) info.source = source;
             // `const Wrapped = memo(Club); export { Wrapped as default }`: the default is the component the wrapper is handed.
             const wrapped = source === undefined && alias === "default" ? wrappedAlias(original, (n) => constantInitializer(node, n)) : original;
-            if (alias && alias !== original) info.sourceName = wrapped;
+            // `const Wired = connect(map)(Club); export { Wired as Club }`: what an importer gets runs the module's own `Club`, so no other name is stated.
+            if (alias && alias !== original && !(source === undefined && alias !== "default" && madeFrom(node, original, alias))) info.sourceName = wrapped;
             exports.push(info);
           }
         } else if (part.type === "namespace_export" && source !== undefined) {
@@ -950,29 +951,79 @@ function defaultTableEntry(fn: Node): { table: string; param: string } | null {
   return value ? tableEntry(value, names) : null;
 }
 
-/** The initializer of the top-level `const`/`let`/`var` declaring `name` (an `export const` too), or null. */
-function topLevelInitializer(root: Node, name: string): Node | null {
+interface Initializers {
+  /** The top-level bindings (an `export const` too) with the value each is declared with. */
+  held: Map<string, Node>;
+  /** The names an assignment anywhere in the module writes; read on first use. */
+  written?: Set<string>;
+  /** What each binding is made from (`handedNames`); read on first use. */
+  handed: Map<string, Set<string>>;
+}
+/** Per tree and program node, dropped with the tree: a bundle exports thousands of its bindings. */
+const initializersOf = new WeakMap<Node["tree"], Map<number, Initializers>>();
+
+function initializers(root: Node): Initializers {
+  let roots = initializersOf.get(root.tree);
+  if (!roots) initializersOf.set(root.tree, (roots = new Map()));
+  const known = roots.get(root.id);
+  if (known) return known;
+  const out: Initializers = { held: new Map(), handed: new Map() };
+  roots.set(root.id, out);
   for (const stmt of root.namedChildren) {
     const decl = stmt?.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
     if (decl?.type !== "lexical_declaration" && decl?.type !== "variable_declaration") continue;
     for (const d of decl.namedChildren) {
-      if (d?.type === "variable_declarator" && d.childForFieldName("name")?.text === name) return d.childForFieldName("value");
+      const name = d?.type === "variable_declarator" ? d.childForFieldName("name")?.text : undefined;
+      const value = name !== undefined && !out.held.has(name) ? d!.childForFieldName("value") : null;
+      if (value) out.held.set(name!, value);
     }
   }
-  return null;
+  return out;
+}
+
+/** The initializer of the top-level `const`/`let`/`var` declaring `name` (an `export const` too), or null. */
+function topLevelInitializer(root: Node, name: string): Node | null {
+  return initializers(root).held.get(name) ?? null;
 }
 
 /** The initializer of a top-level binding that is never assigned again (a `const`, or a `let`/`var` nothing reassigns), or null. */
 function constantInitializer(root: Node, name: string): Node | null {
-  const init = topLevelInitializer(root, name);
+  const known = initializers(root);
+  const init = known.held.get(name);
   if (!init) return null;
-  const stack: Node[] = [...root.namedChildren];
-  while (stack.length > 0) {
-    const n = stack.pop()!;
-    if ((n.type === "assignment_expression" || n.type === "augmented_assignment_expression") && n.childForFieldName("left")?.text === name) return null;
-    for (const c of n.namedChildren) stack.push(c);
+  known.written ??= new Set(root.descendantsOfType(["assignment_expression", "augmented_assignment_expression"]).map((a) => a!.childForFieldName("left")?.text ?? ""));
+  return known.written.has(name) ? null : init;
+}
+
+/** The names a value is made from: itself, a branch of a choice, or what a call it is the result of is handed (`connect(map)(Club)`, ``styled(Club)`…` ``). */
+function handedNames(value: Node, into = new Set<string>()): Set<string> {
+  const at = peelTypes(value);
+  if (at.type === "identifier") into.add(at.text);
+  else if (at.type === "ternary_expression") {
+    for (const branch of [at.childForFieldName("consequence"), at.childForFieldName("alternative")]) if (branch) handedNames(branch, into);
+  } else if (at.type === "call_expression") {
+    const callee = at.childForFieldName("function");
+    if (callee?.type === "call_expression") handedNames(callee, into);
+    const args = at.childForFieldName("arguments");
+    if (args?.type === "arguments") for (const a of args.namedChildren) handedNames(a!, into);
   }
-  return init;
+  return into;
+}
+
+/** Whether the module's constant `name` is made from its own `from`, also through other constants (`const Seen = memo(Club), Wired = connect(map)(Seen)`). */
+function madeFrom(root: Node, name: string, from: string): boolean {
+  const { handed } = initializers(root);
+  const seen = new Set([name]);
+  for (const at of seen) {
+    let names = handed.get(at);
+    if (!names) {
+      const value = constantInitializer(root, at);
+      handed.set(at, (names = value ? handedNames(value) : new Set()));
+    }
+    if (names.has(from)) return true;
+    if (seen.size < 8) for (const n of names) seen.add(n);
+  }
+  return false;
 }
 
 /** A local name's default-export spelling: the component a wrapper it holds is handed (`const Wrapped = memo(Club)` → `Club`), else the name itself. */

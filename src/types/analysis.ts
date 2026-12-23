@@ -1605,6 +1605,12 @@ export interface CallInfo {
    */
   boundLocally?: true;
   /**
+   * Where the one declaration (or parameter) the bare name is bound to at this call stands, by the scopes of the syntax tree.
+   * Stated where the file declares or imports a function of that name elsewhere too: the call runs what is written there, never a
+   * namesake.
+   */
+  declaredAt?: DeclarationSpan;
+  /**
    * `boundLocally` because the name is a parameter of a callback written in place around the call (`each(list, function (side,
    * referee) { referee(side); })`), a function no `FunctionInfo` lists: the scope holding the call does not bind it, so the
    * value-flow solver never reads an enclosing function's or the module's cell of that name as what the call runs.
@@ -5413,6 +5419,8 @@ export interface SymbolLink {
    */
   sourceColumn?: number;
   targetColumn?: number;
+  /** The plugin's reading of the scopes chose the target (`CallInfo.declaredAt`): no overload pick moves the link. In-memory only, deleted with the columns. */
+  declared?: true;
   /**
    * When the target is a method of a generic class: what the caller closes the
    * class's type parameters over, in order (`_clubs.All()` on an

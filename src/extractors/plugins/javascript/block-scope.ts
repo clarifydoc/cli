@@ -63,18 +63,13 @@ function publishes(decl: Node, path: string, name: string): boolean {
   return m.published.has(`${path}=${name}`) && m.declared.has(name);
 }
 
+/** The names a pattern binds; a default (`{ order = rank }`, `(order = rank)`) and a renamed property's key are only read. */
 function patternNames(pattern: Node | null | undefined, into: Set<string>): void {
-  if (!pattern) return;
-  if (pattern.type === "identifier" || pattern.type === "shorthand_property_identifier_pattern") {
-    into.add(pattern.text);
-    return;
-  }
-  if (pattern.type === "type_annotation") return;
-  for (const child of pattern.namedChildren) {
-    if (child.type === "pair_pattern") patternNames(child.childForFieldName("value"), into);
-    else if (child.type === "assignment_pattern") patternNames(child.childForFieldName("left"), into);
-    else patternNames(child, into);
-  }
+  if (!pattern || pattern.type === "type_annotation") return;
+  if (pattern.type === "identifier" || pattern.type === "shorthand_property_identifier_pattern") into.add(pattern.text);
+  else if (pattern.type === "pair_pattern") patternNames(pattern.childForFieldName("value"), into);
+  else if (pattern.type === "assignment_pattern" || pattern.type === "object_assignment_pattern") patternNames(pattern.childForFieldName("left"), into);
+  else for (const child of pattern.namedChildren) patternNames(child, into);
 }
 
 /**
@@ -638,6 +633,22 @@ export function boundBelowModuleAt(site: Node, name: string): boolean {
   return false;
 }
 
+/** The functions declared in the blocks of `fn`'s body, not directly in it nor in a nested function. */
+function blockFunctionNames(fn: Node): Set<string> {
+  const out = new Set<string>();
+  const walk = (n: Node, direct: boolean): void => {
+    for (const c of n.namedChildren) {
+      if (!direct && (c.type === "function_declaration" || c.type === "generator_function_declaration")) {
+        const name = c.childForFieldName("name");
+        if (name) out.add(name.text);
+      }
+      if (!FUNCTION_BOUNDARIES.has(c.type)) walk(c, n.id === fn.id && c.type === "statement_block");
+    }
+  };
+  walk(fn, false);
+  return out;
+}
+
 /** Every name the statements (or, for a function, its hoisted `var`s) of `scope` declare, with the declaration; null for a name two of them do. */
 function declarationsOf(scope: Node, hoisted: boolean): Map<string, Node | null> {
   const m = memo(scope);
@@ -662,8 +673,11 @@ function declarationsOf(scope: Node, hoisted: boolean): Map<string, Node | null>
       if (name) add(name.text, stmt);
     }
   };
-  if (hoisted) for (const d of declaratorsOf(scope, true)) bind(d);
-  else for (const stmt of scope.namedChildren) read(stmt);
+  if (hoisted) {
+    for (const d of declaratorsOf(scope, true)) bind(d);
+    // A function a block declares is the block's own in a module, the whole function's in a sloppy script: not told apart.
+    for (const name of blockFunctionNames(scope)) out.set(name, null);
+  } else for (const stmt of scope.namedChildren) read(stmt);
   m.declarations.set(scope.id, out);
   return out;
 }
@@ -673,16 +687,29 @@ function declarationsOf(scope: Node, hoisted: boolean): Map<string, Node | null>
  * Null where that is a parameter, a loop or catch binding, or a name the scope declares twice.
  */
 export function declarationAt(site: Node, name: string): Node | null {
+  const bound = bindingAt(site, name);
+  return bound && /(?:_declaration|_declarator|^class)$/.test(bound.type) ? bound : null;
+}
+
+/**
+ * The node that binds `name` at `site`: as `declarationAt`, or the parameters, loop head, catch clause or named function
+ * expression that does. Null too for a parameter that names a module (`injectedFactory`) or the property it is taken from
+ * (`shorthandParameter`): a function of that name elsewhere may be what it holds.
+ */
+export function bindingAt(site: Node, name: string): Node | null {
   for (let p = site.parent; p; p = p.parent) {
     if (p.type === "statement_block" || p.type === "switch_body" || p.type === "program") {
       const found = declarationsOf(p, false).get(name);
       if (found !== undefined) return found;
     } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
-      if (headBinds(p, name)) return null;
+      if (headBinds(p, name)) return p.childForFieldName(p.type === "for_statement" ? "initializer" : p.type === "catch_clause" ? "parameter" : "left");
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
-      if (parametersOnce(p).has(name)) return null;
       const found = declarationsOf(p, true).get(name);
       if (found !== undefined) return found;
+      if (parametersOnce(p).has(name)) return injectedFactory(p) || shorthandParameter(p, name) ? null : p.childForFieldName("parameters") ?? p.childForFieldName("parameter");
+      if ((p.type === "function_expression" || p.type === "generator_function") && p.childForFieldName("name")?.text === name) return p;
+    } else if (p.type === "class" && p.childForFieldName("name")?.text === name) {
+      return p;
     }
   }
   return null;
