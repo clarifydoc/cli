@@ -5,7 +5,7 @@ import { byOrdinal } from "./ordinal.js";
 import { idFactory, mermaidLabel } from "./mermaid-text.js";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
 import { frameArms, frameSpan, type FileSource, type SequenceFrame } from "./sequence-frames.js";
-import { callsByLine, callsInRunOrder, type DrawnCall } from "./sequence-calls.js";
+import { callSitesIn, leafName } from "./sequence-order.js";
 import { inlineRouteDefinitions } from "./route-symbol.js";
 
 /**
@@ -25,15 +25,14 @@ import { inlineRouteDefinitions } from "./route-symbol.js";
  * function's loops and branches, `sequence-frames.ts`), a call made inside a
  * loop or a branch is drawn inside a `loop` / `alt` / `opt` frame.
  *
- * The links give what each call reaches; order and repeats are read off the function's source (`sequenceReading` →
- * `SequenceOptions.sources`), since extractors keep one call row per callee and the linker one link per caller and
- * callee. `callSitesIn` finishes a call where its parentheses close (`save(build(make()))` is make, build, save; a
- * chain runs left to right). A site draws the link of its own call row, and nothing where no link stands for the row
- * (`callsInRunOrder`); a site without a row draws the link its line has without a row, else the name's one link, or, of
- * several links, the one on its line (of several on one line, by `SymbolLink.callColumns`); `await` marks the call it
- * introduces; a link no site matches keeps its line. Frames come from the CFG (`Cfg.regions`: a `try` with its `catch`/`finally` as
- * `critical` + `option`; `CfgNode.column`/`endColumn` split a one-line `if/else` into `alt`/`else`), by columns only
- * for a function whose sites were read, else lines.
+ * The links give what each call reaches; order and repeats are read off the function's source
+ * (`sequenceReading` → `SequenceOptions.sources`), since extractors keep one call row per callee and the linker
+ * one link per caller and callee. `callSitesIn` finishes a call where its parentheses close
+ * (`save(build(make()))` is make, build, save; a chain runs left to right). Every site of a name with one link is
+ * drawn; a name with several links takes the site on its own line (of several on one line, by `SymbolLink.callColumns`); `await` marks the call it introduces; a link
+ * no site matches keeps its line. Frames come from the CFG (`Cfg.regions`: a `try` with its `catch`/`finally` as
+ * `critical` + `option`; `CfgNode.column`/`endColumn` split a one-line `if/else` into `alt`/`else`), by columns
+ * only for a function whose sites were read, else lines.
  */
 
 export interface SequenceOptions {
@@ -187,6 +186,18 @@ export function sequenceRows(summary: ProjectAnalysis): SequenceRows {
   return { calls, access };
 }
 
+/**
+ * Of the links of one name on one line, the one of the call whose name is written at `column`: a call starts at or before its
+ * name (`SymbolLink.callColumns`) and after the name of the call written before it (`before`), so the nearest start between
+ * the two is its own. A link stating no column stands for the calls no start is stated for (`horn.note(p)` after
+ * `whistle.note(p); whistle.note(c)`).
+ */
+function linkAtSite(links: readonly SymbolLink[], column: number, before: number): SymbolLink | undefined {
+  const starts = links.flatMap((l) => l.callColumns ?? []).filter((c) => c > before && c <= column);
+  const start = starts.length > 0 ? Math.max(...starts) : undefined;
+  return links.find((l) => start !== undefined && l.callColumns?.includes(start)) ?? links.find((l) => !l.callColumns);
+}
+
 /** A sequence diagram from a seed symbol (`route:GET /x` in its file, or `Class.method`). */
 export function buildSequence(summary: ProjectAnalysis, seed: { file: string; symbol: string; title: string }, opts: SequenceOptions = {}, rows = sequenceRows(summary)): string {
   const depth = opts.depth ?? 8;
@@ -211,11 +222,42 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
 
   const routeSpans = new Map<string, { line: number; endLine: number }>();
   if (opts.sources) for (const d of inlineRouteDefinitions(summary)) routeSpans.set(`${d.file}::${d.symbol}`, { line: d.line, endLine: d.endLine });
-  /** A function's calls as drawn: in run order with every site where the body is read (`opts.sources`), else one per link by line. */
-  const callEvents = (file: string, symbol: string, links: SymbolLink[]): { events: DrawnCall[]; columnar: boolean } => {
+  const POS = 100000;
+  /**
+   * A function's calls as drawn: in run order with every site where the body is read (`opts.sources`), else one per
+   * link by line. A name with one link takes all its sites; with several, a site goes to the link of its own line.
+   */
+  const callEvents = (file: string, symbol: string, links: SymbolLink[]): { events: Array<{ link: SymbolLink; pos: number; key: number; awaited: boolean }>; columnar: boolean } => {
+    const legacy = () => ({ events: links.map((link) => ({ link, pos: link.sourceLine * POS, key: link.sourceLine * POS, awaited: false })), columnar: false });
     const src = opts.sources?.get(file);
     const range = routeSpans.get(`${file}::${symbol}`) ?? src?.functions.get(symbol);
-    return src && range ? { events: callsInRunOrder(src, range, symbol, links), columnar: true } : { events: callsByLine(links), columnar: false };
+    if (!src || !range) return legacy();
+    const sites = callSitesIn(src.lines, range.line, range.endLine, src.blank);
+    // Per site, the column of the name's site before it on the line.
+    const nameBefore = new Map<(typeof sites)[number], number>();
+    const lastAt = new Map<string, number>();
+    for (const site of [...sites].sort((a, b) => a.column - b.column)) {
+      const key = `${site.line}\0${site.name}`;
+      nameBefore.set(site, lastAt.get(key) ?? -1);
+      lastAt.set(key, site.column);
+    }
+    const byLeaf = new Map<string, SymbolLink[]>();
+    for (const l of links) {
+      const leaf = leafName(l.callName);
+      (byLeaf.get(leaf) ?? byLeaf.set(leaf, []).get(leaf)!).push(l);
+    }
+    const out: Array<{ link: SymbolLink; pos: number; key: number; awaited: boolean }> = [];
+    const placed = new Set<SymbolLink>();
+    for (const site of sites) {
+      const mine = byLeaf.get(site.name);
+      if (!mine) continue;
+      const link = mine.length === 1 ? mine[0]! : linkAtSite(mine.filter((l) => l.sourceLine === site.line), site.column, nameBefore.get(site)!);
+      if (!link) continue;
+      placed.add(link);
+      out.push({ link, pos: site.line * POS + site.column, key: site.endLine * POS + site.endColumn, awaited: site.awaited });
+    }
+    for (const l of links) if (!placed.has(l)) out.push({ link: l, pos: l.sourceLine * POS + (/\S/.exec(src.lines[l.sourceLine - 1] ?? "")?.index ?? 0), key: l.sourceLine * POS + POS - 1, awaited: false });
+    return { events: out.sort((a, b) => a.key - b.key), columnar: true };
   };
 
   // A walk that entered a shared component from one user leaves it through that user's bindings only (`usageGate`).

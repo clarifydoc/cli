@@ -1,10 +1,8 @@
 import { join } from "path";
 import { readFile } from "fs/promises";
 import type { Cfg } from "../types/control-flow.js";
-import type { FileAnalysis } from "../types/analysis.js";
 import type { LanguageRegexControlFlowSpec } from "../types/language-plugin.js";
-import { recordedBodies, type RecordedBody } from "./sequence-calls.js";
-import { blankSpecFor, reachesByArrow } from "./sequence-order.js";
+import { blankSpecFor } from "./sequence-order.js";
 import { controlFlowForFile } from "./control-flow-file.js";
 
 /**
@@ -100,17 +98,10 @@ export interface FileSource {
   functions: Map<string, { line: number; endLine: number }>;
   /** The language's comment and string syntax, for reading call sites. */
   blank?: LanguageRegexControlFlowSpec;
-  /** The language reaches a member by `->`, for reading a call's receiver. */
-  arrows?: boolean;
-  /** The calls the analysis recorded in each function: which call site is a call of its own (`callsInRunOrder`). */
-  bodies?: readonly RecordedBody[];
 }
 
-/**
- * `sequenceFrames`, with each file's source and function spans (`SequenceOptions.sources`) read in the same pass.
- * `analysisOf` gives a file's analysis (null when it has none), whose call rows tell the call sites apart.
- */
-export async function sequenceReading(projectRoot: string, files: Iterable<string>, analysisOf?: (file: string) => Promise<FileAnalysis | null>): Promise<{ frames: Map<string, SequenceFrame[]>; sources: Map<string, FileSource> }> {
+/** `sequenceFrames`, with each file's source and function spans (`SequenceOptions.sources`) read in the same pass. */
+export async function sequenceReading(projectRoot: string, files: Iterable<string>): Promise<{ frames: Map<string, SequenceFrame[]>; sources: Map<string, FileSource> }> {
   const frames = new Map<string, SequenceFrame[]>();
   const sources = new Map<string, FileSource>();
   for (const file of new Set(files)) {
@@ -119,36 +110,10 @@ export async function sequenceReading(projectRoot: string, files: Iterable<strin
       const own = result.cfgs.flatMap(framesOfCfg).sort((a, b) => a.line - b.line || (a.column ?? 0) - (b.column ?? 0) || b.endLine - a.endLine);
       if (own.length) frames.set(file, own);
       const text = await readFile(join(projectRoot, file), "utf8");
-      const analysis = await analysisOf?.(file);
-      const bodies = analysis ? recordedBodies(analysis) : undefined;
-      const functions = new Map([...recordedSpans(bodies ?? []), ...result.available.map((f) => [f.functionName, { line: f.line, endLine: f.endLine }] as const)]);
-      sources.set(file, { lines: text.split(/\r?\n/), functions, blank: blankSpecFor(result.language), arrows: reachesByArrow(result.language), ...(bodies ? { bodies } : {}) });
+      sources.set(file, { lines: text.split(/\r?\n/), functions: new Map(result.available.map((f) => [f.functionName, { line: f.line, endLine: f.endLine }])), blank: blankSpecFor(result.language) });
     } catch {
       // No graph for this file: its messages are drawn unframed.
     }
   }
   return { frames, sources };
-}
-
-/**
- * The span of each function of an analysis, by its link symbol, for those the control-flow reading does not name: the
- * one-line functions of a language read by patterns, an overload with its signature. A one-line function beside another on
- * its line has none, since nothing says which of the line's calls are its own.
- */
-function recordedSpans(bodies: readonly RecordedBody[]): Array<readonly [string, { line: number; endLine: number }]> {
-  const touching = new Map<number, RecordedBody[]>();
-  for (const b of bodies) for (const line of new Set([b.line, b.endLine])) (touching.get(line) ?? touching.set(line, []).get(line)!).push(b);
-  const beside = new Set([...touching.values()].flatMap(besideAnother));
-  return bodies.flatMap((b) => (b.name && !(b.line === b.endLine && beside.has(b)) ? [[b.symbol, { line: b.line, endLine: b.endLine }] as const] : []));
-}
-
-/** The functions of one line that share it with one they neither hold nor stand in, counted by name: a generated line has thousands. */
-function besideAnother(all: readonly RecordedBody[]): RecordedBody[] {
-  if (all.length === 1) return [];
-  const named = new Map<string, number>();
-  for (const { symbol } of all) named.set(symbol, (named.get(symbol) ?? 0) + 1);
-  const holders = (symbol: string) => [...symbol.matchAll(/\./g)].map((m) => symbol.slice(0, m.index)).filter((h) => named.has(h));
-  const held = new Map<string, number>();
-  for (const { symbol } of all) for (const h of holders(symbol)) held.set(h, (held.get(h) ?? 0) + 1);
-  return all.filter(({ symbol }) => 1 + (held.get(symbol) ?? 0) + holders(symbol).reduce((n, h) => n + named.get(h)!, 0) < all.length);
 }

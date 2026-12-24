@@ -48,7 +48,7 @@ export function sequenceTool(ctx: ToolContext): McpTool {
       const seed = sequenceSeed(loaded.summary, { route, symbol, file: stringArg(args, "file") });
       const base = args.depth === undefined ? {} : { depth: numberArg(args, "depth", 8, { min: 1, max: 30 }) };
       const rows = sequenceRows(loaded.summary);
-      const { frames, sources } = await sequenceReading(ctx.store.projectRoot, sequenceFiles(loaded.summary, seed, base, rows), (file) => ctx.store.fileAnalysis(file));
+      const { frames, sources } = await sequenceReading(ctx.store.projectRoot, sequenceFiles(loaded.summary, seed, base, rows));
       const diagram = buildSequence(loaded.summary, seed, { ...base, frames, sources }, rows);
       return {
         text: joinLines([

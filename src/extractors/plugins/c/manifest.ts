@@ -12,7 +12,6 @@ import { cmakeProjectCommands, ctestCommand } from "../shared/cmake-commands.js"
  */
 export const cManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
-  arrowReachesMember: true,
   language: "c",
   testCommand: ctestCommand,
   projectCommands: cmakeProjectCommands,
