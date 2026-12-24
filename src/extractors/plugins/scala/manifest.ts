@@ -37,6 +37,8 @@ export const scalaManifest: LanguagePluginManifest = {
   importsNamePackages: true,
   // `import org.http4s.headers.Location` binds `Location` over a project class of that name in the file's own package.
   singleTypeImportsShadowPackage: true,
+  // `import model.Club` in `package a.b` may be `a.b.model.Club`.
+  importsRelativeToPackage: true,
   // `Option`, `Some`, `Either`, the collections, `Predef` and `java.lang` need no import (see default-imports.ts).
   defaultImportedClasses: SCALA_DEFAULT_IMPORTED_CLASSES,
   // A value is named for its type more often than not (`gameRepo`, `api` of a `ClubApi`).

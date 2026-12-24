@@ -4,7 +4,7 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
 import { shortCodeText } from "../../shared/node-helpers.js";
 import { boundedType } from "../shared/type-parameter-bounds.js";
-import type { ElementFacts, TypeTest } from "./element-types.js";
+import { extentAt, openAt, type ElementFacts, type Extent, type TypeTest } from "./element-types.js";
 
 /**
  * What each argument of a Java or Kotlin call is, as its own expression says
@@ -437,6 +437,7 @@ export interface VariableArguments {
 }
 
 type CallPlace = { line: number; column?: number };
+type CallPosition = Required<CallPlace>;
 
 /**
  * Types the variable arguments (`@name`) of a method's calls by what the method
@@ -468,7 +469,7 @@ export function variableArguments(
     if (name && !known.has(name)) known.set(name, keyOf(type, init));
   };
   const scopes = language === "kotlin" ? new KotlinArgumentScopes() : null;
-  const values = language === "java" ? new JavaValueScopes(keyOf) : null;
+  const values = language === "java" ? new JavaValueScopes(keyOf, known) : null;
   for (const p of params) {
     if (p.isReceiver) continue;
     declare(p.name, p.type);
@@ -478,26 +479,6 @@ export function variableArguments(
     scopes?.read(n);
     values?.read(n);
     switch (n.type) {
-      case "local_variable_declaration": {
-        const type = n.childForFieldName("type")?.text;
-        for (const c of n.namedChildren) if (c.type === "variable_declarator") declare(c.childForFieldName("name")?.text, type && language === "java" ? `${type}${declaratorDimensions(c)}` : type, c.childForFieldName("value"));
-        break;
-      }
-      case "enhanced_for_statement":
-        declare(n.childForFieldName("name")?.text, n.childForFieldName("type")?.text);
-        break;
-      case "catch_formal_parameter":
-        declare(n.childForFieldName("name")?.text, n.namedChildren.find((c) => c.type === "catch_type")?.text);
-        break;
-      case "lambda_expression": {
-        const ps = n.childForFieldName("parameters");
-        if (ps?.type === "identifier") declare(ps.text, null);
-        else for (const p of ps?.namedChildren ?? []) {
-          if (p.type === "identifier") declare(p.text, null);
-          else if (p.type === "formal_parameter") declare(p.childForFieldName("name")?.text, p.childForFieldName("type")?.text);
-        }
-        break;
-      }
       case "property_declaration": {
         const decl = n.namedChildren.find((c) => c.type === "variable_declaration");
         const name = decl?.namedChildren.find((c) => c.type === "simple_identifier")?.text;
@@ -537,9 +518,10 @@ export function variableArguments(
   const castOf = (name: string, call: CallPlace): string | undefined => {
     const tests = facts?.testsOf?.(name);
     if (!tests || !scopes || call.column === undefined) return undefined;
-    const seen = scopes.declaration(name, { line: call.line, column: call.column });
+    const at: CallPosition = { line: call.line, column: call.column };
+    const seen = scopes.declaration(name, at);
     if (!seen && !isParam(name)) return undefined;
-    const test = scopes.testAt(name, tests, seen, { line: call.line, column: call.column });
+    const test = scopes.testAt(name, tests, seen, at);
     if (!test) return undefined;
     const tested = test.written?.split("|").map((type) => typeKey(boundedType(type, bounds ?? new Map()) ?? type)) ?? ["?"];
     return castKind(seen ? seen.key : known.get(name) ?? "?", tested);
@@ -582,22 +564,15 @@ export function variableArguments(
   };
 }
 
-/** One declaration of a Java name: its key, the places it is seen between, and the declaration seen where it begins. */
-interface JavaDeclaration {
-  key: string;
-  from: number;
-  to: number;
-  outer?: JavaDeclaration;
-}
-
-/** A tree position as one number, in the order of the file. */
-const placeOf = (at: Position): number => at.row * 2 ** 26 + at.column;
+/** One declaration of a Java name: its key, over the places it is seen between. */
+type JavaDeclaration = Extent & { readonly key: string };
 
 /**
  * Where a Java method body declares its names, for one declared a primitive or a box somewhere: `int x` and `Integer x` are
  * passed to different overloads, so the declaration a call sees decides, not the method's first. Every binder is read (a
  * local, a loop, `catch` or resource variable, a lambda's or a nested class's parameter and field, a pattern's variable);
- * where none is seen the name means a field.
+ * where none is seen the name means a field. Any other name is typed by its first local, loop or `catch` variable or lambda
+ * parameter of the whole method, wherever the call stands: those go into `first`.
  */
 class JavaValueScopes {
   private readonly declared = new Map<string, JavaDeclaration[]>();
@@ -605,54 +580,69 @@ class JavaValueScopes {
   private readonly ofValues = new Set<string>();
   private isSorted = false;
 
-  constructor(private readonly keyOf: (type: string | undefined | null, init?: Node | null) => string) {}
+  constructor(
+    private readonly keyOf: (type: string | undefined | null, init?: Node | null) => string,
+    private readonly first: Map<string, string>,
+  ) {}
 
   add(name: string | undefined, key: string, from: Position, to: Position): void {
     if (!name) return;
     if (javaValueForm(key)) this.ofValues.add(name);
-    (this.declared.get(name) ?? this.declared.set(name, []).get(name)!).push({ key, from: placeOf(from), to: placeOf(to) });
+    (this.declared.get(name) ?? this.declared.set(name, []).get(name)!).push({ key, from: [from.row, from.column], to: [to.row, to.column - 1] });
+  }
+
+  /** `add` for a binder that also types the name where no value type is declared for it. */
+  private addFirst(name: string | undefined, key: string, from: Position, to: Position): void {
+    if (name && !this.first.has(name)) this.first.set(name, key);
+    this.add(name, key, from, to);
   }
 
   /** Records what `n` declares. */
   read(n: Node): void {
-    const type = n.childForFieldName("type")?.text;
-    const name = n.childForFieldName("name")?.text;
+    const typeOf = (): string | undefined => n.childForFieldName("type")?.text;
+    const nameOf = (): string | undefined => n.childForFieldName("name")?.text;
     switch (n.type) {
       case "local_variable_declaration":
       case "field_declaration": {
         // A variable of a `case` group is seen in the groups after it, a field in its whole class.
         const block = n.parent?.type === "switch_block_statement_group" ? n.parent.parent : n.parent;
         if (!block) return;
+        const type = typeOf();
         for (const c of n.namedChildren) {
           if (c.type !== "variable_declarator") continue;
+          const name = c.childForFieldName("name")?.text;
           const key = this.keyOf(type && `${type}${declaratorDimensions(c)}`, c.childForFieldName("value"));
-          this.add(c.childForFieldName("name")?.text, key, (n.type === "field_declaration" ? block : c).startPosition, block.endPosition);
+          if (n.type === "field_declaration") this.add(name, key, block.startPosition, block.endPosition);
+          else this.addFirst(name, key, c.startPosition, block.endPosition);
         }
         return;
       }
       case "enhanced_for_statement":
-        return this.add(name, this.keyOf(type), n.startPosition, n.endPosition);
+        return this.addFirst(nameOf(), this.keyOf(typeOf()), n.startPosition, n.endPosition);
       case "resource":
-        if (n.parent?.parent) this.add(name, this.keyOf(type, n.childForFieldName("value")), n.startPosition, n.parent.parent.endPosition);
+        if (n.parent?.parent) this.add(nameOf(), this.keyOf(typeOf(), n.childForFieldName("value")), n.startPosition, n.parent.parent.endPosition);
         return;
       case "catch_formal_parameter":
-        if (n.parent) this.add(name, this.keyOf(n.namedChildren.find((c) => c.type === "catch_type")?.text), n.startPosition, n.parent.endPosition);
+        if (n.parent) this.addFirst(nameOf(), this.keyOf(n.namedChildren.find((c) => c.type === "catch_type")?.text), n.startPosition, n.parent.endPosition);
         return;
       case "formal_parameter":
       case "spread_parameter": {
         const holder = n.parent?.parent;
-        const own = n.type === "formal_parameter" ? name : n.namedChildren.find((c) => c.type === "variable_declarator")?.childForFieldName("name")?.text;
-        if (holder) this.add(own, n.type === "formal_parameter" ? this.keyOf(type) : "?", n.startPosition, holder.endPosition);
-        return;
+        if (!holder) return;
+        if (n.type === "spread_parameter") return this.add(n.namedChildren.find((c) => c.type === "variable_declarator")?.childForFieldName("name")?.text, "?", n.startPosition, holder.endPosition);
+        const [name, key] = [nameOf(), this.keyOf(typeOf())];
+        return holder.type === "lambda_expression" ? this.addFirst(name, key, n.startPosition, holder.endPosition) : this.add(name, key, n.startPosition, holder.endPosition);
       }
       case "lambda_expression": {
         const ps = n.childForFieldName("parameters");
-        for (const p of ps?.type === "identifier" ? [ps] : ps?.namedChildren ?? []) if (p.type === "identifier") this.add(p.text, "?", n.startPosition, n.endPosition);
+        for (const p of ps?.type === "identifier" ? [ps] : ps?.namedChildren ?? []) if (p.type === "identifier") this.addFirst(p.text, "?", n.startPosition, n.endPosition);
         return;
       }
-      case "instanceof_expression":
+      case "instanceof_expression": {
+        const name = nameOf();
         if (name) this.addPattern(n, name, n.childForFieldName("right")?.text);
         return;
+      }
       case "type_pattern":
       case "record_pattern_component": {
         const bound = n.namedChildren.at(-1);
@@ -666,22 +656,17 @@ class JavaValueScopes {
   seenAt(name: string, call: CallPlace): string | undefined {
     if (call.column === undefined || !this.ofValues.has(name)) return undefined;
     if (!this.isSorted) this.sort();
-    const list = this.declared.get(name)!;
-    const at = placeOf({ row: call.line - 1, column: call.column });
-    let [low, high] = [0, list.length];
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (list[mid]!.from <= at) low = mid + 1;
-      else high = mid;
-    }
-    return seenFrom(list[low - 1], at)?.key ?? `@${name}`;
+    return extentAt(this.declared, name, [call.line - 1, call.column])?.key ?? `@${name}`;
   }
 
   private sort(): void {
     this.isSorted = true;
     for (const list of this.declared.values()) {
-      list.sort((a, b) => a.from - b.from);
-      for (let i = 1; i < list.length; i++) list[i]!.outer = seenFrom(list[i - 1], list[i]!.from);
+      list.sort((a, b) => a.from[0] - b.from[0] || a.from[1] - b.from[1]);
+      for (let i = 1; i < list.length; i++) {
+        const outer = openAt(list[i - 1], list[i]!.from);
+        if (outer) list[i]!.outer = outer;
+      }
     }
   }
 
@@ -704,13 +689,6 @@ class JavaValueScopes {
   }
 }
 
-/** The declaration a place sees, from the last one that begins before it: that one, or the nearest around it that has not ended. */
-function seenFrom(last: JavaDeclaration | undefined, at: number): JavaDeclaration | undefined {
-  let seen = last;
-  while (seen && seen.to <= at) seen = seen.outer;
-  return seen;
-}
-
 /**
  * The kind of a variable declared with the key `declared` where a test says it is a `tested` one: both (`Player as Keeper`,
  * `CAST_KIND` in core), one alone where that says it all: a value type has no narrower one, `Any` no wider. Several: it is one
@@ -727,7 +705,7 @@ const LAMBDA_PARAMETER = "it";
 type Position = { row: number; column: number };
 
 /** Whether a tree position lies at or before a call (`line` 1-based). */
-function precedes(at: Position, call: { line: number; column: number }): boolean {
+function precedes(at: Position, call: CallPosition): boolean {
   return at.row + 1 < call.line || (at.row + 1 === call.line && at.column <= call.column);
 }
 
@@ -740,8 +718,6 @@ interface KotlinDeclaration {
   from: Position;
   scope: Node;
 }
-
-type CallPosition = { line: number; column: number };
 
 /**
  * What a Kotlin function body declares and where it is visible, for a name declared more than once (`val v = shine(v)`, a
@@ -799,7 +775,7 @@ class KotlinArgumentScopes {
   }
 
   /** The key of the innermost declaration of `name` a call sees, its last one there; undefined where the body declares none it sees. */
-  declaredAt(name: string, call: { line: number; column?: number }): string | undefined {
+  declaredAt(name: string, call: CallPlace): string | undefined {
     const { line, column } = call;
     if (column === undefined) return this.declared.has(name) ? "?" : undefined;
     return this.declaration(name, { line, column })?.key;
@@ -833,7 +809,7 @@ class KotlinArgumentScopes {
   }
 
   /** Whether a call sits in a `with(x) { }`, `x.apply { }` or `x.run { }` lambda, where a bare name may be a member of `x`. */
-  onReceiver(call: { line: number; column?: number }): boolean {
+  onReceiver(call: CallPlace): boolean {
     const { line, column } = call;
     return this.receiverLambdas.some((l) => column === undefined || holds(l, { line, column }));
   }

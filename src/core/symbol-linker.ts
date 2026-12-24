@@ -171,6 +171,14 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
   return { typeDecls, sharedSymbols };
 }
 
+/** What `buildSymbolLinks` leaves to the passes that run after it. */
+export interface LinkerAnswers {
+  /** For the dispatch resolvers, which run next. It holds the linker's indexes: dropped once they are done. */
+  lookup?: MemberLookup;
+  /** The type names that are a library's, for the class graph and the type blast. Plain data, kept to the end of the run. */
+  libraryTypes?: LibraryTypeNames;
+}
+
 /**
  * Build a cross-file symbol link table that maps every resolvable call
  * to the function/method definition it targets.
@@ -295,8 +303,8 @@ export function buildSymbolLinks(
   importDirectory?: ImportDirectoryResolver,
   /** Receives each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`). */
   attributeWrites?: AttributeWriteSite[],
-  /** Receives the run's member lookup (`MemberLookup`), for the dispatch resolvers that run after the linker, and the type names that are a library's (`LibraryTypeNames`), for the class graph. */
-  memberLookupSink?: { lookup?: MemberLookup; libraryTypes?: LibraryTypeNames },
+  /** Receives what the passes after the linker ask it (`LinkerAnswers`). */
+  answers?: LinkerAnswers,
   /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
   thirdPartyImport?: (source: string, language: Language) => boolean,
 ): SymbolLink[] {
@@ -386,9 +394,9 @@ export function buildSymbolLinks(
   // What a written name binds to is read from the context, so after it exists.
   typeMembersInScope(ctx);
   typeOwnNestedMembers(ctx, ownNested);
-  if (memberLookupSink) {
-    memberLookupSink.lookup = memberLookupOf(ctx);
-    memberLookupSink.libraryTypes = libraryTypeNamesOf(ctx);
+  if (answers) {
+    answers.lookup = memberLookupOf(ctx);
+    answers.libraryTypes = libraryTypeNamesOf(ctx);
   }
   // After the context exists: the function-type question reads its import and scope resolution.
   if (hasValueFlowFacts(analyses)) {
@@ -973,7 +981,7 @@ export function buildSymbolLinks(
    * another pass says of the same call and name is told apart with it.
    */
   const twinTarget = (link: SymbolLink): boolean => {
-    if (link.targetFile !== link.sourceFile && link.strategy !== "value-flow" && !handedTwins.has(callKeyOf(link, false))) return false;
+    if (link.targetFile !== link.sourceFile && link.strategy !== "value-flow" && (handedTwins.size === 0 || !handedTwins.has(callKeyOf(link, false)))) return false;
     const ix = twinIndexOf(link.targetFile);
     return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine, link.targetColumn) !== link.targetSymbol;
   };
@@ -3013,39 +3021,32 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const constants = analysisAt.get(file)?.stringConstants;
     return !!constants && Object.prototype.hasOwnProperty.call(constants, name) && typeof constants[name] === "string";
   };
-  /** The kinds `kindsOf` read last: one choice asks for the same call's several times, its filters and then its ranking. */
-  let lastKinds: { site: Site; link: SymbolLink; typeKey: (t: string) => string; ranked: Ranking | undefined; kinds: readonly string[]; forms?: readonly ValueForm[] } | undefined;
-  /** What a call's arguments are, a variable, chain or construction typed as the overload pass types them (`keyOf` folds a declared type to the plugin's key). */
-  const kindsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): readonly string[] => {
-    if (lastKinds?.site === site && lastKinds.link === link && lastKinds.typeKey === typeKey && lastKinds.ranked === ranked) return lastKinds.kinds;
+  /** What a call's arguments are, and whether each is a primitive or a box (`calls.valueForm`; none where the calling language does not tell). */
+  type ArgumentKinds = { kinds: readonly string[]; forms?: ReadonlyArray<ValueForm | undefined> };
+  /** What `argumentsOf` read last: one choice asks for the same call's several times, its filters and then its ranking. */
+  let lastArguments: { site: Site; link: SymbolLink; typeKey: (t: string) => string; ranked: Ranking | undefined; read: ArgumentKinds } | undefined;
+  /** What a call's arguments are, a variable, chain or construction typed as the overload pass types them (`typeKey` folds a declared type to the plugin's key). */
+  const argumentsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): ArgumentKinds => {
+    if (lastArguments?.site === site && lastArguments.link === link && lastArguments.typeKey === typeKey && lastArguments.ranked === ranked) return lastArguments.read;
+    const read = readArguments(site, link, typeKey, ranked);
+    lastArguments = { site, link, typeKey, ranked, read };
+    return read;
+  };
+  const kindsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): readonly string[] => argumentsOf(site, link, typeKey, ranked).kinds;
+  const readArguments = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): ArgumentKinds => {
     const calls = callsOf(site.file);
-    const forms: ValueForm[] | undefined = calls?.valueForm ? [] : undefined;
-    const kinds = readKinds(site, link, typeKey, ranked, forms);
-    // A box the call states by its name is its primitive's kind (`overloadTypeKey`), told apart by its form.
-    if (forms) {
-      for (const [i, k] of kinds.entries()) {
-        const form = k === NUMERIC_KIND ? "primitive" : calls!.valueForm!(k);
-        if (form) forms[i] ??= form;
-        if (form === "boxed") kinds[i] = calls!.overloadTypeKey!(k);
-      }
-    }
-    lastKinds = { site, link, typeKey, ranked, kinds, ...(forms ? { forms } : {}) };
-    return kinds;
-  };
-  /** Per argument `kindsOf` reads, whether it is a primitive or a box (`calls.valueForm`); undefined where the calling language does not tell. */
-  const formsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): readonly ValueForm[] | undefined => {
-    kindsOf(site, link, typeKey, ranked);
-    return lastKinds!.forms;
-  };
-  /** `forms`: filled with the form of each argument whose declared type was read, before `typeKey` folds the box to its primitive. */
-  const readKinds = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined, forms?: ValueForm[]): string[] => {
-    const open = callsOf(site.file)?.undeclaredTypesUnknown;
-    const valueForm = forms ? callsOf(site.file)!.valueForm! : undefined;
-    // The key a declared type was folded to last, and the form the type was written in.
-    const last: { key?: string; form?: ValueForm } = {};
+    const open = calls?.undeclaredTypesUnknown;
+    const valueForm = calls?.valueForm;
+    /** The declared type of the argument being read that was folded to its key last, a box to its primitive's, and the form it was written in. */
+    let folded: { key: string; form: ValueForm | undefined } | undefined;
+    const fold = (type: string, file: string): string => {
+      const key = keyIn(typeKey, file, type, ranked, site.fn);
+      if (valueForm) folded = { key, form: valueForm(type) };
+      return key;
+    };
+    const foldedForm = (key: string): ValueForm | undefined => (folded?.key === key ? folded.form : undefined);
     const keyOf = (t: string): string => {
-      const key = keyIn(typeKey, site.file, t, ranked, site.fn);
-      if (valueForm) Object.assign(last, { key, form: valueForm(t) });
+      const key = fold(t, site.file);
       return open && /^[A-Za-z_][\w.]*$/.test(key) && key !== "object" && !isValueKey(key) && !typesOf().declares(key) ? `~${key}` : key;
     };
     // A route's body is typed in the scope of the callable around it.
@@ -3059,9 +3060,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (from) {
         const type = lambdaArgumentType(from, site, typed, ctx!);
         if (!type) return "?";
-        const key = keyIn(typeKey, type.file, type.type, ranked, site.fn);
-        if (valueForm) Object.assign(last, { key, form: valueForm(type.type) });
-        return key;
+        return fold(type.type, type.file);
       }
       if (!k.startsWith("@")) return k;
       const declared = variableKind(k.slice(1), site, keyOf, (t) => typesOf().ancestors(t) !== null, inheritedOf(site.file), true);
@@ -3071,12 +3070,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // `#define ANTHEM "…"`): a string, as its literal would be.
       return initialized === "?" && fileStringConstant(site.file, k.slice(1)) ? "string" : initialized;
     };
-    return (site.call.argKinds ?? []).map((k, i) => {
-      delete last.key;
+    const kinds: string[] = [];
+    const forms: Array<ValueForm | undefined> = [];
+    for (const [i, k] of (site.call.argKinds ?? []).entries()) {
+      folded = undefined;
       const kind = read(k, i);
-      if (forms) forms[i] = last.key === kind ? last.form : undefined;
-      return kind;
-    });
+      forms.push(foldedForm(kind) ?? (kind === NUMERIC_KIND ? "primitive" : valueForm?.(kind)));
+      // A box the call states by its name is its primitive's kind, told apart by its form.
+      kinds.push(valueForm ? unboxedKind(calls!, kind) : kind);
+    }
+    return valueForm ? { kinds, forms } : { kinds };
   };
   /** How an overload takes a call's arguments: each one's {@link Passing}, and what they say together. */
   type Taking = { at: Passing[]; /** An argument it cannot take. */ misfits: boolean; /** An argument it takes only boxed or unboxed. */ boxes: boolean; /** Every argument is known to be taken as it is. */ strict: boolean; /** Every argument is known to be taken. */ taken: boolean; /** Every parameter is declared with its argument's own type. */ exact: boolean };
@@ -3084,8 +3087,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const takingOf = (o: Overload, site: Site, link: SymbolLink): Taking | null => {
     const valueForm = callsOf(o.file)?.valueForm;
     if (!valueForm || !o.typeKey || !site.call.argKinds) return null;
-    const kinds = kindsOf(site, link, o.typeKey, o.ranked);
-    const forms = formsOf(site, link, o.typeKey, o.ranked);
+    const { kinds, forms } = argumentsOf(site, link, o.typeKey, o.ranked);
     if (!forms) return null;
     const types = typesWithLanguageHooks(o.file);
     const at = kinds.map((kind, i): Passing => {
@@ -3108,7 +3110,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const unsure = new Map<Overload, ReadonlySet<number>>();
     const read = new Map<Overload, Taking>();
     const typeKey = fits[0]!.typeKey;
-    if (!typeKey || !site.call.argKinds || !formsOf(site, link, typeKey, fits[0]!.ranked)?.some((f) => f)) return { left: fits, unsure };
+    if (!typeKey || !site.call.argKinds || !argumentsOf(site, link, typeKey, fits[0]!.ranked).forms?.some((f) => f)) return { left: fits, unsure };
     for (const o of fits) {
       const taking = takingOf(o, site, link);
       if (!taking) return { left: fits, unsure };
@@ -3893,6 +3895,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const foreign = [...up.names].filter((n) => typesOf().ofLibrary(n)).sort().join(",");
     return [...new Set(counts)].map((n) => `${link.targetSymbol.slice(dot + 1)}\u0000${n}\u0000${foreign}`);
   };
+  /** Whether a part of the class in `file` states a base or an interface. */
+  const hasStatedSupertype = (file: string, owner: string): boolean => !!ctx && typePartsHere(ctx, file, owner).some((c) => c.extends || c.implements.length > 0);
   /**
    * A call on a receiver of a known type (`TYPED_RECEIVER_STRATEGIES`, `this`, the class itself) whose argument count no overload
    * of the receiver's class accepts: the nearest supertype (superclass chain, then interfaces) declaring a method of the name
@@ -3916,7 +3920,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
     if (callsOf(link.targetFile)?.hidesInheritedOverloads) return null;
-    if (!typePartsHere(ctx, link.targetFile, owner).some((c) => c.extends || c.implements.length > 0)) return null;
+    if (!hasStatedSupertype(link.targetFile, owner)) return null;
     const takes = (file: string, symbol: string): boolean => {
       const at = symbol.lastIndexOf(".");
       const group = typePartsHere(ctx, file, symbol.slice(0, at)).flatMap((c) => c.methods.filter((m) => m.name === symbol.slice(at + 1)));
@@ -3975,6 +3979,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (link.confidence === "EXTRACTED") link.confidence = "INFERRED";
     return true;
   };
+  /** How many method groups (`overloads`' keys) go by each bare name; built on the first question. */
+  let groupsNamed: Map<string, number> | undefined;
+  const isOnlyGroup = (method: string): boolean => {
+    if (!groupsNamed) {
+      groupsNamed = new Map();
+      for (const group of overloads.keys()) {
+        const name = group.slice(Math.max(group.lastIndexOf("."), group.indexOf("\u0000")) + 1);
+        groupsNamed.set(name, (groupsNamed.get(name) ?? 0) + 1);
+      }
+    }
+    return (groupsNamed.get(method) ?? 0) <= 1;
+  };
   /** Per method group (`overloads`' keys), whether a supertype declares an overload of the name with parameters the class's own do not have. */
   const overloadsInherited = new Map<string, boolean>();
   const inheritsOverload = (link: SymbolLink, own: readonly Overload[]): boolean => {
@@ -3982,6 +3998,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const known = overloadsInherited.get(key);
     if (known !== undefined) return known;
     const dot = link.targetSymbol.lastIndexOf(".");
+    // Most groups need no walk: no other class has a method of the name, or the class states no supertype.
+    if (isOnlyGroup(link.targetSymbol.slice(dot + 1)) || !hasStatedSupertype(link.targetFile, link.targetSymbol.slice(0, dot))) {
+      overloadsInherited.set(key, false);
+      return false;
+    }
     // An `Integer` and an `int` parameter are two overloads, though one key.
     const formed = (o: Overload): string => `${signatureOf(o)}\u0000${o.params.map((p) => (p.type && callsOf(o.file)?.valueForm?.(p.type)) ?? "").join()}`;
     const signatures = new Set(own.map(formed));
@@ -4008,15 +4029,27 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const sites = referencesAt(link).length > 0 ? [] : sitesOfLink(link).map((x) => routeSite(x, link));
     const counts = sites.flatMap((x) => (x.call.argKinds && x.call.argCount !== undefined && !x.call.argCountApproximate ? [x.call.argCount] : []));
     if (counts.length === 0 || counts.length < sites.length) return false;
-    const fitsOf = (o: Overload): Array<Taking | null> => sites.map((x) => (x.call.argCount! >= o.min && x.call.argCount! <= o.max ? takingOf(o, x, link) : null));
+    const fits = new Map<Overload, Array<Taking | null>>();
+    const fitsOf = (o: Overload): Array<Taking | null> => {
+      let read = fits.get(o);
+      if (!read) fits.set(o, (read = sites.map((x) => (x.call.argCount! >= o.min && x.call.argCount! <= o.max ? takingOf(o, x, link) : null))));
+      return read;
+    };
     const read = own.map(fitsOf);
     const ownEach = (says: (t: Taking) => boolean): boolean => read.every((ts) => ts.every((t) => !t || says(t)));
     if (!ownEach((t) => !t.exact)) return false;
     const seen = (o: Overload): boolean => !o.private && !o.ofInterfaceOnly && !(o.packageOnly && analysisAt.get(o.file)?.packageName !== analysisAt.get(link.targetFile)?.packageName);
-    const climb = (says: (t: Taking) => boolean): boolean => climbToSupertype(link, counts, (o) => seen(o) && fitsOf(o).every((t) => !!t && says(t)));
-    return climb((t) => t.exact)
-      || (ownEach((t) => t.boxes || t.misfits) && climb((t) => t.strict))
-      || (ownEach((t) => t.misfits) && climb((t) => t.taken));
+    /** Whether a climb met an overload that takes the arguments at all, as an `exact` and a `strict` one do. */
+    let metTaking = false;
+    const climb = (says: (t: Taking) => boolean): boolean => climbToSupertype(link, counts, (o) => {
+      if (!seen(o) || !fitsOf(o).every((t) => t?.taken)) return false;
+      metTaking = true;
+      return fitsOf(o).every((t) => says(t!));
+    });
+    if (climb((t) => t.exact)) return true;
+    // The other climbs would refuse every overload this one met.
+    if (!metTaking) return false;
+    return (ownEach((t) => t.boxes || t.misfits) && climb((t) => t.strict)) || (ownEach((t) => t.misfits) && climb(() => true));
   };
   /** Symbol → the files declaring a group of it (`overloads`), built on the first call refused for its labels. */
   let groupFiles: Map<string, string[]> | undefined;
@@ -6423,6 +6456,8 @@ interface LinkMemos {
   writtenPathDeclarer?: Map<string, SymbolDef | null>;
   /** The class names `nestedClassMember` can answer (`nestedClassNames`). */
   nestedClassNames?: ReadonlySet<string>;
+  /** `libraryFieldType` per file, class and name. */
+  libraryFieldTypes?: Map<string, string | null>;
   /** `nestedTypeLeaves`' answer. */
   nestedTypeLeaves?: ReadonlySet<string>;
   /** `capitalFunctions` per class part. */
@@ -8202,10 +8237,9 @@ function lexicallyNamedFiles(
       if (!opened.has(prefix)) unopened.add(prefix);
     }
   }
-  const namespaceOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("::")));
   return candidateFiles.filter((f) => {
     const paths = [...(pathsIn.get(f) ?? [])];
-    return paths.length === 0 || paths.some((p) => !unopened.has(namespaceOf(p)));
+    return paths.length === 0 || paths.some((p) => !unopened.has(ownerOf(p)));
   });
 }
 
@@ -15917,13 +15951,16 @@ function moduleMembers(
   return found;
 }
 
+/** An import's path without the word that starts an absolute one (Scala `_root_.a.b.Club`), whatever language writes it. */
+const fromImportRoot = (path: string): string => path.replace(/^_root_\./, "");
+
 /**
  * The one file declaring `name` at top level in the package a brace import names (`import a.b.{Match, Club}` in another
  * file: `a.b.Match`), never a namesake another package or an object nests; undefined when none or several do.
  */
 function packageClassFile(ctx: LinkContext, imp: ImportInfo, name: string, sourceFile: string): string | undefined {
   const byFile = ctx.analysisAt;
-  const pkg = imp.source.replace(/^_root_\./, "");
+  const pkg = fromImportRoot(imp.source);
   const declaring = (ctx.classFiles.get(name) ?? []).filter((f) => f !== sourceFile && byFile.get(f)?.packageName === pkg && topLevelClass(byFile.get(f), name));
   return declaring.length === 1 ? declaring[0] : undefined;
 }
@@ -19002,15 +19039,24 @@ function libraryPropertyOf(ctx: LinkContext, file: string, library: string, name
 function libraryFieldType(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): { type: string; file: string } | null {
   const file = point.typeFile;
   if (!file || !libraryPropertiesOf(ctx, file)) return null;
-  const chain = baseChain(ctx, point.typeName, file);
-  for (const at of chain) {
-    const cls = ctx.classAt.get(memberKey(at.file, at.name));
-    if (!cls || typePartsOf(ctx, cls, at.file).some((c) => c.properties.some((p) => p.name === name))) return null;
-  }
+  const memo = (ctx.memos.libraryFieldTypes ??= new Map());
+  const key = `${memberKey(file, point.typeName)}\0${name}`;
+  let type = memo.get(key);
+  if (type === undefined) memo.set(key, (type = inheritedLibraryField(ctx, point.typeName, file, name)));
+  return type ? { type, file } : null;
+}
+
+function inheritedLibraryField(ctx: LinkContext, className: string, file: string, name: string): string | null {
+  const chain = baseChain(ctx, className, file);
   const last = chain[chain.length - 1]!;
   const library = libraryTypeOnlyExtended(ctx, last.name, last.file) ? last.name : bareClassName(statedBase(ctx, last.name, last.file) ?? null);
   const type = library ? libraryPropertyOf(ctx, file, library, name) : undefined;
-  return type ? { type, file } : null;
+  if (!type) return null;
+  const mayDeclareIt = chain.some((at) => {
+    const cls = ctx.classAt.get(memberKey(at.file, at.name));
+    return !cls || typePartsOf(ctx, cls, at.file).some((c) => c.properties.some((p) => p.name === name));
+  });
+  return mayDeclareIt ? null : type;
 }
 
 /** One receiver segment of a call chain: `repo`, `getSheet()` (`call`), `new Report(…)` (`ctor`). */
@@ -20655,7 +20701,7 @@ function namespaceHeadMember(ctx: LinkContext, analysis: FileAnalysis, parts: st
 function packagePathOwner(ctx: LinkContext, analysis: FileAnalysis, names: readonly string[]): { k: number; file: string; relative: boolean } | null {
   const manifest = manifestFor(analysis.language as Language);
   const nested = !!manifest?.nestedPackageLookup;
-  const relative = nested || (!!manifest?.singleTypeImportsShadowPackage && !manifest.importsDeclaredPackages);
+  const relative = nested || !!manifest?.importsRelativeToPackage;
   const own = relative ? analysis.packageName?.split(".") ?? [] : [];
   const roots = relative ? [...own.map((_, i) => own.slice(0, own.length - i).join(".")), "", ...(nested ? analysis.imports.filter((i) => i.isNamespace).map((i) => i.source) : [])] : [""];
   const byFile = ctx.analysisAt;
@@ -20823,7 +20869,7 @@ function aliasedClassMember(ctx: LinkContext, analysis: FileAnalysis, head: stri
  */
 function nestedMemberType(owner: string, typeName: string, file: string, declaring: (name: string) => string[], bare: boolean): string | null {
   if (typeName.includes("::") || !/^[A-Z]/.test(typeName)) return null;
-  for (let scope = owner; scope; scope = scope.includes("::") ? scope.slice(0, scope.lastIndexOf("::")) : "") {
+  for (let scope = owner; scope; scope = ownerOf(scope)) {
     const files = declaring(`${scope}::${typeName}`);
     if (files.length > 0) return !bare && files.includes(file) ? null : `${scope}::${typeName}`;
   }
@@ -20834,7 +20880,7 @@ function nestedMemberType(owner: string, typeName: string, file: string, declari
  * A type named bare inside a class that nests one of that name (`Handler` in `TeamSheet::Iterate`, the
  * class declaring `TeamSheet::Handler`): the nested class, as the compiler looks in the class first —
  * then in each class around it. Only where nested classes are named by their path (`::`). `scope`: the class around the
- * consumer, or itself, that has the type, where a bare name means it everywhere (`nestedTypesScopeBare`).
+ * consumer, or itself, that has the type.
  */
 function nestedTypeRef(
   ctx: LinkContext,
@@ -20843,7 +20889,7 @@ function nestedTypeRef(
   sourceFile: string,
   /** A declared type: one nested in the source file its plugin already named so where the text means it. */
   declared = true,
-): { typeName: string; typeFile: string; scope?: string } | null {
+): { typeName: string; typeFile: string; scope: string } | null {
   if (!consumer || typeName.includes("::") || !/^[A-Z]/.test(typeName)) return null;
   const bare = !!pluginFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.nestedTypesScopeBare;
   if (bare && !nestedTypeLeaves(ctx).has(typeName)) return null;
@@ -20851,7 +20897,7 @@ function nestedTypeRef(
     const name = `${scope}::${typeName}`;
     if (ctx.classFiles.has(name) && !(declared && !bare && ctx.classAt.has(memberKey(sourceFile, name)))) {
       const typeFile = typeFileFor(ctx, name, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
-      if (typeFile) return bare ? { typeName: name, typeFile, scope } : { typeName: name, typeFile };
+      if (typeFile) return { typeName: name, typeFile, scope };
     }
     const inherited = bare ? inheritedNestedType(ctx, scope, typeName, sourceFile) : undefined;
     if (inherited !== undefined) return inherited && { ...inherited, scope };
@@ -20996,12 +21042,15 @@ function bareNestedConstruction(ctx: LinkContext, analysis: FileAnalysis, source
     const key = classKeyIn(ctx.analysisAt.get(at.file)!.classes, at.part);
     return mkLink(at.file, at.ctor ? `${key}.${at.ctor.name}` : key, at.ctor?.line ?? cls.line, confidence, "constructor");
   };
-  if (shadowedLocally(ctx, analysis, sourceSymbol, name) || findEnclosingCallable(ctx, analysis, sourceSymbol)?.typeParameterNames?.includes(name)) return null;
+  // Most names are neither a local nor a nested type: the two lookups that say so go first.
   const local = functionLocalClass(analysis, name, call.line);
+  const mayNest = nestedTypeLeaves(ctx).has(name);
+  if (!local && !mayNest) return null;
+  if (shadowedLocally(ctx, analysis, sourceSymbol, name) || findEnclosingCallable(ctx, analysis, sourceSymbol)?.typeParameterNames?.includes(name)) return null;
   if (local) return link(local, analysis.filePath, "EXTRACTED");
-  const owner = nestedTypeLeaves(ctx).has(name) ? callerClass(ctx, analysis, sourceSymbol, call.line) : undefined;
+  const owner = mayNest ? callerClass(ctx, analysis, sourceSymbol, call.line) : undefined;
   const nested = owner ? nestedTypeRef(ctx, owner, name, analysis.filePath, false) : null;
-  const cls = nested && !functionNearerThanType(ctx, analysis, owner!, name, call.line, nested.scope ?? owner!) && classInReach(ctx.analysisAt.get(nested.typeFile)!, nested.typeName, analysis.filePath, call.line);
+  const cls = nested && !functionNearerThanType(ctx, analysis, owner!, name, call.line, nested.scope) && classInReach(ctx.analysisAt.get(nested.typeFile)!, nested.typeName, analysis.filePath, call.line);
   return cls ? link(cls, nested.typeFile, "INFERRED") : null;
 }
 
@@ -22058,7 +22107,7 @@ function importedLibraryClass(
     const own = filesOf(exported);
     // Scala reads `import model.Club` relative to the enclosing packages (`package a.b` then `model` is `a.b.model`).
     const enclosing = source.packageName ? source.packageName.split(".") : [];
-    const roots = manifest.importsDeclaredPackages ? [""] : ["", ...enclosing.map((_, k) => `${enclosing.slice(0, k + 1).join(".")}.`)];
+    const roots = manifest.importsRelativeToPackage ? ["", ...enclosing.map((_, k) => `${enclosing.slice(0, k + 1).join(".")}.`)] : [""];
     const declaredIn = (pkg: string, name: string): boolean => {
       const files = filesOf(name);
       return files.some((f) => analysisOf(f)?.packageName === pkg) || files.length >= CLASS_CANDIDATE_CAP && scope.declaredPaths().has(`${pkg}.${name}`);
@@ -22068,7 +22117,7 @@ function importedLibraryClass(
       for (let i = 1; i < segments.length; i++) if (declaredIn(root + segments.slice(0, i).join("."), segments[i]!)) return false;
       // `import a.b.Fixtures.Kickoff` where `Fixtures` is an object no class record names (Scala): the project class
       // `Kickoff` declared in package `a.b` is the one the path leads to.
-      if (!manifest.importsDeclaredPackages) {
+      if (manifest.importsRelativeToPackage) {
         for (let i = 1; i < segments.length - 1; i++) {
           const pkg = root + segments.slice(0, i).join(".");
           if (own.some((f) => analysisOf(f)?.packageName === pkg)) return false;
@@ -22088,15 +22137,15 @@ function importedLibraryClass(
  * `import league.{model => m}` then `import m.Club`).
  */
 function pathsThroughImports(source: FileAnalysis, imp: ImportInfo, path: string): string[] {
-  const out = [path.replace(/^_root_\./, "")];
+  const out = [fromImportRoot(path)];
   // Where an import spells the declared package it is absolute already (Java, Kotlin).
-  if (manifestFor(source.language as Language)?.importsDeclaredPackages) return out;
+  if (!manifestFor(source.language as Language)?.importsRelativeToPackage) return out;
   for (let at = 0; at < out.length && out.length < 8; at++) {
     const dot = out[at]!.indexOf(".");
     const head = dot < 0 ? out[at]! : out[at]!.slice(0, dot);
     for (const other of source.imports) {
       if (other === imp || other.isNamespace || !other.specifiers.includes(head)) continue;
-      const from = other.source.replace(/^_root_\./, "");
+      const from = fromImportRoot(other.source);
       const exported = ownValue(other.aliases, head) ?? head;
       const read = (from === exported || from.endsWith(`.${exported}`) ? from : `${from}.${exported}`) + (dot < 0 ? "" : out[at]!.slice(dot));
       if (!out.includes(read)) out.push(read);
@@ -22485,7 +22534,7 @@ function libraryTypeNamesOf(ctx: LinkContext): LibraryTypeNames {
   // package clause says neither, so a class of an enclosing package is not judged out of sight.
   const mayBeEnclosing = (a: FileAnalysis, name: string): boolean => {
     const manifest = manifestFor(a.language as Language);
-    if (!manifest?.singleTypeImportsShadowPackage || manifest.importsDeclaredPackages) return false;
+    if (!manifest?.importsRelativeToPackage) return false;
     return (ctx.classFiles.get(name) ?? []).some((f) => {
       const pkg = ctx.analysisAt.get(f)?.packageName;
       return !!pkg && !!a.packageName?.startsWith(`${pkg}.`);
@@ -25808,7 +25857,7 @@ function buildReverseReferenceLinks(
 
       if (!targetFile || targetFile === analysis.filePath || !withinImportConfinement(ctx, importSource, analysis.filePath, targetFile)) continue;
       // A single-type import of another package's class is no reference to a project namesake found by file name.
-      if (declaredPackages && importsOtherPackage(ctx, importSource, targetFile, manifest?.importsDeclaredPackages ? null : analysis.packageName)) continue;
+      if (declaredPackages && importsOtherPackage(ctx, importSource, targetFile, manifest?.importsRelativeToPackage ? analysis.packageName : null)) continue;
 
       const targetSymbols = symbolIndex.get(targetFile);
       if (!targetSymbols) continue;

@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
-import { MAX_CLOSURE_NAMES, liveValueFlow, markStores } from "../shared/value-flow-live.js";
+import { MAX_CLOSURE_NAMES, liveValueFlow, markReferenceStores, markStores, paramNodesOf } from "../shared/value-flow-live.js";
 import { phpCallHooks } from "./call-hooks.js";
 
 /**
@@ -572,11 +572,8 @@ export function extractPhpValueFlow(body: Node | null, params: readonly string[]
   if (!body) return undefined;
   const reader = new Reader(params, body, classLists);
   reader.walk(body);
-  const references = new Set((body.parent?.childForFieldName("parameters")?.namedChildren ?? []).flatMap((p) => {
-    const name = p.children.some((c) => c.type === "reference_modifier") ? p.childForFieldName("name")?.text : undefined;
-    return name ? [name.replace(/^\$/, "")] : [];
-  }));
-  const facts = markStores(markStores(liveValueFlow(reader.facts, params, { bindBases: true }), reader.lasting, "kept"), references, "into");
+  const live = markStores(liveValueFlow(reader.facts, params, { bindBases: true }), reader.lasting, "kept");
+  const facts = markReferenceStores(live, () => paramNodesOf(body), (p) => p.children.some((c) => c.type === "reference_modifier"));
   return facts.length > 0 ? facts : undefined;
 }
 

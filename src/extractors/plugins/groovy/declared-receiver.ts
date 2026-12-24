@@ -1,22 +1,13 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
 import { javaLibraryChain, type ChainCall } from "../shared/jdk-types.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
+import { balancedArgs } from "../shared/text-scan.js";
 
 /**
  * States on a call (`CallInfo.receiverDeclared`) that its receiver is a value of the JDK: `job` of
  * `def job = new ProcessBuilder(cmd).start()`. A `def` holds any value and a call is known by its line alone, so it is
  * stated only for a name the method binds this once, in its outermost block, for the calls after that line.
  */
-
-/** The offset past the `)` that ends the list opened before `from`; -1 when `text` does not hold it. */
-function closing(text: string, from: number): number {
-  let depth = 1;
-  for (let i = from; i < text.length; i++) {
-    if (text[i] === "(") depth++;
-    else if (text[i] === ")" && --depth === 0) return i + 1;
-  }
-  return -1;
-}
 
 /** The JDK classes a chain off a construction goes through (`new ProcessBuilder().directory(dir).start()`, as `constructedChain` writes it: no bracket stands in a string). */
 function libraryClasses(from: string): string[] | null {
@@ -27,10 +18,10 @@ function libraryClasses(from: string): string[] | null {
   while (rest) {
     const step = /^\.(\w+)\(/.exec(rest);
     if (!step) return null;
-    const end = closing(rest, step[0].length);
-    if (end < 0) return null;
-    calls.push({ name: step[1]!, args: rest.slice(step[0].length, end - 1).trim() !== "" });
-    rest = rest.slice(end);
+    const list = balancedArgs(rest, step[0].length - 1);
+    if (!list) return null;
+    calls.push({ name: step[1]!, args: list.args.trim() !== "" });
+    rest = rest.slice(list.end);
   }
   return calls.length > 0 ? javaLibraryChain(made[1]!, calls) : null;
 }
@@ -45,9 +36,10 @@ const BOUND_BEFORE = /(?:\.\s*|(?:(?<!-)>|\])[ \t]+|\b(?!(?:return|assert|in|ins
 /** Whether `body` may write a class body at a construction (`new Shift(club) { … }`), whose base may hold a member of any name. */
 function writesClassBody(body: string): boolean {
   for (const m of body.matchAll(/\bnew\s+[\w.]+(?:<[^()]{0,200}>)?\s*\(/g)) {
-    const rest = body.slice(m.index + m[0].length, m.index + m[0].length + 5 * SPAN);
-    const end = closing(rest, 0);
-    if (end < 0 || /^\s*\{/.test(rest.slice(end))) return true;
+    const open = m.index + m[0].length - 1;
+    const rest = body.slice(open, open + 1 + 5 * SPAN);
+    const list = balancedArgs(rest, 0);
+    if (!list || /^\s*\{/.test(rest.slice(list.end))) return true;
   }
   return false;
 }

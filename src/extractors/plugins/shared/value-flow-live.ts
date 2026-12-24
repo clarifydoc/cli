@@ -1,3 +1,4 @@
+import type { Node } from "web-tree-sitter";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 
 /**
@@ -7,21 +8,44 @@ import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
  */
 export const namedType = (kind: string | undefined): string | undefined => (kind?.startsWith("named:") ? kind.slice(6) : undefined);
 
+type Store = Extract<ValueFlowFact, { kind: "seed" | "copy" | "result" }>;
+/** Whether a fact puts a value into a cell. */
+const isStore = (f: ValueFlowFact): f is Store => f.kind === "seed" || f.kind === "copy" || f.kind === "result";
+/** Whether it puts one into a variable, no member or element of it. */
+const storesToName = (f: ValueFlowFact): f is Store => isStore(f) && f.to.member === undefined;
+const namesStored = (facts: readonly ValueFlowFact[]): Set<string> => new Set(facts.flatMap((f) => (storesToName(f) ? [f.to.name] : [])));
+
 /** The facts with every store to a bare name of `names` marked as one that outlives the run (`ValueCell.kept`) or goes into what the name refers to (`into`). */
 export function markStores(facts: ValueFlowFact[], names: ReadonlySet<string>, mark: "kept" | "into"): ValueFlowFact[] {
   if (names.size === 0) return facts;
-  return facts.map((f) => ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined && names.has(f.to.name) ? { ...f, to: { ...f.to, [mark]: true } } : f));
+  return facts.map((f) => (storesToName(f) && names.has(f.to.name) ? { ...f, to: { ...f.to, [mark]: true } } : f));
 }
 
 /** The parameters a function stores to that its signature, matched by `reference(name)`, declares by reference. */
 export function referenceParams(facts: readonly ValueFlowFact[], params: readonly { name: string }[], signature: () => string, reference: (name: string) => RegExp): Set<string> {
-  const stored = new Set<string>();
-  for (const f of facts) if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined) stored.add(f.to.name);
+  const stored = namesStored(facts);
   const asked = params.filter((p) => stored.has(p.name) && /^\w+$/.test(p.name));
   if (asked.length === 0) return new Set();
   const text = signature();
   return new Set(asked.filter((p) => reference(p.name).test(text)).map((p) => p.name));
 }
+
+/**
+ * `markStores` for the stores into what a parameter refers to, where the parser gave the parameters as nodes: `isReference`
+ * says of one whether it is declared by reference. They are read only where the function stores to a variable.
+ */
+export function markReferenceStores(facts: ValueFlowFact[], params: () => readonly Node[], isReference: (param: Node) => boolean): ValueFlowFact[] {
+  const stored = namesStored(facts);
+  if (stored.size === 0) return facts;
+  const references = params().flatMap((p) => {
+    const name = p.childForFieldName("name")?.text.replace(/^\$/, "");
+    return name && stored.has(name) && isReference(p) ? [name] : [];
+  });
+  return markStores(facts, new Set(references), "into");
+}
+
+/** The parameter nodes of the function around `body`. */
+export const paramNodesOf = (body: Node): readonly Node[] => body.parent?.childForFieldName("parameters")?.namedChildren ?? [];
 
 /** The most call statements one closure states: only bounds the output, core counts the project functions among them. */
 export const MAX_CLOSURE_NAMES = 16;
@@ -80,7 +104,7 @@ export function liveValueFlow(facts: readonly ValueFlowFact[], params: readonly 
       read.add(keyOf(f.from));
       if (elementArg(f)) read.add(keyOf(elementOf(f.from)));
     }
-    else if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member !== undefined && RECEIVERS.has(f.to.name)) read.add(keyOf(f.to));
+    else if (isStore(f) && f.to.member !== undefined && RECEIVERS.has(f.to.name)) read.add(keyOf(f.to));
   }
   for (let changed = true; changed;) {
     changed = false;
@@ -93,7 +117,7 @@ export function liveValueFlow(facts: readonly ValueFlowFact[], params: readonly 
   const kept = new Set<ValueFlowFact>();
   const filled = new Set<string>();
   for (const f of facts) {
-    if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && read.has(keyOf(f.to))) {
+    if (isStore(f) && read.has(keyOf(f.to))) {
       kept.add(f);
       filled.add(keyOf(f.to));
     }
@@ -117,7 +141,7 @@ export function liveValueFlow(facts: readonly ValueFlowFact[], params: readonly 
     elementArg(f) && (filled.has(keyOf(elementOf(f.from))) || params.includes(f.from.name)) ? { ...f, elements: true as const } : f);
   if (!options.bindBases) return out;
   const bound = new Set<string>(params);
-  for (const f of out) if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined) bound.add(f.to.name);
+  for (const f of out) if (storesToName(f)) bound.add(f.to.name);
   const binders: ValueFlowFact[] = [];
   const bind = (c: ValueCell, line: number): void => {
     if (c.member === undefined || RECEIVERS.has(c.name) || bound.has(c.name) || c.name.startsWith("%") || options.localName?.(c.name) === false) return;

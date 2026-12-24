@@ -2,7 +2,8 @@ import type { ImportResolveContext } from "../../../types/language-plugin.js";
 import { ancestorDirs } from "../shared/path-utils.js";
 import { join as normalizedJoin } from "./foreign-bindings.js";
 import { includedFile, parseModuleRef } from "./module-refs.js";
-import { crateSrcOf, exactModuleFile, join, selfDirOf } from "./module-resolver.js";
+import { dirOf } from "../shared/reachability-kit.js";
+import { childModuleFile, crateSrcOf, exactModuleFile, join } from "./module-resolver.js";
 
 /**
  * Rust privacy is the module's: a method without `pub` is named by the module its `impl` stands in and by every module
@@ -78,9 +79,7 @@ function moduleTree(ctx: ImportResolveContext): ModuleTree {
     for (const written of ctx.pathReferencesOf?.(file) ?? []) {
       const ref = parseModuleRef(written);
       if (ref?.kind === "mod") {
-        const path = ref.target.split("/");
-        // A crate root outside the usual places and a `#[path]` file hold their children beside themselves.
-        add(tree.parents, exactModuleFile(selfDirOf(file, ctx), path, ctx) ?? exactModuleFile(dirOf(file), path, ctx), file);
+        add(tree.parents, childModuleFile(file, ref.target.split("/"), ctx), file);
       } else if (ref?.kind === "include") add(tree.includers, includedFile(dirOf(file), ref.target, (f) => ctx.files.has(f)), file);
       else if (ref) add(tree.parents, normalizedJoin(dirOf(file), ref.target), file);
     }
@@ -159,4 +158,3 @@ function withIncluders(files: readonly string[], tree: ModuleTree): Set<string> 
   return out;
 }
 
-const dirOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");

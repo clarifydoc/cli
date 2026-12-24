@@ -604,6 +604,23 @@ public class ClubController : ResourceControllerBase<Club> {
     }
   });
 
+  it("reads an import from the root package as the absolute path, in every language", async () => {
+    const scan = await scanFiles({
+      "src/league/Club.java": "package com.example.league;\npublic class Club { public Club copy() { return this; } }\n",
+      "src/league/Kit.kt": "package com.example.league\nclass Kit { fun copy(): Kit = this }\n",
+      "src/desk/Referee.java": "package com.example.desk;\nimport _root_.com.example.league.Club;\nclass Referee { Club take(Club club) { return club.copy(); } }\n",
+      "src/desk/Usher.kt": "package com.example.desk\nimport _root_.com.example.league.Kit\nclass Usher { fun take(kit: Kit) = kit.copy() }\n",
+      "src/desk/Linesman.java": "package com.example.desk;\nimport _root_.org.thirdparty.Club;\nclass Linesman { Club take(Club club) { return club.copy(); } }\n",
+    });
+    try {
+      expect(linksInto(scan, "src/desk/Referee.java", /Club\.java/)).toEqual(["club.copy -> Club.copy"]);
+      expect(linksInto(scan, "src/desk/Usher.kt", /Kit\.kt/)).toEqual(["kit.copy -> Kit.copy"]);
+      expect(linksInto(scan, "src/desk/Linesman.java", /Club\.java/)).toEqual([]);
+    } finally {
+      await scan.done();
+    }
+  });
+
   it("keeps a property constructed through its package, which needs no import (Kotlin)", async () => {
     const scan = await scanFiles({
       "src/league/Club.kt": "package com.example.league\nclass Club { fun kickoff(): Int = 1 }\n",

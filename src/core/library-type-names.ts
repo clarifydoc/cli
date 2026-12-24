@@ -1,7 +1,8 @@
-import type { ClassInfo, FileAnalysis, TypeReference } from "../types/analysis.js";
+import type { FileAnalysis, TypeReference } from "../types/analysis.js";
 import type { ImportIndex } from "./import-index.js";
 import { packageAt } from "./class-evidence.js";
 import { isExternalImportSource } from "./import-index.js";
+import { classesNamed } from "./twin-classes.js";
 import { sameTypeSpace } from "./typed-receivers.js";
 import { declaresSchemaTypes } from "../extractors/registry.js";
 
@@ -59,9 +60,6 @@ function liesAtModule(filePath: string, path: string): boolean {
   return false;
 }
 
-/** One file's declarations of a type name. */
-interface Declared { classes: ClassInfo[]; extensionsOnly: boolean }
-
 /**
  * The project declarations a type reference can mean, asked by the two readers of `typeReferences` that look a name up
  * by themselves (`buildClassGraph`, `aggregateTypeBlast`): none of the namesakes of a class the file takes from a
@@ -83,31 +81,16 @@ interface Declared { classes: ClassInfo[]; extensionsOnly: boolean }
 export function libraryNamesakeFilter(analyses: readonly FileAnalysis[], importIndex: ImportIndex, names?: LibraryTypeNames) {
   const analysisOf = new Map(analyses.map((a) => [a.filePath, a]));
   const isFile = (path: string): boolean => analysisOf.has(path);
-  const declaredIn = new Map<string, Map<string, Declared>>();
-  const declared = (holder: FileAnalysis, name: string): Declared | undefined => {
-    let byName = declaredIn.get(holder.filePath);
-    if (!byName) {
-      declaredIn.set(holder.filePath, (byName = new Map()));
-      for (const cls of holder.classes) {
-        const known = byName.get(cls.name);
-        if (!known) byName.set(cls.name, { classes: [cls], extensionsOnly: !!cls.extension });
-        else {
-          known.classes.push(cls);
-          known.extensionsOnly &&= !!cls.extension;
-        }
-      }
-    }
-    return byName.get(name);
-  };
   /** The path of the known library type `written` names in the file, undefined where its import is none or resolves to a project file. */
   const knownLibraryPath = (file: string, written: string): string | undefined => {
     const [, head, rest] = /^([\w$]+)((?:\.[\w$]+)*)$/.exec(written) ?? [];
     const source = head && importIndex.sourceFor(file, head);
     return source && !importIndex.localFor(file, head) && isExternalImportSource(file, source, isFile) ? source + rest : undefined;
   };
-  const answer = <T>(ref: TypeReference, one: (written: string) => T | undefined): T[] | undefined => {
+  /** What `one` says of each of the names; undefined where it says nothing of one. */
+  const answer = <T>(names: readonly string[], one: (written: string) => T | undefined): T[] | undefined => {
     const out: T[] = [];
-    for (const written of writtenNames(ref)) {
+    for (const written of names) {
       const said = one(written);
       if (said === undefined) return undefined;
       out.push(said);
@@ -118,8 +101,9 @@ export function libraryNamesakeFilter(analyses: readonly FileAnalysis[], importI
     if (candidates.length === 0) return candidates;
     const file = source.filePath;
     const known = names?.get(file);
-    const reasons = known && answer(ref, (written) => known.get(written));
-    const paths = answer(ref, (written) => knownLibraryPath(file, written))?.map((path) => path.replace(PATH_SEPARATOR, "."));
+    const ways = writtenNames(ref);
+    const reasons = known && answer(ways, (written) => known.get(written));
+    const paths = answer(ways, (written) => knownLibraryPath(file, written))?.map((path) => path.replace(PATH_SEPARATOR, "."));
     if (!reasons && !paths) return candidates;
     const target = importIndex.localFor(file, ref.typeName);
     let classRuledOut = false;
@@ -131,15 +115,15 @@ export function libraryNamesakeFilter(analyses: readonly FileAnalysis[], importI
     const kept = candidates.filter((c) => {
       const holder = analysisOf.get(fileOf(c));
       if (!holder) return true;
-      const own = declared(holder, ref.typeName);
+      const own = classesNamed(holder, ref.typeName);
       if (paths) {
-        const packages = own ? own.classes.map((cls) => cls.namespace ?? (packageAt(holder, cls.line) || (holder.declaredNamespace ?? ""))) : [packageAt(holder, undefined)];
+        const packages = own.length > 0 ? own.map((cls) => cls.namespace ?? (packageAt(holder, cls.line) || (holder.declaredNamespace ?? ""))) : [packageAt(holder, undefined)];
         const onPath = packages.some((pkg) => pkg !== "" && paths.some((path) => `${path}.`.startsWith(`${pkg.replace(PATH_SEPARATOR, ".")}.`)));
         if (!onPath && !(inSpace(c) && paths.some((path) => liesAtModule(holder.filePath, path)))) return false;
       }
       if (!reasons || !inSpace(c)) return true;
-      if ((holder.filePath === file || holder.filePath === target) && !own?.extensionsOnly) return true;
-      if (!own && reasons.includes("unseen")) return true;
+      if ((holder.filePath === file || holder.filePath === target) && !(own.length > 0 && own.every((cls) => cls.extension))) return true;
+      if (own.length === 0 && reasons.includes("unseen")) return true;
       classRuledOut = true;
       return false;
     });

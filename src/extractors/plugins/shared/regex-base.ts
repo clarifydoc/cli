@@ -827,10 +827,9 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     if (span.objectBinding) fn.objectBinding = span.objectBinding;
     if (span.noConversion) fn.noConversion = true;
     if (span.testCase) fn.testCase = span.testCase;
-    if (span.valueFlow?.length) fn.valueFlow = span.valueFlow;
+    if (span.valueFlow?.length) fn.valueFlow = spec.referenceParam ? markStores(span.valueFlow, referenceParams(span.valueFlow, fn.params, () => signatureText(lines, span), spec.referenceParam), "into") : span.valueFlow;
     attachRequestAccess(fn, lines, span.line, span.endLine, spec);
     attachLocalTypes(fn, lines, i, inline, span.endLine, spec);
-    if (span.valueFlow?.length) fn.valueFlow = spec.referenceParam ? markStores(span.valueFlow, referenceParams(span.valueFlow, fn.params, () => signatureText(lines, span), spec.referenceParam), "into") : span.valueFlow;
     return fn;
   });
 }

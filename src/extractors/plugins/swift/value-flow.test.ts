@@ -512,3 +512,26 @@ final class Referee {
     expect(flow(analyses)).toContain("Whistle.blow: rule -> Sources/Whistle.swift::FoulRules.strict");
   });
 });
+
+describe("Swift stores through an inout parameter", () => {
+  /** Per function, the variables whose stores are marked as going into what the name refers to. */
+  const stored = async (source: string): Promise<Record<string, string[]>> => {
+    const [analysis] = await analyzeAll({ "Sources/Bench.swift": source });
+    return Object.fromEntries(analysis!.functions.map((f) => [f.name, [...new Set((f.valueFlow ?? []).flatMap((x) => ("to" in x && x.to.into ? [x.to.name] : [])))]]));
+  };
+
+  it("are marked by the name the signature declares inout, a function type's label included", async () => {
+    expect(await stored(`func cheer() {}
+func swap(into slot: inout () -> Void) { slot = cheer }
+func keep(_ slot: @escaping () -> Void) -> () -> Void { var slot = slot; slot = cheer; return slot }
+func trade(_ edit: (_ slot: inout () -> Void) -> Void, _ slot: @escaping () -> Void) -> () -> Void { var slot = slot; slot = cheer; edit(&slot); return slot }
+func lend(_ edit: (_ held: inout () -> Void) -> Void, _ slot: @escaping () -> Void) -> () -> Void { var slot = slot; slot = cheer; edit(&slot); return slot }
+`)).toEqual({ cheer: [], swap: ["slot"], keep: [], trade: ["slot"], lend: [] });
+  });
+
+  it("are left alone for a name that is no plain word", async () => {
+    expect(await stored(`func cheer() {}
+func swap(into größe: inout () -> Void) { größe = cheer }
+`)).toEqual({ cheer: [], swap: [] });
+  });
+});

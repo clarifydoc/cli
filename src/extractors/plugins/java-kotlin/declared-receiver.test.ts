@@ -46,6 +46,9 @@ describe("the package a Java receiver's type is written through", () => {
     expect(await paths(`${GEAR} kit; class Rack { void a() { kit.wash(); } }`)).toEqual([GEAR]);
     expect(await paths(`${GEAR} kit; void a() { new Shelf() { void b() { kit.wash(); } }; }`).then((p) => p.every((x) => x === null))).toBe(true);
     expect(await paths(`${GEAR} kit; void a(int i) { switch (i) { case 1: Kit kit = first(); break; default: kit = first(); kit.wash(); } }`)).toEqual([null]);
+    // An annotation between the `...` and the name is read as a binder too.
+    expect(await paths(`${GEAR} kit; void a(Bag... @kit bags) { kit.wash(); }`)).toEqual([null]);
+    expect(await paths(`${GEAR} kit; void a(Bag... @Worn bags) { kit.wash(); }`)).toEqual([GEAR]);
   });
 });
 

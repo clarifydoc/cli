@@ -765,9 +765,8 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
 
   // ── Static call-site knowledge ───────────────────────────────────────────
   const staticCallees = new Map<string, Set<Callee>>();
-  const staticCalleesByName = new Map<string, Set<Callee>>();
-  /** The call site of the first of those links: the one a repeated call's result is read at. */
-  const firstSites = new Map<string, string>();
+  /** The same by the caller and the call's name, with the site of the first of those links: the one a repeated call's result is read at. */
+  const staticCalleesByName = new Map<string, { site: string; callees: Set<Callee> }>();
   for (const l of host.links) {
     if (l.relation !== "calls" && l.relation !== "instantiates" && l.relation !== "dispatch") continue;
     if (l.navigational) continue;
@@ -783,8 +782,8 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
       // A function's call list holds one row per callee name, so a later call of the same name has no link at its own line.
       const byName = `${l.sourceFile}\0${caller}\0${l.callName}`;
       let named = staticCalleesByName.get(byName);
-      if (!named) { staticCalleesByName.set(byName, (named = new Set())); firstSites.set(byName, key); }
-      named.add(callee);
+      if (!named) staticCalleesByName.set(byName, (named = { site: key, callees: new Set() }));
+      named.callees.add(callee);
     }
   }
 
@@ -1121,11 +1120,11 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     // pick one and this solver does not, so it binds none. Its results are never bound here.
     const [file, symbol, , call] = site.split("\0");
     const named = staticCalleesByName.get(`${file}\0${symbol}\0${call}`);
-    if (named?.size !== 1) continue;
-    for (const callee of named) {
+    if (named?.callees.size !== 1) continue;
+    for (const callee of named.callees) {
       if (overloaded(callee)) continue;
       repeatedUses.push(...args);
-      if (withRepeated) addCallee(site, callee, firstSites.get(`${file}\0${symbol}\0${call}`)!);
+      if (withRepeated) addCallee(site, callee, named.site);
     }
   }
 
@@ -1181,13 +1180,14 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     // What reaches it only if a local's object is older than the run is a guess too.
     const sure = arriving(cell, held);
     const arrived = sure && sure.size < held.size ? arriving(cell, held, true) : sure;
-    const reached = [...held].filter((t) => arrived?.has(t) ?? true).map((t) => targets[t]!).sort((a, b) => Number(a.tied ?? false) - Number(b.tied ?? false));
-    const few = reached.length <= INFERRED_TARGETS || new Set(reached.map((t) => (t.overload ? `${t.file}\0${t.symbol}` : targetKey(t)))).size <= INFERRED_TARGETS;
+    const reached = [...held].filter((t) => arrived?.has(t) ?? true).sort((a, b) => Number(targets[a]!.tied ?? false) - Number(targets[b]!.tied ?? false));
+    const few = reached.length <= INFERRED_TARGETS || new Set(reached.map((t) => (targets[t]!.overload ? `${targets[t]!.file}\0${targets[t]!.symbol}` : t))).size <= INFERRED_TARGETS;
     for (const inv of sites) {
       // Only the link is withheld; the solve above read the site as any other, so no other cell holds more or less for it.
       if (inv.nearer) continue;
       const productionSource = !host.isTest(inv.scope.file);
-      for (const target of reached) {
+      for (const t of reached) {
+        const target = targets[t]!;
         if (productionSource && host.isTest(target.file)) continue;
         // The solver ignores order, so a wrapper written in place that reads a member and then replaces it
         // (`const old = x.f; x.f = () => old()`) would call itself. A named function handing itself on
@@ -1199,7 +1199,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
         out.push({
           sourceFile: inv.scope.file, sourceSymbol: inv.scope.symbol, sourceLine: inv.line, callName: inv.call,
           targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
-          confidence: few && sure?.has(targetIds.get(targetKey(target))!) && !target.tied ? "INFERRED" : "AMBIGUOUS", strategy: "value-flow", relation: "calls", resolvedBy: "text",
+          confidence: few && sure?.has(t) && !target.tied ? "INFERRED" : "AMBIGUOUS", strategy: "value-flow", relation: "calls", resolvedBy: "text",
           ...(target.overload ? { overload: true as const } : {}),
           ...(inv.column !== undefined ? { sourceColumn: inv.column } : {}), ...(target.column !== undefined ? { targetColumn: target.column } : {}),
         });

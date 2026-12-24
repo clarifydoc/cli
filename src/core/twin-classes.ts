@@ -125,7 +125,7 @@ export function countTwinName(analysis: FileAnalysis, cls: ClassInfo): string {
 }
 
 /** The classes of the file called `name`, in its order. */
-function classesNamed(analysis: FileAnalysis, name: string): readonly ClassInfo[] {
+export function classesNamed(analysis: FileAnalysis, name: string): readonly ClassInfo[] {
   const n = nestingOf(analysis);
   if (!n.named) {
     const named = (n.named = new Map<string, ClassInfo[]>());
@@ -354,13 +354,8 @@ export function heldAwayFrom(analysis: FileAnalysis, name: string, file: string,
 
 /** The class `leaf` (`Kit`, or a `Club::Kit` of a method of `Club`) the innermost function around `line` declares in its own body; undefined when none does. */
 export function functionLocalClass(analysis: FileAnalysis, leaf: string, line: number): ClassInfo | undefined {
-  let best: { cls: ClassInfo; holder: FunctionInfo } | undefined;
-  for (const [cls, outer] of nestingOf(analysis).holders) {
-    if (cls.extension || !(outer.line <= line && line <= outer.endLine) || (cls.name !== leaf && !cls.name.endsWith(`::${leaf}`))) continue;
-    const holder = directHolder(analysis, cls);
-    if (holder && (!best || size(holder) < size(best.holder))) best = { cls, holder };
-  }
-  return best?.cls;
+  const held = [...nestingOf(analysis).holders].filter(([cls, outer]) => !cls.extension && outer.line <= line && line <= outer.endLine && (cls.name === leaf || cls.name.endsWith(`::${leaf}`)));
+  return narrowest(held.map(([cls]) => cls), (cls) => directHolder(analysis, cls));
 }
 
 /** The class called `name` that code at `line` of `file` can name: one no function holds, before one held by a function around the line. */

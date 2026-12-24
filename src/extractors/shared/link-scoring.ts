@@ -406,7 +406,15 @@ const PER_FILE = Symbol("per file");
  * lifetime. The same import string ("react", "./utils") recurs across many
  * files and call sites — caching avoids re-running the fallback chain.
  */
-const resolveCache = new WeakMap<Map<string, string>, Map<string, string | null | typeof PER_FILE>>();
+const resolveCache = new WeakMap<Map<string, string>, ResolveCache>();
+
+interface ResolveCache {
+  resolved: Map<string, string | null | typeof PER_FILE>;
+  /** Per importing file, its part of the keys. */
+  importers: Map<string, { stem: string; scope: string; directory: string }>;
+  /** `folderKey` per import source. */
+  spelled: Map<string, string>;
+}
 
 /**
  * Resolve an import source to an actual file path.
@@ -425,29 +433,37 @@ export function resolveTarget(importSource: string, sourceFile: string, filePath
   const child = childModulesCache.get(filePathMap)?.get(sourceFile)?.get(importSource);
   if (child !== undefined && !isExternalPackage(importSource)) return child;
   let cache = resolveCache.get(filePathMap);
-  if (!cache) {
-    cache = new Map();
-    resolveCache.set(filePathMap, cache);
-  }
+  if (!cache) resolveCache.set(filePathMap, (cache = { resolved: new Map(), importers: new Map(), spelled: new Map() }));
+  const { resolved, importers, spelled } = cache;
   // Relative imports resolve against the importer's directory, and bare-name
   // (basename) matches pick by path affinity to the importer and keep to its
   // language family — the key always carries the directory, the extension (which names the family) and
   // the sub-project (two can share a directory, and each file reads its own first).
-  const rest = `\u0000${projectOfCache.get(filePathMap)?.get(sourceFile) ?? ""}\u0000${ownModuleRules(sourceFile) ? "own" : ""}\u0000${importSource}`;
+  let own = importers.get(sourceFile);
+  if (!own) {
+    importers.set(sourceFile, (own = {
+      stem: folderKey(stemOf(sourceFile)),
+      scope: `\u0000${projectOfCache.get(filePathMap)?.get(sourceFile) ?? ""}\u0000${ownModuleRules(sourceFile) ? "own" : ""}\u0000`,
+      directory: `${posix.dirname(sourceFile)}\u0000${posix.extname(sourceFile)}`,
+    }));
+  }
+  let spelling = spelled.get(importSource);
+  if (spelling === undefined) spelled.set(importSource, (spelling = folderKey(importSource)));
+  const { stem, scope, directory } = own;
   // No directory key equals this one: a leading NUL is no path.
-  const fileKey = `\u0000${sourceFile}${rest}`;
-  const mayNameItself = folderKey(importSource).endsWith(folderKey(stemOf(sourceFile)));
-  const sharedKey = mayNameItself ? fileKey : `${posix.dirname(sourceFile)}\u0000${posix.extname(sourceFile)}${rest}`;
-  let cached = cache.get(sharedKey);
-  if (cached === PER_FILE) cached = cache.get(fileKey);
+  const fileKey = (): string => `\u0000${sourceFile}${scope}${importSource}`;
+  const mayNameItself = spelling.endsWith(stem);
+  const sharedKey = mayNameItself ? fileKey() : `${directory}${scope}${importSource}`;
+  let cached = resolved.get(sharedKey);
+  if (cached === PER_FILE) cached = resolved.get(fileKey());
   if (cached !== undefined && cached !== PER_FILE) return cached;
 
   const importer: Importer = { file: sourceFile, mayNameItself, nameDecided: false };
   const result = resolveTargetUncached(importSource, importer, filePathMap);
   if (importer.nameDecided) {
-    cache.set(sharedKey, PER_FILE);
-    cache.set(fileKey, result);
-  } else cache.set(sharedKey, result);
+    resolved.set(sharedKey, PER_FILE);
+    resolved.set(fileKey(), result);
+  } else resolved.set(sharedKey, result);
   return result;
 }
 
@@ -724,8 +740,7 @@ function uniqueOf(candidates: Iterable<string>, test: (file: string) => boolean)
  */
 function uniquePathEnding(name: string, filePathMap: Map<string, string>): string | null | undefined {
   const lower = name.toLowerCase();
-  const base = lower.slice(lower.lastIndexOf("/") + 1).replace(requireRegistered(stripSourceExtensionReSlot), "");
-  return uniqueOf(getBasenameCandidates(filePathMap).get(base) ?? [], (file) => {
+  return uniqueOf(getBasenameCandidates(filePathMap).get(stemOf(lower)) ?? [], (file) => {
     const path = file.toLowerCase();
     return path === lower || path.endsWith(`/${lower}`);
   });
@@ -749,10 +764,7 @@ function getBasenameCandidates(filePathMap: Map<string, string>): Map<string, st
     idx = new Map();
     for (const [key, value] of filePathMap) {
       if (key !== value) continue; // identity entries enumerate each file once
-      const base = value
-        .slice(value.lastIndexOf("/") + 1)
-        .replace(requireRegistered(stripSourceExtensionReSlot), "")
-        .toLowerCase();
+      const base = stemOf(value).toLowerCase();
       const list = idx.get(base);
       if (list) list.push(value);
       else idx.set(base, [value]);

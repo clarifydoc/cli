@@ -405,13 +405,13 @@ interface LambdaName {
   part?: true;
 }
 
-type Place = [row: number, column: number];
+export type Place = [row: number, column: number];
 const notAfter = (a: Place, b: Place): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
 const startOf = (n: Node): Place => [n.startPosition.row, n.startPosition.column];
 const endOf = (n: Node): Place => [n.endPosition.row, n.endPosition.column];
 
 /** Where a binding of a name holds. The extents of one name nest or are apart. */
-interface Extent {
+export interface Extent {
   from: Place;
   to: Place;
   /** The next extent of the name around this one. */
@@ -427,8 +427,15 @@ function addExtent<E extends Extent>(extents: Map<string, E[]>, name: string, ex
   list.push(extent);
 }
 
+/** The nearest of `extent` and those around it that has not ended at a place it begins before. */
+export function openAt<E extends Extent>(extent: E | undefined, at: Place): E | undefined {
+  let open: Extent | undefined = extent;
+  while (open && !notAfter(at, open.to)) open = open.outer;
+  return open as E | undefined;
+}
+
 /** The innermost extent of `name` around a place. */
-function extentAt<E extends Extent>(extents: ReadonlyMap<string, E[]>, name: string, at: Place): E | undefined {
+export function extentAt<E extends Extent>(extents: ReadonlyMap<string, E[]>, name: string, at: Place): E | undefined {
   const list = extents.get(name);
   if (!list) return undefined;
   let low = 0;
@@ -437,9 +444,7 @@ function extentAt<E extends Extent>(extents: ReadonlyMap<string, E[]>, name: str
     if (notAfter(list[mid]!.from, at)) low = mid + 1;
     else high = mid;
   }
-  let found: Extent | undefined = list[low - 1];
-  while (found && !notAfter(at, found.to)) found = found.outer;
-  return found as E | undefined;
+  return openAt(list[low - 1], at);
 }
 
 export interface ElementFacts {
@@ -1456,12 +1461,8 @@ export function jvmElementFacts(
     const handed = argumentAt(name, call);
     return handed && passedFields.has(name) ? {} : handed;
   };
-  let testsSorted = false;
-  const testsOf = (name: string): readonly TypeTest[] | undefined => {
-    if (!testsSorted) for (const tests of ownTests.values()) tests.sort((a, b) => a.from[0] - b.from[0] || a.from[1] - b.from[1]);
-    testsSorted = true;
-    return ownTests.get(name);
-  };
+  for (const tests of ownTests.values()) tests.sort((a, b) => a.from[0] - b.from[0] || a.from[1] - b.from[1]);
+  const testsOf = (name: string): readonly TypeTest[] | undefined => ownTests.get(name);
   const handedOf = (call: CallInfo): NonNullable<CallInfo["handed"]> | null => (call.argCount === undefined ? references.get(`${call.line}:${call.column}`) ?? null : null);
   return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, headOf, ...(lambdaScopes.size > 0 ? { argumentOf } : {}), ...(ownTests.size > 0 ? { testsOf } : {}), ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
 }

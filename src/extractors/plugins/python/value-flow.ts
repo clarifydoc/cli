@@ -29,6 +29,7 @@ import { memberNamedByGetattr } from "./call-hooks.js";
 import { PY_BUILTIN_CALLS } from "./di.js";
 import { isStandardModule } from "./standard-library.js";
 import { pythonManifest } from "./manifest.js";
+import { positionalArgs } from "./route-arguments.js";
 import { codeText } from "../../shared/node-helpers.js";
 
 type Fact = ValueFlowFact;
@@ -604,7 +605,7 @@ export function pythonValueFlow(body: Node, scope: FlowScope): Fact[] {
       const method = callee.childForFieldName("attribute")!.text;
       if (ADDERS.has(method) || method === "extend" || method === "update") {
         const container = cellOf(callee.childForFieldName("object"));
-        const added = args.namedChildren.filter((a) => a.type !== "keyword_argument" && a.type !== "comment");
+        const added = positionalArgs(args);
         const last = method === "insert" ? added[added.length - 1] : added[0];
         if (container && last) valueInto(last, intoContainer(container), line);
       }

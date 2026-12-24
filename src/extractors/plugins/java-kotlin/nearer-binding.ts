@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
 import { declaredBefore, nearerBinder, receiverHead, type BinderRules } from "../../shared/nearer-binder.js";
+import { javaDeclarationAt, javaDeclaredNames } from "./java-scopes.js";
 import { classOf, javaVariables, jvmRules, kotlinVariables } from "./element-types.js";
 import { extractLocalTypes, kotlinTypeChild } from "./functions-classes.js";
 
@@ -33,21 +34,11 @@ const statedOf = (variables: ReadonlyArray<[name: string | undefined, type: stri
   return own ? statedType(own[1]) : null;
 };
 
-/** What the parameter `name` of a function, a method or a lambda is written as; null where none of them has the name. */
+/** What the parameter `name` of a Kotlin function or lambda is written as; null where none of them has the name. */
 function parameterStated(list: Node | null | undefined, name: string): NearerReceiver | null {
   if (!list) return null;
-  if (list.type === "identifier") return list.text === name ? {} : null;
   for (const p of list.namedChildren) {
     switch (p.type) {
-      case "identifier":
-        if (p.text === name) return {};
-        break;
-      case "formal_parameter":
-        if (p.childForFieldName("name")?.text === name) return statedType(p.childForFieldName("type")?.text);
-        break;
-      case "spread_parameter":
-        if (p.namedChildren.find((c) => c.type === "variable_declarator")?.childForFieldName("name")?.text === name) return {};
-        break;
       case "parameter":
       case "variable_declaration":
         if (nameIn(p) === name) return statedType(kotlinTypeChild(p)?.text);
@@ -120,77 +111,67 @@ function declarationStated(declaration: Node, name: string, language: JkLang): N
   return { from: nearer ? nearer.type + fact.from.slice(head.length) : fact.from, ...(fact.member ? { member: true as const } : {}), ...(fact.argTypes ? { argTypes: fact.argTypes } : {}) };
 }
 
-/** The names a statement or member declares for what stands after it; a Kotlin `val club = club ?: return` declares nothing new. */
-function declaredNames(child: Node): string[] {
-  switch (child.type) {
-    case "property_declaration": {
-      const names = kotlinVariables(child).flatMap(([n]) => (n ? [n] : []));
-      return names.length === 1 && keepsType(initializerOf(child), names[0]!) ? [] : names;
-    }
-    case "local_variable_declaration":
-    case "field_declaration":
-      return javaVariables(child).flatMap(([n]) => (n ? [n] : []));
-  }
-  return [];
+/** The names a Kotlin statement or member declares for what stands after it; `val club = club ?: return` declares nothing new. */
+function kotlinDeclaredNames(child: Node): string[] {
+  if (child.type !== "property_declaration") return [];
+  const names = kotlinVariables(child).flatMap(([n]) => (n ? [n] : []));
+  return names.length === 1 && keepsType(initializerOf(child), names[0]!) ? [] : names;
 }
 
-function bindingAt(scope: Node, from: Node, name: string, language: JkLang): NearerReceiver | null {
+/** What the member `name` of the class body around `from` states; null where `from` is that member, or none has the name. */
+function memberAt(body: Node, from: Node, name: string, language: JkLang): NearerReceiver | null {
+  const member = declaredBefore(body, null, name, language === "java" ? javaDeclaredNames : kotlinDeclaredNames);
+  return member && member.id !== from.id ? declarationStated(member, name, language) : null;
+}
+
+function javaBindingAt(scope: Node, from: Node, name: string): NearerReceiver | null {
+  if (scope.type === "class_body") return memberAt(scope, from, name, "java");
+  const declaration = javaDeclarationAt(scope, from, name);
+  if (!declaration) return null;
+  switch (declaration.type) {
+    case "identifier":
+    case "spread_parameter":
+      return {};
+    case "catch_formal_parameter":
+      return statedType(declaration.namedChildren.find((c) => c.type === "catch_type")?.text);
+    case "local_variable_declaration":
+      return scope.type === "for_statement" ? statedOf(javaVariables(declaration), name) : declarationStated(declaration, name, "java");
+  }
+  return statedType(declaration.childForFieldName("type")?.text);
+}
+
+function kotlinBindingAt(scope: Node, from: Node, name: string): NearerReceiver | null {
   switch (scope.type) {
     case "lambda_literal": {
       const list = scope.namedChildren.find((c) => c.type === "lambda_parameters");
       return list ? parameterStated(list, name) : name === "it" && handsIt(scope) ? {} : null;
     }
-    case "lambda_expression":
-    case "method_declaration":
-    case "constructor_declaration":
-      return parameterStated(scope.childForFieldName("parameters"), name);
     case "function_declaration":
     case "anonymous_function":
     case "secondary_constructor":
       return parameterStated(scope.namedChildren.find((c) => c.type === "function_value_parameters"), name);
-    case "for_statement": {
-      if (language === "java") {
-        const init = scope.childForFieldName("init");
-        return init?.type === "local_variable_declaration" && init.id !== from.id ? statedOf(javaVariables(init), name) : null;
-      }
+    case "for_statement":
       return from.type === "control_structure_body" ? statedOf(kotlinVariables(scope), name) : null;
-    }
-    case "enhanced_for_statement":
-      return from.id === scope.childForFieldName("body")?.id && scope.childForFieldName("name")?.text === name ? statedType(scope.childForFieldName("type")?.text) : null;
     case "catch_block":
       return nameIn(scope) === name ? statedType(scope.namedChildren.find((c) => c.type === "user_type")?.text) : null;
-    case "catch_clause": {
-      const caught = scope.namedChildren.find((c) => c.type === "catch_formal_parameter");
-      return caught?.childForFieldName("name")?.text === name ? statedType(caught.namedChildren.find((c) => c.type === "catch_type")?.text) : null;
-    }
-    case "try_with_resources_statement": {
-      const resource = from.id === scope.childForFieldName("body")?.id
-        ? scope.childForFieldName("resources")?.namedChildren.find((r) => r.childForFieldName("name")?.text === name) : null;
-      return resource ? statedType(resource.childForFieldName("type")?.text) : null;
-    }
     case "when_expression": {
       const subject = scope.namedChildren.find((c) => c.type === "when_subject");
       const variable = subject?.id === from.id ? null : subject?.namedChildren.find((c) => c.type === "variable_declaration");
       return variable && nameIn(variable) === name && !keepsType(subject!.namedChildren[subject!.namedChildCount - 1], name) ? statedType(kotlinTypeChild(variable)?.text) : null;
     }
-    case "class_body": {
-      const member = declaredBefore(scope, null, name, declaredNames);
-      return member && member.id !== from.id ? declarationStated(member, name, language) : null;
-    }
-    case "statements":
-    case "block":
-    case "constructor_body":
-    case "switch_block_statement_group": {
-      const declaration = declaredBefore(scope, from, name, declaredNames);
-      return declaration ? declarationStated(declaration, name, language) : null;
+    case "class_body":
+      return memberAt(scope, from, name, "kotlin");
+    case "statements": {
+      const declaration = declaredBefore(scope, from, name, kotlinDeclaredNames);
+      return declaration ? declarationStated(declaration, name, "kotlin") : null;
     }
   }
   return null;
 }
 
 const RULES: Record<JkLang, BinderRules<NearerReceiver>> = {
-  java: { functions: FUNCTIONS, bindingAt: (scope, from, name) => bindingAt(scope, from, name, "java") },
-  kotlin: { functions: FUNCTIONS, bindingAt: (scope, from, name) => bindingAt(scope, from, name, "kotlin") },
+  java: { functions: FUNCTIONS, bindingAt: javaBindingAt },
+  kotlin: { functions: FUNCTIONS, bindingAt: kotlinBindingAt },
 };
 const rulesOf = (language: JkLang): BinderRules<NearerReceiver> => RULES[language];
 

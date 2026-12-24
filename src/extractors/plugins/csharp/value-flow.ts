@@ -4,7 +4,7 @@ import { csharpCallHooks } from "./call-hooks.js";
 import { argumentsOf, unwrapExpression } from "./local-types.js";
 import { heldCallSite } from "../../shared/call-graph.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
-import { markStores } from "../shared/value-flow-live.js";
+import { markReferenceStores, paramNodesOf } from "../shared/value-flow-live.js";
 
 /**
  * Value-flow facts of a C# member (`FunctionInfo.valueFlow`): how a function value — a method group, a delegate
@@ -334,12 +334,8 @@ export function csharpValueFlow(
 ): ValueFlowFact[] {
   if (!body) return [];
   // `: this(a, 1)` / `: base(a)` runs another constructor: its arguments are those of the call row `chain.call` names.
-  const references = new Set((body.parent?.childForFieldName("parameters")?.namedChildren ?? []).flatMap((p) => {
-    const name = p.children.some((c) => c.text === "ref" || c.text === "out") ? p.childForFieldName("name")?.text : undefined;
-    return name ? [name] : [];
-  }));
   const facts = statementsFlow(chain ? [body, chain.node] : [body], chain ? `${chain.node.text} ${body.text}` : body.text, params, returnType, ctx, chain?.call, calls);
-  return markStores(facts, references, "into");
+  return markReferenceStores(facts, () => paramNodesOf(body), (p) => p.children.some((c) => c.text === "ref" || c.text === "out"));
 }
 
 /**

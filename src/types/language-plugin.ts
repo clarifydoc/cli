@@ -2066,6 +2066,11 @@ export interface LanguagePluginManifest {
    */
   singleTypeImportsShadowPackage?: boolean;
   /**
+   * An import is read relative to the packages around the file and through the file's other imports, as a type named in it is
+   * (Scala: under `package com.example`, `import league.Club` may be `com.example.league.Club`).
+   */
+  importsRelativeToPackage?: boolean;
+  /**
    * A type an import lists binds that name in the file over a project type of the same name (Rust `use
    * stadium::HttpClient;`): where the import leads to a library, the name links no project type. Implied by
    * `importsBindNames`; not for a language whose import binds the module's own name only (Swift, Go). Read through

@@ -1,6 +1,7 @@
 import { posix } from "path";
 import type { ImportInfo } from "../../../types/analysis.js";
 import type { ImportResolveContext } from "../../../types/language-plugin.js";
+import { dirOf } from "../shared/reachability-kit.js";
 
 /**
  * Where a Rust `use` path's module lives, so a call to an imported function
@@ -44,7 +45,7 @@ export function resolveRustImport(importingFile: string, source: string, specifi
     const file = parts.join("/");
     if (!ctx.files.has(file)) return null;
     const below = at < 0 ? [] : source.slice(at + 2).replace(/\./g, "::").split("::").filter((s) => s && s !== "*");
-    const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+    const dir = dirOf(file);
     // The longest run of segments that is a module file (the rest names an item); none is the file itself.
     for (let k = below.length; k >= 1; k--) {
       if (exactModuleFile(dir, below.slice(0, k), ctx)) return finishModulePath(dir, below.slice(0, k), specifier, ctx, depth);
@@ -68,19 +69,18 @@ export function resolveRustImport(importingFile: string, source: string, specifi
     if (!ctx.files.has(join(base, `${segs[0]}.rs`)) && !ctx.files.has(join(base, `${segs[0]}/mod.rs`))) {
       // A file loaded by `#[path]` holds its children as a `mod.rs` does: the `mod inner;` it declares itself,
       // which no `foo/inner.rs` answers, is `inner.rs` beside it.
-      const beside = importingFile.includes("/") ? importingFile.slice(0, importingFile.lastIndexOf("/")) : "";
+      const beside = dirOf(importingFile);
       const declared = ctx.namedImportOf?.(importingFile, segs[0]!)?.source === "self";
       if (!declared || (!ctx.files.has(join(beside, `${segs[0]}.rs`)) && !ctx.files.has(join(beside, `${segs[0]}/mod.rs`)))) return null;
       base = beside;
     }
   }
   // `super::super::x`: each `super` one module — one directory — up.
-  const up = (d: string) => (d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "");
   let below = "";
   let dir = base;
   const climb = (): void => {
     below = lastSegment(dir);
-    dir = up(dir);
+    dir = dirOf(dir);
   };
   if (segs[0] === "super") climb();
   let path = rest;
@@ -186,19 +186,19 @@ const lastSegment = (dir: string): string => dir.slice(dir.lastIndexOf("/") + 1)
  * `use crate::support::auth` name `tests/support/...`, never another crate's file.
  */
 export function crateSrcOf(file: string, ctx: Pick<ImportResolveContext, "files">): string | null {
-  let dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+  let dir = dirOf(file);
   let target: string | undefined;
   for (;;) {
     if (target === undefined && TARGET_DIRS.has(lastSegment(dir))) target = dir;
     if (ctx.files.has(join(dir, "lib.rs")) || ctx.files.has(join(dir, "main.rs"))) return target !== undefined && lastSegment(dir) !== "src" ? target : dir;
     if (dir === "") return target ?? null;
-    dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+    dir = dirOf(dir);
   }
 }
 
 /** The directory a file's own child modules live in: `a/b.rs` → `a/b`, `a/mod.rs` / `lib.rs` → `a`. */
 export function selfDirOf(file: string, ctx: Pick<ImportResolveContext, "files">): string {
-  const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+  const dir = dirOf(file);
   const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.rs$/, "");
   // A crate root under `tests/` (`tests/kit.rs`): its child modules sit beside it, as a `main.rs`'s do.
   if (TARGET_DIRS.has(lastSegment(dir)) && crateSrcOf(file, ctx) === dir) return dir;
@@ -272,19 +272,23 @@ export function exactModuleFile(dir: string, path: string[], ctx: Pick<ImportRes
 }
 
 /**
- * The modules a file declares with `mod x;`, name → file: below the file (`home.rs` → `home/x.rs`), else beside it,
- * where a crate root of any name (`src/bin/kit.rs`) and a file loaded by `#[path]` hold theirs. `#[path = "…"] mod x;`
- * names the file itself.
+ * The file of the module `path` a file declares (`mod x;`): below it (`home.rs` → `home/x.rs`), else beside it, where a crate
+ * root of any name (`src/bin/kit.rs`) and a file loaded by `#[path]` hold theirs.
  */
+export function childModuleFile(file: string, path: string[], ctx: Pick<ImportResolveContext, "files">): string | null {
+  return exactModuleFile(selfDirOf(file, ctx), path, ctx) ?? exactModuleFile(dirOf(file), path, ctx);
+}
+
+/** The modules a file declares with `mod x;`, name → file (`childModuleFile`); `#[path = "…"] mod x;` names the file itself. */
 export function rustChildModules(importingFile: string, imports: readonly ImportInfo[], files: ReadonlySet<string>): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   const ctx = { files };
-  const beside = importingFile.includes("/") ? importingFile.slice(0, importingFile.lastIndexOf("/")) : "";
+  const beside = dirOf(importingFile);
   for (const imp of imports) {
     const loaded = imp.source.startsWith("./") || imp.source.startsWith("../") ? posix.normalize(join(beside, imp.source)) : null;
     if (!loaded && imp.source !== "self") continue;
     for (const name of imp.specifiers) {
-      const file = loaded ? (files.has(loaded) ? loaded : null) : exactModuleFile(selfDirOf(importingFile, ctx), [name], ctx) ?? exactModuleFile(beside, [name], ctx);
+      const file = loaded ? (files.has(loaded) ? loaded : null) : childModuleFile(importingFile, [name], ctx);
       if (file && file !== importingFile && !out.has(name)) out.set(name, file);
     }
   }
