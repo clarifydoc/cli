@@ -66,7 +66,7 @@ import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, declaredOfCast, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesDiffer, functionAritiesMatch, isTemporaryKind, isValueKey, isValueKind, NUMERIC_KIND, passingOf, pointerParts, possibleOverloads, rankingOf, type Passing, type Ranking, type TypeHierarchy, type ValueForm } from "./overload-args.js";
+import { argFit, BRACED_LIST, declaredOfCast, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesDiffer, functionAritiesMatch, isTemporaryKind, isTypeArgumentKind, isValueKey, isValueKind, NUMERIC_KIND, passingOf, pointerParts, possibleOverloads, rankingOf, type Passing, type Ranking, type TypeHierarchy, type ValueForm } from "./overload-args.js";
 import { aliasedThrough, bindingRank, bindsBetter, settleValue, type BoundValue } from "./value-binding.js";
 import { markOverloadLink, markTwinCaller, normalizedCallName, symbolLinkKey } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
@@ -2899,6 +2899,45 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const refused = known.answers.get(asked);
     return refused === false && !writtenOut ? undefined : refused;
   };
+  let classParameterNames: Map<string, Set<string>> | undefined;
+  const parametersInSight = new Map<string, Map<FunctionInfo, ReadonlySet<string>>>();
+  const NO_NAMES: ReadonlySet<string> = new Set();
+  /** Per function of a file that sees any: the type parameters of itself, of what holds it, and of its classes with the supertypes of those. The file is read once, in line order. */
+  const readParametersInSight = (file: string): Map<FunctionInfo, ReadonlySet<string>> => {
+    const inSight = new Map<FunctionInfo, ReadonlySet<string>>();
+    const a = analysisAt.get(file);
+    if (!a) return inSight;
+    if (!classParameterNames) {
+      classParameterNames = new Map();
+      for (const other of analyses) for (const c of other.classes) for (const n of c.typeParameterNames ?? c.typeParameters ?? []) (classParameterNames.get(c.name) ?? classParameterNames.set(c.name, new Set()).get(c.name)!).add(n);
+    }
+    const ofClass = new Map<string, readonly string[]>();
+    const classNames = (name: string): readonly string[] => {
+      let names = ofClass.get(name);
+      if (!names) ofClass.set(name, (names = [...new Set([name, ...(typesOf().ancestors(name)?.names ?? [])])].flatMap((type) => [...(classParameterNames!.get(type) ?? [])])));
+      return names;
+    };
+    const fns = [...new Set([...a.functions, ...a.classes.flatMap((c) => c.methods)])].sort((x, y) => x.line - y.line);
+    const scopes = [
+      ...fns.flatMap((fn) => (fn.typeParameterNames?.length ? [{ line: fn.line, endLine: fn.endLine, names: fn.typeParameterNames }] : [])),
+      ...a.classes.flatMap((c) => (classNames(c.name).length ? [{ line: c.line, endLine: c.endLine, names: classNames(c.name) }] : [])),
+    ].sort((x, y) => x.line - y.line);
+    let open: typeof scopes = [];
+    let next = 0;
+    for (const fn of fns) {
+      if (open.some((x) => x.endLine < fn.line)) open = open.filter((x) => x.endLine >= fn.line);
+      for (; next < scopes.length && scopes[next]!.line <= fn.line; next++) if (scopes[next]!.endLine >= fn.line) open.push(scopes[next]!);
+      const names = open.flatMap((x) => (x.endLine >= fn.endLine ? x.names : []));
+      if (names.length > 0) inSight.set(fn, new Set(names));
+    }
+    return inSight;
+  };
+  /** The type parameters in sight of the call: those of its caller, of what holds it and of its class and the supertypes of that. */
+  const typeParametersAt = (site: Site): ReadonlySet<string> => {
+    let known = parametersInSight.get(site.file);
+    if (!known) parametersInSight.set(site.file, (known = readParametersInSight(site.file)));
+    return known.get(site.fn) ?? NO_NAMES;
+  };
   let aliasesOf: { names: Set<string>; members: Set<string> } | undefined;
   /** The names an alias of the project declares, a type's own included: each may stand for another type than a class of the name. `members`: `Owner::Alias`. */
   const projectAliases = (): { names: Set<string>; members: Set<string> } => {
@@ -2920,6 +2959,58 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(isTypePart(c) ? [] : [c.name.split(/\.|::/).pop()!]),
     ]),
   ]));
+  let declarations: Map<string, Array<{ at: FileAnalysis; private: boolean }>> | undefined;
+  /**
+   * Whether a type of `path` (`Club::Kit`) is declared where the caller's code can mean it: in its file, else in its language
+   * family, not private to a file of its own, and either in its sub-project and visible to it or in a package it imports by
+   * name. The same name declared anywhere else says nothing of the type the caller writes.
+   */
+  const declaredFor = (site: Site, path: string): boolean => {
+    if (!declarations) {
+      declarations = new Map();
+      for (const a of analyses) for (const c of a.classes) {
+        if (isTypePart(c)) continue;
+        const key = c.name.replaceAll(".", "::");
+        const held = { at: a, private: hasMarker(c, "private") };
+        const list = declarations.get(key);
+        if (list) list.push(held);
+        else declarations.set(key, [held]);
+      }
+    }
+    const caller = analysisAt.get(site.file);
+    const inSight = (at: FileAnalysis): boolean => !!caller && familyOf(at.language, at.filePath) === familyOf(caller.language, caller.filePath)
+      && (at.projectId === caller.projectId ? !ctx || partVisible(ctx, caller, at.filePath) : !!ctx && packageScopeOf(caller, ctx).has(at.filePath));
+    return (declarations.get(path) ?? []).some((d) => d.at.filePath === site.file || (!d.private && inSight(d.at)));
+  };
+  /** Whether a type the call passes as a value (`isTypeArgumentKind`) is surely none the overload's parameter takes, as the overload's language says. */
+  const refusesTypeArgument = (o: Overload, site: Site, group: readonly Overload[], link: SymbolLink): boolean => {
+    const calls = callsOf(o.file);
+    if (!calls?.refusesArgument || !site.call.argKinds?.some(isTypeArgumentKind)) return false;
+    const named = labelsOf(site, group, link);
+    const params = named.bound && named.positional !== undefined ? filledParams(o, named, calls.isFunctionType) : null;
+    if (!params) return false;
+    const aliases = projectAliases();
+    // A type nested in what holds the call is written by its short name there, whatever an alias of another type is called.
+    const nested = (path: string): boolean => {
+      for (let within = site.cls?.name.replaceAll(".", "::") ?? ""; within; within = within.slice(0, Math.max(within.lastIndexOf("::"), 0))) {
+        if (aliases.members.has(`${within}::${path}`)) return false;
+        if (declaredFor(site, `${within}::${path}`)) return true;
+      }
+      return false;
+    };
+    const inSight = typeParametersAt(site);
+    const declared = (name: string): boolean => nested(name.replaceAll(".", "::")) || declaredFor(site, name.replaceAll(".", "::"));
+    const namesIn = (type: string): string[] => type.match(/\w+/g) ?? [];
+    // Asked per call and overload: only the names the two types write. One the parameter writes may be a type nested where the overload stands.
+    const openIn = (kind: string, type: string): Set<string> => new Set([
+      ...[...namesIn(kind), ...namesIn(type)].filter((n) => (aliases.names.has(n) && !nested(n)) || inSight.has(n) || o.typeParameters?.has(n)),
+      ...namesIn(type).filter((n) => projectTypeNames().has(n) && !declared(n)),
+    ]);
+    return site.call.argKinds.some((kind, i) => {
+      const type = isTypeArgumentKind(kind) ? params[i]?.type : undefined;
+      return !!type && calls.refusesArgument!(kind, type, openIn(kind, type), declared) === true;
+    });
+  };
   /**
    * `family` without the overloads a closure of no parameters (`{ }`) fills only by a type parameter standing for `Void`
    * (`(T) -> Void`), where another one of the same other parameters takes such a closure as written and the language calls
@@ -3732,6 +3823,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
             if (boxing?.unsure.get(o)?.has(a)) return null;
             const key = keyFor(o, p, kinds[a], typeKey, p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type);
             if (key === null) return null;
+            // `Club.self` where the caller's own type parameter is named `Club` is no `Club.Type`.
+            if (kinds[a] === key && isTypeArgumentKind(key) && key.match(/\w+/g)!.some((name) => typeParametersAt(site).has(name) && !o.typeParameters?.has(name))) return null;
             // `queue<friendly>` argument, `queue<OtherMatch>` parameter: one class template under other arguments, which the
             // parameter's own type parameters may stand for. Unknown, never a misfit.
             // A parameter naming the class bare (`const Box&`, the injected name inside `Box<T>`) takes `Box<Club>` the same way.
@@ -4554,10 +4647,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         }
       }
     }
-    // A property whose value takes no call (`var name: String`) is no candidate: a namesake that does, the supertype's method, else none.
-    if (list?.some((o) => o.property) && link.strategy !== "value-flow" && callsOf(link.targetFile)?.resultApplication) {
-      const sites = sitesOfLink(link);
-      const taking = sites.length > 0 ? list.filter((o) => !o.property || sites.some((x) => propertyTakesCall(o, x))) : list;
+    // A property whose value takes no call (`var name: String`) is no candidate, nor an overload whose language refuses it a type
+    // the call passes (`String.self` for `Array<Any>.Type`): a namesake that takes the call, the supertype's method, else none.
+    const hooks = list && link.strategy !== "value-flow" ? callsOf(link.targetFile) : undefined;
+    const properties = !!hooks?.resultApplication && list!.some((o) => o.property);
+    const sites = properties || hooks?.refusesArgument ? sitesOfLink(link) : [];
+    if (list && sites.length > 0 && (properties || sites.some((x) => x.call.argKinds?.some(isTypeArgumentKind)))) {
+      const group = list;
+      const takes = (o: Overload, x: Site): boolean => (!properties || !o.property || propertyTakesCall(o, x)) && !refusesTypeArgument(o, x, group, link);
+      const taking = list.filter((o) => sites.some((x) => takes(o, x)));
       if (taking.length === 0) {
         refuse(link, sites, { noProperty: true });
         return;

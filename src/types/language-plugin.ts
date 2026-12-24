@@ -1695,8 +1695,10 @@ export interface CallExtractionHooks {
    * (`importsBindOverOwnFunctions`), and by the overload pass for `null` (one a value-keyed parameter does not refuse, Java
    * `Integer`, C# `int?`, both keyed `int`, stays possible there) and for a closure (`->N`, `openNames` the
    * type parameters of the overload's function and class and the project's aliases of a tuple: Swift's `{ a, b in … }` fills a `((Club, Int)) -> Void`).
+   * Also for a type passed as a value (`X.Type`, Swift's `String.self`), where `openNames` holds the type parameters in
+   * sight of the call and of the overload and the project's aliases too, and `declared` says whether the project declares a type.
    */
-  refusesArgument?(kind: string, paramType: string, openNames?: ReadonlySet<string>): boolean | undefined;
+  refusesArgument?(kind: string, paramType: string, openNames?: ReadonlySet<string>, declared?: (name: string) => boolean): boolean | undefined;
   /**
    * Of two overloads a `{ }` ties, one that writes a function of no parameters (`() -> Void`) and one it fills only by a type
    * parameter standing for `Void` (`(T) -> Void`): whether the first is called whatever the closures' bodies do. `written` and

@@ -71,7 +71,7 @@ function functionTypeOf(t: string): { params: string[]; async: boolean; throws: 
 
 /**
  * `String?` → `string`, `[Club]` → `Club[]`, `any League.Scoring` → `Scoring`, `@escaping (Club, Int) -> Void` → `->2` (`->2!` where it may throw), a
- * dictionary → `Dictionary`, an `@autoclosure () -> Bool` → `boolean`; `?` for a tuple, a composition (`A & B`), `Self`.
+ * dictionary → `Dictionary`, an `@autoclosure () -> Bool` → `boolean`, a metatype → `metatypeKey`; `?` for a tuple, a composition (`A & B`), `Self`.
  */
 export function swiftOverloadTypeKey(type: string): string {
   let t = type.trim();
@@ -84,7 +84,8 @@ export function swiftOverloadTypeKey(type: string): string {
   const parts = parenthesized(t);
   if (parts) return parts.length === 1 ? swiftOverloadTypeKey(parts[0]!) : "?";
   if (!t || t === "Self" || t.includes("&")) return "?";
-  if (/\.(?:Type|Protocol)$/.test(t)) return t.replace(/\s+/g, "");
+  const kind = metatypeOf(t);
+  if (kind !== null) return metatypeKey(kind);
   if (t.startsWith("[") && t.endsWith("]")) {
     const inner = t.slice(1, -1);
     return splitTopLevel(inner, { sep: ":", brackets: "()[]<>", quotes: "" }).length > 1 ? "Dictionary" : `${swiftOverloadTypeKey(inner)}[]`;
@@ -93,6 +94,51 @@ export function swiftOverloadTypeKey(type: string): string {
   if (wrapped) return wrapped[1] === "Array" ? `${swiftOverloadTypeKey(wrapped[2]!)}[]` : swiftOverloadTypeKey(wrapped[2]!);
   const name = t.replace(/<.*$/s, "").split(".").pop()!.trim();
   return Object.hasOwn(VALUE_KEYS, name) ? VALUE_KEYS[name]! : name || "?";
+}
+
+/** What `X.Type` or `X.Protocol` is the metatype of; null for another type. */
+const metatypeOf = (t: string): string | null => (/\.(?:Type|Protocol)$/.test(t) ? t.replace(/\s*\.\w+$/, "") : null);
+
+/** A type read apart: `[]`, `[:]` and `?` (a list, a dictionary, an optional) or a name, over the types it is written with (none for a bare `Array`). */
+interface TypeParts { head: string; args: TypeParts[] }
+
+/** The library's long spellings, and the names of one type. */
+const LONG_FORMS: Readonly<Record<string, string>> = { Array: "[]", Dictionary: "[:]", Optional: "?", TimeInterval: "Double", Float32: "Float", Float64: "Double" };
+
+/** `Array<Any>` and `[Any]` → one reading; null where a part of the type is no plain one (a function, a tuple, `A & B`, `Self`, a metatype). */
+function typeParts(type: string): TypeParts | null {
+  const t = type.trim().replace(/^any\s+/, "");
+  const over = (head: string, types: readonly string[]): TypeParts | null => {
+    const args = types.map(typeParts);
+    return args.every((a) => a !== null) ? { head, args } : null;
+  };
+  if (t.includes("->") || t.includes("&")) return null;
+  if (/[?!]$/.test(t)) return over("?", [t.slice(0, -1)]);
+  const held = parenthesized(t);
+  if (held) return held.length === 1 ? typeParts(held[0]!) : null;
+  if (t.startsWith("[") && t.endsWith("]")) {
+    const types = splitTopLevel(t.slice(1, -1), { sep: ":", brackets: "()[]<>", quotes: "" });
+    return types.length > 2 ? null : over(types.length === 2 ? "[:]" : "[]", types);
+  }
+  const at = t.indexOf("<");
+  if (at >= 0 && !t.endsWith(">")) return null;
+  const name = (at < 0 ? t : t.slice(0, at)).trim().replace(/^(?:Swift|Foundation)\s*\./, "");
+  if (!/^[A-Z]\w*(?:\s*\.\s*[A-Z]\w*)*$/.test(name) || /(?:^|\.)\s*(?:Self|Type|Protocol)$/.test(name)) return null;
+  return over(ownValue(LONG_FORMS, name) ?? name.replace(/\s+/g, ""), at < 0 ? [] : typesOf(t.slice(at + 1, -1)));
+}
+
+/** `{ head: "[]", args: [Any] }` → `[Any]`. */
+function writtenParts({ head, args }: TypeParts): string {
+  const types = args.map(writtenParts);
+  if (head === "?" && types.length === 1) return `${types[0]}?`;
+  if ((head === "[]" && types.length === 1) || (head === "[:]" && types.length === 2)) return `[${types.join(":")}]`;
+  return types.length > 0 ? `${head}<${types.join(",")}>` : head;
+}
+
+/** The key of a metatype, of what a parameter writes (`Array<Any>.Type`) and of an argument (`[Any].self`): `[Any].Type`. `?` where the type is not read. */
+function metatypeKey(type: string): string {
+  const parts = typeParts(type);
+  return parts ? `${writtenParts(parts)}.Type` : "?";
 }
 
 /** Library types whose values no call can be made of, beside those `VALUE_KEYS` names. */
@@ -114,8 +160,11 @@ export function swiftValueNeverCalled(type: string, ownType?: (name: string) => 
   if (t.includes("&")) return false;
   if (t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t)) return true;
   const name = t.replace(/^Swift\./, "").replace(/\s*<.*$/s, "");
-  return (NEVER_CALLED.has(name) || (name !== "Any" && name !== "AnyObject" && Object.hasOwn(VALUE_KEYS, name))) && !ownType?.(name);
+  return isValueType(name) && !ownType?.(name);
 }
+
+/** A library type that is a value: nothing is a subtype of it. */
+const isValueType = (name: string): boolean => NEVER_CALLED.has(name) || (name !== "Any" && name !== "AnyObject" && Object.hasOwn(VALUE_KEYS, name));
 
 /** The names the standard library and Combine give their type parameters: written in an extension of a library type, where no declaration of the project says so. */
 const LIBRARY_TYPE_PARAMETERS: ReadonlySet<string> = new Set(["Element", "Key", "Value", "Wrapped", "Success", "Failure", "Output", "Input", "Bound"]);
@@ -124,10 +173,12 @@ const LIBRARY_TYPE_PARAMETERS: ReadonlySet<string> = new Set(["Element", "Key", 
  * `calls.refusesArgument`: `nil` fills an optional, whatever its value type; a closure fills no metatype (`Club.Type`), list,
  * dictionary or tuple. A function type of one parameter that is a tuple, `Void` or a name that may stand for either
  * (`openNames`: a type parameter, an alias of a tuple) takes a closure written out with any number of parameters:
- * `{ club, seat in … }` is a `((Club, Int)) -> Void`, `{ }` a `(Void) -> Void`. The rest is left to what core knows.
+ * `{ club, seat in … }` is a `((Club, Int)) -> Void`, `{ }` a `(Void) -> Void`. A type passed as a value (`String.self`) fills
+ * no metatype of another value type (`metatypeRefused`). The rest is left to what core knows.
  */
-export function swiftRefusesArgument(kind: string, paramType: string, openNames?: ReadonlySet<string>): boolean | undefined {
+export function swiftRefusesArgument(kind: string, paramType: string, openNames?: ReadonlySet<string>, declared?: (name: string) => boolean): boolean | undefined {
   let t = paramType.trim();
+  if (kind.endsWith(".Type")) return metatypeRefused(kind, t, openNames, declared) || undefined;
   if (kind === "null") return /[?!]$/.test(t) || /^(?:Swift\.)?Optional\s*</.test(t) ? false : undefined;
   if (!kind.startsWith("->")) return undefined;
   const bare = withoutPrefixes(t);
@@ -145,6 +196,32 @@ export function swiftRefusesArgument(kind: string, paramType: string, openNames?
   if (parts) return parts.length === 1 ? swiftRefusesArgument(kind, parts[0]!, openNames) : true;
   return t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t) ? true : undefined;
 }
+
+/**
+ * Whether the metatype `kind` is surely none of the parameter's (`Array<Any>.Type`): the parameter's is a value type's, which
+ * has no subtypes (a class's takes a subclass, a protocol's what conforms), and the two differ in a name each side is known by
+ * — a library type, a type the project declares (`declared`) — that stands for no other (`openNames`).
+ */
+function metatypeRefused(kind: string, paramType: string, openNames?: ReadonlySet<string>, declared?: (name: string) => boolean): boolean {
+  let t = withoutOptionalMarks(withoutPrefixes(paramType).type);
+  for (let held = parenthesized(t); held?.length === 1; held = parenthesized(t)) t = withoutOptionalMarks(held[0]!);
+  const of = metatypeOf(t);
+  const want = of === null ? null : typeParts(of);
+  const have = typeParts(kind.slice(0, -".Type".length));
+  const isForm = (head: string): boolean => /^\W/.test(head);
+  if (!want || !have || !(isForm(want.head) || (isValueType(want.head) && !openNames?.has(want.head) && !declared?.(want.head)))) return false;
+  const known = (head: string): boolean => {
+    if (isForm(head)) return true;
+    if (openNames?.has(head.split(".").pop()!) || LIBRARY_TYPE_PARAMETERS.has(head)) return false;
+    return isValueType(head) || head === "Any" || head === "AnyObject" || head === "AnyHashable" || !!declared?.(head);
+  };
+  const differ = (a: TypeParts, b: TypeParts): boolean =>
+    a.head === b.head ? a.args.length === b.args.length && a.args.some((x, i) => differ(x, b.args[i]!)) : known(a.head) && known(b.head) && !sameLeaf(a.head, b.head);
+  return differ(have, want);
+}
+
+/** `Club` and `League.Club` may be one type. */
+const sameLeaf = (a: string, b: string): boolean => a.split(".").pop() === b.split(".").pop();
 
 /** The function type a parameter is written with, `@escaping`, optional or in parentheses; null for another type and an `@autoclosure`. */
 function writtenFunction(type: string): ReturnType<typeof functionTypeOf> {
@@ -255,6 +332,34 @@ function memberChain(value: TSNode): string {
   return head && names.length > 0 ? `.${head}.${names.join(".")}` : "?";
 }
 
+/** The longest metatype read (characters). */
+const MAX_METATYPE = 200;
+
+/** `String.self`, `[Any].self`, `Array<Any>.self` (which the grammar reads as comparisons) → the key of the metatype; null for any other expression. */
+function metatypeArgument(value: TSNode): string | null {
+  if (value.endIndex - value.startIndex > MAX_METATYPE) return null;
+  const text = value.text;
+  return /^[A-Z[(]/.test(text) && /\.\s*self$/.test(text) ? metatypeKey(text.replace(/\s*\.\s*self$/, "")) : null;
+}
+
+/**
+ * `Dictionary<String, Any>.self` as the last argument, which the grammar splits at its comma (`Dictionary < String` and
+ * `Any > .self`) → its kind and the index of its last part; null where `passed[at]` starts no such type.
+ */
+export function splitMetatype(passed: readonly { label?: string; value?: TSNode }[], at: number): { kind: string; last: number } | null {
+  const first = passed[at]?.value;
+  if (first?.type !== "comparison_expression" || first.endIndex - first.startIndex > MAX_METATYPE) return null;
+  let text = first.text;
+  if (!/^[A-Z][\w.\s]*</.test(text) || /\.\s*self$/.test(text)) return null;
+  for (let last = at + 1; last < passed.length; last++) {
+    const { label, value: part } = passed[last]!;
+    if (label || !part || part.endIndex - first.startIndex > MAX_METATYPE) return null;
+    text += `,${part.text}`;
+    if (/>\s*\.\s*self$/.test(text)) return { kind: metatypeKey(text.replace(/\s*\.\s*self$/, "")), last };
+  }
+  return null;
+}
+
 /** One argument's kind, or `?`. A call's result and an operator say nothing here. */
 export function argKind(value: TSNode | undefined): string {
   if (!value) return "?";
@@ -270,7 +375,8 @@ export function argKind(value: TSNode | undefined): string {
       return (sign === "-" || sign === "+") && operand && /^(?:integer|real)_literal$/.test(operand.type) ? LITERALS[operand.type]! : "?";
     }
     case "postfix_expression": return value.child(1)?.type === "bang" && /^(?:simple_identifier|navigation_expression)$/.test(value.namedChild(0)?.type ?? "") ? argKind(value.namedChild(0)!) : "?";
-    case "navigation_expression": return memberChain(value);
+    case "navigation_expression": return metatypeArgument(value) ?? memberChain(value);
+    case "comparison_expression": return metatypeArgument(value) ?? "?";
     // `day - 1`: a value and a number written out give the value's own type (`Int`, a `Date` moved by seconds).
     case "additive_expression":
     case "multiplicative_expression": {

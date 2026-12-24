@@ -7,7 +7,7 @@ import { heldCallSite } from "../../shared/call-graph.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 import { callStep, markElementReceiver, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { swiftDiCallPatterns } from "./di.js";
-import { argKind, closureKind, nameScope, recordBindings, settleArgKinds, type NameScope } from "./arg-kinds.js";
+import { argKind, closureKind, nameScope, recordBindings, settleArgKinds, splitMetatype, type NameScope } from "./arg-kinds.js";
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
 import type { CallInfo, ValueFlowFact } from "../../../types/analysis.js";
 import { idStep } from "../shared/callee-names.js";
@@ -424,14 +424,17 @@ function argumentsOf(suffix: Trailing & { args: TSNode | null }, node: TSNode): 
     for (const c of named) labels.push(c.text);
     return { argCount: labels.length, approximate: true, argLabels: labels };
   }
-  for (let i = 0; i < (suffix.args?.namedChildCount ?? 0); i++) {
-    const arg = suffix.args!.namedChild(i)!;
-    if (arg.type !== "value_argument") continue;
-    count++;
+  const passed = (suffix.args ? namedChildren(suffix.args) : []).filter((arg) => arg.type === "value_argument").map((arg) => {
     const parts = namedChildren(arg);
-    const label = parts.find((c) => c.type === "value_argument_label")?.text;
+    return { label: parts.find((c) => c.type === "value_argument_label")?.text, value: parts.find((c) => c.type !== "value_argument_label") };
+  });
+  for (let i = 0; i < passed.length; i++) {
+    const { label, value } = passed[i]!;
+    count++;
     if (label) labels.push(label);
-    kinds.push(argKind(parts.find((c) => c.type !== "value_argument_label")));
+    const split = splitMetatype(passed, i);
+    kinds.push(split ? split.kind : argKind(value));
+    if (split) i = split.last;
   }
   kinds.push(...closures.map(closureKind));
   return { argCount: count, approximate: true, ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}), ...(labels.length ? { argLabels: labels } : {}), ...(trailing ? { trailing: true as const } : {}), ...(closureLabels.length ? { trailingLabels: closureLabels } : {}) };

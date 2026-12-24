@@ -110,6 +110,11 @@ export function isDeferredKind(kind: string): boolean {
   return kind.startsWith("@") || kind.startsWith(".") || kind.startsWith("+");
 }
 
+/** A type passed as a value (`X.Type`, Swift's `String.self`), which the parameter's language may refuse (`calls.refusesArgument`). */
+export function isTypeArgumentKind(kind: string): boolean {
+  return kind.endsWith(".Type") && !isDeferredKind(kind);
+}
+
 /** A key no class can stand for: a primitive or the string type. */
 export function isValueKey(key: string, extra?: readonly string[]): boolean {
   return key in WIDENS_TO || key === "string" || !!extra?.includes(key);
