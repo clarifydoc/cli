@@ -523,6 +523,23 @@ describe("a construction beside a part of the type (`ClassInfo.extension`)", () 
     expect(await table({ "other/club.h": "class Club {\n public:\n  Club(int id) {}\n};\n", "app/squad.h": "" })).toEqual([]);
   });
 
+  it("C++: a class whose members stand in other folders is built only where the includes lead to its header", async () => {
+    const analyses = await analyzeAll({
+      "garage/wheel.h": "class Wheel {\n public:\n  explicit Wheel(int size);\n  void Turn();\n};\n",
+      "garage/src/wheel.cc": "#include \"../wheel.h\"\nWheel::Wheel(int size) {}\nvoid Wheel::Turn() {}\n",
+      "league/bay.h": "#include \"../garage/wheel.h\"\n",
+      "league/reached.cc": "#include \"bay.h\"\nvoid Reached() {\n  auto* w = new Wheel(1);\n}\n",
+      "league/written.cc": "#include \"wheel.h\"\nvoid Written() {\n  auto* w = new Wheel(2);\n}\n",
+      "tools/vendor.cc": "#include <vendor/wheel_kit.h>\nvoid Vendor() {\n  auto* w = new Wheel(3);\n  auto p = std::make_unique<Wheel>(4);\n}\n",
+      "tools/none.cc": "void None() {\n  auto* w = new Wheel(5);\n}\n",
+    }, "cpp");
+    const at = (file: string): string[] => built(analyses, file, "Wheel").map((l) => l.split(" ").slice(0, 2).join(" "));
+    expect(at("league/reached.cc")).toEqual(["3 garage/wheel.h@1"]);
+    expect(at("league/written.cc")).toEqual(["3 garage/wheel.h@1"]);
+    expect(at("tools/vendor.cc")).toEqual([]);
+    expect(at("tools/none.cc")).toEqual([]);
+  });
+
   it("Rust: the declaration the part's import binds is certain, the one a wildcard brings a guess, the caller's own renamed import first", async () => {
     const analyses = await analyzeAll({
       "src/main.rs": "mod models;\nmod rows;\nmod old;\nmod tables;\nfn main() {}\n",

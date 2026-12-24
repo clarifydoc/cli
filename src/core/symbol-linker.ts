@@ -5814,6 +5814,8 @@ interface ClassCatalogEntry {
   ctorLine?: number;
   /** How many files define a class with this name (1 = unambiguous). */
   count: number;
+  /** Parts of the class stand in other folders than its declaration, counted with it (see `countsOnceFor`). */
+  partsApart?: true;
   /**
    * The same entry restricted to one language family, when the name is defined
    * in more than one. `isSafeHeuristicTarget` already refuses to bind across
@@ -6230,6 +6232,7 @@ function buildClassCatalog(
   // parts don't make the name ambiguous. The part declaring a constructor
   // stands for it when the first one seen declares none.
   const partsSeen = new Set<string>();
+  const apart = new Set<string>();
   for (const a of analyses) {
     const dir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
     for (const cls of classesByName(a)) {
@@ -6251,7 +6254,10 @@ function buildClassCatalog(
       }
       // A part of a type another folder declares is no second declaration of its name.
       const declared = partKey && isTypePart(cls) ? declaring.get(`${family}\0${cls.name}`) : undefined;
-      if (declared && !declared.some((f) => f.slice(0, f.lastIndexOf("/") + 1) === dir) && addsTo(cls, a.filePath, declared)) continue;
+      if (declared && !declared.some((f) => f.slice(0, f.lastIndexOf("/") + 1) === dir) && addsTo(cls, a.filePath, declared)) {
+        apart.add(`${family}\0${cls.name}`);
+        continue;
+      }
       const ctor = ownConstructor(cls, a.language);
       const fresh = (): ClassCatalogEntry => ({
         file: a.filePath,
@@ -6283,7 +6289,32 @@ function buildClassCatalog(
       else existing.byFamily.set(family, fresh());
     }
   }
+  for (const key of apart) {
+    const [family, name] = key.split("\0") as [string, string];
+    const top = map.get(name);
+    for (const e of [top, top?.byFamily?.get(family)]) if (e) e.partsApart = true;
+  }
   return map;
+}
+
+/**
+ * Whether `sourceFile` may rely on a class being declared once where parts of it stand in other folders
+ * (`ClassCatalogEntry.partsApart`). Where includes put declarations in scope (`declaredInHeaders`), a file whose includes
+ * neither reach the declaring header nor write its path names another class of the name, a library's or a function.
+ */
+function countsOnceFor(ctx: LinkContext, entry: ClassCatalogEntry, sourceFile: string): boolean {
+  if (!entry.partsApart || !declaredInHeaders(ctx.languageOf.get(sourceFile)) || includeClosure(ctx, sourceFile).has(entry.file)) return true;
+  const written = writtenIncludes(ctx, sourceFile);
+  const path = entry.file.split("/");
+  return path.some((_, i) => written.has(path.slice(i).join("/")));
+}
+
+/** The paths the includes of `file` and of every file they reach write: one the resolution left open still names its header. */
+function writtenIncludes(ctx: LinkContext, file: string): ReadonlySet<string> {
+  const memo = (ctx.memos.writtenIncludes ??= new Map<string, Set<string>>());
+  let written = memo.get(file);
+  if (!written) memo.set(file, (written = new Set([...includeClosure(ctx, file)].flatMap((f) => ctx.analysisAt.get(f)?.imports.map((i) => i.source) ?? []))));
+  return written;
 }
 
 /**
@@ -6799,6 +6830,8 @@ interface LinkMemos {
   typeFile: Map<string, string | null>;
   importedFiles: Map<string, string[]>;
   includeClosure: Map<string, Set<string>>;
+  /** `writtenIncludes` per file. */
+  writtenIncludes?: Map<string, Set<string>>;
   /** Per field name, the leaves of the types the project's fields of that name hold, wrappers peeled (`fieldNamedHolds`). */
   fieldTypesByName?: Map<string, Set<string>>;
   /** `classNamedBySuffix` per (file, name). */
@@ -14391,7 +14424,7 @@ function resolveCallToDefinitionBody(
       // Application), so allow cross-project resolution here.
       // Where a package holds top-level classes only (`nestedNeedsOwner`), a class of a package the caller neither shares nor imports is none.
       // A class marked `private` is nameable in its own file only.
-      if (entry && !privateClassElsewhere(ctx, entry.file, sourceFile, className) && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file) && !typeUnseen(ctx, analysis, entry.file, className)) {
+      if (entry && !privateClassElsewhere(ctx, entry.file, sourceFile, className) && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && countsOnceFor(ctx, entry, sourceFile) && !unboundAcrossModules(ctx, analysis, className, entry.file) && !typeUnseen(ctx, analysis, entry.file, className)) {
         return mkLink(
           entry.file,
           literal ? className : entry.ctorSymbol ?? className,
@@ -14871,7 +14904,7 @@ function resolveCallToDefinitionBody(
       // library's class, never a project namesake.
       const libraryArgument = arg === typeName && importedLibraryClassIn(ctx, analysis, typeName);
       // A class its declaration marks `private` is nameable in its own file only: no other file's type argument means it.
-      if (entry && !libraryArgument && !privateClassElsewhere(ctx, entry.file, sourceFile, typeName) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, typeName, entry.file)) {
+      if (entry && !libraryArgument && !privateClassElsewhere(ctx, entry.file, sourceFile, typeName) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && countsOnceFor(ctx, entry, sourceFile) && !unboundAcrossModules(ctx, analysis, typeName, entry.file)) {
         return mkLink(entry.file, entry.ctorSymbol ?? typeName, entry.ctorLine ?? entry.classLine, "INFERRED", "type-argument");
       }
     }
