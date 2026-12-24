@@ -780,7 +780,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     }
     if (elements?.handedOf) stateHanded(calls, elements.handedOf);
     const argumentOf = elements?.argumentOf;
-    const variables = variableArguments(params, body, language, argumentOf, typeBounds);
+    const variables = variableArguments(params, body, language, elements, typeBounds);
     const passed = (kind: string, call: CallInfo): unknown => {
       if (!kind.startsWith("@")) return null;
       const name = kind.slice(1);

@@ -4,7 +4,7 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
 import { shortCodeText } from "../../shared/node-helpers.js";
 import { boundedType } from "../shared/type-parameter-bounds.js";
-import type { ElementFacts } from "./element-types.js";
+import type { ElementFacts, TypeTest } from "./element-types.js";
 
 /**
  * What each argument of a Java or Kotlin call is, as its own expression says
@@ -446,14 +446,15 @@ type CallPlace = { line: number; column?: number };
  * parameter is unknown (`?`), so a field of that name never stands in for it.
  * What stays `@name` is left to the linker (fields, inherited state). In Kotlin a name declared again is typed by the
  * declaration its call sees (`KotlinArgumentScopes`); where that one states no type the kind stays the outer variable's
- * and the argument is listed in `CallInfo.unsureArgs`. A name a lambda around the call binds is what `lambdaArgument` says it
- * is there, whatever else the method names so: a type, or what the linker reads it off (`CallInfo.argFrom`).
+ * and the argument is listed in `CallInfo.unsureArgs`. A name a lambda around the call binds is what `facts.argumentOf` says it
+ * is there, whatever else the method names so: a type, or what the linker reads it off (`CallInfo.argFrom`). Where a Kotlin
+ * type test holds (`if (p is Keeper) row(p)`), the variable is of the tested type too (`castKind`).
  */
 export function variableArguments(
   params: readonly ParamInfo[],
   body: Node | null,
   language: "java" | "kotlin",
-  lambdaArgument?: ElementFacts["argumentOf"],
+  facts?: Pick<ElementFacts, "argumentOf" | "testsOf"> | null,
   bounds?: ReadonlyMap<string, string | null>,
 ): VariableArguments {
   const typeKey = language === "java" ? javaArgumentKey : kotlinOverloadTypeKey;
@@ -529,7 +530,19 @@ export function variableArguments(
   };
   const nearer = (name: string, call: CallPlace): string | undefined => {
     read();
-    return values?.seenAt(name, call);
+    return values?.seenAt(name, call) ?? castOf(name, call) ?? scopes?.declaredAt(name, call);
+  };
+  const isParam = (name: string): boolean => params.some((p) => p.name === name && !p.isReceiver);
+  /** The kind of a variable of the function where a type test of it holds or may; undefined where none does. */
+  const castOf = (name: string, call: CallPlace): string | undefined => {
+    const tests = facts?.testsOf?.(name);
+    if (!tests || !scopes || call.column === undefined) return undefined;
+    const seen = scopes.declaration(name, { line: call.line, column: call.column });
+    if (!seen && !isParam(name)) return undefined;
+    const test = scopes.testAt(name, tests, seen, { line: call.line, column: call.column });
+    if (!test) return undefined;
+    const tested = test.written?.split("|").map((type) => typeKey(boundedType(type, bounds ?? new Map()) ?? type)) ?? ["?"];
+    return castKind(seen ? seen.key : known.get(name) ?? "?", tested);
   };
   const typeArguments = (c: CallInfo): void => {
     read();
@@ -540,18 +553,22 @@ export function variableArguments(
       const name = k.slice(1);
       const again = scopes?.declaredAt(name, c);
       // In Kotlin a declaration inside the lambda is nearer than the lambda's own parameter.
-      const bound = !scopes || again === LAMBDA_PARAMETER || (again === undefined && name === "it") ? lambdaArgument?.(name, c) : undefined;
+      const bound = !scopes || again === LAMBDA_PARAMETER || (again === undefined && name === "it") ? facts?.argumentOf?.(name, c) : undefined;
       if (bound) {
         const { type, from: chain, ...rest } = bound;
         const stated = type && (boundedType(type, bounds ?? new Map()) ?? type);
         if (chain) from.push({ at: i, ...(stated ? { type: stated } : {}), from: chain, ...rest });
         return stated && !chain ? typeKey(stated) : "?";
       }
+      const cast = castOf(name, c);
+      if (cast) {
+        if (!isParam(name) && scopes!.onReceiver(c)) unsure.push(i);
+        return cast;
+      }
       if (again && again !== "?" && again !== LAMBDA_PARAMETER) return again;
-      const isParam = params.some((p) => p.name === name && !p.isReceiver);
       const kind = values?.seenAt(name, c) ?? known.get(name) ?? k;
       // The name means a declaration of no stated type, one of a block the call is not in, or maybe a receiver's member.
-      if (scopes && kind !== "?" && (again || (!isParam && (known.has(name) || scopes.onReceiver(c))))) unsure.push(i);
+      if (scopes && kind !== "?" && (again || (!isParam(name) && (known.has(name) || scopes.onReceiver(c))))) unsure.push(i);
       return kind;
     });
     if (unsure.length > 0) c.unsureArgs = unsure;
@@ -694,6 +711,16 @@ function seenFrom(last: JavaDeclaration | undefined, at: number): JavaDeclaratio
   return seen;
 }
 
+/**
+ * The kind of a variable declared with the key `declared` where a test says it is a `tested` one: both (`Player as Keeper`,
+ * `CAST_KIND` in core), one alone where that says it all: a value type has no narrower one, `Any` no wider. Several: it is one
+ * of them (`Player as Keeper|Winger`); `?`: it is no longer known which.
+ */
+function castKind(declared: string, tested: readonly string[]): string {
+  if (VALUE_KEY_NAMES.has(declared) || tested.includes(declared) || tested.includes("object")) return declared;
+  return tested.length === 1 && declared === "object" && VALUE_KEY_NAMES.has(tested[0]!) ? tested[0]! : `${declared} as ${tested.join("|")}`;
+}
+
 /** The key `KotlinArgumentScopes` records for an untyped lambda parameter, whose type what the lambda is handed says. */
 const LAMBDA_PARAMETER = "it";
 
@@ -707,14 +734,25 @@ function precedes(at: Position, call: { line: number; column: number }): boolean
 /** The Kotlin nodes a `val` or `var` inside is visible in, innermost first met: a block's statements, or the one expression of a branch. */
 const KOTLIN_SCOPES: ReadonlySet<string> = new Set(["statements", "lambda_literal", "control_structure_body", "function_body", "when_expression"]);
 
+/** One declaration of a name in a Kotlin function body: its key, where it counts from and the node it is visible in. */
+interface KotlinDeclaration {
+  key: string;
+  from: Position;
+  scope: Node;
+}
+
+type CallPosition = { line: number; column: number };
+
 /**
  * What a Kotlin function body declares and where it is visible, for a name declared more than once (`val v = shine(v)`, a
  * lambda's `v`). A declaration counts from its END, so its own initializer still means the outer variable, and only to the
  * end of its block. A property of an object literal or a local class is that body's alone.
  */
 class KotlinArgumentScopes {
-  private readonly declared = new Map<string, Array<{ key: string; from: Position; scope: Node }>>();
+  private readonly declared = new Map<string, KotlinDeclaration[]>();
   private readonly receiverLambdas: Node[] = [];
+  /** The places a name is assigned again, each with the lambda or local function it is written in. */
+  private readonly assigned = new Map<string, Array<{ at: CallPosition; within: Node | null }>>();
 
   /** Records what `n` declares. The key is `?` where no type is stated, or where the name may as well mean an outer variable. */
   read(n: Node): void {
@@ -746,6 +784,15 @@ class KotlinArgumentScopes {
       }
       case "catch_block":
         return this.add(n, "?", n.startPosition, n);
+      case "assignment": {
+        const target = n.namedChildren[0];
+        const name = target?.type === "directly_assignable_expression" && target.namedChildCount === 1 && target.namedChildren[0]!.type === "simple_identifier" ? target.text : null;
+        if (!name) return;
+        let within = n.parent;
+        while (within && within.type !== "lambda_literal" && within.type !== "function_declaration") within = within.parent;
+        (this.assigned.get(name) ?? this.assigned.set(name, []).get(name)!).push({ at: { line: n.startPosition.row + 1, column: n.startPosition.column }, within });
+        return;
+      }
       case "lambda_literal":
         if (runsOnReceiver(n)) this.receiverLambdas.push(n);
     }
@@ -754,15 +801,35 @@ class KotlinArgumentScopes {
   /** The key of the innermost declaration of `name` a call sees, its last one there; undefined where the body declares none it sees. */
   declaredAt(name: string, call: { line: number; column?: number }): string | undefined {
     const { line, column } = call;
-    const all = this.declared.get(name);
-    if (!all) return undefined;
-    if (column === undefined) return "?";
-    let found: { key: string; scope: Node } | undefined;
-    for (const d of all) {
-      if (!precedes(d.from, { line, column }) || !holds(d.scope, { line, column })) continue;
+    if (column === undefined) return this.declared.has(name) ? "?" : undefined;
+    return this.declaration(name, { line, column })?.key;
+  }
+
+  /** The declaration `declaredAt` reads. */
+  declaration(name: string, at: CallPosition): KotlinDeclaration | undefined {
+    let found: KotlinDeclaration | undefined;
+    for (const d of this.declared.get(name) ?? []) {
+      if (!precedes(d.from, at) || !holds(d.scope, at)) continue;
       if (!found || d.scope.startIndex >= found.scope.startIndex) found = d;
     }
-    return found?.key;
+    return found;
+  }
+
+  /**
+   * The nearest of the `tests` of `name`, given by where they begin, that holds at a call and is of the declaration the call
+   * sees (`seen`; undefined: the parameter). One of a variable assigned again while it holds, or by a lambda, states no type.
+   */
+  testAt(name: string, tests: readonly TypeTest[], seen: KotlinDeclaration | undefined, call: CallPosition): Pick<TypeTest, "written"> | undefined {
+    for (let i = tests.length - 1; i >= 0; i--) {
+      const { from, to, written } = tests[i]!;
+      const [test, end]: Position[] = [{ row: from[0], column: from[1] }, { row: to[0], column: to[1] }];
+      if (!precedes(test!, call) || precedes(end!, call)) continue;
+      if (this.declaration(name, { line: from[0] + 1, column: from[1] }) !== seen) continue;
+      const again = !!seen && !!this.assigned.get(name)?.some(({ at, within }) =>
+        (precedes(test!, at) && !precedes(end!, at) || !!within && within.startIndex > seen.scope.startIndex) && this.declaration(name, at) === seen);
+      return written && !again ? { written } : {};
+    }
+    return undefined;
   }
 
   /** Whether a call sits in a `with(x) { }`, `x.apply { }` or `x.run { }` lambda, where a bare name may be a member of `x`. */

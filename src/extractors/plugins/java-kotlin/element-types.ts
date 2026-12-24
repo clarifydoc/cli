@@ -219,8 +219,12 @@ const PAGES = set("Page", "Slice");
 const MAP_LIKE = set("map", "mapNotNull");
 const FLATMAP_LIKE = set("flatMap", "flatMapSequential", "concatMap", "flatMapMany", "switchMap", "flatMapIterable", "concatMapIterable");
 
-/** The Kotlin nodes a condition is put together from. */
-const CONDITION_PARTS = set("conjunction_expression", "disjunction_expression", "parenthesized_expression", "prefix_expression");
+/** The Kotlin library's functions that return only where their first argument is true, by contract: a type test in it holds from there on. */
+const CONTRACT_CHECKS = set("require", "check");
+/** The Kotlin nodes that hold a run of code of their own: what ran inside one says nothing past it. */
+const KOTLIN_RUNS = set("statements", "lambda_literal", "function_body", "control_structure_body", "when_entry");
+/** The Kotlin operators whose right side may not run. */
+const SHORT_CIRCUITS = set("conjunction_expression", "disjunction_expression", "elvis_expression");
 
 const CLASS_NODES: ReadonlySet<string> = set("class_declaration", "enum_declaration", "object_declaration", "record_declaration", "interface_declaration");
 
@@ -451,9 +455,14 @@ export interface ElementFacts {
   handedOf?(call: CallInfo): NonNullable<CallInfo["handed"]> | null;
   /** What `name` is as an argument of the call, where a lambda around the call binds it; undefined where none does. */
   argumentOf?(name: string, call: CallInfo): LambdaArgument | undefined;
+  /** The Kotlin type tests and casts of a name no lambda around them binds, by where they begin; undefined where the body has none. */
+  testsOf?(name: string): readonly TypeTest[] | undefined;
   /** The type an `is`/`instanceof` arm around the call gives its receiver name, null outside every arm. */
   narrowedOf?(call: CallInfo): string | null;
 }
+
+/** Where a type test or cast of a name holds, and the type it is `written` with: absent where the type is no longer known, `A|B` where it is one of several. */
+export type TypeTest = Extent & { readonly written?: string };
 
 /** What a lambda binds a name to, over the lambda. */
 interface LambdaScope extends Extent {
@@ -562,61 +571,120 @@ export function jvmElementFacts(
 
   /**
    * By name a lambda binds, where a type test or cast of it holds and the type it is `written` with: the branch, arm or rest
-   * of the block a test guards. A test whose region is not read says from there on only that the type is no longer known.
+   * of the block a test guards. A test that guards nothing (`val keeps = x is Club`, `println(x is Club)`) says nothing.
    */
-  const typeTests = new Map<string, Array<Extent & { written?: string }>>();
-  /** The tests read with the arm of the `when` they are the condition of, by their start. */
-  const readTests = new Set<number>();
-  const END: Place = [Infinity, 0];
-  const tested = (subject: Node | null | undefined, written: string | undefined, from: Place, to: Place): void => {
-    const scope = subject?.type === "simple_identifier" ? extentAt(lambdaScopes, subject.text, from) : undefined;
-    if (!scope || !notAfter(from, to)) return;
-    const name = subject!.text;
-    (typeTests.get(name) ?? typeTests.set(name, []).get(name)!).push({ from, to: notAfter(to, scope.to) ? to : scope.to, ...(written ? { written } : {}) });
+  const typeTests = new Map<string, TypeTest[]>();
+  /** The same of a name no lambda binds there: which declaration it means is for the reader to say. */
+  const ownTests = new Map<string, TypeTest[]>();
+  const tested = (subject: Node | null | undefined, written: string, from: Place, to: Place): void => {
+    // `when (val p = pick())`: the arms test what it declares.
+    const name = (subject?.type === "variable_declaration" ? subject.namedChildren.find((c) => c.type === "simple_identifier") : subject?.type === "simple_identifier" ? subject : null)?.text;
+    if (!name || !notAfter(from, to)) return;
+    const scope = extentAt(lambdaScopes, name, from);
+    const tests = scope ? typeTests : ownTests;
+    // One of several types is no type a lambda's name can be given.
+    const known = scope && written.includes("|") ? undefined : written;
+    (tests.get(name) ?? tests.set(name, []).get(name)!).push({ from, to: scope && !notAfter(to, scope.to) ? scope.to : to, ...(known ? { written: known } : {}) });
   };
-  /** Where a test in a condition of another shape may still hold: the `if` or `when` around it, and past it when a branch leaves the block. */
-  const testedUntil = (test: Node): Place => {
-    let cond = test;
-    while (cond.parent && CONDITION_PARTS.has(cond.parent.type)) cond = cond.parent;
-    if (cond.parent?.type === "when_condition") return cond.parent.parent?.parent ? endOf(cond.parent.parent.parent) : END;
-    if (cond.parent?.type !== "if_expression" || cond.parent.namedChildren.some((c) => c.type === "control_structure_body" && endsInJump(c))) return END;
-    return endOf(cond.parent);
+  /**
+   * Says where a condition is known to be true (`holds`) or false: the rest of an `&&` or `||` it decides, the branch, loop body
+   * or arm it opens, what follows where the other branch leaves the block, and what follows a `require` or `check` of it.
+   */
+  const guarded = (condition: Node, holds: boolean, say: (from: Place, to: Place) => void): void => {
+    for (let at = condition, parent = at.parent; parent; at = parent, parent = at.parent) {
+      switch (parent.type) {
+        case "parenthesized_expression":
+          break;
+        case "prefix_expression":
+          if (parent.child(0)?.type !== "!") return;
+          holds = !holds;
+          break;
+        case "conjunction_expression":
+        case "disjunction_expression":
+          // A true `a && b` has a true `a`, a false `a || b` a false one; the other two say nothing of either.
+          if ((parent.type === "conjunction_expression") !== holds) return;
+          say(endOf(at), endOf(parent));
+          break;
+        case "if_expression": {
+          const branches = parent.namedChildren.filter((c) => c.type === "control_structure_body");
+          const [taken, other] = holds ? branches : [branches[1], branches[0]];
+          if (taken) say(startOf(taken), endOf(taken));
+          if (other && endsInJump(other)) say(endOf(parent), endOfRest(parent));
+          return;
+        }
+        case "while_statement": {
+          const loop = parent.namedChildren.find((c) => c.type === "control_structure_body");
+          if (holds && loop) say(startOf(loop), endOf(loop));
+          return;
+        }
+        case "when_condition":
+          return guardedArms(parent.parent, holds, say);
+        case "value_argument": {
+          const call = parent.parent?.parent?.parent;
+          if (holds && call?.type === "call_expression" && CONTRACT_CHECKS.has(call.child(0)?.text ?? "") && parent.parent!.namedChildren[0]?.id === parent.id) say(endOf(call), endOfRest(call));
+          return;
+        }
+        default:
+          return;
+      }
+    }
   };
-  /** Reads a Kotlin `x is Club`, `x !is Club` or `x as Club` that is no condition of a `when` arm. */
-  const readTypeTest = (n: Node): void => {
-    if (language !== "kotlin" || readTests.has(n.startIndex)) return;
-    const [subject, type] = n.namedChildren;
-    if (n.type === "as_expression") {
-      if (!n.children.some((c) => c.type === "as?")) tested(subject, undefined, endOf(n), END);
+  /** The same of one condition of a `when` arm: true in the arm it alone opens, false in the arms after and, where the arm leaves the block, past the `when`. */
+  const guardedArms = (entry: Node | null, holds: boolean, say: (from: Place, to: Place) => void): void => {
+    const arm = entry?.namedChildren.find((c) => c.type === "control_structure_body");
+    const when = entry?.parent;
+    if (!arm || !when) return;
+    if (holds) {
+      if (entry.namedChildren.filter((c) => c.type === "when_condition").length === 1) say(startOf(arm), endOf(arm));
       return;
     }
-    // `x is Club && …` goes on where the test held, `x !is Club || …` where it failed: `x` is a `Club` in both.
-    const negated = n.children.some((c) => c.type === "!is");
-    let cond = n;
-    while (cond.parent?.type === (negated ? "disjunction_expression" : "conjunction_expression")) cond = cond.parent;
-    const branches = cond.parent?.type === "if_expression" ? cond.parent.namedChildren.filter((c) => c.type === "control_structure_body") : null;
-    if (!branches) tested(subject, undefined, endOf(n), testedUntil(n));
-    tested(subject, type?.text, endOf(n), endOf(cond));
-    const holds = branches?.[negated ? 1 : 0];
-    if (holds) tested(subject, type?.text, startOf(holds), endOf(holds));
-    // `if (x !is Club) return`: the rest of the block.
-    const fails = branches?.[negated ? 0 : 1];
-    if (fails && endsInJump(fails) && cond.parent!.parent) tested(subject, type?.text, endOf(cond.parent!), endOf(cond.parent!.parent));
+    say(endOf(entry), endOf(when));
+    if (endsInJump(arm)) say(endOf(when), endOfRest(when));
   };
-  /** Reads the type tests of one arm of a Kotlin `when`. */
+  /** The `x is Club || x is League` a test begins, all of it tests of one name, and the types it leaves (`Club|League`); null for any other. */
+  const alternatives = (first: Node): { whole: Node; written: string } | null => {
+    let whole = first;
+    const types = [first.namedChildren[1]?.text];
+    while (whole.parent?.type === "disjunction_expression") {
+      const other = whole.parent.namedChildren.at(-1)!;
+      if (other.startIndex === whole.startIndex || other.type !== "check_expression" || !other.children.some((c) => c.type === "is") || other.namedChildren[0]?.text !== first.namedChildren[0]?.text) return null;
+      types.push(other.namedChildren[1]?.text);
+      whole = whole.parent;
+    }
+    return whole === first ? null : { whole, written: types.join("|") };
+  };
+  /** Reads a Kotlin `x is Club`, `x !is Club` or `x as Club`. */
+  const readTypeTest = (n: Node): void => {
+    if (language !== "kotlin") return;
+    const [subject, type] = n.namedChildren;
+    if (!type) return;
+    if (n.type === "as_expression") {
+      // `x as Club` threw where `x` is none.
+      if (!n.children.some((c) => c.type === "as?")) tested(subject, type.text, endOf(n), endOfRest(n));
+      return;
+    }
+    const negated = n.children.some((c) => c.type === "!is");
+    if (!negated && !n.children.some((c) => c.type === "is")) return;
+    const either = negated ? null : alternatives(n);
+    guarded(either?.whole ?? n, !negated, (from, to) => tested(subject, either?.written ?? type.text, from, to));
+  };
+  /** Reads the type tests of one arm of a Kotlin `when` that are no expression: those of its subject, and several of one name. */
   const readArmTests = (entry: Node): void => {
     const conditions = entry.namedChildren.filter((c) => c.type === "when_condition");
     const subject = entry.parent?.namedChildren.find((c) => c.type === "when_subject")?.namedChildren[0];
     const arm = entry.namedChildren.find((c) => c.type === "control_structure_body");
-    for (const condition of conditions) {
-      const test = condition.namedChildren.find((c) => c.type === (subject ? "type_test" : "check_expression"));
-      if (!test || !arm) continue;
-      const [first, second] = test.namedChildren;
-      const [name, type] = subject ? [subject, first] : [first, second];
-      if (!subject) readTests.add(test.startIndex);
-      // The arms after a `!is`, and what follows a `when` it leaves, are where the test failed.
-      if (test.children.some((c) => c.type === "!is")) tested(name, undefined, endOf(entry), entry.parent && !endsInJump(arm) ? endOf(entry.parent) : END);
-      else tested(name, conditions.length === 1 ? type?.text : undefined, startOf(arm), endOf(arm));
+    // An `else` tests nothing.
+    if (!arm || conditions.length < (subject ? 1 : 2)) return;
+    const tests = conditions.map((c) => c.namedChildren.find((t) => t.type === (subject ? "type_test" : "check_expression")));
+    const name = subject ?? tests[0]?.namedChildren[0];
+    // `is Club ->`, or `is Club, is League ->`: one of them.
+    if (tests.every((t) => t?.children.some((c) => c.type === "is") && (subject || t.namedChildren[0]?.text === name?.text))) {
+      tested(name, tests.map((t) => t!.namedChildren[subject ? 0 : 1]?.text ?? "").join("|"), startOf(arm), endOf(arm));
+    }
+    if (!subject) return;
+    for (const test of tests) {
+      const type = test?.children.some((c) => c.type === "!is") ? test.namedChildren[0]?.text : undefined;
+      if (type) guardedArms(entry, false, (from, to) => tested(name, type, from, to));
     }
   };
 
@@ -881,7 +949,7 @@ export function jvmElementFacts(
     const at: Place = [call.line - 1, call.column!];
     const nearer = extentAt(redeclared, name, at);
     const bound = nearer && notAfter(scope.from, nearer.from) ? nearer : scope;
-    let test: (Extent & { written?: string }) | undefined;
+    let test: TypeTest | undefined;
     for (const t of typeTests.get(name) ?? []) {
       if (notAfter(bound.from, t.from) && notAfter(t.from, at) && notAfter(at, t.to) && (!test || notAfter(test.from, t.from))) test = t;
     }
@@ -1388,8 +1456,26 @@ export function jvmElementFacts(
     const handed = argumentAt(name, call);
     return handed && passedFields.has(name) ? {} : handed;
   };
+  let testsSorted = false;
+  const testsOf = (name: string): readonly TypeTest[] | undefined => {
+    if (!testsSorted) for (const tests of ownTests.values()) tests.sort((a, b) => a.from[0] - b.from[0] || a.from[1] - b.from[1]);
+    testsSorted = true;
+    return ownTests.get(name);
+  };
   const handedOf = (call: CallInfo): NonNullable<CallInfo["handed"]> | null => (call.argCount === undefined ? references.get(`${call.line}:${call.column}`) ?? null : null);
-  return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, headOf, ...(lambdaScopes.size > 0 ? { argumentOf } : {}), ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
+  return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, headOf, ...(lambdaScopes.size > 0 ? { argumentOf } : {}), ...(ownTests.size > 0 ? { testsOf } : {}), ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
+}
+
+/** The end of what runs only after a Kotlin expression did: the rest of its block, or of the operand, argument or arm that may not run at all. */
+function endOfRest(node: Node): Place {
+  let at = node;
+  for (let parent = at.parent; parent; at = parent, parent = at.parent) {
+    if (KOTLIN_RUNS.has(parent.type)) return endOf(parent);
+    if (SHORT_CIRCUITS.has(parent.type) && parent.namedChildren[0]?.id !== at.id) return endOf(parent);
+    // `x?.sign(p as Club)`: the arguments of a safe call.
+    if (at.type === "call_suffix" && parent.child(0)?.type === "navigation_expression" && parent.child(0)!.namedChildren.at(-1)?.children.some((c) => c.type === "?.")) return endOf(parent);
+  }
+  return endOf(at);
 }
 
 /** A Kotlin branch body that always leaves the block: its last statement is a `return`, `throw`, `break` or `continue`. */

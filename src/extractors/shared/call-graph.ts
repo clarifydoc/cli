@@ -559,9 +559,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       const first = seen.has(site) ? undefined : rows.get(seenKey);
       if (!first) continue;
       folded.set(`${c.line}:${c.column}`, first);
-      if (!hooks.handedArguments) continue;
-      if (first.argCount === undefined && (!first.passed || first.passed === "argument")) repeated.push({ first, line: c.line, column: c.column });
       if (first.argKinds?.some((k) => k.startsWith("@"))) repeatedCalls.push({ first, line: c.line, column: c.column });
+      if (hooks.handedArguments && first.argCount === undefined && (!first.passed || first.passed === "argument")) repeated.push({ first, line: c.line, column: c.column });
       continue;
     }
     seen.add(site);

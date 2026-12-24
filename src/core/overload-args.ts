@@ -73,6 +73,13 @@ const NUMERIC_TARGETS: ReadonlySet<string> = new Set(["int", "long", "float", "d
  */
 export const SPREAD_KIND = "*";
 
+/**
+ * What separates the two types of a variable a type test holds for (`Player as Keeper`: declared a `Player`, tested to be a
+ * `Keeper`): it is of both, so it goes wherever either does, first where the tested type does. `Player as Keeper|Winger`: one
+ * of the two, so only what takes both. `Player as ?`: it may be any narrower type as well.
+ */
+export const CAST_KIND = " as ";
+
 /** A parameter key no braced list reaches (a template parameter's own type: nothing deduces from the list): the overload pass refuses it. */
 export const NOT_FROM_BRACED_LIST = "!{}";
 
@@ -201,6 +208,8 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (!param || param === "?" || arg === "?" || isDeferredKind(arg)) return 1;
   // A braced list fits no parameter a template parameter types; any other (the list type, a class it may construct) as far as anyone can tell.
   if (arg === BRACED_LIST) return param === NOT_FROM_BRACED_LIST ? 0 : 1;
+  const cast = declaredOfCast(arg);
+  if (cast !== null) return castFit(cast, arg.slice(cast.length + CAST_KIND.length), param, types, extra);
   if (arg.startsWith(CONSTANT_KIND)) return param.endsWith("[]") && isLibraryConstant(arg, types) ? 0 : 1;
   // `~key`: a type a template parameter decides, known only by its spelling; a parameter spelled the same takes it exactly.
   if (arg.startsWith("~")) return arg.slice(1) === param ? 3 : 1;
@@ -251,6 +260,32 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   if (types.ancestors(param)) return converts(param, arg, types);
   // A library class whose supertypes the language states (`calls.libraryAncestors`) is a subtype of each of them.
   return types.libraryAncestors?.(arg)?.includes(param) ? 2 : 1;
+}
+
+/** What a kind says its variable is declared as, where a type test of it holds or may (`CAST_KIND`); null for any other kind. */
+export function declaredOfCast(kind: string): string | null {
+  const at = kind.indexOf(CAST_KIND);
+  return at > 0 ? kind.slice(0, at) : null;
+}
+
+/**
+ * How well a variable declared as `declared` and tested to be a `tested` one fits a parameter (`CAST_KIND`). The more specific
+ * overload is called: the tested type's own (3), one of a type between the two (2.75), the declared type's own (2.5), then any
+ * other that takes either.
+ */
+function castFit(declared: string, tested: string, param: string, types: TypeHierarchy, extra?: readonly string[]): number {
+  if (tested.includes("|")) return Math.min(...tested.split("|").map((one) => castFit(declared, one, param, types, extra)));
+  const own = plainFit(declared, param, types, extra);
+  const between = !!types.ancestors(param)?.names.has(declared);
+  // It may be any narrower type: the overload of one ties with the declared type's.
+  if (tested === "?") return own >= 2 && declared !== "object" || between ? 2 : isValueKey(param, extra) && types.ancestors(declared) ? 0 : 1;
+  // A test for a supertype of the declared type says nothing new.
+  if (types.ancestors(declared)?.names.has(tested)) return own;
+  const fit = plainFit(tested, param, types, extra);
+  // The top type's own overload is no better than one nobody can place the tested type against.
+  if (declared === "object" || fit === 3) return fit;
+  if (own === 3) return 2.5;
+  return fit === 2 && between ? 2.75 : Math.max(fit, own);
 }
 
 /**

@@ -232,21 +232,21 @@ ${body}
   fun bareArm(ps: List<Player>) { ps.forEach { when { it is Keeper -> row(it); else -> rest() } } }
   fun text(ps: List<Any>) { ps.forEach { p -> when (p) { is String -> row(p) } } }
   fun after(ps: List<Player>) { ps.forEach { p -> if (p is Keeper) rest(); row(p) } }
-  fun joined(ps: List<Player>) { ps.forEach { p -> if (ready() && p is Keeper && row(p)) rest() } }`), "row")).toEqual({
+  fun joined(ps: List<Player>) { ps.forEach { p -> if (ready() && p is Keeper && row(p)) rest() } }
+  fun last(ps: List<Player>) { ps.forEach { p -> when (p) { !is Keeper -> late(); else -> row(p) } } }
+  fun required(ps: List<Player>) { ps.forEach { p -> require(p is Keeper); row(p) } }
+  fun cast(ps: List<Player>) { ps.forEach { p -> p as Keeper; row(p) } }`), "row")).toEqual({
       branch: ["Keeper"], otherwise: ["Player"], early: ["Keeper"], failed: ["Player"], elsewhere: ["Keeper"], arm: ["Keeper"], bareArm: ["Keeper"], text: ["String"],
-      after: ["Player"], joined: ["Keeper"],
+      after: ["Player"], joined: ["Keeper"], last: ["Keeper"], required: ["Keeper"], cast: ["Keeper"],
     });
   });
 
-  it("leaves a tie where a test may hold but its region is not read, up to the end of the lambda that binds the name", async () => {
+  it("leaves a tie where one of several tests holds, and ends a test with the lambda that binds the name", async () => {
     expect(await chosen(files(`
   fun either(ps: List<Player>) { ps.forEach { p -> if (p is Keeper || p is Winger) row(p) } }
   fun arms(ps: List<Player>) { ps.forEach { p -> when (p) { is Keeper, is Winger -> row(p); else -> rest() } } }
-  fun rest(ps: List<Player>) { ps.forEach { p -> when (p) { !is Keeper -> late(); else -> row(p) } } }
-  fun required(ps: List<Player>) { ps.forEach { p -> require(p is Keeper); row(p) } }
-  fun cast(ps: List<Player>) { ps.forEach { p -> p as Keeper; row(p) } }
   fun nested(ps: List<Player>, all: List<Any>) { ps.forEach { p -> all.forEach { p -> require(p is Keeper) }; row(p) } }`), "row")).toEqual({
-      either: ["tie"], arms: ["tie"], rest: ["tie"], required: ["tie"], cast: ["tie"], nested: ["Player"],
+      either: ["tie"], arms: ["tie"], nested: ["Player"],
     });
   });
 });

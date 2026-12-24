@@ -2021,6 +2021,7 @@ export interface CallInfo {
    * a type (an application `Referee(…)`, a Java `this` / `Outer.this`), typed
    * through the project's hierarchy;
    * `0` for a number whose width the expression does not state (`a * 2`);
+   * `Player as Keeper` for a variable declared a `Player` where a type test says it is a `Keeper` too (Kotlin);
    * `->N` for a lambda of N parameters (`->`
    * when the count is open), `:void` when its body returns no value, `:value`
    * when it must; `*` for a collection spread over a variadic parameter

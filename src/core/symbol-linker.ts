@@ -65,7 +65,7 @@ import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesDiffer, functionAritiesMatch, isTemporaryKind, isValueKey, isValueKind, NUMERIC_KIND, passingOf, pointerParts, possibleOverloads, rankingOf, type Passing, type Ranking, type TypeHierarchy, type ValueForm } from "./overload-args.js";
+import { argFit, BRACED_LIST, declaredOfCast, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesDiffer, functionAritiesMatch, isTemporaryKind, isValueKey, isValueKind, NUMERIC_KIND, passingOf, pointerParts, possibleOverloads, rankingOf, type Passing, type Ranking, type TypeHierarchy, type ValueForm } from "./overload-args.js";
 import { aliasedThrough, bindingRank, bindsBetter, settleValue, type BoundValue } from "./value-binding.js";
 import { markOverloadLink, markTwinCaller, normalizedCallName, symbolLinkKey } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
@@ -3725,6 +3725,16 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         };
         const { lines } = choice;
         const closest = family.filter((o) => lines.includes(o.line) && takesClosure(o)).map((o) => o.line);
+        if (closest.length > 0) choice = { ...choice, closest };
+      }
+      // A variable a type test may hold for: the tie rests on the overload of the type it is declared with.
+      if (choice && "tie" in choice && !choice.closest && kinds.some((k) => declaredOfCast(k) !== null)) {
+        const { lines } = choice;
+        const closest = family.filter((o) => lines.includes(o.line) && kinds.every((k, a) => {
+          const declared = declaredOfCast(k);
+          const p = compared(o).params[a];
+          return declared === null || (!!p?.type && keyFor(o, p, declared, typeKey) === declared);
+        })).map((o) => o.line);
         if (closest.length > 0) choice = { ...choice, closest };
       }
       return choice && library && family.every((o) => unconfirmedBy(o, kinds, site.call.argKinds)) ? { ...choice, unconfirmed: true } : choice;
