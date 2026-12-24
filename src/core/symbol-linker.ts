@@ -2420,7 +2420,7 @@ const PAST_EVERY_LINE = 1e9;
  */
 function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], analysisAt: ReadonlyMap<string, FileAnalysis>, ctx?: LinkContext, ties?: Map<SymbolLink, readonly number[]>): Set<SymbolLink> {
   const touched = new Set<SymbolLink>();
-  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; objectBinding?: ValueBinding; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** `FunctionInfo.property`. */ property?: true; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** The receiver a plain call passes first (`FunctionInfo.params` `isReceiver`), which `params` leaves out. */ receiverParam?: ParamInfo; /** The type parameters of its own, whether a class of another package sees it, and whether it is a static method of an interface, which nothing under the interface has: where the language has `calls.valueForm`. */ ownTypeParameters?: readonly string[]; packageOnly?: true; ofInterfaceOnly?: true; /** Runs on the class, not on an instance of it. */ onClass?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. `symbol`: the name it bears there, where that is not the member's (`pairedWith.member`). */ defined?: { file: string; line: number; symbol?: string }; /** With `defined`: the other bodies the declaration has (one per `#if` branch or platform). */ twins?: Array<{ file: string; line: number; symbol?: string }>; /** The line of its declaration in its own file, for a body written after the class. */ declaredAt?: number; /** Declared, with no body the reading holds (`ClassInfo.declaredMembers`): a candidate no link rests on. */ bodyless?: true; /** With `bodyless`: builds the class from a value of it. */ copies?: true };
+  type Overload = { file: string; line: number; /** The argument lists it declares where that is not one: 0 for a getter, `FunctionInfo.paramLists`. */ lists?: number; /** `FunctionInfo.contextList`. */ context?: true; /** Its declared result, where a list may be handed to it (`calls.resultApplication`); null when none is stated. */ result?: string | null; stated: boolean; receiver: boolean; min: number; max: number; params: ParamInfo[]; variadic: boolean; typeKey?: (t: string) => string; strict?: boolean; ranked?: Ranking; specializedOn?: string[]; objectBinding?: ValueBinding; requiresTemplateArgs?: true; /** The namespace a free function is declared in, inline ones left out (`FunctionInfo.namespace`, an anonymous one's `scopeNamespace`). */ namespace?: string; deducingArgCount?: number; templateKinds?: NonNullable<FunctionInfo["templateParameterKinds"]>; explicit?: boolean; typeParameters?: ReadonlySet<string>; classParameters?: readonly string[]; owner?: string; span?: [number, number]; /** With `span`: the class is a function's own, and the lines of the narrowest callable of its file holding it. */ local?: [number, number]; /** Written inside another method of its class (an anonymous instance's override in a factory). */ enclosed?: true; /** With `enclosed`: the span of the method written around it, inside which alone a bare call reaches it. */ within?: EnclosingSpan; /** The language's labels bind (`bindingLabels`): a call's labels must fit the parameters, a lone definition's too. */ labelled?: true; /** `FunctionInfo.property`; `closure`: `FunctionInfo.heldClosure`. */ property?: { endLine: number; closure?: true }; /** Declared private: no candidate for a caller outside its class's files and members (`invisibleTo`). */ private?: true; /** A member of the class object (`FunctionInfo.classLevel`): never an overload of an instance member. */ classLevel?: true; /** The receiver a plain call passes first (`FunctionInfo.params` `isReceiver`), which `params` leaves out. */ receiverParam?: ParamInfo; /** The type parameters of its own, whether a class of another package sees it, and whether it is a static method of an interface, which nothing under the interface has: where the language has `calls.valueForm`. */ ownTypeParameters?: readonly string[]; packageOnly?: true; ofInterfaceOnly?: true; /** Runs on the class, not on an instance of it. */ onClass?: true; /** Only declared in `file` (a prototype on `line`), its body this definition in another file (`FunctionInfo.pairedWith`): a link that rests on it moves there. `symbol`: the name it bears there, where that is not the member's (`pairedWith.member`). */ defined?: { file: string; line: number; symbol?: string }; /** With `defined`: the other bodies the declaration has (one per `#if` branch or platform). */ twins?: Array<{ file: string; line: number; symbol?: string }>; /** The line of its declaration in its own file, for a body written after the class. */ declaredAt?: number; /** Declared, with no body the reading holds (`ClassInfo.declaredMembers`): a candidate no link rests on. */ bodyless?: true; /** With `bodyless`: builds the class from a value of it. */ copies?: true };
   const overloads = new Map<string, Overload[]>();
   /** `${file}\0${name}\0${line}` → the namesakes nested in another function that start on that line (a minified file; the columns are stated on each): the group's own twins on the line are in `overloads`. */
   const sameLineNested = new Map<string, Array<{ min: number; max: number; receiver: boolean }>>();
@@ -2446,7 +2446,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(enclosed ? { enclosed: true as const } : {}),
       ...(within ? { within } : {}),
       ...(labelled ? { labelled: true as const } : {}),
-      ...(fn.property ? { property: true as const } : {}),
+      ...(fn.property ? { property: { endLine: fn.endLine, ...(fn.heldClosure ? { closure: true as const } : {}) } } : {}),
       ...(owner && fn.visibility === "private" ? { private: true as const } : {}),
       ...(owner && fn.classLevel ? { classLevel: true as const } : {}),
       ...(receiverPassed && fn.params.some((p) => p.isReceiver) ? { receiverParam: fn.params.find((p) => p.isReceiver)! } : {}),
@@ -2899,6 +2899,27 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const refused = known.answers.get(asked);
     return refused === false && !writtenOut ? undefined : refused;
   };
+  let aliasesOf: { names: Set<string>; members: Set<string> } | undefined;
+  /** The names an alias of the project declares, a type's own included: each may stand for another type than a class of the name. `members`: `Owner::Alias`. */
+  const projectAliases = (): { names: Set<string>; members: Set<string> } => {
+    if (aliasesOf) return aliasesOf;
+    aliasesOf = { names: new Set(analyses.flatMap((a) => [...(a.tupleTypeAliases ?? []), ...(a.functionTypeAliases ?? []), ...(a.otherTypeAliases ?? [])])), members: new Set() };
+    for (const a of analyses) for (const c of a.classes) for (const name of Object.keys(c.memberTypeAliases ?? {})) {
+      aliasesOf.names.add(name);
+      aliasesOf.members.add(`${c.name.replaceAll(".", "::")}::${name}`);
+    }
+    return aliasesOf;
+  };
+  let namesOfProject: Set<string> | undefined;
+  /** The simple names the project gives a meaning: those of its classes, nested ones too, its aliases and its type parameters. */
+  const projectTypeNames = (): Set<string> => (namesOfProject ??= new Set([
+    ...projectAliases().names,
+    ...analyses.flatMap((a) => a.functions.flatMap((fn) => fn.typeParameterNames ?? [])),
+    ...analyses.flatMap((a) => a.classes).flatMap((c) => [
+      ...(c.typeParameterNames ?? []), ...(c.typeParameters ?? []), ...c.methods.flatMap((m) => m.typeParameterNames ?? []),
+      ...(isTypePart(c) ? [] : [c.name.split(/\.|::/).pop()!]),
+    ]),
+  ]));
   /**
    * `family` without the overloads a closure of no parameters (`{ }`) fills only by a type parameter standing for `Void`
    * (`(T) -> Void`), where another one of the same other parameters takes such a closure as written and the language calls
@@ -3303,36 +3324,59 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       return argFit(k, keyFor(o, p, k, o.typeKey!), types, o.ranked) === 0;
     });
   };
-  /** Per member name (`calls.resultApplication.member`), the project classes declaring it. */
-  const applicable = new Map<string, Set<string>>();
-  const appliedResults = new Map<Overload, boolean>();
+  /** Per language (`calls.resultApplication.members`), the project classes declaring such a member, by path and simple name, and the keys of the types an extension declares it on. */
+  const applicable = new Map<readonly string[], { classes: Set<string>; extended: Set<string> }>();
+  const declaringMember = (members: readonly string[]): { classes: Set<string>; extended: Set<string> } => {
+    let declaring = applicable.get(members);
+    if (!declaring) {
+      applicable.set(members, (declaring = { classes: new Set(), extended: new Set() }));
+      for (const a of analyses) for (const c of a.classes) if (c.methods.some((m) => members.includes(m.name))) {
+        declaring.classes.add(c.name).add(c.name.split("::").pop()!);
+        if (c.extension) declaring.extended.add(callsOf(a.filePath)?.overloadTypeKey?.(c.name) ?? c.name);
+      }
+    }
+    return declaring;
+  };
+  const appliedResults = new Map<Overload, boolean | undefined>();
   /**
    * Whether an argument list may be handed to what the overload returns (`rows(m)(0)` on a `List`, `guard { … }` on a
    * getter's `Guard`): not where its result is a type the language says takes none, a project class whose whole hierarchy
-   * declares no such member, or a type constructor passed in (`F[Unit]`). A result nobody states may take one.
+   * declares no such member, or a type constructor passed in (`F[Unit]`). Undefined where that is not known. Of a property
+   * only a library type says so, and not where an extension of the project adds such a member to anything: its own type is
+   * known by a name another class may bear. What the closure it holds gives (`FunctionInfo.heldClosure`) is not its type.
    */
-  const resultTakesList = (o: Overload): boolean => {
+  const resultApplies = (o: Overload): boolean | undefined => {
     const hook = callsOf(o.file)?.resultApplication;
-    if (!hook || o.result === undefined) return false;
-    const known = appliedResults.get(o);
-    if (known !== undefined) return known;
-    const read = (): boolean => {
-      if (!o.result) return true;
-      if (hook.never(o.result)) return false;
+    if (!hook) return false;
+    if (appliedResults.has(o)) return appliedResults.get(o);
+    const read = (): boolean | undefined => {
+      if (!o.result || o.property?.closure) return undefined;
       const key = o.typeKey ? o.typeKey(o.result) : o.result;
-      if (o.typeParameters?.has(key)) return key === o.result.trim();
+      const declaring = declaringMember(hook.members);
+      if (hook.never(o.result, (name) => projectTypeNames().has(name))) return declaring.extended.has(key) || (o.property && declaring.extended.size > 0 ? undefined : false);
+      if (o.typeParameters?.has(key)) return o.property || key === o.result.trim() ? undefined : false;
       const up = typesOf().ancestors(key);
-      if (!up || !up.closed) return true;
-      let declaring = applicable.get(hook.member);
-      if (!declaring) {
-        applicable.set(hook.member, (declaring = new Set()));
-        for (const a of analyses) for (const c of a.classes) if (c.methods.some((m) => m.name === hook.member)) declaring.add(c.name);
-      }
-      return declaring.has(key) || [...up.names].some((n) => declaring!.has(n));
+      if (declaring.classes.has(key) || (up && [...up.names].some((n) => declaring.classes.has(n)))) return true;
+      return up?.closed && !o.property ? false : undefined;
     };
-    const takes = read();
-    appliedResults.set(o, takes);
-    return takes;
+    const applies = read();
+    appliedResults.set(o, applies);
+    return applies;
+  };
+  /** {@link resultApplies}, where a result of an unknown type may take one. */
+  const resultTakesList = (o: Overload): boolean => o.result !== undefined && resultApplies(o) !== false;
+  /**
+   * Whether a call may hand its arguments to a property's value (`FunctionInfo.property`, `calls.resultApplication`). In the
+   * property's own body a call that writes labels means a method of its name (`var crest: Crest { crest(for: 1) }`), unless
+   * the project declares the value's type callable: a closure is called without labels. A call of another language that hands
+   * nothing over reads the property (Objective-C `[board motto]`).
+   */
+  const propertyTakesCall = (o: Overload, site: Site): boolean => {
+    if (!site.call.argCount && callsOf(site.file) !== callsOf(o.file)) return true;
+    const applies = resultApplies(o);
+    if (applies !== undefined) return applies;
+    const inOwnBody = site.file === o.file && o.line <= site.fn.line && site.fn.endLine <= o.property!.endLine;
+    return !(inOwnBody && site.call.argLabels?.some((label) => label));
   };
   /** A getter whose result the call's first list may be handed to (`def guard: Guard`, called `guard { … }`): any count is its. */
   const handsOn = (o: Overload): boolean => o.lists === 0 && resultTakesList(o);
@@ -4142,7 +4186,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * supertype's takes the call, else a library's does. The supertype's method must take every count, or, where the call's
    * labels bind and its count is approximate, every call's labels.
    */
-  const refuse = (link: SymbolLink, sites: readonly Site[], library?: boolean): void => {
+  const refuse = (link: SymbolLink, sites: readonly Site[], { library, noProperty }: { library?: boolean; noProperty?: boolean } = {}): void => {
     const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
     const fitsKinds = (o: Overload): boolean => !o.typeKey || sites.every((x) => !valueMisfit(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
     const own = overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
@@ -4151,9 +4195,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const labels = bound?.every((c) => c.bound) ? bound : undefined;
     if (labels && partElsewhere(link, labels)) visit(link);
     else if (labels && implicitInitializer(link, labels)) return;
-    else if (counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], fitsKinds, labels)) visit(link);
-    else if (labels && counts.some((n) => n === undefined) && climbToSupertype(link, [], undefined, labels)) visit(link);
-    else if (properties?.length && !GUESSING_STRATEGIES.has(link.strategy ?? "direct")) {
+    else if (counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], fitsKinds, labels, noProperty)) visit(link);
+    else if (labels && counts.some((n) => n === undefined) && climbToSupertype(link, [], undefined, labels, noProperty)) visit(link);
+    else if (properties?.length && !noProperty && !GUESSING_STRATEGIES.has(link.strategy ?? "direct")) {
       // The call hands its arguments to the property's value (`FunctionInfo.property`), one per `#if` branch.
       if (!properties.some((o) => o.line === link.targetLine)) link.targetLine = properties[0]!.line;
       return;
@@ -4510,6 +4554,20 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         }
       }
     }
+    // A property whose value takes no call (`var name: String`) is no candidate: a namesake that does, the supertype's method, else none.
+    if (list?.some((o) => o.property) && link.strategy !== "value-flow" && callsOf(link.targetFile)?.resultApplication) {
+      const sites = sitesOfLink(link);
+      const taking = sites.length > 0 ? list.filter((o) => !o.property || sites.some((x) => propertyTakesCall(o, x))) : list;
+      if (taking.length === 0) {
+        refuse(link, sites, { noProperty: true });
+        return;
+      }
+      if (taking.length < list.length) {
+        list = taking;
+        if (!scoped && !taking.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...taking.map((o) => o.line));
+        touched.add(link);
+      }
+    }
     // A call through an interface means an overload the interface declares (`shelf.put(kit)` on a `Shelf` of `put(Fabric)` alone
     // runs that one's implementation, whatever closer `put(Kit)` the class adds), where the language chooses by the declared types.
     if (list && list.length > 1 && link.strategy === "interface-redirect" && !callsOf(link.targetFile)?.overloadsChosenAtRuntime) {
@@ -4647,7 +4705,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       if (choice && "none" in choice) {
         if (inheritedEmptyInit(link, list)) return;
-        refuse(link, sitesOfLink(link), true);
+        refuse(link, sitesOfLink(link), { library: true });
         return;
       }
       if (choice && "unconfirmed" in choice) {

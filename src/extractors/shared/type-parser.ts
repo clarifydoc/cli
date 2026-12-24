@@ -1,4 +1,5 @@
 import type { Language, TypeReference, TypeUsageKind, Confidence } from "../../types/analysis.js";
+import type { LanguagePluginManifest } from "../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "./split-top-level.js";
 import { isBuiltinType } from "./builtin-types.js";
 
@@ -66,6 +67,7 @@ export function emitTypeRefs(
  *   - Unions:      `User | Admin`, `Union[User, Admin]`
  *   - References:  `*User`, `&User`, `&mut User`, `User*`, `&'a User`
  *   - Pascal:      `TList<TUser>`
+ *   - Tuples:      `(home: User, judge: Admin)`, one reference per element, where the language's plugin reads them
  *
  * Anything not parseable just yields a single base-typed reference with the
  * cleaned string — better to emit a slightly wrong rawType than to drop the
@@ -96,6 +98,11 @@ export function parseTypeRefs(typeStr: string | null | undefined, language: Lang
 }
 
 function collectRefs(input: string, language: Language, kindAtThisLevel: ParsedTypeRef["kind"], out: ParsedTypeRef[]): void {
+  const elements = parenthesizedTuple(input, language);
+  if (elements) {
+    for (const element of elements) collectRefs(element, language, "generic-arg", out);
+    return;
+  }
   const stripped = stripDecoration(input, language);
   if (!stripped) return;
 
@@ -137,6 +144,22 @@ function collectRefs(input: string, language: Language, kindAtThisLevel: ParsedT
   if (ident && isIdentifier(ident) && !isBuiltinType(ident, language)) {
     out.push({ rawType: input, typeName: ident, kind: kindAtThisLevel });
   }
+}
+
+/** Reads a tuple type written in parentheses, per language (the manifest's `tupleElementsOf`). Pushed in by the registry. */
+const TUPLE_ELEMENTS = new Map<Language, NonNullable<LanguagePluginManifest["tupleElementsOf"]>>();
+
+/** Called by the registry while aggregating plugin metas. */
+export function registerTupleElements(language: Language, read: LanguagePluginManifest["tupleElementsOf"]): void {
+  if (read) TUPLE_ELEMENTS.set(language, read);
+}
+
+/** The element types of `(home: Player, judge: Referee)`, `(Player home, Referee judge)?`: labels are no types. Null for any other type. */
+function parenthesizedTuple(input: string, language: Language): readonly string[] | null {
+  const type = input.trim().replace(/[?!]$/, "");
+  if (!type.startsWith("(")) return null;
+  const elements = TUPLE_ELEMENTS.get(language)?.(type);
+  return Array.isArray(elements) ? elements : null;
 }
 
 /**

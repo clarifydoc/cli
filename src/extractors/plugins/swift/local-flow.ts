@@ -162,6 +162,8 @@ export function parseSwiftReturnType(line: string, nameColumn?: number): string 
     const t = accessor[1]!.replace(/^(?:some|any)\s+/, "").trim();
     return !t || t === "Void" || t === "()" ? null : t;
   }
+  // A closure handed to what a property is given (`var board = Board { () -> Kit in`) says nothing of the property.
+  if (/^\w+`?\s*=(?!\s*\{)/.test(head)) return null;
   let i = head.search(/[<(]/);
   if (i < 0) return null;
   if (head[i] === "<") {

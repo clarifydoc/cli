@@ -32,6 +32,8 @@ export interface FileScope {
   functionAliases: string[];
   /** The typealiases of a tuple or `Void`: a function of one such parameter takes a closure of any count (`FileAnalysis.tupleTypeAliases`). */
   tupleAliases: string[];
+  /** The typealiases of any other type (`FileAnalysis.otherTypeAliases`). */
+  otherAliases: string[];
   src: string;
 }
 
@@ -113,6 +115,7 @@ export function fileScopeOf(root: TSNode, src: string): FileScope {
   const decls: TSNode[] = [];
   const functionAliases: string[] = [];
   const tupleAliases: string[] = [];
+  const otherAliases: string[] = [];
   const stack = [root];
   while (stack.length) {
     const n = stack.pop()!;
@@ -121,6 +124,7 @@ export function fileScopeOf(root: TSNode, src: string): FileScope {
       const aliased = namedChildren(n).at(-1);
       if (id && namedChildren(n).some((c) => c.type === "function_type")) functionAliases.push(id.text);
       else if (id && (aliased?.type === "tuple_type" || aliased?.text === "Void")) tupleAliases.push(id.text);
+      else if (id) otherAliases.push(id.text);
     }
     if (n.type === "class_declaration" || n.type === "protocol_declaration") {
       decls.push(n);
@@ -137,7 +141,7 @@ export function fileScopeOf(root: TSNode, src: string): FileScope {
     const p = propertyOf(n, typeNames);
     if (p && !p.computed) moduleNames.set(p.name, p.kind);
   }
-  return { types, typeNames, moduleNames, functionAliases, tupleAliases, src };
+  return { types, typeNames, moduleNames, functionAliases, tupleAliases, otherAliases, src };
 }
 
 const TEAR_OFF = /^[a-z_$][\w$]*$/;

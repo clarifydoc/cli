@@ -134,6 +134,7 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   moduleValueFlow: "optional",
   functionTypeAliases: "optional",
   tupleTypeAliases: "optional",
+  otherTypeAliases: "optional",
   inlineModules: "optional",
   configKeyReads: "optional",
   filePathReads: "optional",

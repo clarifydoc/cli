@@ -152,6 +152,7 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     ...(moduleFlow.length ? { moduleValueFlow: moduleFlow } : {}),
     ...(file.functionAliases.length ? { functionTypeAliases: file.functionAliases } : {}),
     ...(file.tupleAliases.length ? { tupleTypeAliases: file.tupleAliases } : {}),
+    ...(file.otherAliases.length ? { otherTypeAliases: file.otherAliases } : {}),
     syntaxErrors: countSyntaxErrors(root),
   };
 }

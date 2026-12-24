@@ -95,6 +95,28 @@ export function swiftOverloadTypeKey(type: string): string {
   return Object.hasOwn(VALUE_KEYS, name) ? VALUE_KEYS[name]! : name || "?";
 }
 
+/** Library types whose values no call can be made of, beside those `VALUE_KEYS` names. */
+const NEVER_CALLED: ReadonlySet<string> = new Set([
+  "Void", "Never", "Character", "Substring", "Int8", "Int16", "Int32", "UInt", "UInt8", "UInt16", "UInt32", "UInt64", "CGFloat", "Decimal",
+  "Array", "ArraySlice", "Dictionary", "Set", "Range", "ClosedRange", "Result", "Date", "TimeInterval", "URL", "Data", "UUID",
+]);
+
+/**
+ * `calls.resultApplication.never`: a value of the type is no function and has no `callAsFunction` of its own (`String`, `[Club]`,
+ * a tuple, a metatype). A type written with a function type anywhere in it may hold one, and a name
+ * the project gives a type of its own (`ownType`) is not the library's.
+ */
+export function swiftValueNeverCalled(type: string, ownType?: (name: string) => boolean): boolean {
+  if (type.includes("->")) return false;
+  const t = withoutOptionalMarks(withoutPrefixes(type).type);
+  const parts = parenthesized(t);
+  if (parts) return parts.length !== 1 || swiftValueNeverCalled(parts[0]!, ownType);
+  if (t.includes("&")) return false;
+  if (t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t)) return true;
+  const name = t.replace(/^Swift\./, "").replace(/\s*<.*$/s, "");
+  return (NEVER_CALLED.has(name) || (name !== "Any" && name !== "AnyObject" && Object.hasOwn(VALUE_KEYS, name))) && !ownType?.(name);
+}
+
 /** The names the standard library and Combine give their type parameters: written in an extension of a library type, where no declaration of the project says so. */
 const LIBRARY_TYPE_PARAMETERS: ReadonlySet<string> = new Set(["Element", "Key", "Value", "Wrapped", "Success", "Failure", "Output", "Input", "Bound"]);
 

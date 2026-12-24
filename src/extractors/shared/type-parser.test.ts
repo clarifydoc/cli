@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { ensureLanguagesLoaded } from "../registry.js";
 import { parseTypeRefs } from "./type-parser.js";
 
 describe("the types a declaration names", () => {
@@ -8,5 +9,22 @@ describe("the types a declaration names", () => {
     expect(names("::Club", "ruby")).toEqual(["Club"]);
     expect(names("::Club&", "cpp")).toEqual(["Club"]);
     expect(names("::std::collections::HashMap<::std::string::String, Player>", "rust")).toContain("Player");
+  });
+
+  describe("in a tuple", () => {
+    beforeAll(() => ensureLanguagesLoaded(["swift", "csharp"]));
+
+    it("names each element's type and no label, where the language's plugin reads its tuples", () => {
+      expect(names("(home: Player, judge: Referee)", "swift")).toEqual(["Player", "Referee"]);
+      expect(names("[(player: Player, minute: Int)]?", "swift")).toEqual(["Player"]);
+      expect(names("(home: Player?, benches: [Bench], done: (Club) -> Void)?", "swift")).toEqual(["Player", "Bench"]);
+      expect(names("(Player home, List<Referee> judges)?", "csharp")).toContain("Referee");
+      expect(names("(Player home, List<Referee> judges)?", "csharp")).toContain("Player");
+    });
+
+    it("leaves one type in parentheses as it was", () => {
+      expect(names("(Player)", "swift")).toEqual(["Player"]);
+      expect(names("(any Player)?", "swift")).toEqual(parseTypeRefs("any Player", "swift").map((r) => r.typeName));
+    });
   });
 });

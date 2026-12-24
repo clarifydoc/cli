@@ -311,6 +311,11 @@ export interface FileAnalysis {
    * a function type of one such parameter takes a closure of any number of parameters. Omitted when the file declares none.
    */
   tupleTypeAliases?: string[];
+  /**
+   * Names the file declares for any other type, inside a type or a function too (Swift `typealias Entry = String`): the name may stand
+   * for that type where a class of the project has it too. Omitted when the file declares none.
+   */
+  otherTypeAliases?: string[];
   filePath: string;
   language: Language;
   frameworks: string[];
@@ -2354,6 +2359,11 @@ export interface FunctionInfo {
    * (`propertyIsGetter`), a name holding what the property gave (`run = match.kickoff`) runs that value, never this.
    */
   property?: true;
+  /**
+   * The property holds a closure, not run where it is written (Swift `var fits = { (club: Club) -> Bool in … }`): a call of
+   * the name runs it. `params` are the closure's own and `returnType` is what it gives, unless the property states its type.
+   */
+  heldClosure?: true;
   /** Declared as a getter (Dart `int get squadSize`): a read of its name runs it (`CallInfo.read: "getter"`). */
   getter?: true;
   /**

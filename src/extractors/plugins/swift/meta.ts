@@ -3,7 +3,7 @@ import { extendRegexControlFlow } from "../../shared/control-flow-defaults.js";
 import { COMMON_PRIMITIVES } from "../../shared/builtin-types.js";
 import { swiftSpec } from "./index.js";
 import { swiftPackages } from "./packages.js";
-import { SWIFT_VALUE_CONFORMANCES, swiftEmptyClosurePicks, swiftFunctionType, swiftOverloadTypeKey, swiftLibraryMemberResult, swiftRefusesArgument } from "./arg-kinds.js";
+import { SWIFT_VALUE_CONFORMANCES, swiftEmptyClosurePicks, swiftFunctionType, swiftOverloadTypeKey, swiftLibraryMemberResult, swiftRefusesArgument, swiftValueNeverCalled } from "./arg-kinds.js";
 import { swiftTupleElements } from "./tuple-elements.js";
 import { swiftLibraryPropertyType, swiftLibrarySupertypes } from "./library-types.js";
 import { swiftManifest } from "./manifest.js";
@@ -62,6 +62,8 @@ export const swiftMeta: LanguagePluginMeta = {
     isFunctionType: swiftFunctionType,
     valueConformances: SWIFT_VALUE_CONFORMANCES,
     undeclaredTypesUnknown: true,
+    // `squad(3)` on a property `squad` of a type that declares it.
+    resultApplication: { members: ["callAsFunction", "dynamicallyCall"], never: swiftValueNeverCalled },
   },
   knownPackages: swiftPackages,
   builtinTypes: SWIFT_BUILTINS,

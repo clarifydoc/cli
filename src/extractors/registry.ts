@@ -22,7 +22,7 @@ import type { RegexLangSpec } from "./plugins/shared/regex-base.js";
 import { escapeRegex } from "./plugins/shared/path-utils.js";
 import { KNOWN_CODE_EXTENSIONS } from "./shared/known-code-extensions.js";
 import { registerBuiltinTypes } from "./shared/builtin-types.js";
-import { registerLibraryTypeFacts, registerNestedTypePaths, registerOwnerPathTypes, registerTransparentTypeWrappers } from "./shared/type-parser.js";
+import { registerLibraryTypeFacts, registerNestedTypePaths, registerOwnerPathTypes, registerTransparentTypeWrappers, registerTupleElements } from "./shared/type-parser.js";
 import { registerCallPatterns } from "./shared/call-patterns.js";
 import { registerCallExtraction } from "./shared/call-graph.js";
 import { registerLinkScoringData } from "./shared/link-scoring.js";
@@ -331,6 +331,7 @@ function registerMeta(meta: LanguagePluginMeta): void {
   registerTransparentTypeWrappers(meta.language, meta.transparentTypeWrappers);
   registerLibraryTypeFacts(meta.language, meta.peeledTypeWrappers, meta.typeOperators, meta.computedTypeText);
   registerNestedTypePaths(meta.language, meta.nestedTypePaths, meta.nestedTypeSeparator);
+  registerTupleElements(meta.language, meta.tupleElementsOf);
   registerOwnerPathTypes(meta.language, meta.ownerPathTypes, meta.ownerPathNamespaces);
   registerCallPatterns(meta.language, meta.apiCallRoots, meta.dbCallRoots, meta.dbRootTypes);
   registerCallExtraction(meta.language, meta.calls);

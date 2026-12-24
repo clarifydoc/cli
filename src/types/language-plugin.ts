@@ -1468,13 +1468,14 @@ export interface CallExtractionHooks {
   libraryStaticResult?(owner: string, member: string): string | null;
   /**
    * An argument list may be handed to what a call or a getter read returns (Scala `rows(m)(0)`, `guard { … }` on
-   * `def guard: Guard`): `member` is the method a class declares for it (`apply`), `never(type)` whether a declared type no
-   * project class answers to takes none (`Unit`, `Int`). An overload that declares fewer lists than a call writes then stays
+   * `def guard: Guard`): `members` are the methods a class declares for it (`apply`), `never(type)` whether a declared type no
+   * project class answers to takes none (`Unit`, `Int`); `ownType` says whether the project gives a name a type of its own. An overload that declares fewer lists than a call writes then stays
    * one the call may mean. `takes(type)`, where stated, is the one list a declared library type takes, as declared types
    * (`String`, `List[Club]`: one `Int` index): a getter whose result is that type is no call's whose arguments misfit it.
-   * Unset: a call's lists are all its callee's.
+   * Of a property (`FunctionInfo.property`) it says whether a call of its name may hand arguments to its value; one that may
+   * not is no candidate of the call. Unset: a call's lists are all its callee's.
    */
-  resultApplication?: { member: string; never(type: string): boolean; takes?(type: string): readonly string[] | undefined };
+  resultApplication?: { members: readonly string[]; never(type: string, ownType?: (name: string) => boolean): boolean; takes?(type: string): readonly string[] | undefined };
   /**
    * A method written inside another method of its class is that method's own (an anonymous instance's member, a local
    * `def`): a bare call reaches it only from inside the instance's body where `FunctionInfo.localTo` states it, else
@@ -2509,7 +2510,8 @@ export interface LanguagePluginManifest {
   /**
    * The element types of a declared tuple return type as the language writes it (`tuple[Club, Car]` →
    * `["Club", "Car"]`), `each` where every position holds one type (`tuple[Club, ...]`), or null for any other type.
-   * Reads `FunctionInfo.returnType` for a local bound by tuple unpacking (`localTypes[].fromIndex`).
+   * Reads `FunctionInfo.returnType` for a local bound by tuple unpacking (`localTypes[].fromIndex`), and any type
+   * written in parentheses for the types it references (`parseTypeRefs`).
    */
   tupleElementsOf?(returnType: string): string[] | { each: string } | null;
   /**
@@ -3148,6 +3150,8 @@ export interface ParsedStructure {
   functionTypeAliases?: string[];
   /** The names the file declares as a tuple or as nothing (`FileAnalysis.tupleTypeAliases`). */
   tupleTypeAliases?: string[];
+  /** The names the file declares for any other type (`FileAnalysis.otherTypeAliases`). */
+  otherTypeAliases?: string[];
   /** Syntax errors the parser recovered from. Any makes core keep the regex reading of the file. */
   syntaxErrors: number;
   /**

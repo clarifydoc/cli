@@ -10,7 +10,8 @@ import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../
 import type { RegexLangSpec } from "../shared/regex-base.js";
 import { swiftHandedOnTypes, swiftImports } from "./imports.js";
 import { swiftDeclaredModules, swiftTestTargets } from "./test-targets.js";
-import { extractClassesWithSpec } from "../shared/regex-base.js";
+import { extractClassesWithSpec, extractParamsFromDeclaration } from "../shared/regex-base.js";
+import { matchingBracket, matchingParen } from "../shared/text-scan.js";
 import { extractVaporRoutes } from "./routes.js";
 import { addMemberFlowLocals, parseSwiftReturnType } from "./local-flow.js";
 import { CONSTRUCTION_CHAIN_CALL, PROPERTY_BODY, SELF_MEMBER_CALL, SWIFT_CODE, swiftPropertyBody, TRAILING_CLOSURE_CALL, writtenInCode } from "./code.js";
@@ -142,11 +143,12 @@ function markPrivateTypes(lines: readonly string[], classes: readonly ClassInfo[
   for (const c of classes) if (names.has(c.name) && !open.has(c.name)) c.markers = [...(c.markers ?? []), "private"];
 }
 
-/** Where `line` declares `name` (its first declaration when none is of the name), and with which keyword. */
-function declarationOf(line: string, name: string): { at: number; keyword: string } | null {
+/** Where `line` declares `name` (its first declaration when none is of the name) and where the name ends, with which keyword, and whether twice (`var crest`, `func crest(for:)`). */
+function declarationOf(line: string, name: string): { at: number; end: number; keyword: string; twice: boolean } | null {
   const all = [...line.matchAll(/\b(func|var)\s+`?([^\s(<:`]+)/g)];
-  const one = all.find((d) => d[2] === name) ?? all[0];
-  return one ? { at: one.index, keyword: one[1]! } : null;
+  const named = all.filter((d) => d[2] === name);
+  const one = named[0] ?? all[0];
+  return one ? { at: one.index, end: one.index + one[0].length, keyword: one[1]!, twice: named.length > 1 } : null;
 }
 
 /** Whether `line` declares the member `name` with `static` or `class` among its modifiers (`class Club { func train() {} }` does not). */
@@ -155,9 +157,72 @@ function declaredOnType(line: string, name: string): boolean {
   return !!declared && /\b(?:static|class)\s+(?:[\w()]+\s+)*$/.test(line.slice(0, declared.at));
 }
 
-/** Marks the bodies a `var` runs on access (`FunctionInfo.property`), at the top of the file, in a type or in a function. */
+/** The most lines a parameter list may span. */
+const PARAM_LINES = 200;
+
+/** What follows a closure's parameter list, which an expression in parentheses (`{ (home ?? away).show() }`) has not. */
+const AFTER_CLOSURE_LIST = /\s*(?:->|(?:in|async|throws|rethrows)\b)/y;
+
+/**
+ * The parameters a closure writes in parentheses, its `{` standing just before `column` of `lines[i]`: past its
+ * attributes and its capture list (`{ @MainActor [weak self] (club: Club, done: () -> Void) in`), on the lines below too.
+ * Null for a closure that writes none so.
+ */
+function closureParams(lines: readonly string[], i: number, column: number): ParamInfo[] | null {
+  const code = SWIFT_CODE.codeLines(lines);
+  const end = Math.min(code.length, i + PARAM_LINES);
+  let row = i;
+  let from = column;
+  while (row < end && !code[row]!.slice(from).trim()) {
+    row++;
+    from = 0;
+  }
+  if (row >= end || !/^\s*[[(@]/.test(code[row]!.slice(from))) return null;
+  const text = [code[row]!.slice(from), ...code.slice(row + 1, end)].join("\n");
+  let open = /^\s*(?:@\w+(?:\([^()]*\))?\s*)*/.exec(text)![0].length;
+  if (text[open] === "[") {
+    const captured = matchingBracket(text, open);
+    if (captured < 0) return null;
+    open = captured + 1;
+    while (/\s/.test(text[open] ?? "")) open++;
+  }
+  const close = text[open] === "(" ? matchingParen(text, open) : -1;
+  if (close < 0) return null;
+  AFTER_CLOSURE_LIST.lastIndex = close + 1;
+  if (!AFTER_CLOSURE_LIST.test(text)) return null;
+  return extractParamsFromDeclaration(text.slice(open, close + 1).split("\n"), 0, null, parseSwiftParam, false, false, PARAM_LINES);
+}
+
+/** What stands between a property's name and the closure it is given: `= {`, `: Handler = {`. */
+const CLOSURE_VALUE_RE = /^`?\s*(?::[^={]*)?=\s*\{/;
+
+/** The closure a property is given past `column` of its line: the column behind its `{`, and whether it runs there (`= { … }()`). */
+function closureValue(lines: readonly string[], fn: FunctionInfo, column: number): { body: number; runs: boolean } | null {
+  const start = CLOSURE_VALUE_RE.exec((lines[fn.line - 1] ?? "").slice(column));
+  if (!start) return null;
+  const body = column + start[0].length;
+  const code = SWIFT_CODE.codeLines(lines).slice(fn.line - 1, fn.endLine).join("\n");
+  const close = matchingBracket(code, body - 1);
+  return { body, runs: close >= 0 && /^\s*\(/.test(code.slice(close + 1)) };
+}
+
+/**
+ * Marks the bodies a `var` runs on access (`FunctionInfo.property`), at the top of the file, in a type or in a function.
+ * One on a single line (`var crest: Crest { crest(for: 1) }`) has no parameters, whatever its first parentheses hold; those of
+ * a function type (`var play: (Int) -> Void`) are what its value takes, and those the closure it is given writes are the
+ * closure's, which a call of the property fills without labels (`FunctionInfo.heldClosure`).
+ */
 function markProperties(lines: readonly string[], fns: readonly FunctionInfo[]): void {
-  for (const fn of fns) if (fn.params.length === 0 && fn.name !== "init" && declarationOf(lines[fn.line - 1] ?? "", fn.name)?.keyword === "var") fn.property = true;
+  for (const fn of fns) {
+    const declared = fn.name === "init" ? null : declarationOf(lines[fn.line - 1] ?? "", fn.name);
+    if (declared?.keyword !== "var") continue;
+    const closure = declared.twice ? null : closureValue(lines, fn, declared.end);
+    const own = closure && closureParams(lines, fn.line - 1, closure.body);
+    if (own) fn.params = own.map((p) => ({ ...p, argumentLabel: "_" }));
+    else if (!declared.twice && !swiftFunctionType(fn.returnType ?? "")) fn.params = [];
+    if (closure && !closure.runs) fn.heldClosure = true;
+    if (fn.params.length === 0) fn.property = true;
+  }
 }
 
 /**
@@ -267,7 +332,7 @@ export const swiftSpec: RegexLangSpec = {
   parseParam: parseSwiftParam,
   // A wrapped parameter list may hold a `//` comment line between two parameters.
   paramComments: true,
-  paramLines: 200,
+  paramLines: PARAM_LINES,
   extractTestTargets: swiftTestTargets,
   extractDeclaredModules: swiftDeclaredModules,
   parseReturnType: parseSwiftReturnType,
