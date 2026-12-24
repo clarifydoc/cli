@@ -2911,6 +2911,19 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const leafOf = (name: string): string =>
     name.replace(/^new\s+/, "").replace(/<.*$/s, "").split(/\.|::/).pop() ?? "";
   /**
+   * Whether the call's last name is the one the link's target bears, so its arguments are the target's: written alike as the
+   * language compares names, a super call the linker resolved to the base's method of the caller's name, or the language's
+   * constructing call (`Club.Create(x)`, `constructorCalls`) on the constructor of its class.
+   */
+  const namesTarget = (link: SymbolLink, callLeaf: string): boolean => {
+    const target = leafOf(link.targetSymbol);
+    const language = analysisAt.get(link.sourceFile)?.language;
+    if (nameKey(language, callLeaf) === nameKey(language, target)) return true;
+    if (link.callName === "super") return link.strategy === "inheritance";
+    const dot = link.targetSymbol.lastIndexOf(".");
+    return dot > 0 && isConstructorCall(language, callLeaf) && ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol;
+  };
+  /**
    * The line of the one overload in `list` the call behind `link` can mean, if the arguments tell;
    * the number that fit when several do and nothing tells them apart (`process(int)` /
    * `process(long)` with `42`).
@@ -3742,12 +3755,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /**
    * A call on a receiver of a known type (`TYPED_RECEIVER_STRATEGIES`, `this`, the class itself) whose argument count no overload
    * of the receiver's class accepts: the nearest supertype (superclass chain, then interfaces) declaring a method of the name
-   * that accepts every count. The link moves onto it (`inheritance`) and the supertype's overloads choose the body. A language
-   * whose name lookup stops at the class that declares the name (`calls.hidesInheritedOverloads`) never climbs.
+   * that accepts every count. None in a language whose name lookup stops at the class that declares the name
+   * (`calls.hidesInheritedOverloads`).
    */
-  const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean, labels?: readonly FitCall[], pastOwn?: boolean): boolean => {
+  const supertypeTaking = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean, labels?: readonly FitCall[], pastOwn?: boolean): { file: string; symbol: string; line: number } | null => {
     const dot = link.targetSymbol.lastIndexOf(".");
-    if (!ctx || climbed.has(link) || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return false;
+    if (!ctx || climbed.has(link) || dot <= 0 || !link.strategy || !CLIMBING_STRATEGIES.has(link.strategy)) return null;
     // A direct call through a path climbs only on the receiver naming the current object: `this.`, `self.` and what the
     // language adds (`selfReceivers`). Not `SELF_HEADS`, every language's words at once: `me` or `Self` is a field or
     // variable of another class elsewhere. A parameter or local of the caller may be spelled so too (`Club self = this`,
@@ -3756,13 +3769,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     let declared: Array<{ name: string; file: string | null }> = [];
     if (link.strategy === "direct" && head >= 0) {
       const word = link.callName.slice(0, head);
-      if (word !== "this" && word !== "self" && !manifestFor(analysisAt.get(link.sourceFile)?.language as Language)?.selfReceivers?.includes(word)) return false;
+      if (word !== "this" && word !== "self" && !manifestFor(analysisAt.get(link.sourceFile)?.language as Language)?.selfReceivers?.includes(word)) return null;
       declared = sitesOfLink(link).flatMap((x) => boundType(ctx, link, x, word) ?? []);
     }
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
-    if (callsOf(link.targetFile)?.hidesInheritedOverloads) return false;
-    if (!typePartsHere(ctx, link.targetFile, owner).some((c) => c.extends || c.implements.length > 0)) return false;
+    if (callsOf(link.targetFile)?.hidesInheritedOverloads) return null;
+    if (!typePartsHere(ctx, link.targetFile, owner).some((c) => c.extends || c.implements.length > 0)) return null;
     const takes = (file: string, symbol: string): boolean => {
       const at = symbol.lastIndexOf(".");
       const group = typePartsHere(ctx, file, symbol.slice(0, at)).flatMap((c) => c.methods.filter((m) => m.name === symbol.slice(at + 1)));
@@ -3779,7 +3792,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const ownGroup = (f: string, sym: string): boolean => !!pastOwn && f === link.targetFile && sym === link.targetSymbol;
     const climbFrom = (name: string, file: string) => methodAlongAncestors(ctx, name, file, method, link.sourceFile, new Set(), "instance", false, true, (f, sym) => ownGroup(f, sym) || !takes(f, sym));
     const hit = climbFrom(owner, link.targetFile);
-    if (!hit || (hit.file === link.targetFile && hit.symbol === link.targetSymbol) || !takes(hit.file, hit.symbol)) return false;
+    if (!hit || (hit.file === link.targetFile && hit.symbol === link.targetSymbol) || !takes(hit.file, hit.symbol)) return null;
     // A receiver declared as another class (`Stadium self`) calls that class's method, so the owner's supertype is no answer:
     // only a type whose own lookup ends on the same method, or one the owner is (a contract its supertype implements), is.
     const reaches = (type: { name: string; file: string | null }): boolean => {
@@ -3787,7 +3800,25 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const own = climbFrom(type.name, type.file);
       return (own?.file === hit.file && own.symbol === hit.symbol) || closedAncestors(ctx, owner, link.targetFile).has(memberKey(type.file, type.name));
     };
-    if (!declared.every(reaches)) return false;
+    return declared.every(reaches) ? hit : null;
+  };
+  /** The one overload in `list` written with the parameters of a supertype's method (`declared`) that takes every count. */
+  const implementationOf = (list: readonly Overload[], declared: { file: string; symbol: string } | null, counts: readonly number[]): Overload | undefined => {
+    if (!ctx || !declared) return undefined;
+    const dot = declared.symbol.lastIndexOf(".");
+    const taking = typePartsHere(ctx, declared.file, declared.symbol.slice(0, dot)).flatMap((c) => c.methods).filter((m) => {
+      const { min, max } = arityOf(passedParams(m.params), m.variadic);
+      return m.name === declared.symbol.slice(dot + 1) && counts.every((n) => n >= min && n <= max);
+    });
+    const written = new Set(taking.map((m) => signatureOf({ ...list[0]!, file: declared.file, params: passedParams(m.params) })));
+    const same = list.filter((o) => written.has(signatureOf(o)));
+    return same.length === 1 ? same[0] : undefined;
+  };
+  /** Moves `link` onto the supertype's method {@link supertypeTaking} finds (`inheritance`), whose overloads then choose the body. */
+  const climbToSupertype = (link: SymbolLink, counts: readonly number[], fitsKinds?: (o: Overload) => boolean, labels?: readonly FitCall[], pastOwn?: boolean): boolean => {
+    const hit = supertypeTaking(link, counts, fitsKinds, labels, pastOwn);
+    if (!hit || !ctx) return false;
+    const owner = link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
     climbed.add(link);
     // The class's own part in another file (an extension) is no supertype: the link keeps its strategy, as `partElsewhere` does.
     // A supertype may carry the class's own name (`Club.Builder extends Coach.Builder`), so the name alone says nothing.
@@ -4286,7 +4317,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const dot = link.targetSymbol.lastIndexOf(".");
       const ctorOfCalled = dot > 0 && ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol
         && leafOf(link.targetSymbol.slice(0, dot)) === callLeaf;
-      if (callLeaf !== leafOf(link.targetSymbol) && !ctorOfCalled) return;
+      if (!ctorOfCalled && !namesTarget(link, callLeaf)) return;
       // Where the language says so (`calls.enclosedMethodsAreLocal`), a bare call reaches a method written inside
       // another method of the class (an anonymous instance's member) only from inside that method, and there the
       // innermost one comes first: `convert(x)` in one instance's `validate` is that instance's `convert`, never
@@ -4335,6 +4366,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const near = sameLineNested.get(`${link.targetFile}\u0000${link.targetSymbol}\u0000${link.targetLine}`);
         const group = list;
         if (counts.length > 0 && counts.every((n) => n !== undefined && !group.some((o) => accepts(o, n)) && !near?.some((o) => accepts(o, n)))) {
+          // A call through an interface leaves out what the interface's declaration gives a default, though the implementation
+          // states none: it runs the overload of the same parameters.
+          const implemented = link.strategy === "interface-redirect" ? implementationOf(list, supertypeTaking(link, counts as number[]), counts as number[]) : undefined;
+          if (implemented) {
+            if (!scoped) link.targetLine = implemented.line;
+            touched.add(link);
+            return;
+          }
           // The arity is no overload of the receiver's own class: a supertype's overload of that arity is the call's.
           if (climbToSupertype(link, counts as number[])) {
             visit(link);
@@ -4342,6 +4381,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           }
           // …else a getter's result takes the list (`handsOn`), which the choice below settles.
           if (!group.some(handsOn)) {
+            // Constructed through a member (`Club.Create(x)`), the class may run a constructor it inherits: it is built either way.
+            if (ctx && link.strategy === "constructor" && !ctorOfCalled) {
+              Object.assign(link, onBuiltClass(ctx, link));
+              return;
+            }
             // A construction written as a braced list (`Lineup{4, 4, 2}`) passes it whole to a constructor taking one, and one in
             // a member of the class itself (`Club copy(*this)`) an implicit constructor takes: the class. Any other count no
             // constructor takes builds a namesake (a local alias, a library's class).
@@ -4439,7 +4483,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       return;
     }
     // A link to the class itself (`Club(3)` beside `class Club`): to the constructor the arguments choose.
-    const ctor = callLeaf === leafOf(link.targetSymbol) ? ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol}`) : undefined;
+    const ctor = callLeaf === leafOf(link.targetSymbol) && !convertsByName(analysisAt.get(link.sourceFile)?.language, link.callName ?? "") ? ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol}`) : undefined;
     // A lone constructor kept for its labels (`labelled`) is no overload to move the link onto.
     const ctors = ctor ? overloads.get(`${link.targetFile}\u0000${ctor}`) : undefined;
     const choice = ctors && (ctors.length > 1 || ctors[0]!.strict) ? choose(ctors, link, true) : undefined;
@@ -5364,6 +5408,14 @@ function onConstructor(link: SymbolLink, className: string, ctor: { name: string
   return { ...link, targetSymbol: `${className}.${ctor.name}`, targetLine: ctor.line, ...BY_CONSTRUCTOR };
 }
 
+/** A link to a constructor moved to the class it builds; one that names the class already stays. */
+function onBuiltClass(ctx: LinkContext, link: SymbolLink): SymbolLink {
+  if (ctx.classAt.has(memberKey(link.targetFile, link.targetSymbol))) return link;
+  const className = link.targetSymbol.slice(0, Math.max(0, link.targetSymbol.lastIndexOf(".")));
+  const cls = ctx.classAt.get(memberKey(link.targetFile, className));
+  return cls ? { ...link, targetSymbol: className, targetLine: cls.line } : link;
+}
+
 /**
  * Whether the function a scope chose for a bare call is a declaration of its own beside a class of its name in the file (a
  * bundle wrapper's `function n()` and a top-level `class n`): the call runs the function and builds nothing. A function that is
@@ -5974,6 +6026,14 @@ function constructorCallsOf(language: string | undefined): readonly string[] {
 function isConstructorCall(language: string | undefined, name: string): boolean {
   const key = nameKey(language, name);
   return constructorCallsOf(language).some((c) => nameKey(language, c) === key);
+}
+
+/**
+ * Whether a call of a class's bare name converts a value to it (Delphi `TClub(Item).Save`) and builds none: the language
+ * constructs through a member of the class (`constructorCalls`).
+ */
+function convertsByName(language: string | undefined, name: string): boolean {
+  return constructorCallsOf(language).length > 0 && /^\w+$/.test(name) && !isConstructorCall(language, name);
 }
 
 /** Are `language`'s function and method names case-insensitive (all of its identifiers, or `caseInsensitiveCallables` — PHP)? */
@@ -11075,15 +11135,22 @@ function resolveReadName(
   const { read: _read, ...asCall } = call;
   const link = resolveCallToDefinition(sourceFile, sourceSymbol, asCall, analysis, ctx);
   if (!link || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) return null;
-  if (link.relation === "instantiates" && !getter) return link;
-  if (link.relation !== "calls") return null;
   const target = ctx.analysisAt.get(link.targetFile);
   const declared = target ? routinesAt(ctx, target, link.targetSymbol) : [];
+  const needsArguments = (r: FunctionInfo): boolean => r.params.some((p) => p.defaultValue === null && !p.optional && !p.variadic && !p.isReceiver);
+  if (link.relation === "instantiates" && !getter) {
+    // A construction read without arguments runs the constructor that needs none; a class whose own all need some runs an
+    // inherited one, or is only named: the class itself.
+    if (declared.length === 0) return link;
+    const built = declared.find((r) => !needsArguments(r.fn));
+    if (built) return { ...link, targetLine: built.fn.line };
+    return onBuiltClass(ctx, link);
+  }
+  if (link.relation !== "calls") return null;
   // `club.label` on a value reaches the class's own member, `Club.label` the companion object's.
   const path = call.name.split(".");
   const onObject = path.length > 1 && path[path.length - 2] === link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
   const sided = path.length > 1 && declared.some((r) => !!r.ofCompanion === onObject) ? declared.filter((r) => !!r.ofCompanion === onObject) : declared;
-  const needsArguments = (r: FunctionInfo): boolean => r.params.some((p) => p.defaultValue === null && !p.optional && !p.variadic && !p.isReceiver);
   // Of several overloads the read runs the one that needs no argument, whichever the name was indexed under.
   const runs = sided.map((r) => r.fn).filter((fn) => !needsArguments(fn) && (getter ? !!fn.getter : !!fn.returnType));
   const run = runs.find((fn) => fn.line === link.targetLine) ?? runs[0];
@@ -12116,6 +12183,11 @@ function resolveCallUnscoped(
   // no global function where the namespace has its own.
   if (link && call.namespaceQualified && namesMethod(link)) link = null;
   if (link && call.namespaceQualified && declaredGlobally(ctx, link)) link = namespacesOwnFunction(ctx, analysis, link, call, call.namespaceQualified);
+  // A cast to the class (`TClub(Item)`) runs no constructor of it, whichever strategy found the class. The name without
+  // arguments is the class as a value (`Kind := TClub`), built through it later.
+  if (link?.strategy === "constructor" && call.argCount !== undefined && convertsByName(analysis.language, call.name)) {
+    link = { ...onBuiltClass(ctx, link), strategy: "class-name", relation: relationForStrategy("class-name") };
+  }
   if (link && call.jump) link = { ...link, jump: true };
   // A member chain run through `.call` / `.apply` (`CallInfo.throughVerb`) names a value whose owner the site does not
   // state: no namesake by leaf alone, and, below the factory's own member (`result.value`), no factory that merely built

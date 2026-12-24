@@ -1,5 +1,11 @@
 import type { Language } from "../../../types/analysis.js";
 import type { PreprocessOutcome } from "../../../types/language-plugin.js";
+import { joinAlternateHeaders } from "./alternate-headers.js";
+
+/** Whether a node is a compiler directive: `{$IFDEF X}`, or `(*$IFDEF X*)`, which the grammar reads as a comment. */
+export function isCompilerDirective(node: { type: string; text: string }): boolean {
+  return node.type === "pp" || (node.type === "comment" && node.text.startsWith("(*$"));
+}
 
 const ROUTINE_DIRECTIVE = "inline|overload|stdcall|cdecl|register|safecall|pascal|static|virtual|override|reintroduce|abstract|final|deprecated|platform|assembler|dynamic|experimental|unsafe";
 
@@ -49,6 +55,28 @@ const DECLARATIONS_GROUP = new RegExp(
  */
 const ELSE_GROUP = /\{\$IF(?:N?DEF|OPT)?\b[^}]*\}((?:(?!\{\$)[\s\S])*?)(\{\$ELSE\}(?:(?!\{\$)[\s\S])*?)(\{\$(?:ENDIF|IFEND)\b[^}]*\})/gi;
 
+const blank = (s: string): string => s.replace(/[^\n]/g, " ");
+
+/**
+ * `source` with one branch of each `{$ELSE}` group kept: the first, in round `elseRound` the other. Nested groups resolve from
+ * the inside out, one level a round: an outer group sees no directive once its inner one is blanked.
+ */
+function resolveElseGroups(source: string, elseRound?: number): { text: string; rounds: number } {
+  let text = source;
+  for (let round = 0; round < 4; round++) {
+    ELSE_GROUP.lastIndex = 0;
+    const next = text.replace(ELSE_GROUP, (m, first: string, second: string, close: string) => {
+      const open = blank(m.slice(0, m.length - first.length - second.length - close.length));
+      if (round !== elseRound) return open + first + blank(second) + blank(close);
+      const directive = second.indexOf("}") + 1;
+      return open + blank(first) + blank(second.slice(0, directive)) + second.slice(directive) + blank(close);
+    });
+    if (next === text) return { text, rounds: round };
+    text = next;
+  }
+  return { text, rounds: 4 };
+}
+
 /**
  * Blank such a group's two directives, keeping the directives they guard
  * (`inline;` is a valid routine directive whether the symbol is defined or
@@ -61,7 +89,8 @@ const ELSE_GROUP = /\{\$IF(?:N?DEF|OPT)?\b[^}]*\}((?:(?!\{\$)[\s\S])*?)(\{\$ELSE
  * be lost — so such groups are rewritten before parsing; so are a one-line `{$IFDEF X} A {$ELSE} B {$ENDIF}`
  * inside a declaration or expression (the first branch is kept), a group holding only string literals (a unit that
  * refuses to compile for an unsupported platform: blanked) and a group right after a routine header wrapping its
- * `var`/`const`/`type`/`label` sections (the directives are blanked, the declarations kept). A reader that cuts
+ * `var`/`const`/`type`/`label` sections (the directives are blanked, the declarations kept). A routine header the blanked
+ * branch writes otherwise is joined to the one read (`joinAlternateHeaders`). A reader that cuts
  * text before matching (Pascal's comment stripper) states a column only when the line's text before it is
  * unchanged.
  */
@@ -73,15 +102,7 @@ export function pascalDirectivePreprocess(rawSource: string, relativePath: strin
   DECLARATIONS_GROUP.lastIndex = 0;
   ELSE_GROUP.lastIndex = 0;
   if (!DIRECTIVE_GROUP.test(rawSource) && !ONE_LINE_ELSE.test(rawSource) && !STRINGS_ONLY_GROUP.test(rawSource) && !DECLARATIONS_GROUP.test(rawSource) && !ELSE_GROUP.test(rawSource)) return null;
-  const blank = (s: string) => s.replace(/[^\n]/g, " ");
-  // Nested groups resolve from the inside out: an outer group sees no directive once its inner one is blanked.
-  let unnested = rawSource;
-  for (let round = 0; round < 4; round++) {
-    ELSE_GROUP.lastIndex = 0;
-    const next = unnested.replace(ELSE_GROUP, (m, kept: string, other: string, close: string) => blank(m.slice(0, m.length - kept.length - other.length - close.length)) + kept + blank(other) + blank(close));
-    if (next === unnested) break;
-    unnested = next;
-  }
+  const { text: unnested, rounds } = resolveElseGroups(rawSource);
   const sourceText = unnested
     .replace(STRINGS_ONLY_GROUP, blank)
     .replace(DECLARATIONS_GROUP, (_m, header: string, open: string, decls: string, close: string) => header + blank(open) + decls + blank(close))
@@ -90,5 +111,11 @@ export function pascalDirectivePreprocess(rawSource: string, relativePath: strin
       return blank(m.slice(0, open)) + kept + blank(m.slice(open + kept.length));
     })
     .replace(ONE_LINE_ELSE, (m, kept: string, rest: string) => blank(m.slice(0, m.length - kept.length - rest.length)) + kept + blank(rest));
-  return { sourceText, language: "pascal" as Language };
+  return {
+    sourceText,
+    language: "pascal" as Language,
+    ...(rounds > 0 ? {
+      postExtract: (analysis) => joinAlternateHeaders(analysis, unnested, Array.from({ length: rounds }, (_, round) => resolveElseGroups(rawSource, round).text)),
+    } : {}),
+  };
 }

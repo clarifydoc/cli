@@ -3,6 +3,7 @@ import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { callArgs, fieldChildren, pascalReceiverTypeOf } from "./di.js";
+import { isCompilerDirective } from "./directives.js";
 
 /** Control-transfer std procedures — statement-position identifiers that are
  *  never interesting call edges. */
@@ -31,6 +32,107 @@ function inheritedCallName(node: Node): string {
   const nameNode = header?.childForFieldName("name");
   const own = nameNode?.type === "genericDot" ? nameNode.childForFieldName("rhs")?.text : nameNode?.text;
   return own && own.toLowerCase() === named.toLowerCase() ? "super" : `super.${named}`;
+}
+
+/** Per parsed file, `class.method` (lower case) → how many parameters the class declares it with; null where its overloads differ. */
+const declaredCountsByTree = new WeakMap<Tree, Map<string, number | null>>();
+
+function declaredCounts(tree: Tree): Map<string, number | null> {
+  let counts = declaredCountsByTree.get(tree);
+  if (!counts) {
+    counts = new Map();
+    for (const cls of tree.rootNode.descendantsOfType("declType")) {
+      const body = cls?.childForFieldName("type");
+      if (!cls || !body) continue;
+      const owner = cls.childForFieldName("name")?.text.replace(/<.*$/s, "");
+      for (const section of [body, ...body.children.filter((c) => c.type === "declSection")]) {
+        for (const method of section.children) {
+          if (method.type !== "declProc") continue;
+          const key = `${owner}.${method.childForFieldName("name")?.text}`.toLowerCase();
+          const count = parameterCount(method);
+          counts.set(key, counts.has(key) && counts.get(key) !== count ? null : count);
+        }
+      }
+    }
+    declaredCountsByTree.set(tree, counts);
+  }
+  return counts;
+}
+
+/** How many parameters a routine header writes; null where a compiler directive decides or the header is not read whole. */
+function parameterCount(header: Node): number | null {
+  const args = header.childForFieldName("args")?.namedChildren ?? [];
+  if (header.hasError || args.some(isCompilerDirective)) return null;
+  return args.reduce((n, a) => n + (a.type === "declArg" ? fieldChildren(a, "name").length : 0), 0);
+}
+
+/**
+ * How many arguments `inherited;` hands on: all the parameters of the method it is written in. An implementation may leave out
+ * the parameters its declaration writes, so for a header without any the class says how many there are.
+ */
+function inheritedArgCount(node: Node): number | null {
+  let p: Node | null = node.parent;
+  while (p && p.type !== "defProc") p = p.parent;
+  const header = p?.childForFieldName("header");
+  const written = header ? parameterCount(header) : null;
+  if (!header || written !== 0) return written;
+  const name = header.childForFieldName("name");
+  if (name?.type !== "genericDot") return null;
+  const owner = name.childForFieldName("lhs")?.text.replace(/<[^.]*>/g, "").split(".").pop();
+  return declaredCounts(header.tree).get(`${owner}.${name.childForFieldName("rhs")?.text}`.toLowerCase()) ?? null;
+}
+
+/** Where a comma parts something else than the arguments of the call around it. */
+const OWN_COMMAS = new Set(["exprArgs", "exprParens", "exprBrackets", "lambda"]);
+
+/**
+ * How many arguments of a call `arg` hides besides itself. The grammar reads a comparison followed by a comma as a generic
+ * name (`Report(Goals < Limit, 3)` as `Goals<Limit, 3>` without its `>`): each comma up to the missing `>` parts two
+ * arguments. Null where nothing tells: a parse error, a directive, or a name closed and called
+ * (`Report(A < B, C > (D))`, which is `Pair<A, B>(D)` too).
+ */
+function hiddenArguments(arg: Node): number | null {
+  if (arg.isError || isCompilerDirective(arg)) return null;
+  if (OWN_COMMAS.has(arg.type)) return 0;
+  let hidden = 0;
+  if (arg.type === "exprTpl") {
+    const commas = arg.children.filter((c) => c.type === ",").length;
+    if (arg.children.some((c) => c.isMissing)) hidden = commas;
+    else if (commas === 0 || (arg.parent?.type !== "exprCall" && arg.parent?.type !== "exprSubscript")) return 0;
+    else return null;
+  }
+  for (const child of arg.children) {
+    const inner = hiddenArguments(child);
+    if (inner === null) return null;
+    hidden += inner;
+  }
+  return hidden;
+}
+
+/**
+ * How many arguments a call passes (`CallInfo.argCount`): none without a list (`Sheet.Save;`), an open array as one
+ * (`[1, 2]`), a format width (`Mark:5:2`) with the argument it formats. Null where the list is not read whole: a parse error
+ * (`Open(Name := 'x')`), an argument left out (`Open(A, , B)`) or one a compiler directive stands beside.
+ */
+function pascalArgCount(node: Node): number | null {
+  if (node.type === "statement") {
+    const callee = node.children.find((c) => c.type !== "comment");
+    return callee?.type === "inherited" && callee.namedChildren.every((c) => c.type !== "identifier") ? inheritedArgCount(node) : 0;
+  }
+  const unread = (n: Node): boolean => n.isError || n.isMissing || isCompilerDirective(n);
+  if (node.children.some(unread)) return null;
+  const args = node.childForFieldName("args");
+  if (!args) return 0;
+  if (args.children.some(unread)) return null;
+  const written = args.namedChildren.filter((n) => n.type !== "comment" && n.type !== "legacyFormat");
+  if (!args.text.includes("<")) return written.length;
+  let count = 0;
+  for (const arg of written) {
+    const hidden = hiddenArguments(arg);
+    if (hidden === null) return null;
+    count += 1 + hidden;
+  }
+  return count;
 }
 
 /** Declarations whose `name` is a value, never a routine: a read of one runs no code. */
@@ -221,6 +323,11 @@ export const pascalCallHooks: CallExtractionHooks = {
     if (!args.some((a) => (a.type === "identifier" || a.type === "exprDot") && DATASET_ARG.test(a.text))) return null;
     return args.map((a) => a.text.replace(/\s+/g, ""));
   },
+
+  argCountOf: pascalArgCount,
+
+  // Defaults are read from the declaration, so a call no definition of the name takes is another routine's (the library's, a variable's).
+  strictArity: true,
 
   // Paren-less reads in expressions (`N := ACar.Shine`, `if qry.IsEmpty then`, `N + Points`):
   // recorded as reads, which the linker keeps only where they name a routine.

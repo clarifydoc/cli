@@ -6,6 +6,7 @@ import { extractCalls, holdNoiseCall, restoreHeldCalls } from "../../shared/call
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { pascalMemberEffects } from "./member-effects.js";
 import { pascalLocalTypes } from "./di.js";
+import { isCompilerDirective } from "./directives.js";
 
 /** A property's `read` name until its class's methods are known. */
 const PENDING_GETTERS = new WeakMap<PropertyInfo, string>();
@@ -76,6 +77,33 @@ function signatureOf({ params, returnType }: Pick<FunctionInfo, "params" | "retu
   return `${params.map((p) => p.type ?? "").join(";")}:${returnType ?? ""}`.replace(/\s+/g, "").toLowerCase();
 }
 
+/** What a routine's header states. */
+type RoutineHeader = Pick<FunctionInfo, "params" | "returnType">;
+
+/**
+ * A routine takes from the header the unit declares it by (the interface part, `forward;`) what its implementation may leave out:
+ * a parameter's default, and, where the name is declared and written once, the whole list and the result.
+ */
+function adoptDeclaredHeaders(functions: readonly FunctionInfo[], declared: ReadonlyMap<string, RoutineHeader[]>): void {
+  if (declared.size === 0) return;
+  const written = new Map<string, number>();
+  for (const fn of functions) written.set(fn.name.toLowerCase(), (written.get(fn.name.toLowerCase()) ?? 0) + 1);
+  for (const fn of functions) {
+    const headers = declared.get(fn.name.toLowerCase());
+    if (!headers) continue;
+    const signature = signatureOf(fn);
+    const alone = headers.length === 1 && written.get(fn.name.toLowerCase()) === 1 ? headers[0] : undefined;
+    const header = headers.find((h) => signatureOf(h) === signature) ?? alone;
+    if (!header) continue;
+    if (fn.params.length === 0) {
+      fn.params = header.params;
+      fn.returnType ??= header.returnType;
+    } else if (fn.params.length === header.params.length) {
+      fn.params = fn.params.map((p, i) => (p.defaultValue === null && header.params[i]!.defaultValue !== null ? { ...p, defaultValue: header.params[i]!.defaultValue } : p));
+    }
+  }
+}
+
 /** Marks the bare calls and reads of a local procedure among `local` (lower-cased names). */
 function markLocalCalls(calls: readonly CallInfo[], local: ReadonlySet<string>): void {
   if (local.size > 0) for (const c of calls) if (local.has(c.name.toLowerCase())) c.boundLocally = true;
@@ -118,6 +146,7 @@ export class PascalExtractor extends FunctionClassExtractor {
     this.implementations.clear();
     this.buildMethodCallsMap(node);
     this.extractPascalFunctions(node, functions, this.declaredOwners(node));
+    adoptDeclaredHeaders(functions, this.declaredRoutines(node));
   }
 
   protected collectClasses(node: Node, classes: ClassInfo[]): void {
@@ -303,6 +332,20 @@ export class PascalExtractor extends FunctionClassExtractor {
     }
   }
 
+  /** The headers of the unit's own routines written apart from their bodies (the interface part, `forward;`), by lower-cased name. */
+  private declaredRoutines(node: Node, into = new Map<string, RoutineHeader[]>()): Map<string, RoutineHeader[]> {
+    for (const child of node.children) {
+      if (child.type === "declProc") {
+        const name = this.declaredName(child).toLowerCase();
+        const header = this.headerOf(child);
+        const same = into.get(name);
+        if (same) same.push(header);
+        else into.set(name, [header]);
+      } else if (UNIT_CONTAINERS.has(child.type) || child.type === "interface") this.declaredRoutines(child, into);
+    }
+    return into;
+  }
+
   private isPascalMethodDef(declProc: Node): boolean {
     for (const child of declProc.children) {
       if (child.type === "genericDot") return true;
@@ -339,7 +382,8 @@ export class PascalExtractor extends FunctionClassExtractor {
     // Pascal function body is the block child of defProc (the parent)
     const body = parentNode ? this.routineBody(parentNode) : null;
     const fn: FunctionInfo = {
-      name: isConstructor ? "constructor" : isDestructor ? "destructor" : name,
+      // A constructor of another name (`CreateFrom(…)`) is called by it and is no overload of `Create`.
+      name: isConstructor && /^create$/i.test(name) ? "constructor" : isDestructor ? "destructor" : name,
       params,
       returnType,
       isAsync: false,
@@ -349,12 +393,13 @@ export class PascalExtractor extends FunctionClassExtractor {
       line: refNode.startPosition.row + 1,
       endLine: refNode.endPosition.row + 1,
     };
+    if (isConstructor && fn.name !== "constructor") fn.isConstructor = true;
     if (body && body.localTypes.length > 0) fn.localTypes = body.localTypes;
     return fn;
   }
 
   /** The parameters a routine header declares and, for a function, its result type. */
-  private headerOf(declProc: Node): { params: ParamInfo[]; returnType: string | null } {
+  private headerOf(declProc: Node): RoutineHeader {
     const kids = declProc.children;
     const result = kids.some((c) => c.type === "kFunction")
       ? kids.find((c, i) => c.type === "typeref" || (c.type === "type" && kids[i - 1]?.type !== "declArg"))
@@ -366,10 +411,13 @@ export class PascalExtractor extends FunctionClassExtractor {
     const params: ParamInfo[] = [];
     for (const child of declProc.children) {
       if (child.type === "declArgs") {
+        // A parameter inside a compiler directive's group (`{$IFDEF VCL}; Bay: Integer{$ENDIF}`) is one some builds do not have.
+        let conditional = 0;
         for (const arg of child.children) {
+          if (isCompilerDirective(arg)) conditional += /^\W+IF(?!END)/i.test(arg.text) ? 1 : /^\W+(?:ENDIF|IFEND)/i.test(arg.text) ? -1 : 0;
           if (arg.type === "declArg") {
             const argParams = this.parsePascalArg(arg);
-            params.push(...argParams);
+            params.push(...(conditional > 0 ? argParams.map((p) => ({ ...p, optional: true })) : argParams));
           }
         }
       }
@@ -544,7 +592,7 @@ export class PascalExtractor extends FunctionClassExtractor {
     const fields = new Set(properties.map((p) => p.name));
     for (const m of methods) {
       // A `constructor`/`destructor` is named so here (`isConstructor` above); a `Create`/`Destroy` read elsewhere keeps its name.
-      const isCtor = /^(?:constructor|destructor|Create|Destroy)$/i.test(m.name);
+      const isCtor = m.isConstructor || /^(?:constructor|destructor|Create|Destroy)$/i.test(m.name);
       applyEffects(m, pascalMemberEffects(this.lines, m, fields, isCtor));
     }
     return {

@@ -182,6 +182,35 @@ describe("an arity no own overload accepts continues into the supertypes", () =>
     ]);
   });
 
+  it("C#: a call through an interface leaves out the default only the interface states and still runs the implementation", async () => {
+    const a = await analyzeAll({
+      "League/IGate.cs": ["namespace League;", "public interface IGate {", "    void Open(bool wide = true);", "    void Shut(bool wide);", "}"].join("\n"),
+      "League/Gate.cs": [
+        "namespace League;",
+        "public class Gate : IGate {",
+        "    public void Open(int bay, int hours) { }",
+        "    public void Open(bool wide) { }",
+        "    public void Shut(int bay, int hours) { }",
+        "    public void Shut(bool wide) { }",
+        "}",
+      ].join("\n"),
+      "League/Steward.cs": [
+        "namespace League;",
+        "public class Steward {",
+        "    private readonly IGate _gate;",
+        "    public Steward(IGate gate) { _gate = gate; }",
+        "    public void Soft() { _gate.Open(); }",
+        "    public void Hard() { _gate.Open(true); }",
+        "    public void Misfit() { _gate.Shut(); }",
+        "}",
+      ].join("\n"),
+    }, "csharp");
+    expect(callsFrom(a, "League/Steward.cs", "Open")).toEqual([
+      "5 Gate.Open@4 [interface-redirect]", "5 IGate.Open@3 [injection]", "6 Gate.Open@4 [interface-redirect]", "6 IGate.Open@3 [injection]",
+    ]);
+    expect(callsFrom(a, "League/Steward.cs", "Shut").filter((c) => c.includes(" Gate."))).toEqual([]);
+  });
+
   it("Groovy: the superclass's overload is linked", async () => {
     const a = await analyzeAll({
       "league/Base.groovy": [

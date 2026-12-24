@@ -1654,8 +1654,9 @@ export interface CallExtractionHooks {
    */
   noTypeAliases?: boolean;
   /**
-   * A call must match a declared arity — no default parameters, varargs as written (Java): a call fitting
-   * no definition of the name (`format()` beside `format(int level, String... args)`) is linked to none.
+   * A call must match a declared arity, every default and varargs parameter being read from the declaration (Java,
+   * Pascal): a call fitting no definition of the name (`format()` beside `format(int level, String... args)`) is linked
+   * to none, a lone definition included.
    */
   strictArity?: boolean;
   /**
@@ -2418,7 +2419,8 @@ export interface LanguagePluginManifest {
   /**
    * Class-level calls that construct an instance (Delphi `TFoo.Create(…)`,
    * Ruby/Crystal `Foo.new`): a `X.<name>` call on a class that declares no
-   * method of that name reaches the class's constructor.
+   * method of that name reaches the class's constructor, of several the one taking its arguments, else the class.
+   * The bare class name called (`TFoo(Item)`) is a cast there and reaches the class.
    */
   constructorCalls?: readonly string[];
   /**
