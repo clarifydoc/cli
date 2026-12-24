@@ -28,8 +28,8 @@ function libraryClasses(from: string): string[] | null {
 
 /** How much text beside a name is read. */
 const SPAN = 200;
-/** What after a name binds it: an assignment, a closure's parameter list up to its `->`, the rest of a tuple. */
-const BOUND_AFTER = /^(?:\s*(?:[-+*/%&|^?]|\*\*|<<|>>>?)?=(?![=~])|[^{};]*->|[^(){};=]*\)\s*=(?![=~]))/;
+/** What after a name binds it: an assignment, a closure's parameter list up to its `->` (`n-->0` is none), the rest of a tuple. */
+const BOUND_AFTER = /^(?:\s*(?:[-+*/%&|^?]|\*\*|<<|>>>?)?=(?![=~])|(?:[^{};]*[^-{};])?->|[^(){};=]*\)\s*=(?![=~]))/;
 /** What before a name binds it, or may name another one: a type or a command call before it, the list of a loop, a tuple or a `catch`, a member's owner. */
 const BOUND_BEFORE = /(?:\.\s*|(?:(?<!-)>|\])[ \t]+|\b(?!(?:return|assert|in|instanceof|as|throw|case|else)\b)\w+[ \t]+|\b(?:def|var|final|for|catch)\s*\([^()]*)$/;
 

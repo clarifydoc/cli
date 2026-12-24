@@ -172,6 +172,11 @@ describe("a name that held a library's result elsewhere", () => {
         "    }",
         "    assert job.exitValue() == 0",
         "  }",
+        "  def counted() {",
+        "    def job = new ProcessBuilder(cmd()).start()",
+        "    ready(job-->0)",
+        "    job.waitFor()",
+        "  }",
         "}",
       ].join("\n"),
     }, { rootName: "app", stableOutput: true }));
