@@ -7,7 +7,7 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { HeldCallSite, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { namedChildren, descendants } from "../shared/ts-nodes.js";
-import { namedType, isFunctionHeldField, plainTypeName, readClosureStatements } from "../shared/value-flow-live.js";
+import { namedType, isFunctionHeldField, markStores, plainTypeName, readClosureStatements, referenceParams } from "../shared/value-flow-live.js";
 
 /** By a call expression's node id: its name and first line in the call list, and its own place. */
 export type CallRefs = Map<number, { name: string; line: number; at: HeldCallSite }>;
@@ -619,9 +619,16 @@ export function functionFacts(input: FunctionInput, file: FileScope, calls: Call
   const reader = new FactReader(file, input.cls, calls);
   declareParams(reader, input.node, file);
   const body = namedChildren(input.node).find((c) => c.type === "function_body" || c.type === "computed_property" || c.type === "willset_didset_block");
-  if (body) reader.walk(body);
-  if (input.initFacts) reader.facts.push(...input.initFacts);
-  return reader.facts.length ? { facts: reader.facts } : null;
+  let facts = reader.facts;
+  if (body) {
+    reader.walk(body);
+    const params = namedChildren(input.node).filter((c) => c.type === "parameter");
+    const names = params.map((p) => ({ name: p.childForFieldName("name")?.text ?? "" }));
+    const signature = (): string => params.map((p) => p.text).join(", ");
+    facts = markStores(facts, referenceParams(facts, names, signature, (name) => new RegExp(`\\b${name}\\s*:\\s*(?:@\\w+\\s+)*inout\\b`)), "into");
+  }
+  if (input.initFacts) facts.push(...input.initFacts);
+  return facts.length ? { facts } : null;
 }
 
 /** Facts of a type's stored-property initializers (`var handlers = ["save": save]`). */

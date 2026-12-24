@@ -922,11 +922,11 @@ export function buildSymbolLinks(
    */
   type NestedTwins = { file: FileAnalysis; names: ReadonlySet<string>; classes: ClassInfo[]; scopes: ReturnType<typeof scopesOf>; callables: FunctionInfo[] };
   const nestedTwins = new Map<string, NestedTwins>();
-  /** Two functions of one file spelling one name (nested `handleSave`s) are told apart by the id they get last. */
-  const callerTwin = (link: SymbolLink): string => {
-    let ix = twinCallers.get(link.sourceFile);
+  /** Two functions of one file spelling one name (nested `handleSave`s) are told apart by the id they get last: the index of a file that has any. */
+  const twinIndexOf = (file: string): OwnerIndex | null => {
+    let ix = twinCallers.get(file);
     if (ix === undefined) {
-      const a = ctx.analysisAt.get(link.sourceFile);
+      const a = ctx.analysisAt.get(file);
       const declared = new Set<string>();
       let twins = false;
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
@@ -941,25 +941,33 @@ export function buildSymbolLinks(
       const names = a && !twins ? twinNestedClasses(a) : new Set<string>();
       if (a && names.size > 0) {
         const callables = [...a.functions, ...a.classes.flatMap((c) => c.methods)];
-        nestedTwins.set(link.sourceFile, { file: a, names, classes: a.classes.filter((c) => names.has(c.name)), scopes: scopesOf(a), callables });
+        nestedTwins.set(file, { file: a, names, classes: a.classes.filter((c) => names.has(c.name)), scopes: scopesOf(a), callables });
       }
       ix = a && (twins || names.size > 0) ? ownerIndex(a) : null;
-      twinCallers.set(link.sourceFile, ix);
+      twinCallers.set(file, ix);
     }
+    return ix;
+  };
+  /** The final id of the namesake that makes a link; "" where the file's names tell its callers apart. */
+  const callerTwin = (link: SymbolLink): string => {
+    const ix = twinIndexOf(link.sourceFile);
     if (!ix) return "";
     const nested = nestedTwins.get(link.sourceFile);
     if (nested && !nested.names.has(link.sourceSymbol.split(".")[0]!) && !targetInsideCaller(link, nested)) return "";
     const q = ix.functionContaining(link.sourceSymbol, link.sourceLine, link.sourceColumn);
     return q === link.sourceSymbol ? "" : q;
   };
+  /** The calls (`callKeyOf`, unpinned) value flow links to such a function of another file. */
+  const handedTwins = new Set<string>();
   /**
    * Whether the target is one of several same-named functions of its file whose final id is not its name (a block's
    * `const kickoff = () => …` beside the module's `kickoff`): its line says which, so one caller reaching both keeps two links.
+   * Another file reaches a nested function only as a value it was handed: value flow says which (`handedTwins`), and what
+   * another pass says of the same call and name is told apart with it.
    */
   const twinTarget = (link: SymbolLink): boolean => {
-    if (link.targetFile !== link.sourceFile) return false;
-    callerTwin(link);
-    const ix = twinCallers.get(link.targetFile);
+    if (link.targetFile !== link.sourceFile && link.strategy !== "value-flow" && !handedTwins.has(callKeyOf(link, false))) return false;
+    const ix = twinIndexOf(link.targetFile);
     return !!ix && ix.functionSymbol(link.targetSymbol, link.targetLine, link.targetColumn) !== link.targetSymbol;
   };
   /** Per file of a language that overloads members (`overloadedMembers`): its overloaded callers (`Class.member`). Null: none. */
@@ -1057,6 +1065,7 @@ export function buildSymbolLinks(
     const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
     return `${link.sourceFile}::${link.sourceSymbol}${countTwinOf(link.sourceFile, link.sourceSymbol, link.sourceLine)}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${link.targetColumn !== undefined ? `:${link.targetColumn}` : ""}${via}`;
   };
+  for (const link of links) if (link.strategy === "value-flow" && link.targetFile !== link.sourceFile && twinTarget(link)) handedTwins.add(callKeyOf(link, false));
   // Which overload holds each link is known before the rows are folded: an own row stands for the links that repeat it.
   const rows: Array<{ link: SymbolLink; pinned: boolean; callKey: string; held: HeldLink | undefined }> = [];
   const ownRows = new Set<string>();

@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
-import { MAX_CLOSURE_NAMES, liveValueFlow } from "../shared/value-flow-live.js";
+import { MAX_CLOSURE_NAMES, liveValueFlow, markStores } from "../shared/value-flow-live.js";
 import { phpCallHooks } from "./call-hooks.js";
 
 /**
@@ -116,6 +116,8 @@ export type ClassPropertyLists = Map<number, Map<string, string[]>>;
 /** The extractor for one function body. */
 class Reader {
   facts: ValueFlowFact[] = [];
+  /** The names a `static $x` or a `global $x` of the body declares. */
+  readonly lasting = new Set<string>();
   private temp = 0;
   private shadow: Set<string>[] = [];
   /** The method names a local variable is written as, from literal strings (`$m = 'sign'`, `$tasks = ['sign', 'book']`). */
@@ -529,6 +531,8 @@ class Reader {
       const right = n.childForFieldName("right") ?? n.namedChildren[1];
       if (left && right && right.type !== "assignment_expression") this.assign(this.targetsOf(left), right, lineOf(n));
       if (left?.type === "variable_name" && right) this.writeNames(left.text.replace(/^\$/, ""), this.literalNames(right), n);
+    } else if ((n.type === "static_variable_declaration" || n.type === "global_declaration") && !inClosure) {
+      for (const v of n.namedChildren) if (v.type === "variable_name") this.lasting.add(v.text.replace(/^\$/, ""));
     } else if (n.type === "foreach_statement") {
       const [source, binding] = n.namedChildren;
       const valueVar = binding?.type === "pair" ? binding.namedChildren[1] : binding;
@@ -568,7 +572,11 @@ export function extractPhpValueFlow(body: Node | null, params: readonly string[]
   if (!body) return undefined;
   const reader = new Reader(params, body, classLists);
   reader.walk(body);
-  const facts = liveValueFlow(reader.facts, params, { bindBases: true });
+  const references = new Set((body.parent?.childForFieldName("parameters")?.namedChildren ?? []).flatMap((p) => {
+    const name = p.children.some((c) => c.type === "reference_modifier") ? p.childForFieldName("name")?.text : undefined;
+    return name ? [name.replace(/^\$/, "")] : [];
+  }));
+  const facts = markStores(markStores(liveValueFlow(reader.facts, params, { bindBases: true }), reader.lasting, "kept"), references, "into");
   return facts.length > 0 ? facts : undefined;
 }
 

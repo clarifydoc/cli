@@ -1487,6 +1487,13 @@ export interface ValueCell {
    * drops the fact when that class is unknown, ambiguous or has fewer fields than `count`.
    */
   positional?: { index: number; count: number };
+  /** On the cell a fact writes: `name` is storage that outlives the function's run (a C or PHP `static` local, a PHP `global`). */
+  kept?: true;
+  /**
+   * On the cell a fact writes: the store goes into what `name` refers to rather than rebinding it (a by-reference parameter,
+   * C `*slot = f` and `slots[0] = f`, Python `handlers.append(f)`), so whoever else holds that storage reads it. A `member` is always such a store.
+   */
+  into?: true;
 }
 
 /**

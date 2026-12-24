@@ -510,6 +510,9 @@ export function pythonValueFlow(body: Node, scope: FlowScope): Fact[] {
     }
   };
 
+  /** The cell of a container something is added to: its object, not the name, takes it. */
+  const intoContainer = (cell: ValueCell): ValueCell => (cell.member === undefined ? { ...cell, into: true } : cell);
+
   const assignTarget = (target: Node | null, value: Node | null, line: number): void => {
     const t = unwrap(target);
     if (!t) return;
@@ -528,7 +531,7 @@ export function pythonValueFlow(body: Node, scope: FlowScope): Fact[] {
     if (t.type === "subscript") {
       const sub = subscriptCell(t);
       if (!sub) return;
-      valueInto(value, sub.cell, line);
+      valueInto(value, intoContainer(sub.cell), line);
       if (sub.key !== undefined) valueInto(value, { name: sub.cell.name, member: sub.key }, line);
       return;
     }
@@ -603,7 +606,7 @@ export function pythonValueFlow(body: Node, scope: FlowScope): Fact[] {
         const container = cellOf(callee.childForFieldName("object"));
         const added = args.namedChildren.filter((a) => a.type !== "keyword_argument" && a.type !== "comment");
         const last = method === "insert" ? added[added.length - 1] : added[0];
-        if (container && last) valueInto(last, container, line);
+        if (container && last) valueInto(last, intoContainer(container), line);
       }
     }
 

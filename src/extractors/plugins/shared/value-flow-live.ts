@@ -7,6 +7,22 @@ import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
  */
 export const namedType = (kind: string | undefined): string | undefined => (kind?.startsWith("named:") ? kind.slice(6) : undefined);
 
+/** The facts with every store to a bare name of `names` marked as one that outlives the run (`ValueCell.kept`) or goes into what the name refers to (`into`). */
+export function markStores(facts: ValueFlowFact[], names: ReadonlySet<string>, mark: "kept" | "into"): ValueFlowFact[] {
+  if (names.size === 0) return facts;
+  return facts.map((f) => ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined && names.has(f.to.name) ? { ...f, to: { ...f.to, [mark]: true } } : f));
+}
+
+/** The parameters a function stores to that its signature, matched by `reference(name)`, declares by reference. */
+export function referenceParams(facts: readonly ValueFlowFact[], params: readonly { name: string }[], signature: () => string, reference: (name: string) => RegExp): Set<string> {
+  const stored = new Set<string>();
+  for (const f of facts) if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined) stored.add(f.to.name);
+  const asked = params.filter((p) => stored.has(p.name) && /^\w+$/.test(p.name));
+  if (asked.length === 0) return new Set();
+  const text = signature();
+  return new Set(asked.filter((p) => reference(p.name).test(text)).map((p) => p.name));
+}
+
 /** The most call statements one closure states: only bounds the output, core counts the project functions among them. */
 export const MAX_CLOSURE_NAMES = 16;
 

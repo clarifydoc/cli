@@ -144,6 +144,7 @@ export const goSpec: RegexLangSpec = {
   extensions: [".go"],
   indentBased: false,
   lineCommentPrefixes: ["//"],
+  referenceParam: (name) => new RegExp(`\\b${name}(?:\\s*,\\s*\\w+)*\\s+\\*`),
 
   functionPatterns: [
     {

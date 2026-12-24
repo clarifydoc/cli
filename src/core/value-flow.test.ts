@@ -61,6 +61,23 @@ describe("value-flow: a function value through locals, arguments and formals", (
     expect(l.relation).toBe("calls");
   });
 
+  it("is a guess where the way back to the function is too long to follow", () => {
+    const way = (cells: number) => file("src/pages/ClubPage.ts", {
+      imports: [imp("../api/clubs", ["saveClub"])],
+      functions: [fn("boot", 1, {
+        calls: [call("held0", 5)],
+        valueFlow: [
+          { kind: "seed", to: { name: `held${cells}` }, fn: "saveClub", line: 3 },
+          ...Array.from({ length: cells }, (_, i): ValueFlowFact => ({ kind: "copy", from: { name: `held${i + 1}` }, to: { name: `held${i}` }, line: 4 })),
+          { kind: "invoke", cell: { name: "held0" }, call: "held0", line: 5 },
+        ],
+      })],
+    });
+    const said = (cells: number) => buildSymbolLinks([saveClub, way(cells)]).filter((l) => l.strategy === "value-flow").map((l) => `${l.targetSymbol} ${l.confidence}`);
+    expect(said(100)).toEqual(["saveClub INFERRED"]);
+    expect(said(20_001)).toEqual(["saveClub AMBIGUOUS"]);
+  });
+
   it("states nothing when no function holds the value", () => {
     const bare = file("src/pages/ClubPage.ts", { functions: [fn("boot", 1, { calls: [call("run", 5, { kind: "cross-file", target: "../run/runner" })] })], imports: page.imports });
     expect(flowLinks([saveClub, decoy, runner, bare])).toEqual([]);

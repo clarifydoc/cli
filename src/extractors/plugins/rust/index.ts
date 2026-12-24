@@ -93,6 +93,7 @@ export const rustSpec: RegexLangSpec = {
   extensions: [".rs"],
   indentBased: false,
   lineCommentPrefixes: ["//"],
+  referenceParam: (name) => new RegExp(`\\b${name}\\s*:\\s*&(?:'\\w+\\s+)?mut\\b`),
 
   functionPatterns: [
     {

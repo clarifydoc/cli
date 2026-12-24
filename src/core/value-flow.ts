@@ -7,7 +7,8 @@
  * return, invoke); this module joins them, language-agnostically, into the functions each invoke site runs.
  *
  * Inclusion-based (Andersen style), flow- and context-insensitive: every cell holds a set of functions, a copy
- * makes the source's set part of the destination's, and a worklist runs until nothing changes. Which functions
+ * makes the source's set part of the destination's, and a worklist runs until nothing changes. What a wrapper hands
+ * back is then read per call (`arrivals`): an invoke runs those its cell can hold through matched calls. Which functions
  * a call reaches (needed to bind its arguments to formals and its result to a cell) comes from the ordinary
  * links at that call site plus what the solver itself finds the call's cell holding, so both grow together.
  *
@@ -56,6 +57,7 @@ import { ownValue } from "../extractors/shared/own-value.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { importBinding } from "./import-scope.js";
 import { LineTwins } from "./line-twins.js";
+import { arrivals, type FlowStep } from "./value-flow-arrivals.js";
 import { countTwinName } from "./twin-classes.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
@@ -353,7 +355,7 @@ export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
 
 /** One link of a solve: its invoke site and its target; what the two solves are merged by. */
 function linkKey(l: SymbolLink): string {
-  return `${callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName)}\0${l.sourceColumn ?? ""}\0${l.targetFile}\0${l.targetSymbol}\0${l.targetColumn ?? ""}`;
+  return `${callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName)}\0${l.sourceColumn ?? ""}\0${l.targetFile}\0${l.targetSymbol}\0${l.targetLine}\0${l.targetColumn ?? ""}`;
 }
 
 /** `again` (the plain solve only): a second solve with the repeated calls' arguments could add a link. */
@@ -682,6 +684,17 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     return owner;
   };
 
+  /** The cells of a function that are storage outliving its run (`FlowGraph.outlives`). */
+  const lasting = new Map<number, "yes" | "maybe">();
+  /** Whether a function takes the local `name` of `s` as a parameter, so what it refers to is the caller's. */
+  const isParameter = (s: Scope, name: string): boolean =>
+    !!(boundNames(s).has(name) ? s : enclosingBinder(s, name))?.fn?.params.some((p) => p.name === name || [...destructuredProps(p.name).values()].includes(name));
+  /** What a store into `cell` (its cell `to`) says of the storage: a member's was noted by `cellOf`. */
+  const noteStore = (s: Scope, cell: ValueCell, to: number): void => {
+    if (cell.kept) lasting.set(to, "yes");
+    else if (cell.into && cell.member === undefined && !lasting.has(to)) lasting.set(to, isParameter(s, cell.name) ? "yes" : "maybe");
+  };
+
   const cellOf = (s: Scope, cell: ValueCell): number | null => {
     const { name, member } = cell;
     if (cell.package) {
@@ -713,7 +726,9 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
         const declaring = s.cls.extension ? host.classOfType(s.file, s.cls.name) : null;
         return fieldCell(declaring?.file ?? s.file, declaring?.name ?? classNameOf(s)!, member);
       }
-      return cellOfKey(`L\0${s.file}\0${cellSymOf(s)}\0${name}.${member}`);
+      const own = cellOfKey(`L\0${s.file}\0${cellSymOf(s)}\0${name}.${member}`);
+      lasting.set(own, "yes");
+      return own;
     }
     // A field path (`c.ops` + member `sign`): each step is the declared type of the property before it.
     if (name.includes(".")) {
@@ -738,6 +753,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     if (owner) return memberCell(owner, member);
     // Untyped local: the member is this function's own.
     const own = cellOfKey(`${base.key}.${member}`);
+    if (!lasting.has(own)) lasting.set(own, isParameter(s, name) ? "yes" : "maybe");
     if (base.kind === "local" && !member.includes("[")) {
       const list = membersOfBase.get(base.key) ?? membersOfBase.set(base.key, []).get(base.key)!;
       if (!list.some((m) => m.cell === own)) list.push({ member, cell: own });
@@ -750,6 +766,8 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   // ── Static call-site knowledge ───────────────────────────────────────────
   const staticCallees = new Map<string, Set<Callee>>();
   const staticCalleesByName = new Map<string, Set<Callee>>();
+  /** The call site of the first of those links: the one a repeated call's result is read at. */
+  const firstSites = new Map<string, string>();
   for (const l of host.links) {
     if (l.relation !== "calls" && l.relation !== "instantiates" && l.relation !== "dispatch") continue;
     if (l.navigational) continue;
@@ -765,7 +783,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
       // A function's call list holds one row per callee name, so a later call of the same name has no link at its own line.
       const byName = `${l.sourceFile}\0${caller}\0${l.callName}`;
       let named = staticCalleesByName.get(byName);
-      if (!named) staticCalleesByName.set(byName, (named = new Set()));
+      if (!named) { staticCalleesByName.set(byName, (named = new Set())); firstSites.set(byName, key); }
       named.add(callee);
     }
   }
@@ -776,6 +794,9 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   const pts: Array<Set<number> | undefined> = [];
   const poisoned = new Set<number>();
   const succ = new Map<number, Set<number>>();
+  /** The edges with the call that makes each, and the functions written into a cell: what `arrivals` walks. */
+  const flowSteps: FlowStep[] = [];
+  const seedsAt = new Map<number, number[]>();
   const invokesAt = new Map<number, InvokeSite[]>();
   const argsOfSite = new Map<string, ArgUse[]>();
   const resultsOfSite = new Map<string, number[]>();
@@ -831,10 +852,12 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     if (!src) return;
     for (const t of src) { addTarget(to, t); if (poisoned.has(to)) return; }
   };
-  const addEdge = (from: number, to: number): void => {
+  const addEdge = (from: number, to: number, call?: { callee: string; site: string; result?: true }): void => {
+    if (call) flowSteps.push({ from, to, ...call });
     if (from === to) return;
     let set = succ.get(from);
     if (!set) succ.set(from, (set = new Set()));
+    if (!call && !set.has(to)) flowSteps.push({ from, to });
     if (set.has(to)) return;
     set.add(to);
     flow(from, to);
@@ -869,13 +892,14 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
 
   /** The fit view of each overload group, built once. */
   const fitDefsOf = new Map<Scope[], ScopeDef[]>();
-  const addCallee = (site: string, callee: Callee, argumentsOnly = false): void => {
+  /** `resultSite`: a repeated call binds its arguments only; its result is read at that earlier site of the same callee. */
+  const addCallee = (site: string, callee: Callee, resultSite?: string): void => {
     let set = calleesOfSite.get(site);
     if (!set) calleesOfSite.set(site, (set = new Set()));
     if (set.has(callee)) return;
     set.add(callee);
     const args = argsOfSite.get(site);
-    const results = argumentsOnly ? undefined : resultsOfSite.get(site);
+    const results = resultSite === undefined ? resultsOfSite.get(site) : undefined;
     if (!args && !results) return;
     const { key: bare, lines: chosen } = callee;
     // The picked overloads and every definition that fits the call as well; where none fits, each (the merged reading).
@@ -890,7 +914,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
       fitting = overloadsFitting(defs, { labels }, picks).map((d) => d.line);
       if (fitting.length === 0) fitting = undefined;
       // Every definition fits: the call reaches the group as a whole, the one callee a call that told no overload has.
-      else if (fitting.length === group.length) { addCallee(site, calleeOf(bare), argumentsOnly); return; }
+      else if (fitting.length === group.length) { addCallee(site, calleeOf(bare), resultSite); return; }
     }
     const targets = calleeScope(bare, fitting, callee.scope);
     if (targets.length === 0) {
@@ -905,21 +929,22 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
       return;
     }
     for (const { scope, offset } of targets) {
+      const call = { callee: `${scope.file}\0${cellSymOf(scope)}`, site: resultSite ?? site };
       for (const a of args ?? []) {
         const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];
         // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
-        if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${scope.file}\0${cellSymOf(scope)}\0${BLOCK_ARG}`)); continue; }
+        if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${call.callee}\0${BLOCK_ARG}`), call); continue; }
         if (!formal || formal.variadic) continue;
-        const formalKey = `L\0${scope.file}\0${cellSymOf(scope)}\0${formal.name}`;
-        addEdge(a.cell, cellOfKey(formalKey));
+        const formalKey = `L\0${call.callee}\0${formal.name}`;
+        addEdge(a.cell, cellOfKey(formalKey), call);
         // A list or map handed over (a local or parameter of the caller): the formal's elements are the argument's.
-        if (a.elements && cellKeys[a.cell]!.startsWith("L\0")) addEdge(cellOfKey(`${cellKeys[a.cell]}.[]`), cellOfKey(`${formalKey}.[]`));
+        if (a.elements && cellKeys[a.cell]!.startsWith("L\0")) addEdge(cellOfKey(`${cellKeys[a.cell]}.[]`), cellOfKey(`${formalKey}.[]`), call);
         // An object handed to a formal declared as a class or interface: its members are the members of that type, for every reader of it.
         const members = membersOfBase.get(cellKeys[a.cell] ?? "");
         const owner = members && formal.type ? host.classOfType(scope.file, formal.type) : null;
         if (owner) for (const m of members!) addEdge(m.cell, memberCell(owner, m.member));
       }
-      for (const r of results ?? []) addEdge(resultCellOf(scope.file, cellSymOf(scope)), r);
+      for (const r of results ?? []) addEdge(resultCellOf(scope.file, cellSymOf(scope)), r, { ...call, result: true });
     }
   };
 
@@ -1004,13 +1029,19 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
         case "seed": {
           const to = cellOf(s, f.to);
           if (to === null) break;
+          noteStore(s, f.to, to);
           const t = seedTargets.has(f) ? seedTargets.get(f)! : seedOf(s, f.fn, f.line);
-          if (t) for (const held of heldTargets(s, f, t)) addTarget(to, targetId(held));
+          if (t) for (const held of heldTargets(s, f, t)) {
+            const id = targetId(held);
+            (seedsAt.get(to) ?? seedsAt.set(to, []).get(to)!).push(id);
+            addTarget(to, id);
+          }
           break;
         }
         case "copy": {
           const from = cellOf(s, f.from);
           const to = cellOf(s, f.to);
+          if (to !== null) noteStore(s, f.to, to);
           if (from !== null && to !== null) addEdge(from, to);
           break;
         }
@@ -1025,6 +1056,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
         case "result": {
           const to = cellOf(s, f.to);
           if (to === null) break;
+          noteStore(s, f.to, to);
           const site = siteOf(s, f.line, f.call);
           (resultsOfSite.get(site) ?? resultsOfSite.set(site, []).get(site)!).push(to);
           sitesWithFacts.add(site);
@@ -1093,7 +1125,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     for (const callee of named) {
       if (overloaded(callee)) continue;
       repeatedUses.push(...args);
-      if (withRepeated) addCallee(site, callee, true);
+      if (withRepeated) addCallee(site, callee, firstSites.get(`${file}\0${symbol}\0${call}`)!);
     }
   }
 
@@ -1130,6 +1162,14 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   });
 
   // ── Links ────────────────────────────────────────────────────────────────
+  const arriving = arrivals({
+    steps: flowSteps,
+    seeds: seedsAt,
+    held: (c) => pts[c],
+    ownerOf: (c) => /^[LR]\0([^\0]*\0[^\0]*)/.exec(cellKeys[c]!)?.[1],
+    outlives: (c) => lasting.get(c),
+    fileOf: (c) => cellKeys[c]!.split("\0", 2)[1]!,
+  });
   const out: SymbolLink[] = [];
   const emitted = new Set<string>();
   for (const [cell, sites] of invokesAt) {
@@ -1137,8 +1177,12 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     const held = pts[cell];
     if (!held || held.size === 0) continue;
     // The overloads of one name a lambda calls count as one name. A call that settles on an overload goes before a tie resting on it.
-    const reached = [...held].map((t) => targets[t]!).sort((a, b) => Number(a.tied ?? false) - Number(b.tied ?? false));
-    const few = held.size <= INFERRED_TARGETS || new Set(reached.map((t) => (t.overload ? `${t.file}\0${t.symbol}` : targetKey(t)))).size <= INFERRED_TARGETS;
+    // What a wrapper's result holds of another call's argument is not what this one runs. A walk too long to say drops nothing, and is a guess.
+    // What reaches it only if a local's object is older than the run is a guess too.
+    const sure = arriving(cell, held);
+    const arrived = sure && sure.size < held.size ? arriving(cell, held, true) : sure;
+    const reached = [...held].filter((t) => arrived?.has(t) ?? true).map((t) => targets[t]!).sort((a, b) => Number(a.tied ?? false) - Number(b.tied ?? false));
+    const few = reached.length <= INFERRED_TARGETS || new Set(reached.map((t) => (t.overload ? `${t.file}\0${t.symbol}` : targetKey(t)))).size <= INFERRED_TARGETS;
     for (const inv of sites) {
       // Only the link is withheld; the solve above read the site as any other, so no other cell holds more or less for it.
       if (inv.nearer) continue;
@@ -1149,13 +1193,13 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
         // (`const old = x.f; x.f = () => old()`) would call itself. A named function handing itself on
         // (`array_map($this->walk(...), $nodes)` inside `walk`) is real recursion and keeps its link.
         if (target.file === inv.scope.file && target.symbol === inv.scope.symbol && target.symbol.startsWith("<")) continue;
-        const key = `${inv.key}\0${target.file}\0${target.symbol}\0${target.overload ? target.line : ""}\0${target.column ?? ""}`;
+        const key = `${inv.key}\0${target.file}\0${target.symbol}\0${target.line}\0${target.column ?? ""}`;
         if (emitted.has(key)) continue;
         emitted.add(key);
         out.push({
           sourceFile: inv.scope.file, sourceSymbol: inv.scope.symbol, sourceLine: inv.line, callName: inv.call,
           targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
-          confidence: few && !target.tied ? "INFERRED" : "AMBIGUOUS", strategy: "value-flow", relation: "calls", resolvedBy: "text",
+          confidence: few && sure?.has(targetIds.get(targetKey(target))!) && !target.tied ? "INFERRED" : "AMBIGUOUS", strategy: "value-flow", relation: "calls", resolvedBy: "text",
           ...(target.overload ? { overload: true as const } : {}),
           ...(inv.column !== undefined ? { sourceColumn: inv.column } : {}), ...(target.column !== undefined ? { targetColumn: target.column } : {}),
         });

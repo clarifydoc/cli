@@ -3,6 +3,7 @@ import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportIn
 import { holdBareNoiseCall, holdNoiseCall, noteFoldedCall, stateNearerReceiver } from "../../shared/call-graph.js";
 import { escapeRegex } from "./path-utils.js";
 import { blankStringAwareComments } from "./text-scan.js";
+import { markStores, referenceParams } from "./value-flow-live.js";
 import type { NearerReceiver, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
@@ -444,6 +445,8 @@ export interface RegexLangSpec {
    * finished analysis: its functions, methods, calls, locals and classes are all set when this runs.
    */
   extractValueFlow?: (lines: readonly string[], analysis: FileAnalysis) => void;
+  /** What a signature writes where it declares the parameter `name` by reference (Go `slot *func()`): a store to it is the caller's (`ValueCell.into`). */
+  referenceParam?: (name: string) => RegExp;
   extractLocalTypes?: (bodyLines: string[], fn: { name: string; params: ParamInfo[] }, firstLine?: number) => NonNullable<FunctionInfo["localTypes"]>;
   /** The type aliases a body declares, `index` the 0-based line of `bodyLines` (`FunctionInfo.localAliases`). */
   extractLocalAliases?: (bodyLines: string[]) => Array<{ name: string; type: string; index: number }>;
@@ -827,9 +830,17 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     if (span.valueFlow?.length) fn.valueFlow = span.valueFlow;
     attachRequestAccess(fn, lines, span.line, span.endLine, spec);
     attachLocalTypes(fn, lines, i, inline, span.endLine, spec);
-    if (span.valueFlow?.length) fn.valueFlow = span.valueFlow;
+    if (span.valueFlow?.length) fn.valueFlow = spec.referenceParam ? markStores(span.valueFlow, referenceParams(span.valueFlow, fn.params, () => signatureText(lines, span), spec.referenceParam), "into") : span.valueFlow;
     return fn;
   });
+}
+
+/** A function's text from its name to the brace that opens its body (`interface{}` opens none). */
+function signatureText(lines: readonly string[], span: ParsedFunctionSpan): string {
+  const text = lines.slice(span.line - 1, span.endLine).join("\n");
+  const from = Math.max(0, text.indexOf(span.name));
+  const body = text.slice(from).search(/\{(?!\s*\})/);
+  return body < 0 ? text.slice(from) : text.slice(from, from + body);
 }
 
 /** Stacked own-line attributes immediately above line `i` (nearest last). */

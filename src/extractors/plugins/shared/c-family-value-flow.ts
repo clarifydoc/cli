@@ -9,6 +9,7 @@
 import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo, HeldCallSite, PropertyInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { heldCallSite } from "../../shared/call-graph.js";
 import { stripTypeArguments } from "./path-utils.js";
+import { markStores, referenceParams } from "./value-flow-live.js";
 
 
 const NOT_A_CALL = new Set([
@@ -529,6 +530,9 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
     return cellOfSegs(s, segs);
   };
 
+  /** A store through a name (`*slot = f`, `slots[0] = f`, `slots.push_back(f)`): what the name refers to takes it. */
+  const intoWhatItNames = (cell: ValueCell): ValueCell => (cell.member === undefined && !cell.module ? { ...cell, into: true } : cell);
+
   const pseudoCount = new Map<Scope, number>();
   const pseudo = (s: Scope, at: number): ValueCell => {
     const n = (pseudoCount.get(s) ?? 0) + 1;
@@ -956,7 +960,8 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
       const insert = /^([^()=]+?)\s*(?:\.|->)\s*(?:push_back|emplace_back|push_front|emplace_front|push|insert|emplace|add|append)\s*\(([\s\S]*)\)$/.exec(t);
       if (insert) {
         const segs = chainOf(insert[1]!);
-        const to = segs ? cellOfSegs(scope, segs) : null;
+        const held = segs ? cellOfSegs(scope, segs) : null;
+        const to = held && intoWhatItNames(held);
         const parts = topLevelCommas(insert[2]!);
         const last = parts[parts.length - 1];
         if (to && last) {
@@ -972,8 +977,9 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
         const lhs = assign[1]!.trim();
         const segs = chainOf(lhs);
         if (!segs) continue;
-        const to = targetOf(scope, segs);
-        if (!to) continue;
+        const written = targetOf(scope, segs);
+        if (!written) continue;
+        const to = /^\*|\]$/.test(lhs) ? intoWhatItNames(written) : written;
         const before = scope.out.length;
         const rhsAt = a + t.indexOf("=", lhs.length) + 1;
         if (assign[2]!.trim().startsWith("{")) continue;
@@ -1035,7 +1041,10 @@ export function extractCFamilyValueFlow(lines: readonly string[], analysis: File
       }
     }
     while (deferred.length > 0) deferred.shift()!();
-    if (scope.out.length > 0) fn.valueFlow = [...(fn.valueFlow ?? []), ...scope.out];
+    const statics = new Set([...scope.declared].flatMap(([name, d]) => (/\b(?:static|thread_local)\b/.test(d.type) ? [name] : [])));
+    const references = referenceParams(scope.out, fn.params, () => text.slice(starts[fn.line - 1] ?? 0, bs), (name) => new RegExp(`&\\s*${name}\\b`));
+    const facts = markStores(markStores(scope.out, statics, "kept"), references, "into");
+    if (facts.length > 0) fn.valueFlow = [...(fn.valueFlow ?? []), ...facts];
     };
   };
 
