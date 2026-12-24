@@ -195,6 +195,25 @@ struct Car : Vehicle {
   });
 });
 
+/** A `using` of several names (C++17) is one the grammar does not read, so such a file is the patterns'. */
+describe("a bare C++ call of a name a using-declaration brings in beside another", () => {
+  it("is the free function in the body, on whatever place of the list the name stands", () => {
+    expect(linksOf("regex", {
+      "car.h": `inline int shift(int gear) { return -gear; }
+struct Car {
+  int shift(int gear) { return gear; }
+  int start(int gear) { using std::move, garage::shift; return shift(gear); }
+  int stop(int gear) {
+    using garage::shift, std::move;
+    return shift(gear);
+  }
+  int roll(int gear) { using std::move, std::swap; return shift(gear); }
+};
+`,
+    })).toEqual(["car.h:4 -> shift@car.h:1", "car.h:7 -> shift@car.h:1", "car.h:9 -> Car.shift@car.h:3"]);
+  });
+});
+
 describe("a bare C++ call that writes the template arguments of its own class's member", () => {
   it("is the specialization of them defined outside the class, else the member", () => {
     expect(linksOf("antlr", {
@@ -252,16 +271,34 @@ int Garage::open(const char* name, Ticket ticket, Unseen* other) { return ${call
     expect(linksOf("antlr", garage(calls))).toEqual([`garage.cc:14 -> ${target}`]);
   });
 
-  it("is the member, marked a guess, where an argument's type is not known", () => {
-    const files = garage("park(other->bay())");
-    const link = buildSymbolLinks(Object.entries(files).map(([rel, src]) => readers.antlr(src, rel))).find((l) => l.callName === "park")!;
-    expect([link.targetSymbol, link.targetLine, link.confidence]).toEqual(["Garage.park", 3, "INFERRED"]);
+  const linkOf = (reader: Reader, files: Record<string, string>, name: string) => {
+    const link = buildSymbolLinks(Object.entries(files).map(([rel, src]) => readers[reader](src, rel))).find((l) => l.callName === name)!;
+    return [link.targetSymbol, link.targetLine, link.confidence];
+  };
+  it.each([
+    ["the member where an argument's type is not known", "park(other->bay())", ["Garage.park", 3, "INFERRED"]],
+    ["the specialization of `bool` where a condition is passed, whose operator may be a class's", "lock(name == nullptr)", ["lock", 13, "INFERRED"]],
+    ["the member where a condition is passed and none is on `bool`", "park(name == nullptr)", ["Garage.park", 3, "INFERRED"]],
+  ])("is, marked a guess, %s", (_, calls, target) => {
+    expect(linkOf("antlr", garage(calls), calls.split("(")[0]!)).toEqual(target);
   });
 
-  it("reads the path the specialization's name is written through, which its class is", () => {
-    const a = readers.antlr("template <> int league::Garage<int>::park<int>(int bay) { return 1; }\ntemplate <> int park<int>(int bay) { return 2; }\nint Garage::open() { return 3; }\n", "garage.cc");
+  /** The patterns read no argument's type, so a specialization may always be what runs (a file with one statement no grammar reads). */
+  it("is the member, marked a guess, in a file the patterns read", () => {
+    expect(linkOf("regex", garage("park(name)"), "park")).toEqual(["Garage.park", 3, "INFERRED"]);
+  });
+
+  it.each(both)("reads the path the specialization's name is written through, which its class is (%s)", (reader) => {
+    const a = readers[reader](`template <> int league::Garage<int>::park<int>(int bay) { return 1; }
+template <> int park<int>(int bay) { return 2; }
+template <> Row<int> Garage::park<Pair<int, Ticket*>, 3>(Row<int> rows) { return rows; }
+int Garage::open() { return 3; }
+template <class T> Row<T> Garage::list(Row<T> rows) { return rows; }
+`, "garage.cc");
     const all = [...a.functions, ...a.classes.flatMap((c) => c.methods)].sort((x, y) => x.line - y.line);
-    expect(all.map((f) => [f.name, f.specializedOn, f.specializedIn])).toEqual([["park", ["int"], "league::Garage"], ["park", ["int"], undefined], ["open", undefined, undefined]]);
+    expect(all.map((f) => [f.name, f.specializedOn, f.specializedIn])).toEqual([
+      ["park", ["int"], "league::Garage"], ["park", ["int"], undefined], ["park", ["Pair<int, Ticket*>", "3"], "Garage"], ["open", undefined, undefined], ["list", undefined, undefined],
+    ]);
   });
 
   it("is no specialization of another class's member, nor of a free template", () => {

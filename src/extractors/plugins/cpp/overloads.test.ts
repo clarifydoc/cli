@@ -166,32 +166,25 @@ describe("C++ overloads, typed variables", () => {
   });
 });
 
-const CONDITIONS = `void kick(const char* name) { }
-void kick(bool strong) { }
-void kick(int power) { }
-void play(int home, int away) {
-  kick(home == away);
-  kick(rows(home, [](int row) { return row; }) >= away && home != 0);
-  kick(home & away == 3);
-  kick(home == away ? 1 : 2);
-  kick(home += away == 3);
-  kick([](int row) { return row == 3; });
-  kick(pair<home, away>(3));
-}
-void mark(const char* name) { }
-void mark(int power) { }
-void train(int home, int away) { mark(home >= away); }
-`;
-
 describe("a C++ argument that is a comparison or a logical expression", () => {
-  const analysis = extractWithRegex(CONDITIONS, "league/kick.cpp", "cpp", undefined, readCpp(CONDITIONS));
-  it("is a bool by its operators outside every bracket, unless one that binds looser stands beside them", () => {
-    const calls = analysis.functions.find((f) => f.name === "play")!.calls.filter((c) => c.name === "kick");
-    expect(calls.map((c) => [c.line, c.argKinds])).toEqual([[5, ["~boolean"]], [7, undefined]]);
+  const read = (source: string) => extractWithRegex(source, "league/kick.cpp", "cpp", undefined, readCpp(source));
+  const conditionsOf = (argument: string) => read(`void play(int home, int away) { kick(home, ${argument}); }\n`).functions[0]!.calls.find((c) => c.name === "kick")?.conditionArgs;
+  it.each(["home == away", "home < away", "home + 1 >= away", "rows(home, [](int row) { return row; }) >= away && home != 0", "ready || home & 1", "!ready && Kit<int>::open"])("is one by the operators that join it: %s", (argument) => {
+    expect(conditionsOf(argument)).toEqual([1]);
   });
-  it("takes the overload of a bool parameter, and settles on no other", () => {
-    const links = buildSymbolLinks([analysis]).filter((l) => /kick|mark/.test(l.callName));
-    expect(links.map((l) => [l.sourceLine, l.targetLine, l.confidence])).toContainEqual([5, 2, "EXTRACTED"]);
-    expect(links.filter((l) => l.sourceSymbol === "train").map((l) => l.confidence)).not.toContain("EXTRACTED");
+  it.each([
+    "home", "home << 2", "home >> 2", "home & away == 3", "home <=> away", "home == away ? 1 : 2", "home += away == 3", "[](int row) { return row == 3; }", "pair<home, away>(3)",
+    "static_cast<Ball&&>(ball)", "std::forward<Ball&&>(ball)", "Tag<sizeof(Ball) == 4>{}", "Tag<Home || Away>(3)", "[](Ball& ball) -> Ball&& { return ball; }",
+  ])("is none by an operator inside brackets, or one that binds looser: %s", (argument) => {
+    expect(conditionsOf(argument)).toBeUndefined();
+  });
+
+  /** Neither `Ball&&` nor the `Filter` an operator returns is a `bool` (real-repo shapes: a forwarded handler, a query builder). */
+  it.each([
+    ["a cast to an rvalue reference", "struct Ball {};\nvoid kick(bool strong) { }\nvoid kick(Ball&& ball) { }\nvoid play(Ball& ball) { kick(static_cast<Ball&&>(ball)); }\n"],
+    ["a comparison an operator of its class answers", "struct Shirt {}; struct Filter {}; Filter operator==(const Shirt& shirt, int number);\nvoid kick(bool strong) { }\nvoid kick(const Filter& filter) { }\nvoid play(Shirt shirt) { kick(shirt == 3); }\n"],
+  ])("never settles an overload: %s", (_, source) => {
+    const links = buildSymbolLinks([read(source)]).filter((l) => l.callName === "kick");
+    expect(links.map((l) => [l.sourceLine, l.confidence])).toEqual([[4, "AMBIGUOUS"]]);
   });
 });

@@ -128,7 +128,7 @@ export function countedArguments(lines: readonly string[], row: number, from: nu
   return null;
 }
 
-/** `#define PAIR 1, 2`, `#define PAIR(x) x, 2`: a macro, the parenthesis of a function-like one, and its body on the line. */
+/** `#define PAIR 1, 2`, `#define PAIR(x) x, 2`: a macro, the parenthesis of a function-like one, and its body, the lines a `\` continues joined. */
 const MACRO = /^\s*#\s*define\s+([A-Za-z_]\w*)(?:(\()[^()\n]*\)|(?=\s|$))([^\n]*)$/;
 
 /** The macros a file defines: every name, and the ones whose body holds a comma, so that one written argument passes several. */
@@ -144,8 +144,11 @@ function fileMacros(lines: readonly string[]): FileMacros {
   const names = new Set<string>();
   const several = new Set<string>();
   const calls = new Set<string>();
-  for (const line of lines) {
-    const m = line.includes("define") ? MACRO.exec(line) : null;
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]!.includes("define")) continue;
+    const written = [lines[i]!];
+    while (/\\\s?$/.test(lines[i]!) && i + 1 < lines.length) written.push(lines[++i]!);
+    const m = MACRO.exec(written.map((l) => l.replace(/\\\s?$/, " ")).join(""));
     if (!m) continue;
     names.add(m[1]!);
     if (splitTopLevel(blankStringLiterals(m[3]!, ["//", "/*"])).length < 2) continue;

@@ -180,11 +180,12 @@ KICKOFF(first) { tow(PAIR); }
       ["a condition cuts the parameters", "", "int load(int bay\n#ifdef WHEELS\n, int wheels\n#endif\n) { return bay; }", "load(1)"],
       ["a comment in the parameters holds a comma", "", "int load(int bay /* row, column */) { return bay; }", "load(1)"],
       ["an argument is a macro call that passes two", "#define PAIR(x) x, 2\n", "int load(int bay, int by) { return by; }", "load(PAIR(1))"],
+      ["an argument is a macro of two values written over two lines", "#define PAIR \\\n  1, 2\n", "int load(int bay, int by) { return by; }", "load(PAIR)"],
       ["an argument on a later line is such a macro call", "#define PAIR(x) x, 2\n", "int load(int bay, int by) { return by; }", "load(\n    PAIR(1))"],
     ])("a count nothing states: %s", (_, macros, member, call) => {
       const head = `${macros}struct Lorry { ${member} };\n`;
       const at = head.split("\n").length;
-      expect(linksOf({ "bay.cc": `${head}KICKOFF(first) { ${call}; }\n` }).filter((l) => l.includes("Lorry"))).toEqual([`bay.cc:${at} -> Lorry.load@bay.cc:${macros ? 2 : 1}`]);
+      expect(linksOf({ "bay.cc": `${head}KICKOFF(first) { ${call}; }\n` }).filter((l) => l.includes("Lorry"))).toEqual([`bay.cc:${at} -> Lorry.load@bay.cc:${macros.split("\n").length}`]);
     });
     it.each([
       ["a parameter whose type is capitals", "int load(SIZE bay, const LONG) { return bay; }", "load(1)"],

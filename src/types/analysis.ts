@@ -2059,7 +2059,7 @@ export interface CallInfo {
    * a type (an application `Referee(…)`, a Java `this` / `Outer.this`), typed
    * through the project's hierarchy;
    * `0` for a number whose width the expression does not state (`a * 2`);
-   * `~key` for a type known by its spelling alone (C++ `static_cast<uint64_t>(v)`, `a >= b` as `~boolean`): the parameter of
+   * `~key` for a type known by its spelling alone (C++ `static_cast<uint64_t>(v)`): the parameter of
    * that key takes it exactly, any other stays unknown;
    * `Player as Keeper` for a variable declared a `Player` where a type test says it is a `Keeper` too (Kotlin);
    * `->N` for a lambda of N parameters (`->`
@@ -2075,6 +2075,12 @@ export interface CallInfo {
    * untyped parameter of the name, a name a `with(x) { }` receiver may own): the kind ranks overloads, and refuses nothing.
    */
   unsureArgs?: number[];
+  /**
+   * The positions (0-based) of the arguments that are a comparison or a logical expression (C++ `a >= b`, `ready && open`): a
+   * boolean, unless a class of the operands overloads the operator to give another type. So `argKinds` states nothing for
+   * them and they choose no overload; the linker reads them only to tell which explicit specialization a call means.
+   */
+  conditionArgs?: number[];
   /**
    * The positions (0-based) of `argKinds` whose variable (`@name`, or the head of a `.chain`) a lambda parameter, a pattern
    * or a generator around the call binds, which the function's flat parameters and locals do not hold (Scala

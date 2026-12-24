@@ -9467,13 +9467,17 @@ function staticMemberAround(ctx: LinkContext, from: string, file: string, name: 
   return null;
 }
 
+/** The overload key of a boolean, which every language's `calls.overloadTypeKey` spells alike (`CallInfo.argKinds`). */
+const BOOLEAN_KEY = "boolean";
+
 /**
  * Whether a bare call in class `owner` means an explicit specialization of a member template, which the reader leaves a free
  * function of the file (`template <> int Garage::park<int>(int bay) {…}`, `FunctionInfo.specializedIn`): the call writes the
  * specialization's template arguments, or writes none and passes, type for type, what its deduced parameters take, which
- * no member that is no template takes too. `maybe` where the type of an argument is not known.
+ * no member that is no template takes too. `maybe` where the type of an argument is not known, and the specialization itself
+ * where only a comparison passed for its boolean decides (`CallInfo.conditionArgs`): the one it most likely means.
  */
-function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, owner: string, name: string): "yes" | "maybe" | "no" {
+function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, owner: string, name: string): "yes" | "maybe" | "no" | FunctionInfo {
   const calls = pluginFor(analysis.language)?.calls;
   const key = calls?.overloadTypeKey;
   if (!calls?.explicitSpecializations || !key) return "no";
@@ -9495,12 +9499,15 @@ function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSym
     return isValueKey(type) || calls.knownForeignType?.(type) === true || (types.ancestors(type) !== null && !aliasNameSet(ctx).has(type));
   };
   const spells = (param: string, t: string): boolean => (/^\w+$/.test(t) ? param.split(/\W+/).includes(t) : param.includes(t));
+  const compares = (i: number): boolean => call.conditionArgs?.includes(i) === true;
   let maybe = false;
+  let likely: FunctionInfo | null = null;
   for (const f of fits) {
     const params = keysOf(f);
     // Only a parameter that spells a template argument deduces it: any other converts what is passed.
     const deduced = params.flatMap((p, i) => (on(f).some((t) => spells(p, t)) ? [i] : []));
     const same = (i: number): boolean | undefined => {
+      if (compares(i)) return params[i] === BOOLEAN_KEY || undefined;
       const kind = passed?.[i]?.kind;
       if (kind === undefined || kind === "?" || isDeferredKind(kind)) return undefined;
       if (kind.startsWith("~")) return kind.slice(1) === params[i] || undefined;
@@ -9509,9 +9516,12 @@ function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSym
     if (deduced.some((i) => same(i) === false)) continue;
     const certain = !f.paramsApproximate && on(f).every((t) => params.some((p) => spells(p, t))) && deduced.every(same);
     if (!certain) maybe = true;
-    else if (!reach.some((c) => c.methods.some((m) => m.name === name && !m.templated && keysOf(m).join() === params.join()))) return "yes";
+    else if (!reach.some((c) => c.methods.some((m) => m.name === name && !m.templated && keysOf(m).join() === params.join()))) {
+      if (!deduced.some(compares)) return "yes";
+      likely ??= f;
+    }
   }
-  return maybe ? "maybe" : "no";
+  return likely ?? (maybe ? "maybe" : "no");
 }
 
 /**
@@ -13613,6 +13623,7 @@ function resolveCallToDefinitionBody(
     const inReach = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && pluginFor(analysis.language)?.bareMembersHideFunctions === true
       && !call.globalScope && !call.namespaceQualified && !call.receiverCut && !importedInBody(ctx, analysis, sourceSymbol, call);
     const specialized = inReach ? meansSpecialization(ctx, analysis, sourceSymbol, call, ownerClass!, leafName) : "no";
+    if (typeof specialized === "object") return mkLink(sourceFile, specialized.name, specialized.line, "INFERRED", "direct");
     const mayBeHidden = inReach && specialized !== "yes";
     const memberFirst = mayBeHidden && hidesFunctions(ctx, ownerClass!, sourceFile, findMethodInClass(ctx, ownerClass!, sourceFile, leafName, undefined, callerSide()), leafName);
     // A method of a class the file declares twice (`trait Desk` beside `object Desk`) whose own declaration the class map

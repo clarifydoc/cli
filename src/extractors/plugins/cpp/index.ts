@@ -8,7 +8,7 @@ import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
-import { CLASS_PATTERN, checkClassHeads, declaredNamespaces, extractCppClasses, inlineNamespacesOf, markNonDeducibleTemplates, markFriends, markTemplatedFunctions, namespacesByLine, openUnclaimedMembers, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
+import { CLASS_PATTERN, checkClassHeads, declaredNamespaces, extractCppClasses, inlineNamespacesOf, markNonDeducibleTemplates, markFriends, markSpecializations, markTemplatedFunctions, namespacesByLine, openUnclaimedMembers, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
@@ -519,28 +519,44 @@ function parseCppReturnType(line: string): string | null {
   return stripCppType(raw);
 }
 
+/** A `using` that follows a brace or another statement, and the names of one that lists several (C++17 `using league::rank, league::seed;`). */
+const USING_BEHIND = /[{};](?=\s*using\s+(?:namespace\s+)?[\w:]+(?:\s*,\s*[\w:]+)*\s*;)/g;
+const USING_LIST = /^(\s*using\s+)([\w:]+(?:\s*,\s*[\w:]+)+)(?=\s*;)/;
+
+/** One line cut before each `using` on it, and a `using` of several names into one of each. */
+function usingPieces(line: string): string[] {
+  const pieces: string[] = [];
+  let from = 0;
+  for (const m of blankCFamilyLine(line).matchAll(USING_BEHIND)) {
+    pieces.push(line.slice(from, m.index + 1));
+    from = m.index + 1;
+  }
+  pieces.push(from ? line.slice(from) : line);
+  return pieces.flatMap((piece) => {
+    const list = USING_LIST.exec(piece);
+    if (!list) return [piece];
+    const names = list[2]!.split(",");
+    return names.map((name, k) => `${list[1]}${name.trim()}${k < names.length - 1 ? ";" : piece.slice(list[0].length)}`);
+  });
+}
+
 /**
- * The lines with each `using` that follows a brace or another statement (`namespace pitch { using league::rank;`) put on a line
- * of its own, as the import pattern reads one, and the line each came from (undefined: nothing was split).
+ * The lines with each `using` that follows a brace or another statement (`namespace pitch { using league::rank;`), and each
+ * name of one that lists several, put on a line of its own, as the import pattern reads one, and the line each came from
+ * (undefined: nothing was split).
  */
 function usingsOnOwnLines(lines: string[]): { lines: string[]; lineOf?: number[] } {
-  const behind = /[{};](?=\s*using\s+(?:namespace\s+)?[\w:]+\s*;)/g;
   let split: string[] | undefined;
   let lineOf: number[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    let from = 0;
-    if (line.includes("using") && !/^\s*#/.test(line)) {
-      for (const m of blankCFamilyLine(line).matchAll(behind)) {
-        if (!split) { split = lines.slice(0, i); lineOf = split.map((_, k) => k + 1); }
-        split.push(line.slice(from, m.index + 1));
-        lineOf.push(i + 1);
-        from = m.index + 1;
-      }
-    }
+    const pieces = line.includes("using") && !/^\s*#/.test(line) ? usingPieces(line) : [line];
+    if (pieces.length > 1 && !split) { split = lines.slice(0, i); lineOf = split.map((_, k) => k + 1); }
     if (!split) continue;
-    split.push(from ? line.slice(from) : line);
-    lineOf.push(i + 1);
+    for (const piece of pieces) {
+      split.push(piece);
+      lineOf.push(i + 1);
+    }
   }
   return split ? { lines: split, lineOf } : { lines };
 }
@@ -779,6 +795,7 @@ export const cppSpec: RegexLangSpec = {
   postProcessFunctions: (lines, fns, filePath, parsed) => {
     if (parsed?.classHeads) openUnclaimedMembers(fns, parsed.classHeads);
     if (parsed) markMacroCounts(lines, fns);
+    else markSpecializations(lines, fns);
     for (const fn of fns) applyEffects(fn, cppMemberEffects(lines, fn, false, false));
     const heads = valueTemplateHeads(lines);
     markNonDeducibleTemplates(lines, fns, heads);

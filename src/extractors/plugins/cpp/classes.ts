@@ -1,5 +1,6 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import type { ParsedClassHead } from "../../../types/language-plugin.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 import {
   blankStringLiterals,
   extractClassesWithSpec,
@@ -459,6 +460,23 @@ function templateParameterKind(part: string): NonNullable<FunctionInfo["template
 export function markTemplatedFunctions(lines: readonly string[], fns: readonly FunctionInfo[], heads: readonly TemplateHead[] = valueTemplateHeads(lines)): void {
   if (heads.length === 0) return;
   for (const fn of fns) if (ownTemplateHead(lines, heads, fn)) fn.templated = true;
+}
+
+/**
+ * `FunctionInfo.specializedOn` and `specializedIn` of the explicit specializations the patterns read, each on one line with
+ * its `template <>` (`template <> void Garage::park<Car>(const Car& c) {`), as the grammar states them.
+ */
+export function markSpecializations(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  for (const fn of fns) {
+    const own = lines[fn.line - 1] ?? "";
+    if (!/^\s*template\s*<\s*>/.test(own)) continue;
+    const name = new RegExp(String.raw`(?<!\w)${escapeRegex(fn.name)}\s*<([^;(){}]*)>\s*\(`).exec(own);
+    // An unpaired `>` is of a type before the name (`Bay<Car> Garage::Bay<int>(`).
+    if (!name?.[1]?.trim() || stripAngleGroups(name[1]).includes(">")) continue;
+    fn.specializedOn = splitTopLevel(name[1], { brackets: "[]<>", trim: true });
+    const path = /(?:[A-Za-z_]\w*\s*::\s*)+$/.exec(stripAngleGroups(own.slice(0, name.index)));
+    if (path) fn.specializedIn = path[0].replace(/\s/g, "").slice(0, -2);
+  }
 }
 
 /** How many lines above its name a declaration is searched for its `friend`. */

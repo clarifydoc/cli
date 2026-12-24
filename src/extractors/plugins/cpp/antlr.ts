@@ -1,4 +1,4 @@
-import { Token, TerminalNode, type ParserRuleContext, type ParseTree } from "antlr4ng";
+import { ParserRuleContext, Token, TerminalNode, type ParseTree } from "antlr4ng";
 import type { ValueBinding } from "../../../types/analysis.js";
 import type { BuildMacros, NearerReceiver, ParsedClassHead, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { CPP14Lexer } from "../../../parsers/antlr/cpp/CPP14Lexer.js";
@@ -1626,9 +1626,11 @@ function argumentsOf(list: { initializerList(): { initializerClause(): Initializ
   });
   const values = scope ? clauses.map((c) => argumentValue(c, stream, scope)).join("") : "";
   const constness = pointee ? kinds.map((k) => (k.startsWith("@") && !k.startsWith("@*") ? pointee(k.slice(1)) ?? "-" : "-")).join("") : "";
+  const conditions = clauses.flatMap((c, i) => (isCondition(c) ? [i] : []));
   return {
     argCount: clauses.length,
     ...(kinds.some((k) => k !== "?") ? { argKinds: kinds } : {}),
+    ...(conditions.length > 0 ? { conditions } : {}),
     ...(templateArgs ? { templateArgs } : {}),
     ...(/[cmp]/.test(constness) ? { pointee: constness } : {}),
     ...(/[^-]/.test(values) ? { values } : {}),
@@ -1728,11 +1730,10 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
 
 /**
  * `{"a", b, "c"}` is a braced list (`{}`: its type is what the parameter it initializes says, so no template parameter deduces from
- * it) when its first brace closes at the last token; `a >= b` is `~boolean`, which the parameter `bool` alone takes exactly
- * (`~key`, `convertedKind`): an operator of a class may return another type; any other expression is `convertedKind`'s.
+ * it) when its first brace closes at the last token; any other expression is `convertedKind`'s.
  */
 function bracedListOrConverted(body: readonly Token[]): string {
-  if (body[0]!.type !== CPP14Lexer.LeftBrace || body[body.length - 1]!.type !== CPP14Lexer.RightBrace) return isCondition(body) ? "~boolean" : convertedKind(body);
+  if (body[0]!.type !== CPP14Lexer.LeftBrace || body[body.length - 1]!.type !== CPP14Lexer.RightBrace) return convertedKind(body);
   let depth = 0;
   for (let i = 0; i < body.length; i++) {
     if (body[i]!.type === CPP14Lexer.LeftBrace) depth++;
@@ -1741,31 +1742,28 @@ function bracedListOrConverted(body: readonly Token[]): string {
   return "?";
 }
 
-/** The operators whose result is a `bool`; the ones beside which a comparison is only an operand; and the ones beside which either is. */
+/** The operators that join two conditions, that compare, and beside which a comparison is only an operand (`a & b == c`). */
 const LOGICAL: ReadonlySet<number> = new Set([CPP14Lexer.AndAnd, CPP14Lexer.OrOr]);
-const COMPARING: ReadonlySet<number> = new Set([CPP14Lexer.Equal, CPP14Lexer.NotEqual, CPP14Lexer.LessEqual, CPP14Lexer.GreaterEqual]);
+const COMPARING: ReadonlySet<number> = new Set([CPP14Lexer.Equal, CPP14Lexer.NotEqual, CPP14Lexer.LessEqual, CPP14Lexer.GreaterEqual, CPP14Lexer.Less, CPP14Lexer.Greater]);
 const BITWISE: ReadonlySet<number> = new Set([CPP14Lexer.And, CPP14Lexer.Or, CPP14Lexer.Caret]);
-const LOOSEST: ReadonlySet<number> = new Set([
-  CPP14Lexer.Question, CPP14Lexer.Assign, CPP14Lexer.PlusAssign, CPP14Lexer.MinusAssign, CPP14Lexer.StarAssign, CPP14Lexer.DivAssign, CPP14Lexer.ModAssign,
-  CPP14Lexer.XorAssign, CPP14Lexer.AndAssign, CPP14Lexer.OrAssign, CPP14Lexer.LeftShiftAssign, CPP14Lexer.RightShiftAssign,
-]);
 
-/** Whether an expression is a comparison or a logical one, by its operators outside every bracket: `a >= b`, `a && b`; not `<` and `>`, which may hold template arguments, nor `a == b ? c : d` or `a & b == c`. */
-function isCondition(body: readonly Token[]): boolean {
-  let depth = 0;
-  let logical = false;
-  let comparing = false;
-  let bitwise = false;
-  for (const { type } of body) {
-    if (type === CPP14Lexer.LeftParen || type === CPP14Lexer.LeftBracket || type === CPP14Lexer.LeftBrace) depth++;
-    else if (type === CPP14Lexer.RightParen || type === CPP14Lexer.RightBracket || type === CPP14Lexer.RightBrace) depth--;
-    else if (depth > 0) continue;
-    else if (LOOSEST.has(type)) return false;
-    else if (LOGICAL.has(type)) logical = true;
-    else if (COMPARING.has(type)) comparing = true;
-    else if (BITWISE.has(type)) bitwise = true;
+/**
+ * Whether an argument is a comparison or a logical expression as a whole (`a >= b`, `ready && a < b`), by the operators the
+ * parser joined it with: one inside parentheses, a lambda or template arguments (`cast<Kit&&>(kit)`) is no part of it, and
+ * `a == b ? c : d` is none. Nor is one with a `>` after a `<`: the parser joins `Tag<Home || Away>(3)` with the two as well.
+ */
+function isCondition(clause: ParserRuleContext): boolean {
+  let at: ParserRuleContext = clause;
+  while (!(at instanceof BinaryExpressionContext)) {
+    const only = at.getChildCount() === 1 ? at.getChild(0) : null;
+    if (!(only instanceof ParserRuleContext)) return false;
+    at = only;
   }
-  return logical || (comparing && !bitwise);
+  // `a << b` and `a >> b` are one operator of two tokens.
+  const operators = at.binaryOperator().flatMap((op) => (op.start && op.getChildCount() === 1 ? [op.start.type] : []));
+  const opens = operators.indexOf(CPP14Lexer.Less);
+  if (opens >= 0 && operators.includes(CPP14Lexer.Greater, opens)) return false;
+  return operators.some((t) => LOGICAL.has(t)) || (operators.some((t) => COMPARING.has(t)) && !operators.some((t) => BITWISE.has(t)));
 }
 
 /**
