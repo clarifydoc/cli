@@ -342,6 +342,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     name: string; line: number; column: number; isReference: boolean;
     passed?: CallInfo["passed"];
     ownMember?: boolean;
+    nameOnly?: boolean;
     returnedAs?: string;
     libraryOption?: string;
     read?: boolean;
@@ -464,6 +465,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       for (const p of hooks?.passedArguments?.(node) ?? []) {
         push(p.name, p.node, true, null, null, null, null, null, null, "argument");
         if (p.ownMember) candidates[candidates.length - 1]!.ownMember = true;
+        if (p.nameOnly) candidates[candidates.length - 1]!.nameOnly = true;
       }
     }
 
@@ -562,6 +564,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     seen.add(site);
     const call: CallInfo = { name: c.name, kind: "internal", target: null, line: c.line, column: c.column };
     if (c.passed) call.passed = c.passed;
+    if (c.nameOnly) call.nameOnly = true;
     if (c.read) call.read = true;
     if (c.returnedAs) call.returnedAs = c.returnedAs;
     if (c.libraryOption) call.libraryOption = c.libraryOption;

@@ -25,15 +25,17 @@ function implicitCreationName(node: Node): string | null {
 
 /**
  * A method group handed on: `Register(Save)`, `Bus.On(this.Save)`. Methods are PascalCase where locals
- * and parameters are not; a property of that spelling is no callable, and the linker drops it.
+ * and parameters are not; a property of that spelling is no callable, and the linker drops it. `nameof(Save)` only names it.
  */
-function csharpMethodGroups(call: Node): Array<{ name: string; node: Node; ownMember?: boolean }> {
+function csharpMethodGroups(call: Node): Array<{ name: string; node: Node; ownMember?: boolean; nameOnly?: boolean }> {
   const args = call.childForFieldName("arguments");
-  const out: Array<{ name: string; node: Node; ownMember?: boolean }> = [];
+  const callee = call.childForFieldName("function");
+  const nameOnly = callee?.type === "identifier" && callee.text === "nameof";
+  const out: ReturnType<typeof csharpMethodGroups> = [];
   for (const arg of args?.namedChildren ?? []) {
     if (arg.type !== "argument" || arg.namedChildren.length !== 1) continue;
     const value = arg.namedChildren[0]!;
-    if (value.type === "identifier" && /^[A-Z]\w*$/.test(value.text)) out.push({ name: value.text, node: value });
+    if (value.type === "identifier" && /^[A-Z]\w*$/.test(value.text)) out.push({ name: value.text, node: value, nameOnly });
     else if (value.type === "member_access_expression" && /^this\.[A-Z]\w*$/.test(value.text)) out.push({ name: value.text, node: value, ownMember: true });
   }
   return out;

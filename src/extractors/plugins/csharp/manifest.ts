@@ -104,6 +104,8 @@ export const csharpManifest: LanguagePluginManifest = {
   ownerPathTypes: true,
   enclosingTypesFirst: true,
   typeParameterCountNamesClass: true,
+  // `Label(Kit)` hands on the property `Kit`, `nameof(Kit)` only names the type: neither builds one.
+  passedNameIsNoClass: true,
   ownerPathNamespaces: true,
   callPathsFromHead: true,
   collectionElementOf: collectionElementText,

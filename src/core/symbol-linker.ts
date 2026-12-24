@@ -267,7 +267,8 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
  *
  * Special reads: the per-caller-and-name dedupe keeps the highest-confidence link at the EARLIEST `sourceLine`,
  * the target never moves. A name handed on rather than invoked (`CallInfo.passed`) links as `relation: "passes"`
- * (`resolvePassedName`), only to a function, method, class or default export, never through a name-only guess; a
+ * (`resolvePassedName`), only to a function, method, class or default export, never through a name-only guess; where
+ * the manifest's `passedNameIsNoClass` rules a class out, the one the name is typed by is a `reference` (`typeReference`); a
  * factory's whole result handed on passes the factory, a name destructured from it passes what it returns under
  * that key (`CallInfo.returnedAs`) or nothing. Reach, screens, trace and impact follow it; sequence diagrams,
  * param-columns, param-origins and arity checks skip it. A read without parentheses (`CallInfo.read`) links by
@@ -4502,7 +4503,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       return;
     }
-    // A link to the class itself (`Club(3)` beside `class Club`): to the constructor the arguments choose.
+    // A link to the class itself (`Club(3)` beside `class Club`): to the constructor the arguments choose. A reference builds none.
+    if (link.relation === "reference") return;
     const ctor = callLeaf === leafOf(link.targetSymbol) && !convertsByName(analysisAt.get(link.sourceFile)?.language, link.callName ?? "") ? ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol}`) : undefined;
     // A lone constructor kept for its labels (`labelled`) is no overload to move the link onto.
     const ctors = ctor ? overloads.get(`${link.targetFile}\u0000${ctor}`) : undefined;
@@ -10724,7 +10726,7 @@ function visibleSeedOverload(analysisAt: ReadonlyMap<string, FileAnalysis>, file
   return visible.length === 1 ? visible[0]!.line : link.targetLine;
 }
 
-function resolvePassedName(
+function passedNameLink(
   sourceFile: string,
   sourceSymbol: string,
   call: CallInfo,
@@ -10765,7 +10767,48 @@ function resolvePassedName(
   if (link.relation !== "calls" && link.relation !== "instantiates" && link.relation !== "dispatch") return null;
   const target = analysisAt.get(link.targetFile);
   if (!target || !isCallableSymbol(target, link.targetSymbol)) return null;
+  if (manifestFor(analysis.language as Language)?.passedNameIsNoClass && landsOnClass(target, link)) return typeReference(sourceFile, sourceSymbol, call, analysis, ctx, link);
   return { ...link, relation: "passes" };
+}
+
+/** What a name handed on stands for: the function, method, class or default export it hands on; null for a name that only refers to a type (`typeReference`). */
+function resolvePassedName(...of: Parameters<typeof passedNameLink>): SymbolLink | null {
+  const link = passedNameLink(...of);
+  return link?.relation === "reference" ? null : link;
+}
+
+/**
+ * Where a name handed on is never a class (`passedNameIsNoClass`) and `link` found one of that name: the file still
+ * depends on that class when the name is a parameter, local, field or property (own or inherited) declared with a type of
+ * its own name, or when the site only names it (`CallInfo.nameOnly`) and no such member hides it. That is a `reference`
+ * onto the class of another file, never its constructor. Null where the name is typed otherwise, or its type is unknown.
+ */
+function typeReference(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext, link: SymbolLink): SymbolLink | null {
+  const name = link.targetSymbol.split(".")[0]!;
+  const consumer = callerClass(ctx, analysis, sourceSymbol, call.line) ?? "";
+  const held = scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, call.name);
+  if (!held) {
+    const owner = ctx.classAt.get(memberKey(sourceFile, consumer));
+    const hidden = findEnclosingCallable(ctx, analysis, sourceSymbol)?.params.some((p) => p.name === call.name)
+      || (owner && [owner, ...otherParts(ctx, owner, sourceFile)].some((part) => declaredField(ctx, part, sourceFile, call.name)));
+    if (!call.nameOnly || hidden) return null;
+  }
+  const targetFile = held ? held.typeFile : link.targetFile;
+  if (!targetFile || targetFile === sourceFile) return null;
+  // Of two classes of the name in one file, the declared type says which where it tells them apart, else the one the link lies in.
+  const plain = targetFile === link.targetFile && (!held || held.typeName === name);
+  const cls = (plain ? ctx.analysisAt.get(targetFile)?.classes.find((c) => c.name === name && c.line <= link.targetLine && link.targetLine <= c.endLine) : undefined)
+    ?? (held && ctx.classAt.get(memberKey(targetFile, held.typeName)));
+  if (cls?.name !== name) return null;
+  const { targetColumn: _, ...rest } = link;
+  return { ...rest, targetFile, targetSymbol: cls.name, targetLine: cls.line, strategy: "reference", relation: "reference" };
+}
+
+/** Whether a link lands on a class or on the constructor named like it, not on a function or a method of that name. */
+function landsOnClass(target: FileAnalysis, link: SymbolLink): boolean {
+  const [name, member, ...deeper] = link.targetSymbol.split(".");
+  if (member !== undefined) return member === name && deeper.length === 0;
+  return target.classes.some((c) => c.name === name && c.line === link.targetLine);
 }
 
 /** Whether a file is a test file or a test double's (`isTestSupport`), by its language. */
@@ -11409,6 +11452,8 @@ function resolveCallToDefinition(
   if (call.selfMember) ctx.tailHead = call.name.split(".")[0];
   try {
     const link = resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+    // The class a name is typed by (`typeReference`) is settled: the bare name says nothing of which twin it is.
+    if (link?.relation === "reference") return link;
     const open = link && offHiddenMember(ctx, analysis, sourceFile, call, ontoWrittenTwin(ctx, sourceFile, call, link));
     return open && offTypePart(ctx, analysis, sourceFile, call, open, reference);
   } finally {
@@ -12365,7 +12410,7 @@ function resolveCallToDefinitionBody(
   reference = false,
 ): SymbolLink | null {
   if (call.entry) return resolveEntryCall(sourceFile, sourceSymbol, call, analysis, ctx);
-  if (call.passed) return resolvePassedName(sourceFile, sourceSymbol, call, analysis, ctx);
+  if (call.passed) return passedNameLink(sourceFile, sourceSymbol, call, analysis, ctx);
   if (call.read) return resolveReadName(sourceFile, sourceSymbol, call, analysis, ctx);
   if (call.withSubjects && !reference) {
     const viaSubject = resolveWithSubjectMember(sourceFile, sourceSymbol, call, analysis, ctx);

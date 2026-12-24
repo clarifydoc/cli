@@ -1194,9 +1194,10 @@ export interface CallExtractionHooks {
    * identifier: a member (`register(this.onSave)`, `Thread(target=self.run)`), a method
    * reference (`this::save`, `::save`), a method group (`Register(Save)`). `name` is spelled the
    * way a call of it would be (`this.save`, `Club.save`). `ownMember` marks a member of the
-   * instance itself (`self.run`), which a bound receiver parameter does not turn into a value.
+   * instance itself (`self.run`), which a bound receiver parameter does not turn into a value; `nameOnly`, a name the call
+   * only spells (`CallInfo.nameOnly`).
    */
-  passedArguments?(call: Node): Array<{ name: string; node: Node; ownMember?: boolean }>;
+  passedArguments?(call: Node): Array<{ name: string; node: Node; ownMember?: boolean; nameOnly?: boolean }>;
   /**
    * Names the node reads without parentheses where the language runs a routine named so (Pascal: `N := ACar.Shine`,
    * `if qry.IsEmpty then`, `N + Points`), spelled the way a call of it would be. Asked of every node the call walk
@@ -2103,6 +2104,13 @@ export interface LanguagePluginManifest {
    * nobody wrote (`var` over a library's result), is looked up by name alone. Leaf data.
    */
   typeParameterCountNamesClass?: boolean;
+  /**
+   * A bare name handed on (`CallInfo.passed`) never means a class (C#: in `Label(Kit)` the name is a value or a method group,
+   * and `nameof(Kit)` builds nothing). A class of the name, or its constructor, is then no target of the `passes` link; one
+   * the name is typed by, or a `CallInfo.nameOnly` site names, is linked as a `reference` from another file.
+   * Unset where a class is a value or a constructor can be handed on (Python `map(Kit, sizes)`, Java `Kit::new`). Leaf data.
+   */
+  passedNameIsNoClass?: boolean;
   /**
    * With `ownerPathTypes`: namespaces are capitalized too, so a written path (`Example.League.Left.Builder`) may lead
    * with names no class bears. The linker tries each tail of it (`League.Left.Builder`, `Left.Builder`) and a path no

@@ -1726,6 +1726,11 @@ export interface CallInfo {
    */
   passed?: "argument" | "attribute" | "return" | "property";
   /**
+   * With `passed`: the site only spells the name and evaluates nothing (C# `nameof(Kit)`), so a type may stand there. Where a
+   * name handed on is no class (`LanguagePluginManifest.passedNameIsNoClass`), one of that name is linked as a `reference`.
+   */
+  nameOnly?: true;
+  /**
    * A name called inside Pascal `with Club do Save;`: the subjects of the enclosing `with` statements, innermost
    * first, each a name or dotted name (`Club`, `Dm.Club`). Any of them may own the name as a member, which the
    * language prefers to a routine of the same name; the linker answers it only when a subject's declared type
@@ -5513,7 +5518,7 @@ export type SymbolLinkStrategy =
   | "route-override"
   /** Interface → each implementation, for navigation only. */
   | "interface-fanout"
-  /** Reverse edge from an import specifier back to the symbol it names. */
+  /** Reverse edge from an import specifier back to the symbol it names; also a name handed on, onto the class it is typed by. */
   | "reference"
   // ── Produced outside the linker ──
   /** Frontend api-call matched to the backend route serving it. */
@@ -5556,7 +5561,7 @@ export type SymbolLinkRelation =
   | "mq"
   /** Resolved through a framework's indirection rather than a direct call. */
   | "dispatch"
-  /** A reverse edge from an import back to the symbol it names, not a call. */
+  /** A reverse edge from an import back to the symbol it names, or from a name onto the class it is typed by; not a call. */
   | "reference"
   /**
    * A function, method or class handed on by name, not invoked at that line
