@@ -3,6 +3,7 @@ import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
 import { pythonReceiverTypeOf } from "./di.js";
 import { pythonArgOriginsOf } from "./arg-origins.js";
+import { lambdaParameterNames, nearerReceiver } from "./nearer-binding.js";
 import { djangoCommandKey } from "./django/commands.js";
 import { drfSerializerKey } from "./django/drf.js";
 
@@ -30,6 +31,8 @@ export const pythonCallHooks: CallExtractionHooks = {
   },
   // `map(lambda referee: referee(), xs)`: a parameter of a lambda written in place is the value handed in, never a module function.
   callbackBoundAt: lambdaParameterAt,
+  // `for club in load(): club.save()` inside `def run(club: Car)`: the loop's club, never the parameter's type.
+  nearerReceiver,
   // `super(Club, self).save()` looks `save` up from the bases of `Club`.
   superStartClass: (head) => /^super\(\s*([A-Za-z_]\w*)\s*,/.exec(head)?.[1] ?? null,
   // `ys = list(map(lambda x: referee(), xs))` at module level: the lambda runs as the module loads.
@@ -207,16 +210,6 @@ function hasLambda(tree: Node["tree"]): boolean {
   let known = lambdaTrees.get(tree);
   if (known === undefined) lambdaTrees.set(tree, (known = tree.rootNode.descendantsOfType("lambda").length > 0));
   return known;
-}
-
-/** The names a lambda's parameter list binds: plain, defaulted and `*args` / `**kw` ones. */
-function lambdaParameterNames(lambda: Node): Set<string> {
-  const names = new Set<string>();
-  for (const p of lambda.childForFieldName("parameters")?.namedChildren ?? []) {
-    const id = p.type === "identifier" ? p : p.type === "default_parameter" ? p.childForFieldName("name") : p.namedChildren[0];
-    if (id?.type === "identifier") names.add(id.text);
-  }
-  return names;
 }
 
 /**

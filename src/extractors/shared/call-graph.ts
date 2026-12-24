@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { Language, CallInfo, CallArgOrigin, HeldCallSite, ImportInfo } from "../../types/analysis.js";
-import type { CallExtractionHooks } from "../../types/language-plugin.js";
+import type { CallExtractionHooks, NearerReceiver } from "../../types/language-plugin.js";
 import { codeText } from "./node-helpers.js";
 import { dbRootRefused, isApiCall, isDatabaseCall, isDatabaseHandleOrigin } from "./call-patterns.js";
 
@@ -363,6 +363,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     declaredAt?: CallInfo["declaredAt"] | null;
     /** The plugin's answer to `CallExtractionHooks.receiverReboundAt`. */
     rebound?: boolean;
+    /** The plugin's answer to `CallExtractionHooks.nearerReceiver`. */
+    nearer?: NearerReceiver | null;
     /** `CallExtractionHooks.callbackBoundAt` answered true. */
     callback?: boolean;
     /** The plugin's answer to `CallExtractionHooks.ownExportOf`. */
@@ -396,6 +398,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     }
     if (hooks.declaredAt) candidates[candidates.length - 1]!.declaredAt = hooks.declaredAt(node, name);
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
+    // A type the receiver's own expression states, or a narrowing, is the site's already.
+    if (!isReference && hooks.nearerReceiver && !receiver?.type && name.includes(".")) candidates[candidates.length - 1]!.nearer = hooks.nearerReceiver(node, name);
     const ownExport = isReference ? null : hooks.ownExportOf?.(node, name);
     if (ownExport) candidates[candidates.length - 1]!.ownExport = ownExport;
     const verb = isReference ? false : hooks.throughVerbAt?.(node);
@@ -537,11 +541,12 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     const seenKeyBase = c.passed ? `${c.name}\0passed${c.passed === "property" ? `\0${c.returnedAs}` : ""}` : c.read ? `${c.name}\0read` : c.key ? `${c.name}\0${c.key}` : c.args ? `${c.name}\0(${c.args.join(",")})${typed}`
       : c.argOrigins?.length || c.indexOrigin ? `${c.name}\0@${c.line}:${c.column}`
       : c.argCount != null && !hooks.noOverloads ? `${c.name}\0#${c.argCount}${c.argKinds ? `(${c.argKinds.join(",")})` : ""}${typed}` : c.name + typed;
+    // So is a call on a name a nearer binding holds (`clubs.forEach((c) => c.rest())` inside `run(c: Car)`), per what that states.
     // A site its own block binds the name of is another claim than one the module's name reaches.
     // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
     // So is a member chain run through a verb (`club.kick.call(x)`, whose owner the site does not state) beside a plain
     // call of the chain; a bare one (`kick.call(null, x)`) is a call of `kick` like `kick(x)`.
-    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (!c.bound && !c.callback ? declaredKey(c.declaredAt) : "") + (c.verb && c.name.includes(".") ? "\0verb" : "");
+    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (!c.bound && !c.callback ? declaredKey(c.declaredAt) : "") + (c.verb && c.name.includes(".") ? "\0verb" : "") + (c.nearer ? `\0nearer:${JSON.stringify(c.nearer)}` : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
@@ -562,6 +567,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.libraryOption) call.libraryOption = c.libraryOption;
     if (c.mapMember) call.mapMember = true;
     if (c.rebound) call.receiverRebound = true;
+    if (c.nearer) stateNearerReceiver(call, c.nearer);
     if (c.ownExport) call.ownExport = c.ownExport;
     if (c.verb) call.throughVerb = c.verb;
     if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || boundByEnclosing(ancestors, c.name))) call.boundLocally = true;
@@ -584,7 +590,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
       // up by) — a member call on a container lookup is never Array#find.
       if (c.receiver.type) call.receiverType = c.receiver.type;
       if (c.receiver.qualifier) call.receiverQualifier = c.receiver.qualifier;
-    } else if (isNoise(c.name) && !c.withSubjects && !c.stated) {
+    } else if (!call.receiverType && isNoise(c.name) && !c.withSubjects && !c.stated) {
       // A read is no call worth holding back for a typed receiver.
       if (c.read) continue;
       seen.add(c.name);
@@ -613,6 +619,22 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
   }
   return kept;
 }
+
+/**
+ * Write what a nearer binding of the receiver's head states (`CallExtractionHooks.nearerReceiver`) on `call`: the type of a
+ * receiver that is the name itself, the source of one it heads, and always that the outer binding's type is not the receiver's.
+ */
+export function stateNearerReceiver(call: CallInfo, nearer: NearerReceiver): void {
+  call.receiverUntyped = true;
+  const { type, from, ...rest } = nearer;
+  // A dotted type (`League.Club`) goes the way that reads a declared one: a module or a package may be written before it.
+  if (type && !type.includes(".") && !rest.element && !rest.awaited && call.name.split(".").length === 2) call.receiverType = type;
+  else if (type || from) call.receiverFrom = { from: from ?? "", ...(type ? { type } : {}), ...rest };
+}
+
+/** The type a nearer binding of a call's receiver states beside the name (`stateNearerReceiver`), as written. */
+export const nearerTypeOf = (call: CallInfo): string | undefined =>
+  call.receiverType ?? (call.receiverFrom?.element || call.receiverFrom?.awaited ? undefined : call.receiverFrom?.type);
 
 /** A call dropped as noise by its leaf name, and where it would have stood. */
 export interface HeldCall {
@@ -1196,7 +1218,8 @@ export function classifyCalls(
     // name alone — that is the class's own method or field, which the linker
     // can follow. A known DB client root still is.
     const ownInstance = call.name.includes(".") && OWN_INSTANCE_RECEIVERS.has(root);
-    const declared = receiverTypes?.get(root);
+    // A root a nearer binding takes over is not what the function declares under its name.
+    const declared = call.receiverUntyped ? nearerTypeOf(call) : receiverTypes?.get(root);
     if (declared && dbRootRefused(root, declared, language)) continue;
     if (isDatabaseCall(call.name, language, !ownInstance)) {
       call.kind = "database";

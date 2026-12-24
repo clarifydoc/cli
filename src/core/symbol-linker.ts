@@ -48,6 +48,7 @@ import { isExternalImportSource, importResolveContext as buildImportResolveConte
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
 import { matchingBracket } from "../extractors/plugins/shared/text-scan.js";
+import { nearerTypeOf } from "../extractors/shared/call-graph.js";
 import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
@@ -12087,7 +12088,10 @@ function resolveCallToDefinitionBody(
   if (viaModuleLocal) return viaModuleLocal;
   if (!reference && namesNothingDeclared(ctx, call)) return null;
   const throughDeclaredType = (): SymbolLink | null =>
-    isQualified ? resolveThroughDeclaredType(sourceFile, sourceSymbol, call, analysis, ctx, parts, leafName, mkLink) : null;
+    isQualified
+      ? resolveThroughDeclaredType(sourceFile, sourceSymbol, call, analysis, ctx, parts, leafName, mkLink)
+        ?? nearerExtensionLink(sourceFile, sourceSymbol, call, analysis, ctx, leafName, mkLink)
+      : null;
 
   // API and database calls are classified by their NAME (`userRepo.save()`,
   // `apiClient.get()`), which cannot tell an ORM or HTTP client from the
@@ -13373,11 +13377,14 @@ function resolveCallToDefinitionBody(
         // the target through no field, and the caller's binding of the name is the evidence left (`|v| v.link.is_empty()`
         // beside a `link: &Link` parameter is never a project `is_empty`).
         const cutReadsNoBinding = !!call.receiverCut && (!tgtClass || fieldNamedHolds(ctx, head.replace(/\?$/, ""), tgtClass));
-        const declared = (call.receiverType ? receiverTypeName(call.receiverType, analysis.language) || call.receiverType : null)
+        // What a nearer binding states of the name (`CallInfo.receiverUntyped`) counts as the function's own declaration of it does.
+        const nearerType = call.receiverUntyped ? nearerTypeOf(call) : undefined;
+        const declared = nearerType !== undefined && !chainType ? namedDeclaredType(nearerType, analysis.language)
+          : (call.receiverType ? receiverTypeName(call.receiverType, analysis.language) || call.receiverType : null)
           ?? (chainType ? (chainType.project ? null : chainType.name) : receiverCutName(analysis, call) ? null : receiverDeclaredType(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), parts.length > 2, cutReadsNoBinding));
         // A receiver declared with a library's or the language's own type (`std::string_view`, `String`) names no
         // class the typed strategies read: the project's unique method of the leaf is a namesake.
-        const libraryDeclared = declared === null && parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) &&
+        const libraryDeclared = declared === null && parts.length === 2 && (!call.receiverType || nearerType !== undefined) && !receiverCutName(analysis, call) &&
           !!receiverDeclaredLibrary(ctx, analysis, sourceSymbol, head.replace(/\?$/, ""), call);
         const declEntry = declared ? classEntryFor(classCatalog.get(declared), sourceFile) : undefined;
         // An extension method is called on a type that does not declare it
@@ -13425,8 +13432,9 @@ function resolveCallToDefinitionBody(
         // where no field of that name holds the target's class: the head is then a field of some value, not the caller's.
         const cutHeadHoldsTarget = libraryDeclared && !!call.receiverCut && !!tgtClass && fieldNamedHolds(ctx, head.replace(/\?$/, ""), tgtClass);
         // A member read off a library-typed head (`record.name.trimmed()` on a library's `record`) is a value of some
-        // library type: the head's type says nothing against a member a project extension of a library type declares.
-        const libraryHeadChain = parts.length > 2 && !call.receiverType && !chainType && declared !== null && !declEntry &&
+        // library type: the head's type says nothing against a member a project extension of a library type declares. Nor
+        // does the project type a nearer binding states: the member read off it may hold a library's value.
+        const libraryHeadChain = parts.length > 2 && !call.receiverType && !chainType && declared !== null && (!declEntry || nearerType !== undefined) &&
           !!tgtClass && libraryTypePart(ctx, entry.file, tgtClass) && libraryPartFits(ctx, entry.file, tgtClass, entry.def.name.slice(entry.def.name.lastIndexOf(".") + 1), callFit(call));
         // A receiver parameter typed through a path naming no class of its type's name (`const garage::bench::gear& g`)
         // is a value of that other type: a namesake class's unique member is coincidence.
@@ -13682,6 +13690,19 @@ function cutHeadIsReceiver(ctx: LinkContext, analysis: FileAnalysis, sourceSymbo
     callable.params.some((p) => nameKey(analysis.language, p.name) === key && ownType(p.type));
 }
 
+/** The class a declared type names: its written namespace path (`lib::Twin`) over the bare leaf, so a unique name cannot match a namesake; null for a builtin. */
+function namedDeclaredType(type: string | null | undefined, lang: Language): string | null {
+  if (!type) return null;
+  const bare = receiverTypeName(type, lang);
+  const path = bare ? writtenTypePath(type, bare, lang) : null;
+  if (path) return path;
+  if (bare && type.includes(".")) {
+    const dotted = new RegExp(`(?:^|[^\\w.])((?:[A-Za-z_]\\w*\\.)+${escapeRegex(bare)})(?![\\w.])`).exec(type)?.[1];
+    if (dotted) return dotted;
+  }
+  return bare;
+}
+
 /**
  * DECLARED type of `head` as visible from `sourceSymbol`: a typed local of the
  * enclosing callable, one of its parameters, or a property of the enclosing
@@ -13697,19 +13718,7 @@ function receiverDeclaredType(
   /** The name is cut from a longer path (`CallInfo.receiverCut`): its head is no local or parameter of the caller. */
   cut = false,
 ): string | null {
-  const lang = analysis.language;
-  /** Prefer a written namespace path (`lib::Twin`) over the bare leaf so unique-global cannot match a namesake. */
-  const asDeclared = (type: string | null | undefined): string | null => {
-    if (!type) return null;
-    const bare = receiverTypeName(type, lang);
-    const path = bare ? writtenTypePath(type, bare, lang) : null;
-    if (path) return path;
-    if (bare && type.includes(".")) {
-      const dotted = new RegExp(`(?:^|[^\\w.])((?:[A-Za-z_]\\w*\\.)+${escapeRegex(bare)})(?![\\w.])`).exec(type)?.[1];
-      if (dotted) return dotted;
-    }
-    return bare;
-  };
+  const asDeclared = (type: string | null | undefined): string | null => namedDeclaredType(type, analysis.language);
   const callable = cut ? undefined : findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (callable) {
     const local = callable.localTypes?.find((l) => l.name === head);
@@ -13859,6 +13868,7 @@ function receiverDeclaredLibrary(ctx: LinkContext, analysis: FileAnalysis, sourc
     if (param) raw = param.typeAsWritten ?? param.type ?? undefined;
     else raw = owner !== undefined ? analysis.classes.find((c) => c.name === owner)?.properties?.find((p) => p.name === head)?.type ?? undefined : undefined;
   }
+  if (call.receiverUntyped) raw = nearerTypeOf(call) ?? raw;
   if (!raw || receiverTypeName(raw, analysis.language)) return null;
   const peeled = libraryReceiverType(raw, analysis.language as Language);
   if (!peeled) return null;
@@ -14810,6 +14820,27 @@ function withoutInlineNamespaces(ctx: LinkContext, language: string, ns: string)
   if (inline.size === 0 || !ns) return ns;
   const segs = ns.split("::");
   return segs.filter((_, k) => !inline.has(segs.slice(0, k + 1).join("::"))).join("::");
+}
+
+const writtenCalls = new WeakMap<readonly CallInfo[], { length: number; byName: Map<string, CallInfo[]> }>();
+
+/** The calls of one function written as `name`, or with `.name` through any one-segment receiver, in order; a function's calls are indexed once. */
+function callsWritten(calls: readonly CallInfo[], name: string): readonly CallInfo[] {
+  let held = writtenCalls.get(calls);
+  if (held?.length !== calls.length) {
+    writtenCalls.set(calls, (held = { length: calls.length, byName: new Map() }));
+    const add = (key: string, call: CallInfo): void => {
+      const list = held!.byName.get(key);
+      if (list) list.push(call);
+      else held!.byName.set(key, [call]);
+    };
+    for (const call of calls) {
+      add(call.name, call);
+      const dot = call.name.indexOf(".");
+      if (dot > 0) add(call.name.slice(dot), call);
+    }
+  }
+  return held.byName.get(name) ?? [];
 }
 
 /** The namespace path a call writes its function `leaf` through (`league::util::to_hex(…)`, named `util.to_hex` with the path as its receiver type), without a leading `::`. */
@@ -16034,6 +16065,7 @@ function resolveThroughDeclaredType(
     // elsewhere in the project (`pathCallTypesNeedScope`). Its link is the class-name one, not an injected receiver's.
     const pathCall = !!typeName && !imported && isPathCall(analysis, call);
     if (pathCall && typeName && typeFile && !pathCallInScope(ctx, analysis, sourceFile, call, typeName, typeFile)) return null;
+    if (call.receiverUntyped && typeName && typeFile && !nearerTypeInScope(ctx, analysis, sourceFile, call, typeName, typeFile)) return null;
     if (typeName && typeFile) typeName = declaredTypeName(ctx, typeFile, typeName);
     // A constant (`Table.new.build` inside `module Garage`, `Club::Table.new.build`) in a file declaring the name
     // twice: the declaration the caller's nesting reaches, as `classNameMember` reads it.
@@ -16073,9 +16105,7 @@ function resolveThroughDeclaredType(
   // A name a lambda around the call binds, typed by what the lambda is handed (`CallInfo.receiverFrom`): this
   // call's own scope, so another lambda binding the same name elsewhere in the method decides nothing here.
   if (call.receiverFrom && !receiver[0]!.call && !receiver[0]!.ctor) {
-    const { from, element, argTypes } = call.receiverFrom;
-    const bound = (argTypes ? genericHeadChainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, from, argTypes, element === true) : null)
-      ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from, ...(element ? { element: true as const } : {}), ...(argTypes ? { argTypes } : {}) }, 0);
+    const bound = receiverFromPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, call.receiverFrom);
     const p = bound ? walkChain(ctx, bound, receiver.slice(1), false, undefined, analysis.language) : null;
     const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink, callFit(call)) : null;
     if (link) return link;
@@ -16108,8 +16138,7 @@ function resolveThroughDeclaredType(
     // extension of that type, or of a library supertype of it, declares. A name cut from a longer path
     // (`CallInfo.receiverCut`: `table::status.eq` named `status.eq`) has a head that is no binding of the caller's.
     const library = call.receiverCut ? null : libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver);
-    const member = library ? libraryTypeMember(ctx, analysis, sourceFile, library, leafName, callFit(call)) : null;
-    return member ? mkLink(member.file, member.symbol, member.line, "INFERRED", "injection") : null;
+    return libraryExtensionLink(ctx, analysis, sourceFile, library, leafName, call, mkLink);
   }
   if (branches.length < 2) return null;
   // A local typed differently per branch (`const api = slug ? guestApi(slug).clubs : playerApi().clubs`, one conditional initializer), or a
@@ -17502,7 +17531,7 @@ function importedFunctionLink(
   // A chain's head names the function bare (`LiveCommentary().stream`) where the row keeps the namespace it is written
   // through (`league::LiveCommentary(…)`, named `league.LiveCommentary`): that row, when no bare one is written.
   const writes = (fn: FunctionInfo | null | undefined): CallInfo | undefined =>
-    fn?.calls.find((c) => c.name === name && reaches(c)) ?? fn?.calls.find((c) => reaches(c) && receiverNamespace(c, name) !== undefined);
+    fn ? callsWritten(fn.calls, name).find(reaches) ?? callsWritten(fn.calls, `.${name}`).find((c) => reaches(c) && receiverNamespace(c, name) !== undefined) : undefined;
   const own = findEnclosingCallable(ctx, analysis, sourceSymbol);
   let written = writes(own);
   // A function written in place (a held callback, `<watch@12>`) types a local it closes over by an initializer the
@@ -17603,6 +17632,98 @@ function tupleElementAt(plugin: LanguagePluginManifest | undefined, written: str
   return type;
 }
 
+/** What the binding around the call states of the receiver's head (`CallInfo.receiverFrom`), typed by declarations only. */
+function receiverFromPoint(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  sourceSymbol: string,
+  consumer: string,
+  stated: NonNullable<CallInfo["receiverFrom"]>,
+): InjectionPoint | null {
+  const { from, type, element, argTypes } = stated;
+  const receiver = { typeName: "", typeFile: null, consumer };
+  /** The point a type stands for where it is written: one the caller's own class nests comes before a namesake outside it. */
+  const typed = (written: string, file: string, awaited: boolean): InjectionPoint | null => {
+    const name = file === sourceFile && !awaited ? receiverTypeName(written, analysis.language) : null;
+    const nested = name ? nestedTypeRef(ctx, consumer, name, sourceFile, false) : null;
+    return nested ? { ...nested, member: "", consumer } : returnedPoint(ctx, written, file, receiver, awaited);
+  };
+  if (stated.handed) return handedParameterPoint(ctx, analysis, sourceSymbol, receiver, from, stated.handed, stated.awaited === true);
+  if (type !== undefined) {
+    const held = element ? declaredElementIn(ctx, analysis.language as Language, type, sourceFile) : { element: type, file: sourceFile };
+    const point = held ? typed(held.element, held.file, !element && stated.awaited === true) : null;
+    return point?.typeFile && !element && !stated.awaited && !nearerTypeInScope(ctx, analysis, sourceFile, { receiverType: type }, point.typeName, point.typeFile) ? null : point;
+  }
+  // The element of a parameter, a local or a field of the caller's class: the collection its declaration writes.
+  // For a bare name without it (`if let club = maybe`), what the name is declared as.
+  if (/^[A-Za-z_$][\w$]*$/.test(from)) {
+    const declared = argumentDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, from);
+    if (!element) return declared ? typed(declared.type, declared.file, stated.awaited === true) : scopedName(ctx, analysis, sourceFile, sourceSymbol, consumer, from);
+    const held = declared ? declaredElementIn(ctx, analysis.language as Language, declared.type.trim(), declared.file) : null;
+    if (held) return typed(held.element, held.file, false);
+  }
+  return (argTypes ? genericHeadChainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, from, argTypes, element === true) : null)
+    ?? initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, stated, 0);
+}
+
+/** A parameter of a function literal, typed by the function type the callee declares where the call hands it over (`receiverFrom.handed`); null unless every call of the name on that line reaches one function. */
+function handedParameterPoint(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceSymbol: string,
+  receiver: Pick<InjectionPoint, "typeName" | "typeFile" | "consumer">,
+  callee: string,
+  handed: NonNullable<NonNullable<CallInfo["receiverFrom"]>["handed"]>,
+  awaited: boolean,
+): InjectionPoint | null {
+  const parametersOf = pluginFor(analysis.language)?.functionTypeParameters;
+  const calls = parametersOf ? findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.filter((c) => c.name === callee && c.line === handed.line) ?? [] : [];
+  let link: SymbolLink | null = null;
+  for (const call of calls) {
+    const next = writtenCallLink(ctx, analysis, sourceSymbol, call);
+    if (!next || (link && (link.targetFile !== next.targetFile || link.targetLine !== next.targetLine))) return null;
+    link = next;
+  }
+  const def = link ? linkedDef(ctx, link) : undefined;
+  const declared = link && def ? functionOfDef(ctx, link.targetFile, def)?.fn.params[handed.arg]?.type : undefined;
+  const type = declared ? parametersOf!(declared)?.[handed.param] : undefined;
+  return type ? returnedPoint(ctx, type, link!.targetFile, receiver, awaited, def) : null;
+}
+
+/** The member a project extension declares for the library type or the collection a nearer binding states (`CallInfo.receiverUntyped`): what the function's own declaration of the name gives otherwise. */
+function nearerExtensionLink(
+  sourceFile: string,
+  sourceSymbol: string,
+  call: CallInfo,
+  analysis: FileAnalysis,
+  ctx: LinkContext,
+  leafName: string,
+  mkLink: MkLink,
+): SymbolLink | null {
+  if (!call.receiverUntyped || (!call.receiverType && !call.receiverFrom) || receiverCutName(analysis, call)) return null;
+  const receiver = callReceiver(call, analysis.language);
+  if (receiver?.length !== 1 || receiver[0]!.call || receiver[0]!.ctor) return null;
+  const dot = sourceSymbol.indexOf(".");
+  const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
+  const stated = nearerWrittenType(ctx, analysis, sourceFile, sourceSymbol, consumer, call);
+  if (!stated) return null;
+  const name = manifestFor(analysis.language as Language)?.marksEndNames ? leafName.replace(/\s+/g, "") : receiverSegment(leafName);
+  return collectionExtensionLink(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, name, mkLink, stated)
+    ?? libraryExtensionLink(ctx, analysis, sourceFile, libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, stated), name, call, mkLink);
+}
+
+/** The type, as written, that a nearer binding states of a call's bare receiver: its own, that of the name it takes the value of, or the element of that name's collection. */
+function nearerWrittenType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, call: CallInfo): string | null {
+  const stated = call.receiverFrom;
+  if (call.receiverType || !stated) return call.receiverType ?? null;
+  if (stated.type) return stated.awaited ? null : stated.element ? declaredElementIn(ctx, analysis.language as Language, stated.type, sourceFile)?.element ?? null : stated.type;
+  if (stated.awaited || stated.member || stated.handed || stated.iterator || !/^[A-Za-z_$][\w$]*$/.test(stated.from)) return null;
+  const declared = argumentDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, stated.from);
+  if (!declared || !stated.element) return declared?.type ?? null;
+  return declaredElementIn(ctx, analysis.language as Language, declared.type.trim(), declared.file)?.element ?? null;
+}
+
 /** A local initialized by a call (`localTypes[].from`), typed by what that call is declared to return. */
 function initializerPoint(
   ctx: LinkContext,
@@ -17655,7 +17776,7 @@ function initializerPoint(
       const heldPlugin = held ? pluginFor((ctx.languageOf.get(held.file) ?? "") as Language) : undefined;
       const element = held ? heldPlugin?.collectionElementOf?.(held.type.trim(), local.iterator) : null;
       if (held && element) return returnedPoint(ctx, element, held.file, { typeName: "", typeFile: null, consumer });
-      return initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.from }, depth + 1);
+      return initializerPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, { from: local.from, ...(local.awaited ? { awaited: true } : {}) }, depth + 1);
     }
     if (!chain || chain.length === 0 || chain.length > MAX_RECEIVER_CHAIN + 1) return null;
     const declared = chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth);
@@ -17679,7 +17800,20 @@ function initializerPoint(
   // member read off one (`usePublicApi(slug).explore`).
   const chain = receiverChainOf(`${local.from}.x`, analysis.language);
   if (!chain || chain.length === 0 || chain.length > MAX_RECEIVER_CHAIN + 1 || !chain.some((seg) => seg.call)) return null;
-  return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, local.awaited === true);
+  return chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth + 1, local.awaited === true)
+    ?? pathFunctionResult(ctx, analysis, sourceSymbol, consumer, local.from, local.awaited === true);
+}
+
+/** What a function called by its module path returns (`model::pick("x")`, `manifest.pathCallTypesNeedScope`): `from` is that one call, linked as the caller writes it. */
+function pathFunctionResult(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, consumer: string, from: string, awaited: boolean): InjectionPoint | null {
+  const separator = pluginFor(analysis.language)?.pathCallTypesNeedScope?.separator;
+  const open = from.indexOf("(");
+  const name = from.slice(0, open);
+  if (!separator || open < 0 || !name.includes(separator) || name.includes(".") || closingParen(from, open) !== from.length - 1) return null;
+  const call = findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.find((c) => c.name === name);
+  const link = call ? writtenCallLink(ctx, analysis, sourceSymbol, call) : null;
+  const def = link ? linkedDef(ctx, link) : undefined;
+  return def ? returnedPoint(ctx, instanceReturn(def), link!.targetFile, { typeName: "", typeFile: null, consumer }, awaited, def) : null;
 }
 
 /**
@@ -17872,13 +18006,18 @@ function genericOfDef(
  */
 function qualifiedFunctionLink(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): SymbolLink | null {
   const call = findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.find((c) => c.name === name);
-  if (!call) return null;
-  const guard = `${analysis.filePath}\0${sourceSymbol}\0${name}()`;
+  const link = call ? writtenCallLink(ctx, analysis, sourceSymbol, call) : null;
+  return link && link.targetFile !== analysis.filePath ? link : null;
+}
+
+/** What a call of the enclosing function links to, for typing a value by it — guarded: typing that value may resolve the call again. */
+function writtenCallLink(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): SymbolLink | null {
+  const guard = `${analysis.filePath}\0${sourceSymbol}\0${call.name}()`;
   if (resolvingPackageCalls.has(guard)) return null;
   resolvingPackageCalls.add(guard);
   try {
     const link = resolveCallToDefinition(analysis.filePath, sourceSymbol, call, analysis, ctx);
-    return link?.relation === "calls" && link.targetFile !== analysis.filePath ? link : null;
+    return link?.relation === "calls" ? link : null;
   } finally {
     resolvingPackageCalls.delete(guard);
   }
@@ -20563,7 +20702,7 @@ function isPathCall(analysis: FileAnalysis, call: CallInfo): boolean {
  * Whether the type of a path call is in scope in `sourceFile`: declared there, imported (a `use` naming it, a glob, a
  * module re-exporting it), or reached by the module path the call writes (`crate::garage::Garage::park()`).
  */
-function pathCallInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, typeName: string, typeFile: string): boolean {
+function pathCallInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: Pick<CallInfo, "receiverType">, typeName: string, typeFile: string): boolean {
   const memo = ctx.memos.pathScope;
   const key = `${sourceFile}\0${call.receiverType}\0${typeName}\0${typeFile}`;
   let known = memo.get(key);
@@ -20579,7 +20718,7 @@ function pathCallInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
  * A method found on an `extension` part (a Rust `impl` block in another file than the struct) belongs to the type
  * its declaration names: the call is in scope when the declaration is, in the same sub-project as the part.
  */
-function declarationInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, typeName: string, typeFile: string): boolean {
+function declarationInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: Pick<CallInfo, "receiverType">, typeName: string, typeFile: string): boolean {
   if (!ctx.classAt.get(memberKey(typeFile, typeName))?.extension) return false;
   const project = ctx.projectOf.get(typeFile);
   return (ctx.classFiles.get(typeName) ?? []).some((file) => {
@@ -20587,6 +20726,14 @@ function declarationInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile
     const decl = ctx.classAt.get(memberKey(file, typeName));
     return !!decl && !decl.extension && !decl.fileLocal && computePathCallInScope(ctx, analysis, sourceFile, call, typeName, file);
   });
+}
+
+/** Whether the type a nearer binding writes as a path (`let club: rally::Club`) reaches the declaration at `typeFile`, as a path call's does; a bare name, and any type of a language without the rule, is not judged here. */
+function nearerTypeInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: Pick<CallInfo, "receiverType">, typeName: string, typeFile: string): boolean {
+  const separator = manifestFor(analysis.language as Language)?.pathCallTypesNeedScope?.separator;
+  const written = call.receiverType!.replace(/^[&*\s]+|<.*$/gs, "").trim();
+  if (!separator || !written.includes(separator)) return true;
+  return pathCallInScope(ctx, analysis, sourceFile, { receiverType: written }, typeName, typeFile);
 }
 
 /** `pathOnly`: whether the written path itself leads to the type, whatever else the file declares or imports (`pathTypeRef`). */
@@ -22287,11 +22434,14 @@ function libraryReceiverTypeOf(
   sourceSymbol: string,
   consumer: string,
   receiver: ChainSegment[],
+  /** What a nearer binding of the receiver states (`nearerWrittenType`), read instead of the function's own names. */
+  stated?: string,
 ): string | null {
   const last = receiver[receiver.length - 1]!;
   if (last.ctor) return null;
   let written: string | null | undefined;
-  if (receiver.length === 1 && !last.call) {
+  if (stated !== undefined) written = stated;
+  else if (receiver.length === 1 && !last.call) {
     const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
     const key = nameKey(analysis.language, last.name);
     const locals = callable?.localTypes?.filter((l) => nameKey(analysis.language, l.name) === key) ?? [];
@@ -22313,6 +22463,12 @@ function libraryReceiverTypeOf(
   // A type written through its module (`Foundation.NSAttributedString`) is extended under its own name.
   const name = leaf.slice(leaf.lastIndexOf(".") + 1);
   return DYNAMIC_TYPES.has(name) ? null : name;
+}
+
+/** The member `name` a project extension of the library type `library` declares, linked; null without a type or such a member. */
+function libraryExtensionLink(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, library: string | null, name: string, call: CallInfo, mkLink: MkLink): SymbolLink | null {
+  const member = library ? libraryTypeMember(ctx, analysis, sourceFile, library, name, callFit(call)) : null;
+  return member ? mkLink(member.file, member.symbol, member.line, "INFERRED", "injection") : null;
 }
 
 /**
@@ -22391,6 +22547,8 @@ function collectionExtensionLink(
   receiver: readonly ChainSegment[],
   method: string,
   mkLink: MkLink,
+  /** What a nearer binding of the receiver states (`nearerWrittenType`), read instead of the function's own names. */
+  stated?: string,
 ): SymbolLink | null {
   if (receiver.length === 0 || receiver.length > 2 || receiver.some((r) => r.call || r.ctor)) return null;
   ctx.collectionExtensions ??= buildCollectionExtensionIndex(ctx.analyses);
@@ -22400,7 +22558,8 @@ function collectionExtensionLink(
   const field = (name: string): string | null | undefined =>
     consumer ? ctx.classAt.get(memberKey(sourceFile, consumer))?.properties.find((p) => nameKey(analysis.language, p.name) === nameKey(analysis.language, name))?.type : null;
   let written: string | null | undefined;
-  if (receiver.length === 2) {
+  if (stated !== undefined) written = stated;
+  else if (receiver.length === 2) {
     if (!SELF_HEADS.has(receiver[0]!.name)) return null;
     written = field(receiver[1]!.name);
   } else {

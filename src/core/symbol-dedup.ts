@@ -59,7 +59,7 @@ export function linkStandsFor(link: Pick<SymbolLink, "sourceLine" | "callColumns
 
 /** What a call row claims beyond its name and place: rows alike in it resolve alike. */
 function callClaim(c: CallInfo): string {
-  return [c.target ?? "", c.key ?? "", c.boundLocally ? 1 : 0, c.callbackParam ? 1 : 0, c.passed ?? "", c.receiverType ?? "", c.receiverQualifier ?? "", c.mapMember ? 1 : 0, c.withMember && c.withSubjects ? `.${c.withSubjects.join("|")}` : ""].join("\0");
+  return [c.target ?? "", c.key ?? "", c.boundLocally ? 1 : 0, c.callbackParam ? 1 : 0, c.passed ?? "", c.receiverType ?? "", c.receiverQualifier ?? "", c.receiverUntyped ? 1 : 0, c.receiverFrom ? JSON.stringify(c.receiverFrom) : "", c.mapMember ? 1 : 0, c.withMember && c.withSubjects ? `.${c.withSubjects.join("|")}` : ""].join("\0");
 }
 
 /**

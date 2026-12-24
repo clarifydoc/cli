@@ -5,6 +5,7 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
 import { scalaTestCommand } from "./test-command.js";
 import { scalaProjectCommands } from "./project-commands.js";
 import { notSbtMetaBuild } from "./project-markers.js";
+import { scalaCollectionElement } from "./collection-element.js";
 import { JVM_UNTYPED_RECEIVER_MEMBERS } from "../shared/jvm-untyped-receiver-members.js";
 
 /**
@@ -18,6 +19,7 @@ export const scalaManifest: LanguagePluginManifest = {
   predeclaredCalls: ["print", "println", "printf", "String", "Int", "Float", "Array", "Set", "Some", "None", "require"],
   // A generator's `res <- league.update(club)` takes the type inside the effect the callee declares (`F[TransferResult]`).
   asyncResultTypes: ["F", "Future", "IO", "Task"],
+  collectionElementOf: scalaCollectionElement,
   docComments: C_STYLE_DOCS,
   language: "scala",
   overloadedMembers: true,

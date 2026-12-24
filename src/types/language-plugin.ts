@@ -1087,6 +1087,9 @@ export interface AliasedValue {
   readonly: boolean;
 }
 
+/** What a binding states of the name it binds (`CallExtractionHooks.nearerReceiver`): a type as written, or its source as `CallInfo.receiverFrom` spells it. */
+export type NearerReceiver = Partial<NonNullable<CallInfo["receiverFrom"]>>;
+
 /**
  * Call-extraction hooks: everything language-specific about finding and
  * classifying calls. Registered into `shared/call-graph.ts` by the registry
@@ -1303,6 +1306,14 @@ export interface CallExtractionHooks {
    * value, so no member of a same-file namesake object answers it by its full name.
    */
   receiverReboundAt?(node: Node, name: string): boolean;
+  /**
+   * What the head of a dotted call (`club` of `club.rename()`) is at this site where a binding nearer than another one of that
+   * name in the function holds it: a lambda's parameter, a loop or `catch` variable, a block's local, an assignment over the
+   * function's own parameter. The type or the source that binding states, `{}` where it states neither, null where no nearer
+   * binding is meant. Sets `CallInfo.receiverType` or `receiverFrom`, and `receiverUntyped`: the outer binding's type is never
+   * the receiver's. Part of the call's dedup key.
+   */
+  nearerReceiver?(node: Node, name: string): NearerReceiver | null;
   /**
    * The export a call name spells through the file's own export object (CommonJS `exports.kickOff` → `kickOff`, with
    * the local name an export statement gives it), or null, also where the site's own scope binds that name to another value (`const exports = new Map()`). Sets `CallInfo.ownExport`: the call is of this file's export, whatever its leaf is called.
@@ -2447,6 +2458,11 @@ export interface LanguagePluginManifest {
    * element the iterator itself is (`iterated`) or the one its dereference reaches through a pointer (`dereferenced`); unset, a loop variable's.
    */
   collectionElementOf?(type: string, as?: "iterated" | "dereferenced" | "received"): string | null;
+  /**
+   * The parameters a function type states, as written (Rust `Box<dyn FnOnce(&Club, u32) -> bool>` → `["&Club", "u32"]`), or null for
+   * any other type: what a function literal handed to a parameter of that type is run with (`CallInfo.receiverFrom.handed`).
+   */
+  functionTypeParameters?(type: string): string[] | null;
   /**
    * An import puts the imported file's top-level functions in scope without
    * naming them — PowerShell dot-sourcing / `Import-Module`, Bash `source`:

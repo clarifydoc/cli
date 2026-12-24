@@ -1,5 +1,5 @@
 import { TerminalNode, Token, type CommonTokenStream, type ParserRuleContext, type ParseTree } from "antlr4ng";
-import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
+import type { NearerReceiver, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { RustLexer } from "../../../parsers/antlr/rust/RustLexer.js";
 import { RustReadLexer } from "../../../parsers/antlr/rust/RustReadLexer.js";
 import {
@@ -30,6 +30,7 @@ import {
 } from "../../../parsers/antlr/rust/RustParser.js";
 import { normalizeSource, parseSll, parseWithAntlr } from "../../../parsers/antlr/run.js";
 import { recordPatternCalls, type PatternCallName } from "../shared/antlr-calls.js";
+import { nearerReceivers } from "./nearer-binding.js";
 import { LIBRARY_ROOTS, qualifiedSelfCall } from "./qualified-self.js";
 import type { ValueFlowFact } from "../../../types/analysis.js";
 import { rustValueFlow, type RustFlowHooks } from "./value-flow.js";
@@ -67,6 +68,10 @@ interface Source {
   depth: number;
   /** The crate's module-level function-value facts, collected at depth 0. */
   module?: ValueFlowFact[];
+  /** Where the arguments of each macro parsed on their own were written (`macroArgumentCalls`). */
+  hosts: Map<ParserRuleContext, ParserRuleContext>;
+  /** What the nearest of several bindings of a call's receiver states (`nearer-binding.ts`). */
+  nearer: ReturnType<typeof nearerReceivers>;
 }
 
 /**
@@ -89,7 +94,8 @@ function read(text: string, depth: number): ParsedStructure {
   const { tree, errors } = parseRust(text, (parser) => parser.crate());
   const functions: ParsedFunctionSpan[] = [];
   const module: ValueFlowFact[] = [];
-  walk(tree, [], functions, { text, depth, module });
+  const hosts = new Map<ParserRuleContext, ParserRuleContext>();
+  walk(tree, [], functions, { text, depth, module, hosts, nearer: nearerReceivers({ hosts, selfType: implTypeOf, nameOf: calledAs }) });
   functions.sort((a, b) => a.line - b.line);
   return { functions, topLevelCalls: [], syntaxErrors: errors, ...(module.length > 0 ? { moduleValueFlow: module } : {}) };
 }
@@ -113,7 +119,7 @@ function macroItems(trees: TokenTreeContext[], source: Source): ParsedFunctionSp
   return trees.flatMap((tree) => {
     const group = tree.delimTokenTree();
     if (!group?.LCURLYBRACE()) return [];
-    return macroItems(group.tokenTree(), { text: source.text, depth: source.depth + 1 });
+    return macroItems(group.tokenTree(), { ...source, depth: source.depth + 1 });
   });
 }
 
@@ -210,7 +216,8 @@ function macroArgumentCalls(group: DelimTokenTreeContext, owner: PatternCallName
   if (close.start <= open.stop + 1) return true;
   const parsed = parseMacroArguments(group, source);
   if (!parsed) return false;
-  walk(parsed.tree, owner, functions, { text: parsed.text, depth: source.depth + 1, ...(source.module ? { module: source.module } : {}) });
+  source.hosts.set(parsed.tree, group);
+  walk(parsed.tree, owner, functions, { ...source, text: parsed.text, depth: source.depth + 1 });
   return true;
 }
 
@@ -281,7 +288,7 @@ function walk(root: ParseTree, owner: PatternCallName[], functions: ParsedFuncti
     if (ctx instanceof MacroInvocationContext && macroArgumentCalls(ctx.delimTokenTree(), owner, functions, source)) continue;
     // Macro arguments that are not expressions: tokens to the parser, read as the call patterns read text.
     if (ctx.children.some((c) => c instanceof TokenTreeContext)) {
-      macroCalls(terminals(ctx.children.filter((c) => c instanceof TokenTreeContext)), owner);
+      macroCalls(terminals(ctx.children.filter((c) => c instanceof TokenTreeContext)), owner, (named) => source.nearer(ctx, named, null));
       continue;
     }
     if (ctx instanceof CallExpressionContext || isShaped(ctx, "call")) {
@@ -289,7 +296,7 @@ function walk(root: ParseTree, owner: PatternCallName[], functions: ParsedFuncti
       if (named) owner.push(named);
     } else if (ctx instanceof MethodCallExpressionContext || isShaped(ctx, "method")) {
       const named = methodCallName(ctx.children[0]!, ctx.children[2] as PathExprSegmentContext);
-      if (named) owner.push(named);
+      if (named) owner.push(withNearer(named, source.nearer(ctx, named, ctx.children[0]!)));
     } else if (ctx instanceof BlockTailContext) {
       blockTailCalls(ctx, owner);
     }
@@ -381,6 +388,13 @@ const call = (name: string, leaf: string, token: Token, receiverType?: string): 
   column: token.column,
   ...(receiverType ? { receiverType } : {}),
 });
+
+/** The call an expression is, as `bodyCalls` records it; null for any other expression. */
+const calledAs = (ctx: ParserRuleContext): PatternCallName | null =>
+  ctx instanceof CallExpressionContext || isShaped(ctx, "call") ? pathCallName(ctx.children[0]!)
+    : ctx instanceof MethodCallExpressionContext || isShaped(ctx, "method") ? methodCallName(ctx.children[0]!, ctx.children[2] as PathExprSegmentContext) : null;
+
+const withNearer = (named: PatternCallName, nearer: NearerReceiver | null): PatternCallName => (nearer ? { ...named, nearer } : named);
 
 /** A call of a path: `f(`, `Club::new(` (on the type `Club`), `Self::check(`, `db::query(` (its last name). */
 function pathCallName(callee: ParseTree): PatternCallName | null {
@@ -561,8 +575,8 @@ const BARE_BEFORE_DOT: ReadonlySet<number> = new Set([
   RustLexer.CHAR_LITERAL, RustLexer.INTEGER_LITERAL, RustLexer.FLOAT_LITERAL,
 ]);
 
-/** Calls in a macro's tokens (`format!("{}", user.name())`, `vec![load(id)]`), by the call patterns' rules. */
-function macroCalls(tokens: Token[], owner: PatternCallName[]): void {
+/** Calls in a macro's tokens (`format!("{}", user.name())`, `vec![load(id)]`), by the call patterns' rules; `nearer` reads a call on a plain name where the macro stands. */
+function macroCalls(tokens: Token[], owner: PatternCallName[], nearer: (named: PatternCallName) => NearerReceiver | null): void {
   for (let i = 1; i < tokens.length; i++) {
     if (tokens[i]!.type !== RustLexer.LPAREN) continue;
     // A turbofish before the arguments (`parse::<u32>(`) is skipped, as the patterns blank it.
@@ -603,7 +617,10 @@ function macroCalls(tokens: Token[], owner: PatternCallName[]): void {
       }
       else owner.push(call(name, name, leaf));
     } else if (sep?.type === RustLexer.DOT && prev) {
-      if (NAME_TOKENS.has(prev.type) || prev.type === RustLexer.KW_SELFVALUE) owner.push(call(`${prev.text}.${name}`, name, prev));
+      if (NAME_TOKENS.has(prev.type) || prev.type === RustLexer.KW_SELFVALUE) {
+        const named = call(`${prev.text}.${name}`, name, prev);
+        owner.push(tokens[j - 3]?.type === RustLexer.DOT ? named : withNearer(named, nearer(named)));
+      }
       else if (BARE_BEFORE_DOT.has(prev.type)) owner.push(call(name, name, leaf));
     } else if (sep?.type !== RustLexer.NOT) {
       owner.push(call(name, name, leaf));

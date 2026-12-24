@@ -72,7 +72,8 @@ export const rustMeta: LanguagePluginMeta = {
   // Auto-deref: `self.repo.find()` on a `repo: Arc<dyn UserRepo>` calls the
   // trait's `find`. `RefCell`/`Mutex` are not listed — their calls go through
   // `.borrow()` / `.lock()` first.
-  transparentTypeWrappers: ["Arc", "Box", "Rc", "Cow", "RefCell", "Mutex", "RwLock"],
+  // What a lock hands out (`MutexGuard<'_, Club>`) derefs the same way.
+  transparentTypeWrappers: ["Arc", "Box", "Rc", "Cow", "RefCell", "Mutex", "RwLock", "MutexGuard", "OwnedMutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "Ref", "RefMut"],
   // `Option<Arc<AuditLog>>` is an `AuditLog` once `if let Some(x)` or `.unwrap()` binds it: no library receiver.
   peeledTypeWrappers: ["Option", "Result"],
   knownPackages: cargoPackages,

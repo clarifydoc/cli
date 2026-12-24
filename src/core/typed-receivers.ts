@@ -125,6 +125,8 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
         call.noiseNamed = true;
         return true;
       }
+      // A nearer binding holds the receiver's name: what that one states decides, never the type of the outer one.
+      if (call.receiverUntyped) return !!(call.receiverType || call.receiverFrom);
       return (!call.name.includes(".") && importedFns.has(fold(call.name)) && !params.has(fold(call.name))) || factoryProduct(call.name, factoryHeads, params) || receiverIn(call.name, scope, fold, valuePaths) || ownMethodCall(call.name, own, bareIsMember, fold) || classReceiver(call.name, scope, fold, namesClass);
     });
   };

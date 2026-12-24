@@ -9,6 +9,7 @@ import { arrayLiteralAt, extractPhpRequestAccess, requestReceivers, ruleEntries,
 import { phpMemberEffects } from "./member-effects.js";
 import { docblockAbove, parseDocblock, phpLocatorType, useAliases, writtenTypePath, type DocTypes, type UseAliases } from "./di.js";
 import { extractPhpResponses } from "./responses.js";
+import { propertyChainText } from "./property-chain.js";
 import { phpCollectionElement } from "./collection-element.js";
 import { extractPhpValueFlow, type ClassPropertyLists } from "./value-flow.js";
 import { facadeProxyOf, proxyConstantValues } from "./facades.js";
@@ -1085,21 +1086,6 @@ function extractLocalTypes(
     }
   }
   return out;
-}
-
-/** `$this->players`, `$club->roster->players`: a property chain off a variable, spelled for `localTypes[].from`. */
-function propertyChainText(node: Node): string | null {
-  const parts: string[] = [];
-  let cur: Node | null = node;
-  while (cur?.type === "member_access_expression" || cur?.type === "nullsafe_member_access_expression") {
-    const name = cur.childForFieldName("name");
-    if (name?.type !== "name") return null;
-    parts.unshift(name.text);
-    cur = cur.childForFieldName("object");
-  }
-  if (cur?.type !== "variable_name") return null;
-  parts.unshift(cur.text.replace(/^\$/, ""));
-  return parts.length >= 2 ? parts.join(".") : null;
 }
 
 /**

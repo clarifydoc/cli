@@ -2,6 +2,7 @@ import { argOriginsOf } from "./arg-origins.js";
 import { argumentNodes, receivedArguments, verbCallee } from "./call-verb.js";
 import { blockFunctionAt, boundAtSite, callbackParameterAt, closureFunctionNames, moduleBindingAt, ownExportAt, ownMemberObjectAt, reboundBelowModuleAt } from "./block-scope.js";
 import { declaredAt } from "./name-binding.js";
+import { nearerReceiver } from "./nearer-binding.js";
 import type { Node } from "web-tree-sitter";
 import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { receiverTypeOfCall } from "./di.js";
@@ -238,6 +239,7 @@ export const javascriptCallHooks: CallExtractionHooks = {
     // A local object literal holding the called key is the member's owner, not a rebinding of its name.
     return /^[A-Za-z_$][\w$]*$/.test(head) && reboundBelowModuleAt(node, head) && !ownMemberObjectAt(node, head, name.slice(dot + 1));
   },
+  nearerReceiver,
   importedMapMember: (node, name) => importedMapMember(name, node),
 
   // `addEventListener("resize", this.onResize)`: the instance's own method, handed on — also bound first

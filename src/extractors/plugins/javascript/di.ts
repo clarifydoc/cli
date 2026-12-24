@@ -267,7 +267,7 @@ function firstTypeArgument(call: Node): string | null {
 const REFERENCE_TYPE_NODES: ReadonlySet<string> = new Set(["type_identifier", "generic_type", "nested_type_identifier"]);
 
 /** A type node's text when it names a non-builtin type (`UserRepo`, `Repo<User>`, `ns.Repo`), else null. */
-function referenceTypeText(node: Node): string | null {
+export function referenceTypeText(node: Node): string | null {
   if (!REFERENCE_TYPE_NODES.has(node.type)) return null;
   const text = node.text;
   return isBuiltinType(lastSegment(bareTypeName(text)), "typescript") ? null : text;

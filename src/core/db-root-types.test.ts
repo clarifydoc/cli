@@ -24,6 +24,24 @@ async function callKinds(src: string, rel: string): Promise<string[]> {
 
 /** A DB root that is also a common variable name counts only when declared as a database type (real-repo FP shape). */
 describe("dbRootTypes", () => {
+  it("reads the type the nearest binding of the root states", async () => {
+    const kinds = await callKinds(`package com.example.league;
+
+import com.example.platform.LeagueSession;
+
+public class ClubAdmin {
+    public void own(org.hibernate.Session session, Object club) {
+        each((LeagueSession session) -> session.save(club));
+    }
+
+    public void taken(LeagueSession session, Object club) {
+        each((org.hibernate.Session session) -> session.persist(club));
+    }
+}
+`, "src/main/java/com/example/league/ClubAdmin.java");
+    expect(kinds.filter((k) => k.startsWith("session."))).toEqual(["session.persist database", "session.save internal"]);
+  });
+
   it("drops a framework session's calls, keeps a Hibernate session's", async () => {
     const kinds = await callKinds(`package com.example.league;
 

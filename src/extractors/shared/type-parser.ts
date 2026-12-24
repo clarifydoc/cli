@@ -377,8 +377,10 @@ export function receiverTypeName(raw: string | null | undefined, language: Langu
         continue;
       }
       if (wrappers?.has(name)) {
-        if (args.length === 0) return null;
-        s = args[0]!;
+        // A lifetime (`MutexGuard<'_, Club>`) is no type.
+        const held = args.find((a) => !/^\s*'\w+\s*$/.test(a));
+        if (!held) return null;
+        s = held;
         continue;
       }
       s = generic.name;

@@ -12,6 +12,7 @@ Reads `.scala` and `.sc` scripts (`family: "jvm"`, `parsing: "regex"`) through t
 - `.sc` is shared with SuperCollider: the plugin's `preprocess` refuses those files with `{ skip }`.
 - Line-based DI readers ([di.ts](di.ts)) use the shared `code-lines.ts` helpers (`codeOf`, `splitArgs`, `statementsOf`, …).
 - Reachability: a declarative spec from `reachability-kit` ([reachability.ts](reachability.ts)).
+- [nearer-binding.ts](nearer-binding.ts) — the binding nearest to a call on a rebound name: lambda parameters, generators, `case` patterns, a block's `val`; [collection-element.ts](collection-element.ts) — the element of `Option`, `Future`, `F[…]` and the sequence types, for it and the manifest.
 
 ## Sub-projects, packages and commands
 

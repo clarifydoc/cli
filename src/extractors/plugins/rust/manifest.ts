@@ -1,5 +1,5 @@
 import { rustServiceConfig } from "./service-config.js";
-import { rustCollectionElement } from "./collection-element.js";
+import { rustCollectionElement, rustFunctionTypeParameters } from "./collection-element.js";
 import { rustMigrationFiles } from "./migration-files.js";
 import { rustProjectCommands } from "./project-commands.js";
 import { resolveRustImport, rustImportConfinement, rustImportedItemName } from "./module-resolver.js";
@@ -40,6 +40,7 @@ export const rustManifest: LanguagePluginManifest = {
   language: "rust",
   directoryIndexStems: ["mod"],
   collectionElementOf: rustCollectionElement,
+  functionTypeParameters: rustFunctionTypeParameters,
   family: "rust",
   // Each file in `src/bin/` is a binary crate root; the default `**/bin/**`
   // ignore (a .NET build-output directory) would otherwise skip them.
@@ -63,7 +64,7 @@ export const rustManifest: LanguagePluginManifest = {
   libraryPartsNeedInterfaceInScope: true,
   // `let m = upgrade_manager(x)?;` holds the `Ok` value: `?`/`.unwrap()` unwrap these
   // as an await unwraps a task (`*Result` = a project alias such as `FlowyResult<T>`).
-  asyncResultTypes: ["Result", "Option", "*Result"],
+  asyncResultTypes: ["Result", "Option", "*Result", "Weak"],
   // The standard library's iterator, Option/Result and process-status members: a
   // project method merely sharing the name (`PropertyMap::iter`) is a coincidence.
   builtinMembers: ["iter", "iter_mut", "into_iter", "success", "is_some", "is_none", "is_ok", "is_err", "unwrap_or_default", "map_err", "ok_or", "ok_or_else", "and_then", "as_str", "to_owned", "as_ref", "as_mut", "take", "borrow", "borrow_mut", "unwrap_or_else", "cloned", "copied"],

@@ -621,6 +621,13 @@ function constructedType(value: string): string | null {
   return null;
 }
 
+/** What the initializer of an `auto` states of its name: the type it constructs or casts to, or the call it is. */
+export function initializerStated(value: string): { type: string } | { from: string } | null {
+  const type = constructedType(value);
+  const from = type ? null : initializerCall(value);
+  return type ? { type } : from ? { from } : null;
+}
+
 /**
  * `read<Opts>(buf)`, `codec::read<Opts>(buf)`: a template-id called with parentheses, which constructs a class template or
  * calls a function template — only the project knows which `Name` is. Spelled as `from` spells a call, without the

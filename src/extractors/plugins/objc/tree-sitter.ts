@@ -13,6 +13,7 @@ import { nameCall, type CalleeStep } from "../shared/callee-names.js";
 import type { CallArguments } from "../shared/regex-base.js";
 import { countSyntaxErrors, treeSitterReader } from "../shared/tree-sitter-front-end.js";
 import { idStep } from "../shared/callee-names.js";
+import { objcNearerReceiver } from "./nearer-binding.js";
 
 /** How many calls deep a chain is named (the linker types each step through declared return types). */
 const CHAIN_DEPTH = 8;
@@ -66,7 +67,8 @@ function visitNode(node: TSNode, owner: PatternCallName[] | null, walk: Walk): v
   if (owner && node.type === "message_expression") {
     // At its `[`, where the patterns place a send.
     const named = isFoldedAlloc(node) ? null : nameCall(sendSteps(node), CHAIN_DEPTH);
-    if (named) owner.push({ ...named, line: node.startPosition.row + 1, column: node.startPosition.column, args: selectorArguments(node) });
+    const nearer = named && objcNearerReceiver(node, named);
+    if (named) owner.push({ ...named, line: node.startPosition.row + 1, column: node.startPosition.column, args: selectorArguments(node), ...(nearer ? { nearer } : {}) });
   } else if (owner && node.type === "call_expression") {
     // `helper(c)`, and a block property called (`self.onRefresh(YES)`) by its last two names.
     const fn = node.childForFieldName("function");

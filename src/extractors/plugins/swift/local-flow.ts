@@ -235,8 +235,8 @@ function plainType(type: string | null | undefined): string | null {
 }
 
 /** Calls on a collection that hand each element to their closure; those that keep the collection's element type. */
-const ELEMENT_CALLBACKS = "forEach|map|compactMap|filter|first|last|contains|allSatisfy|firstIndex|lastIndex|drop|prefix|min|max|sorted|sort|removeAll|reduce|flatMap";
-const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["filter", "sorted", "reversed", "dropFirst", "dropLast", "prefix", "suffix", "shuffled", "lazy", "drop"]);
+export const ELEMENT_CALLBACKS = "forEach|map|compactMap|filter|first|last|contains|allSatisfy|firstIndex|lastIndex|drop|prefix|min|max|sorted|sort|removeAll|reduce|flatMap";
+export const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["filter", "sorted", "reversed", "dropFirst", "dropLast", "prefix", "suffix", "shuffled", "lazy", "drop"]);
 /** A body with none of those calls has no element closure. */
 const CALLBACK_GATE = new RegExp(String.raw`\.\s*(?:${ELEMENT_CALLBACKS})\b`);
 

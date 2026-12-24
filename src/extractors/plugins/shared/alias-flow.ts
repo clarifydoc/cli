@@ -12,7 +12,7 @@ export class AliasFlow {
   /** The text since the last statement or block boundary, which a `{` on a later line may still belong to (`while (c)` / `{`). */
   private tail = "";
   private readonly stack: Array<{ id: number; barrier: boolean }> = [{ id: 0, barrier: false }];
-  private readonly events = new Map<string, Array<{ type: string | null; block: number }>>();
+  private readonly events = new Map<string, Array<{ type: string | null; block: number; scoped: boolean }>>();
   private readonly sites = new Map<string, { head: string; type: string | null; barrier: boolean; again: boolean }>();
 
   /** `text` is a stretch of one statement: its `{` open blocks, its `}` close them. */
@@ -36,17 +36,20 @@ export class AliasFlow {
     this.tail = "";
   }
 
-  /** A binding of `name` here; `outside` is one that encloses no later statement (a loop head's declaration). */
-  bind(name: string, type: string | null, outside = false): void {
+  /**
+   * A binding of `name` here; `outside` is one that encloses no later statement (a loop head's declaration), `scoped` one
+   * that binds a new variable for its block alone (a Rust `let`): after the block the binding before it holds again.
+   */
+  bind(name: string, type: string | null, outside = false, scoped = false): void {
     const list = this.events.get(name) ?? this.events.set(name, []).get(name)!;
-    list.push({ type, block: outside ? -1 : this.stack[this.stack.length - 1]!.id });
+    list.push({ type, block: outside ? -1 : this.stack[this.stack.length - 1]!.id, scoped });
   }
 
   /** The alias `name` of `head`, written here: what its head's nearest binding says. */
   alias(name: string, head: string): void {
-    const list = this.events.get(head);
-    const last = list?.[list.length - 1];
-    const open = last !== undefined && this.stack.some((b) => b.id === last.block);
+    const isOpen = (e: { block: number }): boolean => this.stack.some((b) => b.id === e.block);
+    const last = this.events.get(head)?.filter((e) => !e.scoped || isOpen(e)).at(-1);
+    const open = last !== undefined && isOpen(last);
     // An alias written twice (a name rebound): one entry per name cannot say which head binding each saw.
     this.sites.set(name, { head, type: last && open ? last.type : null, barrier: this.stack.some((b) => b.barrier), again: this.sites.has(name) });
   }

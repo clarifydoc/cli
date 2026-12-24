@@ -1,4 +1,5 @@
 import type { ClassInfo, DataSourceInfo, FileAnalysis, FunctionInfo, RouteInfo } from "../types/analysis.js";
+import { nearerTypeOf } from "../extractors/shared/call-graph.js";
 import { pluginFor } from "../extractors/registry.js";
 import { blockReadings } from "./block-locals.js";
 import { SELF_HEADS, isConstructor } from "./typed-receivers.js";
@@ -131,7 +132,9 @@ export function grpcClientCalls(analyses: readonly FileAnalysis[], routes: reado
           if (receiver.length !== 1) continue;
           // A typed receiver, else a stub the file builds where no type is stated (a module-level
           // `stub = …Stub(channel)`) — named as one: `resp.GetAds()` is the response's getter of the same name.
-          service = scope.get(receiver[0]!) ?? (/stub|client/i.test(receiver[0]!) && !typed.has(receiver[0]!) ? builtDeclaring(parts[parts.length - 1]!) : null);
+          // A nearer binding of the name is the stub it states, never the function's own.
+          const stated = call.receiverUntyped ? serviceOf(nearerTypeOf(call) ?? call.receiverFrom?.from) : scope.get(receiver[0]!);
+          service = stated ?? (/stub|client/i.test(receiver[0]!) && !typed.has(receiver[0]!) ? builtDeclaring(parts[parts.length - 1]!) : null);
         }
         const called = parts[parts.length - 1]!;
         if (!service || !/^[A-Za-z_]\w*$/.test(called) || NOT_RPC.test(called)) continue;

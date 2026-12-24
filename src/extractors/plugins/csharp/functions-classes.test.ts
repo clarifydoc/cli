@@ -230,11 +230,11 @@ var y = sp.GetServices<IPlugin>();`)).toEqual([
   it("keeps the call a `var` local is initialized from, awaited or not", async () => {
     expect(await localsOf(`var u = repo.Find(id);
 var a = await repo.FindAsync(id);
-var c = await (repo.FindAsync(id)).ConfigureAwait(false);
+var b = await (repo.FindAsync(id)).ConfigureAwait(false);
 var n = 5 + Count();`)).toEqual([
       { name: "u", type: "", from: "repo.Find()" },
       { name: "a", type: "", from: "repo.FindAsync()", awaited: true },
-      { name: "c", type: "", from: "repo.FindAsync()", awaited: true },
+      { name: "b", type: "", from: "repo.FindAsync()", awaited: true },
     ]);
   });
 

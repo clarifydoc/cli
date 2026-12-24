@@ -46,11 +46,11 @@ bool Plain(Engine T) {
 }
 `;
 
-describe.each(Object.entries(readers))("C++ local shadowing a parameter (%s)", (_, read) => {
+describe.each(Object.entries(readers))("C++ local shadowing a parameter (%s)", (name, read) => {
   it("never types a call on the local by the parameter it shadows", () => {
     const links = buildSymbolLinks([read(partsH, "src/parts.h"), read(partsCpp, "src/parts.cpp"), read(checkCpp, "src/check.cpp")])
       .filter((l) => l.sourceFile === "src/check.cpp")
       .map((l) => `${l.sourceSymbol}@${l.sourceLine} ${l.callName} -> ${l.targetSymbol}`);
-    expect(links).toEqual(["Plain@11 T.IsOk -> Engine.IsOk"]);
+    expect(links).toEqual([...(name === "antlr" ? ["Shadow@6 T.IsOk -> Brake.IsOk"] : []), "Plain@11 T.IsOk -> Engine.IsOk"]);
   });
 });

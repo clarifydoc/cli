@@ -19,6 +19,8 @@ const PATTERN_BINDINGS: RegExp[] = [
   /\bfor\s+(.+?)\s+in\b/g,
   /\|([^|]*)\|/g,
 ];
+/** An initializer that is another name's value: the name, a reference to it, its clone or its handle (`Arc::clone(&club)`). */
+const ALIASED = /^(?:(?:&\s*(?:mut\s+)?)?([a-z_]\w*)(?:\.clone\(\))?|(?:std::(?:sync|rc)::)?(?:Arc|Rc)::(?:clone|downgrade)\(\s*&?\s*([a-z_]\w*)\s*\))\s*$/;
 /** Wrappers whose `::new(x)` is a value of x's type as far as member calls go (auto-deref). */
 const DEREF_WRAPPERS = /^(?:std::(?:sync|rc)::|std::boxed::)?(?:Arc|Rc|Box)::new\((.*)\)$/s;
 
@@ -46,9 +48,10 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
   const aliasBinds = new Map<string, number>();
   // The bindings of every name in text order, so an alias of a name bound more than once takes the one before it.
   const flow = new AliasFlow();
-  const record = (name: string, type: string | null): void => {
+  for (const p of params) if (p.type) flow.bind(p.name, p.type);
+  const record = (name: string, type: string | null, scoped = false): void => {
     if (name === "_" || name === "self") return;
-    flow.bind(name, type === null ? null : type.replace(/\s+/g, " ").trim());
+    flow.bind(name, type === null ? null : type.replace(/\s+/g, " ").trim(), false, scoped);
     if (type === null) { unknown.add(name); return; }
     let set = seen.get(name);
     if (!set) seen.set(name, (set = new Set()));
@@ -75,17 +78,17 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
       if (m && !/\b(?:if|while)\s+let\b/.test(statement.slice(0, m.index + 3))) {
         const stated = m[2] ? m[2].trim() : m[3] !== undefined ? initializerType(m[3]) : null;
         const call = !stated && m[3] !== undefined ? initializerCall(m[3]) : null;
-        const alias = ended && !stated && !call && m[3] !== undefined ? /^(?:&\s*(?:mut\s+)?)?([a-z_]\w*)\s*$/.exec(m[3])?.[1] : undefined;
+        const alias = ended && !stated && m[3] !== undefined ? ALIASED.exec(m[3])?.slice(1).find(Boolean) : undefined;
         if (alias && alias !== m[1] && !RUST_VALUE_WORDS.has(alias)) {
           (aliasFroms.get(m[1]!) ?? aliasFroms.set(m[1]!, new Set()).get(m[1]!)!).add(alias);
           aliasBinds.set(m[1]!, (aliasBinds.get(m[1]!) ?? 0) + 1);
           flow.alias(m[1]!, alias);
-          flow.bind(m[1]!, null);
+          flow.bind(m[1]!, null, false, true);
         } else if (call) {
-          flow.bind(m[1]!, null);
+          flow.bind(m[1]!, null, false, true);
           const calls = fromCalls.get(m[1]!) ?? fromCalls.set(m[1]!, new Map()).get(m[1]!)!;
           calls.set(`${call.awaited ? "?" : ""}${call.from}`, call);
-        } else record(m[1]!, stated);
+        } else record(m[1]!, stated, true);
       }
       for (const re of PATTERN_BINDINGS) {
         re.lastIndex = 0;
@@ -122,12 +125,14 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
     const assigned = text.match(new RegExp(`(?<![\\w.>!<=])${name}\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)`, "g"))?.length ?? 0;
     if (assigned !== aliasBinds.get(name)) continue;
     // A head bound more than once: the binding before the alias, when it states a type.
+    const head = [...heads][0]!;
     const flowed = flow.typeOf(name);
-    if (flowed !== undefined) {
+    const besideParameter = flow.bindings(head) === 2 && params.some((p) => p.name === head && p.type);
+    if (flowed || (flowed === null && !besideParameter)) {
       if (flowed) out.push({ name, type: flowed });
       continue;
     }
-    out.push({ name, type: "", aliasOf: [...heads][0]! });
+    out.push({ name, type: "", aliasOf: head });
   }
   for (const [name, types] of seen) {
     // Bound again by a call: which binding a later call sees cannot be told.
@@ -147,7 +152,7 @@ function statementText(rhs: string): string {
 }
 
 /** The type a `let` initializer constructs, or null when it does not plainly construct one. */
-function initializerType(rhs: string): string | null {
+export function initializerType(rhs: string): string | null {
   let text = statementText(rhs);
   // Unwrapping a constructor's Result/Option keeps the constructed type.
   text = text.replace(/(?:\?|\.unwrap\(\)|\.expect\([^()]*\))$/, "").trim();
@@ -184,7 +189,7 @@ function closesAtEndOrNever(text: string, open: string, close: string): boolean 
  * with its arguments (core reads it as a receiver chain); `awaited` when `?`,
  * `.unwrap()` or `.expect(…)` takes the `Ok`/`Some` value out.
  */
-function initializerCall(rhs: string): { from: string; awaited: boolean } | null {
+export function initializerCall(rhs: string): { from: string; awaited: boolean } | null {
   let text = statementText(rhs);
   const unwrap = /(?:\?|\.unwrap\(\)|\.expect\([^()]*\))$/.exec(text);
   if (unwrap) text = text.slice(0, unwrap.index).trim();

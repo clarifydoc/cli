@@ -1689,9 +1689,10 @@ export interface CallInfo {
    */
   receiverRebound?: true;
   /**
-   * The head of a dotted call is a local typed elsewhere in the function (`player = Player.new`) whose name is bound
-   * anew at this site by something that states no type (Ruby `->(player) { player.rank }`, `in { player: }`): the
-   * local's type is not the receiver's.
+   * The head of a dotted call is a local or parameter typed elsewhere in the function (`player = Player.new`, `(player:
+   * Player)`) whose name a nearer binding holds at this site (Ruby `->(player) { player.rank }`, `in { player: }`, a loop
+   * variable, a lambda's parameter): the outer type is not the receiver's. What the nearer binding itself states is in
+   * `receiverType` or `receiverFrom`; with neither, the receiver has no type.
    */
   receiverUntyped?: true;
   /**
@@ -1823,8 +1824,23 @@ export interface CallInfo {
    * receiver by declared types only; when it cannot, the call is resolved as if the fact were absent (the method-wide `localTypes`).
    * `argTypes` is the type of each argument of the call `from` starts with, null where unread, as `localTypes[].argTypes`
    * (`client.fetch(Club.class, id).map(c -> …)`: `["Club", null]` binds the generic result `Mono<T>` of `fetch(Class<T>, …)`).
+   * `awaited`: the name holds what `from` returns once awaited; `member`: `from` ends in a field the name was read off, as on
+   * `localTypes[]`. `type` is the type written beside the name (`from` is then
+   * empty), stated for a call through a member of the name (`clubs.forEach((c: Club) => c.coach.rest())`), or for the `element` of it
+   * or what it holds (`awaited`). `iterator`: `from` is a call that hands out what the collection it is on holds under a key (`clubs.get(id)`,
+   * as on `localTypes[]`). `handed`: the name is a parameter of the function literal the call named `from` on `line` is given as argument
+   * `arg`: parameter `param` of the function type the callee declares there (`manifest.functionTypeParameters`).
    */
-  receiverFrom?: { from: string; element?: true; argTypes?: Array<string | null> };
+  receiverFrom?: {
+    from: string;
+    type?: string;
+    element?: true;
+    iterator?: "dereferenced";
+    awaited?: true;
+    member?: true;
+    handed?: { line: number; arg: number; param: number };
+    argTypes?: Array<string | null>;
+  };
   /**
    * What types an argument that names what a lambda or a `case` clause around the call binds (`entries.map(entry ->
    * toRow(entry))`), one entry per argument `argKinds` leaves `?`: `at` is the argument's position, `type` the type written

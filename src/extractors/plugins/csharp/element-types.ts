@@ -36,7 +36,7 @@ function classOf(text: string): string | null {
   return t;
 }
 
-const RULES: ChainRules = {
+export const RULES: ChainRules = {
   parseType(text) {
     const g = genericParts(text);
     if (!g) return null;
@@ -89,8 +89,8 @@ function parseRoot(text: string): string | null {
 }
 
 /** What a lambda writes for its parameters: the one bare name (`club => …`), or the entries of its list. */
-const lambdaParameters = (lambda: Node): Node[] => lambda.namedChildren.flatMap((c) => (c.type === "implicit_parameter" ? [c] : c.type === "parameter_list" ? c.namedChildren : []));
-const parameterName = (parameter: Node): string => parameter.childForFieldName("name")?.text ?? parameter.text;
+export const lambdaParameters = (lambda: Node): Node[] => lambda.namedChildren.flatMap((c) => (c.type === "implicit_parameter" ? [c] : c.type === "parameter_list" ? c.namedChildren : []));
+export const parameterName = (parameter: Node): string => parameter.childForFieldName("name")?.text ?? parameter.text;
 
 /** The declared type text of each field and property of the type a method sits in (and its primary constructor's parameters). */
 function memberTypes(method: Node): Map<string, string> {
@@ -140,6 +140,30 @@ export function stateMethodGroups(property: Node, body: Node, nodesOf: (body: No
 /** A method group handed to a call (`clubs.Select(ToDto)`): a name passed on, with no arguments of its own. */
 const isMethodGroup = (call: CallInfo): boolean => call.passed === "argument" && call.argCount === undefined && call.column !== undefined;
 
+/** The method a lone argument is handed to and the receiver it is called on; null for any other argument. */
+export const calleeOf = (argument: Node | null): { method: string; receiver: Node } | null => {
+  const args = argument?.parent;
+  const call = args?.parent;
+  if (argument?.type !== "argument" || args?.type !== "argument_list" || call?.type !== "invocation_expression" || args.namedChildren.length !== 1) return null;
+  const fn = call.childForFieldName("function");
+  if (fn?.type !== "member_access_expression") return null;
+  const nameNode = fn.childForFieldName("name");
+  const method = nameNode?.type === "generic_name" ? nameNode.namedChildren.find((c) => c.type === "identifier")?.text : nameNode?.text;
+  const receiver = fn.childForFieldName("expression");
+  return method && receiver ? { method, receiver } : null;
+};
+/** The collection a LINQ chain draws its elements from: the calls that keep the element (`Where`, `OrderBy`) peeled off. */
+export const keptSource = (expr: Node): Node => {
+  let at = expr;
+  for (let guard = 0; guard < 16; guard++) {
+    const fn: Node | null = at.type === "invocation_expression" ? at.childForFieldName("function") : null;
+    const inner = fn?.type === "member_access_expression" && RULES.keeps.has(fn.childForFieldName("name")?.text ?? "") ? fn.childForFieldName("expression") : null;
+    if (!inner) return at;
+    at = inner;
+  }
+  return at;
+};
+
 /**
  * The bindings a C# member body makes whose type a loop, a LINQ / `ForEach` callback, a `catch` or an element
  * access states. A name bound twice to different types, or once to a type and once to something unknown, is left
@@ -156,7 +180,8 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
     if (name && s) table.set(name, s);
     else if (name) table.delete(name);
   };
-  for (const [name, type] of memberTypes(method)) setState(name, type);
+  const members = memberTypes(method);
+  for (const [name, type] of members) setState(name, type);
   for (const p of params) if (!p.isReceiver) setState(p.name, p.type);
   const rootState = (name: string): ElementState | undefined => table.get(name);
 
@@ -193,29 +218,6 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
     binders.set(name, s);
   };
 
-  /** The method a lone argument is handed to and the receiver it is called on; null for any other argument. */
-  const calleeOf = (argument: Node | null): { method: string; receiver: Node } | null => {
-    const args = argument?.parent;
-    const call = args?.parent;
-    if (argument?.type !== "argument" || args?.type !== "argument_list" || call?.type !== "invocation_expression" || args.namedChildren.length !== 1) return null;
-    const fn = call.childForFieldName("function");
-    if (fn?.type !== "member_access_expression") return null;
-    const nameNode = fn.childForFieldName("name");
-    const method = nameNode?.type === "generic_name" ? nameNode.namedChildren.find((c) => c.type === "identifier")?.text : nameNode?.text;
-    const receiver = fn.childForFieldName("expression");
-    return method && receiver ? { method, receiver } : null;
-  };
-  /** The collection a LINQ chain draws its elements from: the calls that keep the element (`Where`, `OrderBy`) peeled off. */
-  const keptSource = (expr: Node): Node => {
-    let at = expr;
-    for (let guard = 0; guard < 16; guard++) {
-      const fn: Node | null = at.type === "invocation_expression" ? at.childForFieldName("function") : null;
-      const inner = fn?.type === "member_access_expression" && RULES.keeps.has(fn.childForFieldName("name")?.text ?? "") ? fn.childForFieldName("expression") : null;
-      if (!inner) return at;
-      at = inner;
-    }
-    return at;
-  };
   /** `CallInfo.handed` of each method group, by its position. */
   const groups = new Map<string, NonNullable<CallInfo["handed"]>>();
   const handedTo = (argument: Node): NonNullable<CallInfo["handed"]> => {
@@ -313,8 +315,9 @@ export function csharpElementFacts(method: Node, body: Node, params: readonly Pa
         const callee = calleeOf(node.parent);
         const found = callee ? callbackElement(codeText(callee.receiver), callee.method, rootState, RULES) : null;
         lambdaParameters(node).filter((p) => p.type === "implicit_parameter" || p.type === "parameter").forEach((p, i) => {
-          // A typed parameter is the existing reading's (`(IRepo r) => …`).
-          if (!p.childForFieldName("type")) bind(parameterName(p), found && found.positions.includes(i) ? found.type : null);
+          // A typed parameter is the existing reading's (`(IRepo r) => …`). One over a member's name is stated by the calls inside
+          // the lambda (`csharpNearerReceiver`): a method-wide entry would type the member's own calls too.
+          if (!p.childForFieldName("type") && !members.has(parameterName(p))) bind(parameterName(p), found && found.positions.includes(i) ? found.type : null);
         });
         break;
       }

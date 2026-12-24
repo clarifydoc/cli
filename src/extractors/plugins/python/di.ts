@@ -68,7 +68,7 @@ export function lastSegment(text: string): string {
 }
 
 /** A (possibly module-qualified) class name: the last segment is capitalised. */
-function isClassName(text: string): boolean {
+export function isClassName(text: string): boolean {
   return /^(?:[A-Za-z_]\w*\.)*[A-Z]\w*$/.test(text);
 }
 
@@ -77,7 +77,7 @@ function isFunctionName(text: string): boolean {
   return /^(?:[A-Za-z_]\w*\.)*[a-z_]\w*$/.test(text);
 }
 
-function collapse(text: string): string {
+export function collapse(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
@@ -377,7 +377,7 @@ export function lookupFact(node: Node): ValueFact | null {
 }
 
 /** `typing.cast(T, x)` / `cast("T", x)` → T. */
-function castType(call: Node): string | null {
+export function castType(call: Node): string | null {
   const fn = call.childForFieldName("function");
   if (!fn || lastSegment(fn.text) !== "cast") return null;
   const first = positionalArgs(call)[0];
@@ -538,7 +538,7 @@ function walkStatements(node: Node, v: StatementVisitor): void {
   }
 }
 
-function boundNames(node: Node | null, out: (name: string) => void): void {
+export function boundNames(node: Node | null, out: (name: string) => void): void {
   if (!node) return;
   if (node.type === "identifier") {
     out(node.text);
@@ -570,7 +570,7 @@ function unpackedPlaces(target: Node, outer: readonly number[] = []): Array<{ na
 }
 
 /** The `as` targets of a `with` statement's items. */
-function withAliases(withStmt: Node, out: (name: string) => void, typed?: (item: Node) => boolean): void {
+export function withAliases(withStmt: Node, out: (name: string) => void, typed?: (item: Node) => boolean): void {
   for (const clause of withStmt.namedChildren) {
     if (clause.type !== "with_clause") continue;
     for (const item of clause.namedChildren) {
@@ -1068,7 +1068,7 @@ function loopOver(right: Node | null, collections: ReadonlyMap<string, { element
 }
 
 /** `self.clubs`, `self.repo.clubs`, `repo.clubs`: an attribute chain off a name, spelled for `localTypes[].from`. */
-function attributeChainText(node: Node): string | null {
+export function attributeChainText(node: Node): string | null {
   const parts: string[] = [];
   let cur: Node | null = node;
   while (cur?.type === "attribute") {
@@ -1203,7 +1203,7 @@ function conditionalCalls(right: Node): Array<{ from: string; awaited: boolean }
 }
 
 /** An initializer that is a call (optionally awaited), spelled for `localTypes[].from`. */
-function initializerCall(right: Node): { from: string; awaited: boolean } | null {
+export function initializerCall(right: Node): { from: string; awaited: boolean } | null {
   let node: Node | null = right;
   let awaited = false;
   if (node.type === "await") {

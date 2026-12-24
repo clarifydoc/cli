@@ -437,6 +437,12 @@ export class CSharpExtractor extends FunctionClassExtractor {
       for (const call of fn.calls) elements.typeReceiver(call);
       stateHanded(fn.calls, elements.handedOf);
     }
+    // An entry under a parameter's name is a lambda's or local function's own binding: the calls inside state it themselves
+    // (`csharpNearerReceiver`), and any other call on the name is the parameter's.
+    if (fn.localTypes?.some((l) => params.some((p) => p.name === l.name))) {
+      fn.localTypes = fn.localTypes.filter((l) => !params.some((p) => p.name === l.name));
+      if (fn.localTypes.length === 0) delete fn.localTypes;
+    }
     // `: this(name)` / `: base(n, 1)` runs the constructor the arguments choose: a construction of the own
     // or the base class (the linker's `constructor` strategy), read before the body's own calls.
     let chainCall: string | undefined;

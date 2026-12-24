@@ -9,6 +9,7 @@ import { idStep } from "../shared/callee-names.js";
 import { extendsScalaTestStyle, scalaTestSpans } from "./scalatest.js";
 import { scalaCallArguments } from "./arg-kinds.js";
 import { handedMember } from "./getter-reads.js";
+import { scalaNearerReceiver } from "./nearer-binding.js";
 
 /** How many calls deep a chain is named (the linker types each step through declared return types). */
 const CHAIN_DEPTH = 8;
@@ -153,7 +154,11 @@ function visitNode(node: TSNode, owner: FunctionCalls | null, walk: Walk, lends 
   }
   if (owner && node.type === "call_expression") {
     const named = walk.constructorOf ? delegationName(node, walk.constructorOf) ?? callName(node, walk.text) : callName(node, walk.text);
-    if (named) owner.calls.push(named);
+    if (named) {
+      const nearer = scalaNearerReceiver(node, named);
+      if (nearer) named.nearer = nearer;
+      owner.calls.push(named);
+    }
   } else if (owner && node.type === "case_class_pattern") {
     // `case Goal(minute) =>` calls the extractor `Goal.unapply`: a use of the case class, as the patterns read `Goal(`.
     const type = node.childForFieldName("type");

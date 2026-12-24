@@ -55,6 +55,23 @@ describe("C# receiver-typed blocking calls", () => {
   });
 });
 
+describe("C# blocking calls on a name a lambda binds anew", () => {
+  let summary: ProjectAnalysis;
+  let cleanup = async () => {};
+  beforeAll(async () => ({ summary, cleanup } = await summaryOf({
+    "Kickoff.cs": `using System; using System.Threading.Tasks;
+namespace League {
+  public class Club { public void Wait() {} }
+  public class Kickoff {
+    public async Task Own(Task run) { Each((Club run) => { run.Wait(); }); await Task.Delay(1); }
+    public async Task Taken(Club half) { Each((Task half) => { half.Wait(); }); await Task.Delay(1); }
+  }
+}`,
+  })), 120000);
+  afterAll(async () => cleanup());
+  it("flags by the type the nearest binding states", () => expect(flagged(summary)).toEqual(["half.Wait"]));
+});
+
 describe("C# project class named Task", () => {
   let summary: ProjectAnalysis;
   let cleanup = async () => {};

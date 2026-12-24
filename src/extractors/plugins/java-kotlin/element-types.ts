@@ -1,6 +1,8 @@
 import type { Node } from "web-tree-sitter";
 import { callChainText } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
+import { receiverHead } from "../../shared/nearer-binder.js";
+import type { NearerReceiver } from "../../../types/language-plugin.js";
 import { ELEMENT_HOP } from "../../shared/collection-element.js";
 import { classLiteralArgTypes } from "./di-expressions.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
@@ -42,7 +44,7 @@ const NOT_CLASSES = set(
   "Any", "Int", "Unit", "Nothing", "CharSequence", "Char", "Comparable", "Class", "Date", "UUID", "BigDecimal", "BigInteger",
 );
 
-function classOf(text: string): string | null {
+export function classOf(text: string): string | null {
   const g = genericParts(text);
   if (!g || g.name === "[]") return null;
   if (!/^[A-Z]\w+$/.test(g.name) || NOT_CLASSES.has(g.name)) return null;
@@ -443,6 +445,8 @@ export interface ElementFacts {
   receiverOf(call: CallInfo): string | null;
   /** What a lambda around the call hands its parameter, when the call's receiver is that parameter and the body does not type it. */
   receiverFromOf?(call: CallInfo): NonNullable<CallInfo["receiverFrom"]> | null;
+  /** What the lambda or loop that binds the head of the call's receiver hands it, for a receiver no other fact types (`CallInfo.receiverUntyped`). */
+  headOf(call: CallInfo): NearerReceiver | null;
   /** What the call a method reference is an argument of hands it (`CallInfo.handed`); null for a call that is no reference. */
   handedOf?(call: CallInfo): NonNullable<CallInfo["handed"]> | null;
   /** What `name` is as an argument of the call, where a lambda around the call binds it; undefined where none does. */
@@ -459,14 +463,14 @@ interface LambdaScope extends Extent {
 }
 
 /** The names a Java declaration's declarators bind, with the type of each as written. */
-const javaVariables = (declaration: Node): Array<[name: string | undefined, type: string | undefined]> => {
+export const javaVariables = (declaration: Node): Array<[name: string | undefined, type: string | undefined]> => {
   const type = declaration.childForFieldName("type")?.text;
   return declaration.namedChildren.filter((c) => c.type === "variable_declarator")
     .map((d) => [d.childForFieldName("name")?.text, type && type !== "var" ? `${type}${declaratorDimensions(d)}` : undefined]);
 };
 
 /** The names a Kotlin `val`, `var` or loop binds, with the type each is written with. */
-function kotlinVariables(declaration: Node): Array<[name: string | undefined, type: string | undefined]> {
+export function kotlinVariables(declaration: Node): Array<[name: string | undefined, type: string | undefined]> {
   const holder = declaration.namedChildren.find((c) => c.type === "variable_declaration" || c.type === "multi_variable_declaration");
   const variables = holder?.type === "multi_variable_declaration" ? holder.namedChildren : holder ? [holder] : [];
   return variables.map((v) => [v.namedChildren.find((c) => c.type === "simple_identifier")?.text, v.namedChildren.find((c) => c.type !== "simple_identifier")?.text]);
@@ -678,7 +682,7 @@ export function jvmElementFacts(
       let type = n.type ?? (found && found.positions.includes(i) ? found.type : null);
       let source: LambdaSource | null = null;
       let resolved = false;
-      if (!n.type && callee && i === 0 && (openHere || scoped)) {
+      if (!n.type && callee && (openHere || (scoped && i === 0))) {
         source = openHere ? elementSourceOf(callee.node) : valueSourceOf(callee.node);
         // A name the method declares (`Optional.ofNullable(club)`, `Flux.fromIterable(clubs)`): its declared type.
         const bare = source && /^[A-Za-z_$][\w$]*$/.test(source.from) ? table.get(source.from) : undefined;
@@ -1352,12 +1356,24 @@ export function jvmElementFacts(
     if (!/[([]/.test(split.receiver) && !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(split.receiver)) return null;
     return valueOfChain(split.receiver, rootState, rules);
   };
+  const sourceFact = ({ from, element, argTypes }: LambdaSource): NonNullable<CallInfo["receiverFrom"]> => ({ from, ...(element ? { element: true as const } : {}), ...(argTypes ? { argTypes } : {}) });
   const receiverFromOf = (call: CallInfo): NonNullable<CallInfo["receiverFrom"]> | null => {
     if (call.receiverType) return null;
     const split = splitCallName(call.name);
     if (!split || !/^[A-Za-z_$][\w$]*$/.test(split.receiver)) return null;
     const source = scopeAt(split.receiver, call)?.source;
-    return source ? { from: source.from, ...(source.element ? { element: true as const } : {}), ...(source.argTypes ? { argTypes: source.argTypes } : {}) } : null;
+    return source ? sourceFact(source) : null;
+  };
+  const headOf = (call: CallInfo): NearerReceiver | null => {
+    const head = receiverHead(call.name);
+    if (!head) return null;
+    const scope = scopeAt(head, call);
+    if (scope?.type) return { type: scope.type };
+    if (scope) return scope.source ? sourceFact(scope.source) : null;
+    const held = locals.filter((l) => l.name === head);
+    if (held.length !== 1) return null;
+    const { type, from, element, argTypes } = held[0]!;
+    return type ? { type } : from ? { from, ...(element ? { element } : {}), ...(argTypes ? { argTypes } : {}) } : null;
   };
   const narrowedOf = (call: CallInfo): string | null => {
     if (call.receiverType) return null;
@@ -1370,7 +1386,7 @@ export function jvmElementFacts(
     return handed && passedFields.has(name) ? {} : handed;
   };
   const handedOf = (call: CallInfo): NonNullable<CallInfo["handed"]> | null => (call.argCount === undefined ? references.get(`${call.line}:${call.column}`) ?? null : null);
-  return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, ...(lambdaScopes.size > 0 ? { argumentOf } : {}), ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
+  return locals.length > 0 || references.size > 0 || /[([]/.test(body.text) ? { locals, receiverOf, receiverFromOf, headOf, ...(lambdaScopes.size > 0 ? { argumentOf } : {}), ...(references.size > 0 ? { handedOf } : {}), ...(narrowed.size > 0 ? { narrowedOf } : {}) } : null;
 }
 
 /** A Kotlin branch body that always leaves the block: its last statement is a `return`, `throw`, `break` or `continue`. */

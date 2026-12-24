@@ -1,9 +1,9 @@
 import type { FunctionInfo, ClassInfo, CallInfo, RouteFact, ImportInfo, ExportInfo, ParamInfo, PropertyInfo, RouteInfo, RouteParamInfo, RouteResponseInfo, ScreenInfo, DataSourceInfo, EntityRelation, Language, SubComponentInfo, InteractiveElementInfo, DiBinding, EntryPointInfo, HttpClientRegistration, PathArgCall, TypeAliasInfo, NamespaceAliasInfo, MacroInfo, FileAnalysis, UiComponentInfo } from "../../../types/analysis.js";
 
-import { holdBareNoiseCall, holdNoiseCall, noteFoldedCall } from "../../shared/call-graph.js";
+import { holdBareNoiseCall, holdNoiseCall, noteFoldedCall, stateNearerReceiver } from "../../shared/call-graph.js";
 import { escapeRegex } from "./path-utils.js";
 import { blankStringAwareComments } from "./text-scan.js";
-import type { ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
+import type { NearerReceiver, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
 /**
@@ -1472,6 +1472,8 @@ export interface ReceiverFacts {
   fallbackTrait?: string;
   /** A path call into a project module (`util::format()`): its leaf is no stdlib noise. */
   keepNoise?: true;
+  /** What a binding nearer than another one of the receiver's name states (`CallExtractionHooks.nearerReceiver`): part of what tells two calls of one name apart. */
+  nearer?: NearerReceiver;
   /** A bare name written through a namespace or template-id qualifier the name drops (`ns::format(…)`): never a bare call of the project's own function (`callRecorder` leaves a noise name of it out). */
   qualified?: true;
   /** A call written with a leading `::` (`CallInfo.globalScope`). */
@@ -1555,7 +1557,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     const spells = (r: string): boolean => r === stated || r.endsWith(`.${stated}`) || r.endsWith(`::${stated}`) || r.endsWith(`->${stated}`);
     const unspelled = stated && name !== stated && !(spelledReceiver !== name && spells(spelledReceiver)) ? stated : undefined;
     // `self.coach.brief(` and `coach.brief(` are two calls: the first names the member, the second what the function binds.
-    const scoped = (receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name) + (receiver?.selfMember ? "\0self" : "") + (receiver?.constructedReceiver ? "\0new" : "");
+    const scoped = (receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name) + (receiver?.selfMember ? "\0self" : "") + (receiver?.constructedReceiver ? "\0new" : "") + (receiver?.nearer ? `\0nearer:${JSON.stringify(receiver.nearer)}` : "");
     // `::bind(…)` and `bind(…)` of one function are two calls: the global one answers only a global function.
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
     const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
@@ -1601,6 +1603,7 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
       if (receiver?.globalScope) call.globalScope = true;
       if (receiver?.objectValue) call.objectValue = receiver.objectValue;
       if (receiver?.delegates) call.delegates = true;
+      if (receiver?.nearer) stateNearerReceiver(call, receiver.nearer);
       return call;
     };
     const keep = (call: CallInfo): void => {

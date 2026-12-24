@@ -360,6 +360,10 @@ export class FileScopeNodes {
   }
 }
 
+/** What one declaration statement states of the names it declares. */
+export const declaredLocals = (statement: Node): LocalType[] =>
+  localTypesFrom(statement.namedChildren.filter((c) => c.type === "variable_declaration"), new Set([statement.id]), true) ?? [];
+
 function localTypesFrom(found: Node[], scopeIds: ReadonlySet<number>, intoLambdas: boolean): LocalType[] | undefined {
   if (found.length === 0) return undefined;
 

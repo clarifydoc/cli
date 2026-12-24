@@ -10,6 +10,7 @@ Reads `.rs` files through a regex `RegexLangSpec` ([index.ts](index.ts)) with an
 - Routes and clients: [routes.ts](routes.ts), [nest-resolver.ts](nest-resolver.ts), [rocket-mounts.ts](rocket-mounts.ts), [params.ts](params.ts), [request-schema.ts](request-schema.ts), [event-dispatch.ts](event-dispatch.ts), [service-config.ts](service-config.ts), [url-helpers.ts](url-helpers.ts), [request-wrappers.ts](request-wrappers.ts), [own-servers.ts](own-servers.ts).
 - Embedded files and harness crates: [embedded-files.ts](embedded-files.ts), [harness-crates.ts](harness-crates.ts).
 - Data and tests: [data-sources.ts](data-sources.ts), [entities.ts](entities.ts), [migration-files.ts](migration-files.ts), [taint.ts](taint.ts), [inline-tests.ts](inline-tests.ts), [test-command.ts](test-command.ts), [project-commands.ts](project-commands.ts).
+- [nearer-binding.ts](nearer-binding.ts) — the binding nearest to a call on a rebound name: closure parameters, `for`, `let`, `if let` and `match` patterns (a tuple place by place); what a collection gives by key or index, what a guard or `Weak` reaches, and a closure handed to the project's own function (`receiverFrom.handed`, typed by the parameter's `Fn(…)`) are read too; [expression-view.ts](expression-view.ts) — what an expression of the ANTLR tree is (call, member, wrapper), one reading for `locals.ts`, `value-flow.ts` and it.
 
 ## Rules across files
 

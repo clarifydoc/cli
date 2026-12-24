@@ -15,12 +15,12 @@ import type { DeclarationSpan } from "../../../types/analysis.js";
  */
 
 /** Where a function's own scope ends: a block directly under one of these is the function's body. */
-const FUNCTION_BOUNDARIES: ReadonlySet<string> = new Set([
+export const FUNCTION_BOUNDARIES: ReadonlySet<string> = new Set([
   "function_declaration", "generator_function_declaration", "function_expression", "generator_function",
   "arrow_function", "method_definition", "class_body", "program",
 ]);
 /** Stops the walk upward: a function that is a symbol of its own (an inline callback is not). */
-const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "method_definition", "class_body", "program"]);
+export const SYMBOL_BOUNDARIES: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "method_definition", "class_body", "program"]);
 /** A block directly under one of these is a function's (or a class's) own body, not a block scope of its own. */
 export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition", "class_static_block"]);
 /** Values that are a function (or class) written in place. */
@@ -95,7 +95,7 @@ function declaratorNames(decl: Node, into: Set<string>, functionValues = false):
 }
 
 /** The names the statements directly in `block` declare. */
-function declaredIn(block: Node): Set<string> {
+export function declaredIn(block: Node): Set<string> {
   const m = memo(block);
   const hit = m.blocks.get(block.id);
   if (hit) return hit;
@@ -150,7 +150,7 @@ export function blockFunctionAt(site: Node, name: string): string | null {
  * The `var` names a function declares anywhere in its body (hoisted), not entering nested functions; with
  * `functionValues`, a `var` holding a function value (`var r = function () {}`) too.
  */
-function varsOf(fn: Node, functionValues = false): Set<string> {
+export function varsOf(fn: Node, functionValues = false): Set<string> {
   const m = memo(fn);
   const store = functionValues ? m.allVars : m.vars;
   const hit = store.get(fn.id);
@@ -208,7 +208,7 @@ function loadedBy(decls: readonly Node[]): Set<string> {
 }
 
 /** The declarators of `fn`'s body and the blocks of it, not of a nested function; `varsOnly`: the hoisted ones. */
-function declaratorsOf(fn: Node, varsOnly: boolean): Node[] {
+export function declaratorsOf(fn: Node, varsOnly: boolean): Node[] {
   const out: Node[] = [];
   const walk = (n: Node): void => {
     for (const c of n.namedChildren) {
@@ -222,7 +222,7 @@ function declaratorsOf(fn: Node, varsOnly: boolean): Node[] {
 }
 
 /** The declarators of the statements directly in `block` (those `declaredIn` reads). */
-function declaratorsIn(block: Node): Node[] {
+export function declaratorsIn(block: Node): Node[] {
   return block.namedChildren.flatMap((stmt) =>
     stmt.type === "switch_case" || stmt.type === "switch_default" ? declaratorsIn(stmt)
       : stmt.type === "lexical_declaration" || stmt.type === "variable_declaration" ? stmt.namedChildren.filter((d) => d.type === "variable_declarator") : []);
@@ -265,7 +265,7 @@ export function closureFunctionNames(fn: Node): Set<string> {
 }
 
 /** Whether the loop head or catch clause `p` binds `name` for its body. */
-function headBinds(p: Node, name: string): boolean {
+export function headBinds(p: Node, name: string): boolean {
   const out = new Set<string>();
   if (p.type === "for_statement") {
     const init = p.childForFieldName("initializer");

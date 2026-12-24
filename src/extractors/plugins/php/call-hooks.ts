@@ -3,6 +3,7 @@ import { genericResolveCallName } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { phpLocatorType } from "./di.js";
 import { phpArgOriginsOf } from "./arg-origins.js";
+import { phpNearerReceiver } from "./nearer-binding.js";
 
 /** Strip PHP's `$` sigil and convert `->` chain separators to `.` so qualified
  *  names look like `this.repo.find` instead of `$this->repo->find`. */
@@ -117,6 +118,9 @@ export const phpCallHooks: CallExtractionHooks = {
     if (!looked) return null;
     return looked.qualifier ? { type: looked.type, qualifier: looked.qualifier } : { type: looked.type };
   },
+
+  // The nearest binding of a receiver's variable types it, never one further out (nearer-binding.ts).
+  nearerReceiver: phpNearerReceiver,
 
   // `...$xs` unpacks any number; `f(...)` makes a closure of `f`, calling nothing.
   argCountOf(node) {

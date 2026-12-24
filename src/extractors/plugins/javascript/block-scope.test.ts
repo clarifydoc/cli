@@ -79,9 +79,9 @@ export function own() { const save = cfg.save; save(); }
   });
   afterAll(async () => done());
 
-  it("a block local with no stated type hides the parameter of its name only inside the block", () => {
+  it("a block local hides the parameter of its name inside the block, by what its own value states", () => {
     const lines = summary.symbolLinks.filter((l) => l.sourceSymbol === "shadow" && l.callName === "v.rename");
-    expect(lines.map((l) => `${l.sourceLine}:${l.targetSymbol}`)).toEqual(["6:Other.rename"]);
+    expect(lines.map((l) => `${l.sourceLine}:${l.targetSymbol}`)).toEqual(["5:Club.rename", "6:Other.rename"]);
   });
   it("a name one block binds does not hide a module function called from a sibling block", () => {
     const calls = summary.symbolLinks.filter((l) => l.sourceSymbol === "siblings" && l.callName === "save");

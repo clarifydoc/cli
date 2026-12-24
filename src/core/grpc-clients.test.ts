@@ -69,6 +69,15 @@ describe("gRPC client calls", () => {
     ]);
   });
 
+  it("reads the stub the nearest binding of a name states, never the function's own of that name", () => {
+    const outer: FunctionInfo["localTypes"] = [{ name: "client", type: "CarServiceGrpc.CarServiceBlockingStub" }];
+    const nearer = (facts: Partial<CallInfo>) => file("java", { functions: [{ ...fn("get", [], outer), calls: [{ ...call("client.getCar"), receiverUntyped: true, ...facts } as CallInfo] }] });
+    const found = (f: FileAnalysis) => grpcClientCalls([f], [rpc("cup.CarService", "GetCar"), rpc("cup.GarageService", "GetCar")]).map((c) => c.name);
+    expect(found(nearer({}))).toEqual([]);
+    expect(found(nearer({ receiverType: "GarageServiceGrpc.GarageServiceBlockingStub" }))).toEqual(["POST /cup.GarageService/GetCar"]);
+    expect(found(nearer({ receiverFrom: { from: "GarageServiceGrpc.newBlockingStub()" } }))).toEqual(["POST /cup.GarageService/GetCar"]);
+  });
+
   it("reads an rpc on the stub a function of the file returns, and nothing when that function builds two (real-repo FP)", () => {
     const cs = file("csharp", { classes: [{ name: "GarageService", properties: [], methods: [
       // `private Garage.GarageClient GetGarageClient() => _client ??= new Garage.GarageClient(_channel);`

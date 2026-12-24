@@ -13,7 +13,8 @@ import {
   extractAnnotations as sharedExtractAnnotations,
   getNameFromNode,
 } from "../../shared/node-helpers.js";
-import { callChainText, extractCalls, splitRepeatedCalls, stateHanded } from "../../shared/call-graph.js";
+import { callChainText, extractCalls, splitRepeatedCalls, stateHanded, stateNearerReceiver } from "../../shared/call-graph.js";
+import { receiverHead } from "../../shared/nearer-binder.js";
 import { ownerTypePath, simpleTypeName } from "../../shared/type-parser.js";
 import { declaratorDimensions } from "./declarator-dimensions.js";
 import { annotationNodes, classRefName, isInjectMarked, pointQualifier } from "./di-annotations.js";
@@ -26,6 +27,7 @@ import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { anonymousBaseOf, anonymousClassName, anonymousRefinesDeclared, isAnonymousClassCreation, mayHoldAnonymousClass } from "./java-anonymous.js";
 import { kotlinDelegationCall, kotlinSuperConstruction } from "./kotlin-delegation.js";
 import { jvmElementFacts, kotlinInvokeCalls, outerFieldLocals } from "./element-types.js";
+import { statedType } from "./nearer-binding.js";
 import { classFlowOf, constructorFieldFlow, libraryContextOf, methodValueFlow, type ClassFlow, type LibraryContext } from "./value-flow.js";
 import { synthesizeEnumMembers, synthesizeGeneratedValueClasses, synthesizeJavaMembers, synthesizeKotlinAccessors, synthesizeKotlinDataMembers } from "./synthesized-members.js";
 
@@ -743,6 +745,8 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
 
     const localTypes = extractLocalTypes(body, language);
     if (typeBounds.size > 0) for (const l of localTypes) if (l.type) l.type = boundedType(l.type, typeBounds) ?? l.type;
+    // Parameters whose name an inner block declares anew: outside that block a call on it is the parameter's.
+    const hidden = new Map(params.filter((p) => !p.isReceiver && localTypes.some((l) => l.name === p.name)).map((p) => [p.name, p.type]));
     // What a loop, a callback, a narrowing, a `catch` or an element access states (see element-types.ts); a name the
     // body already typed some other way keeps that type.
     const elements = body ? jvmElementFacts(node, body, language, params) : null;
@@ -784,10 +788,15 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     if (elements) {
       for (const call of calls) {
         const type = elements.receiverOf(call);
+        // The head a nearer lambda or loop binds without a type of its own: what that one is handed.
+        const nearer = !type && call.receiverUntyped && !call.receiverType && !call.receiverFrom ? elements.headOf(call) : null;
         if (type) call.receiverType = type;
+        else if (nearer) stateNearerReceiver(call, nearer);
         else {
           const from = elements.receiverFromOf?.(call);
+          const head = !from && !call.receiverUntyped && hidden.size > 0 ? receiverHead(call.name) : null;
           if (from) call.receiverFrom = from;
+          else if (head && hidden.has(head) && !call.receiverType) stateNearerReceiver(call, statedType(hidden.get(head)));
         }
       }
     }
@@ -899,7 +908,7 @@ export function kotlinNameAndType(node: Node): { name: string | null; type: stri
 }
 
 /** The declared-type child of a Kotlin `parameter` / `class_parameter` (after its `:`). */
-function kotlinTypeChild(p: Node): Node | null {
+export function kotlinTypeChild(p: Node): Node | null {
   return p.children.find((c) => KOTLIN_TYPE_NODES.has(c.type)) ?? null;
 }
 
@@ -1113,7 +1122,7 @@ export function lastExpressionFact(lambda: Node | null | undefined): ExprFact | 
  * classes are walked too — a shadowed name keeps the FIRST sighting, matching
  * top-down reading order.
  */
-function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
+export function extractLocalTypes(body: Node | null, language: JkLang): LocalType[] {
   if (!body) return [];
   let out: LocalType[] = [];
   const seen = new Set<string>();

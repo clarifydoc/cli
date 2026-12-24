@@ -2,6 +2,7 @@ import { readFile } from "fs/promises";
 import { join } from "path";
 import type { ClassInfo, EntityGraph, FileAnalysis, FunctionInfo, Language, PatternInfo, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
 import { manifestFor } from "../extractors/registry.js";
+import { nearerTypeOf } from "../extractors/shared/call-graph.js";
 import type { LanguagePluginMeta } from "../types/language-plugin.js";
 import { controlFlowForFile } from "./control-flow-file.js";
 
@@ -237,7 +238,10 @@ export function findBlockingInAsync(analyses: readonly FileAnalysis[], skip: (fi
       for (const call of fn.calls ?? []) {
         const name = call.name;
         if (seen.has(name)) continue;
-        const flagged = (blocking?.test(name) ?? false) || (typedApplies && typed !== undefined && blocksOnReceiver(name, typed, fn, owner, classesNamed));
+        const flagged = (blocking?.test(name) ?? false) || (typedApplies && typed !== undefined && (call.receiverUntyped
+          // The name is bound nearer than the function's own of it: only the type that binding states counts.
+          ? typed.receiverTypes.test(nearerTypeOf(call) ?? "") && typed.members.test(name.slice(name.lastIndexOf(".") + 1))
+          : blocksOnReceiver(name, typed, fn, owner, classesNamed)));
         if (!flagged) continue;
         seen.add(name);
         out.push({

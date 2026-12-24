@@ -1,4 +1,4 @@
-import type { FunctionInfo } from "../../../types/analysis.js";
+import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { matchingClose, splitGoTopLevel, stripGoComment } from "./syntax.js";
@@ -82,12 +82,17 @@ function usedOutside(text: string, name: string, where: ReadonlyArray<{ open: nu
   return false;
 }
 
+/** Stands for the type of a literal's parameter that is no named type. */
+const UNREAD = "?";
+const receiverFacts = (type: string): Pick<CallInfo, "receiverType" | "receiverUntyped"> => (type === UNREAD ? { receiverUntyped: true } : { receiverType: type });
+
 /**
  * The calls on a function literal's parameter whose name the function binds too (`use(func(c *kit.Ctx) { c.Next() })`
  * beside a later `c := NewCaptain()`, or in a function with a parameter `c`): inside the literal the name is its
  * parameter, so the call states that type as its `receiverType`. One row stands for every call of a name in the
- * function, so a site that sees another declaration gets a row of its own. A site after a declaration of the name inside
- * the literal, or in one whose type is not read, stays as it was. `firstLine` is the line `literals.text` starts on.
+ * function, so a site that sees another declaration gets a row of its own. A parameter of any other type (`c interface{ Next() }`)
+ * leaves the call untyped (`CallInfo.receiverUntyped`): the function's own `c` is not meant. A site after a declaration of the
+ * name inside the literal stays as it was. `firstLine` is the line `literals.text` starts on.
  * Returns the lines whose calls on `name` are typed here.
  */
 export function typeLiteralParamCalls(fn: FunctionInfo, literals: GoLiteralParams, name: string, firstLine: number): Set<number> {
@@ -99,6 +104,7 @@ export function typeLiteralParamCalls(fn: FunctionInfo, literals: GoLiteralParam
   const word = escapeRegex(name);
   const declares = new RegExp(`(?<![\\w.])${word}(?:\\s*,\\s*[A-Za-z_]\\w*)*\\s*:=|\\bvar\\s+${word}\\b`, "g");
   const declared = [...text.matchAll(declares)].map((m) => m.index!);
+  // The type a site's literal writes, `UNREAD` where that is no named type; null outside of one.
   const sites = new Map<string, Array<{ line: number; column: number; type: string | null }>>();
   let line = firstLine;
   let start = 0;
@@ -108,7 +114,7 @@ export function typeLiteralParamCalls(fn: FunctionInfo, literals: GoLiteralParam
       start = nl + 1;
     }
     const inner = spans.filter((s) => s.from < m.index! && m.index! < s.to).at(-1);
-    const type = inner && !declared.some((d) => d > inner.from && d < m.index!) ? inner.type : null;
+    const type = inner && !declared.some((d) => d > inner.from && d < m.index!) ? inner.type ?? UNREAD : null;
     (sites.get(m[1]!) ?? sites.set(m[1]!, []).get(m[1]!)!).push({ line, column: m.index! - start, type });
   }
   for (const [member, at] of sites) {
@@ -117,14 +123,14 @@ export function typeLiteralParamCalls(fn: FunctionInfo, literals: GoLiteralParam
     const seen = new Set<string | null>();
     for (const row of own) {
       const type = at.find((s) => s.line === row.line)?.type ?? null;
-      if (type) row.receiverType = type;
+      if (type) Object.assign(row, receiverFacts(type));
       seen.add(type);
     }
     for (const { line: siteLine, column, type } of at) {
       if (seen.has(type)) continue;
       seen.add(type);
-      const { receiverType: _, ...row } = own[0]!;
-      fn.calls.push({ ...row, line: siteLine, column, ...(type ? { receiverType: type } : {}) });
+      const { receiverType: _, receiverUntyped: _untyped, ...row } = own[0]!;
+      fn.calls.push({ ...row, line: siteLine, column, ...(type ? receiverFacts(type) : {}) });
     }
     for (const s of at) if (s.type && !at.some((o) => o.line === s.line && !o.type)) typedLines.add(s.line);
   }

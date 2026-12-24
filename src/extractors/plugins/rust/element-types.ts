@@ -82,8 +82,8 @@ export function classOfType(type: string | null | undefined): string | null {
 /** What iterating a value hands out: one item, or a (key-or-index, item) pair. */
 export type Yield = { kind: "one"; item: string } | { kind: "pair"; item: string };
 
-const ITERATORS = new Set(["iter", "iter_mut", "into_iter", "drain", "values", "values_mut", "into_values"]);
-const KEEPING = new Set(["filter", "skip", "take", "rev", "cloned", "copied", "peekable", "skip_while", "take_while", "chain", "step_by", "inspect", "by_ref", "into_iter", "iter", "iter_mut"]);
+export const ITERATORS: ReadonlySet<string> = new Set(["iter", "iter_mut", "into_iter", "drain", "values", "values_mut", "into_values"]);
+export const KEEPING: ReadonlySet<string> = new Set(["filter", "skip", "take", "rev", "cloned", "copied", "peekable", "skip_while", "take_while", "chain", "step_by", "inspect", "by_ref", "into_iter", "iter", "iter_mut"]);
 const ITEM_OUT = new Set(["next", "last", "nth", "find", "max", "min", "max_by_key", "min_by_key", "max_by", "min_by", "next_back", "peek"]);
 
 /** The yield of iterating `type` directly (`for x in type`), or null. */
@@ -245,7 +245,7 @@ function segments(text: string): Array<{ text: string; depth: number }> {
   return out;
 }
 
-const CLOSURE_METHODS = new Set([
+export const CLOSURE_METHODS: ReadonlySet<string> = new Set([
   "map", "for_each", "filter", "filter_map", "flat_map", "find", "find_map", "position", "any", "all", "take_while", "skip_while",
   "inspect", "max_by_key", "min_by_key", "partition", "try_for_each", "map_while", "retain",
 ]);
@@ -357,7 +357,7 @@ export function addRustElementTypes(fn: FunctionInfo, bodyLines: readonly string
 
   // Calls whose receiver chain ends on a known class: `map.get(&k).unwrap().promote()`, `shared.lock().unwrap().promote()`.
   for (const call of fn.calls as CallInfo[]) {
-    if (call.receiverType) continue;
+    if (call.receiverType || call.receiverUntyped) continue;
     const parts = call.name.split(".");
     if (parts.length < 3 || !parts.slice(1, -1).every((p) => /^[a-z_]\w*\(\)$/.test(p))) continue;
     let t = typeOfName(parts[0]!) ?? (selfType ? env.fields.get(`${selfType}.${parts[0]}`) ?? null : null);

@@ -1,6 +1,6 @@
 import { Token, TerminalNode, type ParserRuleContext, type ParseTree } from "antlr4ng";
 import type { ValueBinding } from "../../../types/analysis.js";
-import type { BuildMacros, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
+import type { BuildMacros, NearerReceiver, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { CPP14Lexer } from "../../../parsers/antlr/cpp/CPP14Lexer.js";
 import {
   AliasDeclarationContext,
@@ -55,7 +55,7 @@ import { cppSpec } from "./index.js";
 import { namesTemplateParameter } from "./classes.js";
 import { runsInFixture } from "./test-macros.js";
 import { cppAliasedValue, cppOverloadTypeKey, floatingLiteralKind, integerLiteralKind, owningPointerReadonly, referenceBinding } from "./arg-kinds.js";
-import { ITERATOR_INIT } from "../shared/c-family-locals.js";
+import { ITERATOR_INIT, initializerStated } from "../shared/c-family-locals.js";
 import { cppCollectionElement, cppCollectionElementOf, cppMapTypes } from "./collection-element.js";
 import { escapeRegex, inStandardNamespace, isNamespacePath, stripTypeArguments } from "../shared/path-utils.js";
 
@@ -228,7 +228,7 @@ export function unwrapMinMaxNames(text: string): string {
 interface OperatorSite { calls: PatternCallName[]; /** The call of the class's own member of the name. */ member: PatternCallName; type: string; name: string; line: number; column: number; rightKey: string }
 
 /** A declared parameter, local or field: the class it is a value of (false for a pointer, a primitive, `auto`), its overload key, its type as written. */
-interface Declared { cls: string | false; key: string; text: string; pointer: boolean; /** Declared by reference (`Club& c`). */ ref?: true; iterOf?: string; /** `for (auto& p : clubs)`: the container name `p` is an element of. */ rangeOf?: string }
+interface Declared { cls: string | false; key: string; text: string; pointer: boolean; /** Declared by reference (`Club& c`). */ ref?: true; iterOf?: string; /** `for (auto& p : clubs)`: the container name `p` is an element of. */ rangeOf?: string; /** What an `auto` is initialized from, spelled out once. */ init?: () => string }
 
 /** What a function sees by name: its parameters and locals, then the fields of the class it belongs to. */
 interface Scope {
@@ -248,15 +248,19 @@ interface Scope {
   fixture?: string;
   /** What each name the function binds so far is as a value, with the tokens each declaration is seen in. */
   values?: Map<string, BoundName[]>;
+  /** The calls on a plain name, with the name's token. */
+  receivers?: Array<{ call: PatternCallName; head: string; at: number }>;
   /** The type names the function declares that stand for more than a value it may change (`using Locked = const Club&;`). */
   aliases?: Set<string>;
+  /** The type each type name the function declares stands for. */
+  aliasedTypes?: Map<string, string>;
 }
 
 /** What a name is as a value (`CallInfo.argValues`): itself, and what it reaches through `->` or `*`; null where that says nothing. */
 interface NamedValue { itself: string | null; reached: string | null }
 
 /** One declaration of a name: its value, seen from token `from` to token `to`. */
-interface BoundName { value: NamedValue; from: number; to: number; /** An init capture's copy in a lambda that is not `mutable`: only read. */ kept?: true }
+interface BoundName { value: NamedValue; /** What it states, where it states a type. */ as: Declared | null; from: number; to: number; /** An init capture's copy in a lambda that is not `mutable`: only read. */ kept?: true; /** A lambda's parameter or init capture. */ ofLambda?: true; /** An init capture of the name's own value (`[club = std::move(club)]`). */ same?: true; /** The container a range-for walks, for its `auto` element. */ over?: string; /** Bound by a range-for: `as.init` is what it walks. */ walks?: true }
 
 const NAMED_ONLY: NamedValue = { itself: "l", reached: "l" };
 
@@ -367,7 +371,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       // `SLOT(saveClub(int))`: a signature naming the slot the connection hands on, as `&Window::saveClub` does.
       const slot = head.text === "SLOT" && args ? slotNamed(args, stream) : null;
       if (slot) calls.push({ name: slot.text ?? "", leafName: slot.text ?? "", line: slot.line, column: slot.column, passed: "argument" });
-      else if (args) macroArgumentCalls(args, stream, calls);
+      else if (args) macroArgumentCalls(args, stream, calls, scopeOf(calls));
       continue;
     } else if (calls && ctx instanceof TemplateArgumentContext && ctx.theTypeId()) {
       // `make_seq<laps()>`: without the headers a call reads as a function type; a name the file never uses as a type
@@ -409,7 +413,8 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       const id = decl && declaredIdentifier(decl);
       const type = ctx instanceof ConditionContext ? ctx.declSpecifierSeq() : ctx.typeSpecifierSeq();
       if (decl && id && type) {
-        const caught = describe(type instanceof DeclSpecifierSeqContext ? specifierText(type) : type.typeSpecifier().map((t) => t.getText()).join(" "), decl);
+        const written = describe(type instanceof DeclSpecifierSeqContext ? specifierText(type) : type.typeSpecifier().map((t) => t.getText()).join(" "), decl);
+        const caught = withInitializer(written, ctx instanceof ConditionContext ? ctx.initializerClause() : null);
         bindValue(scopeOf(calls), id.text ?? "", valueOf(caught), caught, ctx);
       }
     } else if (calls && ctx instanceof StructuredBindingContext) {
@@ -417,14 +422,14 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
     } else if (calls && ctx instanceof InitCaptureContext) {
       bindValue(scopeOf(calls), ctx.Identifier().getText(), NAMED_ONLY, null, ctx, !ctx.And() && keepsCopies(ctx));
     } else if (calls && ctx instanceof ForRangeDeclarationContext) {
+      const over = /\bauto\b/.test(specifierText(ctx.declSpecifierSeq())) ? rangeContainer(ctx) : null;
       const walked = ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : specifierName(ctx.declSpecifierSeq());
       if (walked) {
-        const element = describe(specifierText(ctx.declSpecifierSeq(), ctx.declarator() ? 0 : 1), ctx.declarator());
-        bindValue(scopeOf(calls), walked.text ?? "", valueOf(element), element, ctx);
+        const element = withInitializer(describe(specifierText(ctx.declSpecifierSeq(), ctx.declarator() ? 0 : 1), ctx.declarator()), (ctx.parent as IterationStatementContext | null)?.forRangeInitializer?.() ?? null);
+        bindValue(scopeOf(calls), walked.text ?? "", valueOf(element), element, ctx, false, over);
       }
       // `for (auto& p : clubs)`: `p` is an element of `clubs`, which `p.second.m()` reads through a map's key and value.
-      const over = rangeContainer(ctx);
-      const id = over && /\bauto\b/.test(specifierText(ctx.declSpecifierSeq())) && ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : null;
+      const id = over && ctx.declarator() ? declaredIdentifier(ctx.declarator()!) : null;
       if (id) scopeOf(calls).locals.set(id.text ?? "", { cls: false, key: "?", text: "auto", pointer: false, rangeOf: over! });
     } else if (calls && ctx instanceof NewExpression_Context) {
       newCall(ctx, calls, text, stream, scopeOf(calls));
@@ -451,17 +456,23 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       const head = macroHead(ctx)!;
       calls.push({ name: head.text ?? "", leafName: head.text ?? "", line: head.line, column: head.column });
       const args = ctx.children.find((c) => c instanceof MacroArgumentsContext);
-      if (args) macroArgumentCalls(args as MacroArgumentsContext, stream, calls);
+      if (args) macroArgumentCalls(args as MacroArgumentsContext, stream, calls, scopeOf(calls));
     } else if (calls && (ctx instanceof MacroStatementContext || ctx instanceof MacroBlockStatementContext)) {
       // `SECTION("x") { … }`, `QFETCH(bool, ok);`: the macro is called by its name, its arguments read off the tokens.
       const head = (ctx.children[0] as TerminalNode).symbol;
       calls.push({ name: head.text ?? "", leafName: head.text ?? "", line: head.line, column: head.column });
       const args = ctx.children[1];
-      if (args instanceof MacroArgumentsContext) macroArgumentCalls(args, stream, calls);
+      if (args instanceof MacroArgumentsContext) macroArgumentCalls(args, stream, calls, scopeOf(calls));
       if (ctx instanceof MacroBlockStatementContext) stack.push({ node: ctx.statement(), owner: into });
       continue;
     }
     for (let i = ctx.children.length - 1; i >= 0; i--) stack.push({ node: ctx.children[i]!, owner: into });
+  }
+  for (const scope of scopes.values()) {
+    for (const { call, head, at } of scope.receivers ?? []) {
+      const nearer = nearerReceiverAt(scope, head, at);
+      if (nearer) call.nearer = nearer;
+    }
   }
   // A free `operator+(const Club&, …)` the file defines is what `a + b` calls on a `Club a` that declares none.
   // An overload set is chosen by both operands: the one definition whose first parameter is the left class and whose
@@ -603,7 +614,7 @@ function declaredValues(ctx: DeclaratorContext | ParameterDeclarationContext | S
       for (const init of list.initDeclarator()) {
         const decl = init.declarator();
         const id = decl && declaredIdentifier(decl);
-        if (id) out.push([id.text ?? "", describe(specifierText(seq), decl, init.initializer()?.getText())]);
+        if (id) out.push([id.text ?? "", withInitializer(describe(specifierText(seq), decl, init.initializer()?.getText()), init.initializer())]);
       }
     } else if (!list && seq && !typedefs(ctx)) {
       const name = specifierName(seq);
@@ -611,6 +622,13 @@ function declaredValues(ctx: DeclaratorContext | ParameterDeclarationContext | S
     }
   }
   return out;
+}
+
+/** `declared`, with its initializer where an `auto` leaves the type to that. */
+function withInitializer(declared: Declared, init: ParseTree | null): Declared {
+  if (!init || !/\bauto\b/.test(declared.text)) return declared;
+  let text: string | undefined;
+  return { ...declared, init: () => (text ??= spacedText(init).replace(/^=\s*/, "").replaceAll("->", ".")) };
 }
 
 /** A declaration's type: `seq` its specifiers, `decl` the declarator (null when the name was read as a specifier), `init` its initializer's text. */
@@ -679,7 +697,7 @@ function valueOf(d: Declared): NamedValue {
  * the function or lambda it is a parameter of. A loop's element is seen in its body, an init capture after its initializer.
  * Counts one more declaration of the name in the function (`Scope.declared`), `as` what it states where it states a type.
  */
-function bindValue(scope: Scope, name: string, value: NamedValue, as: Declared | null, ctx: ParserRuleContext, kept = false): void {
+function bindValue(scope: Scope, name: string, value: NamedValue, as: Declared | null, ctx: ParserRuleContext, kept = false, over?: string | null): void {
   const param = ctx instanceof ParameterDeclarationContext;
   const seen = (scope.declared ??= new Map()).get(name);
   if (seen) seen.count++;
@@ -689,11 +707,16 @@ function bindValue(scope: Scope, name: string, value: NamedValue, as: Declared |
   const from = ctx instanceof ForRangeDeclarationContext && last instanceof IterationStatementContext ? last.statement().start!.tokenIndex
     : ctx instanceof InitCaptureContext ? ctx.stop!.tokenIndex + 1 : ctx.start!.tokenIndex;
   const values = (scope.values ??= new Map<string, BoundName[]>());
-  (values.get(name) ?? values.set(name, []).get(name)!).push({ value, from, to: last.stop.tokenIndex, ...(kept ? { kept: true as const } : {}) });
+  (values.get(name) ?? values.set(name, []).get(name)!).push({ value, as, from, to: last.stop.tokenIndex, ...(kept ? { kept: true as const } : {}), ...(last instanceof LambdaExpressionContext ? { ofLambda: true as const } : {}), ...(ctx instanceof InitCaptureContext && ownValue(ctx, name) ? { same: true as const } : {}), ...(over ? { over } : {}), ...(ctx instanceof ForRangeDeclarationContext ? { walks: true as const } : {}) });
 }
+
+/** Whether an init capture hands on the value of its own name: `[club = club]`, `[club = std::move(club)]`, `[club = &club]`. */
+const ownValue = (ctx: InitCaptureContext, name: string): boolean =>
+  /^(?:=|\(|\{)?(?:std::(?:move|ref|cref|forward<[^()]*>)\()?[&*]?([A-Za-z_]\w*)(?:(?:\.get|->shared_from_this)\(\))?[)}]*$/.exec(ctx.initializer().getText())?.[1] === name;
 
 /** Records a type name the function declares where it stands for a read-only value, a reference, a pointer or a type nobody states. */
 function bindAlias(scope: Scope, name: string, type: string): void {
+  (scope.aliasedTypes ??= new Map()).set(name, type);
   const held = cppAliasedValue(type.replace(/\btypedef\s+/, ""));
   if (held?.held !== "value" || held.readonly || namesAny(scope.aliases, type)) (scope.aliases ??= new Set()).add(name);
 }
@@ -709,6 +732,44 @@ function boundAt(scope: Scope, name: string, at: number): BoundName | null {
   const to = Math.min(...seen.map((b) => b.to));
   const both = (a: string | null, b: string | null): string | null => (a === b ? a : a === null || b === null ? null : "l");
   return seen.filter((b) => b.to === to).reduce((a, b) => ({ ...a, value: { itself: both(a.value.itself, b.value.itself), reached: both(a.value.reached, b.value.reached) } }));
+}
+
+/** A member reached through plain names: `league.clubs`. */
+const MEMBER_PATH = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/;
+
+/**
+ * What the declaration nearest to token `at` states of the receiver `name`, where the function declares the name more than once
+ * or a lambda's own name hides a field of its class: the class it spells, the container it is an element of, `{}` for one nobody
+ * states (`[](auto& club) { … }`). Null where no other declaration could be taken for it.
+ */
+function nearerReceiverAt(scope: Scope, name: string, at: number): NearerReceiver | null {
+  const all = scope.values?.get(name) ?? [];
+  // `[club = std::move(club)]` holds the outer value: the declaration around the lambda states it.
+  const seen = all.filter((b) => b.from <= at && at <= b.to && !b.same);
+  if (seen.length === 0) return null;
+  const to = Math.min(...seen.map((b) => b.to));
+  const [nearest, ...twins] = seen.filter((b) => b.to === to);
+  const hidesField = nearest!.ofLambda && !!scope.owner && scope.fields().get(scope.owner)?.has(name);
+  if (!hidesField && (nearest!.ofLambda ? all.length === 1 : seen.length === 1 + twins.length)) return null;
+  // Two declarations of one block (an `#if` and its `#else`) state a type only where they agree.
+  if (twins.some((b) => b.as?.text !== nearest!.as?.text || b.as?.init)) return {};
+  if (nearest!.over) return nearerReceiverAt(scope, nearest!.over, at) ? {} : { from: nearest!.over, element: true };
+  const text = nearest!.as?.text.trim() ?? "";
+  const spelled = SMART_POINTER.exec(text)?.[1] ?? text;
+  const type = classPath(scope.aliasedTypes?.get(typePath(spelled) ?? "") ?? spelled);
+  if (type || !nearest!.as?.init) return type ? { type } : {};
+  // `auto club = league.top();`, `auto* club = new Club();`: what the initializer states, unless a nearer binding holds its first name.
+  const written = nearest!.as.init();
+  const stated = nearest!.walks && MEMBER_PATH.test(written) ? { from: written } : initializerStated(written);
+  if (!stated || "type" in stated) return stated && !nearest!.walks ? stated : {};
+  const first = /^\w+/.exec(stated.from)?.[0];
+  if (first && first !== "this" && nearerReceiverAt(scope, first, nearest!.from)) return {};
+  return { from: stated.from, ...(nearest!.walks ? { element: true as const } : {}) };
+}
+
+/** Notes a call on a plain name (`club.sign(`), whose first token is `at`, for `nearerReceiverAt` once every declaration of the function is read. */
+function noteReceiver(scope: Scope, call: PatternCallName, head: string, at: number): void {
+  if (!call.receiverType && !call.receiverCut && call.name.startsWith(`${head}.`)) (scope.receivers ??= []).push({ call, head, at });
 }
 
 /**
@@ -962,11 +1023,20 @@ function withoutTemplateTypes(d: Declared, templates: string[] | undefined): Dec
 }
 
 /** The class a type spelled by a name stands for, its last name (`const league::Club&` → `Club`); null when it is no plain name. */
-function valueTypeName(seq: string): string | null {
+const valueTypeName = (seq: string): string | null => typePath(seq)?.split("::").at(-1)!.trim() ?? null;
+
+/** The class a receiver's type names, with the namespaces it is written through (`league::Club`); null for a primitive or a type of the standard library. */
+function classPath(type: string): string | null {
+  const path = typePath(type, /^std\s*::/)?.replace(/\s+/g, "");
+  return path && !NOT_A_CLASS.test(path.split("::").at(-1)!) ? path : null;
+}
+
+/** A type spelled by a name, without its qualifiers and template arguments; null when it is no plain name, or one of `library`. */
+function typePath(seq: string, library = /^(?:std|boost|absl)\s*::/): string | null {
   const words = stripTypeArguments(seq.replace(/\b(?:const|volatile|static|register|mutable|constexpr)\b/g, " ").replace(/&/g, " ")).trim();
   // A library's container or string is no project class, whatever a project class of the same last name declares.
-  if (!/^[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(words) || /^(?:std|boost|absl)\s*::/.test(words)) return null;
-  return words.split("::").at(-1)!.trim();
+  if (!/^[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(words) || library.test(words)) return null;
+  return words;
 }
 
 /** The specifiers' text, the last `drop` of them left off, words kept apart (`unique_ptr<const Club>`). */
@@ -1034,10 +1104,18 @@ function slotNamed(args: MacroArgumentsContext, stream: readonly Token[]): Token
   return at >= 0 && tokens[at + 1]?.type === CPP14Lexer.LeftParen && tokens.slice(0, at).every((t) => t.type === CPP14Lexer.LeftParen) ? tokens[at]! : null;
 }
 
+const MEMBER_ACCESS: ReadonlySet<number> = new Set([CPP14Lexer.Dot, CPP14Lexer.Arrow, CPP14Lexer.Doublecolon]);
 /** The calls in a macro's arguments, read off their tokens. */
-function macroArgumentCalls(args: MacroArgumentsContext, stream: readonly Token[], calls: PatternCallName[]): void {
+function macroArgumentCalls(args: MacroArgumentsContext, stream: readonly Token[], calls: PatternCallName[], scope: Scope): void {
   if (!args.start || !args.stop) return;
-  tokenCalls(stream.slice(args.start.tokenIndex, args.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL), CPP_TOKENS, calls);
+  const tokens = stream.slice(args.start.tokenIndex, args.stop.tokenIndex + 1).filter((t) => t.channel === Token.DEFAULT_CHANNEL);
+  const before = calls.length;
+  tokenCalls(tokens, CPP_TOKENS, calls);
+  for (const call of calls.slice(before)) {
+    const at = tokens.findIndex((t) => t.line === call.line && t.column === call.column);
+    // `kit.club.sign(` is named `club.sign`, a member's own call.
+    if (at > 0 && !MEMBER_ACCESS.has(tokens[at - 1]!.type)) noteReceiver(scope, call, tokens[at]!.text ?? "", tokens[at]!.tokenIndex);
+  }
 }
 
 /**
@@ -1296,6 +1374,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
       const object = named && objectValue();
       if (named) calls.push(withArguments(object ? { ...named, objectValue: object } : named, argumentsOf(link.expressionList(), stream, scope, calleeTemplateArgs(first, text), deref, builtin, pointee)));
+      if (named && scope && steps.length === 2 && steps[0]!.kind === "id" && !typed) noteReceiver(scope, calls.at(-1)!, steps[0]!.name, start.tokenIndex);
       if (accesses === 0) moved = first.getText() === "std::move" ? /^std::move\(([A-Za-z_]\w*)\)$/.exec(link.getText())?.[1] ?? null : null;
       steps.push(callStep(steps));
     } else if (type === CPP14Lexer.Dot || type === CPP14Lexer.Arrow) {

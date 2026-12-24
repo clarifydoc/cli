@@ -4,7 +4,10 @@
  * pattern reading would have given it. The parser decides WHAT is a call; this decides only its name.
  */
 
+import type { Node } from "web-tree-sitter";
 import type { CallInfo } from "../../../types/analysis.js";
+import type { NearerReceiver } from "../../../types/language-plugin.js";
+import { nearerBinder, receiverHead, type BinderRules } from "../../shared/nearer-binder.js";
 import { callRecorder, type ReceiverFacts } from "./regex-base.js";
 
 /** One step of a callee expression, left to right. */
@@ -146,4 +149,11 @@ export function recordPatternCalls(
     });
   }
   return calls;
+}
+
+/** What the nearest binding of the name a call's receiver starts with states by `rules`, where it is not the function's only one (`PatternCallName.nearer`). */
+export function patternNearerReceiver(site: Node, call: PatternCallName, rules: BinderRules<NearerReceiver>): NearerReceiver | null {
+  if (call.selfMember || call.receiverCut || call.receiverType || call.receiverQualifier) return null;
+  const head = call.name.includes(".") ? receiverHead(call.name) : null;
+  return head && /^[a-z_]/.test(head) ? nearerBinder(site, head, rules) : null;
 }

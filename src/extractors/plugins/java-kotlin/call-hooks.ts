@@ -8,6 +8,7 @@ import { containerLookup, expressionFact } from "./di-expressions.js";
 import { javaHandedArguments } from "./element-types.js";
 import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult } from "./jdk-types.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
+import { jvmNearerReceiver } from "./nearer-binding.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
 import { javaArgKinds, javaOverloadTypeKey, javaRefusesArgument, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
 
@@ -245,6 +246,8 @@ export const javaCallHooks: CallExtractionHooks = {
   resolveCallName: resolveJvmCallName,
   qualifiedRootCandidates: capitalizedRoot,
   receiverTypeOf: javaReceiverType,
+  // The nearest binding of a receiver's name types it, never one further out (nearer-binding.ts).
+  nearerReceiver: jvmNearerReceiver("java"),
   argCountOf: javaArgCount,
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: javaArgKinds,
@@ -367,6 +370,7 @@ export const kotlinCallHooks: CallExtractionHooks = {
   resolveCallName: resolveJvmCallName,
   qualifiedRootCandidates: capitalizedRoot,
   receiverTypeOf: kotlinReceiverType,
+  nearerReceiver: jvmNearerReceiver("kotlin"),
   argCountOf: kotlinArgCount,
   argKindsOf: kotlinArgKinds,
   overloadTypeKey: kotlinOverloadTypeKey,

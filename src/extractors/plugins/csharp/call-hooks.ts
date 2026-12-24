@@ -3,6 +3,7 @@ import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { csharpReceiverTypeOf } from "./local-types.js";
+import { csharpNearerReceiver } from "./nearer-binding.js";
 import { csharpArgOriginsOf } from "./arg-origins.js";
 import { csharpHandedArguments } from "./element-types.js";
 import { csharpArgKinds, csharpOverloadTypeKey, csharpRefusesArgument } from "./arg-kinds.js";
@@ -83,6 +84,8 @@ export const csharpCallHooks: CallExtractionHooks = {
 
   // `sp.GetRequiredService<IPricing>().Quote(o)` → receiver typed IPricing.
   receiverTypeOf: csharpReceiverTypeOf,
+  // The nearest binding of a receiver's name types it, never one further out (nearer-binding.ts).
+  nearerReceiver: csharpNearerReceiver,
   argCountOf: csharpArgCount,
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: csharpArgKinds,

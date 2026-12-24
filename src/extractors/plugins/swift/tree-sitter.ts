@@ -11,6 +11,7 @@ import { argKind, closureKind, nameScope, recordBindings, settleArgKinds, type N
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
 import type { CallInfo, ValueFlowFact } from "../../../types/analysis.js";
 import { idStep } from "../shared/callee-names.js";
+import { swiftNearerReceiver } from "./nearer-binding.js";
 import { respellSwift } from "./respell.js";
 
 /** Names, in the facts of closures, the row each call is folded into, now that the calls are recorded. */
@@ -65,6 +66,16 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
   const topLevel: PatternCallName[] = [];
   const file = fileScopeOf(root, text);
   const callRefs: CallRefs = new Map();
+  const firstLines = new Map<PatternCallName[], Map<string, number>>();
+  /** Adds a call to its owner's; returns the line of the owner's first call of that name and binding. */
+  const keep = (owner: PatternCallName[], named: PatternCallName): number => {
+    owner.push(named);
+    let lines = firstLines.get(owner);
+    if (!lines) firstLines.set(owner, (lines = new Map()));
+    const key = `${named.name}\0${named.nearer ? JSON.stringify(named.nearer) : ""}`;
+    if (!lines.has(key)) lines.set(key, named.line);
+    return lines.get(key)!;
+  };
   const typeNodes = new Map<TypeScope, TSNode>();
   const fileNames = nameScope(root, null);
   const stack: Array<{ node: TSNode; calls: PatternCallName[] | null; cls: TypeScope | null; scope: NameScope }> = [{ node: root, calls: topLevel, cls: null, scope: fileNames }];
@@ -100,13 +111,14 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     } else if (type === "call_expression" && owner) {
       const named = callName(node, text) ?? subscriptCall(node);
       if (named) {
-        owner.push(named);
-        // One call is kept per name and function, at its first line: a later call of the name states its facts there.
-        callRefs.set(node.id, { name: named.name, line: owner.find((c) => c.name === named.name)?.line ?? named.line, at: { line: named.line, column: named.column } });
+        const nearer = swiftNearerReceiver(node, named);
+        if (nearer) named.nearer = nearer;
+        // One call is kept per name and binding in a function, at its first line: a later call of the name states its facts there.
+        callRefs.set(node.id, { name: named.name, line: keep(owner, named), at: { line: named.line, column: named.column } });
       }
     } else if (type === "constructor_expression" && owner) {
       const named = constructorName(node);
-      if (named) owner.push(named);
+      if (named) keep(owner, named);
     } else recordBindings(node, scope);
     for (let i = node.namedChildCount - 1; i >= 0; i--) stack.push({ node: node.namedChild(i)!, calls, cls, scope });
   }

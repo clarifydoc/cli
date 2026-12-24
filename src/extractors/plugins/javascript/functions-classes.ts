@@ -1216,7 +1216,7 @@ function literalElementType(value: Node): string | null {
  * `this.clubs`, `this.repo.clubs`, `repo.clubs`: a member read off `this` or a name, spelled as the linker's receiver
  * chains are. Null for anything with a call, an index or an optional step in it.
  */
-function memberChainText(node: Node): string | null {
+export function memberChainText(node: Node): string | null {
   const parts: string[] = [];
   let cur: Node | null = node;
   while (cur?.type === "member_expression") {
