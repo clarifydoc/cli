@@ -1851,6 +1851,13 @@ export interface LanguagePluginManifest {
    */
   resolveImport?(importingFile: string, source: string, specifier: string | undefined, ctx: ImportResolveContext): string | null;
   /**
+   * The modules a file declares below itself, name → file (Rust `mod contract;` in `home.rs` is `home/contract.rs`):
+   * in that file the bare name is that module, never a namesake beside it or in a neighbour's folder. A name whose
+   * file is not among `files` is left out. For a language that declares its modules in source; where a folder merely
+   * shares a file's name (Lua, Ruby, TypeScript) nothing says so. Leaf code.
+   */
+  childModules?(importingFile: string, imports: readonly ImportInfo[], files: ReadonlySet<string>): ReadonlyMap<string, string>;
+  /**
    * The language's imports name a declared module, not a path (Elixir `alias League.Clubs.MatchReport`): `resolveImport`
    * answers by declaration, and where a caller reads an import by the generic path rules alone they keep their
    * path and name readings, which a path-spelling language's own rules switch off.

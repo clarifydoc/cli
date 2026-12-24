@@ -69,7 +69,130 @@ describe("resolveTarget — bare-name proximity", () => {
   });
 });
 
+describe("resolveTarget — one answer per importing file, whichever file asks first", () => {
+  const files = (...paths: string[]) => paths.map((filePath) => ({ filePath })) as any[];
+  /** Each `[importer, import, target]` asked in this order and in the reverse one, on a fresh map each time. */
+  const inBothOrders = (paths: string[], asked: [string, string, string | null][]) => {
+    for (const order of [asked, [...asked].reverse()]) {
+      const map = buildFilePathMap(files(...paths));
+      expect(order.map(([from, source]) => [from, source, resolveTarget(source, from, map)])).toEqual(order);
+    }
+  };
+
+  it("gives two neighbours each the module of its own folder", () => {
+    inBothOrders(["desk/home.lua", "desk/away.lua", "desk/home/contract.lua", "desk/away/contract.lua"], [
+      ["desk/home.lua", "contract", "desk/home/contract.lua"],
+      ["desk/away.lua", "contract", "desk/away/contract.lua"],
+    ]);
+  });
+
+  it.each([".ts", ".lua", ".hs", ".pas", ".pm", ".rb"])("takes the file beside the importer before one in a folder named after it (%s)", (ext) => {
+    const at = (path: string) => `src/${path}${ext}`;
+    inBothOrders([at("match/kit"), at("kit"), at("match"), at("Match"), at("away")], [
+      [at("match"), "kit", at("kit")],
+      [at("Match"), "kit", at("kit")],
+      [at("away"), "kit", at("kit")],
+    ]);
+  });
+
+  it("gives the importer itself for an import of its own name, its neighbours the first file of it", () => {
+    inBothOrders(["bay/barrier.cc", "bay/barrier.h", "bay/garage.cc"], [
+      ["bay/barrier.h", "barrier", "bay/barrier.h"],
+      ["bay/garage.cc", "barrier", "bay/barrier.cc"],
+    ]);
+  });
+
+  it("takes the file beside the importer, not one in a folder that starts with the same letters", () => {
+    inBothOrders(["desk/super/kickoff.rb", "desk/kickoff.rb", "desk/supporter.rb", "desk/league.rb"], [
+      ["desk/supporter.rb", "kickoff", "desk/kickoff.rb"],
+      ["desk/league.rb", "kickoff", "desk/kickoff.rb"],
+    ]);
+  });
+
+  it("answers alike for neighbours with no folder of their own", () => {
+    inBothOrders(["desk/away/contract.rs", "desk/home/contract.rs"], [
+      ["desk/hotel.rs", "contract", "desk/away/contract.rs"],
+      ["desk/ball.rs", "contract", "desk/away/contract.rs"],
+    ]);
+  });
+
+  it("takes the folders a dotted import spells, not the importer's own", () => {
+    inBothOrders(["league/cup/rules.ex", "league/kick-off/rules.ex", "league/match/rules.ex", "league/rules.ex"], [
+      ["league/match.ex", "League.Cup.Rules", "league/cup/rules.ex"],
+      ["league/cup.ex", "League.KickOff.Rules", "league/kick-off/rules.ex"],
+      ["league/match.ex", "League.Match.Rules", "league/match/rules.ex"],
+      ["league/cup.ex", "League.Match.Rules", "league/match/rules.ex"],
+      ["league/match.ex", "League.Rules", "league/rules.ex"],
+    ]);
+    inBothOrders(["league/match/transfer.ex", "league/transfer/transfer.ex"], [
+      ["league/match.ex", "League.Transfer", "league/transfer/transfer.ex"],
+      ["league/cup.ex", "League.Transfer", "league/transfer/transfer.ex"],
+    ]);
+  });
+
+  it.each([".ex", ".cs", ".kt", ".hs", ".swift", ".scala"])("takes the file whose folders a dotted import spells before a nearer one that spells none (%s)", (ext) => {
+    const at = (path: string) => `league/${path}${ext}`;
+    inBothOrders([at("rules"), at("domain/cup/rules"), at("match"), at("away")], [
+      [at("match"), "League.Cup.Rules", at("domain/cup/rules")],
+      [at("rules"), "League.Cup.Rules", at("domain/cup/rules")],
+      [at("away"), "League.Rules", at("rules")],
+    ]);
+  });
+
+  it("answers by the importer's extension where two languages share a directory", () => {
+    inBothOrders(["desk/kit/Badge.qml", "desk/page.html", "desk/Page.qml"], [
+      ["desk/page.html", "kit/Badge.qml", null],
+      ["desk/Page.qml", "kit/Badge.qml", "desk/kit/Badge.qml"],
+    ]);
+  });
+
+  it("keeps one answer per directory for a relative import, an exact path and a barrel", () => {
+    inBothOrders(["desk/home.ts", "desk/away.ts", "desk/contract.ts", "desk/home/contract.ts", "desk/away/contract.ts", "desk/kit/index.ts"], [
+      ["desk/home.ts", "./contract", "desk/contract.ts"],
+      ["desk/away.ts", "./contract", "desk/contract.ts"],
+      ["desk/home.ts", "desk/contract", "desk/contract.ts"],
+      ["desk/away.ts", "desk/contract", "desk/contract.ts"],
+      ["desk/home.ts", "./kit", "desk/kit/index.ts"],
+      ["desk/away.ts", "./kit", "desk/kit/index.ts"],
+    ]);
+  });
+});
+
+describe("resolveTarget — a module the importer declares below itself", () => {
+  const loads = (source: string, ...specifiers: string[]) => ({ source, specifiers, isDefault: false, isNamespace: false, isType: false });
+  const files = (declared: Record<string, ReturnType<typeof loads>[]>, ...paths: string[]) =>
+    [...Object.keys(declared), ...paths].map((filePath) => ({ filePath, language: "rust", imports: declared[filePath] ?? [] })) as any[];
+
+  it("is the file of its own folder, before the one beside it", () => {
+    const map = buildFilePathMap(files({ "desk/home.rs": [loads("self", "contract")], "desk/away.rs": [loads("self", "contract")] },
+      "desk/contract.rs", "desk/away/contract/mod.rs", "desk/home/a/contract.rs", "desk/home/contract.rs"));
+    expect(resolveTarget("contract", "desk/home.rs", map)).toBe("desk/home/contract.rs");
+    expect(resolveTarget("contract", "desk/away.rs", map)).toBe("desk/away/contract/mod.rs");
+  });
+
+  it("is not the file of the importer's folder when the importer only sees the name through its parent", () => {
+    const map = buildFilePathMap(files({ "desk/home.rs": [loads("super"), loads("./home/contract.rs", "home_contract")] }, "desk/home/contract.rs", "desk/contract.rs"));
+    expect(resolveTarget("contract", "desk/home.rs", map)).toBe("desk/contract.rs");
+    expect(resolveTarget("home_contract", "desk/home.rs", map)).toBe("desk/home/contract.rs");
+  });
+
+  it("is beside a crate root, never a namesake of a folder", () => {
+    const map = buildFilePathMap(files({ "src/lib.rs": [loads("self", "contract")], "src/bin/kit.rs": [loads("self", "badge")] },
+      "src/away/contract.rs", "src/contract/mod.rs", "src/bin/badge.rs", "src/badge.rs"));
+    expect(resolveTarget("contract", "src/lib.rs", map)).toBe("src/contract/mod.rs");
+    expect(resolveTarget("badge", "src/bin/kit.rs", map)).toBe("src/bin/badge.rs");
+  });
+});
+
 describe("resolveTarget — project scope beats path affinity", () => {
+  it("gives each file its own sub-project's namesake where two sub-projects share a directory", () => {
+    const analyses = [["app/match.pas", "home"], ["app/cup.pas", "away"], ["lib/kit.pas", "home"], ["old/kit.pas", "away"]]
+      .map(([filePath, projectId]) => ({ filePath, projectId })) as any[];
+    const map = buildFilePathMap(analyses);
+    expect(resolveTarget("kit", "app/match.pas", map)).toBe("lib/kit.pas");
+    expect(resolveTarget("kit", "app/cup.pas", map)).toBe("old/kit.pas");
+  });
+
   it("prefers the importer's own sub-project even when another candidate is textually closer", () => {
     const analyses = [
       { filePath: "solution/apps/mailer/main.dpr", projectId: "solution/apps/mailer" },

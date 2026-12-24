@@ -553,6 +553,9 @@ const DECLARED_PACKAGE_LANGUAGES: ReadonlySet<string> = new Set(
   ALL_MANIFESTS.filter((m) => m.importsDeclaredPackages).map((m) => m.language),
 );
 
+/** Language → the modules a file declares below itself (`LanguagePluginManifest.childModules`). */
+const CHILD_MODULES_BY_LANGUAGE = new Map(ALL_MANIFESTS.flatMap((m) => (m.childModules ? [[m.language, m.childModules] as const] : [])));
+
 /** Languages that describe an API rather than implement it (see `LanguagePluginManifest.apiContract`). */
 const API_CONTRACT_LANGUAGES: ReadonlySet<string> = new Set(
   ALL_MANIFESTS.filter((m) => m.apiContract).map((m) => m.language),
@@ -891,7 +894,7 @@ export const EXTERNAL_NAMESPACE_ROOT_RE: RegExp = (() => {
 // Push the aggregates into link-scoring (it cannot import the registry: it is
 // imported by plugin code, and metas are imported by the registry — a static
 // import here would close an ESM cycle and TDZ plugin classes).
-registerLinkScoringData(ALL_EXTERNAL_MODULE_PREFIXES, STRIP_SOURCE_EXTENSION_RE, PARTIAL_PREFIX_BY_LANGUAGE, PLATFORM_SUFFIXES_BY_LANGUAGE, isStandardImport, DECLARED_PACKAGE_LANGUAGES, hasOwnImportRules);
+registerLinkScoringData(ALL_EXTERNAL_MODULE_PREFIXES, STRIP_SOURCE_EXTENSION_RE, PARTIAL_PREFIX_BY_LANGUAGE, PLATFORM_SUFFIXES_BY_LANGUAGE, isStandardImport, DECLARED_PACKAGE_LANGUAGES, hasOwnImportRules, CHILD_MODULES_BY_LANGUAGE);
 
 // ─── Framework detection rules ───────────────────────────────────────────
 

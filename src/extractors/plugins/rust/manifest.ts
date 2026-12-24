@@ -2,7 +2,7 @@ import { rustServiceConfig } from "./service-config.js";
 import { rustCollectionElement, rustFunctionTypeParameters } from "./collection-element.js";
 import { rustMigrationFiles } from "./migration-files.js";
 import { rustProjectCommands } from "./project-commands.js";
-import { resolveRustImport, rustImportConfinement, rustImportedItemName } from "./module-resolver.js";
+import { resolveRustImport, rustChildModules, rustImportConfinement, rustImportedItemName } from "./module-resolver.js";
 import { seesRestrictedRustMember } from "./module-privacy.js";
 import { rustTestCommand } from "./test-command.js";
 import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
@@ -27,6 +27,7 @@ export const rustManifest: LanguagePluginManifest = {
   migrationFiles: rustMigrationFiles,
   serviceConfig: rustServiceConfig,
   resolveImport: resolveRustImport,
+  childModules: rustChildModules,
   importConfinement: rustImportConfinement,
   importedTypesShadow: true,
   importedItemName: rustImportedItemName,

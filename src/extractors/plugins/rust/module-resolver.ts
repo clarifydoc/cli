@@ -1,3 +1,5 @@
+import { posix } from "path";
+import type { ImportInfo } from "../../../types/analysis.js";
 import type { ImportResolveContext } from "../../../types/language-plugin.js";
 
 /**
@@ -183,7 +185,7 @@ const lastSegment = (dir: string): string => dir.slice(dir.lastIndexOf("/") + 1)
  * (a `src/tests/` module folder): `tests/<x>.rs` is a crate of its own whose `mod support;` and
  * `use crate::support::auth` name `tests/support/...`, never another crate's file.
  */
-export function crateSrcOf(file: string, ctx: ImportResolveContext): string | null {
+export function crateSrcOf(file: string, ctx: Pick<ImportResolveContext, "files">): string | null {
   let dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
   let target: string | undefined;
   for (;;) {
@@ -195,7 +197,7 @@ export function crateSrcOf(file: string, ctx: ImportResolveContext): string | nu
 }
 
 /** The directory a file's own child modules live in: `a/b.rs` → `a/b`, `a/mod.rs` / `lib.rs` → `a`. */
-export function selfDirOf(file: string, ctx: ImportResolveContext): string {
+export function selfDirOf(file: string, ctx: Pick<ImportResolveContext, "files">): string {
   const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
   const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.rs$/, "");
   // A crate root under `tests/` (`tests/kit.rs`): its child modules sit beside it, as a `main.rs`'s do.
@@ -263,10 +265,30 @@ function moduleFile(dir: string, path: string[], ctx: ImportResolveContext, belo
 }
 
 /** `a/b.rs` or `a/b/mod.rs` under `dir`, exactly — no fallback to a parent module. */
-export function exactModuleFile(dir: string, path: string[], ctx: ImportResolveContext): string | null {
+export function exactModuleFile(dir: string, path: string[], ctx: Pick<ImportResolveContext, "files">): string | null {
   const rel = path.join("/");
   for (const f of [`${rel}.rs`, `${rel}/mod.rs`]) if (ctx.files.has(join(dir, f))) return join(dir, f);
   return null;
+}
+
+/**
+ * The modules a file declares with `mod x;`, name → file: below the file (`home.rs` → `home/x.rs`), else beside it,
+ * where a crate root of any name (`src/bin/kit.rs`) and a file loaded by `#[path]` hold theirs. `#[path = "…"] mod x;`
+ * names the file itself.
+ */
+export function rustChildModules(importingFile: string, imports: readonly ImportInfo[], files: ReadonlySet<string>): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  const ctx = { files };
+  const beside = importingFile.includes("/") ? importingFile.slice(0, importingFile.lastIndexOf("/")) : "";
+  for (const imp of imports) {
+    const loaded = imp.source.startsWith("./") || imp.source.startsWith("../") ? posix.normalize(join(beside, imp.source)) : null;
+    if (!loaded && imp.source !== "self") continue;
+    for (const name of imp.specifiers) {
+      const file = loaded ? (files.has(loaded) ? loaded : null) : exactModuleFile(selfDirOf(importingFile, ctx), [name], ctx) ?? exactModuleFile(beside, [name], ctx);
+      if (file && file !== importingFile && !out.has(name)) out.set(name, file);
+    }
+  }
+  return out;
 }
 
 /** Re-exports followed from one module to the next (`pub use a::x` → `pub use b::x` …). */

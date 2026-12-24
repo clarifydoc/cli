@@ -1,4 +1,5 @@
 import type { FileAnalysis, LinkInfo, LinkProximity, Confidence } from "../../types/analysis.js";
+import type { LanguagePluginManifest } from "../../types/language-plugin.js";
 import { posix } from "path";
 import { pickByPathAffinity, extensionFamily, isFragmentExtension, relativeModulePath } from "../plugins/shared/path-utils.js";
 import { bestConfidence } from "./confidence.js";
@@ -27,6 +28,10 @@ let declaredPackageLanguages: ReadonlySet<string> = new Set();
  */
 let ownModuleRules: (importingFile: string) => boolean = () => false;
 
+type ChildModules = NonNullable<LanguagePluginManifest["childModules"]>;
+/** Language → the modules a file declares below itself, with their files (`LanguagePluginManifest.childModules`). */
+let childModulesByLanguage: ReadonlyMap<string, ChildModules> = new Map();
+
 /** Called once by the registry after aggregating every plugin's data. */
 export function registerLinkScoringData(
   prefixes: readonly string[],
@@ -36,7 +41,9 @@ export function registerLinkScoringData(
   standardImport?: (importingFile: string, source: string, hasFile: (path: string) => boolean) => boolean,
   declaredPackages: ReadonlySet<string> = new Set(),
   ownImportRules?: (importingFile: string) => boolean,
+  childModules: ReadonlyMap<string, ChildModules> = new Map(),
 ): void {
+  childModulesByLanguage = childModules;
   declaredPackageLanguages = declaredPackages;
   if (ownImportRules) ownModuleRules = ownImportRules;
   if (standardImport) standardImportRule = standardImport;
@@ -295,6 +302,9 @@ const projectOfCache = new WeakMap<Map<string, string>, Map<string, string>>();
  */
 const declaredMembersCache = new WeakMap<Map<string, string>, Map<string, string[]>>();
 
+/** Per filePathMap: file → the modules it declares below itself, name → file (`childModules`). */
+const childModulesCache = new WeakMap<Map<string, string>, Map<string, ReadonlyMap<string, string>>>();
+
 /** The one file that declares the package and the member `source` names; undefined when none or several do. */
 function declaredPackageTarget(source: string, sourceFile: string, filePathMap: Map<string, string>): string | undefined {
   const index = declaredMembersCache.get(filePathMap);
@@ -315,6 +325,9 @@ export function buildFilePathMap(analyses: FileAnalysis[]): Map<string, string> 
   const projectOf = new Map<string, string>();
   const declared = new Map<string, string[]>();
   declaredMembersCache.set(map, declared);
+  const children = new Map<string, ReadonlyMap<string, string>>();
+  childModulesCache.set(map, children);
+  let paths: Set<string> | undefined;
   for (const a of analyses) {
     if (a.packageName && declaredPackageLanguages.has(a.language)) {
       const family = extensionFamily(a.filePath) ?? "";
@@ -328,6 +341,8 @@ export function buildFilePathMap(analyses: FileAnalysis[]): Map<string, string> 
         else declared.set(key, [a.filePath]);
       }
     }
+    const childModules = childModulesByLanguage.get(a.language)?.(a.filePath, a.imports ?? [], (paths ??= new Set(analyses.map((x) => x.filePath))));
+    if (childModules?.size) children.set(a.filePath, childModules);
     if (a.projectId) projectOf.set(a.filePath, a.projectId);
     map.set(a.filePath, a.filePath);
     const base = a.filePath.replace(requireRegistered(stripSourceExtensionReSlot), "");
@@ -369,14 +384,29 @@ export function buildFilePathMap(analyses: FileAnalysis[]): Map<string, string> 
   return map;
 }
 
+/** The importing file of one resolution, and what `nearestCandidate` reads and reports. */
+interface Importer {
+  file: string;
+  /** The segments of a dotted import (`folderKey`): the folders it spells. Absent for an import of one name. */
+  spelled?: ReadonlySet<string>;
+  /** The import ends with the file's own name: the file may be a candidate for its own import. */
+  mayNameItself: boolean;
+  /** Set when the file's own name, not only its directory, had a say in the answer. */
+  nameDecided: boolean;
+}
+
+/** In `resolveCache` under a directory's key: the answer differs between that directory's files, look under the file. */
+const PER_FILE = Symbol("per file");
+
 /**
  * Memoized resolutions per filePathMap. Resolution is a pure function of
- * (importSource, importer's directory, map contents) and the map is never
+ * (importSource, importer's directory, extension and sub-project, map contents) — and of
+ * the importer's name where `nearestCandidate` had to ask for it — and the map is never
  * mutated after buildFilePathMap, so results can be cached for the map's
  * lifetime. The same import string ("react", "./utils") recurs across many
  * files and call sites — caching avoids re-running the fallback chain.
  */
-const resolveCache = new WeakMap<Map<string, string>, Map<string, string | null>>();
+const resolveCache = new WeakMap<Map<string, string>, Map<string, string | null | typeof PER_FILE>>();
 
 /**
  * Resolve an import source to an actual file path.
@@ -391,6 +421,9 @@ const resolveCache = new WeakMap<Map<string, string>, Map<string, string | null>
  * External packages (prefixes contributed by plugin metas through the registry) resolve to null.
  */
 export function resolveTarget(importSource: string, sourceFile: string, filePathMap: Map<string, string>): string | null {
+  // A module the file declares below itself is a fact of that file alone, whatever else bears the name.
+  const child = childModulesCache.get(filePathMap)?.get(sourceFile)?.get(importSource);
+  if (child !== undefined && !isExternalPackage(importSource)) return child;
   let cache = resolveCache.get(filePathMap);
   if (!cache) {
     cache = new Map();
@@ -398,17 +431,28 @@ export function resolveTarget(importSource: string, sourceFile: string, filePath
   }
   // Relative imports resolve against the importer's directory, and bare-name
   // (basename) matches pick by path affinity to the importer and keep to its
-  // language family — the cache key must always carry the directory and family.
-  const cacheKey = `${posix.dirname(sourceFile)}\u0000${extensionFamily(sourceFile) ?? ""}\u0000${ownModuleRules(sourceFile) ? "own" : ""}\u0000${importSource}`;
-  const cached = cache.get(cacheKey);
-  if (cached !== undefined) return cached;
+  // language family — the key always carries the directory, the extension (which names the family) and
+  // the sub-project (two can share a directory, and each file reads its own first).
+  const rest = `\u0000${projectOfCache.get(filePathMap)?.get(sourceFile) ?? ""}\u0000${ownModuleRules(sourceFile) ? "own" : ""}\u0000${importSource}`;
+  // No directory key equals this one: a leading NUL is no path.
+  const fileKey = `\u0000${sourceFile}${rest}`;
+  const mayNameItself = folderKey(importSource).endsWith(folderKey(stemOf(sourceFile)));
+  const sharedKey = mayNameItself ? fileKey : `${posix.dirname(sourceFile)}\u0000${posix.extname(sourceFile)}${rest}`;
+  let cached = cache.get(sharedKey);
+  if (cached === PER_FILE) cached = cache.get(fileKey);
+  if (cached !== undefined && cached !== PER_FILE) return cached;
 
-  const result = resolveTargetUncached(importSource, sourceFile, filePathMap);
-  cache.set(cacheKey, result);
+  const importer: Importer = { file: sourceFile, mayNameItself, nameDecided: false };
+  const result = resolveTargetUncached(importSource, importer, filePathMap);
+  if (importer.nameDecided) {
+    cache.set(sharedKey, PER_FILE);
+    cache.set(fileKey, result);
+  } else cache.set(sharedKey, result);
   return result;
 }
 
-function resolveTargetUncached(importSource: string, sourceFile: string, filePathMap: Map<string, string>): string | null {
+function resolveTargetUncached(importSource: string, importer: Importer, filePathMap: Map<string, string>): string | null {
+  const sourceFile = importer.file;
   // 1. Relative imports (JS/TS/Python relative)
   if (importSource.startsWith(".")) {
     // A discovered file whose basename starts with `.` (`.bashrc`): match as written
@@ -421,7 +465,7 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
     }
     const sourceDir = posix.dirname(sourceFile);
     const resolved = posix.normalize(posix.join(sourceDir, relativeModulePath(importSource)));
-    const match = tryMatch(resolved, filePathMap, sourceFile);
+    const match = tryMatch(resolved, filePathMap, importer);
     if (match) return match;
     return null;
   }
@@ -465,7 +509,7 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
   }
 
   // 3. Bare unit name: "UserModel" → try matching against file basenames
-  const bareMatch = tryMatch(importSource, filePathMap, sourceFile);
+  const bareMatch = tryMatch(importSource, filePathMap, importer);
   if (bareMatch) return bareMatch;
 
   // 4. Dotted module path: "models.user" → "models/user", "services.user_service" → "services/user_service"
@@ -473,8 +517,9 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
     // A type of a declared package is in the file that declares it, whichever directory holds it.
     const declared = declaredPackageTarget(importSource, sourceFile, filePathMap);
     if (declared) return declared;
+    importer.spelled = new Set(importSource.split(".").map(folderKey));
     const asPath = importSource.replace(/\./g, "/");
-    const dotMatch = tryMatch(asPath, filePathMap, sourceFile);
+    const dotMatch = tryMatch(asPath, filePathMap, importer);
     if (dotMatch) return dotMatch;
 
     // The last segment: "com.example.api.service.UserService" → "UserService" — among the
@@ -487,12 +532,12 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
     // A language with module rules of its own (`from cloudvendor.docs.models import Report`):
     // only a file whose directories spell the whole package is that module — a `league/models.py`
     // is a namesake, the import a package's.
-    if (ownModuleRules(sourceFile)) return packagedCandidate(segs, lastSegment, filePathMap, sourceFile, true) ?? null;
-    const packaged = packagedCandidate(segs, lastSegment, filePathMap, sourceFile);
+    if (ownModuleRules(sourceFile)) return packagedCandidate(segs, lastSegment, filePathMap, importer, true) ?? null;
+    const packaged = packagedCandidate(segs, lastSegment, filePathMap, importer);
     if (packaged !== undefined) {
       if (packaged) return packaged;
     } else {
-      const segMatch = tryMatch(lastSegment, filePathMap, sourceFile);
+      const segMatch = tryMatch(lastSegment, filePathMap, importer);
       if (segMatch) return segMatch;
     }
 
@@ -504,7 +549,7 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
         const hit = uniqueSuffixMatch(snake.slice(snake.length - k).join("/"), filePathMap);
         if (hit !== undefined) return hit;
       }
-      const snakeLast = tryMatch(snake[snake.length - 1]!, filePathMap, sourceFile);
+      const snakeLast = tryMatch(snake[snake.length - 1]!, filePathMap, importer);
       if (snakeLast) return snakeLast;
     }
   }
@@ -527,7 +572,7 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
   // when one file in the project bears it — `read` names a dozen.
   if (importSource.includes("::")) {
     const asPath = importSource.replace(/::/g, "/");
-    const direct = tryMatch(asPath, filePathMap, sourceFile);
+    const direct = tryMatch(asPath, filePathMap, importer);
     if (direct) return direct;
     const segs = importSource.split("::").filter((x) => x && x !== "crate" && x !== "self" && x !== "super");
     for (let k = segs.length; k >= 2; k--) {
@@ -538,7 +583,7 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
     if (last) {
       const candidates = getBasenameCandidates(filePathMap).get(last.toLowerCase()) ?? [];
       if (candidates.length === 1) return candidates[0]!;
-      if (candidates.length === 0) return tryMatch(last, filePathMap, sourceFile);
+      if (candidates.length === 0) return tryMatch(last, filePathMap, importer);
     }
   }
 
@@ -555,9 +600,9 @@ function resolveTargetUncached(importSource: string, sourceFile: string, filePat
  * packages; `undefined` when no file bears the name, or nothing says
  * (decide by the name alone).
  */
-function packagedCandidate(pkg: string[], name: string, filePathMap: Map<string, string>, sourceFile: string, wholePackage = false): string | null | undefined {
+function packagedCandidate(pkg: string[], name: string, filePathMap: Map<string, string>, importer: Importer, wholePackage = false): string | null | undefined {
   if (pkg.length === 0) return undefined;
-  const family = extensionFamily(sourceFile);
+  const family = extensionFamily(importer.file);
   const lower = name.toLowerCase();
   const index = getBasenameCandidates(filePathMap);
   // A file of that name, or a directory's entry file (`generation/__init__.py`).
@@ -566,7 +611,6 @@ function packagedCandidate(pkg: string[], name: string, filePathMap: Map<string,
   const kin = [...(index.get(lower) ?? []), ...entries]
     .filter((c) => !family || extensionFamily(c) === null || extensionFamily(c) === family);
   // The name as written first: a generated `Leagueclubs.java` is no `LeagueClubs`.
-  const stemOf = (f: string): string => f.slice(f.lastIndexOf("/") + 1).replace(requireRegistered(stripSourceExtensionReSlot), "");
   const exact = kin.filter((c) => entries.includes(c) || stemOf(c) === name);
   const candidates = exact.length > 0 ? exact : kin;
   if (candidates.length === 0) return undefined;
@@ -588,7 +632,47 @@ function packagedCandidate(pkg: string[], name: string, filePathMap: Map<string,
     return directoryNames(filePathMap).has(pkg[pkg.length - 1]!) ? null : undefined;
   }
   const top = scored.filter((c) => c.k === best).map((c) => c.file);
-  return top.length === 1 ? top[0]! : pickByPathAffinity(top, (c) => c, sourceFile);
+  return top.length === 1 ? top[0]! : nearestCandidate(top, importer, filePathMap);
+}
+
+/**
+ * The candidate nearest to the importer. Of several under the importer's own directory: for a dotted import the one
+ * with the most folders the import spells (`League.Cup.Rules` in `league/match.ex` is `league/domain/cup/rules.ex`,
+ * not `league/rules.ex`); then the importer itself, whose name the import is (`#include <barrier>` in `barrier.h` is
+ * a library's header, no link to `barrier.cc`); then the one the fewest folders down, so the file beside the importer
+ * before any in a folder. For an import of one name, a tie between folders goes to the folder named after the
+ * importer. Every other choice is the longest common path, which the directory alone decides.
+ */
+function nearestCandidate(candidates: readonly string[], importer: Importer, filePathMap: Map<string, string>): string | null {
+  const { file, spelled } = importer;
+  const directory = file.slice(0, file.lastIndexOf("/") + 1);
+  const under = candidates.filter((c) => c.startsWith(directory));
+  if (under.length < 2) return pickByPathAffinity(candidates, (c) => c, file);
+  const foldersOf = (c: string): string[] => c.slice(directory.length).split("/").slice(0, -1);
+  const meant = (c: string): number => (spelled ? foldersOf(c).filter((f) => spelled.has(folderKey(f))).length : 0);
+  const near = lowest(lowest(under, (c) => -meant(c)), (c) => (importer.mayNameItself && c === file ? -1 : foldersOf(c).length));
+  if (near.length === 1 || spelled) return near[0]!;
+  const owner = (c: string): string | undefined => foldersOf(c)[0];
+  // Where no file beside the importer owns one of the folders, every file of the directory gets this answer.
+  if (near.some((c) => owner(c) !== undefined && filePathMap.has(directory + owner(c)))) importer.nameDecided = true;
+  return near.find((c) => owner(c) === stemOf(file)) ?? near[0]!;
+}
+
+/** The items with the lowest value of `measure`, in their order. */
+function lowest<T>(items: readonly T[], measure: (item: T) => number): T[] {
+  const values = items.map(measure);
+  const least = values.reduce((a, b) => Math.min(a, b), Infinity);
+  return items.filter((_, i) => values[i] === least);
+}
+
+/** A file's name without its folders and source extension. */
+function stemOf(file: string): string {
+  return file.slice(file.lastIndexOf("/") + 1).replace(requireRegistered(stripSourceExtensionReSlot), "");
+}
+
+/** A name without its case and word separators: `League.KickOff` spells `kick-off/` and `kick_off.ex`. */
+function folderKey(name: string): string {
+  return name.replace(/[-_]/g, "").toLowerCase();
 }
 
 const directoryNamesCache = new WeakMap<Map<string, string>, Set<string>>();
@@ -682,7 +766,8 @@ function getBasenameCandidates(filePathMap: Map<string, string>): Map<string, st
 }
 
 /** Try to match a candidate path against the file path map (with extension/index fallbacks) */
-function tryMatch(candidate: string, filePathMap: Map<string, string>, sourceFile: string): string | null {
+function tryMatch(candidate: string, filePathMap: Map<string, string>, importer: Importer): string | null {
+  const sourceFile = importer.file;
   // A file the import names with its extension is that file, whatever its
   // language (`import "./x.scss"`). One whose extension is IMPLIED is a module
   // of the importer's own family: `./Car` from a `.py` file never means `Car.cs`.
@@ -738,11 +823,7 @@ function tryMatch(candidate: string, filePathMap: Map<string, string>, sourceFil
       const sameProject = srcProject !== undefined
         ? sameFamily.filter((c) => projectOf!.get(c) === srcProject)
         : [];
-      return pickByPathAffinity(
-        sameProject.length > 0 ? sameProject : sameFamily,
-        (c) => c,
-        sourceFile,
-      );
+      return nearestCandidate(sameProject.length > 0 ? sameProject : sameFamily, importer, filePathMap);
     }
   }
 
