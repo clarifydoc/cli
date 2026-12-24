@@ -1,10 +1,10 @@
 //! The module's exports, called by `src/extractors/plugins/shared/native-reader.ts`: the source is written into a
 //! buffer from `alloc`, `read_source` reads it, and the JSON result stays in place until the next read.
 
-use crate::grammar::{load, Grammar};
+use crate::grammar::{load, Grammar, Loaded};
 use crate::tree::clear_children;
 use std::cell::RefCell;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 thread_local! {
     static PARSER: RefCell<Option<Parser>> = const { RefCell::new(None) };
@@ -50,23 +50,34 @@ pub unsafe fn read_source(ptr: *const u8, len: usize, grammar: &Grammar, file: f
 /// The JSON reading of `src` (normalized source, UTF-8): a file with an `ERROR` or `MISSING` node is reported as
 /// having syntax errors and nothing else.
 fn read(src: &[u8], grammar: &Grammar, file: fn(&[u8], Node) -> String) -> Option<String> {
+    let tree = parse_with(src, load(grammar))?;
+    clear_children();
+    let root = tree.root_node();
+    if root.has_error() {
+        return Some("{\"e\":1}".to_string());
+    }
+    let out = file(src, root);
+    clear_children();
+    Some(out)
+}
+
+fn parse_with(src: &[u8], grammar: &Loaded) -> Option<Tree> {
+    let rewritten = grammar.rewrite.and_then(|rewrite| rewrite(src));
     PARSER.with(|p| {
         let mut p = p.borrow_mut();
         if p.is_none() {
             let mut parser = Parser::new();
-            parser.set_language(&load(grammar).language).ok()?;
+            parser.set_language(&grammar.language).ok()?;
             *p = Some(parser);
         }
-        let tree = p.as_mut()?.parse(src, None)?;
-        clear_children();
-        let root = tree.root_node();
-        if root.has_error() {
-            return Some("{\"e\":1}".to_string());
-        }
-        let out = file(src, root);
-        clear_children();
-        Some(out)
+        p.as_mut()?.parse(rewritten.as_deref().unwrap_or(src), None)
     })
+}
+
+/// The tree of a further text of the file being read (a macro's arguments parsed on their own). Walk it with a cursor
+/// of its own: the helpers in `tree` keep child lists by node, and this tree's nodes may be reused before the file ends.
+pub fn parse(text: &[u8]) -> Option<Tree> {
+    parse_with(text, crate::grammar::grammar())
 }
 
 /// Exports a reader crate's module: its grammar, its `READER_VERSION` and the function reading one parsed file.

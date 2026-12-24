@@ -179,11 +179,21 @@ function rulesFor(source: RustSource): BinderRules<NearerReceiver, ParserRuleCon
   };
   const parentOf = (node: ParserRuleContext): ParserRuleContext | null => node.parent ?? source.hosts.get(node) ?? null;
 
+  /** `nearerBinder` where a source starts with a name, each answered once: a name bound over itself (`if let Some(x) = x.get(0)`) level after level would double the work with every one. */
+  const answered = new Map<ParserRuleContext, Map<string, NearerReceiver | null>>();
+  const headBinding = (at: ParserRuleContext, head: string): NearerReceiver | null => {
+    let names = answered.get(at);
+    if (!names) answered.set(at, (names = new Map()));
+    let nearer = names.get(head);
+    if (nearer === undefined) names.set(head, (nearer = nearerBinder(at, head, rules)));
+    return nearer;
+  };
+
   /** `from` as a source the linker types. Where a nearer binding holds the name it starts with, what that one states, taken on for the name alone. */
   const sourced = (at: ParseTree, from: string, rest: Omit<NearerReceiver, "from">): NearerReceiver => {
     const head = /^\w+/.exec(from)?.[0];
     if (!head) return {};
-    const nearer = head === "self" ? null : nearerBinder(at as ParserRuleContext, head, rules);
+    const nearer = head === "self" ? null : headBinding(at as ParserRuleContext, head);
     if (!nearer) return { from, ...rest };
     if (from !== head || (!nearer.type && !nearer.from)) return {};
     if (!rest.element && !rest.awaited) return nearer;

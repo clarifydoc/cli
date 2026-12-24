@@ -1,6 +1,6 @@
 //! The result as the JSON `src/extractors/plugins/shared/native-reader.ts` parses.
 
-use crate::names::Named;
+use crate::names::{Named, Nearer};
 use crate::records::{Cell, Fact, Span};
 use std::fmt::Write;
 
@@ -56,16 +56,50 @@ fn named_list(out: &mut String, list: &[Named]) {
         out.push_str(",\"leafName\":");
         json_str(out, &n.leaf);
         let _ = write!(out, ",\"line\":{},\"column\":{}", n.line, n.col);
-        if let Some(f) = &n.fallback {
-            out.push_str(",\"fallbackName\":");
-            json_str(out, f);
-        }
-        if n.cut {
-            out.push_str(",\"receiverCut\":true");
+        text_field(out, "receiverType", &n.receiver_type);
+        flag(out, "keepNoise", n.keep_noise);
+        text_field(out, "fallbackTrait", &n.fallback_trait);
+        text_field(out, "fallbackName", &n.fallback);
+        text_field(out, "fallbackReceiverType", &n.fallback_receiver_type);
+        flag(out, "receiverCut", n.cut);
+        if let Some(nearer) = &n.nearer {
+            out.push_str(",\"nearer\":");
+            nearer_json(out, nearer);
         }
         out.push('}');
     }
     out.push(']');
+}
+
+fn text_field(out: &mut String, key: &str, value: &Option<String>) {
+    if let Some(v) = value {
+        let _ = write!(out, ",\"{key}\":");
+        json_str(out, v);
+    }
+}
+
+fn flag(out: &mut String, key: &str, on: bool) {
+    if on {
+        let _ = write!(out, ",\"{key}\":true");
+    }
+}
+
+fn nearer_json(out: &mut String, n: &Nearer) {
+    let mut fields = String::new();
+    text_field(&mut fields, "type", &n.type_name);
+    text_field(&mut fields, "from", &n.from);
+    if let Some((line, arg, param)) = n.handed {
+        let _ = write!(fields, ",\"handed\":{{\"line\":{line},\"arg\":{arg},\"param\":{param}}}");
+    }
+    flag(&mut fields, "element", n.element);
+    if n.dereferenced {
+        fields.push_str(",\"iterator\":\"dereferenced\"");
+    }
+    flag(&mut fields, "awaited", n.awaited);
+    flag(&mut fields, "member", n.member);
+    out.push('{');
+    out.push_str(fields.strip_prefix(',').unwrap_or(""));
+    out.push('}');
 }
 
 fn cell_json(out: &mut String, c: &Cell) {

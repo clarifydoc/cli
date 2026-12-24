@@ -9,7 +9,7 @@ A language is read by one of three front ends. All three produce the same `FileA
 | patterns only (`RegexLangSpec`) | `src/core/regex-extractor.ts` | no grammar is viable |
 
 A second front end can also run as a WebAssembly module of its own: Rust over the tree-sitter runtime and one grammar,
-statically linked (`native/<reader>/`, Go's so far). `native/` is one Cargo workspace: `reader-core` holds what every
+statically linked (`native/<reader>/`: Go's and Rust's). `native/` is one Cargo workspace: `reader-core` holds what every
 reader shares (the module's exports, tree helpers, call names, the records and their JSON), and a reader crate adds
 its grammar and the walk of its language and calls `export_reader!`. The JavaScript side is
 `src/extractors/plugins/shared/native-reader.ts`; the list of modules is `scripts/native-readers.mjs`.

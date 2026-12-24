@@ -25,7 +25,7 @@ use tree_sitter::Node;
 /// Bumped with every change to what the reader emits; `tree-sitter.ts` refuses a module of another version.
 pub const READER_VERSION: u32 = 1;
 
-const GRAMMAR: Grammar = Grammar { language: || tree_sitter_go::LANGUAGE.into(), comments: &["comment"] };
+const GRAMMAR: Grammar = Grammar { language: || tree_sitter_go::LANGUAGE.into(), comments: &["comment"], rewrite: None };
 
 export_reader!(GRAMMAR, READER_VERSION, |src, root| Reader { src }.file(root));
 
@@ -399,8 +399,8 @@ fn path_from_head(segs: &[Seg], scope: Option<&Scope>) -> Option<Named> {
         leaf: last.name.clone(),
         line: head.line,
         col: head.col,
-        cut: false,
         fallback,
+        ..Default::default()
     })
 }
 

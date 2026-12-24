@@ -69,7 +69,7 @@ const WRAPPERS = new Set(["Some", "Ok", "Box.new", "Arc.new", "Rc.new", "Arc.clo
 
 /**
  * The facts of one function. `implType` is the type of the impl around it; `associated` is a function taking no `self`.
- * Read by the ANTLR reading only; the regex fallback states none. Covers `let`/tuple patterns, `Some(Box::new(f))`
+ * Read by the ANTLR reading; the tree-sitter one states the same facts (`flow.rs`), the regex fallback none. Covers `let`/tuple patterns, `Some(Box::new(f))`
  * wrappers, fields via `self`, `push`/`vec![…]`/`for … in`, `if let Some(cb)`, paren-called fields `(self.cb)(x)`, a
  * `Self { cb: … }` literal as the receiver's fields (stated only in a function taking no `self`), and a function's tail
  * value. A `static` (uppercase name) a function stores into is stated at module scope (`moduleValueFlow`, with a

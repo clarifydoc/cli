@@ -94,7 +94,16 @@ export function nativeReader<Raw>(name: string, version: number): (text: string)
       buffer = { ptr: x.alloc(size), size };
     }
     const { written } = encoder.encodeInto(text, new Uint8Array(x.memory.buffer, buffer.ptr, buffer.size));
-    if (x.read_source(buffer.ptr, written) !== 0) throw new Error(`${name} returned no tree`);
+    let status: number;
+    try {
+      status = x.read_source(buffer.ptr, written);
+    } catch (err) {
+      // A trap (a file nested deeper than the stack) leaves the module's own stack where it stopped: the next file gets a new instance.
+      instance = null;
+      buffer = { ptr: 0, size: 0 };
+      throw err;
+    }
+    if (status !== 0) throw new Error(`${name} returned no tree`);
     return JSON.parse(decoder.decode(new Uint8Array(x.memory.buffer, x.result_ptr(), x.result_len()))) as Raw;
   };
 }

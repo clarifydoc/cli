@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["reader-core", "go-reader"]
+members = ["reader-core", "go-reader", "rust-reader"]
 
 [workspace.dependencies]
 reader_core = { path = "reader-core" }

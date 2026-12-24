@@ -15,14 +15,34 @@ pub enum Seg {
     Other,
 }
 
-#[derive(Clone)]
+/// A call as the reader names it (`PatternCallName`, `src/extractors/plugins/shared/antlr-calls.ts`).
+#[derive(Clone, Default)]
 pub struct Named {
     pub name: String,
     pub leaf: String,
     pub line: u32,
     pub col: u32,
     pub cut: bool,
+    pub receiver_type: Option<String>,
+    pub keep_noise: bool,
     pub fallback: Option<String>,
+    pub fallback_receiver_type: Option<String>,
+    pub fallback_trait: Option<String>,
+    pub nearer: Option<Nearer>,
+}
+
+/// What the nearest of several bindings of a receiver's name states (`NearerReceiver`, `src/types/language-plugin.ts`).
+/// One that states nothing is still a binding: written as `{}`.
+#[derive(Clone, Default)]
+pub struct Nearer {
+    pub type_name: Option<String>,
+    pub from: Option<String>,
+    /// The line of the call a closure is handed to, which argument it is, and which of its parameters the name is.
+    pub handed: Option<(u32, usize, usize)>,
+    pub element: bool,
+    pub dereferenced: bool,
+    pub awaited: bool,
+    pub member: bool,
 }
 
 pub fn ids_of(segs: &[Seg]) -> Option<Vec<&Id>> {
@@ -34,7 +54,7 @@ pub fn pattern_call_name(segs: &[Seg], depth: usize) -> Option<Named> {
     if let Some(ids) = ids_of(segs) {
         let from = if ids.len() >= 2 { ids[ids.len() - 2] } else { last };
         let name = if ids.len() >= 2 { format!("{}.{}", from.name, last.name) } else { last.name.clone() };
-        return Some(Named { name, leaf: last.name.clone(), line: from.line, col: from.col, cut: false, fallback: None });
+        return Some(Named { name, leaf: last.name.clone(), line: from.line, col: from.col, ..Default::default() });
     }
     if depth == 0 {
         return None;
@@ -58,5 +78,5 @@ pub fn pattern_call_name(segs: &[Seg], depth: usize) -> Option<Named> {
         }
     }
     let name = format!("{}.{}", names.iter().map(|n| format!("{n}()")).collect::<Vec<_>>().join("."), last.name);
-    Some(Named { name, leaf: last.name.clone(), line: head[0].line, col: head[0].col, cut: false, fallback: None })
+    Some(Named { name, leaf: last.name.clone(), line: head[0].line, col: head[0].col, ..Default::default() })
 }
