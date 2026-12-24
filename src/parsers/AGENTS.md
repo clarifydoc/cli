@@ -63,6 +63,7 @@ antlr4ng parsers that read the functions and calls of Go, Lua, Rust, C and C++, 
 
 ### run.ts
 
+- The text is read through `source-stream.ts` (`SourceStream`), whose token offsets are string offsets: `text.slice(token.start, token.stop + 1)` is right after an emoji too, which antlr4ng's own stream, indexed by code point, gets wrong. A character is never split, and a token's column still counts code points. Every lexer over a source is given this stream.
 - `parseWithAntlr`: error counting; SLL first, full LL only when SLL fails. With `firstError` the LL pass gives up at its first error too, for a reader that discards a file with any (full-context error recovery is where a parse spends seconds).
 - A budget of 2,500 tokens of full-context lookahead plus one per 5 characters ends a full-context pass — counted, never timed, so a reading cannot depend on the machine's load; an ambiguity no fix has reached costs a regex reading, not seconds.
 - A file its generator signed (`isGeneratedSource`) or longer than `FRONT_END_MAX_CHARS` (2 M characters, `core/file-analyzer.ts`; a parse holds every token and the tree at once: ~350 MB of heap per MB of generated C tables, ~200 MB per MB of authored C) is never parsed by any front end: the patterns read it and `frontEnd.fallback` says `generated` or `too-large`.

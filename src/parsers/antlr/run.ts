@@ -1,17 +1,18 @@
 import {
   BailErrorStrategy,
   BaseErrorListener,
-  CharStream,
   CommonTokenStream,
   DefaultErrorStrategy,
   ParseCancellationException,
   PredictionMode,
+  type CharStream,
   type Lexer,
   type Parser,
   type ParserRuleContext,
 } from "antlr4ng";
 
 import { normalizeSource } from "../normalize-source.js";
+import { SourceStream } from "./source-stream.js";
 
 export { normalizeSource };
 
@@ -122,7 +123,7 @@ function sllParser<P extends Parser>(
   makeLexer: (input: CharStream) => Lexer,
   makeParser: (tokens: CommonTokenStream) => P,
 ): { parser: P; tokens: CommonTokenStream; errors: ErrorCounter } {
-  const lexer = makeLexer(CharStream.fromString(normalizeSource(source)));
+  const lexer = makeLexer(new SourceStream(normalizeSource(source)));
   const errors = new ErrorCounter();
   lexer.removeErrorListeners();
   lexer.addErrorListener(errors);

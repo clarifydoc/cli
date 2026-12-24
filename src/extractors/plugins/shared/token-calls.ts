@@ -3,7 +3,8 @@
  * a `#define` inside a function, an `#if` branch the reading left out. Each language's token types come in a
  * `TokenKinds`, so one scanner serves the C and C++ lexers.
  */
-import { CharStream, Token, type Lexer } from "antlr4ng";
+import { Token, type CharStream, type Lexer } from "antlr4ng";
+import { SourceStream } from "../../../parsers/antlr/source-stream.js";
 import type { PatternCallName } from "./antlr-calls.js";
 import { nameCall, type CalleeStep } from "./callee-names.js";
 
@@ -47,7 +48,7 @@ const idStep = (token: Token): CalleeStep => ({ kind: "id", name: token.text ?? 
 
 /** The tokens of `text`, on every channel. */
 export function lexAll(text: string, kinds: TokenKinds): Token[] {
-  const lexer = kinds.lexer(CharStream.fromString(text));
+  const lexer = kinds.lexer(new SourceStream(text));
   lexer.removeErrorListeners();
   return lexer.getAllTokens();
 }
