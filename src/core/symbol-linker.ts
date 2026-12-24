@@ -42,8 +42,8 @@ import { reactiveTriggerLinks } from "./reactive-triggers.js";
 import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
-import { classEncloses, classHolder, classHolders, classesOpenAt } from "./class-nesting.js";
-import { addSupertypeNames, classKey, classesByName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, heldAwayFrom, insideFunctionOf, namedTwin, nestedBesideImport, pathTo, twinClassNames, twinsKnownByOwner, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
+import { classEncloses, classHolder, classHolders, classesAround, classesInOrder, classesOpenAt } from "./class-nesting.js";
+import { addSupertypeNames, classKey, classesByName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, heldAwayFrom, insideFunctionOf, namedTwin, namesModule, nestedBesideImport, pathTo, twinClassNames, twinsKnownByOwner, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -630,7 +630,7 @@ export function buildSymbolLinks(
             // (`module.exports = async (req, res) => …`, `export default listClubs`).
             const viaDefault = route.kind === "api" && handlerImport && handlerName === route.handler && defaultBinding(handlerImport, handlerName)
               ? defaultDefinition(ctx, compFile, 0, new Set()) : null;
-            const served = viaDefault && namesFunctionRow(ctx, viaDefault) ? viaDefault : null;
+            const served = viaDefault && functionAt(ctx, viaDefault) ? viaDefault : null;
             const named = (exported ? compSyms.get(exported) : undefined) ?? compSyms.get(handlerName);
             // A name the module exports for another symbol is never its private namesake (`module.exports = { list: svc.fetchAll }`).
             const asExported = route.kind === "api"
@@ -7584,8 +7584,7 @@ function classNameMember(
             ...candidateFiles.filter((f) => !imported.includes(f) && ctx.projectOf.get(f) !== analysis.projectId && importedProjects.has(ctx.projectOf.get(f))),
           ];
     if (pathCall) eligible = eligible.filter((f) => pathCallInScope(ctx, analysis, sourceFile, pathCall, declaredClass, f));
-    // The type the calling file writes itself (`memberBlocks`): another file declaring the name declares another type.
-    const ownType = !importedRef && pathCall?.receiverType?.trim() === declaredClass && !!manifestFor(analysis.language as Language)?.memberBlocks && declaresAtFileLevel(ctx, analysis, declaredClass);
+    const ownType = !importedRef && pathCall?.receiverType?.trim() === declaredClass && ownDeclarationWins(ctx, analysis, declaredClass);
     if (ownType) eligible = eligible.filter((f) => f === sourceFile || !ctx.classAt.has(memberKey(f, declaredClass)) || isTypePart(ctx.classAt.get(memberKey(f, declaredClass))!));
     // A name many files declare (a namespace module reopened in each) makes this loop long: the keys are built once.
     const classSymbolKey = classLevelKey(declaredClass, methodName);
@@ -8901,8 +8900,11 @@ interface InjectionPoint {
   choice?: true;
 }
 
-/** A type written as a member of the object itself (`self.Kit`). */
-const OWN_MEMBER_TYPE = /^(?:self|cls)\.(\w+)$/;
+/** The member `type` names of the object itself (`self.Kit` → `Kit`), read off one of the words `heads` the object has; undefined for any other type. */
+function ownMemberType(type: string, heads: readonly string[]): string | undefined {
+  const [head, name, ...rest] = type.split(".");
+  return name && rest.length === 0 && heads.includes(head!) && /^\w+$/.test(name) ? name : undefined;
+}
 
 /** A member of `owner` (`classKey`) made from the class its own object holds under `name`. */
 interface OwnNestedMember {
@@ -9323,8 +9325,8 @@ function buildMemberTypes(
           point.writtenIn = importer.filePath;
         }
         members.set(name, point);
-        const ofOwn = ownNested && type && manifestFor(a.language)?.nestedClassesAreMembers ? OWN_MEMBER_TYPE.exec(type) : null;
-        if (ofOwn) ownNested!.push({ point, file: a.filePath, owner: classKeyIn(a.classes, cls), name: ofOwn[1]! });
+        const ofOwn = ownNested && type ? ownMemberType(type, manifestFor(a.language)?.nestedClassesAreMembers?.ownHeads ?? []) : undefined;
+        if (ofOwn) ownNested!.push({ point, file: a.filePath, owner: classKeyIn(a.classes, cls), name: ofOwn });
       };
       for (const m of cls.methods) {
         if (!isConstructor(m, cls)) continue;
@@ -12185,14 +12187,14 @@ function resolveCallToDefinitionBody(
     const moduleImport = parts.length === 2 && !call.target.includes("/") && !(targetFile && symbolIndex.get(targetFile)?.has(call.name))
       ? importsHere.find((i) => i.source === call.target && !i.isType && i.specifiers.includes(parts[0]!))
       : undefined;
-    const memberModules = manifestFor(analysis.language as Language)?.submodulesAreMembers ? manifestFor(analysis.language as Language)?.directoryIndexStems : undefined;
+    const memberModules = memberModuleStems(analysis.language);
     if (moduleImport && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
       const moduleName = ownValue(moduleImport.aliases, parts[0]!) ?? parts[0]!;
       const subSource = `${call.target}${call.target.endsWith(".") ? "" : "."}${moduleName}`;
       const sub = ownResolver ? ownResolver(sourceFile, subSource, leafName, importResolveContext(ctx)) : resolveTarget(subSource, sourceFile, filePathMap);
       // Only a file that IS that module — named so, or the entry of a directory named so — never one a re-export leads to.
       // Nor where the package's index file binds the name to something else (`from league import draw`, `draw = make()` in it).
-      const isModule = !!sub && (sub.slice(sub.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") === moduleName || sub.split("/").at(-2) === moduleName)
+      const isModule = !!sub && namesModule(sub, moduleName)
         && !(memberModules && packageBindsOther(ctx, memberModules, moduleName, sub));
       const subDef = isModule && sub !== sourceFile && sub !== targetFile ? symbolIndex.get(sub!)?.get(leafName) : undefined;
       // The module's own top-level name — a method of a class in it is no `module.name`.
@@ -12450,7 +12452,7 @@ function resolveCallToDefinitionBody(
     const viaNamespace = isQualified && bindsWholeModule(ctx, importsHere, head, targetFile);
     // A default the module names like the binding (`import Club from "./club"`) is the plain lookup's.
     const sameDef = !!def && !!viaDefault && viaDefault.file === targetFile && viaDefault.def.name === def.name;
-    const fwd = viaDefault && !sameDef && (viaDefault.def.name !== "default" || !def || def.reexport || (!isQualified && namesFunctionRow(ctx, viaDefault))) ? viaDefault
+    const fwd = viaDefault && !sameDef && (viaDefault.def.name !== "default" || !def || def.reexport || (!isQualified && functionAt(ctx, viaDefault))) ? viaDefault
       : !def || def.reexport ? forwardedDefinition(ctx, targetFile, isQualified && !viaNamespace ? head : exported ?? leafName, 0, new Set())
       : null;
     // `export * as paintShop from "./spray"; paintShop.sprayCar()` — the member of the module it names.
@@ -12709,7 +12711,7 @@ function resolveCallToDefinitionBody(
       let ownedMember: SymbolDef | null | undefined;
       // `from cup import bay` where the package re-exports the function `bay` of `cup/bay.py`: another function of that file
       // is no attribute of it, as it would be of the module, which the name is where the package binds nothing else to it.
-      const memberModules = parts.length === 2 && manifestFor(analysis.language as Language)?.submodulesAreMembers ? manifestFor(analysis.language as Language)?.directoryIndexStems : undefined;
+      const memberModules = parts.length === 2 ? memberModuleStems(analysis.language) : undefined;
       const headImport = memberModules && importsHere.find((i) => i.specifiers.includes(parts[0]!));
       const headName = headImport ? ownValue(headImport.aliases, parts[0]!) ?? parts[0]! : "";
       const headDef = targetSymbols.get(headName);
@@ -12747,10 +12749,7 @@ function resolveCallToDefinitionBody(
           }
         }
         // `chain.begin()` on the module itself, which exports another value under the name than its own private `begin`.
-        if (suffixDef && parts.length === 2 && bindsWholeModule(ctx, importsHere, parts[0]!, targetFile)) {
-          const own = exportedSymbol(ctx, targetFile, leafName, suffixDef);
-          if (own.renamed && !own.def) return null;
-        }
+        if (suffixDef && parts.length === 2 && !exportedByModule(ctx, importsHere, parts[0]!, targetFile, leafName, suffixDef)) return null;
         if (suffixDef) {
           // A name the file only imports and passes on (`from .staleness import compute_staleness`): its definition.
           const fwd = suffixDef.reexport && suffixDef.name === leafName ? forwardedDefinition(ctx, targetFile, leafName, 0, new Set()) : null;
@@ -13146,10 +13145,9 @@ function resolveCallToDefinitionBody(
         let d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName)
           ?? (syms && severalDeclared(symbolIndex, impFile, leafName) ? declarerUnderWrittenPath(ctx, impFile, syms, parts, leafName) : undefined);
         // What the module exports under the name, never its own private one of it (as the member read on the module above).
-        if (d && parts.length === 2 && bindsWholeModule(ctx, importsHere, head, impFile)) {
-          const own = exportedSymbol(ctx, impFile, leafName, d);
-          if (own.renamed && !own.def) return null;
-          d = own.def;
+        if (d && parts.length === 2) {
+          d = exportedByModule(ctx, importsHere, head, impFile, leafName, d) ?? undefined;
+          if (!d) return null;
         }
         // A qualifier the include's stem names and the row states as its namespace receiver (`league::Check` through
         // `league.h`): a member of a class the header declares is no `ns::name`'s target unless the path writes its class
@@ -14130,7 +14128,7 @@ function dottedModuleMember(
     const sub = ownResolver ? ownResolver(sourceFile, source, leaf, importResolveContext(ctx)) : resolveTarget(source, sourceFile, ctx.filePathMap);
     // Only a file that IS that module — named so, or the entry of a directory named so.
     const name = rest[rest.length - 2]!;
-    if (!sub || sub === sourceFile || !(sub.slice(sub.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") === name || sub.split("/").at(-2) === name)) return null;
+    if (!sub || sub === sourceFile || !namesModule(sub, name)) return null;
     module = sub;
   }
   if (!module || module === sourceFile) return null;
@@ -14169,7 +14167,7 @@ function heldByValue(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: str
  * function, a value it assigns, a library's module): the name is that, never the file called so.
  */
 function packageSubmodule(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, path: readonly string[]): string | null {
-  if (path.length < 2 || !manifestFor(analysis.language as Language)?.submodulesAreMembers) return null;
+  if (path.length < 2 || !memberModuleStems(analysis.language)) return null;
   const memo = (ctx.memos.packageSubmodule ??= new Map());
   const key = `${sourceFile}\0${path.join(".")}`;
   let file = memo.get(key);
@@ -14178,8 +14176,7 @@ function packageSubmodule(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
 }
 
 function packageSubmoduleUncached(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, path: readonly string[]): string | null {
-  const manifest = manifestFor(analysis.language as Language);
-  const stems = manifest?.directoryIndexStems;
+  const stems = memberModuleStems(analysis.language);
   const resolve = pluginFor(analysis.language)?.resolveImport;
   if (!stems || !resolve) return null;
   const head = path[0]!;
@@ -14209,6 +14206,12 @@ function packageSubmoduleUncached(ctx: LinkContext, analysis: FileAnalysis, sour
     name = next;
   }
   return module === sourceFile ? null : module;
+}
+
+/** The names of a package's index file (`__init__`), where a module inside a package is a member of it (`submodulesAreMembers`); undefined for any other language. */
+function memberModuleStems(language: string): readonly string[] | undefined {
+  const manifest = manifestFor(language as Language);
+  return manifest?.submodulesAreMembers ? manifest.directoryIndexStems : undefined;
 }
 
 /** Whether the index file of the package that holds `module` (`league/__init__.py` of `league/draw.py`) binds `name` to anything else. */
@@ -14428,11 +14431,6 @@ function defaultBinding(imp: { isDefault: boolean; specifiers: readonly string[]
   return (imp.isDefault && imp.specifiers[0] === local) || ownValue(imp.aliases, local) === "default";
 }
 
-/** Whether a definition is a function row of its file, not only an export row (`export default { … }`). */
-function namesFunctionRow(ctx: LinkContext, at: { file: string; def: SymbolDef }): boolean {
-  return !!ctx.analysisAt.get(at.file)?.functions.some((f) => f.name === at.def.name && f.line === at.def.line);
-}
-
 /**
  * Whether `head` stands for the module `target` itself (`import * as utils from "./utils"`, `const utils =
  * require("./utils")`), so `utils.format` is what the module exports under that name. A required module that is one value
@@ -14441,6 +14439,14 @@ function namesFunctionRow(ctx: LinkContext, at: { file: string; def: SymbolDef }
 function bindsWholeModule(ctx: LinkContext, imports: readonly ImportInfo[], head: string, target: string): boolean {
   return imports.some((i) => i.specifiers.includes(head) && (i.isNamespace
     || (i.commonJs === true && i.isDefault && i.specifiers[0] === head && !ctx.analysisAt.get(target)?.exports.some((e) => e.kind === "default"))));
+}
+
+/**
+ * What `head.name` reads in `file`, whose index answers `def`: where `head` stands for the module itself, what the module exports
+ * under the name (`exportedSymbol`), null when that is a value no definition answers for; `def` for any other head.
+ */
+function exportedByModule(ctx: LinkContext, imports: readonly ImportInfo[], head: string, file: string, name: string, def: SymbolDef): SymbolDef | null {
+  return bindsWholeModule(ctx, imports, head, file) ? exportedSymbol(ctx, file, name, def).def ?? null : def;
 }
 
 /** A function a namespace lookup names; `contested` where definitions of other files take the call as well (`acceptingOverload`). */
@@ -14565,7 +14571,7 @@ function acceptingOverload(ctx: LinkContext, analysis: FileAnalysis, hits: Reado
   return own.length > 0 ? { ...oneFileOverloads(ctx, own)!, contested: true } : null;
 }
 
-/** The free function a definition names, by its line. */
+/** The free function a definition names, by its line; none for one that is only an export row (`export default { … }`). */
 function functionAt(ctx: LinkContext, hit: { file: string; def: SymbolDef }): FunctionInfo | undefined {
   const analysis = ctx.analysisAt.get(hit.file);
   return analysis && functionsNamed(ctx, analysis).get(hit.def.name)?.find((f) => f.line === hit.def.line);
@@ -18587,26 +18593,22 @@ interface ClassNesting {
   named: Map<string, ClassInfo[]>;
 }
 
-/** {@link ClassNesting} of `file`, built once per run by one sweep over its classes in line order. */
+/** {@link ClassNesting} of `file`, built once per run. */
 function classNesting(ctx: LinkContext, file: string): ClassNesting {
   const memo = (ctx.memos.classNesting ??= new Map<string, ClassNesting>());
   const known = memo.get(file);
   if (known) return known;
-  const out: ClassNesting = { around: new Map(), inside: new Map(), named: new Map() };
-  const open: ClassInfo[] = [];
-  const classes = (ctx.analysisAt.get(file)?.classes ?? []).filter((c) => !c.synthetic).sort((a, b) => a.line - b.line || b.endLine - a.endLine);
+  const classes = classesInOrder(ctx.analysisAt.get(file)?.classes ?? []);
+  const out: ClassNesting = { around: classesAround(classes), inside: new Map(), named: new Map() };
   for (const c of classes) {
-    while (open.length > 0 && !(open.at(-1)!.line < c.line && c.endLine <= open.at(-1)!.endLine)) open.pop();
-    const owner = open.at(-1);
+    const owner = out.around.get(c);
     if (owner) {
-      out.around.set(c, owner);
       const inside = out.inside.get(owner) ?? out.inside.set(owner, new Map()).get(owner)!;
       inside.set(c.name, [...(inside.get(c.name) ?? []), c]);
     }
     const named = out.named.get(c.name);
     if (named) named.push(c);
     else out.named.set(c.name, [c]);
-    open.push(c);
   }
   memo.set(file, out);
   return out;
@@ -19497,7 +19499,7 @@ function typeRefFor(
 
 /** The class `file` itself names `name` by a path (`Kit = Club.Kit`), where one nested in another is an attribute of it: what the bare name means there, not a top-level namesake. */
 function nestedClassAlias(ctx: LinkContext, name: string, file: string, written: string | null | undefined): { typeName: string; typeFile: string } | null | undefined {
-  if (pathTo(written, name).length > 1 || !manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers) return undefined;
+  if (!manifestFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers || pathTo(written, name).length > 1) return undefined;
   const type = ctx.analysisAt.get(file)?.typeAliases?.find((a) => a.name === name)?.type;
   return type && /^\w+(?:\.\w+)+$/.test(type) ? classByPath(ctx, type, file) : undefined;
 }
@@ -19643,7 +19645,7 @@ function moduleQualifiedType(ctx: LinkContext, written: string, typeName: string
       // `from league import models as lm`: the package's file of the name the alias stands for.
       const moduleName = ownValue(imp.aliases, qualifier) ?? qualifier;
       const sub = resolve(`${imp.source}${imp.source.endsWith(".") ? "" : "."}${moduleName}`);
-      const isModule = !!sub && (sub.slice(sub.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") === moduleName || sub.split("/").at(-2) === moduleName);
+      const isModule = !!sub && namesModule(sub, moduleName);
       file = isModule ? sub : null;
     }
     if (!file || file === sourceFile) continue;
@@ -20583,13 +20585,13 @@ function pathTypeRef(ctx: LinkContext, written: string, typeName: string, file: 
   const head = receiverType?.split(rule.separator).slice(0, -1).join(rule.separator);
   if (!receiverType || !head || rule.selfTypes.includes(head)) return undefined;
   // `parts::Store` for the file's own `mod parts { .. }`: what stands in it, no path another file answers.
-  const first = head.split(rule.separator).find((s) => s !== manifest.memberBlocks?.self);
+  const first = head.split(rule.separator).find((s) => s !== rule.ownModule);
   const parts = analysis.inlineModules?.filter((m) => m.name === first) ?? [];
   if (parts.length > 0) return analysis.classes.some((c) => c.name === typeName && parts.some((m) => c.line >= m.line && c.endLine <= m.endLine)) ? { typeName, typeFile: file } : undefined;
   const reached = (ctx.classFiles.get(typeName) ?? []).filter((f) => ctx.languageOf.get(f) === analysis.language
     && !isTypePart(ctx.classAt.get(memberKey(f, typeName))!) && computePathCallInScope(ctx, analysis, file, { receiverType }, typeName, f, true));
   if (reached.length === 1) return { typeName, typeFile: reached[0]! };
-  return reached.length === 0 && head !== manifest.memberBlocks?.self && declaresAtFileLevel(ctx, analysis, typeName) ? null : undefined;
+  return reached.length === 0 && head !== rule.ownModule && declaresAtFileLevel(ctx, analysis, typeName) ? null : undefined;
 }
 
 /** The first name of type `typeName` in a type as written, with the path in front of it (`Result<spare::Store, Store>` → `spare::Store`). */
@@ -21368,9 +21370,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // Where a type spans files by its declaration and the bodies defined apart (a C++ class and its `.cpp`), the
   // file's own declaration is the class its code means: two `.cc` files each declaring a `Pit` are two.
   if (importsShareScope(languageOf(sourceFile)) && declOf(sourceFile, typeName) && !declOf(sourceFile, typeName)!.extension) return sourceFile;
-  // Where the parts beside a type's one declaration are blocks of members (`memberBlocks`), two files declaring the name declare two
-  // types: a file's own, at file level, is the one its signatures mean (`fn open() -> Store` in the file of `struct Store`).
-  if (source && manifestFor(source.language as Language)?.memberBlocks && declaresAtFileLevel(ctx, source, typeName)) return sourceFile;
+  if (source && ownDeclarationWins(ctx, source, typeName)) return sourceFile;
   // Classes of one name in several namespaces: the one the source can see, else none.
   const namespaced = namespacedTypeRef(ctx, typeName, sourceFile, undefined);
   // (A name written through a namespace that reads as a class path — `LeagueCore::Valve` — is the class `Valve` of
@@ -21455,6 +21455,15 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   const visibleFiles = source && nestedNeedsOwner(source.language) ? files.filter((f) => bareNameVisible(ctx, source, f, typeName)) : files;
   if (visibleFiles.length === 0 && files.length > 0) return null;
   return pickAmongFiles(ctx, visibleFiles, typeName, sourceFile, source, declOf, languageOf);
+}
+
+/**
+ * Whether the type `name` the file itself declares is the one its code means, whatever other files declare: where the parts
+ * beside a type's one declaration are blocks of members (`memberBlocks`), two files declaring the name declare two types
+ * (`fn open() -> Store` in the file of `struct Store`).
+ */
+function ownDeclarationWins(ctx: LinkContext, analysis: FileAnalysis, name: string): boolean {
+  return !!manifestFor(analysis.language as Language)?.memberBlocks && declaresAtFileLevel(ctx, analysis, name);
 }
 
 /** Whether the file declares type `name` itself, neither inside a function nor in an inline module: what the bare name means anywhere in the file. */
@@ -24418,7 +24427,7 @@ function buildReverseReferenceLinks(
           : undefined;
         const anonymous = own === undefined && defaultBinding(imp, spec) ? targetSymbols.get("default") : undefined;
         // A function the module exports without a name is that one, never a namesake it keeps to itself.
-        const name = own ?? (anonymous && namesFunctionRow(ctx, { file: targetFile, def: anonymous }) ? "default" : ownValue(imp.aliases, spec) ?? spec);
+        const name = own ?? (anonymous && functionAt(ctx, { file: targetFile, def: anonymous }) ? "default" : ownValue(imp.aliases, spec) ?? spec);
         let def = targetSymbols.get(name);
         let defFile = targetFile;
         // As the calls of the import read it.

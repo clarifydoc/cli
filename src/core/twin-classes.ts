@@ -2,7 +2,7 @@ import type { ClassInfo, FileAnalysis, FunctionInfo, ImportInfo, Language } from
 import { ownValue } from "../extractors/shared/own-value.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import { manifestFor } from "../extractors/registry.js";
-import { classEncloses, classHolders, classesOpenAt } from "./class-nesting.js";
+import { classEncloses, classHolders, classesAround, classesInOrder, classesOpenAt } from "./class-nesting.js";
 import { importsAtLine, isWildcardImport } from "./import-scope.js";
 import { bareSupertypeName } from "./typed-receivers.js";
 
@@ -93,19 +93,7 @@ function nestingOf(analysis: FileAnalysis): Nesting {
 
 /** The classes another class of the file holds, each with the innermost one around it, where a nested class is an attribute of its owner (`nestedClassesAreMembers`); none elsewhere. */
 function membersOfClasses(analysis: FileAnalysis): ReadonlyMap<ClassInfo, ClassInfo> {
-  const n = nestingOf(analysis);
-  if (n.members) return n.members;
-  const out = new Map<ClassInfo, ClassInfo>();
-  if (manifestFor(analysis.language as Language)?.nestedClassesAreMembers) {
-    // In line order a class is nested exactly where one that started before it is still open.
-    const open: ClassInfo[] = [];
-    for (const c of analysis.classes.filter((c) => !c.synthetic).sort((a, b) => a.line - b.line || b.endLine - a.endLine)) {
-      while (open.length > 0 && open[open.length - 1]!.endLine < c.endLine) open.pop();
-      if (open.length > 0) out.set(c, open[open.length - 1]!);
-      open.push(c);
-    }
-  }
-  return (n.members = out);
+  return (nestingOf(analysis).members ??= manifestFor(analysis.language as Language)?.nestedClassesAreMembers ? classesAround(classesInOrder(analysis.classes)) : new Map());
 }
 
 /** The classes of the file called `name`, in its order. */
@@ -341,7 +329,7 @@ export function insideFunctionOf(analysis: FileAnalysis, cls: ClassInfo, line: n
 }
 
 /** Whether `name` is what an import calls the module `file` is: its own stem, or the directory it is the index file of. */
-function namesModule(file: string, name: string): boolean {
+export function namesModule(file: string, name: string): boolean {
   const segments = file.split("/");
   return segments.at(-1)!.replace(/\.[^.]+$/, "") === name || segments.at(-2) === name;
 }
@@ -391,15 +379,15 @@ export function namedTwin(
   /**
    * The twins whose own path one of `paths` ends with, by the longest such; null for two. What is left before it is the
    * package, which an import may write from its last names on; or, where files are modules (`members`), the import's module
-   * (its first `modules[i]` names) or a path to the file's own.
+   * (its first `module` names) or a path to the file's own.
    */
-  const spelled = (paths: readonly (readonly string[])[], modules: readonly number[] = []): readonly ClassInfo[] | null => {
+  const spelled = (paths: ReadonlyArray<{ path: readonly string[]; module?: number }>): readonly ClassInfo[] | null => {
     let best: { key: string; length: number } | null = null;
     let tied = false;
-    for (const [i, path] of paths.entries()) {
+    for (const { path, module } of paths) {
       for (let cut = 0; cut < path.length; cut++) {
         const key = path.slice(cut).join(".");
-        if (!twins.byPath.has(key) || (cut > 0 && !(members ? cut === modules[i] || (cut > (modules[i] ?? 0) && namesModule(target.filePath, path[cut - 1]!)) : `.${pkg}`.endsWith(`.${path.slice(0, cut).join(".")}`)))) continue;
+        if (!twins.byPath.has(key) || (cut > 0 && !(members ? cut === module || (cut > (module ?? 0) && namesModule(target.filePath, path[cut - 1]!)) : `.${pkg}`.endsWith(`.${path.slice(0, cut).join(".")}`)))) continue;
         const length = path.length - cut;
         if (!best || length > best.length) {
           best = { key, length };
@@ -412,26 +400,23 @@ export function namedTwin(
   };
   /** What `imports` say of the name: undefined where they say nothing. */
   const throughImports = (imports: readonly ImportInfo[]): ClassInfo | null | undefined => {
-    const bound: string[][] = [];
-    const modules: number[] = [];
+    const bound: Array<{ path: string[]; module: number }> = [];
     for (const imp of imports) {
       const exported = ownValue(imp.aliases, head) ?? (imp.specifiers.includes(head) ? head : undefined);
       if (exported === undefined) continue;
       const source = imp.source.split(".");
       // `import cup.table as t`: `t` is the module, where files are modules.
       if (members && imp.isNamespace && !source.includes(head)) {
-        bound.push([...source, ...rest]);
-        modules.push(source.length);
+        bound.push({ path: [...source, ...rest], module: source.length });
         continue;
       }
       // `import league.HomeTable.Entry` states the name in its path, `import league.HomeTable.{Entry, Row}` beside it.
-      bound.push(source.at(-1) !== exported || imp.specifiers.length > 1 ? [...source, exported, ...rest] : [...source, ...rest]);
-      modules.push(source.length);
+      bound.push({ path: source.at(-1) !== exported || imp.specifiers.length > 1 ? [...source, exported, ...rest] : [...source, ...rest], module: source.length });
     }
-    if (bound.length > 0) return sided(spelled(bound, modules) ?? []);
+    if (bound.length > 0) return sided(spelled(bound) ?? []);
     const wild = imports.flatMap((i) => {
-      if (i.inScope) return i.inScope.names || i.inScope.except?.includes(head) ? [] : [[...i.inScope.module.split("."), ...written]];
-      return isWildcardImport(i) ? [[...i.source.split("."), ...written]] : [];
+      if (i.inScope) return i.inScope.names || i.inScope.except?.includes(head) ? [] : [{ path: [...i.inScope.module.split("."), ...written] }];
+      return isWildcardImport(i) ? [{ path: [...i.source.split("."), ...written] }] : [];
     });
     const hits = wild.length > 0 ? spelled(wild) : [];
     return hits === null ? null : hits.length > 0 ? sided(hits) : undefined;
@@ -505,5 +490,5 @@ export function namedTwin(
   }
   // As written in full, or a top-level name in scope in its own package and in those inside it.
   if (rest.length === 0 && !`${from.packageName ?? ""}.`.startsWith(`${pkg}.`)) return null;
-  return sided(spelled([written]) ?? []);
+  return sided(spelled([{ path: written }]) ?? []);
 }

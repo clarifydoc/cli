@@ -4,6 +4,7 @@ import type { RouteResolver } from "../../../route-resolvers/base.js";
 import { actionsCalled, type ClassAt, declaredAlong, DRF_GENERIC_VIEW, DRF_SERIALIZER, PythonClassIndex, verbAction } from "./drf.js";
 import type { UrlEntry } from "./facts.js";
 import { serializerSites } from "./serializer-dispatch.js";
+import { DJANGO_MANAGER_WRITES } from "../data-sources.js";
 import { PY_BUILTIN_CALLS } from "../di.js";
 import { routeSymbolName } from "../../../../core/route-symbol.js";
 import { ownValue } from "../../../shared/own-value.js";
@@ -171,7 +172,6 @@ const MANAGER_READS = new Set([
   "get", "all", "filter", "exclude", "first", "last", "latest", "earliest", "exists", "count", "in_bulk", "aggregate", "annotate", "none",
   "values", "values_list", "order_by", "distinct", "only", "defer", "select_related", "prefetch_related", "select_for_update", "using", "iterator",
 ]);
-const MANAGER_WRITES = new Set(["create", "bulk_create", "bulk_update", "update", "update_or_create", "get_or_create", "delete"]);
 /** What saves no row: an error the body raises, a transaction it opens, the data, context or instance it is handed read or passed on. */
 const SAVES_NOTHING = /^(?:(?:\w+\.)*[A-Z]\w*(?:Error|Exception)|transaction\.atomic|(?:validated_data|self\.(?:validated_data|initial_data|context))\.(?:get|pop|items|keys|values|copy)|self\.(?:validated_data|instance))$/;
 
@@ -203,8 +203,8 @@ function writesElsewhere(index: PythonClassIndex, serializer: ClassAt, step: "cr
     const chained = MANAGER_CHAIN.exec(bare);
     if (chained) {
       const verbs = chained[2]!.slice(1).split(".");
-      const saves = verbs.some((v) => MANAGER_WRITES.has(v));
-      if (!verbs.every((v) => MANAGER_READS.has(v) || MANAGER_WRITES.has(v)) || (saves && !other(chained[1]!))) return false;
+      const saves = verbs.some((v) => DJANGO_MANAGER_WRITES.has(v));
+      if (!verbs.every((v) => MANAGER_READS.has(v) || DJANGO_MANAGER_WRITES.has(v)) || (saves && !other(chained[1]!))) return false;
       writes ||= saves;
       continue;
     }

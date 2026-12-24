@@ -117,6 +117,22 @@ export function uniqueSymbolByLeaf(analyses: readonly FileAnalysis[], spansFor: 
   };
 }
 
+/** The links that leave route symbols (`route:<METHOD> <path>`), by the route's symbol key: what its code calls or renders, no reference, no navigation. */
+function linksOfRoutes(symbolLinks: readonly SymbolLink[]): Map<string, SymbolLink[]> {
+  const out = new Map<string, SymbolLink[]>();
+  for (const l of symbolLinks) {
+    if (!l.sourceSymbol.startsWith("route:") || l.relation === "reference" || l.navigational) continue;
+    const from = keyOf(l.sourceFile, l.sourceSymbol);
+    (out.get(from) ?? out.set(from, []).get(from)!).push(l);
+  }
+  return out;
+}
+
+/** The middleware a route names: its own (`RouteInfo.middlewareCalls`) and what its router mounts (`inheritedMiddleware`). */
+export function middlewareNames(route: RouteInfo): string[] {
+  return [...(route.middlewareCalls ?? []), ...(route.inheritedMiddleware ?? []).flatMap((m) => m.calls)];
+}
+
 /** Where a route leads when it does not run the function bearing its handler's name: a route's own symbol. */
 export interface RouteAnchor {
   file: string;
@@ -147,19 +163,10 @@ export function ranInstead(
   analyses: readonly FileAnalysis[],
 ): (route: RouteInfo & { filePath: string }, key: string, sure?: boolean) => RouteAnchor | null {
   let linksOf: Map<string, SymbolLink[]> | null = null;
-  const index = (): Map<string, SymbolLink[]> => {
-    const out = new Map<string, SymbolLink[]>();
-    for (const l of symbolLinks) {
-      if (!l.sourceSymbol.startsWith("route:") || l.relation === "reference" || l.navigational) continue;
-      const from = keyOf(l.sourceFile, l.sourceSymbol);
-      (out.get(from) ?? out.set(from, []).get(from)!).push(l);
-    }
-    return out;
-  };
   /** The route's links without those to its middleware. */
   const own = (route: RouteInfo & { filePath: string }): SymbolLink[] => {
-    const links = (linksOf ??= index()).get(keyOf(route.filePath, routeSymbolName(route))) ?? [];
-    const middleware = links.length === 0 ? [] : [...(route.middlewareCalls ?? []), ...(route.inheritedMiddleware ?? []).flatMap((m) => m.calls)];
+    const links = (linksOf ??= linksOfRoutes(symbolLinks)).get(keyOf(route.filePath, routeSymbolName(route))) ?? [];
+    const middleware = links.length === 0 ? [] : middlewareNames(route);
     return links.filter((l) => l.callName === route.handler || !middleware.includes(l.callName));
   };
   let analysisOf: Map<string, FileAnalysis> | null = null;
@@ -229,26 +236,20 @@ export interface RouteOwnLinks {
   linkedRoutes: Set<string>;
   /** Every link that leaves a route. */
   linksFrom: Map<string, SymbolLink[]>;
-  /** The middleware a route names (`RouteInfo.middlewareCalls`, `inheritedMiddleware`): a link to one says nothing about the route's handler. */
+  /** The middleware a route names (`middlewareNames`): a link to one says nothing about the route's handler. */
   middlewareOf: Map<string, Set<string>>;
 }
 
 /** The links that leave route symbols, told apart by whether they lead to what the route runs or to its middleware. */
 export function routeOwnLinks(routes: ReadonlyArray<RouteInfo & { filePath: string }>, symbolLinks: readonly SymbolLink[]): RouteOwnLinks {
-  const linkedRoutes = new Set<string>();
-  const linksFrom = new Map<string, SymbolLink[]>();
   const middlewareOf = new Map<string, Set<string>>();
   for (const r of routes) {
-    const names = [...(r.middlewareCalls ?? []), ...(r.inheritedMiddleware ?? []).flatMap((m) => m.calls)].filter((n) => n !== r.handler);
+    const names = middlewareNames(r).filter((n) => n !== r.handler);
     if (r.kind === "api" && names.length) middlewareOf.set(keyOf(r.filePath, routeSymbolName(r)), new Set(names));
   }
-  for (const l of symbolLinks) {
-    if (l.sourceSymbol.startsWith("route:") && l.relation !== "reference" && !l.navigational) {
-      const k = keyOf(l.sourceFile, l.sourceSymbol);
-      if (!middlewareOf.get(k)?.has(l.callName)) linkedRoutes.add(k);
-      (linksFrom.get(k) ?? linksFrom.set(k, []).get(k)!).push(l);
-    }
-  }
+  const linksFrom = linksOfRoutes(symbolLinks);
+  const linkedRoutes = new Set<string>();
+  for (const [k, links] of linksFrom) if (links.some((l) => !middlewareOf.get(k)?.has(l.callName))) linkedRoutes.add(k);
   return { linkedRoutes, linksFrom, middlewareOf };
 }
 

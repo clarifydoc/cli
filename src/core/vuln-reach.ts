@@ -1,7 +1,7 @@
 import type { EntryPointInfo, ExternalPackage, FileAnalysis, RouteInfo, SymbolLink, VulnerableReach } from "../types/analysis.js";
 import { buildSymbolAdjacency, edgeKey, keyOf } from "./symbol-graph.js";
 import { inlineRouteDefinitions } from "./route-symbol.js";
-import { handlerKeyByName, routeHandlerKey, ranInstead, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
+import { handlerKeyByName, middlewareNames, routeHandlerKey, ranInstead, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
 import { isTestFile } from "./test-file-detector.js";
 import { packageMatchingFor } from "../extractors/registry.js";
 
@@ -84,7 +84,7 @@ export function attachVulnerableReach(
     const label = `${r.httpMethod ?? "ANY"} ${r.path}`.trim();
     if (key && !roots.has(key)) roots.set(key, { label });
     // A call every request makes: the middleware the route names (its own and what its router mounts).
-    const names = [...(r.middlewareCalls ?? []), ...(r.inheritedMiddleware ?? []).flatMap((m) => m.calls)].filter((n) => n !== r.handler);
+    const names = middlewareNames(r).filter((n) => n !== r.handler);
     for (const name of names) {
       // Only a function this file declares by that plain name: a library's `cors` or `auth.Required` names no project function.
       const own = /^\w+$/.test(name) ? (leavesOf(r.filePath, spans).get(name) ?? []) : [];

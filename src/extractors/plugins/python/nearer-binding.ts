@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
-import { attributeChainText, boundNames, castType, collapse, constructedType, initializerCall, isClassName, withAliases } from "./di.js";
+import { KEEPS_ELEMENTS, attributeChainText, boundNames, castType, collapse, constructedType, enclosingFunction, initializerCall, isClassName, withAliases } from "./di.js";
 
 /**
  * The binding a call's receiver name is read from where the function's own parameter of that name is no longer it:
@@ -13,8 +13,6 @@ import { attributeChainText, boundNames, castType, collapse, constructedType, in
 const COMPREHENSIONS: ReadonlySet<string> = new Set(["list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression"]);
 /** Statements after which nothing of their block runs. */
 const EXITS: ReadonlySet<string> = new Set(["return_statement", "raise_statement", "continue_statement", "break_statement"]);
-/** Calls that hand back a collection of the same elements, or its elements numbered. */
-const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["reversed", "sorted", "list", "set", "tuple", "iter"]);
 
 interface FunctionNames {
   /** The parameters, and whether the source states anything of one (an annotation, a default). */
@@ -235,7 +233,7 @@ function statementStates(stmt: Node, name: string, walrus: boolean): NearerRecei
           while (value?.type === "assignment") value = value.childForFieldName("right");
           return valueStated(value, name);
         }
-        if (left && left.type !== "attribute" && left.type !== "subscript" && patternBinds(left, name)) return {};
+        if (patternBinds(left, name)) return {};
       }
       return inline(stmt);
     }
@@ -274,9 +272,7 @@ function statementStates(stmt: Node, name: string, walrus: boolean): NearerRecei
     case "import_from_statement":
       return importBinds(stmt, name) ? {} : null;
     case "delete_statement":
-      return parts(stmt).some((n) => patternBinds(n, name) && n.type !== "attribute" && n.type !== "subscript") ? {} : null;
-    case "return_statement":
-      return null;
+      return parts(stmt).some((n) => patternBinds(n, name)) ? {} : null;
   }
   return null;
 }
@@ -301,8 +297,7 @@ function bindersIn(block: Node, name: string): Array<{ at: number; stated: Neare
   if (hit) return hit;
   const out: Array<{ at: number; stated: NearerReceiver }> = [];
   memo.set(key, out);
-  let fn: Node | null = block;
-  while (fn && fn.type !== "function_definition") fn = fn.parent;
+  const fn = enclosingFunction(block);
   const walrus = !!fn && namesOf(fn).walrus.has(name);
   for (const stmt of block.namedChildren) {
     const stated = statementStates(stmt, name, walrus);
@@ -365,8 +360,7 @@ function scopeStates(p: Node, child: Node, name: string, walrus: boolean): Neare
  * where the parameter's own value may still be the one read, and where no parameter of the name is in reach.
  */
 function nearerBinding(site: Node, name: string): NearerReceiver | null {
-  let fn: Node | null = site.parent;
-  while (fn && fn.type !== "function_definition") fn = fn.parent;
+  const fn = enclosingFunction(site);
   const names = fn ? namesOf(fn) : null;
   const stated = names?.params.get(name);
   if (!fn || !names || stated === undefined || !names.bound.has(name)) return null;

@@ -9,6 +9,23 @@ export function classEncloses(outer: ClassInfo, inner: ClassInfo): boolean {
   return outer !== inner && outer.line <= inner.line && inner.endLine <= outer.endLine && (outer.line < inner.line || inner.endLine < outer.endLine);
 }
 
+/** `classes` in line order, the widest first where two start on one line: an owner comes before the classes it nests. Synthetic ones have no source and are left out. */
+export function classesInOrder(classes: readonly ClassInfo[]): ClassInfo[] {
+  return classes.filter((c) => !c.synthetic).sort((a, b) => a.line - b.line || b.endLine - a.endLine);
+}
+
+/** The innermost class around each nested one of `ordered` (`classesInOrder`), in that order: one sweep, not a scan per class. */
+export function classesAround(ordered: readonly ClassInfo[]): Map<ClassInfo, ClassInfo> {
+  const around = new Map<ClassInfo, ClassInfo>();
+  const open: ClassInfo[] = [];
+  for (const c of ordered) {
+    while (open.length > 0 && !(open.at(-1)!.line < c.line && c.endLine <= open.at(-1)!.endLine)) open.pop();
+    if (open.length > 0) around.set(c, open.at(-1)!);
+    open.push(c);
+  }
+  return around;
+}
+
 /**
  * The classes whose body holds `line`, innermost first (the smaller line span first; the file's order among equals).
  * One reading of "the class enclosing this line" for the linker's readers of a class's extent. A class that is only a

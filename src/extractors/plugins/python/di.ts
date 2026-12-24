@@ -1033,6 +1033,16 @@ export function collectLocalTypes(
   return out;
 }
 
+/** The function around a node; null at module level. */
+export function enclosingFunction(node: Node): Node | null {
+  let fn = node.parent;
+  while (fn && fn.type !== "function_definition") fn = fn.parent;
+  return fn;
+}
+
+/** Calls that hand back a collection of the elements they are given (`enumerate`, which numbers them, is read apart). */
+export const KEEPS_ELEMENTS: ReadonlySet<string> = new Set(["reversed", "sorted", "list", "set", "tuple", "iter"]);
+
 /**
  * What a `for` statement's iterable yields: its element, and whether the target is a pair (`enumerate(xs)`,
  * `by_id.items()`: counter or key first). `pair: false` — one target takes the element; `pair: true` — two
@@ -1061,7 +1071,7 @@ function loopOver(right: Node | null, collections: ReadonlyMap<string, { element
       const inner = loopOver(args[0]!, collections);
       return inner && !inner.pair ? { element: inner.element, pair: true } : null;
     }
-    if (!["reversed", "sorted", "list", "set", "tuple", "iter"].includes(fn.text)) return null;
+    if (!KEEPS_ELEMENTS.has(fn.text)) return null;
     node = args[0]!;
   }
   return null;
@@ -1097,7 +1107,7 @@ function loopSource(right: Node | null): { from: string; pair: boolean } | null 
     if (node.type !== "call") return null;
     const fn = node.childForFieldName("function");
     const args = node.childForFieldName("arguments")?.namedChildren.filter((c) => c.type !== "comment") ?? [];
-    if (fn?.type === "identifier" && args.length === 1 && (fn.text === "enumerate" || ["reversed", "sorted", "list", "set", "tuple", "iter"].includes(fn.text))) {
+    if (fn?.type === "identifier" && args.length === 1 && (fn.text === "enumerate" || KEEPS_ELEMENTS.has(fn.text))) {
       if (fn.text === "enumerate") {
         if (pair) return null;
         pair = true;
@@ -1128,8 +1138,7 @@ export function pythonTopLevelLocalTypes(root: Node, sourceText: string): LocalT
   const unstated = new Set<string>();
   const typeComments = /#\s*type:/.test(sourceText);
   for (const g of root.descendantsOfType("global_statement")) {
-    let scope: Node | null = g.parent;
-    while (scope && scope.type !== "function_definition") scope = scope.parent;
+    const scope = enclosingFunction(g);
     const body = scope?.childForFieldName("body");
     if (!scope || !body) continue;
     const params = scope.childForFieldName("parameters")?.namedChildren.map((p) => (p.type === "identifier" ? p : p.childForFieldName("name") ?? p).text) ?? [];

@@ -54,6 +54,15 @@ export function nearerBinder<B, N = Node>(site: N, name: string, rules: BinderRu
   return null;
 }
 
+/**
+ * Whether the name `from` starts with (`club` of `club.squad`) reads at `site` what the function's own binding of it holds: `self`,
+ * the language's word for the instance, always does, a name some nearer scope binds does not. Only then is `from` a source the linker types.
+ */
+export function headIsFree<B>(site: Node, from: string, self: string, rules: BinderRules<B>): boolean {
+  const head = /^\w+/.exec(from)?.[0];
+  return !!head && (head === self || nearerBinder(site, head, rules) === null);
+}
+
 /** The name a dotted call's receiver starts with (`club` of `club?.coach.rest`); null where it is no plain name. */
 export function receiverHead(callName: string): string | null {
   let end = callName.indexOf(".");

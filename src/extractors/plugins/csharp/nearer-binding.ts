@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
-import { declaredBefore, nearerBinder, receiverHead, type BinderRules } from "../../shared/nearer-binder.js";
+import { declaredBefore, headIsFree, nearerBinder, receiverHead, type BinderRules } from "../../shared/nearer-binder.js";
 import { RULES, calleeOf, keptSource, lambdaParameters, parameterName } from "./element-types.js";
 import { declaredLocals, iterationSource } from "./local-types.js";
 
@@ -15,8 +15,7 @@ const LAMBDAS: ReadonlySet<string> = new Set(["lambda_expression", "anonymous_me
 /** The source `node` spells, as the linker reads it; `{}` for one that starts with a name a nearer binding holds. */
 function sourced(node: Node, element: boolean): NearerReceiver {
   const source = node.type === "identifier" ? { from: node.text } : iterationSource(node);
-  const head = source ? /^\w+/.exec(source.from)?.[0] : undefined;
-  if (!source || !head || (head !== "this" && nearerBinder(node, head, BINDERS))) return {};
+  if (!source || !headIsFree(node, source.from, "this", BINDERS)) return {};
   return { ...source, ...(element ? { element: true as const } : {}) };
 }
 
@@ -65,8 +64,7 @@ function statedBy(binding: Node, name: string): NearerReceiver {
   const fact = facts.length === 1 ? facts[0]! : null;
   if (!fact || fact.fromIndex !== undefined || fact.qualifier) return {};
   if (fact.type) return { type: fact.type };
-  const head = /^\w+/.exec(fact.from ?? "")?.[0];
-  if (!fact.from || !head || (head !== "this" && nearerBinder(statement, head, BINDERS))) return {};
+  if (!fact.from || !headIsFree(statement, fact.from, "this", BINDERS)) return {};
   return { from: fact.from, ...(fact.awaited ? { awaited: true as const } : {}), ...(fact.member ? { member: true as const } : {}) };
 }
 

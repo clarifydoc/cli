@@ -4,6 +4,7 @@ import type { DataSourceInfo, FileAnalysis, JsonSchemaNode, Language } from "../
 import { DataSourceExtractor, type ProjectApiCall } from "../../data-sources/base.js";
 import type { ProjectContext } from "../../../types/project.js";
 import { joinedTableRows, routineCalled, tableFrom } from "../shared/sql-string-sources.js";
+import { enclosingFunction } from "./di.js";
 import { pythonResponseReads } from "./response-reads.js";
 import { pythonWhereFields } from "./arg-origins.js";
 import { escapeRegex } from "../shared/path-utils.js";
@@ -441,7 +442,7 @@ export class PythonDataSourceExtractor extends DataSourceExtractor {
           (PY_GENERIC_DB_LEAVES.has(leaf) && datastoreChain(fnName)) || (relatedManager(fnName, leaf) && (PY_GENERIC_DB_LEAVES.has(leaf) || !datastoreChain(fnName))) ||
           (PY_SESSION_STATEMENT_LEAVES.has(leaf) && !fnName.includes("(") && PY_DB_RECEIVER_RE.test(receiver));
         if (fnName.includes(".") && (isQuery || isSessionWrite)) {
-          let access = isSessionWrite ? "write" : sessionGet ? "read" : dbAccessFor(leaf, PY_DB_ACCESS) ?? (djangoManager ? (DJANGO_WRITE_LEAVES.has(leaf) ? "write" : "read") : undefined);
+          let access = isSessionWrite ? "write" : sessionGet ? "read" : dbAccessFor(leaf, PY_DB_ACCESS) ?? (djangoManager ? (DJANGO_MANAGER_WRITES.has(leaf) || leaf === "save" ? "write" : "read") : undefined);
           // Raw SQL (`cursor.execute(sql)`, `session.execute(text(q))`): the
           // statement names the table and says whether it reads or writes —
           // read from a literal or a local assigned one.
@@ -623,10 +624,8 @@ function heldModel(held: string, sourceText: string): string | null {
   return models.size === 1 ? [...models][0]! : null;
 }
 
-/** A Django manager's writing verbs; every other manager call reads. */
-const DJANGO_WRITE_LEAVES = new Set([
-  "create", "bulk_create", "bulk_update", "update", "update_or_create", "get_or_create", "delete", "save",
-]);
+/** The verbs of Django's default manager that write; every other one reads. */
+export const DJANGO_MANAGER_WRITES: ReadonlySet<string> = new Set(["create", "bulk_create", "bulk_update", "update", "update_or_create", "get_or_create", "delete"]);
 
 /** DB verbs that are also ordinary method names — trusted only on a datastore-shaped chain. */
 const PY_GENERIC_DB_LEAVES = new Set(["query", "execute", "find", "filter", "all", "first", "aggregate"]);
@@ -1320,9 +1319,7 @@ const PY_HTTP_CLIENT_TYPE = /^(?:[\w.]+\.)?(?:TestClient|Client|AsyncClient|Clie
 
 /** The annotation of the parameter `name` of the function `at` sits in (`api_client: TestClient`), as written. */
 function annotatedParam(name: string, at: Node): string | null {
-  let fn: Node | null = at.parent;
-  while (fn && fn.type !== "function_definition") fn = fn.parent;
-  for (const p of fn?.childForFieldName("parameters")?.namedChildren ?? []) {
+  for (const p of enclosingFunction(at)?.childForFieldName("parameters")?.namedChildren ?? []) {
     if ((p.type === "typed_parameter" || p.type === "typed_default_parameter") && (p.namedChild(0)?.text ?? p.childForFieldName("name")?.text) === name) {
       return p.childForFieldName("type")?.text.trim() ?? null;
     }
@@ -1521,12 +1518,6 @@ function moduleConstantValue(name: string, at: Node): string | null {
   };
   for (const c of module.namedChildren) visit(c, false);
   return values.size === 1 ? [...values][0]! : null;
-}
-
-function enclosingFunction(n: Node): Node | null {
-  let p: Node | null = n.parent;
-  while (p && p.type !== "function_definition") p = p.parent;
-  return p;
 }
 
 function isAncestor(a: Node | null, n: Node): boolean {

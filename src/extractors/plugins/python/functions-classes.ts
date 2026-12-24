@@ -108,6 +108,11 @@ export class PythonExtractor extends FunctionClassExtractor {
     if (facts) p.fn.valueFlow = facts;
   }
 
+  /** Read once `moduleNames` and `importedNames` are the file's. */
+  private nestedTypeNames(tree: Tree, sourceText: string): NestedTypeNames {
+    return new NestedTypeNames(tree.rootNode, sourceText, { has: (n) => this.moduleNames.has(n) || this.importedNames.has(n) });
+  }
+
   override extractFunctions(tree: Tree, sourceText: string): FunctionInfo[] {
     this.aliases = new Map([...annotatedAliases(tree.rootNode, sourceText), ...typeVarBounds(tree.rootNode, sourceText)]);
     const flow = moduleFlowOf(tree.rootNode, sourceText);
@@ -115,7 +120,7 @@ export class PythonExtractor extends FunctionClassExtractor {
     this.moduleExternal = flow.external;
     this.moduleNames = moduleAssignedNames(tree.rootNode);
     this.importedNames = fromImportedNames(tree.rootNode, sourceText);
-    this.nestedTypes = new NestedTypeNames(tree.rootNode, sourceText, { has: (n) => this.moduleNames.has(n) || this.importedNames.has(n) });
+    this.nestedTypes = this.nestedTypeNames(tree, sourceText);
     this.hasLambda = sourceText.includes("lambda");
     try {
       return super.extractFunctions(tree, sourceText);
@@ -135,7 +140,7 @@ export class PythonExtractor extends FunctionClassExtractor {
     this.moduleHeld = moduleFlowOf(tree.rootNode, sourceText).held;
     this.moduleNames = moduleAssignedNames(tree.rootNode);
     this.importedNames = fromImportedNames(tree.rootNode, sourceText);
-    this.nestedTypes = new NestedTypeNames(tree.rootNode, sourceText, { has: (n) => this.moduleNames.has(n) || this.importedNames.has(n) });
+    this.nestedTypes = this.nestedTypeNames(tree, sourceText);
     try {
       const classes = super.extractClasses(tree, sourceText);
       if (sourceText.includes(".register(")) applyVirtualSubclasses(tree.rootNode, classes);
@@ -588,16 +593,12 @@ function keptClasses(all: readonly ClassInfo[], reported: (cls: ClassInfo) => bo
   const kept = new Set(all.filter(reported));
   // The classes around the one at hand, the innermost last.
   const open: ClassInfo[] = [];
-  const bound = new Map<ClassInfo, Set<string>>();
   for (const cls of [...all].sort((a, b) => a.line - b.line)) {
     while (open.length > 0 && open.at(-1)!.endLine < cls.endLine) open.pop();
     const owner = open.at(-1);
     open.push(cls);
     if (!owner || kept.has(cls) || !kept.has(owner) || CONFIGURATION_CLASS.test(cls.name)) continue;
-    let names = bound.get(owner);
-    if (!names) bound.set(owner, (names = new Set(owner.boundMembers?.map((b) => b.name))));
-    if (names.has(cls.name)) continue;
-    names.add(cls.name);
+    if (owner.boundMembers?.some((b) => b.name === cls.name)) continue;
     (owner.boundMembers ??= []).push({ name: cls.name });
   }
   return [...kept];

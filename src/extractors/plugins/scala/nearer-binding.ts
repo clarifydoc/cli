@@ -1,8 +1,8 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
-import { bindsTwice, declaredBefore, nearerBinder, type BinderRules } from "../../shared/nearer-binder.js";
+import { bindsTwice, declaredBefore, headIsFree, type BinderRules } from "../../shared/nearer-binder.js";
 import { patternNearerReceiver, type PatternCallName } from "../shared/antlr-calls.js";
-import { namedChildren } from "../shared/ts-nodes.js";
+import { codeChildren } from "../shared/ts-nodes.js";
 import { scalaCollectionElement } from "./collection-element.js";
 import { codeOf, scalaInitializerType } from "./di.js";
 import { argumentChain } from "./value-chains.js";
@@ -26,14 +26,13 @@ const KEEPS_ELEMENTS: ReadonlySet<string> = new Set([
   "toList", "toSeq", "toVector", "toSet", "toArray", "iterator", "view",
 ]);
 
-const parts = (node: TSNode | null | undefined): TSNode[] => (node ? namedChildren(node).filter((c) => !c.type.endsWith("comment")) : []);
+const parts = (node: TSNode | null | undefined): TSNode[] => (node ? codeChildren(node) : []);
 const isType = (node: TSNode | undefined): boolean => !!node && /(?:^|_)type(?:_identifier)?$/.test(node.type);
 const typed = (type: TSNode): NearerReceiver => ({ type: type.text });
 
 /** `from` as a source the linker types, unless the name it starts with is one a nearer binding holds. */
 function sourced(at: TSNode, from: string, rest: Omit<NearerReceiver, "from"> = {}): NearerReceiver {
-  const head = /^\w+/.exec(from)?.[0];
-  return !head || (head !== "this" && nearerBinder(at, head, BINDERS)) ? {} : { from, ...rest };
+  return headIsFree(at, from, "this", BINDERS) ? { from, ...rest } : {};
 }
 
 /** The type of the class parameter the bare `name` is at `at` (`class Squad(players: List[Player])`), no property of the class; null where a function binds it, or no class around does. */

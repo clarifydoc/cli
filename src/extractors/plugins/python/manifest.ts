@@ -28,7 +28,7 @@ export const pythonManifest: LanguagePluginManifest = {
   language: "python",
   lexicalClassRanges: true,
   // `class Club:` … `class Kit:` — `self.Kit()`, `club.Kit()`, `Club().Kit()` construct the nested class.
-  nestedClassesAreMembers: true,
+  nestedClassesAreMembers: { ownHeads: ["self", "cls"] },
   propertyIsGetter: true,
   basesStatedOnClass: true,
   directoryIndexStems: ["__init__"],

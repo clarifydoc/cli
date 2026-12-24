@@ -2101,9 +2101,10 @@ export interface LanguagePluginManifest {
    * construct it. The linker then takes such a call to the owner's (or its nearest base's) own nested class and
    * never to a namesake another class nests; a bare `Kit` means it only in the owner's own body. A language that sets
    * this tells two nested classes of one name apart by their owners (`namedTwin`), and states in `ClassInfo.boundMembers`
-   * what else a class body binds to such a name.
+   * what else a class body binds to such a name. `ownHeads` are the words a method reaches its own object and class by
+   * (`self`, `cls`): a member typed `self.Kit` is made from the class its own object holds.
    */
-  nestedClassesAreMembers?: boolean;
+  nestedClassesAreMembers?: { ownHeads: readonly string[] };
   /**
    * The code of a `FunctionInfo.property` is always a getter (Python `@property`): a name holding what the property gave
    * runs that value, never the getter. Not set where it may be the value itself (a Swift stored closure).
@@ -2344,9 +2345,10 @@ export interface LanguagePluginManifest {
    * path (`CallInfo.receiverType`, `crate::garage::Garage`); `selfTypes` are the names that mean the caller's own type.
    * `typeSegment` says which segments before the last name a TYPE rather than a module (`Shape` in
    * `Shape::Kind::make()`): the path is then an associated item of that type, which no import or module path
-   * binds, so the call stays unlinked. `parentModule` is the segment that means the module above (`super`).
+   * binds, so the call stays unlinked. `parentModule` is the segment that means the module above (`super`), `ownModule` the one
+   * that means the module the path is written in (`self`).
    */
-  pathCallTypesNeedScope?: { separator: string; selfTypes: string[]; typeSegment?: RegExp; parentModule?: string };
+  pathCallTypesNeedScope?: { separator: string; selfTypes: string[]; typeSegment?: RegExp; parentModule?: string; ownModule?: string };
   /**
    * How a structurally satisfied interface (`ClassInfo.structural`) is checked
    * beyond a method's name and parameter count — a language that demands

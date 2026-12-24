@@ -1,8 +1,8 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
-import { bindsTwice, declaredBefore, nearerBinder, type BinderRules } from "../../shared/nearer-binder.js";
+import { bindsTwice, declaredBefore, headIsFree, type BinderRules } from "../../shared/nearer-binder.js";
 import { patternNearerReceiver, type PatternCallName } from "../shared/antlr-calls.js";
-import { namedChildren } from "../shared/ts-nodes.js";
+import { codeChildren } from "../shared/ts-nodes.js";
 import { initializerType } from "./di.js";
 import { ELEMENT_CALLBACKS, KEEPS_ELEMENTS, callFrom } from "./local-flow.js";
 
@@ -18,7 +18,7 @@ const CALLBACKS: ReadonlySet<string> = new Set(ELEMENT_CALLBACKS.split("|"));
 
 const isClosureType = (parameter: TSNode): boolean => parameterType(parameter)?.type === "function_type";
 
-const parts = (node: TSNode | null | undefined): TSNode[] => (node ? namedChildren(node).filter((c) => !c.type.endsWith("comment")) : []);
+const parts = (node: TSNode | null | undefined): TSNode[] => (node ? codeChildren(node) : []);
 
 /** The name a parameter binds: the last one before its type (`for club: Club` binds `club`). */
 const parameterName = (parameter: TSNode): string | undefined => parts(parameter).filter((c) => c.type === "simple_identifier").at(-1)?.text;
@@ -36,9 +36,12 @@ function mayKeep(value: TSNode, name: string): boolean {
  * itself (`let club = club.promoted()`) the name is the one bound outside, whatever the value's own binding adds.
  */
 function sourced(at: TSNode, from: string, rest: Omit<NearerReceiver, "from"> = {}, own?: string): NearerReceiver {
-  const head = /^\w+/.exec(from)?.[0];
-  return !head || (head !== "self" && nearerBinder(at, head, head === own ? ENCLOSING : BINDERS)) ? {} : { from, ...rest };
+  const ownValue = own !== undefined && from.split(/\W/, 1)[0] === own;
+  return headIsFree(at, from, "self", ownValue ? ENCLOSING : BINDERS) ? { from, ...rest } : {};
 }
+
+/** `club`, `self.club!`: the one name a value is; undefined for any other. */
+const plainName = (text: string): string | undefined => /^(?:self\s*\.\s*)?([a-z_]\w*)\s*[!?]?$/.exec(text)?.[1];
 
 /** `club.squad`, `self.club!.squad`: a path of members read off a name, spelled for `NearerReceiver.from`; null for any other. */
 function memberPath(text: string): string | null {
@@ -52,7 +55,7 @@ function valueStated(value: TSNode | undefined, own?: string): NearerReceiver {
   const text = value.text;
   const made = initializerType(text);
   if (made) return made.type && !made.qualifier ? { type: made.type } : {};
-  const name = /^(?:self\s*\.\s*)?([a-z_]\w*)\s*[!?]?$/.exec(text)?.[1];
+  const name = plainName(text);
   if (name) return sourced(value, name);
   const path = memberPath(text);
   if (path) return sourced(value, path, { member: true }, own);
@@ -65,7 +68,7 @@ function elementStated(node: TSNode | undefined): NearerReceiver {
   let at = node;
   for (let target = keptTarget(at); target; target = keptTarget(at)) at = target;
   if (!at) return {};
-  const name = /^(?:self\s*\.\s*)?([a-z_]\w*)\s*[!?]?$/.exec(at.text)?.[1];
+  const name = plainName(at.text);
   const from = name ?? memberPath(at.text);
   if (from) return sourced(at, from, { element: true });
   const call = callFrom(at.text, true);
@@ -172,15 +175,14 @@ function conditionStated(statement: TSNode, before: number, name: string): Neare
     const next = children[i + 1];
     if (child.type === "pattern") {
       // `case .some(let club) = maybe`: the value the optional holds.
-      const optional = children[i - 1]?.text === "some";
-      if (patternStated(child, name)) stated = optional ? valueStated(next) : patternStated(child, name);
+      const bound = patternStated(child, name);
+      if (bound) stated = children[i - 1]?.text === "some" ? valueStated(next) : bound;
     } else if (child.type === "value_binding_pattern" && next?.type === "simple_identifier" && next.text === name) {
-      let value: TSNode | undefined = children[i + 2];
+      const value: TSNode | undefined = children[i + 2];
       if (value && (value.type === "type_annotation" || value.endIndex > before)) return value.type === "type_annotation" ? { type: value.namedChild(0)?.text ?? "" } : stated;
       // `if let club`, `if let club = club`: the value the name had.
       const shorthand = !value || value.type === "statements" || value.type === "else" || value.type === "value_binding_pattern" || !/^\s*=/.test(statement.text.slice(next.endIndex - statement.startIndex));
-      if (shorthand) value = undefined;
-      if (value && !mayKeep(value, name)) stated = valueStated(value, name);
+      if (!shorthand && !mayKeep(value, name)) stated = valueStated(value, name);
     }
   }
   return stated;

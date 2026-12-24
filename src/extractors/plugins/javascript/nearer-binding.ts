@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
 import { callChainText } from "../../shared/call-graph.js";
 import { collectionElementText } from "../../shared/collection-element.js";
+import { receiverHead } from "../../shared/nearer-binder.js";
 import { FUNCTION_BOUNDARIES, SYMBOL_BOUNDARIES, declarationAt, declaratorsIn, declaratorsOf, declaredIn, headBinds, parametersOnce, varsOf } from "./block-scope.js";
 import { bareTypeName, expressionType, referenceTypeText } from "./di.js";
 import { ELEMENT_CALLBACKS, KEEPS_ELEMENTS } from "./element-types.js";
@@ -152,10 +153,9 @@ function loopStated(loop: Node, name: string): NearerReceiver {
 
 /** The hook `CallExtractionHooks.nearerReceiver`. */
 export function nearerReceiver(site: Node, name: string): NearerReceiver | null {
-  const head = name.slice(0, name.indexOf(".")).replace(/[?!]$/, "");
-  if (head === "this" || !NAME.test(head)) return null;
-  const binder = nearerBinder(site, head);
-  if (!binder) return null;
+  const head = receiverHead(name);
+  const binder = head ? nearerBinder(site, head) : null;
+  if (!head || !binder) return null;
   if (binder.kind === "param") return parameterStated(binder.scope, head);
   if (binder.kind === "loop") return loopStated(binder.scope, head);
   if (binder.kind === "catch") return {};

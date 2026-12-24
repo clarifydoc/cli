@@ -1,7 +1,6 @@
 import { TerminalNode, type ParserRuleContext, type ParseTree } from "antlr4ng";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
 import {
-  RustParser,
   ClosureExpressionContext,
   ConditionContext,
   Function_Context,
@@ -13,7 +12,6 @@ import {
   MatchArmContext,
   MatchArmsContext,
   MatchExpressionContext,
-  PathExpressionContext,
   PatternContext,
   PatternNoTopAltContext,
   PredicateLoopExpressionContext,
@@ -103,31 +101,23 @@ function patternStated(pattern: ParseTree, name: string, whole: () => NearerRece
   let at: ParseTree = pattern;
   let stated = whole;
   for (;;) {
-    if (at instanceof PatternContext) {
-      if (at.patternNoTopAlt().length !== 1) return {};
-      at = at.patternNoTopAlt(0)!;
-    } else if (at instanceof PatternNoTopAltContext) {
-      const inner = at.patternWithoutRange();
-      if (!inner) return {};
-      at = inner;
-    } else {
-      const inner = at as PatternWithoutRangeContext;
-      const wrapped = inner.tupleStructPattern();
-      const items = wrapped?.tupleStructItems()?.pattern() ?? [];
-      if (inner.identifierPattern()) return inner.identifierPattern()!.AT() ? {} : stated();
-      if (wrapped && items.length === 1 && /(?:^|::)(?:Some|Ok)$/.test(wrapped.pathInExpression().getText())) {
-        at = items[0]!;
-        stated = stated === whole ? held : () => ({});
-        continue;
-      }
-      const next = inner.referencePattern()?.patternWithoutRange() ?? inner.groupedPattern()?.pattern();
-      if (!next) return {};
-      at = next;
+    const inner = plainPattern(at);
+    if (!inner) return {};
+    if (inner.identifierPattern()) return inner.identifierPattern()!.AT() ? {} : stated();
+    const wrapped = inner.tupleStructPattern();
+    const items = wrapped?.tupleStructItems()?.pattern() ?? [];
+    if (wrapped && items.length === 1 && /(?:^|::)(?:Some|Ok)$/.test(wrapped.pathInExpression().getText())) {
+      at = items[0]!;
+      stated = stated === whole ? held : () => ({});
+      continue;
     }
+    const referred = inner.referencePattern()?.patternWithoutRange();
+    if (!referred) return {};
+    at = referred;
   }
 }
 
-/** The pattern without the wrappers of the grammar: one alternative, no parentheses, no reference; null for alternatives or a range. */
+/** The pattern without the wrappers of the grammar: one alternative, no parentheses; null for alternatives or a range. */
 function plainPattern(pattern: ParseTree): PatternWithoutRangeContext | null {
   for (let at: ParseTree | undefined = pattern; at; ) {
     if (at instanceof PatternContext) at = at.patternNoTopAlt().length === 1 ? at.patternNoTopAlt(0)! : undefined;
@@ -254,8 +244,7 @@ function rulesFor(source: RustSource): BinderRules<NearerReceiver, ParserRuleCon
     const type = statement.type_();
     const value = statement.expression();
     if (value && !type) return matchStated(statement.patternNoTopAlt(), value, name);
-    const stated = (out: boolean) => (): NearerReceiver => (type && !out ? typed(type) : {});
-    return patternStated(statement.patternNoTopAlt(), name, stated(false), stated(true));
+    return patternStated(statement.patternNoTopAlt(), name, () => (type ? typed(type) : {}), () => ({}));
   };
   /** What `pattern` binds `name` to matched against `value`, a tuple's place by place (`match (club, rank) { (club, _) => … }`); null where it keeps the value of the name, or binds no such name. */
   const matchStated = (pattern: ParserRuleContext, value: ParseTree, name: string): NearerReceiver | null => {
@@ -292,11 +281,11 @@ function rulesFor(source: RustSource): BinderRules<NearerReceiver, ParserRuleCon
     const parameters = closure.closureParameters()?.closureParam() ?? [];
     const parameter = parameters.find((p) => patternNames(p.patternNoTopAlt()).includes(name));
     if (!parameter) return null;
+    const pattern = parameter.patternNoTopAlt();
     const type = parameter.type_();
-    if (type) return patternStated(parameter.patternNoTopAlt(), name, () => typed(type), () => ({}));
+    if (type) return patternStated(pattern, name, () => typed(type), () => ({}));
     const { call, arg } = handedTo(closure);
     const v = call && view(call);
-    const pattern = parameter.patternNoTopAlt();
     if (v?.k !== "method" || parameters.length !== 1 || !(RUN_OVER.has(v.name) || (arg === 1 && RUN_OVER_SECOND.test(v.name)))) {
       const callee = call && source.nameOf(call);
       if (!callee) return {};

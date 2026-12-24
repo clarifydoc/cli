@@ -1,4 +1,5 @@
 import { splitTypeArgs } from "../shared/element-chain.js";
+import { matchingBracket } from "../shared/text-scan.js";
 
 const REFERENCE = /^(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)+/;
 
@@ -35,12 +36,8 @@ export function rustFunctionTypeParameters(type: string): string[] | null {
   const m = /^(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?(?:(?:impl|dyn)\s+)?(?:for\s*<[^<>]*>\s*)?(?:(?:[a-z_]\w*::)*Fn(?:Once|Mut)?|fn)\s*\(/.exec(type.trim());
   if (!m) return null;
   const text = type.trim();
-  let depth = 1;
-  for (let i = m[0].length; i < text.length; i++) {
-    if ("([".includes(text[i]!)) depth++;
-    else if (")]".includes(text[i]!) && --depth === 0) return splitTypeArgs(text.slice(m[0].length, i));
-  }
-  return null;
+  const close = matchingBracket(text, m[0].length - 1);
+  return close < 0 ? null : splitTypeArgs(text.slice(m[0].length, close));
 }
 
 function classOf(raw: string): string | null {

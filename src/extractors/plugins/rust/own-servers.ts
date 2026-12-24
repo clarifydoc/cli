@@ -60,30 +60,32 @@ const MAX_HOPS = 5;
 
 const OWN_SERVER: CallBaseRef["kind"] = "own-server";
 
+/** What a URL requested on a line of the file states of a server its test starts itself, null for none. The file is read for the first URL whose host is an expression. */
+function ownServerRefs(lines: string[]): (url: string, line: number) => CallBaseRef | null {
+  let servers: OwnServers | null | undefined;
+  return (url, line) => {
+    if (!baseHoles(url)) return null;
+    if (servers === undefined) servers = OwnServers.of(lines);
+    const key = servers?.serverOf(url, line);
+    return key ? { kind: OWN_SERVER, key } : null;
+  };
+}
+
 /** Marks the api-call rows of a file whose request goes to a server the calling test starts itself. */
 export function markOwnServerRequests(lines: string[], rows: DataSourceInfo[]): DataSourceInfo[] {
-  let servers: OwnServers | null | undefined;
+  const refOf = ownServerRefs(lines);
   for (const row of rows) {
-    if (row.kind !== "api-call" || row.baseRef || !row.target || !baseHoles(row.target)) continue;
-    if (servers === undefined) servers = OwnServers.of(lines);
-    if (!servers) return rows;
-    const key = servers.serverOf(row.target, row.line);
-    if (key) row.baseRef = { kind: OWN_SERVER, key };
+    const ref = row.kind === "api-call" && !row.baseRef && row.target ? refOf(row.target, row.line) : null;
+    if (ref) row.baseRef = ref;
   }
   return rows;
 }
 
 /** The same for the URL or base a call hands to a request wrapper, argument by argument. */
 export function markOwnServerArguments(lines: string[], sites: PathArgCall[]): PathArgCall[] {
-  let servers: OwnServers | null | undefined;
+  const refOf = ownServerRefs(lines);
   for (const site of sites) {
-    if (!site.args.some((a) => a !== null && baseHoles(a))) continue;
-    if (servers === undefined) servers = OwnServers.of(lines);
-    if (!servers) return sites;
-    const refs = site.args.map((a): CallBaseRef | null => {
-      const key = a !== null ? servers!.serverOf(a, site.line) : null;
-      return key ? { kind: OWN_SERVER, key } : null;
-    });
+    const refs = site.args.map((a) => (a !== null ? refOf(a, site.line) : null));
     if (refs.some((r) => r !== null)) site.argBaseRefs = refs;
   }
   return sites;
@@ -247,22 +249,22 @@ class OwnServers {
     const read = (): boolean => {
       if (!LISTENER_RE.test(compact(bound.value))) return false;
       const { code } = this.rc;
-      let served: { open: number } | null = null;
+      let open = -1;
       for (const at of this.namesOf(fn).uses.get(listener) ?? []) {
         if (at < bound.from) continue;
         const after = code.slice(at + listener.length, at + listener.length + 80);
         // Reading its address, or the name of a field (`Club { listener: other }`).
         if (/^\s*(?:\.\s*local_addr\s*\(|:(?!:))/.test(after)) continue;
         const call = /(?<![\w.:])(axum::)?serve\s*\(\s*$/.exec(code.slice(Math.max(0, at - 80), at));
-        if (!call || served || !/^\s*,/.test(after)) return false;
+        if (!call || open >= 0 || !/^\s*,/.test(after)) return false;
         if (!call[1] && !this.imported("serve", ["axum"])) return false;
-        served = { open: code.lastIndexOf("(", at) };
+        open = code.lastIndexOf("(", at);
       }
-      if (!served) return false;
-      const close = matchingBracket(code, served.open);
+      if (open < 0) return false;
+      const close = matchingBracket(code, open);
       if (close < 0) return false;
-      const router = secondArgument(this.text.slice(served.open + 1, close));
-      return router !== null && this.isOwnRouter(fn, router, served.open, 0);
+      const router = secondArgument(this.text.slice(open + 1, close));
+      return router !== null && this.isOwnRouter(fn, router, open, 0);
     };
     const verdict = read();
     this.verdicts.set(key, verdict);
