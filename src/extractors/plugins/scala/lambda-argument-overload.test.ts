@@ -80,6 +80,6 @@ class Fixtures {
     change <- Change.of(old, Some(by))
   } yield change
 }
-`, "of")).toEqual(["of -> List", "move -> Option"]);
+`, "of")).toEqual(["of -> List", "of -> List", "move -> Option"]);
   });
 });

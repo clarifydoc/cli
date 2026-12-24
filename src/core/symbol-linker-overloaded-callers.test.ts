@@ -1,9 +1,7 @@
 /**
  * Each overload of a caller keeps its own link to a callee it shares with a sibling overload: a later call of a sibling
- * never folds an earlier one into its row. Kotlin's secondary constructors and the members a language writes apart from
- * their class stay one caller where the overload pass chose the callee, and a guess is listed once for all overloads. The
- * overloads of a member of a class part in another file than its class are told apart as the functions of the file are
- * (last block). Through the per-file pipeline, then both dedupes.
+ * never folds an earlier one into its row, and a guess never stands beside its own overload's settled row. The overloads of
+ * a member of a class part in another file than its class are told apart as the functions of the file are (last block). Through the per-file pipeline, then both dedupes.
  */
 import { describe, it, expect } from "vitest";
 import { buildSymbolLinks } from "./symbol-linker.js";
@@ -52,7 +50,7 @@ describe("overloads of one caller reaching one callee overload", () => {
     expect(r).toEqual(["Ticket.sell(String)@4 -> Ticket.sell(int)@3"]);
   });
 
-  it("Kotlin: secondary constructors delegating to one overload stay one caller", async () => {
+  it("Kotlin: secondary constructors reaching one overload each keep their row", async () => {
     const r = await rows({
       "league/Club.kt": [
         "package league",
@@ -64,7 +62,59 @@ describe("overloads of one caller reaching one callee overload", () => {
         "}",
       ].join("\n"),
     }, "kotlin", /^rename$/);
-    expect(r.length).toBe(1);
+    expect(r).toEqual([
+      "Club.constructor(Int)@5 -> Club.rename(String)@3",
+      "Club.constructor(Long)@6 -> Club.rename(String)@3",
+    ]);
+  });
+
+  it("Swift: every initializer handing the construction to one overload keeps its row, two calls in one body stay one", async () => {
+    const r = await rows({
+      "league/Club.swift": [
+        "class Club {",
+        "  init(size: Int) {}",
+        "  init(name: String) { self.init(size: 1) }",
+        "  init(coder: Coder, away: Bool) {",
+        "    if away { self.init(size: 2) } else { self.init(size: 3) }",
+        "  }",
+        "}",
+      ].join("\n"),
+    }, "swift", /init$/);
+    expect(r).toEqual(["Club.init(Coder,Bool)@5 -> Club.init(Int)@2", "Club.init(String)@3 -> Club.init(Int)@2"]);
+  });
+
+  it("Scala: every overload keeps its row to the overload chosen", async () => {
+    const r = await rows({
+      "league/Table.scala": [
+        "package league",
+        "class Table {",
+        "  def rank(points: Int): Int = points",
+        "  def rank(points: Int, goals: Int): Int = points + goals",
+        "  def show(name: String): Int = { rank(1) }",
+        "  def show(place: Int): Int = { rank(2) }",
+        "}",
+      ].join("\n"),
+    }, "scala", /^rank$/);
+    expect(r).toEqual(["Table.show(Int)@6 -> Table.rank(Int)@3", "Table.show(String)@5 -> Table.rank(Int)@3"]);
+  });
+
+  it("C++: a tie among the callee's overloads is listed once for the overloads of the caller", async () => {
+    const r = await rows({
+      "garage/car.cc": [
+        "class Car {",
+        " public:",
+        "  void shift(long gear);",
+        "  void shift(short gear);",
+        "  void drive(int speed);",
+        "  void drive(const char* road);",
+        "};",
+        "void Car::shift(long gear) {}",
+        "void Car::shift(short gear) {}",
+        "void Car::drive(int speed) { shift(lever()); }",
+        "void Car::drive(const char* road) { shift(lever()); }",
+      ].join("\n"),
+    }, "cpp", /^shift$/);
+    expect(r).toHaveLength(1);
   });
 });
 
@@ -227,6 +277,84 @@ describe("overloads of one caller reaching a callee declared once", () => {
       ].join("\n"),
     }, "typescript", /^blow$/);
     expect(r).toEqual(["Whistle.blow(string)@2 -> Referee.blow@6", "Whistle.blow(string,number)@3 -> Referee.blow@6"]);
+  });
+
+  it("C#: constructors keep a construction whose object initializer states no argument count", async () => {
+    const r = await rows({
+      "Garage.cs": [
+        "namespace Garage {",
+        "  public class Car {",
+        "    public int Doors;",
+        "    public Car() { }",
+        "    public Car(int doors) { }",
+        "  }",
+        "  public class Bay {",
+        "    public Bay(int size) { var car = new Car { Doors = 2 }; }",
+        "    public Bay(string name) { var car = new Car { Doors = 4 }; }",
+        "    public Bay(long lift) { var car = new Car(); }",
+        "  }",
+        "}",
+      ].join("\n"),
+    }, "csharp", /Car$/);
+    expect(r.map((l) => l.split(" -> ")[0])).toEqual(["Bay.Bay(int)@8", "Bay.Bay(long)@10", "Bay.Bay(string)@9"]);
+  });
+
+  it("Java: constructors keep a method reference, which states no argument count", async () => {
+    const r = await rows({
+      "league/Table.java": [
+        "package league;",
+        "import java.util.List;",
+        "class Table {",
+        "  Table(int size, List<String> names) { names.forEach(this::rank); }",
+        "  Table(String title, List<String> names) { names.forEach(this::rank); }",
+        "  void rank(String name) {}",
+        "  void rank(Integer place) {}",
+        "}",
+      ].join("\n"),
+    }, "java", /rank$/);
+    expect(r).toHaveLength(2);
+  });
+
+  it("Swift: a guess that rests where a sibling's settled call does adds no row (real-repo FP)", async () => {
+    const r = await rows({
+      "league/ClubCheck.swift": [
+        "class ClubCheck {",
+        "    func same(_ left: Player, _ right: Player) -> Bool { return left.id == right.id }",
+        "    func same(_ left: Squad, _ right: Squad) -> Bool {",
+        "        return same(left.players, right.players)",
+        "    }",
+        "    func same(_ left: [Squad], _ right: [Squad]) -> Bool {",
+        "        for (index, element) in left.enumerated() {",
+        "            guard !same(element, right[index]) else { continue }",
+        "            return false",
+        "        }",
+        "        return true",
+        "    }",
+        "    func same(_ left: [Player], _ right: [Player]) -> Bool { return left.count == right.count }",
+        "}",
+        "class Player { var id = 1 }",
+        "class Squad { var players: [Player] = [] }",
+      ].join("\n"),
+    }, "swift", /^same$/);
+    expect(r).toEqual(["ClubCheck.same(Squad,Squad)@4 -> ClubCheck.same([Player],[Player])@13"]);
+  });
+
+  it("VB: a call whose arguments the reading does not count is listed once, resting on one overload", async () => {
+    const r = await rows({
+      "Club.vb": [
+        "Public Class Club",
+        "    Public Sub Rename(title As String)",
+        "    End Sub",
+        "    Public Sub Rename(number As Integer)",
+        "        Rename(\"home\")",
+        "    End Sub",
+        "    Public Sub Rename(number As Integer, away As Boolean)",
+        "        Rename(\"away\")",
+        "    End Sub",
+        "End Class",
+      ].join("\n"),
+    }, "vb", /^Rename$/);
+    expect(r).toHaveLength(1);
   });
 });
 

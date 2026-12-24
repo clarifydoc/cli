@@ -167,7 +167,7 @@ public class Bench extends com.example.league.domain.Player {
 });
 
 describe("a class beside its extension", () => {
-  it("one caller reaching a member the type and its extension both declare keeps one link", async () => {
+  it("each overloaded caller of a member the type and its extension both declare keeps its own link", async () => {
     const a = await analyze("swift", "Club.swift", `class Club {
     func tick() {}
     func play(_ a: Int) { tick() }
@@ -177,7 +177,7 @@ extension Club {
     func tick(_ n: Int) {}
 }
 `);
-    expect(show([a], "tick")).toHaveLength(1);
+    expect(dedupSymbolLinks(buildSymbolLinks([a])).filter((l) => l.callName === "tick").map((l) => `${l.sourceLine} -> ${l.targetLine}`)).toEqual(["3 -> 2", "4 -> 2"]);
   });
 
   it("overloaded callers holding a local type of one name keep one link, as one caller", async () => {
@@ -212,7 +212,7 @@ extension Club {
     expect(links).toHaveLength(1);
   });
 
-  it("a C++ class and its out-of-line members are one type", async () => {
+  it("the overloads of a C++ class defined out of line each keep their call of its member", async () => {
     const a = await analyze("cpp", "club.cc", `class Club {
  public:
   void tick();
@@ -223,7 +223,7 @@ void Club::tick() {}
 void Club::play(int a) { tick(); }
 void Club::play(const char* a) { tick(); }
 `);
-    expect(show([a], "tick")).toHaveLength(1);
+    expect(dedupSymbolLinks(buildSymbolLinks([a])).filter((l) => l.callName === "tick").map((l) => l.sourceLine)).toEqual([8, 9]);
   });
 });
 

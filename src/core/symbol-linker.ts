@@ -966,17 +966,19 @@ export function buildSymbolLinks(
   const restsOnClass = (link: SymbolLink): boolean => link.confidence !== "AMBIGUOUS" && ctx.classAt.has(memberKey(link.targetFile, link.targetSymbol));
   /**
    * The overload of the caller that holds a link: two overloads of one caller reaching one callee are two calls, each an
-   * `own` row, never one folded into the earlier one's. Undefined: the caller has one declaration, or its overloads share the
-   * row. They do where the overload pass chose among the callee's overloads, for a constructor written by a keyword (Kotlin's
-   * `constructor`) and where class lines are no block (`lexicalClassRanges` unset); there, members written apart from their
-   * class's lines share it too.
+   * `own` row, never one folded into the earlier one's. Undefined: the caller has one declaration, or overloads the ids do
+   * not tell apart.
    *
    * The overloads stay one caller for a `guess`, a tie (`overloadsFit`) that rests on one overload and not on the class
-   * itself, which stands beside a sibling's settled row and never beside its own overload's; and for a link that would only `repeat` a settled row to its callee, whichever
-   * overload holds that one: an `AMBIGUOUS` link, a fan-out from a requirement whose parameters the body does not state
-   * (`answersRequirement`), and a constructor's tie resting on a variable-arity callee, which a language takes last of the
-   * overloads that fit (`base(message)` fits `(string)` and `(string, params object[])` alike; the sibling's
-   * `base(message, args)` is the second's caller).
+   * itself, which stands beside a sibling's settled row and never beside its own overload's; and for a link that would
+   * only `repeat` a settled row to its callee, whichever overload holds that one: an `AMBIGUOUS` link, a fan-out from a
+   * requirement whose parameters the body does not state (`answersRequirement`), and a constructor's tie resting on a
+   * variable-arity callee, which a language takes last of the overloads that fit (`base(message)` fits `(string)` and
+   * `(string, params object[])` alike; the sibling's `base(message, args)` is the second's caller).
+   *
+   * Two more only repeat where class lines are no block (`lexicalClassRanges` unset): a guess resting on the very overload
+   * a sibling settled on; and, for a constructor written by a keyword (`New`) as well, a pick among overloads for a call
+   * whose arguments the reading did not count.
    */
   const overloadCaller = (link: SymbolLink): HeldLink | undefined => {
     let entry = overloadCallers.get(link.sourceFile);
@@ -998,16 +1000,14 @@ export function buildSymbolLinks(
     const parts = classPartsNamed(ctx, link.sourceFile).get(link.sourceSymbol.slice(0, -first.name.length - 1)) ?? [];
     const owner = parts.find((c) => c.methods.includes(first));
     const constructs = !!first.isConstructor || (!!owner && isConstructor(first, owner));
-    if (link.overloadsFit && !restsOnClass(link)) return { id, row: constructs && landsOnVariadic(ctx, link) ? "repeat" : "guess" };
+    if (link.overloadsFit && !restsOnClass(link)) return { id, row: !entry.lexical || (constructs && landsOnVariadic(ctx, link)) ? "repeat" : "guess" };
     const chosen = overloaded.has(link);
     if (chosen && entry.lexical && !constructs) return { id, row: "own" };
     if (link.strategy === "interface-fanout") return { id, row: answersRequirement(ctx, link) ? "own" : "repeat" };
     if (link.confidence === "AMBIGUOUS") return { id, row: "repeat" };
     const classNamed = !!owner && (first.name === owner.name || owner.name.endsWith(`::${first.name}`));
-    if (chosen && (!entry.lexical || (constructs && !classNamed))) return undefined;
-    const holds = (o: { line: number; endLine: number }, line: number): boolean => o.line <= line && line <= o.endLine;
-    const inClass = entry.lexical || parts.some((c) => c.methods.some((m) => m.name === first.name && holds(m, link.sourceLine) && holds(c, m.line)));
-    return inClass ? { id, row: "own" } : undefined;
+    const made = chosen && (!entry.lexical || (constructs && !classNamed)) ? callMadeFor(ctx, link) : undefined;
+    return { id, row: made && made.argCount === undefined ? "repeat" : "own" };
   };
   /**
    * `self.init(…)` written in the very initializer it would reach, where the language reads such a call as handing the
