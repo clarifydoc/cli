@@ -1,6 +1,7 @@
 import { addRustElementTypes, type RustTypeEnv } from "./element-types.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { stripAngleGroups } from "../shared/path-utils.js";
+import { blankStringAwareComments } from "../shared/text-scan.js";
 import { itemsInMacros, restrictedScope } from "./module-privacy.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
@@ -279,11 +280,11 @@ function declarationHead(lines: string[], i: number): string {
   return readHead(lines, i).text;
 }
 
-/** `declarationHead`, and the character that ended it: `{`, `;`, or "" where neither was found. */
+/** `declarationHead`, and the character that ended it: `{`, `;`, or "" where neither was found. A bracket in a comment or a string ends nothing. */
 function readHead(lines: string[], i: number): { text: string; end: string } {
   let text = "";
   for (let j = i; j < Math.min(lines.length, i + 10); j++) {
-    const line = lines[j]!.replace(/\/\/.*$/, "");
+    const line = blankStringAwareComments(lines[j]!, { quotes: '"', strings: "blank", stringsEndAtLine: true });
     let angle = 0;
     for (let k = 0; k < line.length; k++) {
       const c = line[k]!;

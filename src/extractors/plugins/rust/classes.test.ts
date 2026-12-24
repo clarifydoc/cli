@@ -8,6 +8,26 @@ const lines = (src: string) => src.split("\n");
 const analyze = (src: string, file = "src/lib.rs") => extractWithRegex(src, file, "rust");
 const byName = <T extends { name: string }>(xs: T[]) => Object.fromEntries(xs.map((x) => [x.name, x]));
 
+describe("a declaration's head", () => {
+  it("ends at no bracket of a comment or a string", () => {
+    const { classes } = analyze([
+      "pub struct Engine /* { v8 } */ (pub u32);",
+      "pub struct Gear(#[serde(default = \"{\")] pub u32);",
+      "pub struct Lamp // { bright }",
+      "(pub u32);",
+      "pub struct Wheel /* (round) */ { pub size: u32 }",
+      "pub enum Fuel /* ; */ { Petrol(u32) }",
+      "",
+    ].join("\n"));
+    expect(Object.fromEntries(classes.map((c) => [c.name, c.callBuilds]))).toEqual({ Engine: undefined, Gear: undefined, Lamp: undefined, Wheel: false, Fuel: false });
+  });
+
+  it("keeps what stands between two lifetimes", () => {
+    const { classes } = analyze("pub struct Bay<T>(T);\nimpl<'a, T: 'a> Wash<T> for Bay<T> where T: 'a /* { */ {\n    fn rinse(&self) {}\n}\n");
+    expect(classes.map((c) => [c.name, c.implements, c.methods.map((m) => m.name)])).toEqual([["Bay", ["Wash<T>"], ["rinse"]]]);
+  });
+});
+
 describe("what a declaration keeps to its module", () => {
   const out = analyze(`struct Bay;
 pub(crate) struct Lift;
