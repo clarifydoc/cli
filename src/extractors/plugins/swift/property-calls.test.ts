@@ -346,3 +346,48 @@ class AwayKit: Kit {
 `)).toEqual(["Crest.show", "Crest.show"]);
   });
 });
+
+describe("a call the line-based reading states without its arguments", () => {
+  /** The files with every call's arguments left unread. */
+  const unread = async (files: Record<string, string>): Promise<FileAnalysis[]> => {
+    const read = await analyze(files);
+    for (const a of read) for (const fn of [...a.functions, ...a.classes.flatMap((c) => c.methods)]) for (const call of fn.calls) {
+      delete call.argCount;
+      delete call.argLabels;
+    }
+    return read;
+  };
+
+  it("is the method's of another file, never the property's no call can mean", async () => {
+    const a = await unread({
+      "Board.swift": `class Board {
+    let title: String = { return "home" }()
+    var motto: String { "away" }
+    let print: (Int) -> Theme = { size in
+        return Theme()
+    }
+    func use() {
+        title(for: 1)
+        motto(for: 1)
+        print(1)
+    }
+}
+class Theme {}
+`,
+      "Titles.swift": "extension Board {\n    func title(for minute: Int) {}\n}\n",
+    });
+    expect(targets(a, "title")).toEqual(["Board.title@Titles.swift:2"]);
+    expect(targets(a, "motto")).toEqual([]);
+    expect(targets(a, "print")).toEqual(["Board.print@Board.swift:4"]);
+  });
+
+  it("keeps a property of a project type, whose value may take a call", async () => {
+    const a = await unread({ "Board.swift": `class Board {
+    var title: Theme { Theme() }
+    func use() { title() }
+}
+struct Theme {}
+` });
+    expect(targets(a, "title")).toEqual(["Board.title@Board.swift:2"]);
+  });
+});

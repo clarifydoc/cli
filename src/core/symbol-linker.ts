@@ -4738,10 +4738,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const hooks = list && link.strategy !== "value-flow" ? callsOf(link.targetFile) : undefined;
     const properties = !!hooks?.resultApplication && list!.some((o) => o.property);
     const sites = properties || hooks?.refusesArgument ? sitesOfLink(link) : [];
-    if (list && sites.length > 0 && (properties || sites.some((x) => x.call.argKinds?.some(isTypeArgumentKind)))) {
+    // A call read without its arguments (the line-based reading) still hands some over.
+    const unread = properties && sites.length === 0 && hooks === callsOf(link.sourceFile) ? ownCall(link) : undefined;
+    const uncounted = !!unread && !unread.read && !unread.handed;
+    if (list && (uncounted || (sites.length > 0 && (properties || sites.some((x) => x.call.argKinds?.some(isTypeArgumentKind)))))) {
       const group = list;
       const takes = (o: Overload, x: Site): boolean => (!properties || !o.property || propertyTakesCall(o, x)) && !refusesTypeArgument(o, x, group, link);
-      const taking = list.filter((o) => sites.some((x) => takes(o, x)));
+      const taking = uncounted ? list.filter((o) => !o.property || resultApplies(o) !== false) : list.filter((o) => sites.some((x) => takes(o, x)));
       if (taking.length === 0) {
         refuse(link, sites, { noProperty: true });
         return;
