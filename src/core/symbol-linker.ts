@@ -12594,8 +12594,8 @@ function importedDeclaration(ctx: LinkContext, file: string, name: string, reach
 /**
  * The project's declaration of the type `name` that a part in `partFile` adds to, where a part may add to a library's type
  * (`partsExtendLibraryTypes`), as the caller sees it: the part's own file's, else the one its name means, else the one of a
- * language whose types such parts extend too (a Swift `extension` of a class Objective-C declares). Of a class declared in
- * a header and implemented in another file, the file holding its methods.
+ * language whose types such parts extend too (a Swift `extension` of a class Objective-C declares), never one of a module the
+ * caller does not import. Of a class declared in a header and implemented in another file, the file holding its methods.
  */
 function declarationSeen(ctx: LinkContext, analysis: FileAnalysis, name: string, partFile: string): PartDeclaration | null {
   const near = declarationIn(ctx, partFile, name) ?? declarationIn(ctx, typeFileFor(ctx, name, analysis.filePath, analysis.projectId), name);
@@ -12607,7 +12607,7 @@ function declarationSeen(ctx: LinkContext, analysis: FileAnalysis, name: string,
   let declarations: PartDeclaration[] | undefined = memo.get(name);
   if (!declarations) memo.set(name, (declarations = (ctx.classFiles.get(name) ?? []).flatMap((f) => declarationIn(ctx, f, name) ?? [])));
   const seen = declarations.filter(({ file: f }) => isNameableFrom(ctx, f, name, analysis.filePath) &&
-    (sameTypeSpace(partFile, language(partFile), f, language(f)) || (shared(partFile) && shared(f))) && partVisible(ctx, analysis, f));
+    (sameTypeSpace(partFile, language(partFile), f, language(f)) || (shared(partFile) && shared(f))) && partVisible(ctx, analysis, f) && !moduleUnseen(ctx, analysis, f, name));
   const bodies = seen.filter((d) => d.cls.methods.length > 0);
   return seen.length === 1 ? seen[0]! : bodies.length === 1 ? bodies[0]! : null;
 }

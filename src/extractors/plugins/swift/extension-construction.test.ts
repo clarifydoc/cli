@@ -349,6 +349,28 @@ extension Timed { public typealias Kickoff = Design.Kickoff }
   });
 });
 
+describe("an `extension` of a library's type beside a namesake of a module the caller does not import", () => {
+  it("does not lead to it, wherever the manifest puts the modules", async () => {
+    const { summary, done } = await scan({
+      "Package.swift": `// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "League", targets: [
+    .target(name: "Design", path: "Design"),
+    .target(name: "Shop", dependencies: ["Textiles"], path: "Shop"),
+])
+`,
+      "Design/Kit.swift": "public struct Kit {\n    public init(number: Int) {}\n}\n",
+      "Shop/Kit+Size.swift": "import Textiles\nextension Kit {\n    init(size: Int) { self.init() }\n}\n",
+      "Shop/Cart.swift": "import Textiles\nstruct Cart {\n    func number() { _ = Kit(number: 3) }\n    func size() { _ = Kit(size: 3) }\n}\n",
+      "Shop/Wall.swift": "import Design\nstruct Wall {\n    func number() { _ = Kit(number: 3) }\n}\n",
+    });
+    expect(targets(summary, "Cart.number", "Kit")).toEqual([]);
+    expect(targets(summary, "Cart.size", "Kit")).toEqual(["Shop/Kit+Size.swift:3 Kit.init"]);
+    expect(targets(summary, "Wall.number", "Kit")).toEqual(["Design/Kit.swift:2 Kit.init"]);
+    await done();
+  });
+});
+
 describe("types of Objective-C and Swift parts", () => {
   let summary: ProjectAnalysis;
   let done: () => Promise<void>;
