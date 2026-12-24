@@ -33,4 +33,4 @@ clarifydoc-*.tgz
 dist-base/
 
 # Rust build output (native/*.wasm is committed)
-native/*/target/
+native/target/

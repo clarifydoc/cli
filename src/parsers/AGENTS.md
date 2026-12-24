@@ -108,7 +108,7 @@ gives equal trees.
 
 ## Tree-sitter front ends for regex languages
 
-The same seam with a tree-sitter grammar: `meta.treeSitter` reads functions and calls from the grammar the manifest's `grammar` registers while `parsing` stays `"regex"`. On by default for Go, Swift, Dart, Elixir, Scala, Objective-C and Haskell; the readers are `plugins/<lang>/tree-sitter.ts`. Go's parses and walks inside a WebAssembly module built from Rust (`cli/native/go-reader/`, [Go](../extractors/plugins/go/AGENTS.md)) and shares none of the helpers below.
+The same seam with a tree-sitter grammar: `meta.treeSitter` reads functions and calls from the grammar the manifest's `grammar` registers while `parsing` stays `"regex"`. On by default for Go, Swift, Dart, Elixir, Scala, Objective-C and Haskell; the readers are `plugins/<lang>/tree-sitter.ts`. Go's parses and walks inside a WebAssembly module built from Rust (`cli/native/go-reader/` over the shared `reader-core`, [Go](../extractors/plugins/go/AGENTS.md); building and pinning: [grammars/README.md](../../grammars/README.md)) and shares none of the helpers below.
 
 - Loading, freeing and error counting are shared in [plugins/shared/tree-sitter-front-end.ts](../extractors/plugins/shared/tree-sitter-front-end.ts); the naming of a callee read as steps is [plugins/shared/callee-names.ts](../extractors/plugins/shared/callee-names.ts) (a call through a path is named by every name back to its head — `nameCall`'s `paths` — so the linker types the receiver from the head; each language's own call patterns are tried on the callee's text first).
 - These readers read a flat copy of the tree through `readableTree` ([flat-tree.ts](flat-tree.ts)), byte-identical on a Go, a Dart, an Elixir, a Rust and a Ruby corpus.

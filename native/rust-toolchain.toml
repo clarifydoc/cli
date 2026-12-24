@@ -1,0 +1,5 @@
+# The committed native/*.wasm are this compiler's bytes: after changing it, rebuild with scripts/build-native.mjs.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["wasm32-wasip1"]

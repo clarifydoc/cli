@@ -1,0 +1,12 @@
+//! What every WebAssembly reader in `native/` shares: the module's exports, the tree walk helpers, call names, the
+//! records of a reading and their JSON. A reader crate adds its grammar and the walk of its language, and calls
+//! `export_reader!`; the JavaScript side is `src/extractors/plugins/shared/native-reader.ts`.
+
+pub mod abi;
+mod grammar;
+pub mod json;
+pub mod names;
+pub mod records;
+pub mod tree;
+
+pub use grammar::Grammar;

@@ -3,21 +3,28 @@
 // (copy-grammars.mjs) and needs no Rust. Run it after changing a crate, and bump the crate's READER_VERSION with the
 // TypeScript constant that checks it when what the reader emits changes.
 //
-// Needs cargo with the wasm32-wasip1 target (`rustup target add wasm32-wasip1`) and a wasi-sdk for the C parts (the
-// tree-sitter runtime and the grammar): WASI_SDK_PATH, else the copy the tree-sitter CLI keeps in
-// ~/.cache/tree-sitter/wasi-sdk (`tree-sitter build --wasm` fetches it).
+// Needs rustup's cargo (native/rust-toolchain.toml pins the compiler and its wasm32-wasip1 target) and the wasi-sdk
+// release below for the C parts (the tree-sitter runtime and the grammar): WASI_SDK_PATH, else the copy the
+// tree-sitter CLI keeps in ~/.cache/tree-sitter/wasi-sdk (`tree-sitter build --wasm` fetches it). Both are pinned
+// because the committed bytes are compared with a fresh build in CI (.github/workflows/native-readers.yml).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NATIVE_READERS } from "./native-readers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CRATES = [{ dir: "go-reader", lib: "go_reader", wasm: "go-reader.wasm" }];
+const WASI_SDK = "34.0";
 
 const sdk = process.env.WASI_SDK_PATH ?? join(homedir(), ".cache", "tree-sitter", "wasi-sdk");
 if (!existsSync(join(sdk, "bin", "clang"))) {
   console.error(`build-native: no wasi-sdk at ${sdk} — set WASI_SDK_PATH, or run \`tree-sitter build --wasm\` once to fetch one.`);
+  process.exit(1);
+}
+const sdkVersion = readFileSync(join(sdk, "VERSION"), "utf8").split("\n")[0].trim();
+if (sdkVersion !== WASI_SDK) {
+  console.error(`build-native: the wasi-sdk at ${sdk} is ${sdkVersion}, the modules are built with ${WASI_SDK} — set WASI_SDK_PATH to that release.`);
   process.exit(1);
 }
 // rustup installs cargo in ~/.cargo/bin, which a shell profile puts on PATH and a spawned node may not have.
@@ -33,14 +40,14 @@ const env = {
   RUSTFLAGS: [process.env.RUSTFLAGS, `--remap-path-prefix=${cargoHome}=/cargo`, `--remap-path-prefix=${root}=/cli`, `--remap-path-prefix=${homedir()}=/home`].filter(Boolean).join(" "),
 };
 
-for (const { dir, lib, wasm } of CRATES) {
-  const crate = join(root, "native", dir);
-  const built = spawnSync("cargo", ["build", "--release", "--target", "wasm32-wasip1", "--lib", "--locked"], { cwd: crate, env, stdio: "inherit" });
-  if (built.status !== 0) {
-    console.error(`build-native: cargo failed in native/${dir}${built.error ? `: ${built.error.message}` : ""}`);
-    process.exit(built.status ?? 1);
-  }
-  const from = join(crate, "target", "wasm32-wasip1", "release", `${lib}.wasm`);
-  copyFileSync(from, join(root, "native", wasm));
-  console.log(`build-native: native/${wasm} (${Math.round(statSync(from).size / 1024)} KB)`);
+const native = join(root, "native");
+const built = spawnSync("cargo", ["build", "--release", "--target", "wasm32-wasip1", "--lib", "--locked", "--workspace"], { cwd: native, env, stdio: "inherit" });
+if (built.status !== 0) {
+  console.error(`build-native: cargo failed in native/${built.error ? `: ${built.error.message}` : ""}`);
+  process.exit(built.status ?? 1);
+}
+for (const { name } of NATIVE_READERS) {
+  const from = join(native, "target", "wasm32-wasip1", "release", `${name.replaceAll("-", "_")}.wasm`);
+  copyFileSync(from, join(native, `${name}.wasm`));
+  console.log(`build-native: native/${name}.wasm (${Math.round(statSync(from).size / 1024)} KB)`);
 }

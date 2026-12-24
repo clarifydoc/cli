@@ -14,275 +14,20 @@
 //! calls with the shared recorder (`recordPatternCalls`) and appends the passed method values. A file with an
 //! `ERROR` or `MISSING` node is reported as having syntax errors and nothing else.
 
-use std::cell::RefCell;
+use reader_core::json::structure;
+use reader_core::names::{ids_of, pattern_call_name, Id, Named, Seg};
+use reader_core::records::{Cell, Fact, Span};
+use reader_core::tree::{all_kids, field, fields, kids, position, same, text, Kind};
+use reader_core::{export_reader, Grammar};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
-use std::sync::OnceLock;
-use tree_sitter::{Language, Node, Parser, TreeCursor};
+use tree_sitter::Node;
 
 /// Bumped with every change to what the reader emits; `tree-sitter.ts` refuses a module of another version.
 pub const READER_VERSION: u32 = 1;
 
-thread_local! {
-    static PARSER: RefCell<Option<Parser>> = const { RefCell::new(None) };
-    static RESULT: RefCell<String> = const { RefCell::new(String::new()) };
-}
+const GRAMMAR: Grammar = Grammar { language: || tree_sitter_go::LANGUAGE.into(), comments: &["comment"] };
 
-#[no_mangle]
-pub extern "C" fn reader_version() -> u32 {
-    READER_VERSION
-}
-
-#[no_mangle]
-pub extern "C" fn alloc(len: usize) -> *mut u8 {
-    let mut v = Vec::<u8>::with_capacity(len);
-    let p = v.as_mut_ptr();
-    std::mem::forget(v);
-    p
-}
-
-/// # Safety
-/// `ptr` and `len` must come from one `alloc` call.
-#[no_mangle]
-pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
-    drop(Vec::from_raw_parts(ptr, 0, len));
-}
-
-#[no_mangle]
-pub extern "C" fn result_ptr() -> *const u8 {
-    RESULT.with(|r| r.borrow().as_ptr())
-}
-
-#[no_mangle]
-pub extern "C" fn result_len() -> usize {
-    RESULT.with(|r| r.borrow().len())
-}
-
-/// Reads the UTF-8 source at `ptr`; the JSON result is at `result_ptr()`. 0 when read, -1 when no tree came back.
-#[no_mangle]
-pub extern "C" fn read_go(ptr: *const u8, len: usize) -> i32 {
-    let src = unsafe { std::slice::from_raw_parts(ptr, len) };
-    match read(src) {
-        Some(out) => {
-            RESULT.with(|r| *r.borrow_mut() = out);
-            0
-        }
-        None => -1,
-    }
-}
-
-/// The JSON reading of `src` (normalized source, UTF-8).
-pub fn read(src: &[u8]) -> Option<String> {
-    PARSER.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.is_none() {
-            let mut parser = Parser::new();
-            parser.set_language(&tree_sitter_go::LANGUAGE.into()).ok()?;
-            *p = Some(parser);
-        }
-        let tree = p.as_mut()?.parse(src, None)?;
-        clear_children();
-        let root = tree.root_node();
-        if root.has_error() {
-            return Some("{\"e\":1}".to_string());
-        }
-        let out = Reader { src }.file(root);
-        clear_children();
-        Some(out)
-    })
-}
-
-// ─── Tree helpers ────────────────────────────────────────────────────────────────────────────────────────────
-
-/// Node kind names by kind id: `Node::kind` measures and validates the C string on every call.
-fn kind_names() -> &'static [&'static str] {
-    static KINDS: OnceLock<Vec<&'static str>> = OnceLock::new();
-    KINDS.get_or_init(|| {
-        let language: Language = tree_sitter_go::LANGUAGE.into();
-        (0..language.node_kind_count() as u16).map(|id| language.node_kind_for_id(id).unwrap_or("")).collect()
-    })
-}
-
-fn comment_id() -> u16 {
-    static ID: OnceLock<u16> = OnceLock::new();
-    *ID.get_or_init(|| {
-        let language: Language = tree_sitter_go::LANGUAGE.into();
-        language.id_for_node_kind("comment", true)
-    })
-}
-
-trait Kind {
-    /// The node's kind, as `Node::kind` names it.
-    fn k(&self) -> &'static str;
-}
-
-impl Kind for Node<'_> {
-    #[inline]
-    fn k(&self) -> &'static str {
-        kind_names()[self.kind_id() as usize]
-    }
-}
-
-thread_local! {
-    /// One cursor for every child listing: `Node::walk` allocates its stack on each call. It is reset to the node
-    /// listed before each use, so the tree it pointed into last is never read.
-    static CURSOR: RefCell<Option<TreeCursor<'static>>> = const { RefCell::new(None) };
-}
-
-/// `f` over a cursor reset to `n`; `f` must not list children itself.
-fn with_cursor<'t, R>(n: Node<'t>, f: impl FnOnce(&mut TreeCursor<'t>) -> R) -> R {
-    CURSOR.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        // SAFETY: the types differ only in lifetime, and the cursor is reset to `n` before it is read.
-        let cursor: &mut TreeCursor<'static> = slot.get_or_insert_with(|| unsafe { std::mem::transmute::<TreeCursor<'t>, TreeCursor<'static>>(n.walk()) });
-        let cursor: &mut TreeCursor<'t> = unsafe { std::mem::transmute::<&mut TreeCursor<'static>, &mut TreeCursor<'t>>(cursor) };
-        cursor.reset(n);
-        f(cursor)
-    })
-}
-
-/// A multiply-and-rotate hasher for node ids (pointers): the walks look children up far more often than SipHash pays for.
-#[derive(Default)]
-struct IdHasher(u64);
-
-impl std::hash::Hasher for IdHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
-            self.write_u64(u64::from(*b));
-        }
-    }
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    fn write_usize(&mut self, i: usize) {
-        self.write_u64(i as u64);
-    }
-}
-
-type IdMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<IdHasher>>;
-
-/// Every child list read in the file being read: node id → its range in `nodes`. The walks list each node's children
-/// many times over, and a cursor steps through hidden nodes on every listing.
-#[derive(Default)]
-struct ChildCache {
-    ranges: IdMap<(u32, u32)>,
-    nodes: Vec<Node<'static>>,
-}
-
-thread_local! {
-    static CHILDREN: RefCell<ChildCache> = RefCell::new(ChildCache::default());
-}
-
-/// Forgets the child lists of the last file: its node ids may be reused by the next tree.
-fn clear_children() {
-    CHILDREN.with(|c| {
-        let mut c = c.borrow_mut();
-        c.ranges.clear();
-        c.nodes.clear();
-    });
-}
-
-/// The children of `n` that are not comments, named only when `named`.
-fn children_of<'t>(n: Node<'t>, named: bool) -> Vec<Node<'t>> {
-    CHILDREN.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let (start, end) = match cache.ranges.get(&n.id()) {
-            Some(r) => *r,
-            None => {
-                let comment = comment_id();
-                let start = cache.nodes.len() as u32;
-                with_cursor(n, |c| {
-                    if c.goto_first_child() {
-                        loop {
-                            let k = c.node();
-                            if k.kind_id() != comment {
-                                // SAFETY: the cache is cleared before the next tree is read, so no entry outlives its tree.
-                                cache.nodes.push(unsafe { std::mem::transmute::<Node<'t>, Node<'static>>(k) });
-                            }
-                            if !c.goto_next_sibling() {
-                                break;
-                            }
-                        }
-                    }
-                });
-                let end = cache.nodes.len() as u32;
-                cache.ranges.insert(n.id(), (start, end));
-                (start, end)
-            }
-        };
-        let slice = &cache.nodes[start as usize..end as usize];
-        // SAFETY: the entries were made from nodes of `n`'s tree, which outlives `'t`.
-        let slice = unsafe { std::mem::transmute::<&[Node<'static>], &[Node<'t>]>(slice) };
-        if named {
-            slice.iter().filter(|k| k.is_named()).copied().collect()
-        } else {
-            slice.to_vec()
-        }
-    })
-}
-
-/// Named children that are not comments.
-fn kids<'t>(n: Node<'t>) -> Vec<Node<'t>> {
-    children_of(n, true)
-}
-
-/// Every child, comments left out.
-fn all_kids<'t>(n: Node<'t>) -> Vec<Node<'t>> {
-    children_of(n, false)
-}
-
-/// The field id of `name`, looked up once per name.
-fn field_id(name: &'static str) -> u16 {
-    thread_local! {
-        static IDS: RefCell<Vec<(&'static str, u16)>> = const { RefCell::new(Vec::new()) };
-    }
-    IDS.with(|ids| {
-        if let Some((_, id)) = ids.borrow().iter().find(|(n, _)| *n == name) {
-            return *id;
-        }
-        let language: Language = tree_sitter_go::LANGUAGE.into();
-        let id = language.field_id_for_name(name).map_or(0, |id| id.get());
-        ids.borrow_mut().push((name, id));
-        id
-    })
-}
-
-fn field<'t>(n: Node<'t>, name: &'static str) -> Option<Node<'t>> {
-    match field_id(name) {
-        0 => None,
-        id => n.child_by_field_id(id),
-    }
-}
-
-/// The nodes a multi-valued field holds, comments and separators left out.
-fn fields<'t>(n: Node<'t>, name: &'static str) -> Vec<Node<'t>> {
-    let id = field_id(name);
-    let comment = comment_id();
-    with_cursor(n, |c| {
-        let mut out = Vec::new();
-        if id != 0 && c.goto_first_child() {
-            loop {
-                if c.field_id().is_some_and(|f| f.get() == id) {
-                    let k = c.node();
-                    if k.is_named() && k.kind_id() != comment {
-                        out.push(k);
-                    }
-                }
-                if !c.goto_next_sibling() {
-                    break;
-                }
-            }
-        }
-        out
-    })
-}
-
-fn same(a: Node, b: Option<Node>) -> bool {
-    b.is_some_and(|b| b.id() == a.id())
-}
+export_reader!(GRAMMAR, READER_VERSION, |src, root| Reader { src }.file(root));
 
 /// The `:=` or `=` a range clause, receive statement or short declaration is written with.
 fn assign_token(n: Node) -> &'static str {
@@ -609,67 +354,7 @@ impl<'a> Reader<'a> {
 
 // ─── Call names (shared/antlr-calls.ts `patternCallName`) ────────────────────────────────────────────────────
 
-#[derive(Clone)]
-struct Id {
-    name: String,
-    line: u32,
-    col: u32,
-}
-
-#[derive(Clone)]
-enum Seg {
-    Id(Id),
-    Call,
-    Other,
-}
-
-#[derive(Clone)]
-struct Named {
-    name: String,
-    leaf: String,
-    line: u32,
-    col: u32,
-    cut: bool,
-    fallback: Option<String>,
-}
-
 const CHAIN_DEPTH: usize = 3;
-
-fn ids_of(segs: &[Seg]) -> Option<Vec<&Id>> {
-    segs.iter().map(|s| if let Seg::Id(i) = s { Some(i) } else { None }).collect()
-}
-
-fn pattern_call_name(segs: &[Seg], depth: usize) -> Option<Named> {
-    let Some(Seg::Id(last)) = segs.last() else { return None };
-    if let Some(ids) = ids_of(segs) {
-        let from = if ids.len() >= 2 { ids[ids.len() - 2] } else { last };
-        let name = if ids.len() >= 2 { format!("{}.{}", from.name, last.name) } else { last.name.clone() };
-        return Some(Named { name, leaf: last.name.clone(), line: from.line, col: from.col, cut: false, fallback: None });
-    }
-    if depth == 0 {
-        return None;
-    }
-    let head_len = segs.iter().position(|s| !matches!(s, Seg::Id(_))).unwrap_or(segs.len());
-    if !(1..=2).contains(&head_len) {
-        return None;
-    }
-    let head: Vec<&Id> = segs[..head_len].iter().filter_map(|s| if let Seg::Id(i) = s { Some(i) } else { None }).collect();
-    let steps = &segs[head_len..segs.len() - 1];
-    let shaped = steps.len() % 2 == 1
-        && steps.iter().enumerate().all(|(k, s)| if k % 2 == 0 { matches!(s, Seg::Call) } else { matches!(s, Seg::Id(_)) });
-    let calls = steps.len().div_ceil(2);
-    if !shaped || calls > depth {
-        return None;
-    }
-    let mut names = vec![head.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(".")];
-    for s in steps {
-        if let Seg::Id(i) = s {
-            names.push(i.name.clone());
-        }
-    }
-    let name = format!("{}.{}", names.iter().map(|n| format!("{n}()")).collect::<Vec<_>>().join("."), last.name);
-    Some(Named { name, leaf: last.name.clone(), line: head[0].line, col: head[0].col, cut: false, fallback: None })
-}
 
 /// The scan's name, marked `receiverCut` when it keeps the last two names of a longer path of names.
 fn cut_name(segs: &[Seg]) -> Option<Named> {
@@ -721,23 +406,6 @@ fn path_from_head(segs: &[Seg], scope: Option<&Scope>) -> Option<Named> {
 
 // ─── Value flow (value-flow.ts) ──────────────────────────────────────────────────────────────────────────────
 
-#[derive(Clone, PartialEq)]
-struct Cell {
-    name: String,
-    member: Option<String>,
-    package: bool,
-    module: bool,
-}
-
-impl Cell {
-    fn name(name: &str) -> Self {
-        Cell { name: name.to_string(), member: None, package: false, module: false }
-    }
-    fn member(name: &str, member: &str) -> Self {
-        Cell { name: name.to_string(), member: Some(member.to_string()), package: false, module: false }
-    }
-}
-
 #[derive(Clone)]
 enum Src {
     Cell(Cell),
@@ -755,15 +423,6 @@ struct Store {
 struct Val {
     srcs: Vec<Src>,
     stores: Vec<Store>,
-}
-
-enum Fact {
-    Copy(Cell, Cell, u32),
-    Seed(Cell, String, u32),
-    Result(String, u32, Cell),
-    Return(Cell, u32),
-    Arg(String, u32, usize, Cell),
-    Invoke(Cell, String, u32),
 }
 
 /// What the reading needs of the file (value-flow.ts `GoFlowEnv`, without the applications, which the scope names).
@@ -1370,27 +1029,13 @@ struct Reader<'a> {
     src: &'a [u8],
 }
 
-struct Span {
-    name: String,
-    line: u32,
-    end_line: u32,
-    found: Vec<Named>,
-    passed: Vec<Named>,
-    flow: Vec<Fact>,
-}
-
 impl<'a> Reader<'a> {
     fn text(&self, n: Node) -> &'a str {
-        std::str::from_utf8(&self.src[n.start_byte()..n.end_byte()]).unwrap_or("")
+        text(self.src, n)
     }
 
-    /// 1-based line, and the column in code points (ANTLR's char stream).
     fn pos(&self, n: Node) -> (u32, u32) {
-        let p = n.start_position();
-        let start = n.start_byte();
-        let line_start = start - p.column;
-        let col = self.src[line_start..start].iter().filter(|b| (**b & 0xC0) != 0x80).count();
-        (p.row as u32 + 1, col as u32)
+        position(self.src, n)
     }
 
     fn id(&self, n: Node) -> Id {
@@ -1763,28 +1408,7 @@ impl<'a> Reader<'a> {
                 _ => self.collect_calls(child, &mut top, &none, None),
             }
         }
-        let mut out = String::with_capacity(self.src.len());
-        out.push_str("{\"e\":0,\"f\":[");
-        for (i, f) in functions.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push_str("{\"n\":");
-            json_str(&mut out, &f.name);
-            let _ = write!(out, ",\"l\":{},\"el\":{},\"c\":", f.line, f.end_line);
-            named_list(&mut out, &f.found);
-            out.push_str(",\"p\":");
-            named_list(&mut out, &f.passed);
-            out.push_str(",\"v\":");
-            facts_json(&mut out, &f.flow);
-            out.push('}');
-        }
-        out.push_str("],\"t\":");
-        named_list(&mut out, &top);
-        out.push_str(",\"m\":");
-        facts_json(&mut out, &module);
-        out.push('}');
-        out
+        structure(&functions, &top, &module, self.src.len())
     }
 
     /// A declaration's last line: the line of its last token (ANTLR's `stop.line`, the line a token starts on).
@@ -1868,112 +1492,4 @@ fn var_specs(decl: Node) -> Vec<Node> {
         }
     }
     out
-}
-
-// ─── JSON ────────────────────────────────────────────────────────────────────────────────────────────────────
-
-fn json_str(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-fn named_list(out: &mut String, list: &[Named]) {
-    out.push('[');
-    for (i, n) in list.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"name\":");
-        json_str(out, &n.name);
-        out.push_str(",\"leafName\":");
-        json_str(out, &n.leaf);
-        let _ = write!(out, ",\"line\":{},\"column\":{}", n.line, n.col);
-        if let Some(f) = &n.fallback {
-            out.push_str(",\"fallbackName\":");
-            json_str(out, f);
-        }
-        if n.cut {
-            out.push_str(",\"receiverCut\":true");
-        }
-        out.push('}');
-    }
-    out.push(']');
-}
-
-fn cell_json(out: &mut String, c: &Cell) {
-    out.push_str("{\"name\":");
-    json_str(out, &c.name);
-    if let Some(m) = &c.member {
-        out.push_str(",\"member\":");
-        json_str(out, m);
-    }
-    if c.package {
-        out.push_str(",\"package\":true");
-    }
-    if c.module {
-        out.push_str(",\"module\":true");
-    }
-    out.push('}');
-}
-
-fn facts_json(out: &mut String, facts: &[Fact]) {
-    out.push('[');
-    for (i, f) in facts.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        match f {
-            Fact::Copy(from, to, line) => {
-                out.push_str("{\"kind\":\"copy\",\"from\":");
-                cell_json(out, from);
-                out.push_str(",\"to\":");
-                cell_json(out, to);
-                let _ = write!(out, ",\"line\":{line}}}");
-            }
-            Fact::Seed(to, func, line) => {
-                out.push_str("{\"kind\":\"seed\",\"to\":");
-                cell_json(out, to);
-                out.push_str(",\"fn\":");
-                json_str(out, func);
-                let _ = write!(out, ",\"line\":{line}}}");
-            }
-            Fact::Result(call, line, to) => {
-                out.push_str("{\"kind\":\"result\",\"call\":");
-                json_str(out, call);
-                let _ = write!(out, ",\"line\":{line},\"to\":");
-                cell_json(out, to);
-                out.push('}');
-            }
-            Fact::Return(from, line) => {
-                out.push_str("{\"kind\":\"return\",\"from\":");
-                cell_json(out, from);
-                let _ = write!(out, ",\"line\":{line}}}");
-            }
-            Fact::Arg(call, line, index, from) => {
-                out.push_str("{\"kind\":\"arg\",\"call\":");
-                json_str(out, call);
-                let _ = write!(out, ",\"line\":{line},\"index\":{index},\"from\":");
-                cell_json(out, from);
-                out.push('}');
-            }
-            Fact::Invoke(cell, call, line) => {
-                out.push_str("{\"kind\":\"invoke\",\"cell\":");
-                cell_json(out, cell);
-                out.push_str(",\"call\":");
-                json_str(out, call);
-                let _ = write!(out, ",\"line\":{line}}}");
-            }
-        }
-    }
-    out.push(']');
 }

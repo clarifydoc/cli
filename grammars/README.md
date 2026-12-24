@@ -9,11 +9,16 @@ A language is read by one of three front ends. All three produce the same `FileA
 | patterns only (`RegexLangSpec`) | `src/core/regex-extractor.ts` | no grammar is viable |
 
 A second front end can also run as a WebAssembly module of its own: Rust over the tree-sitter runtime and one grammar,
-statically linked (`native/<reader>/`, Go's so far). The crates pin `tree-sitter` and the grammar crate exactly in
-`Cargo.toml`; `node scripts/build-native.mjs` builds each with the `wasm32-wasip1` target and a wasi-sdk (see its
-header) and writes `native/<reader>.wasm`, which is committed, so a CLI build needs no Rust. The build remaps source
-paths, so the module holds no local path and two builds give the same bytes. The module's `READER_VERSION` and the
-reader's TypeScript constant must match: a stale module is refused.
+statically linked (`native/<reader>/`, Go's so far). `native/` is one Cargo workspace: `reader-core` holds what every
+reader shares (the module's exports, tree helpers, call names, the records and their JSON), and a reader crate adds
+its grammar and the walk of its language and calls `export_reader!`. The JavaScript side is
+`src/extractors/plugins/shared/native-reader.ts`; the list of modules is `scripts/native-readers.mjs`.
+
+`node scripts/build-native.mjs` builds them (see its header) and writes `native/<reader>.wasm`, which is committed, so
+a CLI build needs no Rust. `tree-sitter`, the grammar crates, the Rust compiler (`native/rust-toolchain.toml`) and the
+wasi-sdk are pinned, and the build remaps source paths, so the module holds no local path and two builds give the same
+bytes; `.github/workflows/native-readers.yml` builds again and fails when the committed bytes differ. The module's
+`READER_VERSION` and the reader's TypeScript constant must match: a module of another version is refused.
 
 ## Rules
 
