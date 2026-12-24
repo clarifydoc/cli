@@ -1582,6 +1582,12 @@ export interface CallExtractionHooks {
    */
   hidesInheritedOverloads?: boolean;
   /**
+   * A bare name is looked up from the caller's namespace outwards and, beside that, in the namespaces of the arguments'
+   * classes (C++): the namesakes of one file are narrowed to those of the nearest namespace, with the ones a `using` or an
+   * argument may bring in. Unset: every namesake of the file stays a candidate.
+   */
+  argumentDependentLookup?: boolean;
+  /**
    * The overload is chosen by what the arguments are when the call runs (Groovy), not by their declared types: a call through
    * an interface may run an overload only the implementing class declares. Unset: such a call means one the interface declares.
    */

@@ -2,8 +2,8 @@ import { inStandardNamespace, stripAngleGroups } from "../shared/path-utils.js";
 import { conditionalBlocks } from "../shared/preprocessor-branches.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cppMemberEffects } from "./member-effects.js";
-import type { CallInfo, ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
-import { CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
+import type { CallInfo, ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
+import { blankCFamilyLine, CALL_NOISE, extractImportsWithSpec, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
@@ -23,6 +23,24 @@ import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
 import { countedArguments } from "./arg-count.js";
 import { cppOverloadTypeKey, literalKind, numericLiteralKind, owningPointerReadonly, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
+
+/** Not a keyword an expression follows: a `::` behind one is the global namespace's (`return ::league::rank(x)`), no path's. */
+const NOT_EXPRESSION_KEYWORD = String.raw`(?!(?:return|else|do|case|throw|not|and|or|delete|sizeof|co_return|co_await|co_yield)\s)`;
+
+/** Text a `::` goes on from after a space: a name or a template's `<…>`. */
+const SCOPE_IN_FRONT = new RegExp(String.raw`(?:<[^<>;()]*>|(?<!\w)${NOT_EXPRESSION_KEYWORD}\w+)\s+$`);
+
+/**
+ * `::flush(x)`: the global namespace's function (`CallInfo.globalScope`), whatever namesake the caller's own namespace holds.
+ * `SCOPE(league)::rank(x)` and `Table ::rank(x)` go through the scope in front, `new ::Club(x)` is the constructor's. For the
+ * line scan alone: the parse states it from the callee it read.
+ */
+export const GLOBAL_CALL: CallPattern = {
+  pattern: /(?<![\w:.>$)\]])::([A-Za-z_]\w*)(?:<[^<>;()]*>)?\s*\(/g,
+  buildName: (m, line) => CALL_NOISE.has(m[1]!) || SCOPE_IN_FRONT.test((line ?? "").slice(Math.max(0, m.index - 40), m.index))
+    ? { name: "", leafName: "" }
+    : { name: m[1]!, leafName: m[1]!, nameAt: 2, globalScope: true },
+};
 
 /**
  * A class constructed by direct initialisation — `Club c(3);`, `Rank::Iterator it(2);`, `Table::Iterator it{2};`:
@@ -501,6 +519,32 @@ function parseCppReturnType(line: string): string | null {
   return stripCppType(raw);
 }
 
+/**
+ * The lines with each `using` that follows a brace or another statement (`namespace pitch { using league::rank;`) put on a line
+ * of its own, as the import pattern reads one, and the line each came from (undefined: nothing was split).
+ */
+function usingsOnOwnLines(lines: string[]): { lines: string[]; lineOf?: number[] } {
+  const behind = /[{};](?=\s*using\s+(?:namespace\s+)?[\w:]+\s*;)/g;
+  let split: string[] | undefined;
+  let lineOf: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    let from = 0;
+    if (line.includes("using") && !/^\s*#/.test(line)) {
+      for (const m of blankCFamilyLine(line).matchAll(behind)) {
+        if (!split) { split = lines.slice(0, i); lineOf = split.map((_, k) => k + 1); }
+        split.push(line.slice(from, m.index + 1));
+        lineOf.push(i + 1);
+        from = m.index + 1;
+      }
+    }
+    if (!split) continue;
+    split.push(from ? line.slice(from) : line);
+    lineOf.push(i + 1);
+  }
+  return split ? { lines: split, lineOf } : { lines };
+}
+
 export const cppSpec: RegexLangSpec = {
   language: "cpp",
   extensions: [".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".cu", ".cuh", ".ipp", ".tpp"],
@@ -527,6 +571,7 @@ export const cppSpec: RegexLangSpec = {
       // What these patterns scan the grammar did not read (a file it refused, a macro's block), so no other count is stated.
       argumentsAt: countedArguments,
     },
+    GLOBAL_CALL,
     {
       pattern: /\b([A-Za-z_]\w*)\s*(?:<[^<>]*>)?\s*<<<[^;]*?>>>\s*\(/,
       buildName: (m) => ({ name: m[1]!, leafName: m[1]! }),
@@ -570,7 +615,8 @@ export const cppSpec: RegexLangSpec = {
     // path), so a namesake in a nearer namespace (`league::match_internal::FlushScores`) is not taken for it. `new league::Club(`
     // is the `new` pattern's. `unqualifyOwnNamespaces` gives a namespace the file itself opens back its bare names.
     {
-      pattern: /(?<![\w:.>$])((?:[a-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*(?:<[^<>;()]*(?:<[^<>;()]*>[^<>;()]*)*>)?\s*\(/g,
+      // Written from the global namespace (`::league::rank(`) it is the same path; behind a macro's scope (`SCOPE(cup)::`) it is not.
+      pattern: new RegExp(String.raw`(?<![\w:.>$])${NOT_EXPRESSION_KEYWORD}(?:(?<![)\]])::\s*)?((?:[a-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*(?:<[^<>;()]*(?:<[^<>;()]*>[^<>;()]*)*>)?\s*\(`, "g"),
       buildName: (m, line) => {
         if (/^[A-Z]/.test(m[2]!) && /\bnew\s+(?:::\s*)?$/.test((line ?? "").slice(0, m.index))) return { name: "", leafName: "" };
         const path = m[1]!.split("::").map((s) => s.trim()).filter(Boolean);
@@ -671,17 +717,19 @@ export const cppSpec: RegexLangSpec = {
   ],
 
   // A using-declaration inside a named namespace (`using detail::rank;`) re-exports the name under it (`ImportInfo.declaredIn`).
-  extractImports: (lines) => {
+  extractImports: (written) => {
+    const { lines, lineOf } = usingsOnOwnLines(written);
     const imports = extractImportsWithSpec(lines, cppSpec);
+    const placed = (): ImportInfo[] => { if (lineOf) for (const i of imports) i.line = lineOf[i.line - 1]!; return imports; };
     const declarations = imports.filter((i) => i.includeStem === undefined && i.specifiers.length === 1 && i.source.includes("::"));
-    if (declarations.length === 0) return imports;
+    if (declarations.length === 0) return placed();
     const atNamespaceLevel: boolean[] = [];
     const inNamespace = namespacesByLine(lines, undefined, undefined, atNamespaceLevel);
     for (const i of declarations) {
       const ns = inNamespace[i.line - 1];
       if (ns && atNamespaceLevel[i.line - 1] && !/^\s*using\s+namespace\b/.test(lines[i.line - 1]!)) i.declaredIn = ns;
     }
-    return imports;
+    return placed();
   },
   importPatterns: [
     {
@@ -762,4 +810,5 @@ export const cppSpec: RegexLangSpec = {
 
 };
 
-
+/** The call patterns that name a call the parse read: it states a global call (`GLOBAL_CALL`) from the callee itself. */
+export const PARSED_CALL_PATTERNS: readonly CallPattern[] = (cppSpec.callPatterns ?? []).filter((p) => p !== GLOBAL_CALL);

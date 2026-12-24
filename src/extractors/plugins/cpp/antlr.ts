@@ -51,7 +51,7 @@ import { readWithBranches } from "../shared/preprocessor-branches.js";
 import { blankAsm } from "../c/rewrites.js";
 import { defineCalls, leftOutCalls, tokenCalls, type CallOwner, type TokenKinds } from "../shared/token-calls.js";
 import { readC } from "../c/antlr.js";
-import { cppSpec } from "./index.js";
+import { cppSpec, PARSED_CALL_PATTERNS } from "./index.js";
 import { namesTemplateParameter } from "./classes.js";
 import { runsInFixture } from "./test-macros.js";
 import { cppAliasedValue, cppOverloadTypeKey, floatingLiteralKind, integerLiteralKind, owningPointerReadonly, referenceBinding } from "./arg-kinds.js";
@@ -439,7 +439,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
       const name = id.stop?.type === CPP14Lexer.Identifier ? id.stop : null;
       if (name && id.start && ctx.LeftParen()) {
         const source = `${text.slice(id.start.start, name.stop + 1)}(`;
-        const byPattern = patternNamedCall(source, cppSpec.callPatterns ?? [], id.start.line, id.start.column);
+        const byPattern = patternNamedCall(source, PARSED_CALL_PATTERNS, id.start.line, id.start.column);
         const named = byPattern === undefined ? nameCall([idStep(name)], CHAIN_DEPTH) : byPattern;
         // Its arguments are a call's (`: Base()` passes none), so the constructor they fit is chosen like any call's.
         const scope = scopeOf(calls);
@@ -1350,7 +1350,7 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
     const type = op.symbol.type;
     if (type === CPP14Lexer.LeftParen) {
       const source = `${text.slice(start.start, op.symbol.start)}(`;
-      const byPattern = patternNamedCall(source, cppSpec.callPatterns ?? [], start.line, start.column);
+      const byPattern = patternNamedCall(source, PARSED_CALL_PATTERNS, start.line, start.column);
       let named = byPattern === undefined ? memberPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH) : byPattern;
       // `it->sign(` over a container's iterator: the member of the element the container holds (a smart pointer, a pointer is typed by the linker).
       // A chain (`it->club().sign()`) goes on from the typed head, named as the class's own.
@@ -1370,8 +1370,10 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       if (advance) advanced = iteratorElement(lookupIn(scope!, advance), scope!);
       // `it->second.sign(` over a map's iterator: the value class's own call.
       if (named && scope && !typed) named = pairMemberCall(named, scope) ?? named;
-      // `::bind(…)`: the global namespace's function.
-      if (named && /^::[ \t]*[A-Za-z_]\w*[ \t]*\($/.test(source)) named = { ...named, globalScope: true };
+      // `::bind(…)`, `::bind<Club>(…)`: the global namespace's function.
+      if (named && /^::\s*([A-Za-z_]\w*)\s*(?:<[^]*>\s*)?\($/.exec(source)?.[1] === named.name) named = { ...named, globalScope: true };
+      // `Row<T>::rank(x)`, `decltype(row)::rank(x)`: named without the scope it is written through, which no name spells.
+      else if (named?.qualified && !named.receiverType && !named.name.includes(".")) named = { ...named, receiverCut: true };
       const object = named && objectValue();
       if (named) calls.push(withArguments(object ? { ...named, objectValue: object } : named, argumentsOf(link.expressionList(), stream, scope, calleeTemplateArgs(first, text), deref, builtin, pointee)));
       if (named && scope && steps.length === 2 && steps[0]!.kind === "id" && !typed) noteReceiver(scope, calls.at(-1)!, steps[0]!.name, start.tokenIndex);
@@ -1535,7 +1537,7 @@ function newCall(ctx: NewExpression_Context, calls: PatternCallName[], text: str
   if (!init || !type || init.start?.type !== CPP14Lexer.LeftParen || !type.start || !type.stop || type.stop.type !== CPP14Lexer.Identifier) return;
   const name = type.stop;
   const source = `new ${text.slice(type.start.start, init.start.start)}(`;
-  const byPattern = patternNamedCall(source, cppSpec.callPatterns ?? [], type.start.line, type.start.column);
+  const byPattern = patternNamedCall(source, PARSED_CALL_PATTERNS, type.start.line, type.start.column);
   const named = byPattern === undefined ? nameCall([idStep(name)], CHAIN_DEPTH) : byPattern;
   if (!named) return;
   // `new league::Player(…)`: the namespace it is written through goes with the call, so a namesake of another namespace is no answer.
