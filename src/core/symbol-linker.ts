@@ -142,7 +142,7 @@ interface SymbolDef {
   privateMember?: true;
   /** `FunctionInfo.overrides` on every definition of the name in its class: a base declares the member too. */
   overridesBase?: true;
-  /** `FunctionInfo.restrictedTo`, where every definition of the name in its class states the same module. */
+  /** `FunctionInfo.restrictedTo`, where every definition of the name in its class (or, of a function, its file) states the same module. */
   restrictedTo?: string;
   /** This method comes from a trait impl (`FunctionInfo.traitImpl`). */
   traitImpl?: true;
@@ -1941,6 +1941,7 @@ function functionDef(analysis: FileAnalysis, fn: FunctionInfo, prev?: SymbolDef)
     ...(fn.returnsModule && !prev ? { returnsModule: fn.returnsModule } : {}),
     ...(fn.returnsOwnClass && !prev ? { returnsOwnClass: true as const } : {}),
     ...(fn.generic && !prev ? { generic: fn.generic } : {}),
+    ...(fn.restrictedTo && (!prev || prev.restrictedTo === fn.restrictedTo) ? { restrictedTo: fn.restrictedTo } : {}),
     ...ownTypeParameters(prev, fn),
     ...(through >= 0 ? { passesThrough: through } : {}),
     ...(element >= 0 ? { passesElement: element } : {}),
@@ -6003,6 +6004,16 @@ interface LinkMemos {
   declaredMayHold?: Map<string, boolean>;
   /** `importedLibraryClassIn`: the memoized `libraryImportLookup` of this run. */
   importedLibrary?: (source: FileAnalysis, typeName: string, written?: string) => boolean;
+  /** `namesakeFiles`: every file declaring a type name `classFiles` cuts short. */
+  allNamesakes?: Map<string, string[]>;
+  /** `pathReaches`, per file and written path. */
+  pathReaches?: Map<string, readonly string[]>;
+  /** `importersOfName`: the imports naming each name, by the name. */
+  importersByName?: Map<string, Array<{ from: string; imp: ImportInfo }>>;
+  /** `hasHiddenNamesake`, per asking file and type name. */
+  hiddenNamesakes?: Map<string, boolean>;
+  /** `typeHidden`: the memoized `hiddenTypeLookup` of this run. */
+  hiddenType?: (file: string, typeName: string, sourceFile: string) => boolean;
   /** `linkedHeadDef`: how many functions of a file carry each name, counted once per file. */
   functionNameCounts?: Map<FileAnalysis, Map<string, number>>;
   /** Per file, the names its classes' methods carry (`directCallMisfit`). */
@@ -8896,6 +8907,8 @@ interface InjectionPoint {
    * class-level method returning `self` gives (a scope). Absent for an instance.
    */
   classSide?: true;
+  /** The type is a library's by the path it is written with, though the project declares the name where the file cannot see it. */
+  library?: true;
   /** One of several candidates a run-time choice picks between (a conditional initializer's arm, a union's member). */
   choice?: true;
 }
@@ -9034,6 +9047,8 @@ function buildMemberTypes(
   const confinedAway = (typeName: string, consumerFile: string, file: string): boolean =>
     !!pluginFor(languageOfFile.get(consumerFile) as Language)?.importConfinement && (analysisOf.get(consumerFile)?.imports ?? []).some((imp) =>
       (imp.specifiers.includes(typeName) || Object.values(imp.aliases ?? {}).includes(typeName)) && !inConfinement(imp.source, consumerFile, file, typeName));
+  // A type its declaration keeps from the file that writes the name is no candidate (`hiddenTypeLookup`).
+  const hiddenType = hiddenTypeLookup((f) => analysisOf.get(f), () => (resolveCtx ??= buildImportResolveContext(analyses, new Set(languageOfFile.keys()))));
   const importedDecl = (typeName: string, consumerFile: string): string | null => {
     if ((classToFiles.get(typeName)?.length ?? 0) < 2) return null;
     // An import renaming the type (`import { Engine as Motor }`, `import Lathe from`) names its module too.
@@ -9041,7 +9056,7 @@ function buildMemberTypes(
     for (const imp of imps) {
       pathMap ??= buildFilePathMap(analyses);
       const f = resolveTarget(imp.source, consumerFile, pathMap);
-      if (f && declAt.has(memberKey(f, typeName)) && inConfinement(imp.source, consumerFile, f, typeName)) return f;
+      if (f && declAt.has(memberKey(f, typeName)) && !hiddenType(f, typeName, consumerFile) && inConfinement(imp.source, consumerFile, f, typeName)) return f;
     }
     // Where an import puts a whole unit in scope without naming what it uses (`uses Garage`), the one
     // imported file declaring the type is the one meant — as `typeFileFor` reads a parameter's type.
@@ -9138,7 +9153,7 @@ function buildMemberTypes(
     // type its name means there, as `typeFileForInner` reads it; not where one type spans files (partial classes, Go).
     (!skipOwnLocal && ownsName(declAt.get(memberKey(consumerFile, typeName)), consumerFile) ? consumerFile : null) ??
     nestedPackageDecl(typeName, consumerFile, writer) ??
-    pickDefinition(typeName, declaredFirst(typeName, inSpace((classToFiles.get(typeName) ?? []).filter((f) => !confinedAway(typeName, consumerFile, f) && ((f === consumerFile && !(skipOwnLocal && declAt.get(memberKey(f, typeName))?.fileLocal)) || !declAt.get(memberKey(f, typeName))?.fileLocal || closureOf(consumerFile).has(f))), consumerFile)), consumerFile, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(consumerFile).has(f));
+    pickDefinition(typeName, declaredFirst(typeName, inSpace((classToFiles.get(typeName) ?? []).filter((f) => !confinedAway(typeName, consumerFile, f) && !hiddenType(f, typeName, writer?.file ?? consumerFile) && ((f === consumerFile && !(skipOwnLocal && declAt.get(memberKey(f, typeName))?.fileLocal)) || !declAt.get(memberKey(f, typeName))?.fileLocal || closureOf(consumerFile).has(f))), consumerFile)), consumerFile, (f, n) => declAt.get(memberKey(f, n)), (f) => languageOfFile.get(f), (f) => closureOf(consumerFile).has(f));
 
   // The type `typeName` of a member that `importer` declares (a base's file, another part's) and a class of `heirFile`
   // has. The declaring file says which class it means by its package, an import of the name or its own declaration; one
@@ -11140,11 +11155,40 @@ function resolveCallToDefinition(
   if (call.selfMember) ctx.tailHead = call.name.split(".")[0];
   try {
     const link = resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
-    return link && offTypePart(ctx, analysis, sourceFile, call, ontoWrittenTwin(ctx, sourceFile, call, link), reference);
+    const open = link && offHiddenMember(ctx, analysis, sourceFile, call, ontoWrittenTwin(ctx, sourceFile, call, link));
+    return open && offTypePart(ctx, analysis, sourceFile, call, open, reference);
   } finally {
     ctx.callAt = outer;
     ctx.tailHead = outerTail;
   }
+}
+
+/**
+ * A link onto a member its declaration keeps from the caller (`SymbolDef.restrictedTo`), whichever lookup made it: the
+ * compiler accepts the call, so another member runs. That is the member of the same name in the one declaration of the type
+ * the caller has in scope (`pathCallInScope`) and may call; with none, or several, the call reaches no member the project shows.
+ */
+function offHiddenMember(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, link: SymbolLink): SymbolLink | null {
+  const def = link.targetFile === sourceFile ? undefined : ctx.symbolIndex.get(link.targetFile)?.get(link.targetSymbol);
+  if (!def?.restrictedTo || seesRestricted(ctx, analysis, { file: link.targetFile, def }, sourceFile)) return link;
+  const [typeName, member, ...deeper] = plainSymbol(link.targetSymbol).split(".");
+  if (!ctx.classAt.has(memberKey(link.targetFile, typeName!))) return link;
+  // Of two types of one name in the file the symbol index answers for the last: the link may rest on the other's open member.
+  if (def.line !== link.targetLine && ctx.analysisAt.get(link.targetFile)!.classes.some((c) => c.name === typeName && c.methods.some((m) => m.name === member && m.line === link.targetLine && !m.restrictedTo))) return link;
+  // A bare `read(…)` states no type, and `Kickoff::new()` onto `Whistle.new` none of the target's.
+  if (!member || deeper.length > 0 || !call.name.includes(".") || !manifestFor(analysis.language as Language)?.pathCallTypesNeedScope) return null;
+  const byPath = isPathCall(analysis, call);
+  if (byPath && call.name !== `${typeName}.${member}`) return null;
+  const scope = { receiverType: byPath ? call.receiverType : typeName };
+  const open = namesakeFiles(ctx, typeName!, sourceFile).flatMap((file) => {
+    const found = file === link.targetFile ? undefined : ctx.symbolIndex.get(file)?.get(`${typeName}.${member}`);
+    return found && seesRestricted(ctx, analysis, { file, def: found }, sourceFile) && isNameableFrom(ctx, file, typeName!, sourceFile)
+      && pathCallInScope(ctx, analysis, sourceFile, scope, typeName!, file) ? [{ file, def: found }] : [];
+  });
+  if (open.length !== 1) return null;
+  const { targetColumn: _, ...rest } = link;
+  const [{ file, def: found }] = open as [{ file: string; def: SymbolDef }];
+  return { ...rest, targetFile: file, targetSymbol: found.name, targetLine: found.line, confidence: "INFERRED", ...(link.viaTypeFile ? { viaTypeFile: file } : {}) };
 }
 
 /**
@@ -16545,6 +16589,11 @@ function receiverTypeRefuses(
     if (!field?.typeFile || !ctx.classAt.has(memberKey(field.typeFile, declaredTypeName(ctx, field.typeFile, field.typeName)))) return true;
   }
   const point = chainPoint(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, 0, false);
+  if (point?.library) {
+    // `std::fs::File` beside a private `File` of the project: no member of a class of another name, a trait's aside.
+    const of = ctx.classAt.get(memberKey(target.file, target.symbol.slice(0, target.symbol.lastIndexOf("."))));
+    return !!of && of.kind !== "interface" && of.name !== point.typeName;
+  }
   if (!point?.typeFile || !point.typeName || point.qualifier) return false;
   const typeName = declaredTypeName(ctx, point.typeFile, point.typeName);
   if (!ctx.classAt.has(memberKey(point.typeFile, typeName))) return false;
@@ -18838,7 +18887,13 @@ function returnedPoint(
   const at = constantRefAt(ctx, scoped, declFile, by?.line) ?? lexicalPathRef(ctx, scoped, declFile, ctx.projectOf.get(declFile) ?? "root");
   if (at !== undefined) return at && { ...at, member: "", consumer: receiver.consumer, container: false };
   const byPath = pathTypeRef(ctx, written, typeName, declFile, by?.line);
-  if (byPath !== undefined) return byPath && { ...byPath, member: "", consumer: receiver.consumer, container: false };
+  if (byPath) return { ...byPath, member: "", consumer: receiver.consumer, container: false };
+  // A path into a library, whose type a hidden project type is named as: known to be no project class (`receiverTypeRefuses`).
+  // One with type arguments may stand for what it holds (`web::Data<Club>`).
+  if (byPath === null) {
+    const holds = /^\s*</.test(written.slice(written.lastIndexOf(typeName) + typeName.length));
+    return holds || !hasHiddenNamesake(ctx, typeName, declFile) ? null : { typeName, typeFile: null, library: true, member: "", consumer: receiver.consumer, container: false };
+  }
   // `Club.Kit` where a nested class is an attribute of its owner: the one that owner has, not a namesake.
   const path = manifestFor(ctx.languageOf.get(declFile) as Language)?.nestedClassesAreMembers ? pathTo(written, typeName) : [];
   const nested = path.length > 1 ? classByPath(ctx, path.join("."), declFile) : undefined;
@@ -20588,10 +20643,31 @@ function pathTypeRef(ctx: LinkContext, written: string, typeName: string, file: 
   const first = head.split(rule.separator).find((s) => s !== rule.ownModule);
   const parts = analysis.inlineModules?.filter((m) => m.name === first) ?? [];
   if (parts.length > 0) return analysis.classes.some((c) => c.name === typeName && parts.some((m) => c.line >= m.line && c.endLine <= m.endLine)) ? { typeName, typeFile: file } : undefined;
-  const reached = (ctx.classFiles.get(typeName) ?? []).filter((f) => ctx.languageOf.get(f) === analysis.language
-    && !isTypePart(ctx.classAt.get(memberKey(f, typeName))!) && computePathCallInScope(ctx, analysis, file, { receiverType }, typeName, f, true));
+  const reached = pathReaches(ctx, analysis, receiverType, typeName, rule.separator);
   if (reached.length === 1) return { typeName, typeFile: reached[0]! };
-  return reached.length === 0 && head !== rule.ownModule && declaresAtFileLevel(ctx, analysis, typeName) ? null : undefined;
+  if (reached.length > 0 || head === rule.ownModule) return undefined;
+  if (declaresAtFileLevel(ctx, analysis, typeName)) return null;
+  if (!hasHiddenNamesake(ctx, typeName, file)) return undefined;
+  const paths = pathFromImports(analysis, receiverType.split(rule.separator), rule.separator);
+  // `tempfile::TempDir`: a library's type, of which the project declares parts at most. With the hidden namesakes gone the
+  // bare name would settle for the one they leave.
+  const library = (paths.length > 0 ? paths : [head]).every((source) => {
+    const imp = { source, specifiers: [typeName] } as ImportInfo;
+    if (ctx.nameScope.libraryImport(analysis, imp, typeName)) return true;
+    // A module of the project that hands a library's type on (`pub use tempfile::TempDir;`).
+    return importFiles(ctx, imp, file).some((module) => {
+      const from = ctx.analysisAt.get(module)!;
+      const binding = from.imports.filter((i) => i.specifiers.includes(typeName));
+      return binding.length > 0 && binding.every((i) => ctx.nameScope.libraryImport(from, i, ownValue(i.aliases, typeName) ?? typeName));
+    });
+  });
+  const open = declarationCandidates(ctx.classAt, typeName, nameableClassFiles(ctx, typeName, file).filter((f) => !library || ctx.classAt.get(memberKey(f, typeName))?.extension === true), "declared");
+  if (library) return open.length === 1 ? { typeName, typeFile: open[0]! } : open.length > 1 ? undefined : null;
+  // `league::Club` of `league.rs`, or of `league/club.rs`: a module hands on what the files below it declare. A path that
+  // leads nowhere the linker can follow says nothing, and the bare name's rules choose.
+  const modules = (paths.length > 0 ? paths : [head]).map((path) => path.split(rule.separator).at(-1)!);
+  const named = open.filter((f) => modules.includes(moduleNameOf(f, manifest.directoryIndexStems) ?? "") || f.split("/").slice(0, -1).some((dir) => modules.includes(dir)));
+  return named.length === 1 ? { typeName, typeFile: named[0]! } : undefined;
 }
 
 /** The first name of type `typeName` in a type as written, with the path in front of it (`Result<spare::Store, Store>` → `spare::Store`). */
@@ -20635,6 +20711,9 @@ function typeMembersInScope(ctx: LinkContext): void {
         const ref = bare ? undefined : pathTypeRef(ctx, prop.type, point.typeName, a.filePath, cls.line);
         if (ref !== undefined) point.typeFile = ref?.typeFile ?? null;
         else if (bare && !imported(point.typeName) && declaresAtFileLevel(ctx, a, point.typeName)) point.typeFile = a.filePath;
+        else if (bare && point.typeFile && !survivorInScope(ctx, a, point.typeName, point.typeFile)) point.typeFile = null;
+        // Several declarations left where others are hidden: the scope rules a local's type is read by may tell which.
+        else if (bare && !point.typeFile && hasHiddenNamesake(ctx, point.typeName, a.filePath)) point.typeFile = typeFileFor(ctx, point.typeName, a.filePath, a.projectId ?? "root");
       }
     }
   }
@@ -20738,21 +20817,31 @@ function nearerTypeInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile:
   return pathCallInScope(ctx, analysis, sourceFile, { receiverType: written }, typeName, typeFile);
 }
 
-/** `pathOnly`: whether the written path itself leads to the type, whatever else the file declares or imports (`pathTypeRef`). */
-function computePathCallInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: Pick<CallInfo, "receiverType">, typeName: string, typeFile: string, pathOnly = false): boolean {
-  if (!pathOnly && (typeFile === sourceFile || ctx.classAt.has(memberKey(sourceFile, typeName)))) return true;
-  // A module the path or an import names, which is the type's file or passes the type on: a barrel's re-export,
-  // or a `pub use` of it (an import of the type that its module's own users then reach).
+function computePathCallInScope(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: Pick<CallInfo, "receiverType">, typeName: string, typeFile: string): boolean {
+  if (typeFile === sourceFile || ctx.classAt.has(memberKey(sourceFile, typeName))) return true;
   const separator = manifestFor(analysis.language as Language)!.pathCallTypesNeedScope!.separator;
   const segs = call.receiverType!.trim().split(separator);
-  const writtenName = segs[segs.length - 1]!;
-  // `name` is what the path calls the type at this hop: the type's own, then the target of an alias that renames it
-  // (the first hop also takes an alias of the name the call writes).
-  const passesOn = (module: string, depth: number, name = typeName): boolean => {
-    if (name === typeName && (module === typeFile || forwardedClass(ctx, module, typeName, 0, new Set())?.typeFile === typeFile)) return true;
+  const take = (file: string): boolean => file === typeFile;
+  if (importsFile(analysis, typeFile, ctx) || [...importedFilesOf(analysis, ctx)].some((f) => passesOn(ctx, f, typeName, segs.at(-1)!, separator, take))) return true;
+  return followPath(ctx, analysis, segs, typeName, separator, take);
+}
+
+/**
+ * Walks from `module` through what it passes on under the name `typeName` (a barrel's re-export, a `pub use`, an import of
+ * the type that its module's own users then reach, a type alias), handing each file reached to `take` until it answers true.
+ * `writtenName` is what the path calls the type: the first hop also takes an alias of that name.
+ */
+function passesOn(ctx: LinkContext, module: string, typeName: string, writtenName: string, separator: string, take: (file: string) => boolean): boolean {
+  // `name` is what the path calls the type at this hop: the type's own, then the target of an alias that renames it.
+  const visit = (at: string, depth: number, name: string): boolean => {
+    if (name === typeName) {
+      if (take(at)) return true;
+      const forwarded = forwardedClass(ctx, at, typeName, 0, new Set())?.typeFile;
+      if (forwarded && take(forwarded)) return true;
+    }
     if (depth >= 3) return false;
-    const reached = ctx.analysisAt.get(module);
-    const onward = (imp: ImportInfo, as = name) => importFiles(ctx, imp, module).some((next) => next !== module && passesOn(next, depth + 1, as));
+    const reached = ctx.analysisAt.get(at);
+    const onward = (imp: ImportInfo, as = name) => importFiles(ctx, imp, at).some((next) => next !== at && visit(next, depth + 1, as));
     // A type alias the module declares under that name (`pub type Squad = squad::Squad;`) stands for its target: the
     // type passes on when the target path, read from the module, leads to it (through further aliases).
     for (const alias of reached?.typeAliases ?? []) {
@@ -20772,17 +20861,105 @@ function computePathCallInScope(ctx: LinkContext, analysis: FileAnalysis, source
       return onward(imp);
     });
   };
-  if (!pathOnly && (importsFile(analysis, typeFile, ctx) || [...importedFilesOf(analysis, ctx)].some((f) => passesOn(f, 0)))) return true;
-  if (segs.length > 1) {
-    // The module the path names (`crate::garage`), looked up for the type as an import of it would be.
-    const named = (source: string) => importFiles(ctx, { source, specifiers: [typeName] } as ImportInfo, sourceFile).some((f) => passesOn(f, 0));
-    if (named(segs.slice(0, -1).join(separator))) return true;
-    // `use crate::garage;` ... `garage::Garage::park()`: the module an import binds, then the rest of the path.
-    for (const imp of analysis.imports) {
-      if (imp.specifiers.includes(segs[0]!) && named([imp.source, ...segs.slice(0, -1)].join(separator))) return true;
+  return visit(module, 0, typeName);
+}
+
+/** The files the module path in front of a written type leads to (`crate::garage` of `crate::garage::Garage`), each handed to `take` until it answers true (`passesOn`). */
+function followPath(ctx: LinkContext, analysis: FileAnalysis, segs: readonly string[], typeName: string, separator: string, take: (file: string) => boolean): boolean {
+  if (segs.length < 2) return false;
+  // The module the path names (`crate::garage`), looked up for the type as an import of it would be.
+  const named = (source: string) => importFiles(ctx, { source, specifiers: [typeName] } as ImportInfo, analysis.filePath).some((f) => passesOn(ctx, f, typeName, segs.at(-1)!, separator, take));
+  if (named(segs.slice(0, -1).join(separator))) return true;
+  // `use crate::garage;` ... `garage::Garage::park()`: the module an import binds, also under another name
+  // (`use crate::garage as g;`), then the rest of the path.
+  return pathFromImports(analysis, segs, separator).some(named);
+}
+
+/** The module path in front of a written type with its head spelled out as each import binding it does (`g` of `use crate::garage as g;` → `crate::garage`). */
+const pathFromImports = (analysis: FileAnalysis, segs: readonly string[], separator: string): string[] =>
+  analysis.imports.filter((imp) => imp.specifiers.includes(segs[0]!)).map((imp) => [imp.source, ownValue(imp.aliases, segs[0]!) ?? segs[0]!, ...segs.slice(1, -1)].join(separator));
+
+/** The files declaring `typeName` that the path `receiverType` leads to from `analysis` (`followPath`), in one walk however many files declare the name. */
+function pathReaches(ctx: LinkContext, analysis: FileAnalysis, receiverType: string, typeName: string, separator: string): readonly string[] {
+  const known = (ctx.memos.pathReaches ??= new Map<string, readonly string[]>());
+  const key = `${analysis.filePath}\0${receiverType}`;
+  let answer = known.get(key);
+  if (!answer) {
+    const reached = new Set<string>();
+    followPath(ctx, analysis, receiverType.split(separator), typeName, separator, (file) => {
+      if (ctx.languageOf.get(file) === analysis.language && ctx.classAt.has(memberKey(file, typeName)) && !isTypePart(ctx.classAt.get(memberKey(file, typeName))!)) reached.add(file);
+      return false;
+    });
+    known.set(key, (answer = [...reached]));
+  }
+  return answer;
+}
+
+/**
+ * Whether what is left of a type's namesakes once those `source` cannot name are gone (`typeHidden`) can be what the bare
+ * name `typeName` means there. Where paths bind types by scope (`pathCallTypesNeedScope`), being the last one left is no
+ * evidence against what the file states: an alias of its own under that name for something else, an import into a library, or
+ * an import whose path ends in the module another namesake's file is named as. What the file states nothing about, or in a way
+ * the linker cannot follow, rules nothing out. True where nothing is hidden.
+ */
+function survivorInScope(ctx: LinkContext, source: FileAnalysis | undefined, typeName: string, typeFile: string): boolean {
+  const manifest = source && manifestFor(source.language as Language);
+  const rule = manifest?.pathCallTypesNeedScope;
+  if (!source || !rule || typeFile === source.filePath || !hasHiddenNamesake(ctx, typeName, source.filePath)) return true;
+  const own = source.typeAliases?.filter((a) => a.name === typeName) ?? [];
+  if (own.length > 0) {
+    // `type Lane = crate::gear::Lane;` keeps the type's name and says where it is; `type Outcome = Result<(), String>` is another type.
+    return own.some((a) => {
+      if (writtenHead(a.type).split(rule.separator).pop() !== typeName) return false;
+      const ref = pathTypeRef(ctx, writtenHead(a.type), typeName, source.filePath, a.line);
+      return ref === undefined || ref?.typeFile === typeFile;
+    });
+  }
+  const binding = source.imports.filter((i) => i.specifiers.includes(typeName) || Object.values(i.aliases ?? {}).includes(typeName));
+  if (binding.length === 0) return true;
+  if (binding.every((i) => ctx.nameScope.libraryImport(source, i, typeName))) return ctx.classAt.get(memberKey(typeFile, typeName))?.extension === true;
+  const modules = binding.map((i) => i.source.split(rule.separator).at(-1)!);
+  const named = (file: string): boolean => modules.includes(moduleNameOf(file, manifest!.directoryIndexStems) ?? "");
+  if (named(typeFile) || computePathCallInScope(ctx, source, source.filePath, { receiverType: typeName }, typeName, typeFile)) return true;
+  return !namesakeFiles(ctx, typeName, source.filePath).some((f) => f !== typeFile && named(f) && !typeHidden(ctx, f, typeName, source.filePath));
+}
+
+/** A type as written without its reference signs and type arguments (`&g::Lane<T>` → `g::Lane`). */
+const writtenHead = (type: string): string => type.replace(/^[&*\s]+|<.*$/gs, "").trim();
+
+/** The name of the module a file is: its stem, or its directory where the stem is that of a directory's own file (`mod`). */
+function moduleNameOf(file: string, indexStems: readonly string[] | undefined): string | undefined {
+  const dirs = file.split("/");
+  const stem = dirs.pop()!.replace(/\.[^.]+$/, "");
+  return indexStems?.includes(stem) ? dirs.pop() : stem;
+}
+
+/** The files importing `name` under that name, with the import (an index over every import, built on first use). */
+function importersOfName(ctx: LinkContext, name: string): ReadonlyArray<{ from: string; imp: ImportInfo }> {
+  if (!ctx.memos.importersByName) {
+    const by = (ctx.memos.importersByName = new Map<string, Array<{ from: string; imp: ImportInfo }>>());
+    for (const a of ctx.analyses) {
+      for (const imp of a.imports) {
+        for (const spec of imp.specifiers) {
+          if (Object.hasOwn(imp.aliases ?? {}, spec)) continue;
+          const list = by.get(spec);
+          if (list) list.push({ from: a.filePath, imp });
+          else by.set(spec, [{ from: a.filePath, imp }]);
+        }
+      }
     }
   }
-  return false;
+  return ctx.memos.importersByName.get(name) ?? [];
+}
+
+/** Whether some declaration of `typeName` is kept from `sourceFile` (`typeHidden`). */
+function hasHiddenNamesake(ctx: LinkContext, typeName: string, sourceFile: string): boolean {
+  if (!manifestFor(ctx.languageOf.get(sourceFile) as Language)?.seesRestrictedMember) return false;
+  const known = (ctx.memos.hiddenNamesakes ??= new Map<string, boolean>());
+  const key = `${sourceFile}\0${typeName}`;
+  let answer = known.get(key);
+  if (answer === undefined) known.set(key, (answer = namesakeFiles(ctx, typeName, sourceFile).some((f) => typeHidden(ctx, f, typeName, sourceFile))));
+  return answer;
 }
 
 /**
@@ -20790,13 +20967,94 @@ function computePathCallInScope(ctx: LinkContext, analysis: FileAnalysis, source
  * (`ClassInfo.fileLocal`) is its own file's alone, so another file's `Worker` never means it.
  */
 function nameableClassFiles(ctx: LinkContext, typeName: string, sourceFile: string): string[] {
+  return namesakeFiles(ctx, typeName, sourceFile).filter((f) => isNameableFrom(ctx, f, typeName, sourceFile));
+}
+
+/**
+ * The files declaring `typeName`. `classFiles` keeps the first `CLASS_FILES_CAP` of them; where a declaration keeps its type
+ * from other files (`seesRestrictedMember`) all are read, or the namesakes a file cannot name would crowd out the one it means.
+ */
+function namesakeFiles(ctx: LinkContext, typeName: string, sourceFile: string): readonly string[] {
   const files = ctx.classFiles.get(typeName) ?? [];
-  return files.filter((f) => isNameableFrom(ctx, f, typeName, sourceFile));
+  if (files.length < CLASS_FILES_CAP || !manifestFor(ctx.languageOf.get(sourceFile) as Language)?.seesRestrictedMember) return files;
+  const all = (ctx.memos.allNamesakes ??= new Map<string, string[]>());
+  let found = all.get(typeName);
+  if (!found) {
+    found = (importResolveContext(ctx).declaredBy?.(typeName) ?? files).filter((f) => ctx.classAt.has(memberKey(f, typeName)));
+    if (!found.some((f) => ctx.analysisAt.get(f)!.classes.some((c) => c.name === typeName && c.restrictedTo))) found = files;
+    all.set(typeName, found);
+  }
+  return found;
 }
 
 function isNameableFrom(ctx: LinkContext, file: string, typeName: string, sourceFile: string): boolean {
+  if (file === sourceFile) return true;
   // In a header the anonymous namespace is each includer's own.
-  return file === sourceFile || !ctx.classAt.get(memberKey(file, typeName))?.fileLocal || includeClosure(ctx, sourceFile).has(file);
+  if (ctx.classAt.get(memberKey(file, typeName))?.fileLocal && !includeClosure(ctx, sourceFile).has(file)) return false;
+  return !typeHidden(ctx, file, typeName, sourceFile);
+}
+
+/** `hiddenTypeLookup` over the link context. */
+function typeHidden(ctx: LinkContext, file: string, typeName: string, sourceFile: string): boolean {
+  ctx.memos.hiddenType ??= hiddenTypeLookup((f) => ctx.analysisAt.get(f), () => importResolveContext(ctx));
+  return ctx.memos.hiddenType(file, typeName, sourceFile);
+}
+
+/**
+ * Answers "is type `typeName` of `file` kept from `sourceFile`" by the module its declaration keeps it to
+ * (`ClassInfo.restrictedTo`, the manifest's `seesRestrictedMember`): every declaration of the name in the file is, and no
+ * alias of the file hands it on under another name (`pub type Pass = Ticket;` with a private `Ticket`). A part
+ * that only extends a type (`ClassInfo.extension`, a Rust `impl` block elsewhere) belongs to a declaration its own file can
+ * name, and is hidden where each of those is; where the project declares none it extends a library's type and is open.
+ */
+function hiddenTypeLookup(
+  analysisOf: (file: string) => FileAnalysis | undefined,
+  resolveContext: () => ImportResolveContext,
+): (file: string, typeName: string, sourceFile: string) => boolean {
+  // Per file: the modules each type name is kept to, none for an open one, and whether only parts of it stand there.
+  const scopes = new Map<string, Map<string, { kept: string[]; open: boolean; part: boolean }>>();
+  const scopesOf = (a: FileAnalysis): Map<string, { kept: string[]; open: boolean; part: boolean }> => {
+    let by = scopes.get(a.filePath);
+    if (!by) {
+      by = new Map();
+      const aliased = new Set((a.typeAliases ?? []).map((t) => t.type.replace(/<.*$/s, "").trim().split(/::|\./).pop()!));
+      for (const c of a.classes) {
+        const at = by.get(c.name);
+        if (at && c.extension) continue;
+        const own = at && !at.part ? at : { kept: [], open: false, part: c.extension === true };
+        if (c.restrictedTo && !aliased.has(c.name)) own.kept.push(c.restrictedTo);
+        else own.open = true;
+        by.set(c.name, own);
+      }
+      scopes.set(a.filePath, by);
+    }
+    return by;
+  };
+  const answers = new Map<string, boolean>();
+  const hidden = (file: string, typeName: string, sourceFile: string): boolean => {
+    if (file === sourceFile) return false;
+    const target = analysisOf(file);
+    const source = analysisOf(sourceFile);
+    const sees = target && source && target.language === source.language ? manifestFor(target.language as Language)?.seesRestrictedMember : undefined;
+    const at = sees && scopesOf(target!).get(typeName);
+    if (!sees || !at || (at.open && !at.part)) return false;
+    const key = `${file}\0${typeName}\0${sourceFile}`;
+    let answer = answers.get(key);
+    if (answer === undefined) {
+      const context = resolveContext();
+      if (at.part) {
+        const owners = (context.declaredBy?.(typeName) ?? []).filter((f) => {
+          const a = f === file ? undefined : analysisOf(f);
+          const owner = a?.language === target!.language ? scopesOf(a).get(typeName) : undefined;
+          return !!owner && !owner.part && !hidden(f, typeName, file);
+        });
+        answer = owners.length > 0 && owners.every((f) => hidden(f, typeName, sourceFile));
+      } else answer = !at.kept.some((scope) => sees(file, scope, sourceFile, context));
+      answers.set(key, answer);
+    }
+    return answer;
+  };
+  return hidden;
 }
 
 /**
@@ -21320,7 +21578,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     if (named.length > 1) named.sort((a, b) => Number(binds(b)) - Number(binds(a)));
     for (const imp of named) {
       const f = importPath(ctx, imp.source, sourceFile);
-      if (f && f !== sourceFile && declOf(f, typeName) && !importSpellsOtherPath(ctx, source, imp, f, typeName)) return f;
+      if (f && f !== sourceFile && declOf(f, typeName) && !typeHidden(ctx, f, typeName, sourceFile) && !importSpellsOtherPath(ctx, source, imp, f, typeName)) return f;
     }
     // A glob (`use crate::garage::*`) brings what its module re-exports (`pub use self::engine::Engine`): the language's own
     // resolver follows the re-export to the declaring file, which the module's path alone does not name. The file's own
@@ -21332,7 +21590,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
       for (const imp of source.imports) {
         if (!imp.glob) continue;
         const f = resolveImport(sourceFile, imp.source, typeName, importResolveContext(ctx));
-        if (f && f !== sourceFile && ctx.filePathMap.get(f) === f && declOf(f, typeName)) reached.add(f);
+        if (f && f !== sourceFile && ctx.filePathMap.get(f) === f && declOf(f, typeName) && !typeHidden(ctx, f, typeName, sourceFile)) reached.add(f);
       }
       if (reached.size === 1) return [...reached][0]!;
     }
@@ -21384,7 +21642,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     const spelled = nestedNeedsOwner(source.language) ? new Set(source.imports.filter((imp) => !starYieldsIn(ctx, source, imp, typeName)).map((imp) => spelledPath(imp, typeName))) : null;
     const declaring = importedFiles(ctx, source).filter((f) => {
       const d = declOf(f, typeName);
-      if (!d || d.extension) return false;
+      if (!d || d.extension || typeHidden(ctx, f, typeName, sourceFile)) return false;
       const path = spelled ? declaredPathOf(ctx.analysisAt.get(f), typeName) : null;
       return !path || spelled!.has(path);
     });
@@ -21428,9 +21686,13 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     const nested = nestedPackageFile(ctx, source, typeName, candidates);
     if (nested) return nested;
   }
+  const meant = (f: string): boolean => survivorInScope(ctx, source, typeName, f);
   const own = ctx.classByProject.get(`${projectId}\0${typeName}`);
   if (own) {
-    let ownFiles = declaredFirst(own.files.filter((f) => reachable(f) && isNameableFrom(ctx, f, typeName, sourceFile)));
+    // The project's list is cut short too: where hidden namesakes may fill it, all the project's declarations are read.
+    const listed = own.files.length >= CLASS_CANDIDATE_CAP && hasHiddenNamesake(ctx, typeName, sourceFile)
+      ? namesakeFiles(ctx, typeName, sourceFile).filter((f) => ctx.projectOf.get(f) === projectId) : own.files;
+    let ownFiles = declaredFirst(listed.filter((f) => reachable(f) && isNameableFrom(ctx, f, typeName, sourceFile))).filter(meant);
     // Where a package holds only its top-level classes (`nestedNeedsOwner`), a namesake nested in another file's declaration
     // is bare-named only from inside that declaration or a class extending it, never from a file that merely sits nearer.
     if (source && nestedNeedsOwner(source.language)) {
@@ -21441,6 +21703,17 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
       // A top-level class of a package the file neither shares nor imports is no class its bare name means.
       ownFiles = ownFiles.filter((f) => bareNameVisible(ctx, source, f, typeName));
     }
+    // Of several left where others are hidden (`typeHidden`), the one a module around the file declares, else
+    // the one such a module imports by name: `use super::*`.
+    if (ownFiles.length > 1 && hasHiddenNamesake(ctx, typeName, sourceFile)) {
+      const sees = manifestFor(languageOf(sourceFile) as Language)?.seesRestrictedMember;
+      const encloses = (f: string): boolean => sees?.(f, "", sourceFile, importResolveContext(ctx)) === true;
+      const around = [...new Set(ownFiles)].filter(encloses);
+      if (around.length === 1) return around[0]!;
+      const handed = around.length > 0 ? [] : importersOfName(ctx, typeName).filter(({ from }) => from !== sourceFile && encloses(from));
+      const given = new Set(handed.flatMap(({ from, imp }) => importFiles(ctx, { ...imp, specifiers: [typeName] }, from)).filter((f) => ownFiles.includes(f)));
+      if (given.size === 1) return [...given][0]!;
+    }
     const pick = ownFiles.length === 1 ? ownFiles[0]! : ownFiles.length > 1 ? pickDefinition(typeName, ownFiles, sourceFile, declOf, languageOf, (f) => includeClosure(ctx, sourceFile).has(f)) : null;
     if (pick) return pick;
   }
@@ -21449,7 +21722,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   const srcLang = ctx.languageOf.get(sourceFile) ?? "";
   const files = declaredReferenceFiles(ctx, projectId, declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
     sameTypeSpace(sourceFile, srcLang, f, ctx.languageOf.get(f) ?? "") && reachable(f),
-  ))) as string[];
+  )).filter(meant)) as string[];
   // A top-level class of a package the file neither shares nor imports is no class its bare name means (`packageVisible`).
   // The tiers below choose among the visible ones; none visible where some exist is no class.
   const visibleFiles = source && nestedNeedsOwner(source.language) ? files.filter((f) => bareNameVisible(ctx, source, f, typeName)) : files;

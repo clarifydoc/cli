@@ -28,6 +28,19 @@ describe("the module a method's declaration keeps it to", () => {
   });
 
   it.each([
+    ["struct Bay {", "self"],
+    ["pub struct Bay {", undefined],
+    ["#[derive(Clone)] pub(super) enum Bay {", "super"],
+    ["pub unsafe auto trait Bay {}", undefined],
+    ["pub(in crate::garage) union r#Bay {", "crate::garage"],
+    ["$vis struct Bay;", undefined],
+    ["struct Lift; pub struct Bay;", undefined],
+    ["fn Bay() {}", undefined],
+  ])("reads the type of %s as %s", (line, scope) => {
+    expect(restrictedScope([line], 0, "Bay", "type")).toBe(scope);
+  });
+
+  it.each([
     ["    pub", "    fn is_vacant(&self) {", undefined],
     ["    pub(crate)", "    async fn is_vacant(&self) {", "crate"],
     ["    pub fn park(&self) {}", "    fn is_vacant(&self) {", "self"],

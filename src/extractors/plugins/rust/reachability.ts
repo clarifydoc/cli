@@ -6,7 +6,7 @@ import type {
   ReachabilityModel,
 } from "../../../types/language-plugin.js";
 import { normalize, dirOf, readText } from "../shared/reachability-kit.js";
-import { parseModuleRef } from "./module-refs.js";
+import { includedFile, parseModuleRef } from "./module-refs.js";
 
 /**
  * How Cargo finds Rust files — the model dead-code analysis walks.
@@ -79,8 +79,8 @@ async function loadRustReachability(ctx: ReachabilityLoadContext): Promise<Reach
       const parsed = parseModuleRef(ref);
       if (!parsed) return [];
       if (parsed.kind !== "mod") {
-        const hit = normalize(`${dir}/${parsed.target}`);
-        return files.has(hit) ? [hit] : [];
+        const hit = parsed.kind === "include" ? includedFile(dir, parsed.target, (f) => files.has(f)) : normalize(`${dir}/${parsed.target}`);
+        return hit !== null && files.has(hit) ? [hit] : [];
       }
       // A crate root and a `mod.rs` declare their children beside themselves;
       // any other `foo.rs` declares them in `foo/`.

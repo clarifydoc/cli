@@ -1857,9 +1857,10 @@ export interface LanguagePluginManifest {
    */
   importConfinement?(importingFile: string, source: string, ctx: ImportResolveContext): string | null;
   /**
-   * Whether code in `fromFile` is inside the module `scope` (`FunctionInfo.restrictedTo`) that a member declared in
-   * `declaringFile` is kept to. The linker asks it before it takes such a member for a call by name alone; true
-   * whenever the files do not settle it. Leaf code: it reads only `ctx`.
+   * Whether code in `fromFile` is inside the module `scope` (`FunctionInfo.restrictedTo`, `ClassInfo.restrictedTo`) that a
+   * member or a type declared in `declaringFile` is kept to; an empty `scope` is the declaring file's own module. The
+   * linker asks it before a type name means a declaration and before a call takes a member; true whenever the files do
+   * not settle it. Leaf code: it reads only `ctx`.
    */
   seesRestrictedMember?(declaringFile: string, scope: string, fromFile: string, ctx: ImportResolveContext): boolean;
   /**

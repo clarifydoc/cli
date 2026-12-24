@@ -2323,7 +2323,7 @@ export interface FunctionInfo {
   traitImpl?: string;
   /**
    * The module a member's declaration keeps it to, as the source names it, for a language whose privacy is the
-   * module's and not the type's (Rust: `self` for an inherent method without `pub`, `super`, `crate`, `crate::league`).
+   * module's and not the type's (Rust: `self` for an inherent method or a free function without `pub`, `super`, `crate`, `crate::league`).
    * Whether another file is inside it is the plugin's answer (`LanguagePluginManifest.seesRestrictedMember`). Omitted
    * for a member open to every caller and where the declaration line does not say.
    */
@@ -3242,6 +3242,12 @@ export interface ClassInfo {
    * a namesake in a header says. Absent otherwise.
    */
   fileLocal?: true;
+  /**
+   * The module the type's declaration keeps it to, as `FunctionInfo.restrictedTo` states it for a method (Rust: `self`
+   * for a `struct` without `pub`): a file outside that module never means this type by its name. Absent for a type
+   * open to every file and where the declaration line does not say.
+   */
+  restrictedTo?: string;
 }
 
 /** A non-auth filter on a route (`RouteInfo.filters`). */

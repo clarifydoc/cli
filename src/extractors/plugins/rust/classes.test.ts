@@ -8,6 +8,56 @@ const lines = (src: string) => src.split("\n");
 const analyze = (src: string, file = "src/lib.rs") => extractWithRegex(src, file, "rust");
 const byName = <T extends { name: string }>(xs: T[]) => Object.fromEntries(xs.map((x) => [x.name, x]));
 
+describe("what a declaration keeps to its module", () => {
+  const out = analyze(`struct Bay;
+pub(crate) struct Lift;
+pub struct Garage;
+impl Garage {
+    fn sweep(&self) {}
+    pub fn open(&self) {}
+}
+pub trait Wash {
+    fn rinse(&self);
+    fn dry(&self) {}
+}
+impl Wash for Garage {
+    fn rinse(&self) {}
+}
+fn polish() {}
+pub fn drive() {}
+pub(super) async fn tow() {}
+#[no_mangle]
+extern "C" fn start_engine() {}
+#[unsafe(no_mangle)]
+extern "C" fn stop_engine() {}
+`);
+  const kept = (xs: Array<{ name: string; restrictedTo?: string }>) => Object.fromEntries(xs.map((x) => [x.name, x.restrictedTo]));
+
+  it("is stated for a type, a method and a free function", () => {
+    expect(kept(out.classes)).toEqual({ Bay: "self", Lift: "crate", Garage: undefined, Wash: undefined });
+    expect(kept(byName(out.classes).Garage!.methods)).toEqual({ sweep: "self", open: undefined, rinse: undefined });
+    expect(kept(out.functions)).toMatchObject({ polish: "self", tow: "super" });
+  });
+
+  it("is not stated for an item a macro is given, which may write another `pub`", () => {
+    const given = analyze(`open! {
+    struct Medal;
+    fn award() {}
+}
+wrap! { struct Ribbon; }
+struct Bench;
+fn sit() { report!("{}", 1); }
+`);
+    expect(kept(given.classes)).toEqual({ Medal: undefined, Ribbon: undefined, Bench: "self" });
+    expect(kept(given.functions)).toMatchObject({ award: undefined, sit: "self" });
+  });
+
+  it("is not stated for a trait's method, nor for a function exported as a symbol", () => {
+    expect(kept(byName(out.classes).Wash!.methods)).toEqual({ rinse: undefined, dry: undefined });
+    expect(out.functions.filter((f) => /drive|engine/.test(f.name)).map((f) => [f.name, f.restrictedTo])).toEqual([["drive", undefined], ["start_engine", undefined], ["stop_engine", undefined]]);
+  });
+});
+
 describe("Rust impl blocks", () => {
   const src = `
 pub struct PgRepo {

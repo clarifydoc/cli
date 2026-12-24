@@ -1,6 +1,6 @@
 import { addRustElementTypes, type RustTypeEnv } from "./element-types.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
-import { restrictedScope } from "./module-privacy.js";
+import { itemsInMacros, restrictedScope } from "./module-privacy.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import { classHolders } from "../../../core/class-nesting.js";
@@ -30,7 +30,11 @@ import { blockEndLine, extractClassesWithSpec, headerLineMethods, splitBracketed
  */
 export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: RegexLangSpec): ClassInfo[] {
   const classes = extractClassesWithSpec(lines, spec);
+  const inMacro = itemsInMacros(lines, (at) => blockEndLine(lines, at, spec));
+  const scopeOf: ScopeOf = (line, name, item) => (inMacro(line - 1) ? undefined : restrictedScope(lines, line - 1, name, item));
   for (const cls of classes) {
+    const scope = scopeOf(cls.line, cls.name, "type");
+    if (scope) cls.restrictedTo = scope;
     if (cls.kind === "interface") continue;
     for (const trait of derivedTraits(cls.decorators)) if (!cls.implements.includes(trait)) cls.implements.push(trait);
     if (cls.line === cls.endLine && cls.properties.length === 0) readInlineFields(lines[cls.line - 1] ?? "", cls, spec);
@@ -77,7 +81,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
         if (split.length > onLine.length) {
           for (const f of onLine) attached.add(f);
           for (const fn of split) {
-            stateOrigin(fn, impl.trait, extension, lines);
+            stateOrigin(fn, impl.trait, extension, scopeOf);
             owner.methods.push(fn);
             resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv, impl.names);
             inheritBindingAttributes(fn, bindingAttrs);
@@ -91,14 +95,23 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
         coveredTo = fn.endLine;
         lastLine = fn.line;
         attached.add(fn);
-        stateOrigin(fn, impl.trait, extension, lines);
+        stateOrigin(fn, impl.trait, extension, scopeOf);
         owner.methods.push(fn);
         resolveGenerics(fn, lines, impl.bounds, impl.type, typeEnv, impl.names);
         inheritBindingAttributes(fn, bindingAttrs);
       }
     }
   }
-  for (const fn of fns) if (!attached.has(fn)) resolveGenerics(fn, lines, new Map(), null, typeEnv, []);
+  const traits = classes.filter((c) => c.kind === "interface");
+  for (const fn of fns) {
+    if (attached.has(fn)) continue;
+    resolveGenerics(fn, lines, new Map(), null, typeEnv, []);
+    // A free function without a `pub` is its module's; a trait's method is as open as the trait, an exported symbol
+    // (`#[no_mangle]`) is every linker's.
+    if (traits.some((t) => t.line <= fn.line && fn.line <= t.endLine) || fn.decorators?.some((d) => EXPORTED_SYMBOL.test(d))) continue;
+    const scope = scopeOf(fn.line, fn.name);
+    if (scope) fn.restrictedTo = scope;
+  }
   const statics = new Set(rustStaticMuts(lines).map((v) => v.name));
   const allFns = new Set([...fns, ...[...classes, ...stubs.values()].flatMap((c) => (c.kind === "interface" ? [] : c.methods))]);
   for (const fn of allFns) {
@@ -131,6 +144,9 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
 
 /** Attributes on an `impl` that export every public method to another language (`#[wasm_bindgen] impl`, `#[uniffi::export] impl`). */
 const BINDING_ATTRIBUTE = /^(?:wasm_bindgen|uniffi::export)(?:\s*\(.*\))?$/s;
+
+/** Attributes giving a function a symbol other code links to by name, whatever its `pub` says. */
+const EXPORTED_SYMBOL = /^(?:unsafe\s*\(\s*)?(?:no_mangle|export_name)\b/;
 
 /** Attribute macros that make a trait of an inherent `impl`'s methods (`#[ext(CarExt)]`, `#[extension(pub trait CarExt)]`). */
 const EXTENSION_ATTRIBUTE = /^(?:\w+::)*(?:ext|extension)(?:\s*\(.*\))?$/s;
@@ -176,15 +192,18 @@ const IMPL_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?impl\b/;
  * Whose method it is: the trait's of an `impl Trait for X`, or the type's own with the module its `pub` keeps it to.
  * An extension `impl` states neither: its methods are as open as the trait a macro writes of them.
  */
-function stateOrigin(fn: FunctionInfo, trait: string | null, extension: boolean, lines: string[]): void {
+function stateOrigin(fn: FunctionInfo, trait: string | null, extension: boolean, scopeOf: ScopeOf): void {
   if (trait) {
     fn.traitImpl = trait;
     return;
   }
   if (extension) return;
-  const scope = restrictedScope(lines, fn.line - 1, fn.name);
+  const scope = scopeOf(fn.line, fn.name);
   if (scope) fn.restrictedTo = scope;
 }
+
+/** `restrictedScope` of the item a (1-based) line declares; undefined for one a macro is given (`itemsInMacros`). */
+type ScopeOf = (line: number, name: string, item?: "type") => string | undefined;
 
 /** A file's declarations of one type name: the first one, the first no function holds, and those a function's own body declares. */
 interface Declarations {

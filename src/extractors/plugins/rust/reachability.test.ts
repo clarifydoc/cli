@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { extractRustModuleRefs } from "./module-refs.js";
+import { extractRustModuleRefs, includedFile } from "./module-refs.js";
 import { rustReachability } from "./reachability.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 
@@ -49,6 +49,53 @@ describe("Rust module references", () => {
       "mod after;",
     ]);
     expect(refs).toEqual(["mod:outer/inner", "path:platform/unix.rs", "include:generated.rs", "mod:after"]);
+  });
+
+  it("reads every module a line declares, and an include! by its path in the crate", () => {
+    expect(extractRustModuleRefs(["mod pitch; pub mod stand;", "#[cfg(test)] mod cases; mod more;"])).toEqual(["mod:pitch", "mod:stand", "mod:cases", "mod:more"]);
+    expect(extractRustModuleRefs([
+      'include!("rota.rs");',
+      '// include!("draft.rs");',
+      'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/parts/pump.rs"));',
+      "include!(concat!(",
+      '    env!("CARGO_MANIFEST_DIR"),',
+      '    "/parts/lift.rs"',
+      "));",
+      'include!(concat!(env!("OUT_DIR"), "/made.rs"));',
+    ])).toEqual(["include:rota.rs", "include:/src/parts/pump.rs", "include:/parts/lift.rs"]);
+  });
+
+  it("finds a file included by its path in the crate, from the nearest directory above that holds it", () => {
+    const files = new Set(["garage/src/parts/pump.rs", "garage/src/bay/lift.rs", "src/parts/pump.rs"]);
+    expect(includedFile("garage/src/bay", "/src/parts/pump.rs", (f) => files.has(f))).toBe("garage/src/parts/pump.rs");
+    expect(includedFile("tools/src", "/src/parts/pump.rs", (f) => files.has(f))).toBe("src/parts/pump.rs");
+    expect(includedFile("garage/src/bay", "/src/parts/hoist.rs", (f) => files.has(f))).toBeNull();
+    expect(includedFile("garage/src/bay", "../parts/pump.rs", (f) => files.has(f))).toBe("garage/src/parts/pump.rs");
+  });
+
+  it("reads a #[path] on an inline module as the directory of the modules inside", () => {
+    const refs = extractRustModuleRefs([
+      '#[path = "season_cases"]',
+      "mod cases {",
+      "    mod kickoff;",
+      '    #[path = "cards/red.rs"]',
+      "    mod red;",
+      "    mod cup {",
+      "        mod draw;",
+      "    }",
+      "}",
+      "mod outer {",
+      '    #[path = "stand"]',
+      "    mod stand {",
+      "        mod seats;",
+      "    }",
+      "}",
+      "mod after;",
+    ]);
+    expect(refs).toEqual([
+      "path:season_cases/kickoff.rs", "path:season_cases/kickoff/mod.rs", "path:season_cases/cards/red.rs",
+      "path:season_cases/cup/draw.rs", "path:season_cases/cup/draw/mod.rs", "mod:outer/stand/seats", "mod:after",
+    ]);
   });
 
   it("keeps a #[path] through an attribute wrapped over lines", () => {
