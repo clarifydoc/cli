@@ -50,6 +50,19 @@ export function projectFileSelfName(text: string, file: SelfNameContext): string
   return name.includes("$(") ? null : name;
 }
 
+/**
+ * The root namespace of a Visual Basic project (`PackageManifestSpec.rootNamespace`), which the compiler puts in front of
+ * every namespace its sources declare: `<RootNamespace>`, else the project's name where an SDK builds it. None for a C#
+ * project, whose sources write their namespaces whole, nor for a `$(…)` value.
+ */
+export function visualBasicRootNamespace(text: string, file: SelfNameContext): string | null {
+  const stem = /^(.+)\.vbproj$/i.exec(file.fileName)?.[1];
+  if (!stem) return null;
+  const stated = /<RootNamespace>([^<]*)<\/RootNamespace>|<RootNamespace\s*\/>/i.exec(text);
+  const name = stated ? (stated[1] ?? "").trim() : sdkNames(text).length > 0 ? stem.replace(/ /g, "_") : "";
+  return name !== "" && !name.includes("$(") ? name : null;
+}
+
 /** One `<Using …>` item in file order: `Include` adds (an alias is not a namespace import), `Remove` takes the name away. */
 const MSBUILD_USING_RE = /<Using\s+((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>/gi;
 /** The Visual Basic spelling of the same item: `<Import Include="League.Clubs" />` (a `.vbproj`'s `Imports`; an `<Import Project>` has no `Include`). */
@@ -187,6 +200,7 @@ export const nugetPackageManager: PackageManagerSpec = {
       parse: (text, file) => parseCsproj(text, file.declaredIn),
       selfName: projectFileSelfName,
       projectImports: projectFileUsings,
+      rootNamespace: visualBasicRootNamespace,
       projectReferences: projectFileReferences,
     },
   ],

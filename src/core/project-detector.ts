@@ -131,8 +131,9 @@ export async function detectSubProjects(
     }
     if (rest.length + local.length > 0) p.packages = [...rest, ...local];
     if (required.length > 0) p.requiredPackages = required;
-    const implicit = await implicitImports(root, p);
-    if (implicit.length > 0) p.implicitImports = implicit;
+    const { imports, roots } = await buildNamespaces(root, p);
+    if (imports.length > 0) p.implicitImports = imports;
+    if (roots.length > 0) p.rootNamespaces = roots;
   }));
   await Promise.all(subProjects.map(async (p) => {
     const references = await declaredReferences(root, p, subProjects);
@@ -198,16 +199,17 @@ async function addDeclaredProjects(
 }
 
 /**
- * What the build imports into every file of a sub-project (the registry's
- * `PackageManifestSpec.projectImports`), read from the manifests directly at
- * its root: core reads the files, the plugin reads the format.
+ * What the build says of a sub-project's namespaces: those it imports into every file (the registry's
+ * `PackageManifestSpec.projectImports`) and those it puts in front of the declared ones (`rootNamespace`), read from the
+ * manifests directly at its root: core reads the files, the plugin reads the format.
  */
-async function implicitImports(root: string, project: SubProject): Promise<string[]> {
-  const out = new Set<string>();
+async function buildNamespaces(root: string, project: SubProject): Promise<{ imports: string[]; roots: string[] }> {
+  const imports = new Set<string>();
+  const roots = new Set<string>();
   let entries: string[] | null = null;
   for (const manager of PACKAGE_MANAGERS) {
     for (const spec of manager.manifests) {
-      if (!spec.projectImports) continue;
+      if (!spec.projectImports && !spec.rootNamespace) continue;
       entries ??= await readdir(join(root, project.root)).catch(() => []);
       const files = spec.glob
         ? entries.filter((e) => spec.files.some((f) => basenameGlob(f).test(e)))
@@ -215,11 +217,14 @@ async function implicitImports(root: string, project: SubProject): Promise<strin
       for (const file of files) {
         const text = await readTextFile(join(root, project.root, file)).catch(() => null);
         if (text === null) continue;
-        for (const name of await spec.projectImports(text, selfNameContext(root, project.root, file))) out.add(name);
+        const context = selfNameContext(root, project.root, file);
+        for (const name of (await spec.projectImports?.(text, context)) ?? []) imports.add(name);
+        const rootNamespace = spec.rootNamespace?.(text, context);
+        if (rootNamespace) roots.add(rootNamespace);
       }
     }
   }
-  return [...out];
+  return { imports: [...imports], roots: [...roots] };
 }
 
 /**

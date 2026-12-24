@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { extractCallsFromBody, extractFunctionsWithSpec } from "../shared/regex-base.js";
 import { vbSpec } from "./index.js";
-import { producedClass, vbCodeText } from "./di.js";
+import { producedClass } from "./di.js";
+import { vbCodeText } from "./source-lines.js";
 
 const lines = (src: string) => src.split("\n");
 const classes = (src: string) => vbSpec.extractClasses!(lines(src), []);
@@ -182,11 +183,67 @@ describe("VB typed locals", () => {
     ]);
   });
 
-  it("states nothing it cannot read: untyped, builtin, array, ambiguous and computed locals", () => {
+  it("states a builtin type where the body declares the name with no other", () => {
+    expect(locals(`
+        Dim count As Integer = 0
+        Dim clubs As New List(Of Club)
+        Dim both As String
+        Dim both As Repo`)).toEqual([
+      { name: "both", type: "Repo" },
+      { name: "count", type: "Integer" },
+      { name: "clubs", type: "List(Of Club)" },
+    ]);
+  });
+
+  it("states a builtin type for the block that declares it, each arm and loop being one", () => {
+    const body = `Dim total As Integer
+For Each item As String In names
+  Log(item)
+Next
+If flag Then
+  Dim best As String = ""
+ElseIf a AndAlso
+    b Then
+  Dim best As Integer
+Else
+  Dim best = Pick()
+End If
+If flag Then Dim skip = 1 : Log(1)
+Using kit As New Kit()
+  Try : Dim hour As Integer
+  Catch ex As Exception
+    Dim hour As String
+  End Try
+End Using
+Dim run = Sub()
+  Dim goals As Integer
+End Sub
+For Each a As String In b : Log(a) : Next
+Select Case total
+  Case 1
+    Dim side As String
+  Case 2
+End Select`;
+    const stated = vbSpec.extractLocalTypes!(lines(body), { name: "f", params: [] }, 11);
+    expect(stated.map((l) => [l.name, l.type, l.line, l.endLine])).toEqual([
+      ["kit", "Kit", undefined, undefined],
+      ["total", "Integer", undefined, undefined],
+      ["item", "String", 12, 14],
+      ["best", "String", 15, 16],
+      ["best", "Integer", 17, 19],
+      ["hour", "Integer", 25, 25],
+      ["hour", "String", 26, 28],
+      ["goals", "Integer", 30, 32],
+      ["a", "String", 33, 33],
+      ["side", "String", 35, 36],
+    ]);
+    // Without the line the body starts on, a block cannot be stated.
+    expect(locals(body).map((l) => l.name)).toEqual(["kit", "total"]);
+  });
+
+  it("states nothing it cannot read: untyped, array, ambiguous and computed locals", () => {
     expect(locals(`
         Dim untyped = MakeRepo()
-        Dim count As Integer = 0
-        Dim name As String
         Dim items() As Repo
         Dim twice As RepoA
         Dim twice As RepoB

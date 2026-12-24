@@ -3,6 +3,7 @@ import type { CallPattern } from "../shared/regex-base.js";
 import { isBuiltinType } from "../../shared/builtin-types.js";
 import { lineIndex } from "../shared/text-scan.js";
 import { readVbType } from "./request-schema.js";
+import { vbCodeText, vbStatementBlocks, type StatementBlock } from "./source-lines.js";
 
 /**
  * Dependency-injection facts for VB.NET, read from source text: container
@@ -18,30 +19,6 @@ import { readVbType } from "./request-schema.js";
  */
 
 // ─── Source text: strings, comments, logical statements ─────────────────────
-
-/**
- * `line` with every string literal's contents and any `'` comment replaced by
- * spaces — same length, so a match column in the result indexes the raw line.
- * `""` inside a string is an escaped quote.
- */
-export function vbCodeText(line: string): string {
-  if (!line.includes('"') && !line.includes("'")) return line;
-  let out = "";
-  let inString = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
-    if (inString) {
-      if (c === '"' && line[i + 1] === '"') { out += "  "; i++; continue; }
-      if (c === '"') inString = false;
-      out += c === '"' ? c : " ";
-      continue;
-    }
-    if (c === '"') { inString = true; out += c; continue; }
-    if (c === "'") return out + " ".repeat(line.length - i);
-    out += c;
-  }
-  return out;
-}
 
 /** One logical statement: `code` (strings/comments blanked) and `raw` align character for character. */
 interface LogicalLine {
@@ -528,13 +505,26 @@ const DECLARATION_RE = /^(?:(Dim|Static|Using)\s+|For\s+(?:Each\s+)?)/i;
  * `Dim n = sp.GetRequiredKeyedService(Of INotifier)("sms")` (with its key),
  * `Dim c = CType(sp.GetService(GetType(IClock)), IClock)`, `Using`, `For Each x As T`,
  * and `Dim a, b As Repo` (both `Repo`). A name declared with two different
- * types in one body is left out rather than guessed; builtin-typed locals
- * (`Integer`, `String`) carry nothing for a receiver and are skipped.
+ * types in one body is left out rather than guessed. A builtin type (`Integer`,
+ * `List(Of Club)`), on which no project member is called, counts only where the
+ * body declares the name with no other, and in the statement block of the
+ * declaration only (`line`/`endLine`, `firstLine` being the 1-based line of the
+ * body's first): outside it the name is another local's, or a field's.
  */
-export function extractVbLocalTypes(bodyLines: string[], _fn: { name: string; params: ParamInfo[] }): LocalType[] {
+export function extractVbLocalTypes(bodyLines: string[], _fn: { name: string; params: ParamInfo[] }, firstLine?: number): LocalType[] {
   const found = new Map<string, LocalType | null>();
+  /** Per name, the blocks that declare it with a builtin type; the key of the body itself is undefined. */
+  const builtin = new Map<string, Map<StatementBlock | undefined, LocalType>>();
+  let blocks: Array<StatementBlock | undefined> | undefined;
+  /** The line of the statement being read. */
+  let at = 0;
   const record = (name: string, local: { type: string; qualifier?: string }) => {
-    if (isBuiltinType(simpleTypeName(local.type), "vb")) return;
+    if (isBuiltinType(simpleTypeName(local.type), "vb")) {
+      const block = (blocks ??= vbStatementBlocks(bodyLines))[at];
+      const declared = builtin.get(name) ?? builtin.set(name, new Map()).get(name)!;
+      if (!declared.has(block)) declared.set(block, { name, type: local.type });
+      return;
+    }
     const prev = found.get(name);
     if (prev === null) return;
     if (prev && (prev.type !== local.type || prev.qualifier !== local.qualifier)) {
@@ -546,9 +536,13 @@ export function extractVbLocalTypes(bodyLines: string[], _fn: { name: string; pa
 
   for (const stmt of vbLogicalLines(bodyLines)) {
     if (!/\b(?:Dim|Static|Using|For)\b/i.test(stmt.code)) continue;
+    let offset = 0;
     for (const part of splitStatements(stmt)) {
+      const start = offset + part.code.length - part.code.trimStart().length;
+      offset += part.code.length + 1;
       const decl = DECLARATION_RE.exec(part.code.trimStart());
       if (!decl) continue;
+      at = stmt.first + (stmt.code.slice(0, start).match(/\n/g)?.length ?? 0);
       const lead = part.code.length - part.code.trimStart().length + decl[0].length;
       const isFor = !decl[1];
       const end = isFor ? forDeclaratorEnd(part.code, lead) : part.code.length;
@@ -592,6 +586,12 @@ export function extractVbLocalTypes(bodyLines: string[], _fn: { name: string; pa
   }
   const out: LocalType[] = [];
   for (const local of found.values()) if (local) out.push(local);
+  for (const [name, declared] of builtin) {
+    if (found.has(name)) continue;
+    const whole = declared.get(undefined);
+    if (whole) out.push(whole);
+    else if (firstLine !== undefined) for (const [block, local] of declared) out.push({ ...local, line: firstLine + block!.from, endLine: firstLine + block!.to });
+  }
   return out;
 }
 

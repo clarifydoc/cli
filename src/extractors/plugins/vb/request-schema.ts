@@ -27,6 +27,11 @@ export function splitVbAttributes(text: string): string[] {
     .filter((a) => a.length > 0);
 }
 
+/** The attributes of an inline `<A> <B("x")>` prefix of a declaration line, split one per entry. */
+export function inlineVbAttributes(prefix: string): string[] {
+  return [...prefix.matchAll(/<([^<>"]*(?:"[^"]*"[^<>"]*)*)>/g)].flatMap((m) => splitVbAttributes(m[1]!));
+}
+
 /** Simple name of an attribute: `Web.Http.HttpGet("x")` → `HttpGet`; the `Attribute` suffix is dropped. */
 export function vbAttributeName(attr: string): string {
   const m = attr.match(/^(?:[\w.]+\.)?(\w+?)(?:Attribute)?\s*(?:\(|$)/);

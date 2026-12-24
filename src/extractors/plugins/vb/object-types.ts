@@ -20,8 +20,13 @@ export interface ObjectTypes {
   typeOf(expression: string): string | null;
   /** The expression is the procedure's own instance, or in a VB6 class or form module a value of the class the file is. */
   isOwn(expression: string): boolean;
-  /** The class to look a member of `expression` up in by its name; null in VB6, whose types the linker does not read. */
+  /**
+   * The class to look a member of `expression` up in by its name, one an `Imports` renames under its own; null in VB6, whose
+   * types the linker does not read, and for a type parameter, whose members its constraint has.
+   */
   subjectType(expression: string): string | null;
+  /** `expression` names a type of the file (`Garage`, `Garage.Bay`) that is not seen to hold `member`: a nested type, or one another part of it declares. */
+  isTypeWithout(expression: string, member: string): boolean;
 }
 
 /** What a name is declared as. */
@@ -101,8 +106,10 @@ function declareList(out: Names, list: string, shareType: boolean): void {
 export const DECLARES = /^\s*(?:Dim|Static|Const)\s+(.*)$/i;
 const BLOCK_DECLARES = /^\s*(?:Using|Catch)\s+(.*)$/i;
 const FOR_EACH = /^\s*For\s+Each\s+([A-Za-z_]\w*)\b(.*?)\sIn\s(.*)$/i;
+/** The names a query binds (`From club In clubs`), hidden behind which no field of the name is read; `As` types one. */
+const QUERY_BINDS = /\b(?:From|Join|Aggregate)\s+([A-Za-z_]\w*)(\s+As\s+[\w.]+)?\s+In\b/gi;
 
-/** The parameters and locals of a procedure, those of a lambda in it included. */
+/** The parameters and locals of a procedure, those of a lambda or a query in it included. */
 function localNames(code: readonly string[], fn: FunctionInfo, shareType: boolean): Names {
   const out: Names = new Map();
   for (const p of fn.params) out.set(p.name.toLowerCase(), { type: p.type });
@@ -113,6 +120,7 @@ function localNames(code: readonly string[], fn: FunctionInfo, shareType: boolea
       const close = matchingParen(line, open);
       if (close > open) for (const p of splitTopLevelCommas(line.slice(open + 1, close))) declareList(out, p, false);
     }
+    for (const m of line.matchAll(QUERY_BINDS)) declareList(out, m[1]! + (m[2] ?? ""), false);
     for (const part of line.split(/:(?!=)/)) {
       const list = (DECLARES.exec(part) ?? BLOCK_DECLARES.exec(part))?.[1];
       if (list !== undefined) declareList(out, list, shareType);
@@ -144,18 +152,32 @@ function objectsSet(code: readonly string[], fn: FunctionInfo): Map<string, stri
   return out;
 }
 
-const TYPE_HEADER = /^\s*(?:(?:Public|Private|Friend|Protected|Partial|Shadows|MustInherit|NotInheritable|Default)\s+)*(?:Class|Structure|Module|Interface)\s+([A-Za-z_]\w*)/i;
-const TYPE_END = /^\s*End\s+(?:Class|Structure|Module|Interface)\b/i;
+/** The names a file renames by an import (`Imports M = League.Match`), with what each stands for. */
+const RENAMES = /^\s*Imports\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_][\w.]*)/i;
+/** The type parameters a type or a procedure declares after its name (`Class Squad(Of TPlayer As Player)`). */
+const TYPE_PARAMETERS = /\b(?:Class|Structure|Interface|Sub|Function)\s+\w+\s*\(\s*Of\s+((?:[^()]|\([^()]*\))*)\)/i;
 
-/** The class, structure or module each line sits in, lower-cased, "" outside one; index = line - 1. */
-function typeByLine(code: readonly string[]): string[] {
+const TYPE_HEADER = /^\s*(?:<[^>]*>\s*)*(?:(?:Public|Private|Friend|Protected|Partial|Shadows|MustInherit|NotInheritable|Default)\s+)*(?:Class|Structure|Module|Interface)\s+([A-Za-z_]\w*)/i;
+const TYPE_END = /^\s*End\s+(?:Class|Structure|Module|Interface)\b/i;
+const TYPE_END_ON_LINE = /:\s*End\s+(?:Class|Structure|Module|Interface)\b/i;
+
+/**
+ * The class, structure or module each line sits in, lower-cased, "" outside one (index = line - 1); `nested` holds the paths
+ * its nested types may be written by (`Match.Kickoff`).
+ */
+function typeByLine(code: readonly string[]): { ownerAt: string[]; nested: Set<string> } {
   const open: string[] = [];
-  return code.map((line) => {
+  const nested = new Set<string>();
+  const ownerAt = code.map((line) => {
     if (TYPE_END.test(line)) return open.pop() ?? "";
-    const name = TYPE_HEADER.exec(line)?.[1];
-    if (name) open.push(name.toLowerCase());
-    return open[open.length - 1] ?? "";
+    const name = TYPE_HEADER.exec(line)?.[1]?.toLowerCase();
+    if (!name) return open[open.length - 1] ?? "";
+    for (let from = open.length - 1; from >= 0; from--) nested.add([...open.slice(from), name].join("."));
+    // `Class CupError : Inherits Exception : End Class` holds no other line.
+    if (!TYPE_END_ON_LINE.test(line)) open.push(name);
+    return name;
   });
+  return { ownerAt, nested };
 }
 
 /** A function or a readable property, declared with or without a body. */
@@ -230,11 +252,11 @@ export function typeReaders(code: readonly string[], fns: readonly FunctionInfo[
   const dialect = /\.(vbs?|bas)$/i.exec(filePath)?.[1]!.toLowerCase();
   const isClassModule = dialect === undefined;
   const net = dialect === "vb";
-  let file: { own: string; ownerAt: string[]; members: Map<string, Names> } | undefined;
+  let file: { own: string; ownerAt: string[]; nested: Set<string>; members: Map<string, Names>; renamed: Map<string, string>; parameters: Set<string> } | undefined;
   const read = (): NonNullable<typeof file> => {
     if (file) return file;
     const own = isClassModule ? moduleName().toLowerCase() : "";
-    const ownerAt = isClassModule ? code.map(() => own) : typeByLine(code);
+    const { ownerAt, nested } = isClassModule ? { ownerAt: code.map(() => own), nested: new Set<string>() } : typeByLine(code);
     const members = new Map<string, Names>();
     const namesAt = (line: number): Names => {
       const owner = ownerAt[line - 1] ?? "";
@@ -242,12 +264,22 @@ export function typeReaders(code: readonly string[], fns: readonly FunctionInfo[
       if (!names) members.set(owner, (names = new Map()));
       return names;
     };
+    // A type of the file is one by its name without a member of its own too: it may hold nested ones.
+    for (const owner of ownerAt) if (owner && !members.has(owner)) members.set(owner, new Map());
     for (const { list, line } of moduleVariableLists(code, fns)) declareList(namesAt(line), list, net);
     for (let n = 1; n <= code.length; n++) {
       const value = valueDeclaredAt(code, n);
       if (value) declare(namesAt(n), value.name, value.declared);
     }
-    return (file = { own, ownerAt, members });
+    const renamed = new Map<string, string>();
+    const parameters = new Set<string>();
+    for (const line of code) {
+      const alias = RENAMES.exec(line);
+      if (alias) renamed.set(alias[1]!.toLowerCase(), alias[2]!);
+      const generic = TYPE_PARAMETERS.exec(line)?.[1];
+      if (generic) for (const p of splitTopLevelCommas(generic)) parameters.add((/^\s*(?:In\s+|Out\s+)?(\w+)/i.exec(p)?.[1] ?? "").toLowerCase());
+    }
+    return (file = { own, ownerAt, nested, members, renamed, parameters });
   };
 
   return (fn) => {
@@ -255,8 +287,14 @@ export function typeReaders(code: readonly string[], fns: readonly FunctionInfo[
     let set: Map<string, string[]> | undefined;
     const answers = new Map<string, string | null>();
 
+    /** A type nested in one of the file's own (`Match.Kickoff`) by its own name; a qualified name else is kept whole. */
+    const ownName = (type: string): string => (type.includes(".") && read().nested.has(type.toLowerCase()) ? type.slice(type.lastIndexOf(".") + 1) : type);
+
     /** The members of a type the file declares. A qualified VB.NET name (`Legacy.Club`) may be another namespace's. */
-    const membersOf = (type: string): Names | undefined => (net && /^[^(]*\./.test(type) ? undefined : read().members.get(typeLeaf(type)));
+    const membersOf = (type: string): Names | undefined => {
+      const name = net ? ownName(type) : type;
+      return net && /^[^(]*\./.test(name) ? undefined : read().members.get(typeLeaf(name));
+    };
 
     let depth = 0;
     const typeOf = (expression: string): string | null => {
@@ -347,7 +385,8 @@ export function typeReaders(code: readonly string[], fns: readonly FunctionInfo[
         const next: number = at.end + step[0].length;
         if (step[1]) {
           const member: Declared | undefined = membersOf(at.type)?.get(step[1].toLowerCase());
-          at = member ? afterMember(text, next, member) : null;
+          const path: string = `${at.type}.${step[1]}`;
+          at = member ? afterMember(text, next, member) : read().nested.has(path.toLowerCase()) ? { type: path, end: next } : null;
         } else {
           const close = matchingParen(text, next - 1);
           at = close < 0 ? null : { type: itemType(at.type, INDEXED), end: close + 1 };
@@ -366,9 +405,19 @@ export function typeReaders(code: readonly string[], fns: readonly FunctionInfo[
       subjectType: (expression) => {
         const type = net || dialect === "vbs" ? typeOf(expression)?.replace(/\?$/, "") : null;
         if (!type || /\(\s*\)$/.test(type)) return null;
-        const name = type.replace(/\(.*$/s, "").trim();
+        const written = type.replace(/\(.*$/s, "").trim();
+        const head = /^\w+/.exec(written)?.[0] ?? "";
+        const renamed = net && !read().members.has(head.toLowerCase()) ? read().renamed.get(head.toLowerCase()) : undefined;
+        const name = renamed ? renamed + written.slice(head.length) : written;
         const leaf = typeLeaf(name);
-        return isBuiltinType(leaf, "vb") || INDEXED.test(leaf) || ITERATED.test(leaf) ? null : name;
+        if (isBuiltinType(leaf, "vb") || INDEXED.test(leaf) || ITERATED.test(leaf) || read().parameters.has(name.toLowerCase())) return null;
+        return ownName(name);
+      },
+      isTypeWithout: (expression, member) => {
+        const type = /^\w+(?:\.\w+)*$/.test(expression) ? typeOf(expression) : null;
+        const path = expression.toLowerCase();
+        if (type?.toLowerCase() !== path || (locals ??= localNames(code, fn, net)).has(path) || read().members.get(read().ownerAt[fn.line - 1] ?? "")?.has(path)) return false;
+        return !membersOf(type)?.has(member.toLowerCase());
       },
     };
   };

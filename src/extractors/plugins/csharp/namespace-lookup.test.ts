@@ -5,7 +5,7 @@ import { dirname, join } from "path";
 import { analyze } from "../../../core/analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
 import type { ProjectAnalysis } from "../../../types/analysis.js";
-import { projectFileUsings } from "./package-manifests.js";
+import { projectFileUsings, visualBasicRootNamespace } from "./package-manifests.js";
 
 /**
  * A type name two namespaces declare (`League.Core.Rules.Fixture`,
@@ -67,6 +67,28 @@ public class Draw
     public void Run() { var f = new Fixture(1); f.Schedule(); }
 }
 `,
+  "League.Desk/League.Desk.vbproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><RootNamespace>App.Desk</RootNamespace></PropertyGroup></Project>`,
+  "League.Desk/Rules.vb": `Namespace Cup
+  Public Class Rules
+    Public Shared Sub Whistle()
+    End Sub
+  End Class
+End Namespace
+`,
+  "League.Desk/Match.vb": `Imports App.Desk.Cup.Rules
+Public Class Match
+  Public Sub Kickoff()
+    Whistle()
+  End Sub
+End Class
+`,
+  "League.Desk/Derby.vb": `Imports App.Cup.Rules
+Public Class Derby
+  Public Sub Kickoff()
+    Whistle()
+  End Sub
+End Class
+`,
 };
 
 describe("C# type lookup by namespace and usings", () => {
@@ -118,6 +140,12 @@ describe("C# type lookup by namespace and usings", () => {
     ]);
   });
 
+  it("finds a Visual Basic class an import names behind the root namespace of its project file", () => {
+    expect(summary.subProjects?.map((p) => p.rootNamespaces).filter(Boolean)).toEqual([["App.Desk"]]);
+    expect((summary.symbolLinks ?? []).filter((l) => l.callName === "Whistle").map((l) => `${l.sourceFile} -> ${l.targetFile}::${l.targetSymbol}`))
+      .toEqual(["League.Desk/Match.vb -> League.Desk/Rules.vb::Rules.Whistle"]);
+  });
+
   it("links neither when two imported namespaces declare it", () => {
     expect(linksFrom("League.Cup/Draw.cs")).toEqual([]);
   });
@@ -139,6 +167,25 @@ describe("MSBuild <Using> items", () => {
   <Using Remove="System.Net.Http" />
 </ItemGroup></Project>`;
     expect(await projectFileUsings(proj, ctx(`<Project><ItemGroup><Using Include="League.Shared"/></ItemGroup></Project>`))).toEqual(["League.Shared", "League.Clubs", "League.Scoring"]);
+  });
+});
+
+describe("the root namespace of a Visual Basic project", () => {
+  const root = (text: string, fileName = "League Cup.vbproj") =>
+    visualBasicRootNamespace(text, { fileName, dirName: null, readSibling: async () => null, readAncestors: async () => [] });
+  const stating = (value: string) => `<Project><PropertyGroup>${value}</PropertyGroup></Project>`;
+
+  it("is the one the project file states, which may be none", () => {
+    expect(root(stating("<RootNamespace> App.League </RootNamespace>"))).toBe("App.League");
+    expect(root(stating("<RootNamespace></RootNamespace>").replace("<Project>", '<Project Sdk="Microsoft.NET.Sdk">'))).toBe(null);
+    expect(root(stating("<RootNamespace />").replace("<Project>", '<Project Sdk="Microsoft.NET.Sdk">'))).toBe(null);
+    expect(root(stating("<RootNamespace>$(Product)</RootNamespace>"))).toBe(null);
+  });
+
+  it("is the project's name where an SDK builds it, and none otherwise", () => {
+    expect(root('<Project Sdk="Microsoft.NET.Sdk"></Project>')).toBe("League_Cup");
+    expect(root(stating(""))).toBe(null);
+    expect(root('<Project Sdk="Microsoft.NET.Sdk"><RootNamespace>App</RootNamespace></Project>', "League.csproj")).toBe(null);
   });
 });
 

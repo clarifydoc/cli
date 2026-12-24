@@ -178,7 +178,8 @@ export function extractWithRegex(
  * The functions and classes of a file as the full reading has them before its later stages: the patterns (or the parse),
  * the classes, and a member removed from the top-level list. What `regexStructure` and `extractWithRegex` share.
  */
-function readStructure(lines: string[], spec: RegexLangSpec, parsed?: ParsedStructure): { functions: FunctionInfo[]; classes: ClassInfo[] } {
+function readStructure(source: string[], spec: RegexLangSpec, parsed?: ParsedStructure): { functions: FunctionInfo[]; classes: ClassInfo[] } {
+  const lines = spec.declarationLines?.(source) ?? source;
   let functions = parsed ? extractFunctionsFromParse(lines, spec, parsed.functions) : extractFunctionsWithSpec(lines, spec);
   if (parsed && spec.declarationCallPatterns) addDeclarationCalls(spec.callSourceLines?.(lines) ?? lines, spec, functions);
   const classes = spec.extractClasses ? spec.extractClasses(lines, functions) : extractClassesWithSpec(lines, spec);

@@ -64,10 +64,11 @@ export function attributeRepositoryAccesses(analyses: FileAnalysis[], knobs: Rep
     return name;
   };
   const baseNames = new Map<string, string[]>();
+  /** The bases every declaration of a name states, each once: the parts of a partial class repeat theirs, and each walk goes through all of them. */
   const basesOf = (name: string): string[] => {
     let bases = baseNames.get(name);
     if (!bases) {
-      bases = (classes.get(name) ?? []).flatMap((cls) => [cls.extends ?? "", ...(cls.implements ?? [])]).filter(Boolean);
+      bases = [...new Set((classes.get(name) ?? []).flatMap((cls) => [cls.extends ?? "", ...(cls.implements ?? [])]).filter(Boolean))];
       baseNames.set(name, bases);
     }
     return bases;

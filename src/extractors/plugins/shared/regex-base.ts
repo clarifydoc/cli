@@ -79,6 +79,10 @@ export interface KeywordEndConfig {
    * compiled, the two headers share the one body that follows the block, and the block ends before the line.
    */
   alternativeArmRe?: RegExp;
+  /** A header line that also closes its block, closing keyword in group 1 (VB `Class Foo : Inherits Bar : End Class`). */
+  closedOnLineRe?: RegExp;
+  /** The keyword of an anonymous procedure whose header starts on line `i` (0-based) and whose body, below it, ends like a named one's (VB `squad.ForEach(Sub(p)`). */
+  lambdaOpens?: (lines: readonly string[], i: number) => string | undefined;
 }
 
 /** The text after the line being read, from its line break on, up to `max` characters; empty at the end of the text. */
@@ -198,6 +202,11 @@ export interface RegexLangSpec {
    * Called once per declaration, so memoize.
    */
   callSourceLines?: (lines: readonly string[]) => readonly string[];
+  /**
+   * The lines the file's declarations and the ends of their blocks are read from: the same lines, each as long, where a
+   * line of text that starts like a declaration is no longer one (`<li>Class schedule` in a VB string of several lines).
+   */
+  declarationLines?: (lines: string[]) => string[];
   /**
    * The lines `classPatterns` are matched on, each as long as its source line: strings and comments blanked, so the class a
    * comment or a string names (`object Note { // the class Helper is gone`) is not read for the one the line declares.
@@ -527,31 +536,8 @@ export function findEndLine(
   }
 
   if (style === "keyword-end") {
-    if (!keywordEnd) return Math.min(startIdx + 30, lines.length);
-    const { openRe, endRe, alternativeArmRe } = keywordEnd;
-
-    const startMatch = lines[startIdx].match(openRe);
-    if (!startMatch) return Math.min(startIdx + 30, lines.length);
-    const keyword = startMatch[1].toLowerCase();
-
-    let depth = 1;
-    for (let i = startIdx + 1; i < lines.length; i++) {
-      const line = lines[i];
-      // The header stands alone in its arm: the next arm repeats a header of this kind straight away, so only one of
-      // the two is compiled and both share the body after the block. This one ends where its arm does.
-      if (depth === 1 && alternativeArmRe?.test(line) && repeatsHeader(lines, i + 1, keyword, openRe, endRe)) return i;
-      const open = line.match(openRe);
-      const close = line.match(endRe);
-      // In VB, single-line If / For Each x In y / etc. don't open a block.
-      // We only count opens that don't close on the same line.
-      if (open && open[1].toLowerCase() === keyword && !close) depth++;
-      else if (open && open[1].toLowerCase() === keyword && close && close[1].toLowerCase() !== keyword) depth++;
-      if (close && close[1].toLowerCase() === keyword) {
-        depth--;
-        if (depth === 0) return i + 1;
-      }
-    }
-    return Math.min(startIdx + 50, lines.length);
+    if (!keywordEnd?.openRe.test(lines[startIdx])) return Math.min(startIdx + 30, lines.length);
+    return keywordBlockEnd(lines, startIdx, keywordEnd) ?? Math.min(startIdx + 50, lines.length);
   }
 
   // brace
@@ -589,12 +575,56 @@ export function findEndLine(
   return Math.min(startIdx + 30, lines.length);
 }
 
-/** True when the first code line from `from` on (blank and `'` comment lines skipped) opens a block of `keyword` that stays open. */
-function repeatsHeader(lines: string[], from: number, keyword: string, openRe: RegExp, endRe: RegExp): boolean {
+/** The 1-based line closing the keyword block whose header is `lines[startIdx]`, or null when the file closes none (or it is no header). */
+function keywordBlockEnd(lines: string[], startIdx: number, { openRe, endRe, alternativeArmRe, closedOnLineRe, lambdaOpens }: KeywordEndConfig): number | null {
+  const keyword = lines[startIdx].match(openRe)?.[1].toLowerCase();
+  if (!keyword) return null;
+  const closesItself = (line: string): boolean => closedOnLineRe?.exec(line)?.[1]?.toLowerCase() === keyword;
+  if (closesItself(lines[startIdx])) return startIdx + 1;
+
+  let depth = 1;
+  /** The last header of the kind, while no such block has closed since. */
+  let lastOpened: string | null = null;
+  for (let i = startIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    // A nested header alone in its arm, which the next arm repeats: one block, closed once.
+    if (lastOpened !== null && alternativeArmRe?.test(line) && repeatsHeader(lines, i + 1, keyword, openRe, endRe, headerName(lastOpened, openRe))) {
+      depth--;
+      continue;
+    }
+    // The header stands alone in its arm: the next arm repeats a header of this kind straight away, so only one of
+    // the two is compiled and both share the body after the block. This one ends where its arm does.
+    if (depth === 1 && alternativeArmRe?.test(line) && repeatsHeader(lines, i + 1, keyword, openRe, endRe)) return i;
+    const open = line.match(openRe);
+    const close = line.match(endRe);
+    // In VB, single-line If / For Each x In y / etc. don't open a block.
+    // We only count opens that don't close on the same line.
+    const opened = open?.[1].toLowerCase() === keyword;
+    if (opened && !close && !closesItself(line)) {
+      depth++;
+      lastOpened = line;
+    } else if (opened ? close && close[1].toLowerCase() !== keyword : lambdaOpens?.(lines, i)?.toLowerCase() === keyword) depth++;
+    if (close && close[1].toLowerCase() === keyword) {
+      depth--;
+      lastOpened = null;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return null;
+}
+
+/** The name after a header's keyword, lower-cased, "" where none follows it. */
+function headerName(line: string, openRe: RegExp): string {
+  const at = openRe.exec(line);
+  return (at && /^\s+(\w+)/.exec(line.slice(at.index + at[0].length))?.[1]?.toLowerCase()) ?? "";
+}
+
+/** True when the first code line from `from` on (blank and `'` comment lines skipped) opens a block of `keyword`, called `name` where one is given, that stays open. */
+function repeatsHeader(lines: string[], from: number, keyword: string, openRe: RegExp, endRe: RegExp, name?: string): boolean {
   for (let i = from; i < lines.length; i++) {
     const line = lines[i];
     if (line.trim() === "" || /^\s*'/.test(line)) continue;
-    return line.match(openRe)?.[1].toLowerCase() === keyword && !endRe.test(line);
+    return line.match(openRe)?.[1].toLowerCase() === keyword && !endRe.test(line) && (name === undefined || (name !== "" && headerName(line, openRe) === name));
   }
   return false;
 }
@@ -951,10 +981,19 @@ function attachRequestAccess(fn: FunctionInfo, lines: string[], from: number, to
   if (access.length > 0) fn.requestAccess = access;
 }
 
+/** For each line of `outer`, counted from its header, 1 where it lies below the header of one of the `inner` classes and within it. */
+function linesInside(inner: readonly ClassInfo[], outer: ClassInfo): Uint8Array {
+  const inside = new Uint8Array(outer.endLine - outer.line + 1);
+  for (const c of inner) inside.fill(1, c.line + 1 - outer.line, c.endLine + 1 - outer.line);
+  return inside;
+}
+
 /** Generic class extraction driven by a spec. */
 export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): ClassInfo[] {
   const classes: ClassInfo[] = [];
   const heads = spec.classSourceLines?.(lines) ?? lines;
+  /** The 1-based line of each property read from a class's body lines, in order. */
+  const propertyLines = new Map<ClassInfo, number[]>();
 
   for (let i = 0; i < lines.length; i++) {
     // A comment is not a declaration. Prose mentioning a keyword — "…only the
@@ -1026,7 +1065,8 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
           while (open < endLine - 1 && !lines[open]!.includes("{")) open++;
           if (!lines[open]!.includes("{")) open = i;
         }
-        const properties: PropertyInfo[] = extractPropertiesFromBody(lines.slice(open + 1, endLine), spec.propertyPatterns, spec);
+        const at: number[] = [];
+        const properties: PropertyInfo[] = extractPropertiesFromBody(lines.slice(open + 1, endLine), spec.propertyPatterns, spec, at);
         // The fields of a class written on one line sit on its header line, after the `{`.
         if (spec.splitHeaderLineMembers && oneLine) {
           const brace = clipped.indexOf("{", headAt);
@@ -1049,6 +1089,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
         };
         if (kind) cls.kind = kind;
         classes.push(cls);
+        propertyLines.set(cls, at.map((k) => open + 2 + k));
         // Further one-line classes on the same line after this one's `}` (`struct A {…}; struct B {…};`).
         if (spec.splitHeaderLineMembers && oneLine && closeAt >= 0) {
           pushOneLineSiblingClasses(classes, lines[i]!, i, closeAt, spec);
@@ -1059,10 +1100,24 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
   }
   // A method belongs to its innermost class: one nested in another
   // (`module Admin` … `class UsersController`) takes its methods out of the
-  // outer one, which would otherwise claim them a second time.
+  // outer one, which would otherwise claim them a second time. So does a field
+  // where keywords delimit blocks; between braces the depth told it already.
+  const keywordEnd = resolveBlockStyle(spec) === "keyword-end" ? spec.keywordEnd : undefined;
+  // A block whose end was not found has a guessed extent, which takes no field from another class.
+  const ends = new Map<ClassInfo, number | null>();
+  const closes = (c: ClassInfo): boolean => {
+    if (!ends.has(c)) ends.set(c, keywordEnd ? keywordBlockEnd(lines, c.line - 1, keywordEnd) : null);
+    return ends.get(c) === c.endLine;
+  };
   for (const outer of classes) {
     const inner = classes.filter((c) => c !== outer && c.line > outer.line && c.endLine <= outer.endLine);
-    if (inner.length > 0) outer.methods = outer.methods.filter((m) => !inner.some((c) => m.line > c.line && m.line <= c.endLine));
+    if (inner.length === 0) continue;
+    const inMethods = linesInside(inner, outer);
+    outer.methods = outer.methods.filter((m) => !inMethods[m.line - outer.line]);
+    const at = propertyLines.get(outer);
+    if (!at?.length || !closes(outer)) continue;
+    const inFields = linesInside(inner.filter(closes), outer);
+    outer.properties = outer.properties.filter((_, k) => !inFields[at[k]! - outer.line]);
   }
   return classes;
 }
@@ -1249,20 +1304,21 @@ export function splitBracketedArgs(text: string): string[] {
   return splitTopLevelWith(text, { brackets: "()[]<>{}", quotes: "\"'", clamp: true });
 }
 
-/** Extract properties from class body lines using language-specific detectors. */
 /**
- * Fields declared directly in a class body. The body slice also contains every
- * method body, where an annotated local (`let total: Int = 0`) is shaped
- * exactly like a field — so only declarations at the body's own brace depth
- * count. For an indent-delimited language no braces are seen, the depth stays
- * 0, and every match is kept as before.
+ * Fields declared directly in a class body, read with the language's own patterns. The body slice also contains
+ * every method body, where an annotated local (`let total: Int = 0`) is shaped exactly like a field, so only
+ * declarations at the body's own brace depth count. Where keywords or indentation delimit blocks a brace is a
+ * value (`"{"`, `{1, 2}`), every match is kept, and a caller tells a nested class's fields by `linesOut`.
  */
 function extractPropertiesFromBody(
   bodyLines: string[],
   propertyPatterns: PropertyPattern[] = [],
   spec?: RegexLangSpec,
+  /** Receives the index in `bodyLines` of each property returned. */
+  linesOut?: number[],
 ): PropertyInfo[] {
   const properties: PropertyInfo[] = [];
+  const braces = !spec || resolveBlockStyle(spec) === "brace";
   let depth = 0;
   for (let i = 0; i < bodyLines.length; i++) {
     const line = bodyLines[i]!;
@@ -1277,9 +1333,11 @@ function extractPropertiesFromBody(
             if (attrs.length > 0) prop.decorators = [...(prop.decorators ?? []), ...attrs];
           }
           properties.push(prop);
+          linesOut?.push(i);
         }
       }
     }
+    if (!braces) continue;
     // Applied AFTER the match so a computed property (`var x: Int { … }`) is
     // still read on the line that opens its accessor block.
     for (const ch of line) {

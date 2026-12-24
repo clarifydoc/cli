@@ -171,6 +171,11 @@ export interface PackageManifestSpec {
    */
   projectImports?(text: string, file: SelfNameContext): string[] | Promise<string[]>;
   /**
+   * The namespace the build puts in front of every one the project's sources declare (Visual Basic's
+   * `<RootNamespace>`), null where it adds none. Read like `projectImports`, into `SubProject.rootNamespaces`.
+   */
+  rootNamespace?(text: string, file: SelfNameContext): string | null;
+  /**
    * Packages the manifest maps to a directory of this repository instead of a
    * download (go.mod `replace example.com/kit => ./kit`): `path` relative to
    * the manifest's directory. Recorded on `SubProject.packages` with that root.

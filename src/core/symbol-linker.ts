@@ -32,6 +32,7 @@ import {
   type ImportInfo,
   type InteractiveElementInfo,
   type ModuleBindingInfo,
+  type ProjectGlobal,
   type PropertyInfo,
   type NamespaceAliasInfo,
   type ValueBinding,
@@ -328,6 +329,7 @@ export function buildSymbolLinks(
   const packageRoots = packageRootsOf(subProjects);
   const importReach = importReachLookup((f) => analysisAt.get(f), filePathMap, packageRoots, analyses);
   const implicitImports = new Map(subProjects.filter((p) => p.implicitImports?.length).map((p) => [p.id, p.implicitImports!]));
+  const rootNamespaces = new Map(subProjects.filter((p) => p.rootNamespaces?.length).map((p) => [p.id, p.rootNamespaces!]));
   const declaredReferences = declaredReferenceClosure(subProjects);
   let projectWideImports: Map<string, string[]> | undefined;
   const projectImports = (projectId: string): readonly string[] => projectImportsIn((projectWideImports ??= projectWideImportsIn(analyses)), implicitImports, projectId);
@@ -385,6 +387,7 @@ export function buildSymbolLinks(
     packageRoots,
     nameScope,
     implicitImports,
+    rootNamespaces,
     declaredReferences,
     packagesByLanguage: new Map(),
     packageImportsCache: new Map(),
@@ -6872,7 +6875,7 @@ interface LinkContext {
   /** Files per directory (with trailing `/`), built on first use by `directoryScope` languages. */
   directoryFiles?: Map<string, string[]>;
   /** `FileAnalysis.projectGlobals` by sub-project, language and (folded) name, built on first use. */
-  projectGlobalIndex?: Map<string, Array<{ file: string; symbol: string; module?: string; namespace?: string }>>;
+  projectGlobalIndex?: Map<string, ProjectGlobalEntry[]>;
   /** Names some project function or method bears, built on first use. */
   callableNames?: Set<string>;
   /** `${family}\0${package}` → the files declaring it (`importsNamePackages`), built on first use. */
@@ -7054,6 +7057,8 @@ interface LinkContext {
   nameScope: NameScope;
   /** Per sub-project id: the packages its build imports into every file (`SubProject.implicitImports`). */
   implicitImports: Map<string, string[]>;
+  /** Per sub-project id: the namespaces its build puts in front of the declared ones (`SubProject.rootNamespaces`). */
+  rootNamespaces: Map<string, string[]>;
   /** Per sub-project id: the sub-projects its build declares (`SubProject.references`), closed over what those declare. */
   declaredReferences: Map<string, ReadonlySet<string>>;
   /** Per sub-project id: the `projectWide` imports its files write, built on first use. */
@@ -11737,7 +11742,11 @@ function resolveWithSubjectMember(
   // `.Captain.Save()` was cut before its first dot, where the subject stands.
   if (bare.withMember) delete bare.receiverCut;
   for (const subject of withSubjects ?? []) {
-    const link = resolveCallToDefinition(sourceFile, sourceSymbol, { ...bare, name: `${subject}.${call.name}`, receiverType: undefined }, analysis, ctx);
+    const name = `${subject}.${call.name}`;
+    const extra = ctx.extraLinks.length;
+    const link = resolveCallToDefinition(sourceFile, sourceSymbol, { ...bare, name, receiverType: undefined }, analysis, ctx);
+    // The reference kept on the declared type beside the link is of the same call.
+    for (const l of ctx.extraLinks.slice(extra)) if (l.callName === name) l.callName = call.name;
     if (!link || !link.targetSymbol.includes(".") || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) continue;
     return { ...link, callName: call.name };
   }
@@ -14793,7 +14802,7 @@ function receiverDeclaredLibrary(ctx: LinkContext, analysis: FileAnalysis, sourc
   if (!raw || receiverTypeName(raw, analysis.language)) return null;
   const peeled = libraryReceiverType(raw, analysis.language as Language);
   if (!peeled) return null;
-  const leaf = peeled.replace(/<.*$/s, "").replace(/\b(?:const|volatile|mutable|static|constexpr|struct|class|typename)\b/g, "").replace(/[&*?!\s]+/g, "").split(/::|\./).pop() ?? "";
+  const leaf = peeled.replace(/[<(].*$/s, "").replace(/\b(?:const|volatile|mutable|static|constexpr|struct|class|typename)\b/g, "").replace(/[&*?!\s]+/g, "").split(/::|\./).pop() ?? "";
   if (!/^[A-Za-z_$][\w$]*$/.test(leaf) || DYNAMIC_TYPES.has(leaf) || !isBuiltinType(leaf, analysis.language as Language)) return null;
   if (ctx.classCatalog.has(leaf)) return null;
   const aliases = aliasNameSet(ctx);
@@ -16803,6 +16812,9 @@ function accessorTwinLine(ctx: LinkContext, file: string, symbol: string, target
   return (call.written === "object" ? entry.setObject ?? entry.set : entry.set ?? entry.setObject) ?? targetLine;
 }
 
+/** A project-global procedure and the file that declares it. */
+type ProjectGlobalEntry = ProjectGlobal & { file: string };
+
 /**
  * The one procedure of the caller's sub-project and language that `FileAnalysis.projectGlobals` puts in the global
  * scope under `name` (bare call, `head` ""), or in module `head` (`Helpers.LogIt`). Two procedures of the name, a
@@ -16810,6 +16822,8 @@ function accessorTwinLine(ctx: LinkContext, file: string, symbol: string, target
  * does not list) holds the name, a name the file's framework type holds (`implicitMembers`), and a parameter, local or
  * field of the head's name decide nothing: the caller's scopes come before the project's. A module in a namespace
  * (`ProjectGlobal.namespace`) counts only for a caller that opens it, or the Module itself (`FileAnalysis.openNamespaces`), or one the build imports project-wide (`SubProject.implicitImports`, a `.vbproj`'s `<Import Include>`).
+ * A type's own members (`ProjectGlobal.ofType`) come after the modules: a bare call reaches one where the file or the
+ * build imports the type by its path, whole or behind the project's root namespace (`SubProject.rootNamespaces`).
  */
 function projectGlobalMember(
   ctx: LinkContext,
@@ -16823,12 +16837,12 @@ function projectGlobalMember(
   const fold = callablesFoldCase(analysis.language);
   const key = (n: string) => (fold ? n.toLowerCase() : n);
   if (!ctx.projectGlobalIndex) {
-    const index = new Map<string, Array<{ file: string; symbol: string; module?: string; namespace?: string }>>();
+    const index = new Map<string, ProjectGlobalEntry[]>();
     for (const a of ctx.analyses) {
       for (const g of a.projectGlobals ?? []) {
         const k = `${a.projectId}\0${a.language}\0${callablesFoldCase(a.language) ? g.name.toLowerCase() : g.name}`;
         const list = index.get(k) ?? index.set(k, []).get(k)!;
-        if (!list.some((e) => e.file === a.filePath && e.symbol === g.symbol)) list.push({ file: a.filePath, symbol: g.symbol, ...(g.module ? { module: g.module } : {}), ...(g.namespace ? { namespace: g.namespace } : {}) });
+        if (!list.some((e) => e.file === a.filePath && e.symbol === g.symbol)) list.push({ ...g, file: a.filePath });
       }
     }
     ctx.projectGlobalIndex = index;
@@ -16844,7 +16858,13 @@ function projectGlobalMember(
     const ns = key(namespace);
     return opens(ns) || (module !== undefined && opens(`${ns}.${key(module)}`));
   };
-  const entries = named.filter((e) => visible(e.namespace, e.module) && (head === "" || (e.module !== undefined && key(e.module) === key(head))));
+  let entries = named.filter((e) => !e.ofType && visible(e.namespace, e.module) && (head === "" || (e.module !== undefined && key(e.module) === key(head))));
+  if (entries.length === 0 && head === "") {
+    const types = named.filter((e) => e.ofType);
+    const imported = types.length > 0 ? new Set([...analysis.imports.filter((i) => i.specifiers.length === 0).map((i) => i.source), ...projectImportsOf(ctx, analysis)].map(key)) : null;
+    const roots = ["", ...(ctx.rootNamespaces.get(analysis.projectId) ?? []).map((r) => `${key(r)}.`)];
+    entries = types.filter((e) => roots.some((root) => imported!.has(`${root}${key(e.namespace ? `${e.namespace}.${e.module}` : e.module!)}`)));
+  }
   if (entries.length !== 1) return null;
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const bound = (n: string) => !!callable && (callable.params.some((p) => key(p.name) === key(n)) || !!callable.localTypes?.some((l) => key(l.name) === key(n)));

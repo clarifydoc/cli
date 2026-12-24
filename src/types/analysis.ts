@@ -1333,9 +1333,15 @@ export interface ProjectGlobal {
   /**
    * The namespace the module is declared in (VB.NET `Namespace League` around a `Module`), as written, nested names joined
    * with `.`. A caller sees the procedure bare only where the namespace is in its `FileAnalysis.openNamespaces`. Omitted
-   * for a module outside any namespace, which every file of the project sees.
+   * for a module outside any namespace, which every file of the project sees. For a type's member (`ofType`): the path
+   * around the type, outer types included.
    */
   namespace?: string;
+  /**
+   * `module` is a type, not a module (a `Shared` member of a VB.NET `Class`): a caller sees the member bare only where
+   * it imports the type itself (`Imports League.Rules`), and after the modules it sees.
+   */
+  ofType?: true;
 }
 
 /** One package block of a file (`FileAnalysis.packageBlocks`): its package as the language writes it, and its lines. */
@@ -1779,7 +1785,8 @@ export interface CallInfo {
   nameOnly?: true;
   /**
    * A name called inside Pascal `with Club do Save;`: the subjects of the enclosing `with` statements, innermost
-   * first, each a name or dotted name (`Club`, `Dm.Club`). Any of them may own the name as a member, which the
+   * first, each a name or dotted name (`Club`, `Dm.Club`), or the type of an object without a name as one made in place
+   * (`new Dm.Club()`). Any of them may own the name as a member, which the
    * language prefers to a routine of the same name; the linker answers it only when a subject's declared type
    * has the member (a subject of unknown type decides nothing), else it reads the name as any bare call. Not where the
    * name is written with the subject's dot (`withMember`, VB `.Save(1)`): the subject owns it, one the text does not name
@@ -6658,6 +6665,12 @@ export interface SubProject {
    * package manager's `PackageManifestSpec.projectImports`.
    */
   implicitImports?: string[];
+  /**
+   * The namespace the build puts in front of every one the sub-project's sources declare (a `.vbproj`'s
+   * `<RootNamespace>`), one per manifest that states it: an import writes it, a declaration does not. Read by the
+   * package manager's `PackageManifestSpec.rootNamespace`.
+   */
+  rootNamespaces?: string[];
   /**
    * Sibling sub-projects (ids), each with the manifest declaring it, this one's build declares it depends on — MSBuild
    * `<ProjectReference>`, Gradle `project(':x')`, a Maven dependency on a

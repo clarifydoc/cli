@@ -1,15 +1,18 @@
 import type { CallInfo, ClassInfo, FunctionInfo, ProjectGlobal } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { matchingParen } from "../shared/text-scan.js";
-import { vbCodeText } from "./di.js";
+import { stateChainedCalls } from "./chained-receivers.js";
+import { inlineVbAttributes, splitVbAttributes, vbAttributeName } from "./request-schema.js";
 import { DECLARES, moduleVariableLists, typeReaders } from "./object-types.js";
+import { vbCodeText, vbDeclarationLines } from "./source-lines.js";
 import { bodyStart, continuesStatement, followsExpression, splitWithRows, withBlocksOf, type WithLookup } from "./with-blocks.js";
 
 /**
  * The procedures a file puts in its project's global scope (`FileAnalysis.projectGlobals`).
  *
  *  - VB.NET: the members of a `Module` — callable from any file of the project without the module's name — except the
- *    `Private` and `Protected` ones. A member of a `Class` is reached through an instance or the class name only.
+ *    `Private` and `Protected` ones, and the `Shared` ones of a `Class` or `Structure` (`ofType`), which a file calls
+ *    bare only after an `Imports` of the type itself (`Imports League.Rules`): their namespace is the path around the type.
  *  - VB6: the procedures of a standard module (`.bas`), global to the project and never imported, except the
  *    `Private` ones. The module's name is `Attribute VB_Name` (the file's name when the attribute is absent), which a
  *    qualified call may write (`Helpers.LogIt`). A form or class module's procedures are its own.
@@ -29,12 +32,19 @@ export function extractVbProjectGlobals(lines: string[], classes: ClassInfo[], f
   }
   let namespaces: string[] | undefined;
   for (const cls of classes) {
-    if (cls.kind !== undefined || !/^\s*(?:(?:Public|Private|Friend|Partial)\s+)*Module\b/i.test(vbCodeText(lines[cls.line - 1] ?? ""))) continue;
-    if (/\bPrivate\b/i.test(vbCodeText(lines[cls.line - 1] ?? ""))) continue;
-    const namespace = (namespaces ??= vbNamespaceByLine(lines))[cls.line - 1];
-    for (const m of cls.methods) {
-      if (hidden(m.line) || /^New$/i.test(m.name) || /^op_/.test(m.name)) continue;
-      out.push({ name: m.name, symbol: `${cls.name}.${m.name}`, module: cls.name, ...(namespace ? { namespace } : {}) });
+    const header = vbCodeText(lines[cls.line - 1] ?? "").replace(/^\s*(?:<[^<>]*>\s*)*/, "");
+    if (cls.kind !== undefined || /\bPrivate\b/i.test(header)) continue;
+    const isModule = /^(?:(?:Public|Friend|Partial)\s+)*Module\b/i.test(header);
+    const members = cls.methods.filter((m) => !hidden(m.line) && !/^New$/i.test(m.name) && !/^op_/.test(m.name) &&
+      (isModule || /\bShared\b/i.test(vbCodeText(lines[m.line - 1] ?? ""))));
+    if (members.length === 0) continue;
+    let namespace = (namespaces ??= vbNamespaceByLine(lines))[cls.line - 1];
+    if (!isModule) {
+      const outer = classes.filter((c) => c !== cls && c.line < cls.line && c.endLine >= cls.endLine).sort((a, b) => a.line - b.line);
+      namespace = [...(namespace ? [namespace] : []), ...outer.map((c) => c.name)].join(".");
+    }
+    for (const m of members) {
+      out.push({ name: m.name, symbol: `${cls.name}.${m.name}`, module: cls.name, ...(namespace ? { namespace } : {}), ...(isModule ? {} : { ofType: true as const }) });
     }
   }
   return out;
@@ -108,6 +118,16 @@ export function markVbAccessors(lines: string[], fns: readonly FunctionInfo[]): 
   }
 }
 
+/** Marks the first parameter of an `<Extension>` procedure as the receiver (`ParamInfo.isReceiver`): `cup.Kickoff(1)` calls `Kickoff(cup As Cup, hour As Integer)`. */
+export function markVbExtensions(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  for (const fn of fns) {
+    if (!fn.params[0]) continue;
+    const inline = /^\s*((?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)+)/.exec(lines[fn.line - 1] ?? "")?.[1];
+    const attributes = [...fn.decorators, ...(inline ? inlineVbAttributes(inline) : [])].flatMap(splitVbAttributes);
+    if (attributes.some((a) => /^Extension$/i.test(vbAttributeName(a)))) fn.params[0].isReceiver = true;
+  }
+}
+
 /** The intrinsic members of a VB6 `Form` / `UserControl` / `PropertyPage` that a bare call in its code reaches (`Show`, `Refresh`, `Print`). */
 const VB6_FORM_MEMBERS = [
   "Show", "Hide", "Refresh", "Print", "Move", "Cls", "SetFocus", "Circle", "Line", "PSet", "Point", "Scale", "ScaleX", "ScaleY",
@@ -140,9 +160,10 @@ const BINDS = /^\s*(?:For\s+(?:Each\s+)?|Using\s+|Catch\s+)([A-Za-z_]\w*)/i;
  * case-insensitive.
  */
 export function markVbLocalCalls(lines: readonly string[], fns: readonly FunctionInfo[], filePath = ""): void {
-  const code = lines.map(vbCodeText);
+  const code = vbDeclarationLines([...lines]).map(vbCodeText);
   // VB.NET states a property's two accessors in one block: a read and a write reach one procedure, so no twin row.
-  const twins = !/\.vb$/i.test(filePath);
+  const net = /\.vb$/i.test(filePath);
+  const twins = !net;
   let declared: ModuleDeclarations | undefined;
   const typesIn = typeReaders(code, fns, filePath, () => vbModuleName([...lines], filePath));
   for (const fn of fns) {
@@ -161,14 +182,18 @@ export function markVbLocalCalls(lines: readonly string[], fns: readonly Functio
         }
       }
     }
-    const blocks = withBlocksOf(code, fn, typesIn(fn));
+    if (net) stateHandedConstruction(code, fn);
+    const types = typesIn(fn);
+    const blocks = withBlocksOf(code, fn, types);
     if (blocks) splitWithRows(code, fn, blocks, CALL_SITE, /\.vbs?$/i.test(filePath));
+    if (net) stateChainedCalls(code, fn, types);
     for (const call of fn.calls) {
       if (call.column !== undefined && !continuesStatement(code, call.line)) {
         const written = assignsTo(code[call.line - 1] ?? "", call.column, call.name);
         if (written) call.written = written === "object" ? "object" : true;
       }
       const dotted = call.column !== undefined && code[call.line - 1]?.[call.column - 1] === ".";
+      if (call.withSubjects) continue;
       const object = dotted && blocks && !followsExpression(code, call.line, call.column!) ? blocks(call.line, call.column!) : undefined;
       // Another object's member (`.Size(1)` or `.Captain.Size(1)` in `With other`): its declared type answers, or nothing does.
       if (object && !object.own) {
@@ -191,6 +216,27 @@ export function markVbLocalCalls(lines: readonly string[], fns: readonly Functio
     if (twins) addWrittenTwinRows(code, fn, (declared ??= moduleDeclarations(code, fns)), blocks);
   }
 }
+
+/**
+ * `Me.New(home, away)` in a constructor hands the construction to another one of the class, `MyBase.New(…)` to one of the
+ * base (`CallInfo.delegates`, `CallInfo.argCount`): the overload that takes that many arguments. The list may run over lines.
+ */
+function stateHandedConstruction(code: readonly string[], fn: FunctionInfo): void {
+  if (!/(?:^|\.)New$/i.test(fn.name)) return;
+  for (const call of fn.calls) {
+    if (call.column === undefined || !/^(?:Me|MyClass|MyBase)\.New$/i.test(call.name)) continue;
+    const last = Math.min(fn.endLine, call.line + MAX_ARGUMENT_LINES, code.length);
+    const text = [(code[call.line - 1] ?? "").slice(call.column + call.name.length), ...code.slice(call.line, last)].join("\n");
+    const open = /^\s*\(/.exec(text)?.[0].length ?? 0;
+    const close = open > 0 ? matchingParen(text, open - 1) : 0;
+    if (close < 0) continue;
+    const list = open > 0 ? text.slice(open, close).replace(/\s_[ \t]*\n/g, " ") : "";
+    call.argCount = list.trim() === "" ? 0 : splitTopLevel(list, { brackets: "(){}", quotes: "", tail: "keep" }).length;
+    if (!/^MyBase/i.test(call.name)) call.delegates = true;
+  }
+}
+/** How many lines an argument list is read over. */
+const MAX_ARGUMENT_LINES = 40;
 
 /** `ReDim [Preserve] a(n), .b(m)`: arrays, whatever declared them (a `With` member's too). */
 const REDIMS = /^\s*ReDim\s+(?:Preserve\s+)?(.*)$/i;
