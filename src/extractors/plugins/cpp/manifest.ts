@@ -59,7 +59,7 @@ export const cppManifest: LanguagePluginManifest = {
   tupleElementsOf: cppTupleElements,
   bindsStructFields: true,
   docComments: C_STYLE_DOCS,
-  arrowReachesMember: true,
+  memberJoints: [".", "->", "::"],
   language: "cpp",
   overloadedMembers: true,
   testCommand: ctestCommand,

@@ -18,7 +18,7 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  */
 export const objcManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
-  arrowReachesMember: true,
+  memberJoints: [".", "->", "::"],
   language: "objc",
   family: "cfam",
   packageEcosystems: ["swiftpm", "cocoapods"],

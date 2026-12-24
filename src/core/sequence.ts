@@ -29,9 +29,9 @@ import { inlineRouteDefinitions } from "./route-symbol.js";
  * `SequenceOptions.sources`), since extractors keep one call row per callee and the linker one link per caller and
  * callee. `callSitesIn` finishes a call where its parentheses close (`save(build(make()))` is make, build, save; a
  * chain runs left to right). A site draws the link of its own call row, and nothing where no link stands for the row
- * (`callsInRunOrder`); a site without a row draws the link its line has without a row, else the name's one link, or, of
- * several links, the one on its line (of several on one line, by `SymbolLink.callColumns`); `await` marks the call it
- * introduces; a link no site matches keeps its line. Frames come from the CFG (`Cfg.regions`: a `try` with its `catch`/`finally` as
+ * (`callsInRunOrder`); a site without a row draws the link its line has without a row (of several on one line, by
+ * `SymbolLink.callColumns`), else the link written as the site is; `await` marks the call it introduces; a link no site
+ * matches keeps its line, beside the calls of its chain. Frames come from the CFG (`Cfg.regions`: a `try` with its `catch`/`finally` as
  * `critical` + `option`; `CfgNode.column`/`endColumn` split a one-line `if/else` into `alt`/`else`), by columns only
  * for a function whose sites were read, else lines.
  */

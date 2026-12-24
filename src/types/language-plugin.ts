@@ -2272,10 +2272,11 @@ export interface LanguagePluginManifest {
    */
   docComments?: DocCommentSpec;
   /**
-   * `->` reaches a member (`keeper->goals(1)`: C, C++, Objective-C, PHP, Perl). Unset: an arrow stands before what a lambda,
-   * a branch or a signature gives, and the text before it is no receiver (`k -> k.goals(1)`).
+   * What joins a member to its receiver, where that is not `.` and `::`: C reaches one by `->` too, PHP by `->` and never by
+   * the `.` that joins two texts, Lua calls a method with `:`. Elsewhere an arrow stands before what a lambda, a branch or a
+   * signature gives, and the text before it is no receiver (`k -> k.goals(1)`).
    */
-  arrowReachesMember?: true;
+  memberJoints?: readonly string[];
   /**
    * How a file of this language is read in its sub-project, from the project's mix of files: `mix` counts the
    * project's discovered files by lowercase extension (`.c`, `.h`, …), the sub-project's own, nested projects

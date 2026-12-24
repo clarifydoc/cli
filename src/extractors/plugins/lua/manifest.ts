@@ -10,6 +10,7 @@ import { DASH_DOCS } from "../../shared/doc-comment-specs.js";
  */
 export const luaManifest: LanguagePluginManifest = {
   docComments: DASH_DOCS,
+  memberJoints: [".", ":"],
   language: "lua",
   family: "lua",
   packageManagers: [luarocksPackageManager],

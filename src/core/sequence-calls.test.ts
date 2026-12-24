@@ -448,18 +448,18 @@ describe("callsInRunOrder", () => {
   };
   const body = "function review() {\n  keeper.goals(1);\n  keeper.goals(2);\n  other.goals(3);\n}";
 
-  it("draws every site where the analysis has no rows for the function", () => {
-    expect(lines(body, undefined, [link("keeper.goals", 2)])).toEqual([2, 3, 4]);
-    expect(lines(body, [], [link("keeper.goals", 2)])).toEqual([2, 3, 4]);
+  it("draws every site written like the link where the analysis has no rows for the function", () => {
+    expect(lines(body, undefined, [link("keeper.goals", 2)])).toEqual([2, 3]);
+    expect(lines(body, [], [link("keeper.goals", 2)])).toEqual([2, 3]);
   });
 
-  it("draws a site no row speaks of: the front end records none for a name it takes for a library's", () => {
-    expect(lines(body, [row("keeper.goals", 2)], [link("keeper.goals", 2)])).toEqual([2, 3, 4]);
+  it("a site no row speaks of is another call where it is written otherwise: the front end records none for a name it takes for a library's", () => {
+    expect(lines(body, [row("keeper.goals", 2)], [link("keeper.goals", 2)])).toEqual([2, 3]);
     expect(lines(body, [row("keeper.goals", 2), row("other.goals", 4)], [link("keeper.goals", 2)])).toEqual([2, 3]);
   });
 
   it("a row without a column decides nothing where its line holds two calls of the name written otherwise", () => {
-    const text = "function review() {\n  a[0].goals(1); b[0].goals(2);\n}";
+    const text = "function review() {\n  a[0].keeper.goals(1); b[0].keeper.goals(2);\n}";
     expect(lines(text, [row("goals", 2)], [link("keeper.goals", 9)])).toEqual([2, 2]);
   });
 
@@ -586,7 +586,7 @@ describe("callsInRunOrder", () => {
 
   it("a chain's row, or a value handed on, is no other call of its line", () => {
     const chain = "function review() {\n  keeper.goals(1);\n  keeper.goals(2).goals('(').goals(4);\n}";
-    expect(lines(chain, [row("keeper.goals", 2, { column: 2 }), row("keeper.goals().goals().goals", 3, { column: 2 })], [link("keeper.goals", 2)])).toEqual([2, 3, 3]);
+    expect(lines(chain, [row("keeper.goals", 2, { column: 2 }), row("keeper.goals().goals().goals", 3, { column: 2 })], [link("keeper.goals", 2)])).toEqual([2, 3]);
     const value = "function review() {\n  keeper.goals(1);\n  same(other.goals, keeper.goals(2));\n}";
     expect(lines(value, [row("keeper.goals", 2, { column: 2 }), row("other.goals", 3, { column: 7, passed: "argument" })], [link("keeper.goals", 2)])).toEqual([2, 3]);
   });
@@ -607,6 +607,83 @@ describe("callsInRunOrder", () => {
   it("a link of a row's name on a line without such a row leaves the row undecided", () => {
     const text = "function review() {\n  submit(keeper);\n  keeper.goals(1);\n  keeper.goals(2);\n}";
     expect(lines(text, [row("submit", 2), row("keeper.goals", 3)], [link("keeper.goals", 2)])).toEqual([3, 4]);
+  });
+
+  it.each([
+    // The link's name leaves the start of the receiver out, or resolves it.
+    [[2, 3], "this.board.keeper.goals(1);\n  this.board.keeper.goals(2);", "keeper.goals"],
+    [[2, 3], "described_class.goals(1);\n  described_class.goals(2);", "Keeper.goals"],
+    // A call without parentheses is no site, but shows how its name is written.
+    [[3], "let(:best) { described_class.goals }\n  described_class.goals(2);", "Keeper.goals"],
+    [[3, 4], "best = 1;\n  league.Keeper.goals(2);\n  Keeper.goals(3);", "Keeper.goals"],
+    // A class has its member whatever its type arguments are.
+    [[2, 3], "Shelf<Glove>.goals(1);\n  Shelf<Box<Shirt>>.goals(2);", "goals"],
+    // Another receiver or class is another call.
+    [[2], "described_class.goals(1);\n  Coach.goals(2);", "Keeper.goals"],
+    [[2], "keeper.goals(1);\n  bench.newkeeper.goals(2);", "keeper.goals"],
+    [[2], "keeper.goals(1);\n  List<keeper>.goals(2);", "keeper.goals"],
+    [[2], "keeper.goals(1);\n  override fun goals(n) {", "keeper.goals"],
+    // A receiver that is not read says nothing.
+    [[2, 3], "Keeper{}.goals(1);\n  Keeper{best: 1}.goals(2);", "Keeper.goals"],
+  ])("draws %j of the sites no row speaks of: %s", (expected, calls, name) => {
+    expect(lines(`function review() {\n  ${calls}\n}`, [row("tie", 1)], [link(name, 2)])).toEqual(expected);
+  });
+
+  it("a name with a block after it is the call of the one function linked, and of neither of two", () => {
+    const text = "function review() {\n  row(1);\n  Column {\n    row(2) { tie() }\n  }\n}";
+    expect(lines(text, [row("row", 2)], [link("row", 2)])).toEqual([2, 4]);
+    expect(lines(text, [row("row", 2), row("shirt.row", 9)], [link("row", 2), link("shirt.row", 9, { targetSymbol: "Shirt.row" })])).toEqual([2, 9]);
+  });
+
+  it("draws each call of a chain once, its receiver typed or written over lines", () => {
+    const parts = ["Sheet<Card>.fresh().with(1).with", "Sheet<Card>.fresh().with(1).with(2).with", "Sheet<Card>.fresh().with"];
+    const at = (text: string) => steps(text, parts.map((name) => row(name, 2, { column: 2 })), parts.map((name) => link(name, 2)), [], true);
+    expect(at("function review() {\n  Sheet<Card>.fresh().with(1).with(2).with(3);\n}")).toEqual(["2:22 Keeper.goals", "2:30 Keeper.goals", "2:38 Keeper.goals"]);
+    expect(at("function review() {\n  Sheet<Card>.fresh()\n    .with(1)\n    .with(2)\n    .with(3);\n}")).toEqual(["3:5 Keeper.goals", "4:5 Keeper.goals", "5:5 Keeper.goals"]);
+  });
+
+  it.each([
+    ["written alike", 'keep(kit.of("boot").wash(1), kit.of("glove").wash(2));', ['kit.of("boot").wash', 'kit.of("glove").wash'], ["2:22 Keeper.goals", "2:47 Keeper.goals"]],
+    ["of a chain too long to compare", `sheet\n    .with("${"a".repeat(3000)}")\n    .with("${"b".repeat(3000)}")\n    .with(3);`, ["sheet.with(1).with(2).with", "sheet.with(1).with", "sheet.with"], ["3:5 Keeper.goals", "4:5 Keeper.goals", "5:5 Keeper.goals"]],
+  ])("draws each of several calls %s once", (_what, calls, names, expected) => {
+    const text = `function review() {\n  ${calls}\n}`;
+    expect(steps(text, names.map((name) => row(name, 2, { column: 2 })), names.map((name) => link(name, 2)), [], true)).toEqual(expected);
+  });
+
+  it("the row of a call by a computed name is not the row of the call that computes it", () => {
+    const text = "function review() {\n  club.{self::nameOf(1)}(a);\n  club.{self::nameOf(2)}(b);\n}";
+    const rows = [row("self::nameOf", 2, { column: 8 }), row("club.self::nameOf(2)", 3, { column: 2 })];
+    expect(lines(text, rows, [link("self.nameOf", 2, { targetSymbol: "Board.nameOf" })])).toEqual([2, 3]);
+  });
+
+  it.each([
+    ["a call with type arguments ends its chain", "squad.keep(1)\n    .load<Club>(2);", [["squad.keep", "Squad.keep"], ["squad.keep(1).load", "Squad.load"]], ["Squad.keep", "Squad.load"]],
+    ["a call without parentheses starts one", "Stadium.seats.rows(1);", [["Stadium.seats.rows", "Seats.rows"], ["Stadium.seats", "Stadium.seats"]], ["Stadium.seats", "Seats.rows"]],
+    ["two of them stand in one", "squad.keep(1).load<Club>(2).best<Player>(3);", [["squad.keep(1).load(2).best", "Squad.best"], ["squad.keep(1).load", "Squad.load"], ["squad.keep", "Squad.keep"]], ["Squad.keep", "Squad.load", "Squad.best"]],
+    ["another chain on the line says nothing of it", "Stadium.seats; Pitch.rows(1);", [["Stadium.seats", "Stadium.seats"], ["Pitch.rows", "Pitch.rows"]], ["Pitch.rows", "Stadium.seats"]],
+  ])("keeps the order of a chain where %s", (_what, call, chain, expected) => {
+    const text = `function review() {\n  ${call}\n}`;
+    expect(steps(text, chain.map(([name]) => row(name!, 2, { column: 2 })), chain.map(([name, targetSymbol]) => link(name!, 2, { targetSymbol }))).map((step) => step.split(" ")[1])).toEqual(expected);
+  });
+
+  it("the row of a chain stands on the line of its first member, not of its receiver", () => {
+    const text = "function review() {\n  self\n    .board\n    .open(1);\n  self\n    .bench\n    .open(2);\n}";
+    const calls = [["board.open", 3], ["bench.open", 6]] as const;
+    const read = steps(text, calls.map(([name, line]) => row(name, line, { column: 5 })), calls.map(([name, line]) => link(name, line, { targetSymbol: name })), [], true);
+    expect(read).toEqual(["4:5 board.open", "7:5 bench.open"]);
+  });
+
+  it("a dispatch in a chain broken over lines stands at its own call, each time", () => {
+    const text = "function review() {\n  await bus\n    .send(new PlayMatch(1));\n  await bus\n    .send(new PlayMatch(2));\n  bus.close();\n}";
+    const rows = [row("bus.send", 2, { column: 8, argKinds: ["PlayMatch"] }), row("PlayMatch", 3), row("bus.close", 6)];
+    const links = [link("send(PlayMatch)", 3, { targetSymbol: "PlayMatchHandler.handle" }), link("bus.close", 6, { targetSymbol: "Bus.close" })];
+    expect(steps(text, rows, links)).toEqual(["3 PlayMatchHandler.handle", "5 PlayMatchHandler.handle", "6 Bus.close"]);
+  });
+
+  it("a dispatch drawn at one call leaves the other calls of its sender to another message", () => {
+    const text = "function review(play) {\n  bus.send(play);\n  bus.send(new StopMatch(1));\n}";
+    const links = [link("send(PlayMatch)", 1, { targetSymbol: "PlayMatchHandler.handle" }), link("send(StopMatch)", 3, { targetSymbol: "StopMatchHandler.handle" })];
+    expect(steps(text, [row("bus.send", 2, { argKinds: ["play"] })], links)).not.toContain("2 StopMatchHandler.handle");
   });
 
   it("two functions of one symbol share their links, so their rows too", () => {

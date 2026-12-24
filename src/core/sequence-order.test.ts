@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { buildSequence } from "./sequence.js";
 import { sequenceReading } from "./sequence-frames.js";
-import { blankSpecFor, callSitesIn } from "./sequence-order.js";
+import { blankSpecFor, callSitesIn, memberJointsOf } from "./sequence-order.js";
 import type { ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 
 const source = `export async function run(ok: boolean, repo: Repo) {
@@ -46,10 +46,38 @@ describe("callSitesIn", () => {
     expect(names("puts(1) # audit()", "ruby")).toEqual(["puts"]);
   });
 
-  it("an arrow reaches a member only where the language writes one so", () => {
-    const written = (text: string, arrow: boolean) => callSitesIn([text], 1, 1, undefined, arrow).map((s) => s.written()?.trim());
-    expect(written("$this->keeper?->goals(1);", true)).toEqual(["$this->keeper?->goals"]);
-    expect(written("map(k -> k.goals(1), k->k.goals(2), n -> goals(3), (a, b) -> (a).goals(4));", false)).toEqual(["k.goals", "k.goals", "goals", "(a).goals", "map"]);
+  it.each([
+    ["php", "$this->keeper?->goals(1);", ["$this->keeper?->goals"]],
+    ["php", "$name . goals(1) . Keeper::rank(2);", ["goals", "Keeper::rank"]],
+    ["lua", "self.keeper:goals(1) .. rank(2)", ["self.keeper:goals", "rank"]],
+    ["cpp", "keeper->goals(1); league::rank(2);", ["keeper->goals", "league::rank"]],
+    ["typescript", "map(k -> k.goals(1), k->k.goals(2), n -> goals(3), (a, b) -> (a).goals(4));", ["k.goals", "k.goals", "goals", "(a).goals", "map"]],
+    ["ruby", "keeper&.goals(1)", ["keeper&.goals"]],
+    ["swift", "keeper!.goals(1); all(0..<rank(2)); all(0..rank(3))", ["keeper!.goals", "rank", "all", "rank", "all"]],
+  ])("a member is reached as %s writes it: %s", (language, text, expected) => {
+    expect(callSitesIn([text], 1, 1, blankSpecFor(language), memberJointsOf(language)).map((s) => s.written()?.trim())).toEqual(expected);
+  });
+
+  it.each([
+    ["Shelf<Glove>.fresh(1)", "Shelf<Glove>.fresh"],
+    ["Shelf::<Map<Glove, Shirt>>::fresh(1)", "Shelf::<Map<Glove, Shirt>>::fresh"],
+    ["squad.load<Club>(1).best(2)", "squad.load<Club>(1).best"],
+    ["squad.<Club>load(1).best(2)", "squad.<Club>load(1).best"],
+    ["(squad as Club).best(2)", "(squad as Club).best"],
+    ["League. \\\n  best(2)", "League. \\\n  best"],
+    // No type arguments: a comparison, an arrow.
+    ["1 < 2 && 3 > .5.best(2)", undefined],
+    ["n -> .best(2)", undefined],
+    ["Club{}.best(2)", undefined],
+  ])("reads the receiver of %j", (text, expected) => {
+    const lines = text.split("\n");
+    expect(callSitesIn(lines, 1, lines.length).at(-1)!.written()).toBe(expected);
+  });
+
+  it("a chain starts where its receiver does", () => {
+    const start = (text: string) => callSitesIn(text.split("\n"), 1, text.split("\n").length).map((s) => `${s.startLine}:${s.startColumn}`).at(-1);
+    expect(start("tie();\n(\n  squad as Club\n).best(2)")).toBe("2:0");
+    expect(start("tie();\nsquad\n  .best(2)")).toBe("2:0");
   });
 
   it("marks only the call an await introduces", () => {

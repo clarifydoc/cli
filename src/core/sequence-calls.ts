@@ -7,10 +7,11 @@ import { callSitesIn, leafName, LONGEST_CHAIN, plainLeaf, withoutArguments, with
 import { normalizedCallName, resolvedCallRows } from "./symbol-dedup.js";
 
 /**
- * Which link each call site of a body draws. A name's one link is every site of the name, since the recorder keeps one
- * row per name and the linker one link per caller and callee; a site the analysis has a call row for is that row's
- * call and nothing else, so it draws the link standing for the row or none (`keeper.goals()` linked,
- * `stranger.goals()` not). See `recordedCalls`.
+ * Which link each call site of a body draws. The recorder keeps one row per name and the linker one link per caller and
+ * callee, so a link stands for more sites than its own. A site the analysis has a call row for is that row's call and
+ * nothing else: it draws the link standing for the row or none (`keeper.goals()` linked, `stranger.goals()` not), see
+ * `recordedCalls`. A site neither a row nor a line speaks of draws the link written as it is, see `linksByWriting`; its
+ * name alone says nothing.
  */
 
 /** Text offsets as one number: a line holds fewer columns than this. */
@@ -49,7 +50,7 @@ export function callsByLine(links: readonly SymbolLink[]): DrawnCall[] {
 
 /** A function's calls in run order with every site of each, read off its source; a link no site draws keeps its line. */
 export function callsInRunOrder(src: FileSource, range: { line: number; endLine: number }, symbol: string, links: readonly SymbolLink[]): DrawnCall[] {
-  const sites = callSitesIn(src.lines, range.line, range.endLine, src.blank, src.arrows);
+  const sites = callSitesIn(src.lines, range.line, range.endLine, src.blank, src.joints);
   const byLeaf = grouped(links, (l) => leafName(l.callName));
   const leafOf = new Map([...byLeaf].flatMap(([leaf, ls]) => ls.map((l) => [l, leaf] as const)));
   const rows = src.bodies && recordedCalls(src.lines, src.bodies, range, symbol, links, sites);
@@ -58,17 +59,6 @@ export function callsInRunOrder(src: FileSource, range: { line: number; endLine:
   for (const same of grouped([...sites].sort((a, b) => a.column - b.column), (s) => `${s.line}\0${s.name}`).values()) {
     same.forEach((site, i) => nameBefore.set(site, i > 0 ? same[i - 1]!.column : -1));
   }
-  /** The one link written as a site no row decides: `keeper.goals(4)` beside links of `keeper.goals` and `club.keeper().goals`, unless the site may declare the name (`{ goals(n) { … } }`). */
-  const linksBySpelling = grouped(links, (l) => written(l.callName));
-  const linksByShape = grouped(links, (l) => shaped(l.callName));
-  const linksByFolded = grouped(links, (l) => folded(l.callName));
-  const spelledLike = (site: CallSite): SymbolLink | undefined => {
-    const text = site.beforeBlock ? undefined : site.written();
-    if (text === undefined) return undefined;
-    // The dedupe of the links keeps one of two letter cases of a receiver (`Keeper{}.goals`, `keeper.goals`).
-    const same = linksByShape.get(shaped(text)) ?? linksBySpelling.get(written(text)) ?? linksByFolded.get(folded(text))?.filter((l) => leafOf.get(l) === site.name);
-    return same?.length === 1 ? same[0] : undefined;
-  };
   const valueOf = remembered(handedOver);
   const handed = remembered(handedTo);
   /** Whether a site may be the call of `link` by what it is handed: `event(new CardShown())` is no call of `event(GoalScored)`, `event($shown, [])` may be. */
@@ -79,7 +69,16 @@ export function callsInRunOrder(src: FileSource, range: { line: number; endLine:
     return names.has(value.name) || !(value.constant ? constant : message);
   };
   const out: DrawnCall[] = [];
-  const placed = new Set<SymbolLink>();
+  const sitesOf = new Map<SymbolLink, CallSite[]>();
+  /** The calls drawn in the chain their link's row states. */
+  const inChain: DrawnCall[] = [];
+  const draw = (site: CallSite, link: SymbolLink): void => {
+    const call = { link, pos: site.line * POS + site.column, key: site.endLine * POS + site.endColumn, awaited: site.awaited };
+    (sitesOf.get(link) ?? sitesOf.set(link, []).get(link)!).push(site);
+    out.push(call);
+    if (site.startLine <= link.sourceLine && link.sourceLine <= site.line) inChain.push(call);
+  };
+  const undecided: CallSite[] = [];
   for (const site of sites) {
     const mine = byLeaf.get(site.name);
     if (!mine) continue;
@@ -89,25 +88,116 @@ export function callsInRunOrder(src: FileSource, range: { line: number; endLine:
     const named = recorded ? [...recorded].filter((l) => leafOf.get(l) === site.name) : mine;
     const given = named.filter((l) => valueOf(l) && isHanded(site, l));
     const own = given.length > 0 ? given : named;
-    const link = own.length === 1 ? own[0] : (linkAtSite(own, site, before) ?? (recorded ? undefined : spelledLike(site)));
-    if (!link || (link.sourceLine !== site.line && link.sourceLine !== site.startLine && !isHanded(site, link))) continue;
-    placed.add(link);
-    out.push({ link, pos: site.line * POS + site.column, key: site.endLine * POS + site.endColumn, awaited: site.awaited });
+    const link = recorded && own.length === 1 ? own[0] : linkAtSite(own, site, before, sitesOf);
+    if (link && (link.sourceLine === site.line || link.sourceLine === site.startLine || isHanded(site, link))) draw(site, link);
+    else if (!link && !recorded) undecided.push(site);
   }
-  for (const l of links) if (!placed.has(l)) out.push({ link: l, pos: l.sourceLine * POS + (/\S/.exec(src.lines[l.sourceLine - 1] ?? "")?.index ?? 0), key: l.sourceLine * POS + POS - 1, awaited: false });
+  if (undecided.length > 0) {
+    const writtenLike = linksByWriting(byLeaf, sitesOf, src.lines);
+    for (const site of undecided) {
+      const alike = writtenLike(site).filter((l) => isHanded(site, l));
+      if (new Set(alike.map(targetOf)).size === 1) draw(site, alike[0]!);
+    }
+  }
+  const drawnOn = grouped(inChain, (c) => `${c.link.sourceLine}`);
+  const shapeOf = remembered((l: SymbolLink) => shaped(l.callName));
+  for (const link of links) {
+    if (sitesOf.has(link)) continue;
+    const line = link.sourceLine * POS;
+    out.push({ link, pos: line + (/\S/.exec(src.lines[link.sourceLine - 1] ?? "")?.index ?? 0), key: line + POS - 1, awaited: false, ...besideItsChain(link, drawnOn.get(`${link.sourceLine}`) ?? [], shapeOf) });
+  }
   return out.sort((a, b) => a.key - b.key);
+}
+
+/**
+ * Where a call no site shows runs (`Stadium.seats.count(1)`, `squad.keep(1).load<Club>(2)`) by the drawn calls of its line:
+ * right before the first call made on its result, else right after the last one it is made on; nothing where none is.
+ */
+function besideItsChain(link: SymbolLink, drawn: readonly DrawnCall[], shapeOf: (link: SymbolLink) => string): { pos: number; key: number } | undefined {
+  const name = shapeOf(link);
+  const goesOn = (longer: string, start: string) => longer.startsWith(start) && /[ (]/.test(longer[start.length] ?? "");
+  // Of several such calls the one with the shorter name runs first.
+  const share = 1 / (1 + name.length);
+  let next: DrawnCall | undefined;
+  let last: DrawnCall | undefined;
+  for (const c of drawn) {
+    const other = shapeOf(c.link);
+    if (goesOn(other, name) && (!next || c.key < next.key)) next = c;
+    else if (goesOn(name, other) && (!last || c.key > last.key)) last = c;
+  }
+  return next ? { pos: next.pos, key: next.key - share } : last && { pos: last.pos, key: last.key + 1 - share };
+}
+
+/**
+ * The links a site may be a call of where no row and no line says so: the ones written like it. A link is written by its call
+ * name (`peers.find`), and as its call is on its own line, since the name leaves out or resolves the start of a receiver
+ * (`this.board.peers.find(id)`, `described_class.new`).
+ */
+function linksByWriting(byLeaf: ReadonlyMap<string, readonly SymbolLink[]>, sitesOf: ReadonlyMap<SymbolLink, readonly CallSite[]>, lines: readonly string[]): (site: CallSite) => readonly SymbolLink[] {
+  // The dedupe of the links keeps one of two letter cases of a receiver (`Keeper{}.goals`, `keeper.goals`).
+  const readings = [shaped, written, folded];
+  const known = new Map<string, Set<SymbolLink>>();
+  const keyOf = (leaf: string, reading: number, text: string) => `${leaf}\0${reading}\0${readings[reading]!(untyped(text))}`;
+  /** The links naming only what their call is handed, where no site shows how that is written. */
+  const unsaid = new Map<string, SymbolLink[]>();
+  for (const [leaf, links] of byLeaf) {
+    unsaid.set(leaf, links.filter((l) => handedOver(l) && !sitesOf.has(l)));
+    for (const link of links) {
+      const texts = [link.callName, ...(sitesOf.get(link)?.map((s) => s.written()) ?? [pathOn(lines[link.sourceLine - 1] ?? "", leaf)])];
+      for (const text of new Set(texts)) {
+        if (text === undefined) continue;
+        readings.forEach((_, i) => (known.get(keyOf(leaf, i, text)) ?? known.set(keyOf(leaf, i, text), new Set()).get(keyOf(leaf, i, text))!).add(link));
+      }
+    }
+  }
+  const alike = new Map<string, readonly SymbolLink[]>();
+  return (site) => {
+    const links = byLeaf.get(site.name)!;
+    const text = site.written();
+    // A receiver that is not read says nothing.
+    if (text === undefined) return links;
+    // `{ goals(n) { … } }` may be a method of an object: with links to two functions it is not told which of them it is, if any.
+    if (site.beforeBlock && new Set(links.map(targetOf)).size > 1) return [];
+    const key = `${site.name}\0${text}`;
+    if (!alike.has(key)) {
+      const same = readings.map((_, i) => known.get(keyOf(site.name, i, text))).find((ls) => ls);
+      // `this.registry.peers.find` for `peers.find`, not `List<Peer>.find` for `Peer.find`.
+      const whole = shaped(untyped(text));
+      const endsIn = (l: SymbolLink) => shaped(untyped(l.callName)).includes(" ") && whole.endsWith(` ${shaped(untyped(l.callName))}`);
+      alike.set(key, [...(same ?? links.filter(endsIn)), ...unsaid.get(site.name)!]);
+    }
+    return alike.get(key)!;
+  };
+}
+
+/** A text without its type arguments, which never choose the member: `Maker<Card>.make` → `Maker.make`. */
+function untyped(text: string): string {
+  if (text.length > LONGEST_CHAIN) return text;
+  const inner = text.replace(/(?<=[\w$:])<[^<>()]*>/g, "");
+  return inner === text ? text : untyped(inner);
+}
+
+/** The path a line writes a name with, where it writes it once (`Guardian.new }`); undefined on a generated line. */
+function pathOn(line: string, name: string): string | undefined {
+  if (line.length > LONGEST_CHAIN) return undefined;
+  const found = [...line.matchAll(new RegExp(`(?<![\\w$])${escapeRegex(name)}(?![\\w$])`, "g"))];
+  if (found.length !== 1) return undefined;
+  let start = found[0]!.index;
+  while (start > 0 && /[\w$.:]/.test(line[start - 1]!)) start--;
+  return line.slice(start, found[0]!.index + name.length);
 }
 
 /**
  * Of the links of one name, the one of the call at `site`, by the line its name stands on or else the line its chain starts
  * on. Of several there, a call starts at or before its name (`SymbolLink.callColumns`) and after the name of the call written
  * before it (`before`), so the nearest start between the two is its own; a chain broken over lines starts where it does. A
- * link stating no column stands for the calls no start is stated for (`horn.note(p)` after `whistle.note(p); whistle.note(c)`).
+ * link stating no column stands for the calls no start is stated for (`horn.note(p)` after `whistle.note(p); whistle.note(c)`),
+ * one after another (`keep(kit.of("a").wash(), kit.of("b").wash())`): none is drawn twice before the others are (`drawn`).
  */
-function linkAtSite(named: readonly SymbolLink[], site: CallSite, before: number): SymbolLink | undefined {
+function linkAtSite(named: readonly SymbolLink[], site: CallSite, before: number, drawn: ReadonlyMap<SymbolLink, unknown>): SymbolLink | undefined {
   const here = named.filter((l) => l.sourceLine === site.line);
-  if (here.length > 0 || site.startLine === site.line) return linkBetween(here, before, site.column);
-  return linkBetween(named.filter((l) => l.sourceLine === site.startLine), site.startColumn - 1, site.startColumn);
+  if (here.length > 0 || site.startLine === site.line) return linkBetween(here, before, site.column, drawn);
+  return linkBetween(named.filter((l) => l.sourceLine === site.startLine), site.startColumn - 1, site.startColumn, drawn);
 }
 
 /** What a link names its call to have been handed, where that chose the target: a message by its class (`event(GoalScored)`), or a constant (`run(${Jobs.Clean})`). */
@@ -135,11 +225,12 @@ const isHandedA = (c: CallInfo, name: string): boolean => !!c.argKinds?.some((ki
 /** The class an argument of a row is known to be (`CallInfo.argKinds`): `Play.GoalScored?` → `GoalScored`; undefined for a variable, a result, a member. */
 const classNamed = (kind: string): string | undefined => /^(?:[\w$]+(?:\.|::|\\))*([A-Za-z_$][\w$]*)(?:<.*>)?\??$/.exec(kind)?.[1];
 
-/** The link whose call starts nearest to `column`, after `before`; else the one stating no start. */
-function linkBetween(links: readonly SymbolLink[], before: number, column: number): SymbolLink | undefined {
+/** The link whose call starts nearest to `column`, after `before`; else one stating no start, the first not drawn yet. */
+function linkBetween(links: readonly SymbolLink[], before: number, column: number, drawn: ReadonlyMap<SymbolLink, unknown>): SymbolLink | undefined {
   const starts = links.flatMap((l) => l.callColumns ?? []).filter((c) => c > before && c <= column);
   const start = starts.length > 0 ? Math.max(...starts) : undefined;
-  return links.find((l) => start !== undefined && l.callColumns?.includes(start)) ?? links.find((l) => !l.callColumns);
+  const unstated = links.filter((l) => !l.callColumns);
+  return links.find((l) => start !== undefined && l.callColumns?.includes(start)) ?? unstated.find((l) => !drawn.has(l)) ?? unstated[0];
 }
 
 /** What the recorded calls say of a site: the links standing for its row, `"none"` for a site no link stands for, undefined where they do not say. */
@@ -165,8 +256,8 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
   const rows = bodies.flatMap((b) => (callers.has(b.symbol) ? b.calls : []));
   if (rows.length === 0) return undefined;
   const at = (line: number, name: string) => `${line}\0${name}`;
-  // An operator, an index or an assignment (`club.rank.<=>`) is no call a site is written as.
-  const spelt = rows.filter((c) => !c.syntax || /[\w$][?!]?$/.test(c.name));
+  // An operator, an index or a computed member (`club.rank.<=>`, `club.self::nameOf(kind)`) is no name a site is written with.
+  const spelt = rows.filter((c) => /[\w$][?!]?$/.test(withoutTypeArguments(c.name)));
   // A name ending in type arguments (`store.read<Club>`) is no site's: a site has its `(` right after its name.
   const rowsAt = grouped(spelt.filter((c) => withoutTypeArguments(c.name) === c.name), (c) => at(c.line, plainLeaf(c.name)));
   const spellingOf = remembered((c: CallInfo) => written(c.name));
@@ -206,14 +297,13 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
     }),
   );
   const sitesAt = grouped(sites, (s) => at(s.line, s.name));
-  const chainsAt = new Set(sites.map((s) => at(s.startLine, s.name)));
-  /** Per name, the links naming the message their call is handed; `apart`: standing where that was made, not on a line with a call of the name. */
+  /** Per name, the links naming the message their call is handed; `apart`: standing on a line without a row of the name. */
   const messagesOf = grouped(
     links.flatMap((link) => {
       const leaf = leafName(link.callName);
       const here = at(link.sourceLine, leaf);
       const message = handedOver(link);
-      return message ? [{ link, leaf, name: message.name, apart: !leavesAt.has(here) && !sitesAt.has(here) && !chainsAt.has(here) }] : [];
+      return message ? [{ link, leaf, name: message.name, apart: !leavesAt.has(here) }] : [];
     }),
     (m) => m.leaf,
   );
