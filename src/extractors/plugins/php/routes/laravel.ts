@@ -13,6 +13,7 @@ import { joinRootedPath } from "../../../shared/route-paths.js";
  *   Route::get('/users/{id}', [UserController::class, 'show']);
  *   Route::post('/users', 'UserController@store');
  *   Route::resource('photos', PhotoController::class);          // 7 CRUD routes
+ *   Route::resources(['photos' => PhotoController::class]);     // the same, per entry
  *   Route::group(['prefix' => 'admin'], function () { ... });   // path prefix
  *   Route::prefix('api')->group(function () { ... });           // fluent prefix
  *   Route::middleware('auth')->get('/me', fn () => ...);        // fluent verb
@@ -57,19 +58,23 @@ const RESOURCE_ACTIONS: ReadonlyArray<{ action: string; methods: readonly string
   { action: "update", methods: ["PUT", "PATCH"], suffix: "/{}" },
   { action: "destroy", methods: ["DELETE"], suffix: "/{}" },
 ];
-/** `Route::apiResource` omits the HTML form endpoints. */
-const API_RESOURCE_SKIP = new Set(["create", "edit"]);
+/** `Route::apiResource` omits the HTML form endpoints, unless its own `only` names one. */
+const API_RESOURCE_ACTIONS: ReadonlySet<string> = new Set(["index", "store", "show", "update", "destroy"]);
+/** The calls that register one resource, and the ones that take a `name => controller` map of them. */
+const RESOURCE_CALLS: ReadonlySet<string> = new Set(["resource", "apiResource"]);
+const RESOURCE_MAP_CALLS: ReadonlySet<string> = new Set(["resources", "apiResources"]);
 
 // ─── Argument helpers ───────────────────────────────────────────────────────
 
-/** The `argument` children of a call's `arguments` node, unwrapped. */
+/** The `argument` children of a call's `arguments` node, unwrapped; of a named one (`options: [...]`) the value. */
 function callArgs(call: Node): Node[] {
   const args = call.childForFieldName("arguments");
   if (!args) return [];
   const out: Node[] = [];
   for (const a of args.children) {
     if (a.type !== "argument") continue;
-    const inner = a.children.find((c) => c.type !== "," && c.type !== "(" && c.type !== ")");
+    const parts = a.children.filter((c) => c.type !== "comment");
+    const inner = parts[1]?.type === ":" ? parts[2] : parts[0];
     if (inner) out.push(inner);
   }
   return out;
@@ -94,6 +99,32 @@ function arrayStrings(node: Node | undefined): string[] {
     if (v) out.push(v);
   }
   return out;
+}
+
+interface ArrayEntry { key: Node | null; value: Node | null }
+
+/** The elements of an array literal, a list's with no key; a spread (`...$more`) as `spreadEntries` reads it. */
+function arrayEntries(node: Node | undefined): ArrayEntry[] {
+  if (node?.type !== "array_creation_expression") return [];
+  return node.namedChildren
+    .filter((el) => el.type === "array_element_initializer")
+    .flatMap((el) => {
+      const parts = el.namedChildren.filter((c) => c.type !== "comment");
+      if (parts.length === 1 && parts[0]!.type === "variadic_unpacking") return spreadEntries(parts[0]!);
+      return [parts.length > 1 ? { key: parts[0]!, value: parts[1]! } : { key: null, value: parts[0] ?? null }];
+    });
+}
+
+/** What a spread adds: the elements of a literal (`...['show', 'edit']`), else one entry with neither key nor value. */
+function spreadEntries(spread: Node): ArrayEntry[] {
+  const inner = spread.namedChildren.find((c) => c.type !== "comment");
+  return inner?.type === "array_creation_expression" ? arrayEntries(inner) : [{ key: null, value: null }];
+}
+
+/** A string that says what it is worth: a literal, not one that fills in a variable (`"{$club}.index"`). */
+function fixedString(node: Node | null | undefined): string | null {
+  const text = stringValue(node ?? undefined);
+  return node?.type === "encapsed_string" && text?.includes("$") ? null : text;
 }
 
 /** `'prefix' => 'admin'` value from a group-options array, null if absent. */
@@ -381,14 +412,20 @@ function chainController(call: Node): GroupScope["controller"] {
   return null;
 }
 
-/** The string argument of a `->name('x')`-style call in the chain BELOW a call (`Route::name('clubs.')->prefix(…)->group(…)`). */
-function chainValue(call: Node, method: string): string | null {
+/** The nearest call of one of these names in the chain BELOW a call (`Route::name('clubs.')->prefix(…)->group(…)`). */
+function chainLink(call: Node, ...methods: string[]): Node | null {
   let cur: Node | null = call.type === "member_call_expression" ? call.childForFieldName("object") : null;
   while (cur && (cur.type === "member_call_expression" || cur.type === "scoped_call_expression")) {
-    if (cur.childForFieldName("name")?.text === method) return stringValue(callArgs(cur)[0]);
+    if (methods.includes(cur.childForFieldName("name")?.text ?? "")) return cur;
     cur = cur.type === "member_call_expression" ? cur.childForFieldName("object") : null;
   }
   return null;
+}
+
+/** The string argument of a `->name('x')`-style call in the chain below a call. */
+function chainValue(call: Node, method: string): string | null {
+  const link = chainLink(call, method);
+  return link ? stringValue(callArgs(link)[0]) : null;
 }
 
 /** The name a route call is given: a trailing `->name('x')`, or `'as' => 'x'` in its action array. */
@@ -454,10 +491,14 @@ const joinPath = (prefixes: string[], path: string): string => joinRootedPath([.
  * A resource name as the path Laravel serves it under, and the parameter it
  * names a member by: `photos` → `photos` + `{photo}`; nested `albums.songs` →
  * `albums/{album}/songs` + `{song}`; `playlist-folders` → `{playlist_folder}`.
+ * `parameters` are the names the registration gives itself (`['photos' => 'picture']`).
  */
-function resourcePathOf(base: string): { path: string; param: string } {
+function resourcePathOf(base: string, parameters: ReadonlyMap<string, string>): { path: string; param: string } {
   const segments = base.split(".");
-  const paramOf = (seg: string): string => singular(seg.split("/").pop()!).replace(/-/g, "_");
+  const paramOf = (seg: string): string => {
+    const own = seg.split("/").pop()!;
+    return (parameters.get(own) ?? singular(own)).replace(/-/g, "_");
+  };
   const path = segments.map((seg, i) => (i < segments.length - 1 ? `${seg}/{${paramOf(seg)}}` : seg)).join("/");
   return { path, param: paramOf(segments[segments.length - 1]!) };
 }
@@ -470,21 +511,91 @@ function singular(word: string): string {
   return word;
 }
 
-/** `->only([...])` / `->except('show')` chained onto a resource registration. */
-function resourceFilters(call: Node): { only: Set<string> | null; except: Set<string> } {
-  let only: Set<string> | null = null;
-  const except = new Set<string>();
+/** What a resource registration says about itself, in its options array or chained onto it. */
+interface ResourceOptions {
+  /** The actions it registers, null = the call's own default. */
+  only: ReadonlySet<string> | null;
+  except: ReadonlySet<string>;
+  /** `names('squad')`: what its route names start with instead of the resource's name; null = not readable. */
+  nameBase: string | null | undefined;
+  /** `names(['index' => 'squad.list'])`: one action's whole name; null = not readable. */
+  names: Map<string, string | null>;
+  /** `'as' => 'admin'`, `Route::as('admin')->resource(…)`: goes before every name not given whole; null = not readable. */
+  as: string | null | undefined;
+  parameters: Map<string, string>;
+}
+
+/**
+ * The action names a filter is given: `'show', 'edit'`, `['show', 'edit']` or
+ * `'show'`, a spread literal (`...['show', 'edit']`) as its elements. `complete`
+ * is false when one of them is not a literal (`$hidden`, `...$hidden`), so the
+ * filter names more than these.
+ */
+function filterNames(args: ReadonlyArray<Node | null>): { names: Set<string>; complete: boolean } {
+  const values = args[0]?.type === "array_creation_expression" ? arrayEntries(args[0]).map((e) => e.value) : args.flatMap((a) => (a?.type === "variadic_unpacking" ? spreadEntries(a).map((e) => e.value) : [a]));
+  const names = values.map(fixedString);
+  return { names: new Set(names.filter((n): n is string => n !== null)), complete: names.every((n) => n !== null) };
+}
+
+/** A `'key' => 'text'` array as pairs, a value that is no literal as null. */
+function stringPairs(node: Node | null | undefined): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  for (const { key, value } of arrayEntries(node ?? undefined)) {
+    const k = fixedString(key);
+    if (k !== null) out.set(k, fixedString(value));
+  }
+  return out;
+}
+
+/**
+ * The options of a resource registration, read as Laravel applies them: first
+ * the array (`['only' => ['index'], 'names' => 'squad']`), then each call
+ * chained onto it, a later one replacing what the earlier said. A filter none
+ * of which is readable takes nothing away; of one readable in part the names it
+ * has count.
+ */
+function resourceOptions(call: Node, options: Node | undefined): ResourceOptions {
+  const out: ResourceOptions = { only: null, except: new Set(), nameBase: undefined, names: new Map(), as: undefined, parameters: new Map() };
+  const parameter = (from: string | null, to: string | null | undefined): void => {
+    if (from !== null && to) out.parameters.set(from, to);
+  };
+  const apply = (option: string | undefined, args: ReadonlyArray<Node | null>): void => {
+    const first = args[0];
+    if (option === "only") {
+      const { names, complete } = filterNames(args);
+      out.only = complete || names.size > 0 ? names : null;
+    } else if (option === "except") {
+      out.except = filterNames(args).names;
+    } else if (option === "names") {
+      const isMap = first?.type === "array_creation_expression";
+      // A map with an entry that is not readable (`...$names`) may rename any action it does not list.
+      out.nameBase = isMap && arrayEntries(first).every((e) => fixedString(e.key) !== null) ? undefined : fixedString(first);
+      out.names = isMap ? stringPairs(first) : new Map();
+    } else if (option === "as") {
+      out.as = first?.type === "null" ? undefined : fixedString(first);
+    } else if (option === "parameters") {
+      out.parameters = new Map();
+      for (const [from, to] of stringPairs(first)) parameter(from, to);
+    }
+  };
+  for (const { key, value } of arrayEntries(options)) apply(fixedString(key) ?? undefined, [value]);
+  const before = chainLink(call, "as", "name");
+  if (before) apply("as", callArgs(before));
   let cur: Node = call;
   while (cur.parent && cur.parent.type === "member_call_expression" && cur.parent.childForFieldName("object")?.id === cur.id) {
     cur = cur.parent;
-    const name = cur.childForFieldName("name")?.text;
-    if (name !== "only" && name !== "except") continue;
-    const arg = callArgs(cur)[0];
-    const actions = arg?.type === "array_creation_expression" ? arrayStrings(arg) : [stringValue(arg)].filter((v): v is string => !!v);
-    if (name === "only") only = new Set(actions);
-    else for (const a of actions) except.add(a);
+    const method = cur.childForFieldName("name")?.text;
+    const args = callArgs(cur);
+    if (method === "name") {
+      const action = fixedString(args[0]);
+      if (action !== null) out.names.set(action, fixedString(args[1]));
+    } else if (method === "parameter") {
+      parameter(fixedString(args[0]), fixedString(args[1]));
+    } else {
+      apply(method, args);
+    }
   }
-  return { only, except };
+  return out;
 }
 
 /** Chain root is the `Route` facade (`Route::middleware('a')->get(...)`). */
@@ -637,21 +748,24 @@ function emitVerbRoute(
     return;
   }
 
-  if (verb === "resource" || verb === "apiResource") {
-    const base = stringValue(args[0]);
+  const emitResource = (base: string | null, ctlArg: Node | undefined, options: Node | undefined, line: number): void => {
     if (!base) return;
-    const ctlArg = args[1];
     const cls = ctlArg ? (classConstantName(ctlArg) ?? stringValue(ctlArg)?.split("\\").pop() ?? null) : null;
     const resourceOwner = ctlArg
       ? ownerOf(ctlArg.type === "class_constant_access_expression"
         ? { name: null, calls: [], ...classConstantController(ctlArg) }
         : { name: null, calls: [], ...(stringValue(ctlArg) ? { controller: { written: stringValue(ctlArg)!, classConstant: false } } : {}) })
       : {};
-    const { only, except } = resourceFilters(call);
-    const { path: resourcePath, param } = resourcePathOf(base);
+    const { only, except, nameBase, names, as, parameters } = resourceOptions(call, options);
+    const actions = only ?? (verb.startsWith("api") ? API_RESOURCE_ACTIONS : null);
+    const { path: resourcePath, param } = resourcePathOf(base, parameters);
+    // `admin/kits` is the resource `kits` under a prefix, which its route names leave out.
+    const own = nameBase === undefined ? base.split("/").pop()! : nameBase;
+    const madeName = (action: string): string | null =>
+      own === null || as === null ? null : `${as === undefined ? "" : `${as}.`}${own}.${action}`.replace(/^\.+/, "");
     for (const a of RESOURCE_ACTIONS) {
-      if (verb === "apiResource" && API_RESOURCE_SKIP.has(a.action)) continue;
-      if ((only && !only.has(a.action)) || except.has(a.action)) continue;
+      if ((actions && !actions.has(a.action)) || except.has(a.action)) continue;
+      const name = names.has(a.action) ? names.get(a.action)! : madeName(a.action);
       for (const method of a.methods) {
         emit({
           path: joinPath(prefixes, resourcePath) + a.suffix.replace("{}", `{${param}}`),
@@ -661,11 +775,19 @@ function emitVerbRoute(
           calls: [],
           middleware: [],
           line,
-          ...named(`${base}.${a.action}`),
+          ...named(name),
           ...resourceOwner,
         });
       }
     }
+  };
+  if (RESOURCE_CALLS.has(verb)) {
+    emitResource(stringValue(args[0]), args[1], args[2], line);
+    return;
+  }
+  if (RESOURCE_MAP_CALLS.has(verb)) {
+    // Route::resources(['clubs' => ClubController::class], ['only' => ['index']])
+    for (const { key, value } of arrayEntries(args[0])) emitResource(fixedString(key), value ?? undefined, args[1], (key ?? call).startPosition.row + 1);
     return;
   }
 
@@ -692,7 +814,7 @@ function emitVerbRoute(
 }
 
 const ROUTE_CALL_NAMES: ReadonlySet<string> = new Set([
-  ...LARAVEL_VERBS, "match", "view", "resource", "apiResource",
+  ...LARAVEL_VERBS, "match", "view", ...RESOURCE_CALLS, ...RESOURCE_MAP_CALLS,
 ]);
 
 /** Per-node visitor — Laravel `Route::` declarations (facade + fluent chains). */

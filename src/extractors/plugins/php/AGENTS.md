@@ -23,6 +23,7 @@ Intelephense. Linking mechanisms shared with other languages stay in [../AGENTS.
 ## Rules
 
 - A class is never guessed by the unique-global name where evidence exists: a fully qualified class keeps its backslashes in the call name and a namespaced free function is `\App\fn()`. A `Factory::getInstance()->m()` chain is typed through the declared return type.
+- A Laravel resource (`resource`, `apiResource`, the maps `resources` / `apiResources`) reads its options array first and the chained calls after, a later `only` / `except` replacing the earlier; a filter with no literal in it takes no action away, and `as` (in the array or on the chain before) prefixes the route names ([routes/laravel.ts](routes/laravel.ts) `resourceOptions`).
 - Link spelling: `url('cars.show')` and Ziggy `route('clubs.show')` are named-route links, resolved through `RouteInfo.name` (Laravel `->name()`, `redirect()->route`).
 - A bare call inside a method resolves on the enclosing class and its bases, then the ONE mixed-in trait that defines it; every mixin walk honours `excludes`/`aliases` (`mixinMethodName`).
 - Plugins keep no module state. Dead code: PHP is a name-reaching language (`declaredNames`); a Composer library's modules are its API, never judged dead.

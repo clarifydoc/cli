@@ -389,3 +389,121 @@ Route::controller(MatchController::class)->prefix('matches')->group(function () 
     ]);
   });
 });
+
+describe("Laravel resource options", () => {
+  /** `Class#action` per registered action, in order, once for `update`'s two verbs. */
+  const actionsOf = async (body: string): Promise<string[]> => [...new Set((await routesOf(`<?php\n${body}`)).map((r) => r.handler!))];
+  const ofCar = (...actions: string[]): string[] => actions.map((a) => `CarController#${a}`);
+
+  it("takes every name a filter is given, one by one or in an array", async () => {
+    const left = ofCar("index", "store", "show", "update");
+    expect(await actionsOf("Route::resource('cars', CarController::class)->except('destroy', 'create', 'edit');")).toEqual(left);
+    expect(await actionsOf("Route::resource('cars', CarController::class)->except(['destroy', 'create', 'edit']);")).toEqual(left);
+    expect(await actionsOf("Route::resource('cars', CarController::class)->only('index', 'store', 'show', 'update');")).toEqual(left);
+    expect(await actionsOf("Route::resource('cars', CarController::class)->only(methods: ['index', 'store', /* no form */ 'show', 'update']);")).toEqual(left);
+  });
+
+  it("reads the filters of the options array, positional or named", async () => {
+    expect(await actionsOf("Route::resource('cars', CarController::class, ['only' => ['index']]);")).toEqual(ofCar("index"));
+    expect(await actionsOf("Route::resource('cars', CarController::class, array('only' => 'index'));")).toEqual(ofCar("index"));
+    expect(await actionsOf("Route::resource('cars', CarController::class, options: ['except' => ['create', 'edit', 'destroy']]);")).toEqual(ofCar("index", "store", "show", "update"));
+    expect(await actionsOf("Route::apiResource('cars', CarController::class, ['except' => ['show']]);")).toEqual(ofCar("index", "store", "update", "destroy"));
+  });
+
+  it("lets a later filter of one kind replace the earlier, and applies both kinds", async () => {
+    expect(await actionsOf("Route::resource('cars', CarController::class, ['only' => ['index']])->only('show');")).toEqual(ofCar("show"));
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->except('show')->except('destroy');")).toEqual(ofCar("index", "store", "show", "update"));
+    expect(await actionsOf("Route::resource('cars', CarController::class)->only('index', 'show')->except('show');")).toEqual(ofCar("index"));
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only('index', 'create');")).toEqual(ofCar("index", "create"));
+  });
+
+  it("takes nothing away for a filter it cannot read, and goes by the names of one it reads in part", async () => {
+    const all = ofCar("index", "store", "show", "update", "destroy");
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only($open);")).toEqual(all);
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only(...$open);")).toEqual(all);
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only('index', ...$open);")).toEqual(ofCar("index"));
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only(['index', CarController::SHOW]);")).toEqual(ofCar("index"));
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only([]);")).toEqual([]);
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only(...['index', 'show']);")).toEqual(ofCar("index", "show"));
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->only(['index', ...['show']]);")).toEqual(ofCar("index", "show"));
+    expect(await actionsOf("Route::apiResource('cars', CarController::class, ['only' => self::OPEN]);")).toEqual(all);
+    expect(await actionsOf("Route::apiResource('cars', CarController::class, $options);")).toEqual(all);
+    expect(await actionsOf("Route::apiResource('cars', CarController::class)->except(['show', ...$closed]);")).toEqual(ofCar("index", "store", "update", "destroy"));
+  });
+
+  it("does not take the arguments of another call in the chain for action names", async () => {
+    const routes = await routesOf(`<?php
+Route::apiResource('cars', CarController::class)->only('index', 'show')->names('destroy')->middleware('auth', 'verified');
+`);
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} ${r.name} ${r.middleware.join()}`)).toEqual([
+      "GET /cars destroy.index auth,verified",
+      "GET /cars/{car} destroy.show auth,verified",
+    ]);
+  });
+
+  it("registers a map of resources, each at its own line, under the map's options", async () => {
+    const routes = await routesOf(`<?php
+use App\\Http\\Controllers\\ClubController;
+Route::middleware('auth')->prefix('league')->group(function () {
+    Route::resources([
+        'clubs' => ClubController::class,
+        'clubs.players' => 'PlayerController',
+        $extra => KitController::class,
+        ...$more,
+    ], ['only' => ['index', 'show']]);
+    Route::apiResources(['cars' => CarController::class]);
+});
+`);
+    expect(routes.map((r) => `${r.line} ${r.httpMethod} ${r.path} ${r.handler} ${r.name} ${r.owner ?? "-"}`)).toEqual([
+      "5 GET /league/clubs ClubController#index clubs.index App\\Http\\Controllers\\ClubController",
+      "5 GET /league/clubs/{club} ClubController#show clubs.show App\\Http\\Controllers\\ClubController",
+      "6 GET /league/clubs/{club}/players PlayerController#index clubs.players.index -",
+      "6 GET /league/clubs/{club}/players/{player} PlayerController#show clubs.players.show -",
+      "10 GET /league/cars CarController#index cars.index -",
+      "10 POST /league/cars CarController#store cars.store -",
+      "10 GET /league/cars/{car} CarController#show cars.show -",
+      "10 PUT /league/cars/{car} CarController#update cars.update -",
+      "10 PATCH /league/cars/{car} CarController#update cars.update -",
+      "10 DELETE /league/cars/{car} CarController#destroy cars.destroy -",
+    ]);
+    expect(routes.every((r) => r.middleware.includes("auth"))).toBe(true);
+  });
+
+  it("names the routes and the member parameter as the registration says", async () => {
+    const rows = async (body: string): Promise<string[]> => (await routesOf(`<?php\n${body}`)).map((r) => `${r.path} ${r.name}`);
+    expect(await rows("Route::name('league.')->group(fn () => Route::resource('clubs', ClubController::class, ['only' => ['index', 'show'], 'names' => 'squad', 'parameters' => ['clubs' => 'home-club']]));")).toEqual([
+      "/clubs league.squad.index",
+      "/clubs/{home_club} league.squad.show",
+    ]);
+    expect(await rows("Route::resource('clubs.players', PlayerController::class)->only('index', 'show')->names(['index' => 'squad.list'])->parameters(['clubs' => 'team', 'players' => $param]);")).toEqual([
+      "/clubs/{team}/players squad.list",
+      "/clubs/{team}/players/{player} clubs.players.show",
+    ]);
+    expect(await rows("Route::resource('clubs', ClubController::class)->only('index', 'show')->name('show', 'club.page')->parameter('clubs', 'team');")).toEqual([
+      "/clubs clubs.index",
+      "/clubs/{team} club.page",
+    ]);
+    // A name it cannot read is no name; a prefix in the resource's path is no part of it.
+    expect(await rows("Route::resource('clubs', ClubController::class)->only('index')->names($names);")).toEqual(["/clubs undefined"]);
+    expect(await rows("Route::resource('clubs', ClubController::class)->only('index', 'show')->names(['index' => 'squad.list', ...$names]);")).toEqual(["/clubs squad.list", "/clubs/{club} undefined"]);
+    expect(await rows("Route::resource('admin/clubs', ClubController::class)->only('index');")).toEqual(["/admin/clubs clubs.index"]);
+    expect(await rows("Route::resource('/', ClubController::class)->only('index');")).toEqual(["/ index"]);
+  });
+
+  it("puts the registration's own `as` before the names it makes, never before one written whole", async () => {
+    const names = async (body: string): Promise<Array<string | undefined>> => (await routesOf(`<?php\n${body}`)).map((r) => r.name);
+    const admin = ["admin.clubs.index", "admin.clubs.show"];
+    expect(await names("Route::resource('admin/clubs', ClubController::class, ['as' => 'admin', 'only' => ['index', 'show']]);")).toEqual(admin);
+    expect(await names("Route::as('admin')->resource('admin/clubs', ClubController::class)->only('index', 'show');")).toEqual(admin);
+    expect(await names("Route::name('admin')->prefix('admin')->resource('clubs', ClubController::class)->only('index', 'show');")).toEqual(admin);
+    // What the chain sets wins over the array; a group's prefix goes before both.
+    expect(await names("Route::as('league.')->group(fn () => Route::as('admin')->resource('clubs', ClubController::class, ['as' => 'staff'])->only('index'));")).toEqual(["league.admin.clubs.index"]);
+    expect(await names("Route::resources(['clubs' => ClubController::class, 'cars' => CarController::class], ['as' => 'admin', 'only' => 'index']);")).toEqual(["admin.clubs.index", "admin.cars.index"]);
+    expect(await names("Route::resource('clubs', ClubController::class, ['as' => 'admin'])->only('index', 'show')->names(['index' => 'squad.list']);")).toEqual(["squad.list", "admin.clubs.show"]);
+    expect(await names("Route::resource('clubs', ClubController::class, ['as' => 'admin'])->only('index')->names('squad');")).toEqual(["admin.squad.index"]);
+    // One it cannot read leaves no name, but for the action named whole; `null` is none given.
+    expect(await names("Route::resource('admin/clubs', ClubController::class, ['as' => $area])->only('index', 'show')->names(['index' => 'squad.list']);")).toEqual(["squad.list", undefined]);
+    expect(await names("Route::as($area)->resource('admin/clubs', ClubController::class)->only('index');")).toEqual([undefined]);
+    expect(await names("Route::resource('clubs', ClubController::class, ['as' => null])->only('index');")).toEqual(["clubs.index"]);
+  });
+});
