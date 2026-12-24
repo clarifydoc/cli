@@ -3271,9 +3271,9 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
   nestedTypeSeparator?: "." | "::";
   /**
    * A bare type name inside a class means that class's own nested type of the name, wherever the nested class
-   * is declared (Swift looks the member type up first) — the plugin rewrites no type text to say so, as C++'s
-   * does where the text means it. Without it a declared type naming a nested class of the same file is left
-   * as the plugin wrote it.
+   * is declared (Swift looks the member type up first), in a subclass too, and where it is constructed (`Header()`)
+   * — the plugin rewrites no type text to say so, as C++'s does where the text means it. Without it a declared
+   * type naming a nested class of the same file is left as the plugin wrote it.
    */
   nestedTypesScopeBare?: boolean;
 

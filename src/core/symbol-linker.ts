@@ -44,7 +44,7 @@ import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { classEncloses, classesAround, classesInOrder, classesOpenAt, classHolder, classHolders } from "./class-nesting.js";
 import { ArityTwins, type TypeRef } from "./arity-twins.js";
-import { addSupertypeNames, classKey, classKeyIn, classesByName, countTwinName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, heldAwayFrom, insideFunctionOf, namedTwin, namesModule, nestedBesideImport, pathTo, twinClassNames, twinsKnownByOwner, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
+import { addSupertypeNames, classKey, classKeyIn, classesByName, countTwinName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, heldAwayFrom, insideFunctionOf, namedTwin, namesModule, nestedBesideImport, pathTo, twinClassNames, twinsKnownByOwner, writtenOwnerPath, type InheritedNames, type TwinSide, classInReach, functionLocalClass } from "./twin-classes.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -6407,6 +6407,10 @@ interface LinkMemos {
   writtenPathDeclarer?: Map<string, SymbolDef | null>;
   /** The class names `nestedClassMember` can answer (`nestedClassNames`). */
   nestedClassNames?: ReadonlySet<string>;
+  /** `nestedTypeLeaves`' answer. */
+  nestedTypeLeaves?: ReadonlySet<string>;
+  /** `capitalFunctions` per class part. */
+  capitalFunctions?: Map<ClassInfo, CapitalFunctions>;
   /** `inheritedNames` per class. */
   inheritedNames?: Map<ClassInfo, Set<string>>;
   /** `classNesting` per file. */
@@ -12718,6 +12722,9 @@ function resolveCallToDefinitionBody(
   if (nested) return nested.stated ? { ...nestedLink(nested.node, nested.confidence), declared: true } : nestedLink(nested.node, nested.confidence);
   // A variable the caller binds itself (`sprint = len`, `for sprint in …`) is called, not a function.
   if (call.boundLocally && !isQualified && !reference) return null;
+  // `Header()` in a class that nests `Header`: the nested type, before the file's top-level namesake.
+  const ofNested = !reference && (call.kind === "internal" || call.kind === "cross-file") ? bareNestedConstruction(ctx, analysis, sourceSymbol, call, parts, mkLink) : null;
+  if (ofNested) return ofNested;
 
   // A bare name an import binds as a member of a module or type (`import static
   // a.Scores.tally`, Kotlin `import a.Config.limit`): that member, before the
@@ -20740,7 +20747,8 @@ function nestedMemberType(owner: string, typeName: string, file: string, declari
 /**
  * A type named bare inside a class that nests one of that name (`Handler` in `TeamSheet::Iterate`, the
  * class declaring `TeamSheet::Handler`): the nested class, as the compiler looks in the class first —
- * then in each class around it. Only where nested classes are named by their path (`::`).
+ * then in each class around it. Only where nested classes are named by their path (`::`). `scope`: the class around the
+ * consumer, or itself, that has the type, where a bare name means it everywhere (`nestedTypesScopeBare`).
  */
 function nestedTypeRef(
   ctx: LinkContext,
@@ -20749,16 +20757,166 @@ function nestedTypeRef(
   sourceFile: string,
   /** A declared type: one nested in the source file its plugin already named so where the text means it. */
   declared = true,
-): { typeName: string; typeFile: string } | null {
+): { typeName: string; typeFile: string; scope?: string } | null {
   if (!consumer || typeName.includes("::") || !/^[A-Z]/.test(typeName)) return null;
   const bare = !!pluginFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.nestedTypesScopeBare;
-  for (let scope = consumer; scope; scope = scope.includes("::") ? scope.slice(0, scope.lastIndexOf("::")) : "") {
+  if (bare && !nestedTypeLeaves(ctx).has(typeName)) return null;
+  for (let scope = consumer; scope; scope = bare ? scopeAround(ctx, scope, sourceFile, typeName) : ownerOf(scope)) {
     const name = `${scope}::${typeName}`;
-    if (!ctx.classFiles.has(name) || (declared && !bare && ctx.classAt.has(memberKey(sourceFile, name)))) continue;
-    const typeFile = typeFileFor(ctx, name, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
-    if (typeFile) return { typeName: name, typeFile };
+    if (ctx.classFiles.has(name) && !(declared && !bare && ctx.classAt.has(memberKey(sourceFile, name)))) {
+      const typeFile = typeFileFor(ctx, name, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
+      if (typeFile) return bare ? { typeName: name, typeFile, scope } : { typeName: name, typeFile };
+    }
+    const inherited = bare ? inheritedNestedType(ctx, scope, typeName, sourceFile) : undefined;
+    if (inherited !== undefined) return inherited && { ...inherited, scope };
   }
   return null;
+}
+
+/** The path of the class around the one at `path` (`Club::Kit` → `Club`); `""` for a top-level one. */
+const ownerOf = (path: string): string => (path.includes("::") ? path.slice(0, path.lastIndexOf("::")) : "");
+
+/** The names of the classes the project nests in another: what `nestedTypeRef` can answer for a bare name. */
+function nestedTypeLeaves(ctx: LinkContext): ReadonlySet<string> {
+  if (ctx.memos.nestedTypeLeaves) return ctx.memos.nestedTypeLeaves;
+  const leaves = new Set<string>();
+  for (const name of ctx.classFiles.keys()) if (name.includes("::")) leaves.add(name.slice(name.lastIndexOf("::") + 2));
+  return (ctx.memos.nestedTypeLeaves = leaves);
+}
+
+/**
+ * The class around `scope` whose nested type `typeName` the code of `scope` in `file` sees: none where the file sees a top-level
+ * type of the name and writes `scope` as a part of its own alone (`extension Club.Kit { … }`), which stands outside `Club`.
+ */
+function scopeAround(ctx: LinkContext, scope: string, file: string, typeName: string): string {
+  if (!ctx.classFiles.get(typeName)?.some((f) => f === file || !privateClassIn(ctx, f, typeName))) return ownerOf(scope);
+  const { named, around } = classNesting(ctx, file);
+  const parts = named.get(scope) ?? [];
+  const line = ctx.callAt?.file === file ? ctx.callAt.line : 0;
+  const open = parts.filter((c) => c.line <= line && line <= c.endLine);
+  const here = open.length > 0 ? open : parts;
+  return here.length > 0 && here.every((c) => !around.has(c)) ? "" : ownerOf(scope);
+}
+
+/** The class at `scope` as `sourceFile` sees it and the project classes it extends, nearest first. */
+function scopeChain(ctx: LinkContext, scope: string, sourceFile: string): Array<{ name: string; file: string }> {
+  const file = ctx.classAt.has(memberKey(sourceFile, scope)) ? sourceFile : typeFileFor(ctx, scope, sourceFile, ctx.projectOf.get(sourceFile) ?? "root");
+  return file ? baseChain(ctx, scope, file) : [];
+}
+
+/** The declaration and the extensions of a class of a `baseChain`. */
+function partsAt(ctx: LinkContext, at: { name: string; file: string }): ClassInfo[] {
+  const cls = ctx.classAt.get(memberKey(at.file, at.name));
+  return cls ? typePartsOf(ctx, cls, at.file) : [];
+}
+
+/**
+ * The type `typeName` that `scope` names by an alias of its own (`typealias Kit = Shirt`), or that its nearest superclass
+ * nests or names so: a subclass writes it bare. None another file keeps to itself. Null where an alias names no class of the
+ * project; undefined where none of them has the name.
+ */
+function inheritedNestedType(ctx: LinkContext, scope: string, typeName: string, sourceFile: string): { typeName: string; typeFile: string } | null | undefined {
+  for (const [depth, at] of scopeChain(ctx, scope, sourceFile).entries()) {
+    const projectId = ctx.projectOf.get(at.file) ?? "root";
+    const name = `${plainSymbol(at.name)}::${typeName}`;
+    const typeFile = depth > 0 && ctx.classFiles.has(name) ? typeFileFor(ctx, name, at.file, projectId) : null;
+    if (typeFile && (typeFile === sourceFile || !hasMarker(ctx.classAt.get(memberKey(typeFile, name)) ?? {}, "private"))) return { typeName: name, typeFile };
+    const aliased = new Set(partsAt(ctx, at).flatMap((c) => c.memberTypeAliases?.[typeName] ?? []));
+    if (aliased.size === 0) continue;
+    const path = [...aliased][0]!.replaceAll(".", "::");
+    const aliasFile = aliased.size === 1 && path !== typeName && ctx.classFiles.has(path) ? typeFileFor(ctx, path, at.file, projectId) : null;
+    return aliasFile ? { typeName: path, typeFile: aliasFile } : null;
+  }
+  return undefined;
+}
+
+/** What a class body declares under names a type could bear: its methods, and the functions those declare with the one holding each. */
+interface CapitalFunctions {
+  members: ReadonlySet<string>;
+  held: ReadonlyArray<{ name: string; holder: FunctionInfo }>;
+}
+
+function capitalFunctions(ctx: LinkContext, cls: ClassInfo): CapitalFunctions {
+  const memo = (ctx.memos.capitalFunctions ??= new Map());
+  let own = memo.get(cls);
+  if (!own) {
+    const members = new Set<string>();
+    const held: Array<{ name: string; holder: FunctionInfo }> = [];
+    for (const m of cls.methods) {
+      if (!/^[A-Z]/.test(m.name)) continue;
+      const holder = cls.methods.find((h) => h !== m && h.line <= m.line && m.endLine <= h.endLine && h.endLine - h.line > m.endLine - m.line);
+      if (holder) held.push({ name: m.name, holder });
+      else members.add(m.name);
+    }
+    memo.set(cls, (own = { members, held }));
+  }
+  return own;
+}
+
+/**
+ * Whether a function called `name` is nearer to the call at `line` than the type the class at `scope` has: one the calling
+ * function declares (`func Badge() -> Int` in its body), or a method of a class between the caller's own and that one.
+ */
+function functionNearerThanType(ctx: LinkContext, analysis: FileAnalysis, owner: string, name: string, line: number, scope: string): boolean {
+  for (let at = owner; at; at = scopeAround(ctx, at, analysis.filePath, name)) {
+    for (const part of classPartsNamed(ctx, analysis.filePath).get(at) ?? []) {
+      if (capitalFunctions(ctx, part).held.some((f) => f.name === name && f.holder.line <= line && line <= f.holder.endLine)) return true;
+    }
+    if (at === scope) return false;
+    if (scopeChain(ctx, at, analysis.filePath).some((c) => partsAt(ctx, c).some((part) => capitalFunctions(ctx, part).members.has(name)))) return true;
+  }
+  return false;
+}
+
+/**
+ * The constructor a call of the type `cls` runs, with the part of the type declaring it: one of the declaration's that accepts
+ * the call, else one an `extension` part the caller sees declares (`extension Club.Badge { init?(rank: Int) }`), else the
+ * declaration's first. Undefined where the parts declare none the call can run.
+ */
+function constructorOfParts(ctx: LinkContext, analysis: FileAnalysis, cls: ClassInfo, file: string, call: CallInfo): { file: string; part: ClassInfo; ctor?: FunctionInfo } | undefined {
+  const own = ownConstructor(cls, analysis.language, false);
+  const names = pluginFor(analysis.language as Language)?.constructorNames ?? [];
+  const fitting = (part: ClassInfo): FunctionInfo | undefined => {
+    const group = part.methods.filter((m) => names.includes(m.name));
+    const fits = overloadsFitting(group.map((m) => ({ line: m.line, params: m.params, variadic: m.variadic })), callFit(call));
+    return group.find((m) => m.line === fits[0]?.line);
+  };
+  if (own && fitting(cls)) return { file, part: cls, ctor: own };
+  const parts = typePartsOf(ctx, cls, file);
+  if (parts.length > 1) {
+    for (const at of ctx.classFiles.get(cls.name) ?? []) {
+      if (!partVisible(ctx, analysis, at)) continue;
+      for (const part of classPartsNamed(ctx, at).get(cls.name) ?? []) {
+        const ctor = part.extension && parts.includes(part) ? fitting(part) : undefined;
+        if (ctor && (ctor.visibility !== "private" || at === analysis.filePath)) return { file: at, part, ctor };
+      }
+    }
+  }
+  return own && { file, part: cls, ctor: own };
+}
+
+/**
+ * The construction of a type by its bare name (`Header()`, `Header.init()`) in a language where a nested type is in scope so
+ * (`nestedTypesScopeBare`): one the function around the call declares, else the one the caller's class, a class around it or a
+ * superclass of either nests, before any top-level namesake. Null where the name is no such type or a parameter, a local, a
+ * type parameter of the caller or a function nearer than the type holds it.
+ */
+function bareNestedConstruction(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, parts: readonly string[], mkLink: MkLink): SymbolLink | null {
+  const name = parts[0]!;
+  const language = analysis.language as Language;
+  if (parts.length > 2 || !/^[A-Z]\w*$/.test(name) || !pluginFor(language)?.nestedTypesScopeBare || (parts.length === 2 && !pluginFor(language)!.constructorNames?.includes(parts[1]!))) return null;
+  const link = (cls: ClassInfo, file: string, confidence: Confidence): SymbolLink => {
+    const at = constructorOfParts(ctx, analysis, cls, file, call) ?? { file, part: cls };
+    const key = classKeyIn(ctx.analysisAt.get(at.file)!.classes, at.part);
+    return mkLink(at.file, at.ctor ? `${key}.${at.ctor.name}` : key, at.ctor?.line ?? cls.line, confidence, "constructor");
+  };
+  if (shadowedLocally(ctx, analysis, sourceSymbol, name) || findEnclosingCallable(ctx, analysis, sourceSymbol)?.typeParameterNames?.includes(name)) return null;
+  const local = functionLocalClass(analysis, name, call.line);
+  if (local) return link(local, analysis.filePath, "EXTRACTED");
+  const owner = nestedTypeLeaves(ctx).has(name) ? callerClass(ctx, analysis, sourceSymbol, call.line) : undefined;
+  const nested = owner ? nestedTypeRef(ctx, owner, name, analysis.filePath, false) : null;
+  const cls = nested && !functionNearerThanType(ctx, analysis, owner!, name, call.line, nested.scope ?? owner!) && classInReach(ctx.analysisAt.get(nested.typeFile)!, nested.typeName, analysis.filePath, call.line);
+  return cls ? link(cls, nested.typeFile, "INFERRED") : null;
 }
 
 /**

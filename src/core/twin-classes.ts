@@ -352,6 +352,24 @@ export function heldAwayFrom(analysis: FileAnalysis, name: string, file: string,
   });
 }
 
+/** The class `leaf` (`Kit`, or a `Club::Kit` of a method of `Club`) the innermost function around `line` declares in its own body; undefined when none does. */
+export function functionLocalClass(analysis: FileAnalysis, leaf: string, line: number): ClassInfo | undefined {
+  let best: { cls: ClassInfo; holder: FunctionInfo } | undefined;
+  for (const [cls, outer] of nestingOf(analysis).holders) {
+    if (cls.extension || !(outer.line <= line && line <= outer.endLine) || (cls.name !== leaf && !cls.name.endsWith(`::${leaf}`))) continue;
+    const holder = directHolder(analysis, cls);
+    if (holder && (!best || size(holder) < size(best.holder))) best = { cls, holder };
+  }
+  return best?.cls;
+}
+
+/** The class called `name` that code at `line` of `file` can name: one no function holds, before one held by a function around the line. */
+export function classInReach(analysis: FileAnalysis, name: string, file: string, line: number): ClassInfo | undefined {
+  const { holders } = nestingOf(analysis);
+  const named = classesNamed(analysis, name).filter((c) => !c.extension);
+  return named.find((c) => !holders.has(c)) ?? named.find((c) => file === analysis.filePath && holds(holders.get(c)!, { line, endLine: line }));
+}
+
 /** Whether a function `cls` declares holds `line` below its header: a name written there sees nothing the class body binds. */
 export function insideFunctionOf(analysis: FileAnalysis, cls: ClassInfo, line: number): boolean {
   const below = (f: Block): boolean => f.line >= cls.line && f.line < line && line <= f.endLine;

@@ -131,6 +131,248 @@ class Badge {
   });
 });
 
+describe("Swift bare constructions of a type the caller's class nests", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "Sources/MatchScreen.swift": `class Header {
+    init() {}
+    func own() {}
+}
+class Badge {
+    init() {}
+}
+class MatchScreen {
+    class Header {
+        init() {}
+        func own() {}
+    }
+    struct Badge {
+        let side: Int
+    }
+    private class Whistle {
+        init() {}
+    }
+    func show() {
+        let made = Header()
+        made.own()
+        Badge(side: 1)
+        Badge.init(side: 2)
+    }
+    func swap(Header: () -> Void) {
+        Header()
+    }
+    func fill<Badge: Drawable>(_ kind: Badge.Type) {
+        _ = Badge()
+    }
+    class Row {
+        func fill() {
+            _ = Header()
+        }
+    }
+}
+extension MatchScreen.Row {
+    func refill() {
+        _ = Header()
+    }
+}
+class Coach {
+    func plan() {
+        _ = Header()
+    }
+}
+func kickoff() {
+    _ = Header()
+}
+`,
+      "Sources/CupScreen.swift": `class CupScreen: MatchScreen {
+    func open() {
+        let made = Header()
+        made.own()
+        _ = Whistle()
+    }
+}
+extension CupScreen {
+    func reopen() {
+        _ = Header()
+    }
+}
+class Whistle {
+    init() {}
+}
+private typealias Slot = LeagueScreen.Slot
+extension LeagueScreen {
+    struct Slot {
+        init(title: String) {}
+    }
+    enum Rank {
+        case first
+        init() { self = .first }
+    }
+    func sort() {
+        _ = Rank(place: 1)
+        _ = Rank()
+    }
+}
+extension LeagueScreen.Slot {
+    static func home() -> Slot {
+        Slot(title: "home")
+    }
+}
+extension LeagueScreen.Rank {
+    init?(place: Int) { self = .first }
+}
+class LeagueScreen {
+    func draw() {
+        class Header {
+            init() {}
+        }
+        _ = Header()
+    }
+}
+`,
+      "Sources/Steward.swift": `private struct Slot {}
+class Steward {}
+`,
+    }));
+  });
+  afterAll(async () => done());
+  const links = (from: string, callName: string): string[] =>
+    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => `${l.targetFile}:${l.targetLine}:${l.targetSymbol}:${l.confidence}`);
+  const NESTED = "Sources/MatchScreen.swift:10:MatchScreen.Header.init:INFERRED";
+
+  it("reach the nested type before a top-level namesake", () => {
+    expect(links("MatchScreen.show", "Header")).toEqual([NESTED]);
+    expect(links("MatchScreen.show", "made.own")[0]).toContain(":11:MatchScreen.Header.own:");
+    expect(links("MatchScreen.Row.fill", "Header")).toEqual([NESTED]);
+  });
+  it("reach a nested type without an initializer at its declaration, `.init` too", () => {
+    expect(links("MatchScreen.show", "Badge")).toEqual(["Sources/MatchScreen.swift:13:MatchScreen.Badge:INFERRED"]);
+    expect(links("MatchScreen.show", "Badge.init")).toEqual(["Sources/MatchScreen.swift:13:MatchScreen.Badge:INFERRED"]);
+  });
+  it("reach the type a superclass nests, unless it is private to another file", () => {
+    expect(links("CupScreen.open", "Header")).toEqual([NESTED]);
+    expect(links("CupScreen.open", "made.own")[0]).toContain(":11:MatchScreen.Header.own:");
+    expect(links("CupScreen.reopen", "Header")).toEqual([NESTED]);
+    expect(links("CupScreen.open", "Whistle")[0]).toContain("Sources/CupScreen.swift:13:Whistle:");
+  });
+  it("reach the initializer an extension of the nested type adds where the call fits it", () => {
+    const ranks = summary.symbolLinks.filter((l) => l.sourceSymbol === "LeagueScreen.sort" && l.callName === "Rank");
+    expect(ranks.map((l) => l.targetLine).sort()).toEqual([23, 36]);
+    expect(links("LeagueScreen.Slot.home", "Slot")).toEqual(["Sources/CupScreen.swift:19:LeagueScreen.Slot.init:INFERRED"]);
+  });
+  it("reach the type the function itself declares, and none for a parameter of the name", () => {
+    expect(links("LeagueScreen.draw", "Header")[0]).toContain("Sources/CupScreen.swift:41:LeagueScreen.Header.init:EXTRACTED");
+    expect(links("MatchScreen.swap", "Header").filter((l) => l.includes("MatchScreen.Header"))).toEqual([]);
+    expect(links("MatchScreen.fill", "Badge").filter((l) => l.includes("MatchScreen.Badge"))).toEqual([]);
+  });
+  it("keep the top-level type outside the class, and in an extension of the nested type alone", () => {
+    for (const from of ["Coach.plan", "kickoff", "MatchScreen.Row.refill"])
+      expect(links(from, "Header").map((l) => l.split(":").slice(0, 3).join(":"))).toEqual(["Sources/MatchScreen.swift:1:Header"]);
+  });
+});
+
+describe("Swift names nearer to a bare construction than the type a class nests", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "Sources/League.swift": `class Panel {
+    init() {}
+}
+class League {
+    class Medal {
+        init() {}
+    }
+    class Badge {
+        init() {}
+    }
+    struct Row {
+        init() {}
+    }
+    func count() {
+        func Badge() -> Int {
+            return 1
+        }
+        _ = Badge()
+    }
+    func award() {
+        _ = Badge()
+    }
+    struct Table {
+        func Row() -> Int {
+            return 1
+        }
+        func body() {
+            _ = Row()
+        }
+    }
+    class Final: Ceremony {
+        func close() {
+            _ = Row()
+        }
+    }
+    class Cup {
+        typealias Medal = Panel
+        func hand() {
+            _ = Medal()
+        }
+    }
+    func own() {
+        _ = Row()
+        _ = Medal()
+    }
+}
+class Ceremony {
+    func Row() -> Int {
+        return 1
+    }
+}
+`,
+      "Sources/Cups.swift": `class CupLeague: League {
+    typealias Medal = Panel
+    func hand() {
+        _ = Medal()
+    }
+}
+class YouthCupLeague: CupLeague {
+    func youth() {
+        _ = Medal()
+    }
+}
+class FriendlyLeague: League {
+    typealias Medal = Int
+    func friendly() {
+        _ = Medal()
+    }
+}
+class PlainLeague: League {
+    func plain() {
+        _ = Medal()
+    }
+}
+`,
+    }));
+  });
+  afterAll(async () => done());
+  const reached = (from: string, callName: string): string[] =>
+    summary.symbolLinks.filter((l) => l.sourceSymbol === from && l.callName === callName).map((l) => l.targetSymbol);
+
+  it("are a function the caller declares and a method of a class nearer than the type", () => {
+    expect(reached("League.count", "Badge")).not.toContain("League.Badge.init");
+    expect(reached("League.Table.body", "Row")).toEqual(["League.Table.Row"]);
+    expect(reached("League.Final.close", "Row")).toEqual(["Ceremony.Row"]);
+    expect(reached("League.award", "Badge")).toEqual(["League.Badge.init"]);
+    expect(reached("League.own", "Row")).toEqual(["League.Row.init"]);
+  });
+  it("are an alias of the caller's class and of its superclass", () => {
+    for (const from of ["League.Cup.hand", "CupLeague.hand", "YouthCupLeague.youth"]) expect(reached(from, "Medal"), from).toEqual(["Panel.init"]);
+    expect(reached("FriendlyLeague.friendly", "Medal")).not.toContain("League.Medal.init");
+    for (const from of ["PlainLeague.plain", "League.own"]) expect(reached(from, "Medal"), from).toEqual(["League.Medal.init"]);
+  });
+});
+
 describe("Swift types nested in the caller's own class, declared in another package", () => {
   it("keep a member this package's own extension does not hold", async () => {
     const { summary, done } = await scan({
