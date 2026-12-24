@@ -465,8 +465,8 @@ describe("an initializer several extensions of a library's type add (real-repo r
 `,
     });
     expect(targets(summary, "Badge.tint", "Color")).toEqual(["Kit/Sources/Kit/Theme.swift:2 Color.init"]);
-    // Two of one module, told apart by the argument's type alone: one of them, never as certain, nor the caller's file's bare part.
-    expect(targets(summary, "Bench.paint", "Font")).toEqual(["Kit/Sources/Kit/Fonts.swift:2 Font.init"]);
+    // Two of one module, told apart by the argument's type alone: that one, never as certain, nor the caller's file's bare part.
+    expect(targets(summary, "Bench.paint", "Font")).toEqual(["Kit/Sources/Kit/Sizes.swift:2 Font.init"]);
     expect(summary.symbolLinks.filter((l) => l.sourceSymbol === "Bench.paint" && l.callName === "Font").map((l) => l.confidence)).toEqual(["AMBIGUOUS"]);
     expect(targets(summary, "Color.seat", "Color")).toEqual(["Apps/Stadium/Theme.swift:2 Color.init"]);
     await done();

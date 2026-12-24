@@ -673,3 +673,67 @@ describe("a Swift call written in an overload of its own name (real-repo FP)", (
     expect(await inside(first, body, more)).toEqual([expect.stringMatching(/^League\.play@2 (INFERRED|EXTRACTED)$/)]);
   });
 });
+
+describe("Swift overloads of one type its extensions in other folders add", () => {
+  const files = (run: string): Record<string, string> => ({
+    "Kit/Garage.swift": `class Car {}
+class Garage {
+    init(_ bays: Int) {}
+    func park(_ bay: Int) {}
+    func park(_ type: Int.Type) {}
+    func wash(_ load: Any) {}
+}
+`,
+    "Kit/Names/Garage+Name.swift": `extension Garage {
+    convenience init(_ name: String) { self.init(2) }
+    convenience init(_ type: Bool.Type) { self.init(3) }
+    func park(_ name: String) { park(4) }
+    func park(_ type: Bool.Type) {}
+    private func park(_ flag: Bool) {}
+}
+`,
+    "Kit/Cars/Garage+Car.swift": `extension Garage {
+    convenience init(_ car: Car) { self.init(5) }
+    convenience init(_ type: String.Type) { self.init(6) }
+    convenience init(_ done: @escaping () -> Void) { self.init(7) }
+    func park(_ car: Car) {}
+    func park(_ type: String.Type) {}
+}
+`,
+    "Kit/Mechanic.swift": `class Mechanic {
+    let garage: Garage
+    func run(car: Car, spare: Spare) { ${run} }
+}
+`,
+  });
+  const reached = async (run: string): Promise<string[]> => buildSymbolLinks(await analyze(files(run)))
+    .filter((l) => l.sourceSymbol.startsWith("Mechanic.run"))
+    .map((l) => `${l.targetFile.replace(/^.*[/+]/, "")}:${l.targetLine} ${l.confidence}`);
+
+  it.each([
+    ["the text's", "garage.park(\"home\")", "Name.swift:4"],
+    ["the class's", "garage.park(car)", "Car.swift:5"],
+    ["a type's, of two folders' ones", "garage.park(String.self)", "Car.swift:6"],
+    ["the declaration's", "garage.park(1)", "Garage.swift:4"],
+    ["the declaration's metatype one", "garage.park(Int.self)", "Garage.swift:5"],
+    ["the text's initializer", "_ = Garage(\"home\")", "Name.swift:2"],
+    ["the class's initializer", "_ = Garage(car)", "Car.swift:2"],
+    ["the closure's initializer", "_ = Garage({ print(\"in\") })", "Car.swift:4"],
+    ["a type's initializer", "_ = Garage(Bool.self)", "Name.swift:3"],
+    ["the declaration's initializer", "_ = Garage(1)", "Garage.swift:3"],
+  ])("a call reaches %s, as in one file", async (_what, run, expected) => {
+    expect(await reached(run)).toEqual([`${expected} INFERRED`]);
+  });
+
+  it("a call stays where no argument says which part is meant, or the one that takes it is private there", async () => {
+    for (const run of ["garage.park(spare)", "garage.park(pick())", "garage.park(true)"]) expect(await reached(run), run).toEqual([expect.stringMatching(/^Garage\.swift:/)]);
+    expect(await reached("garage.wash(\"car\")")).toEqual(["Garage.swift:6 INFERRED"]);
+  });
+
+  it("a part hands on to the declaration's own, never to itself", async () => {
+    const links = buildSymbolLinks(await analyze(files(""))).filter((l) => l.sourceFile.includes("+")).map((l) => `${l.sourceLine} ${l.callName} -> ${l.targetFile}:${l.targetLine}`);
+    expect([...new Set(links)].sort()).toEqual([
+      "2 self.init -> Kit/Garage.swift:3", "3 self.init -> Kit/Garage.swift:3", "4 park -> Kit/Garage.swift:4", "4 self.init -> Kit/Garage.swift:3",
+    ]);
+  });
+});

@@ -4240,17 +4240,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!metTaking) return false;
     return (ownEach((t) => t.boxes || t.misfits) && climb((t) => t.strict)) || (ownEach((t) => t.misfits) && climb(() => true));
   };
-  /** Symbol → the files declaring a group of it (`overloads`), built on the first call refused for its labels. */
+  /** Symbol → the files declaring a group of it (`overloads`), built on the first link where labels bind. */
   let groupFiles: Map<string, string[]> | undefined;
-  /** The links `partElsewhere` moved: a link moves once. */
-  const movedToPart = new Set<SymbolLink>();
-  /**
-   * Where labels bind, the one part of the type in another file of its sub-project (one of the two an extension,
-   * `ClassInfo.extension`) whose own definitions every call's labels fit: the link moves onto it and they choose the body.
-   */
-  const partElsewhere = (link: SymbolLink, labels: readonly FitCall[]): boolean => {
+  /** The files that give a link's member (`Club.book`) overloads beside its own file: of its sub-project, one of the two an extension of the type (`ClassInfo.extension`). */
+  const partFilesOf = (link: SymbolLink): string[] => {
     const dot = link.targetSymbol.lastIndexOf(".");
-    if (movedToPart.has(link) || dot <= 0) return false;
+    if (dot <= 0) return [];
     if (!groupFiles) {
       groupFiles = new Map();
       for (const key of overloads.keys()) {
@@ -4259,23 +4254,63 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         (groupFiles.get(symbol) ?? groupFiles.set(symbol, []).get(symbol)!).push(key.slice(0, at));
       }
     }
+    const files = groupFiles.get(link.targetSymbol) ?? [];
+    if (files.length === 0 || (files.length === 1 && files[0] === link.targetFile)) return [];
     const owner = link.targetSymbol.slice(0, dot);
     const from = analysisAt.get(link.targetFile);
     const isPart = (a: FileAnalysis | undefined): boolean => !!a?.classes.some((c) => c.name === owner && c.extension);
-    const fitting = (file: string): Overload[] => {
-      const group = overloads.get(`${file}\u0000${link.targetSymbol}`)!;
-      return group.filter((o) => labels.every((call) => overloadsLabelsFit([o], call).length > 0));
-    };
-    const hits = (groupFiles.get(link.targetSymbol) ?? []).filter((file) => {
+    return files.filter((file) => {
       const a = analysisAt.get(file);
-      return file !== link.targetFile && a?.projectId === from?.projectId && a?.language === from?.language && (isPart(a) || isPart(from)) && fitting(file).length > 0;
+      return file !== link.targetFile && a?.projectId === from?.projectId && a?.language === from?.language && (isPart(a) || isPart(from));
     });
-    if (hits.length !== 1) return false;
+  };
+  /** The links moved to another part of their type: a link moves once. */
+  const movedToPart = new Set<SymbolLink>();
+  const moveToPart = (link: SymbolLink, to: { file: string; line: number }): void => {
     movedToPart.add(link);
-    link.targetFile = hits[0]!;
-    link.targetLine = fitting(hits[0]!)[0]!.line;
+    link.targetFile = to.file;
+    link.targetLine = to.line;
     if (link.confidence === "EXTRACTED") link.confidence = "INFERRED";
+  };
+  /**
+   * Where labels bind, the overload the arguments choose among those of every part of the type, as they do in one file: a link
+   * moves onto it where another file's part declares it (`Gauge("a")` beside `init(_ size: Int)` with
+   * `extension Gauge { init(_ name: String) }` in another folder). `own`: those of the link's file still in question. It stays
+   * where the arguments settle on none, or the project declares the type's name in two files.
+   */
+  const chosenElsewhere = (link: SymbolLink, own: readonly Overload[], classLink = false): boolean => {
+    if (!ctx || movedToPart.has(link) || link.strategy === "value-flow" || !callsOf(link.targetFile) || !manifestFor(ctx.languageOf.get(link.targetFile) as Language)?.bindingLabels) return false;
+    const files = partFilesOf(link);
+    const caller = files.length > 0 ? analysisAt.get(link.sourceFile) : undefined;
+    if (!caller) return false;
+    const sites = sitesOfLink(link);
+    const added = files.filter((file) => partVisible(ctx, caller, file)).flatMap((file) => overloads.get(`${file}\u0000${link.targetSymbol}`)!)
+      .filter((o) => (!o.private || o.file === link.sourceFile) && !o.property);
+    const others = added.filter((o) => sites.some((x) => !refusesTypeArgument(o, x, added, link)));
+    if (others.length === 0) return false;
+    const owner = link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
+    const project = analysisAt.get(link.targetFile)?.projectId;
+    if ((ctx.classFiles.get(owner) ?? []).filter((f) => ctx.projectOf.get(f) === project && declarationIn(ctx, f, owner)).length > 1) return false;
+    // A line is what a choice names: each of another file stands on one no file has.
+    const choice = choose([...own, ...others.map((o, i) => ({ ...o, line: -1 - i, defined: { file: o.file, line: o.line } }))], link, classLink);
+    if (!choice || !("line" in choice) || choice.unconfirmed || choice.line >= 0) return false;
+    moveToPart(link, others[-1 - choice.line]!);
     return true;
+  };
+  /**
+   * Where labels bind and none of the overloads of a link's file takes the call, the one part of the type in another file
+   * whose own definitions every call's labels fit: the link moves onto it and they choose the body. Of several, the one
+   * overload the arguments choose.
+   */
+  const partElsewhere = (link: SymbolLink, labels: readonly FitCall[]): boolean => {
+    if (movedToPart.has(link)) return false;
+    const hits = partFilesOf(link).flatMap((file) => {
+      const fitting = overloads.get(`${file}\u0000${link.targetSymbol}`)!.filter((o) => labels.every((call) => overloadsLabelsFit([o], call).length > 0));
+      return fitting.length > 0 ? [{ file, line: fitting[0]!.line }] : [];
+    });
+    if (hits.length > 1) return chosenElsewhere(link, []);
+    if (hits.length === 1) moveToPart(link, hits[0]!);
+    return hits.length === 1;
   };
   /** Whether the class, over a library's, declares no initializer but ones handing on to another (`FunctionInfo.convenience`): it inherits the library's. */
   const inheritsLibraryInits = (cls: ClassInfo, owner: string): boolean =>
@@ -4781,6 +4816,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       // A lone definition kept only for its span (`within`) groups nothing for a call through a path (`gate.close`).
       if (!local && list.length < 2 && !list[0]!.strict && list[0]!.within) return;
+      if (!scoped && list[0]!.labelled && chosenElsewhere(link, list, ctorOfCalled)) {
+        touched.add(link);
+        return;
+      }
       // A call no definition's arity accepts: the name is another's (a library's). Where arity is checked
       // (`strictArity`) a lone definition counts too; elsewhere a group whose plugin states parameters does.
       if (list[0]!.strict || list.some((o) => o.stated)) {
