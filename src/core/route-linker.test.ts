@@ -989,6 +989,23 @@ describe("linkApiCallsToRoutes — a call whose base is unknown", () => {
     expect(links[0]).toMatchObject({ target: "Api/EmailController.cs", confidence: "INFERRED", matchedVia: "base-unresolved:suffix" });
   });
 
+  it("lets the unknown base hold an API version, which is no route parameter", () => {
+    const linked = (path: string) => linkApiCallsToRoutes([withBase("/${id}/fixtures")], [route("api/clubs.py", "GET", path, "fixtures")]);
+    expect(linked("/api/v2/clubs/{club_id}/fixtures")[0]).toMatchObject({ target: "api/clubs.py", confidence: "INFERRED", matchedVia: "base-unresolved:suffix" });
+    expect(linked("/api/v2/leagues/{league_id}/clubs/{club_id}/fixtures")).toEqual([]);
+  });
+
+  it("takes the code route whose path a spec states under a gateway's base", () => {
+    const code = route("api/clubs.py", "GET", "/api/v2/clubs/{club_id}/fixtures", "fixtures");
+    const spec = (path: string) => route("docs/league.yaml", "GET", path, "fixtures");
+    const linked = (...routes: Parameters<typeof linkApiCallsToRoutes>[1]) =>
+      linkApiCallsToRoutes([withBase("/${id}/fixtures")], routes, { isContract: (r) => r.filePath.startsWith("docs/") });
+    expect(linked(spec("/league/api/v2/clubs/{club_id}/fixtures"), code)).toMatchObject([{ target: "api/clubs.py", confidence: "INFERRED" }]);
+    // Another path of the spec, or a second code route, leaves the choice open.
+    expect(linked(spec("/league/api/v2/players/{player_id}/fixtures"), code)).toEqual([]);
+    expect(linked(route("api/gateway.py", "GET", "/league/api/v2/clubs/{club_id}/fixtures", "proxy"), code)).toEqual([]);
+  });
+
   it("refuses an ambiguous suffix, and one whose method is unknown or different", () => {
     const routes = [
       route("Api/EmailController.cs", "GET", "/x/Email/all", "a"),

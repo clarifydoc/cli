@@ -26,6 +26,8 @@ import { PythonDataSourceExtractor } from "./data-sources.js";
 import { PythonMutationExtractor } from "./data-mutations.js";
 import { PythonEntityExtractor } from "./entities.js";
 import { pythonRouteExtractor } from "./routes.js";
+import { flaskBlueprintPrefixes, flaskPlacedFunctions } from "./flask-blueprint-prefixes.js";
+import { flaskClassViews } from "./flask-class-views.js";
 import { djangoUrlconfResolver } from "./django/resolver.js";
 import { allauthLibraryAccess, drfLibraryWrites } from "./django/library-writes.js";
 import { fastapiInheritedGuards } from "./fastapi-guards.js";
@@ -177,7 +179,7 @@ export const pythonMeta: LanguagePluginMeta = {
   ...pythonManifest,
   knownPackages: pypiPackages,
   routes: pythonRouteExtractor,
-  routeResolvers: [djangoUrlconfResolver, drfLibraryWrites, allauthLibraryAccess, fastapiSettingsPrefix, fastapiInheritedGuards, grpcRegister],
+  routeResolvers: [djangoUrlconfResolver, drfLibraryWrites, allauthLibraryAccess, fastapiSettingsPrefix, fastapiInheritedGuards, flaskBlueprintPrefixes, flaskPlacedFunctions, flaskClassViews, grpcRegister],
   // A test's parameter is the fixture of that name (module, then conftest.py).
   dispatchResolvers: [new PytestFixtureResolver(), new AiosqlQueryResolver(), new DjangoTemplateUrlResolver(), new DjangoCommandResolver(), new DrfViewSetActionResolver(), new DrfSerializerResolver()],
   functionsClasses: new PythonExtractor(),

@@ -492,6 +492,16 @@ garage.add_url_rule("/parts", view_func=PartView.as_view("parts"))
     ]);
   });
 
+  it("mounts a blueprint registered by keyword as one registered by position", async () => {
+    const routes = await routesOf(`
+from .cars import bp as cars_endpoint
+def register(app):
+    app.register_blueprint(url_prefix="/cars", blueprint=cars_endpoint)
+    app.register_blueprint(cars_endpoint, url_prefix="/garage")
+`);
+    expect(sig(routes)).toEqual(["null /cars cars_endpoint mount", "null /garage cars_endpoint mount"]);
+  });
+
   it("reads FastAPI add_api_route and websocket registrations, a local handler giving its parameters", async () => {
     const routes = await routesOf(`
 from fastapi import APIRouter

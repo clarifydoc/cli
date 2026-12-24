@@ -7,6 +7,11 @@ import { namesCallerCheck } from "../shared/guard-words.js";
 import { applyRouteMeta, boundParam, inferredParam, type GuardAttr } from "../../shared/route-metadata.js";
 import { HTTP_METHODS } from "../../routes/base.js";
 import type { RouteExtractor } from "../../routes/base.js";
+import {
+  collapse, collectModuleStrings, firstPositionalArg, guardFromDecorator, joinPrefix, keywordArg, listedMethods,
+  literalKeywordArg, pathConverterTypes, rootIdentifier, stringArgs, stringKeyword, stringValue,
+} from "./route-arguments.js";
+import { FLASK_WIRING, FLASK_WIRING_GATE, collectFlaskWiring, type FlaskClassRoute } from "./flask-wiring.js";
 import { scanRequestAccess } from "./request-access.js";
 import { splitGeneric, unwrapNullable } from "./request-schema.js";
 import { DJANGO_GATE, collectDjangoFacts, collectDjangoTextFacts } from "./django/facts.js";
@@ -21,7 +26,7 @@ import { PY_ROUTER_CLASS, PY_ROUTER_CTOR, PY_VIEW_CLASS, type PyRouterClassFact,
  * per-route `dependencies=[Depends(…)]`, Flask/Django guard decorators, and
  * the parameter bindings FastAPI reads off the handler signature.
  */
-export function extractPythonRoutes(root: Node, routes: RouteInfo[], facts?: RouteFact[]): void {
+export function extractPythonRoutes(root: Node, routes: RouteInfo[], facts?: RouteFact[], views = collectFlaskWiring(root)?.views): void {
   const consts = collectModuleStrings(root);
   const routers = collectRouterDecls(root, consts);
   const receiverLines = new Map<string, number[]>();
@@ -29,49 +34,9 @@ export function extractPythonRoutes(root: Node, routes: RouteInfo[], facts?: Rou
   walkForPythonRoutes(root, routes, routers, receiverLines, owners);
   const localIncludes: LocalInclude[] = [];
   walkForRouterMounts(root, routes, routers, consts, receiverLines, localIncludes);
-  walkForRegistrationCalls(root, root, routes, routers, consts, receiverLines, owners);
+  walkForRegistrationCalls(root, root, routes, routers, consts, receiverLines, owners, views);
   applyLocalIncludes(routes, routers, owners, localIncludes);
   if (facts) collectGuardFacts(root, routers, receiverLines, facts);
-}
-
-/** Module-level `NAME = "literal"` — what a `prefix=prefix` keyword names. */
-function collectModuleStrings(root: Node): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const stmt of root.namedChildren) {
-    if (stmt.type !== "expression_statement") continue;
-    const assignment = stmt.namedChild(0);
-    if (assignment?.type !== "assignment") continue;
-    const left = assignment.childForFieldName("left");
-    const right = assignment.childForFieldName("right");
-    if (left?.type === "identifier" && right?.type === "string") out.set(left.text, stripQuotes(right.text));
-  }
-  return out;
-}
-
-/** A keyword argument's string value: a literal, or a module constant it names. Undefined when absent, null when unknowable. */
-function stringKeyword(args: Node, name: string, consts: ReadonlyMap<string, string>): string | null | undefined {
-  const value = keywordArg(args, name);
-  if (!value) return undefined;
-  if (value.type === "string") return stringValue(value.text, consts);
-  if (value.type === "identifier" && consts.has(value.text)) return consts.get(value.text)!;
-  return null;
-}
-
-/**
- * A string literal's value: `"/clubs"`, `r"/clubs"`, and an f-string over module
- * constants (`f"{base_prefix}/kits"`); null when an interpolation is not one.
- */
-function stringValue(text: string, consts: ReadonlyMap<string, string>): string | null {
-  const prefix = /^[rRbBuUfF]{0,2}/.exec(text)![0];
-  const body = stripQuotes(text.slice(prefix.length));
-  if (!/f/i.test(prefix)) return body;
-  let unknown = false;
-  const out = body.replace(/\{([^{}]*)\}/g, (_, name: string) => {
-    const v = consts.get(name.trim());
-    if (v === undefined) unknown = true;
-    return v ?? "";
-  });
-  return unknown ? null : out;
 }
 
 /**
@@ -132,7 +97,7 @@ function walkForRouterMounts(
     }
     if (leaf === "include_router" || leaf === "register_blueprint") {
       const args = node.childForFieldName("arguments");
-      const router = args ? firstPositionalArg(args) : null;
+      const router = args ? (firstPositionalArg(args) ?? (leaf === "register_blueprint" ? keywordArg(args, "blueprint") : null)) : null;
       // `auth.router` → "auth", the name the import index can resolve.
       const handler = router ? rootIdentifier(router) : null;
       const receiverNode = fn!.childForFieldName("object");
@@ -257,73 +222,6 @@ function pushLine(lines: Map<string, number[]>, key: string, line: number): void
   if (!list.includes(line)) list.push(line);
 }
 
-/** First non-keyword argument inside an `argument_list`. */
-function firstPositionalArg(args: Node): Node | null {
-  for (const child of args.namedChildren) {
-    if (child.type !== "keyword_argument" && child.type !== "comment") return child;
-  }
-  return null;
-}
-
-/** The `value` node of `name=…` in an argument list, or null. */
-function keywordArg(args: Node, name: string): Node | null {
-  for (const child of args.namedChildren) {
-    if (child.type !== "keyword_argument") continue;
-    if (child.childForFieldName("name")?.text !== name) continue;
-    return child.childForFieldName("value");
-  }
-  return null;
-}
-
-/** Value of `name="literal"` in an argument list, or null if absent/non-literal. */
-function literalKeywordArg(args: Node, name: string): string | null {
-  const value = keywordArg(args, name);
-  return value?.type === "string" ? stripQuotes(value.text) : null;
-}
-
-/** Root identifier of an attribute chain: `auth.router` → "auth"; `x` → "x". */
-function rootIdentifier(node: Node): string | null {
-  let current: Node | null = node;
-  while (current && current.type === "attribute") current = current.childForFieldName("object");
-  return current?.type === "identifier" ? current.text : null;
-}
-
-/** Leaf name of a decorator's callee: `@auth.login_required` → login_required, `@jwt_required()` → jwt_required. */
-function decoratorName(dec: Node): string | null {
-  let target = dec.namedChild(0);
-  if (target?.type === "call") target = target.childForFieldName("function");
-  if (target?.type === "attribute") return target.childForFieldName("attribute")?.text ?? null;
-  return target?.type === "identifier" ? target.text : null;
-}
-
-/**
- * String literals in an argument list or a list/tuple value, one level deep:
- * `roles_required("admin", "editor")` → both; `methods=["GET", "POST"]` → both.
- */
-function stringArgs(node: Node | null): string[] {
-  const out: string[] = [];
-  if (!node) return out;
-  if (node.type === "string") return [stripQuotes(node.text)];
-  for (const child of node.namedChildren) {
-    if (child.type === "string") out.push(stripQuotes(child.text));
-    else if (child.type === "list" || child.type === "tuple") {
-      for (const item of child.namedChildren) if (item.type === "string") out.push(stripQuotes(item.text));
-    }
-  }
-  return out;
-}
-
-/** Identifiers in a list/tuple argument: `permission_classes([IsAuthenticated, IsAdmin])`. */
-function identifierArgs(args: Node | null): string[] {
-  const out: string[] = [];
-  for (const child of args?.namedChildren ?? []) {
-    const items = child.type === "list" || child.type === "tuple" ? child.namedChildren : [child];
-    for (const item of items) if (item.type === "identifier" || item.type === "attribute") out.push(item.text);
-  }
-  return out;
-}
-
-const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 
 // ─── Router declarations: `router = APIRouter(prefix=…, dependencies=[…])` ──
 
@@ -467,41 +365,12 @@ function dependencyGuard(call: Node): GuardAttr | null {
   };
 }
 
-// ─── Guard decorators: Flask-Login, Flask-JWT-Extended, Flask-Security, DRF ──
-
-/**
- * A decorator that guards the view. Flask has no single convention, but the
- * extensions converge on `*_required` (`login_required`, `jwt_required()`,
- * `roles_required("admin")`, `permission_required("edit")`, `admin_required`)
- * and Django REST on `permission_classes([...])` / `authentication_classes([...])`.
- * Role decorators fill `roles`, class lists and permission strings `policies`,
- * JWT/authentication classes `schemes`; a bare `*_required` is a policy named
- * after itself.
- */
-function guardFromDecorator(dec: Node): GuardAttr | null {
-  const name = decoratorName(dec);
-  if (!name) return null;
-  const callee = dec.namedChild(0);
-  const args = callee?.type === "call" ? callee.childForFieldName("arguments") : null;
-  const text = collapse(dec.text.replace(/^@/, ""));
-  const guard = (fields: Partial<GuardAttr>): GuardAttr => ({ text, policies: [], roles: [], schemes: [], ...fields });
-
-  if (/^jwt_(?:refresh_token_)?required$|^verify_jwt_in_request$/.test(name)) return guard({ schemes: ["jwt"] });
-  if (name === "authentication_classes") return guard({ schemes: identifierArgs(args) });
-  if (name === "permission_classes") return guard({ policies: identifierArgs(args) });
-  if (/^roles?_(?:required|accepted)$|^requires?_roles?$/.test(name)) return guard({ roles: stringArgs(args) });
-  if (/^permissions?_required$|^requires?_permissions?$/.test(name)) {
-    const perms = stringArgs(args);
-    return guard({ policies: perms.length > 0 ? perms : [name] });
-  }
-  if (/_required$|^requires?_/.test(name)) return guard({ policies: [name] });
-  return null;
-}
-
 // ─── Routes ───────────────────────────────────────────────────────────────
 
 interface RouteDecorator {
   receiver: string | null;
+  /** `route(…)` / `api_route(…)`: the decorator names no verb itself. */
+  anyVerb: boolean;
   methods: string[];
   path: string;
   /** The path when it names module values (`CLUBS_URL + "/<id>"`), as a `${…}` template. */
@@ -540,8 +409,8 @@ function routeDecorator(dec: Node): RouteDecorator | null {
     // A WebSocket endpoint is opened by a GET carrying the upgrade.
     methods = ["GET"];
   } else if (verb === "route" || verb === "api_route") {
-    const listed = args ? stringArgs(keywordArg(args, "methods")) : [];
-    methods = listed.length > 0 ? listed.map((m) => m.toUpperCase()) : ["GET"];
+    const listed = listedMethods(args);
+    methods = listed.length > 0 ? listed : ["GET"];
   } else {
     return null;
   }
@@ -565,6 +434,7 @@ function routeDecorator(dec: Node): RouteDecorator | null {
   const statusCode = code ? (/^\d{3}$/.test(code.text) ? Number(code.text) : Number(/HTTP_(\d{3})_/.exec(code.text)?.[1] ?? NaN)) : NaN;
   return {
     receiver,
+    anyVerb: verb === "route" || verb === "api_route",
     methods,
     path,
     pathTemplate,
@@ -574,7 +444,7 @@ function routeDecorator(dec: Node): RouteDecorator | null {
     statusCode: Number.isFinite(statusCode) ? statusCode : null,
     endpoint: (args ? stringKeyword(args, "endpoint", new Map()) : null) ?? null,
     azureRoute: args ? literalKeywordArg(args, "route") : null,
-    methodsListed: !!args && stringArgs(keywordArg(args, "methods")).length > 0,
+    methodsListed: listedMethods(args).length > 0,
     authLevel: args ? keywordArg(args, "auth_level")?.text.replace(/^.*\./, "") ?? null : null,
   };
 }
@@ -608,6 +478,7 @@ function walkForRegistrationCalls(
   consts: ReadonlyMap<string, string>,
   receiverLines: Map<string, number[]>,
   owners: Map<RouteInfo, string>,
+  classViews: ReadonlyMap<number, FlaskClassRoute> | undefined,
 ): void {
   if (node.type === "call") {
     const fn = node.childForFieldName("function");
@@ -619,20 +490,21 @@ function walkForRegistrationCalls(
       const path = pathNode?.type === "string" ? stringValue(pathNode.text, consts) : null;
       // `add_url_rule(rule, endpoint, view_func)`; the others take `(path, endpoint)`.
       const viewNode = keywordArg(args, leaf === "add_url_rule" ? "view_func" : "endpoint") ?? positional[leaf === "add_url_rule" ? 2 : 1] ?? null;
-      const handlerNode = viewNode?.type === "call" && viewNode.childForFieldName("function")?.text.endsWith(".as_view") ? viewNode.childForFieldName("function")!.childForFieldName("object") : viewNode;
-      const handler = handlerNode && (handlerNode.type === "identifier" || handlerNode.type === "attribute") ? handlerNode.text : null;
+      // A class view (`Clubs.as_view("clubs")`): `flask-class-views` reads its verbs off the class this row names.
+      const classView = classViews?.get(node.id);
+      const handler = classView ? classView.cls : viewNode && (viewNode.type === "identifier" || viewNode.type === "attribute") ? viewNode.text : null;
       if (path !== null && handler) {
         const receiverNode = fn!.childForFieldName("object");
         const router = receiverNode?.type === "identifier" ? routers.get(receiverNode.text) : undefined;
         if (receiverNode?.type === "identifier") pushLine(receiverLines, receiverNode.text, node.startPosition.row + 1);
-        const listed = stringArgs(keywordArg(args, "methods")).map((m) => m.toUpperCase());
+        const listed = listedMethods(args);
         const methods = leaf.includes("websocket") ? ["GET"] : listed.length > 0 ? listed : ["GET"];
         const fullPath = joinPrefix(router?.prefix ?? "", path);
-        const def = handlerNode!.type === "identifier" ? functionDefinition(root, handlerNode!.text) : null;
+        const def = !classView && viewNode!.type === "identifier" ? functionDefinition(root, viewNode!.text) : null;
         const signature = def ? signatureParams(def, fullPath) : { params: [], guards: [], dependencies: [] };
         const params = def ? [...signature.params, ...bodyAccessParams(def, fullPath, signature.params)] : [];
         const deps = keywordArg(args, "dependencies");
-        const endpoint = leaf === "add_url_rule" ? (stringKeyword(args, "endpoint", consts) ?? (positional[1]?.type === "string" ? stripQuotes(positional[1].text) : null)) : null;
+        const endpoint = classView?.endpoint ?? (leaf === "add_url_rule" ? (stringKeyword(args, "endpoint", consts) ?? (positional[1]?.type === "string" ? stripQuotes(positional[1].text) : null)) : null);
         for (const method of methods) {
           const route: RouteInfo = {
             path: fullPath,
@@ -655,7 +527,7 @@ function walkForRegistrationCalls(
       }
     }
   }
-  for (const child of node.namedChildren) walkForRegistrationCalls(root, child, routes, routers, consts, receiverLines, owners);
+  for (const child of node.namedChildren) walkForRegistrationCalls(root, child, routes, routers, consts, receiverLines, owners, classViews);
 }
 
 /** The module-level `def name(…)` of this file (decorated or not). */
@@ -665,12 +537,6 @@ function functionDefinition(root: Node, name: string): Node | null {
     if (def?.type === "function_definition" && def.childForFieldName("name")?.text === name) return def;
   }
   return null;
-}
-
-function joinPrefix(prefix: string, path: string): string {
-  if (!prefix) return path;
-  if (prefix.endsWith("/") && path.startsWith("/")) return prefix + path.slice(1);
-  return prefix + path;
 }
 
 /** The named function `node` sits in; null at module level. */
@@ -685,26 +551,31 @@ function enclosingFunctionName(node: Node): string | null {
 
 function walkForPythonRoutes(node: Node, routes: RouteInfo[], routers: Map<string, RouterDecl>, receiverLines: Map<string, number[]>, owners: Map<RouteInfo, string>): void {
   if (node.type === "decorated_definition") {
-    const routeDecs: RouteDecorator[] = [];
+    const routeDecs: Array<RouteDecorator & { line: number }> = [];
     const guards: GuardAttr[] = [];
     let fnDef: Node | null = null;
+    let className: string | null = null;
     let functionName: string | null = null;
     for (const child of node.children) {
       if (child.type === "decorator") {
         functionName ??= azureFunctionName(child);
         const rd = routeDecorator(child);
-        if (rd) routeDecs.push(rd);
+        if (rd) routeDecs.push({ ...rd, line: child.startPosition.row + 1 });
         else {
           const g = guardFromDecorator(child);
           if (g) guards.push(g);
         }
       } else if (child.type === "function_definition") {
         fnDef = child;
+      } else if (child.type === "class_definition") {
+        className = child.childForFieldName("name")?.text ?? null;
       }
     }
     if (routeDecs.length > 0) {
       const handler = fnDef?.childForFieldName("name")?.text ?? null;
       for (const rd of routeDecs) {
+        // A class under `route(…)` serves its verb methods: one row at the decorator, which `flask-class-views` reads the class for.
+        const servedClass = rd.anyVerb ? className : null;
         const router = rd.receiver ? routers.get(rd.receiver) : undefined;
         if (rd.receiver) pushLine(receiverLines, rd.receiver, node.startPosition.row + 1);
         // Azure Functions: `route=` (else the function's name), any method unless `methods=` lists them.
@@ -729,10 +600,10 @@ function walkForPythonRoutes(node: Node, routes: RouteInfo[], routers: Map<strin
             ...(rd.pathTemplate && !azure ? { pathTemplate: joinPrefix(router?.prefix ?? "", rd.pathTemplate) } : {}),
             httpMethod: method,
             kind: "api",
-            handler,
+            handler: servedClass ?? handler,
             calls: signature.dependencies.map((c) => ({ ...c })),
             middleware: [],
-            line: node.startPosition.row + 1,
+            line: servedClass ? rd.line : node.startPosition.row + 1,
             ...(responses ? { responses } : {}),
             // The name `url_for` builds its URL from, where the router is declared here.
             ...(router && (rd.endpoint ?? handler) ? { name: router.endpointPrefix + (rd.endpoint ?? handler) } : {}),
@@ -953,13 +824,6 @@ function signatureParams(fnDef: Node, path: string): { params: RouteParamInfo[];
   return { params, guards, dependencies };
 }
 
-/** Flask converters: `/x/<int:id>` → id: int. */
-function pathConverterTypes(path: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const m of path.matchAll(/<([\w.]+)(?:\([^)]*\))?:([A-Za-z_]\w*)>/g)) out.set(m[2]!, m[1]!);
-  return out;
-}
-
 /** What the body reads off `request` (Flask/Django), as inferred params not already in the signature. */
 function bodyAccessParams(fnDef: Node | null, path: string, declared: readonly RouteParamInfo[]): RouteParamInfo[] {
   const body = fnDef?.childForFieldName("body");
@@ -980,7 +844,10 @@ export const pythonRouteExtractor: RouteExtractor = {
   languages: ["python"],
   extractRoutes(tree, sourceText, _filePath, facts) {
     const routes: RouteInfo[] = [];
-    extractPythonRoutes(tree.rootNode, routes, facts && /Router|Depends|Security/.test(sourceText) ? facts : undefined);
+    // Flask's blueprints, namespaces and class views are joined across files by `flask-class-views`.
+    const flask = FLASK_WIRING_GATE.test(sourceText) ? collectFlaskWiring(tree.rootNode) : null;
+    if (flask) facts?.push({ kind: FLASK_WIRING, line: 1, data: flask.wiring });
+    extractPythonRoutes(tree.rootNode, routes, facts && /Router|Depends|Security/.test(sourceText) ? facts : undefined, flask?.views ?? new Map());
     // Code-first GraphQL (Strawberry, Graphene): the root fields a schema class serves.
     if (PY_GRAPHQL_GATE.test(sourceText)) extractPythonGraphqlRoutes(tree.rootNode, routes);
     if (facts) facts.push(...thriftHandlerFacts(sourceText, "python"));
