@@ -32,6 +32,9 @@ export function blankSpecFor(language: string | undefined): LanguageRegexControl
   } as unknown as LanguageRegexControlFlowSpec;
 }
 
+/** Whether the language reaches a member by `->` (`LanguagePluginManifest.arrowReachesMember`). */
+export const reachesByArrow = (language: string | undefined): boolean => !!language && !!manifestFor(language as never)?.arrowReachesMember;
+
 const DEFAULT_BLANK = {} as LanguageRegexControlFlowSpec;
 
 export interface CallSite {
@@ -53,7 +56,7 @@ export interface CallSite {
   block: boolean;
   /** The call as written up to its name, receiver chain included, strings blanked (`repo.find(id).load`); undefined where the receiver is not read. */
   written(): string | undefined;
-  /** What stands between its brackets, strings blanked. */
+  /** What stands between its brackets, strings blanked; of a generated argument only its start (`LONGEST_CHAIN`). */
   handed(): string;
   /** The text right after its closing parenthesis, a line's worth. */
   after(): string;
@@ -64,11 +67,12 @@ const IDENT = /[\w$]/;
 /** Characters a receiver chain may hold to be read back as written: a longer one is generated, and comparing them all is not worth its time. */
 export const LONGEST_CHAIN = 4000;
 
-/** What joins a call to its receiver: `.`, `?.`, `!.`, `!!.`, `::`, `->`, `?->`. */
-const JOINT = /(?:(?:\?|!!?)?\.|\??->|::)$/;
-
-/** Text before a chain that a receiver no name begins ends (`Box<Club>().goals`, `...clubs` is a spread). */
-const UNREAD_RECEIVER = /(?:(?<!\.\.)\.|->|::)\s*$/;
+/**
+ * What joins a call to its receiver, `->` only where the language reaches a member by it (`arrowReachesMember`), and the text
+ * before a chain that a receiver no name begins ends (`Box<Club>().goals`; `...clubs` is a spread).
+ */
+const JOINTS = { joint: /(?:(?:\?|!!?)?\.|::)$/, unread: /(?:(?<!\.\.)\.|::)\s*$/ };
+const ARROW_JOINTS = { joint: /(?:(?:\?|!!?)?\.|\??->|::)$/, unread: /(?:(?<!\.\.)\.|->|::)\s*$/ };
 
 /** What a member of an object literal is written after. A statement after another (`load(id) { … }` on a line of its own) is a call. */
 const MEMBER_HEAD = /[{,]\s*(?:async\s+)?$/;
@@ -80,12 +84,12 @@ const BLOCK_NEXT = /^[ \t]*(?::[^\n{}();]*)?\{/;
 const NEXT = 200;
 
 /** The start of the receiver chain a call at `start` ends: `repo.find().load` → where `repo` begins. */
-function chainStart(t: string, start: number): number {
+function chainStart(t: string, start: number, joints: RegExp): number {
   let i = start;
   for (;;) {
     let j = i;
     while (j > 0 && /\s/.test(t[j - 1]!)) j--;
-    const joint = JOINT.exec(t.slice(Math.max(0, j - 3), j));
+    const joint = joints.exec(t.slice(Math.max(0, j - 3), j));
     if (!joint) return i;
     j -= joint[0].length;
     while (j > 0 && /\s/.test(t[j - 1]!)) j--;
@@ -109,8 +113,9 @@ function chainStart(t: string, start: number): number {
   }
 }
 
-/** The call sites of lines `from`..`to` (1-based) of a file, in the order they finish. */
-export function callSitesIn(lines: readonly string[], from: number, to: number, spec: LanguageRegexControlFlowSpec = DEFAULT_BLANK): CallSite[] {
+/** The call sites of lines `from`..`to` (1-based) of a file, in the order they finish; `arrows`: `->` reaches a member (`arrowReachesMember`). */
+export function callSitesIn(lines: readonly string[], from: number, to: number, spec: LanguageRegexControlFlowSpec = DEFAULT_BLANK, arrows = false): CallSite[] {
+  const { joint, unread: unreadReceiver } = arrows ? ARROW_JOINTS : JOINTS;
   const slice = lines.slice(Math.max(0, from - 1), to);
   const text = blankNonCode(slice.join("\n"), spec);
   const starts: number[] = [];
@@ -145,9 +150,9 @@ export function callSitesIn(lines: readonly string[], from: number, to: number, 
     const begin = where(m.index);
     const finish = where(close);
     // Awaited: the chain this call ends is introduced by `await` and nothing follows it in the chain.
-    const chain = chainStart(text, m.index);
+    const chain = chainStart(text, m.index, joint);
     const end = m.index + m[1]!.length;
-    const unread = UNREAD_RECEIVER.exec(text.slice(Math.max(0, chain - 80), chain));
+    const unread = unreadReceiver.exec(text.slice(Math.max(0, chain - 80), chain));
     const written = () => (unread || end - chain > LONGEST_CHAIN ? undefined : text.slice(chain, end));
     // An unread receiver starts somewhere before the joint: where it ends says at least whether it is on another line.
     const start = where(unread ? Math.max(0, chain - unread[0].length - 1) : chain);
@@ -159,7 +164,7 @@ export function callSitesIn(lines: readonly string[], from: number, to: number, 
     const next = () => text.slice(close + 1, close + 1 + NEXT);
     const block = chain === m.index && BLOCK_NEXT.test(next());
     const beforeBlock = block && MEMBER_HEAD.test(text.slice(Math.max(0, chain - 80), chain));
-    sites.push({ name: m[1]!, line: begin.line, column: begin.column, startLine: start.line, startColumn: start.column, beforeBlock, block, endLine: finish.line, endColumn: finish.column, awaited, written, handed: () => text.slice(open + 1, close), after: next, key: close });
+    sites.push({ name: m[1]!, line: begin.line, column: begin.column, startLine: start.line, startColumn: start.column, beforeBlock, block, endLine: finish.line, endColumn: finish.column, awaited, written, handed: () => text.slice(open + 1, Math.min(close, open + 1 + LONGEST_CHAIN)), after: next, key: close });
   }
   return sites.sort((a, b) => a.key - b.key).map(({ key: _key, ...site }) => site);
 }

@@ -4,7 +4,7 @@ import type { Cfg } from "../types/control-flow.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import type { LanguageRegexControlFlowSpec } from "../types/language-plugin.js";
 import { recordedBodies, type RecordedBody } from "./sequence-calls.js";
-import { blankSpecFor } from "./sequence-order.js";
+import { blankSpecFor, reachesByArrow } from "./sequence-order.js";
 import { controlFlowForFile } from "./control-flow-file.js";
 
 /**
@@ -100,6 +100,8 @@ export interface FileSource {
   functions: Map<string, { line: number; endLine: number }>;
   /** The language's comment and string syntax, for reading call sites. */
   blank?: LanguageRegexControlFlowSpec;
+  /** The language reaches a member by `->`, for reading a call's receiver. */
+  arrows?: boolean;
   /** The calls the analysis recorded in each function: which call site is a call of its own (`callsInRunOrder`). */
   bodies?: readonly RecordedBody[];
 }
@@ -120,7 +122,7 @@ export async function sequenceReading(projectRoot: string, files: Iterable<strin
       const analysis = await analysisOf?.(file);
       const bodies = analysis ? recordedBodies(analysis) : undefined;
       const functions = new Map([...recordedSpans(bodies ?? []), ...result.available.map((f) => [f.functionName, { line: f.line, endLine: f.endLine }] as const)]);
-      sources.set(file, { lines: text.split(/\r?\n/), functions, blank: blankSpecFor(result.language), ...(bodies ? { bodies } : {}) });
+      sources.set(file, { lines: text.split(/\r?\n/), functions, blank: blankSpecFor(result.language), arrows: reachesByArrow(result.language), ...(bodies ? { bodies } : {}) });
     } catch {
       // No graph for this file: its messages are drawn unframed.
     }

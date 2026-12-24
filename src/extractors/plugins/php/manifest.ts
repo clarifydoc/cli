@@ -16,6 +16,7 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  */
 export const phpManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
+  arrowReachesMember: true,
   migrationFiles: phpMigrationFiles,
   testCommand: phpTestCommand,
   projectCommands: phpProjectCommands,

@@ -46,6 +46,12 @@ describe("callSitesIn", () => {
     expect(names("puts(1) # audit()", "ruby")).toEqual(["puts"]);
   });
 
+  it("an arrow reaches a member only where the language writes one so", () => {
+    const written = (text: string, arrow: boolean) => callSitesIn([text], 1, 1, undefined, arrow).map((s) => s.written()?.trim());
+    expect(written("$this->keeper?->goals(1);", true)).toEqual(["$this->keeper?->goals"]);
+    expect(written("map(k -> k.goals(1), k->k.goals(2), n -> goals(3), (a, b) -> (a).goals(4));", false)).toEqual(["k.goals", "k.goals", "goals", "(a).goals", "map"]);
+  });
+
   it("marks only the call an await introduces", () => {
     const awaited = (text: string) => callSitesIn([text], 1, 1).filter((s) => s.awaited).map((s) => s.name);
     expect(awaited("await audit();")).toEqual(["audit"]);
