@@ -313,10 +313,10 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
   const freeOperatorCount = new Map<string, number>();
   const stack: Array<{ node: ParseTree; owner: PatternCallName[] | null }> = [{ node: root, owner: null }];
   const found: Found[] = [];
-  const own = (name: { text: string; line: number; specializedOn?: string[] }, ctx: ParserRuleContext, from: number): PatternCallName[] => {
+  const own = (name: DeclaredName, ctx: ParserRuleContext, from: number): PatternCallName[] => {
     const calls: PatternCallName[] = [];
     const endLine = ctx.stop?.line ?? name.line;
-    found.push({ span: { name: name.text, line: name.line, endLine, ...(name.specializedOn ? { specializedOn: name.specializedOn } : {}) }, calls, from, to: endLine });
+    found.push({ span: { name: name.text, line: name.line, endLine, ...(name.specializedOn ? { specializedOn: name.specializedOn } : {}), ...(name.specializedIn ? { specializedIn: name.specializedIn } : {}) }, calls, from, to: endLine });
     return calls;
   };
   while (stack.length > 0) {
@@ -1216,8 +1216,16 @@ function declaredIdentifier(declarator: DeclaratorContext): Token | null {
   return null;
 }
 
+/** What a declarator declares: its name and, for an explicit specialization, its template arguments and the path its name is written through. */
+interface DeclaredName {
+  text: string;
+  line: number;
+  specializedOn?: string[];
+  specializedIn?: string;
+}
+
 /** The name a declarator declares, as the patterns name a definition: its last name, `~Club`, `operator==`. */
-function declaredName(declarator: DeclaratorContext | null, text: string): { text: string; line: number; specializedOn?: string[] } | null {
+function declaredName(declarator: DeclaratorContext | null, text: string): DeclaredName | null {
   // `auto kick() -> bool` declares through the trailing-return form, with no pointer declarator.
   let direct: NoPointerDeclaratorContext | null = declarator?.pointerDeclarator()?.noPointerDeclarator() ?? declarator?.noPointerDeclarator() ?? null;
   while (direct) {
@@ -1225,7 +1233,9 @@ function declaredName(declarator: DeclaratorContext | null, text: string): { tex
     if (id) {
       const unqualified = id.unqualifiedId() ?? id.qualifiedId()?.unqualifiedId();
       const specializedOn = unqualified ? templateArgsOf(unqualified, text) : undefined;
-      return unqualified ? { text: unqualifiedName(unqualified, text), line: unqualified.start!.line, ...(specializedOn ? { specializedOn } : {}) } : null;
+      const scope = specializedOn ? id.qualifiedId()?.nestedNameSpecifier() : undefined;
+      const specializedIn = scope ? scopeNames(scope).map((t) => t.text).join("::") : "";
+      return unqualified ? { text: unqualifiedName(unqualified, text), line: unqualified.start!.line, ...(specializedOn ? { specializedOn } : {}), ...(specializedIn ? { specializedIn } : {}) } : null;
     }
     direct = direct.noPointerDeclarator() ?? direct.pointerDeclarator()?.noPointerDeclarator() ?? null;
   }
@@ -1267,12 +1277,12 @@ function idSteps(id: IdExpressionContext): CalleeStep[] {
   return [qualified && step.kind === "id" ? { ...step, scoped: true } : step];
 }
 
-/** The last name before a nested-name-specifier's closing `::`: `Club` of `league::Club::`. */
-function previousName(scope: ParserRuleContext): Token | null {
-  let last: Token | null = null;
+/** The names of a nested-name-specifier, in order: `league` and `Club` of `league::Club<int>::`. */
+function scopeNames(scope: ParserRuleContext): Token[] {
+  const names: Token[] = [];
   const visit = (node: ParseTree): void => {
     if (node instanceof TerminalNode) {
-      if (node.symbol.type === CPP14Lexer.Identifier) last = node.symbol;
+      if (node.symbol.type === CPP14Lexer.Identifier) names.push(node.symbol);
       return;
     }
     // A template's arguments are not its name: `Box<Club>::` is `Box`.
@@ -1280,8 +1290,11 @@ function previousName(scope: ParserRuleContext): Token | null {
     for (const child of (node as ParserRuleContext).children) visit(child);
   };
   visit(scope);
-  return last;
+  return names;
 }
+
+/** The last name before a nested-name-specifier's closing `::`: `Club` of `league::Club::`. */
+const previousName = (scope: ParserRuleContext): Token | null => scopeNames(scope).at(-1) ?? null;
 
 /** The calls a postfix chain makes: each `(…)` calls what comes before it, named by the patterns first. */
 function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[], text: string, stream: readonly Token[], objects?: ReadonlyMap<string, string>, scope?: Scope): void {
@@ -1677,16 +1690,44 @@ function tokenKind(tokens: readonly Token[], deref?: (name: string) => string | 
 
 /**
  * `{"a", b, "c"}` is a braced list (`{}`: its type is what the parameter it initializes says, so no template parameter deduces from
- * it) when its first brace closes at the last token; any other expression is `convertedKind`'s.
+ * it) when its first brace closes at the last token; `a >= b` is `~boolean`, which the parameter `bool` alone takes exactly
+ * (`~key`, `convertedKind`): an operator of a class may return another type; any other expression is `convertedKind`'s.
  */
 function bracedListOrConverted(body: readonly Token[]): string {
-  if (body[0]!.type !== CPP14Lexer.LeftBrace || body[body.length - 1]!.type !== CPP14Lexer.RightBrace) return convertedKind(body);
+  if (body[0]!.type !== CPP14Lexer.LeftBrace || body[body.length - 1]!.type !== CPP14Lexer.RightBrace) return isCondition(body) ? "~boolean" : convertedKind(body);
   let depth = 0;
   for (let i = 0; i < body.length; i++) {
     if (body[i]!.type === CPP14Lexer.LeftBrace) depth++;
     else if (body[i]!.type === CPP14Lexer.RightBrace && --depth === 0) return i === body.length - 1 ? "{}" : "?";
   }
   return "?";
+}
+
+/** The operators whose result is a `bool`; the ones beside which a comparison is only an operand; and the ones beside which either is. */
+const LOGICAL: ReadonlySet<number> = new Set([CPP14Lexer.AndAnd, CPP14Lexer.OrOr]);
+const COMPARING: ReadonlySet<number> = new Set([CPP14Lexer.Equal, CPP14Lexer.NotEqual, CPP14Lexer.LessEqual, CPP14Lexer.GreaterEqual]);
+const BITWISE: ReadonlySet<number> = new Set([CPP14Lexer.And, CPP14Lexer.Or, CPP14Lexer.Caret]);
+const LOOSEST: ReadonlySet<number> = new Set([
+  CPP14Lexer.Question, CPP14Lexer.Assign, CPP14Lexer.PlusAssign, CPP14Lexer.MinusAssign, CPP14Lexer.StarAssign, CPP14Lexer.DivAssign, CPP14Lexer.ModAssign,
+  CPP14Lexer.XorAssign, CPP14Lexer.AndAssign, CPP14Lexer.OrAssign, CPP14Lexer.LeftShiftAssign, CPP14Lexer.RightShiftAssign,
+]);
+
+/** Whether an expression is a comparison or a logical one, by its operators outside every bracket: `a >= b`, `a && b`; not `<` and `>`, which may hold template arguments, nor `a == b ? c : d` or `a & b == c`. */
+function isCondition(body: readonly Token[]): boolean {
+  let depth = 0;
+  let logical = false;
+  let comparing = false;
+  let bitwise = false;
+  for (const { type } of body) {
+    if (type === CPP14Lexer.LeftParen || type === CPP14Lexer.LeftBracket || type === CPP14Lexer.LeftBrace) depth++;
+    else if (type === CPP14Lexer.RightParen || type === CPP14Lexer.RightBracket || type === CPP14Lexer.RightBrace) depth--;
+    else if (depth > 0) continue;
+    else if (LOOSEST.has(type)) return false;
+    else if (LOGICAL.has(type)) logical = true;
+    else if (COMPARING.has(type)) comparing = true;
+    else if (BITWISE.has(type)) bitwise = true;
+  }
+  return logical || (comparing && !bitwise);
 }
 
 /**

@@ -453,7 +453,7 @@ int two(int x) {
   })).toEqual(["pitch.cpp:6 -> pitch.cpp:2", "pitch.cpp:9 -> pitch.cpp:4"]);
 });
 
-it("is not certain of a namespace's function in a class that declares a member of the name", () => {
+it("takes the member, not a namespace's function, in a class that declares the name", () => {
   const links = linksOf("antlr", {
     "gear.cpp": `namespace garage {
 struct Car {
@@ -467,7 +467,7 @@ int shift(int gear) { return 0; }
 }
 `,
   });
-  expect(links.filter((l) => !l.endsWith(" ?"))).toEqual([]);
+  expect(links).toEqual(["gear.cpp:4 -> gear.cpp:3"]);
 });
 
 describe.each(both)("what a bare C++ call can see beside the nearest namespace (%s)", (reader) => {

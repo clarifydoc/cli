@@ -2059,6 +2059,8 @@ export interface CallInfo {
    * a type (an application `Referee(…)`, a Java `this` / `Outer.this`), typed
    * through the project's hierarchy;
    * `0` for a number whose width the expression does not state (`a * 2`);
+   * `~key` for a type known by its spelling alone (C++ `static_cast<uint64_t>(v)`, `a >= b` as `~boolean`): the parameter of
+   * that key takes it exactly, any other stays unknown;
    * `Player as Keeper` for a variable declared a `Player` where a type test says it is a `Keeper` too (Kotlin);
    * `->N` for a lambda of N parameters (`->`
    * when the count is open), `:void` when its body returns no value, `:value`
@@ -2422,6 +2424,11 @@ export interface FunctionInfo {
    * or a `watch` callback. A call inside it runs when a value changes or is read, never on a person's action.
    */
   reactiveGetter?: "computed" | "watch";
+  /**
+   * A function written in the braces of a class that only befriends it (C++ `friend void swap(Club& a, Club& b) {…}`): listed with
+   * the class's methods, but no member of it. A bare name reaches it through its arguments, inside the class and outside.
+   */
+  friend?: true;
   /** A `static` method of its class: `this` inside it is the class, not an instance. Set by the JS/TS plugin; omitted otherwise. */
   isStatic?: true;
   /**
@@ -2444,6 +2451,12 @@ export interface FunctionInfo {
    * `["std::string"]`), as written: a call writing the same arguments (`CallInfo.templateArgs`) reaches it.
    */
   specializedOn?: string[];
+  /**
+   * The path an explicit specialization's name is written through (`template <> int league::Garage::park<int>(int)` →
+   * `league::Garage`), its template arguments left off: the class whose member template it specializes, or a namespace.
+   * Omitted for a specialization written bare.
+   */
+  specializedIn?: string;
   /**
    * A template parameter of the function no function parameter's type mentions and no default covers
    * (`template <auto Fn, class... A> auto bind(A&&... a)`, a C# `Fail<T>(Exception error)`): a call writing no template arguments
@@ -3096,6 +3109,18 @@ export interface ClassInfo {
    * (`Instantiate<T>::type`). The class may hold members no base the linker reads declares. Omitted otherwise.
    */
   opaqueBase?: true;
+  /**
+   * The bases of `extends` / `implements`, by the name those hold, whose members a bare name in the class does not reach: their
+   * template arguments name a parameter of the class's own template (C++ `template <class T> struct Car : Base<T>`), so only
+   * `this->shift()` or `Base<T>::shift()` names one. A class derived from `Car<int>` reaches them. Omitted when there is none.
+   */
+  dependentBases?: string[];
+  /**
+   * The path a base of `extends` / `implements` is written through (C++ `struct Lorry : vendor::Rig` → `Rig`:
+   * `vendor::Rig`), by the name those hold, so a namesake of another namespace is told from the base. Unlike
+   * `supertypePaths` it resolves no base. A base written bare, or one name written through two paths, is left out.
+   */
+  basePaths?: Record<string, string>;
   /**
    * The types a deleted one-argument constructor of the class takes by rvalue reference, as written without the
    * reference (C++ `Tolerant(std::string&& s) = delete;` → `std::string`): a temporary of such a type does not build the

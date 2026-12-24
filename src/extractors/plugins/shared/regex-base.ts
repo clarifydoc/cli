@@ -858,6 +858,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     stateVisibility(fn, pattern?.visibility, line);
     if (span.isConstructor) fn.isConstructor = true;
     if (span.specializedOn) fn.specializedOn = span.specializedOn;
+    if (span.specializedIn) fn.specializedIn = span.specializedIn;
     if (span.objectBinding) fn.objectBinding = span.objectBinding;
     if (span.noConversion) fn.noConversion = true;
     if (span.testCase) fn.testCase = span.testCase;

@@ -109,6 +109,9 @@ export const cppManifest: LanguagePluginManifest = {
   // call may be another class's member. Inside a method a bare call is otherwise the caller's own class's member, then
   // its bases', never another class's of the same file.
   bareCallsHideReceivers: true,
+  // `shift(3)` in a member function of a class declaring `shift`: the member, whatever free function of the name the file has.
+  bareMembersHideFunctions: true,
+  constructorsBearClassName: true,
   frameworkRules: cppFrameworkRules,
   activationFiles: ["CMakeLists.txt", "conanfile.txt", "vcpkg.json"],
   readingVariant: cppReadingVariant,

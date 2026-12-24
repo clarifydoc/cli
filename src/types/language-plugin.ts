@@ -2655,11 +2655,20 @@ export interface LanguagePluginManifest {
   valuePathsNameNoType?: boolean;
   /**
    * Inside a method, a bare call names the enclosing class's member (or a base's) before a free function
-   * of the same name in the file: the implicit receiver's scope comes first (Kotlin). Outside the class
-   * body the free function stays. Unset where a bare name in a method is the free function (Rust,
+   * of the same name in the file, whatever the parameters: the implicit receiver's scope comes first
+   * (Kotlin, C++). The free function stays outside the class body, where the call states its scope
+   * (`CallInfo.globalScope`, `namespaceQualified`), where the calling body imports the name, where the
+   * class only befriends it (`FunctionInfo.friend`), and where only a base in `ClassInfo.dependentBases` has the
+   * member. Unset where a bare name in a method is the free function (Rust,
    * whose methods need `self.`) or where this has not been measured.
    */
   bareMembersHideFunctions?: boolean;
+  /**
+   * A method named like its class or a base of it is a constructor, never a member a bare call names: `Lorry(3)` beside
+   * `Lorry::Lorry(int)` constructs, and a member initializer list may read as methods named like the bases it initializes
+   * (C++). Unset where such a method is an ordinary member (Kotlin `fun Lorry(gear: Int)` in a class `Lorry`).
+   */
+  constructorsBearClassName?: boolean;
   /**
    * An interface hands its class-level members (`FunctionInfo.classLevel`) to the types that conform to it: a bare call in a
    * class-level member of one reaches them (Swift, a `static func` of a protocol extension). Unset where they stay the
@@ -3135,6 +3144,8 @@ export interface ParsedFunctionSpan {
   isConstructor?: true;
   /** The template arguments of an explicit specialization (`FunctionInfo.specializedOn`). */
   specializedOn?: string[];
+  /** The path an explicit specialization is written through (`FunctionInfo.specializedIn`). */
+  specializedIn?: string;
   /** What the member takes as its object (`FunctionInfo.objectBinding`). */
   objectBinding?: ValueBinding;
   /** A constructor no conversion runs (`FunctionInfo.noConversion`). */

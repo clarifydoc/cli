@@ -118,3 +118,14 @@ describe("C++ bases no class stands for", () => {
     expect(links.filter((l) => l.startsWith("pitch.sweep"))).toEqual([]);
   });
 });
+
+describe("the path a C++ base is written through", () => {
+  it("is stated by the base's name; a bare base and one name of two paths state none", () => {
+    const paths = (head: string) => cppBases([`${head} {`], 0).paths;
+    expect(paths("struct Lorry : public vendor::Rig, Crane, yard::Shed<vendor::Bay>")).toEqual({ Rig: "vendor::Rig", Shed: "yard::Shed" });
+    expect(paths("struct Lorry : home::Rig, away::Rig")).toBeUndefined();
+    expect(paths("struct Lorry : Rig, away::Rig")).toBeUndefined();
+    expect(paths("struct Lorry : Rig")).toBeUndefined();
+    expect(read("struct Lorry : ::vendor::Rig { };\n", "lorry.h").classes[0]!.basePaths).toEqual({ Rig: "vendor::Rig" });
+  });
+});

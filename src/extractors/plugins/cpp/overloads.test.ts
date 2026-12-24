@@ -165,3 +165,33 @@ describe("C++ overloads, typed variables", () => {
     expect(at(links, 41)).toEqual([3]);
   });
 });
+
+const CONDITIONS = `void kick(const char* name) { }
+void kick(bool strong) { }
+void kick(int power) { }
+void play(int home, int away) {
+  kick(home == away);
+  kick(rows(home, [](int row) { return row; }) >= away && home != 0);
+  kick(home & away == 3);
+  kick(home == away ? 1 : 2);
+  kick(home += away == 3);
+  kick([](int row) { return row == 3; });
+  kick(pair<home, away>(3));
+}
+void mark(const char* name) { }
+void mark(int power) { }
+void train(int home, int away) { mark(home >= away); }
+`;
+
+describe("a C++ argument that is a comparison or a logical expression", () => {
+  const analysis = extractWithRegex(CONDITIONS, "league/kick.cpp", "cpp", undefined, readCpp(CONDITIONS));
+  it("is a bool by its operators outside every bracket, unless one that binds looser stands beside them", () => {
+    const calls = analysis.functions.find((f) => f.name === "play")!.calls.filter((c) => c.name === "kick");
+    expect(calls.map((c) => [c.line, c.argKinds])).toEqual([[5, ["~boolean"]], [7, undefined]]);
+  });
+  it("takes the overload of a bool parameter, and settles on no other", () => {
+    const links = buildSymbolLinks([analysis]).filter((l) => /kick|mark/.test(l.callName));
+    expect(links.map((l) => [l.sourceLine, l.targetLine, l.confidence])).toContainEqual([5, 2, "EXTRACTED"]);
+    expect(links.filter((l) => l.sourceSymbol === "train").map((l) => l.confidence)).not.toContain("EXTRACTED");
+  });
+});

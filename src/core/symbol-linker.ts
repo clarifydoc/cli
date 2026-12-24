@@ -4553,7 +4553,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const written = link.sourceSymbol.slice(0, Math.max(0, link.sourceSymbol.lastIndexOf(".")));
     const owner = callerClass(ctx!, analysisAt.get(link.sourceFile)!, link.sourceSymbol, link.sourceLine) || written.slice(written.lastIndexOf(".") + 1);
     return !!owner && [owner, ...(typesOf().ancestors(owner)?.names ?? [])].some((name) => (ctx!.classFiles.get(name) ?? [])
-      .some((f) => analysisAt.get(f)?.classes.some((c) => c.name === name && c.methods.some((m) => m.name === link.callName))));
+      .some((f) => analysisAt.get(f)?.classes.some((c) => c.name === name && c.methods.some((m) => m.name === link.callName && !m.friend))));
   };
   /**
    * The overloads a bare call can mean, where the file declares namesakes in several namespaces: a bare name is looked up
@@ -6765,6 +6765,10 @@ interface LinkMemos {
   supertypeNames?: { up: Map<string, Set<string>>; down: Map<string, Set<string>>; open: Set<string> };
   /** Class name → every class name an instance of it may also be (`classFamily`). */
   classFamilies?: Map<string, ReadonlySet<string>>;
+  /** Per pair of files, whether code that sees one may see the other (`seenTogether`). */
+  seenTogether?: Map<string, boolean>;
+  /** Per file, the files importing it directly, of the languages whose imports share scope (`importersAbove`). */
+  directImporters?: Map<string, string[]>;
   /** Per file that declares a class name twice, its owner index (each twin's id path; `twinUnderWrittenPath`). */
   twinOwnerIndex?: Map<string, OwnerIndex>;
   /** `visibleImports` per file (only for `importsShareScope` languages); callers only read the lists. */
@@ -8550,12 +8554,7 @@ function paramTypedThroughForeignPath(ctx: LinkContext, analysis: FileAnalysis, 
   const leaf = param?.typeAsWritten && param.type ? receiverTypeName(param.type, analysis.language) : null;
   const path = leaf ? writtenTypePath(param!.typeAsWritten, leaf, analysis.language) : null;
   if (!path || namespacedTypeRef(ctx, path, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol)) !== null) return false;
-  const last = path.slice(path.lastIndexOf("::") + 2);
-  const qualifier = path.slice(0, path.lastIndexOf("::"));
-  return !(ctx.classFiles.get(last) ?? []).some((f) => {
-    const ns = ctx.classAt.get(memberKey(f, last))?.namespace;
-    return ns === qualifier || !!ns?.endsWith(`::${qualifier}`);
-  });
+  return !declaredUnder(ctx, path.slice(path.lastIndexOf("::") + 2), path.slice(0, path.lastIndexOf("::")));
 }
 
 /**
@@ -9327,6 +9326,205 @@ function memberOfTwin(analysis: FileAnalysis, def: SymbolDef): boolean {
   const dot = def.name.lastIndexOf(".");
   const owner = dot > 0 ? plainSymbol(def.name.slice(0, dot)) : "";
   return !!owner && !!twinClassNames(analysis.classes)?.has(owner) && analysis.classes.some((c) => c.name === owner && c.methods.some((m) => m.line === def.line));
+}
+
+/** Whether the body around a bare call imports its name before it (C++ `using std::swap; swap(a, b);`): the block binds it before the class does. */
+function importedInBody(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo): boolean {
+  const imports = analysis.imports.filter((i) => i.line !== undefined && i.line <= call.line && i.specifiers.length === 1 && i.specifiers[0] === call.name);
+  if (imports.length === 0) return false;
+  const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
+  return !!caller && imports.some((i) => i.line! >= caller.line && i.line! <= caller.endLine);
+}
+
+/** The parts of the class `name` the project declares, over its files. */
+const partsOfClass = (ctx: LinkContext, name: string): ClassInfo[] =>
+  (ctx.classFiles.get(name) ?? []).flatMap((f) => ctx.classAt.get(memberKey(f, name)) ?? []);
+
+/**
+ * The class `name` and the bases of it the project declares; `closed` where it declares them all: a class known only by the
+ * members defined outside it (`ClassInfo.extension`) states no bases, and a base that is an alias's name may be the alias.
+ */
+function classesAbove(ctx: LinkContext, name: string): { classes: ClassInfo[]; closed: boolean } {
+  const up = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses)).ancestors(name);
+  const found = [name, ...(up?.names ?? [])].map((n) => partsOfClass(ctx, n));
+  const aliases = aliasNameSet(ctx);
+  return { classes: found.flat(), closed: !!up?.closed && found.every((parts) => parts.some((c) => !c.extension)) && ![...up.names].some((n) => aliases.has(n)) };
+}
+
+/**
+ * Whether what a class lookup from `from`, a class `file` names, found for `name` is a member that hides the free functions of
+ * that name (`bareMembersHideFunctions`): no constructor (the class's own, or a base's in a member initializer list read as a
+ * method, where a method so named is one: `constructorsBearClassName`), no function a member's body holds, no member of a
+ * base a bare name does not look in (`reachesBareMembersOf`) or of a class that only shares a name with one (`onlyNamesake`),
+ * and none its class only befriends (`FunctionInfo.friend`).
+ */
+function hidesFunctions(ctx: LinkContext, from: string, file: string, hit: { file: string; symbol: string; line: number } | null, name: string): boolean {
+  if (!hit) return false;
+  const path = hit.symbol.slice(0, Math.max(0, hit.symbol.search(new RegExp(`\\.${escapeRegex(name)}(?![\\w$])`))));
+  const owner = ctx.classAt.get(memberKey(hit.file, path));
+  if (!owner) return !ctx.symbolIndex.get(hit.file)?.has(path);
+  if (pluginFor(ctx.languageOf.get(hit.file) as Language)?.constructorsBearClassName && [owner.name, owner.extends, ...owner.implements].some((type) => type && typeLeaf(type) === name)) return false;
+  return reachesBareMembersOf(ctx, from, owner) && !onlyNamesake(ctx, from, file, owner, hit.file) && !owner.methods.some((m) => m.friend && m.name === name && m.line === hit.line);
+}
+
+/** Whether a bare name in class `from` reaches the members of `owner`, a class its lookup found: itself, or through a base that depends on no template parameter of its own (`ClassInfo.dependentBases`). */
+function reachesBareMembersOf(ctx: LinkContext, from: string, owner: ClassInfo | undefined): boolean {
+  const parts = partsOfClass(ctx, from);
+  const dependent = new Set(parts.flatMap((c) => c.dependentBases ?? []));
+  if (dependent.size === 0 || !owner || parts.includes(owner)) return true;
+  const name = typeLeaf(owner.name);
+  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  return parts.flatMap((c) => [c.extends, ...c.implements]).some((base) => !!base && !dependent.has(base) && (typeLeaf(base) === name || !!types.ancestors(typeLeaf(base))?.names.has(name)));
+}
+
+/**
+ * Whether `owner`, the class of `ownerFile` a lookup by name from class `from` of `file` ended in, is another class than `from` or a
+ * base of it, in a language whose imports say what a file sees (`importsShareScope`): its declaration is one no file sees
+ * together with that of `from`, a second declaration of the name `from`, or every base leading to it is written as another
+ * class (`isAnotherBase`). False where either declaration is out of sight.
+ */
+function onlyNamesake(ctx: LinkContext, from: string, file: string, owner: ClassInfo, ownerFile: string): boolean {
+  const cls = ctx.classAt.get(memberKey(file, from));
+  if (!cls || cls === owner || !importsShareScope(ctx.languageOf.get(file))) return false;
+  const own = declarationOfClass(ctx, cls, file);
+  const found = declarationOfClass(ctx, owner, ownerFile);
+  if (!own || !found || own.cls === found.cls) return false;
+  if (found.cls.name === own.cls.name || !seenTogether(ctx, own.file, found.file)) return true;
+  const name = typeLeaf(found.cls.name);
+  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const leading = [own.cls.extends, ...own.cls.implements].filter((b): b is string => !!b && (typeLeaf(b) === name || !!types.ancestors(typeLeaf(b))?.names.has(name)));
+  return leading.length > 0 && leading.every((b) => isAnotherBase(ctx, own, typeLeaf(b), found));
+}
+
+/**
+ * Whether the base `name` of the class `own`, as written (`ClassInfo.basePaths`), is not `found` nor a class leading to it: its
+ * path names a library's namespace, or one no class of the name is declared in, or it names another class than the `found`
+ * of its name. A path through a class or an alias, and a `found` whose namespace the reading missed, decide nothing.
+ */
+function isAnotherBase(ctx: LinkContext, own: PartDeclaration, name: string, found: PartDeclaration): boolean {
+  const analysis = ctx.analysisAt.get(own.file);
+  if (!analysis) return false;
+  const path = ownValue(own.cls.basePaths, name);
+  const ref = namespacedTypeRef(ctx, path ?? name, own.file, () => namespaceScope(ctx, analysis, `${own.cls.name}.`));
+  if (ref) return typeLeaf(found.cls.name) === name && (ref.typeFile !== found.file || ref.typeName !== found.cls.name);
+  if (!path) return false;
+  const at = path.lastIndexOf("::");
+  if (declaredUnder(ctx, path.slice(at + 2), path.slice(0, at))) return false;
+  if (inLibraryNamespace(analysis.language, path)) return true;
+  const head = path.split("::")[0]!;
+  if (ref === undefined || ctx.classFiles.has(head) || aliasNameSet(ctx).has(head)) return false;
+  return !!found.cls.namespace || projectNamespaceNames(ctx, analysis.language).has(head);
+}
+
+/** Whether a class `name` is declared in a namespace ending in `qualifier` (`league::Club` in `home::league`). */
+function declaredUnder(ctx: LinkContext, name: string, qualifier: string): boolean {
+  return (ctx.classFiles.get(name) ?? []).some((f) => {
+    const ns = ctx.classAt.get(memberKey(f, name))?.namespace;
+    return ns === qualifier || !!ns?.endsWith(`::${qualifier}`);
+  });
+}
+
+/** The declaration of the class `cls` of `file` holds a part of: itself, or for a part the one its file states, its definitions pair with or its includes declare. */
+function declarationOfClass(ctx: LinkContext, cls: ClassInfo, file: string): PartDeclaration | null {
+  return isTypePart(cls) ? declarationIn(ctx, file, cls.name) ?? pairedDeclaration(ctx, cls) ?? includedDeclaration(ctx, cls, file) : { file, cls };
+}
+
+/**
+ * Whether code that sees `file` may see `other` too: `file` imports it, transitively, or some file imports both (a header read
+ * after the one it needs). Also where an import on the way names a file as `other` is named and resolves to none.
+ */
+function seenTogether(ctx: LinkContext, file: string, other: string): boolean {
+  if (file === other || includeClosure(ctx, file).has(other)) return true;
+  const memo = (ctx.memos.seenTogether ??= new Map());
+  const key = `${file}\0${other}`;
+  let seen = memo.get(key);
+  if (seen === undefined) {
+    const above = importersAbove(ctx, file);
+    const base = other.slice(other.lastIndexOf("/") + 1);
+    const lost = (f: string): boolean =>
+      !!ctx.analysisAt.get(f)?.imports.some((i) => i.source.slice(i.source.lastIndexOf("/") + 1) === base && !importPath(ctx, i.source, f));
+    memo.set(key, (seen = [...importersAbove(ctx, other)].some((f) => above.has(f)) || [...includeClosure(ctx, file), ...above].some(lost)));
+  }
+  return seen;
+}
+
+/** `file` and the files that import it, transitively. */
+function importersAbove(ctx: LinkContext, file: string): Set<string> {
+  let importers = ctx.memos.directImporters;
+  if (!importers) {
+    ctx.memos.directImporters = importers = new Map();
+    for (const a of ctx.analyses) {
+      if (!importsShareScope(a.language)) continue;
+      for (const f of importedFiles(ctx, a)) (importers.get(f) ?? importers.set(f, []).get(f)!).push(a.filePath);
+    }
+  }
+  const above = new Set([file]);
+  for (const f of above) for (const by of importers.get(f) ?? []) above.add(by);
+  return above;
+}
+
+/**
+ * The member taking no object (`ValueBinding` `any`) that hides the free functions of `name` from a class nested in the one
+ * declaring it (`Car::Inner` calling `shift(3)` beside a static `Car::shift`): the innermost class around `from` with a member of
+ * the name decides, one that takes an object says nothing.
+ */
+function staticMemberAround(ctx: LinkContext, from: string, file: string, name: string): { file: string; symbol: string; line: number; owner: string } | null {
+  for (let end = from.lastIndexOf("::"); end > 0; end = from.lastIndexOf("::", end - 1)) {
+    const hit = findMethodInClass(ctx, from.slice(0, end), file, name, undefined);
+    if (!hit) continue;
+    const owner = hit.symbol.slice(0, hit.symbol.lastIndexOf("."));
+    const method = ctx.classAt.get(memberKey(hit.file, owner))?.methods.find((m) => m.name === name && m.line === hit.line);
+    const free = method?.objectBinding === "any" || method?.pairedWith?.objectBinding === "any";
+    return free && hidesFunctions(ctx, from.slice(0, end), file, hit, name) ? { ...hit, owner } : null;
+  }
+  return null;
+}
+
+/**
+ * Whether a bare call in class `owner` means an explicit specialization of a member template, which the reader leaves a free
+ * function of the file (`template <> int Garage::park<int>(int bay) {…}`, `FunctionInfo.specializedIn`): the call writes the
+ * specialization's template arguments, or writes none and passes, type for type, what its deduced parameters take, which
+ * no member that is no template takes too. `maybe` where the type of an argument is not known.
+ */
+function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, owner: string, name: string): "yes" | "maybe" | "no" {
+  const calls = pluginFor(analysis.language)?.calls;
+  const key = calls?.overloadTypeKey;
+  if (!calls?.explicitSpecializations || !key) return "no";
+  const specialized = functionsNamed(ctx, analysis).get(name)?.filter((f) => f.specializedOn && f.specializedIn);
+  if (!specialized?.length) return "no";
+  const reach = owner.split("::").flatMap((_, i, path) => classesAbove(ctx, path.slice(0, i + 1).join("::")).classes);
+  const own = specialized.filter((f) => reach.some((c) => c.name === f.specializedIn || c.name.endsWith(`::${f.specializedIn}`) || f.specializedIn!.endsWith(`::${c.name}`)));
+  const on = (f: FunctionInfo): string[] => f.specializedOn!.map((t) => key(t));
+  const written = call.templateArgs?.map((t) => key(t));
+  if (written) return own.some((f) => f.specializedOn!.length === written.length && on(f).every((t, i) => t === written[i])) ? "yes" : "no";
+  const keysOf = (f: FunctionInfo): string[] => passedParams(f.params).map((p) => key((p.typeAsWritten?.includes("*") ? p.typeAsWritten : p.type) ?? "?"));
+  const fits = own.filter((f) => call.argCount === undefined || call.argCountApproximate || passedParams(f.params).length === call.argCount);
+  if (fits.length === 0) return "no";
+  const passed = passedArguments(ctx, analysis, sourceSymbol, call, calls, true)?.kinds;
+  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  // A name that is no value type and no class of the project may be an alias of the type it is compared with.
+  const settled = (k: string): boolean => {
+    const type = pointerParts(k)?.element ?? k;
+    return isValueKey(type) || calls.knownForeignType?.(type) === true || (types.ancestors(type) !== null && !aliasNameSet(ctx).has(type));
+  };
+  const spells = (param: string, t: string): boolean => (/^\w+$/.test(t) ? param.split(/\W+/).includes(t) : param.includes(t));
+  let maybe = false;
+  for (const f of fits) {
+    const params = keysOf(f);
+    // Only a parameter that spells a template argument deduces it: any other converts what is passed.
+    const deduced = params.flatMap((p, i) => (on(f).some((t) => spells(p, t)) ? [i] : []));
+    const same = (i: number): boolean | undefined => {
+      const kind = passed?.[i]?.kind;
+      if (kind === undefined || kind === "?" || isDeferredKind(kind)) return undefined;
+      if (kind.startsWith("~")) return kind.slice(1) === params[i] || undefined;
+      return kind === params[i] || (settled(kind) && settled(params[i]!) ? false : undefined);
+    };
+    if (deduced.some((i) => same(i) === false)) continue;
+    const certain = on(f).every((t) => params.some((p) => spells(p, t))) && deduced.every(same);
+    if (!certain) maybe = true;
+    else if (!reach.some((c) => c.methods.some((m) => m.name === name && !m.templated && keysOf(m).join() === params.join()))) return "yes";
+  }
+  return maybe ? "maybe" : "no";
 }
 
 /** A destructuring pattern as written (`{ boost }`, `{ tune: boost }`, `[first, ...rest]`) binds `name`. */
@@ -12654,8 +12852,8 @@ interface PassedArguments { kinds: Array<{ kind: string; own: boolean }>; file: 
 /** An argument kind as the fits compare it: a box the call states by its own name (`calls.valueForm`) is its primitive's key. */
 const unboxedKind = (calls: CallExtractionHooks, kind: string): string => (calls.valueForm?.(kind) === "boxed" ? calls.overloadTypeKey!(kind) : kind);
 
-/** What a bare call passes, its variables typed as the overload pass types them. Null where the call states no kinds. */
-function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, calls: CallExtractionHooks): PassedArguments | null {
+/** What a bare call passes, its variables typed as the overload pass types them (`pointers`: a pointer's keyed as one). Null where the call states no kinds. */
+function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, calls: CallExtractionHooks, pointers = false): PassedArguments | null {
   const typeKey = calls.overloadTypeKey;
   const callable = call.argKinds?.length && typeKey ? findEnclosingCallable(ctx, analysis, sourceSymbol) : null;
   if (!callable || !typeKey) return null;
@@ -12668,8 +12866,8 @@ function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
     if (!arg.startsWith("@")) return { kind: unboxedKind(calls, arg), own: true };
     // In an extension the name may be the receiver's member, before the class's field.
     if (callable.params.some((p) => p.isReceiver)) return { kind: "?", own: true };
-    const kind = variableKind(arg.slice(1), at, typeKey, isClass);
-    return kind !== "?" ? { kind, own: true } : { kind: variableKind(arg.slice(1), at, typeKey, isClass, inheritedFieldOf(ctx, file)), own: false };
+    const kind = variableKind(arg.slice(1), at, typeKey, isClass, undefined, pointers);
+    return kind !== "?" ? { kind, own: true } : { kind: variableKind(arg.slice(1), at, typeKey, isClass, inheritedFieldOf(ctx, file), pointers), own: false };
   });
   const types: TypeHierarchy = {
     ...declared,
@@ -13316,14 +13514,21 @@ function resolveCallToDefinitionBody(
       }
     }
   } else {
-    const memberFirst = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && pluginFor(analysis.language)?.bareMembersHideFunctions === true
-      && findMethodInClass(ctx, ownerClass!, sourceFile, leafName, undefined, callerSide()) !== null;
+    const inReach = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && pluginFor(analysis.language)?.bareMembersHideFunctions === true
+      && !call.globalScope && !call.namespaceQualified && !call.receiverCut && !importedInBody(ctx, analysis, sourceSymbol, call);
+    const specialized = inReach ? meansSpecialization(ctx, analysis, sourceSymbol, call, ownerClass!, leafName) : "no";
+    const mayBeHidden = inReach && specialized !== "yes";
+    const memberFirst = mayBeHidden && hidesFunctions(ctx, ownerClass!, sourceFile, findMethodInClass(ctx, ownerClass!, sourceFile, leafName, undefined, callerSide()), leafName);
     // A method of a class the file declares twice (`trait Desk` beside `object Desk`) whose own declaration the class map
     // does not hold is no free function: the caller's own class (nested in either) answers before it.
     const twinMember = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && memberOfTwin(analysis, def);
+    const around = mayBeHidden && !memberFirst ? staticMemberAround(ctx, ownerClass!, sourceFile, leafName) : null;
+    if (around) return mkLink(around.file, around.symbol, around.line, "INFERRED", around.file === sourceFile && ownerClass!.startsWith(`${around.owner}::`) ? "direct" : "inheritance");
     if (ownerClass !== undefined && (!def || memberClassOf(ctx, sourceFile, def) !== null || memberFirst || twinMember)) {
       const hit = findMethodInClass(ctx, ownerClass, sourceFile, leafName, undefined, callerSide());
       if (hit && hit.file === sourceFile && hit.symbol.startsWith(`${ownerClass}.`)) {
+        // The member template, where a specialization of it may be the body that runs.
+        if (specialized === "maybe") return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "direct");
         if (def?.name !== hit.symbol || def?.line !== hit.line) def = symbolIn(ctx, sourceFile, hit.symbol);
       } else if (hit) {
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: ownerClass, viaTypeFile: sourceFile });
@@ -23469,10 +23674,7 @@ function writtenThroughForeignNamespace(ctx: LinkContext, analysis: FileAnalysis
   // only a head no project file opens, nor declares a function or class in, is foreign.
   if (projectNamespaceNames(ctx, analysis.language).has(qualifier.split("::")[0]!)) return false;
   if (namespacedTypeRef(ctx, path, analysis.filePath, () => namespaceScope(ctx, analysis, sourceSymbol)) !== null) return false;
-  return !(ctx.classFiles.get(name) ?? []).some((f) => {
-    const ns = ctx.classAt.get(memberKey(f, name))?.namespace;
-    return ns === qualifier || !!ns?.endsWith(`::${qualifier}`);
-  });
+  return !declaredUnder(ctx, name, qualifier);
 }
 
 /** The qualified path a declared type spells for `typeName` (`league::Club` in `const league::Club&`), when it spells one. */
@@ -24768,7 +24970,7 @@ function typePartsOf(ctx: LinkContext, cls: ClassInfo, file: string): ClassInfo[
   if (hit) return hit;
   let parts: ClassInfo[];
   if (importsShareScope(ctx.languageOf.get(file))) {
-    const declared = isTypePart(cls) ? declarationIn(ctx, file, cls.name) ?? pairedDeclaration(ctx, cls) ?? includedDeclaration(ctx, cls, file) : null;
+    const declared = isTypePart(cls) ? declarationOfClass(ctx, cls, file) : null;
     parts = declared ? [declared.cls, cls] : [cls];
   } else {
     const files = ctx.classFiles.get(cls.name) ?? [];

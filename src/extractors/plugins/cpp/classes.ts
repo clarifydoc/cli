@@ -97,6 +97,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   }
   qualifyNestedClasses(lines, classes, namespaces, nsAt);
   const templateAliases = classes.length > 0 ? templateAliasNames(lines) : new Set<string>();
+  const baseTexts = new Map<ClassInfo, Map<string, string>>();
   for (const cls of classes) {
     const head = lines[cls.line - 1] ?? "";
     if (cls.kind === "enum" || /\b(?:enum|typedef)\b/.test(head)) {
@@ -111,8 +112,11 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     const bases = cppBases(lines, cls.line - 1);
     cls.extends = bases.extends;
     cls.implements = bases.implements;
+    if (bases.written.size > 0) baseTexts.set(cls, bases.written);
+    if (bases.paths) cls.basePaths = bases.paths;
     if (bases.memberType || [bases.extends, ...bases.implements].some((b) => !!b && templateAliases.has(b))) cls.opaqueBase = true;
   }
+  markDependentBases(lines, classes, baseTexts);
   const declared = new Map<string, ClassInfo>();
   for (const cls of classes) if (!declared.has(cls.name)) declared.set(cls.name, cls);
   const stubs = new Map<string, ClassInfo>();
@@ -452,6 +456,29 @@ function templateParameterKind(part: string): NonNullable<FunctionInfo["template
 export function markTemplatedFunctions(lines: readonly string[], fns: readonly FunctionInfo[], heads: readonly TemplateHead[] = valueTemplateHeads(lines)): void {
   if (heads.length === 0) return;
   for (const fn of fns) if (ownTemplateHead(lines, heads, fn)) fn.templated = true;
+}
+
+/** How many lines above its name a declaration is searched for its `friend`. */
+const FRIEND_HEAD_LINES = 4;
+
+/** `FunctionInfo.friend` for the functions a class defines in its braces after the word `friend`, on the name's line or above it. */
+export function markFriends(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  if (!lines.some((l) => l.includes("friend"))) return;
+  for (const cls of classes) {
+    for (const m of cls.methods) {
+      if (m.line < cls.line || m.line > cls.endLine) continue;
+      const own = lines[m.line - 1] ?? "";
+      let head = own.slice(0, Math.max(0, own.search(new RegExp(`(?<!\\w)${escapeRegex(m.name)}\\s*\\(`))));
+      for (let at = m.line - 2, k = 0; ; at--, k++) {
+        const written = head.split("//", 1)[0]!;
+        // Only what follows the last statement, body or comment is this declaration's.
+        const cut = Math.max(written.lastIndexOf(";"), written.lastIndexOf("{"), written.lastIndexOf("}"), written.lastIndexOf("*/"));
+        if (/\bfriend\b/.test(written.slice(cut + 1))) m.friend = true;
+        if (m.friend || cut >= 0 || k >= FRIEND_HEAD_LINES || at < cls.line - 1) break;
+        head = lines[at] ?? "";
+      }
+    }
+  }
 }
 
 /** The template head a function's declaration is written under (`markNonDeducibleTemplates`), or undefined. */
@@ -902,19 +929,20 @@ function constructorOwner(line: string, fn: FunctionInfo): string | null {
  * class Crtp : public T`) names no class. The first is `extends`; the others are `implements`, as a Python class's
  * bases are. A protoc server base keeps its qualifier in `implements` — it names the service.
  */
-export function cppBases(lines: readonly string[], index: number): { extends: string | null; implements: string[]; memberType?: true } {
+export function cppBases(lines: readonly string[], index: number): { extends: string | null; implements: string[]; /** Per base name, its text where it writes template arguments. */ written: Map<string, string>; /** `ClassInfo.basePaths`. */ paths?: Record<string, string>; memberType?: true } {
   let text = (lines[index] ?? "").replace(/\/\/.*$/, "");
   for (let k = 1; k < 8 && !/[{;]/.test(text) && index + k < lines.length; k++) text += " " + lines[index + k]!.replace(/\/\/.*$/, "");
   const end = text.search(/[{;]/);
   if (end >= 0) text = text.slice(0, end);
   // No colon, no base clause: skip the template and keyword reading.
-  if (!text.includes(":")) return { extends: null, implements: [] };
+  const written = new Map<string, string>();
+  if (!text.includes(":")) return { extends: null, implements: [], written };
   // A class template's parameter list may stand on the line above.
   if (index > 0 && /^\s*template\b[^;{]*>\s*$/.test(lines[index - 1] ?? "")) text = lines[index - 1]! + " " + text;
   const header = /^\s*template\s*<((?:[^<>]|<[^<>]*>)*)>/.exec(text);
   const templateParams = new Set([...(header?.[1] ?? "").matchAll(/(?:typename|class|\bint|\bbool|\bsize_t)\s*(?:\.\.\.)?\s*(\w+)/g)].map((m) => m[1]!));
   const keyword = /\b(?:class|struct)\b/.exec(text.slice(header?.[0].length ?? 0));
-  if (!keyword) return { extends: null, implements: [] };
+  if (!keyword) return { extends: null, implements: [], written };
   const after = text.slice((header?.[0].length ?? 0) + keyword.index + keyword[0].length);
   let depth = 0;
   let colon = -1;
@@ -927,7 +955,7 @@ export function cppBases(lines: readonly string[], index: number): { extends: st
       else colon = i;
     }
   }
-  if (colon < 0) return { extends: null, implements: [] };
+  if (colon < 0) return { extends: null, implements: [], written };
   const clause = after.slice(colon + 1);
   const parts: string[] = [];
   let current = "";
@@ -940,6 +968,7 @@ export function cppBases(lines: readonly string[], index: number): { extends: st
   parts.push(current);
   const bases: string[] = [];
   const services: string[] = [];
+  const paths = new Map<string, string>();
   let memberType = false;
   for (const part of parts) {
     let p = part.replace(/\b(?:public|private|protected|virtual)\b/g, " ").replace(/\.\.\./g, " ").trim();
@@ -949,11 +978,53 @@ export function cppBases(lines: readonly string[], index: number): { extends: st
     const name = /^(?:::)?((?:\w+\s*::\s*)*\w+)\s*$/.exec(p)?.[1]?.replace(/\s+/g, "");
     if (!name || templateParams.has(name)) continue;
     const leaf = name.replace(/.*::/, "");
+    // One name written two ways (`: home::Kit, away::Kit`) is neither path's.
+    paths.set(leaf, bases.includes(leaf) && paths.get(leaf) !== name ? "" : name);
     bases.push(leaf);
+    if (part.includes("<")) written.set(leaf, `${written.get(leaf) ?? ""} ${part}`);
     if (name.endsWith("::Service")) services.push(name);
   }
   const rest = bases.slice(1).filter((b) => b !== bases[0]);
-  return { extends: bases[0] ?? null, implements: [...new Set([...services, ...rest])], ...(memberType ? { memberType: true as const } : {}) };
+  const qualified = [...paths].filter(([, path]) => path.includes("::"));
+  return { extends: bases[0] ?? null, implements: [...new Set([...services, ...rest])], written, ...(qualified.length > 0 ? { paths: Object.fromEntries(qualified) } : {}), ...(memberType ? { memberType: true as const } : {}) };
+}
+
+/** The name a template parameter's declaration ends in, whatever its kind (`class T`, `Kind... K`, `int* P`); none where it states only a type. */
+const PARAMETER_NAME = /(?:\w\s+|[*&.>]\s*)(?!(?:int|long|short|char|bool|auto|class|typename)\s*$)(\w+)\s*$/;
+
+/**
+ * `ClassInfo.dependentBases`: the bases whose template arguments name a parameter of the class's own template head or of one
+ * around the class (`template <class T> struct Car : Base<T> { struct Door : Hinge<T*> {…}; }`).
+ */
+function markDependentBases(lines: readonly string[], classes: readonly ClassInfo[], baseTexts: ReadonlyMap<ClassInfo, ReadonlyMap<string, string>>): void {
+  if (baseTexts.size === 0) return;
+  const heads = templateHeads(lines, true);
+  if (heads.length === 0) return;
+  const sorted = [...classes].sort((a, b) => a.line - b.line);
+  const open: Array<{ cls: ClassInfo; names: string[] }> = [];
+  let next = 0;
+  let above: TemplateHead | undefined;
+  for (const cls of sorted) {
+    while (next < heads.length && heads[next]!.endLine <= cls.line) above = heads[next++];
+    while (open.length > 0 && open.at(-1)!.cls.endLine < cls.line) open.pop();
+    const own = above && headBindsClass(lines, above, cls) ? above.parts.flatMap((part) => PARAMETER_NAME.exec(part.split("=", 1)[0]!)?.[1] ?? []) : [];
+    open.push({ cls, names: own });
+    const written = baseTexts.get(cls);
+    if (!written) continue;
+    const names = open.flatMap((o) => o.names).map(escapeRegex);
+    if (names.length === 0) continue;
+    const mention = new RegExp(String.raw`(?<![\w:.])(?:${names.join("|")})(?!\w)`);
+    const dependent = [...written].flatMap(([base, text]) => (mention.test(text.slice(text.indexOf("<"))) ? [base] : []));
+    if (dependent.length > 0) cls.dependentBases = dependent;
+  }
+}
+
+/** Whether nothing but the class's own words stands between a template head's `>` and its class (a `requires` clause is one of them). */
+function headBindsClass(lines: readonly string[], head: TemplateHead, cls: ClassInfo): boolean {
+  if (cls.line - head.endLine > 8) return false;
+  const text = [head.rest, ...lines.slice(head.endLine, cls.line)].map((l) => l.replace(/\/\/.*$/, "")).join(" ");
+  const at = text.search(new RegExp(String.raw`(?<!\w)${escapeRegex(cls.name.split("::").pop()!)}(?!\w)`));
+  return at >= 0 && !/[;{}]/.test(text.slice(0, at));
 }
 
 /** A `using Name =` statement, the name captured. */
