@@ -4,7 +4,7 @@ import { manifestFor } from "../extractors/registry.js";
 import { packageAt } from "./class-evidence.js";
 import { classesOpenAt } from "./class-nesting.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
-import { classKey, twinClassNames, typeParameterCount } from "./twin-classes.js";
+import { classKeyIn, typeParameterCount } from "./twin-classes.js";
 
 /**
  * Which of two classes of one name a written type means where a class is named by its name and its number of type
@@ -177,6 +177,6 @@ export class ArityTwins {
   }
 
   private refTo(d: Declaration): TypeRef {
-    return { typeName: twinClassNames(this.analysisOf.get(d.file)!.classes)?.has(d.cls.name) ? classKey(d.cls) : d.cls.name, typeFile: d.file };
+    return { typeName: classKeyIn(this.analysisOf.get(d.file)!.classes, d.cls), typeFile: d.file };
   }
 }

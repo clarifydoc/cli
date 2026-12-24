@@ -7,7 +7,7 @@ import {
   FLASK_WIRING, VIEW_VERBS,
   type FlaskClassRoute, type FlaskViewClass, type FlaskWiring,
 } from "./flask-wiring.js";
-import { FlaskObjects, flaskWirings, importedAs, underBlueprint, type Placement } from "./flask-objects.js";
+import { byHandler, FlaskObjects, flaskWirings, handlerKey, importedAs, underBlueprint, type Placement } from "./flask-objects.js";
 import { joinPrefix, pathConverterTypes } from "./route-arguments.js";
 
 /** Library bases that define no verb method: a class on them alone serves exactly the verbs the project writes. */
@@ -58,14 +58,9 @@ export const flaskClassViews: RouteResolver = {
     for (const a of analyses) {
       const routes = wirings.get(a.filePath)?.routes ?? [];
       if (routes.length === 0) continue;
-      const own = new Map<string, RouteInfo[]>();
-      for (const r of a.routes) {
-        if (r.kind !== "api" || r.mount || !r.handler) continue;
-        const key = `${r.line}\0${r.handler}`;
-        (own.get(key) ?? own.set(key, []).get(key)!).push(r);
-      }
+      const own = byHandler(a.routes.filter((r) => r.kind === "api" && !r.mount && r.handler), (r) => r);
       for (const route of routes) {
-        const written = route.via === "resource" ? [] : (own.get(`${route.line}\0${route.cls}`) ?? []);
+        const written = route.via === "resource" ? [] : (own.get(handlerKey({ line: route.line, handler: route.cls })) ?? []);
         const rows = placedRows(a, route, written, objects);
         const served = classes.serve(a.filePath, route);
         for (const r of written) replaced.add(r);

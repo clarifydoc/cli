@@ -38,6 +38,8 @@ export const rubyManifest: LanguagePluginManifest = {
   shebangInterpreterNames: ["ruby"],
   // `Foo.new(…)` runs `initialize`.
   constructorCalls: ["new"],
+  // The class name called builds nothing.
+  classCallConverts: true,
   importsNameDirectories: true,
   // `require "league"` loads `league.rb` from the load path (require-paths.ts).
   resolveImport: resolveRubyRequire,

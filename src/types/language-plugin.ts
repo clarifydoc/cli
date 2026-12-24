@@ -2427,9 +2427,10 @@ export interface LanguagePluginManifest {
    * Class-level calls that construct an instance (Delphi `TFoo.Create(…)`,
    * Ruby/Crystal `Foo.new`): a `X.<name>` call on a class that declares no
    * method of that name reaches the class's constructor, of several the one taking its arguments, else the class.
-   * The bare class name called (`TFoo(Item)`) is a cast there and reaches the class.
    */
   constructorCalls?: readonly string[];
+  /** A class's bare name called (Delphi `TFoo(Item)`) converts a value to it: the call reaches the class and constructs none. */
+  classCallConverts?: boolean;
   /**
    * Method names that are a class's constructor here beyond the shared ones
    * (`constructor`, `__init__`, `__construct`, `New`, `new` and the class's own

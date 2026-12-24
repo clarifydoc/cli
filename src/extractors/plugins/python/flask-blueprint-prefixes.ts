@@ -2,7 +2,7 @@ import type { FileAnalysis, RouteInfo } from "../../../types/analysis.js";
 import type { ProjectContext } from "../../../types/project.js";
 import type { RouteResolver } from "../../route-resolvers/base.js";
 import { trimTrailingSlashes } from "../shared/path-utils.js";
-import { FlaskObjects, flaskWirings, underBlueprint, type Built, type Placement } from "./flask-objects.js";
+import { byHandler, FlaskObjects, flaskWirings, handlerKey, underBlueprint, type Built, type Placement } from "./flask-objects.js";
 
 /** What the first pass settles for the second: a file's function routes with the paths their blueprints are served under. */
 const FLASK_PLACED = "py:flask-placed-functions";
@@ -123,14 +123,3 @@ export const flaskPlacedFunctions: RouteResolver = {
 /** The verbs and paths a set of rows states, a closing slash aside. */
 const spelled = (rows: readonly RouteInfo[]): string =>
   [...new Set(rows.map((r) => `${r.httpMethod} ${trimTrailingSlashes(r.path)}`))].sort().join("\n");
-
-const handlerKey = (r: RouteInfo): string => `${r.line}\0${r.handler}`;
-
-function byHandler<T>(items: readonly T[], rowOf: (item: T) => RouteInfo): Map<string, T[]> {
-  const out = new Map<string, T[]>();
-  for (const item of items) {
-    const key = handlerKey(rowOf(item));
-    (out.get(key) ?? out.set(key, []).get(key)!).push(item);
-  }
-  return out;
-}

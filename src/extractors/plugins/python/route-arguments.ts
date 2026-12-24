@@ -1,10 +1,9 @@
 import type { Node } from "web-tree-sitter";
 import { stripQuotes } from "../../shared/node-helpers.js";
 import type { GuardAttr } from "../../shared/route-metadata.js";
+import { collapse } from "./di.js";
 
 // How the Python route readers read a call's arguments and a decorator: shared by `routes.ts` and `flask-wiring.ts`.
-
-export const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** Module-level `NAME = "literal"` — what a `prefix=prefix` keyword names. */
 export function collectModuleStrings(root: Node): Map<string, string> {
@@ -44,6 +43,11 @@ export function stringValue(text: string, consts: ReadonlyMap<string, string>): 
     return v ?? "";
   });
   return unknown ? null : out;
+}
+
+/** The non-keyword arguments inside an `argument_list`. */
+export function positionalArgs(args: Node): Node[] {
+  return args.namedChildren.filter((c) => c.type !== "keyword_argument" && c.type !== "comment");
 }
 
 /** First non-keyword argument inside an `argument_list`. */

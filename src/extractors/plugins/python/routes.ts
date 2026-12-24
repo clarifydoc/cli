@@ -2,14 +2,15 @@ import { azureFunctionPath } from "../shared/azure-functions.js";
 import type { Node } from "web-tree-sitter";
 import type { CallInfo, RouteFact, RouteInfo, RouteParamBinding, RouteParamInfo } from "../../../types/analysis.js";
 import { stripQuotes } from "../../shared/node-helpers.js";
+import { collapse } from "./di.js";
 import { pythonStringTemplate } from "./module-values.js";
 import { namesCallerCheck } from "../shared/guard-words.js";
 import { applyRouteMeta, boundParam, inferredParam, type GuardAttr } from "../../shared/route-metadata.js";
 import { HTTP_METHODS } from "../../routes/base.js";
 import type { RouteExtractor } from "../../routes/base.js";
 import {
-  collapse, collectModuleStrings, firstPositionalArg, guardFromDecorator, joinPrefix, keywordArg, listedMethods,
-  literalKeywordArg, pathConverterTypes, rootIdentifier, stringArgs, stringKeyword, stringValue,
+  collectModuleStrings, firstPositionalArg, guardFromDecorator, joinPrefix, keywordArg, listedMethods,
+  literalKeywordArg, pathConverterTypes, positionalArgs, rootIdentifier, stringArgs, stringKeyword, stringValue,
 } from "./route-arguments.js";
 import { FLASK_WIRING, FLASK_WIRING_GATE, collectFlaskWiring, type FlaskClassRoute } from "./flask-wiring.js";
 import { scanRequestAccess } from "./request-access.js";
@@ -26,7 +27,7 @@ import { PY_ROUTER_CLASS, PY_ROUTER_CTOR, PY_VIEW_CLASS, type PyRouterClassFact,
  * per-route `dependencies=[Depends(…)]`, Flask/Django guard decorators, and
  * the parameter bindings FastAPI reads off the handler signature.
  */
-export function extractPythonRoutes(root: Node, routes: RouteInfo[], facts?: RouteFact[], views = collectFlaskWiring(root)?.views): void {
+export function extractPythonRoutes(root: Node, routes: RouteInfo[], facts?: RouteFact[], views?: ReadonlyMap<number, FlaskClassRoute>): void {
   const consts = collectModuleStrings(root);
   const routers = collectRouterDecls(root, consts);
   const receiverLines = new Map<string, number[]>();
@@ -72,7 +73,7 @@ function walkForRouterMounts(
     const leaf = fn?.type === "attribute" ? fn.childForFieldName("attribute")?.text : null;
     // Starlette/FastAPI `app.mount("/api", sub_app)`: a sub-application under a prefix (not `StaticFiles(…)`, not an adapter).
     const mountArgs = leaf === "mount" ? node.childForFieldName("arguments") : null;
-    const mountPositional = mountArgs ? mountArgs.namedChildren.filter((c) => c.type !== "keyword_argument" && c.type !== "comment") : [];
+    const mountPositional = mountArgs ? positionalArgs(mountArgs) : [];
     const mountPath = mountPositional[0]?.type === "string" ? stringValue(mountPositional[0].text, consts) : null;
     if (leaf === "mount" && mountPath?.startsWith("/") && mountPositional[1] && (mountPositional[1].type === "identifier" || mountPositional[1].type === "attribute") && /\b(?:fastapi|starlette)\b/i.test(sourceOf(node))) {
       const receiverNode = fn!.childForFieldName("object");
@@ -267,7 +268,7 @@ function collectRouterDecls(root: Node, consts: ReadonlyMap<string, string>): Ma
     const prefix = args ? (stringKeyword(args, "prefix", consts) ?? stringKeyword(args, "url_prefix", consts) ?? "") : "";
     const deps = args ? keywordArg(args, "dependencies") : null;
     // `Blueprint("clubs", __name__)`: its routes are `clubs.<function>` to `url_for`.
-    const first = ctorName === "Blueprint" && args ? args.namedChildren.find((a) => a.type !== "keyword_argument" && a.type !== "comment") : undefined;
+    const first = ctorName === "Blueprint" && args ? firstPositionalArg(args) : null;
     const blueprint = first?.type === "string" ? first.text.replace(/^[a-z]*["']|["']$/gi, "") : null;
     decls.set(left.text, {
       prefix,
@@ -401,6 +402,7 @@ function routeDecorator(dec: Node): RouteDecorator | null {
   const verb = fn.childForFieldName("attribute")?.text ?? "";
   const args = call.childForFieldName("arguments");
   const receiver = rootIdentifier(fn.childForFieldName("object")!);
+  const listed = listedMethods(args);
 
   let methods: string[];
   if (HTTP_METHODS.has(verb.toLowerCase())) {
@@ -409,7 +411,6 @@ function routeDecorator(dec: Node): RouteDecorator | null {
     // A WebSocket endpoint is opened by a GET carrying the upgrade.
     methods = ["GET"];
   } else if (verb === "route" || verb === "api_route") {
-    const listed = listedMethods(args);
     methods = listed.length > 0 ? listed : ["GET"];
   } else {
     return null;
@@ -444,7 +445,7 @@ function routeDecorator(dec: Node): RouteDecorator | null {
     statusCode: Number.isFinite(statusCode) ? statusCode : null,
     endpoint: (args ? stringKeyword(args, "endpoint", new Map()) : null) ?? null,
     azureRoute: args ? literalKeywordArg(args, "route") : null,
-    methodsListed: listedMethods(args).length > 0,
+    methodsListed: listed.length > 0,
     authLevel: args ? keywordArg(args, "auth_level")?.text.replace(/^.*\./, "") ?? null : null,
   };
 }
@@ -485,7 +486,7 @@ function walkForRegistrationCalls(
     const leaf = fn?.type === "attribute" ? fn.childForFieldName("attribute")?.text : null;
     const args = leaf && REGISTRATION_CALLS.has(leaf) ? node.childForFieldName("arguments") : null;
     if (args && leaf) {
-      const positional = args.namedChildren.filter((c) => c.type !== "keyword_argument" && c.type !== "comment");
+      const positional = positionalArgs(args);
       const pathNode = positional[0]?.type === "string" ? positional[0] : keywordArg(args, leaf === "add_url_rule" ? "rule" : "path");
       const path = pathNode?.type === "string" ? stringValue(pathNode.text, consts) : null;
       // `add_url_rule(rule, endpoint, view_func)`; the others take `(path, endpoint)`.
@@ -847,7 +848,7 @@ export const pythonRouteExtractor: RouteExtractor = {
     // Flask's blueprints, namespaces and class views are joined across files by `flask-class-views`.
     const flask = FLASK_WIRING_GATE.test(sourceText) ? collectFlaskWiring(tree.rootNode) : null;
     if (flask) facts?.push({ kind: FLASK_WIRING, line: 1, data: flask.wiring });
-    extractPythonRoutes(tree.rootNode, routes, facts && /Router|Depends|Security/.test(sourceText) ? facts : undefined, flask?.views ?? new Map());
+    extractPythonRoutes(tree.rootNode, routes, facts && /Router|Depends|Security/.test(sourceText) ? facts : undefined, flask?.views);
     // Code-first GraphQL (Strawberry, Graphene): the root fields a schema class serves.
     if (PY_GRAPHQL_GATE.test(sourceText)) extractPythonGraphqlRoutes(tree.rootNode, routes);
     if (facts) facts.push(...thriftHandlerFacts(sourceText, "python"));

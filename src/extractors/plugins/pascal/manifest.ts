@@ -35,6 +35,8 @@ export const pascalManifest: LanguagePluginManifest = {
   importsShareScope: true,
   // `TfrmPlayers.Create(AOwner)` runs the constructor (reported as `constructor`).
   constructorCalls: ["Create"],
+  // `TClub(Item)` is a cast.
+  classCallConverts: true,
   grammar: { variants: { pascal: { pkg: "tree-sitter-pascal", wasm: "tree-sitter-pascal.wasm" } } },
   externalModulePrefixes: [
     // Unit-scope roots (dotted namespaces, Delphi XE2+). Canonical IDE casing.

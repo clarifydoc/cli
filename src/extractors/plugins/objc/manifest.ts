@@ -34,6 +34,8 @@ export const objcManifest: LanguagePluginManifest = {
   // `[[Club alloc] init]` / `[Club new]` on a class declaring no `init` of its own construct it: the link is to the class,
   // as a Java `new Club()` without a declared constructor is.
   constructorCalls: ["init", "new"],
+  // The class name called builds nothing.
+  classCallConverts: true,
   // `#import "Club.h"` puts the C functions `Club.h` declares in scope; `Club.m` holds their bodies.
   importsShareScope: true,
   declarationExtensions: [".h"],

@@ -48,6 +48,11 @@ export function classKey(cls: ClassInfo): string {
   return `${cls.name}@L${cls.line}`;
 }
 
+/** The key a type reference gives `cls` of `classes`: its own where the file declares the name twice, else the name. */
+export function classKeyIn(classes: readonly ClassInfo[], cls: ClassInfo): string {
+  return twinClassNames(classes)?.has(cls.name) ? classKey(cls) : cls.name;
+}
+
 /** Which side of a class and its companion object a name written there means: a member called on it is the object's. */
 export type TwinSide = "class" | "object";
 
@@ -114,9 +119,9 @@ function classesNamedByCount(analysis: FileAnalysis, name: string): readonly Cla
   return named.filter((c) => !named.some((o) => o !== c && typeParameterCount(o) === typeParameterCount(c)));
 }
 
-/** Whether its number of type parameters alone tells `cls` from its namesakes of the file (`classesNamedByCount`): its key is `classKey` then. */
-export function isCountTwin(analysis: FileAnalysis, cls: ClassInfo): boolean {
-  return classesNamedByCount(analysis, cls.name).includes(cls);
+/** The name `cls` goes by where its number of type parameters may tell it from its namesakes of the file (`classesNamedByCount`): its own key then, else its name. */
+export function countTwinName(analysis: FileAnalysis, cls: ClassInfo): string {
+  return classesNamedByCount(analysis, cls.name).includes(cls) ? classKey(cls) : cls.name;
 }
 
 /** The classes of the file called `name`, in its order. */

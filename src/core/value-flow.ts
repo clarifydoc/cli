@@ -56,7 +56,7 @@ import { ownValue } from "../extractors/shared/own-value.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { importBinding } from "./import-scope.js";
 import { LineTwins } from "./line-twins.js";
-import { classKey, isCountTwin } from "./twin-classes.js";
+import { countTwinName } from "./twin-classes.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
 const MAX_TARGETS = 32;
@@ -165,7 +165,7 @@ const cellSymOf = (s: Scope): string => s.cellSym ?? s.symbol;
 
 /** The name the fields of a scope's class go by: the class's own key where its number of type parameters tells it from a namesake of the file. */
 function classNameOf({ analysis, cls }: Scope): string | undefined {
-  return cls ? (isCountTwin(analysis, cls) ? classKey(cls) : cls.name) : undefined;
+  return cls ? countTwinName(analysis, cls) : undefined;
 }
 
 /** The class a closure's pseudo-function is written in (`FunctionInfo.enclosingClass`), else null. */
@@ -619,7 +619,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
 
   /** The class a root of a field path stands for: the receiver's, a typed local's or parameter's, a module name's declared type, or a class named as written. */
   const ownerOf = (s: Scope, root: string): { file: string; name: string } | null => {
-    if (RECEIVER_NAMES.has(root)) return s.cls ? { file: s.file, name: classNameOf(s)! } : null;
+    if (RECEIVER_NAMES.has(root)) return s.cls ? { file: s.file, name: countTwinName(s.analysis, s.cls) } : null;
     const base = baseOf(s, root);
     if (base) {
       const type = typeOfName(s, root);
@@ -726,7 +726,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     if (!base) {
       // A property of the enclosing class (or a base's) the plugin says is read by its bare name (`widget.onSave`): its type owns the member;
       // otherwise an unbound name that is a project class: the member is that class's own (`Club.handler`, a struct type's table).
-      const type = cell.field && s.cls ? propertyTypeOf(s.file, classNameOf(s)!, name) : null;
+      const type = cell.field && s.cls ? propertyTypeOf(s.file, countTwinName(s.analysis, s.cls), name) : null;
       const owner = type ? host.classOfType(s.file, type) : cell.field ? null : host.classOfType(s.file, name);
       return owner ? fieldCell(owner.file, owner.name, member) : null;
     }

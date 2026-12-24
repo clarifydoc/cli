@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import "../../registry.js"; // side effect: registers tree-sitter grammars
 import { parseSource } from "../../../parsers/parser-manager.js";
+import { collectFlaskWiring } from "./flask-wiring.js";
 import { extractPythonRoutes } from "./routes.js";
 import { resolveRouterMounts } from "../../shared/router-mounts.js";
 import { buildImportIndex } from "../../../core/import-index.js";
@@ -9,7 +10,7 @@ import type { FileAnalysis, RouteInfo } from "../../../types/analysis.js";
 async function routesOf(src: string): Promise<RouteInfo[]> {
   const tree = await parseSource(src, "python" as never, "x.py");
   const routes: RouteInfo[] = [];
-  extractPythonRoutes(tree.rootNode, routes);
+  extractPythonRoutes(tree.rootNode, routes, undefined, collectFlaskWiring(tree.rootNode)?.views);
   return routes;
 }
 

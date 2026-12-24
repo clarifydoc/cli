@@ -306,7 +306,7 @@ function classRoutePrefix(attrs: Node[]): string | null {
   for (const attr of attrs) {
     const name = attributeName(attr);
     if (name === "Route" || name === "RoutePrefix") {
-      const tmpl = literalTemplate(templateArgument(attr));
+      const tmpl = templateOf(templateArgument(attr)).template;
       if (tmpl !== null) return tmpl;
     }
   }
@@ -350,8 +350,7 @@ function parseMethodRoutes(
     if (name === "Route") {
       if (routeAttrTemplate === null && routeAttrConstant === null) {
         const value = templateArgument(attr);
-        routeAttrTemplate = literalTemplate(value);
-        routeAttrConstant = constantTemplate(value);
+        ({ template: routeAttrTemplate, constant: routeAttrConstant } = templateOf(value));
         routeAttrBare = scope.webApi && value === null;
         routeAttrLine = attr.startPosition.row + 1;
         routeAttrName = namedArguments(attr).get("Name") ?? null;
@@ -362,15 +361,14 @@ function parseMethodRoutes(
       const value = templateArgument(attr);
       verbAttrs.push({
         verb: CSHARP_HTTP_ATTRIBUTES[name]!,
-        template: literalTemplate(value),
-        constant: constantTemplate(value),
+        ...templateOf(value),
         line: attr.startPosition.row + 1,
         name: namedArguments(attr).get("Name") ?? null,
       });
     } else if (name === "AcceptVerbs") {
       // `[AcceptVerbs("POST", "PUT", Route = "archive")]`: one row per verb, the template a named argument.
       const value = namedArgumentNode(attr, "Route");
-      const row = { template: literalTemplate(value), constant: constantTemplate(value), line: attr.startPosition.row + 1, name: namedArguments(attr).get("Name") ?? null };
+      const row = { ...templateOf(value), line: attr.startPosition.row + 1, name: namedArguments(attr).get("Name") ?? null };
       for (const verb of acceptedVerbs(attr)) verbAttrs.push({ verb, ...row });
     } else if (name === "MapToApiVersion") {
       const v = positionalVersion(attr);
@@ -812,29 +810,24 @@ function namedArgumentNode(attr: Node, name: string): Node | null {
   return null;
 }
 
-/** A template argument whose text stands in it: a string literal, or literals joined (`"clubs" + "/{id}"`). */
-function literalTemplate(value: Node | null): string | null {
-  if (value?.type === "string_literal" || value?.type === "verbatim_string_literal" || value?.type === "raw_string_literal") return stringLiteralText(value);
-  const t = constantString(value);
-  return t !== null && !t.includes("${") ? t : null;
-}
-
 /**
- * A template argument that is a constant expression rather than a literal —
- * `[HttpGet(ApiRoutes.Club)]`, `[Route(Routes.Base + "/clubs")]` — with each
- * constant a `${…}` hole (an attribute argument is always a compile-time
- * constant, so any name in it is one). Null without one.
+ * What a template argument states: `template`, its text where that stands in it (a string literal, or literals joined:
+ * `"clubs" + "/{id}"`), and `constant`, that of a constant expression (`[HttpGet(ApiRoutes.Club)]`,
+ * `[Route(Routes.Base + "/clubs")]`) with each constant a `${…}` hole: an attribute argument is always a compile-time
+ * constant, so any name in it is one. Each null without one.
  */
-function constantTemplate(value: Node | null): string | null {
-  const t = constantString(value);
-  return t !== null && t.includes("${") ? t : null;
+function templateOf(value: Node | null): { template: string | null; constant: string | null } {
+  const text = constantString(value);
+  const constant = text?.includes("${") ? text : null;
+  const literal = value?.type === "string_literal" || value?.type === "verbatim_string_literal" || value?.type === "raw_string_literal";
+  return { template: literal ? stringLiteralText(value) : constant === null ? text : null, constant };
 }
 
 /** First class-level `[Route(…)]` / `[RoutePrefix(…)]` whose template is a constant expression. */
 function classRouteConstant(attrs: Node[]): string | null {
   for (const attr of attrs) {
     const name = attributeName(attr);
-    if (name === "Route" || name === "RoutePrefix") return constantTemplate(templateArgument(attr));
+    if (name === "Route" || name === "RoutePrefix") return templateOf(templateArgument(attr)).constant;
   }
   return null;
 }

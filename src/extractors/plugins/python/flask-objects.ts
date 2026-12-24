@@ -1,4 +1,4 @@
-import type { FileAnalysis } from "../../../types/analysis.js";
+import type { FileAnalysis, RouteInfo } from "../../../types/analysis.js";
 import type { ProjectContext } from "../../../types/project.js";
 import { listsOriginal } from "../../../core/import-scope.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
@@ -14,6 +14,22 @@ export interface Placement {
   path: string;
   unresolved?: string;
   mountedFrom: Array<{ file: string; fn: string }>;
+}
+
+/** Where an object attached nowhere stands. */
+const AT_ROOT: Placement = { path: "", mountedFrom: [] };
+
+/** What the rows of one registration share: its line and the handler it names. */
+export const handlerKey = (r: Pick<RouteInfo, "line" | "handler">): string => `${r.line}\0${r.handler}`;
+
+/** `items` by the `handlerKey` of their rows. */
+export function byHandler<T>(items: readonly T[], rowOf: (item: T) => RouteInfo): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const item of items) {
+    const key = handlerKey(rowOf(item));
+    (out.get(key) ?? out.set(key, []).get(key)!).push(item);
+  }
+  return out;
 }
 
 /** A rule under a blueprint's prefix: Flask puts the slash between them, whichever side writes it. */
@@ -70,7 +86,7 @@ export class FlaskObjects {
   private readonly byName = new Map<string, Map<string, Built[]>>();
   private prefixedApi?: boolean;
 
-  constructor(private readonly wirings: ReadonlyMap<string, FlaskWiring>, private readonly ctx: ProjectContext) {
+  constructor(wirings: ReadonlyMap<string, FlaskWiring>, private readonly ctx: ProjectContext) {
     for (const [file, w] of wirings) {
       const own = w.objects.map((o) => ({ ...o, file }));
       const names = new Map<string, Built[]>();
@@ -118,7 +134,7 @@ export class FlaskObjects {
   placements(o: Built): Placement[] {
     const known = this.memo.get(o);
     if (known) return known;
-    if (this.stack.has(o)) return [{ path: "", mountedFrom: [] }];
+    if (this.stack.has(o)) return [AT_ROOT];
     this.stack.add(o);
     const all = this.compute(o);
     const out = [...all.filter((p) => !p.unresolved), ...all.filter((p) => p.unresolved)];
@@ -137,7 +153,7 @@ export class FlaskObjects {
   private compute(o: Built): Placement[] {
     const under = (ref: FlaskName | null | undefined, file: string): Placement[] => {
       const parent = ref ? this.resolve(file, ref) : null;
-      return parent ? this.placements(parent) : [{ path: "", mountedFrom: [] }];
+      return parent ? this.placements(parent) : [AT_ROOT];
     };
     if (o.kind === "api") {
       const inits = this.attachments(o, "init");
@@ -147,7 +163,7 @@ export class FlaskObjects {
     const kind = o.kind;
     const calls = this.attachments(o, kind);
     if (kind === "blueprint") {
-      if (calls.length === 0) return [this.extend({ path: "", mountedFrom: [] }, o.path, o.file)];
+      if (calls.length === 0) return [this.extend(AT_ROOT, o.path, o.file)];
       return calls.flatMap((a) => {
         (this.usedRegistrations.get(a.file) ?? this.usedRegistrations.set(a.file, new Set()).get(a.file)!).add(a.line);
         return under(a.parent, a.file).map((b) => this.extend(b, a.path ?? o.path, a.path === undefined ? o.file : a.file, a, underBlueprint));
@@ -170,7 +186,7 @@ export class FlaskObjects {
     if (o.parent) placed.unshift(...under(o.parent, o.file).map((b) => this.extend(b, own, o.file)));
     if (placed.length > 0) return placed;
     // Added by code this pass cannot follow (a loop over a list): the namespace is served somewhere, under an unknown prefix.
-    return [{ ...this.extend({ path: "", mountedFrom: [] }, own, o.file), unresolved: `mount:${o.variable}` }];
+    return [{ ...this.extend(AT_ROOT, own, o.file), unresolved: `mount:${o.variable}` }];
   }
 
   /** A path part's text, a constant of another module read there; null when no file states it. */

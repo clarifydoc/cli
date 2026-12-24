@@ -18,7 +18,7 @@ import { linkStandsFor, resolvedCallRows, symbolLinkKey } from "../core/symbol-d
 import type { DefinitionResult, ReferenceResult } from "./lsp-client.js";
 import { closestByDir } from "../core/definition-pick.js";
 import { typeParameterCount } from "../core/twin-classes.js";
-import { buildInterfaceImplMap, type InterfaceImplInfo } from "../core/symbol-linker.js";
+import { buildInterfaceImplMap, interfacesNamed, type InterfaceImplInfo } from "../core/symbol-linker.js";
 
 export interface LspEnhancerOptions {
   projectRoot: string;
@@ -311,8 +311,9 @@ export async function enhanceWithLsp(options: LspEnhancerOptions): Promise<LspEn
     // field declaration — neither of which is what a reader navigating a call graph
     // wants. We rewrite those to the implementing class's method.
     const ifaceMap = buildInterfaceImplMap(analyses);
+    const ifacesByName = interfacesNamed(ifaceMap);
     const redirectedDefinitions = resolved.map(({ rec, link }) => {
-      const redirected = redirectThroughInterface(link, analyses, ifaceMap);
+      const redirected = redirectThroughInterface(link, analyses, ifaceMap, ifacesByName);
       if (
         redirected.targetFile !== link.targetFile ||
         redirected.targetSymbol !== link.targetSymbol ||
@@ -740,8 +741,8 @@ export function deduplicateLinks(links: SymbolLink[]): SymbolLink[] {
 }
 
 /** The interfaces of one file that share the entry's name and differ from it in their number of type parameters (`IStore` beside `IStore<T>`), itself included. */
-function countTwins(iface: InterfaceImplInfo, ifaceMap: Map<string, InterfaceImplInfo>): InterfaceImplInfo[] {
-  return [...ifaceMap.values()].filter((i) => i === iface || (i.interfaceFile === iface.interfaceFile && i.interfaceName === iface.interfaceName && parameterCount(i) !== parameterCount(iface)));
+function countTwins(iface: InterfaceImplInfo, byName: ReadonlyMap<string, InterfaceImplInfo[]>): InterfaceImplInfo[] {
+  return (byName.get(iface.interfaceName) ?? []).filter((i) => i === iface || (i.interfaceFile === iface.interfaceFile && parameterCount(i) !== parameterCount(iface)));
 }
 
 const parameterCount = (iface: InterfaceImplInfo): number => (iface.declaration ? typeParameterCount(iface.declaration) : 0);
@@ -769,6 +770,8 @@ function redirectThroughInterface(
   link: SymbolLink,
   analyses: FileAnalysis[],
   ifaceMap: Map<string, InterfaceImplInfo>,
+  /** `interfacesNamed` of the map. */
+  byName: ReadonlyMap<string, InterfaceImplInfo[]>,
 ): SymbolLink {
   // Leaf method name from the call expression: "_foo.Bar.Baz" → "Baz".
   const parts = link.callName.split(".");
@@ -781,7 +784,7 @@ function redirectThroughInterface(
     const hasMethod = first.methods.some((m) => m.name === leaf);
     if (!hasMethod) continue;
     // `IStore` and `IStore<T>` of one file both declare it: the one the definition stands in.
-    const iface = countTwins(first, ifaceMap).find((i) => i.methods.some((m) => m.name === leaf && m.line === link.targetLine)) ?? first;
+    const iface = countTwins(first, byName).find((i) => i.methods.some((m) => m.name === leaf && m.line === link.targetLine)) ?? first;
     if (iface.impls.length === 1) {
       const impl = iface.impls[0]!;
       const implMethod = impl.methods.get(leaf);
@@ -819,9 +822,9 @@ function redirectThroughInterface(
 
   // The map holds one entry per interface DEFINITION; a name defined in
   // several packages means the one closest to the caller.
-  const spelled = [...ifaceMap.values()].filter((i) => i.interfaceName === propertyType);
+  const spelled = byName.get(propertyType) ?? [];
   // Written without type arguments: `IStore`, never the `IStore<T>` beside it.
-  const named = spelled.filter((i) => parameterCount(i) === 0 || countTwins(i, ifaceMap).length === 1);
+  const named = spelled.filter((i) => parameterCount(i) === 0 || countTwins(i, byName).length === 1);
   const iface = named.length <= 1 ? named[0] : closestByDir(named, link.sourceFile, (i) => i.interfaceFile);
   if (!iface) return link;
   if (iface.impls.length !== 1) {

@@ -18,6 +18,13 @@ const PASCAL_STATEMENT_NOISE = new Set(["exit", "break", "continue", "halt", "ab
  */
 const DATASET_ARG = /^[A-Za-z_]\w*\.DataSet$|^(?:qry|query|ds|dts|src|cds|mem|tbl|table|sp|ib|fib|fd|ado|rx|zq|uni|sql)[A-Z_0-9]\w*$|^\w*(?:Query|Qry|DataSet|Dataset|Table|Tbl)$/;
 
+/** The header of the routine whose implementation holds `node`. */
+function enclosingRoutineHeader(node: Node): Node | null {
+  let p: Node | null = node.parent;
+  while (p && p.type !== "defProc") p = p.parent;
+  return p?.childForFieldName("header") ?? null;
+}
+
 /**
  * `inherited;` / `inherited Rest` / `inherited Rest(1)`: the base class's method — the
  * enclosing one's own name when none is written (or the same one is), spelled `super`
@@ -26,10 +33,7 @@ const DATASET_ARG = /^[A-Za-z_]\w*\.DataSet$|^(?:qry|query|ds|dts|src|cds|mem|tb
 function inheritedCallName(node: Node): string {
   const named = node.namedChildren.find((c) => c.type === "identifier")?.text;
   if (!named) return "super";
-  let p: Node | null = node.parent;
-  while (p && p.type !== "defProc") p = p.parent;
-  const header = p?.childForFieldName("header");
-  const nameNode = header?.childForFieldName("name");
+  const nameNode = enclosingRoutineHeader(node)?.childForFieldName("name");
   const own = nameNode?.type === "genericDot" ? nameNode.childForFieldName("rhs")?.text : nameNode?.text;
   return own && own.toLowerCase() === named.toLowerCase() ? "super" : `super.${named}`;
 }
@@ -71,9 +75,7 @@ function parameterCount(header: Node): number | null {
  * the parameters its declaration writes, so for a header without any the class says how many there are.
  */
 function inheritedArgCount(node: Node): number | null {
-  let p: Node | null = node.parent;
-  while (p && p.type !== "defProc") p = p.parent;
-  const header = p?.childForFieldName("header");
+  const header = enclosingRoutineHeader(node);
   const written = header ? parameterCount(header) : null;
   if (!header || written !== 0) return written;
   const name = header.childForFieldName("name");

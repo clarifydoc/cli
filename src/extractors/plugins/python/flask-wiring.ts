@@ -2,10 +2,11 @@ import type { Node } from "web-tree-sitter";
 import type { RouteParamInfo } from "../../../types/analysis.js";
 import type { GuardAttr } from "../../shared/route-metadata.js";
 import { stripQuotes } from "../../shared/node-helpers.js";
+import { collapse } from "./di.js";
 import { scanRequestAccess } from "./request-access.js";
 import {
-  collapse, collectModuleStrings, firstPositionalArg, guardFromCallable, guardFromDecorator, keywordArg,
-  methodNames, stringKeyword, stringValue,
+  collectModuleStrings, firstPositionalArg, guardFromCallable, guardFromDecorator, keywordArg,
+  methodNames, positionalArgs, stringKeyword, stringValue,
 } from "./route-arguments.js";
 
 /**
@@ -164,6 +165,9 @@ function statedMethods(list: Node | null): string[] | undefined {
   return names.length > 0 && names.length === items ? names : undefined;
 }
 
+/** A name within the scope that binds it. */
+const scopedKey = (o: { name: string; scope: number }): string => `${o.scope}\0${o.name}`;
+
 /** Reads a file's Flask wiring, with the class view each `add_url_rule` call (by node id) serves; null when it holds nothing of it. */
 export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Map<number, FlaskClassRoute> } | null {
   const consts = collectModuleStrings(root);
@@ -176,7 +180,6 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
   const assigned = new Set<string>();
   const scopes: Scope[] = [];
   const at = (n: Node) => n.startPosition.row + 1;
-  const key = (o: { name: string; scope: number }) => `${o.scope}\0${o.name}`;
 
   const nameOf = (n: Node | null): FlaskName | null => {
     if (n?.type !== "identifier" && n?.type !== "attribute") return null;
@@ -195,7 +198,6 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
     const text = n.type === "string" ? stringValue(n.text, consts) : n.type === "identifier" ? (consts.get(n.text) ?? null) : null;
     return text ?? { expr: collapse(n.text) };
   };
-  const positionals = (args: Node): Node[] => args.namedChildren.filter((c) => c.type !== "keyword_argument" && c.type !== "comment");
   const within = (): { fn?: string } => (scopes.length > 0 ? { fn: scopes[scopes.length - 1]!.name } : {});
   const literal = (n: Node | null | undefined): { name?: string } => {
     const text = n?.type === "string" ? stringValue(n.text, consts) : null;
@@ -208,7 +210,7 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
     const args = call.childForFieldName("arguments");
     if (!target || !args || !ctor) return;
     const leaf = ctor.type === "attribute" ? ctor.childForFieldName("attribute")!.text : ctor.text;
-    const pos = positionals(args);
+    const pos = positionalArgs(args);
     const base = { variable: target.name, scope: target.scope, line: at(call) };
     const nameNode = pos[0] ?? keywordArg(args, "name");
     if (/Blueprint$/.test(leaf)) {
@@ -228,7 +230,7 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
     if (fn?.type !== "attribute" || !args) return;
     const leaf = fn.childForFieldName("attribute")!.text;
     const receiver = () => nameOf(fn.childForFieldName("object"));
-    const pos = () => positionals(args);
+    const pos = () => positionalArgs(args);
     if (leaf === "add_namespace" || leaf === "register_blueprint") {
       const child = nameOf(pos()[0] ?? keywordArg(args, leaf === "add_namespace" ? "ns" : "blueprint"));
       const path = leaf === "add_namespace" ? (keywordArg(args, "path") ?? pos()[1]) : keywordArg(args, "url_prefix");
@@ -287,7 +289,8 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
       const leaf = fn?.type === "attribute" ? fn.childForFieldName("attribute")!.text : null;
       if (leaf !== "route" && leaf !== "api_route" && leaf !== "resource") continue;
       const args = route!.childForFieldName("arguments")!;
-      const written = positionals(args).length > 0 ? positionals(args) : [keywordArg(args, "rule") ?? keywordArg(args, "path")];
+      const positional = positionalArgs(args);
+      const written = positional.length > 0 ? positional : [keywordArg(args, "rule") ?? keywordArg(args, "path")];
       const paths = written.map(pathOf).filter((p) => p !== undefined);
       wiring.routes.push({
         via: leaf === "resource" ? "resource" : "decorator", cls: name, clsLine: at(cls), receiver: nameOf(fn!.childForFieldName("object")),
@@ -311,32 +314,31 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
     else if (n.type === "assignment") {
       const left = n.childForFieldName("left");
       const right = n.childForFieldName("right");
-      if (left?.type === "identifier" && right) assigned.add(key(nameOf(left)!));
+      if (left?.type === "identifier" && right) assigned.add(scopedKey(nameOf(left)!));
       if (left && right?.type === "call") {
         object(left, right);
         const target = nameOf(left);
         if (target) {
-          if (asViewClass(right)) viewLocals.set(`${target.scope}\0${target.name}`, right);
-          else viewLocals.delete(`${target.scope}\0${target.name}`);
+          if (asViewClass(right)) viewLocals.set(scopedKey(target), right);
+          else viewLocals.delete(scopedKey(target));
         }
       }
     }
     for (const c of n.namedChildren) visit(c);
   };
   visit(root);
-  const blueprints = new Set(wiring.objects.filter((o) => o.kind === "blueprint").map((o) => key({ name: o.variable, scope: o.scope })));
-  const owned = functions.filter(({ receiver: r }) => blueprints.has(key(r)) || (r.scope === 0 && !assigned.has(key({ name: r.name.split(".")[0]!, scope: 0 }))));
+  const blueprints = new Set(wiring.objects.filter((o) => o.kind === "blueprint").map((o) => scopedKey({ name: o.variable, scope: o.scope })));
+  const owned = functions.filter(({ receiver: r }) => blueprints.has(scopedKey(r)) || (r.scope === 0 && !assigned.has(scopedKey({ name: r.name.split(".")[0]!, scope: 0 }))));
   if (owned.length > 0) wiring.functions = owned;
   return wiring.objects.length + wiring.attachments.length + wiring.routes.length + wiring.views.length + owned.length > 0 ? { wiring, views } : null;
 }
 
 /** The class view an `add_url_rule(rule, endpoint, view_func)` serves, written in place or through a local. */
 function registeredView(args: Node, locals: ReadonlyMap<string, Node>, nameOf: (n: Node | null) => FlaskName | null): ReturnType<typeof asViewClass> {
-  const positional = args.namedChildren.filter((c) => c.type !== "keyword_argument" && c.type !== "comment");
-  const view = keywordArg(args, "view_func") ?? positional[2] ?? null;
+  const view = keywordArg(args, "view_func") ?? positionalArgs(args)[2] ?? null;
   if (view?.type !== "identifier") return asViewClass(view);
   const local = nameOf(view)!;
-  return asViewClass(locals.get(`${local.scope}\0${local.name}`) ?? null);
+  return asViewClass(locals.get(scopedKey(local)) ?? null);
 }
 
 /** What a class with verb methods states about them; null when it adds nothing to its method list. */

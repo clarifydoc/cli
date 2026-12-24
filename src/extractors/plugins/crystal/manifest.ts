@@ -14,6 +14,8 @@ export const crystalManifest: LanguagePluginManifest = {
   family: "crystal",
   // `Foo.new(…)` runs `initialize`.
   constructorCalls: ["new"],
+  // The class name called builds nothing.
+  classCallConverts: true,
   packageManagers: [shardsPackageManager],
   packageEcosystems: ["shards"],
   parsing: "regex",
