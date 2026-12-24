@@ -30,10 +30,10 @@ const TYPE_ATTRS = new RegExp(String.raw`^\s*` + INLINE_ATTRS);
  * VB block-end detection uses `Sub`/`End Sub`, `Function`/`End Function`, `Class`/`End Class`, etc.
  * The regex must consume whitespace between modifiers — otherwise `Private Async Sub` won't match — and every prefix
  * a declaration pattern accepts, attributes included: a header it does not know gets a guessed end. `Sub(` without a
- * name is a lambda (`vbLambdaOpens`), and most are written on one line; `Function of(…)` is prose in a text, the name being a keyword.
+ * name is a lambda (`vbLambdaOpens`), and most are written on one line.
  */
 const VB_OPEN_RE = new RegExp(
-  LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Shared|Static|Partial|Async|Iterator|Shadows|Overrides|Overridable|Overloads|ReadOnly|WriteOnly|Default|MustOverride|NotOverridable|NotInheritable|MustInherit|Widening|Narrowing)\s+)*((?:Sub|Function)(?!\s*\(|\s+Of\b)|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace|If|Select|While|With|For|Try|SyncLock|Using|Do)\b`,
+  LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Shared|Static|Partial|Async|Iterator|Shadows|Overrides|Overridable|Overloads|ReadOnly|WriteOnly|Default|MustOverride|NotOverridable|NotInheritable|MustInherit|Widening|Narrowing)\s+)*((?:Sub|Function)(?!\s*\()|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace|If|Select|While|With|For|Try|SyncLock|Using|Do)\b`,
   "i",
 );
 const VB_END_RE = /^\s*End\s+(Sub|Function|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace|If|Select|While|With|For|Try|SyncLock|Using|Do)\b/i;
@@ -214,7 +214,7 @@ const vbBase: RegexLangSpec = {
       // Abstract (`MustOverride`) and interface members have no body; the
       // class post-pass below says so. VBScript and VB6 drop the empty
       // parentheses: `Sub Main`.
-      pattern: new RegExp(LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Shared|Static|Overrides|Overridable|Overloads|NotOverridable|MustOverride|Shadows|Partial|Iterator|Async)\s+)*(?:Sub|Function)\s+(?!Of\b)\[?([A-Za-z_]\w*)\]?(?=\s*(?:\(|'|$))`, "i"),
+      pattern: new RegExp(LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Shared|Static|Overrides|Overridable|Overloads|NotOverridable|MustOverride|Shadows|Partial|Iterator|Async)\s+)*(?:Sub|Function)\s+\[?([A-Za-z_]\w*)\]?(?=\s*(?:\(|'|$))`, "i"),
       isExported: (line) => !/\b(Private|Friend)\b/i.test(line),
       isAsync: (line) => /\bAsync\b/i.test(line),
     },

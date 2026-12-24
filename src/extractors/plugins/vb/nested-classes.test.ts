@@ -330,7 +330,81 @@ End Class`);
       </ul>`],
     ["that starts an XML literal", `    Return _
       <h1>Class schedule</h1>`],
+    ["that a query selects", `    Dim rows = From p In squad Select
+        <li>Class schedule</li>
+    Return (From p In squad
+        Select <tr>
+          <td>Class captain</td>
+        </tr>).ToString()`],
+    ["that a lambda returns", `    Return squad.Select(Function(p) <tr>
+        <td>Class captain</td>
+      </tr>).Concat(squad.Select(Function(p As Player, n As Integer()) _
+        <td>Module bench</td>))`],
+    ["that an iterator yields", `    Yield <ul>
+        <li>Class schedule</li>
+      </ul>`],
+    ["after an operator or a named argument", `    Return Page(title:=<h1>
+        <b>Class title</b></h1>) + <ul>
+        <li>Class schedule</li>
+      </ul>`],
+    ["in an XML document", `    Return <?xml version="1.0"?>
+      <!-- the <page> of a match -->
+      <html>
+        <title>Class schedule</title>
+      </html>`],
+    ["in a literal that is only character data", `    Return <![CDATA[
+        <li>Class schedule
+        <br>
+      ]]>.Value`],
+    ["in character data and comments that close nothing", `    Return <ul><![CDATA[</ul>
+        <li>Class schedule]]>
+        <!-- </ul>
+        <li>Class captain -->
+        <br>
+        <li>Class table</li>
+      </ul>`],
+    ["around the values written in it", `    Return <ul title="a > b" class=<%= If(a > b, "x", "y") %>>
+        <%= From p In squad Select <li>Class <%= p.Name %></li> %>
+        <li>Class captain</li><<%= tag %>>Class bench</>
+        <li>Class table</>
+      </ul>`],
+    ["in a literal of many lines", `    Return <ul>
+${"        <li>Seat</li>\n".repeat(700)}        <li>Class schedule</li>
+      </ul>`],
   ])("declares nothing %s", (_, html) => {
+    const n = rows(html);
+    expect(page(html)).toEqual([["Page", 6 + n, `Html ${3 + n},Later ${5 + n}`]]);
+  });
+
+  it.each([
+    ["a string of several lines", `    Return "
+      ready(function ()
+      {
+        run(1);
+      });"`],
+    ["the character data of an XML literal", `    Return <script><![CDATA[
+      window.onload = function (e)
+      {
+      };
+      ]]></script>`],
+    ["an XML literal beside the lambdas of its values", `    Return <ul class=<%= Name(Function(p)
+                                  Return p
+                                End Function) %>>
+        <script>
+          ready(function ()
+          { });
+        </script>
+        <%= squad.Select(Function(p)
+              Return <li>Class <%= p.Name %></li>
+            End Function) %>
+      </ul>`],
+    ["a text whose function has a name", `    Return "
+      function rank(clip a)
+      {
+      }
+      Class schedule
+      "`],
+  ])("opens nothing with the words of a script in %s", (_, html) => {
     const n = rows(html);
     expect(page(html)).toEqual([["Page", 6 + n, `Html ${3 + n},Later ${5 + n}`]]);
   });
@@ -350,6 +424,24 @@ End Class`);
     expect(classes.map((c) => [c.name, c.line, c.endLine, c.methods.map((m) => m.name)])).toEqual([["Page", 1, 11, ["Later"]], ["Row", 4, 6, []], ["Cell", 9, 10, []]]);
   });
 
+  it.each([
+    ["a comparison", "If goals <limit Then Return limit>goals"],
+    ["the children read from an element", "Dim rows = page.<limit>.Value"],
+    ["a member named like a keyword", "Dim late = watch.To <limit"],
+    ["an attribute among several", "Dim boss As Player : <limit> Dim bench As Player"],
+    ["a lambda with its body below", "squad.ForEach(Sub(p)\n    <limit> Dim bench As Player\n    End Sub)"],
+    ["an element that never closes", "Dim rows = <li>"],
+  ])("is not read into %s", (_, statement) => {
+    const { classes } = read(`Public Class Page
+  Public Function Rows() As Integer
+    ${statement}
+  End Function
+  <Obsolete> Public Class Row
+  End Class ' </limit>
+End Class`);
+    expect(classes.map((c) => c.name)).toEqual(["Page", "Row"]);
+  });
+
   it("is told from the attributes of a parameter", () => {
     const [club] = read(`Public Class Club
   Public Sub Sign(
@@ -365,6 +457,9 @@ End Class`).classes;
 describe("the lines of a large VB file", () => {
   it.each([
     ["elements that never close", () => vbDeclarationLines(["<Obsolete>", ...Array<string>(20000).fill("x = <a ".repeat(10)), "</a>"])],
+    ["elements of one name that never close", () => vbDeclarationLines(["<Obsolete>", "x = <a>", ...Array<string>(20000).fill("<b> </c>".repeat(10)), "</a>"])],
+    ["elements that close once", () => vbDeclarationLines(["<Obsolete>", ...Array<string>(20000).fill("x = <a> ".repeat(10)), "</a>"])],
+    ["strings an End Sub cuts", () => vbDeclarationLines(["<Obsolete>", ...Array<string>(40000).fill('"\nEnd Sub').join("\n").split("\n")])],
     ["loops an unrelated End Sub follows", () => vbStatementBlocks([...Array<string>(20000).fill("For n = 1 To 2"), ...Array<string>(20000).fill("End Sub")])],
   ])("are read once with %s", (_, run) => {
     const started = performance.now();

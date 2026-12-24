@@ -32,115 +32,253 @@ export function vbCodeText(line: string): string {
 
 /** A line that starts like an attribute list, and like a tag. */
 const ANGLE_START = /^\s*</;
+/** The keywords that open a declaration or a lambda. */
+const OPENING_WORDS = /\b(?:Function|Sub|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace)\b/gi;
+/** What ends an XML literal. */
+const LITERAL_END = /<\/|\/>|\?>|-->|\]\]>/;
 /** A whole line `End Sub`: no text of a string goes on past the end of the block it is written in. */
-const BLOCK_END_LINE = /^\s*End\s+(?:Sub|Function|Property|Operator|Class|Module|Structure|Interface|Namespace)\s*(?:'.*)?$/i;
-const REM_LINE = /^\s*REM\b/i;
-/** A tag, or its start where it runs on: `<li class="a">`, `</li>`, `<br/>`, `<a href=<%= link %>`. */
-const TAG = /<(\/?)([A-Za-z_][\w:.-]*)([^<>]*)(>?)/g;
-/** Most lines an XML literal is read over. */
-const MAX_LITERAL_LINES = 500;
+const BLOCK_END_LINE = /^[ \t]*End[ \t]+(?:Sub|Function|Property|Operator|Class|Module|Structure|Interface|Namespace)[ \t]*(?:'.*)?\r?$/im;
+/** What the code outside texts is made of. */
+const TOKEN = /[\p{L}_][\p{L}\p{N}_]*|\d[\w.]*|\n|\S/gu;
+/** The keywords and signs a value follows: `Return <ul>`, `Select <tr>`, `title:=<b>`. */
+const VALUE_AFTER: ReadonlySet<string> = new Set([
+  "and", "andalso", "await", "by", "call", "case", "else", "elseif", "equals", "if", "in", "is", "isnot", "let", "like", "mod",
+  "not", "on", "or", "orelse", "return", "select", "step", "synclock", "then", "throw", "to", "until", "using", "when", "where",
+  "while", "with", "xor", "yield", ..."=(,{&+-*/\\^",
+]);
+/** What a keyword is a name after, or ends or leaves the block of. */
+const NAME_AFTER: ReadonlySet<string> = new Set([".", "!", "[", "end", "exit", "continue"]);
 
-/** A place in the file, 0-based. */
-interface Place {
-  line: number;
-  column: number;
+/** A stretch of the file, by offsets: `to` is just past it. */
+interface TextSpan {
+  from: number;
+  to: number;
 }
 
 /**
- * The file's lines as its declarations are read from them (`RegexLangSpec.declarationLines`). A line that starts with `<`
- * is an attribute list, except inside a string that runs over lines or an XML literal: there `<li>Class schedule` is text,
- * and its `<` is blanked, so no header pattern reads it. An XML literal is told from an attribute list by its closing tag.
+ * The file's lines as its declarations are read from them (`RegexLangSpec.declarationLines`). A string that runs over
+ * lines and an XML literal are text and declare nothing: the `<` that starts a line there (`<li>Class schedule`) is no
+ * attribute list, and `Function rank(clip)` or `ready(function ()` of a script opens nothing, so both are blanked. A
+ * value written in a literal (`<%= squad.Select(Function(p)`) is code.
  */
 export function vbDeclarationLines(lines: string[]): string[] {
-  if (!lines.some((line) => ANGLE_START.test(line))) return lines;
-  const out = [...lines];
-  const ends = elementEnds(lines);
-  let inString = false;
-  /** Where the XML literal being read ends. */
-  let literal: Place | null = null;
-  /** The last code before the line, for a literal that starts its line. */
-  let before = "";
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (inString && BLOCK_END_LINE.test(line)) inString = false;
-    if (ANGLE_START.test(line) && (inString || literal)) out[i] = line.replace("<", " ");
-    let k = 0;
-    if (literal) {
-      if (literal.line > i) continue;
-      k = literal.column;
-      literal = null;
-    } else if (!inString && REM_LINE.test(line)) continue;
-    let from = k;
-    for (; k < line.length; k++) {
-      const c = line[k]!;
-      if (c === '"') {
-        inString = !inString;
-      } else if (inString) {
-        continue;
-      } else if (c === "'") {
-        break;
-      } else if (c === "<") {
-        const end = ends[i]?.get(k);
-        if (!end || !(valueExpected(line, from, k) ?? (from === 0 && valueExpected(before, 0, before.length)))) continue;
-        out[i] = out[i]!.replace(ANGLE_START, (start) => (start.length === k + 1 ? start.replace("<", " ") : start));
-        if (end.line > i) {
-          literal = end;
-          break;
-        }
-        k = end.column - 1;
-        from = end.column;
-      }
-    }
-    const code = line.slice(from, k);
-    if (code.trim() !== "") before = code;
-  }
-  return out;
+  if (!lines.some(mayHoldText)) return lines;
+  const { texts, values } = textSpans(lines.join("\n"));
+  if (texts.length === 0) return lines;
+  const inText = spanReader(texts);
+  const inValue = spanReader(values);
+  let start = 0;
+  return lines.map((line) => {
+    const lineStart = start;
+    start += line.length + 1;
+    const angle = ANGLE_START.exec(line)?.[0].length;
+    const read = angle !== undefined && inText(lineStart + angle - 1) ? line.replace("<", " ") : line;
+    return read.replace(OPENING_WORDS, (word, at: number) => (inText(lineStart + at) && !inValue(lineStart + at) ? " ".repeat(word.length) : word));
+  });
 }
 
-/** Per line, the elements that open on it by column, each with the place just past the tag that closes it. An attribute list and a comparison (`goals <limit`) have none. */
-function elementEnds(lines: readonly string[]): Array<Map<number, Place> | undefined> {
-  const out: Array<Map<number, Place> | undefined> = [];
-  if (!lines.some((line) => line.includes("</"))) return out;
-  /** The elements still open, innermost last, by name. */
-  const open = new Map<string, Place[]>();
-  for (const [i, line] of lines.entries()) {
-    for (const tag of line.matchAll(TAG)) {
-      const name = tag[2]!;
-      const column = tag.index + tag[0].length;
-      if (tag[1]) {
-        const start = open.get(name)?.pop();
-        if (start && i - start.line < MAX_LITERAL_LINES) (out[start.line] ??= new Map()).set(start.column, { line: i, column });
-      } else if (tag[4] && tag[3]!.endsWith("/")) {
-        (out[i] ??= new Map()).set(tag.index, { line: i, column });
-      } else {
-        const started = open.get(name);
-        if (started) started.push({ line: i, column: tag.index });
-        else open.set(name, [{ line: i, column: tag.index }]);
-      }
-    }
-  }
-  return out;
+/** Whether a string may run on past the end of `line`, or an XML literal end on it. */
+function mayHoldText(line: string): boolean {
+  if (/^\s*'/.test(line)) return false;
+  let quotes = 0;
+  for (let at = line.indexOf('"'); at >= 0; at = line.indexOf('"', at + 1)) quotes++;
+  return quotes % 2 === 1 || LITERAL_END.test(line);
+}
+
+/** Whether an offset lies in one of `spans`, for offsets asked in order. */
+function spanReader(spans: readonly TextSpan[]): (at: number) => boolean {
+  let next = 0;
+  return (at) => {
+    while (next < spans.length && spans[next]!.to <= at) next++;
+    return next < spans.length && spans[next]!.from <= at;
+  };
 }
 
 /**
- * Whether a value is expected after `code` between `from` and `to` (`page = `, `Render(`, `Return `), so a `<` there starts
- * an XML literal and compares nothing; undefined where nothing but spaces stands there.
+ * The strings over several lines and the XML literals of a file, in order, with the values written in the literals
+ * (`<%= p.Name %>`). A `<` starts a literal where the statement expects a value: after an
+ * operator, an opening bracket, a keyword (`Select <tr>`) or the head of a lambda (`Function(p) <tr>`), on the next line
+ * too where the statement goes on there. Elsewhere it compares, reads the children of an element (`page.<li>`) or opens
+ * an attribute list; the attributes of a parameter, which stand after a bracket too, are no element that closes.
  */
-function valueExpected(code: string, from: number, to: number): boolean | undefined {
-  const spaces = (at: number): number => {
-    while (at > from && /\s/.test(code[at - 1]!)) at--;
-    return at;
+function textSpans(text: string): { texts: TextSpan[]; values: TextSpan[] } {
+  const texts: TextSpan[] = [];
+  const values: TextSpan[] = [];
+  const literalEnd = xmlLiteralReader(text, values);
+  /** Whether a value is expected next, and whether the statement goes on past the end of the line. */
+  let value = false;
+  let carriesOn = false;
+  /** The word or sign before; "" for a member (`page.Select`) and a name in brackets. */
+  let before = "";
+  /** Per open bracket, whether it holds the parameters of a lambda. */
+  const brackets: boolean[] = [];
+  TOKEN.lastIndex = 0;
+  for (let m = TOKEN.exec(text); m; m = TOKEN.exec(text)) {
+    const token = m[0];
+    if (token === "\n") {
+      if (carriesOn) continue;
+      value = false;
+      if (before !== ".") before = "";
+      continue;
+    }
+    if (token === "_") {
+      carriesOn = true;
+      continue;
+    }
+    // `page.Select` and `[Select]` are names, and `End Select` expects nothing.
+    const name = NAME_AFTER.has(before) ? "" : token.toLowerCase();
+    if (token === "'" || name === "rem") {
+      const end = text.indexOf("\n", m.index);
+      if (end < 0) break;
+      TOKEN.lastIndex = end;
+      continue;
+    }
+    const end = token === '"' ? stringEnd(text, m.index) : token === "<" && value ? literalEnd(m.index) : undefined;
+    if (end !== undefined) {
+      if (token === "<" || text.slice(m.index, end).includes("\n")) texts.push({ from: m.index, to: end });
+      TOKEN.lastIndex = end;
+      value = carriesOn = false;
+      before = "";
+      continue;
+    }
+    if (token === "(") brackets.push(before === "function" || before === "sub");
+    const lambda = token === ")" && !!brackets.pop();
+    value = lambda || VALUE_AFTER.has(name);
+    carriesOn = value && !lambda && name !== "then" && name !== "else";
+    before = name;
+  }
+  return { texts, values };
+}
+
+/** Where the string that opens at `start` ends; an unbalanced quote is over where the block it is written in is. */
+function stringEnd(text: string, start: number): number {
+  let end = text.indexOf('"', start + 1);
+  while (end >= 0 && text[end + 1] === '"') end = text.indexOf('"', end + 2);
+  end = end < 0 ? text.length : end + 1;
+  const inside = text.slice(start, end);
+  const cut = inside.includes("\n") ? inside.search(BLOCK_END_LINE) : -1;
+  return cut < 0 ? end : start + cut;
+}
+
+/** An XML name where a tag is: `<li class="a">`, `<br/>`; not `<MarshalAs(…)>`. */
+const TAG_NAME = /[\p{L}_][\p{L}\p{N}_:.-]*(?=[\s/>])/uy;
+/** How many times over the text may be read for literals that never close. */
+const MAX_REREADS = 20;
+
+/**
+ * Reads the XML literal that starts at a `<`: an element, a document (`<?xml version="1.0"?>` and its element), a comment
+ * or character data. Answers the place just past it, undefined where the `<` starts none: an element ends at the tag that
+ * closes it (`</li>`, `</>`), and an attribute list has no such tag. The values written in a literal are added to `values`.
+ */
+function xmlLiteralReader(text: string, values: TextSpan[]): (start: number) => number | undefined {
+  /** Per name, where its last closing tag stands ("" is `</>`): past it no element of the name closes. */
+  const lastClose = new Map<string, number>();
+  for (const close of text.matchAll(/<\/([^\s<>]*)/g)) lastClose.set(close[1]!, close.index);
+  const closesAfter = (name: string, at: number): boolean => Math.max(lastClose.get(name) ?? -1, lastClose.get("") ?? -1) >= at;
+  let budget = MAX_REREADS * text.length;
+  /** The answer of a search from `from` that met the end of the file. */
+  const unfound = (from: number): undefined => {
+    budget -= text.length - from;
+    return undefined;
   };
-  let at = spaces(to);
-  if (at > from && code[at - 1] === "_") at = spaces(at - 1);
-  if (at === from) return undefined;
-  return "=(,{&".includes(code[at - 1]!) || /\bReturn$/i.test(code.slice(Math.max(from, at - 7), at));
+
+  /** Just past the next `mark`. */
+  const past = (mark: string, from: number): number | undefined => {
+    const at = text.indexOf(mark, from);
+    return at < 0 ? unfound(from) : at + mark.length;
+  };
+  /** Just past the `%>` of the value that starts at `at` (`<%= p.Name %>`); the literals in it may hold values too. */
+  const pastValue = (at: number): number | undefined => {
+    const marks = /<%=|%>/g;
+    marks.lastIndex = at;
+    let depth = 0;
+    for (let m = marks.exec(text); m; m = marks.exec(text)) {
+      depth += m[0] === "%>" ? -1 : 1;
+      if (depth > 0) continue;
+      values.push({ from: at, to: marks.lastIndex });
+      return marks.lastIndex;
+    }
+    return unfound(at);
+  };
+  /** The tag that opens at `at`: its name ("" where a value states it) and the place just past its `>`. */
+  const openTag = (at: number): { name: string; end: number } | undefined => {
+    TAG_NAME.lastIndex = at + 1;
+    const name = TAG_NAME.exec(text)?.[0] ?? "";
+    let k = name ? at + 1 + name.length : text.startsWith("<%=", at + 1) ? pastValue(at + 1) : undefined;
+    while (k !== undefined) {
+      const c = text[k];
+      if (c === undefined) return unfound(at);
+      if (c === ">") return { name, end: k + 1 };
+      if (c === '"' || c === "'") k = past(c, k + 1);
+      else if (c === "<") k = text.startsWith("<%=", k) ? pastValue(k) : undefined;
+      else k++;
+    }
+    return undefined;
+  };
+
+  return (start) => {
+    let at = start;
+    /** The end of a document's part before its element, which is the value where no element follows. */
+    let prolog: number | undefined;
+    const valuesBefore = values.length;
+    /** The answer where the literal reads no further than `at`. */
+    const stopped = (): number | undefined => {
+      budget -= at - start;
+      values.length = valuesBefore;
+      return prolog;
+    };
+    /** The names of the elements open at `at`, innermost last, and how many of each. */
+    const open: string[] = [];
+    const held = new Map<string, number>();
+    /** Ends the innermost element of `name`, and any left open in it; `</>` ends the innermost of all. */
+    const close = (name: string | undefined): void => {
+      if (name === undefined || !held.get(name)) return;
+      for (let last = open.pop(); last !== undefined; last = open.pop()) {
+        held.set(last, held.get(last)! - 1);
+        if (last === name) return;
+      }
+    };
+    while (budget > 0) {
+      const inProlog = open.length === 0 && (text[at + 1] === "?" || text[at + 1] === "!");
+      let next: number | undefined;
+      if (text.startsWith("<?", at)) next = past("?>", at);
+      else if (text.startsWith("<!--", at)) next = past("-->", at);
+      else if (text.startsWith("<![CDATA[", at)) next = past("]]>", at);
+      else if (open.length > 0 && text.startsWith("<%=", at)) next = pastValue(at);
+      else if (open.length > 0 && text.startsWith("</", at)) {
+        next = past(">", at);
+        if (next !== undefined) close(text.slice(at + 2, next - 1).trim() || open.at(-1));
+      } else {
+        const tag = openTag(at);
+        next = tag?.end;
+        if (tag && text[tag.end - 2] !== "/") {
+          if (open.length === 0 && !closesAfter(tag.name, tag.end)) return stopped();
+          open.push(tag.name);
+          held.set(tag.name, (held.get(tag.name) ?? 0) + 1);
+        }
+      }
+      if (next === undefined) return stopped();
+      if (inProlog && (prolog !== undefined || text[at + 1] === "?")) {
+        prolog = next;
+        while (/\s/.test(text[next] ?? "")) next++;
+        at = next;
+        if (text[at] !== "<") return prolog;
+        continue;
+      }
+      if (open.length === 0) return next;
+      const mark = past("<", next);
+      if (mark === undefined) return stopped();
+      at = mark - 1;
+    }
+    return undefined;
+  };
 }
 
 // ─── Lambdas and statement blocks ───────────────────────────────────────────
 
 /** `Sub(` / `Function(` where a value or a statement stands: after an operator, a bracket or a keyword, or first on its line; `squad.Function(` is a member. */
 const LAMBDA_HEAD = /(?:^|[=(,{)&+]|\b(?:Async|Iterator|Return|Yield|Then|Else)\b)\s*(Sub|Function)\s*\(/gi;
+const REM_LINE = /^\s*REM\b/i;
 /** Most lines a lambda's parameter list is read over. */
 const MAX_LAMBDA_HEADER = 30;
 
