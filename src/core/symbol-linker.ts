@@ -24492,7 +24492,7 @@ function modulesAliasedAround(ctx: LinkContext, analysis: FileAnalysis, name: st
   const modules: string[] = [];
   for (const at of types) {
     for (const part of partsAt(ctx, at)) {
-      const [module, type, ...more] = (part.memberTypeAliases?.[name] ?? "").replace(/<.*/s, "").split(".");
+      const [module, type, ...more] = (part.memberTypeAliases?.[name] ?? "").split("<", 1)[0]!.split(".");
       if (type?.trim() === name && more.length === 0) modules.push(module!.trim());
       for (const written of part.implements) {
         const face = bareClassName(written);

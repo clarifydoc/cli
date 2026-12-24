@@ -21,7 +21,7 @@
 //               group is empty, so a failing match splits the one stretch between them at every position (polynomial).
 //               Put the first run inside the group (`(?:\s*\[…\])?\s*\(`). Checked in the readers of router mounts only
 //               (ADJACENT_FILES below); `REGEX_SAFETY_ADJACENT=all` lists the shape everywhere.
-//  6. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`) as `-->` only: an HTML comment
+//  6. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`, `-->|\]\]>`) as `-->` only: an HTML comment
 //               also ends at `--!>`, so write `--!?>`.
 //
 // Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates (a `${…}` reads
@@ -376,9 +376,10 @@ function check(file, text) {
   const found = [];
   const judge = (node, source, flags) => {
     const line = node.startPosition.row + 1;
-    // An HTML comment matcher (`<!--`) or a comment-end check beside `*/`; a Mermaid or Raku `-->` arrow is no comment.
+    // An HTML comment matcher (`<!--`), or a comment-end check beside `*/` or `]]>`; a Mermaid or Raku `-->` arrow is
+    // no comment.
     // Plain text tests: a regex matching `-->` here reads, to the code scanner, as a comment filter of its own.
-    if (source.includes("-->") && (source.includes("<!--") || source.includes("\\*\\/"))) found.push({ line, rule: "comment", pattern: source });
+    if (source.includes("-->") && ["<!--", "\\*\\/", "\\]\\]>"].some((beside) => source.includes(beside))) found.push({ line, rule: "comment", pattern: source });
     let parsed;
     try { parsed = parseRegex(source, flags); } catch { return; }
     if (nestedRepetition(parsed)) found.push({ line, rule: "nested", pattern: source });

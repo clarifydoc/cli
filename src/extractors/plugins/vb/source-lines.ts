@@ -35,7 +35,7 @@ const ANGLE_START = /^\s*</;
 /** The keywords that open a declaration or a lambda. */
 const OPENING_WORDS = /\b(?:Function|Sub|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace)\b/gi;
 /** What ends an XML literal. */
-const LITERAL_END = /<\/|\/>|\?>|-->|\]\]>/;
+const LITERAL_END = /<\/|\/>|\?>|--!?>|\]\]>/;
 /** A whole line `End Sub`: no text of a string goes on past the end of the block it is written in. */
 const BLOCK_END_LINE = /^[ \t]*End[ \t]+(?:Sub|Function|Property|Operator|Class|Module|Structure|Interface|Namespace)[ \t]*(?:'.*)?\r?$/im;
 /** What the code outside texts is made of. */
@@ -72,7 +72,7 @@ export function vbDeclarationLines(lines: string[]): string[] {
     const lineStart = start;
     start += line.length + 1;
     const angle = ANGLE_START.exec(line)?.[0].length;
-    const read = angle !== undefined && inText(lineStart + angle - 1) ? line.replace("<", " ") : line;
+    const read = angle !== undefined && inText(lineStart + angle - 1) ? " ".repeat(angle) + line.slice(angle) : line;
     return read.replace(OPENING_WORDS, (word, at: number) => (inText(lineStart + at) && !inValue(lineStart + at) ? " ".repeat(word.length) : word));
   });
 }
