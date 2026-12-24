@@ -22,11 +22,11 @@
 /** The features this build knows: what each switches, and whether it is on unless switched off. */
 export const KNOWN_FEATURES: Readonly<Record<string, { description: string; default: boolean }>> = {
   antlr: {
-    description: "Read the functions and calls of Go, Lua, Rust, C and C++ with their ANTLR grammars (Go's where its tree-sitter reading has a syntax error); a file with a syntax error keeps the regex reading",
+    description: "Read the functions and calls of Go, Lua, Rust, C and C++ with their ANTLR grammars (Go's and Rust's where the tree-sitter reading has a syntax error); a file with a syntax error keeps the regex reading",
     default: true,
   },
   "tree-sitter": {
-    description: "Read the functions and calls of Go, Swift, Dart, Elixir, Scala, Objective-C and Haskell with their tree-sitter grammars; a file with a syntax error goes to the ANTLR reading (Go), else keeps the regex reading",
+    description: "Read the functions and calls of Go, Rust, Swift, Dart, Elixir, Scala, Objective-C and Haskell with their tree-sitter grammars; a file with a syntax error goes to the ANTLR reading (Go, Rust), else keeps the regex reading",
     default: true,
   },
   taint: {
