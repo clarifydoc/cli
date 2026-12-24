@@ -4,6 +4,7 @@ import { reactiveCallbackName } from "./reactive-cells.js";
 import { libraryCallbackName } from "./library-callbacks.js";
 import { keyText } from "./node-utils.js";
 import { angularMemberName } from "./angularjs.js";
+import { invokedInPlace } from "./iife-locals.js";
 
 /**
  * Function values written in place and handed on to run later — each a function of its own
@@ -15,6 +16,8 @@ import { angularMemberName } from "./angularjs.js";
  *   - an `on[A-Z]…` option of a component the script opens:
  *     `modal.open(ConfirmBox, { onConfirm: () => removeClub() })` → `<ConfirmBox:onConfirm@14>`;
  *   - a member assigned a function inside a function: `toast.action = () => reload()` → `<toast.action@17>`;
+ *   - a member assigned a function in a block of the script's own level, which runs as the script loads:
+ *     `if (worker) { self.onmessage = (e) => run(e.data); }` → `<self.onmessage@4>` (`inLoadTimeBlock`);
  *   - a member of an object in a declared array: `const items = [{ run: () => sell() }]` → `<items[].run@3>`;
  *   - an arrow handed to a component under a prop no `on…` name marks, that calls no function the file declares:
  *     `<Closer handleClose={() => axios.post('/x')} />` → `<Closer:handleClose@9>` (`jsxPropFunction`);
@@ -28,6 +31,14 @@ import { angularMemberName } from "./angularjs.js";
  */
 
 const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression"]);
+/** Statements whose blocks run where they are written. */
+const LOAD_TIME_BLOCKS: ReadonlySet<string> = new Set([
+  "if_statement", "else_clause", "try_statement", "catch_clause", "finally_clause", "statement_block",
+  "switch_statement", "switch_body", "switch_case", "switch_default",
+  "for_statement", "for_in_statement", "while_statement", "do_statement", "labeled_statement",
+]);
+/** What stands between an IIFE and the statement it is: `(function () { … }).call(this);`, `!function () { … }();`. */
+const IIFE_WRAPPERS: ReadonlySet<string> = new Set(["parenthesized_expression", "call_expression", "member_expression", "unary_expression", "expression_statement"]);
 /** Wrappers a declared array may sit in: `ref([…])`, `computed(() => […])`. */
 const ARRAY_WRAPPERS = /^(?:ref|shallowRef|reactive|shallowReactive|readonly|computed|signal|useState|useMemo|useRef)$/;
 /** Object keys a component's options hand its props under (`open(Box, { props: { onConfirm } })`). */
@@ -81,6 +92,14 @@ export function heldFunction(node: Node): string | null {
   return heldFunctionsOf(node.tree).get(node.id) ?? null;
 }
 
+/**
+ * Whether a held function is assigned to a member in a load-time block (`if (debug) { League.kickoff = () => … }`). The
+ * block may not run, so the object's own `kickoff` may be the one called: no call through the object is joined to it.
+ */
+export function mayBeAssigned(fn: Node): boolean {
+  return fn.parent?.type === "assignment_expression" && inLoadTimeBlock(fn.parent);
+}
+
 /** Every held function of a tree, with its node, in source order. */
 export function heldFunctionNodes(tree: Tree): ReadonlyArray<{ name: string; node: Node }> {
   heldFunctionsOf(tree);
@@ -110,11 +129,13 @@ function heldName(fn: Node, imported: () => ReadonlySet<string>): string | null 
   }
   if (parent.type === "jsx_expression") return jsxPropFunction(fn, parent, line);
   if (parent.type === "pair") return libraryCallbackName(fn) ?? pairName(parent, line, imported);
-  // `toast.action = () => …` inside a function: what runs when the holder's member is called.
+  // `toast.action = () => …` inside a function or a load-time block: what runs when the holder's member is called.
   if (parent.type === "assignment_expression" && parent.childForFieldName("right")?.id === fn.id) {
     const left = parent.childForFieldName("left");
     const path = left?.type === "member_expression" ? left.text.replace(/\s+/g, "") : "";
-    if (!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(path) || /^(?:this|module|exports|window|globalThis)\./.test(path) || path.includes(".prototype.")) return null;
+    if (!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(path) || /^(?:this|module|exports)\./.test(path)) return null;
+    if (inLoadTimeBlock(parent)) return `<${path}@${line}>`;
+    if (/^(?:window|globalThis)\./.test(path) || path.includes(".prototype.")) return null;
     return insideFunction(parent) ? `<${path}@${line}>` : null;
   }
   return null;
@@ -298,6 +319,29 @@ function insideFunction(n: Node): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Whether an assignment is a statement in a block that runs as the script loads: an `if`, `try`, `switch` or loop at the
+ * top of the file or of the IIFE that wraps it. The held name says where the function stands and is no name a call can
+ * spell: a polyfill (`if (!Array.from) { Array.from = function … }`) or an override takes no `from()`, import, class or
+ * page handler of its last name, and the head of its path (`db.trace = …`) does not become a name of the file.
+ */
+function inLoadTimeBlock(assign: Node): boolean {
+  let at: Node | null = assign.parent;
+  if (at?.type !== "expression_statement") return false;
+  let block = false;
+  for (at = at.parent; at && LOAD_TIME_BLOCKS.has(at.type); at = at.parent) {
+    // A function's own body is no block of its own.
+    if (at.type === "statement_block" && at.parent && FUNCTION_VALUES.has(at.parent.type)) {
+      const wrapper = at.parent;
+      if (!block || !invokedInPlace(wrapper)) return false;
+      for (at = wrapper.parent; at && IIFE_WRAPPERS.has(at.type); ) at = at.parent;
+      return at?.type === "program";
+    }
+    block = true;
+  }
+  return block && at?.type === "program";
 }
 
 /** The names the file's top level imports. */

@@ -33,7 +33,7 @@ export function iifeLocal(decl: Node, name: string): boolean {
 }
 
 /** Whether a function value is called where it is written. */
-function invokedInPlace(fn: Node): boolean {
+export function invokedInPlace(fn: Node): boolean {
   if (!EXPRESSIONS.has(fn.type)) return false;
   let held: Node = fn;
   let parent = fn.parent;

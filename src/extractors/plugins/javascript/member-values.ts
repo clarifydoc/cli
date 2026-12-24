@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { boundByParameterAt, moduleBindingAt } from "./block-scope.js";
 import { dispatchMapEntries } from "./dispatch-maps.js";
-import { heldFunction } from "./held-functions.js";
+import { heldFunction, mayBeAssigned } from "./held-functions.js";
 import { FUNCTION_EXPRESSIONS, wrappedFunction } from "./wrapped-functions.js";
 
 /**
@@ -44,7 +44,7 @@ export function memberAssignment(node: Node): MemberValue[] {
   if (object.type === "this") return right.type === "identifier" && /^[A-Z]/.test(right.text) ? [{ name: right.text, node: right, holder }] : [];
   if (!moduleBindingAt(node, object.text)) return [];
   const held = heldFunction(right);
-  if (held) return [{ name: held, node: right, holder }];
+  if (held) return mayBeAssigned(right) ? [] : [{ name: held, node: right, holder }];
   if ((right.type === "identifier" && namesFunction(node, right.text)) || (right.type === "member_expression" && NAMED_VALUE.test(right.text))) {
     return [{ name: right.text, node: right, holder }];
   }

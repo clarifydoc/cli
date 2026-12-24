@@ -51,7 +51,7 @@ import type { CallInfo, ParamInfo, ValueCell, ValueFlowFact } from "../../../typ
 import { javascriptCallHooks } from "./call-hooks.js";
 import { dispatchMapCallee, dispatchMapMember } from "./dispatch-maps.js";
 import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt, declarationAt, parameterAround, parameterNames as boundParameterNames, reboundBefore, spanOf } from "./block-scope.js";
-import { heldFunction } from "./held-functions.js";
+import { heldFunction, mayBeAssigned } from "./held-functions.js";
 import { assignedRequireNames } from "./imports-exports.js";
 import { destructuredProps } from "../../shared/destructuring.js";
 
@@ -619,7 +619,7 @@ class Flow {
       default:
         if (FUNCTION_VALUES.has(n.type)) {
           const held = heldFunction(n);
-          return held ? [{ fn: held }] : [];
+          return held && !mayBeAssigned(n) ? [{ fn: held }] : [];
         }
         return [];
     }
