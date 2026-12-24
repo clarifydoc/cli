@@ -367,3 +367,118 @@ public class ClubsController : ControllerBase {
     ]);
   });
 });
+
+describe("ASP.NET routes — which attribute argument is the template", () => {
+  /** `verb path <- pathTemplate #name`, the last two only when present. */
+  async function rowsOf(source: string): Promise<string[]> {
+    const tree = await parseSource(source, "csharp" as any, "C.cs");
+    const routes: RouteInfo[] = [];
+    extractAspnetRoutes(tree.rootNode, routes, undefined, source);
+    return routes.map((r) => `${r.httpMethod} ${r.path}${r.pathTemplate ? ` <- ${r.pathTemplate}` : ""}${r.name ? ` #${r.name}` : ""}`);
+  }
+
+  it("gives an attribute with only named arguments the controller's own path", async () => {
+    expect(await rowsOf(`[ApiController]
+[Route("api/clubs")]
+public class ClubsController : ControllerBase {
+    [HttpGet(Name = "GetClubs")]
+    public IActionResult List() => Ok();
+    [HttpPost(/* sign one */ Name = "CreateClub" /* by hand */)]
+    public IActionResult Create() => Ok();
+    [HttpDelete(Name = nameof(Drop))]
+    public IActionResult Drop() => Ok();
+    [HttpPatch(Order = 1)]
+    public IActionResult Patch() => Ok();
+    [HttpPut(/* one */ "{id}" /* club */, Name = "UpdateClub")]
+    public IActionResult Update(int id) => Ok();
+    [HttpGet(ClubPaths.Crest, Name = "ShowCrest")]
+    public IActionResult Crest() => Ok();
+}`)).toEqual([
+      "GET /api/clubs #GetClubs",
+      "POST /api/clubs #CreateClub",
+      "DELETE /api/clubs #Drop",
+      "PATCH /api/clubs",
+      "PUT /api/clubs/{id} #UpdateClub",
+      "GET /api/clubs <- /api/clubs/${ClubPaths.Crest} #ShowCrest",
+    ]);
+  });
+
+  it("reads the template written by its parameter's name, and one joined from literals", async () => {
+    expect(await rowsOf(`[Route(template: "api/cars")]
+public class CarsController : ControllerBase {
+    [HttpGet(template: "{id}", Name = "GetCar")]
+    public IActionResult Get(int id) => Ok();
+    [HttpGet(template: CarPaths.Bay)]
+    public IActionResult Bay() => Ok();
+    [HttpGet("garages" + "/{id}")]
+    public IActionResult Garage(int id) => Ok();
+}`)).toEqual([
+      "GET /api/cars/{id} #GetCar",
+      "GET /api/cars <- /api/cars/${CarPaths.Bay}",
+      "GET /api/cars/garages/{id}",
+    ]);
+  });
+
+  it("routes a [Route] without a template at the class path, one beside a verb only names it", async () => {
+    expect(await rowsOf(`using System.Web.Http;
+[RoutePrefix("api/players")]
+public class PlayersController : ApiController {
+    [Route(Name = "ListPlayers")]
+    public IHttpActionResult GetPlayers() => Ok();
+    [Route]
+    public IHttpActionResult PostPlayer() => Ok();
+    [HttpDelete, Route(Name = "ReleasePlayer")]
+    public IHttpActionResult Release() => Ok();
+}`)).toEqual(["GET /api/players #ListPlayers", "POST /api/players", "DELETE /api/players #ReleasePlayer"]);
+  });
+
+  it("takes a [Route] without a template for a route only under Web API 2, which allows one", async () => {
+    expect(await rowsOf(`public class MatchConsumer {
+    [Route]
+    public void Kickoff(string message) {}
+    [Route(Topic = "matches")]
+    public void Whistle(string message) {}
+}`)).toEqual([]);
+  });
+
+  it("reads a raw, an interpolated and a nameof template", async () => {
+    expect(await rowsOf(`[Route("api/bays")]
+public class BaysController : ControllerBase {
+    [HttpPost("""lifts/{id:regex(^\\d+$)}""")]
+    public IActionResult Lift(int id) => Ok();
+    [HttpGet($"{BayPaths.Free}/today/{{id}}")]
+    public IActionResult Free(int id) => Ok();
+    [HttpPut(nameof(BaysController.Sweep))]
+    public IActionResult Sweep() => Ok();
+    [HttpDelete(null)]
+    public IActionResult Clear() => Ok();
+}`)).toEqual([
+      "POST /api/bays/lifts/{id}",
+      "GET /api/bays <- /api/bays/${BayPaths.Free}/today/{id}",
+      "PUT /api/bays/Sweep",
+      "DELETE /api/bays",
+    ]);
+  });
+
+  it("reads a class-level [Route] that sets only a property as no prefix", async () => {
+    expect(await rowsOf(`[Route(Order = 1)]
+public class KitsController : ControllerBase {
+    [HttpGet("kits")]
+    public IActionResult List() => Ok();
+}`)).toEqual(["GET /kits"]);
+  });
+
+  it("reads the constant and the name an [AcceptVerbs] sets", async () => {
+    expect(await rowsOf(`[Route("api/matches")]
+public class MatchesController : ControllerBase {
+    [AcceptVerbs("PUT", "PATCH", Route = MatchPaths.Replay, Name = "ReplayMatch")]
+    public IActionResult Replay() => Ok();
+    [AcceptVerbs("POST", Name = "PlayMatch")]
+    public IActionResult Play() => Ok();
+}`)).toEqual([
+      "PUT /api/matches <- /api/matches/${MatchPaths.Replay} #ReplayMatch",
+      "PATCH /api/matches <- /api/matches/${MatchPaths.Replay} #ReplayMatch",
+      "POST /api/matches #PlayMatch",
+    ]);
+  });
+});

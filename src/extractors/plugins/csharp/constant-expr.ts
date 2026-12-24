@@ -2,8 +2,8 @@ import type { Node } from "web-tree-sitter";
 
 /**
  * A C# constant string expression as text: a literal, or a concatenation of
- * literals and constants (`Clubs + "/{id}"`, `ApiRoutes.Base + "/clubs"`),
- * each constant a `${…}` hole a project pass fills from the class declaring it
+ * literals and constants (`Clubs + "/{id}"`, `$"{ApiRoutes.Base}/clubs"`), or
+ * a `nameof`, each constant a `${…}` hole a project pass fills from the class declaring it
  * (`core/module-values.ts`). Only read where the language demands a constant
  * (an attribute argument, a `const` initializer), so any name in it is one.
  * Null for anything else.
@@ -18,6 +18,18 @@ export function constantString(n: Node | null, depth = 0): string | null {
       const t = n.text.replace(/^@?"/, "").replace(/"$/, "");
       return /[\\"]/.test(t) ? null : t;
     }
+    case "raw_string_literal": {
+      const text = n.namedChildren.find((c) => c.type === "raw_string_content")?.text ?? "";
+      return /[\\"\r\n]/.test(text) ? null : text;
+    }
+    case "interpolated_string_expression":
+      return interpolatedString(n, depth);
+    case "invocation_expression": {
+      // `nameof(ClubsController.Show)` is the last name written.
+      const args = n.childForFieldName("arguments")?.namedChildren ?? [];
+      if (n.childForFieldName("function")?.text !== "nameof" || args.length !== 1) return null;
+      return /^(?:\w+\.)*([A-Za-z_]\w*)$/.exec(args[0]!.text)?.[1] ?? null;
+    }
     case "parenthesized_expression":
       return constantString(n.namedChildren[0] ?? null, depth + 1);
     case "identifier":
@@ -31,4 +43,25 @@ export function constantString(n: Node | null, depth = 0): string | null {
     }
   }
   return null;
+}
+
+/** `$"{Clubs}/{{id}}"`: the text with each interpolated constant read; null with a format, an alignment or an escape. */
+function interpolatedString(n: Node, depth: number): string | null {
+  // Only a string opened by one `$` doubles a brace to write it.
+  const doubled = (n.namedChildren.find((c) => c.type === "interpolation_start")?.text.match(/\$/g)?.length ?? 0) === 1;
+  let out = "";
+  for (const c of n.namedChildren) {
+    if (c.type === "interpolation_start" || c.type === "interpolation_quote") continue;
+    if (c.type === "string_content") {
+      if (/[\\"\r\n]/.test(c.text)) return null;
+      out += doubled ? c.text.replace(/\{\{/g, "{").replace(/\}\}/g, "}") : c.text;
+      continue;
+    }
+    if (c.type !== "interpolation") return null;
+    const parts = c.namedChildren.filter((x) => x.type !== "interpolation_brace");
+    const value = parts.length === 1 ? constantString(parts[0]!, depth + 1) : null;
+    if (value === null) return null;
+    out += value;
+  }
+  return out;
 }

@@ -306,7 +306,7 @@ function classRoutePrefix(attrs: Node[]): string | null {
   for (const attr of attrs) {
     const name = attributeName(attr);
     if (name === "Route" || name === "RoutePrefix") {
-      const tmpl = attributeRouteTemplate(attr);
+      const tmpl = literalTemplate(templateArgument(attr));
       if (tmpl !== null) return tmpl;
     }
   }
@@ -337,6 +337,8 @@ function parseMethodRoutes(
   // [HttpGet] that carries no template of its own (`[HttpGet][Route("x")]`).
   let routeAttrTemplate: string | null = null;
   let routeAttrConstant: string | null = null;
+  /** A `[Route]` / `[Route(Name = "…")]`: Web API 2 routes it at the class's own path; elsewhere it is another `Route` attribute. */
+  let routeAttrBare = false;
   let routeAttrLine = 0;
   let actionName: string | null = null;
   let routeAttrName: string | null = null;
@@ -347,33 +349,36 @@ function parseMethodRoutes(
     const name = attributeName(attr);
     if (name === "Route") {
       if (routeAttrTemplate === null && routeAttrConstant === null) {
-        routeAttrTemplate = attributeRouteTemplate(attr);
-        routeAttrConstant = routeAttrTemplate === null ? attributeConstantTemplate(attr) : null;
+        const value = templateArgument(attr);
+        routeAttrTemplate = literalTemplate(value);
+        routeAttrConstant = constantTemplate(value);
+        routeAttrBare = scope.webApi && value === null;
         routeAttrLine = attr.startPosition.row + 1;
         routeAttrName = namedArguments(attr).get("Name") ?? null;
       }
     } else if (name === "ActionName") {
       actionName = positionalString(attr);
     } else if (name && CSHARP_HTTP_ATTRIBUTES[name]) {
-      const template = attributeRouteTemplate(attr);
+      const value = templateArgument(attr);
       verbAttrs.push({
         verb: CSHARP_HTTP_ATTRIBUTES[name]!,
-        template,
-        constant: template === null ? attributeConstantTemplate(attr) : null,
+        template: literalTemplate(value),
+        constant: constantTemplate(value),
         line: attr.startPosition.row + 1,
         name: namedArguments(attr).get("Name") ?? null,
       });
     } else if (name === "AcceptVerbs") {
       // `[AcceptVerbs("POST", "PUT", Route = "archive")]`: one row per verb, the template a named argument.
-      const template = namedArguments(attr).get("Route") ?? null;
-      for (const verb of acceptedVerbs(attr)) verbAttrs.push({ verb, template, constant: null, line: attr.startPosition.row + 1 });
+      const value = namedArgumentNode(attr, "Route");
+      const row = { template: literalTemplate(value), constant: constantTemplate(value), line: attr.startPosition.row + 1, name: namedArguments(attr).get("Name") ?? null };
+      for (const verb of acceptedVerbs(attr)) verbAttrs.push({ verb, ...row });
     } else if (name === "MapToApiVersion") {
       const v = positionalVersion(attr);
       if (v !== null) mapToVersions.push(v);
     }
   }
   // `[Route("x")]` alone routes every verb — Web API 2 picks the one the name starts with.
-  if (verbAttrs.length === 0 && (routeAttrTemplate !== null || routeAttrConstant !== null)) {
+  if (verbAttrs.length === 0 && (routeAttrTemplate !== null || routeAttrConstant !== null || routeAttrBare)) {
     verbAttrs.push({ verb: scope.webApi && methodName ? webApiVerb(methodName) : null, template: routeAttrTemplate, constant: routeAttrConstant, line: routeAttrLine, name: routeAttrName });
   }
   if (verbAttrs.length === 0) {
@@ -783,45 +788,53 @@ function attributeName(attr: Node): string | null {
 }
 
 /**
- * The route template from an attribute: the first **positional** string
- * argument. Named arguments (`Name = "…"`, `Order = 2`) are skipped — a
- * `Name =` alone must not become the path.
+ * The argument of a routing attribute that is its template: the first
+ * positional one, or the constructor's own parameter written out
+ * (`template: "{id}"`, Web API 2's `prefix: "clubs"`). A property the
+ * attribute sets (`Name = "…"`, `Order = 2`) never is, so `[HttpGet(Name = "x")]`
+ * has none.
  */
-function attributeRouteTemplate(attr: Node): string | null {
-  const argList = findChildByType(attr, "attribute_argument_list");
-  if (!argList) return null;
-  for (const arg of argList.children) {
+function templateArgument(attr: Node): Node | null {
+  for (const arg of findChildByType(attr, "attribute_argument_list")?.children ?? []) {
     if (arg.type !== "attribute_argument" || isNamedArgument(arg)) continue;
-    const str = findChildByType(arg, "string_literal")
-      ?? findChildByType(arg, "verbatim_string_literal");
-    if (str) return stringLiteralText(str);
+    const label = arg.children.some((c) => c.type === ":") ? arg.children[0]!.text : null;
+    if (label !== null && label !== "template" && label !== "prefix") continue;
+    return arg.children[arg.children.length - 1] ?? null;
   }
   return null;
 }
 
-/**
- * An attribute's first positional argument when it is a constant expression
- * rather than a literal — `[HttpGet(ApiRoutes.Club)]`, `[Route(Routes.Base + "/clubs")]`
- * — with each constant a `${…}` hole (an attribute argument is always a
- * compile-time constant, so any name in it is one). Null without one.
- */
-function attributeConstantTemplate(attr: Node): string | null {
-  const argList = findChildByType(attr, "attribute_argument_list");
-  if (!argList) return null;
-  for (const arg of argList.children) {
-    if (arg.type !== "attribute_argument") continue;
-    if (arg.namedChildren.some((c) => c.type === "name_equals" || c.type === "name_colon" || c.type === "assignment_expression")) continue;
-    const t = constantString(arg.namedChildren[0] ?? null);
-    return t !== null && t.includes("${") ? t : null;
+/** The value a named argument sets (`Route = Routes.Archive`), as written. */
+function namedArgumentNode(attr: Node, name: string): Node | null {
+  for (const arg of findChildByType(attr, "attribute_argument_list")?.children ?? []) {
+    if (arg.type === "attribute_argument" && isNamedArgument(arg) && arg.children[0]?.text === name) return arg.children[arg.children.length - 1] ?? null;
   }
   return null;
+}
+
+/** A template argument whose text stands in it: a string literal, or literals joined (`"clubs" + "/{id}"`). */
+function literalTemplate(value: Node | null): string | null {
+  if (value?.type === "string_literal" || value?.type === "verbatim_string_literal" || value?.type === "raw_string_literal") return stringLiteralText(value);
+  const t = constantString(value);
+  return t !== null && !t.includes("${") ? t : null;
+}
+
+/**
+ * A template argument that is a constant expression rather than a literal —
+ * `[HttpGet(ApiRoutes.Club)]`, `[Route(Routes.Base + "/clubs")]` — with each
+ * constant a `${…}` hole (an attribute argument is always a compile-time
+ * constant, so any name in it is one). Null without one.
+ */
+function constantTemplate(value: Node | null): string | null {
+  const t = constantString(value);
+  return t !== null && t.includes("${") ? t : null;
 }
 
 /** First class-level `[Route(…)]` / `[RoutePrefix(…)]` whose template is a constant expression. */
 function classRouteConstant(attrs: Node[]): string | null {
   for (const attr of attrs) {
     const name = attributeName(attr);
-    if (name === "Route" || name === "RoutePrefix") return attributeConstantTemplate(attr);
+    if (name === "Route" || name === "RoutePrefix") return constantTemplate(templateArgument(attr));
   }
   return null;
 }
@@ -830,6 +843,7 @@ function classRouteConstant(attrs: Node[]): string | null {
 function stringLiteralText(str: Node): string {
   // The whole literal: an escape (`\\d`) splits the content into several children.
   const raw = str.text;
+  if (str.type === "raw_string_literal") return str.namedChildren.find((c) => c.type === "raw_string_content")?.text.trim() ?? "";
   if (raw.startsWith("@")) return raw.replace(/^@"/, "").replace(/"$/, "").replace(/""/g, '"');
   return raw.replace(/^"/, "").replace(/"$/, "").replace(/\\(.)/g, "$1");
 }
