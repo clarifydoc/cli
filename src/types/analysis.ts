@@ -3118,6 +3118,12 @@ export interface ClassInfo {
    * classes inside it see none either. Omitted otherwise.
    */
   seesOuterTypeParameters?: boolean;
+  /**
+   * `false` where the language builds the type by a literal alone (a Rust struct with named fields) or not by its name
+   * (an enum): a call `Club(id)` means another thing of the name, such as an enum's variant. Omitted where a call may
+   * build it, or the declaration was not read.
+   */
+  callBuilds?: false;
   /** What the source wrote above the class (annotations, attributes, decorators, with their arguments); never a plugin's own marker. */
   decorators: string[];
   /**

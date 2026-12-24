@@ -1,5 +1,6 @@
 import { addRustElementTypes, type RustTypeEnv } from "./element-types.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
+import { stripAngleGroups } from "../shared/path-utils.js";
 import { itemsInMacros, restrictedScope } from "./module-privacy.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
@@ -39,6 +40,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
     for (const trait of derivedTraits(cls.decorators)) if (!cls.implements.includes(trait)) cls.implements.push(trait);
     if (cls.line === cls.endLine && cls.properties.length === 0) readInlineFields(lines[cls.line - 1] ?? "", cls, spec);
     const head = declarationHead(lines, cls.line - 1);
+    if (builtByLiteralAlone(lines, cls.line - 1)) cls.callBuilds = false;
     const bounds = genericBounds(head);
     if (bounds.size > 0) for (const p of cls.properties) if (p.type) p.type = substitute(p.type, bounds);
     const names = genericNames(head);
@@ -274,6 +276,11 @@ function newStub(name: string, line: number, endLine: number, stubs: Map<string,
  * a `;`), joined across lines, so a wrapped `where` clause is included.
  */
 function declarationHead(lines: string[], i: number): string {
+  return readHead(lines, i).text;
+}
+
+/** `declarationHead`, and the character that ended it: `{`, `;`, or "" where neither was found. */
+function readHead(lines: string[], i: number): { text: string; end: string } {
   let text = "";
   for (let j = i; j < Math.min(lines.length, i + 10); j++) {
     const line = lines[j]!.replace(/\/\/.*$/, "");
@@ -282,11 +289,21 @@ function declarationHead(lines: string[], i: number): string {
       const c = line[k]!;
       if (c === "<") angle++;
       else if (c === ">" && line[k - 1] !== "-" && line[k - 1] !== "=") angle = Math.max(0, angle - 1);
-      else if ((c === "{" || c === ";") && angle === 0) return text + line.slice(0, k);
+      else if ((c === "{" || c === ";") && angle === 0) return { text: text + line.slice(0, k), end: c };
     }
     text += line + " ";
   }
-  return text;
+  return { text, end: "" };
+}
+
+/**
+ * Whether the declaration at line index `i` is an enum, or a struct with named fields (`struct Club { … }`), which only a
+ * literal builds. A tuple struct writes its parentheses before any `where`, a unit struct ends in `;`.
+ */
+function builtByLiteralAlone(lines: string[], i: number): boolean {
+  const { text, end } = readHead(lines, i);
+  if (end !== "{") return false;
+  return /\benum\s+\w/.test(text) || (/\b(?:struct|union)\s+\w/.test(text) && !stripAngleGroups(text.replace(/->/g, "").split(/\bwhere\b/)[0]!).replace(/\bpub\s*\([^)]*\)/g, "").includes("("));
 }
 
 /**

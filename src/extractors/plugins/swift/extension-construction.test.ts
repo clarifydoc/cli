@@ -130,6 +130,105 @@ struct Screen: View {
   });
 });
 
+describe("an `extension` in another folder than the type", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "Model/Club.swift": `class Club {
+    init(name: String) {}
+}
+struct Kit { let number: Int }
+extension Kit {
+    init(shirt: String) { self.init(number: 1) }
+}
+enum Bay: Int { case first = 1 }
+`,
+      "Screens/Extras.swift": `extension Club {
+    func title() -> String { "" }
+    convenience init(id: Int) { self.init(name: "") }
+}
+extension Kit {
+    init(label: String) { self.init(number: 1) }
+}
+extension Bay { func open() {} }
+extension Referee { func warn() {} }
+extension Color { init(hex: Int) {} }
+extension Font { func big() {} }
+`,
+      "More/Extras.swift": "extension Font { func small() {} }\nextension Color { func tint() {} }\n",
+      "North/Referee.swift": "struct Referee { init(name: String) {} }\n",
+      "South/Referee.swift": "struct Referee { init(name: String) {} }\n",
+      "Table/Table.swift": `struct Table {
+    func named() { let c = Club(name: "Rovers") }
+    func byId() { let c = Club(id: 3) }
+    func numbered() { let k = Kit(number: 4) }
+    func labelled() { let k = Kit(label: "home") }
+    func dressed() { let k = Kit(shirt: "red") }
+    func raw() { let b = Bay(rawValue: 1) }
+    func whistle() { let r = Referee(name: "x") }
+    func paint() { let c = Color(red: 3) }
+    func write() { let f = Font(size: 3) }
+}
+`,
+    }));
+  });
+  afterAll(async () => done());
+
+  it("leaves the type the one declaration of its name (real-repo gap)", () => {
+    expect(targets(summary, "Table.named", "Club")).toEqual(["Model/Club.swift:2 Club.init"]);
+    expect(targets(summary, "Table.numbered", "Kit")).toEqual(["Model/Club.swift:4 Kit"]);
+    expect(targets(summary, "Table.dressed", "Kit")).toEqual(["Model/Club.swift:6 Kit.init"]);
+  });
+  it("gives the call the initializer whose labels it writes, and the type where nobody writes one", () => {
+    expect(targets(summary, "Table.byId", "Club")).toEqual(["Screens/Extras.swift:3 Club.init"]);
+    expect(targets(summary, "Table.labelled", "Kit")).toEqual(["Screens/Extras.swift:6 Kit.init"]);
+    expect(targets(summary, "Table.raw", "Bay")).toEqual(["Model/Club.swift:8 Bay"]);
+  });
+  it("decides nothing between two declarations, and links no library type the project only extends", () => {
+    expect(targets(summary, "Table.whistle", "Referee")).toEqual([]);
+    expect(targets(summary, "Table.paint", "Color")).toEqual([]);
+    expect(targets(summary, "Table.write", "Font")).toEqual([]);
+  });
+});
+
+describe("an `extension` of a library's type beside a type another file keeps to itself", () => {
+  it("adds nothing to it, and no other file builds it", async () => {
+    const { summary, done } = await scan({
+      "Rows/Row.swift": `private struct Label { let title: String }
+fileprivate class Badge { init(title: String) {} }
+private struct Crest { let title: String }
+struct Row { func own() { let l = Label(title: "x") } }
+`,
+      "Styles/Label+Bold.swift": "extension Label { func bold() {} }\nextension Badge { func bold() {} }\n",
+      "Screens/Screen.swift": `struct Screen {
+    func sign() { let l = Label(title: "Kick") }
+    func pin() { let b = Badge(title: "Kick") }
+    func wear() { let c = Crest(title: "Kick") }
+}
+`,
+    });
+    expect(["sign", "pin", "wear"].flatMap((m) => summary.symbolLinks.filter((l) => l.sourceSymbol === `Screen.${m}`))).toEqual([]);
+    expect(targets(summary, "Row.own", "Label")).toEqual(["Rows/Row.swift:1 Label"]);
+    await done();
+  });
+});
+
+describe("an `extension` of a library's type beside a namesake of another app", () => {
+  it("adds nothing to that app's type: the call stays the library's", async () => {
+    const manifest = (name: string): string => `import PackageDescription\nlet package = Package(name: "${name}", targets: [])\n`;
+    const { summary, done } = await scan({
+      "Home/Package.swift": manifest("Home"),
+      "Home/Styles/Button+Bold.swift": "extension Button { func bold() {} }\n",
+      "Home/Views/Screen.swift": 'import SwiftUI\nstruct Screen {\n    func body() { let b = Button("Kick") }\n}\n',
+      "Away/Package.swift": manifest("Away"),
+      "Away/Model/Button.swift": "struct Button { init(_ title: String) {} }\n",
+    });
+    expect(targets(summary, "Screen.body", "Button")).toEqual([]);
+    await done();
+  });
+});
+
 describe("types of Objective-C and Swift parts", () => {
   let summary: ProjectAnalysis;
   let done: () => Promise<void>;

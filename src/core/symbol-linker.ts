@@ -368,7 +368,7 @@ export function buildSymbolLinks(
     ...(attributeWrites ? { attributeWrites } : {}),
     supertypes,
     interfaceImplMap: buildInterfaceImplMap(typeDecls, supertypes, arityTwins),
-    classCatalog: buildClassCatalog(typeDecls),
+    classCatalog: new Map(),
     classByProject: buildClassCatalogByProject(typeDecls),
     languageOf,
     leafCatalog: buildLeafCatalog(sharedSymbols, projectOf, buildClassAt(analyses), languageOf, analyses),
@@ -391,7 +391,8 @@ export function buildSymbolLinks(
     projectStemsCache: new Map(),
     importedStemsCache: new Map(),
   };
-  // What a written name binds to is read from the context, so after it exists.
+  // Which type a part adds to and what a written name binds to are read from the context, so after it exists.
+  ctx.classCatalog = buildClassCatalog(typeDecls, (part, file, declaring) => addsToDeclared(ctx, part, file, declaring));
   typeMembersInScope(ctx);
   typeOwnNestedMembers(ctx, ownNested);
   if (answers) {
@@ -5936,14 +5937,45 @@ function methodLeafIndex(ctx: LinkContext): Map<string, Array<{ file: string; sy
   return idx;
 }
 
+/** The files declaring each type some file holds a part of (`isTypePart`), by family and name (`${family}\0${name}`). */
+function declaringFiles(analyses: readonly FileAnalysis[]): Map<string, string[]> {
+  const files = new Map<string, string[]>();
+  const spanning = analyses.filter((a) => typesSpanFiles(a.language));
+  for (const a of spanning) for (const cls of a.classes) if (isTypePart(cls)) files.set(`${familyOf(a.language, a.filePath)}\0${cls.name}`, []);
+  if (files.size === 0) return files;
+  for (const a of spanning) {
+    for (const cls of a.classes) if (!isTypePart(cls)) files.get(`${familyOf(a.language, a.filePath)}\0${cls.name}`)?.push(a.filePath);
+  }
+  return files;
+}
+
+/**
+ * Whether the type a `part` in `file` adds to is one of the project's declarations of its name (`declaring`): where a part
+ * may add to a library's type (`partsExtendLibraryTypes`), a declaration the part's file sees, no other file's private one,
+ * and one that states no package only from its own sub-project; elsewhere the one the file names. Not known is no: a type the reading missed or a library's stays a namesake of the declared one.
+ */
+function addsToDeclared(ctx: LinkContext, part: ClassInfo, file: string, declaring: readonly string[]): boolean {
+  const analysis = ctx.analysisAt.get(file);
+  if (!analysis) return false;
+  if (manifestFor(analysis.language as Language)?.partsExtendLibraryTypes) {
+    return declaring.some((f) => !privateClassElsewhere(ctx, f, file, part.name) && partVisible(ctx, analysis, f) && (!!ctx.analysisAt.get(f)?.packageName || ctx.projectOf.get(f) === ctx.projectOf.get(file)));
+  }
+  const declared = declarationPartNames(ctx, part, file);
+  return !!declared && declaring.includes(declared.file);
+}
+
 /**
  * Global class-name catalog: className → defining file + constructor.
  * Lets constructor calls (`new User`, VB `UserEditForm(...)`) and typed
  * parameters resolve without an import — same-namespace languages (C#, VB,
  * Java, Go) don't spell one at the call site.
  */
-function buildClassCatalog(analyses: FileAnalysis[]): Map<string, ClassCatalogEntry> {
+function buildClassCatalog(
+  analyses: FileAnalysis[],
+  addsTo: (part: ClassInfo, file: string, declaring: readonly string[]) => boolean,
+): Map<string, ClassCatalogEntry> {
   const map = new Map<string, ClassCatalogEntry>();
+  const declaring = declaringFiles(analyses);
   // A type split across files of one directory (C# partial, Swift extension,
   // Go method stubs, a C++ `.cpp` beside its header) is ONE definition: its
   // parts don't make the name ambiguous. The part declaring a constructor
@@ -5968,6 +6000,9 @@ function buildClassCatalog(analyses: FileAnalysis[]): Map<string, ClassCatalogEn
         }
         continue;
       }
+      // A part of a type another folder declares is no second declaration of its name.
+      const declared = partKey && isTypePart(cls) ? declaring.get(`${family}\0${cls.name}`) : undefined;
+      if (declared && !declared.some((f) => f.slice(0, f.lastIndexOf("/") + 1) === dir) && addsTo(cls, a.filePath, declared)) continue;
       const ctor = ownConstructor(cls, a.language);
       const fresh = (): ClassCatalogEntry => ({
         file: a.filePath,
@@ -11666,7 +11701,8 @@ function resolveCallToDefinition(
     // The class a name is typed by (`typeReference`) is settled: the bare name says nothing of which twin it is.
     if (link?.relation === "reference") return link;
     const open = link && offHiddenMember(ctx, analysis, sourceFile, call, ontoWrittenTwin(ctx, sourceFile, call, link));
-    return open && offTypePart(ctx, analysis, sourceFile, call, open, reference);
+    const built = open && !reference ? onBuiltType(ctx, call, open) : open;
+    return built && offTypePart(ctx, analysis, sourceFile, call, built, reference);
   } finally {
     ctx.callAt = outer;
     ctx.tailHead = outerTail;
@@ -11791,6 +11827,21 @@ function settleTwin(ctx: LinkContext, file: string, line: number): void {
   if (ctx.callAt && (twinsKnownByOwner(language) || manifestFor(language as Language)?.typeParameterCountNamesClass)) (ctx.settledTwins ??= new Set()).add(settledTwinKey(ctx.callAt.file, ctx.callAt.line, file, line));
 }
 
+/**
+ * The link of a call that is no literal, off a type a call of its name never builds (`ClassInfo.callBuilds`): on the twin of
+ * the name the file declares for another build (`#[cfg]`) where a call builds that one, else none. The name means something
+ * else there, a variant an enum of that name's wildcard import brings (`use Found::*; Club(id)`).
+ */
+function onBuiltType(ctx: LinkContext, call: CallInfo, link: SymbolLink): SymbolLink | null {
+  if (call.construction === "literal") return link;
+  const declared = classPartsNamed(ctx, link.targetFile).get(link.targetSymbol)?.filter((c) => !isTypePart(c)) ?? [];
+  if (!declared.some((c) => c.line === link.targetLine && c.callBuilds === false)) return link;
+  const twin = declared.find((c) => c.callBuilds !== false);
+  if (!twin) return null;
+  const { targetColumn: _, ...rest } = link;
+  return { ...rest, targetLine: twin.line };
+}
+
 function settledTwinKey(sourceFile: string, sourceLine: number, targetFile: string, targetLine: number): string {
   return `${sourceFile}\0${sourceLine}\0${targetFile}\0${targetLine}`;
 }
@@ -11807,7 +11858,7 @@ function settledTwinKey(sourceFile: string, sourceLine: number, targetFile: stri
 function offTypePart(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, link: SymbolLink, reference: boolean): SymbolLink | null {
   const name = link.targetSymbol;
   const part = classPartsNamed(ctx, link.targetFile).get(name)?.find((c) => isTypePart(c) && c.line === link.targetLine);
-  if (!part) return link;
+  if (!part) return reference ? link : ontoAddedInitializer(ctx, analysis, call, link);
   const { targetColumn: _, ...rest } = link;
   const extendsLibrary = !!manifestFor(ctx.languageOf.get(link.targetFile) as Language)?.partsExtendLibraryTypes;
   const declared: PartDeclaration | null = extendsLibrary ? declarationSeen(ctx, analysis, name, link.targetFile) : declarationOfPart(ctx, analysis, call, part, link.targetFile);
@@ -11830,6 +11881,26 @@ function offTypePart(ctx: LinkContext, analysis: FileAnalysis, sourceFile: strin
     return constructionLink(moved, call, ctx, declared.cls);
   }
   return partInitializer(ctx, analysis, call, moved, name, declared) ?? moved;
+}
+
+/**
+ * A construction resting on a type's declaration, or on an initializer the type's folder writes: where the call's labels
+ * bind, an initializer a part of any folder adds takes a call none the declaration writes accepts, and the type itself one
+ * nobody writes (a raw value's, the memberwise one). Any other link stays.
+ */
+function ontoAddedInitializer(ctx: LinkContext, analysis: FileAnalysis, call: CallInfo, link: SymbolLink): SymbolLink {
+  if (link.strategy !== "constructor" || call.argCount === undefined || !manifestFor(analysis.language as Language)?.bindingLabels) return link;
+  const written = plainSymbol(link.targetSymbol);
+  const dot = written.lastIndexOf(".");
+  const built = (name: string): boolean => ctx.classFiles.has(name) && (classPartsNamed(ctx, link.targetFile).get(name) ?? []).some((c) =>
+    c.name === written ? c.line === link.targetLine : c.methods.some((m) => m.line === link.targetLine && isConstructor(m, c)));
+  const name = built(written) ? written : dot > 0 && built(written.slice(0, dot)) ? written.slice(0, dot) : null;
+  if (!name || (ctx.classFiles.get(name)?.length ?? 0) < 2) return link;
+  const declared = declarationIn(ctx, link.targetFile, name);
+  if (!declared) return link;
+  const { targetColumn: _, ...rest } = link;
+  const type = { ...rest, targetSymbol: name, targetLine: declared.cls.line };
+  return partInitializer(ctx, analysis, call, type, name, declared) ?? type;
 }
 
 /** Whether a class element only adds to a type declared elsewhere: a part, or a block of methods (an Objective-C `@implementation NSArray (Mapping)`). */
@@ -11862,6 +11933,11 @@ function declarationOfPart(ctx: LinkContext, analysis: FileAnalysis, call: CallI
     const own = importedDeclaration(ctx, analysis.filePath, written);
     if (own) return own;
   }
+  return declarationPartNames(ctx, part, partFile);
+}
+
+/** The declaration the file of a `part` names (`declarationOfPart`), whoever calls. */
+function declarationPartNames(ctx: LinkContext, part: ClassInfo, partFile: string): PartDeclaration | null {
   const near = declarationIn(ctx, partFile, part.name);
   if (near) return { ...near, stated: true };
   const header = pairedDeclaration(ctx, part);
@@ -13718,7 +13794,8 @@ function resolveCallToDefinitionBody(
       // sub-projects (`new GetRoleHoldersQuery()` in Api → its record in
       // Application), so allow cross-project resolution here.
       // Where a package holds top-level classes only (`nestedNeedsOwner`), a class of a package the caller neither shares nor imports is none.
-      if (entry && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file)) {
+      // A class marked `private` is nameable in its own file only.
+      if (entry && !privateClassElsewhere(ctx, entry.file, sourceFile, className) && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file)) {
         return mkLink(
           entry.file,
           literal ? className : entry.ctorSymbol ?? className,
@@ -16473,6 +16550,8 @@ function directoryFunctionUncached(
     if (analysis.packageName && declared && declared !== analysis.packageName) continue;
     const def = symbolIn(ctx, file, name);
     if (!def || def.name.includes(".")) continue;
+    // A class that file keeps private is out of scope here; a function of the name beside it is not.
+    if (privateClassIn(ctx, file, name) && classPartsNamed(ctx, file).get(name)!.some((c) => c.line === def.line)) continue;
     if (found) return null;
     found = { file, def };
   }

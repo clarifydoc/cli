@@ -427,6 +427,102 @@ describe("a construction beside a part of the type (`ClassInfo.extension`)", () 
     expect(built(analyses, "src/sides.rs", "Side").filter((l) => l.includes("pitch.rs"))).toEqual([]);
   });
 
+  it("Rust: an impl block of another module leaves the type the one declaration of its name (real-repo gap)", async () => {
+    const analyses = await analyzeAll({
+      "src/main.rs": "mod model;\nmod screens;\nmod table;\nmod pitch;\nmod generated;\nfn main() {}\n",
+      "src/model/mod.rs": "pub struct Club { pub name: String }\npub struct Badge { pub id: u32 }\n",
+      "src/pitch/mod.rs": "pub struct Referee { pub id: u32 }\n",
+      "src/screens/mod.rs": [
+        "use crate::model::Club;",
+        "use crate::generated::Referee;",
+        "impl Club { pub fn title(&self) -> u32 { 1 } }",
+        "impl Referee { pub fn warn(&self) -> u32 { 1 } }",
+        "",
+      ].join("\n"),
+      "src/generated/mod.rs": "referee_type!(Referee);\n",
+      "src/table/mod.rs": "use crate::*;\npub fn table() {\n    let c = Club { name: String::new() };\n    let r = Referee { id: 1 };\n}\n",
+    }, "rust");
+    expect(built(analyses, "src/table/mod.rs", "Club")).toEqual(["3 src/model/mod.rs@1 instantiates INFERRED"]);
+    // The impl block adds to the type a macro writes: its namesake is not the only one.
+    expect(built(analyses, "src/table/mod.rs", "Referee")).toEqual([]);
+  });
+
+  it("Rust: a call builds no type with named fields: it is an enum's variant of the name (real-repo FP)", async () => {
+    const analyses = await analyzeAll({
+      "src/lib.rs": "pub mod source;\npub mod impls;\npub mod api;\n",
+      "src/source/mod.rs": [
+        "pub struct Club { pub id: i32 }",
+        "pub struct Match<T>",
+        "where T: Clone {",
+        "    pub half: T,",
+        "}",
+        "pub enum Referee { Head, Fourth }",
+        "pub struct Kit(pub i32);",
+        "pub struct Bay<T>(",
+        "    pub T,",
+        ");",
+        "",
+      ].join("\n"),
+      "src/impls/mod.rs": "use crate::source::{Club, Kit};\nimpl Club { pub fn title(&self) -> i32 { 1 } }\nimpl Kit { pub fn wear(&self) -> i32 { 1 } }\n",
+      "src/api/mod.rs": [
+        "use crate::source::*;",
+        "pub enum Found { Club(i32), Match(i32), Referee(i32), Car(i32) }",
+        "pub fn lookup(id: i32) {",
+        "    use Found::*;",
+        "    let c = Club(id);",
+        "    let m = Match(id);",
+        "    let r = Referee(id);",
+        "    let q = Found::Club(id);",
+        "    let k = Kit(id);",
+        "    let b = Bay(id);",
+        "    let l = Club { id };",
+        "}",
+        "pub fn nested(id: i32) {",
+        "    struct Car { id: i32 }",
+        "    let c = Car(id);",
+        "    let d = Car { id };",
+        "}",
+        "",
+      ].join("\n"),
+    }, "rust");
+    const lines = (name: string): string[] => built(analyses, "src/api/mod.rs", name).map((l) => l.split(" ").slice(0, 2).join(" "));
+    expect(["Club", "Match", "Referee", "Found::Club", "Found.Club", "Car"].flatMap(lines)).toEqual(["11 src/source/mod.rs@1", "16 src/api/mod.rs@14"]);
+    expect(lines("Kit")).toEqual(["9 src/source/mod.rs@7"]);
+    expect(lines("Bay")).toEqual(["10 src/source/mod.rs@8"]);
+  });
+
+  it("Rust: of two `#[cfg]` twins a call builds the one with a tuple's fields", async () => {
+    const analyses = await analyzeAll({
+      "src/lib.rs": "pub mod source;\npub mod impls;\npub mod api;\n",
+      "src/source/mod.rs": "#[cfg(feature = \"id\")]\npub struct Club { pub id: i32 }\n#[cfg(not(feature = \"id\"))]\npub struct Club(pub i32);\n",
+      "src/impls/mod.rs": "use crate::source::Club;\nimpl Club { pub fn title(&self) -> i32 { 1 } }\n",
+      "src/api/mod.rs": "use crate::source::*;\npub fn lookup(id: i32) {\n    let c = Club(id);\n}\n",
+    }, "rust");
+    expect(built(analyses, "src/api/mod.rs", "Club").map((l) => l.split(" ").slice(0, 2).join(" "))).toEqual(["3 src/source/mod.rs@4"]);
+  });
+
+  it("Kotlin: a class another file of the package keeps private is a library's of that name there", async () => {
+    const analyses = await analyzeAll({
+      "src/league/Rows.kt": "package com.example.league\nprivate class Row(val id: Int)\nclass Badge(val id: Int)\nclass Rows {\n    fun own() { Row(1) }\n}\n",
+      "src/league/Screen.kt": "package com.example.league\nimport com.vendor.layout.*\nclass Screen {\n    fun draw() {\n        Row(1)\n        Badge(2)\n    }\n}\nfun top() {\n    Row(2)\n}\n",
+    }, "kotlin");
+    expect(built(analyses, "src/league/Screen.kt", "Row")).toEqual([]);
+    expect(built(analyses, "src/league/Screen.kt", "Badge").map((l) => l.split(" ").slice(0, 2).join(" "))).toEqual(["6 src/league/Rows.kt@3"]);
+    expect(built(analyses, "src/league/Rows.kt", "Row").map((l) => l.split(" ").slice(0, 2).join(" "))).toEqual(["5 src/league/Rows.kt@2"]);
+  });
+
+  it("C++: members defined in another folder leave the header's class the one declaration, two headers decide nothing", async () => {
+    const files = {
+      "include/club.h": "class Club {\n public:\n  Club(int id);\n  int Title();\n};\n",
+      "src/club.cc": "#include \"../include/club.h\"\nClub::Club(int id) {}\nint Club::Title() { return 1; }\n",
+      "app/squad.h": "#include \"../include/club.h\"\n",
+      "app/table.cc": "#include \"squad.h\"\nvoid Table() {\n  auto* c = new Club(4);\n}\n",
+    };
+    const table = async (more: Record<string, string>): Promise<string[]> => built(await analyzeAll({ ...files, ...more }, "cpp"), "app/table.cc", "Club").map((l) => l.split(" ")[1]!);
+    expect(await table({})).toEqual(["include/club.h@1"]);
+    expect(await table({ "other/club.h": "class Club {\n public:\n  Club(int id) {}\n};\n", "app/squad.h": "" })).toEqual([]);
+  });
+
   it("Rust: the declaration the part's import binds is certain, the one a wildcard brings a guess, the caller's own renamed import first", async () => {
     const analyses = await analyzeAll({
       "src/main.rs": "mod models;\nmod rows;\nmod old;\nmod tables;\nfn main() {}\n",
