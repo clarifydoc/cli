@@ -5,7 +5,7 @@ import { swiftSpec } from "./index.js";
 import { swiftPackages } from "./packages.js";
 import { SWIFT_VALUE_CONFORMANCES, swiftEmptyClosurePicks, swiftFunctionType, swiftOverloadTypeKey, swiftLibraryMemberResult, swiftRefusesArgument } from "./arg-kinds.js";
 import { swiftTupleElements } from "./tuple-elements.js";
-import { swiftLibrarySupertypes } from "./library-types.js";
+import { swiftLibraryPropertyType, swiftLibrarySupertypes } from "./library-types.js";
 import { swiftManifest } from "./manifest.js";
 import { swiftRequestSchema } from "./request-schema.js";
 import { swiftReachability } from "./reachability.js";
@@ -70,6 +70,8 @@ export const swiftMeta: LanguagePluginMeta = {
   // `NSMutableAttributedString` → `NSAttributedString`, `UIButton` → `UIControl`, `UIView`: a project extension of a
   // superclass serves the subclass (library-types.ts).
   librarySupertypes: swiftLibrarySupertypes,
+  // `view` of a `UIViewController` subclass is a `UIView`.
+  libraryPropertyType: swiftLibraryPropertyType,
   // `let (club, player) = load()` over a declared `(Club, Player)` / `(club: Club, player: Player)`.
   tupleElementsOf: swiftTupleElements,
   requestSchema: swiftRequestSchema,

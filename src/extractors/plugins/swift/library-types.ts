@@ -1,3 +1,5 @@
+import { ownValue } from "../../shared/own-value.js";
+
 /**
  * The superclasses of the Foundation and UIKit classes a project most often extends (`extension NSAttributedString`,
  * `extension UIView`), nearest first: a member a project `extension` of a superclass declares is a member of every
@@ -63,6 +65,10 @@ const DIRECT_SUPERCLASS: Readonly<Record<string, string>> = {
   UIActivityViewController: "UIViewController",
   UIImagePickerController: "UINavigationController",
   UIHostingController: "UIViewController",
+  // AppKit.
+  NSResponder: "",
+  NSView: "NSResponder",
+  NSViewController: "NSResponder",
 };
 
 /** `typeName`'s library superclasses, nearest first; undefined for a type this table does not hold. */
@@ -72,3 +78,29 @@ export function swiftLibrarySupertypes(typeName: string): readonly string[] | un
   for (let at = DIRECT_SUPERCLASS[typeName]; at && !out.includes(at); at = DIRECT_SUPERCLASS[at]) out.push(at);
   return out;
 }
+
+/** What the views and view controllers of the table above hand every subclass, by the class declaring the property. */
+const PROPERTIES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  UIViewController: { view: "UIView" },
+  UITableViewController: { tableView: "UITableView" },
+  UICollectionViewController: { collectionView: "UICollectionView" },
+  UITableViewCell: { contentView: "UIView" },
+  UITableViewHeaderFooterView: { contentView: "UIView" },
+  UICollectionViewCell: { contentView: "UIView" },
+  UIVisualEffectView: { contentView: "UIView" },
+  NSViewController: { view: "NSView" },
+};
+
+/** The type of `property` on the library class `typeName` or the nearest superclass of it that states one. */
+export function swiftLibraryPropertyType(typeName: string, property: string): string | undefined {
+  for (const at of [typeName, ...(swiftLibrarySupertypes(typeName) ?? [])]) {
+    const type = ownValue(ownValue(PROPERTIES, at), property);
+    if (type) return type;
+  }
+  return undefined;
+}
+
+const PROPERTY_NAMES: ReadonlySet<string> = new Set(Object.values(PROPERTIES).flatMap((p) => Object.keys(p)));
+
+/** Whether some library class hands its subclasses a property `name`: in a type's body the bare name may be that property. */
+export const isSwiftLibraryProperty = (name: string): boolean => PROPERTY_NAMES.has(name);

@@ -4,16 +4,19 @@ import { bindsTwice, declaredBefore, headIsFree, type BinderRules } from "../../
 import { patternNearerReceiver, type PatternCallName } from "../shared/antlr-calls.js";
 import { codeChildren } from "../shared/ts-nodes.js";
 import { initializerType } from "./di.js";
+import { isSwiftLibraryProperty } from "./library-types.js";
 import { ELEMENT_CALLBACKS, KEEPS_ELEMENTS, callFrom } from "./local-flow.js";
 
 /**
  * The binding nearest to a call on a name the function binds more than once: a closure's parameter, a `for` variable, what
- * `if let`, `guard let`, `while let`, a `case` or a `catch` binds, a `let` or `var` of the block. A closure's parameter and a
- * loop variable also hide a property of the type. A binding that may hold the very value the name already had (`if let club`,
- * `guard let club = club`, `club ?? Club()`) is none.
+ * `if let`, `guard let`, `while let`, a `case` or a `catch` binds, a `let` or `var` of the block. A closure's parameter or
+ * captured value, a loop variable and a name out of a `case` pattern also hide a property of the type, one a library
+ * superclass hands down (`view`) included. A binding that may
+ * hold the very value the name already had (`if let club`, `guard let club = club`, `club ?? Club()`) is none.
  */
 
 const FUNCTIONS: ReadonlySet<string> = new Set(["function_declaration", "init_declaration", "lambda_literal"]);
+const CONDITIONS: ReadonlySet<string> = new Set(["if_statement", "while_statement", "guard_statement"]);
 const CALLBACKS: ReadonlySet<string> = new Set(ELEMENT_CALLBACKS.split("|"));
 
 const isClosureType = (parameter: TSNode): boolean => parameterType(parameter)?.type === "function_type";
@@ -132,11 +135,43 @@ function patternStated(pattern: TSNode, name: string): NearerReceiver | null {
   });
   if (!bound) return null;
   for (let p = bound.parent; p; p = p.parent) {
-    const cast = parts(p).find((c) => c.type === "user_type");
-    if (cast) return { type: cast.text };
+    // Behind the name: in `case Goal.scored(let club)` the type before the case is the enum's.
+    const cast = parts(p).at(-1);
+    if (cast?.type === "user_type") return { type: cast.text };
     if (p.id === pattern.id) break;
   }
   return payloadStated(bound);
+}
+
+/** The names the `let` of a pattern binds out of the case it stands before (`club` of `case let .shown(club, _)`), nested cases included. */
+function namesOutOfCase(binder: TSNode): TSNode[] {
+  const whole = binder.parent;
+  if (!whole || whole.type === "property_declaration") return [];
+  const following = caseParts(whole, binder).filter((c) => c.startIndex > binder.startIndex);
+  // `case let club as Club`: the cast types the name, as a local of the case's body.
+  if (following[0]?.type === "pattern" && following.at(-1)?.type === "user_type") return [];
+  return following.filter((c) => c.type === "pattern")
+    .flatMap((c) => c.descendantsOfType("simple_identifier").flatMap((n) => (n?.parent?.type === "pattern" && parts(n.parent).at(-1)?.id === n.id ? [n] : [])));
+}
+
+/**
+ * The nodes of the case pattern `at` is a part of: all of a `pattern` node's, and in a condition, whose cases the grammar
+ * lays flat (`if case let .shown(club) = goal, let cup`), those no `=` or `case` parts from it.
+ */
+function caseParts(whole: TSNode, at: TSNode): TSNode[] {
+  const children = parts(whole);
+  if (whole.type === "pattern") return children;
+  const text = whole.text;
+  const joined = (from: number, to: number): boolean => !/=|\bcase\b/.test(text.slice(from - whole.startIndex, to - whole.startIndex));
+  return children.filter((c) => c.id === at.id || (c.endIndex <= at.startIndex ? joined(c.endIndex, at.startIndex) : joined(at.endIndex, c.startIndex)));
+}
+
+/** What the condition `if case let .shown(club) = goal` binds `name` to in its part `pattern`, the `let` standing before the case; null where it does not. */
+function conditionPatternStated(statement: TSNode, pattern: TSNode, name: string): NearerReceiver | null {
+  if (!pattern.descendantsOfType("simple_identifier").some((n) => n?.text === name)) return null;
+  const binder = caseParts(statement, pattern).find((c) => c.type === "value_binding_pattern" && c.startIndex < pattern.startIndex);
+  const bound = binder && namesOutOfCase(binder).find((n) => n.text === name);
+  return bound ? payloadStated(bound) : null;
 }
 
 const enumCases = new WeakMap<object, Map<string, string[] | null>>();
@@ -145,9 +180,10 @@ const enumCases = new WeakMap<object, Map<string, string[] | null>>();
 function payloadStated(bound: TSNode): NearerReceiver {
   const item = bound.parent;
   const whole = item?.parent;
-  if (whole?.type !== "pattern" || !item || parts(item).at(-1)?.id !== bound.id) return {};
-  const label = parts(whole).find((c) => c.type === "simple_identifier");
-  const items = parts(whole).filter((c) => c.type === "pattern");
+  if (!whole || !item || (whole.type !== "pattern" && !CONDITIONS.has(whole.type)) || parts(item).at(-1)?.id !== bound.id) return {};
+  const siblings = caseParts(whole, item);
+  const label = siblings.find((c) => c.type === "simple_identifier");
+  const items = siblings.filter((c) => c.type === "pattern");
   let cases = enumCases.get(bound.tree);
   if (!cases) {
     enumCases.set(bound.tree, (cases = new Map()));
@@ -175,8 +211,13 @@ function conditionStated(statement: TSNode, before: number, name: string): Neare
     const next = children[i + 1];
     if (child.type === "pattern") {
       // `case .some(let club) = maybe`: the value the optional holds.
-      const bound = patternStated(child, name);
-      if (bound) stated = children[i - 1]?.text === "some" ? valueStated(next) : bound;
+      const bound = patternStated(child, name) ?? conditionPatternStated(statement, child, name);
+      // In the value the pattern takes apart, its names are not bound yet.
+      const value = children.slice(i + 1).find((c) => c.type !== "pattern" && c.type !== "user_type");
+      if (!bound || (value && value.endIndex > before)) continue;
+      const optional = children[i - 1]?.text === "some";
+      if (next?.type === "user_type") stated = { type: next.text };
+      else if (!(optional && value && mayKeep(value, name))) stated = optional ? valueStated(value, name) : bound;
     } else if (child.type === "value_binding_pattern" && next?.type === "simple_identifier" && next.text === name) {
       const value: TSNode | undefined = children[i + 2];
       if (value && (value.type === "type_annotation" || value.endIndex > before)) return value.type === "type_annotation" ? { type: value.namedChild(0)?.text ?? "" } : stated;
@@ -208,7 +249,16 @@ function declarationStated(statement: TSNode, name: string): NearerReceiver {
   return annotation ? { type: annotation.text } : valueStated(children[at + 1], name);
 }
 
-/** The names a node binds, for `bindsTwice`. */
+/** The value a closure captures under a name of its own (`{ [club = squad.first] in … }`); null for `[club]`, `[weak self]` and one that may be what the name held. */
+function capturedValue(item: TSNode): { name: string; value: TSNode } | null {
+  const [name, value] = parts(item).filter((c) => c.type !== "ownership_modifier");
+  return name?.type === "simple_identifier" && value && !mayKeep(value, name.text) ? { name: name.text, value } : null;
+}
+
+/**
+ * The names a node binds, for `bindsTwice`. One a case pattern binds is counted at its `let` as well as at itself, so the
+ * pattern is the nearest binding also where it is the function's only one: nothing else states that the name is no property.
+ */
 function boundNames(node: TSNode): string[] {
   switch (node.type) {
     case "parameter":
@@ -216,8 +266,12 @@ function boundNames(node: TSNode): string[] {
       return [parameterName(node) ?? ""];
     case "pattern":
       return parts(node).filter((c) => c.type === "simple_identifier").map((c) => c.text);
-    case "value_binding_pattern":
-      return node.nextNamedSibling?.type === "simple_identifier" ? [node.nextNamedSibling.text] : [];
+    case "value_binding_pattern": {
+      const names = namesOutOfCase(node).map((n) => n.text);
+      return names.length === 0 && node.nextNamedSibling?.type === "simple_identifier" ? [node.nextNamedSibling.text] : names;
+    }
+    case "capture_list_item":
+      return [capturedValue(node)?.name ?? ""];
   }
   return [];
 }
@@ -227,7 +281,7 @@ const BINDERS: BinderRules<NearerReceiver> = {
   bindsAgain: (scope, name) => bindsTwice(scope, name, boundNames),
   hidesMembers: new Set(["lambda_literal", "for_statement"]),
   declaresMember: (scope, name) =>
-    (scope.type === "class_body" || scope.type === "enum_class_body") && !!declaredBefore(scope, null, name, memberNames),
+    (scope.type === "class_body" || scope.type === "enum_class_body") && (isSwiftLibraryProperty(name) || !!declaredBefore(scope, null, name, memberNames)),
   bindingAt(scope, from, name) {
     switch (scope.type) {
       case "function_declaration":
@@ -239,7 +293,11 @@ const BINDERS: BinderRules<NearerReceiver> = {
         const list = parts(parts(scope).find((c) => c.type === "lambda_function_type")).find((c) => c.type === "lambda_function_type_parameters");
         const parameters = parts(list).filter((c) => c.type === "lambda_parameter");
         const at = parameters.findIndex((p) => parameterName(p) === name);
-        if (at < 0) return null;
+        if (at < 0) {
+          if (from.type === "capture_list") return null;
+          const captured = parts(parts(scope).find((c) => c.type === "capture_list")).map(capturedValue).find((c) => c?.name === name);
+          return captured ? valueStated(captured.value, name) : null;
+        }
         const type = parameterType(parameters[at]!);
         return type ? { type: type.text } : handedTo(scope, at, name);
       }
@@ -264,7 +322,9 @@ const BINDERS: BinderRules<NearerReceiver> = {
         if (from.type !== "statements") return null;
         for (const p of parts(scope)) {
           const stated = p.type === "pattern" || p.type === "switch_pattern" ? patternStated(p, name) : null;
-          if (stated) return stated;
+          // `case let .some(club)`: the value the optional holds.
+          const held = stated && /^\s*(?:let\s+|var\s+)?(?:Optional\s*)?\.some\s*\(\s*(?:let\s+|var\s+)?\w+\s*\)$/.test(p.text) ? parts(scope.parent)[0] : undefined;
+          if (stated) return !held ? stated : mayKeep(held, name) ? null : valueStated(held);
         }
         return null;
       }

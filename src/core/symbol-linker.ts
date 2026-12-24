@@ -6411,6 +6411,8 @@ interface LinkMemos {
   nestedTypeLeaves?: ReadonlySet<string>;
   /** `capitalFunctions` per class part. */
   capitalFunctions?: Map<ClassInfo, CapitalFunctions>;
+  /** `moduleImportedBeside`: the modules a module's files import, by sub-project and module. */
+  importedModules?: Map<string, Set<string>>;
   /** `inheritedNames` per class. */
   inheritedNames?: Map<ClassInfo, Set<string>>;
   /** `classNesting` per file. */
@@ -16697,6 +16699,10 @@ function resolveThroughDeclaredType(
     const p = bound ? walkChain(ctx, bound, receiver.slice(1), false, undefined, analysis.language) : null;
     const link = p ? linkThroughPoint(ctx, analysis, sourceFile, p, leafName, mkLink, callFit(call)) : null;
     if (link) return link;
+    const property = boundPropertyType(ctx, analysis, sourceFile, sourceSymbol, consumer, call, receiver, bound);
+    const library = property ? libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, property) : null;
+    const member = libraryExtensionLink(ctx, analysis, sourceFile, library, leafName, call, mkLink);
+    if (member) return member;
   }
   // A typed local's name bound anew at this site (`CallInfo.receiverUntyped`): the local's type is not the receiver's.
   if (call.receiverUntyped) return null;
@@ -18320,6 +18326,31 @@ function nearerExtensionLink(
     ?? libraryExtensionLink(ctx, analysis, sourceFile, libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver, stated), name, call, mkLink);
 }
 
+/**
+ * The declared type of the property a call's receiver ends in, its head typed by a nearer binding (`guard let screen` before
+ * `screen.view.pinToPitch()`): a property of the class `bound` leads to, or of the library class the binding states.
+ */
+function boundPropertyType(
+  ctx: LinkContext,
+  analysis: FileAnalysis,
+  sourceFile: string,
+  sourceSymbol: string,
+  consumer: string,
+  call: CallInfo,
+  receiver: ChainSegment[],
+  bound: InjectionPoint | null,
+): string | undefined {
+  const last = receiver[receiver.length - 1]!;
+  if (receiver.length < 2 || last.call || last.ctor) return undefined;
+  if (bound?.typeFile) {
+    const owner = receiver.length === 2 ? bound : walkChain(ctx, bound, receiver.slice(1, -1), false, undefined, analysis.language);
+    return owner?.typeFile ? fieldDeclaredType(ctx, owner, last.name)?.type : undefined;
+  }
+  const stated = receiver.length === 2 && libraryPropertiesOf(ctx, sourceFile) ? nearerWrittenType(ctx, analysis, sourceFile, sourceSymbol, consumer, call) : null;
+  const library = stated ? libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver.slice(0, 1), stated) : null;
+  return library ? libraryPropertyOf(ctx, sourceFile, library, last.name) : undefined;
+}
+
 /** The type, as written, that a nearer binding states of a call's bare receiver: its own, that of the name it takes the value of, or the element of that name's collection. */
 function nearerWrittenType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, call: CallInfo): string | null {
   const stated = call.receiverFrom;
@@ -18724,7 +18755,13 @@ function chainDeclaredType(
       return link && written ? declaredResult(def!, written, link.targetFile) : null;
     }
   }
-  if (!owner?.typeFile) return null;
+  if (!owner?.typeFile) {
+    // A property of a value declared with a library class itself (`screen.view` of a `screen: UIViewController`).
+    const asked = !last.call && depth < MAX_BASE_DEPTH && libraryPropertiesOf(ctx, sourceFile);
+    const library = asked ? libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, prefix) : null;
+    const type = library ? libraryPropertyOf(ctx, sourceFile, library, last.name) : undefined;
+    return type ? { type, file: sourceFile } : null;
+  }
   if (last.call) return methodDeclaredReturn(ctx, owner, last.name);
   const field = fieldDeclaredType(ctx, owner, last.name);
   if (field) return field;
@@ -18917,14 +18954,48 @@ function fieldDeclaredType(
     const promoted = promotedFieldType(ctx, className, file, name, searching);
     if (promoted !== undefined) return promoted;
     const written = ctx.classAt.get(memberId)?.extends?.replace(/^::/, "");
-    if (!written) return null;
+    if (!written) return libraryFieldType(ctx, point, name);
     const base = bareClassName(written);
     const baseFile = supertypeFile(ctx, written, here, ctx.classAt.get(memberId));
-    if (!baseFile) return null;
+    if (!baseFile) return libraryFieldType(ctx, point, name);
     className = declaredTypeName(ctx, baseFile, base);
     file = baseFile;
   }
   return null;
+}
+
+/**
+ * The plugin's `libraryPropertyType` for a file a parser read. The patterns state no nearer binding of a name (a closure's
+ * parameter `view`), so in a file they read the name stays unknown.
+ */
+function libraryPropertiesOf(ctx: LinkContext, file: string) {
+  const read = ctx.analysisAt.get(file)?.frontEnd;
+  return read && !read.fallback ? pluginFor((ctx.languageOf.get(file) ?? "") as Language)?.libraryPropertyType : undefined;
+}
+
+/** The stated type of `name` on the library class `library`; none where the project declares a class of that name, not only extensions of it. */
+function libraryPropertyOf(ctx: LinkContext, file: string, library: string, name: string): string | undefined {
+  const type = libraryPropertiesOf(ctx, file)?.(library, name);
+  return type && !ctx.classFiles.get(library)?.some((f) => !libraryTypeOnlyExtended(ctx, library, f)) ? type : undefined;
+}
+
+/**
+ * The type of a property the point's class inherits from a library class (`libraryPropertyType`: `view` of a subclass of
+ * `UIViewController`). None where a part of the class or of an ancestor declares the name, and none where the climb ends at a
+ * class of the project or at one the plugin states nothing of.
+ */
+function libraryFieldType(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): { type: string; file: string } | null {
+  const file = point.typeFile;
+  if (!file || !libraryPropertiesOf(ctx, file)) return null;
+  const chain = baseChain(ctx, point.typeName, file);
+  for (const at of chain) {
+    const cls = ctx.classAt.get(memberKey(at.file, at.name));
+    if (!cls || typePartsOf(ctx, cls, at.file).some((c) => c.properties.some((p) => p.name === name))) return null;
+  }
+  const last = chain[chain.length - 1]!;
+  const library = libraryTypeOnlyExtended(ctx, last.name, last.file) ? last.name : bareClassName(statedBase(ctx, last.name, last.file) ?? null);
+  const type = library ? libraryPropertyOf(ctx, file, library, name) : undefined;
+  return type ? { type, file } : null;
 }
 
 /** One receiver segment of a call chain: `repo`, `getSheet()` (`call`), `new Report(…)` (`ctor`). */
@@ -23184,6 +23255,7 @@ function linkThroughPoint(
   // A value of the type: its class-level members (a Kotlin companion's) are no answer — a base's member may be.
   const target = ownUnitsPart(ctx, sourceFile, point.typeName, point.typeFile, method)
     ?? findMethodInClass(ctx, point.typeName, point.typeFile, method, sourceFile, "instance", !point.classSide);
+  if (target && nearerOverloadUnseen(ctx, analysis, target.file, point.typeName, method, fit)) return null;
   if (target) {
     const link = mkLink(target.file, target.symbol, target.line, "INFERRED", "injection");
     // Inherited: say on which class it was called (see `SymbolLink.viaType`).
@@ -23265,9 +23337,14 @@ function interfaceAt(ctx: LinkContext, file: string, name: string): InterfaceImp
   return cls && ctx.interfaceImplMap.get(memberKey(file, classKey(cls)));
 }
 
-/** What a call states for the overload fit test (`overloadsFitting`): its argument count where exact, the labels it writes. */
-function callFit(call: { argCount?: number; argCountApproximate?: true; argLabels?: string[] }): FitCall {
+/**
+ * What a call states for the overload fit test (`overloadsFitting`): its argument count where exact, the labels it writes.
+ * The rest of `boundCall` is stated beside them, without the `bound` that makes the test read it (`fewestParamsFilled`).
+ */
+function callFit(call: Parameters<typeof boundCall>[0] & { argCountApproximate?: true; argLabels?: string[] }): FitCall {
+  const { bound: _, labels: _labels, ...rest } = boundCall(call);
   return {
+    ...rest,
     ...(call.argCountApproximate || call.argCount === undefined ? {} : { count: call.argCount }),
     ...(call.argLabels ? { labels: call.argLabels } : {}),
   };
@@ -23429,12 +23506,58 @@ function partVisible(ctx: LinkContext, analysis: FileAnalysis, file: string): bo
 }
 
 /**
+ * The fewest parameters of an overload in `group` whose labels and count accept the call, read as one whose labels bind: of two
+ * the call fits, the one with fewer leaves fewer to a default. Infinite where none does or the call's arguments are not known.
+ */
+function fewestParamsFilled(group: readonly FunctionInfo[], fit: FitCall | undefined): number {
+  if (fit?.positional === undefined) return Number.POSITIVE_INFINITY;
+  const fits = overloadsFitting(group.filter((m) => !m.variadic), { ...fit, count: undefined, labels: fit.labels ?? [], bound: true });
+  return Math.min(Number.POSITIVE_INFINITY, ...fits.map((m) => m.params.length));
+}
+
+/**
+ * `importsReachWholeModule`: whether a file of the caller's module (its package, or the files of its sub-project that state
+ * none) imports the module `file` belongs to, so its members are usable in the caller too.
+ */
+function moduleImportedBeside(ctx: LinkContext, analysis: FileAnalysis, file: string): boolean {
+  const target = ctx.analysisAt.get(file)?.packageName;
+  if (!target || !manifestFor(analysis.language as Language)?.importsReachWholeModule) return false;
+  const key = (a: FileAnalysis): string => `${a.language}\0${a.projectId}\0${a.packageName ?? ""}`;
+  let modules = ctx.memos.importedModules;
+  if (!modules) {
+    ctx.memos.importedModules = modules = new Map();
+    for (const a of ctx.analyses) {
+      if (!manifestFor(a.language as Language)?.importsReachWholeModule) continue;
+      const own = modules.get(key(a)) ?? new Set<string>();
+      if (own.size === 0) modules.set(key(a), own);
+      for (const i of a.imports) own.add(i.source);
+    }
+  }
+  return modules.get(key(analysis))?.has(target) ?? false;
+}
+
+/**
+ * Whether the compiler takes another overload of `method` than the one the part of library type `typeName` in `file`
+ * declares: one of a module the caller's file does not import but another of its module does (`moduleImportedBeside`),
+ * which the call fills with fewer defaults.
+ */
+function nearerOverloadUnseen(ctx: LinkContext, analysis: FileAnalysis, file: string, typeName: string, method: string, fit: FitCall | undefined): boolean {
+  if (fit?.positional === undefined || !manifestFor(analysis.language as Language)?.importsReachWholeModule) return false;
+  const parts = libraryTypeParts(ctx).get(`${extensionFamily(file)}/${typeName}`) ?? [];
+  const takes = (at: (f: string) => boolean): number =>
+    fewestParamsFilled(parts.filter((p) => at(p.file)).flatMap((p) => p.methods.filter((m) => m.name === method && (m.visibility !== "private" || p.file === analysis.filePath))), fit);
+  const seen = takes((f) => f === file);
+  return Number.isFinite(seen) && takes((f) => !partVisible(ctx, analysis, f) && moduleImportedBeside(ctx, analysis, f)) < seen;
+}
+
+/**
  * A member of a library's type that a project `extension` part declares (`extension String { func trimmed() }`): the
  * parts of `typeName` the caller sees, then those of each library supertype its plugin states (`librarySupertypes`:
  * `NSMutableAttributedString` → `NSAttributedString`), nearest first. Where the call states its labels or count (`fit`),
  * only the overloads accepting it count: a call none accepts is the library type's own method (`replacingOccurrences(of:with:)`
  * beside a project `replacingOccurrences(of:)`). One declaration at the nearest level declaring the member is the answer
- * (the first overload that fits); two parts declaring it decide nothing. Null where the project declares the type itself,
+ * (the first overload that fits); two parts declaring it decide nothing, nor does one where the compiler takes an overload
+ * the caller's file does not import (`nearerOverloadUnseen`). Null where the project declares the type itself,
  * whose own lookup answers, or where no part the caller sees declares the member.
  */
 function libraryTypeMember(
@@ -23462,7 +23585,7 @@ function libraryTypeMember(
       if (!m || (m.visibility === "private" && file !== sourceFile) || !sameTypeSpace(sourceFile, analysis.language, file, ctx.languageOf.get(file) ?? "") || !partVisible(ctx, analysis, file)) continue;
       if (!hits.some((h) => h.file === file)) hits.push({ file, symbol: `${level}.${method}`, line: m.line });
     }
-    if (hits.length === 1) return hits[0]!;
+    if (hits.length === 1) return nearerOverloadUnseen(ctx, analysis, hits[0]!.file, level, method, fit) ? null : hits[0]!;
     if (hits.length > 1) return null;
   }
   return null;

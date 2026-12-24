@@ -35,6 +35,8 @@ export const swiftManifest: LanguagePluginManifest = {
   directoryScope: true,
   // `import Club` names a module — a SwiftPM target, whatever directories its files sit in.
   importsNamePackages: true,
+  // `import Club` in one file makes the members of Club's extensions usable in every file of the target.
+  importsReachWholeModule: true,
   packageManagers: [swiftpmPackageManager, cocoapodsPackageManager],
   packageEcosystems: ["swiftpm", "cocoapods"],
   parsing: "regex",

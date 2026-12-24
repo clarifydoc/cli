@@ -2044,6 +2044,12 @@ export interface LanguagePluginManifest {
    */
   importsNamePackages?: boolean;
   /**
+   * With `importsNamePackages`: a module one file imports adds its extension members to every file of the importing module
+   * (Swift looks members up in all modules the target has loaded). A file that does not import it itself then takes no other
+   * overload as certain where that module's fits the call better.
+   */
+  importsReachWholeModule?: boolean;
+  /**
    * Imports are spelled as the package a file declares (`import com.example.league.Club`) and
    * conventionally mirror the directories (Java, Kotlin): the symbol linker first looks for the ONE
    * file whose `FileAnalysis.packageName` is the import's package and which declares the member it
@@ -3248,6 +3254,12 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
    * member of the type. Undefined for a type the language does not state. Unset: no library type has known supertypes.
    */
   librarySupertypes?(typeName: string): readonly string[] | undefined;
+  /**
+   * The declared type of a property a library class, or a library superclass of it, gives its instances (Swift
+   * `UIViewController.view` is a `UIView`): what the name is in a project subclass that declares none of its own. Undefined
+   * for a class or a property the language does not state. Unset: no library property is typed.
+   */
+  libraryPropertyType?(typeName: string, property: string): string | undefined;
   /**
    * Type names that compute a type from others (TypeScript `ReturnType`, `Awaited`, `Pick`, `Omit`, `Partial`):
    * a value declared with one is the computed type's, which names no library type.
