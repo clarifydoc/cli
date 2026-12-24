@@ -1,15 +1,19 @@
 import type { Node } from "web-tree-sitter";
 import type { DeclaredReceiver } from "../../../types/analysis.js";
 import { declaredBefore } from "../../shared/nearer-binder.js";
+import { javaLibraryChain, type ChainCall } from "../shared/jdk-types.js";
 
 /**
  * The one declaration a call's receiver reads in Java, by the scopes of the syntax tree: a local, a parameter, a loop, `catch` or
  * resource variable, a field of the class around the call. Where a binding states no type (`var`, an untyped lambda parameter), or
  * one this file does not show may be nearer (a pattern variable, an inherited field), nothing is known, and nothing is stated.
+ * A `var` is what its initializer gives, where that is a chain of JDK calls (`new ProcessBuilder(cmd).start()`).
  */
 
 interface Declaration {
   type: Node | null;
+  /** The initializer. */
+  value?: Node | null;
 }
 /** The name is bound here, or may be, and what to is not read. */
 const UNREAD: Declaration = { type: null };
@@ -26,6 +30,11 @@ const declaredNames = (node: Node): string[] =>
 const namesOfGroup = (group: Node): string[] => (group.type === "switch_block_statement_group" ? group.namedChildren.flatMap(declaredNames) : []);
 
 const typed = (declaration: Node): Declaration => ({ type: declaration.childForFieldName("type") });
+/** `typed` of a local or a resource, with what `name` is set to. */
+const valued = (declaration: Node, name: string): Declaration => {
+  const holder = declaration.type === "resource" ? declaration : declaration.namedChildren.find((c) => c.type === "variable_declarator" && nameOf(c) === name);
+  return { ...typed(declaration), value: holder?.childForFieldName("value") };
+};
 
 /** The parameter `name` of `list`; undefined where none has the name. */
 function parameter(list: Node | null, name: string): Declaration | undefined {
@@ -57,13 +66,13 @@ function declaredIn(scope: Node, from: Node, name: string): Declaration | undefi
     case "constructor_body":
     case "switch_block_statement_group": {
       const local = declaredBefore(scope, from, name, declaredNames);
-      return local ? typed(local) : undefined;
+      return local ? valued(local, name) : undefined;
     }
     case "switch_block":
       return declaredBefore(scope, from, name, namesOfGroup) ? UNREAD : undefined;
     case "for_statement": {
       const init = scope.childrenForFieldName("init").find((c) => c && declaredNames(c).includes(name));
-      return init ? typed(init) : undefined;
+      return init ? valued(init, name) : undefined;
     }
     case "enhanced_for_statement":
       return nameOf(scope) === name && from.id === scope.childForFieldName("body")?.id ? typed(scope) : undefined;
@@ -79,7 +88,7 @@ function declaredIn(scope: Node, from: Node, name: string): Declaration | undefi
     case "try_with_resources_statement": {
       if (from.type === "catch_clause" || from.type === "finally_clause") return undefined;
       const resource = scope.childForFieldName("resources")?.namedChildren.find((r) => nameOf(r) === name);
-      return resource ? (from.type === "block" ? typed(resource) : UNREAD) : undefined;
+      return resource ? (from.type === "block" ? valued(resource, name) : UNREAD) : undefined;
     }
   }
   return undefined;
@@ -127,10 +136,57 @@ function pathOf(type: Node | null): string | null {
   return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(text) ? text : null;
 }
 
+/** The class a type names, without its arguments and the path before it; null for an array or a primitive. */
+function classOf(type: Node | null | undefined): string | null {
+  const named = type?.type === "generic_type" ? type.namedChildren[0] : type;
+  return named?.type === "type_identifier" ? named.text : named?.type === "scoped_type_identifier" ? named.namedChildren[named.namedChildCount - 1]?.text ?? null : null;
+}
+
+/** How many calls and initializers of a receiver are read. */
+const MAX_STEPS = 32;
+
+/** The JDK classes `value` was read through by calls, its own last; null where it is no such value, or no call gave it. */
+function libraryClasses(value: Node | null): string[] | null {
+  const calls: ChainCall[] = [];
+  let owner: string | null = null;
+  for (let at = value, steps = 0; at && !owner; steps++) {
+    if (steps >= MAX_STEPS) return null;
+    switch (at.type) {
+      case "parenthesized_expression":
+        at = at.namedChildren.find((c) => !c.type.endsWith("comment")) ?? null;
+        break;
+      case "method_invocation":
+        calls.push({ name: nameOf(at) ?? "", args: !!at.childForFieldName("arguments")?.namedChildren.some((c) => !c.type.endsWith("comment")) });
+        at = at.childForFieldName("object");
+        break;
+      case "object_creation_expression":
+        // `new Shift() { … }` is a class of its own.
+        if (at.namedChildren.some((c) => c.type === "class_body")) return null;
+        owner = classOf(at.childForFieldName("type"));
+        at = null;
+        break;
+      case "identifier":
+      case "field_access": {
+        const own = at.type === "field_access";
+        if (own && at.childForFieldName("object")?.type !== "this") return null;
+        const name: string | undefined = own ? at.childForFieldName("field")?.text : at.text;
+        const declared: Declaration | null = name ? declarationAt(at, name, own) : null;
+        const type = classOf(declared?.type);
+        if (type !== "var") owner = type;
+        at = type === "var" ? declared!.value ?? null : null;
+        break;
+      }
+      default:
+        return null;
+    }
+  }
+  return owner && calls.length > 0 ? javaLibraryChain(owner, calls.reverse()) : null;
+}
+
 /** The hook `CallExtractionHooks.declaredReceiverAt` of Java. */
 export function javaDeclaredReceiver(site: Node, callName: string): DeclaredReceiver | null {
+  const library = site.type === "method_invocation" ? libraryClasses(site.childForFieldName("object")) : null;
   const head = /^(this\.)?([A-Za-z_$][\w$]*)[[.]/.exec(callName);
-  if (!head || head[2] === "this" || head[2] === "super") return null;
-  const path = pathOf(declarationAt(site, head[2]!, !!head[1])?.type ?? null);
-  return path ? { path } : null;
+  const path = head && head[2] !== "this" && head[2] !== "super" ? pathOf(declarationAt(site, head[2]!, !!head[1])?.type ?? null) : null;
+  return path || library ? { ...(path ? { path } : {}), ...(library ? { library } : {}) } : null;
 }

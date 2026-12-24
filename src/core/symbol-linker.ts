@@ -16902,6 +16902,19 @@ function foreignOrUntyped(ctx: LinkContext, analysis: FileAnalysis, callable: Fu
 }
 
 /**
+ * Whether the receiver is a value a library's members gave (`CallInfo.receiverDeclared.library`), so that no project method is
+ * its: `job.waitFor()` on `var job = new ProcessBuilder(cmd).start()`. A project class of one of the names may be the one read,
+ * and a function whose first parameter takes the value (a Groovy category's `static void shout(String self)`) adds a method to it.
+ */
+function libraryValueRefuses(ctx: LinkContext, call: CallInfo, target: { file: string; symbol: string }): boolean {
+  const through = call.receiverDeclared?.library;
+  if (!through?.length || through.some((name) => ctx.classCatalog.has(name) || aliasNameSet(ctx).has(name))) return false;
+  const at = ctx.analysisAt.get(target.file);
+  const self = at && findEnclosingCallable(ctx, at, target.symbol)?.params.find((p) => !p.isReceiver);
+  return !self || (!!self.type && self.type !== through[through.length - 1]);
+}
+
+/**
  * Whether the receiver's type, where the linker can type it, refuses a member a name guess picked
  * (`unique-global`, `deep-qualified`). The type is what Strategy 2 reads — a stated type, a local typed by
  * the call initializing it (`localTypes[].from`), each hop of a chain through declared field and return
@@ -16921,6 +16934,7 @@ function receiverTypeRefuses(
   target: { file: string; symbol: string },
 ): boolean {
   if (ctx.extensionMethods.has(`${target.file}\0${target.symbol}`)) return false;
+  if (libraryValueRefuses(ctx, call, target)) return true;
   // The call states its receiver's type: Strategy 7's own veto reads it as written.
   if (call.receiverType || call.receiverQualifier || receiverCutName(analysis, call)) return false;
   let receiver = callReceiver(call, analysis.language);

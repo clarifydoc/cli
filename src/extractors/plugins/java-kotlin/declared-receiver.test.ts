@@ -49,6 +49,29 @@ describe("the package a Java receiver's type is written through", () => {
   });
 });
 
+describe("the JDK classes a Java receiver's value was read through", () => {
+  /** What each call of `waitFor` in `body` states. */
+  const library = async (body: string, members = ""): Promise<(string | null)[]> =>
+    (await callsOf(`class Bay {\n${members}\n${body}\n}`)).filter((c) => c.name.endsWith(".waitFor")).map((c) => c.receiverDeclared?.library?.join(" ") ?? null);
+  const START = 'new ProcessBuilder("a").start()';
+
+  it("are read from a construction or a declared type, call by call", async () => {
+    expect(await library(`void a() { var job = ${START}; job.waitFor(); }`)).toEqual(["ProcessBuilder Process"]);
+    expect(await library(`void a() { ${START}.waitFor(); }`)).toEqual(["ProcessBuilder Process"]);
+    expect(await library("void a() { this.shift.start().waitFor(); }", "java.lang.ProcessBuilder shift;")).toEqual(["ProcessBuilder Process"]);
+    expect(await library(`void a() { var shift = new ProcessBuilder().directory(yard); var job = (shift).start(); job.waitFor(); }`)).toEqual(["ProcessBuilder ProcessBuilder Process"]);
+  });
+
+  it("are none for a member's value, a type argument's, an overload with another result and a class body of its own", async () => {
+    expect(await library(`void a() { var job = ${START}; this.job.waitFor(); }`, "Object job;")).toEqual([null]);
+    expect(await library("void a(java.util.List<ProcessBuilder> shifts) { shifts.get(0).waitFor(); }")).toEqual([null]);
+    expect(await library("void a() { new ProcessBuilder().directory(/* none */).waitFor(); }")).toEqual([null]);
+    expect(await library("void a() { new ProcessBuilder() { Process start() { return null; } }.start().waitFor(); }")).toEqual([null]);
+    // A value no call gave is the declared type's own matter.
+    expect(await library("void a(Process job) { job.waitFor(); }")).toEqual([null]);
+  });
+});
+
 describe("a member read through this", () => {
   it("has the field's type under a parameter of its name", async () => {
     const calls = await callsOf("class Bay { private Kit kit; void a(Bag kit) { this.kit.wash(); kit.carry(); } }");

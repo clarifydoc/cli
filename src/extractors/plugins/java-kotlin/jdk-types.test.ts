@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeFile } from "../../../core/file-analyzer.js";
 import { buildSymbolLinks } from "../../../core/symbol-linker.js";
-import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult } from "./jdk-types.js";
+import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult } from "../shared/jdk-types.js";
 
 describe("JDK types", () => {
   it("states the supertypes of streams, readers, collections and exceptions, nearest first", () => {

@@ -7,7 +7,7 @@ import { codeText } from "../../shared/node-helpers.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
 import { javaDeclaredReceiver } from "./declared-receiver.js";
 import { javaHandedArguments } from "./element-types.js";
-import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult } from "./jdk-types.js";
+import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult } from "../shared/jdk-types.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
 import { jvmNearerReceiver } from "./nearer-binding.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";

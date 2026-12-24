@@ -3,6 +3,7 @@ import { extractClassesWithSpec, findEndLine, splitBracketedArgs, textAfterLine,
 import { extractGroovyRoutes } from "./routes.js";
 import { extractGroovyDataSources } from "./data-sources.js";
 import { markSpockTests } from "./spock.js";
+import { stateLibraryReceivers } from "./declared-receiver.js";
 import { GROOVY_CONSTRUCTION, GROOVY_PACKAGE_PATH_CALL, constructedChain, constructedClass } from "./construction-args.js";
 
 /**
@@ -326,12 +327,14 @@ export const groovySpec: RegexLangSpec = {
       cls.implements = interfaces;
       cls.methods = dropNestedClosures(lines, cls.methods);
       markTypeParameters(lines, cls.methods);
+      stateLibraryReceivers(lines, cls.methods);
     }
     return classes;
   },
   postProcessFunctions: (lines, fns) => {
     const kept = dropNestedClosures(lines, fns);
     markTypeParameters(lines, kept);
+    stateLibraryReceivers(lines, kept);
     return kept;
   },
   postProcessClasses: (lines, classes, filePath) => {

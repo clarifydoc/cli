@@ -1,5 +1,5 @@
-import { genericParts } from "../shared/element-chain.js";
-import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
+import { genericParts } from "./element-chain.js";
+import { jvmLibraryAncestors } from "./jvm-library-ancestors.js";
 
 /**
  * What Java states of the JDK's own types: their supertypes (`calls.libraryAncestors`) and what their methods return
@@ -125,6 +125,13 @@ const INSTANCE = lookup({
   File: { String: "getAbsolutePath getName getParent getPath", File: "getAbsoluteFile getParentFile", Path: "toPath", URI: "toURI" },
   Class: { String: "getCanonicalName getName getPackageName getSimpleName getTypeName" },
   Throwable: { String: "getLocalizedMessage getMessage", Throwable: "getCause" },
+  ProcessBuilder: { ProcessBuilder: "inheritIO", Process: "start" },
+  Process: { InputStream: "getErrorStream getInputStream", OutputStream: "getOutputStream", Process: "destroyForcibly", int: "exitValue" },
+});
+
+/** The methods whose overload with arguments alone returns the type: `builder.directory()` gives the folder. */
+const INSTANCE_WITH_ARGUMENTS = lookup({
+  ProcessBuilder: { ProcessBuilder: "command directory redirectError redirectErrorStream redirectInput redirectOutput" },
 });
 
 const NUMBER_TEXT = "toBinaryString toHexString toOctalString toString";
@@ -171,6 +178,28 @@ export function javaLibraryMemberResult(type: string, member: string): string | 
   if (!of) return null;
   const own = INSTANCE.get(of.name)?.get(member) ?? (jvmLibraryAncestors(of.name)?.includes("Serializable") ? INSTANCE.get("Throwable")!.get(member) : undefined);
   return own ?? containerResult(of.name, of.args, member);
+}
+
+/** One call of a chain: the method, and whether it passes arguments. */
+export interface ChainCall {
+  name: string;
+  args: boolean;
+}
+
+/**
+ * The JDK classes a chain of calls goes through from a value of class `owner`, that one first and the result's last
+ * (`new ProcessBuilder(cmd).start()`: `ProcessBuilder`, `Process`); null where a call has no stated result that is a class. What a
+ * type argument would decide (`list.get(0)`) is no JDK class: `owner` comes without them.
+ */
+export function javaLibraryChain(owner: string, calls: readonly ChainCall[]): string[] | null {
+  const through = [owner];
+  for (const call of calls) {
+    const last = through[through.length - 1]!;
+    const result = (call.args ? INSTANCE_WITH_ARGUMENTS.get(last)?.get(call.name) : undefined) ?? javaLibraryMemberResult(last, call.name);
+    if (!result || !/^[A-Z]\w*$/.test(result)) return null;
+    through.push(result);
+  }
+  return through;
 }
 
 /** What a static method of a JDK class returns (`Paths.get(name)` is a `Path`). */

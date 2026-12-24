@@ -1573,6 +1573,11 @@ export interface EntryPart {
 export interface DeclaredReceiver {
   /** The type, or the element type of an array, written through a package or an outer class (`org.example.gear.Kit`), without type arguments. */
   path?: string;
+  /**
+   * The library classes the value was read through, the receiver's own last: `ProcessBuilder`, `Process` for `job` of
+   * `var job = new ProcessBuilder(cmd).start()`. A project class of one of the names may be the one meant.
+   */
+  library?: string[];
 }
 
 export interface CallInfo {
