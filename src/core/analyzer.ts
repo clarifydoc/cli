@@ -1310,6 +1310,10 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   }
 
   progress.status("Resolving routes and imports across files...");
+  // A file a plugin handed to another language's reader (a WSDL saved as `.xml`, a `.h` in Objective-C) carries a
+  // language discovery did not load here, when a worker or the cache read it; every pass below may ask its plugin.
+  await ensureLanguagesLoaded(new Set(allAnalyses.map((a) => a.language)));
+
   // Plugin project passes (routes generated from a page folder, a component's external template): they add
   // routes and screen facts in memory, so they run BEFORE buildSymbolLinks, which anchors every route.
   // Links the linker cannot see (C++ header ↔ definition) go on `pendingLinks` — never rewrite per-file JSON.
@@ -1340,9 +1344,6 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
 
   // Step 4: Post-analysis
 
-  // A file a plugin handed to another language's reader (a WSDL saved as `.xml`) carries a language
-  // discovery did not load here; the project passes below ask its plugin.
-  await ensureLanguagesLoaded(new Set(allAnalyses.map((a) => a.language)));
   pluginScope = pluginScopeOf([...pluginScope, ...allAnalyses.map((a) => a.language)]);
 
   // One project-wide import index, shared across the router mount resolver and
