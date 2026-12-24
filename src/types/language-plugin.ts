@@ -32,6 +32,7 @@ import type {
   ValueBinding,
   ValueFlowFact,
   SymbolLink,
+  DeclaredReceiver,
 } from "./analysis.js";
 import type { ProjectInfo } from "./plugin.js";
 import type { RouteExtractor } from "../extractors/routes/base.js";
@@ -1322,6 +1323,12 @@ export interface CallExtractionHooks {
    * the receiver's. Part of the call's dedup key.
    */
   nearerReceiver?(node: Node, name: string): NearerReceiver | null;
+  /**
+   * What the declaration the head of a dotted call reads at this site says of a library's type (`DeclaredReceiver`), or null:
+   * where that declaration is not certain (an unread binding, an inherited member, a pattern whose reach is not read), nothing.
+   * Sets `CallInfo.receiverDeclared`; part of the call's dedup key.
+   */
+  declaredReceiverAt?(node: Node, name: string): DeclaredReceiver | null;
   /**
    * The export a call name spells through the file's own export object (CommonJS `exports.kickOff` → `kickOff`, with
    * the local name an export statement gives it), or null, also where the site's own scope binds that name to another value (`const exports = new Map()`). Sets `CallInfo.ownExport`: the call is of this file's export, whatever its leaf is called.

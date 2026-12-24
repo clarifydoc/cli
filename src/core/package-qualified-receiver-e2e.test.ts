@@ -233,3 +233,104 @@ describe("a value chain through a property named like its type is not a namespac
     expect(rows(summary, /x\.Player\.Transfer$/)).toEqual(["Run.cs:2 x.Player.Transfer -> Player.cs"]);
   });
 });
+
+describe("a Java value typed through a library package beside an import of its project namesake (real-repo FP)", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "java/Kit.java": "package com.example.league;\npublic class Kit { public void wash() {} public Kit fold() { return this; } public static Kit make() { return null; } }\n",
+      "java/Holder.java": "package com.example.league;\npublic class Holder { public static class Net { public void tie() {} } }\n",
+      "java/Rack.java": "package com.example.league;\npublic class Rack extends Holder { protected Kit kit; }\n",
+      "java/Library.java": [
+        "package com.example.app;",
+        "import com.example.league.Kit;",
+        "public class Library {",
+        "  private org.example.gear.Kit kit;",
+        "  void field() { kit.wash(); }",
+        "  void own(Kit kit) { this.kit.wash(); }",
+        "  void chain() { kit.fold().wash(); }",
+        "  void param(org.example.gear.Kit kit) { kit.wash(); }",
+        "  void local() { org.example.gear.Kit kit = null; kit.wash(); }",
+        "  void loop(org.example.gear.Kit[] kits) { for (org.example.gear.Kit kit : kits) { kit.wash(); } }",
+        "  void array(org.example.gear.Kit[] kit) { for (int i = 0; ; i++) kit[i].wash(); }",
+        "  void resource() { try (org.example.gear.Kit kit = open()) { kit.wash(); } catch (Exception e) {} }",
+        "  void other(org.example.gear.Bag kit) { kit.wash(); }",
+        "  void lambda() { run(() -> kit.wash()); }",
+        "  class Inner { void around() { kit.wash(); } }",
+        "}",
+        "record Card(org.example.gear.Kit kit) { void shown() { kit.wash(); } }",
+        "enum Size { S; org.example.gear.Kit kit; void y() { kit.wash(); } }",
+      ].join("\n"),
+      "java/Project.java": [
+        "package com.example.app;",
+        "import com.example.league.Kit;",
+        "import com.example.league.Rack; import com.example.league.Holder.Net;",
+        "import java.util.List;",
+        "public class Project {",
+        "  private org.example.gear.Kit kit;",
+        "  private Kit bare;",
+        "  private com.example.league.Kit whole;",
+        "  private Rack.Net net;",
+        "  void a() { bare.wash(); }",
+        "  void b(org.example.gear.Kit whole) { this.whole.wash(); }",
+        "  void c(List<Kit> kits) { kits.forEach(kit -> kit.wash()); }",
+        "  void d(List<Kit> kits) { for (Kit kit : kits) { kit.wash(); } }",
+        "  void e() { var kit = Kit.make(); kit.wash(); }",
+        "  void f(boolean b) {",
+        "    if (b) { org.example.gear.Kit kit = null; kit.fold(); }",
+        "    else { com.example.league.Kit kit = null; kit.wash(); }",
+        "  }",
+        "  void g(Kit kit) { kit.wash(); }",
+        "  void h(Object o) { if (!(o instanceof Kit kit)) return; kit.wash(); }",
+        "  Runnable i() { return new Runnable() { private final Kit kit = Kit.make(); public void run() { kit.wash(); } }; }",
+        "  Rack j() { return new Rack() { public void run() { kit.wash(); } }; }",
+        "  void k() { class Bag { Kit kit; void run() { this.kit.wash(); } } }",
+        "  void l() { net.tie(); }",
+        "}",
+        "class Later {",
+        "  private Kit kit;",
+        "  Later(org.example.gear.Kit kit) { this.kit = Kit.make(); this.kit.wash(); }",
+        "  void m(boolean b) {",
+        "    if (b) { org.example.gear.Kit kit = null; use(kit); }",
+        "    kit.wash();",
+        "  }",
+        "  void n(boolean b, List<Kit> kits) {",
+        "    if (b) { org.example.gear.Kit kit = null; use(kit); }",
+        "    for (var kit : kits) { kit.wash(); }",
+        "  }",
+        "  private Kit gear;",
+        "  void o(org.example.gear.Bag gear) { this.gear.wash(); }",
+        "}",
+      ].join("\n"),
+    }));
+  }, 60_000);
+  afterAll(() => done());
+
+  const lines = (file: string): string[] => rows(summary, /\.(?:wash|tie)$/).filter((r) => r.startsWith(file)).map((r) => r.slice(file.length + 1)).sort((a, b) => parseInt(a) - parseInt(b));
+
+  it("links no member of the imported class", () => {
+    expect(lines("java/Library.java")).toEqual([]);
+  });
+
+  it("keeps the links of the project's type, of a nearer binding and of one that holds after the library's", () => {
+    expect(lines("java/Project.java")).toEqual([
+      "10 bare.wash -> java/Kit.java",
+      "11 this.whole.wash -> java/Kit.java",
+      "12 kit.wash -> java/Kit.java",
+      "13 kit.wash -> java/Kit.java",
+      "14 kit.wash -> java/Kit.java",
+      "17 kit.wash -> java/Kit.java",
+      "19 kit.wash -> java/Kit.java",
+      "20 kit.wash -> java/Kit.java",
+      "21 kit.wash -> java/Kit.java",
+      "22 kit.wash -> java/Kit.java",
+      "23 this.kit.wash -> java/Kit.java",
+      "24 net.tie -> java/Holder.java",
+      "28 this.kit.wash -> java/Kit.java",
+      "31 kit.wash -> java/Kit.java",
+      "35 kit.wash -> java/Kit.java",
+      "38 this.gear.wash -> java/Kit.java",
+    ]);
+  });
+});

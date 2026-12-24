@@ -5,6 +5,7 @@ import type { CallExtractionHooks } from "../../../types/language-plugin.js";
 import { genericResolveCallName } from "../../shared/call-graph.js";
 import { codeText } from "../../shared/node-helpers.js";
 import { containerLookup, expressionFact } from "./di-expressions.js";
+import { javaDeclaredReceiver } from "./declared-receiver.js";
 import { javaHandedArguments } from "./element-types.js";
 import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult } from "./jdk-types.js";
 import { anonymousSubjectsOf } from "./java-anonymous.js";
@@ -248,6 +249,8 @@ export const javaCallHooks: CallExtractionHooks = {
   receiverTypeOf: javaReceiverType,
   // The nearest binding of a receiver's name types it, never one further out (nearer-binding.ts).
   nearerReceiver: jvmNearerReceiver("java"),
+  // A type written through its package is no project namesake (declared-receiver.ts).
+  declaredReceiverAt: javaDeclaredReceiver,
   argCountOf: javaArgCount,
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: javaArgKinds,

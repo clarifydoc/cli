@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import type { Language, CallInfo, CallArgOrigin, HeldCallSite, ImportInfo } from "../../types/analysis.js";
+import type { Language, CallInfo, CallArgOrigin, DeclaredReceiver, HeldCallSite, ImportInfo } from "../../types/analysis.js";
 import type { CallExtractionHooks, NearerReceiver } from "../../types/language-plugin.js";
 import { codeText } from "./node-helpers.js";
 import { dbRootRefused, isApiCall, isDatabaseCall, isDatabaseHandleOrigin } from "./call-patterns.js";
@@ -366,6 +366,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     rebound?: boolean;
     /** The plugin's answer to `CallExtractionHooks.nearerReceiver`. */
     nearer?: NearerReceiver | null;
+    /** The plugin's answer to `CallExtractionHooks.declaredReceiverAt`. */
+    declared?: DeclaredReceiver | null;
     /** `CallExtractionHooks.callbackBoundAt` answered true. */
     callback?: boolean;
     /** The plugin's answer to `CallExtractionHooks.ownExportOf`. */
@@ -401,6 +403,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (!isReference && hooks.receiverReboundAt && name.includes(".") && hooks.receiverReboundAt(node, name)) candidates[candidates.length - 1]!.rebound = true;
     // A type the receiver's own expression states, or a narrowing, is the site's already.
     if (!isReference && hooks.nearerReceiver && !receiver?.type && name.includes(".")) candidates[candidates.length - 1]!.nearer = hooks.nearerReceiver(node, name);
+    if (!isReference && hooks.declaredReceiverAt && !receiver?.type && name.includes(".")) candidates[candidates.length - 1]!.declared = hooks.declaredReceiverAt(node, name);
     const ownExport = isReference ? null : hooks.ownExportOf?.(node, name);
     if (ownExport) candidates[candidates.length - 1]!.ownExport = ownExport;
     const verb = isReference ? false : hooks.throughVerbAt?.(node);
@@ -548,7 +551,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     // So is a site a block's own function value answers (`{ const k = () => 1; k() }`) beside one outside it.
     // So is a member chain run through a verb (`club.kick.call(x)`, whose owner the site does not state) beside a plain
     // call of the chain; a bare one (`kick.call(null, x)`) is a call of `kick` like `kick(x)`.
-    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (!c.bound && !c.callback ? declaredKey(c.declaredAt) : "") + (c.verb && c.name.includes(".") ? "\0verb" : "") + (c.nearer ? `\0nearer:${JSON.stringify(c.nearer)}` : "");
+    const seenKey = (c.callback ? `${seenKeyBase}\0callback` : c.bound ? `${seenKeyBase}\0bound` : c.rebound ? `${seenKeyBase}\0rebound` : seenKeyBase) + (c.block ? `\0block:${c.block}` : "") + (!c.bound && !c.callback ? declaredKey(c.declaredAt) : "") + (c.verb && c.name.includes(".") ? "\0verb" : "") + (c.nearer ? `\0nearer:${JSON.stringify(c.nearer)}` : "") + (c.declared ? `\0declared:${JSON.stringify(c.declared)}` : "");
     // One site is one call, however many ways the walk met it (a decorator is also its call node) — a value held
     // under several keys is one claim per key (a library option callback under each method running it).
     const site = `${c.name}\0@${c.line}:${c.column}${c.passed === "property" ? `\0${c.returnedAs}` : ""}`;
@@ -571,6 +574,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.mapMember) call.mapMember = true;
     if (c.rebound) call.receiverRebound = true;
     if (c.nearer) stateNearerReceiver(call, c.nearer);
+    if (c.declared) call.receiverDeclared = c.declared;
     if (c.ownExport) call.ownExport = c.ownExport;
     if (c.verb) call.throughVerb = c.verb;
     if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || boundByEnclosing(ancestors, c.name))) call.boundLocally = true;

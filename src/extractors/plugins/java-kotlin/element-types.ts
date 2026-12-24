@@ -495,6 +495,9 @@ export function jvmElementFacts(
     else if (name) table.delete(name);
   };
   for (const [name, type] of memberTypes(method, language)) setState(name, type);
+  // `this.kit` is the member, whatever parameter or local has its name.
+  const members = new Map(table);
+  const memberState = (name: string): ElementState | undefined => members.get(name) ?? table.get(name);
   for (const p of params) if (!p.isReceiver) setState(p.name, p.type);
   const rootState = (name: string): ElementState | undefined => table.get(name);
   /** Names a loop binds to a map entry, with each distinct state: a name another binding also takes keeps none. */
@@ -1354,7 +1357,7 @@ export function jvmElementFacts(
     if (/^[A-Za-z_$][\w$]*$/.test(split.receiver)) return scopedType(split.receiver, call) ?? narrowedAt(split.receiver, call);
     // `en.value.reload()`: a property read off a map entry has no brackets; only a root the body states a type for goes on.
     if (!/[([]/.test(split.receiver) && !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(split.receiver)) return null;
-    return valueOfChain(split.receiver, rootState, rules);
+    return valueOfChain(split.receiver, split.receiver.startsWith("this.") ? memberState : rootState, rules);
   };
   const sourceFact = ({ from, element, argTypes }: LambdaSource): NonNullable<CallInfo["receiverFrom"]> => ({ from, ...(element ? { element: true as const } : {}), ...(argTypes ? { argTypes } : {}) });
   const receiverFromOf = (call: CallInfo): NonNullable<CallInfo["receiverFrom"]> | null => {

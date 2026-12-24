@@ -12591,6 +12591,11 @@ function resolveCallToDefinitionBody(
       if (fn) return mkLink(fn.file, fn.def.name, fn.def.line, "EXTRACTED", "direct");
       if (fn === null) targetFile = null;
     }
+    // `kit.wash()` on a `org.example.gear.Kit kit` beside `import com.example.league.Kit`: the import was matched by the
+    // receiver's name alone, and its declared type is another class. The call goes on as one no import answers.
+    if (isQualified && targetFile && declaredNamesake(ctx, analysis, call, targetFile, true)) {
+      return resolveCallToDefinition(sourceFile, sourceSymbol, { ...call, kind: "internal", target: null }, analysis, ctx, reference);
+    }
     // A name a dotted import gives may be a module of its own (`from league.api import deps` →
     // `deps.get_club()`, `from league import scoring as sc` → `sc.tally()`): the package's file
     // of that name, when the package's entry lacks the call.
@@ -13935,6 +13940,7 @@ function resolveCallToDefinitionBody(
         if (!elementRead && !untypedReceiver && !blindToClass && !outOfScope && !privateOwner && !contradicted && !foreignConstant && !freeTargetVetoed && !foreignPackage && !foreignValue && (evidenced || (!callReceiver && (importsNothing(analysis, ctx) || crateOk))) &&
           // A receiver the linker types (a local typed by its initializer, a chain through declared
           // members) that does not declare the member: never another class's member of the name.
+          !declaredNamesake(ctx, analysis, call, entry.file) &&
           !(tgtClass && receiverTypeRefuses(ctx, analysis, sourceFile, sourceSymbol, call, leafName, { file: entry.file, symbol: entry.def.name })) &&
           // A receiver whose chain passes through a library's type (`in.AsOf.Truncate()` on a `time.Time` field): no project
           // member of the name is its.
@@ -16475,7 +16481,8 @@ function resolveThroughDeclaredType(
       const inPackage = !direct && !throughNamespace && !named ? packageTypeRef(ctx, written, typeName, writtenIn) : null;
       if (named) typeFile = named;
       else if (inPackage) typeFile = inPackage.typeFile;
-      else if (named === null && !typeFile) return null;
+      // A library's package (`org.example.gear.Kit` beside `import com.example.league.Kit`): not the namesake an import gave.
+      else if (named === null && (!typeFile || (call.receiverDeclared?.path === written.replace(/[<[].*$/s, "").trim() && declaredNamesake(ctx, analysis, call, typeFile)))) return null;
     }
     // `Garage::park()`: a path call names its type by what is in scope, never by a namesake or a lone declaration
     // elsewhere in the project (`pathCallTypesNeedScope`). Its link is the class-name one, not an injected receiver's.
@@ -20137,6 +20144,20 @@ function qualifiedElsewhere(ctx: LinkContext, file: string, written: string, typ
   const target = byFile.get(file);
   if (!target || !(target.packageName ?? target.declaredNamespace)) return false;
   return packageQualifiedFile(written, typeName, (n) => nameableClassFiles(ctx, n, sourceFile), (f) => byFile.get(f), from) === null;
+}
+
+/**
+ * Whether `file` holds only a namesake of the type the receiver's head is declared with (`CallInfo.receiverDeclared`): a class
+ * of its last name, while the type is written through a package no project class of that name sits in. A path through a class or
+ * an alias of the project (`Rack.Net`, where a base of `Rack` nests `Net`) may still be the project's, and says nothing.
+ * `byReceiver`: `file` was found by the receiver's own name, which the declared type overrules whatever it is called.
+ */
+function declaredNamesake(ctx: LinkContext, analysis: FileAnalysis, call: CallInfo, file: string, byReceiver = false): boolean {
+  const path = call.receiverDeclared?.path?.split(".");
+  if (!path) return false;
+  const typeName = path.pop()!;
+  return (byReceiver || !!ctx.analysisAt.get(file)?.classes.some((c) => c.name === typeName)) && !path.some((p) => ctx.classCatalog.has(p) || aliasNameSet(ctx).has(p)) &&
+    qualifiedElsewhere(ctx, file, call.receiverDeclared!.path!, typeName, analysis.filePath, analysis);
 }
 
 /**

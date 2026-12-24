@@ -1569,6 +1569,12 @@ export interface EntryPart {
   entry: "literal" | "data-name";
 }
 
+/** What a call's receiver is declared as, where that rules a project class out (`CallInfo.receiverDeclared`). */
+export interface DeclaredReceiver {
+  /** The type, or the element type of an array, written through a package or an outer class (`org.example.gear.Kit`), without type arguments. */
+  path?: string;
+}
+
 export interface CallInfo {
   name: string;
   /**
@@ -1695,6 +1701,12 @@ export interface CallInfo {
    * `receiverType` or `receiverFrom`; with neither, the receiver has no type.
    */
   receiverUntyped?: true;
+  /**
+   * What the one declaration the receiver's head (`kit` of `kit.wash()`, `this.kit.wash()`) reads at this call says of a library's
+   * type. Stated only where the scopes of the source leave no other declaration in question. The linker takes it as a
+   * reason to refuse a namesake, never to pick a target.
+   */
+  receiverDeclared?: DeclaredReceiver;
   /**
    * The call is written on the file's own export object (CommonJS `exports.kickOff()`, `module.exports.kickOff()`): the
    * exported name, and the file's own name for what an export statement gives it (`exports.kickOff = begin` → `begin`;
