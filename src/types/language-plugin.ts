@@ -2102,7 +2102,9 @@ export interface LanguagePluginManifest {
    * A type gets its members from blocks written apart from its declaration (Rust `impl`), where `self` names the instance
    * and `selfType` the type. A call on either that the type, its interfaces and what its value forwards to
    * (`ClassInfo.openMembers`) do not answer is a member the project does not write out (`#[derive(Default)]`), never one of
-   * another type of the file. Any other name is an ordinary variable there (`this`).
+   * another type of the file. Any other name is an ordinary variable there (`this`). Two files declaring one name declare two
+   * types, neither with the other's members: a file's own is the one its signatures mean, and an interface member the caller's own
+   * sub-project gives a type another one declares comes before the one it has there.
    */
   memberBlocks?: { self: string; selfType: string };
   /**
@@ -2322,9 +2324,9 @@ export interface LanguagePluginManifest {
    * path (`CallInfo.receiverType`, `crate::garage::Garage`); `selfTypes` are the names that mean the caller's own type.
    * `typeSegment` says which segments before the last name a TYPE rather than a module (`Shape` in
    * `Shape::Kind::make()`): the path is then an associated item of that type, which no import or module path
-   * binds, so the call stays unlinked.
+   * binds, so the call stays unlinked. `parentModule` is the segment that means the module above (`super`).
    */
-  pathCallTypesNeedScope?: { separator: string; selfTypes: string[]; typeSegment?: RegExp };
+  pathCallTypesNeedScope?: { separator: string; selfTypes: string[]; typeSegment?: RegExp; parentModule?: string };
   /**
    * How a structurally satisfied interface (`ClassInfo.structural`) is checked
    * beyond a method's name and parameter count — a language that demands

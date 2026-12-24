@@ -7,7 +7,7 @@ import { scanFiles, type Scan } from "../../../core/scan-testkit.js";
  */
 const FILES: Record<string, string> = {
   "Cargo.toml": `[package]\nname = "league"\nversion = "0.1.0"\n`,
-  "src/lib.rs": "pub mod derived; pub mod squad; pub mod remote; pub mod variant; pub mod newtype; pub mod forwarded; pub mod named; pub mod boxed; pub mod blanket; pub mod macros; pub mod handle; pub mod nested; pub mod facade; pub mod renamed;\n",
+  "src/lib.rs": "pub mod derived; pub mod squad; pub mod remote; pub mod variant; pub mod newtype; pub mod forwarded; pub mod named; pub mod boxed; pub mod blanket; pub mod macros; pub mod handle; pub mod nested; pub mod facade; pub mod renamed; pub mod veteran; pub mod youth;\n",
   "src/derived.rs": `#[derive(Default, Clone)]
 pub struct Club { pub name: String }
 impl Club {
@@ -150,6 +150,20 @@ impl Ranked for Gold {}
 impl Ranked for Silver { fn rank(&self) -> u32 { 2 } }
 impl Gold { pub fn show(&self) -> u32 { self.rank() } }
 `,
+  "src/veteran.rs": `#[derive(Default, Clone)]
+pub struct Fixture { pub week: u32 }
+impl Fixture {
+    pub fn first() -> Self { Self::default() }
+    pub fn copy(&self) -> Self { self.clone() }
+}
+pub fn draw() -> u32 { Fixture::default().week }
+pub fn opener() -> Fixture { Fixture::first() }
+`,
+  "src/youth.rs": `pub struct Fixture { pub week: u32 }
+impl Default for Fixture { fn default() -> Self { Fixture { week: 1 } } }
+impl Clone for Fixture { fn clone(&self) -> Self { Fixture { week: self.week } } }
+impl Fixture { pub fn again(&self) -> Self { self.clone() } }
+`,
   "src/renamed.rs": `use crate::squad::Squad as Team;
 impl Team { pub fn warm(&self) -> u32 { 3 } }
 impl crate::squad::Squad { pub fn cool(&self) -> u32 { self.warm() } }
@@ -160,14 +174,20 @@ describe("Rust calls on self and Self", () => {
   let scan: Scan;
   beforeAll(async () => { scan = await scanFiles(FILES); }, 60_000);
   afterAll(async () => { await scan.done(); });
-  /** The call links of one file, the constructions left out. */
-  const links = (file: string) => (scan.summary.symbolLinks ?? [])
-    .filter((l) => l.sourceFile === `src/${file}.rs` && !l.navigational && /^[sS]elf|^this/.test(l.callName ?? ""))
+  /** The call links of one file on `self` and `Self`, or on the receiver given. */
+  const links = (file: string, called = /^[sS]elf|^this/) => (scan.summary.symbolLinks ?? [])
+    .filter((l) => l.sourceFile === `src/${file}.rs` && !l.navigational && called.test(l.callName ?? ""))
     .map((l) => `${l.sourceSymbol} → ${l.targetSymbol}`).sort();
 
   it("a derived member links no other type's hand-written one", () => {
     expect(links("derived")).toEqual(["Club.grow → Club.train"]);
     expect(links("remote")).toEqual(["Squad.more → Squad.count"]);
+  });
+
+  it("a derived member is not the hand-written one of a type of its name in another file", () => {
+    expect(links("veteran")).toEqual([]);
+    expect(links("veteran", /^Fixture\./)).toEqual(["opener → Fixture.first"]);
+    expect(links("youth")).toEqual(["Fixture.again → Fixture.clone"]);
   });
 
   it("an enum's variant is not the type of its name", () => {
