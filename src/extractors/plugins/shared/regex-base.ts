@@ -389,6 +389,10 @@ export interface RegexLangSpec {
   extractAddressedTypes?: (lines: string[]) => string[];
   /** Test targets a build manifest declares, with the directory each reads from (project-relative, posix) → `FileAnalysis.testTargets`. */
   extractTestTargets?: (lines: string[], filePath: string) => Array<{ name: string; dir: string }>;
+  /** Modules a build manifest declares, with the directory each reads from (project-relative, posix) → `FileAnalysis.declaredModules`. */
+  extractDeclaredModules?: (lines: string[], filePath: string) => Array<{ name: string; dir: string }>;
+  /** Types of other modules the file hands on under their own name by an alias → `FileAnalysis.handedOnTypes`. Runs on the read functions and classes. */
+  extractHandedOnTypes?: (lines: string[], analysis: FileAnalysis) => Array<{ name: string; module: string }>;
   /** Test suites a file runs through a runner function (Go testify `suite.Run(t, new(X))`) → `FileAnalysis.testSuites`. */
   extractTestSuites?: (lines: string[]) => Array<{ type: string; runner: string }>;
   /** Type aliases the file declares (Go `type A = B`, Rust `type A = B;`) → `FileAnalysis.typeAliases`. */

@@ -6501,6 +6501,10 @@ interface LinkMemos {
   capitalFunctions?: Map<ClassInfo, CapitalFunctions>;
   /** `moduleImportedBeside`: the modules a module's files import, by sub-project and module. */
   importedModules?: Map<string, Set<string>>;
+  /** `declaredModuleOf`: directory → the module a manifest declares there ("" where two disagree). */
+  moduleDirs?: Map<string, string>;
+  /** `moduleReexports`: module → the modules its files re-export, `${module}\0${type}` → those it takes a type's name from; "" holds those of files of no declared module. */
+  reexportedModules?: Map<string, Set<string>>;
   /** `inheritedNames` per class. */
   inheritedNames?: Map<ClassInfo, Set<string>>;
   /** `classNesting` per file. */
@@ -12004,7 +12008,7 @@ function importedDeclaration(ctx: LinkContext, file: string, name: string, reach
  */
 function declarationSeen(ctx: LinkContext, analysis: FileAnalysis, name: string, partFile: string): PartDeclaration | null {
   const near = declarationIn(ctx, partFile, name) ?? declarationIn(ctx, typeFileFor(ctx, name, analysis.filePath, analysis.projectId), name);
-  if (near) return near;
+  if (near && !moduleUnseen(ctx, analysis, near.file, name)) return near;
   const language = (f: string): string => ctx.languageOf.get(f) ?? "";
   const shared = (f: string): boolean => !!manifestFor(language(f) as Language)?.partsExtendLibraryTypes;
   // Of a library's type no file declares one: read once per name, not at every construction.
@@ -13795,7 +13799,7 @@ function resolveCallToDefinitionBody(
       // Application), so allow cross-project resolution here.
       // Where a package holds top-level classes only (`nestedNeedsOwner`), a class of a package the caller neither shares nor imports is none.
       // A class marked `private` is nameable in its own file only.
-      if (entry && !privateClassElsewhere(ctx, entry.file, sourceFile, className) && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file)) {
+      if (entry && !privateClassElsewhere(ctx, entry.file, sourceFile, className) && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && !unboundAcrossModules(ctx, analysis, className, entry.file) && !typeUnseen(ctx, analysis, entry.file, className)) {
         return mkLink(
           entry.file,
           literal ? className : entry.ctorSymbol ?? className,
@@ -23808,6 +23812,92 @@ function moduleImportedBeside(ctx: LinkContext, analysis: FileAnalysis, file: st
   }
   return modules.get(key(analysis))?.has(target) ?? false;
 }
+
+/** The module a build manifest declares for the directory `file` sits in, the deepest one (`FileAnalysis.declaredModules`). */
+function declaredModuleOf(ctx: LinkContext, file: string): string | undefined {
+  let dirs = ctx.memos.moduleDirs;
+  if (!dirs) {
+    ctx.memos.moduleDirs = dirs = new Map();
+    // Two manifests naming one directory differently decide nothing.
+    for (const { dir, name } of ctx.analyses.flatMap((a) => a.declaredModules ?? [])) dirs.set(dir, (dirs.get(dir) ?? name) === name ? name : "");
+  }
+  if (dirs.size === 0) return undefined;
+  for (let at = file.lastIndexOf("/"); at > 0; at = file.lastIndexOf("/", at - 1)) {
+    const name = dirs.get(file.slice(0, at));
+    if (name !== undefined) return name || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Module → the modules its files hand on (`ImportInfo.reexported`), and `${module}\0${type}` → the modules an alias of a
+ * file hands that one type on from (`FileAnalysis.handedOnTypes`); under "" what files of no declared module hand on.
+ */
+function moduleReexports(ctx: LinkContext): Map<string, Set<string>> {
+  if (ctx.memos.reexportedModules) return ctx.memos.reexportedModules;
+  const out = new Map<string, Set<string>>();
+  const add = (key: string, module: string): unknown => (out.get(key) ?? out.set(key, new Set()).get(key)!).add(module);
+  for (const a of ctx.analyses) {
+    const module = declaredModuleOf(ctx, a.filePath) ?? "";
+    for (const imp of a.imports) if (imp.reexported) add(module, imp.source);
+    for (const type of a.handedOnTypes ?? []) add(`${module}\0${type.name}`, type.module);
+  }
+  return (ctx.memos.reexportedModules = out);
+}
+
+/** The modules that an alias of a type around the call, or of one those inherit from or conform to, takes `name` from (`typealias Lineup = Design.Lineup`). */
+function modulesAliasedAround(ctx: LinkContext, analysis: FileAnalysis, name: string): string[] {
+  const line = ctx.callAt?.file === analysis.filePath ? ctx.callAt.line : 0;
+  const types = analysis.classes.filter((c) => c.line <= line && line <= c.endLine).flatMap((c) => scopeChain(ctx, c.name, analysis.filePath));
+  const known = new Set(types.map((t) => memberKey(t.file, t.name)));
+  const modules: string[] = [];
+  for (const at of types) {
+    for (const part of partsAt(ctx, at)) {
+      const [module, type, ...more] = (part.memberTypeAliases?.[name] ?? "").replace(/<.*/s, "").split(".");
+      if (type?.trim() === name && more.length === 0) modules.push(module!.trim());
+      for (const written of part.implements) {
+        const face = bareClassName(written);
+        const file = typeFileFor(ctx, face, at.file, ctx.projectOf.get(at.file) ?? "root");
+        if (!file || known.has(memberKey(file, face))) continue;
+        known.add(memberKey(file, face));
+        types.push({ name: face, file });
+      }
+    }
+  }
+  return modules;
+}
+
+/**
+ * Whether the caller cannot name the type `name` that `file` declares: a build manifest puts the two in different modules,
+ * and the target's is neither imported by the caller's file nor handed on by its own module or one it imports, through any
+ * chain (`moduleReexports`; what a file of no declared module hands on counts, as nobody states who sees it), the whole
+ * module or the one type by an alias in sight. A file no manifest gives a module states nothing, nor does one of a language
+ * whose imports name files (a header handed on).
+ */
+function moduleUnseen(ctx: LinkContext, analysis: FileAnalysis, file: string, name: string): boolean {
+  const byModule = (language: string | undefined): boolean => !!manifestFor(language as Language)?.importsReachWholeModule;
+  if (file === analysis.filePath || !byModule(analysis.language) || !byModule(ctx.languageOf.get(file))) return false;
+  const target = declaredModuleOf(ctx, file);
+  if (!target) return false;
+  const own = declaredModuleOf(ctx, analysis.filePath);
+  if (!own || own === target) return false;
+  const reexports = moduleReexports(ctx);
+  const seen = new Set([own, "", ...analysis.imports.map((i) => i.source)]);
+  const reach = (): boolean => {
+    for (const module of seen) for (const key of [module, `${module}\0${name}`]) for (const next of reexports.get(key) ?? []) seen.add(next);
+    return seen.has(target);
+  };
+  if (reach()) return false;
+  for (const module of modulesAliasedAround(ctx, analysis, name)) seen.add(module);
+  return !reach();
+}
+
+/**
+ * Whether the caller cannot name the type `name` that `file` declares (`moduleUnseen`). A file holding only a part of it does
+ * not decide: what a part adds to a library's type is in reach of a file that names the type, whichever module writes the part.
+ */
+const typeUnseen = (ctx: LinkContext, analysis: FileAnalysis, file: string, name: string): boolean =>
+  moduleUnseen(ctx, analysis, file, name) && declarationIn(ctx, file, name) !== null;
 
 /**
  * Whether the compiler takes another overload of `method` than the one the part of library type `typeName` in `file`

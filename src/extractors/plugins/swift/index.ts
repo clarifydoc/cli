@@ -8,7 +8,8 @@ import { extractUIKitNavigation } from "./uikit-navigation.js";
 import { extractSwiftUINavigation } from "./swiftui-navigation.js";
 import type { ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
-import { swiftTestTargets } from "./test-targets.js";
+import { swiftHandedOnTypes, swiftImports } from "./imports.js";
+import { swiftDeclaredModules, swiftTestTargets } from "./test-targets.js";
 import { extractClassesWithSpec } from "../shared/regex-base.js";
 import { extractVaporRoutes } from "./routes.js";
 import { addMemberFlowLocals, parseSwiftReturnType } from "./local-flow.js";
@@ -209,11 +210,7 @@ function parseSwiftParam(paramText: string): ParamInfo | null {
 function nestedTypeNames(lines: readonly string[], classes: ClassInfo[]): void {
   const byLine = [...classes].sort((a, b) => a.line - b.line || b.endLine - a.endLine);
   // `extension Foundation.Date` names the module the type comes from: the head's first segment is an imported module.
-  const modules = new Set<string>();
-  for (const l of lines) {
-    const im = /^\s*(?:@\w+\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)/.exec(l);
-    if (im) modules.add(im[1]!);
-  }
+  const modules = new Set(swiftImports(lines).map((i) => i.source));
   for (const cls of byLine) {
     const head = /^\s*(?:(?:public|package|internal|private|fileprivate)\s+)?extension\s+((?:[A-Z]\w*\s*\.\s*)+[A-Z]\w*)/.exec(lines[cls.line - 1] ?? "");
     if (head) {
@@ -272,6 +269,7 @@ export const swiftSpec: RegexLangSpec = {
   paramComments: true,
   paramLines: 200,
   extractTestTargets: swiftTestTargets,
+  extractDeclaredModules: swiftDeclaredModules,
   parseReturnType: parseSwiftReturnType,
   // `main.swift` is the one file whose top-level statements run (the
   // program's entry, as a script's are).
@@ -469,14 +467,9 @@ export const swiftSpec: RegexLangSpec = {
 
   // A module is a SwiftPM target: `Sources/<Target>/…` (and its tests' `Tests/<Target>/…`).
   extractPackageName: (_lines, filePath) => filePath.match(/(?:^|\/)(?:Sources|Tests)\/([^/]+)\//)?.[1] ?? null,
-  importPatterns: [
-    {
-      // `@testable import Club`, `import struct Club.Player` name the module too.
-      pattern: /^\s*(?:@\w+\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)/,
-      getSource: (m) => m[1],
-      getSpecifiers: () => [],
-    },
-  ],
+  extractImports: swiftImports,
+  extractHandedOnTypes: (lines, analysis) => swiftHandedOnTypes(lines, [...analysis.classes, ...analysis.functions]),
+  importPatterns: [],
 
   callPatterns: [...swiftDiCallPatterns, SELF_MEMBER_CALL, CONSTRUCTION_CHAIN_CALL, TRAILING_CLOSURE_CALL],
   blockEnds: SWIFT_CODE.blockEnds,

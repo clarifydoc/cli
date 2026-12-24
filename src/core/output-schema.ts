@@ -93,6 +93,8 @@ export const FILE_ANALYSIS_FIELDS: Presence<FileAnalysis> = {
   addressedTypes: "optional",
   testSuites: "optional",
   testTargets: "optional",
+  declaredModules: "optional",
+  handedOnTypes: "optional",
   typeAliases: "optional",
   collectionTypes: "optional",
   namespaceAliases: "optional",

@@ -229,6 +229,126 @@ describe("an `extension` of a library's type beside a namesake of another app", 
   });
 });
 
+describe("a construction and the modules a package manifest declares", () => {
+  let summary: ProjectAnalysis;
+  let done: () => Promise<void>;
+  const screen = (imports: string, type: string): string => `${imports}\nstruct ${type} {\n    func body() { let k = Kickoff(at: 3) }\n}\n`;
+  beforeAll(async () => {
+    ({ summary, done } = await scan({
+      "Package.swift": `// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "League", targets: [
+    .target(name: "Design"),
+    .target(name: "Core", dependencies: ["Design"]),
+    .target(name: "Shell", dependencies: [.target(name: "Core")]),
+    .target(name: "App"),
+    .target(name: "Benches"),
+    .target(name: "Stands"),
+    .target(name: "Pitch", path: "Grounds/Pitch"),
+    .target(name: "Handed"),
+    .target(name: "Names"),
+    .target(name: "Again"),
+    .target(name: "Theme"),
+    .target(name: "Pitchside"),
+    .testTarget(name: "AppTests", dependencies: ["App"]),
+])
+`,
+      "Sources/Design/Kickoff.swift": `public struct Kickoff { public init(at: Int) {} }
+public struct Label { let title: String }
+extension EdgeInsets { public init(all: Int) {} }
+public struct Whistle { public init(tone: Int) {} }
+`,
+      "Sources/Names/Names.swift": "import Design; public typealias Kickoff = Design.Kickoff\n",
+      "Sources/Again/Again.swift": "import Names\n/// The one\npublic typealias Kickoff =\n    Names.Kickoff\n",
+      "Sources/Theme/Theme.swift": `import Design
+import LeagueKit
+fileprivate typealias Kickoff = Design.Kickoff
+// public typealias Kickoff = Design.Kickoff
+public typealias Half = Design.Kickoff
+public enum Style {
+    public typealias Kickoff = Design.Kickoff
+}
+open class Sheet {
+    public typealias Kickoff = Design.Kickoff
+}
+public protocol Timed {}
+extension Timed { public typealias Kickoff = Design.Kickoff }
+`,
+      "Sources/App/Local.swift": "import Design\ntypealias Whistle = Design.Whistle\n",
+      "Sources/App/Blow.swift": "import UIKit\nstruct Blow {\n    func body() { let w = Whistle(tone: 2) }\n}\n",
+      "Tests/AppTests/Blown.swift": "@testable import App\nstruct Blown {\n    func body() { let w = Whistle(tone: 2) }\n}\n",
+      "Sources/Pitchside/Blast.swift": "import UIKit\nstruct Blast {\n    func body() { let w = Whistle(tone: 2) }\n}\n",
+      "Sources/App/Alias.swift": screen("import Names", "Alias"),
+      "Sources/App/Twice.swift": screen("import Again", "Twice"),
+      "Sources/App/Styled.swift": screen("import Theme", "Styled"),
+      "Sources/App/Mine.swift": "import Theme\nclass Mine: Sheet {\n    func body() { let k = Kickoff(at: 3) }\n}\n",
+      "Sources/App/Clock.swift": "import Theme\nstruct Clock: Timed {\n    func body() { let k = Kickoff(at: 3) }\n}\n",
+      "Sources/App/Broken.swift": screen("import\n  Design", "Broken"),
+      "Sources/Core/Core.swift": "@_exported import Design\n",
+      "Sources/Core/Table.swift": screen("import Foundation", "Table"),
+      "Sources/Shell/Shell.swift": "@_exported public import Core\n",
+      "Sources/Handed/Handed.swift": "@_exported\nimport Design\n",
+      "Sources/App/Above.swift": screen("import Handed", "Above"),
+      "Sources/App/Second.swift": screen("import Foundation; import Design", "Second"),
+      "Sources/App/Noted.swift": screen("/* kit */ import Design", "Noted"),
+      "Sources/App/Ticked.swift": screen("import `Design`", "Ticked"),
+      "Sources/App/Plain.swift": screen("import SwiftUI", "Plain"),
+      "Sources/App/Named.swift": screen("import struct Design.Kickoff", "Named"),
+      "Sources/App/Chain.swift": screen("import Shell", "Chain"),
+      "Sources/App/Label+Bold.swift": "extension Label { func bold() {} }\n",
+      "Sources/App/Sign.swift": `struct Sign {
+    func body() { let l = Label("Sign", systemImage: "pen") }
+    func inset() { let e = EdgeInsets(all: 4) }
+}
+`,
+      "Grounds/Pitch/Grass.swift": screen("import Foundation", "Grass"),
+      "Tests/AppTests/Kept.swift": screen("@testable import Design", "Kept"),
+      "Tests/AppTests/Spied.swift": screen("@_spi(Testing) import Design", "Spied"),
+      "Tests/AppTests/Inner.swift": screen("internal import Design", "Inner"),
+      "Sources/Benches/seat.h": "class Seat {\n public:\n  Seat(int row) {}\n};\n",
+      "Sources/Stands/fan.cc": '#include <Benches/all.h>\nvoid Sit() {\n  auto* seat = new Seat(4);\n}\n',
+      "Phone/Main.swift": screen("import UIKit", "Main"),
+    }));
+  });
+  afterAll(async () => done());
+  const kickoff = ["Sources/Design/Kickoff.swift:1 Kickoff.init"];
+
+  it("a type of a module the file does not import is another one's (real-repo FP)", () => {
+    expect(targets(summary, "Plain.body", "Kickoff")).toEqual([]);
+    expect(targets(summary, "Grass.body", "Kickoff")).toEqual([]);
+    expect(targets(summary, "Sign.body", "Label")).toEqual([]);
+  });
+  it("a type of an imported module links, however the import is written", () => {
+    for (const type of ["Named", "Kept", "Spied", "Inner", "Second", "Noted", "Ticked", "Broken"]) expect([type, targets(summary, `${type}.body`, "Kickoff")]).toEqual([type, kickoff]);
+  });
+  it("a module handed on by the file's own module, or through the ones it imports, is seen", () => {
+    expect(targets(summary, "Table.body", "Kickoff")).toEqual(kickoff);
+    expect(targets(summary, "Chain.body", "Kickoff")).toEqual(kickoff);
+    expect(targets(summary, "Above.body", "Kickoff")).toEqual(kickoff);
+  });
+  it("a type a visible alias hands on under its own name is seen", () => {
+    expect(targets(summary, "Alias.body", "Kickoff")).toEqual(kickoff);
+    expect(targets(summary, "Twice.body", "Kickoff")).toEqual(kickoff);
+    expect(targets(summary, "Blow.body", "Whistle")).toEqual(["Sources/Design/Kickoff.swift:4 Whistle.init"]);
+    expect(targets(summary, "Blown.body", "Whistle")).toEqual(["Sources/Design/Kickoff.swift:4 Whistle.init"]);
+    expect(targets(summary, "Blast.body", "Whistle")).toEqual([]);
+  });
+  it("an alias a type holds is seen inside the types that inherit it or conform alone, a file's private one nowhere else", () => {
+    expect(targets(summary, "Mine.body", "Kickoff")).toEqual(kickoff);
+    expect(targets(summary, "Clock.body", "Kickoff")).toEqual(kickoff);
+    expect(targets(summary, "Styled.body", "Kickoff")).toEqual([]);
+  });
+  it("a file of a language whose imports name files keeps its link", () => {
+    expect(targets(summary, "Sit", "Seat")).toEqual(["Sources/Benches/seat.h:3 Seat.Seat"]);
+  });
+  it("a file no manifest gives a module states nothing and keeps its link", () => {
+    expect(targets(summary, "Main.body", "Kickoff")).toEqual(kickoff);
+  });
+  it("an initializer another module adds to a library's type stays in reach", () => {
+    expect(targets(summary, "Sign.inset", "EdgeInsets")).toEqual(["Sources/Design/Kickoff.swift:3 EdgeInsets.init"]);
+  });
+});
+
 describe("types of Objective-C and Swift parts", () => {
   let summary: ProjectAnalysis;
   let done: () => Promise<void>;

@@ -5,7 +5,7 @@ import { join } from "path";
 import { analyze } from "../../../core/analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
 import type { ProjectAnalysis } from "../../../types/analysis.js";
-import { swiftTestTargets } from "./test-targets.js";
+import { swiftDeclaredModules, swiftTestTargets } from "./test-targets.js";
 import { swiftTestCommand } from "./test-command.js";
 
 const MANIFEST = `// swift-tools-version:5.9
@@ -29,6 +29,26 @@ describe("swiftTestTargets", () => {
   it("ignores a regular target's path and any other file", () => {
     expect(swiftTestTargets(['.target(name: "Club", path: "Sources/Custom"),'], "Package.swift")).toEqual([]);
     expect(swiftTestTargets(MANIFEST.split("\n"), "Sources/League/Garage.swift")).toEqual([]);
+  });
+});
+
+describe("swiftDeclaredModules", () => {
+  const modules = (targets: string, file = "Package.swift"): string[] => swiftDeclaredModules(targets.split("\n"), file).map((m) => `${m.name} ${m.dir}`);
+  it("names each target by what an import writes, in its own or the default directory", () => {
+    expect(modules(MANIFEST)).toEqual(["League Sources/League", "LeagueTests Tests/Custom", "GarageTests Tests/GarageTests"]);
+    expect(modules('.executableTarget(name: "club-cli"), .macro(name: "Marks", path: "./Macros/Marks")', "kit/Package.swift"))
+      .toEqual(["club_cli kit/Sources/club-cli", "Marks kit/Macros/Marks"]);
+    expect(modules('.target(name: "League")', "Sources/League/Garage.swift")).toEqual([]);
+  });
+  it("reads no target from a dependency, a comment or a name that is no literal", () => {
+    expect(modules('.target(name: "App", dependencies: [.target(name: "Core"), .product(name: "Kit", package: "kit")])')).toEqual(["App Sources/App"]);
+    expect(modules('// .target(name: "Old"),\n.target(name: title, dependencies: [.product(name: "Kit", package: "kit")])')).toEqual([]);
+  });
+  it("leaves out a target whose directory does not say which files are its own", () => {
+    expect(modules('.target(name: "A", sources: ["Core"]), .target(name: "B", exclude: ["Generated"]), .target(name: "C", path: "."), .target(name: "D", path: root), .target(name: "E", path: "../E")')).toEqual([]);
+    expect(modules('.target(name: "A", path: "Sources/" + folder), .target(name: "B" + suffix, path: "Src")')).toEqual([]);
+    expect(modules('.target(name: "A", exclude: old ? [] : ["Generated"]), .target(name: "B", path: "Src"), .target(name: "C", path: "Src")')).toEqual([]);
+    expect(modules('.target(name: "A", exclude: ["Info.plist"], resources: [.process("Kits")])')).toEqual(["A Sources/A"]);
   });
 });
 

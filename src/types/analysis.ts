@@ -764,6 +764,19 @@ export interface FileAnalysis {
    */
   testTargets?: Array<{ name: string; dir: string }>;
   /**
+   * The modules a build manifest declares (SwiftPM `.target(name:)`, `.testTarget(name:, path:)`): the name an import
+   * writes and the directory its files sit in, project-relative and posix. A file belongs to the deepest directory
+   * above it; a target whose files the manifest picks some other way is left out. Omitted where the file states none.
+   */
+  declaredModules?: Array<{ name: string; dir: string }>;
+  /**
+   * The types of other modules the file hands on under their own name by an alias at file scope (Swift
+   * `public typealias Kickoff = Design.Kickoff`), each with the module it comes from: a file that sees the alias names the
+   * type without importing that module. One the file keeps private is left out; an alias a type's body holds is
+   * `ClassInfo.memberTypeAliases`. Omitted where the file declares none.
+   */
+  handedOnTypes?: Array<{ name: string; module: string }>;
+  /**
    * Type aliases the file declares (TypeScript `type Repo = ClubRepository`,
    * Go `type Repo = store.ClubRepo`, C# `using Repo = League.ClubRepository;`,
    * Rust `type Repo = Arc<dyn ClubStore>;`, Python `Repo = ClubRepository` /
@@ -1102,6 +1115,11 @@ export interface ImportInfo {
    * the one it ends in.
    */
   glob?: true;
+  /**
+   * The import hands the module on: who imports this file's module sees `source` too, and so does every file of the
+   * module (Swift `@_exported import Club`). Absent for an import that serves its own file.
+   */
+  reexported?: true;
   /**
    * The lines of the function whose body holds the import (Python `def f(): from x import y`, decorators
    * included; a CommonJS `const { x } = require("./y")` in a function, the block's own lines when a nested block
