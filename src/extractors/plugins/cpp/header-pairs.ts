@@ -127,24 +127,39 @@ function prototypeOf(fn: FunctionInfo, candidates: readonly MemberPrototype[]): 
   return hits.length > 0 && hits.every((p) => p.tail === hits[0]!.tail) ? hits[0]! : null;
 }
 
+/** A free function that may be the member of a class: its name's owner path is the path of one another file declares. */
+interface NamespacedMember {
+  fn: FunctionInfo;
+  className: string;
+  namespace: string;
+}
+
 /**
  * Per file, the free functions of a namespace that is the path of a class another file declares (`void garage::park(int) {…}`
- * beside `class garage` in a header): the reading of one file cannot tell a lowercase class from a namespace.
+ * beside `class garage` in a header): the reading of one file cannot tell a lowercase class from a namespace. Where the
+ * file sees no class of that path, the one the qualifier names through a using (`FunctionInfo.usedOwnerPaths`) of those the file `sees` declared; two are none.
  */
-function namespacedMembers(cpp: readonly FileAnalysis[]): Map<FileAnalysis, Array<{ fn: FunctionInfo; className: string; namespace: string }>> {
-  const classAt = new Map<string, { className: string; namespace: string }>();
+function namespacedMembers(cpp: readonly FileAnalysis[], sees: (file: string, declaring: string) => boolean): Map<FileAnalysis, NamespacedMember[]> {
+  const classAt = new Map<string, { className: string; namespace: string; files: Set<string> }>();
   for (const a of cpp) {
     for (const c of a.classes) {
       if (c.extension) continue;
       const namespace = c.namespace ?? "";
-      classAt.set(namespace ? `${namespace}::${c.name}` : c.name, { className: c.name, namespace });
+      const path = namespace ? `${namespace}::${c.name}` : c.name;
+      (classAt.get(path) ?? classAt.set(path, { className: c.name, namespace, files: new Set() }).get(path)!).files.add(a.filePath);
     }
   }
-  const out = new Map<FileAnalysis, Array<{ fn: FunctionInfo; className: string; namespace: string }>>();
+  const out = new Map<FileAnalysis, NamespacedMember[]>();
   for (const a of cpp) {
     for (const fn of a.functions) {
-      const cls = fn.namespace && !fn.localTo ? classAt.get(fn.namespace) : undefined;
-      if (cls) (out.get(a) ?? out.set(a, []).get(a)!).push({ fn, ...cls });
+      if (!fn.namespace || fn.localTo) continue;
+      let cls = classAt.get(fn.namespace);
+      const seen = (c: { files: Set<string> }): boolean => [...c.files].some((f) => sees(a.filePath, f));
+      if (fn.usedOwnerPaths && !(cls && seen(cls))) {
+        const used = fn.usedOwnerPaths.flatMap((path) => classAt.get(path) ?? []).filter(seen);
+        if (used.length === 1) cls = used[0];
+      }
+      if (cls) (out.get(a) ?? out.set(a, []).get(a)!).push({ fn, className: cls.className, namespace: cls.namespace });
     }
   }
   return out;
@@ -183,8 +198,6 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
   const targets = includeTargets(cpp);
   const names = new Set<string>();
   for (const a of cpp) for (const c of a.classes) for (const m of c.methods) names.add(m.name);
-  const membersByNamespace = namespacedMembers(cpp);
-  for (const members of membersByNamespace.values()) for (const { fn } of members) names.add(fn.name);
   const prototypesIn = new Map<string, ClassPrototypes>();
   const prototypesOf = async (header: FileAnalysis): Promise<ClassPrototypes> => {
     let found = prototypesIn.get(header.filePath);
@@ -217,6 +230,9 @@ export async function collectHeaderPairs(analyses: FileAnalysis[], ctx: ProjectP
     }
     includes.set(a.filePath, own);
   }
+  // A fragment sees what the headers including it declare, as `declarationOf` reads it.
+  const membersByNamespace = namespacedMembers(cpp, (file, declaring) => includes.get(file)!.has(declaring) || !!includers.get(file)?.has(declaring));
+  for (const members of membersByNamespace.values()) for (const { fn } of members) names.add(fn.name);
   const classesIn = new Map<string, Map<string, ClassInfo[]>>();
   const classesNamed = (header: FileAnalysis, name: string): readonly ClassInfo[] => {
     let byName = classesIn.get(header.filePath);

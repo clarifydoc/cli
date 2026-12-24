@@ -6446,6 +6446,8 @@ interface LinkMemos {
   usingTargets?: Map<ImportInfo, { file: string; def: SymbolDef } | null>;
   /** The functions a file keeps to itself (`static`, an anonymous namespace's) by `${file}\0${namespaceKey}` (`namespacedFunction`). */
   fileLocalFunctions?: Map<string, Array<{ file: string; def: SymbolDef }>>;
+  /** `usedOwnerMembers`, built on first use. */
+  usedOwnerMembers?: Map<string, Array<{ file: string; def: SymbolDef }>>;
   /** `qualifiedTypeRef`: per declaring file and package, each directory's matching depth with the file's imports of that package. */
   qualifiedTails?: Map<string, Map<string, number>>;
   /** Classes named by their namespace path (`club::Player`), by last name: built on first use. */
@@ -25510,7 +25512,8 @@ function namesakeAtOtherPath(ctx: LinkContext, language: string, type: string, t
  * A member defined outside its class body whose qualifier the extractor read as a namespace (`void garage::park(int) {…}`):
  * the extractor cannot tell that qualifier from a namespace, so the definition is a free function of namespace
  * `garage`. It is the member of the project class of that name when the file defining it includes the file declaring
- * the class — and exactly one function says so.
+ * the class — and exactly one function says so. A qualifier that names the class only through a using (`FunctionInfo.usedOwnerPaths`)
+ * is read as the plugin paired it (`FunctionInfo.pairedWith`).
  */
 function outOfLineNamespaceMember(ctx: LinkContext, className: string, classFile: string, method: string): { file: string; symbol: string; line: number } | null {
   const language = ctx.languageOf.get(classFile);
@@ -25522,7 +25525,24 @@ function outOfLineNamespaceMember(ctx: LinkContext, className: string, classFile
   const qualified = cls.namespace ? `${cls.namespace}::${className}::${method}` : `${className}::${method}`;
   namespacedFunction(ctx, caller, [qualified]); // builds the index
   const hits = (ctx.namespacedFunctions?.get(`${caller.language}\0${namespaceKey(qualified, caller.language)}`) ?? []).filter((h) => h.file !== classFile && includeClosure(ctx, h.file).has(classFile));
+  if (hits.length === 0) hits.push(...(usedOwnerMembers(ctx).get(memberKey(classFile, `${className}.${method}`)) ?? []));
   return hits.length === 1 ? { file: hits[0]!.file, symbol: hits[0]!.def.name, line: hits[0]!.def.line } : null;
+}
+
+/** The functions paired as a member of a class their qualifier names through a using, by the class's file and the member (`clock.at`). */
+function usedOwnerMembers(ctx: LinkContext): Map<string, Array<{ file: string; def: SymbolDef }>> {
+  if (ctx.memos.usedOwnerMembers) return ctx.memos.usedOwnerMembers;
+  const index = new Map<string, Array<{ file: string; def: SymbolDef }>>();
+  for (const [file, a] of ctx.analysisAt) {
+    for (const fn of a.functions) {
+      const at = fn.usedOwnerPaths && fn.pairedWith;
+      const def = at?.member ? symbolIn(ctx, file, fn.name) : null;
+      if (!def) continue;
+      const key = memberKey(at!.file, at!.member!);
+      (index.get(key) ?? index.set(key, []).get(key)!).push({ file, def: { ...def, line: fn.line, endLine: fn.endLine } });
+    }
+  }
+  return (ctx.memos.usedOwnerMembers = index);
 }
 
 /**

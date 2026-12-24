@@ -6,6 +6,7 @@ import {
   isControlFlowKeyword,
   type RegexLangSpec,
 } from "../shared/regex-base.js";
+import { compilerView } from "../shared/preprocessor-branches.js";
 import { stripAngleGroups, statePathIds, escapeRegex, stripTypeArguments } from "../shared/path-utils.js";
 
 /**
@@ -125,6 +126,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
   // out-of-line definitions (`garage garage::park(int) {`) are members too, never free functions of a namespace `garage`.
   // A definition with a return type in front (`int tally::tally(const char*)`) is a namespace's function, no constructor.
   const constructed = new Set<string>();
+  let usings: NamespaceUsing[] | undefined;
   for (const fn of fns) {
     const path = constructorOwner(lines[fn.line - 1] ?? "", fn);
     if (path) constructed.add(`${nsAt[fn.line - 1] ?? ""}\0${path}`);
@@ -148,7 +150,15 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
       (/^[A-Z]/.test(last) && !namespaces.has(last)) || (!namespaces.has(last) && constructed.has(`${nsAt[fn.line - 1] ?? ""}\0${path}`));
     if (!isClass) {
       // `std::string league::util::to_hex(int x) {`: a free function of that namespace.
-      if (path.split("::").every((seg) => /^[a-z_]/.test(seg) && !declared.has(seg))) fn.namespace = writtenFrom(fn.namespace, path.split("::"));
+      if (path.split("::").every((seg) => /^[a-z_]/.test(seg) && !declared.has(seg))) {
+        // Template arguments may name a specialization (`box<int>::put`), whose body is none of the class's other instances.
+        if (outOfLineDefinition(lines[fn.line - 1] ?? "", fn.name)?.ownerArgs === undefined) {
+          usings ??= namespaceUsings(sourceLines);
+          const through = usedOwnerPaths(usings, nsAt[fn.line - 1], fn.line, path);
+          if (through.length > 0) fn.usedOwnerPaths = through;
+        }
+        fn.namespace = writtenFrom(fn.namespace, path.split("::"));
+      }
       continue;
     }
     // A body inside the class's own braces is already one of its methods.
@@ -304,15 +314,18 @@ export function valueTemplateHeads(lines: readonly string[]): TemplateHead[] {
 
 function templateHeads(lines: readonly string[], valueOnly = false): TemplateHead[] {
   const heads: TemplateHead[] = [];
+  /** The column of a head's `<` on the line read next: a line's first head, or one behind another (`template <class T> template <class U>`). */
+  let open: number | undefined;
   for (let i = 0; i < lines.length; i++) {
-    const start = /^\s*(?:export\s+)?template\s*</.exec(lines[i]!);
-    if (!start) continue;
+    const start = open ?? (/^\s*(?:export\s+)?template\s*</.exec(lines[i]!)?.[0].length ?? 0) - 1;
+    open = undefined;
+    if (start < 0) continue;
     let depth = 0;
     // A `>` inside parentheses compares (`int N = (A > B)`); it never closes the head.
     let parens = 0;
     let text = "";
     for (let k = i; k < Math.min(lines.length, i + 16); k++) {
-      const line = k === i ? lines[k]!.slice(start[0].length - 1) : lines[k]!;
+      const line = k === i ? lines[k]!.slice(start) : lines[k]!;
       let closed = -1;
       for (let c = 0; c < line.length && closed < 0; c++) {
         if (line[c] === "(") parens++;
@@ -327,11 +340,16 @@ function templateHeads(lines: readonly string[], valueOnly = false): TemplateHea
       }
       text += line.slice(0, closed + 1);
       const names = templateParameterNames(text.slice(1, -1));
+      const closeColumn = closed + (k === i ? start : 0);
+      const rest = line.slice(closed + 1);
       if (names.length > 0 || (valueOnly && text.length > 2)) {
         const parts = templateParameterParts(text.slice(1, -1));
-        heads.push({ parts, line: i + 1, endLine: k + 1, closeColumn: closed + (k === i ? start[0].length - 1 : 0), rest: line.slice(closed + 1), names, nested: /\btemplate\s*</.test(text.slice(1)), positional: parts.every((part) => TYPE_PARAMETER.test(part) && !/\.\.\./.test(part) && !/^\s*template/.test(part)) });
+        heads.push({ parts, line: i + 1, endLine: k + 1, closeColumn, rest, names, nested: /\btemplate\s*</.test(text.slice(1)), positional: parts.every((part) => TYPE_PARAMETER.test(part) && !/\.\.\./.test(part) && !/^\s*template/.test(part)) });
       }
-      i = k;
+      // A member template's own head behind its class's, a constraint or a macro in between: read next, from the same line.
+      const behind = /^[^;{}"/]*?\btemplate\s*</.exec(rest);
+      if (behind) open = closeColumn + behind[0].length;
+      i = behind ? k - 1 : k;
       break;
     }
   }
@@ -353,6 +371,11 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
     if (fn.name.includes(".")) continue;
     const head = ownTemplateHead(lines, heads, fn);
     if (!head) continue;
+    if (isOwnersTemplateHead(lines, head, fn)) {
+      // …unless a head of the function's own may stand behind it, unread: a macro's, or one that starts no line.
+      if (!/\btemplate\s*<|\b[A-Z][A-Z0-9_]+\s*\(/.test(betweenHeadAndName(lines, head, fn))) fn.templateParameterKinds = [];
+      continue;
+    }
     const typeOf = (p: FunctionInfo["params"][number]): string => p.typeAsWritten ?? p.type ?? "";
     const written = fn.params.map(typeOf).join(" ");
     // The type parameters and `auto` a call must deduce: no default, no pack; a non-type one (`size_t N`) may be deduced
@@ -378,13 +401,32 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
   // A plain function beside a template of its name (`int twin(int)` after `template <class T> int twin(T)`) is stated no template
   // (`[]`) where the code line before it ends a declaration: not after a preprocessor line (a twin under `#else` shares the head
   // above the `#if`), a head the reading missed or an attribute line.
-  const templated = new Set(fns.filter((f) => f.templateParameterKinds && !f.name.includes(".")).map((f) => f.name));
+  const templated = new Set(fns.filter((f) => f.templateParameterKinds?.length && !f.name.includes(".")).map((f) => f.name));
   for (const fn of fns) {
     if (fn.templateParameterKinds || fn.name.includes(".") || !templated.has(fn.name)) continue;
     let k = fn.line - 2;
     while (k >= 0 && /^\s*(?:\/\/.*|\/\*.*\*\/\s*|\*.*)?$/.test(lines[k]!)) k--;
     if (k < 0 || /[};]\s*(?:\/\/.*)?$/.test(lines[k]!)) fn.templateParameterKinds = [];
   }
+}
+
+/** The names a template head's parameters declare (`T`, `N`, `Args` of `class T, int N = 3, class... Args`). */
+function declaredParameterNames(head: TemplateHead): string[] {
+  return head.parts.flatMap((part) => /([A-Za-z_]\w*)\s*(?:=.*)?$/s.exec(part)?.[1] ?? []);
+}
+
+/**
+ * Whether `head` is the head of the class template `fn` is a member of (`template <typename T> int box<T>::put(int n) {`), whose
+ * parameters the object binds and no call has to deduce.
+ */
+function isOwnersTemplateHead(lines: readonly string[], head: TemplateHead, fn: FunctionInfo): boolean {
+  const args = outOfLineDefinition(lines[fn.line - 1] ?? "", fn.name)?.ownerArgs;
+  return !!args && declaredParameterNames(head).some((name) => namesWord(args, name));
+}
+
+/** Whether `text` holds `name` as a name of its own, no member of another. */
+function namesWord(text: string, name: string): boolean {
+  return new RegExp(String.raw`(?<![\w:.])${escapeRegex(name)}(?!\w)`).test(text);
 }
 
 /** A word that starts a non-type template parameter's declaration: a built-in integral type, `auto`, or a standard size type. */
@@ -423,13 +465,16 @@ function ownTemplateHead(lines: readonly string[], heads: readonly TemplateHead[
     else hi = mid;
   }
   const head = heads[lo - 1];
-  if (!head) return undefined;
+  const at = (lines[fn.line - 1] ?? "").indexOf(fn.name);
+  if (!head || at < 0 || (head.endLine === fn.line && at <= head.closeColumn)) return undefined;
+  return /[;{}]/.test(betweenHeadAndName(lines, head, fn)) ? undefined : head;
+}
+
+/** What stands between a template head and the name of the function under it. */
+function betweenHeadAndName(lines: readonly string[], head: TemplateHead, fn: FunctionInfo): string {
   const own = lines[fn.line - 1] ?? "";
   const at = own.indexOf(fn.name);
-  if (at < 0) return undefined;
-  if (head.endLine === fn.line && at <= head.closeColumn) return undefined;
-  const between = head.endLine === fn.line ? own.slice(head.closeColumn + 1, at) : [head.rest, ...lines.slice(head.endLine, fn.line - 1), own.slice(0, at)].join(" ");
-  return /[;{}]/.test(between) ? undefined : head;
+  return head.endLine === fn.line ? own.slice(head.closeColumn + 1, at) : [head.rest, ...lines.slice(head.endLine, fn.line - 1), own.slice(0, at)].join(" ");
 }
 
 /**
@@ -712,6 +757,61 @@ function writtenFrom(ns: string | undefined, scopes: readonly string[]): string 
   return [...(at < 0 ? around : around.slice(0, at)), ...scopes].join("::") || undefined;
 }
 
+/** A `using namespace league;` or `using league::clock;` no function or class body holds. */
+interface NamespaceUsing {
+  /** The path as written, without a leading `::`. */
+  source: string;
+  directive: boolean;
+  /** Written `::league`: read from the top alone. */
+  global: boolean;
+  /** The namespace it stands in, empty at the file's own scope. */
+  scope: string;
+  line: number;
+}
+
+/** The usings at namespace level, each from a line it starts, but for the standard library's and those of a block no compiler takes (`#if 0`). */
+function namespaceUsings(sourceLines: readonly string[]): NamespaceUsing[] {
+  if (!sourceLines.some((l) => /^\s*using\b/.test(l))) return [];
+  const lines = compilerView(sourceLines.join("\n"), true).split("\n");
+  const direct: boolean[] = [];
+  const scopeAt: Array<string | undefined> = [];
+  const nsAt = namespacesByLine(lines, undefined, scopeAt, direct);
+  const out: NamespaceUsing[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!direct[i] || !lines[i]!.includes("using") || lines[i - 1]?.endsWith("\\")) continue;
+    const using = /\s*using\s+(namespace\s+)?(::)?((?:\w+::)*\w+)\s*;/y;
+    for (let m = using.exec(lines[i]!); m; m = using.exec(lines[i]!)) {
+      const source = m[3]!;
+      if (/^std\b/.test(source) || (!m[1] && !source.includes("::"))) continue;
+      out.push({ source, directive: !!m[1], global: !!m[2], scope: nsAt[i] ?? scopeAt[i] ?? "", line: i + 1 });
+    }
+  }
+  return out;
+}
+
+/** The most paths a qualifier is read as through the usings before it. */
+const USED_OWNER_PATHS_MAX = 64;
+
+/**
+ * `FunctionInfo.usedOwnerPaths`: what the qualifier `path` of a definition on `line`, in namespace `ns`, names through the
+ * usings before it (`clock` after `using namespace league;` or `using league::clock;` → `league::clock`), a namespace written
+ * inside another read from there outwards.
+ */
+function usedOwnerPaths(usings: readonly NamespaceUsing[], ns: string | undefined, line: number, path: string): string[] {
+  const head = path.split("::")[0]!;
+  const out = new Set<string>();
+  for (const u of usings) {
+    if (u.line >= line || (u.scope && u.scope !== ns && !ns?.startsWith(`${u.scope}::`))) continue;
+    if (!u.directive && u.source.split("::").pop() !== head) continue;
+    const named = u.directive ? `${u.source}::${path}` : `${u.source}${path.slice(head.length)}`;
+    const around = u.global || !u.scope ? [] : u.scope.split("::");
+    for (let n = around.length; n >= 0; n--) out.add([...around.slice(0, n), named].join("::"));
+    // So many say nothing about the one meant, and each definition would hold them all.
+    if (out.size > USED_OWNER_PATHS_MAX) return [];
+  }
+  return [...out];
+}
+
 function newStub(name: string, namespace: string | undefined, first: FunctionInfo, stubs: Map<string, ClassInfo>): ClassInfo {
   const stub: ClassInfo = {
     name,
@@ -762,8 +862,11 @@ export function outOfLineOwner(line: string, name: string): string | null {
   return outOfLineDefinition(line, name)?.path ?? null;
 }
 
-/** `outOfLineOwner`'s path, with the head text in front of it (`int ` in `int tally::tally(`: return type, specifiers). */
-function outOfLineDefinition(line: string, name: string): { path: string; before: string } | null {
+/**
+ * `outOfLineOwner`'s path, with the head text in front of it (`int ` in `int tally::tally(`: return type, specifiers) and the
+ * template arguments its last name is written with (`T` in `int box<T>::put(`), where it is.
+ */
+function outOfLineDefinition(line: string, name: string): { path: string; before: string; ownerArgs?: string } | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\~]/g, "\\$&");
   const head = definitionHead(line);
   const m = new RegExp(`(?:^|[^\\w:])((?:[A-Za-z_]\\w*(?:<[^<>;()]*>)?\\s*::\\s*)+)${escaped}\\s*\\(`).exec(head);
@@ -771,7 +874,8 @@ function outOfLineDefinition(line: string, name: string): { path: string; before
   const segments = m[1]!.split("::").map((s) => s.replace(/<.*$/s, "").trim()).filter(Boolean);
   // Group 1 starts after the one character `(?:^|[^\w:])` may take.
   const start = m.index + m[0].indexOf(m[1]!);
-  return segments.length > 0 ? { path: segments.join("::"), before: head.slice(0, start) } : null;
+  const ownerArgs = /<([^<>]*)>\s*::\s*$/.exec(m[1]!)?.[1];
+  return segments.length > 0 ? { path: segments.join("::"), before: head.slice(0, start), ...(ownerArgs !== undefined ? { ownerArgs } : {}) } : null;
 }
 
 /** Words that may stand before a constructor's or destructor's out-of-line name: no return type among them. */
@@ -974,13 +1078,14 @@ function namespaceHeadAt(line: string, from: number): RegExpExecArray | null {
  * lines inside one. `std` is no project namespace. `scope`, when given, is filled for those same lines with the
  * named namespaces around the anonymous one (`league` for `namespace league { namespace { … } }`): where the code
  * looks names up, never what it is declared in. `direct`, when given, is filled for the lines whose innermost open
- * brace is a namespace's (a class or function body in between makes it false: a block-scope `using` binds there only).
+ * brace is a namespace's, those outside every brace included (a class or function body in between makes it false: a
+ * block-scope `using` binds there only).
  * `inline`, when given, receives the full path of each named inline namespace opened outside a macro body
  * (`inline namespace v2` or C++20's `league::inline v2`).
  */
 export function namespacesByLine(lines: readonly string[], anonymous?: boolean[], scope?: Array<string | undefined>, direct?: boolean[], inline?: Set<string>): Array<string | undefined> {
   const out: Array<string | undefined> = new Array(lines.length);
-  if (!lines.some((l) => /\bnamespace\b|_BEGIN_NAMESPACE\b/.test(l))) return out;
+  if (!direct && !lines.some((l) => /\bnamespace\b|_BEGIN_NAMESPACE\b/.test(l))) return out;
   const stack: Array<string | null> = [];
   // The stack depths a macro opened (`LEAGUE_BEGIN_NAMESPACE`): the lowercase prefix names the namespace, `…_END_NAMESPACE` closes it.
   const macroDepths: number[] = [];
@@ -1003,7 +1108,7 @@ export function namespacesByLine(lines: readonly string[], anonymous?: boolean[]
     if (open >= 0) { line = line.slice(0, open); comment = true; }
     const names = stack.filter((n): n is string => n !== null && n !== "");
     if (anonymous && stack.includes("")) anonymous[i] = true;
-    if (direct && stack.length > 0 && stack[stack.length - 1] !== null) direct[i] = true;
+    if (direct && stack[stack.length - 1] !== null) direct[i] = true;
     const named = names.length > 0 && names[0] !== "std" ? names.join("::") : undefined;
     if (!stack.includes("")) out[i] = named;
     else if (scope) scope[i] = named;

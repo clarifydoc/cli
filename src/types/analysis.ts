@@ -2720,6 +2720,13 @@ export interface FunctionInfo {
    */
   namespace?: string;
   /**
+   * C++, on a definition written through a lowercase qualifier (`int clock::at(int n) {…}`), which `namespace` reads as a
+   * namespace: the other paths the qualifier may name through the usings before it (`league::clock` after
+   * `using namespace league;`). One of them may be a class a header declares, whose member the function then is
+   * (`pairedWith.member`). Omitted where no using applies.
+   */
+  usedOwnerPaths?: string[];
+  /**
    * C++: the named namespace around the anonymous one the function sits in (`league` for
    * `namespace league { namespace { void kickoff() {…} } }`), where `namespace` stays empty because no other file
    * reaches it. Only where the function's own code looks a relative name up (`match::Report`); never a join key,
