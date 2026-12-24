@@ -1,4 +1,5 @@
 import type { FileAnalysis, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
+import { stripAngleGroups } from "../shared/path-utils.js";
 
 /** A routine's header as one build reads it. */
 interface Header {
@@ -37,7 +38,7 @@ function headersOf(text: string): Header[] {
       if (m[3].toLowerCase() === "end") owners.pop();
       else owners.length = 0;
     } else {
-      const path = m[4]!.replace(/<[^>]*>/g, "").split(".");
+      const path = stripAngleGroups(m[4]!).split(".");
       const owner = path.length > 1 ? path.at(-2) : owners.at(-1);
       let params: ParamInfo[] = [];
       if (m[5]) {
