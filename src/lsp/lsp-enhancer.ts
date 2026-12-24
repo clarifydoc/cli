@@ -17,6 +17,7 @@ import { LspManager } from "./lsp-manager.js";
 import { linkStandsFor, resolvedCallRows, symbolLinkKey } from "../core/symbol-dedup.js";
 import type { DefinitionResult, ReferenceResult } from "./lsp-client.js";
 import { closestByDir } from "../core/definition-pick.js";
+import { typeParameterCount } from "../core/twin-classes.js";
 import { buildInterfaceImplMap, type InterfaceImplInfo } from "../core/symbol-linker.js";
 
 export interface LspEnhancerOptions {
@@ -738,6 +739,13 @@ export function deduplicateLinks(links: SymbolLink[]): SymbolLink[] {
   return deduped;
 }
 
+/** The interfaces of one file that share the entry's name and differ from it in their number of type parameters (`IStore` beside `IStore<T>`), itself included. */
+function countTwins(iface: InterfaceImplInfo, ifaceMap: Map<string, InterfaceImplInfo>): InterfaceImplInfo[] {
+  return [...ifaceMap.values()].filter((i) => i === iface || (i.interfaceFile === iface.interfaceFile && i.interfaceName === iface.interfaceName && parameterCount(i) !== parameterCount(iface)));
+}
+
+const parameterCount = (iface: InterfaceImplInfo): number => (iface.declaration ? typeParameterCount(iface.declaration) : 0);
+
 /**
  * Redirect an LSP-resolved link from an interface method (or from the field
  * declaration that exposes an interface-typed dependency) to the concrete
@@ -768,10 +776,12 @@ function redirectThroughInterface(
   const prefix = parts.length > 1 ? parts.slice(0, -1).join(".") : null;
 
   // Case 1: target is an interface file whose interface contains this method.
-  for (const iface of ifaceMap.values()) {
-    if (iface.interfaceFile !== link.targetFile) continue;
-    const hasMethod = iface.methods.some((m) => m.name === leaf);
+  for (const first of ifaceMap.values()) {
+    if (first.interfaceFile !== link.targetFile) continue;
+    const hasMethod = first.methods.some((m) => m.name === leaf);
     if (!hasMethod) continue;
+    // `IStore` and `IStore<T>` of one file both declare it: the one the definition stands in.
+    const iface = countTwins(first, ifaceMap).find((i) => i.methods.some((m) => m.name === leaf && m.line === link.targetLine)) ?? first;
     if (iface.impls.length === 1) {
       const impl = iface.impls[0]!;
       const implMethod = impl.methods.get(leaf);
@@ -809,7 +819,9 @@ function redirectThroughInterface(
 
   // The map holds one entry per interface DEFINITION; a name defined in
   // several packages means the one closest to the caller.
-  const named = [...ifaceMap.values()].filter((i) => i.interfaceName === propertyType);
+  const spelled = [...ifaceMap.values()].filter((i) => i.interfaceName === propertyType);
+  // Written without type arguments: `IStore`, never the `IStore<T>` beside it.
+  const named = spelled.filter((i) => parameterCount(i) === 0 || countTwins(i, ifaceMap).length === 1);
   const iface = named.length <= 1 ? named[0] : closestByDir(named, link.sourceFile, (i) => i.interfaceFile);
   if (!iface) return link;
   if (iface.impls.length !== 1) {

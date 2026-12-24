@@ -2090,6 +2090,13 @@ export interface LanguagePluginManifest {
    */
   enclosingTypesFirst?: boolean;
   /**
+   * A class is named by its name and its number of type parameters (C#: `Outcome` and `Outcome<T>` are two classes, in one
+   * file or in two). The count is `ClassInfo.typeParameters`; the linker takes a type written `Outcome<Club>` to the one of
+   * one parameter and `Outcome` to the one of none (`core/arity-twins.ts`). A spelling no class has the count of, and one
+   * nobody wrote (`var` over a library's result), is looked up by name alone. Leaf data.
+   */
+  typeParameterCountNamesClass?: boolean;
+  /**
    * With `ownerPathTypes`: namespaces are capitalized too, so a written path (`Example.League.Left.Builder`) may lead
    * with names no class bears. The linker tries each tail of it (`League.Left.Builder`, `Left.Builder`) and a path no
    * class owner bears out reads as the namespace-qualified leaf, as before — never refused, which `ownerPathTypes`

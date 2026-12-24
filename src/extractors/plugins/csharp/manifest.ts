@@ -40,6 +40,9 @@ import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
  * in a file declaring `Mower` twice, `Mower` inside `Pitch.Keeper` is `Pitch.Mower`, not the top-level one the file
  * declares last; a class outside `Pitch` keeps the top-level `Mower`.
  *
+ * `typeParameterCountNamesClass: true`: `Outcome` and `Outcome<T>` are two classes, and a written type names the one of its
+ * own number of type arguments.
+ *
  * Receivers: `bareMemberReceivers` makes a member win over a type of the same name — in `Color.Darken()` inside a
  * class with a `Shade Color` property the head is the property (`Shade.Darken`), a same-file class `Color` takes
  * no link; a member typed as the head itself (`Color Color`) leaves it to the type. A parameter or local of the
@@ -100,6 +103,7 @@ export const csharpManifest: LanguagePluginManifest = {
   lexicalClassRanges: true,
   ownerPathTypes: true,
   enclosingTypesFirst: true,
+  typeParameterCountNamesClass: true,
   ownerPathNamespaces: true,
   callPathsFromHead: true,
   collectionElementOf: collectionElementText,

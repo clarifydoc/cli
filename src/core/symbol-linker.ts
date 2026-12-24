@@ -42,8 +42,9 @@ import { reactiveTriggerLinks } from "./reactive-triggers.js";
 import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
-import { classEncloses, classHolder, classHolders, classesAround, classesInOrder, classesOpenAt } from "./class-nesting.js";
-import { addSupertypeNames, classKey, classesByName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, heldAwayFrom, insideFunctionOf, namedTwin, namesModule, nestedBesideImport, pathTo, twinClassNames, twinsKnownByOwner, writtenOwnerPath, type InheritedNames, type TwinSide } from "./twin-classes.js";
+import { classEncloses, classesAround, classesInOrder, classesOpenAt, classHolder, classHolders } from "./class-nesting.js";
+import { ArityTwins, type TypeRef } from "./arity-twins.js";
+import { addSupertypeNames, classKey, classesByName, functionTwin, heldTwinAround, heldTwinAt, holdsFunctionTwins, inSeveralScopes, isHeldTwin, heldAwayFrom, insideFunctionOf, namedTwin, namesModule, nestedBesideImport, pathTo, twinClassNames, twinsKnownByOwner, writtenOwnerPath, type InheritedNames, type TwinSide, isCountTwin } from "./twin-classes.js";
 import { isExternalImportSource, importResolveContext as buildImportResolveContext } from "./import-index.js";
 import { BEST_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
 import { commonPrefixLength, extensionFamily, escapeRegex, isNamespacePath } from "../extractors/plugins/shared/path-utils.js";
@@ -330,12 +331,14 @@ export function buildSymbolLinks(
   };
   const supertypes = createWrittenSupertypes(analyses, { libraryImport: nameScope.libraryImport, ...(thirdPartyImport ? { thirdParty: thirdPartyImport } : {}) });
   const ownNested: OwnNestedMember[] = [];
-  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, nameScope, supertypes, projectImports, declaredReferences, ownNested);
+  const arityTwins = new ArityTwins(analyses);
+  const memberTypes = buildMemberTypes(typeDecls, typeAliases, packageDirectory, nameScope, supertypes, arityTwins, projectImports, declaredReferences, ownNested);
   const ctx: LinkContext = {
     filePathMap,
     analysisAt,
     memos: { projectStatic: new Map(), inScopeBinding: new Map(), moduleStem: new Map(), pathScope: new Map(), typeFile: new Map(), importedFiles: new Map(), includeClosure: new Map(), callableMembers: new Map(), importPath: new Map() },
     typeAliases,
+    arityTwins,
     collectionTypes: buildCollectionTypeIndex(analyses, filePathMap),
     symbolIndex,
     memberTypes,
@@ -351,7 +354,7 @@ export function buildSymbolLinks(
     callOf: new WeakMap(),
     ...(attributeWrites ? { attributeWrites } : {}),
     supertypes,
-    interfaceImplMap: buildInterfaceImplMap(typeDecls, supertypes),
+    interfaceImplMap: buildInterfaceImplMap(typeDecls, supertypes, arityTwins),
     classCatalog: buildClassCatalog(typeDecls),
     classByProject: buildClassCatalogByProject(typeDecls),
     languageOf,
@@ -721,7 +724,7 @@ export function buildSymbolLinks(
               pushRouteLink(first.filePath, first.def, stated ? "INFERRED" : "AMBIGUOUS", "route-scan");
               // A handler the route states on an INTERFACE (`handler::list`, `ClubHandler#list`) runs in the one
               // implementation a registration binds or the interface has — never a pick between two.
-              if (stated && classPart && ctx.interfaceImplMap.has(memberKey(first.filePath, classPart))) {
+              if (stated && classPart && interfaceAt(ctx, first.filePath, classPart)) {
                 const through = linkThroughPoint(
                   ctx, analysis, sourceFile,
                   { typeName: classPart, typeFile: first.filePath, member: handlerName, consumer: "", container: true },
@@ -862,7 +865,7 @@ export function buildSymbolLinks(
           }
           continue;
         }
-        for (const implMethod of declared) {
+        for (const implMethod of [...declared, ...namesakeOverrides(ctx, impl, ifaceMethod.name).flatMap(implementing)]) {
           // A class that declares none takes the interface's own (a C# `class Match : Club`
           // whose base list names the interface), or an extending interface's restatement
           // of it: no implementation to fan out to.
@@ -1037,10 +1040,21 @@ export function buildSymbolLinks(
     const labels = call.argLabels.join(":");
     return written(own) !== labels || cls.methods.some((m) => m !== own && m.name === name && written(m) === labels);
   };
+  /**
+   * The key of the class holding the member `symbol` at `line`, where its number of type parameters tells it from a namesake
+   * of the file ("" elsewhere): `Outcome.Log` and `Outcome<T>.Log` are two callers and two callees of one id.
+   */
+  const countTwinOf = (file: string, symbol: string, line: number): string => {
+    const cut = symbol.indexOf(".");
+    const name = cut < 0 ? symbol : symbol.slice(0, cut);
+    if (!ctx.arityTwins.has(name)) return "";
+    const key = countTwinAt(ctx, file, name, line);
+    return key === name ? "" : `^${key}`;
+  };
   /** A call's key without its caller's overload. An inherited method reached on two classes (a local typed per branch) is two calls: each moves onto its class's member. */
   const callKeyOf = (link: SymbolLink, pinned: boolean): string => {
     const via = link.viaType ? `~${link.viaTypeFile ?? ""}:${link.viaType}` : "";
-    return `${link.sourceFile}::${link.sourceSymbol}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${link.targetColumn !== undefined ? `:${link.targetColumn}` : ""}${via}`;
+    return `${link.sourceFile}::${link.sourceSymbol}${countTwinOf(link.sourceFile, link.sourceSymbol, link.sourceLine)}::${link.targetFile}::${link.targetSymbol}::${link.callName}${pinned ? `@${link.targetLine}` : ""}${link.targetColumn !== undefined ? `:${link.targetColumn}` : ""}${via}`;
   };
   // Which overload holds each link is known before the rows are folded: an own row stands for the links that repeat it.
   const rows: Array<{ link: SymbolLink; pinned: boolean; callKey: string; held: HeldLink | undefined }> = [];
@@ -1054,7 +1068,7 @@ export function buildSymbolLinks(
     // A trait's method and the member of an instance its companion builds spell one name: the fan-out between them is no recursion.
     const ontoNamesake = link.strategy === "interface-fanout" && link.declared && link.sourceFile === link.targetFile && link.sourceSymbol === link.targetSymbol;
     const held = fileTwin ? { id: fileTwin, row: "own" as const } : ontoNamesake ? { id: `${link.sourceSymbol}@${link.sourceLine}`, row: "own" as const } : overloadCaller(link);
-    const pinned = overloaded.has(link) || !!link.overload || twinTarget(link);
+    const pinned = overloaded.has(link) || !!link.overload || twinTarget(link) || countTwinOf(link.targetFile, link.targetSymbol, link.targetLine) !== "";
     const callKey = callKeyOf(link, pinned);
     rows.push({ link, pinned, callKey, held });
     if (!fileTwin && !ontoNamesake && held?.row === "own") ownRows.add(callKey).add(`${callKey}^${held.id}`);
@@ -1077,7 +1091,8 @@ export function buildSymbolLinks(
       seen.set(key, deduped.length);
       deduped.push(link);
       // The analyzer dedupes again after later passes: the links carry their twin caller to those keys.
-      if (twin) markTwinCaller(link, twin);
+      const caller = twin + countTwinOf(link.sourceFile, link.sourceSymbol, link.sourceLine);
+      if (caller) markTwinCaller(link, caller);
     } else {
       const existing = deduped[existingIdx]!;
       const existingRank = existing.confidence ? CONFIDENCE_RANK[existing.confidence] : 0;
@@ -1092,7 +1107,7 @@ export function buildSymbolLinks(
       const earliest = sameKind ? Math.min(existing.sourceLine, link.sourceLine) : winner.sourceLine;
       const kept = Number.isFinite(earliest) && winner.sourceLine !== earliest ? { ...winner, sourceLine: earliest } : winner;
       if (kept !== existing) {
-        const keptTwin = kept === link ? twin : callerTwin(kept) || twin;
+        const keptTwin = (kept === link ? twin : callerTwin(kept) || twin) + countTwinOf(kept.sourceFile, kept.sourceSymbol, kept.sourceLine);
         if (keptTwin) markTwinCaller(kept, keptTwin);
       }
       deduped[existingIdx] = kept;
@@ -1156,6 +1171,16 @@ function parameterDispatchLinks(
   if (ifaceByName.size === 0) return [];
   const bare = (t: string | null | undefined): string => (t ?? "").replace(/^[*&\s]+|\[\]|<.*$/gs, "").split(/[.:\\]/).pop()!.trim();
   type Dispatch = { param: string; iface: InterfaceImplInfo; methods: Array<{ name: string; line: number }> };
+  /** The interface a parameter's type names: of two that their number of type parameters tells apart, the one it writes, looked up from its own file. */
+  const ifaceOf = (a: FileAnalysis, fn: FunctionInfo, type: string | null): InterfaceImplInfo | null | undefined => {
+    const name = bare(type);
+    if (type && ctx.arityTwins.has(name)) {
+      const at = returnedPoint(ctx, type, a.filePath, { typeName: "", typeFile: null, consumer: "" }, false, fn);
+      const twin = at?.typeFile && plainSymbol(at.typeName) === name ? arityTwin(ctx, a.filePath, fn.line, type, at.typeFile, name) : null;
+      if (twin) return interfaceImplMap.get(memberKey(twin.typeFile, twin.typeName));
+    }
+    return ifaceByName.get(name);
+  };
   const dispatchOf = new Map<string, Dispatch[]>();
   const fnAt = new Map<string, FunctionInfo>();
   for (const a of analyses) {
@@ -1163,8 +1188,8 @@ function parameterDispatchLinks(
       fnAt.set(`${a.filePath}\0${symbol}`, fn);
       const out: Dispatch[] = [];
       for (const p of fn.params) {
-        const iface = ifaceByName.get(bare(p.type));
-        if (!iface) continue;
+        const iface = ifaceOf(a, fn, p.type);
+        if (!iface?.impls.length) continue;
         const methods = fn.calls.filter((c) => c.name.startsWith(`${p.name}.`) && !c.name.slice(p.name.length + 1).includes("."))
           .map((c) => ({ name: c.name.slice(p.name.length + 1), line: c.line }));
         if (methods.length > 0) out.push({ param: p.name, iface, methods });
@@ -1184,7 +1209,7 @@ function parameterDispatchLinks(
       if (named.length !== 1) continue;
       const impl = named[0]!;
       for (const m of d.methods) {
-        const target = findMethodInClass(ctx, impl.className, impl.classFile, m.name);
+        const target = findMethodInClass(ctx, countTwinKey(ctx, impl), impl.classFile, m.name);
         if (!target) continue;
         const key = `${l.sourceFile}\0${l.sourceSymbol}\0${target.file}\0${target.symbol}`;
         if (seen.has(key)) continue;
@@ -1195,7 +1220,7 @@ function parameterDispatchLinks(
           sourceLine: l.sourceLine,
           callName: `${d.param}.${m.name}`,
           targetFile: target.file,
-          targetSymbol: target.symbol,
+          targetSymbol: plainSymbol(target.symbol),
           targetLine: target.line,
           confidence: "INFERRED",
           strategy: "interface-redirect",
@@ -4943,7 +4968,7 @@ function projectDeclaresMethod(ctx: LinkContext, name: string): boolean {
 function projectPoint(owner: DeclaredType, ctx: LinkContext): (InjectionPoint & { typeFile: string }) | null {
   const head = typeHeadName(owner.type);
   const point = ctx.classFiles.has(head) ? returnedPoint(ctx, owner.type, owner.file, { typeName: "", typeFile: null, consumer: "" }) : null;
-  return point?.typeFile && point.typeName === head ? { ...point, typeFile: point.typeFile } : null;
+  return point?.typeFile && plainSymbol(point.typeName) === head ? { ...point, typeFile: point.typeFile } : null;
 }
 
 /** The declared type of a parameter or local of the call's function, or a field of its class: a local stated by a call (`from`), by what that call declares. */
@@ -4981,7 +5006,8 @@ function memberDeclaredType(owner: DeclaredType, member: ChainSegment, ctx: Link
   if (!declared || declared.typeParameters?.includes(typeHeadName(declared.type))) return null;
   if (!declaredTypeParameter(ctx, declared.file, declared.type)) return declared;
   // A type parameter of the class itself is what the receiver's type argument at its place says; an ancestor's is not bound here.
-  const cls = ctx.analysisAt.get(point.typeFile)?.classes.find((c) => c.name === point.typeName && (c.properties.some((p) => p.name === member.name) || c.methods.some((m) => m.name === member.name)));
+  const plain = plainSymbol(point.typeName);
+  const cls = ctx.analysisAt.get(point.typeFile)?.classes.find((c) => c.name === plain && (plain === point.typeName || classKey(c) === point.typeName) && (c.properties.some((p) => p.name === member.name) || c.methods.some((m) => m.name === member.name)));
   const at = cls ? classTypeParameters(cls).indexOf(declared.type.trim()) : -1;
   const bound = at < 0 ? undefined : typeArgumentsOf(owner.type)[at];
   return bound && /^[A-Za-z_][\w.:]*\s*(?:$|[<[])/.test(bound) && !WILDCARD_TYPE.test(bound) && !declaredTypeParameter(ctx, owner.file, bound) ? { type: bound, file: owner.file } : null;
@@ -6366,6 +6392,8 @@ interface LinkMemos {
 /** Lookup tables built once per buildSymbolLinks run, shared by every call resolution. */
 interface LinkContext {
   filePathMap: Map<string, string>;
+  /** The classes told apart by their number of type parameters (`typeParameterCountNamesClass`). */
+  arityTwins: ArityTwins;
   /** The run's caches (`LinkMemos`), empty at the start. */
   memos: LinkMemos;
   /** The call whose receiver chain is being typed (`argumentsMisfit` reads the head call written on its line). */
@@ -7545,6 +7573,11 @@ function inheritedNames(ctx: LinkContext): InheritedNames {
   };
 }
 
+/** The class of the written number of type arguments, where class `className` of `file` has namesakes of other counts (`ArityTwins.named`). */
+function arityTwin(ctx: LinkContext, sourceFile: string, line: number | undefined, written: string | null | undefined, file: string, className: string): TypeRef | null {
+  return ctx.arityTwins.has(className) ? ctx.arityTwins.named(className, file, written, ctx.analysisAt.get(sourceFile), line) : null;
+}
+
 /** `namedTwin` between two files of the run. */
 function twinAsWritten(ctx: LinkContext, sourceFile: string, line: number | undefined, written: readonly string[], file: string, className: string, side: TwinSide = "class", header?: ClassInfo): ClassInfo | null {
   const from = ctx.analysisAt.get(sourceFile);
@@ -7560,10 +7593,11 @@ function twinNameAsWritten(ctx: LinkContext, sourceFile: string, line: number | 
   return twin && twin !== header ? classKey(twin) : className;
 }
 
-/** The base class `written` in the header of `name` (declared in `file`) names, by its own key where its file `baseFile` declares it in two scopes. */
-function baseAsWritten(ctx: LinkContext, file: string, name: string, written: string | null | undefined, base: string, baseFile: string): string {
+/** The base class `written` in the header of `name` (declared in `file`) names: the one of its number of type arguments, by its own key where its file `baseFile` declares it in two scopes. */
+function baseAsWritten(ctx: LinkContext, file: string, name: string, written: string | null | undefined, base: string, baseFile: string): TypeRef {
   const header = written ? ctx.classAt.get(memberKey(file, name)) : undefined;
-  return header ? twinNameAsWritten(ctx, file, header.line, written, baseFile, base, base, header) : base;
+  const ofArity = header ? arityTwin(ctx, file, header.line, written, baseFile, base) : null;
+  return ofArity ?? { typeName: header ? twinNameAsWritten(ctx, file, header.line, written, baseFile, base, base, header) : base, typeFile: baseFile };
 }
 
 /**
@@ -9019,8 +9053,15 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
     cache.set(key, base);
     return base;
   }
-  // `Base<T>` / `Base[T]` names the class `Base`.
+  // `class Outcome<T> : Outcome`: the class of the same name with another number of type parameters, never itself.
   const parent = written ? bareClassName(written) : "";
+  const ofArity = cls && parent === cls.name ? arityTwin(ctx, classFile, cls.line, written, classFile, parent) : null;
+  if (ofArity) {
+    const base = { parentClass: ofArity.typeName, parentFile: ofArity.typeFile };
+    cache.set(key, base);
+    return base;
+  }
+  // `Base<T>` / `Base[T]` names the class `Base`.
   const located = parent && parent !== className
     ? locateClass(ctx, parent, classFile, ctx.projectOf.get(classFile) ?? "root") ?? onlyConcrete(ctx, parent, cls?.kind === "interface", classFile)
     : null;
@@ -9058,8 +9099,8 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
       } else if (parent === cls.name) baseFile = null;
     }
   }
-  if (baseFile) parentClass = baseAsWritten(ctx, classFile, className, cls?.extends, parentClass, baseFile);
-  const out = baseFile ? { parentClass, parentFile: baseFile } : null;
+  const base = baseFile ? baseAsWritten(ctx, classFile, className, cls?.extends, parentClass, baseFile) : null;
+  const out = base && { parentClass: base.typeName, parentFile: base.typeFile };
   cache.set(key, out);
   return out;
 }
@@ -9146,6 +9187,8 @@ function buildMemberTypes(
   nameScope: NameScope,
   /** Where a base written through its package or namespace is declared. */
   supertypes: WrittenSupertypes,
+  /** Which of `Outcome` and `Outcome<T>` a member's type names. */
+  arityTwins: ArityTwins,
   /** Per sub-project id: the packages every file of it imports without writing it (`projectImportsOf`). */
   projectImports?: (projectId: string) => readonly string[],
   /** Per sub-project id: the sub-projects its build references, transitively (`declaredReferenceClosure`). */
@@ -9503,6 +9546,9 @@ function buildMemberTypes(
           if (named) point.typeFile = named;
           else if (named === null && !inPackage?.length) point.typeFile = null;
         }
+        // `Outcome<Club>` beside `class Outcome` and `class Outcome<T>`: the class of the written type-parameter count.
+        const ofArity = point.typeFile && typeName && point.typeName === typeName ? arityTwins.named(typeName, point.typeFile, type, importer, (declaring ?? cls).line) : null;
+        if (ofArity) Object.assign(point, ofArity);
         // A bare type inside an owner that nests a class of that name, in a file declaring the name twice
         // (`enclosingTypesFirst`, C#): the twin the member's class reaches, never the one the file declares last.
         if (point.typeFile && typeName && point.typeName === typeName && !typeName.includes(".") && manifestFor(a.language)?.enclosingTypesFirst) {
@@ -9837,10 +9883,12 @@ function declaredInterfaces(
 export function buildInterfaceImplMap(
   analyses: FileAnalysis[],
   supertypes: WrittenSupertypes = createWrittenSupertypes(analyses),
+  arityTwins: ArityTwins = new ArityTwins(analyses),
 ): Map<string, InterfaceImplInfo> {
   const map = new Map<string, InterfaceImplInfo>();
-  // Two objects of a file may each declare an interface of one name: an entry for each, by its own key.
-  const keyOf = (a: FileAnalysis, cls: ClassInfo): string => memberKey(a.filePath, inSeveralScopes(a, cls.name) ? classKey(cls) : cls.name);
+  // Two objects of a file may each declare an interface of one name, or two of one name and another number of type
+  // parameters: an entry for each, by its own key.
+  const keyOf = (a: FileAnalysis, cls: ClassInfo): string => memberKey(a.filePath, inSeveralScopes(a, cls.name) || isCountTwin(a, cls) ? classKey(cls) : cls.name);
 
   // Seed entries for every interface we know about.
   for (const a of analyses) {
@@ -9929,6 +9977,9 @@ export function buildInterfaceImplMap(
     // One written through its package or namespace is that one's interface, or a library's, never a namesake.
     const pinned = supertypes.fileOf(a, cls, supertype);
     const def = pinned === undefined ? definitionNamed(name, a.filePath) : (byName.get(name) ?? []).find((d) => d.interfaceFile === pinned) ?? null;
+    // `class Store : IStore<Club>` beside `IStore` and `IStore<T>`: the interface of that count, or none where a class has it.
+    const ofArity = def && arityTwins.named(name, def.interfaceFile, supertype, a, cls.line);
+    if (ofArity) return map.get(memberKey(ofArity.typeFile, ofArity.typeName)) ?? null;
     const target = def && analysisAt.get(def.interfaceFile);
     if (!target || !inSeveralScopes(target, name)) return def;
     const twin = namedTwin(a, target, cls.line, pathTo(supertype, name), name, { header: cls });
@@ -10400,13 +10451,19 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
       const memo = (ctx.memos.classOfType ??= new Map());
       const key = `${file}\0${type}`;
       if (memo.has(key)) return memo.get(key)!;
-      const found = classOfTypeUncached(file, type);
+      const located = classOfTypeUncached(file, type);
+      const twin = located && arityTwin(ctx, file, undefined, type, located.file, located.name);
+      const found = twin ? { file: twin.typeFile, name: twin.typeName } : located;
       memo.set(key, found);
       return found;
     },
     parentOf(file, name) {
       const parent = parentClassOf(ctx, name, file);
-      return parent ? { file: parent.parentFile, name: plainSymbol(parent.parentClass) } : null;
+      if (!parent) return null;
+      const { parentFile, parentClass } = parent;
+      const cls = parentClass.includes("@L") ? ctx.classAt.get(memberKey(parentFile, parentClass)) : undefined;
+      const owner = cls && ctx.arityTwins.has(cls.name) ? analysisAt.get(parentFile) : undefined;
+      return { file: parentFile, name: owner && isCountTwin(owner, cls!) ? parentClass : plainSymbol(parentClass) };
     },
     classAt: (file, name) => ctx.classAt.get(memberKey(file, name)),
     importedBinding(file, name) {
@@ -11395,7 +11452,8 @@ function offHiddenMember(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
  */
 function ontoWrittenTwin(ctx: LinkContext, sourceFile: string, call: CallInfo, link: SymbolLink): SymbolLink {
   const target = ctx.analysisAt.get(link.targetFile);
-  if (!target || !twinsKnownByOwner(target.language)) return link;
+  if (!target) return link;
+  if (!twinsKnownByOwner(target.language)) return ontoArityTwin(ctx, sourceFile, call, link, target);
   const [className, member, ...deeper] = plainSymbol(link.targetSymbol).split(".");
   if (!className || deeper.length > 0 || !twinClassNames(target.classes)?.has(className)) return link;
   if (!target.classes.some((c) => c.name === className && (member ? c.line <= link.targetLine && link.targetLine <= c.endLine : c.line === link.targetLine))) return link;
@@ -11427,9 +11485,46 @@ function ontoWrittenTwin(ctx: LinkContext, sourceFile: string, call: CallInfo, l
   return link;
 }
 
+/**
+ * `ontoWrittenTwin` where the number of type arguments says which class is meant (`ArityTwins`): a construction
+ * (`new Outcome<Club>(…)`), a member called on the class (`Outcome.Won()`), a type argument (`Find<Outcome<Club>>()`). A
+ * class stating no constructor is itself what its construction reaches; a member the named class lacks leaves the link.
+ */
+function ontoArityTwin(ctx: LinkContext, sourceFile: string, call: CallInfo, link: SymbolLink, target: FileAnalysis): SymbolLink {
+  const [className, member, ...deeper] = plainSymbol(link.targetSymbol).split(".");
+  if (!className || deeper.length > 0 || !ctx.arityTwins.has(className)) return link;
+  if (!target.classes.some((c) => c.name === className && (member ? c.line <= link.targetLine && link.targetLine <= c.endLine : c.line === link.targetLine))) return link;
+  const built = !member || member === className;
+  const typeArgument = link.strategy === "type-argument";
+  const head = call.name.replace(/^new\s+/, "");
+  const spelled = typeArgument ? head.slice(head.indexOf("<") + 1, head.lastIndexOf(">")) : built ? head : call.receiverType ? null : head.slice(0, Math.max(0, head.lastIndexOf(".")));
+  const twin = arityTwin(ctx, sourceFile, call.line, spelled, link.targetFile, className);
+  if (!twin) return link;
+  const syms = ctx.symbolIndex.get(twin.typeFile);
+  const cls = ctx.classAt.get(memberKey(twin.typeFile, twin.typeName));
+  // Already on the class meant, at the overload the lookup chose.
+  if (cls && link.targetFile === twin.typeFile && cls.line <= link.targetLine && link.targetLine <= cls.endLine) {
+    settleTwin(ctx, link.targetFile, link.targetLine);
+    return link;
+  }
+  // The first constructor stands for the class until the overload pass chooses, as for a class without a namesake.
+  const ctor = built && cls ? ownConstructor(cls, target.language, true) : undefined;
+  const def = ctor
+    ? { name: syms?.get(`${twin.typeName}.${ctor.name}`)?.name ?? `${className}.${ctor.name}`, line: ctor.line }
+    : built ? syms?.get(twin.typeName) : syms?.get(classLevelKey(twin.typeName, member)) ?? syms?.get(`${twin.typeName}.${member}`);
+  if (!def) return link;
+  settleTwin(ctx, twin.typeFile, def.line);
+  if (def.line === link.targetLine && twin.typeFile === link.targetFile) return link;
+  const { targetColumn: _, ...rest } = link;
+  // The caller's own file declares the namesake only: the class of another file is as certain as any found by its name.
+  const confidence = twin.typeFile !== sourceFile && link.targetFile === sourceFile && link.confidence === "EXTRACTED" ? "INFERRED" : link.confidence;
+  return { ...rest, targetFile: twin.typeFile, targetSymbol: def.name, targetLine: def.line, confidence };
+}
+
 /** Notes that the call being resolved reaches, on `line` of `file`, the twin it means (`twinAsWritten`): the other twin's members are no overloads of its target. */
 function settleTwin(ctx: LinkContext, file: string, line: number): void {
-  if (ctx.callAt && twinsKnownByOwner(ctx.languageOf.get(file))) (ctx.settledTwins ??= new Set()).add(settledTwinKey(ctx.callAt.file, ctx.callAt.line, file, line));
+  const language = ctx.languageOf.get(file);
+  if (ctx.callAt && (twinsKnownByOwner(language) || manifestFor(language as Language)?.typeParameterCountNamesClass)) (ctx.settledTwins ??= new Set()).add(settledTwinKey(ctx.callAt.file, ctx.callAt.line, file, line));
 }
 
 function settledTwinKey(sourceFile: string, sourceLine: number, targetFile: string, targetLine: number): string {
@@ -16337,10 +16432,12 @@ function resolveThroughDeclaredType(
     if (typeName && typeFile) typeName = declaredTypeName(ctx, typeFile, typeName);
     // A constant (`Table.new.build` inside `module Garage`, `Club::Table.new.build`) in a file declaring the name
     // twice: the declaration the caller's nesting reaches, as `classNameMember` reads it.
-    if (typeName && typeFile && !direct && !throughNamespace && call.receiverType) {
+    const ofArity = typeName && typeFile ? arityTwin(ctx, writtenIn, writtenIn === sourceFile ? call.line : undefined, call.receiverType, typeFile, typeName) : null;
+    if (ofArity) ({ typeName, typeFile } = ofArity);
+    else if (typeName && typeFile && !direct && !throughNamespace && call.receiverType) {
       typeName = lexicalTwinKey(ctx, analysis, call.line, call.receiverType.trim(), typeFile, typeName) ?? typeName;
     }
-    if (typeName && typeFile && written) {
+    if (typeName && typeFile && written && !ofArity) {
       typeName = twinNameAsWritten(ctx, writtenIn, writtenIn === sourceFile ? call.line : undefined, written.replace(/\[.*$/s, ""), typeFile, typeName);
     }
     const point: InjectionPoint = {
@@ -17128,7 +17225,7 @@ function typeArgumentMember(ctx: LinkContext, point: InjectionPoint, seg: ChainS
   if (!point.typeFile || !point.writtenIn || seg.ctor || seg.index) return null;
   const generic = parseGenericType(point.written!);
   if (!generic || generic.args.length === 0) return null;
-  const className = declaredTypeName(ctx, point.typeFile, point.typeName);
+  const className = plainSymbol(declaredTypeName(ctx, point.typeFile, point.typeName));
   // The declaration taking that many type arguments: a file may declare `LazyRef<TChild>` and `LazyRef<TParent, TChild>`.
   const twins = (ctx.analysisAt.get(point.typeFile)?.classes ?? []).filter((c) => c.name === className && classTypeParameters(c).length === generic.args.length);
   const cls = twins.length === 1 ? twins[0]! : undefined;
@@ -17138,7 +17235,7 @@ function typeArgumentMember(ctx: LinkContext, point: InjectionPoint, seg: ChainS
   let declared: string | null | undefined;
   if (seg.call) {
     const hit = findMethodInClass(ctx, point.typeName, point.typeFile, seg.name);
-    if (!hit || hit.file !== point.typeFile || hit.symbol !== `${className}.${seg.name}`) return null;
+    if (!hit || hit.file !== point.typeFile || plainSymbol(hit.symbol) !== `${className}.${seg.name}`) return null;
     const def = definitionOf(ctx, hit);
     // Written inside that declaration, never a twin's method of the name.
     if (!def || def.line < cls.line || (cls.endLine > 0 && def.line > cls.endLine)) return null;
@@ -17239,7 +17336,7 @@ function heldOrElement(ctx: LinkContext, declared: { type: string; file: string 
   const element = declaredElementIn(ctx, language, declared.type, declared.file);
   const point = element ? returnedPoint(ctx, element.element, element.file, { typeName: "", typeFile: null, consumer }) : null;
   const named = hop.args?.trim();
-  return point && (!named || receiverTypeName(named, language) === point.typeName) ? point : null;
+  return point && (!named || receiverTypeName(named, language) === plainSymbol(point.typeName)) ? point : null;
 }
 
 /**
@@ -18121,7 +18218,7 @@ function genericHeadChainPoint(
     const held = declaredElementIn(ctx, (ctx.languageOf.get(result.file) ?? analysis.language) as Language, result.type, result.file);
     point = held ? returnedPoint(ctx, held.element, held.file, { typeName: "", typeFile: null, consumer }) : null;
     const named = rest[0]!.args?.trim();
-    if (point && named && receiverTypeName(named, analysis.language) !== point.typeName) return null;
+    if (point && named && receiverTypeName(named, analysis.language) !== plainSymbol(point.typeName)) return null;
     rest = rest.slice(1);
   } else point = returnedPoint(ctx, result.type, result.file, { typeName: "", typeFile: null, consumer });
   if (element) {
@@ -18968,6 +19065,8 @@ function writtenSupertype(ctx: LinkContext, written: string, file: string, cls: 
   const typeFile = from && ctx.supertypes.fileOf(from, cls, written);
   if (typeof typeFile !== "string") return typeFile;
   const leaf = bareSupertypeName(written);
+  const ofArity = cls && arityTwin(ctx, file, cls.line, written, typeFile, leaf);
+  if (ofArity) return ofArity;
   const twin = cls && twinAsWritten(ctx, file, cls.line, pathTo(written, leaf), typeFile, leaf, "class", cls);
   return { typeName: twin && twin !== cls ? classKey(twin) : leaf, typeFile };
 }
@@ -19118,6 +19217,8 @@ function returnedPoint(
   if (nested) return { ...nested, member: "", consumer: receiver.consumer, container: false };
   const ref = qualifiedTypeRef(ctx, written, typeName, declFile) ?? (writtenThroughLibraryPackage(ctx, written, typeName, declFile) ? null : typeRefFor(ctx, typeName, declFile, ctx.projectOf.get(declFile) ?? "root", undefined, path.length > 1 ? written : undefined));
   if (ref && writtenThroughOtherPackage(ctx, written, ref)) return null;
+  const ofArity = ref && arityTwin(ctx, declFile, by?.line, written, ref.typeFile, ref.typeName);
+  if (ofArity) return { ...ofArity, member: "", consumer: receiver.consumer, container: false };
   return ref ? { ...ref, member: "", consumer: receiver.consumer, container: false } : null;
 }
 
@@ -19799,6 +19900,8 @@ function nestedInBody(ctx: LinkContext, file: string, name: string, line: number
 /** `ref` by the key of the twin the written type means (`twinAsWritten`): two objects of its file each declare the class. */
 function ontoWrittenTwinRef(ctx: LinkContext, ref: { typeName: string; typeFile: string }, typeName: string, sourceFile: string, written: string | null | undefined): { typeName: string; typeFile: string } {
   const line = ctx.callAt?.file === sourceFile ? ctx.callAt.line : undefined;
+  const ofArity = arityTwin(ctx, sourceFile, line, written, ref.typeFile, ref.typeName);
+  if (ofArity) return { ...ref, ...ofArity };
   const twin = twinNameAsWritten(ctx, sourceFile, line, written, ref.typeFile, ref.typeName, typeName);
   return twin === ref.typeName ? ref : { ...ref, typeName: twin };
 }
@@ -22618,7 +22721,7 @@ function linkThroughPoint(
     return ext ? mkLink(ext.file, ext.symbol, ext.line, "INFERRED", "injection") : null;
   }
 
-  const iface = ctx.interfaceImplMap.get(memberKey(point.typeFile, point.typeName));
+  const iface = interfaceAt(ctx, point.typeFile, point.typeName);
   // Production code never dispatches to a test double (a mockery `mocks/`
   // type, a fake in a test file): only real implementations are counted.
   const sourceIsTest = isTestSupport(sourceFile, analysis.language);
@@ -22628,7 +22731,7 @@ function linkThroughPoint(
   // The one implementation is not the target when it IS the consumer (a
   // decorator holding another instance of its own interface), nor when an
   // interface extending this one has implementations of its own.
-  if (impls.length === 1 && impls[0]!.className !== point.consumer && !(iface && implementedBelow(iface, impls[0]!, sourceIsTest, ctx))) {
+  if (impls.length === 1 && impls[0]!.className !== point.consumer && namesakeOverrides(ctx, impls[0]!, method).length === 0 && !(iface && implementedBelow(iface, impls[0]!, sourceIsTest, ctx))) {
     const impl = impls[0]!;
     // An implementation that does not declare the member is an abstract base:
     // the call runs in the one class below it that does (`ServiceImpl extends
@@ -22643,7 +22746,7 @@ function linkThroughPoint(
   // member runs — its override, or what it inherits.
   if (!iface && ctx.classAt.get(memberKey(point.typeFile, point.typeName))?.abstract) {
     const concrete = concreteBelow(ctx, point.typeName, point.typeFile, sourceIsTest);
-    if (concrete.length === 1 && concrete[0]!.name !== point.consumer) {
+    if (concrete.length === 1 && plainSymbol(concrete[0]!.name) !== point.consumer) {
       const target = findMethodInClass(ctx, concrete[0]!.name, concrete[0]!.file, method);
       const declared = findMethodInClass(ctx, point.typeName, point.typeFile, method);
       if (target && (target.file !== declared?.file || target.symbol !== declared.symbol)) {
@@ -22710,6 +22813,32 @@ function ownUnitsPart(ctx: LinkContext, sourceFile: string, typeName: string, ty
   return hit && ctx.projectOf.get(hit.file) === projectId ? hit : null;
 }
 
+/** The key an implementing class is looked up by: its own where its number of type parameters tells it from a namesake. */
+function countTwinKey(ctx: LinkContext, impl: { className: string; twinKey?: string }): string {
+  return impl.twinKey && ctx.arityTwins.has(impl.className) ? impl.twinKey : impl.className;
+}
+
+/**
+ * The bodies of `method` in the namesakes of an implementing class that extend it (`class Outcome<T, R> : Outcome<T>`, told
+ * apart by their number of type parameters): under one name, either is what a value of the interface may be.
+ */
+function namesakeOverrides(ctx: LinkContext, impl: { className: string; twinKey?: string; classFile: string }, method: string): Array<{ file: string; symbol: string; line: number }> {
+  if (!ctx.arityTwins.has(impl.className)) return [];
+  const below = (ctx.subclasses ??= buildSubclassIndex(ctx)).get(memberKey(impl.classFile, countTwinKey(ctx, impl))) ?? [];
+  return below.filter((c) => plainSymbol(c.name) === impl.className).flatMap((c) => {
+    const def = isAbstractMethod(ctx, c.file, c.name, method) ? undefined : symbolIn(ctx, c.file, `${c.name}.${method}`);
+    return def ? [{ file: c.file, symbol: def.name, line: def.line }] : [];
+  });
+}
+
+/** The interface `name` (a twin's key too) of `file` and its implementations; the last declared where twins share the bare name. */
+function interfaceAt(ctx: LinkContext, file: string, name: string): InterfaceImplInfo | undefined {
+  const info = ctx.interfaceImplMap.get(memberKey(file, name));
+  if (info || !ctx.arityTwins.has(name)) return info;
+  const cls = ctx.classAt.get(memberKey(file, name));
+  return cls && ctx.interfaceImplMap.get(memberKey(file, classKey(cls)));
+}
+
 /** What a call states for the overload fit test (`overloadsFitting`): its argument count where exact, the labels it writes. */
 function callFit(call: { argCount?: number; argCountApproximate?: true; argLabels?: string[] }): FitCall {
   return {
@@ -22725,7 +22854,7 @@ function callFit(call: { argCount?: number; argCountApproximate?: true; argLabel
  */
 function implementedBelow(
   iface: InterfaceImplInfo,
-  only: { className: string; classFile: string },
+  only: { className: string; twinKey?: string; classFile: string },
   sourceIsTest: boolean,
   ctx: LinkContext,
   seen = new Set<InterfaceImplInfo>(),
@@ -22735,7 +22864,7 @@ function implementedBelow(
     if (seen.has(sub)) continue;
     const other = sub.impls.some((im) =>
       (sourceIsTest || !(isTestSupport(im.classFile, (ctx.languageOf.get(im.classFile) ?? "") as Language)))
-      && !baseChain(ctx, im.className, im.classFile).some((c) => c.name === only.className && c.file === only.classFile));
+      && !baseChain(ctx, countTwinKey(ctx, im), im.classFile).some((c) => c.name === countTwinKey(ctx, only) && c.file === only.classFile));
     if (other || implementedBelow(sub, only, sourceIsTest, ctx, seen)) return true;
   }
   return false;
@@ -22747,6 +22876,8 @@ interface ExtensionDef {
   symbol: string;
   line: number;
   receiver: string;
+  /** The receiver's type as written. */
+  written?: string | null;
   language: string;
 }
 
@@ -22773,8 +22904,10 @@ function extensionMethodFor(
   );
   if (defs.length === 0) return null;
   // The type and its declared supertypes, nearest first.
-  const types = new Set<string>([typeName]);
+  const types = new Set<string>([plainSymbol(typeName)]);
   let frontier: Array<{ name: string; file: string }> = typeFile ? [{ name: typeName, file: typeFile }] : [];
+  /** The classes told apart by their number of type parameters among them, by key. */
+  const twinKeys = new Set(frontier.map((t) => memberKey(t.file, t.name)));
   for (let depth = 0; depth < MAX_BASE_DEPTH && frontier.length > 0; depth++) {
     const next: Array<{ name: string; file: string }> = [];
     for (const t of frontier) {
@@ -22783,15 +22916,25 @@ function extensionMethodFor(
       if (!cls || !owner) continue;
       for (const sup of declaredSupertypes(cls, owner)) {
         const name = bareSupertypeName(sup);
-        if (!name || types.has(name)) continue;
+        // `class Outcome<T> : Outcome`: a step of its own, by its own key.
+        const twinFile = ctx.arityTwins.has(name) ? supertypeFile(ctx, sup, t.file, cls) : null;
+        const twin = twinFile ? arityTwin(ctx, t.file, cls.line, sup, twinFile, name) : null;
+        const twinKey = twin && memberKey(twin.typeFile, twin.typeName);
+        if (!name || (twinKey ? twinKeys.has(twinKey) : types.has(name))) continue;
         types.add(name);
-        const file = supertypeFile(ctx, sup, t.file, cls);
-        if (file) next.push({ name, file });
+        if (twinKey) twinKeys.add(twinKey);
+        const file = twin?.typeFile ?? supertypeFile(ctx, sup, t.file, cls);
+        if (file) next.push({ name: twin?.typeName ?? name, file });
       }
     }
     frontier = next;
   }
-  const hits = defs.filter((d) => types.has(d.receiver));
+  let hits = defs.filter((d) => types.has(d.receiver));
+  // `this Outcome` beside `this Outcome<T>`: the one written for the receiver's own class before one for its base.
+  if (typeFile && ctx.arityTwins.has(plainSymbol(typeName))) {
+    const receiverOf = new Map(hits.map((d) => [d, arityTwin(ctx, d.file, d.line, d.written, typeFile, d.receiver)]));
+    if ([...receiverOf.values()].every((r) => r)) hits = [...twinKeys].map((k) => hits.filter((d) => memberKey(receiverOf.get(d)!.typeFile, receiverOf.get(d)!.typeName) === k)).find((near) => near.length > 0) ?? [];
+  }
   if (hits.length !== 1) return null;
   const hit = hits[0]!;
   return { file: hit.file, symbol: hit.symbol, line: hit.line };
@@ -23093,7 +23236,7 @@ function buildExtensionIndex(analyses: FileAnalysis[]): Map<string, ExtensionDef
     const visit = (fn: FileAnalysis["functions"][number], symbol: string): void => {
       const recv = fn.params.find((p) => p.isReceiver);
       const receiver = recv ? receiverTypeName(recv.type, a.language) : null;
-      if (receiver) add(fn.name, { file: a.filePath, symbol, line: fn.line, receiver, language: a.language });
+      if (receiver) add(fn.name, { file: a.filePath, symbol, line: fn.line, receiver, written: recv!.type, language: a.language });
     };
     for (const fn of a.functions) visit(fn, fn.name);
     for (const cls of a.classes) for (const m of cls.methods) visit(m, `${cls.name}.${m.name}`);
@@ -23226,14 +23369,14 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     if (l.navigational || (l.relation && l.relation !== "calls")) continue;
     const dot = l.targetSymbol.lastIndexOf(".");
     if (dot <= 0) continue;
-    const owner = l.targetSymbol.slice(0, dot);
+    const owner = countTwinAt(ctx, l.targetFile, l.targetSymbol.slice(0, dot), l.targetLine);
     const method = l.targetSymbol.slice(dot + 1);
     if (!isAbstractMethod(ctx, l.targetFile, owner, method)) continue;
     const ownerClass = ctx.classAt.get(memberKey(l.targetFile, owner))!;
     const parts = l.callName.split(".");
     const onSelf = parts.length === 1 || (parts.length === 2 && SELF_HEADS.has(parts[0]!));
     const sourceDot = l.sourceSymbol.lastIndexOf(".");
-    const caller = sourceDot > 0 ? l.sourceSymbol.slice(0, sourceDot) : "";
+    const caller = sourceDot > 0 ? countTwinAt(ctx, l.sourceFile, l.sourceSymbol.slice(0, sourceDot), l.sourceLine) : "";
     let root: { name: string; file: string } | null = null;
     if (onSelf && caller && ctx.classAt.has(memberKey(l.sourceFile, caller))
       && baseChain(ctx, caller, l.sourceFile).some((c) => c.name === owner && c.file === l.targetFile)) {
@@ -23252,7 +23395,7 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     links[i] = madeBy(ctx, {
       ...l,
       targetFile: target.file,
-      targetSymbol: target.symbol,
+      targetSymbol: plainSymbol(target.symbol),
       targetLine: target.line,
       confidence: "INFERRED",
       strategy: "interface-redirect",
@@ -23261,14 +23404,13 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
   }
   links.push(...added);
 
-  for (const [key, cls] of ctx.classAt) {
+  for (const { file, name, cls } of declaredClasses(ctx)) {
     if (cls.kind === "interface" || !cls.methods.some((m) => m.abstract)) continue;
-    const file = key.slice(0, key.indexOf("\0"));
     const baseIsTest = isTestSupport(file, (ctx.languageOf.get(file) ?? "") as Language);
     for (const m of cls.methods) {
       if (!m.abstract) continue;
       // Each abstract overload reaches the override of its own parameters.
-      for (const target of overridesBelow(ctx, cls.name, file, m.name, baseIsTest).flatMap((t) => fanoutOverloads(ctx, t, m, cls, file))) {
+      for (const target of overridesBelow(ctx, name, file, m.name, baseIsTest).flatMap((t) => fanoutOverloads(ctx, t, m, cls, file))) {
         links.push(fanoutLink({ file, symbol: `${cls.name}.${m.name}`, line: m.line, name: m.name }, target));
       }
     }
@@ -23534,18 +23676,43 @@ function answersRequirement(ctx: LinkContext, link: SymbolLink): boolean {
   return statesParametersOf(requirement, body, calls?.overloadTypeKey ? (t) => calls.overloadTypeKey!(t) : undefined, !!manifestFor(language)?.bindingLabels);
 }
 
+/** The classes `classAt` holds, those their number of type parameters tells from a namesake of the file each by its own key. */
+function* declaredClasses(ctx: LinkContext): Generator<{ file: string; name: string; cls: ClassInfo }> {
+  const twins = ctx.classAt instanceof TwinKeyedMap ? (ctx.classAt as TwinKeyedMap<ClassInfo>).twin : undefined;
+  for (const [classes, ownKeys] of [[ctx.classAt, false], ...(twins ? [[twins, true] as const] : [])] as const) {
+    for (const [key, cls] of classes) {
+      const file = key.slice(0, key.indexOf("\0"));
+      const owner = ctx.arityTwins.has(cls.name) ? ctx.analysisAt.get(file) : undefined;
+      if ((!!owner && isCountTwin(owner, cls)) !== ownKeys) continue;
+      yield { file, name: ownKeys ? classKey(cls) : cls.name, cls };
+    }
+  }
+}
+
+/** The class `name` of `file` whose lines hold `line`, by its own key where its number of type parameters tells it from a namesake there; else `name`. */
+function countTwinAt(ctx: LinkContext, file: string, name: string, line: number): string {
+  const owner = ctx.arityTwins.has(name) ? ctx.analysisAt.get(file) : undefined;
+  const cls = owner?.classes.filter((c) => c.name === name && c.line <= line && line <= c.endLine).sort((x, y) => y.line - x.line)[0];
+  return cls && isCountTwin(owner!, cls) ? classKey(cls) : name;
+}
+
 /** `${file}\0${class}` → the classes that extend it, each base located as `findMethodInClass` locates it. */
 function buildSubclassIndex(ctx: LinkContext): Map<string, Array<{ name: string; file: string }>> {
   const out = new Map<string, Array<{ name: string; file: string }>>();
-  for (const [key, cls] of ctx.classAt) {
+  for (const { file, name, cls } of declaredClasses(ctx)) {
     if (cls.kind === "interface" || !cls.extends) continue;
     const base = bareClassName(cls.extends);
     if (!base) continue;
-    const file = key.slice(0, key.indexOf("\0"));
     const baseFile = supertypeFile(ctx, cls.extends, file, cls);
     if (!baseFile) continue;
-    const baseKey = memberKey(baseFile, base);
-    (out.get(baseKey) ?? out.set(baseKey, []).get(baseKey)!).push({ name: cls.name, file });
+    const add = (baseName: string, at: string): void => {
+      const baseKey = memberKey(at, baseName);
+      (out.get(baseKey) ?? out.set(baseKey, []).get(baseKey)!).push({ name, file });
+    };
+    const twin = arityTwin(ctx, file, cls.line, cls.extends, baseFile, base);
+    if (twin) add(twin.typeName, twin.typeFile);
+    // The bare name of twins of one file is either of them: what is below any.
+    if (twin?.typeName !== base) add(base, twin?.typeFile ?? baseFile);
   }
   return out;
 }
@@ -23664,7 +23831,7 @@ function explicitImplementations(
   method: string,
 ): Array<{ file: string; symbol: string; line: number }> {
   const cls = ctx.classAt.get(memberKey(classFile, className));
-  const bare = bareSupertypeName(iface);
+  const bare = plainSymbol(bareSupertypeName(iface));
   // C# `void IScout.Report()` / Rust `impl Named for Club { fn name }` (also `impl Scout<Pitch> for Club`, compared bare) — the member that answers a call through the trait.
   return (cls?.methods ?? [])
     .filter((f) => f.name === method && (f.explicitInterface === bare || (f.traitImpl !== undefined && bareSupertypeName(f.traitImpl) === bare)))
@@ -23981,7 +24148,9 @@ function locateBase(ctx: LinkContext, name: string, file: string, written: strin
   const imported = importedTypeRef(ctx, base, file, projectId);
   const found = imported?.typeName ?? base;
   const baseFile = imported ? imported.typeFile : locateClass(ctx, found, file, projectId) ?? orElse?.(found);
-  return baseFile ? { name: baseAsWritten(ctx, file, name, written, found, baseFile), file: baseFile } : null;
+  if (!baseFile) return null;
+  const at = baseAsWritten(ctx, file, name, written, found, baseFile);
+  return { name: at.typeName, file: at.typeFile };
 }
 
 /** A class and the classes it extends, nearest first. */
@@ -24745,9 +24914,14 @@ function boundImplementation(
     return located.get(c)!;
   };
 
-  let service = point.qualifier && ctx.bindings.has(point.qualifier) ? point.qualifier : point.typeName;
+  // Registrations are kept by the bare name: a twin named by its number of type parameters asks for that name, and takes
+  // only what implements it.
+  const plain = plainSymbol(point.typeName);
+  const twin = ctx.arityTwins.has(plain) ? point.typeName : undefined;
+  const asked = twin ? plain : point.typeName;
+  let service = point.qualifier && ctx.bindings.has(point.qualifier) ? point.qualifier : asked;
   if (!service) return null;
-  let byToken = service !== point.typeName;
+  let byToken = service !== asked;
   let member = point.member;
   let consumer = point.consumer;
   let serviceFile = byToken ? null : point.typeFile;
@@ -24766,7 +24940,19 @@ function boundImplementation(
       // declare an `IAppService` with its own `AppService`).
       if (serviceFile) {
         const want = serviceFile;
-        cands = cands.filter((c) => typeFileFor(ctx, c.binding.service, c.file, c.projectId) === want);
+        cands = cands.filter((c) => {
+          const at = typeFileFor(ctx, c.binding.service, c.file, c.projectId);
+          return at === want || (!!twin && !!at && ctx.arityTwins.together(plain, at, want));
+        });
+        if (twin && hop === 0) {
+          // `Add<IStore<Club>, ClubStore>()` beside `Add<IStore, PlainStore>()`: what is an `IStore` of itself before what is one through `IStore<T>`.
+          const ofTwin = (through: boolean): IndexedBinding[] => cands.filter((c) => {
+            const at = c.binding.implementation === plain ? null : implFile(c);
+            return !!at && isOfTwin(ctx, c.binding.implementation, at, twin, want, through);
+          });
+          const own = ofTwin(false);
+          cands = own.length > 0 ? own : ofTwin(true);
+        }
       }
     }
     const contextual = cands.filter((c) => c.binding.consumer && c.binding.consumer === consumer);
@@ -24810,6 +24996,26 @@ function boundImplementation(
     return classFile ? { className: implName, classFile } : null;
   }
   return null;
+}
+
+/** Whether class `name` of `file` is, through the supertypes it and its bases write, of the class of key `twin` in `twinFile` (`ArityTwins`); `through`: by way of its namesakes too. */
+function isOfTwin(ctx: LinkContext, name: string, file: string, twin: string, twinFile: string, through: boolean): boolean {
+  const queue = [{ typeName: name, typeFile: file }];
+  const seen = new Set<string>();
+  for (const at of queue) {
+    const key = memberKey(at.typeFile, at.typeName);
+    if (at.typeName === twin && at.typeFile === twinFile) return true;
+    if (seen.has(key) || (!through && plainSymbol(at.typeName) === plainSymbol(twin))) continue;
+    seen.add(key);
+    const cls = ctx.classAt.get(key);
+    const owner = ctx.analysisAt.get(at.typeFile);
+    for (const sup of cls && owner ? declaredSupertypes(cls, owner) : []) {
+      const base = bareSupertypeName(sup);
+      const baseFile = base ? supertypeFile(ctx, sup, at.typeFile, cls) : null;
+      if (baseFile) queue.push(arityTwin(ctx, at.typeFile, cls!.line, sup, baseFile, base) ?? { typeName: base, typeFile: baseFile });
+    }
+  }
+  return false;
 }
 
 /**
@@ -24930,6 +25136,13 @@ function buildReverseReferenceLinks(
         if (forwarded && !forwarded.namespace && forwarded.file !== analysis.filePath) {
           def = forwarded.def;
           defFile = forwarded.file;
+        }
+        // `using Outcome = League.Outcome;` beside `Outcome<T>`: the class of the count the import writes.
+        const ofArity = def ? arityTwin(ctx, analysis.filePath, imp.line, importSource, defFile, def.name) : null;
+        const twinDef = ofArity && symbolIndex.get(ofArity.typeFile)?.get(ofArity.typeName);
+        if (ofArity && twinDef) {
+          def = twinDef;
+          defFile = ofArity.typeFile;
         }
         if (def) {
           // Reference reverse-link: an explicit import with matching named specifier.

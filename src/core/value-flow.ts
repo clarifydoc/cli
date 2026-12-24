@@ -56,6 +56,7 @@ import { ownValue } from "../extractors/shared/own-value.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { importBinding } from "./import-scope.js";
 import { LineTwins } from "./line-twins.js";
+import { classKey, isCountTwin } from "./twin-classes.js";
 
 /** At most this many functions a cell may hold before it is poisoned. */
 const MAX_TARGETS = 32;
@@ -161,6 +162,11 @@ interface Scope {
 
 /** The symbol a scope's cells are keyed by. */
 const cellSymOf = (s: Scope): string => s.cellSym ?? s.symbol;
+
+/** The name the fields of a scope's class go by: the class's own key where its number of type parameters tells it from a namesake of the file. */
+function classNameOf({ analysis, cls }: Scope): string | undefined {
+  return cls ? (isCountTwin(analysis, cls) ? classKey(cls) : cls.name) : undefined;
+}
 
 /** The class a closure's pseudo-function is written in (`FunctionInfo.enclosingClass`), else null. */
 function closureClassOf(analysis: FileAnalysis, fn: FunctionInfo): ClassInfo | null {
@@ -420,8 +426,11 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
    * The callee of `file\0symbol` with the lines of its overloads that start at one of `lines` (those the linker left for a
    * call, or the definition a function value is); with none of them it binds each definition.
    * `addCallee` binds the definitions that fit the call's arguments (`overloadsFitting`), the picks among them.
+   * Without lines, a target `at` a member of one of two classes of the name (`classNameOf`) binds that class's members only.
    */
-  const calleeAt = (key: string, lines: readonly number[] | undefined): Callee => {
+  const calleeAt = (key: string, lines: readonly number[] | undefined, at?: number): Callee => {
+    const inTwin = lines ? undefined : overloadGroups.get(key)?.find((g) => g.fn!.line === at && g.cls && classNameOf(g) !== g.cls.name);
+    if (inTwin) return calleeOf(key, overloadGroups.get(key)!.filter((g) => g.cls === inTwin.cls).map((g) => g.fn!.line));
     const own = lines && overloadGroups.get(key)?.map((g) => g.fn!.line).filter((l) => lines.includes(l));
     return own?.length ? calleeOf(key, own) : calleeOf(key);
   };
@@ -610,7 +619,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
 
   /** The class a root of a field path stands for: the receiver's, a typed local's or parameter's, a module name's declared type, or a class named as written. */
   const ownerOf = (s: Scope, root: string): { file: string; name: string } | null => {
-    if (RECEIVER_NAMES.has(root)) return s.cls ? { file: s.file, name: s.cls.name } : null;
+    if (RECEIVER_NAMES.has(root)) return s.cls ? { file: s.file, name: classNameOf(s)! } : null;
     const base = baseOf(s, root);
     if (base) {
       const type = typeOfName(s, root);
@@ -702,7 +711,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
       if (s.cls) {
         // A method defined outside its class (`void Car::run() { this->on_fire(); }`) sits on a stub of the class: its fields are the declaring class's.
         const declaring = s.cls.extension ? host.classOfType(s.file, s.cls.name) : null;
-        return fieldCell(declaring?.file ?? s.file, declaring?.name ?? s.cls.name, member);
+        return fieldCell(declaring?.file ?? s.file, declaring?.name ?? classNameOf(s)!, member);
       }
       return cellOfKey(`L\0${s.file}\0${cellSymOf(s)}\0${name}.${member}`);
     }
@@ -717,7 +726,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     if (!base) {
       // A property of the enclosing class (or a base's) the plugin says is read by its bare name (`widget.onSave`): its type owns the member;
       // otherwise an unbound name that is a project class: the member is that class's own (`Club.handler`, a struct type's table).
-      const type = cell.field && s.cls ? propertyTypeOf(s.file, s.cls.name, name) : null;
+      const type = cell.field && s.cls ? propertyTypeOf(s.file, classNameOf(s)!, name) : null;
       const owner = type ? host.classOfType(s.file, type) : cell.field ? null : host.classOfType(s.file, name);
       return owner ? fieldCell(owner.file, owner.name, member) : null;
     }
@@ -747,7 +756,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     // A call whose overload the linker told carries that overload's line, one it left with a tie the lines of the tied ones:
     // its arguments bind the formals of those only.
     const target = `${l.targetFile}\0${l.targetSymbol}`;
-    const callee = twinAt(target, l.targetLine, l.targetColumn) ?? calleeAt(target, l.overloadsFit !== undefined ? host.tiedOverloads?.(l) : l.overload === true ? [l.targetLine] : undefined);
+    const callee = twinAt(target, l.targetLine, l.targetColumn) ?? calleeAt(target, l.overloadsFit !== undefined ? host.tiedOverloads?.(l) : l.overload === true ? [l.targetLine] : undefined, l.targetLine);
     for (const caller of twins.idsAt(l.sourceFile, l.sourceSymbol, l.sourceLine, l.sourceColumn, l.callName)) {
       const key = callSiteKey(l.sourceFile, caller, l.sourceLine, l.callName);
       let set = staticCallees.get(key);
@@ -873,9 +882,12 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     let fitting: number[] | undefined;
     const group = chosen && overloadGroups.get(bare);
     if (group) {
-      const defs = fitDefsOf.get(group) ?? fitDefsOf.set(group, group.map(fitDef)).get(group)!;
+      const all = fitDefsOf.get(group) ?? fitDefsOf.set(group, group.map(fitDef)).get(group)!;
+      const picks = all.filter((d) => chosen.includes(d.line));
+      // `new Outcome<T>(…)` never binds a constructor of `Outcome`: the classes share the symbol, not their members.
+      const defs = all.filter((d) => picks.some((p) => classNameOf(p.scope) === classNameOf(d.scope)));
       const labels = (args ?? []).flatMap((a) => (a.name !== undefined && a.name !== BLOCK_ARG ? [a.name] : []));
-      fitting = overloadsFitting(defs, { labels }, defs.filter((d) => chosen.includes(d.line))).map((d) => d.line);
+      fitting = overloadsFitting(defs, { labels }, picks).map((d) => d.line);
       if (fitting.length === 0) fitting = undefined;
       // Every definition fits: the call reaches the group as a whole, the one callee a call that told no overload has.
       else if (fitting.length === group.length) { addCallee(site, calleeOf(bare), argumentsOnly); return; }

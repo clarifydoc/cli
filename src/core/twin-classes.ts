@@ -96,6 +96,29 @@ function membersOfClasses(analysis: FileAnalysis): ReadonlyMap<ClassInfo, ClassI
   return (nestingOf(analysis).members ??= manifestFor(analysis.language as Language)?.nestedClassesAreMembers ? classesAround(classesInOrder(analysis.classes)) : new Map());
 }
 
+/** The number of type parameters a class declares. */
+export function typeParameterCount(cls: ClassInfo): number {
+  return cls.typeParameters?.length ?? 0;
+}
+
+/**
+ * The classes called `name` that their number of type parameters alone tells from every namesake of the file, where that
+ * number is part of a class's name (`typeParameterCountNamesClass`: `Outcome` beside `Outcome<T>`). None elsewhere, nor
+ * of two that share the number (`#if`), nor of a class written in parts (`ClassInfo.partial`), whose other parts another
+ * file may hold.
+ */
+function classesNamedByCount(analysis: FileAnalysis, name: string): readonly ClassInfo[] {
+  if (!manifestFor(analysis.language as Language)?.typeParameterCountNamesClass || !twinClassNames(analysis.classes)?.has(name)) return [];
+  const named = classesNamed(analysis, name).filter((c) => !c.synthetic);
+  if (named.some((c) => c.partial)) return [];
+  return named.filter((c) => !named.some((o) => o !== c && typeParameterCount(o) === typeParameterCount(c)));
+}
+
+/** Whether its number of type parameters alone tells `cls` from its namesakes of the file (`classesNamedByCount`): its key is `classKey` then. */
+export function isCountTwin(analysis: FileAnalysis, cls: ClassInfo): boolean {
+  return classesNamedByCount(analysis, cls.name).includes(cls);
+}
+
 /** The classes of the file called `name`, in its order. */
 function classesNamed(analysis: FileAnalysis, name: string): readonly ClassInfo[] {
   const n = nestingOf(analysis);
@@ -183,7 +206,8 @@ export function functionTwin(analysis: FileAnalysis, line: number, name: string,
 /**
  * The class named `name`, held by a function, whose own code `line` stands in, where the file declares the name twice
  * (`home() { class Club { run() { this.kick() } } }` beside `away()`'s own `Club`): its body, or a method written apart from
- * it (a Rust `impl`). One held by a class counts too where it is an attribute of that class (`nestedClassesAreMembers`).
+ * it (a Rust `impl`). One held by a class counts too where it is an attribute of that class (`nestedClassesAreMembers`),
+ * and one its number of type parameters names (`classesNamedByCount`).
  * The narrowest such; undefined where none is.
  */
 export function heldTwinAt(analysis: FileAnalysis, name: string, line: number): ClassInfo | undefined {
@@ -192,7 +216,8 @@ export function heldTwinAt(analysis: FileAnalysis, name: string, line: number): 
   let byLine = heldAt.get(name);
   if (!byLine) {
     const members = membersOfClasses(analysis);
-    heldAt.set(name, (byLine = narrowestByLine(classesNamed(analysis, name).filter((c) => holders.has(c) || members.has(c)))));
+    const byCount = classesNamedByCount(analysis, name);
+    heldAt.set(name, (byLine = narrowestByLine(classesNamed(analysis, name).filter((c) => holders.has(c) || members.has(c) || byCount.includes(c)))));
   }
   return byLine.get(line);
 }
@@ -235,7 +260,7 @@ function narrowestByLine(classes: readonly ClassInfo[]): ReadonlyMap<number, Cla
 
 /** The narrowest class whose code `line` stands in, where `heldTwinAt` tells it from a namesake: what `this` is there. */
 export function heldTwinAround(analysis: FileAnalysis, line: number): ClassInfo | undefined {
-  if (!holdsFunctionTwins(analysis) && !(twinClassNames(analysis.classes) && membersOfClasses(analysis).size > 0)) return undefined;
+  if (!holdsFunctionTwins(analysis) && !(twinClassNames(analysis.classes) && (membersOfClasses(analysis).size > 0 || manifestFor(analysis.language as Language)?.typeParameterCountNamesClass))) return undefined;
   const cls = (nestingOf(analysis).around ??= narrowestByLine(analysis.classes.filter((c) => !c.synthetic))).get(line);
   return cls && isHeldTwin(analysis, cls, line) ? cls : undefined;
 }
