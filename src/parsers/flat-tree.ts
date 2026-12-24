@@ -1,4 +1,5 @@
 import type { Tree } from "web-tree-sitter";
+import { cursorCalls, type CursorCalls } from "./tree-cursor.js";
 
 /**
  * A syntax tree read once into plain typed arrays (the only path of its languages).
@@ -331,7 +332,7 @@ export function isFlatTree(tree: unknown): tree is FlatTree {
  * Copy `tree` into a `FlatTree` with one cursor walk. `source` is the text the tree was parsed from: offsets index it
  * (web-tree-sitter reports UTF-16 units for a string input — `flat-tree.test.ts` holds that for non-ASCII sources).
  */
-export function flattenTree(tree: Tree, source: string): FlatTree {
+export function flattenTree<C>(tree: Tree, source: string, calls: CursorCalls<C> = cursorCalls() as CursorCalls<C>): FlatTree {
   const count = tree.rootNode.descendantCount;
   const typeIds = new Uint16Array(count);
   const fieldIds = new Uint16Array(count);
@@ -349,7 +350,8 @@ export function flattenTree(tree: Tree, source: string): FlatTree {
   const seenField = new Uint8Array(65536);
   // Whether a type is named is the type's own property (an alias is a symbol of its own): asked once per type.
   const namedType = new Uint8Array(65536);
-  const cursor = tree.walk();
+  const { types, fields } = tree.language;
+  const cursor = calls.open(tree);
   // The node index at each depth of the path, and the last child seen under each, to link siblings.
   let path = new Int32Array(256);
   let last = new Int32Array(256);
@@ -358,25 +360,25 @@ export function flattenTree(tree: Tree, source: string): FlatTree {
   let errorType = -1;
 
   const enter = (): void => {
-    const tid = cursor.nodeTypeId;
-    const fid = cursor.currentFieldId;
+    const tid = calls.typeId(cursor);
+    const fid = calls.fieldId(cursor);
     if (seenType[tid] === 0) {
       seenType[tid] = 1;
-      if (cursor.nodeIsNamed) namedType[tid] = NAMED;
-      const name = cursor.nodeType;
+      if (calls.isNamed(cursor)) namedType[tid] = NAMED;
+      const name = types[tid] || "ERROR";
       flat.registerType(tid, name);
       if (name === "ERROR") errorType = tid;
     }
     if (fid !== 0 && seenField[fid] === 0) {
       seenField[fid] = 1;
-      flat.registerField(fid, cursor.currentFieldName!);
+      flat.registerField(fid, fields[fid]!);
     }
     typeIds[i] = tid;
     fieldIds[i] = fid;
-    const start = cursor.startIndex;
-    const end = cursor.endIndex;
+    const start = calls.start(cursor);
+    const end = calls.end(cursor);
     // Only an empty node can be MISSING (the parser inserts it where it expected a token).
-    flags[i] = namedType[tid]! | (start === end && cursor.nodeIsMissing ? MISSING : 0) | (tid === errorType ? ERROR_TYPE : 0);
+    flags[i] = namedType[tid]! | (start === end && calls.isMissing(cursor) ? MISSING : 0) | (tid === errorType ? ERROR_TYPE : 0);
     starts[i] = start;
     ends[i] = end;
     if (depth === 0) parents[i] = -1;
@@ -407,20 +409,20 @@ export function flattenTree(tree: Tree, source: string): FlatTree {
 
   enter();
   walking: for (;;) {
-    if (cursor.gotoFirstChild()) {
+    if (calls.firstChild(cursor)) {
       enter();
       continue;
     }
     for (;;) {
       subtreeEnds[path[--depth]!] = i;
-      if (cursor.gotoNextSibling()) {
+      if (calls.nextSibling(cursor)) {
         enter();
         break;
       }
-      if (!cursor.gotoParent()) break walking;
+      if (!calls.parent(cursor)) break walking;
     }
   }
-  cursor.delete();
+  calls.close(cursor);
   propagateErrors(flags, parents, count);
   // An external scanner can insert a zero-width MISSING token the cursor never visits (a Kotlin statement end): the
   // real tree still says `hasError` for it and its ancestors. Rare (broken files), so ask the real nodes then.

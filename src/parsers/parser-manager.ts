@@ -16,6 +16,7 @@ import type { Language } from "../types/analysis.js";
 import type { CaptureResult } from "../types/plugin.js";
 import type { GrammarSpec, GrammarVariant } from "../types/language-plugin.js";
 import { flattenTree, isFlatTree } from "./flat-tree.js";
+import { useRuntime } from "./tree-cursor.js";
 
 // Re-export tree-sitter types under our own names for use in extractors
 export type { TSTree, TSNode, TSLanguage };
@@ -84,11 +85,25 @@ function installNodeTypeCache(): void {
   });
 }
 
+/** Start the runtime from an instance made here, whose exports `flattenTree` calls directly (tree-cursor.ts). */
+async function startRuntime(): Promise<void> {
+  const wasmPath = resolvePackageFile("web-tree-sitter", "web-tree-sitter.wasm");
+  const module = await WebAssembly.compile(await readFile(wasmPath));
+  await Parser.init({
+    locateFile: () => wasmPath,
+    instantiateWasm: (imports: WebAssembly.Imports, started: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) => {
+      const instance = new WebAssembly.Instance(module, imports);
+      useRuntime(instance.exports);
+      started(instance, module);
+      return instance.exports;
+    },
+  });
+}
+
 /** Ensure tree-sitter WASM runtime is initialized (once, however many callers ask at once). */
 function ensureInit(): Promise<void> {
   if (!initializing) {
-    const wasmPath = resolvePackageFile("web-tree-sitter", "web-tree-sitter.wasm");
-    initializing = Parser.init({ locateFile: () => wasmPath }).then(() => installNodeTypeCache());
+    initializing = startRuntime().then(() => installNodeTypeCache());
     // A failed init is retried by the next caller rather than remembered.
     initializing.catch(() => { initializing = null; });
   }

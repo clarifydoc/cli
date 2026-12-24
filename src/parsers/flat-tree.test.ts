@@ -8,6 +8,7 @@ import { parseErrorsOf } from "../core/coverage.js";
 import { getLanguageForFile } from "./language-map.js";
 import { flattenTree, FlatNode, FlatTree } from "./flat-tree.js";
 import { normalizeSource } from "./normalize-source.js";
+import { cursorCalls, publicCalls, rawCalls } from "./tree-cursor.js";
 
 const FIXTURES = join(import.meta.dirname, "../../test-fixtures");
 
@@ -202,6 +203,23 @@ describe("flat tree equals the real tree", () => {
     console.log(`grammar trees compared: ${compared}`);
     expect(errors).toEqual([]);
   }, 600_000);
+
+  it("copies a tree alike through the runtime's own functions and through its public cursor", async () => {
+    for (const name of ["broken.ts", "broken.cs", "unicode.cs"]) {
+      const text = sources.find((s) => s.name === name)!.text;
+      const real = await parseWebAssemblyTree(text, getLanguageForFile(name) as never, name);
+      // A runtime update that renames one of the functions would pass every other test, only slower.
+      expect(cursorCalls()).not.toBe(publicCalls);
+      const { idBase: _raw, ...raw } = flattenTree(real, text);
+      const { idBase: _public, ...viaPublic } = flattenTree(real, text, publicCalls);
+      expect(raw).toEqual(viaPublic);
+      // The public API still answers after a raw walk, and a second walk finds the same.
+      expect(real.rootNode.descendantCount).toBe(raw.count);
+      expect(flattenTree(real, text).count).toBe(raw.count);
+      real.delete();
+    }
+    expect(rawCalls({})).toBeNull();
+  });
 
   it("counts parse errors, runs queries and parses through the feature as the real tree does", async () => {
     for (const name of ["broken.ts", "broken.cs", "unicode.cs"]) {
