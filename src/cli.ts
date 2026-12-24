@@ -678,7 +678,8 @@ program
       const withFrames = async (seed: { file: string; symbol: string }, rows: ReturnType<typeof sequenceRows>) => {
         if (options.frames === false) return base;
         const { sequenceReading } = await import("./core/sequence-frames.js");
-        const { frames, sources } = await sequenceReading(projectRoot, sequenceFiles(summary, seed, base, rows));
+        const { analysisReader } = await import("./core/changed-symbols.js");
+        const { frames, sources } = await sequenceReading(projectRoot, sequenceFiles(summary, seed, base, rows), analysisReader(analysisDir));
         return { ...base, frames, sources };
       };
       if (options.lock || options.check) {
