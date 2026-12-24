@@ -21,7 +21,7 @@ import { annotationNodes, classRefName, isInjectMarked, pointQualifier } from ".
 import { javalinSparkAccess } from "./routes/javalin-spark.js";
 import { callArguments, classLiteralArgTypes, expressionFact, koinQualifier, type ExprFact } from "./di-expressions.js";
 import { withCallNarrowing } from "./call-hooks.js";
-import { typeVariableArgs } from "./arg-kinds.js";
+import { variableArguments } from "./arg-kinds.js";
 import { boundParameters, boundedType, isStaticJavaMember, seesOuterTypeParameters, typeParameterBounds } from "./type-bounds.js";
 import { typeParameterNamesField } from "../shared/type-parameter-bounds.js";
 import { anonymousBaseOf, anonymousClassName, anonymousRefinesDeclared, isAnonymousClassCreation, mayHoldAnonymousClass } from "./java-anonymous.js";
@@ -780,7 +780,13 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     }
     if (elements?.handedOf) stateHanded(calls, elements.handedOf);
     const argumentOf = elements?.argumentOf;
-    if (argumentOf) splitRepeatedCalls(calls, (call) => JSON.stringify(call.argKinds?.map((k) => (k.startsWith("@") ? argumentOf(k.slice(1), call) ?? null : null))));
+    const variables = variableArguments(params, body, language, argumentOf, typeBounds);
+    const passed = (kind: string, call: CallInfo): unknown => {
+      if (!kind.startsWith("@")) return null;
+      const name = kind.slice(1);
+      return [argumentOf?.(name, call) ?? null, variables.nearer(name, call) ?? null];
+    };
+    splitRepeatedCalls(calls, (call) => JSON.stringify(call.argKinds?.map((k) => passed(k, call))));
     for (const call of calls) {
       const literals = chainClassLiterals(call.name);
       if (literals) call.chainArgTypes = literals;
@@ -802,7 +808,7 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
     }
     localTypes.push(...outerFieldLocals(node, language, params, localTypes, calls));
     if (language === "kotlin") calls.push(...kotlinInvokeCalls(node, params, localTypes, calls));
-    typeVariableArgs(calls, params, body, language, elements?.argumentOf, typeBounds);
+    variables.type(calls);
     const valueFlow = methodValueFlow(language, params, body, calls, this.classFlow, returnType, this.library, delegationNode && delegation ? { node: delegationNode, call: delegation } : null);
     const effects = jvmMemberEffects(node, body, language, params, localTypes.filter((l) => l.type).map((l) => l.name));
     const typeParams = typeParameterNamesField(node);

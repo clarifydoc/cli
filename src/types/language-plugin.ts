@@ -1425,6 +1425,14 @@ export interface CallExtractionHooks {
    */
   overloadTypeKey?(type: string): string;
   /**
+   * Whether a type, as written or as `argKindsOf` states it, is a primitive or the box of one; undefined for any other type.
+   * Stated by a language that looks for an overload taking every argument as it is, inherited ones included, before one that
+   * boxes or unboxes an argument (Java): `add(int)` of the superclass is called before the class's own `add(Number)`, and
+   * `put(Object)` before `put(int)` for an `Integer`. Its `argKindsOf` then states a box by its own name (`Integer`), which
+   * `overloadTypeKey` folds. With `strictArity`, so that a class's only method of the name is judged too. Unset: the language has no such order, and a box is its primitive everywhere.
+   */
+  valueForm?(type: string): "primitive" | "boxed" | undefined;
+  /**
    * What the operators of a library type hand the function passed to them, as written, one entry per argument: `Page<Club>`,
    * `List<Club>` → `["Club"]`, Java's `Map<String, Club>` → `["String", "Club"]`. Null for any other type. Read for a method reference's argument (`CallInfo.handed`) before `collectionElementOf`, which
    * states what a loop over the type gives.

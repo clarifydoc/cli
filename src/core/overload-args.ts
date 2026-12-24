@@ -276,6 +276,43 @@ function libraryNarrower(sub: string, sup: string, types: TypeHierarchy): boolea
   return !!types.libraryAncestors(sub)?.includes(sup);
 }
 
+/** A primitive, the box of one, or neither (undefined), in a language that tells them apart when it chooses (`calls.valueForm`). */
+export type ValueForm = "primitive" | "boxed" | undefined;
+
+/**
+ * How one argument is passed to one parameter where the language looks for an overload taking the arguments as they are
+ * before one that boxes or unboxes any (`calls.valueForm`).
+ */
+export interface Passing {
+  /** `boxing`: only by boxing or unboxing it, if at all; `strict`: as it is, if at all. */
+  by: "strict" | "boxing" | "unknown";
+  /** Whether the parameter takes it; undefined where that is not known. */
+  taken: boolean | undefined;
+  /** The parameter is declared with the argument's own type. */
+  exact?: true;
+}
+
+/**
+ * How an argument of `kind` and `form` is passed to a parameter of the key `param`, written with the form `declared`;
+ * `typeParameter`: the parameter is typed by a type parameter, the method's own (which takes any reference) or its class's.
+ */
+export function passingOf(kind: string, form: ValueForm, param: string | null, declared: ValueForm, types: TypeHierarchy, typeParameter?: "method" | "class"): Passing {
+  const unknown: Passing = { by: "unknown", taken: undefined };
+  if (kind === "?" || kind.startsWith("~") || kind.startsWith(CONSTANT_KIND) || isDeferredKind(kind)) return unknown;
+  const by = form === "primitive" && declared !== "primitive" || form === "boxed" && declared === "primitive" ? "boxing" : "strict";
+  if (typeParameter) return { by, taken: typeParameter === "method" && lambdaShape(kind) === null ? true : undefined };
+  const fit = argFit(kind, param, types);
+  if (param === null) return unknown;
+  // A box is boxed to nothing else, and a primitive only to its own box: neither widens past it (`Long` never takes an `int`).
+  if (fit === 0 || (form && declared === "boxed" && fit === 2)) return { by, taken: false };
+  if (fit === 3) return { by, taken: true, ...(by === "strict" && !lambdaShape(kind) ? { exact: true as const } : {}) };
+  // The top type takes whatever is known, a value the library types the language lists.
+  const value = kind === NUMERIC_KIND ? "int" : kind;
+  const sure = fit === 2 ? lambdaShape(kind) === null
+    : param === "object" || kind === "null" || (isValueKind(kind) && !!types.valueSupertypes?.(value)?.includes(param)) || (kind === NUMERIC_KIND && param === "double");
+  return { by, taken: sure ? true : undefined };
+}
+
 /** The key the argument at `a` is scored against: its parameter's, or the variadic tail's element (null: untyped). */
 function keyAt(o: OverloadParams, a: number): string | null {
   if (o.variadic && a >= (o.restFrom ?? o.types.length - 1)) return o.tail ?? null;

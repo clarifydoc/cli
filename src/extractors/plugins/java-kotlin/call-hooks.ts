@@ -11,7 +11,7 @@ import { javaLibraryAncestors, javaLibraryMemberResult, javaLibraryStaticResult 
 import { anonymousSubjectsOf } from "./java-anonymous.js";
 import { jvmNearerReceiver } from "./nearer-binding.js";
 import { jvmLibraryAncestors } from "../shared/jvm-library-ancestors.js";
-import { javaArgKinds, javaOverloadTypeKey, javaRefusesArgument, javaResultTypeHint, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
+import { javaArgKinds, javaOverloadTypeKey, javaRefusesArgument, javaResultTypeHint, javaValueForm, javaValueSupertypes, kotlinArgKinds, kotlinOverloadTypeKey, kotlinRefusesArgument } from "./arg-kinds.js";
 
 /**
  * Resolve the qualified call name for both JVM grammars.
@@ -255,6 +255,8 @@ export const javaCallHooks: CallExtractionHooks = {
   // What each argument is, so the linker tells overloads of one arity apart.
   argKindsOf: javaArgKinds,
   overloadTypeKey: javaOverloadTypeKey,
+  // Overloads are looked for without boxing first, among the inherited ones too.
+  valueForm: javaValueForm,
   handedArguments: javaHandedArguments,
   valueSupertypes: javaValueSupertypes,
   refusesArgument: javaRefusesArgument,
