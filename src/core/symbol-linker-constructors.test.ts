@@ -491,6 +491,33 @@ describe("a construction beside a part of the type (`ClassInfo.extension`)", () 
     expect(lines("Bay")).toEqual(["10 src/source/mod.rs@8"]);
   });
 
+  it("Rust: a call reaches the function of the type's name, where the caller may name it", async () => {
+    const analyses = await analyzeAll({
+      "src/lib.rs": "pub mod garage;\npub mod named;\npub mod wild;\n",
+      "src/garage.rs": [
+        "pub struct Wheel { pub size: u8 }",
+        "pub fn Wheel(size: u8) -> Wheel { Wheel { size } }",
+        "pub struct Brake { pub disc: u8 }",
+        "fn Brake(disc: u8) -> Brake { Brake { disc } }",
+        "pub struct Horn { pub volume: u8 }",
+        "pub fn tools() {",
+        "    fn Horn(volume: u8) -> u8 { volume }",
+        "}",
+        "pub fn fit() {",
+        "    let b = Brake(2);",
+        "    let h = Horn(3);",
+        "}",
+        "",
+      ].join("\n"),
+      "src/named.rs": "use crate::garage::Wheel;\npub fn fit() {\n    let w = Wheel(7);\n}\npub fn write() {\n    let w = Wheel { size: 7 };\n}\n",
+      "src/wild.rs": "use crate::garage::*;\npub enum Part { Brake(u8) }\nuse Part::*;\npub fn fit() {\n    let w = Wheel(7);\n    let b = Brake(8);\n}\n",
+    }, "rust");
+    expect(["Wheel", "Brake", "Horn"].map((n) => built(analyses, "src/garage.rs", n).filter((l) => /^1\d /.test(l)))).toEqual([[], ["10 src/garage.rs@4 calls EXTRACTED"], []]);
+    expect(built(analyses, "src/named.rs", "Wheel")).toEqual(["3 src/garage.rs@2 calls EXTRACTED", "6 src/garage.rs@1 instantiates EXTRACTED"]);
+    expect(built(analyses, "src/wild.rs", "Wheel")).toEqual(["5 src/garage.rs@2 calls INFERRED"]);
+    expect(built(analyses, "src/wild.rs", "Brake")).toEqual([]);
+  });
+
   it("Rust: of two `#[cfg]` twins a call builds the one with a tuple's fields", async () => {
     const analyses = await analyzeAll({
       "src/lib.rs": "pub mod source;\npub mod impls;\npub mod api;\n",

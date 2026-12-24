@@ -12292,7 +12292,7 @@ function resolveCallToDefinition(
       if (target?.property || target?.heldClosure) return null;
     }
     const open = link && offHiddenMember(ctx, analysis, sourceFile, call, ontoWrittenTwin(ctx, sourceFile, call, link));
-    const built = open && !reference ? onBuiltType(ctx, call, open) : open;
+    const built = open && !reference ? onBuiltType(ctx, analysis, sourceFile, call, open) : open;
     return built && offTypePart(ctx, analysis, sourceFile, call, built, reference);
   } finally {
     ctx.callAt = outer;
@@ -12420,17 +12420,21 @@ function settleTwin(ctx: LinkContext, file: string, line: number): void {
 
 /**
  * The link of a call that is no literal, off a type a call of its name never builds (`ClassInfo.callBuilds`): on the twin of
- * the name the file declares for another build (`#[cfg]`) where a call builds that one, else none. The name means something
- * else there, a variant an enum of that name's wildcard import brings (`use Found::*; Club(id)`).
+ * the name the file declares for another build (`#[cfg]`) where a call builds that one, else on the function of the name the
+ * file declares beside the type (`fn Club(id: u32) -> Club`) where the caller may name it, else none. The name means
+ * something else there, a variant an enum of that name's wildcard import brings (`use Found::*; Club(id)`).
  */
-function onBuiltType(ctx: LinkContext, call: CallInfo, link: SymbolLink): SymbolLink | null {
+function onBuiltType(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, call: CallInfo, link: SymbolLink): SymbolLink | null {
   if (call.construction === "literal") return link;
   const declared = classPartsNamed(ctx, link.targetFile).get(link.targetSymbol)?.filter((c) => !isTypePart(c)) ?? [];
   if (!declared.some((c) => c.line === link.targetLine && c.callBuilds === false)) return link;
-  const twin = declared.find((c) => c.callBuilds !== false);
-  if (!twin) return null;
   const { targetColumn: _, ...rest } = link;
-  return { ...rest, targetLine: twin.line };
+  const twin = declared.find((c) => c.callBuilds !== false);
+  if (twin) return { ...rest, targetLine: twin.line };
+  const target = ctx.analysisAt.get(link.targetFile)!;
+  const within = nestedScopesOf(ctx, target)?.byFunction;
+  const fn = functionsNamed(ctx, target).get(link.targetSymbol)?.filter((f) => !within?.get(f)?.parent && seesRestricted(ctx, analysis, { file: link.targetFile, def: f }, sourceFile)).at(-1);
+  return fn ? { ...rest, targetLine: fn.line, relation: "calls", strategy: "direct" } : null;
 }
 
 function settledTwinKey(sourceFile: string, sourceLine: number, targetFile: string, targetLine: number): string {
@@ -26788,7 +26792,7 @@ function importedItemNameIn(ctx: LinkContext, analysis: FileAnalysis, sourceFile
 }
 
 /** Whether the file may name the member at all: one its declaration keeps to a module (`SymbolDef.restrictedTo`) is seen from inside it only. */
-function seesRestricted(ctx: LinkContext, analysis: FileAnalysis, target: { file: string; def: SymbolDef }, sourceFile: string): boolean {
+function seesRestricted(ctx: LinkContext, analysis: FileAnalysis, target: { file: string; def: Pick<SymbolDef, "restrictedTo"> }, sourceFile: string): boolean {
   if (!target.def.restrictedTo || target.file === sourceFile || ctx.languageOf.get(target.file) !== analysis.language) return true;
   return manifestFor(analysis.language as Language)?.seesRestrictedMember?.(target.file, target.def.restrictedTo, sourceFile, importResolveContext(ctx)) ?? true;
 }
