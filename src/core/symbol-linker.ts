@@ -56,9 +56,9 @@ import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTyp
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
 import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
-import type { CallableMemberQuestion, CallableQuestions, FunctionTypeQuestion, HeldTarget, InvokeVerdict, SeedFact } from "./value-flow.js";
+import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, FunctionTypeQuestion, HeldTarget, InvokeVerdict, SeedFact } from "./value-flow.js";
 import { LineTwins } from "./line-twins.js";
-import { callSiteKey, hasValueFlowFacts, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
+import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageEcosystemsFor, packageKeyOf, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
 import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
@@ -353,7 +353,7 @@ export function buildSymbolLinks(
   const ctx: LinkContext = {
     filePathMap,
     analysisAt,
-    memos: { projectStatic: new Map(), inScopeBinding: new Map(), moduleStem: new Map(), pathScope: new Map(), typeFile: new Map(), importedFiles: new Map(), includeClosure: new Map(), callableMembers: new Map(), importPath: new Map() },
+    memos: { projectStatic: new Map(), inScopeBinding: new Map(), moduleStem: new Map(), pathScope: new Map(), typeFile: new Map(), importedFiles: new Map(), includeClosure: new Map(), callableOwners: new Map(), importPath: new Map() },
     typeAliases,
     arityTwins,
     collectionTypes: buildCollectionTypeIndex(analyses, filePathMap),
@@ -6789,7 +6789,7 @@ interface LinkMemos {
   aliasTargets?: Map<NamespaceAliasInfo, string>;
   /** Per file, the namespace-scope aliases of the other files its includes reach, by name (`aliasedQualifier`). */
   includedAliases?: Map<string, Map<string, Array<{ holder: FileAnalysis; alias: NamespaceAliasInfo }>>>;
-  callableMembers: Map<string, boolean>;
+  callableOwners: Map<string, ClassRef | null>;
   /** `importPath` per (importing file, source); the answer reads nothing the run changes. */
   importPath: Map<string, string | null>;
   /** `forwardedDefinition` of a lookup that starts at depth 0 with nothing seen, per (file, name); `definitionIn` is not cached. */
@@ -11255,32 +11255,32 @@ function callableQuestions(ctx: LinkContext): CallableQuestions {
     ctx.callableFieldNames = new Set();
     for (const a of ctx.analyses) for (const c of a.classes) for (const p of c.properties ?? []) if (p.callable) ctx.callableFieldNames.add(p.name);
   }
-  return { isFunctionType: functionTypeQuestion(ctx), isCallableMember: callableMemberQuestion(ctx), callableFieldNames: ctx.callableFieldNames };
+  return { isFunctionType: functionTypeQuestion(ctx), callableOwner: callableOwnerQuestion(ctx), callableFieldNames: ctx.callableFieldNames };
 }
 
 /**
  * The host question behind `fieldInvokes`: a call through a field another file's class may declare callable is answered
  * from the receiver as the linker types it (`receiverDeclaredType`; `this` is the class the scope is
  * written in) and the class `locateClass` finds from the caller's file — own import and sub-project first — then its
- * bases by the linker's own `parentClassOf`, three hops: a `PropertyInfo.callable` member of that class. A method
- * of the name, a data field, and a namesake class of another sub-project never answer yes.
+ * bases by the linker's own `parentClassOf`, three hops: the class whose `PropertyInfo.callable` member it is. A method
+ * of the name, a data field, and a namesake class of another sub-project are no answer.
  */
-function callableMemberQuestion(ctx: LinkContext): CallableMemberQuestion {
+function callableOwnerQuestion(ctx: LinkContext): CallableOwnerQuestion {
   // Per link run, not per closure: the invoke sites and the solver each build a question and ask the same ones.
-  const members = ctx.memos.callableMembers;
+  const owners = ctx.memos.callableOwners;
   return (q) => {
     const key = `${q.file}\0${q.symbol}\0${q.receiver}\0${q.member}`;
-    const known = members.get(key);
+    const known = owners.get(key);
     if (known !== undefined) return known;
-    const answer = callableMember(ctx, q);
-    members.set(key, answer);
+    const answer = callableOwner(ctx, q);
+    owners.set(key, answer);
     return answer;
   };
 }
 
-function callableMember(ctx: LinkContext, q: Parameters<CallableMemberQuestion>[0]): boolean {
+function callableOwner(ctx: LinkContext, q: Parameters<CallableOwnerQuestion>[0]): ClassRef | null {
   const analysis = ctx.analysisAt.get(q.file);
-  if (!analysis) return false;
+  if (!analysis) return null;
   const dot = q.symbol.indexOf(".");
   const written = q.receiver === "this"
     ? dot > 0 ? q.symbol.slice(0, dot) : findEnclosingCallable(ctx, analysis, q.symbol)?.enclosingClass
@@ -11289,12 +11289,12 @@ function callableMember(ctx: LinkContext, q: Parameters<CallableMemberQuestion>[
   let file = name ? locateClass(ctx, name, q.file, ctx.projectOf.get(q.file) ?? "root") : null;
   let cls = name;
   for (let hops = 0; file && cls && hops <= 3; hops++) {
-    if (ctx.classAt.get(memberKey(file, cls))?.properties.some((p) => p.name === q.member && p.callable)) return true;
+    if (ctx.classAt.get(memberKey(file, cls))?.properties.some((p) => p.name === q.member && p.callable)) return { file, name: cls };
     const parent = parentClassOf(ctx, cls, file);
     file = parent?.parentFile ?? null;
     cls = parent?.parentClass ?? null;
   }
-  return false;
+  return null;
 }
 
 /**
@@ -12631,6 +12631,18 @@ function passedCallsOf(ctx: LinkContext, analysis: FileAnalysis): ReadonlyMap<st
   return out;
 }
 
+/**
+ * Whether a link lands on the field a call is held to: a member of that name of the class itself, of a part another file
+ * gives it, or of a class that implements or extends it (a call on an interface reaches its one implementer).
+ */
+function landsOnField(ctx: LinkContext, { field, of }: FieldVerdict, link: SymbolLink): boolean {
+  const symbol = plainSymbol(link.targetSymbol);
+  if (!symbol.endsWith(`.${field}`)) return false;
+  const owner = symbol.slice(0, -field.length - 1);
+  if (owner !== of.name) return namesakeIsOfType(ctx, owner, of.name);
+  return link.targetFile === of.file || !!classPartsNamed(ctx, link.targetFile).get(owner)?.every(isTypePart);
+}
+
 /** Whether a link lands on a function written inside one of the declarations a call's name is bound to (`ValueFlowFact` invoke, `declared`). */
 function onDeclaration(spans: readonly DeclarationSpan[], link: SymbolLink): boolean {
   return spans.some((s) => spanHolds(s, { line: link.targetLine, column: link.targetColumn }));
@@ -12709,7 +12721,9 @@ function resolveCallAt(
   // A binding of a factory's result keeps its factory link: the function values its literal holds (`warmup.run`) are what
   // the factory runs, not what a call of the binding invokes.
   // The one function of the name its declarer hands on (`INFERRED`) is no scope's reading: a declaration elsewhere may hold it.
-  if (invoke && link && link.strategy !== "factory-via" && (link.targetFile !== sourceFile || (invoke !== "same-file" && link.confidence !== "INFERRED" && !onDeclaration(invoke, link)))) return null;
+  if (invoke && isFieldVerdict(invoke)) {
+    if (link && !landsOnField(ctx, invoke, link)) return null;
+  } else if (invoke && link && link.strategy !== "factory-via" && (link.targetFile !== sourceFile || (invoke !== "same-file" && link.confidence !== "INFERRED" && !onDeclaration(invoke, link)))) return null;
   // The name's own function or class, or the constructor of that class.
   if (link && call.declaredAt && link.targetFile === sourceFile && (link.targetSymbol === call.name || (link.strategy === "constructor" && link.targetSymbol.startsWith(`${call.name}.`)))) {
     link = pinnedToDeclaration(ctx, analysis, sourceSymbol, call, call.declaredAt, link, reference);

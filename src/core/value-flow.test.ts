@@ -508,6 +508,30 @@ describe("value-flow: a call on a module-level object's member (`held: \"module\
   });
 });
 
+describe("value-flow: a call on a typed receiver's field (`callableOwner`)", () => {
+  const prop = (name: string) => ({ name, type: "() => void", visibility: "public", isStatic: false, isReadonly: false, callable: true });
+  const holder = (path: string, name: string, to: string) => file(path, {
+    classes: [cls(name, 1, [fn("wire", 3, { valueFlow: [{ kind: "seed", to: { name: to, member: "onTap" }, fn: "save", line: 3 }] })], [prop("onTap")])],
+  });
+  const caller = file("src/match.ts", { functions: [fn("play", 5, { valueFlow: [{ kind: "invoke", cell: { name: "pitch", member: "onTap" }, call: "pitch.onTap", line: 6 }], calls: [call("pitch.onTap", 6)] })] });
+  const of = { file: "src/pitch.ts", name: "Pitch" };
+  const verdict = (analyses: FileAnalysis[], owner: typeof of | null = of) =>
+    valueFlowInvokeSites([caller, ...analyses], { isFunctionType: () => false, callableOwner: () => owner }).get(callSiteKey("src/match.ts", "play", 6, "pitch.onTap"));
+
+  it("is held to that field where other classes write their own of the name", () => {
+    expect(verdict([holder("src/ticket.ts", "Ticket", "this")])).toEqual({ field: "onTap", of });
+  });
+  it("skips the name tiers where the receiver's class, a namesake of it or an unknown one writes the field", () => {
+    const ticket = holder("src/ticket.ts", "Ticket", "this");
+    expect(verdict([ticket, holder("src/old/pitch.ts", "Pitch", "this")])).toBe("suppress");
+    expect(verdict([ticket, holder("src/board.ts", "Board", "slot")])).toBe("suppress");
+    expect(verdict([ticket], null)).toBe("suppress");
+  });
+  it("is left to them where nothing writes the field", () => {
+    expect(verdict([])).toBeUndefined();
+  });
+});
+
 describe("value-flow: later calls of one callee in a function (one call row, many argument sites)", () => {
   const names = Array.from({ length: 34 }, (_, n) => `listClubs${n}`);
   const clubs = file("src/api/clubs.ts", { functions: names.map((n, i) => fn(n, 1 + i * 10)), exports: exp(...names) });

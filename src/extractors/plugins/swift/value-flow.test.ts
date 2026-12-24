@@ -573,3 +573,65 @@ final class Referee {
     expect(links).toEqual(["Kickoff.begin: onStart -> Sources/Board.swift::openGates"]);
   });
 });
+
+describe("Swift calls of a property another type's closure is stored under the name of", () => {
+  const others = {
+    "Ticket.swift": `struct Ticket {
+    let onKick: (Int) -> Void = { n in Coach.log(n) }
+    let onFoul: (Int) -> Void = { n in Coach.log(n) }
+}
+func onKick(_ n: Int) {}
+`,
+    "Pitch.swift": `class Coach {
+    static func log(_ n: Int) {}
+}
+class Pitch {
+    var onKick: (Int) -> Void { return Coach.log }
+    let onFoul: (Int) -> Void
+    func onFoul(by player: String) { Coach.log(1) }
+    init(_ f: @escaping (Int) -> Void) { onFoul = f }
+}
+class Derby: Pitch {}
+`,
+    "Match.swift": `struct Match {
+    let pitch: Pitch
+    func play(p: Pitch) { p.onKick(3); pitch.onKick(4); p.onFoul(by: "Rossi") }
+    func late(d: Derby) { d.onKick(5) }
+}
+`,
+  };
+  const calls = async (files: Record<string, string>): Promise<string[]> => buildSymbolLinks(await analyzeAll(files))
+    .filter((l) => /\.(?:onKick|onFoul|drill)$/.test(l.callName))
+    .map((l) => `${l.sourceSymbol}: ${l.callName} -> ${l.targetSymbol}:${l.targetLine}`).sort();
+
+  it("reach the receiver's own member, whatever the other type's holds", async () => {
+    expect(await calls(others)).toEqual([
+      "Match.late: d.onKick -> Pitch.onKick:5",
+      "Match.play: p.onFoul -> Pitch.onFoul:7",
+      "Match.play: p.onKick -> Pitch.onKick:5",
+      "Match.play: pitch.onKick -> Pitch.onKick:5",
+    ]);
+  });
+
+  it("reach the one type that gives a protocol's requirement", async () => {
+    expect(await calls({
+      "Trainer.swift": `protocol Trainer { var drill: (Int) -> Void { get } }
+class Coach { static func log(_ n: Int) {} }
+struct Fitness: Trainer {
+    let drill: (Int) -> Void = { n in Coach.log(n) }
+}
+struct Bench {
+    func stay(t: Trainer) { t.drill(4) }
+}
+`,
+    })).toEqual(["Bench.stay: t.drill -> Fitness.drill:4"]);
+  });
+
+  it("run what the property holds where a statement stores into it from outside, or its own type does", async () => {
+    const held = ["Match.late: d.onKick -> Coach.log:2", "Match.play: p.onKick -> Coach.log:2"];
+    const wired = { ...others, "Wiring.swift": "func wire(p: Pitch) { p.onKick = { n in Coach.log(n) } }\n" };
+    expect((await calls(wired)).filter((l) => l.includes(".onKick "))).toEqual(held);
+    const own = { ...others, "Pitch.swift": others["Pitch.swift"].replace("{ return Coach.log }", "= { n in Coach.log(n) }") };
+    expect((await calls(own)).filter((l) => l.includes(".onKick "))).toEqual(held);
+  });
+});

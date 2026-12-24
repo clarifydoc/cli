@@ -31,7 +31,8 @@
  * Every invoke site links to each function its cell holds: relation `calls`, INFERRED for 1 to 4 targets,
  * AMBIGUOUS for 5 to 32, nothing above 32; never EXTRACTED, never production to test file, never a function
  * written in place to itself (real recursion keeps its link). Name tiers: a call with an `invoke` fact skips them
- * (`LinkContext.invokeSites`, `valueFlowInvokeSites`) when its cell is a parameter or a seed or copy writes it. A
+ * (`LinkContext.invokeSites`, `valueFlowInvokeSites`) when its cell is a parameter or a seed or copy writes it; one
+ * of a typed receiver's field only other classes write in themselves keeps a link to that field alone. A
  * name only a call's result writes (`const reload = debounce(load)`, `useCallback(…)`) keeps a link into its own
  * file only, and where the fact names the declaration (`declared`) only onto what is written there; a member nothing
  * writes (`this.model.apply()`) and a dotted path rooted at an imported name (`kit.Bench.label()`) keep ordinary resolution; `boundLocally` counts as an invoke of its cell; `CallInfo.via`
@@ -39,15 +40,15 @@
  *
  * `ifFnType`: an `invoke` (or a C `copy` of a parameter into a field) may carry a type name the file cannot
  * judge; `scopesOf` drops it unless the host says it runs a function (`ValueFlowHost.isFunctionType(file, type)`;
- * `isCallableMember({ file, symbol, receiver, member })` for `fieldInvokes`). The linker answers
+ * `callableOwner({ file, symbol, receiver, member })` for `fieldInvokes`). The linker answers
  * (`functionTypeQuestion`) from `FileAnalysis.functionTypeAliases` and the class index through the nearest scope
  * declaring the name: the file, its imports, the packages it imports by name, its sub-project, the sub-projects
  * it imports, those its build references (`SubProject.references`), or a shared include closure. An alias alone
  * is a function type, a class (alone or beside an alias) is not; names are never pooled across sub-projects. A
  * dropped invoke neither links nor keeps the name tiers off the call. `fieldInvokes` derives an `invoke` for
  * `x.m()` through a field a class declares callable (`PropertyInfo.callable`, names in
- * `CallableQuestions.callableFieldNames`) when no plugin invoke is stated at the line and `callableMemberQuestion`
- * says yes: the receiver typed by `receiverDeclaredType`, the class by `locateClass` from the caller's file, then
+ * `CallableQuestions.callableFieldNames`) when no plugin invoke is stated at the line and `callableOwnerQuestion`
+ * finds one: the receiver typed by `receiverDeclaredType`, the class by `locateClass` from the caller's file, then
  * its bases (`parentClassOf`, three hops).
  */
 import { BLOCK_ARG, type ClassInfo, type DeclarationSpan, type FileAnalysis, type FunctionInfo, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
@@ -77,22 +78,24 @@ const CONSTRUCTOR_NAMES = ["constructor", "__init__", "__construct", "init", "ne
 
 /**
  * The questions the linker answers for the solver. `FunctionTypeQuestion` (`ifFnType`): is a held value typed by
- * `type` — a name `file` cannot judge — a function type there? `CallableMemberQuestion`: from the scope (`file`,
- * `symbol`) that holds the call, is `member` of `receiver` (a local, a parameter or `this`) a callable field of its
- * class? Core asks it of the calls it already holds (`fieldInvokes`). The
+ * `type` — a name `file` cannot judge — a function type there? `CallableOwnerQuestion`: from the scope (`file`,
+ * `symbol`) that holds the call, which class — the one of `receiver` (a local, a parameter or `this`) or a base —
+ * declares `member` a callable field? Core asks it of the calls it already holds (`fieldInvokes`). The
  * linker answers through its own import resolution, receiver typing and class lookup, never a name pooled across
  * sub-projects.
  */
 export type FunctionTypeQuestion = (file: string, type: string) => boolean;
-export type CallableMemberQuestion = (query: { file: string; symbol: string; receiver: string; member: string }) => boolean;
+export type CallableOwnerQuestion = (query: { file: string; symbol: string; receiver: string; member: string }) => ClassRef | null;
+/** A class by the file that declares it. */
+export interface ClassRef { file: string; name: string }
 /** The host's answers to both questions; a missing one answers no. */
 export interface CallableQuestions {
   isFunctionType: FunctionTypeQuestion;
-  isCallableMember: CallableMemberQuestion;
+  callableOwner: CallableOwnerQuestion;
   /** The names some class declares a `PropertyInfo.callable` member under: only a call of one is ever asked. */
   callableFieldNames?: ReadonlySet<string>;
 }
-const NOTHING_CALLABLE: CallableQuestions = { isFunctionType: () => false, isCallableMember: () => false };
+const NOTHING_CALLABLE: CallableQuestions = { isFunctionType: () => false, callableOwner: () => null };
 
 /** A fact stating that a cell holds a named function. */
 export type SeedFact = Extract<ValueFlowFact, { kind: "seed" }>;
@@ -132,8 +135,8 @@ export interface ValueFlowHost {
   sharedModuleFiles?(file: string): readonly string[];
   /** Whether a type name an `ifFnType` invoke is held under is a function type in `file` (an alias of one, no class of the name nearer). */
   isFunctionType?: FunctionTypeQuestion;
-  /** Whether the member a call `x.m()` names is a field its receiver's class declares callable. */
-  isCallableMember?: CallableMemberQuestion;
+  /** The class that declares the member a call `x.m()` names a callable field, the receiver's own or a base. */
+  callableOwner?: CallableOwnerQuestion;
   /** The names some class declares a callable member under. */
   callableFieldNames?: ReadonlySet<string>;
   /** A test file, or a test double's. */
@@ -207,7 +210,7 @@ function fieldInvokes(facts: readonly ValueFlowFact[], fn: FunctionInfo | null, 
     const member = through;
     if (!names.has(member) || !/^\w+$/.test(receiver)) continue;
     if (out.some((f) => f.kind === "invoke" && f.call === c.name && f.line === c.line)) continue;
-    if (!ask.isCallableMember({ ...scope, receiver, member })) continue;
+    if (!ask.callableOwner({ ...scope, receiver, member })) continue;
     if (out === facts) out = [...facts];
     (out as ValueFlowFact[]).push({ kind: "invoke", cell: { name: receiver, member }, call: c.name, line: c.line });
   }
@@ -233,13 +236,24 @@ function* scopesOf(analysis: FileAnalysis, ask: CallableQuestions): Generator<Sc
   if (!setup && moduleFacts.length > 0) yield { file: analysis.filePath, symbol: "<setup>", analysis, fn: null, cls: null, facts: gated(moduleFacts, { file: analysis.filePath, symbol: "<setup>" }, ask) };
 }
 
-/** How far the name tiers may resolve one call site (`valueFlowInvokeSites`). */
-export type InvokeVerdict = "suppress" | "same-file" | readonly DeclarationSpan[];
+/** The field a call may run, in the class that declares it. */
+export interface FieldVerdict { field: string; of: ClassRef }
 
-/** Two facts of one site: `suppress` wins, a declaration bounds the call only where both name one (then either's), else the file does. */
+/** How far the name tiers may resolve one call site (`valueFlowInvokeSites`). */
+export type InvokeVerdict = "suppress" | "same-file" | FieldVerdict | readonly DeclarationSpan[];
+
+/** Whether a verdict holds the call to one field. */
+export function isFieldVerdict(v: InvokeVerdict): v is FieldVerdict {
+  return typeof v === "object" && "field" in v;
+}
+
+/** Two facts of one site: `suppress` wins, a field bounds the call only where both name the same, a declaration only where both name one (then either's), else the file does. */
 export function mergedVerdict(a: InvokeVerdict | undefined, b: InvokeVerdict | undefined): InvokeVerdict | undefined {
   if (a === undefined || b === undefined) return a ?? b;
   if (a === "suppress" || b === "suppress") return "suppress";
+  if (isFieldVerdict(a) || isFieldVerdict(b)) {
+    return isFieldVerdict(a) && isFieldVerdict(b) && a.field === b.field && a.of.file === b.of.file && a.of.name === b.of.name ? a : "suppress";
+  }
   return a === "same-file" || b === "same-file" ? "same-file" : [...a, ...b];
 }
 
@@ -249,12 +263,16 @@ export function mergedVerdict(a: InvokeVerdict | undefined, b: InvokeVerdict | u
  * cell is a parameter, or a seed or copy writes it); `same-file` — a plain name only a call's result writes, or
  * nothing (`const f = debounce(g)`, `useCallback(…)`: a value the facts do not follow), keeps a link into its own
  * file only, and where the plugin states the declaration the name is bound to, only onto what is written there (the spans). A member no seed or copy writes anywhere (`this.model.apply()` on an object field) is left to the name tiers entirely.
+ * A field only classes that declare it write, each in itself, says nothing of another class's: a call through a receiver
+ * whose class is known, no namesake of theirs, reaches that class's own member (`FieldVerdict`), never a namesake elsewhere.
  * A site is keyed by the function that holds it (`LineTwins.idOf`): what one `e` of a minified line states says nothing of another's calls.
  */
 export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: CallableQuestions = NOTHING_CALLABLE, twins = new LineTwins(analyses)): Map<string, InvokeVerdict> {
   const out = new Map<string, InvokeVerdict>();
   const say = (key: string, verdict: InvokeVerdict): void => void out.set(key, mergedVerdict(out.get(key), verdict)!);
-  const writtenMembers = new Set<string>();
+  // Per member written: the names of the classes that declare it and write it in themselves (`self.onTap = …`), or null
+  // once some writer's class is not known.
+  const memberWriters = new Map<string, Set<string> | null>();
   // Only a seed or a copy says what a cell holds; a call's result (`debounce(load)`) is a value the facts do not follow.
   const writes = (f: ValueFlowFact): ValueCell | null => (f.kind === "seed" || f.kind === "copy" ? f.to : null);
   // The (object, member) pairs written, for a call on a module-level object: `clubKeys.one()` is held only when some
@@ -264,7 +282,11 @@ export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: Cal
   for (const a of analyses) for (const s of scopesOf(a, ask)) for (const f of s.facts) {
     const to = writes(f);
     if (to?.member === undefined) continue;
-    writtenMembers.add(to.member);
+    const own = RECEIVER_NAMES.has(to.name) && s.cls?.properties.some((p) => p.name === to.member) ? s.cls.name : null;
+    const writers = memberWriters.get(to.member);
+    if (own === null) memberWriters.set(to.member, null);
+    else if (writers === undefined) memberWriters.set(to.member, new Set([own]));
+    else writers?.add(own);
     const pair = `${to.name}\0${to.member.split(".")[0]}`;
     const files = writtenPairs.get(pair);
     if (!files) writtenPairs.set(pair, [a.filePath]);
@@ -305,8 +327,14 @@ export function valueFlowInvokeSites(analyses: readonly FileAnalysis[], ask: Cal
         if (member !== undefined) {
           const dot = name.indexOf(".");
           if (dot > 0 && imported.has(name.slice(0, dot))) continue;
-          const written = f.held === "module" ? heldWritten(a, name, member) : writtenMembers.has(member);
-          if (written) say(key, "suppress");
+          if (f.held === "module") {
+            if (heldWritten(a, name, member)) say(key, "suppress");
+            continue;
+          }
+          const writers = memberWriters.get(member);
+          if (writers === undefined) continue;
+          const of = writers && ask.callableOwner({ file: s.file, symbol: s.symbol, receiver: RECEIVER_NAMES.has(name) ? "this" : name, member });
+          say(key, of && !writers.has(of.name) ? { field: member, of } : "suppress");
           continue;
         }
         // A nearer declaration is what the call runs, whatever the module's cell holds.
@@ -363,7 +391,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   const { analyses } = host;
   if (!hasValueFlowFacts(analyses)) return { links: [], again: false };
 
-  const ask: CallableQuestions = { isFunctionType: host.isFunctionType ?? NOTHING_CALLABLE.isFunctionType, isCallableMember: host.isCallableMember ?? NOTHING_CALLABLE.isCallableMember, callableFieldNames: host.callableFieldNames };
+  const ask: CallableQuestions = { isFunctionType: host.isFunctionType ?? NOTHING_CALLABLE.isFunctionType, callableOwner: host.callableOwner ?? NOTHING_CALLABLE.callableOwner, callableFieldNames: host.callableFieldNames };
   const scopes: Scope[] = [];
   let factCount = 0;
   for (const a of analyses) for (const s of scopesOf(a, ask)) { scopes.push(s); factCount += s.facts.length; }
