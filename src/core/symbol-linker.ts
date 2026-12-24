@@ -3642,12 +3642,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (r) readings.set(o, r);
     }
     if (readings.size === 0) return fits;
-    const alike = new Map<string, Overload[]>();
-    for (const [o, r] of readings) (alike.get(r.alike) ?? alike.set(r.alike, []).get(r.alike)!).push(o);
-    return [...readings.keys()].filter((o) => {
-      const own = readings.get(o)!;
-      return !alike.get(own.alike)!.some((x) => x !== o && bindsBetter(readings.get(x)!.places, own.places));
-    });
+    // Of thousands alike (members of one name in as many classes) few bind differently: each way is compared once.
+    const ways = new Map<string, Map<string, BoundValue[]>>();
+    const wayOf = (places: BoundValue[]): string => places.map((p) => `${p.value},${p.binding}`).join(";");
+    for (const r of readings.values()) (ways.get(r.alike) ?? ways.set(r.alike, new Map()).get(r.alike)!).set(wayOf(r.places), r.places);
+    const beaten = new Set([...ways].flatMap(([types, places]) => [...places].filter(([, own]) => [...places.values()].some((x) => bindsBetter(x, own))).map(([way]) => `${types}\0${way}`)));
+    return beaten.size === 0 ? [...readings.keys()] : [...readings].filter(([, r]) => !beaten.has(`${r.alike}\0${wayOf(r.places)}`)).map(([o]) => o);
   };
   /**
    * Whether a construction from one value of the class itself runs the copy the language gives every class
