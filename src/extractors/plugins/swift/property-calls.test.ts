@@ -262,11 +262,87 @@ final class Board {
 `,
     });
     const read = a!.classes[0]!.methods.map((m) => `${m.name}(${m.params.map((p) => p.name).join()})${m.heldClosure ? " held" : ""}${m.property ? " property" : ""}`);
-    expect(read).toEqual(["bar() property", "seats() held property", "onRest(player) held", "onLast(player) held", "onPick() held property", "onKick(Int) held", "squad(n)"]);
+    expect(read).toEqual(["bar() property", "seats() held property", "onRest(player) held", "onLast(player) held", "onPick() held property", "onKick(Int) held", "squad(n) property"]);
   });
 
   it("stay as read where a method of the name is declared on the line, which the call still reaches", async () => {
     const a = await analyze({ "Board.swift": "final class Board {\n    var crest: Int { crest(for: 1) }; func crest(for day: Int) -> Int { day }\n}\n" });
     expect(targets(a, "crest")).toEqual(["Board.crest@Board.swift:2"]);
+  });
+});
+
+describe("what a call gives where a closure and functions bear one name", () => {
+  const kinds = `class Theme { func show() {} }
+class Crest { func show() {} }
+class Strip {
+    func callAsFunction(_ size: Int) -> Theme { Theme() }
+}
+typealias Printer = (Int) -> Theme
+`;
+  const kit = (body: string, more = "") => analyze({
+    "Kinds.swift": kinds,
+    "Kit.swift": `class Kit {
+    let badge: (Int) -> Theme = { size in
+        return Theme()
+    }
+    let alias: Printer = { size in Theme() }
+    let strip: Strip = {
+        return Strip()
+    }()
+    let made: Theme = { (size: Int) -> Theme in
+        return Theme()
+    }(3)
+    static let paint: (Int) -> Theme = { size in
+        return Theme()
+    }
+    func badge(for size: Int) -> Crest { Crest() }
+    func badge(like size: Int) -> Theme { Theme() }
+    func alias(for size: Int) -> Crest { Crest() }
+    func strip(for size: Int) -> Crest { Crest() }
+    func made(for size: Int) -> Crest { Crest() }
+    static func paint(for size: Int) -> Crest { Crest() }
+    func use() {
+        ${body}
+    }
+}
+${more}`,
+  });
+  const shown = async (body: string, more?: string) =>
+    buildSymbolLinks(await kit(body, more)).filter((l) => /(^|\.)show$/.test(l.callName ?? "")).map((l) => l.targetSymbol);
+
+  it.each([
+    ["badge(for: 1).show()", ["Crest.show"]],
+    ["badge(like: 1).show()", ["Theme.show"]],
+    ["self.badge(for: 1).show()", ["Crest.show"]],
+    ["let kept = badge(for: 1)\n        kept.show()", ["Crest.show"]],
+    ["alias(for: 1).show()", ["Crest.show"]],
+    ["strip(for: 1).show()", ["Crest.show"]],
+    ["made(for: 1).show()", ["Crest.show"]],
+    ["made.show()", ["Theme.show"]],
+    ["Kit.paint(for: 1).show()", ["Crest.show"]],
+  ])("is what the function taking the labels gives: %s", async (body, expected) => {
+    expect(await shown(body)).toEqual(expected);
+  });
+
+  it.each([
+    "badge(1).show()",
+    "alias(1).show()",
+    "strip(1).show()",
+    "badge(against: 1).show()",
+    "badge(for: 1).show(); badge(2).show()",
+  ])("is no function's without its labels, nor where two calls of the line disagree: %s", async (body) => {
+    expect(await shown(body)).toEqual([]);
+  });
+
+  it("is the function's through a value of the type and in a subclass", async () => {
+    expect(await shown("", `class Desk {
+    let kit: Kit
+    init(kit: Kit) { self.kit = kit }
+    func use() { kit.badge(for: 1).show() }
+}
+class AwayKit: Kit {
+    func use2() { badge(for: 1).show() }
+}
+`)).toEqual(["Crest.show", "Crest.show"]);
   });
 });

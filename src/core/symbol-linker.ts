@@ -19616,7 +19616,7 @@ function bindingFilesIn(ctx: LinkContext, language: string, dir: string): readon
 function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): DeclaredType | null {
   if (!point.typeFile) return null;
   const hit = calledMember(ctx, point.typeName, point.typeFile, method);
-  const def = hit ? definitionOf(ctx, hit) : undefined;
+  const def = hit ? calledDef(ctx, hit, method) : undefined;
   const written = def?.declaredReturn ?? def?.returnType;
   return hit && written ? declaredResult(def!, written, hit.file) : null;
 }
@@ -19904,7 +19904,7 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
     // `club.Kit()`: the owner's nested class, called through a value of it (`nestedClassesAreMembers`).
     return nestedClassRead(ctx, point.typeName, point.typeFile, method, point.consumer) ?? frameworkSelfMember(ctx, point, method);
   }
-  const def = definitionOf(ctx, hit);
+  const def = calledDef(ctx, hit, method);
   if (unwrap) {
     // Only a declared wrapper the unwrapping call takes the value out of (`CompletableFuture<Club>` before `.join()`).
     const out = valueOutOf(ctx.languageOf.get(point.typeFile))?.at(instanceReturn(def) ?? "", unwrap);
@@ -25504,6 +25504,29 @@ function noCallReaches(ctx: LinkContext, member: { file: string; symbol: string 
 function calledMember(ctx: LinkContext, className: string, classFile: string, method: string, side?: "class"): { file: string; symbol: string; line: number } | null {
   const hit = findMethodInClass(ctx, className, classFile, method, undefined, side, side === "class");
   return hit && noCallReaches(ctx, hit) ? null : hit;
+}
+
+/**
+ * `definitionOf` for the chain step that calls `method`. A property holding a closure is called without labels, so where one
+ * bears the name of functions that give another type (`let kit = { … }` beside `func kit(for:)`), a step written with labels
+ * gives what the functions taking them do. Every call of the name on the chain's line, else in the caller, has to agree.
+ */
+function calledDef(ctx: LinkContext, hit: { file: string; symbol: string; line: number }, method: string): SymbolDef | undefined {
+  const def = definitionOf(ctx, hit);
+  const site = ctx.chainSite;
+  const language = ctx.languageOf.get(hit.file) as Language;
+  if (!def?.overloads || def.returnType !== undefined || !site || ctx.languageOf.get(site.file) !== language || manifestFor(language)?.bindingLabels !== true) return def;
+  const group = overloadsDeclared(ctx, hit);
+  const functions = group.filter((m) => !m.property && !m.heldClosure);
+  if (functions.length === group.length) return def;
+  const written = findEnclosingCallable(ctx, ctx.analysisAt.get(site.file)!, site.symbol)?.calls.filter((c) => c.name.slice(c.name.lastIndexOf(".") + 1) === method) ?? [];
+  const onLine = callsOnChainLine(ctx, site.file, site.symbol, written);
+  let given: SymbolDef | undefined;
+  for (const call of onLine.length > 0 ? onLine : written) {
+    if (!call.argLabels?.some((label) => label)) return def;
+    for (const fn of overloadsFitting(functions, { ...callFit(call), ...boundCall(call) })) given = functionDef(ctx.analysisAt.get(hit.file)!, fn, given);
+  }
+  return given ? { ...given, name: def.name, ...(def.classLevel ? { classLevel: true as const } : {}) } : def;
 }
 
 /**

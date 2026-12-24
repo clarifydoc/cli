@@ -238,8 +238,10 @@ function markProperties(lines: readonly string[], fns: readonly FunctionInfo[]):
     if (fn.name === "init" || !declaresProperty(line, fn.name)) continue;
     const declared = declarationOf(line, fn.name)!;
     const closure = declared.own.length === 1 ? closureValue(lines, fn, declared.end) : null;
-    if (fn.params.length === 0) fn.property = true;
-    if (closure?.runs ? fn.params.length > 0 && swiftFunctionType(fn.returnType ?? "") : closure || fn.params.length > 0) fn.heldClosure = true;
+    const holdsFunction = closure?.runs ? fn.params.length > 0 && swiftFunctionType(fn.returnType ?? "") : !!closure || fn.params.length > 0;
+    // The parameters of a closure run where it is written are its body's alone.
+    if (fn.params.length === 0 || !holdsFunction) fn.property = true;
+    if (holdsFunction) fn.heldClosure = true;
   }
 }
 
