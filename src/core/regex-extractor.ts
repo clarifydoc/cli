@@ -67,7 +67,7 @@ export function extractWithRegex(
   analysis.dataSources = spec.extractDataSources?.(lines, analysis.classes) ?? [];
 
   if (spec.postProcessFunctions) {
-    analysis.functions = spec.postProcessFunctions(lines, analysis.functions, filePath);
+    analysis.functions = spec.postProcessFunctions(lines, analysis.functions, filePath, parsed);
   }
   if (spec.postProcessClasses) {
     analysis.classes = spec.postProcessClasses(lines, analysis.classes, filePath, parsed);

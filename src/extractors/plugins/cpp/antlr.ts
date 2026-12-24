@@ -1,6 +1,6 @@
 import { Token, TerminalNode, type ParserRuleContext, type ParseTree } from "antlr4ng";
 import type { ValueBinding } from "../../../types/analysis.js";
-import type { BuildMacros, NearerReceiver, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
+import type { BuildMacros, NearerReceiver, ParsedClassHead, ParsedFunctionSpan, ParsedStructure } from "../../../types/language-plugin.js";
 import { CPP14Lexer } from "../../../parsers/antlr/cpp/CPP14Lexer.js";
 import {
   AliasDeclarationContext,
@@ -291,16 +291,18 @@ function read(text: string, also?: string): ParsedStructure {
   );
   if (!tree) return { functions: [], topLevelCalls: [], syntaxErrors: errors };
   const bindings = new Map<PatternCallName[], LocalBinding[]>();
-  const found = walk(tree, stream, text, isType, bindings);
+  const classHeads: ParsedClassHead[] = [];
+  const found = walk(tree, stream, text, isType, bindings, classHeads);
   defineCalls(stream, CPP_TOKENS, found);
   if (also) leftOutCalls(also, CPP_TOKENS, found);
   for (const f of found) markLocalCalls(f.calls, bindings.get(f.calls) ?? []);
   const functions = found.map(({ span, calls }) => ({ ...span, calls: recordPatternCalls(calls, (c) => c.receiverType !== undefined) }));
   functions.sort((a, b) => a.line - b.line);
-  return { functions, topLevelCalls: [], syntaxErrors: errors };
+  return { functions, topLevelCalls: [], ...(classHeads.length > 0 ? { classHeads } : {}), syntaxErrors: errors };
 }
 
-function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (name: string) => boolean, bindings: Map<PatternCallName[], LocalBinding[]>): Found[] {
+function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (name: string) => boolean, bindings: Map<PatternCallName[], LocalBinding[]>, classHeads: ParsedClassHead[]): Found[] {
+  const headOf = new Map<ClassSpecifierContext, ParsedClassHead>();
   const hasSlot = text.includes("SLOT");
   // Per function: the parameters and locals declared as a class-typed value (not a pointer, an array or a primitive).
   const objects = new Map<PatternCallName[], Map<string, string>>();
@@ -324,6 +326,11 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
     if (node instanceof TerminalNode) continue;
     const ctx = node as ParserRuleContext;
     let into = calls;
+    if (ctx instanceof ClassSpecifierContext) {
+      const head = classHeadOf(ctx);
+      headOf.set(ctx, head);
+      classHeads.push(head);
+    }
     if (ctx instanceof FunctionDefinitionContext) {
       // `Club() = default;` defines nothing the file states.
       if (ctx.functionBody().Assign()) continue;
@@ -336,6 +343,8 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         if (owner) found[found.length - 1]!.span.owner = owner;
         const binding = objectBindingOf(ctx, !!owner);
         if (binding) found[found.length - 1]!.span.objectBinding = binding;
+        classHeadAround(ctx, headOf)?.members.push({ name: name.text, line: name.line });
+        if (opensOwner(ctx, name.text, owner)) found[found.length - 1]!.span.openOwner = true;
         if (!name.text.startsWith("operator") && writesExplicit(ctx, stream)) found[found.length - 1]!.span.noConversion = true;
         if (owner) scopeOf(into).object = binding?.endsWith("readonly") ? "c" : "m";
         const bound = templateTypes(ctx);
@@ -350,6 +359,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
     } else if (ctx instanceof MacroFunctionDefinitionContext) {
       const head = (ctx.children[0] as TerminalNode).symbol;
       into = own({ text: head.text ?? "", line: head.line }, ctx, head.line);
+      found[found.length - 1]!.span.openOwner = true;
       if (runsInFixture(head.text ?? "")) Object.assign(scopeOf(into), { fixture: /^\((\w+),/.exec(ctx.macroArguments().getText())?.[1], object: "m" });
       // The macro's arguments name the test, they call nothing: only its body is read.
       stack.push({ node: ctx.compoundStatement(), owner: into });
@@ -956,6 +966,23 @@ function enclosingClass(def: FunctionDefinitionContext): string | null {
   return null;
 }
 
+/** A class's head as the parse reads it (`ParsedClassHead`): its name without template arguments, its named bases by their last name. */
+function classHeadOf(ctx: ClassSpecifierContext): ParsedClassHead {
+  const head = ctx.classHead();
+  const name = head.classHeadName()?.className().getText().split("<", 1)[0];
+  const bases = (head.baseClause()?.baseSpecifierList().baseSpecifier() ?? []).flatMap((b) => {
+    const base = b.baseTypeSpecifier()?.classOrDeclType().className()?.getText().split("<", 1)[0];
+    return base ? [base] : [];
+  });
+  return { ...(name ? { name } : {}), line: ctx.start!.line, bodyLine: ctx.LeftBrace().symbol.line, bases, members: [] };
+}
+
+/** The head of the innermost class whose braces hold a definition, among those the walk has passed. */
+function classHeadAround(def: ParserRuleContext, heads: ReadonlyMap<ClassSpecifierContext, ParsedClassHead>): ParsedClassHead | undefined {
+  for (let up = def.parent; up; up = up.parent) if (up instanceof ClassSpecifierContext) return heads.get(up);
+  return undefined;
+}
+
 /**
  * Every class's data members, by class name then field name: a member declaration with a declarator that is no function.
  *
@@ -1216,6 +1243,16 @@ function declaredIdentifier(declarator: DeclaratorContext): Token | null {
   return null;
 }
 
+/**
+ * Whether a definition leaves open what it is a member of (`FunctionInfo.openOwner`): its name is written through a path
+ * (`void Garage::park() {`, which the class pass gives its class), or no type stands before a name that is no
+ * constructor's, destructor's or operator's, so a macro call heads it (`KICKOFF(first) { … }`).
+ */
+function opensOwner(ctx: FunctionDefinitionContext, name: string, owner: string | null | undefined): boolean {
+  if (/::[~\w]+(?:<[^()]*>)?$|::operator\b/.test(ctx.declarator().getText().split("(", 1)[0]!)) return true;
+  return ctx.parent?.start?.tokenIndex === ctx.start?.tokenIndex && !/^(?:~|operator\b)/.test(name) && owner?.split(/::|\./).pop() !== name;
+}
+
 /** What a declarator declares: its name and, for an explicit specialization, its template arguments and the path its name is written through. */
 interface DeclaredName {
   text: string;
@@ -1376,7 +1413,8 @@ function postfixCalls(outer: PostfixExpressionContext, calls: PatternCallName[],
       }
       // `cast<Pick>(&e)->type.opt_kind(`, `rows[0].league.relegate(`: named by its last two names, whose first is a member of
       // what no name spells, never the caller's local or parameter of that name (`CallInfo.receiverCut`).
-      if (named && byPattern === undefined && !typed && cutPathName(named.name, steps)) named = { ...named, receiverCut: true };
+      // `rows[0]->relegate(`, `(*it)->relegate(`, `pick(row)->relegate(`: the member's name alone, its object unnamed.
+      if (named && byPattern === undefined && !typed && (cutPathName(named.name, steps) || (accesses > 0 && !named.receiverType && !named.name.includes(".")))) named = { ...named, receiverCut: true };
       // `std::next(it)` / `std::prev(it)`: the iterator the standard function steps (a project function of that name is not it).
       const advance = scope && /^(?:::)?std::(?:next|prev)$/.test(first.getText())
         ? /^[A-Za-z_]\w*$/.exec(link.expressionList()?.initializerList().initializerClause()[0]?.getText() ?? "")?.[0] : undefined;

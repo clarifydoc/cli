@@ -2697,7 +2697,9 @@ export interface LanguagePluginManifest {
    * The call extractor reads some member calls without their receiver (C++
    * `coach->drill()` is `drill`), so a bare call the caller's class and its
    * bases do not answer — or any call from a free function — may still be
-   * another class's method: a same-file one is kept, as a guess (INFERRED).
+   * another class's method: a same-file one is kept, as a guess (INFERRED),
+   * unless the parse read the whole file and either no such member takes the
+   * call's argument count, or the caller and every base of its class are known.
    * Unset, such a call never reaches another class's member — `load()` in
    * Java is the caller's own, or an enclosing class's.
    */
@@ -3150,6 +3152,8 @@ export interface ParsedFunctionSpan {
   objectBinding?: ValueBinding;
   /** A constructor no conversion runs (`FunctionInfo.noConversion`). */
   noConversion?: true;
+  /** What it is a member of is left open (`FunctionInfo.openOwner`). */
+  openOwner?: true;
   /** The class whose body declares it, by name: a member the class pass could not read is still adopted by it, even on the class's own line. */
   owner?: string;
   calls: CallInfo[];
@@ -3157,6 +3161,19 @@ export interface ParsedFunctionSpan {
   testCase?: import("./analysis.js").FunctionInfo["testCase"];
   /** The function-value steps its body states (`FunctionInfo.valueFlow`). */
   valueFlow?: ValueFlowFact[];
+}
+
+/** The head of a class whose braces a parser front end read, for a class pass that reads heads by pattern to be checked against. */
+export interface ParsedClassHead {
+  /** Its simple name; absent on a class without one. */
+  name?: string;
+  /** 1-based lines the head starts on and its `{` stands on. */
+  line: number;
+  bodyLine: number;
+  /** The simple names of the bases written as names. */
+  bases: string[];
+  /** The functions its braces hold directly, as `ParsedStructure.functions` names them. */
+  members: Array<{ name: string; line: number }>;
 }
 
 /** What a parser front end reads from one file. */
@@ -3169,6 +3186,8 @@ export interface ParsedStructure {
   moduleBodyCalls?: CallInfo[];
   /** The function-value steps the file's own statements state (`FileAnalysis.moduleValueFlow`). */
   moduleValueFlow?: ValueFlowFact[];
+  /** The classes the file declares, for the plugin's post-processing to compare with what its class pass read. */
+  classHeads?: ParsedClassHead[];
   /** The names the file declares as function types (`FileAnalysis.functionTypeAliases`). */
   functionTypeAliases?: string[];
   /** The names the file declares as a tuple or as nothing (`FileAnalysis.tupleTypeAliases`). */

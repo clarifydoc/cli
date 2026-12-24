@@ -1,4 +1,5 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
+import type { ParsedClassHead } from "../../../types/language-plugin.js";
 import {
   blankStringLiterals,
   extractClassesWithSpec,
@@ -114,7 +115,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     cls.implements = bases.implements;
     if (bases.written.size > 0) baseTexts.set(cls, bases.written);
     if (bases.paths) cls.basePaths = bases.paths;
-    if (bases.memberType || [bases.extends, ...bases.implements].some((b) => !!b && templateAliases.has(b))) cls.opaqueBase = true;
+    if (bases.opaque || [bases.extends, ...bases.implements].some((b) => !!b && templateAliases.has(b))) cls.opaqueBase = true;
   }
   markDependentBases(lines, classes, baseTexts);
   const declared = new Map<string, ClassInfo>();
@@ -153,6 +154,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     const isClass = own !== undefined || fn.name === last || fn.name === `~${last}` ||
       (/^[A-Z]/.test(last) && !namespaces.has(last)) || (!namespaces.has(last) && constructed.has(`${nsAt[fn.line - 1] ?? ""}\0${path}`));
     if (!isClass) {
+      if (namespaces.has(last)) delete fn.openOwner;
       // `std::string league::util::to_hex(int x) {`: a free function of that namespace.
       if (path.split("::").every((seg) => /^[a-z_]/.test(seg) && !declared.has(seg))) {
         // Template arguments may name a specialization (`box<int>::put`), whose body is none of the class's other instances.
@@ -169,6 +171,7 @@ export function extractCppClasses(sourceLines: string[], fns: FunctionInfo[], sp
     if (own && fn.line > own.line && fn.line <= own.endLine) continue;
     const target = own ?? stubs.get(`${namespace ?? ""}\0${owner}`) ?? newStub(owner, namespace, fn, stubs);
     target.methods.push(fn);
+    delete fn.openOwner;
     // A stub spans its definitions — unless a free function sits between them (`static void Release(…)`
     // among `Table::` bodies): a span over it would make it one of the class's methods.
     if (target !== own && !fns.some((g) => g.line > target.endLine && g.line < fn.line && !outOfLineOwner(lines[g.line - 1] ?? "", g.name))) {
@@ -926,10 +929,10 @@ function constructorOwner(line: string, fn: FunctionInfo): string | null {
  * Every base of a class head, read from its header line and the lines a wrapped head continues over, up to the
  * `{` (never into the body): `class Sedan : public Chassis, protected virtual Tyre<int>, Plugin {`. Access keywords,
  * `virtual` and template arguments are dropped, a base that is the class template's own parameter (`template <class T>
- * class Crtp : public T`) names no class. The first is `extends`; the others are `implements`, as a Python class's
+ * class Crtp : public T`) names no class (`opaque`). The first is `extends`; the others are `implements`, as a Python class's
  * bases are. A protoc server base keeps its qualifier in `implements` — it names the service.
  */
-export function cppBases(lines: readonly string[], index: number): { extends: string | null; implements: string[]; /** Per base name, its text where it writes template arguments. */ written: Map<string, string>; /** `ClassInfo.basePaths`. */ paths?: Record<string, string>; memberType?: true } {
+export function cppBases(lines: readonly string[], index: number): { extends: string | null; implements: string[]; /** Per base name, its text where it writes template arguments. */ written: Map<string, string>; /** `ClassInfo.basePaths`. */ paths?: Record<string, string>; opaque?: true } {
   let text = (lines[index] ?? "").replace(/\/\/.*$/, "");
   for (let k = 1; k < 8 && !/[{;]/.test(text) && index + k < lines.length; k++) text += " " + lines[index + k]!.replace(/\/\/.*$/, "");
   const end = text.search(/[{;]/);
@@ -969,14 +972,18 @@ export function cppBases(lines: readonly string[], index: number): { extends: st
   const bases: string[] = [];
   const services: string[] = [];
   const paths = new Map<string, string>();
-  let memberType = false;
+  let opaque = false;
   for (const part of parts) {
     let p = part.replace(/\b(?:public|private|protected|virtual)\b/g, " ").replace(/\.\.\./g, " ").trim();
     // `Instantiate<T>::type`: a member type of a template instantiation, which no class of the name stands for.
-    if (/>\s*::\s*(?:template\s+)?\w+$/.test(p)) memberType = true;
+    if (/>\s*::\s*(?:template\s+)?\w+$/.test(p)) opaque = true;
     p = stripAngleGroups(p);
     const name = /^(?:::)?((?:\w+\s*::\s*)*\w+)\s*$/.exec(p)?.[1]?.replace(/\s+/g, "");
-    if (!name || templateParams.has(name)) continue;
+    // The template's own parameter, `decltype(…)`, a macro call: members no class of the project states.
+    if (!name || templateParams.has(name)) {
+      if (p) opaque = true;
+      continue;
+    }
     const leaf = name.replace(/.*::/, "");
     // One name written two ways (`: home::Kit, away::Kit`) is neither path's.
     paths.set(leaf, bases.includes(leaf) && paths.get(leaf) !== name ? "" : name);
@@ -986,7 +993,7 @@ export function cppBases(lines: readonly string[], index: number): { extends: st
   }
   const rest = bases.slice(1).filter((b) => b !== bases[0]);
   const qualified = [...paths].filter(([, path]) => path.includes("::"));
-  return { extends: bases[0] ?? null, implements: [...new Set([...services, ...rest])], written, ...(qualified.length > 0 ? { paths: Object.fromEntries(qualified) } : {}), ...(memberType ? { memberType: true as const } : {}) };
+  return { extends: bases[0] ?? null, implements: [...new Set([...services, ...rest])], written, ...(qualified.length > 0 ? { paths: Object.fromEntries(qualified) } : {}), ...(opaque ? { opaque: true as const } : {}) };
 }
 
 /** The name a template parameter's declaration ends in, whatever its kind (`class T`, `Kind... K`, `int* P`); none where it states only a type. */
@@ -1025,6 +1032,39 @@ function headBindsClass(lines: readonly string[], head: TemplateHead, cls: Class
   const text = [head.rest, ...lines.slice(head.endLine, cls.line)].map((l) => l.replace(/\/\/.*$/, "")).join(" ");
   const at = text.search(new RegExp(String.raw`(?<!\w)${escapeRegex(cls.name.split("::").pop()!)}(?!\w)`));
   return at >= 0 && !/[;{}]/.test(text.slice(0, at));
+}
+
+/**
+ * Holds the class pass to what the parse read of the file's class heads: a base this pass did not see (`class Car
+ * /* a; b *\/ : public Lorry`) makes the class's bases open (`ClassInfo.opaqueBase`), and a method this pass gave to another
+ * class than the one whose braces hold it (`struct Outer { struct Leaf : Lorry { int go(); }; };` on one line) or to a
+ * class it did not read has an open owner (`FunctionInfo.openOwner`).
+ */
+export function checkClassHeads(classes: readonly ClassInfo[], heads: readonly ParsedClassHead[]): void {
+  const leaf = (name: string): string => name.split("::").pop()!;
+  const named = new Map<string, ClassInfo[]>();
+  const holders = new Map<string, Array<{ cls: ClassInfo; fn: FunctionInfo }>>();
+  const add = <T>(map: Map<string, T[]>, key: string, value: T): void => void (map.get(key)?.push(value) ?? map.set(key, [value]));
+  for (const cls of classes) {
+    if (!cls.extension) add(named, leaf(cls.name), cls);
+    for (const fn of cls.methods) add(holders, `${fn.line}\0${fn.name}`, { cls, fn });
+  }
+  for (const head of heads) {
+    const read = named.get(head.name ?? "")?.find((c) => c.line >= head.line && c.line <= head.bodyLine);
+    if (read) {
+      const bases = new Set([read.extends, ...read.implements].map((b) => (b ? leaf(b) : "")));
+      if (head.bases.some((b) => !bases.has(b))) read.opaqueBase = true;
+    }
+    for (const m of head.members) {
+      for (const { cls, fn } of holders.get(`${m.line}\0${m.name}`) ?? []) if (cls !== read) fn.openOwner = true;
+    }
+  }
+}
+
+/** `FunctionInfo.openOwner` for the functions no class took although the braces of one hold them (a class without a name, a `union`). */
+export function openUnclaimedMembers(fns: readonly FunctionInfo[], heads: readonly ParsedClassHead[]): void {
+  const members = new Set(heads.flatMap((h) => h.members.map((m) => `${m.line}\0${m.name}`)));
+  if (members.size > 0) for (const fn of fns) if (members.has(`${fn.line}\0${fn.name}`)) fn.openOwner = true;
 }
 
 /** A `using Name =` statement, the name captured. */

@@ -1,6 +1,9 @@
 import { CPP_CODE } from "../shared/c-family-code.js";
-import type { CallArguments } from "../shared/regex-base.js";
+import type { FunctionInfo } from "../../../types/analysis.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
+import { blankStringLiterals, type CallArguments } from "../shared/regex-base.js";
 import { literalKind } from "./arg-kinds.js";
+import { escapeRegex, stripAngleGroups } from "../shared/path-utils.js";
 
 /** How far past its `(` a call's list is read, and how far past its `<` a template argument list: a longer one says nothing. */
 const LIST_SPAN = 4000;
@@ -123,4 +126,122 @@ export function countedArguments(lines: readonly string[], row: number, from: nu
     }
   }
   return null;
+}
+
+/** `#define PAIR 1, 2`, `#define PAIR(x) x, 2`: a macro, the parenthesis of a function-like one, and its body on the line. */
+const MACRO = /^\s*#\s*define\s+([A-Za-z_]\w*)(?:(\()[^()\n]*\)|(?=\s|$))([^\n]*)$/;
+
+/** The macros a file defines: every name, and the ones whose body holds a comma, so that one written argument passes several. */
+interface FileMacros {
+  names: ReadonlySet<string>;
+  /** Object-like, as an argument kind names one (`@PAIR`). */
+  several: ReadonlySet<string>;
+  /** Function-like: `PAIR(`, however the parenthesis is spaced. */
+  calls: RegExp | null;
+}
+
+function fileMacros(lines: readonly string[]): FileMacros {
+  const names = new Set<string>();
+  const several = new Set<string>();
+  const calls = new Set<string>();
+  for (const line of lines) {
+    const m = line.includes("define") ? MACRO.exec(line) : null;
+    if (!m) continue;
+    names.add(m[1]!);
+    if (splitTopLevel(blankStringLiterals(m[3]!, ["//", "/*"])).length < 2) continue;
+    if (m[2]) calls.add(m[1]!);
+    else several.add(`@${m[1]}`);
+  }
+  return { names, several, calls: calls.size > 0 ? new RegExp(String.raw`(?<!\w)(?:${[...calls].join("|")})\s*\(`, "g") : null };
+}
+
+/** The name and line of the call whose argument list holds the place, read backwards from it: `drag` of `drag(PAIR(1))`. */
+function callAround(code: readonly string[], row: number, col: number): { name: string; line: number } | null {
+  let depth = 0;
+  for (let n = 0; n < LIST_SPAN && row >= 0; n++) {
+    if (--col < 0) {
+      if (--row < 0) return null;
+      col = code[row]!.length;
+      continue;
+    }
+    const ch = code[row]![col]!;
+    if (ch === ")" || ch === "]" || ch === "}") depth++;
+    else if (ch === ";") return null;
+    else if ((ch === "(" || ch === "[" || ch === "{") && --depth < 0) {
+      const name = /(\w+)\s*$/.exec(code[row]!.slice(Math.max(0, col - ANGLE_SPAN), col))?.[1];
+      return ch === "(" && name ? { name, line: row + 1 } : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Marks what a file's macros leave uncounted: a call passing, as one argument, a macro of the file whose body holds a comma
+ * (`tow(PAIR)`, `tow(PAIR(1))` pass two; `CallInfo.argCountApproximate`), and a function whose parameters are not the ones read
+ * (`FunctionInfo.paramsApproximate`, {@link paramsUncounted}).
+ */
+export function markMacroCounts(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  if (fns.length === 0) return;
+  const macros = fileMacros(lines);
+  const code = CPP_CODE.codeLines(lines);
+  const around = new Set<string>();
+  if (macros.calls) {
+    for (const [row, line] of code.entries()) {
+      if (/^\s*#/.test(line)) continue;
+      for (const m of line.matchAll(macros.calls)) {
+        const call = callAround(code, row, m.index);
+        if (call) around.add(`${call.line}\0${call.name}`);
+      }
+    }
+  }
+  for (const fn of fns) {
+    if (paramsUncounted(code, fn, macros.names)) fn.paramsApproximate = true;
+    if (macros.several.size === 0 && around.size === 0) continue;
+    for (const c of fn.calls) {
+      if (c.argKinds?.some((k) => macros.several.has(k)) || (around.size > 0 && around.has(`${c.line}\0${c.name.split(/[.:]/).pop()}`))) c.argCountApproximate = true;
+    }
+  }
+}
+
+/** A word a header's macro is likely to be: capitals throughout, two letters at least (`MOCK_ARGS`, not a template's `T`). */
+const CAPITALS = /^[A-Z][A-Z0-9_]+$/;
+const LONE_WORD = /^\w+$/;
+/** Words before a parameter's type, and the types that are words of the language: what follows one of them is no macro after the parameter's name. */
+const TYPE_QUALIFIER = /^(?:const|volatile|struct|class|enum|union|typename|register)$/;
+const TYPE_WORD = /^(?:unsigned|signed|long|short|int|char|float|double|bool|auto)$/;
+
+/**
+ * Whether the parameter list of `fn` is not what its parameters state: a preprocessor line inside it, a parameter that is a
+ * macro alone (`load(ARGS)`), a macro after a parameter's name (`int line OPT(0)`, which may be a default), or another number of
+ * pieces than the parameters read. A list the name does not open on its line says nothing.
+ */
+function paramsUncounted(code: readonly string[], fn: FunctionInfo, macros: ReadonlySet<string>): boolean {
+  let row = fn.line - 1;
+  const head = code[row] ?? "";
+  const at = new RegExp(String.raw`(?<!\w)${escapeRegex(fn.name)}\s*(?:<[^()]*>\s*)?\(`).exec(head);
+  if (!at) return false;
+  let col = at.index + at[0].length;
+  const text = readerOf(code);
+  let depth = 0;
+  let list = "";
+  for (let n = 0; ; n++, [row, col] = text.next(row, col)) {
+    const ch = text.at(row, col);
+    if (ch === "" || n >= LIST_SPAN) return false;
+    if (ch === "\n" && /^\s*#/.test(code[row + 1] ?? "")) return true;
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if ((ch === ")" || ch === "]" || ch === "}") && --depth < 0) break;
+    list += ch;
+  }
+  const pieces = splitTopLevel(list, { brackets: "()[]{}<>" }).map((p) => p.trim()).filter((p) => p !== "");
+  for (const piece of pieces) {
+    if (LONE_WORD.test(piece) ? macros.has(piece) || CAPITALS.test(piece) : macroAfterName(piece)) return true;
+  }
+  const counted = pieces.filter((p) => p !== "void" && p !== "...").length;
+  return counted !== fn.params.filter((p) => !p.isReceiver && p.name !== "...").length;
+}
+
+/** `int line OPT(0)`, `int bay LOC_ARG`: a parameter's type and name with a macro after them (`size_t LIMIT` and `long LIMIT` are a type and a name). */
+function macroAfterName(piece: string): boolean {
+  const words = (stripAngleGroups(piece.split(/[=(]/, 1)[0]!).match(/[\w:]+/g) ?? []).filter((w) => !TYPE_QUALIFIER.test(w));
+  return words.length > 2 && CAPITALS.test(words.at(-1)!) && !TYPE_WORD.test(words.at(-2)!);
 }

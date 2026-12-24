@@ -349,7 +349,7 @@ export interface RegexLangSpec {
    *  `classes` arg is the already-extracted entity classes for this file. */
   extractEntityRelations?: (lines: string[], classes: ClassInfo[], imports: readonly ImportInfo[]) => EntityRelation[];
   /** Post-process extracted functions (e.g. SQL BEGIN/END-aware end-line patching). */
-  postProcessFunctions?: (lines: string[], fns: FunctionInfo[], filePath?: string) => FunctionInfo[];
+  postProcessFunctions?: (lines: string[], fns: FunctionInfo[], filePath?: string, parsed?: ParsedStructure) => FunctionInfo[];
   /**
    * `postProcessFunctions` / `postProcessClasses` only add facts to the functions and classes they are given — calls,
    * types, origins — and never add, remove, rename or move one, so a reading that needs only the functions' names and
@@ -861,6 +861,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     if (span.specializedIn) fn.specializedIn = span.specializedIn;
     if (span.objectBinding) fn.objectBinding = span.objectBinding;
     if (span.noConversion) fn.noConversion = true;
+    if (span.openOwner) fn.openOwner = true;
     if (span.testCase) fn.testCase = span.testCase;
     if (span.valueFlow?.length) fn.valueFlow = spec.referenceParam ? markStores(span.valueFlow, referenceParams(span.valueFlow, fn.params, () => signatureText(lines, span), spec.referenceParam), "into") : span.valueFlow;
     attachRequestAccess(fn, lines, span.line, span.endLine, spec);

@@ -105,8 +105,8 @@ describe("C++ bases no class stands for", () => {
     const a = read(header, "lap.h");
     const opaque = a.classes.filter((c) => c.opaqueBase).map((c) => c.name).sort();
     expect(opaque).toEqual(["CarTable", "LapWithSizes"]);
-    expect(cppBases(["struct CarTable : Pick<T>::type {"], 0).memberType).toBe(true);
-    expect(cppBases(["class Lap : public detail::LapWithSizes<int> {"], 0).memberType).toBeUndefined();
+    expect(cppBases(["struct CarTable : Pick<T>::type {"], 0).opaque).toBe(true);
+    expect(cppBases(["class Lap : public detail::LapWithSizes<int> {"], 0).opaque).toBeUndefined();
   });
 
   it("a local declared with such a class keeps the unique method; a fully read class still refuses a namesake", () => {

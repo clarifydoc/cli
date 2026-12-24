@@ -310,6 +310,24 @@ struct Lorry : ${head} { int go() { return load(3); } };
   });
 });
 
+describe("a bare C++ call no own overload takes, beside one a using-declaration brings in", () => {
+  it("is the base's member; one an own overload may take stays its", () => {
+    expect(linksOf("antlr", {
+      "truck.cc": `static int load(int bay) { return -bay; }
+struct Lorry {
+  int load(int bay) { return bay; }
+};
+struct Truck : Lorry {
+  using Lorry::load;
+  int load(int bay, int by) { return by; }
+  int go() { return load(3); }
+  int run() { return load(3, 4); }
+};
+`,
+    })).toEqual(["truck.cc:8 -> Lorry.load@truck.cc:3", "truck.cc:9 -> Truck.load@truck.cc:7"]);
+  });
+});
+
 describe("a bare C++ call in a class nested in one with a static member of the name", () => {
   it("is that member, not the free function; a member that needs an object says nothing", () => {
     expect(linksOf("antlr", {

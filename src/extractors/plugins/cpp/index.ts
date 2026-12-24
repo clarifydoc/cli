@@ -8,7 +8,7 @@ import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractCppConnectElements } from "./connect-elements.js";
-import { CLASS_PATTERN, declaredNamespaces, extractCppClasses, inlineNamespacesOf, markNonDeducibleTemplates, markFriends, markTemplatedFunctions, namespacesByLine, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
+import { CLASS_PATTERN, checkClassHeads, declaredNamespaces, extractCppClasses, inlineNamespacesOf, markNonDeducibleTemplates, markFriends, markTemplatedFunctions, namespacesByLine, openUnclaimedMembers, templateParameterNamesOf, valueTemplateHeads } from "./classes.js";
 import { markLocalCallables } from "../shared/c-family-callables.js";
 import { markQtSlotPasses } from "./qt-slots.js";
 import { extractCFamilyValueFlow } from "../shared/c-family-value-flow.js";
@@ -21,7 +21,7 @@ import { CPP_CODE, definitionAt, functionPointerParamName } from "../shared/c-fa
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
 import { markCppTests } from "./test-macros.js";
-import { countedArguments } from "./arg-count.js";
+import { countedArguments, markMacroCounts } from "./arg-count.js";
 import { cppOverloadTypeKey, literalKind, numericLiteralKind, owningPointerReadonly, POINTER_QUALIFIER, withoutTypeArguments } from "./arg-kinds.js";
 
 /** Not a keyword an expression follows: a `::` behind one is the global namespace's (`return ::league::rank(x)`), no path's. */
@@ -760,7 +760,9 @@ export const cppSpec: RegexLangSpec = {
     unqualifyTypeQualifiers(lines, fns);
     return classes;
   },
-  postProcessClasses: (lines, classes) => {
+  postProcessClasses: (lines, classes, _filePath, parsed) => {
+    if (parsed?.classHeads) checkClassHeads(classes, parsed.classHeads);
+    if (parsed) markMacroCounts(lines, classes.flatMap((c) => c.methods));
     tagQmlElementClasses(lines, classes);
     unqualifyTypeQualifiers(lines, classes.flatMap((c) => c.methods));
     followClassAliasCalls(lines, classes);
@@ -774,7 +776,9 @@ export const cppSpec: RegexLangSpec = {
     return classes;
   },
   // Writes through typed parameters and locals, and the types a free function throws.
-  postProcessFunctions: (lines, fns, filePath) => {
+  postProcessFunctions: (lines, fns, filePath, parsed) => {
+    if (parsed?.classHeads) openUnclaimedMembers(fns, parsed.classHeads);
+    if (parsed) markMacroCounts(lines, fns);
     for (const fn of fns) applyEffects(fn, cppMemberEffects(lines, fn, false, false));
     const heads = valueTemplateHeads(lines);
     markNonDeducibleTemplates(lines, fns, heads);

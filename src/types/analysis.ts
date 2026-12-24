@@ -2429,6 +2429,13 @@ export interface FunctionInfo {
    * the class's methods, but no member of it. A bare name reaches it through its arguments, inside the class and outside.
    */
   friend?: true;
+  /**
+   * A definition whose class, if it has one, is not known: a macro call heads it (C++ `KICKOFF(first) { … }`), its name is written
+   * through a path no class pass took (`void Garage::park<kLeft>() { … }`), or the class whose braces hold it is one the class pass
+   * did not read (`struct : Garage { … } bay;`), whichever class it is listed with. Omitted otherwise, and on a file the
+   * patterns read (`FileAnalysis.frontEnd`).
+   */
+  openOwner?: true;
   /** A `static` method of its class: `this` inside it is the class, not an instance. Set by the JS/TS plugin; omitted otherwise. */
   isStatic?: true;
   /**
@@ -2457,6 +2464,11 @@ export interface FunctionInfo {
    * Omitted for a specialization written bare.
    */
   specializedIn?: string;
+  /**
+   * The parameters read are not known to be the function's: a macro stands in the list, or a preprocessor line cuts it
+   * (C++ `int load(ARGS)`, `#ifdef` around a parameter). No argument count refuses such a function. Omitted otherwise.
+   */
+  paramsApproximate?: true;
   /**
    * A template parameter of the function no function parameter's type mentions and no default covers
    * (`template <auto Fn, class... A> auto bind(A&&... a)`, a C# `Fail<T>(Exception error)`): a call writing no template arguments
@@ -3105,8 +3117,8 @@ export interface ClassInfo {
   supertypePaths?: Record<string, string>;
   /**
    * A base is written as a type the plugin cannot name a class by: a template alias the file declares (C++ `template <…>
-   * using Base = Impl<…>` beside `class Club : public Base<T>`) or a member type of a template instantiation
-   * (`Instantiate<T>::type`). The class may hold members no base the linker reads declares. Omitted otherwise.
+   * using Base = Impl<…>` beside `class Club : public Base<T>`), a member type of a template instantiation
+   * (`Instantiate<T>::type`), or the class template's own parameter (`template <class T> class Club : public T`). The class may hold members no base the linker reads declares. Omitted otherwise.
    */
   opaqueBase?: true;
   /**
