@@ -7,6 +7,8 @@ export interface ImportDirectoryResolver {
   (source: string, fromFile: string): string | null;
   /** The plugin's answer (`packageDirectory`): a directory holding analyzed files, null for no package of the repository, else undefined. */
   exact(source: string, fromFile: string): string | null | undefined;
+  /** As `exact`, but undefined where two packages of the repository carry the name and only their order picked one. */
+  certain(source: string, fromFile: string): string | null | undefined;
 }
 
 /**
@@ -109,14 +111,18 @@ export function buildImportDirectoryResolver(
   const cache = new Map<string, string | null>();
   const exactCache = new Map<string, string | null | undefined>();
   const packagesFor = new Map<Language, PackageRoot[]>();
+  const packagesOf = (language: Language): PackageRoot[] => {
+    let packages = packagesFor.get(language);
+    if (!packages) packagesFor.set(language, (packages = packageEcosystemsFor(language).flatMap((e) => roots.get(e) ?? [])));
+    return packages;
+  };
   const exact = (source: string, fromFile: string): string | null | undefined => {
     const language = languageOf.get(fromFile);
     const rule = language ? manifestFor(language)?.packageDirectory : undefined;
     if (!language || !rule) return undefined;
     const key = `${fromFile}\0${source}`;
     if (exactCache.has(key)) return exactCache.get(key);
-    let packages = packagesFor.get(language);
-    if (!packages) packagesFor.set(language, (packages = packageEcosystemsFor(language).flatMap((e) => roots.get(e) ?? [])));
+    const packages = packagesOf(language);
     const dir = rule(fromFile, source, packages, (d) => firstFileOf.has(d));
     // A package of the repository whose directory holds no analyzed file (generated code, gitignored)
     // is not foreign: the trailing-segment match may still find its source (the `.proto` it is built from).
@@ -157,5 +163,12 @@ export function buildImportDirectoryResolver(
     return result;
   }) as ImportDirectoryResolver;
   resolver.exact = exact;
+  resolver.certain = (source, fromFile) => {
+    const dir = exact(source, fromFile);
+    if (typeof dir !== "string") return dir;
+    const language = languageOf.get(fromFile)!;
+    const other = manifestFor(language)!.packageDirectory!(fromFile, source, [...packagesOf(language)].reverse(), (d) => firstFileOf.has(d));
+    return other === dir ? dir : undefined;
+  };
   return resolver;
 }

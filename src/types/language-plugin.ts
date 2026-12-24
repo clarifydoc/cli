@@ -3768,6 +3768,12 @@ export interface StructuralMatch {
    * `null` when it is unstated or names a type parameter, which stands for any.
    */
   typeKey(type: string | null, result: boolean): string | null;
+  /**
+   * The named types a written type mentions, in order, each with the package qualifier before it (`map[string]*pb.Order` →
+   * `string`, `Order` of `pb`). Core compares the packages declaring them where two types have one key: a name two packages
+   * each declare is two types. Absent where a name says enough.
+   */
+  typeNames?(type: string): readonly { name: string; qualifier?: string }[];
   /** The method name is visible only inside its own package (Go: lowercase first letter). */
   packagePrivate(name: string): boolean;
   /**

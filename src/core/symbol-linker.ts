@@ -1,5 +1,6 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
 import { bodyAnswering, implementingOverloads, mayBeDefaultOf, statesParametersOf } from "./fanout-overloads.js";
+import { signatureOf, structuralSignatures, type MethodSignature } from "./structural-signatures.js";
 import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
 import { writtenNames, type LibraryNameReason, type LibraryTypeNames } from "./library-type-names.js";
@@ -41,7 +42,7 @@ import {
   type DeclarationSpan,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
-import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, StructuralMatch, ValueOutHook } from "../types/language-plugin.js";
+import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, ValueOutHook } from "../types/language-plugin.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { classEncloses, classesAround, classesInOrder, classesOpenAt, classHolder, classHolders } from "./class-nesting.js";
@@ -371,7 +372,7 @@ export function buildSymbolLinks(
     callOf: new WeakMap(),
     ...(attributeWrites ? { attributeWrites } : {}),
     supertypes,
-    interfaceImplMap: buildInterfaceImplMap(typeDecls, supertypes, arityTwins),
+    interfaceImplMap: buildInterfaceImplMap(typeDecls, supertypes, arityTwins, packageDirectory),
     classCatalog: new Map(),
     classByProject: buildClassCatalogByProject(typeDecls),
     languageOf,
@@ -10968,6 +10969,7 @@ export function buildInterfaceImplMap(
   analyses: FileAnalysis[],
   supertypes: WrittenSupertypes = createWrittenSupertypes(analyses),
   arityTwins: ArityTwins = new ArityTwins(analyses),
+  importDirectory?: ImportDirectoryResolver,
 ): Map<string, InterfaceImplInfo> {
   const map = new Map<string, InterfaceImplInfo>();
   // Two objects of a file may each declare an interface of one name, or two of one name and another number of type
@@ -10982,7 +10984,7 @@ export function buildInterfaceImplMap(
           interfaceName: cls.name,
           interfaceFile: a.filePath,
           declaration: cls,
-          methods: cls.methods.map((m) => ({ name: m.name, line: m.line, arity: m.params.length, sig: signatureOf(m), fn: m })),
+          methods: cls.methods.map((m) => ({ name: m.name, line: m.line, arity: m.params.length, sig: signatureOf(m, cls, a.filePath), fn: m })),
           impls: [],
         };
         if (cls.structural) entry.structural = true;
@@ -11148,7 +11150,7 @@ export function buildInterfaceImplMap(
           if (byKind && m.pointerReceiver && !addressed.has(cls.name)) continue;
           set.methods.set(m.name, { name: m.name, line: m.line });
           set.arity.set(m.name, m.params.length);
-          set.sigs.set(m.name, signatureOf(m));
+          set.sigs.set(m.name, signatureOf(m, cls, a.filePath));
         }
       }
     }
@@ -11181,6 +11183,7 @@ export function buildInterfaceImplMap(
         }
       }
     }
+    const signaturesCompatible = structuralSignatures(analyses, importDirectory);
     for (const entry of structuralIfaces) {
       const ifaceLang = languageOf.get(entry.interfaceFile) ?? "";
       // Beyond name and parameter count some languages demand identical
@@ -11205,25 +11208,7 @@ export function buildInterfaceImplMap(
   return map;
 }
 
-/** A method's parameter and result types as written, one entry per parameter; `null` where unstated. */
-interface MethodSignature { params: (string | null)[]; result: string | null }
-
-function signatureOf(m: { params: { type: string | null }[]; returnType: string | null }): MethodSignature {
-  return { params: m.params.map((p) => p.type), result: m.returnType };
-}
-
 const dirOf = (file: string): string => file.slice(0, file.lastIndexOf("/") + 1);
-
-/** Equal wherever both sides state a type: unknown on either side decides nothing. */
-function signaturesCompatible(match: StructuralMatch, want: MethodSignature, have: MethodSignature | undefined): boolean {
-  if (!have) return true;
-  const differs = (a: string | null, b: string | null, result = false): boolean => {
-    const x = match.typeKey(a, result), y = match.typeKey(b, result);
-    return x !== null && y !== null && x !== y;
-  };
-  if (want.params.some((t, i) => differs(t, have.params[i] ?? null))) return false;
-  return !differs(want.result, have.result, true);
-}
 
 /** An interface and every interface extending it, at any depth, itself first. */
 function interfaceFamily(iface: InterfaceImplInfo): InterfaceImplInfo[] {
