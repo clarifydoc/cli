@@ -12,6 +12,7 @@ import { perlProjectCommands } from "./project-commands.js";
  */
 export const perlManifest: LanguagePluginManifest = {
   docComments: PERL_DOCS,
+  arrowReachesMember: true,
   language: "perl",
   testCommand: perlTestCommand,
   projectCommands: perlProjectCommands,

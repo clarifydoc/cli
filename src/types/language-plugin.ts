@@ -2272,6 +2272,11 @@ export interface LanguagePluginManifest {
    */
   docComments?: DocCommentSpec;
   /**
+   * `->` reaches a member (`keeper->goals(1)`: C, C++, Objective-C, PHP, Perl). Unset: an arrow stands before what a lambda,
+   * a branch or a signature gives, and the text before it is no receiver (`k -> k.goals(1)`).
+   */
+  arrowReachesMember?: true;
+  /**
    * How a file of this language is read in its sub-project, from the project's mix of files: `mix` counts the
    * project's discovered files by lowercase extension (`.c`, `.h`, …), the sub-project's own, nested projects
    * excluded. An extension several languages share (`.h`) has one owner, so its reading can depend on who else

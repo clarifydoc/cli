@@ -94,6 +94,26 @@ export function mix(keeper: Keeper, other: any) {
   return { goals(n: number) { return n; } };
 }
 `,
+  "js/actions.js": `export function dropPlayer(id) {
+  return { type: "DROP", id };
+}
+`,
+  "js/Bench.jsx": `import React from "react";
+import { connect } from "react-redux";
+import { dropPlayer } from "./actions";
+class Bench extends React.Component {
+  warm() {
+    this.props.dropPlayer(1);
+    this.props.rival.dropPlayer(2);
+    this.props.dropPlayer(3);
+  }
+  cool() {
+    dropPlayer(4).dropPlayer(5);
+  }
+  render() { return <button onClick={() => this.warm()} />; }
+}
+export default connect(null, { dropPlayer })(Bench);
+`,
   "ts/board.ts": `import mitt from "mitt";
 import { Keeper } from "./keeper";
 export const board = mitt();
@@ -164,6 +184,94 @@ public class ClubReader {
   public Club Load(string text) {
     if (text == "") return new Club();
     return Serializer.Read<Club>(text) ?? new Club();
+  }
+}
+`,
+  "cs/SeasonController.cs": `using MediatR;
+namespace League;
+public record PlayMatch(int Id) : IRequest<int>;
+public record CancelMatch(int Id) : IRequest<int>;
+public record GoalScored(int N) : INotification;
+public class PlayMatchHandler : IRequestHandler<PlayMatch, int> {
+  public Task<int> Handle(PlayMatch request, CancellationToken ct) => Task.FromResult(request.Id);
+}
+public class CancelMatchHandler : IRequestHandler<CancelMatch, int> {
+  public Task<int> Handle(CancelMatch request, CancellationToken ct) => Task.FromResult(0);
+}
+public class GoalScoredHandler : INotificationHandler<GoalScored> {
+  public Task Handle(GoalScored notification, CancellationToken ct) => Task.CompletedTask;
+}
+public class SeasonController {
+  private readonly IMediator _mediator;
+  private readonly Whistle _whistle;
+  public SeasonController(IMediator mediator, Whistle whistle) { _mediator = mediator; _whistle = whistle; }
+  public async Task<int> Play(PlayMatch home, PlayMatch away, CancellationToken ct) {
+    var a = await _mediator.Send(home, ct);
+    _whistle.Send(ct);
+    return a + await _mediator.Send(away, ct);
+  }
+  public async Task<int> Either(PlayMatch home, CancelMatch away, CancellationToken ct) {
+    var a = await _mediator.Send(home, ct);
+    return a + await _mediator.Send(away, ct);
+  }
+  public async Task<int> Unhandled(PlayMatch home, Whistle spare, CancellationToken ct) {
+    var a = await _mediator.Send(home, ct);
+    await _mediator.Send(spare, ct);
+    return a;
+  }
+  public async Task Score(int n, Whistle spare, CancellationToken ct) {
+    await _mediator.Publish(new GoalScored(n), ct);
+    var last = new GoalScored(n);
+    await _mediator.Publish(last, ct);
+    await _mediator.Publish(spare, ct);
+  }
+}
+`,
+  "rb/report.rb": `class Report
+  def self.for_club(id)
+    { goals: id }
+  end
+
+  def self.rank(id)
+    id
+  end
+end
+`,
+  "rb/spec/report_spec.rb": `RSpec.describe Report do
+  it "reads two clubs" do
+    expect(described_class.for_club(1)[:goals]).to eq(1)
+    expect(described_class.for_club(2)[:goals]).to eq(2)
+  end
+
+  it "compares two ranks" do
+    expect(described_class.rank(1) <=> described_class.rank(2)).to eq(-1)
+  end
+end
+`,
+  "kt/Bay.kt": `package com.example.garage
+class Mechanic { fun hours(n: Int): Int { return n } }
+class Garage(private val mechanic: Mechanic) {
+  fun review(all: List<Int>, day: Int, stranger: org.other.Stranger) {
+    mechanic.hours(1)
+    stranger.hours(4)
+    when (day) {
+      1 -> stranger.hours(2)
+      2 -> mechanic.hours(3)
+    }
+    all.map { n -> stranger.hours(n) }
+  }
+}
+`,
+  "java/Bench.java": `package com.example.league;
+import java.util.List;
+class Bootroom { int boots(int n) { return n; } }
+class Kitroom { int boots(int n) { return n; } Kitroom of(int n) { return this; } }
+class Dugout {
+  private final Kitroom kitroom = new Kitroom();
+  List<Integer> twice(List<Bootroom> home, List<Bootroom> away) {
+    List<Integer> a = home.stream().map(k -> k.boots(1)).toList();
+    int b = kitroom.of(2).boots(2);
+    return away.stream().map(k->k.boots(3)).toList();
   }
 }
 `,
@@ -246,6 +354,7 @@ describe("a sequence draws the calls the analysis linked", () => {
     ["a With block over another object", "vb/Stand.vb", "Stand.Review", ["Keeper.Goals@10"]],
     ["another receiver, however often it is called", "ts/stand.ts", "review", ["Keeper.goals@3", "Keeper.goals@6"]],
     ["another receiver of the same line", "ts/stand.ts", "oneLine", ["Keeper.goals@9", "Keeper.goals@9"]],
+    ["what the call of the name gave", "js/Bench.jsx", "Bench.cool", ["dropPlayer@11"]],
     ["a type the project does not declare", "java/Pitch.java", "Pitch.review", ["Glove.goals@8", "Glove.count@10", "Glove.goals@11"]],
     ["an untyped parameter", "py/bench.py", "review", ["Bench.goals@15", "Bench.goals@17"]],
     ["a pointer and a static member", "cpp/whistle.cpp", "review", ["Whistle.blow@6", "Whistle.make@9", "Whistle.blow@10"]],
@@ -269,12 +378,26 @@ describe("a sequence draws the calls the analysis linked", () => {
     ["the row of a chain that ends in the name lines below", "java/PitchTest.java", "PitchTest.reuse", ["Glove.goals@5", "Glove.goals@6"]],
     ["a namesake in other letter case", "go/rank.go", "review", ["count@7", "Count@8", "count@8", "check@8"]],
     ["a type argument of the name", "cs/ClubReader.cs", "ClubReader.Load", ["Club.Club@5", "Club.Club@6"]],
+    ["the name its member is bound to", "js/Bench.jsx", "Bench.warm", ["dropPlayer@6", "dropPlayer@8"]],
+    ["an index of its result", "rb/spec/report_spec.rb", "Report › reads two clubs", ["Report.for_club@3", "Report.for_club@4"]],
+    ["an operator on its result", "rb/spec/report_spec.rb", "Report › compares two ranks", ["Report.rank@8", "Report.rank@8"]],
+    ["the arrow of a lambda", "java/Bench.java", "Dugout.twice", ["Bootroom.boots@8", "Kitroom.of@9", "Kitroom.boots@9", "Bootroom.boots@10"]],
+    ["the arrow of a branch", "kt/Bay.kt", "Garage.review", ["Mechanic.hours@5", "Mechanic.hours@9"]],
   ])("keeps a call beside %s", async (_what, file, symbol, expected) => {
     expect(await drawn(file, symbol)).toEqual(expected);
   });
 
   it("draws a call told apart by its argument alone at its own link", async () => {
     expect((await drawn("ts/board.ts", "play")).filter((c) => c.startsWith("show"))).toEqual(["showGoal@10", "showCard@11"]);
+  });
+
+  it.each([
+    ["the message is a parameter", "Play", ["PlayMatchHandler.Handle@20", "PlayMatchHandler.Handle@22"]],
+    ["the type of the message tells two apart", "Either", ["PlayMatchHandler.Handle@25", "CancelMatchHandler.Handle@26"]],
+    ["another message has no handler", "Unhandled", ["PlayMatchHandler.Handle@29"]],
+    ["the message was built on a line before", "Score", ["GoalScoredHandler.Handle@34", "GoalScoredHandler.Handle@36"]],
+  ])("draws a dispatch at its own call where %s", async (_what, method, expected) => {
+    expect((await drawn("cs/SeasonController.cs", `SeasonController.${method}`)).filter((c) => c.includes(".Handle@"))).toEqual(expected);
   });
 
   it("draws a construction whose row holds less than it writes", async () => {
@@ -394,6 +517,37 @@ describe("callsInRunOrder", () => {
     expect(steps(text, [row("show", 2)], links.slice(0, 1))).toEqual(["3 Board.goal"]);
     // A name says nothing of what it holds.
     expect(steps("function review() {\n  const shown = new CardShown();\n  show(shown);\n}", [row("show", 3)], links.slice(1))).toEqual(["3 Board.card"]);
+  });
+
+  it.each([
+    // A variable, a member and a result may hold what the link names, whatever stands beside them.
+    ["shown, options", 2], ["$shown, [], true", 2], ["this.last", 2], ["$this->make(n), ct", 2], ["Bench.Last, ct", 2], ["(shown), new Options()", 2], ["request.ToCard(new Whistle())", 2],
+    // A value written in place is itself.
+    ["new CardShown(2), ct", 2], ["n > 1 ? new CardShown(2) : last", 2], ["App\\CardShown::class", 2],
+    ["new GoalScored(2), ct", 1], ["(new GoalScored(2)).loud()", 1], ["event: new GoalScored(2)", 1], ["GoalScored::class", 1], ["GoalScored.class, ct", 1],
+  ])("reads what a call is handed: show(%s) is drawn as %j calls", (handed, count) => {
+    const text = `function review() {\n  show(new CardShown(1));\n  show(${handed});\n}`;
+    expect(steps(text, [row("show", 2)], [link("show(CardShown)", 2, { targetSymbol: "Board.card" })])).toHaveLength(count);
+  });
+
+  it("a constant another one is handed for tells the calls apart", () => {
+    const at = (handed: string) => lines(`function review() {\n  run(Jobs.Clean);\n  run(${handed});\n}`, [row("run", 2)], [link("run(${Jobs.Clean})", 2)]);
+    expect(at("Jobs.Clean")).toEqual([2, 3]);
+    expect(at("this.job")).toEqual([2, 3]);
+    expect(at("Jobs.Wash")).toEqual([2]);
+  });
+
+  it("a link standing where its message was made, on a line without a call of the name, is a call elsewhere", () => {
+    const text = "function review() {\n  const shown = new CardShown(1);\n  bus.show(shown);\n  horn.show(2);\n  bus.show(other);\n}";
+    const links = [link("show(CardShown)", 2, { targetSymbol: "Board.card" })];
+    const at = (...kinds: string[][]) => lines(text, kinds.map((argKinds, i) => row(["bus.show", "horn.show", "bus.show"][i]!, i + 3, argKinds.length ? { argKinds } : {})), links);
+    // The kinds of the arguments tell: `horn` is another object, and `other` of `bus` may be one.
+    expect(at(["league.CardShown"], ["int"], [])).toEqual([3, 5]);
+    // Nothing tells which.
+    expect(at([], [], [])).toEqual([3, 4, 5]);
+    // The construction broken over lines stands on the line of its argument.
+    const broken = "function review() {\n  bus.show(\n    new CardShown(1),\n  );\n  bus.show(new GoalScored(1));\n}";
+    expect(lines(broken, [row("bus.show", 2), row("bus.show", 5)], [link("show(CardShown)", 3)])).toEqual([2]);
   });
 
   it("a link on a line without a row of its name is that line's call, and leaves rows elsewhere undecided", () => {

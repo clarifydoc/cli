@@ -49,7 +49,7 @@ export function callsByLine(links: readonly SymbolLink[]): DrawnCall[] {
 
 /** A function's calls in run order with every site of each, read off its source; a link no site draws keeps its line. */
 export function callsInRunOrder(src: FileSource, range: { line: number; endLine: number }, symbol: string, links: readonly SymbolLink[]): DrawnCall[] {
-  const sites = callSitesIn(src.lines, range.line, range.endLine, src.blank);
+  const sites = callSitesIn(src.lines, range.line, range.endLine, src.blank, src.arrows);
   const byLeaf = grouped(links, (l) => leafName(l.callName));
   const leafOf = new Map([...byLeaf].flatMap(([leaf, ls]) => ls.map((l) => [l, leaf] as const)));
   const rows = src.bodies && recordedCalls(src.lines, src.bodies, range, symbol, links, sites);
@@ -71,10 +71,12 @@ export function callsInRunOrder(src: FileSource, range: { line: number; endLine:
   };
   const valueOf = remembered(handedOver);
   const handed = remembered(handedTo);
-  /** Whether a site may be the call of `link` by what it is handed: `event(new CardShown())` is no call of `event(GoalScored)`, `event($shown)` may be. */
+  /** Whether a site may be the call of `link` by what it is handed: `event(new CardShown())` is no call of `event(GoalScored)`, `event($shown, [])` may be. */
   const isHanded = (site: CallSite, link: SymbolLink): boolean => {
     const value = valueOf(link);
-    return value === undefined || (handed(site)?.has(value) ?? true);
+    if (!value) return true;
+    const { names, message, constant } = handed(site);
+    return names.has(value.name) || !(value.constant ? constant : message);
   };
   const out: DrawnCall[] = [];
   const placed = new Set<SymbolLink>();
@@ -108,11 +110,30 @@ function linkAtSite(named: readonly SymbolLink[], site: CallSite, before: number
   return linkBetween(named.filter((l) => l.sourceLine === site.startLine), site.startColumn - 1, site.startColumn);
 }
 
-/** The value a link names its call to have been handed, where that chose the target: `event(GoalScored)` → `GoalScored`. */
-const handedOver = (link: SymbolLink): string | undefined => /\((?:\$\{)?(?:[\w$]+[.:\\]+)*([\w$]+)\}?\)$/.exec(link.callName)?.[1];
+/** What a link names its call to have been handed, where that chose the target: a message by its class (`event(GoalScored)`), or a constant (`run(${Jobs.Clean})`). */
+function handedOver(link: SymbolLink): { name: string; constant: boolean } | undefined {
+  const m = /\((\$\{)?(?:[\w$]+[.:\\]+)*([\w$]+)\}?\)$/.exec(link.callName);
+  return m ? { name: m[2]!, constant: !!m[1] } : undefined;
+}
 
-/** The names among what a site is handed; undefined for one bare name, which says nothing of what it holds. */
-const handedTo = (site: CallSite): ReadonlySet<string> | undefined => (/^\s*[\w$]+\s*$/.test(site.handed()) ? undefined : new Set(site.handed().split(/[^\w$]+/)));
+/**
+ * What a site is handed: every name in it, and whether its first argument is written as a message (`new CardShown()`,
+ * `CardShown::class`) or a constant (`Jobs.Wash`). A variable, a member or a call's result does not say what it holds.
+ */
+function handedTo(site: CallSite): { names: ReadonlySet<string>; message: boolean; constant: boolean } {
+  const text = site.handed().replace(/^[\s(]+/, "");
+  return {
+    names: new Set(text.split(/[^\w$]+/)),
+    message: /^(?:[\w$]+\s*:\s*)?new\s/.test(text) || /^[\w$\\]+(?:\.[\w$]+)*(?:::|\.)class\b/.test(text),
+    constant: /^[A-Z][\w$]*(?:(?:\.|::)[\w$]+)+\s*(?:,|$)/.test(text),
+  };
+}
+
+/** Whether a row was handed a value of the class `name`. */
+const isHandedA = (c: CallInfo, name: string): boolean => !!c.argKinds?.some((kind) => classNamed(kind) === name);
+
+/** The class an argument of a row is known to be (`CallInfo.argKinds`): `Play.GoalScored?` → `GoalScored`; undefined for a variable, a result, a member. */
+const classNamed = (kind: string): string | undefined => /^(?:[\w$]+(?:\.|::|\\))*([A-Za-z_$][\w$]*)(?:<.*>)?\??$/.exec(kind)?.[1];
 
 /** The link whose call starts nearest to `column`, after `before`; else the one stating no start. */
 function linkBetween(links: readonly SymbolLink[], before: number, column: number): SymbolLink | undefined {
@@ -131,6 +152,8 @@ type SiteReading = (site: CallSite, before: number) => ReadonlySet<SymbolLink> |
  * - A row on the site's line, or on the line its chain starts, spelled as the site, else the one starting where the site
  *   does, is the site's own: the links standing for it, or none. A link written otherwise than every row of its line stands
  *   for each row of its name there.
+ * - A link naming the message its call is handed (`send(GoalScored)`) may stand where that was made, on a line without a call
+ *   of the name: it is the link of the rows handed a value of that class, and where no row says so, of any.
  * - With no row of its own: the name in a declaration (`save(club) { … }`) is no call; a link on the site's line is the
  *   site's; a site written like rows of which none resolved is that call again; a site no row is written like, inside a
  *   nested function that has a row for it, is that function's call (one the caller makes itself as well stays drawn there:
@@ -142,19 +165,21 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
   const rows = bodies.flatMap((b) => (callers.has(b.symbol) ? b.calls : []));
   if (rows.length === 0) return undefined;
   const at = (line: number, name: string) => `${line}\0${name}`;
+  // An operator, an index or an assignment (`club.rank.<=>`) is no call a site is written as.
+  const spelt = rows.filter((c) => !c.syntax || /[\w$][?!]?$/.test(c.name));
   // A name ending in type arguments (`store.read<Club>`) is no site's: a site has its `(` right after its name.
-  const rowsAt = grouped(rows.filter((c) => withoutTypeArguments(c.name) === c.name), (c) => at(c.line, plainLeaf(c.name)));
+  const rowsAt = grouped(spelt.filter((c) => withoutTypeArguments(c.name) === c.name), (c) => at(c.line, plainLeaf(c.name)));
   const spellingOf = remembered((c: CallInfo) => written(c.name));
   const siteSpelling = remembered((s: CallSite) => {
     const text = s.written();
     return text === undefined ? undefined : written(text);
   });
   const siteShape = remembered((s: CallSite) => shaped(s.written() ?? ""));
-  const rowsWritten = grouped(rows, spellingOf);
-  const rowsWrittenAt = grouped(rows, (c) => at(c.line, spellingOf(c)));
+  const rowsWritten = grouped(spelt, spellingOf);
+  const rowsWrittenAt = grouped(spelt, (c) => at(c.line, spellingOf(c)));
   // `ticket.stamp` and `ticket("b").stamp` are written alike but for the arguments: a row calling the same parts of its chain comes first.
-  const rowsShaped = grouped(rows, (c) => shaped(c.name));
-  const rowsShapedAt = grouped(rows, (c) => at(c.line, shaped(c.name)));
+  const rowsShaped = grouped(spelt, (c) => shaped(c.name));
+  const rowsShapedAt = grouped(spelt, (c) => at(c.line, shaped(c.name)));
 
   const linksAt = grouped(links, (l) => at(l.sourceLine, l.callName));
   const spelledAt = new Set(rows.map((c) => at(c.line, c.name)));
@@ -170,6 +195,43 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
   const resolvedNamed = grouped([...new Map([...resolved].map((c) => [`${c.name}\0${bindingOf(c)}\0${c.receiverType ?? ""}\0${c.target ?? ""}`, c])).values()], (c) => c.name);
   const linksNamed = grouped(links, (l) => l.callName);
   const linksDeduped = grouped(links, (l) => folded(l.callName));
+  // A bare name recorded where a longer row of it starts is that call by the name its member is bound to: `this.props.lookup`, `lookup`.
+  const placeOf = (c: CallInfo, name: string) => `${at(c.line, name)}\0${c.column}`;
+  const bare = new Set(rows.flatMap((c) => (c.column !== undefined && c.name === plainLeaf(c.name) ? [placeOf(c, c.name)] : [])));
+  const linksBound = new Map(
+    rows.flatMap((c) => {
+      const leaf = plainLeaf(c.name);
+      const bound = bare.has(placeOf(c, leaf)) && c.name !== leaf && !spellingOf(c).startsWith(`${leaf} `) ? linksAt.get(at(c.line, leaf)) : undefined;
+      return bound ? [[c.name, bound] as const] : [];
+    }),
+  );
+  const sitesAt = grouped(sites, (s) => at(s.line, s.name));
+  const chainsAt = new Set(sites.map((s) => at(s.startLine, s.name)));
+  /** Per name, the links naming the message their call is handed; `apart`: standing where that was made, not on a line with a call of the name. */
+  const messagesOf = grouped(
+    links.flatMap((link) => {
+      const leaf = leafName(link.callName);
+      const here = at(link.sourceLine, leaf);
+      const message = handedOver(link);
+      return message ? [{ link, leaf, name: message.name, apart: !leavesAt.has(here) && !sitesAt.has(here) && !chainsAt.has(here) }] : [];
+    }),
+    (m) => m.leaf,
+  );
+  const linksOfLeaf = grouped(links, (l) => leafName(l.callName));
+  /** The row names handed the message of a link standing apart. */
+  const handedApart = remembered((m: { leaf: string; name: string }) => new Set(rows.flatMap((c) => (plainLeaf(c.name) === m.leaf && isHandedA(c, m.name) ? [c.name] : []))));
+  /** What the messages a name is handed say of a row of it: the links of its own message, none, or nothing. */
+  const standingByMessage = (c: CallInfo): readonly SymbolLink[] | "unknown" | undefined => {
+    const leaf = plainLeaf(c.name);
+    const messages = messagesOf.get(leaf);
+    if (!messages) return undefined;
+    const own = messages.filter((m) => isHandedA(c, m.name) && (m.apart || spelledAt.has(at(m.link.sourceLine, c.name))));
+    if (own.length > 0) return own.map((m) => m.link);
+    // A parameter of another class is another message; a local of one may hold a message made as its subclass.
+    const handsOnAnother = !!c.argKinds?.[0] && !!classNamed(c.argKinds[0]) && !!c.argOrigins?.some((a) => a.index === 0 && a.origin.kind === "param");
+    if (handsOnAnother && messages.length === linksOfLeaf.get(leaf)!.length) return [];
+    return messages.some((m) => m.apart && (handedApart(m).size === 0 || handedApart(m).has(c.name))) ? "unknown" : undefined;
+  };
   /**
    * The links standing for a row; undefined where the link of another row may be its own too: the linker keeps one link
    * per name and target, so a row that states nothing against a linked row of its name is not known to have none, nor is
@@ -177,10 +239,13 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
    * operator: the dedupe of the links keeps one of those (`normalizedCallName`).
    */
   const standing = remembered((c: CallInfo): readonly SymbolLink[] | undefined => {
-    if (resolved.has(c)) {
-      const here = linksOn(c.line, c.name);
-      return here.length > 0 ? here : (linksNamed.get(c.name) ?? undefined);
-    }
+    const here = linksOn(c.line, c.name);
+    if (here.length > 0) return here;
+    const bound = linksBound.get(c.name);
+    if (bound) return bound;
+    const message = standingByMessage(c);
+    if (message) return message === "unknown" ? undefined : message;
+    if (resolved.has(c)) return linksNamed.get(c.name);
     if (linksNamed.get(c.name)?.some((l) => !spelledAt.has(at(l.sourceLine, l.callName)))) return undefined;
     if (resolvedNamed.get(c.name)?.some((twin) => !statesOtherwise(c, twin, linksNamed.get(c.name) ?? []))) return undefined;
     return linksDeduped.get(folded(c.name))?.some((l) => l.callName !== c.name) ? undefined : [];
@@ -208,7 +273,6 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
   const inside = bodies.filter((b) => b.line >= range.line && b.endLine <= range.endLine);
   const sitesNamed = grouped([...sites].sort((a, b) => a.line - b.line || a.column - b.column), (s) => s.name);
   const declarations = new Set([...grouped(inside, (b) => at(b.line, b.name ?? "")).values()].flatMap((bs) => (bs[0]!.name ? declarationsOf(lines, bs[0]!.name, bs, sitesNamed.get(bs[0]!.name) ?? []) : [])));
-  const sitesAt = grouped(sites, (s) => at(s.line, s.name));
   /** The spellings of the sites standing or starting on each line: a row spelled like one of them is no other site's (`kit.dye().dye` starts where `kit.dye` does). */
   const spelledSites = new Set(sites.flatMap((s) => [at(s.line, siteSpelling(s) ?? ""), at(s.startLine, siteSpelling(s) ?? "")]));
   /** The innermost nested function with calls of its own around each line, and what it calls. */
