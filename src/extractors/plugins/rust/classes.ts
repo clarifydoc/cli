@@ -121,7 +121,11 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
       if (declaresBody(lines, m.line - 1)) m.defaultBody = true;
     }
   }
-  for (const cls of [...classes, ...stubs.values()]) cls.methods.sort((a, b) => a.line - b.line);
+  const given = namesGivenToItemMacros(lines, sorted);
+  for (const cls of [...classes, ...stubs.values()]) {
+    cls.methods.sort((a, b) => a.line - b.line);
+    if (cls.kind !== "interface" && (forwardsMembers(cls) || given.has(cls.name))) cls.openMembers = true;
+  }
   return [...classes, ...stubs.values()].sort((a, b) => a.line - b.line);
 }
 
@@ -473,6 +477,37 @@ function readInlineFields(line: string, cls: ClassInfo, spec: RegexLangSpec): vo
       if (prop) { cls.properties.push(prop); break; }
     }
   }
+}
+
+/** Whether a value answers the methods of the type it dereferences to: a written `impl Deref`, or an attribute writing one (`#[derive(Deref)]`, also in a `cfg_attr`). */
+function forwardsMembers(cls: ClassInfo): boolean {
+  return cls.implements.some((t) => /(?:^|::)Deref(?:Mut)?$/.test(t.trim())) || cls.decorators.some((d) => /\b(?:Deref|Shrinkwrap)/.test(d));
+}
+
+/**
+ * The types an item macro (one called outside any function) is given, by name (`forward_to!(Van, Engine);`) or as the
+ * declaration it wraps (`wrap! { pub struct Taxi(Engine); }`): what such a macro implements for them no source line says. A
+ * macro that declares values or functions (`lazy_static!`) names the types it declares, not those it only uses.
+ */
+function namesGivenToItemMacros(lines: readonly string[], fns: readonly FunctionInfo[]): Set<string> {
+  const out = new Set<string>();
+  let next = 0;
+  let bodyEnd = 0;
+  for (let i = 0; i < lines.length; i++) {
+    for (; next < fns.length && fns[next]!.line <= i + 1; next++) bodyEnd = Math.max(bodyEnd, fns[next]!.endLine);
+    const open = i + 1 > bodyEnd ? /^\s*(?:::)?[a-z_][\w:]*!\s*([({[].*)$/.exec(lines[i]!)?.[1] : undefined;
+    if (!open) continue;
+    let args = "";
+    let depth = 0;
+    for (let text: string | undefined = open; text !== undefined; text = lines[++i]) {
+      args += `${text}\n`;
+      for (const c of text.match(/[()[\]{}]/g) ?? []) depth += "([{".includes(c) ? 1 : -1;
+      if (depth <= 0) break;
+    }
+    const names = /\b(?:static|const|fn)\b/.test(args) ? [...args.matchAll(/\b(?:struct|enum|union)\s+([A-Z]\w*)/g)].map((m) => m[1]!) : args.match(/\b[A-Z]\w*/g) ?? [];
+    for (const name of names) out.add(name);
+  }
+  return out;
 }
 
 /** The traits `#[derive(…)]` attributes implement, by their last path segment (`serde::Serialize` → `Serialize`). */

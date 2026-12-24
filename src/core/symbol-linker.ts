@@ -8524,6 +8524,47 @@ function unrelatedMember(ctx: LinkContext, analysis: FileAnalysis, className: st
   });
 }
 
+/**
+ * `unrelatedMember` for a language whose types get their members from blocks apart from the declaration (the manifest's
+ * `memberBlocks`): whether `def`, found by its bare name for a call on `head` in a block of `className`, belongs to a type
+ * that is neither the caller's nor one its value forwards to. Asked only between two types the project declares: a block of
+ * an alias, of a renamed import or of a library's wrapper may be another type's own, an interface's member may be given to
+ * every type, and a function of no type may stand in a block a macro writes for this one.
+ */
+function otherTypesMember(ctx: LinkContext, analysis: FileAnalysis, head: string, className: string, line: number, def: SymbolDef): boolean {
+  const blocks = manifestFor(analysis.language as Language)?.memberBlocks;
+  const ofType = blocks?.selfType === head;
+  if (!blocks || (!ofType && blocks.self !== head)) return false;
+  const file = analysis.filePath;
+  // `Self::Goal(…)` is the enum's own variant, never the type `Goal` beside it.
+  if (ofType && ctx.classAt.get(memberKey(file, def.name))?.line === def.line) return true;
+  // `Club.fmt(fmt.Display)`: the interface in the id is no part of the member's path.
+  const owner = className ? memberPartOf(ctx, file, { ...def, name: def.name.replace(/\(.*$/s, "") }) : null;
+  if (owner === null || owner === className || !declaresOwnType(ctx, analysis, className) || !declaresOwnType(ctx, analysis, owner)) return false;
+  const members = classPartsNamed(ctx, file).get(owner)!.flatMap((c) => c.methods);
+  // The call stands in a block of `owner` itself, written inside a function of the caller.
+  if (members.some((m) => line >= m.line && line <= m.endLine)) return false;
+  if (ofType) return true;
+  const parts = (ctx.classFiles.get(className) ?? []).flatMap((f) => (ctx.languageOf.get(f) === analysis.language ? classPartsNamed(ctx, f).get(className) ?? [] : []));
+  if (!parts.some((c) => c.openMembers)) return true;
+  // A value that forwards to another type still answers an interface it implements itself (`#[derive(Clone)] struct Car(Engine)`).
+  const from = members.find((m) => m.line === def.line)?.traitImpl;
+  return !!from && parts.some((c) => c.implements.some((i) => interfaceLeaf(i) === interfaceLeaf(from)));
+}
+
+/** `std::convert::From<Club>` → `From`. */
+const interfaceLeaf = (written: string): string => lastNameOf(written.replace(/<.*$/s, "").trim());
+
+/** Whether `name` as `analysis` reads it is a class or struct the project declares: no alias of one, no interface, and more than blocks of members. */
+function declaresOwnType(ctx: LinkContext, analysis: FileAnalysis, name: string): boolean {
+  const declared = (f: string) => (classPartsNamed(ctx, f).get(name) ?? []).filter((c) => !isTypePart(c));
+  const here = declared(analysis.filePath);
+  if (here.length > 0) return here.every((c) => c.kind !== "interface");
+  if (aliasNameSet(ctx).has(name) || analysis.imports.some((i) => i.aliases && Object.hasOwn(i.aliases, name))) return false;
+  const file = typeFileFor(ctx, name, analysis.filePath, analysis.projectId ?? ctx.projectOf.get(analysis.filePath) ?? "");
+  return !!file && declared(file).some((c) => c.kind !== "interface");
+}
+
 /** Whether `def` is a method of one of several same-named classes of its file (`memberClassOf` knows the one the class map holds). */
 function memberOfTwin(analysis: FileAnalysis, def: SymbolDef): boolean {
   const dot = def.name.lastIndexOf(".");
@@ -12363,7 +12404,8 @@ function resolveCallToDefinitionBody(
       if (def && owner && nestedElsewhere(ctx, sourceFile, def)) def = undefined;
       // The bare entry is a member of a class of the file that no instance of the caller's class can also be: the member
       // comes from an ancestor the project does not declare (`self.list()` over a library mixin), never from that class.
-      if (def && !hit && unrelatedMember(ctx, analysis, consumer || callerClass(ctx, analysis, sourceSymbol, call.line) || "", call.line, def)) def = undefined;
+      const own = consumer || callerClass(ctx, analysis, sourceSymbol, call.line) || "";
+      if (def && !hit && (unrelatedMember(ctx, analysis, own, call.line, def) || otherTypesMember(ctx, analysis, head, own, call.line, def))) def = undefined;
       // Several classes of the file declare the name, so no bare entry holds it: the caller's own class (the one around
       // the call, or the one a constructor function names) and its bases are the receiver's.
       if (!def && !(consumer && ctx.classAt.has(memberKey(sourceFile, consumer))) && severalDeclared(symbolIndex, targetFile, leafName)) {

@@ -55,6 +55,8 @@ export const rustManifest: LanguagePluginManifest = {
   typesSpanFiles: true,
   typesBeyondDirectory: true,
   relativeTypeQualifiers: ["crate", "self", "super"],
+  // `Self::default()` of a type deriving it is not the one hand-written `impl Default` of the file.
+  memberBlocks: { self: "self", selfType: "Self" },
   // `Garage::park()` binds through a `use`, a written `crate::garage::` path, `Self` or the same file — never a namesake elsewhere.
   pathCallTypesNeedScope: { separator: "::", selfTypes: ["Self"], typeSegment: /^[A-Z]/ },
   // `impl Badge for String` adds `crest()` to a `String` only where `Badge` is in scope (a trait's methods need it).

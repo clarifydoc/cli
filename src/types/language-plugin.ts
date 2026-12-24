@@ -2095,9 +2095,16 @@ export interface LanguagePluginManifest {
    * mix in do not answer is a member the project does not declare, never one of another class of the file; a class of which
    * that does not hold says so (`ClassInfo.openMembers`). Left off where
    * inheritance is also set up by statements the class facts do not hold (JavaScript prototypes, Lua tables), or a call on
-   * the instance reaches a type standing beside it (a Rust `this`, a trait object).
+   * the instance reaches a type standing beside it (a Rust `this`, a trait object: `memberBlocks` states what holds there).
    */
   basesStatedOnClass?: boolean;
+  /**
+   * A type gets its members from blocks written apart from its declaration (Rust `impl`), where `self` names the instance
+   * and `selfType` the type. A call on either that the type, its interfaces and what its value forwards to
+   * (`ClassInfo.openMembers`) do not answer is a member the project does not write out (`#[derive(Default)]`), never one of
+   * another type of the file. Any other name is an ordinary variable there (`this`).
+   */
+  memberBlocks?: { self: string; selfType: string };
   /**
    * The language declares several functions or methods of one name in one scope, told apart by their parameter lists
    * (overloading). Core then spells the id of each overload with its parameter types as written

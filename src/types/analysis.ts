@@ -3173,7 +3173,7 @@ export interface ClassInfo {
   /**
    * The declaration does not say everything an instance answers, so a member no class of its family declares may still be
    * one of the project's (Python: a base the module binds by a statement, a metaclass of the project's, a method whose
-   * `self` is annotated, a manager handing its calls on to the queryset it builds). Absent otherwise.
+   * `self` is annotated, a manager handing its calls on to the queryset it builds; Rust: `impl Deref`). Absent otherwise.
    */
   openMembers?: true;
   /**
