@@ -6,13 +6,14 @@
 // Needs rustup's cargo (native/rust-toolchain.toml pins the compiler and its wasm32-wasip1 target) and the wasi-sdk
 // release below for the C parts (the tree-sitter runtime and the grammar): WASI_SDK_PATH, else the copy the
 // tree-sitter CLI keeps in ~/.cache/tree-sitter/wasi-sdk (`tree-sitter build --wasm` fetches it). Both are pinned
-// because the committed bytes are compared with a fresh build in CI (.github/workflows/native-readers.yml).
+// because the committed module is compared with a fresh build in CI (scripts/check-native.mjs). Each module carries the
+// hash of the sources it was built from (`sourcesHash`), so any change to them, this file included, asks for a rebuild.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NATIVE_READERS } from "./native-readers.mjs";
+import { NATIVE_READERS, sourcesHash, stamped } from "./native-readers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WASI_SDK = "34.0";
@@ -46,8 +47,9 @@ if (built.status !== 0) {
   console.error(`build-native: cargo failed in native/${built.error ? `: ${built.error.message}` : ""}`);
   process.exit(built.status ?? 1);
 }
+const hash = sourcesHash(root);
 for (const { name } of NATIVE_READERS) {
-  const from = join(native, "target", "wasm32-wasip1", "release", `${name.replaceAll("-", "_")}.wasm`);
-  copyFileSync(from, join(native, `${name}.wasm`));
-  console.log(`build-native: native/${name}.wasm (${Math.round(statSync(from).size / 1024)} KB)`);
+  const module = stamped(readFileSync(join(native, "target", "wasm32-wasip1", "release", `${name.replaceAll("-", "_")}.wasm`)), hash);
+  writeFileSync(join(native, `${name}.wasm`), module);
+  console.log(`build-native: native/${name}.wasm (${Math.round(module.length / 1024)} KB)`);
 }

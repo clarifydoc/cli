@@ -16,9 +16,12 @@ its grammar and the walk of its language and calls `export_reader!`. The JavaScr
 
 `node scripts/build-native.mjs` builds them (see its header) and writes `native/<reader>.wasm`, which is committed, so
 a CLI build needs no Rust. `tree-sitter`, the grammar crates, the Rust compiler (`native/rust-toolchain.toml`) and the
-wasi-sdk are pinned, and the build remaps source paths, so the module holds no local path and two builds give the same
-bytes; `.github/workflows/native-readers.yml` builds again and fails when the committed bytes differ. The module's
-`READER_VERSION` and the reader's TypeScript constant must match: a module of another version is refused.
+wasi-sdk are pinned, and the build remaps source paths, so the module holds no local path and two builds on one system
+give the same bytes. A module carries the hash of the sources it was built from, and `native-reader.test.ts` fails
+when they have changed since; `.github/workflows/native-readers.yml` builds again on Linux and fails when a committed
+module reads the Rust or Go standard library differently (`scripts/check-native.mjs`: the bytes may differ between
+systems). The module's `READER_VERSION` and the reader's TypeScript constant must match: a module of another version
+is refused.
 
 ## Rules
 

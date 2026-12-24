@@ -1,20 +1,22 @@
 name: Native readers
 
 # native/*.wasm is committed, so a build needs no Rust. This job builds the modules again from native/ with the
-# pinned compiler (native/rust-toolchain.toml) and wasi-sdk (WASI_SDK in scripts/build-native.mjs) and fails when the
-# committed bytes are not the ones the sources give.
+# pinned compiler (native/rust-toolchain.toml) and wasi-sdk (WASI_SDK in scripts/build-native.mjs) and fails when a
+# committed module was built from other sources or reads a file differently (scripts/check-native.mjs).
 on:
   push:
     branches: [main]
     paths:
       - "native/**"
       - "scripts/build-native.mjs"
+      - "scripts/check-native.mjs"
       - "scripts/native-readers.mjs"
       - ".github/workflows/native-readers.yml"
   pull_request:
     paths:
       - "native/**"
       - "scripts/build-native.mjs"
+      - "scripts/check-native.mjs"
       - "scripts/native-readers.mjs"
       - ".github/workflows/native-readers.yml"
   workflow_dispatch:
@@ -42,7 +44,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
           echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
       - run: node scripts/build-native.mjs
-      - name: The committed modules are the ones the sources give
+      - name: The committed modules are what the sources give
+        working-directory: native
         run: |
-          git diff --exit-code --stat -- native \
-            || { echo "::error::native/*.wasm is out of date. Run 'node scripts/build-native.mjs' and commit the result."; exit 1; }
+          rustup component add rust-src
+          node ../scripts/check-native.mjs "$(rustc --print sysroot)/lib/rustlib/src/rust/library" "$(go env GOROOT)/src"
