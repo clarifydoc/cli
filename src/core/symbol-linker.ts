@@ -2,6 +2,7 @@ import { buildOverloadAliases } from "./overload-aliases.js";
 import { bodyAnswering, implementingOverloads, mayBeDefaultOf, statesParametersOf } from "./fanout-overloads.js";
 import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
+import { writtenNames, type LibraryNameReason, type LibraryTypeNames } from "./library-type-names.js";
 import { declaredPackageAt, declaresEvidenceName, evidenceFullName, filesByTypePath, packageAt } from "./class-evidence.js";
 import { closestByDir, importsShareScope, libraryImportTest, MAX_REEXPORT_DEPTH, pickDefinition, typesSpanFiles } from "./definition-pick.js";
 import { createWrittenSupertypes, filesByClassName, type WrittenSupertypes } from "./written-supertypes.js";
@@ -294,8 +295,8 @@ export function buildSymbolLinks(
   importDirectory?: ImportDirectoryResolver,
   /** Receives each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`). */
   attributeWrites?: AttributeWriteSite[],
-  /** Receives the run's member lookup (`MemberLookup`), for the dispatch resolvers that run after the linker. */
-  memberLookupSink?: { lookup?: MemberLookup },
+  /** Receives the run's member lookup (`MemberLookup`), for the dispatch resolvers that run after the linker, and the type names that are a library's (`LibraryTypeNames`), for the class graph. */
+  memberLookupSink?: { lookup?: MemberLookup; libraryTypes?: LibraryTypeNames },
   /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
   thirdPartyImport?: (source: string, language: Language) => boolean,
 ): SymbolLink[] {
@@ -323,12 +324,15 @@ export function buildSymbolLinks(
   let unbuiltImports: Map<string, string[]> | undefined;
   const importsOfUnbuiltFiles = (language: string): readonly string[] => (unbuiltImports ??= projectWideImportsOfUnbuiltFiles(analyses, packageRoots)).get(language) ?? [];
   const rootOfProject = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/")]));
+  const ownPackageWords = once(() => new Set([...packageRoots.values()].flat().filter((p) => !p.external).flatMap((p) => packageWords(p.name))));
   const nameScope: NameScope = {
     reach: importReach,
     libraryImport: libraryImportTest(analyses, (f) => analysisAt.get(f), filePathMap, packageRoots, thirdPartyImport),
     projectRoot: (projectId) => rootOfProject.get(projectId ?? "") ?? "",
     namespaces: oncePerFile((source) => namespacesInScope(source, [...projectImports(source.projectId), ...importsOfUnbuiltFiles(source.language)])),
     writtenByPath: oncePerFile(namesWrittenByPath),
+    foreignDependency: (source, path) => !!thirdPartyImport?.(path, source.language as Language) && !packageWords(path).some((word) => ownPackageWords().has(word)),
+    declaredPaths: once(() => new Set(analyses.flatMap((a) => (a.packageName ? a.classes.map((c) => `${a.packageName}.${c.name}`) : [])))),
   };
   const supertypes = createWrittenSupertypes(analyses, { libraryImport: nameScope.libraryImport, ...(thirdPartyImport ? { thirdParty: thirdPartyImport } : {}) });
   const ownNested: OwnNestedMember[] = [];
@@ -382,7 +386,10 @@ export function buildSymbolLinks(
   // What a written name binds to is read from the context, so after it exists.
   typeMembersInScope(ctx);
   typeOwnNestedMembers(ctx, ownNested);
-  if (memberLookupSink) memberLookupSink.lookup = memberLookupOf(ctx);
+  if (memberLookupSink) {
+    memberLookupSink.lookup = memberLookupOf(ctx);
+    memberLookupSink.libraryTypes = libraryTypeNamesOf(ctx);
+  }
   // After the context exists: the function-type question reads its import and scope resolution.
   if (hasValueFlowFacts(analyses)) {
     ctx.lineTwins = new LineTwins(analyses);
@@ -16077,14 +16084,13 @@ function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, 
   // An import through a declaration of the holder (`import a.b.Fixtures._`, `import a.b.Fixtures.Kickoff`) names its members too.
   const owners = new Set(holder.classes.map((c) => `${pkg}.${c.name}`));
   const imported = source.imports.some((imp) => {
-    const from = imp.source.replace(/^_root_\./, "").replace(/\.[*_]$/, "");
-    return prefixes.some((p) => {
+    return pathsThroughImports(source, imp, imp.source.replace(/\.[*_]$/, "")).some((from) => prefixes.some((p) => {
       const full = `${p}${from}`;
       if (full === pkg || full === path || owners.has(full)) return true;
       // `import a.b.Fixtures.Kickoff`: one owner segment below the package, whether or not the owner left a record (an empty object).
       const owner = full.endsWith(`.${typeName}`) ? full.slice(0, -typeName.length - 1) : "";
       return owner.startsWith(`${pkg}.`) && !owner.slice(pkg.length + 1).includes(".");
-    });
+    }));
   });
   // A type written through its package (`tv.league.Club?`) names it without an import.
   return imported || !!source.typeReferences?.some((ref) => ref.rawType?.replace(/[?<].*$/s, "") === path);
@@ -22049,17 +22055,17 @@ function importedLibraryClass(
     if (direct ? alias !== undefined && !listed : !listed) return false;
     const path = direct ? imp.source : `${imp.source}.${exported}`;
     // `_root_.a.b.Club` (Scala) is the absolute `a.b.Club`.
-    const segments = path.replace(/^_root_\./, "").split(".");
     const own = filesOf(exported);
     // Scala reads `import model.Club` relative to the enclosing packages (`package a.b` then `model` is `a.b.model`).
     const enclosing = source.packageName ? source.packageName.split(".") : [];
     const roots = manifest.importsDeclaredPackages ? [""] : ["", ...enclosing.map((_, k) => `${enclosing.slice(0, k + 1).join(".")}.`)];
-    for (const root of roots) {
+    const declaredIn = (pkg: string, name: string): boolean => {
+      const files = filesOf(name);
+      return files.some((f) => analysisOf(f)?.packageName === pkg) || files.length >= CLASS_CANDIDATE_CAP && scope.declaredPaths().has(`${pkg}.${name}`);
+    };
+    for (const segments of pathsThroughImports(source, imp, path).map((p) => p.split("."))) for (const root of roots) {
       // `import a.b.Outer.Club`: some prefix `a.b` is a project package declaring `Outer`.
-      for (let i = 1; i < segments.length; i++) {
-        const pkg = root + segments.slice(0, i).join(".");
-        if (filesOf(segments[i]!).some((f) => analysisOf(f)?.packageName === pkg)) return false;
-      }
+      for (let i = 1; i < segments.length; i++) if (declaredIn(root + segments.slice(0, i).join("."), segments[i]!)) return false;
       // `import a.b.Fixtures.Kickoff` where `Fixtures` is an object no class record names (Scala): the project class
       // `Kickoff` declared in package `a.b` is the one the path leads to.
       if (!manifest.importsDeclaredPackages) {
@@ -22067,15 +22073,36 @@ function importedLibraryClass(
           const pkg = root + segments.slice(0, i).join(".");
           if (own.some((f) => analysisOf(f)?.packageName === pkg)) return false;
         }
+        // A relative import's own package part (`model` of `model.Club`) names a project package.
+        const pkgPart = segments.slice(0, -1).join(".");
+        if (own.some((f) => analysisOf(f)?.packageName === root + pkgPart)) return false;
       }
-    }
-    // A relative import's own package part (`model` of `model.Club`) names a project package.
-    if (!manifest.importsDeclaredPackages) {
-      const pkgPart = segments.slice(0, -1).join(".");
-      if (roots.some((root) => own.some((f) => analysisOf(f)?.packageName === root + pkgPart))) return false;
     }
     return true;
   });
+}
+
+/**
+ * The absolute paths an import may spell: as written (`_root_.` left off), and read through another import of the file
+ * that binds its first name (Scala `import league.service.Fixtures` then `import Fixtures.Kickoff`, or
+ * `import league.{model => m}` then `import m.Club`).
+ */
+function pathsThroughImports(source: FileAnalysis, imp: ImportInfo, path: string): string[] {
+  const out = [path.replace(/^_root_\./, "")];
+  // Where an import spells the declared package it is absolute already (Java, Kotlin).
+  if (manifestFor(source.language as Language)?.importsDeclaredPackages) return out;
+  for (let at = 0; at < out.length && out.length < 8; at++) {
+    const dot = out[at]!.indexOf(".");
+    const head = dot < 0 ? out[at]! : out[at]!.slice(0, dot);
+    for (const other of source.imports) {
+      if (other === imp || other.isNamespace || !other.specifiers.includes(head)) continue;
+      const from = other.source.replace(/^_root_\./, "");
+      const exported = ownValue(other.aliases, head) ?? head;
+      const read = (from === exported || from.endsWith(`.${exported}`) ? from : `${from}.${exported}`) + (dot < 0 ? "" : out[at]!.slice(dot));
+      if (!out.includes(read)) out.push(read);
+    }
+  }
+  return out;
 }
 
 /** Whether an import of the file binds `typeName` itself, under its own name or an alias: that import says which class it is. */
@@ -22118,6 +22145,25 @@ interface NameScope {
   namespaces: (source: FileAnalysis) => ReadonlySet<string>;
   /** The names a file writes through a path (`namesWrittenByPath`), answered once per file. */
   writtenByPath: (source: FileAnalysis) => ReadonlySet<string>;
+  /**
+   * Whether an import path of the file names a package a manifest of the repository declares as a dependency
+   * (`declaredPackageImports`), and shares no word with the repository's own packages: `league-js-client` beside a crate
+   * `league_server` may be a client generated from it.
+   */
+  foreignDependency: (source: FileAnalysis, path: string) => boolean;
+  /** Every class of the project by its file's package and its name (`com.example.league.Club`), for a name more files declare than a class index keeps. */
+  declaredPaths: () => ReadonlySet<string>;
+}
+
+/** The words of a package name or import path (`@league/js-client` → league, client), a host (`github.com`) and words under three letters left out. */
+function packageWords(name: string): string[] {
+  return name.split("/").filter((part, i, parts) => i > 0 || parts.length === 1 || !part.includes(".")).flatMap((part) => part.toLowerCase().split(/[^a-z0-9]+/)).filter((word) => word.length > 2);
+}
+
+/** `answer`, asked once. */
+function once<T>(answer: () => T): () => T {
+  let known: { value: T } | undefined;
+  return () => (known ??= { value: answer() }).value;
 }
 
 /** `answer`, asked once per file. */
@@ -22234,6 +22280,29 @@ function declaredOnlyOutOfSight(
 }
 
 /**
+ * Whether the file names a type by its full path under its own name (`using Club = Stadium.Club;`) and no project
+ * declaration of the name lies on that path. The alias wins over a namespace the file opens, so the project's
+ * `League.Club` is not meant though `using League;` stands beside it; a declaration of the file's own or an enclosing
+ * namespace, or one stating none, wins over the alias or leaves the question open, and so does a second alias of the
+ * name that leads to the project (the other branch of an `#if`).
+ */
+function aliasOfLibraryType(source: FileAnalysis, typeName: string, filesOf: (name: string) => readonly string[], analysisOf: (file: string) => FileAnalysis | undefined): boolean {
+  const paths = source.imports.filter((imp) => !imp.isNamespace && !imp.inScope && imp.specifiers.includes(typeName)).map((imp) => imp.source);
+  if (paths.length === 0 || !paths.every((path) => path.endsWith(`.${typeName}`))) return false;
+  const all = filesOf(typeName);
+  if (all.length >= CLASS_CANDIDATE_CAP) return false;
+  const declaring = all.filter((f) => sameTypeSpace(source.filePath, source.language, f, analysisOf(f)?.language ?? ""));
+  const own = [source.packageName ?? "", ...(source.packageBlocks ?? []).map((b) => b.name)];
+  const mayBeMeant = (namespace: string): boolean => !namespace || own.some((o) => `${o}.`.startsWith(`${namespace}.`))
+    // The path may be written relative to an enclosing namespace, and may run through an outer class.
+    || paths.some((path) => path.startsWith(`${namespace}.`) || `.${namespace}.${typeName}`.endsWith(`.${path}`));
+  return declaring.length > 0 && declaring.every((f) => {
+    const holder = analysisOf(f);
+    return !!holder && holder.classes.every((c) => c.name !== typeName || !mayBeMeant(packageAt(holder, c.line)));
+  });
+}
+
+/**
  * Where a bare type name is looked up through nested namespaces (`nestedPackageLookup`), whether no project declaration
  * of `typeName` is in the file's scope: each is a top-level class of a namespace that neither encloses the file's own
  * nor is imported by the file or its sub-project (`using System.Net.Http;` beside the project's
@@ -22247,6 +22316,7 @@ function outOfNamespaceScope(
   analysisOf: (file: string) => FileAnalysis | undefined,
   scope: NameScope,
 ): boolean {
+  if (aliasOfLibraryType(source, typeName, filesOf, analysisOf)) return true;
   return declaredOnlyOutOfSight(source, typeName, filesOf, analysisOf, scope, (holder) => {
     const visible = scope.namespaces(source);
     return holder.classes.every((c) => {
@@ -22377,6 +22447,70 @@ function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName
     ctx.nameScope,
   );
   return ctx.memos.importedLibrary(source, typeName, written);
+}
+
+/**
+ * Whether the qualifier a type is written behind (`clubs.Club`) is what an import of a library binds: a package that is
+ * no directory of the repository where a package is the scope, else a module every import binding the name takes from
+ * one (`boundByLibraryImport`). A language whose qualifiers may be a package path or an outer class is not judged.
+ */
+function qualifierIsLibrary(ctx: LinkContext, source: FileAnalysis, qualifier: string, typeName: string): boolean {
+  if (packageScoped(source.language)) return headNamesForeignPackage(source, qualifier, ctx);
+  return !!manifestFor(source.language as Language)?.importsBindNames && typeTakenFromLibrary(ctx, source, typeName, qualifier);
+}
+
+/**
+ * Whether the imports binding `written` take the type from a library, a file that only extends the type in place (an
+ * `impl` for the library's `Pool`) not counting as a declaration of it. The linker keeps such a file in the running for
+ * the members it adds (`boundByLibraryImport`); as the type itself it is no candidate.
+ */
+function typeTakenFromLibrary(ctx: LinkContext, source: FileAnalysis, typeName: string, written: string): boolean {
+  const manifest = manifestFor(source.language as Language);
+  if (!manifest?.importsBindNames && !manifest?.importedTypesShadow) return false;
+  const analysisOf = (f: string) => ctx.analysisAt.get(f);
+  const declaring = (n: string) => (ctx.classFiles.get(n) ?? []).filter((f) => analysisOf(f)?.classes.some((c) => c.name === n && !c.extension));
+  return !declaring(typeName).includes(source.filePath) && boundByLibraryImport(source, typeName, written, declaring, analysisOf, ctx.nameScope);
+}
+
+/**
+ * Which type names the files' `typeReferences` write are a library's (`importedLibraryClassIn`, `qualifierIsLibrary`),
+ * of those the project declares: for the readers of these references that run after the linker (`libraryNamesakeFilter`).
+ */
+function libraryTypeNamesOf(ctx: LinkContext): LibraryTypeNames {
+  const declared = new Set(ctx.classFiles.keys());
+  for (const a of ctx.analyses) for (const e of a.exports ?? []) if (e.kind === "interface" || e.kind === "type" || e.kind === "enum") declared.add(e.name);
+  const out = new Map<string, Map<string, LibraryNameReason>>();
+  // Where imports are spelled relative to the enclosing packages (Scala), a file may see those packages' members bare
+  // (`package league.model` then `package sub`), and a package object holds its package's types one level up: the
+  // package clause says neither, so a class of an enclosing package is not judged out of sight.
+  const mayBeEnclosing = (a: FileAnalysis, name: string): boolean => {
+    const manifest = manifestFor(a.language as Language);
+    if (!manifest?.singleTypeImportsShadowPackage || manifest.importsDeclaredPackages) return false;
+    return (ctx.classFiles.get(name) ?? []).some((f) => {
+      const pkg = ctx.analysisAt.get(f)?.packageName;
+      return !!pkg && !!a.packageName?.startsWith(`${pkg}.`);
+    });
+  };
+  for (const a of ctx.analyses) {
+    const asked = new Set<string>();
+    for (const ref of a.typeReferences ?? []) {
+      if (!declared.has(ref.typeName)) continue;
+      for (const written of writtenNames(ref)) {
+        if (asked.has(written)) continue;
+        asked.add(written);
+        const bare = written === ref.typeName;
+        if (!(bare ? importedLibraryClassIn(ctx, a, written) || typeTakenFromLibrary(ctx, a, written, written) : qualifierIsLibrary(ctx, a, written.split(".")[0]!, ref.typeName))) continue;
+        const binding = a.imports.filter((imp) => imp.specifiers.includes(written.split(".")[0]!));
+        const reason: LibraryNameReason = binding.length > 0 && binding.every((imp) => ctx.nameScope.foreignDependency(a, imp.source)) ? "declared"
+          : !bare || importBindsType(a, written) ? "imported" : "unseen";
+        if (reason === "unseen" && mayBeEnclosing(a, written)) continue;
+        let names = out.get(a.filePath);
+        if (!names) out.set(a.filePath, (names = new Map()));
+        names.set(written, reason);
+      }
+    }
+  }
+  return out;
 }
 
 function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string, projectId: string, written: string): string | null {

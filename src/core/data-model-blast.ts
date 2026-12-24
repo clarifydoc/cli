@@ -10,7 +10,8 @@ import type {
   ClassGraphEdge,
 } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
-import { buildImportIndex, isExternalImportSource, type ImportIndex } from "./import-index.js";
+import { buildImportIndex, type ImportIndex } from "./import-index.js";
+import { libraryNamesakeFilter, type LibraryTypeNames } from "./library-type-names.js";
 import { buildClassIndex } from "./class-index.js";
 import { bareSupertypeName, sameTypeSpace } from "./typed-receivers.js";
 import type { ClassIndex } from "../types/project.js";
@@ -130,6 +131,8 @@ function inWrittenPackage<T>(
 export function aggregateTypeBlast(
   analyses: FileAnalysis[],
   importIndex: ImportIndex = buildImportIndex(analyses),
+  /** The type names that are a library's in each file, as the symbol linker answered. */
+  libraryTypes?: LibraryTypeNames,
 ): Map<string /* filePath */, TypeUsageSummary[]> {
   // Step 1: build a name → [file] index. We pull from both ClassInfo and
   // type-shaped exports so TypeScript interfaces (kind: "interface") and
@@ -180,13 +183,15 @@ export function aggregateTypeBlast(
   type ResolvedRef = TypeReference & { resolvedTargetFile: string };
   const resolved: ResolvedRef[] = [];
   const byFile = new Map(analyses.map((a) => [a.filePath, a]));
+  const withoutLibraryNamesakes = libraryNamesakeFilter(analyses, importIndex, libraryTypes);
 
   for (const a of analyses) {
     for (const ref of a.typeReferences ?? []) {
-      // A private class is no candidate of another file's reference; a type written through its package is that package's.
+      // A private class is no candidate of another file's reference; a type written through its package is that package's, one an
+      // import takes from a library that library's.
       const named = nameToFiles.get(ref.typeName);
       const visible = privateTypes.size === 0 ? named : named?.filter((f) => f === ref.sourceFile || !privateTypes.has(`${f}::${ref.typeName}`));
-      const candidates = visible && inWrittenPackage(ref, a, visible, (f) => f, byFile);
+      const candidates = visible && withoutLibraryNamesakes(ref, a, inWrittenPackage(ref, a, visible, (f) => f, byFile), (f) => f);
       if (!candidates || candidates.length === 0) continue;
 
       let targetFile: string;
@@ -361,6 +366,8 @@ export function buildClassGraph(
   importIndex: ImportIndex = buildImportIndex(analyses),
   /** Resolves a supertype as written (`base.Club`, `models.Car`) to its class; built from `analyses` when absent. */
   classIndex: ClassIndex = buildClassIndex(analyses, importIndex),
+  /** The type names that are a library's in each file, as the symbol linker answered. */
+  libraryTypes?: LibraryTypeNames,
 ): ClassGraph {
   // Index every class node we know about. Externally-referenced types
   // (no defining ClassInfo or interface export) become "external" nodes so
@@ -469,14 +476,9 @@ export function buildClassGraph(
   // edges, which is exactly the signal a user wants for Vue/React/express.
   // (importIndex is shared from the caller — see the default param above.)
   const edgeMap = new Map<string /* "src→tgt" */, ClassGraphEdge>();
-  const files = new Set(analyses.map((a) => a.filePath));
   const languageOf = new Map(analyses.map((a) => [a.filePath, a.language as string]));
   const analysisOf = new Map(analyses.map((a) => [a.filePath, a]));
-  /** The file takes the name from a package or the standard library, by an import that names no project file. */
-  const importedExternally = (file: string, name: string): boolean => {
-    const source = importIndex.sourceFor(file, name);
-    return !!source && !importIndex.localFor(file, name) && isExternalImportSource(file, source, (p) => files.has(p));
-  };
+  const withoutLibraryNamesakes = libraryNamesakeFilter(analyses, importIndex, libraryTypes);
   for (const a of analyses) {
     const synthetic = syntheticByFile.get(a.filePath);
     for (const ref of a.typeReferences ?? []) {
@@ -485,8 +487,10 @@ export function buildClassGraph(
       // SQL type nodes with them, so the reference is dropped whole.
       if (ref.sourceClass && synthetic?.has(ref.sourceClass)) continue;
       // Resolve the target FIRST so we know whether to draw an edge at all. A type written through its package
-      // (`com.example.league.Fixtures.open()`) is that package's class, or a library's.
-      const candidates = inWrittenPackage(ref, a, localByName.get(ref.typeName) ?? [], (id) => nodeIndex.get(id)?.filePath ?? "", analysisOf);
+      // (`com.example.league.Fixtures.open()`) is that package's class, or a library's; a name the file takes from a
+      // library (`from pydantic import BaseModel`) is the library's, not a project namesake.
+      const fileOfId = (id: string): string => nodeIndex.get(id)?.filePath ?? "";
+      const candidates = withoutLibraryNamesakes(ref, a, inWrittenPackage(ref, a, localByName.get(ref.typeName) ?? [], fileOfId, analysisOf), fileOfId);
       let targetId: string;
       // A supertype the class index keys by its simple name (a nested `Outer::Inner` keeps the name match below).
       const inherits = !!ref.sourceClass && (ref.usageKind === "extends" || ref.usageKind === "implements")
@@ -497,8 +501,7 @@ export function buildClassGraph(
           const file = nodeIndex.get(id)?.filePath ?? "";
           return sameTypeSpace(a.filePath, a.language, file, languageOf.get(file) ?? "");
         });
-        if (!inSpace || importedExternally(ref.sourceFile, ref.typeName)) {
-          // `class Club(BaseModel)` on `from pydantic import BaseModel`: the package's, not a project namesake.
+        if (!inSpace) {
           targetId = ensureNode(ref.typeName, "", false, true);
         } else {
           // A supertype is the class its qualifier and imports name (`base.Club` on
@@ -514,12 +517,8 @@ export function buildClassGraph(
         // Otherwise the file-node space fills up with edges to fetch/Request/etc.
         if (!ref.sourceClass) continue;
         targetId = ensureNode(ref.typeName, "", false, true);
-      } else if (candidates.length === 1 && !importedExternally(ref.sourceFile, ref.typeName)) {
-        targetId = candidates[0]!;
       } else if (candidates.length === 1) {
-        // `class Club(BaseModel)` on `from pydantic import BaseModel`: the package's, not a project namesake.
-        if (!ref.sourceClass) continue;
-        targetId = ensureNode(ref.typeName, "", false, true);
+        targetId = candidates[0]!;
       } else {
         const importedFrom = importIndex.localFor(ref.sourceFile, ref.typeName);
         // The file an import names: its top-level class of that name, else the one it has (a nested one).

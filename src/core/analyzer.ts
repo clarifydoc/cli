@@ -179,6 +179,7 @@ import { attachHandlerParams, attachRequestSchemas, attachResponseSchemas } from
 import { attachWebhookRoutes } from "./webhook-routes.js";
 import { dropProductionToTestLinks, resolveProjectDispatch } from "../extractors/dispatch/index.js";
 import type { MemberLookup } from "./member-lookup.js";
+import type { LibraryTypeNames } from "./library-type-names.js";
 import { applyAutoImports } from "../extractors/imports-exports/auto-imports.js";
 import { applyModuleSearchPaths } from "./module-search-paths.js";
 import { includesOf, loadCompilationDatabase, macrosOf, macrosStamp, placeIncludes } from "./compilation-database.js";
@@ -1452,7 +1453,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const attributeWriteSites: AttributeWriteSite[] = [];
-  const memberLookup: { lookup?: MemberLookup } = {};
+  const memberLookup: { lookup?: MemberLookup; libraryTypes?: LibraryTypeNames } = {};
   let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites, memberLookup, otherPackage));
   if (projectPassResult.pendingLinks.length > 0) {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
@@ -2276,7 +2277,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   progress.status("Building entity and data-access graphs...");
   // Per-class type-usage blast — attach to the BlastRadiusInfo for the file
   // that defines each class. Empty entries are dropped to keep the JSON lean.
-  const typeBlastMap = aggregateTypeBlast(allAnalyses, importIndex);
+  const typeBlastMap = aggregateTypeBlast(allAnalyses, importIndex, memberLookup.libraryTypes);
   for (const info of blastRadius) {
     const summaries = typeBlastMap.get(info.filePath);
     if (summaries && summaries.length > 0) {
@@ -2325,7 +2326,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // AFTER the reconciliation above: that pass collapses the duplicate entities a
   // cross-file merge resolves (the same Delphi table modelled by a dataset on
   // every form), and a graph built before it would keep one node per file.
-  const classGraph = buildClassGraph(allAnalyses, importIndex, buildClassIndex(allAnalyses, importIndex, outsideImports));
+  const classGraph = buildClassGraph(allAnalyses, importIndex, buildClassIndex(allAnalyses, importIndex, outsideImports), memberLookup.libraryTypes);
 
   // Resolve macro-valued raw-SQL tables (`CUE_TABLE` → "cues") through the
   // project-wide constant map BEFORE any data-access aggregation, so the

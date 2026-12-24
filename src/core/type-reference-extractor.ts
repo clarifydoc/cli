@@ -78,6 +78,7 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
   // targets in `implements` are associations, referenced from the relation's field.
   if (cls.extends) emitTypeRefs(cls.extends, "extends", baseCtx, refs);
   for (const iface of declaredSupertypes(cls, a).slice(cls.extends ? 1 : 0)) emitTypeRefs(iface, "implements", baseCtx, refs);
+  for (const path of Object.values(cls.supertypePaths ?? {})) keepWrittenPath(refs, start, path);
   for (const r of a.entityRelations ?? []) {
     if (r.fromEntity === cls.name && (r.fromLine === undefined || r.fromLine === cls.line)) emitTypeRefs(r.toEntity, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${r.fromField}` }, refs);
   }
@@ -89,6 +90,7 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
     if (!prop.type) continue;
     const at = refs.length;
     emitTypeRefs(prop.type, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${prop.name}` }, refs);
+    keepWrittenPath(refs, at, prop.typePath);
     // A member the reader says never sees its class's type parameters (a static field) keeps them as project names.
     dropShadowed(refs, at, prop.seesOuterTypeParameters === false ? undefined : shadow);
   }
@@ -117,6 +119,17 @@ function outerShadows(classes: readonly ClassInfo[]): (cls: ClassInfo) => Readon
   };
 }
 
+/**
+ * A type written through its namespace (`ParamInfo.typePath`, `ClassInfo.supertypePaths`: `\League\Model\Club`) is referenced by that path: an import
+ * binding the bare name (`use Stadium\Club;`) says nothing about it.
+ */
+function keepWrittenPath(refs: TypeReference[], from: number, path: string | undefined): void {
+  if (!path) return;
+  for (const ref of refs.slice(from)) {
+    if (path.endsWith(ref.typeName) && /\W/.test(path[path.length - ref.typeName.length - 1] ?? "")) ref.rawType = path;
+  }
+}
+
 /** The names a class's or function's own type-parameter list binds. */
 function boundNames(decl: { typeParameterNames?: string[]; typeParameters?: string[]; generic?: { typeParams: string[] } }): ReadonlySet<string> | undefined {
   const names = [...(decl.typeParameterNames ?? []), ...(decl.typeParameters ?? []), ...(decl.generic?.typeParams ?? [])];
@@ -140,7 +153,10 @@ function emitFunctionRefs(
   const own = boundNames(fn);
   const start = refs.length;
   for (const param of fn.params ?? []) {
-    if (param.type) emitTypeRefs(param.type, "parameter", ctx, refs);
+    if (!param.type) continue;
+    const at = refs.length;
+    emitTypeRefs(param.type, "parameter", ctx, refs);
+    keepWrittenPath(refs, at, param.typePath);
   }
   if (fn.returnType) emitTypeRefs(fn.returnType, "return", ctx, refs);
   // `pick<Player>(p: Player): Player`: the name is the function's placeholder, whatever class of that name the project has.
