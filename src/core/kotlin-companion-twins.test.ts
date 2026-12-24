@@ -394,16 +394,20 @@ fun workOn() {}
     ]);
   });
 
-  it("a variable that may be another one of the name refuses nothing: the import keeps the call", async () => {
+  describe("a variable that may be another one of the name refuses nothing: the import keeps the call", () => {
     const own = "fun polish(car: String): Int = 1\nclass Car(val label: Int)\n";
-    const imported = (line: string) => [`${line} -> Tools.kt: fun polish(coats: Int): Int EXTRACTED`];
     const untyped = "listOf(1).forEach { item -> polish(item) }";
-    expect(await work(own, `fun work(item: String) {\n    ${untyped}\n}\n`)).toEqual(imported(untyped));
-    expect(await work(own, `fun work() {\n    val item = "red"\n    ${untyped}\n}\n`)).toEqual(imported(untyped));
-    for (const line of ["with(car) { polish(label) }", "car.apply { polish(label) }"]) {
-      expect(await work(own, `class Yard(val label: String) {\n    fun work(car: Car) {\n        ${line}\n    }\n}\n`)).toEqual(imported(line));
-    }
-    expect(await work(own, "class Yard(val label: String) {\n    fun Car.work() {\n        polish(label)\n    }\n}\n")).toEqual(imported("polish(label)"));
+    const inYard = (line: string) => `class Yard(val label: String) {\n    fun work(car: Car) {\n        ${line}\n    }\n}\n`;
+    // One scan per test: five of them in one ran past its time limit on a busy machine.
+    it.each([
+      ["a lambda's untyped parameter over a parameter", untyped, `fun work(item: String) {\n    ${untyped}\n}\n`],
+      ["a lambda's untyped parameter over a local", untyped, `fun work() {\n    val item = "red"\n    ${untyped}\n}\n`],
+      ["a property read in `with`", "with(car) { polish(label) }", inYard("with(car) { polish(label) }")],
+      ["a property read in `apply`", "car.apply { polish(label) }", inYard("car.apply { polish(label) }")],
+      ["a property read in an extension", "polish(label)", "class Yard(val label: String) {\n    fun Car.work() {\n        polish(label)\n    }\n}\n"],
+    ])("%s", async (_, line, caller) => {
+      expect(await work(own, caller)).toEqual([`${line} -> Tools.kt: fun polish(coats: Int): Int EXTRACTED`]);
+    });
   });
 
   it("two classes of one name in two packages are two types, unless one extends the other", async () => {
