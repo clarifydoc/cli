@@ -1924,7 +1924,8 @@ export interface CallInfo {
   /**
    * The name spells only the receiver's last names: it goes on to the left through something no name spells
    * (`items[0].league.relegate(`, `{…}.league.relegate(` named `league.relegate`), so its first name is not the
-   * receiver's head — never the caller's field or module binding of that name. Set by the regex scan's baseline
+   * receiver's head — never the caller's field or module binding of that name. A bare name with it is a member called on
+   * a receiver nothing of which is spelled (`"lap".trimmed(`): no property of the caller's type. Set by the regex scan's baseline
    * and the tree-sitter front ends that name a path from its head; the linker reads it in the languages whose
    * manifest says their names spell a receiver from its head (`callPathsFromHead`).
    */

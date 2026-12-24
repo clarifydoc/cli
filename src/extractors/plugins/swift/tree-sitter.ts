@@ -7,11 +7,11 @@ import { heldCallSite } from "../../shared/call-graph.js";
 import { namedChildren } from "../shared/ts-nodes.js";
 import { callStep, markElementReceiver, nameCall, patternNamedCall, type CalleeStep } from "../shared/callee-names.js";
 import { swiftDiCallPatterns } from "./di.js";
-import { argKind, closureKind, nameScope, recordBindings, settleArgKinds, splitMetatype, type NameScope } from "./arg-kinds.js";
+import { argKind, bindsSomewhere, closureKind, nameScope, recordBindings, settleArgKinds, splitMetatype, type NameScope } from "./arg-kinds.js";
 import { fileScopeOf, functionFacts, moduleFacts, propertyInitFacts, type CallRefs, type TypeScope } from "./value-flow.js";
 import type { CallInfo, ValueFlowFact } from "../../../types/analysis.js";
 import { idStep } from "../shared/callee-names.js";
-import { swiftNearerReceiver } from "./nearer-binding.js";
+import { TYPE_BODIES, boundAround, swiftNearerReceiver } from "./nearer-binding.js";
 import { respellSwift } from "./respell.js";
 
 /** Names, in the facts of closures, the row each call is folded into, now that the calls are recorded. */
@@ -31,9 +31,6 @@ const FUNCTIONS: ReadonlySet<string> = new Set(["function_declaration", "protoco
 
 /** Type declarations: what their bodies call outside a method is no function's. */
 const TYPES: ReadonlySet<string> = new Set(["class_declaration", "protocol_declaration"]);
-
-/** The bodies a type's own members stand in. */
-const TYPE_BODIES: ReadonlySet<string> = new Set(["class_body", "enum_class_body"]);
 
 /** Lower-case words that open a block (`if x {`, `get {`): never a trailing-closure call, as the spec's pattern reads them. */
 const NOT_A_CALL: ReadonlySet<string> = new Set(
@@ -72,7 +69,7 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     owner.push(named);
     let lines = firstLines.get(owner);
     if (!lines) firstLines.set(owner, (lines = new Map()));
-    const key = `${named.name}\0${named.nearer ? JSON.stringify(named.nearer) : ""}`;
+    const key = `${named.name}\0${named.nearer ? JSON.stringify(named.nearer) : named.boundLocally ? "local" : named.receiverCut && !named.name.includes(".") ? "cut" : ""}`;
     if (!lines.has(key)) lines.set(key, named.line);
     return lines.get(key)!;
   };
@@ -96,7 +93,7 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     } else if (type === "property_declaration") {
       // A computed property (`var body: some View { … }`, `get`/`set`) or observed one (`didSet`) runs code on access:
       // one function named for the property, owning the calls of every accessor.
-      // So does a stored one built by a closure (`lazy var board: Board = { … }()`).
+      // So does a stored one built by a closure (`lazy var board: Board = { … }()`, `let board: Board = { … }()`).
       const property = accessorProperty(node) ?? closureProperty(node);
       if (property) {
         calls = [];
@@ -111,6 +108,11 @@ export function readSwiftTree(root: TSNode, text: string): ParsedStructure {
     } else if (type === "call_expression" && owner) {
       const named = callName(node, text) ?? subscriptCall(node);
       if (named) {
+        const callee = calleeOf(node);
+        const bound = callee?.type === "simple_identifier" && callee.text === named.name && bindsSomewhere(named.name, scope) ? boundAround(node, named.name) : null;
+        // `guard let onGoal = bench.onGoal else { … }; onGoal()` runs the member of its name.
+        if (bound?.member && bound.from?.endsWith(`.${named.name}`)) named.name = bound.from;
+        else if (bound) named.boundLocally = true;
         const nearer = swiftNearerReceiver(node, named);
         if (nearer) named.nearer = nearer;
         // One call is kept per name and binding in a function, at its first line: a later call of the name states its facts there.
@@ -168,12 +170,12 @@ function subscriptCall(node: TSNode): PatternCallName | null {
   return call(`${head.text}[]`, `${head.text}[]`, head);
 }
 
-/** A property's name with its keyword and the row that stands on; null for a pattern that is no one name. */
-function boundName(node: TSNode): { name: string; row: number; keyword: string } | null {
+/** A property's name and the row its keyword stands on; null for a pattern that is no one name. A name in backticks (a `default`) is the word inside. */
+function boundName(node: TSNode): { name: string; row: number } | null {
   const children = namedChildren(node);
   const binding = children.find((c) => c.type === "value_binding_pattern");
   const name = children.find((c) => c.type === "pattern")?.namedChild(0);
-  return binding && name?.type === "simple_identifier" ? { name: name.text, row: binding.startPosition.row, keyword: binding.text } : null;
+  return binding && name?.type === "simple_identifier" ? { name: name.text.replace(/^`(?!init`)(.+)`$/, "$1"), row: binding.startPosition.row } : null;
 }
 
 /**
@@ -186,16 +188,15 @@ function accessorProperty(node: TSNode): { name: string; row: number } | null {
 }
 
 /**
- * The name and keyword row of a type's stored `var` whose value is a closure, run (`= { … }()`) or held (`= { … }`), as
- * the spec's pattern reads one; null for a `let`, a local, a file's own variable and any other value.
+ * The name and keyword row of a type's stored property, `var` or `let`, whose value is a closure, run (`= { … }()`) or
+ * held (`= { … }`), as the spec's pattern reads one; null for a local, a file's own variable and any other value.
  */
 function closureProperty(node: TSNode): { name: string; row: number } | null {
   if (!TYPE_BODIES.has(node.parent?.type ?? "")) return null;
   const value = node.childForFieldName("value");
   const closure = value?.type === "call_expression" ? value.namedChild(0) : value;
   if (closure?.type !== "lambda_literal" || !hasStatements(closure)) return null;
-  const bound = boundName(node);
-  return bound?.keyword === "var" ? bound : null;
+  return boundName(node);
 }
 
 function hasStatements(node: TSNode): boolean {
@@ -476,6 +477,8 @@ function calleeName(node: TSNode, text: string): PatternCallName | null {
     return markElementReceiver({ name: ids.map((s) => s.name).join("."), leafName: leaf.name, line: ids[0]!.line, column: ids[0]!.column }, steps);
   }
   const named = markSelfMember(markElementReceiver(nestedConstruction(steps) ?? fieldPathCall(steps) ?? nameCall(steps, CHAIN_DEPTH, { paths: true }), steps), steps);
+  // `"lap".trimmed(`, `$pace.trimmed(`: the bare method, called on a receiver no name spells.
+  if (named && steps.at(-2)?.kind === "other") return { ...named, receiverCut: true };
   return named && onConstruction(callee) ? { ...named, constructedReceiver: true } : named;
 }
 

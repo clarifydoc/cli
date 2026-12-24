@@ -7,6 +7,7 @@
 import type { TSNode } from "../../../parsers/parser-manager.js";
 import type { HeldCallSite, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { namedChildren, descendants } from "../shared/ts-nodes.js";
+import { boundAround } from "./nearer-binding.js";
 import { namedType, isFunctionHeldField, markStores, plainTypeName, readClosureStatements, referenceParams } from "../shared/value-flow-live.js";
 
 /** By a call expression's node id: its name and first line in the call list, and its own place. */
@@ -440,8 +441,8 @@ class FactReader {
   private property(node: TSNode): void {
     const p = propertyOf(node, this.file.typeNames);
     if (!p || p.computed) return;
-    this.declare(p.name, p.kind);
     if (p.value && p.kind !== "other") this.valueInto({ name: p.name }, p.value);
+    this.declare(p.name, p.kind);
   }
 
   walk(node: TSNode): void {
@@ -463,7 +464,11 @@ class FactReader {
     switch (node.type) {
       case "function_declaration":
       case "init_declaration": return;
-      case "property_declaration": this.property(node); break;
+      case "property_declaration":
+        // The value is read before the name is bound: `let badge = badge(for: club)` calls the method, not the local.
+        for (const c of namedChildren(node)) this.visit(c);
+        this.property(node);
+        return;
       case "assignment": {
         const kids = namedChildren(node);
         const lhs = kids[0];
@@ -553,6 +558,8 @@ class FactReader {
     };
     if (callee.type === "simple_identifier") {
       const k = this.kindOf(callee.text);
+      // `guard let onGoal = held, let (onGoal, _) = pair`: a binding no fact tells of hides the property and the module's value.
+      if (k && k.where !== "local" && boundAround(callee, callee.text)) return;
       // A call's result holds a function only as a local: a property or module value from one may be a callable object.
       if (k && k.kind !== "other" && k.kind !== "named" && (k.kind !== "call" || k.where === "local")) invoke(this.cellOfName(callee.text)!, namedType(k.kind));
       return;

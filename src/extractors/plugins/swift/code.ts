@@ -24,9 +24,9 @@ export const SWIFT_LEXICON: BraceLexicon = {
 /** Block ends counted over code only; the call scan reads `"""` blocks, raw strings and comments blanked. */
 export const SWIFT_CODE = braceCodeHooks(SWIFT_LEXICON);
 
-/** A line that opens a property's block: the name (1), its type (2), the initializer before the block (3); not a requirement's `{ get set }`. */
+/** A line that opens a property's block: the name (1), its type (2), the initializer before the block (3); not a requirement's `{ get set }`, of a `let` only one whose value starts with the block, and none named `` `init` ``, which would pass for an initializer. */
 export const PROPERTY_BODY =
-  /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|internal|fileprivate|open|package|static|class|final|override|nonisolated|lazy)(?:\([^)]*\))?\s+)*var\s+([a-zA-Z_]\w*)\s*(:\s*[^={]+?)?\s*(=\s*[^{=]+?)?\s*\{(?!\s*(?:(?:get|set)(?:\s+(?:async|throws))*\s*)+\}\s*$)/;
+  /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|internal|fileprivate|open|package|static|class|final|override|nonisolated|lazy)(?:\([^)]*\))?\s+)*(?:var|let(?=[^={]*=\s*\{))\s+(?!`init`)`?([a-zA-Z_]\w*)`?\s*(:\s*[^={]+?)?\s*(=\s*[^{=]+?)?\s*\{(?!\s*(?:(?:get|set)(?:\s+(?:async|throws))*\s*)+\}\s*$)/;
 
 /** The braces of code and the declaration words before them: the last word before a `{` says what the block is (`let actor = …` names no type, nor does the `let` of `<let seats: Int>`). */
 const BLOCK_TOKENS = /[{};]|(?<![\w.`])(?:(?:class|struct|enum|actor|extension|protocol)(?=\s+[A-Za-z_`])|(?:func|init|deinit|subscript|var|(?<![<,]\s*)let)(?![\w`]))/g;
@@ -72,7 +72,7 @@ function membersAt(lines: readonly string[]): Uint8Array {
  * Whether the `{` of a `PROPERTY_BODY` line opens the property's own code: an accessor block (`var ready: Bool {`), or
  * after an initializer one that observes (`= 0 { didSet {`). Another block after an initializer is the value's closure or
  * the body of the condition the name is bound in; only a type's stored property (`var check: Rule = { … }`, a `lazy` one
- * too) keeps a function of its own for it, since no function around it owns the calls. A name with neither a type nor a
+ * and a `let` too) keeps a function of its own for it, since no function around it owns the calls. A name with neither a type nor a
  * value (`if let club, var seat {`) is a binding. Read in code: a brace in a string opens nothing.
  */
 export function swiftPropertyBody(lines: readonly string[], i: number): boolean {
@@ -145,4 +145,13 @@ export const CONSTRUCTION_CHAIN_CALL: CallPattern = {
 export const SELF_MEMBER_CALL: CallPattern = {
   pattern: /(?<![\w.$])self\s*\??\s*\.\s*([a-z_]\w*)\s*[?!]?\s*\.\s*([a-z_]\w*)\s*\(/g,
   buildName: (m) => (NOT_A_CALL.has(m[1]!) || NOT_A_CALL.has(m[2]!) ? { name: "", leafName: "" } : { name: `${m[1]}.${m[2]}`, leafName: m[2]!, selfMember: true as const }),
+};
+
+/**
+ * A method on a receiver no name spells: a literal (`"lap".trimmed(`, `3.doubled(`), a tuple field (`lap.1.trimmed(`) or
+ * a closure's `$0`. The bare method, as the baseline names it, stated not to be written without a receiver.
+ */
+export const UNNAMED_RECEIVER_CALL: CallPattern = {
+  pattern: /(?:"|(?<![\w$])\$?\d\w*)[?!]?\.([a-z_]\w*)\s*\(/g,
+  buildName: (m) => ({ name: m[1]!, leafName: m[1]!, receiverCut: true as const }),
 };

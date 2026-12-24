@@ -535,3 +535,41 @@ func swap(into größe: inout () -> Void) { größe = cheer }
 `)).toEqual({ cheer: [], swap: [] });
   });
 });
+
+describe("Swift value flow of a local named like what its value reads", () => {
+  it("runs the member's closures, and never takes the local for the method that made it (real-repo FP)", async () => {
+    const links = flow(await analyzeAll({
+      "Sources/Board.swift": `func openGates() {}
+
+final class Kickoff {
+    var onStart: (() -> Void)?
+
+    func begin() {
+        let onStart = onStart
+        onStart?()
+    }
+}
+
+final class Stadium {
+    func prepare(kickoff: Kickoff) {
+        kickoff.onStart = { openGates() }
+    }
+}
+
+final class Card { func show() {} }
+
+final class Referee {
+    static let caution: Card = { return Card() }()
+
+    static func card(named name: String) -> Card { return caution }
+
+    static func book() {
+        let card = card(named: "yellow")
+        card.show()
+    }
+}
+`,
+    }));
+    expect(links).toEqual(["Kickoff.begin: onStart -> Sources/Board.swift::openGates"]);
+  });
+});

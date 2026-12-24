@@ -1572,9 +1572,11 @@ export function callRecorder(calls: CallInfo[], bareSelf = false, keywordsCaseSe
     const unspelled = stated && name !== stated && !(spelledReceiver !== name && spells(spelledReceiver)) ? stated : undefined;
     // `self.coach.brief(` and `coach.brief(` are two calls: the first names the member, the second what the function binds.
     const scoped = (receiver?.key ? `${name}\0${receiver.key}` : unspelled ? `${name}\0${unspelled}` : name) + (receiver?.selfMember ? "\0self" : "") + (receiver?.constructedReceiver ? "\0new" : "") + (receiver?.nearer ? `\0nearer:${JSON.stringify(receiver.nearer)}` : "");
+    // A bare name read off a receiver no name spells (`"lap".trimmed(`) is no `trimmed(`: neither states the other's receiver.
+    const unnamed = receiver?.receiverCut && !receiver.qualified && name === shortName;
     // `::bind(…)` and `bind(…)` of one function are two calls: the global one answers only a global function.
     // A noise-named leaf behind a qualifier (`fmt::format(x)`) is no `format(x)`: the two never share a row, and the first never hides the second.
-    const base = receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
+    const base = unnamed ? `${scoped}\0cut` : receiver?.globalScope ? `${scoped}\0::` : receiver?.qualified && CALL_NOISE.has(shortName) ? `${scoped}\0q` : scoped;
     const args = receiver?.args;
     const seenKey = args ? `${base}\0(${args.argCount}${args.templateArgs ? `<${args.templateArgs.join(",")}>` : ""}${args.approximate ? "~" : ""}:${args.argKinds?.join(",") ?? ""}${args.rebound ? `^${args.rebound.join(",")}` : ""}${args.from ? `<-${JSON.stringify(args.from)}` : ""}${args.argLabels ? `|${args.argLabels.join(",")}` : ""}${args.trailing ? `{${args.trailingLabels?.join(",") ?? ""}}` : ""}${args.values ? `=${args.values}` : ""}${args.lists ? `)(${args.lists}${args.passesContext ? "c" : ""}` : ""})${args.scope ? `\0${args.scope}` : ""}` : base;
     const withArgs = (call: CallInfo): CallInfo => {

@@ -477,6 +477,12 @@ function mayBeAnother(name: string, scope: NameScope): boolean {
   return false;
 }
 
+/** Whether the function, or one around it, binds `name` anywhere in what the walk has read of it. */
+export function bindsSomewhere(name: string, scope: NameScope): boolean {
+  for (let at: NameScope | null = scope; at; at = at.outer) if (at.params.has(name) || at.bound.has(name)) return true;
+  return false;
+}
+
 /** Once the whole body is read: the kind of a name another binding may hold is unknown, and a call that says nothing of its arguments states none. */
 export function settleArgKinds(calls: readonly PatternCallName[], scope: NameScope): void {
   for (const { args } of calls) {

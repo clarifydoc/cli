@@ -130,6 +130,8 @@ interface SymbolDef {
   returnsInstance?: true;
   /** Every definition of the name is an explicit interface implementation (`FunctionInfo.explicitInterface`): no class-typed receiver reaches it. */
   explicitOnly?: true;
+  /** Every definition of the name is a property whose value is no function (`uncallableProperties`): a call of the name means a function of it, wherever the type has one. */
+  uncallable?: true;
   /**
    * Position of the parameter whose declared type the function returns as written (`identity<T>(c: T): T`):
    * a call hands back the type of that argument when the written type names no class.
@@ -1708,10 +1710,11 @@ function instanceTwinOf(key: string): string | null {
 /**
  * Register one method of `cls` in `defs` under `${keyPrefix}.${method.name}`: the class-level member beside an instance
  * one of its name goes to `${keyPrefix}.self.<name>`, an explicit interface implementation never displaces the class's
- * own member, and overloads fold their return types. The def is named `${cls.name}.<name>`, whatever the key prefix.
+ * own member, a function is what the name means before a property no call takes (`uncallable`), and overloads fold their
+ * return types. The def is named `${cls.name}.<name>`, whatever the key prefix.
  * Returns the def it stored under the qualified key (undefined when it stored none there).
  */
-function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: ClassInfo, method: FunctionInfo): SymbolDef | undefined {
+function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: ClassInfo, method: FunctionInfo, uncallable?: (member: FunctionInfo) => boolean): SymbolDef | undefined {
   const key = `${keyPrefix}.${method.name}`;
   const name = `${cls.name}.${method.name}`;
   const seen = defs.get(key);
@@ -1722,13 +1725,17 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
   // whichever is declared first; the class-level overloads fold under `X.self.foo` among themselves.
   const selfKey = classLevelKey(keyPrefix, method.name);
   if (method.classLevel && prev && !prev.classLevel && prev.line !== method.line) {
-    registerMethod(defs, `${keyPrefix}${CLASS_LEVEL}`, cls, method);
+    registerMethod(defs, `${keyPrefix}${CLASS_LEVEL}`, cls, method, uncallable);
     return undefined;
   }
   if (!method.classLevel && prev?.classLevel && prev.line !== method.line && !defs.has(selfKey)) {
     defs.set(selfKey, prev);
     prev = undefined;
   }
+  // `let crest: Crest = { … }()` beside `func crest(size:)`: no overload of it, whichever comes first.
+  const noCall = uncallable?.(method) === true;
+  if (noCall && prev && !prev.uncallable) return undefined;
+  if (!noCall && prev?.uncallable) prev = undefined;
   // An explicit interface implementation shares its name with the class's own member: the member a
   // class-typed receiver reaches is the latter, whichever line comes first.
   if (method.explicitInterface && prev && !prev.explicitOnly) return undefined;
@@ -1745,6 +1752,7 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
     line: method.line,
     endLine: method.endLine,
     ...(method.explicitInterface ? { explicitOnly: true as const } : {}),
+    ...(noCall ? { uncallable: true as const } : {}),
     ...(method.traitImpl ? { traitImpl: true as const } : {}),
     ...(method.visibility === "private" && (!prev || prev.privateMember) ? { privateMember: true as const } : {}),
     ...(method.overrides && (!prev || prev.overridesBase) ? { overridesBase: true as const } : {}),
@@ -1762,6 +1770,42 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
   };
   defs.set(key, def);
   return def;
+}
+
+/**
+ * Per file, the question whether a member is a property (`FunctionInfo.property`) whose stated type is surely no function,
+ * so that no call of the name means it: undefined for a language that does not say which types are (`calls.isFunctionType`).
+ * A property of no stated type, or of a type some file of the language names a function type or gives a member that makes it
+ * callable (`calls.callableMembers`), may hold one.
+ */
+function uncallableProperties(analyses: readonly FileAnalysis[]): (analysis: FileAnalysis) => ((member: FunctionInfo) => boolean) | undefined {
+  const byLanguage = new Map<string, ((member: FunctionInfo) => boolean) | undefined>();
+  return ({ language }) => {
+    if (byLanguage.has(language)) return byLanguage.get(language);
+    const { isFunctionType, callableMembers = [] } = pluginFor(language)?.calls ?? {};
+    let callable: Set<string> | undefined;
+    const holdsFunction = (type: string): boolean => {
+      callable ??= callableTypeNames(analyses.filter((a) => a.language === language), callableMembers);
+      return isFunctionType!(type) || (type.match(/[\p{L}\p{N}_$]+/gu) ?? []).some((name) => callable!.has(name));
+    };
+    const ask = isFunctionType && ((member: FunctionInfo): boolean => member.property === true && !member.heldClosure && !!member.returnType && !holdsFunction(member.returnType));
+    byLanguage.set(language, ask);
+    return ask;
+  };
+}
+
+/** The simple names of the types whose value a call may run: aliases of a function type, and the classes that declare one of `members` or have it from a supertype. */
+function callableTypeNames(analyses: readonly FileAnalysis[], members: readonly string[]): Set<string> {
+  const names = new Set(analyses.flatMap((a) => a.functionTypeAliases ?? []));
+  const leaf = (path: string): string => path.split(/::|\./).pop()!;
+  const classes = analyses.flatMap((a) => a.classes);
+  let found = classes.filter((c) => c.methods.some((m) => members.includes(m.name))).map((c) => leaf(c.name));
+  while (found.length > 0) {
+    const fresh = new Set(found);
+    for (const name of fresh) names.add(name);
+    found = classes.filter((c) => !names.has(leaf(c.name)) && [c.extends ?? "", ...c.implements].some((base) => fresh.has(leaf(base)))).map((c) => leaf(c.name));
+  }
+  return names;
 }
 
 /**
@@ -2002,8 +2046,10 @@ function buildSymbolIndex(
   analyses: FileAnalysis[],
 ): Map<string, Map<string, SymbolDef>> {
   const index = new SymbolIndexMap();
+  const uncallableIn = uncallableProperties(analyses);
 
   for (const analysis of analyses) {
+    const uncallable = uncallableIn(analysis);
     // A file that declares a class name twice also holds that name's declarations (`twinDefs`, below).
     const twins = twinClassNames(analysis.classes);
     // A nested class's qualified path, where the file's lines or its plugin state one (`ownerIndex`); a file that nests nothing has none.
@@ -2042,7 +2088,7 @@ function buildSymbolIndex(
       });
 
       for (const method of cls.methods) {
-        const def = registerMethod(fileSymbols, cls.name, cls, method);
+        const def = registerMethod(fileSymbols, cls.name, cls, method, uncallable);
         if (!def) continue;
         // Also store unqualified as fallback (if not already taken by a function). A constructor
         // its name does not mark (Dart's `Event.openPage`) is reached through its type only: by its
@@ -2054,12 +2100,14 @@ function buildSymbolIndex(
           else if (typeof owned === "string") { if (owned !== cls.name) declarers.set(method.name, new Set([owned, cls.name])); }
           else owned.add(cls.name);
         }
-        if ((!bare || (bare.explicitOnly && !method.explicitInterface && bare.name === def.name)) && !method.isConstructor) {
+        const displaced = bare?.name === def.name && ((bare.explicitOnly && !method.explicitInterface) || (bare.uncallable && !def.uncallable));
+        if ((!bare || displaced) && !method.isConstructor) {
           const entry: SymbolDef = {
             name: def.name,
             line: method.line,
             endLine: method.endLine,
             ...(method.explicitInterface ? { explicitOnly: true as const } : {}),
+            ...(def.uncallable ? { uncallable: true as const } : {}),
           };
           fileSymbols.set(method.name, entry);
           bareFromMethod.set(method.name, entry);
@@ -2079,7 +2127,7 @@ function buildSymbolIndex(
         if (!twins.has(cls.name)) continue;
         const key = classKey(cls);
         twinDefs.set(key, { name: cls.name, line: cls.line, endLine: cls.endLine });
-        for (const method of cls.methods) registerMethod(twinDefs, key, cls, method);
+        for (const method of cls.methods) registerMethod(twinDefs, key, cls, method, uncallable);
         registerReadAccessors(twinDefs, key, cls);
       }
     }
@@ -2089,7 +2137,7 @@ function buildSymbolIndex(
       const qualifiedDefs = fileSymbols.qualified;
       for (const [cls, path] of nestedPaths) {
         fileSymbols.nestedClasses.set(path, { name: cls.name, line: cls.line, endLine: cls.endLine });
-        for (const method of cls.methods) registerMethod(qualifiedDefs, path, cls, method);
+        for (const method of cls.methods) registerMethod(qualifiedDefs, path, cls, method, uncallable);
         registerReadAccessors(qualifiedDefs, path, cls);
       }
     }
@@ -11860,6 +11908,11 @@ function resolveCallToDefinition(
     const link = resolveCallAt(sourceFile, sourceSymbol, call, analysis, ctx, reference);
     // The class a name is typed by (`typeReference`) is settled: the bare name says nothing of which twin it is.
     if (link?.relation === "reference") return link;
+    // `"lap".trimmed()` calls a member of what no name spells: a property `trimmed` of the caller's type is no such call's, whatever it holds.
+    if (link && call.receiverCut && !call.name.includes(".")) {
+      const target = memberDeclaredAt(ctx, link.targetFile, link.targetSymbol, link.targetLine);
+      if (target?.property || target?.heldClosure) return null;
+    }
     const open = link && offHiddenMember(ctx, analysis, sourceFile, call, ontoWrittenTwin(ctx, sourceFile, call, link));
     const built = open && !reference ? onBuiltType(ctx, call, open) : open;
     return built && offTypePart(ctx, analysis, sourceFile, call, built, reference);
@@ -19169,7 +19222,7 @@ function bindingFilesIn(ctx: LinkContext, language: string, dir: string): readon
 /** The return type a method of the point's class (own or inherited) declares, with the file of its declaration. */
 function methodDeclaredReturn(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, method: string): DeclaredType | null {
   if (!point.typeFile) return null;
-  const hit = findMethodInClass(ctx, point.typeName, point.typeFile, method);
+  const hit = calledMember(ctx, point.typeName, point.typeFile, method);
   const def = hit ? definitionOf(ctx, hit) : undefined;
   const written = def?.declaredReturn ?? def?.returnType;
   return hit && written ? declaredResult(def!, written, hit.file) : null;
@@ -19446,8 +19499,8 @@ const SELF_TYPES: ReadonlySet<string> = new Set(["self", "static", "$this", "thi
  */
 function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, awaited = false, unwrap?: ChainSegment, literals?: ChainLiterals): InjectionPoint | null {
   if (!point.typeFile) return null;
-  let hit = point.classSide ? findMethodInClass(ctx, point.typeName, point.typeFile, method, undefined, "class", true) : null;
-  hit ??= findMethodInClass(ctx, point.typeName, point.typeFile, method);
+  let hit = point.classSide ? calledMember(ctx, point.typeName, point.typeFile, method, "class") : null;
+  hit ??= calledMember(ctx, point.typeName, point.typeFile, method);
   if (!hit) {
     // An extension function of the type (`fun Garage.inventory(): Report`): the chain goes on from what it returns.
     const owner = ctx.analysisAt.get(point.typeFile);
@@ -25043,7 +25096,24 @@ function findMethodInClass(
       return null;
     }
   }
-  return methodAlongAncestors(ctx, className, classFile, method, nearFile, new Set(), side, classLevelOnly);
+  const hit = methodAlongAncestors(ctx, className, classFile, method, nearFile, new Set(), side, classLevelOnly);
+  if (!hit || !noCallReaches(ctx, hit, nearFile)) return hit;
+  return methodAlongAncestors(ctx, className, classFile, method, nearFile, new Set(), side, classLevelOnly, false, (file, symbol) => noCallReaches(ctx, { file, symbol }, nearFile)) ?? hit;
+}
+
+/**
+ * Whether the member is a property no call of its name means (`SymbolDef.uncallable`). A caller in another language than the
+ * type's may read it by a call (an Objective-C message to a Swift type): `caller`, else the call being resolved.
+ */
+function noCallReaches(ctx: LinkContext, member: { file: string; symbol: string }, caller = ctx.callAt?.file): boolean {
+  if (!symbolIn(ctx, member.file, member.symbol)?.uncallable) return false;
+  return caller === undefined || ctx.languageOf.get(caller) === ctx.languageOf.get(member.file);
+}
+
+/** `findMethodInClass` for what a call gives: null for a property no call of the name means, whose type is no result of one. */
+function calledMember(ctx: LinkContext, className: string, classFile: string, method: string, side?: "class"): { file: string; symbol: string; line: number } | null {
+  const hit = findMethodInClass(ctx, className, classFile, method, undefined, side, side === "class");
+  return hit && noCallReaches(ctx, hit) ? null : hit;
 }
 
 /**
@@ -25119,7 +25189,7 @@ function methodAlongAncestors(
       return accessor ?? { file, symbol: def.name, line: def.line };
     }
     const elsewhere = classLevelOnly && side === "class" ? null : methodBesideClass(ctx, name, file, method, nearFile);
-    if (elsewhere) return elsewhere;
+    if (elsewhere && !(unusable && noCallReaches(ctx, elsewhere, nearFile))) return elsewhere;
     const outOfLine = classLevelOnly && side === "class" ? null : outOfLineNamespaceMember(ctx, name, file, method) ?? nestedOutOfLineMember(ctx, name, file, method);
     if (outOfLine) return outOfLine;
     const promoted = promotedMethod(ctx, name, file, method, seen);
@@ -25750,6 +25820,11 @@ function methodBesideClass(
     // the crate that defines `Trait`).
     return ctx.projectOf.get(f) === projectId || (part.extension === true && part.implements.length > 0);
   });
+  // One part declares a property no call means, another the function (`let crest: Crest`, `func crest(size:)`).
+  if (hits.length > 1) {
+    const called = hits.filter((f) => !noCallReaches(ctx, { file: f, symbol: qualified }, nearFile));
+    if (called.length > 0) hits = called;
+  }
   // A part beside the declaration before one in another directory: a Go struct's methods in a sibling file of its
   // package, not a namesake type another package declares with a method of that name.
   if (hits.length > 1) {

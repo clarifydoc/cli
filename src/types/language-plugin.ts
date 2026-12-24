@@ -1581,6 +1581,11 @@ export interface CallExtractionHooks {
    */
   isFunctionType?(type: string): boolean;
   /**
+   * The members that make the value of a class callable (Swift `callAsFunction`): a call of a property of such a type is one of
+   * its value. Read beside `isFunctionType`. Unset: only a function is callable.
+   */
+  callableMembers?: readonly string[];
+  /**
    * The class a super call's head names as where the member lookup starts (`super(Club, self)` → `Club`), or null where it names
    * none (`super()`): the walk starts at the bases of that class, not the caller's. Unset: a super call starts at the caller's class.
    */

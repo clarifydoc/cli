@@ -14,7 +14,7 @@ import { extractClassesWithSpec, extractParamsFromDeclaration } from "../shared/
 import { matchingBracket, matchingParen } from "../shared/text-scan.js";
 import { extractVaporRoutes } from "./routes.js";
 import { addMemberFlowLocals, parseSwiftReturnType } from "./local-flow.js";
-import { CONSTRUCTION_CHAIN_CALL, PROPERTY_BODY, SELF_MEMBER_CALL, SWIFT_CODE, swiftPropertyBody, TRAILING_CLOSURE_CALL, writtenInCode } from "./code.js";
+import { CONSTRUCTION_CHAIN_CALL, PROPERTY_BODY, SELF_MEMBER_CALL, SWIFT_CODE, swiftPropertyBody, TRAILING_CLOSURE_CALL, UNNAMED_RECEIVER_CALL, writtenInCode } from "./code.js";
 import { extractSwiftDataSources } from "./data-sources.js";
 import { extractSwiftRequestAccess } from "./request-schema.js";
 import {
@@ -143,18 +143,23 @@ function markPrivateTypes(lines: readonly string[], classes: readonly ClassInfo[
   for (const c of classes) if (names.has(c.name) && !open.has(c.name)) c.markers = [...(c.markers ?? []), "private"];
 }
 
-/** Where `line` declares `name` (its first declaration when none is of the name) and where the name ends, with which keyword, and whether twice (`var crest`, `func crest(for:)`). */
-function declarationOf(line: string, name: string): { at: number; end: number; keyword: string; twice: boolean } | null {
-  const all = [...line.matchAll(/\b(func|var)\s+`?([^\s(<:`]+)/g)];
+/** Where `line` declares `name` (its first declaration when none is of the name), with which keyword, and the keywords of all its declarations of the name (`var crest: Crest { … }; func crest(for: Int) {}`). */
+function declarationOf(line: string, name: string): { at: number; end: number; keyword: string; own: string[] } | null {
+  const all = [...line.matchAll(/\b(func|var|let)\s+`?([^\s(<:`]+)/g)];
   const named = all.filter((d) => d[2] === name);
   const one = named[0] ?? all[0];
-  return one ? { at: one.index, end: one.index + one[0].length, keyword: one[1]!, twice: named.length > 1 } : null;
+  return one ? { at: one.index, end: one.index + one[0].length, keyword: one[1]!, own: named.map((d) => d[1]!) } : null;
 }
 
 /** Whether `line` declares the member `name` with `static` or `class` among its modifiers (`class Club { func train() {} }` does not). */
 function declaredOnType(line: string, name: string): boolean {
   const declared = declarationOf(line, name);
   return !!declared && /\b(?:static|class)\s+(?:[\w()]+\s+)*$/.test(line.slice(0, declared.at));
+}
+
+/** Whether `line` declares `name` as a property, not as a function. */
+function declaresProperty(line: string, name: string): boolean {
+  return /^(?:var|let)$/.test(declarationOf(line, name)?.keyword ?? "");
 }
 
 /** The most lines a parameter list may span. */
@@ -193,6 +198,22 @@ function closureParams(lines: readonly string[], i: number, column: number): Par
   return extractParamsFromDeclaration(text.slice(open, close + 1).split("\n"), 0, null, parseSwiftParam, false, false, PARAM_LINES);
 }
 
+/**
+ * The parameters of a property's node: those of the closure it holds, else of the function type written on it, and none
+ * for any other property, whose line may hold a `(` in its type or its value (`let kit: Kit = { return kit(for: 3) }()`).
+ * Undefined, for the shared reading, for a function type's list, an initializer, and where `lines[i]` declares a function
+ * of the name too.
+ */
+function propertyParams(lines: readonly string[], i: number, name: string): ParamInfo[] | undefined {
+  const line = lines[i] ?? "";
+  const declared = declarationOf(line, name);
+  if (name === "init" || !declared?.own.length || declared.own.includes("func")) return undefined;
+  const [head, type, held] = /^`?\s*(?::\s*([^={]+))?(=\s*\{)?/.exec(line.slice(declared.end))!;
+  const own = held ? closureParams(lines, i, declared.end + head.length) : null;
+  // A closure is called without labels.
+  return own?.map((p) => ({ ...p, argumentLabel: "_" })) ?? (type && swiftFunctionType(type) ? undefined : []);
+}
+
 /** What stands between a property's name and the closure it is given: `= {`, `: Handler = {`. */
 const CLOSURE_VALUE_RE = /^`?\s*(?::[^={]*)?=\s*\{/;
 
@@ -207,21 +228,18 @@ function closureValue(lines: readonly string[], fn: FunctionInfo, column: number
 }
 
 /**
- * Marks the bodies a `var` runs on access (`FunctionInfo.property`), at the top of the file, in a type or in a function.
- * One on a single line (`var crest: Crest { crest(for: 1) }`) has no parameters, whatever its first parentheses hold; those of
- * a function type (`var play: (Int) -> Void`) are what its value takes, and those the closure it is given writes are the
- * closure's, which a call of the property fills without labels (`FunctionInfo.heldClosure`).
+ * Marks the bodies a `var` runs on access and the closure a stored `var` or `let` runs or holds (`FunctionInfo.property`), at
+ * the top of the file, in a type or in a function; `heldClosure` where a call of the name runs the closure: it is not run
+ * where it is written, or what it gives takes parameters (`let onGoal: (Player) -> Void = { … }()`).
  */
 function markProperties(lines: readonly string[], fns: readonly FunctionInfo[]): void {
   for (const fn of fns) {
-    const declared = fn.name === "init" ? null : declarationOf(lines[fn.line - 1] ?? "", fn.name);
-    if (declared?.keyword !== "var") continue;
-    const closure = declared.twice ? null : closureValue(lines, fn, declared.end);
-    const own = closure && closureParams(lines, fn.line - 1, closure.body);
-    if (own) fn.params = own.map((p) => ({ ...p, argumentLabel: "_" }));
-    else if (!declared.twice && !swiftFunctionType(fn.returnType ?? "")) fn.params = [];
-    if (closure && !closure.runs) fn.heldClosure = true;
+    const line = lines[fn.line - 1] ?? "";
+    if (fn.name === "init" || !declaresProperty(line, fn.name)) continue;
+    const declared = declarationOf(line, fn.name)!;
+    const closure = declared.own.length === 1 ? closureValue(lines, fn, declared.end) : null;
     if (fn.params.length === 0) fn.property = true;
+    if (closure?.runs ? fn.params.length > 0 && swiftFunctionType(fn.returnType ?? "") : closure || fn.params.length > 0) fn.heldClosure = true;
   }
 }
 
@@ -330,6 +348,7 @@ export const swiftSpec: RegexLangSpec = {
   indentBased: false,
   lineCommentPrefixes: ["//"],
   parseParam: parseSwiftParam,
+  extractParams: propertyParams,
   // A wrapped parameter list may hold a `//` comment line between two parameters.
   paramComments: true,
   paramLines: PARAM_LINES,
@@ -480,7 +499,6 @@ export const swiftSpec: RegexLangSpec = {
       // `private func` / `fileprivate init`: visible in its file only (a `private(set)` modifier is a property's setter's).
       for (const m of cls.methods) if (privateDeclaration(lines[m.line - 1] ?? "")) m.visibility = "private";
       markTypeMembers(lines, cls.methods);
-      markProperties(lines, cls.methods);
       for (const m of cls.methods) if (m.name === "init" && /\bconvenience\s[^(]*\binit\b/.test(lines[m.line - 1] ?? "")) m.convenience = true;
       if (cls.endLine === cls.line && cls.properties.length === 0) cls.properties = oneLineProperties(lines[cls.line - 1] ?? "");
       cls.properties = applyInjectionKeys(cls.properties);
@@ -505,6 +523,8 @@ export const swiftSpec: RegexLangSpec = {
 
   // A method's loops and narrowings over the typed members of its own class (`for p in self.players`).
   postProcessClasses: (lines, classes) => {
+    // Here, where the members only the tree-sitter reader finds (a second property of a line) are among them.
+    for (const cls of classes) markProperties(lines, cls.methods);
     for (const cls of classes) for (const m of cls.methods) addMemberFlowLocals(lines, cls.properties, m);
     for (const cls of classes) for (const m of cls.methods) if (overriding(lines, m)) m.overrides = true;
     // A property declared with a function type written out (`let action: () -> Void`, `(Int) -> Void`, an optional of
@@ -536,7 +556,7 @@ export const swiftSpec: RegexLangSpec = {
   extractHandedOnTypes: (lines, analysis) => swiftHandedOnTypes(lines, [...analysis.classes, ...analysis.functions]),
   importPatterns: [],
 
-  callPatterns: [...swiftDiCallPatterns, SELF_MEMBER_CALL, CONSTRUCTION_CHAIN_CALL, TRAILING_CLOSURE_CALL],
+  callPatterns: [...swiftDiCallPatterns, SELF_MEMBER_CALL, CONSTRUCTION_CHAIN_CALL, UNNAMED_RECEIVER_CALL, TRAILING_CLOSURE_CALL],
   blockEnds: SWIFT_CODE.blockEnds,
   callSourceLines: SWIFT_CODE.callSourceLines,
   extractLocalTypes: extractSwiftLocalTypes,

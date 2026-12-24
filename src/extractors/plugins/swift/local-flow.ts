@@ -157,7 +157,7 @@ function closeOf(code: string, open: number): number {
 export function parseSwiftReturnType(line: string, nameColumn?: number): string | null {
   const head = codeOf(nameColumn !== undefined && nameColumn >= 0 ? line.slice(nameColumn) : line);
   // A computed or observed property (`var title: String {`): the function made for it returns its declared type.
-  const accessor = /^[A-Za-z_]\w*\s*:\s*([^={]+?)\s*(?:=[^{]*)?\{/.exec(head);
+  const accessor = /^[A-Za-z_]\w*`?\s*:\s*([^={]+?)\s*(?:=[^{]*)?\{/.exec(head);
   if (accessor) {
     const t = accessor[1]!.replace(/^(?:some|any)\s+/, "").trim();
     return !t || t === "Void" || t === "()" ? null : t;
@@ -176,7 +176,8 @@ export function parseSwiftReturnType(line: string, nameColumn?: number): string 
   if (close < 0) return null;
   const m = /^\s*(?:async\s+)?(?:(?:re)?throws(?:\s*\([^)]*\))?\s*)?(?:async\s+)?->\s*([^{]+?)\s*(?:\bwhere\b.*|\{.*)?$/.exec(head.slice(close));
   if (!m) return null;
-  const type = m[1]!.replace(/^(?:some|any)\s+/, "").trim();
+  // A closure's head ends at its `in`: `let board = { () -> Board in`.
+  const type = m[1]!.replace(/^(?:some|any)\s+/, "").replace(/\sin(?:\s.*)?$/, "").trim();
   return !type || type === "Void" || type === "()" ? null : type;
 }
 
@@ -360,7 +361,9 @@ export function settleAnonymousReceivers(calls: CallInfo[] | undefined, locals: 
   const typed = new Set(locals.filter((l) => l.name.startsWith("$")).map((l) => l.name));
   for (const call of calls) {
     const m = /^(\$\d+)\.(.+)$/.exec(call.name);
-    if (m && !typed.has(m[1]!)) call.name = m[2]!;
+    if (!m || typed.has(m[1]!)) continue;
+    call.name = m[2]!;
+    if (!call.name.includes(".")) call.receiverCut = true;
   }
 }
 

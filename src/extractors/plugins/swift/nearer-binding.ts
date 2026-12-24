@@ -16,6 +16,8 @@ import { ELEMENT_CALLBACKS, KEEPS_ELEMENTS, callFrom } from "./local-flow.js";
  */
 
 const FUNCTIONS: ReadonlySet<string> = new Set(["function_declaration", "init_declaration", "lambda_literal"]);
+/** The bodies a type's members stand in. */
+export const TYPE_BODIES: ReadonlySet<string> = new Set(["class_body", "enum_class_body"]);
 const CONDITIONS: ReadonlySet<string> = new Set(["if_statement", "while_statement", "guard_statement"]);
 const CALLBACKS: ReadonlySet<string> = new Set(ELEMENT_CALLBACKS.split("|"));
 
@@ -281,7 +283,7 @@ const BINDERS: BinderRules<NearerReceiver> = {
   bindsAgain: (scope, name) => bindsTwice(scope, name, boundNames),
   hidesMembers: new Set(["lambda_literal", "for_statement"]),
   declaresMember: (scope, name) =>
-    (scope.type === "class_body" || scope.type === "enum_class_body") && (isSwiftLibraryProperty(name) || !!declaredBefore(scope, null, name, memberNames)),
+    TYPE_BODIES.has(scope.type) && (isSwiftLibraryProperty(name) || !!declaredBefore(scope, null, name, memberNames)),
   bindingAt(scope, from, name) {
     switch (scope.type) {
       case "function_declaration":
@@ -336,6 +338,19 @@ const BINDERS: BinderRules<NearerReceiver> = {
     return null;
   },
 };
+
+/**
+ * What the function around `site` binds `name` to itself at that place: a bare call there runs what that binding holds, no
+ * member, file-level function or import of the name. Null where it binds none, or one that may hold the value the name already
+ * had (`if let onGoal`).
+ */
+export function boundAround(site: TSNode, name: string): NearerReceiver | null {
+  for (let from = site, scope = site.parent; scope && !TYPE_BODIES.has(scope.type); from = scope, scope = scope.parent) {
+    const bound = BINDERS.bindingAt(scope, from, name);
+    if (bound) return bound;
+  }
+  return null;
+}
 
 /** The bindings around a site alone. */
 const ENCLOSING: BinderRules<NearerReceiver> = { ...BINDERS, bindsAgain: undefined };
