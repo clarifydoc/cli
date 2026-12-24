@@ -75,6 +75,73 @@ def helper(name):
   });
 });
 
+describe("handler taint — a tagged SQL template", () => {
+  it("binds its values, held in a local or handed over directly", async () => {
+    expect(await js(`
+app.get("/clubs/:id", async (req, res) => {
+  await db.execute(sql\`SELECT * FROM clubs WHERE id = \${req.params.id}\`);
+  const q = sql\`SELECT * FROM players WHERE club = \${req.params.id}\`;
+  await db.execute(q);
+  await db.execute(\`SELECT * FROM cars WHERE id = \${req.params.id}\`);
+});
+`)).toEqual([["sql-injection", 6]]);
+  });
+
+  it("binds nothing it splices in as text, nor what is added to it", async () => {
+    expect(await js(`
+app.get("/clubs", async (req, res) => {
+  await db.execute(sql\`SELECT * FROM clubs WHERE \${sql.unsafe(req.query.where)}\`);
+  await db.execute(sql\`SELECT * FROM clubs \` + req.query.order);
+});
+`)).toEqual([["sql-injection", 3], ["sql-injection", 4]]);
+  });
+
+  it("binds the request beside a constant or a fragment, and behind a client's call", async () => {
+    expect(await js(`
+app.get("/clubs/:id", async (req, res) => {
+  await db.execute(getSql()\`SELECT * FROM clubs WHERE id = \${req.params.id}\`);
+  await db.execute(sql\`SELECT * FROM \${sql.raw("clubs")} WHERE id = \${req.params.id}\`);
+  await db.execute(sql\`SELECT * FROM clubs WHERE \${req.query.id ? sql\`id = \${req.query.id}\` : sql\`true\`}\`);
+});
+`)).toEqual([]);
+  });
+
+  it("binds nothing where a local holding spliced text stands beside it", async () => {
+    expect(await js(`
+app.get("/clubs", async (req, res) => {
+  const by = sql.unsafe(req.query.by);
+  await db.execute(sql\`
+    SELECT * FROM clubs
+    WHERE id = \${req.query.id}
+    ORDER BY \${by}
+  \`);
+});
+`)).toEqual([["sql-injection", 4]]);
+  });
+
+  it.each([
+    ["a method", "class Store { sql(strings, ...values) { return String.raw(strings, ...values); } }", "store.sql"],
+    ["a tag with fixed values", "function sql(strings, id) { return strings[0] + id; }", "sql"],
+    ["an object's member", "const text = { sql: (strings, ...values) => String.raw(strings, ...values) };", "text.sql"],
+    ["a tag that is no query's", "", "text"],
+  ])("binds nothing where the tag may join the text: %s", async (_, head, tag) => {
+    expect(await js(`${head}
+app.get("/clubs/:id", async (req, res) => {
+  await db.query(${tag}\`SELECT * FROM clubs WHERE id = \${req.params.id}\`);
+});
+`)).toEqual([["sql-injection", 3]]);
+  });
+
+  it("is no tag that binds where the file names String.raw so", async () => {
+    expect(await js(`
+const sql = String.raw;
+app.get("/clubs/:id", async (req, res) => {
+  await db.query(sql\`SELECT * FROM clubs WHERE id = \${req.params.id}\`);
+});
+`)).toEqual([["sql-injection", 4]]);
+  });
+});
+
 describe("handler taint — Express", () => {
   it("follows req input, destructuring included, to the sinks", async () => {
     expect(await js(`

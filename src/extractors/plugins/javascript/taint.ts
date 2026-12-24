@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityIssue } from "../../../types/analysis.js";
 import { boundIdentifiers, handlerTaint, type TaintFacts, type TaintSpec } from "../shared/handler-taint.js";
 import { codeText } from "../../shared/node-helpers.js";
+import { jsBoundTemplateAt } from "./template-tags.js";
 
 /** The first parameter of an Express/Fastify/Koa handler, as it is usually named. */
 const REQUEST_PARAM = /^(?:req|request|ctx)$/;
@@ -51,7 +52,19 @@ const spec: TaintSpec = {
   ],
 };
 
+/** A tag that makes a query: `sql`, `SQL`, `getSql()`, `prisma.$queryRaw`. */
+const SQL_TAG = /sql|\$(?:query|execute)Raw/i;
+
 /** Request input reaching a sink inside an Express/Fastify/Koa handler (see `handlerTaint`). */
-export function javascriptTaint(tree: Tree, _sourceText: string, filePath: string, facts?: TaintFacts): SecurityIssue[] {
-  return handlerTaint(tree, spec, filePath, facts);
+export function javascriptTaint(tree: Tree, sourceText: string, filePath: string, facts?: TaintFacts): SecurityIssue[] {
+  let inBoundTemplate: ((offset: number) => boolean) | undefined;
+  const bound = (node: Node): boolean => {
+    if (node.type !== "call_expression") return false;
+    const template = node.childForFieldName("arguments");
+    if (template?.type !== "template_string" || !SQL_TAG.test(node.childForFieldName("function")?.text ?? "")) return false;
+    // An offset in the template's text; a tree over other text than the source's says nothing.
+    if (sourceText[template.startIndex] !== "`") return false;
+    return (inBoundTemplate ??= jsBoundTemplateAt(sourceText))(template.startIndex + 1);
+  };
+  return handlerTaint(tree, { ...spec, bound }, filePath, facts);
 }

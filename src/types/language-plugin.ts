@@ -494,6 +494,13 @@ export interface SecurityRule {
   /** Skip this rule in test files. */
   excludeTest?: boolean;
   /**
+   * The pattern ends at a value written into a string template (or at the
+   * text around it): a match whose end the language's `securityBoundTemplate`
+   * places in a template that binds its values is no finding, and the rest of
+   * the line is read on. Only for a rule matched line by line.
+   */
+  interpolates?: boolean;
+  /**
    * Match the whole text rather than line by line, for a statement formatted
    * across lines; reported at the line the match starts on. Keep such a
    * pattern anchored on something distinctive — it is run with the `g` flag.
@@ -3267,6 +3274,13 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
    * and is dropped. Raw rules (credentials) are matched wherever they are written.
    */
   securityInLiteral?(sourceText: string): (offset: number) => boolean;
+  /**
+   * Whether an offset of the scanned source is text of a string template that
+   * hands its interpolated values over as parameters instead of writing them
+   * into the text (a JavaScript tagged template). False wherever the language
+   * cannot tell. Asked for the rules marked `interpolates`.
+   */
+  securityBoundTemplate?(sourceText: string): (offset: number) => boolean;
   /** Extra whole-file checks run after the regex rules (e.g. console.log counting). */
   securityPostScan?(lines: string[], filePath: string): SecurityIssue[];
   /** Skip security scanning entirely (resource formats). */

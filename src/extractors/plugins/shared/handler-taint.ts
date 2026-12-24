@@ -32,7 +32,7 @@ import type { SecurityCategory, SecurityIssue, TaintFacts } from "../../../types
  * manifest registers (the `taint` feature switches it off) and runs this same walk — never on a test or generated
  * file or a tree with syntax errors (Go, Ruby, Rust). Optional spec hooks: `binds` (a call that fills a variable
  * from the request without assigning it), `stringReads`, `valueParts` (data read by one rule in the walk: an
- * expression whose value is less than its text — a comparison, an `if`/`match`), and `condition(ifNode)`, the one
+ * expression whose value is less than its text — a comparison, an `if`/`match`), `bound` (a tagged SQL template), and `condition(ifNode)`, the one
  * hook for the nodes a guard is looked for in.
  *
  * The plugin supplies the grammar's shapes and the vocabulary (what a handler is, the request-input regex,
@@ -119,6 +119,8 @@ export interface TaintSpec {
    * `match`'s arm values (never its scrutinee), a comparison's none (a boolean). Data, read by the one rule.
    */
   valueParts?: readonly ValuePart[];
+  /** Whether an expression hands every value in it over apart from its text (a SQL template whose tag binds them): it carries no taint. */
+  bound?(node: Node): boolean;
 }
 
 /** What an expression of one node type is worth as a value; the first entry of its type whose `operator` fits applies. */
@@ -616,6 +618,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
    * callee, receiver included, is kept).
    */
   const codeText = (n: Node, stripPartial = false): string => {
+    if (spec.bound?.(n)) return "";
     const parts = spec.valueParts ? valueOf(n, spec.valueParts) : null;
     if (parts) return parts.map((p) => codeText(p, stripPartial)).join(" ").trim();
     if (stringTypes.has(n.type)) {

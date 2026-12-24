@@ -107,6 +107,7 @@ import { jsGrpcStub } from "../shared/grpc-stubs.js";
 import { firstStub, jsThriftStub } from "../shared/thrift-stubs.js";
 import { judgeHtmlAssignment, judgeLiteralShellCommand } from "./html-escapes.js";
 import { jsLiteralAt } from "./literal-spans.js";
+import { jsBoundTemplateAt } from "./template-tags.js";
 import { nuxtAutoImports } from "./nuxt-auto-imports.js";
 
 /** Utility types that compute a type: a value declared with one is the computed type's, no library's. */
@@ -384,6 +385,7 @@ export const typescriptMeta: LanguagePluginMeta = {
   securityRules: SECURITY_RULES,
   securityPostScan: consolePostScan,
   securityInLiteral: jsLiteralAt,
+  securityBoundTemplate: jsBoundTemplateAt,
   knownPackages: npmPackages,
   apiCallRoots: API_CALL_ROOTS,
   dbCallRoots: DB_CALL_ROOTS,
@@ -421,6 +423,7 @@ export const javascriptMeta: LanguagePluginMeta = {
   securityRules: SECURITY_RULES,
   securityPostScan: consolePostScan,
   securityInLiteral: jsLiteralAt,
+  securityBoundTemplate: jsBoundTemplateAt,
   knownPackages: npmPackages,
   apiCallRoots: API_CALL_ROOTS,
   dbCallRoots: DB_CALL_ROOTS,

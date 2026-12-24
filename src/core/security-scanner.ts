@@ -216,6 +216,7 @@ const GENERIC_RULES: SecurityRule[] = [
     severity: "high",
     pattern: /\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`\n]*\$\{|\$\{[^}\n]*\}[^`\n]*\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i,
     message: "Possible SQL injection via template literal. Use parameterized queries.",
+    interpolates: true,
     priority: 12,
     excludeTest: true,
   },
@@ -502,6 +503,20 @@ export function scanSecurity(
     issues.push(issue);
   };
 
+  // Where the language's templates bind their values (`securityBoundTemplate`), read on first need.
+  let inBoundTemplate: ((offset: number) => boolean) | undefined;
+  // Reports the first match on line `i`, from `first` on, that does not end in such a template. The search
+  // restarts one character on, not past the match: a bound template's hole can hold a statement of its own.
+  const reportUnbound = (rule: SecurityRule, i: number, first: RegExpExecArray): void => {
+    const line = lines[i]!;
+    let from = 0;
+    for (let m: RegExpExecArray | null = first; m; m = rule.pattern.exec(line.slice(from))) {
+      const col = from + m.index;
+      if (!inBoundTemplate!(lineStarts![i]! + col + m[0].length - 1)) return report(rule, i, col, m[0]);
+      from = col + 1;
+    }
+  };
+
   // Apply regex rules
   let lineStarts: number[] | null = null;
   let rawLines: string[] | null = null;
@@ -529,7 +544,12 @@ export function scanSecurity(
     const scanned = rule.raw ? (rawLines ??= splitAllLines(sourceText)) : lines;
     for (let i = 0; i < scanned.length; i++) {
       const m = rule.pattern.exec(scanned[i]!);
-      if (m) report(rule, i, m.index, m[0]);
+      if (!m) continue;
+      if (rule.interpolates && plugin?.securityBoundTemplate) {
+        inBoundTemplate ??= plugin.securityBoundTemplate(effectiveSource);
+        lineStarts ??= startsOfLines(effectiveSource);
+        reportUnbound(rule, i, m);
+      } else report(rule, i, m.index, m[0]);
     }
   }
 

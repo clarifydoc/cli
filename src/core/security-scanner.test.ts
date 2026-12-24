@@ -47,6 +47,161 @@ describe("scanSecurity — sql-injection template rule", () => {
   });
 });
 
+/** The lines the template rule reports in a TypeScript source. */
+const templateRows = (src: string) =>
+  scanSecurity(src, "src/store.ts", "typescript").filter((i) => i.message.includes("template literal")).map((i) => i.line);
+
+// A tag is called with the text and the values apart, so `sql`…`` is the parameterized query the message asks for. (real-repo FP)
+describe("scanSecurity — a tagged SQL template binds its values", () => {
+  const where = "SELECT * FROM clubs WHERE id = ${id}";
+
+  it.each([
+    ["a name", `sql\`${where}\`;`],
+    ["a member", `prisma.$queryRaw\`${where}\`;`],
+    ["a client's member", `db.sql\`${where}\`;`],
+    ["type arguments", `sql<Club[]>\`${where}\`;`],
+    ["a call", `getSql()\`${where}\`;`],
+    ["a configuring call", `sql.type(Club)\`${where}\`;`],
+    ["an object type with an arrow", `sql<{ id: string; of: () => void }>\`${where}\`;`],
+    ["an asserted member", `this.sql!\`${where}\`;`],
+    ["a comment before the template", `sql /* clubs */ \`${where}\`;`],
+    ["a constant spliced in", `sql\`SELECT * FROM \${sql.raw("clubs")} WHERE id = \${id}\`;`],
+    ["a tag on the line above", `const q = sql\n  \`${where}\`;`],
+    ["type arguments over lines", `sql<{\n  id: string; // it's a "row"\n}>\`${where}\`;`],
+    ["a statement further down", `sql\`\n  ${where}\n\`;`],
+  ])("%s: no finding", (_, src) => expect(templateRows(src)).toEqual([]));
+
+  it.each([
+    ["no tag", `db.query(\`${where}\`);`],
+    ["String.raw", `db.query(String.raw\`${where}\`);`],
+    ["String.raw in parentheses", `db.query((String.raw as Tag)\`${where}\`);`],
+    ["a call of sql.raw", `sql.raw(\`${where}\`);`],
+    ["an unsafe query call", `prisma.$queryRawUnsafe(\`${where}\`);`],
+    ["an indentation helper", `db.query(dedent({ width: 2 })\`${where}\`);`],
+    ["a keyword", `return \`${where}\`;`],
+    ["an arrow", `const q = () => \`${where}\`;`],
+    ["a comparison", `const q = a < b && b > \`${where}\`;`],
+    ["a cast", `const q = <string>\`${where}\`;`],
+    ["a condition", `if (id) \`${where}\`;`],
+    ["a comment naming the tag", `db.query(/* sql */ \`${where}\`);`],
+    ["a value spliced in as text", `sql\`${where} ORDER BY \${sql.raw(order)}\`;`],
+    ["a tagged fragment in a plain template", `db.query(\`SELECT * FROM clubs WHERE \${sql\`id = \${id}\`}\`);`],
+    ["a plain template in a tagged one", `sql\`SELECT * FROM clubs WHERE id IN (\${ids(\`SELECT id FROM players WHERE n = \${n}\`)})\`;`],
+    ["a plain template after a tagged one", `sql\`${where}\`; db.query(\`${where}\`);`],
+  ])("%s: still reported", (_, src) => expect(templateRows(src)).toEqual([1]));
+
+  it("a comment line before an untagged template is no tag", () => {
+    expect(templateRows(`db.query(\n  // the club\n  \`${where}\`);`)).toEqual([3]);
+  });
+
+  it.each([
+    ["an alias of String.raw", "const sql = String.raw;"],
+    ["String.raw destructured", "const { raw: sql } = String;"],
+    ["a default import of an indentation helper", 'import sql from "dedent";'],
+    ["a renamed import", 'import { stripIndent as sql } from "./text";'],
+    ["a required helper", 'const sql = require("dedent");'],
+    ["a tag function of the file", 'function sql(strings: TemplateStringsArray, ...values: unknown[]) { return strings.join(""); }'],
+    ["a tag held in a constant", 'const sql = (strings: TemplateStringsArray, ...values: unknown[]) => strings.join("");'],
+    ["a tag function with fixed values", "function sql(strings: TemplateStringsArray, id: string) { return strings[0] + id; }"],
+    ["a tag function whose value type holds parentheses", 'function sql<T extends (a: string) => void>(strings: string[], ...values: T[]): string { return strings.join(""); }'],
+    ["a tag function in parentheses", 'const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => strings.join("")) as Tag;'],
+    ["a typed tag function", 'const sql: Tag<string, Club> = async (strings, ...values) => strings.join("");'],
+    ["an exported member", 'exports.sql = function (strings, ...values) { return strings.join(""); };'],
+    ["a method", 'class Store { private sql(strings: string[], id: string): Promise<{ id: string }> { return run(strings[0] + id); } }'],
+    ["an object's method", 'const text = { of: 1, sql(strings, id) { return strings[0] + id; } };'],
+    ["an object's member", 'const text = { sql: (strings, id) => strings[0] + id };'],
+    ["a wrapped tag function", 'const sql = traced((strings, ...values) => String.raw(strings, ...values));'],
+    ["an alias of the file's tag function", 'const text = (strings, id) => strings[0] + id; const sql = text;'],
+    ["a getter handing String.raw out", "class Store { get sql() { return String.raw; } }"],
+    ["a tag that writes strings into an expression", 'import { literal, sql } from "@uwdata/mosaic-sql";'],
+    ["an indentation helper loaded late", 'const { sql } = await import("dedent");'],
+  ])("%s: still reported", (_, head) => expect(templateRows(`${head}\ndb.query(sql\`${where}\`);`)).toEqual([2]));
+
+  it.each([
+    ["a member of a namespace", 'import * as SQL from "@uwdata/mosaic-sql";', "SQL.sql"],
+    ["what a factory of the file hands out", "function sqlOf(db) { return (strings, ...values) => db.query(strings.join('')); }", "sqlOf(db)"],
+  ])("%s: still reported", (_, head, tag) => expect(templateRows(`${head}\n${tag}\`${where}\`;`)).toEqual([2]));
+
+  it.each([
+    ["a client", 'import postgres from "postgres";\nconst sql = postgres(url, { onnotice: () => {} });', "sql"],
+    ["a client behind the file's own function", "function getSql(): Sql { return neon(url); }", "getSql()"],
+    ["a client in parentheses", "async function getSql() { return neon(url); }", "(await getSql())"],
+    ["a client's getter", "class Store { get sql() { return this.client; } }", "store.sql"],
+    ["a parameter", "function find(sql: Sql, id: string) {}", "sql"],
+    ["a call that a condition picks", "const part = id ? sql(id) : { none: true };", "sql"],
+    ["a list helper called in one", "const part = id ? sql(id) : none;", "sql"],
+  ])("%s: no finding", (_, head, tag) => expect(templateRows(`${head}\n${tag}\`${where}\`;`)).toEqual([]));
+
+  it.each([
+    ["one a condition picks", "const order = input.order ? sql.raw(input.order) : sql`name`;", "order"],
+    ["one picked over lines", "const order = input.order // by name\n  ? sql.raw(input.order)\n  : sql`name`", "order"],
+    ["a default after a typed parameter", "const list = (db: Database, input: Input, order = sql.raw(input.order)) => 0;", "order"],
+    ["the second of two declarations", "let where: Where, order = sql.raw(input.order);", "order"],
+    ["one given later", "let order: SQL | undefined;\norder = sql.raw(input.order);", "order"],
+    ["one given where none was", "order ??= sql.raw(input.order);", "order"],
+    ["a fragment holding one", "const order = sql`ORDER BY ${sql.raw(input.order)}`;", "order"],
+    ["a fragment holding a local that does", "const by = sql.raw(input.order);\nconst order = sql`ORDER BY ${by}`;", "order"],
+    ["a list", "const parts = [sql.raw(input.order)];", "sql.join(parts)"],
+    ["a list filled later", "const parts = [];\nparts.push(sql.raw(input.order));", "sql.join(parts, sql`, `)"],
+    ["a joined list", "const parts = [sql.raw(input.order)];\nconst order = sql.join(parts);", "order"],
+    ["a mapped list", "const parts = input.names.map(sql.raw);", "sql.join(parts)"],
+    ["an object's property", "const parts = { order: sql.raw(input.order) };", "parts.order"],
+    ["a property given later", "parts.order = sql.raw(input.order);", "parts.order"],
+    ["a field", "class Store { private order: SQL = sql.raw(input.order); }", "this.order"],
+    ["a private field", "class Store { #order = sql.raw(input.order); }", "this.#order"],
+    ["a function that returns one", "function orderBy(name: string): SQL { return sql.raw(name); }", "orderBy(input.order)"],
+    ["an arrow that returns one", "const orderBy = (name: string) => sql.raw(name);", "orderBy(input.order)"],
+    ["one of an object's names", "const { by: order, id: other } = { by: sql.raw(input.order) };", "order"],
+    ["one of a list's names", "const [order, other] = [sql.raw(input.order), 1];", "order"],
+    ["one a function of the file hands out", "function parts(by) { return { order: sql.raw(by) }; }\nconst { order } = parts(input.order);", "order"],
+    ["an element", 'parts["order"] = sql.raw(input.order);', "parts.order"],
+    ["a getter's", "class Store { get parts() { return { order: sql.raw(this.by) }; } }", "this.parts.order"],
+    ["one with type arguments", "const order = sql.raw<string>(input.order);", "order"],
+  ])("spliced text held in a name, %s: still reported", (_, head, hole) => {
+    expect(templateRows(`${head}\nsql\`${where} ORDER BY \${${hole}}\`;`)).toEqual([head.split("\n").length + 1]);
+  });
+
+  it.each([
+    ["a constant spliced in", 'const table = sql.raw("clubs");', "table"],
+    ["the rows of an awaited query", "const club = await db.execute(sql.raw(text));", "club.id"],
+    ["a property of another object's name", "const order = sql.raw(text);", "input.order"],
+    ["the next declaration's value", "let id: string\nconst order = sql.raw(text)", "id"],
+    ["a name taken out of an awaited row", "const { id } = await db.get(sql.raw(text));", "id"],
+    ["a row read in a method of its name", "class Store { rows() { return this.db.all(sql.raw(text)); } }", "rows[0].id"],
+    ["the index of an element", "parts[id] = sql.raw(text);", "id"],
+    ["a word in a comment", "// order = sql.raw(text)\nconst order = sql`name`;", "order"],
+    ["a word in a template", "const text = `order = sql.raw(text)`;", "order"],
+  ])("a value held in a name, %s: no finding", (_, head, hole) => {
+    expect(templateRows(`${head}\nsql\`${where} AND n = \${${hole}}\`;`)).toEqual([]);
+  });
+
+  it("a local holding spliced text keeps the finding, one holding a constant does not", () => {
+    const held = `const order = sql.raw(input.order);\nconst table = sql.raw("clubs");\n`;
+    expect(templateRows(`${held}sql\`${where} ORDER BY \${order}\`;`)).toEqual([3]);
+    expect(templateRows(`${held}sql\`SELECT * FROM \${table} WHERE id = \${input.order}\`;`)).toEqual([]);
+  });
+
+  it("reads a wide generated file in linear time", () => {
+    const src = Array.from({ length: 10_000 }, (_, i) => `tag${i}\`${where}\`;`).join("\n");
+    const started = Date.now();
+    expect(templateRows(src)).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it.each([
+    ["words that open an import", (i: number) => `import a${i}`],
+    ["locals each given the last one", (i: number) => `const a${i + 1} = sql\`x \${a${i}}\`;`],
+    ["open brackets", (i: number) => `a${i}: (`],
+    ["blank lines in a value", (i: number) => (i === 0 ? "a =" : "")],
+    ["comparisons", (i: number) => `a <b${i}`],
+  ])("reads many %s in linear time", (_, line) => {
+    const src = `const a0 = sql.raw(id);\n${Array.from({ length: 20_000 }, (_, i) => line(i)).join("\n")}\nsql\`${where} \${a19999} \${a}\`;`;
+    const started = Date.now();
+    templateRows(src);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
 // ─── XSS: innerHTML assignments ─────────────────────────────────────────────
 // Static literals can't inject; comparisons don't assign (real-repo FPs:
 // `document.body.innerHTML = ''` in a spec, static fallback markup in main.ts).
