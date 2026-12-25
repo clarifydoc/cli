@@ -60,9 +60,10 @@ interface OpenCall { callee: string; site: string }
 
 /**
  * The question for one solve: the callers that hand `target` to the function around `cell`, or undefined where the
- * function holds it whoever calls it (its own table, a field, a default) or the walk is too long to say.
+ * function holds it whoever calls it (its own table, a field, a default) or the walk is too long to say. Each need
+ * takes its number from `nextId`.
  */
-export function handedNeeds(graph: HandedGraph): (cell: number, target: number, holder: string) => HandedNeed | undefined {
+export function handedNeeds(graph: HandedGraph, nextId: () => number): (cell: number, target: number, holder: string) => HandedNeed | undefined {
   interface Into { plain: FlowStep[]; bySite: Map<string, FlowStep[]> }
   let into: Map<number, Into> | undefined;
   const spent = new Map<string, number>();
@@ -157,7 +158,7 @@ export function handedNeeds(graph: HandedGraph): (cell: number, target: number, 
     const key = `${target}\0${formals.join()}`;
     const known = needs.get(key);
     if (known) return known;
-    const need: HandedNeed = { id: needs.size, owner: graph.symbolOf(owner), sites: new Map() };
+    const need: HandedNeed = { id: nextId(), owner: graph.symbolOf(owner), sites: new Map() };
     // Kept before its sites are read: a function that hands its parameter on to itself needs what it needs.
     needs.set(key, need);
     const sites = new Map<string, FlowStep[]>();
@@ -217,7 +218,9 @@ export interface HandedCalls {
  * carry a symbol per declaration.
  */
 export function handedCalls(links: readonly SymbolLink[], nodes?: DeclarationNodes): HandedCalls {
-  const ownerOf = (need: HandedNeed): string => keyOf(need.owner.file, ownerSymbol(nodes, need));
+  /** The needs of an implementing method as the requirement above it has them, by the key of the requirement. */
+  const lifted = new Map<HandedNeed, { root: HandedNeed; key: string }>();
+  const ownerOf = (need: HandedNeed): string => lifted.get(need)?.key ?? keyOf(need.owner.file, ownerSymbol(nodes, need));
   const needs = new Map<string, HandedNeed | null>();
   for (const l of links) if (l.handed) needs.set(edgeKey(keyOf(l.sourceFile, l.sourceSymbol), keyOf(l.targetFile, l.targetSymbol)), l.handed);
   if (needs.size === 0) return { active: false, needOf: () => undefined, ownerOf, handing: () => undefined };
@@ -225,10 +228,33 @@ export function handedCalls(links: readonly SymbolLink[], nodes?: DeclarationNod
   const places = new Map<string, string[]>();
   const owners = new Set<string>();
   const known = new Set<HandedNeed>();
+  /** The requirements each method implements, by its key. */
+  const above = new Map<string, Map<string, SymbolLink>>();
+  for (const l of links) {
+    if (l.strategy !== "interface-fanout") continue;
+    const to = keyOf(l.targetFile, l.targetSymbol);
+    (above.get(to) ?? above.set(to, new Map()).get(to)!).set(keyOf(l.sourceFile, l.sourceSymbol), l);
+  }
+  const lifts = new Map<HandedNeed, Map<string, HandedNeed>>();
+  /**
+   * `need` as the requirement at `key` has it, which `need`'s owner implements. A call of the requirement hands the owner its
+   * arguments, and the solver states them under the place of that call, so the sites are the same.
+   */
+  const lift = (need: HandedNeed, key: string, link: SymbolLink): HandedNeed => {
+    const root = lifted.get(need)?.root ?? need;
+    const all = lifts.get(root) ?? lifts.set(root, new Map()).get(root)!;
+    const made = all.get(key);
+    if (made) return made;
+    const up: HandedNeed = { id: -1 - lifted.size, owner: { file: link.sourceFile, symbol: link.sourceSymbol, line: link.sourceLine }, sites: root.sites };
+    all.set(key, up);
+    lifted.set(up, { root, key });
+    return up;
+  };
   const note = (need: HandedNeed): void => {
     if (known.has(need)) return;
     known.add(need);
     owners.add(ownerOf(need));
+    for (const [key, link] of above.get(ownerOf(need)) ?? []) note(lift(need, key, link));
     for (const s of need.sites.values()) if (typeof s === "object") note(s);
   };
   for (const need of needs.values()) if (need) note(need);
@@ -237,12 +263,16 @@ export function handedCalls(links: readonly SymbolLink[], nodes?: DeclarationNod
     const edge = edgeKey(keyOf(l.sourceFile, l.sourceSymbol), to);
     const need = needs.get(edge);
     if (need && l.handed !== need) needs.set(edge, null);
-    if (owners.has(to)) (places.get(edge) ?? places.set(edge, []).get(edge)!).push(handedSite(l.sourceFile, l.sourceLine, l.callName));
+    if (owners.has(to) && l.strategy !== "interface-fanout") (places.get(edge) ?? places.set(edge, []).get(edge)!).push(handedSite(l.sourceFile, l.sourceLine, l.callName));
   }
   return {
     active: true,
     needOf: (caller, callee) => needs.get(edgeKey(caller, callee)) ?? undefined,
     ownerOf,
-    handing: (need, caller) => combined((places.get(edgeKey(caller, ownerOf(need))) ?? []).map((p) => need.sites.get(p))),
+    handing: (need, caller) => {
+      const at = places.get(edgeKey(caller, ownerOf(need)));
+      const requirement = at ? undefined : above.get(ownerOf(need))?.get(caller);
+      return requirement ? lift(need, caller, requirement) : combined((at ?? []).map((p) => need.sites.get(p)));
+    },
   };
 }

@@ -100,6 +100,7 @@ export const csharpManifest: LanguagePluginManifest = {
   projectCommands: dotnetProjectCommands,
   language: "csharp",
   overloadedMembers: true,
+  namedArgumentsByDeclaredType: true,
   lexicalClassRanges: true,
   ownerPathTypes: true,
   enclosingTypesFirst: true,

@@ -2229,6 +2229,12 @@ export interface LanguagePluginManifest {
    */
   bindingLabels?: boolean | "own";
   /**
+   * A named argument names a parameter of the method as the receiver's declared type states it, and reaches the method that
+   * runs by its place (C#, Kotlin): an override may name its parameters otherwise. Left off where the name is bound at run
+   * time, against the parameters of the method that runs (Python, PHP). Leaf data.
+   */
+  namedArgumentsByDeclaredType?: boolean;
+  /**
    * Receiver words besides `this` and `self` that always name the current object or its type (Swift `Self`), never a
    * field, parameter or variable: a call on one whose argument count no overload of the class takes continues into the
    * supertypes (`pickOverloads`). Leaf data.

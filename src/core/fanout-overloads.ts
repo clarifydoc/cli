@@ -355,7 +355,7 @@ function labelsOf(params: readonly ParamInfo[]): string {
 }
 
 /** The parameters a call passes: no receiver, no phantom constraint. */
-function ownParams(params: readonly ParamInfo[]): ParamInfo[] {
+export function ownParams(params: readonly ParamInfo[]): ParamInfo[] {
   return params.filter((p) => !p.isReceiver && !p.phantom);
 }
 

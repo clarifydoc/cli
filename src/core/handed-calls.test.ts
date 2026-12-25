@@ -160,3 +160,33 @@ public class BayStore {
     expect(effectsOf(scan, "BayStore.Page")).toEqual(["bays INFERRED"]);
   });
 });
+
+describe("a function handed to the method of an interface", () => {
+  it("runs in the implementing methods for the caller that hands it over, not for the others", async () => {
+    const scan = await scanFiles({
+      "package.json": `{ "name": "league", "dependencies": { "pg": "8.0.0" } }`,
+      "src/store.ts": `import { Pool } from "pg";
+const pool = new Pool();
+${["Club", "Player", "Bay"].map(table).join("")}`,
+      "src/ledger.ts": `export interface Ledger { save(job: () => Promise<void>): void; }
+export abstract class SharedLedger implements Ledger { abstract save(job: () => Promise<void>): void; }
+export class PaperLedger extends SharedLedger { save(job: () => Promise<void>): void { job(); } }
+export class QuickLedger implements Ledger { save(job: () => Promise<void>): void { job(); } }
+`,
+      "src/match.ts": `import { writeClub, writePlayer, writeBay } from "./store";
+import type { Ledger } from "./ledger";
+import { QuickLedger } from "./ledger";
+import { nextKickoff } from "somewhere-else";
+export function clubSave(ledger: Ledger) { ledger.save(writeClub); }
+export function playerSave(ledger: Ledger) { ledger.save(writePlayer); }
+export function baySave(ledger: QuickLedger) { ledger.save(writeBay); }
+export function unknownSave(ledger: Ledger) { ledger.save(nextKickoff()); }
+`,
+    });
+    const names = (symbol: string): string[] => effectsOf(scan, symbol).map((e) => e.split(" ")[0]!);
+    expect(names("clubSave")).toEqual(["clubs"]);
+    expect(names("playerSave")).toEqual(["players"]);
+    expect(names("baySave")).toEqual(["bays"]);
+    expect(effectsOf(scan, "unknownSave").every((e) => e.endsWith(" AMBIGUOUS"))).toBe(true);
+  });
+});

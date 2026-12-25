@@ -194,6 +194,7 @@ export const kotlinManifest: LanguagePluginManifest = {
   blockingCalls: /^(?:runBlocking|Thread\.sleep)$/,
   language: "kotlin",
   overloadedMembers: true,
+  namedArgumentsByDeclaredType: true,
   lexicalClassRanges: true,
   ownerPathTypes: true,
   callPathsFromHead: true,

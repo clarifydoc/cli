@@ -26,10 +26,12 @@
  * through `resolvePassedName` (never a name guess); one held lambda's seeds and copies share a `lambda` id
  * standing for at most four project functions (over four, a seed whose `within` call resolves to a project function is
  * left to that call and the rest counted again). Arguments bind to formals by written index (a leading
- * `self`/`this`/`cls` skipped) or by `name` against `ParamInfo.argumentLabel ?? name`.
+ * `self`/`this`/`cls` skipped) or by `name` against `ParamInfo.argumentLabel ?? name`. Once every link of that is made, what
+ * a call hands an interface's or abstract method goes on to the methods it fans out to (`ValueFlowHost.implementersOf`).
  *
  * Every invoke site links to each function its cell holds: relation `calls`, INFERRED for 1 to 4 targets,
- * AMBIGUOUS for 5 to 32, nothing above 32; never EXTRACTED, never production to test file, never a function
+ * AMBIGUOUS for 5 to 32, nothing above 32 (counted before what an interface's callers hand on, so that turns no
+ * link of a method's own callers into a guess); never EXTRACTED, never production to test file, never a function
  * written in place to itself (real recursion keeps its link). Name tiers: a call with an `invoke` fact skips them
  * (`LinkContext.invokeSites`, `valueFlowInvokeSites`) when its cell is a parameter or a seed or copy writes it; one
  * of a typed receiver's field only other classes write in themselves keeps a link to that field alone. A
@@ -66,6 +68,8 @@ import { countTwinName } from "./twin-classes.js";
 const MAX_TARGETS = 32;
 /** The symbol of a function written in place: `<onTap@10>`, `Club.build.<onTap@10>`. */
 const PSEUDO_SYMBOL = /<[^<>]*@\d+>$/;
+/** A requirement implemented by more methods than this hands its callers' functions to none of them: which one a call runs is anyone's guess. */
+const MAX_IMPLEMENTERS = 8;
 /** Up to this many targets an invoke is INFERRED; above it, AMBIGUOUS. */
 const INFERRED_TARGETS = 4;
 /** A lambda held in a value stands for at most this many project functions (and held values it runs); more, and it stands for none. */
@@ -89,6 +93,8 @@ export type FunctionTypeQuestion = (file: string, type: string) => boolean;
 export type CallableOwnerQuestion = (query: { file: string; symbol: string; receiver: string; member: string }) => ClassRef | null;
 /** A class by the file that declares it. */
 export interface ClassRef { file: string; name: string }
+/** What a call says of the value it runs a requirement on; the host's own, the solver only hands it back. */
+export type RequirementReceiver = object;
 /** The host's answers to both questions; a missing one answers no. */
 export interface CallableQuestions {
   isFunctionType: FunctionTypeQuestion;
@@ -126,6 +132,18 @@ export interface ValueFlowHost {
   parentOf(file: string, name: string): { file: string; name: string } | null;
   /** The lines of the overloads of its target a tied link fits (`overloadsFit`), in the target's file. Undefined where they are not known. */
   tiedOverloads?(link: SymbolLink): readonly number[] | undefined;
+  /**
+   * The methods a call resting on `requirement` (an interface's method, an abstract one) may run: those its `interface-fanout` links
+   * name, and those of an abstract one among them, each with its own line; with `receiver`, only the ones a value of it can have.
+   * Empty where the function is no requirement.
+   */
+  implementersOf?(requirement: { file: string; symbol: string; line: number }, receiver?: RequirementReceiver): ReadonlyArray<{ file: string; symbol: string; line: number }>;
+  /** What the call of `link` says of the value it runs a requirement on: one object for each different answer, undefined where it says nothing. */
+  receiverOf?(link: SymbolLink): RequirementReceiver | undefined;
+  /** The declarations a class is written in (an extension, a partial class), `cls` itself among them. */
+  classParts?(file: string, cls: ClassInfo): readonly ClassInfo[];
+  /** Whether a named argument written in `file` names a parameter of the method as the receiver's type declares it, not of the one that runs. */
+  namedByDeclaredType?(file: string): boolean;
   /** Whether `body`, written outside the interface that declares `requirement` in the same file, may be the default a call of it runs. */
   mayBeDefault?(file: string, requirement: FunctionInfo, body: FunctionInfo): boolean;
   /** The class `name` declares in `file`. */
@@ -444,9 +462,10 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   }
   /**
    * A callee: `file\0symbol`, with the `lines` of the overloads the linker left (one, or those of a tie), or the `scope` of
-   * the one function meant where twins share a line; one object each, so a Set holds each once.
+   * the one function meant where twins share a line; one object each, so a Set holds each once. `receiver`: what the
+   * call of a requirement says of the value it runs on (`onReceiver`).
    */
-  interface Callee { key: string; lines?: readonly number[]; scope?: Scope }
+  interface Callee { key: string; lines?: readonly number[]; scope?: Scope; receiver?: RequirementReceiver }
   const calleeObjects = new Map<string, Map<string | Scope | undefined, Callee>>();
   const calleeOf = (key: string, lines?: readonly number[], scope?: Scope): Callee => {
     let known = calleeObjects.get(key);
@@ -473,6 +492,13 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     if (column === undefined) return null;
     const scope = overloadGroups.get(key)?.find((g) => g.fn!.line === line && g.fn!.column === column);
     return scope && twins.isTwin(scope.fn) ? calleeOf(key, undefined, scope) : null;
+  };
+  const receiverCallees = new Map<Callee, Map<RequirementReceiver, Callee>>();
+  /** `callee` as a call on the value `receiver` reaches it, one object each. */
+  const onReceiver = (callee: Callee, receiver: RequirementReceiver | undefined): Callee => {
+    if (!receiver) return callee;
+    const known = receiverCallees.get(callee) ?? receiverCallees.set(callee, new Map()).get(callee)!;
+    return known.get(receiver) ?? known.set(receiver, { ...callee, receiver }).get(receiver)!;
   };
   type ScopeDef = FitDef & { scope: Scope };
   /** A scope as the fit test reads it. An interface's method runs a default written in another part of its type, never another method of the interface. */
@@ -805,7 +831,8 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     // A call whose overload the linker told carries that overload's line, one it left with a tie the lines of the tied ones:
     // its arguments bind the formals of those only.
     const target = `${l.targetFile}\0${l.targetSymbol}`;
-    const callee = twinAt(target, l.targetLine, l.targetColumn) ?? calleeAt(target, l.overloadsFit !== undefined ? host.tiedOverloads?.(l) : l.overload === true ? [l.targetLine] : undefined, l.targetLine);
+    const bare = twinAt(target, l.targetLine, l.targetColumn) ?? calleeAt(target, l.overloadsFit !== undefined ? host.tiedOverloads?.(l) : l.overload === true ? [l.targetLine] : undefined, l.targetLine);
+    const callee = onReceiver(bare, host.receiverOf?.(l));
     for (const caller of twins.idsAt(l.sourceFile, l.sourceSymbol, l.sourceLine, l.sourceColumn, l.callName)) {
       const key = callSiteKey(l.sourceFile, caller, l.sourceLine, l.callName);
       let set = staticCallees.get(key);
@@ -830,7 +857,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   const seedsAt = new Map<number, number[]>();
   const invokesAt = new Map<number, InvokeSite[]>();
   const argsOfSite = new Map<string, ArgUse[]>();
-  /** The function each of those calls is written in. */
+  /** The function each call of `argsOfSite` is written in. */
   const callerOfSite = new Map<string, Scope>();
   const resultsOfSite = new Map<string, number[]>();
   const calleesOfSite = new Map<string, Set<Callee>>();
@@ -923,6 +950,54 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     return [{ scope: s, offset: offsetOf(s) }];
   };
 
+  /** The place in `scope`'s parameters an argument fills (`offset`: a leading receiver is none); -1 where no parameter has its name. */
+  const placeOf = (scope: Scope, offset: number, a: ArgUse): number =>
+    a.name !== undefined ? scope.fn!.params.findIndex((x) => (x.argumentLabel ?? x.name) === a.name) : a.index + offset;
+  /** An argument handed to the parameter of `scope` at `place` in the call `call`. */
+  const bindFormal = (a: ArgUse, scope: Scope, place: number, call: { callee: string; site: string }): void => {
+    const formal = scope.fn!.params[place];
+    // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
+    if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${call.callee}\0${BLOCK_ARG}`), call); return; }
+    if (!formal || formal.variadic) return;
+    const formalKey = `L\0${call.callee}\0${formal.name}`;
+    addEdge(a.cell, cellOfKey(formalKey), call);
+    // A list or map handed over (a local or parameter of the caller): the formal's elements are the argument's.
+    if (a.elements && cellKeys[a.cell]!.startsWith("L\0")) addEdge(cellOfKey(`${cellKeys[a.cell]}.[]`), cellOfKey(`${formalKey}.[]`), call);
+    // An object handed to a formal declared as a class or interface: its members are the members of that type, for every reader of it.
+    const members = membersOfBase.get(cellKeys[a.cell] ?? "");
+    const owner = members && formal.type ? host.classOfType(scope.file, formal.type) : null;
+    if (owner) for (const m of members!) addEdge(m.cell, memberCell(owner, m.member));
+  };
+
+  /** A call whose arguments a requirement's parameters take; `caller`: the function it is written in. */
+  interface RequirementCall { site: string; caller: Scope; requirement: Scope; offset: number; args: readonly ArgUse[]; receiver?: RequirementReceiver }
+  /** Those the first fixpoint met, bound once it is through (`handToImplementers`); null from then on, when each is bound as it is met. */
+  let requirementCalls: RequirementCall[] | null = [];
+  /** Whether two functions are members of one class, which may be written in several places. */
+  const ofOneClass = (a: Scope, b: Scope): boolean =>
+    !!a.cls && !!b.cls && ((a.file === b.file && a.cls.name === b.cls.name) || !!host.classParts?.(a.file, a.cls).includes(b.cls));
+  /**
+   * What a call hands a requirement's parameter reaches that parameter of each method implementing it. An argument goes by
+   * its place in the requirement; a named one by the method's own parameter of the name where the language binds it at run
+   * time. Never of the class the call is written in: a value of the interface it holds is another one (a decorator's
+   * `inner.wash(car, () => { note(); done(); })`), whose function would else run itself.
+   */
+  const handToImplementers = ({ site, caller, requirement, offset, args, receiver }: RequirementCall): void => {
+    const bodies = host.implementersOf!({ file: requirement.file, symbol: requirement.symbol, line: requirement.fn!.line }, receiver);
+    if (bodies.length > MAX_IMPLEMENTERS) return;
+    const byPlace = !!host.namedByDeclaredType?.(caller.file);
+    for (const body of bodies) {
+      for (const { scope, offset: skipped } of calleeScope(`${body.file}\0${body.symbol}`, [body.line])) {
+        if (ofOneClass(caller, scope)) continue;
+        const call = { callee: `${scope.file}\0${cellSymOf(scope)}`, site };
+        for (const a of args) {
+          const asked = a.name === undefined || byPlace ? placeOf(requirement, offset, a) : -1;
+          bindFormal(a, scope, asked < 0 ? placeOf(scope, skipped, a) : asked - offset + skipped, call);
+        }
+      }
+    }
+  };
+
   /** The fit view of each overload group, built once. */
   const fitDefsOf = new Map<Scope[], ScopeDef[]>();
   /** `resultSite`: a repeated call binds its arguments only; its result is read at that earlier site of the same callee. */
@@ -934,7 +1009,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     const args = argsOfSite.get(site);
     const results = resultSite === undefined ? resultsOfSite.get(site) : undefined;
     if (!args && !results) return;
-    const { key: bare, lines: chosen } = callee;
+    const { key: bare, lines: chosen, receiver } = callee;
     // The picked overloads and every definition that fits the call as well; where none fits, each (the merged reading).
     let fitting: number[] | undefined;
     const group = chosen && overloadGroups.get(bare);
@@ -947,7 +1022,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
       fitting = overloadsFitting(defs, { labels }, picks).map((d) => d.line);
       if (fitting.length === 0) fitting = undefined;
       // Every definition fits: the call reaches the group as a whole, the one callee a call that told no overload has.
-      else if (fitting.length === group.length) { addCallee(site, calleeOf(bare), resultSite); return; }
+      else if (fitting.length === group.length) { addCallee(site, onReceiver(calleeOf(bare), receiver), resultSite); return; }
     }
     const targets = calleeScope(bare, fitting, callee.scope);
     if (targets.length === 0) {
@@ -964,18 +1039,12 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     for (const { scope, offset } of targets) {
       const call = { callee: `${scope.file}\0${cellSymOf(scope)}`, site: resultSite ?? site };
       for (const a of args ?? []) {
-        const formal = a.name !== undefined ? scope.fn!.params.find((x) => (x.argumentLabel ?? x.name) === a.name) : scope.fn!.params[a.index + offset];
-        // A block argument (`&`) of a callee with no block formal reaches the implicit block cell its `yield` runs.
-        if (!formal && a.name === BLOCK_ARG) { addEdge(a.cell, cellOfKey(`L\0${call.callee}\0${BLOCK_ARG}`), call); continue; }
-        if (!formal || formal.variadic) continue;
-        const formalKey = `L\0${call.callee}\0${formal.name}`;
-        addEdge(a.cell, cellOfKey(formalKey), call);
-        // A list or map handed over (a local or parameter of the caller): the formal's elements are the argument's.
-        if (a.elements && cellKeys[a.cell]!.startsWith("L\0")) addEdge(cellOfKey(`${cellKeys[a.cell]}.[]`), cellOfKey(`${formalKey}.[]`), call);
-        // An object handed to a formal declared as a class or interface: its members are the members of that type, for every reader of it.
-        const members = membersOfBase.get(cellKeys[a.cell] ?? "");
-        const owner = members && formal.type ? host.classOfType(scope.file, formal.type) : null;
-        if (owner) for (const m of members!) addEdge(m.cell, memberCell(owner, m.member));
+        bindFormal(a, scope, placeOf(scope, offset, a), call);
+      }
+      if (args && host.implementersOf?.({ file: scope.file, symbol: scope.symbol, line: scope.fn!.line }).length) {
+        const made = { site: call.site, caller: callerOfSite.get(site)!, requirement: scope, offset, args, receiver };
+        if (requirementCalls) requirementCalls.push(made);
+        else handToImplementers(made);
       }
       for (const r of results ?? []) addEdge(resultCellOf(scope.file, cellSymOf(scope)), r, { ...call, result: true });
     }
@@ -1087,8 +1156,8 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
           const from = cellOf(s, f.from);
           if (from === null) break;
           const site = siteOf(s, f.line, f.call);
-          (argsOfSite.get(site) ?? argsOfSite.set(site, []).get(site)!).push({ index: f.index, cell: from, ...(f.name !== undefined ? { name: f.name } : {}), ...(f.elements ? { elements: true } : {}) });
           callerOfSite.set(site, s);
+          (argsOfSite.get(site) ?? argsOfSite.set(site, []).get(site)!).push({ index: f.index, cell: from, ...(f.name !== undefined ? { name: f.name } : {}), ...(f.elements ? { elements: true } : {}) });
           sitesWithFacts.add(site);
           break;
         }
@@ -1174,26 +1243,31 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   }
 
   // ── Fixpoint ─────────────────────────────────────────────────────────────
-  for (let c = 0; c < pts.length; c++) if (pts[c]) enqueue(c);
-  while (head < queue.length) {
-    if (steps > budget) {
-      host.note?.(`value-flow: work budget of ${budget} steps exhausted; no value-flow links emitted`);
-      return { links: [], again: repeatedUses.length > 0 };
-    }
-    const c = queue[head++]!;
-    queued.delete(c);
-    steps++;
-    for (const to of succ.get(c) ?? []) flow(c, to);
-    const held = pts[c];
-    if (poisoned.has(c) || !held) continue;
-    for (const inv of invokesAt.get(c) ?? []) {
-      for (const t of held) {
-        const target = targets[t]!;
-        const callee = `${target.file}\0${target.symbol}`;
-        addCallee(inv.key, twinAt(callee, target.line, target.column) ?? calleeAt(callee, [target.line]));
+  /** Work the queue off; false where the budget ran out first. */
+  const settle = (): boolean => {
+    while (head < queue.length) {
+      if (steps > budget) return false;
+      const c = queue[head++]!;
+      queued.delete(c);
+      steps++;
+      for (const to of succ.get(c) ?? []) flow(c, to);
+      const held = pts[c];
+      if (poisoned.has(c) || !held) continue;
+      for (const inv of invokesAt.get(c) ?? []) {
+        for (const t of held) {
+          const target = targets[t]!;
+          const callee = `${target.file}\0${target.symbol}`;
+          addCallee(inv.key, twinAt(callee, target.line, target.column) ?? calleeAt(callee, [target.line]));
+        }
       }
+      if (head > 4096 && head * 2 > queue.length) { queue.splice(0, head); head = 0; }
     }
-    if (head > 4096 && head * 2 > queue.length) { queue.splice(0, head); head = 0; }
+    return true;
+  };
+  for (let c = 0; c < pts.length; c++) if (pts[c]) enqueue(c);
+  if (!settle()) {
+    host.note?.(`value-flow: work budget of ${budget} steps exhausted; no value-flow links emitted`);
+    return { links: [], again: repeatedUses.length > 0 };
   }
 
   // The repeated calls' extra edges start at an argument's cell, its elements or its members: from cells that hold nothing
@@ -1206,15 +1280,6 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
   });
 
   // ── Links ────────────────────────────────────────────────────────────────
-  const graph: FlowGraph = {
-    steps: flowSteps,
-    seeds: seedsAt,
-    held: (c) => pts[c],
-    ownerOf: (c) => /^[LR]\0([^\0]*\0[^\0]*)/.exec(cellKeys[c]!)?.[1],
-    outlives: (c) => lasting.get(c),
-    fileOf: (c) => cellKeys[c]!.split("\0", 2)[1]!,
-  };
-  const arriving = arrivals(graph);
   const ownerKey = (s: Scope): string => `${s.file}\0${cellSymOf(s)}`;
   const scopeOfOwner = new Map(allScopes.map((s) => [ownerKey(s), s]));
   /** Whether a method handed over as `heldId` may run as `targetId`: its override in a class below, or another overload of it. */
@@ -1268,7 +1333,6 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     for (const c of open) for (const to of out.get(c) ?? []) open.add(to);
     return open;
   };
-  let partly: ReadonlySet<number> | undefined;
   /** The sites the linked calls of each function stand at, those whose arguments state no fact included. */
   const callsByCallee = (): ReadonlyMap<string, ReadonlySet<string>> => {
     const calls = new Map<string, Set<string>>();
@@ -1279,58 +1343,103 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     }
     return calls;
   };
-  let callsOf: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  const handedTo = handedNeeds({
-    ...graph,
-    mayRun,
-    told: (c) => !poisoned.has(c) && !pseudoDropped.has(c) && !!pts[c]?.size && !(partly ??= partlyKnown()).has(c),
-    within: (inner, outer) => {
-      if (inner === outer) return true;
-      const [a, b] = [scopeOfOwner.get(inner), scopeOfOwner.get(outer)];
-      return !!a?.fn && !!b?.fn && a.file === b.file && b.fn.line <= a.fn.line && a.fn.endLine <= b.fn.endLine;
-    },
-    callerOf: (site) => ownerKey(callerOfSite.get(site)!),
-    placeOf: (site) => { const [file, , line, call] = site.split("\0"); return handedSite(file!, Number(line), call!); },
-    symbolOf: (owner) => { const s = scopeOfOwner.get(owner)!; return { file: s.file, symbol: s.symbol, line: s.fn?.line ?? 0 }; },
-    unread: (site) => unreadSites.has(site),
-    everyCall: (owner, sites) => [...((callsOf ??= callsByCallee()).get(owner) ?? [])].every((site) => sites.has(site)),
-  });
   const out: SymbolLink[] = [];
+  /** The cell and the function of it each link of `out` came from, in the same order. */
+  const cameFrom: Array<{ cell: number; target: number; holder: string }> = [];
   const emitted = new Set<string>();
-  for (const [cell, sites] of invokesAt) {
-    if (poisoned.has(cell)) continue;
-    const held = pts[cell];
-    if (!held || held.size === 0) continue;
-    // The overloads of one name a lambda calls count as one name. A call that settles on an overload goes before a tie resting on it.
-    // What a wrapper's result holds of another call's argument is not what this one runs. A walk too long to say drops nothing, and is a guess.
-    // What reaches it only if a local's object is older than the run is a guess too.
-    const sure = arriving(cell, held);
-    const arrived = sure && sure.size < held.size ? arriving(cell, held, true) : sure;
-    const reached = [...held].filter((t) => arrived?.has(t) ?? true).sort((a, b) => Number(targets[a]!.tied ?? false) - Number(targets[b]!.tied ?? false));
-    const few = reached.length <= INFERRED_TARGETS || new Set(reached.map((t) => (targets[t]!.overload ? `${targets[t]!.file}\0${targets[t]!.symbol}` : t))).size <= INFERRED_TARGETS;
-    for (const inv of sites) {
-      // Only the link is withheld; the solve above read the site as any other, so no other cell holds more or less for it.
-      if (inv.nearer) continue;
-      const productionSource = !host.isTest(inv.scope.file);
-      for (const t of reached) {
-        const target = targets[t]!;
-        if (productionSource && host.isTest(target.file)) continue;
-        // The solver ignores order, so a wrapper written in place that reads a member and then replaces it
-        // (`const old = x.f; x.f = () => old()`) would call itself. A named function handing itself on
-        // (`array_map($this->walk(...), $nodes)` inside `walk`) is real recursion and keeps its link.
-        if (target.file === inv.scope.file && target.symbol === inv.scope.symbol && target.symbol.startsWith("<")) continue;
-        const key = `${inv.key}\0${target.file}\0${target.symbol}\0${target.line}\0${target.column ?? ""}`;
-        if (emitted.has(key)) continue;
-        emitted.add(key);
-        const handed = handedTo(cell, t, ownerKey(inv.scope));
-        out.push({
-          sourceFile: inv.scope.file, sourceSymbol: inv.scope.symbol, sourceLine: inv.line, callName: inv.call,
-          targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
-          confidence: few && sure?.has(t) && !target.tied ? "INFERRED" : "AMBIGUOUS", strategy: "value-flow", relation: "calls", resolvedBy: "text",
-          ...(target.overload ? { overload: true as const } : {}), ...(target.chosen ? { chosen: true as const } : {}), ...(handed ? { handed } : {}),
-          ...(inv.column !== undefined ? { sourceColumn: inv.column } : {}), ...(target.column !== undefined ? { targetColumn: target.column } : {}),
-        });
+  /** How many functions each cell held when its links were made. */
+  const heldThen = new Map<number, number>();
+  const graph: FlowGraph = {
+    steps: flowSteps,
+    seeds: seedsAt,
+    held: (c) => pts[c],
+    ownerOf: (c) => /^[LR]\0([^\0]*\0[^\0]*)/.exec(cellKeys[c]!)?.[1],
+    outlives: (c) => lasting.get(c),
+    fileOf: (c) => cellKeys[c]!.split("\0", 2)[1]!,
+  };
+  /** The links of every cell that holds other functions than when its links were last made. */
+  const emit = (): void => {
+    const arriving = arrivals(graph);
+    for (const [cell, sites] of invokesAt) {
+      if (poisoned.has(cell)) continue;
+      const held = pts[cell];
+      if (!held || held.size === 0 || heldThen.get(cell) === held.size) continue;
+      heldThen.set(cell, held.size);
+      // The overloads of one name a lambda calls count as one name. A call that settles on an overload goes before a tie resting on it.
+      // What a wrapper's result holds of another call's argument is not what this one runs. A walk too long to say drops nothing, and is a guess.
+      // What reaches it only if a local's object is older than the run is a guess too.
+      const sure = arriving(cell, held);
+      const arrived = sure && sure.size < held.size ? arriving(cell, held, true) : sure;
+      const reached = [...held].filter((t) => arrived?.has(t) ?? true).sort((a, b) => Number(targets[a]!.tied ?? false) - Number(targets[b]!.tied ?? false));
+      const few = reached.length <= INFERRED_TARGETS || new Set(reached.map((t) => (targets[t]!.overload ? `${targets[t]!.file}\0${targets[t]!.symbol}` : t))).size <= INFERRED_TARGETS;
+      for (const inv of sites) {
+        // Only the link is withheld; the solve above read the site as any other, so no other cell holds more or less for it.
+        if (inv.nearer) continue;
+        const productionSource = !host.isTest(inv.scope.file);
+        for (const t of reached) {
+          const target = targets[t]!;
+          if (productionSource && host.isTest(target.file)) continue;
+          // The solver ignores order, so a wrapper written in place that reads a member and then replaces it
+          // (`const old = x.f; x.f = () => old()`) would call itself. A named function handing itself on
+          // (`array_map($this->walk(...), $nodes)` inside `walk`) is real recursion and keeps its link.
+          if (target.file === inv.scope.file && target.symbol === inv.scope.symbol && target.symbol.startsWith("<")) continue;
+          const key = `${inv.key}\0${target.file}\0${target.symbol}\0${target.line}\0${target.column ?? ""}`;
+          if (emitted.has(key)) continue;
+          emitted.add(key);
+          cameFrom.push({ cell, target: t, holder: ownerKey(inv.scope) });
+          out.push({
+            sourceFile: inv.scope.file, sourceSymbol: inv.scope.symbol, sourceLine: inv.line, callName: inv.call,
+            targetFile: target.file, targetSymbol: target.symbol, targetLine: target.line,
+            confidence: few && sure?.has(t) && !target.tied ? "INFERRED" : "AMBIGUOUS", strategy: "value-flow", relation: "calls", resolvedBy: "text",
+            ...(target.overload ? { overload: true as const } : {}), ...(target.chosen ? { chosen: true as const } : {}),
+            ...(inv.column !== undefined ? { sourceColumn: inv.column } : {}), ...(target.column !== undefined ? { targetColumn: target.column } : {}),
+          });
+        }
       }
+    }
+  };
+  let needsMade = 0;
+  /**
+   * What the callers must hand over for each link, read off the graph as it stands: it says of every call bound by then, so it
+   * is asked again when an interface's callers have been. A cell overflowing since keeps the answer it had.
+   */
+  const stateNeeds = (): void => {
+    let partly: ReadonlySet<number> | undefined;
+    let callsOf: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+    const handedTo = handedNeeds({
+      ...graph,
+      mayRun,
+      told: (c) => !poisoned.has(c) && !pseudoDropped.has(c) && !!pts[c]?.size && !(partly ??= partlyKnown()).has(c),
+      within: (inner, outer) => {
+        if (inner === outer) return true;
+        const [a, b] = [scopeOfOwner.get(inner), scopeOfOwner.get(outer)];
+        return !!a?.fn && !!b?.fn && a.file === b.file && b.fn.line <= a.fn.line && a.fn.endLine <= b.fn.endLine;
+      },
+      callerOf: (site) => ownerKey(callerOfSite.get(site)!),
+      placeOf: (site) => { const [file, , line, call] = site.split("\0"); return handedSite(file!, Number(line), call!); },
+      symbolOf: (owner) => { const s = scopeOfOwner.get(owner)!; return { file: s.file, symbol: s.symbol, line: s.fn?.line ?? 0 }; },
+      unread: (site) => unreadSites.has(site),
+      everyCall: (owner, sites) => [...((callsOf ??= callsByCallee()).get(owner) ?? [])].every((site) => sites.has(site)),
+    }, () => needsMade++);
+    out.forEach((link, i) => {
+      const { cell, target, holder } = cameFrom[i]!;
+      const handed = handedTo(cell, target, holder);
+      if (handed) link.handed = handed;
+    });
+  };
+  emit();
+  stateNeeds();
+
+  // ── Requirements ─────────────────────────────────────────────────────────
+  // Last, once the links above stand: a parameter that overflows with what the callers of an interface hand it
+  // keeps those its own callers gave it.
+  if (requirementCalls!.length > 0) {
+    const met = requirementCalls!;
+    requirementCalls = null;
+    for (const call of met) handToImplementers(call);
+    if (queue.length > head) {
+      if (settle()) { emit(); stateNeeds(); }
+      else host.note?.(`value-flow: work budget of ${budget} steps exhausted; no function handed to an interface's method is followed`);
     }
   }
   return { links: out, again };

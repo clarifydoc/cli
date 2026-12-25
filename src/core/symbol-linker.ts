@@ -1,5 +1,5 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
-import { bodyAnswering, implementingOverloads, isOwnStatic, mayBeDefaultOf, statesParametersOf, takesCountOf } from "./fanout-overloads.js";
+import { bodyAnswering, implementingOverloads, isOwnStatic, mayBeDefaultOf, ownParams, statesParametersOf, takesCountOf } from "./fanout-overloads.js";
 import { signatureOf, structuralSignatures, type MethodSignature } from "./structural-signatures.js";
 import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
@@ -57,7 +57,7 @@ import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTyp
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
 import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
-import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, FunctionTypeQuestion, HeldTarget, InvokeVerdict, SeedFact } from "./value-flow.js";
+import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, FunctionTypeQuestion, HeldTarget, InvokeVerdict, SeedFact, ValueFlowHost } from "./value-flow.js";
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
@@ -835,17 +835,13 @@ export function buildSymbolLinks(
     links.push(...handed);
   }
 
-  // Function values followed through locals, parameters, fields, lists and returns to the call that runs them.
-  links.push(...valueFlowLinks(links, ctx));
-
-  abstractDispatchLinks(links, ctx);
-
   // Fan-out: emit a link from each interface method to every implementation's
   // matching method so the trace tab can navigate from interface → impls. A
   // call is redirected to a single implementation at the call site already
   // (resolveCallToDefinition), but a route declared on the interface (JAX-RS
   // `@Path` on the API, the class in another module) anchors on the interface
   // method itself, and reaches what it does only through this link.
+  const fanout: SymbolLink[] = [];
   for (const [, info] of interfaceImplMap) {
     // A class implementing an interface that extends this one (`SeasonProvider : ISeasonProvider`,
     // `ISeasonProvider : IProvider`) implements this one's methods too, at any depth.
@@ -885,7 +881,7 @@ export function buildSymbolLinks(
         if (!declared[0]) {
           const implIsTest = isTestSupport(info.interfaceFile, (ctx.languageOf.get(info.interfaceFile) ?? "") as Language);
           for (const target of overridesBelow(ctx, className, impl.classFile, ifaceMethod.name, implIsTest, (t) => implementing(t).length > 0).flatMap(implementing)) {
-            links.push(fanoutLink(from, target));
+            fanout.push(fanoutLink(from, target));
           }
           continue;
         }
@@ -896,14 +892,23 @@ export function buildSymbolLinks(
           if (!implMethod || family.some((f) => implMethod.file === f.interfaceFile && implMethod.symbol === `${f.interfaceName}.${ifaceMethod.name}`)) continue;
           // A test double implementing a production interface is no implementation production code reaches.
           if (testFileAt(ctx, implMethod.file) && !testFileAt(ctx, info.interfaceFile)) continue;
-          links.push(fanoutLink(from, implMethod));
+          fanout.push(fanoutLink(from, implMethod));
         }
       }
     }
   }
 
   const instances = anonymousInstances(analyses, ctx);
-  links.push(...instances.fanout);
+  for (const l of instances.fanout) fanout.push(l);
+  const overrides = abstractFanout(ctx);
+
+  // Function values followed through locals, parameters, fields, lists and returns to the call that runs them, and through
+  // an interface's method to the ones it fans out to.
+  links.push(...valueFlowLinks(links, [fanout, overrides], ctx));
+  abstractDispatchLinks(links, ctx);
+  // One by one: a spread of a wide project's fan-out (400 classes on an interface of 300 methods) overflows the stack.
+  for (const l of overrides) links.push(l);
+  for (const l of fanout) links.push(l);
 
   // Phase B: Reverse reference scanning — find which files import each exported symbol
   const reverseLinks = buildReverseReferenceLinks(analyses, ctx, symbolIndex);
@@ -5533,19 +5538,23 @@ function classCallDeclaredType(ctx: LinkContext, analysis: FileAnalysis, sourceF
 function declaredTypeParameter(ctx: LinkContext, file: string, written: string): boolean {
   const head = written.trim().replace(/\?$/, "").replace(/(?:\[\]|\.\.\.)+$/, "");
   if (!/^[A-Za-z_$][\w$]*$/.test(head) || ctx.classFiles.has(head)) return false;
+  return typeParameterNamesOf(ctx, file).has(head);
+}
+
+/** The type parameter names the classes and functions of a file declare. */
+function typeParameterNamesOf(ctx: LinkContext, file: string): ReadonlySet<string> {
   const memo = (ctx.memos.typeParameterNames ??= new Map());
-  let names = memo.get(file);
-  if (!names) {
-    const a = ctx.analysisAt.get(file);
-    const found = new Set<string>(a?.templateParameterNames ?? []);
-    for (const fn of a?.functions ?? []) for (const n of fn.typeParameterNames ?? []) found.add(n);
-    for (const cls of a?.classes ?? []) {
-      for (const n of [...(cls.typeParameters ?? []), ...(cls.typeParameterNames ?? [])]) found.add(n);
-      for (const m of cls.methods) for (const n of m.typeParameterNames ?? []) found.add(n);
-    }
-    memo.set(file, (names = found));
+  const hit = memo.get(file);
+  if (hit) return hit;
+  const a = ctx.analysisAt.get(file);
+  const found = new Set<string>(a?.templateParameterNames ?? []);
+  for (const fn of a?.functions ?? []) for (const n of fn.typeParameterNames ?? []) found.add(n);
+  for (const cls of a?.classes ?? []) {
+    for (const n of [...(cls.typeParameters ?? []), ...(cls.typeParameterNames ?? [])]) found.add(n);
+    for (const m of cls.methods) for (const n of m.typeParameterNames ?? []) found.add(n);
   }
-  return names.has(head);
+  memo.set(file, found);
+  return found;
 }
 
 /**
@@ -6871,7 +6880,7 @@ interface LinkMemos {
   typeArgumentsOver?: Map<ClassInfo, Map<ClassInfo, Array<Record<string, string>>>>;
   /** `renamedExportsOf`, per file. */
   renamedExports?: Map<string, Map<string, string | undefined>>;
-  /** Per file, the type parameter names its classes and functions declare (`declaredTypeParameter`). */
+  /** Per file, the type parameter names its classes and functions declare (`typeParameterNamesOf`). */
   typeParameterNames?: Map<string, ReadonlySet<string>>;
   /** `libraryTypeParts`: the `extension` parts of each type no file of its family declares outright, by family and name. */
   libraryTypeParts?: Map<string, Array<{ file: string; cls: ClassInfo; methods: FunctionInfo[] }>>;
@@ -6966,6 +6975,14 @@ interface LinkMemos {
   ownerPathType?: Map<string, { typeName: string; typeFile: string } | null>;
   /** The value-flow host's `classOfType` per (file, written type). */
   classOfType?: Map<string, { file: string; name: string } | null>;
+  /** `classesOfValue` per type. */
+  classesOfValue?: Map<string, ReadonlySet<string>>;
+  /** `typeArgumentIdentity` per (file, type argument as written). */
+  typeArgumentIdentity?: Map<string, TypeIdentity | null>;
+  /** `typesApart` per pair of keys. */
+  typesApart?: Map<string, boolean>;
+  /** `writtenReceiverType`: the functions of each (file, symbol). */
+  functionsBySymbol?: Map<string, FunctionInfo[]>;
   /** `namespaceHeadMember` of a path of three or more names, per (caller file, path): the member found, or null. */
   namespaceHead?: Map<string, { file: string; symbol: string; line: number } | null>;
   /** Every name some file declares, folded to lower case (`declaredLeafNames`). */
@@ -11462,7 +11479,7 @@ function heldCallLinks(links: readonly SymbolLink[], ctx: LinkContext) {
  * The value-flow pass: the solver in value-flow.ts, fed the facts plugins state, with the linker's own name
  * resolution (no guessing), type lookup and import resolution behind it.
  */
-function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolLink[] {
+function valueFlowLinks(links: readonly SymbolLink[], fanout: ReadonlyArray<readonly SymbolLink[]>, ctx: LinkContext): SymbolLink[] {
   if (!ctx.invokeSites) return [];
   const analysisAt = ctx.analysisAt;
   const NAME = /^[\w$]+$/;
@@ -11517,6 +11534,9 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     links: picked,
     heldCallTargets: (seed, target) => heldCalls.targetsOf(seed, target, kept, overloaded),
     tiedOverloads: (link) => ties.get(link),
+    ...requirementQuestions(fanout, ctx),
+    classParts: (file, cls) => [...typePartsOf(ctx, cls, file), ...otherParts(ctx, cls, file)],
+    namedByDeclaredType: (file) => manifestFor(ctx.languageOf.get(file) as Language)?.namedArgumentsByDeclaredType === true,
     mayBeDefault(file, requirement, body) {
       const language = ctx.languageOf.get(file) as Language;
       const calls = pluginFor(language)?.calls;
@@ -11585,6 +11605,194 @@ function valueFlowLinks(links: readonly SymbolLink[], ctx: LinkContext): SymbolL
     ...callableQuestions(ctx),
     isTest: (file) => testFileAt(ctx, file),
   });
+}
+
+interface Declared { file: string; symbol: string; line: number }
+
+/** The class a member's symbol names (`Club.save` → `Club`). */
+const ownerOfMember = (symbol: string): string => symbol.slice(0, symbol.lastIndexOf("."));
+
+/** What a call says of the value it runs a requirement on: the type it names, and what that closes the interface's type parameters over. */
+interface ReceiverFacts { type?: { file: string; name: string }; typeArgs?: ReadonlyArray<TypeIdentity | null> }
+
+/**
+ * The host questions behind the requirements of the value-flow solver: the methods the `interface-fanout` links of one name,
+ * and for a call on a type that inherits it (`Cup : Fixture`) or closes it over a type argument (`Handler<Goal>`) only
+ * those a value of that type can run. Each answer is made once per requirement and receiver.
+ */
+function requirementQuestions(fanout: ReadonlyArray<readonly SymbolLink[]>, ctx: LinkContext): Required<Pick<ValueFlowHost, "receiverOf" | "implementersOf">> {
+  const keyOf = (m: Declared): string => methodKey(m.file, m.symbol, m.line);
+  const next = new Map<string, Declared[]>();
+  for (const some of fanout) {
+    for (const l of some) {
+      const key = methodKey(l.sourceFile, l.sourceSymbol, l.sourceLine);
+      (next.get(key) ?? next.set(key, []).get(key)!).push({ file: l.targetFile, symbol: l.targetSymbol, line: l.targetLine });
+    }
+  }
+  const none: readonly Declared[] = [];
+  /** The methods below a requirement: an abstract class implementing the interface may leave the method to its own subclasses. */
+  const below = (key: string): readonly Declared[] => {
+    const found = new Map<string, Declared>();
+    const queue = [...next.get(key)!];
+    for (let i = 0; i < queue.length; i++) {
+      const at = keyOf(queue[i]!);
+      if (at === key || found.has(at)) continue;
+      found.set(at, queue[i]!);
+      for (const body of next.get(at) ?? none) queue.push(body);
+    }
+    return [...found.values()];
+  };
+  const receivers = new Map<string, ReceiverFacts>();
+  const answers = new Map<string, Map<ReceiverFacts | undefined, readonly Declared[]>>();
+  const implementersOf = (requirement: Declared, receiver?: ReceiverFacts): readonly Declared[] => {
+    const key = keyOf(requirement);
+    if (!next.has(key)) return none;
+    const known = answers.get(key) ?? answers.set(key, new Map()).get(key)!;
+    const hit = known.get(receiver);
+    if (hit) return hit;
+    let found = receiver ? implementersOf(requirement) : below(key);
+    if (receiver?.type) {
+      const classes = classesOfValue(ctx, receiver.type);
+      found = found.filter((b) => classes.has(memberKey(b.file, ownerOfMember(b.symbol))));
+    }
+    if (receiver?.typeArgs) {
+      found = found.filter((b) => mayCloseOver(ctx, b, requirement, receiver.typeArgs!));
+    }
+    known.set(receiver, found);
+    return found;
+  };
+  return {
+    implementersOf,
+    receiverOf(link) {
+      if (!next.has(methodKey(link.targetFile, link.targetSymbol, link.targetLine))) return undefined;
+      const type = link.viaType && link.viaTypeFile ? { file: link.viaTypeFile, name: link.viaType } : undefined;
+      const typeArgs = receiverTypeArguments(ctx, link, { file: link.targetFile, name: ownerOfMember(link.targetSymbol) });
+      if (!type && !typeArgs) return undefined;
+      const id = `${type ? memberKey(type.file, type.name) : ""}\0\0${typeArgs?.map((t) => t?.key ?? "").join("\0\0") ?? ""}`;
+      return receivers.get(id) ?? receivers.set(id, { ...(type ? { type } : {}), ...(typeArgs ? { typeArgs } : {}) }).get(id)!;
+    },
+  };
+}
+
+/** A type argument that says which type it is: a project class, or a value type by the key every spelling of it shares. */
+interface TypeIdentity { key: string; cls?: { file: string; name: string } }
+
+/**
+ * The type the type argument `written` names in `file`. Null where it may stand for several or cannot be read: a type
+ * parameter of the file, a wildcard, an array, an alias, a type of a library.
+ */
+function typeArgumentIdentity(ctx: LinkContext, file: string, written: string): TypeIdentity | null {
+  const memo = (ctx.memos.typeArgumentIdentity ??= new Map());
+  const asked = `${file}\0${written}`;
+  const hit = memo.get(asked);
+  if (hit !== undefined) return hit;
+  const read = (): TypeIdentity | null => {
+    const head = parseGenericType(written.trim().replace(/\?$/, ""))?.name;
+    // The name whole: `Other.Goal` names its owner too, which the leaf alone does not tell.
+    if (!head || !/^[A-Za-z_$][\w$]*$/.test(head) || !written.trim().startsWith(head)) return null;
+    if (typeParameterNamesOf(ctx, file).has(head) || aliasNameSet(ctx).has(head)) return null;
+    const project = ctx.projectOf.get(file) ?? "root";
+    const renamed = importedTypeRef(ctx, head, file, project);
+    const name = renamed?.typeName ?? head;
+    const at = renamed ? renamed.typeFile : locateClass(ctx, name, file, project);
+    const cls = at ? ctx.classAt.get(memberKey(at, name)) : undefined;
+    if (cls) return cls.kind === "type" ? null : { key: memberKey(at!, name), cls: { file: at!, name } };
+    if (ctx.classFiles.has(name)) return null;
+    const value = pluginFor(ctx.languageOf.get(file) as Language)?.calls?.overloadTypeKey?.(head) ?? head;
+    return isValueKey(value) ? { key: `=${value}` } : null;
+  };
+  const found = read();
+  memo.set(asked, found);
+  return found;
+}
+
+/**
+ * Whether two type arguments are two types, neither standing for the other in any language: not one class, none above the
+ * other, and no interface the other has every member of (where interfaces are met by shape it is one).
+ */
+function typesApart(ctx: LinkContext, a: TypeIdentity, b: TypeIdentity): boolean {
+  if (a.key === b.key) return false;
+  if (!a.cls || !b.cls) return true;
+  const memo = (ctx.memos.typesApart ??= new Map());
+  const asked = `${a.key}\0\0${b.key}`;
+  const hit = memo.get(asked);
+  if (hit !== undefined) return hit;
+  const up = [a.cls, b.cls].map(({ file, name }) => {
+    const cls = ctx.classAt.get(memberKey(file, name))!;
+    const bases = otherParts(ctx, cls, file).flatMap((c) => [c.extends, ...c.implements]).filter((t): t is string => !!t);
+    return new Set([name, ...bases].flatMap((t) => [...closedAncestors(ctx, t, file).keys()]));
+  });
+  const members = up.map((keys) => new Set([...keys].flatMap((k) => { const c = ctx.classAt.get(k); return c ? [...c.properties, ...c.methods].map((m) => m.name) : []; })));
+  const shapes = (i: 0 | 1): boolean => ctx.classAt.get([a, b][i]!.key)?.kind === "interface" && [...members[i]!].every((m) => members[1 - i]!.has(m));
+  const apart = !up[0]!.has(b.key) && !up[1]!.has(a.key) && !shapes(0) && !shapes(1);
+  memo.set(asked, apart);
+  return apart;
+}
+
+/**
+ * What the type a call's receiver is written with closes the type parameters of the requirement's interface over, in
+ * order. Only where it names that interface itself, so its arguments are read where they are written. Null where nothing tells one.
+ */
+function receiverTypeArguments(ctx: LinkContext, link: SymbolLink, above: { file: string; name: string }): Array<TypeIdentity | null> | null {
+  const iface = ctx.classAt.get(memberKey(above.file, above.name));
+  const count = iface ? classTypeParameters(iface).length : 0;
+  if (count === 0) return null;
+  const written = writtenReceiverType(ctx, link)?.trim().replace(/\?$/, "");
+  const parsed = written ? parseGenericType(written) : null;
+  if (!parsed || parsed.name !== plainSymbol(iface!.name) || parsed.args.length !== count) return null;
+  const args = parsed.args.map((t) => typeArgumentIdentity(ctx, link.sourceFile, t));
+  return args.some((t) => t !== null) ? args : null;
+}
+
+/**
+ * Whether the method `body` may run for a receiver that closes the requirement's interface over `wanted`: no when its class
+ * states the interface for other types only (`FoulHandler : Handler<Foul>` for a `Handler<Goal>`), nor when it takes
+ * another type where the requirement takes that parameter (`handle(event: Foul)`), which also tells the two methods of a
+ * class that states it twice. An argument is read from the bases the class itself writes; one it inherits stands in
+ * another file's words and tells nothing.
+ */
+function mayCloseOver(ctx: LinkContext, body: Declared, requirement: Declared, wanted: ReadonlyArray<TypeIdentity | null>): boolean {
+  const iface = ctx.classAt.get(memberKey(requirement.file, ownerOfMember(requirement.symbol)));
+  const cls = ctx.classAt.get(memberKey(body.file, ownerOfMember(body.symbol)));
+  if (!cls || !iface) return true;
+  const names = classTypeParameters(iface);
+  /** Whether `written` in the body's file is another type than the receiver has for the parameter `name`. */
+  const other = (name: string, written: string | null | undefined): boolean => {
+    const want = wanted[names.indexOf(name)];
+    const own = want && written ? typeArgumentIdentity(ctx, body.file, written) : null;
+    return !!own && typesApart(ctx, want!, own);
+  };
+  const [asks, takes] = [requirement, body].map((m) => ownParams(functionsBySymbol(ctx).get(memberKey(m.file, m.symbol))?.find((f) => f.line === m.line)?.params ?? []));
+  if (asks!.length === takes!.length && asks!.some((p, i) => other(p.typeParameter ?? p.type?.trim() ?? "", takes![i]!.type))) return false;
+  const ways = typeArgumentsOver(ctx, cls, body.file, iface, requirement.file);
+  const stated = new Set([cls.extends, ...cls.implements].flatMap((base) => (base ? parseGenericType(base)?.args ?? [] : [])));
+  return ways.length === 0 || ways.some((way) => !names.some((name) => other(name, stated.has(way[name]!) ? way[name] : undefined)));
+}
+
+/**
+ * The classes whose methods a value declared `type` can run, by `memberKey`: those implementing the interface or one extending it,
+ * or the class itself, with the classes below them and those each extends.
+ */
+function classesOfValue(ctx: LinkContext, type: { file: string; name: string }): ReadonlySet<string> {
+  const memo = (ctx.memos.classesOfValue ??= new Map());
+  const asked = memberKey(type.file, type.name);
+  const hit = memo.get(asked);
+  if (hit) return hit;
+  const below = (ctx.subclasses ??= buildSubclassIndex(ctx));
+  const iface = interfaceAt(ctx, type.file, type.name);
+  const queue = iface ? interfaceFamily(iface).flatMap((f) => f.impls).map((im) => ({ name: im.twinKey ?? im.className, file: im.classFile })) : [type];
+  const seen = new Set<string>();
+  const classes = new Set<string>();
+  for (let i = 0; i < queue.length; i++) {
+    const { name, file } = queue[i]!;
+    const key = memberKey(file, name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const c of baseChain(ctx, name, file)) classes.add(memberKey(c.file, plainSymbol(c.name)));
+    queue.push(...below.get(key) ?? []);
+  }
+  memo.set(asked, classes);
+  return classes;
 }
 
 /** Whether `inner` is written inside `outer`, by the columns both state where they share a line. */
@@ -25252,9 +25460,7 @@ function overridesBelow(
  * the abstract method. The class it dispatches on is the caller's own when the
  * caller calls it on itself from the declaring class or one below it (`send()`
  * in the base's `notifyClub`), else the receiver's declared class, else the
- * declaring one. Every abstract method of a class also fans out to all its
- * overrides (`interface-fanout`, navigational), as an interface method does to
- * its implementations — what reaches the abstract method reaches them.
+ * declaring one.
  */
 function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
   const added: SymbolLink[] = [];
@@ -25306,7 +25512,14 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     }, call);
   }
   links.push(...added);
+}
 
+/**
+ * Every abstract method of a class onto all its overrides (`interface-fanout`, navigational), as an interface method
+ * onto its implementations — what reaches the abstract method reaches them.
+ */
+function abstractFanout(ctx: LinkContext): SymbolLink[] {
+  const fanout: SymbolLink[] = [];
   for (const { file, name, cls } of declaredClasses(ctx)) {
     if (cls.kind === "interface" || !cls.methods.some((m) => m.abstract)) continue;
     const baseIsTest = isTestSupport(file, (ctx.languageOf.get(file) ?? "") as Language);
@@ -25315,10 +25528,11 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
       // Each abstract overload reaches the override of its own parameters.
       const overriding = (t: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, t, m, cls, file);
       for (const target of overridesBelow(ctx, name, file, m.name, baseIsTest, (t) => overriding(t).length > 0).flatMap(overriding)) {
-        links.push(fanoutLink({ file, symbol: `${cls.name}.${m.name}`, line: m.line, name: m.name }, target));
+        fanout.push(fanoutLink({ file, symbol: `${cls.name}.${m.name}`, line: m.line, name: m.name }, target));
       }
     }
   }
+  return fanout;
 }
 
 /**
@@ -27371,42 +27585,53 @@ function typeArgumentsAt(ctx: LinkContext, written: string, fromFile: string, ta
  * nothing (the parameters stay its own).
  */
 function annotateTypeArguments(links: SymbolLink[], ctx: LinkContext): void {
-  const fnAt = new Map<string, FunctionInfo>();
-  let indexed = false;
   for (const link of links) {
     if (link.typeArgs || link.navigational) continue;
     const dot = link.targetSymbol.lastIndexOf(".");
     if (dot <= 0 || !ctx.classAt.get(memberKey(link.targetFile, link.targetSymbol.slice(0, dot)))?.typeParameters?.length) continue;
-    const sDot = link.sourceSymbol.lastIndexOf(".");
-    const sourceClassName = sDot > 0 ? link.sourceSymbol.slice(0, sDot) : null;
-    const sourceClass = sourceClassName ? ctx.classAt.get(memberKey(link.sourceFile, sourceClassName)) : undefined;
-    let written: string | null | undefined = null;
-    const onMember = /^(?:(?:this|base|self)\.)?(\w+)\.\w+$/.exec(link.callName);
-    if (onMember) {
-      const member = onMember[1]!;
-      const point = sourceClass ? ctx.memberTypes.get(memberKey(link.sourceFile, sourceClassName!))?.get(nameKey(ctx.languageOf.get(link.sourceFile), member)) : undefined;
-      written = point?.written ?? point?.typeName;
-      if (!written) {
-        if (!indexed) {
-          indexed = true;
-          for (const a of ctx.analyses) {
-            for (const fn of a.functions) fnAt.set(memberKey(a.filePath, fn.name), fn);
-            for (const cls of a.classes) for (const m of cls.methods) fnAt.set(memberKey(a.filePath, `${cls.name}.${m.name}`), m);
-          }
-        }
-        const fn = fnAt.get(memberKey(link.sourceFile, link.sourceSymbol));
-        written = fn?.params.find((p) => p.name === member)?.type ?? (fn?.localTypes ? visibleLocals(fn.localTypes, link.sourceLine) : []).find((l) => l.name === member)?.type;
-      }
-    } else if (/^(?:(?:this|base|self)\.)?\w+$/.test(link.callName)) {
-      if (sourceClass && !(link.sourceFile === link.targetFile && sourceClassName === link.targetSymbol.slice(0, dot))) {
-        written = sourceClass.typeParameters?.length ? `${sourceClassName}<${sourceClass.typeParameters.join(", ")}>` : sourceClassName;
-      } else if (link.sourceSymbol.startsWith("route:")) {
-        // A route served through an inherited handler runs on its owner's instance.
-        written = ctx.analysisAt.get(link.sourceFile)?.routes.find((r) => r.owner && routeSymbolName(r) === link.sourceSymbol)?.owner;
-      }
-    }
+    const written = writtenReceiverType(ctx, link);
     if (!written) continue;
     const typeArgs = typeArgumentsAt(ctx, written, link.sourceFile, link.targetFile, link.targetSymbol);
     if (typeArgs) link.typeArgs = typeArgs;
   }
+}
+
+/**
+ * The type the receiver of a call is written with: that of the member, parameter or local it names, or the caller's own
+ * class for a call on itself. Null where none is stated.
+ */
+function writtenReceiverType(ctx: LinkContext, link: SymbolLink): string | null {
+  const sDot = link.sourceSymbol.lastIndexOf(".");
+  const sourceClassName = sDot > 0 ? link.sourceSymbol.slice(0, sDot) : null;
+  const sourceClass = sourceClassName ? ctx.classAt.get(memberKey(link.sourceFile, sourceClassName)) : undefined;
+  const onMember = /^(?:(?:this|base|self)\.)?(\w+)\.\w+$/.exec(link.callName);
+  if (onMember) {
+    const member = onMember[1]!;
+    const point = sourceClass ? ctx.memberTypes.get(memberKey(link.sourceFile, sourceClassName!))?.get(nameKey(ctx.languageOf.get(link.sourceFile), member)) : undefined;
+    const declared = point?.written ?? point?.typeName;
+    if (declared) return declared;
+    // Of several functions of the name (overloads) the one holding the call.
+    const named = functionsBySymbol(ctx).get(memberKey(link.sourceFile, link.sourceSymbol));
+    const fn = named?.find((f) => f.line <= link.sourceLine && link.sourceLine <= f.endLine) ?? named?.at(-1);
+    return fn?.params.find((p) => p.name === member)?.type ?? (fn?.localTypes ? visibleLocals(fn.localTypes, link.sourceLine) : []).find((l) => l.name === member)?.type ?? null;
+  }
+  if (!/^(?:(?:this|base|self)\.)?\w+$/.test(link.callName)) return null;
+  if (sourceClass && !(link.sourceFile === link.targetFile && sourceClassName === link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf(".")))) {
+    return sourceClass.typeParameters?.length ? `${sourceClassName}<${sourceClass.typeParameters.join(", ")}>` : sourceClassName;
+  }
+  // A route served through an inherited handler runs on its owner's instance.
+  if (link.sourceSymbol.startsWith("route:")) return ctx.analysisAt.get(link.sourceFile)?.routes.find((r) => r.owner && routeSymbolName(r) === link.sourceSymbol)?.owner ?? null;
+  return null;
+}
+
+/** Every function of the project by `memberKey` of its file and symbol, each file's own functions before its methods; built on first ask. */
+function functionsBySymbol(ctx: LinkContext): ReadonlyMap<string, readonly FunctionInfo[]> {
+  if (ctx.memos.functionsBySymbol) return ctx.memos.functionsBySymbol;
+  const found = new Map<string, FunctionInfo[]>();
+  const add = (key: string, fn: FunctionInfo): void => void (found.get(key)?.push(fn) ?? found.set(key, [fn]));
+  for (const a of ctx.analyses) {
+    for (const fn of a.functions) add(memberKey(a.filePath, fn.name), fn);
+    for (const cls of a.classes) for (const m of cls.methods) add(memberKey(a.filePath, `${cls.name}.${m.name}`), m);
+  }
+  return (ctx.memos.functionsBySymbol = found);
 }
