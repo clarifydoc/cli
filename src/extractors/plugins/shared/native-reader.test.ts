@@ -105,7 +105,7 @@ describe("sourcesHash", () => {
     for (const [file, text] of Object.entries(WORKSPACE)) put(join(base, "as-is"), file, text);
     hashOf = (change) => {
       const at = join(base, `changed-${count++}`);
-      cpSync(join(base, "as-is"), at, { recursive: true });
+      cpSync(join(base, "as-is"), at, { recursive: true, dereference: true });
       change?.(
         (file, from, to) => {
           const text = readFileSync(join(at, file), "utf8");
