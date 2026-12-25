@@ -4,6 +4,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { getGrammarParser } from "../../../parsers/parser-manager.js";
+import { parseText } from "../../../parsers/parse-text.js";
 import { scanFiles } from "../../../core/scan-testkit.js";
 import { respellSwift } from "./respell.js";
 import { loadSwiftReader } from "./tree-sitter.js";
@@ -14,7 +15,7 @@ let syntaxErrors: (source: string) => number;
 beforeAll(async () => {
   const parser = await getGrammarParser("swift");
   refused = (source) => {
-    const tree = parser.parse(source)!;
+    const tree = parseText(parser, source)!;
     try {
       return tree.rootNode.hasError;
     } finally {

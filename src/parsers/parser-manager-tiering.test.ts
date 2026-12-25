@@ -3,6 +3,7 @@ import { readFileSync } from "fs";
 import { createRequire } from "module";
 import "../extractors/registry.js"; // side effect: registers tree-sitter grammars
 import { getGrammarParser, isBaselineOnlyGrammar, largestFunctionBody, parseSource } from "./parser-manager.js";
+import { parseText } from "./parse-text.js";
 
 const require = createRequire(import.meta.url);
 const grammarBytes = (pkg: string, wasm: string) => readFileSync(require.resolve(`${pkg}/${wasm}`));
@@ -28,7 +29,7 @@ describe("grammars with an outsized lexer", () => {
     const julia = Array.from({ length: 40 }, (_, i) => `module Garage${i}\nfunction drive(car)\n    park(car, ${i})\nend\nend\n`).join("");
 
     const swiftParser = await getGrammarParser("swift");
-    const swiftTree = swiftParser.parse(swift)!;
+    const swiftTree = parseText(swiftParser, swift)!;
     expect(swiftTree.rootNode.hasError).toBe(false);
     swiftTree.delete();
     const juliaTree = await parseSource(julia, "julia" as never, "garage.jl");

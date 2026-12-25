@@ -7,6 +7,7 @@ import type { Cfg } from "../types/control-flow.js";
 import { ensureLanguagesLoaded } from "../extractors/registry.js";
 import { extractClasses, extractFunctions } from "../extractors/functions-classes/index.js";
 import { parseSource, type TreeSitterLanguage } from "../parsers/parser-manager.js";
+import { parseText } from "../parsers/parse-text.js";
 import { computeComplexity } from "./complexity-analyzer.js";
 import { buildControlFlow } from "./control-flow.js";
 import { blankNonCode, buildRegexControlFlow, regexStructureMetrics } from "./control-flow-regex.js";
@@ -261,7 +262,7 @@ describe("keyword-delimited regex tier agrees with tree-sitter-ruby", { timeout:
     let exact = 0;
     for (const file of files) {
       const source = await readFile(file, "utf8");
-      const tree = parser.parse(source);
+      const tree = parseText(parser, source);
       if (!tree) continue;
       for (const m of tree.rootNode.descendantsOfType(["method", "singleton_method"])) {
         if (!m) continue;

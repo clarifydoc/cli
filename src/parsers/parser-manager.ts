@@ -16,6 +16,7 @@ import type { Language } from "../types/analysis.js";
 import type { CaptureResult } from "../types/plugin.js";
 import type { GrammarSpec, GrammarVariant } from "../types/language-plugin.js";
 import { flattenTree, isFlatTree } from "./flat-tree.js";
+import { parseText } from "./parse-text.js";
 import { useRuntime } from "./tree-cursor.js";
 
 // Re-export tree-sitter types under our own names for use in extractors
@@ -310,7 +311,7 @@ export function readableTree(tree: TSTree, sourceText: string, grammar: string):
 export async function parseWebAssemblyTree(sourceText: string, language: TreeSitterLanguage, filePath?: string): Promise<TSTree> {
   const key = resolveGrammarKey(language, filePath);
   const parser = await getParserForKey(key);
-  const tree = parser.parse(sourceText);
+  const tree = parseText(parser, sourceText);
   if (!tree) throw new Error(`Failed to parse source as ${language}`);
   // The default rootNode getter unmarshals a fresh Node (and thus a fresh
   // subtree) on every access, so each extractor re-creates every node it

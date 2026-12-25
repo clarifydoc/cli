@@ -330,7 +330,7 @@ export function isFlatTree(tree: unknown): tree is FlatTree {
 
 /**
  * Copy `tree` into a `FlatTree` with one cursor walk. `source` is the text the tree was parsed from: offsets index it
- * (web-tree-sitter reports UTF-16 units for a string input — `flat-tree.test.ts` holds that for non-ASCII sources).
+ * (web-tree-sitter reports UTF-16 units — `flat-tree.test.ts` holds that for non-ASCII sources).
  */
 export function flattenTree<C>(tree: Tree, source: string, calls: CursorCalls<C> = cursorCalls() as CursorCalls<C>): FlatTree {
   const count = tree.rootNode.descendantCount;

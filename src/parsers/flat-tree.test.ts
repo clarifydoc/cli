@@ -8,6 +8,7 @@ import { parseErrorsOf } from "../core/coverage.js";
 import { getLanguageForFile } from "./language-map.js";
 import { flattenTree, FlatNode, FlatTree } from "./flat-tree.js";
 import { normalizeSource } from "./normalize-source.js";
+import { parseText } from "./parse-text.js";
 import { cursorCalls, publicCalls, rawCalls } from "./tree-cursor.js";
 
 const FIXTURES = join(import.meta.dirname, "../../test-fixtures");
@@ -192,7 +193,7 @@ describe("flat tree equals the real tree", () => {
       } catch {
         continue;
       }
-      const tree = parser.parse(text);
+      const tree = parseText(parser, text);
       if (!tree) continue;
       const flat = flattenTree(tree, text);
       const diffs: string[] = [];
