@@ -1955,7 +1955,8 @@ export interface LanguagePluginManifest {
    * and not as a file (an LWC `@salesforce/apex/ClubController.getClubs` → the Apex method
    * `ClubController.getClubs`): the language the type is declared in, the type and the member. A call of the name
    * the import binds links to that member where the project declares it in a file of that language, whatever the
-   * importer's family — the one place a link crosses families. Leaf code: it reads only `source`.
+   * importer's family — the one place a link crosses families. The project may hold no file of that language: core
+   * then has its manifest and no plugin, and the call stays unlinked. Leaf code: it reads only `source`.
    */
   foreignImportTarget?(source: string): { language: Language; type: string; member: string } | null;
   /**

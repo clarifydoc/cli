@@ -665,6 +665,9 @@ export function claimTable(
  * Meta for a language. Returns undefined for languages with no registered
  * plugin; THROWS for a registered language whose body hasn't been loaded —
  * silently returning undefined there would degrade extraction quietly.
+ * Ask it for the language of an analyzed file. A language a fact names (an
+ * import's `foreignImportTarget`) may have no file in the project, so nothing
+ * loaded it: read `manifestFor` there.
  */
 export function pluginFor(language: Language): LanguagePluginMeta | undefined {
   const meta = BY_LANGUAGE.get(language);

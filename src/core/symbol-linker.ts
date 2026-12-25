@@ -13801,7 +13801,8 @@ function foreignImportMember(ctx: LinkContext, analysis: FileAnalysis, source: s
 }
 
 function foreignMemberLink(ctx: LinkContext, target: { language: Language; type: string; member: string }, mkLink: MkLink): SymbolLink | null {
-  const fold = pluginFor(target.language)?.caseInsensitiveNames === true;
+  // The language comes from the import's text: with no file of it in the project its plugin is not loaded, its manifest always is.
+  const fold = manifestFor(target.language)?.caseInsensitiveNames === true;
   const same = (a: string, b: string) => (fold ? a.toLowerCase() === b.toLowerCase() : a === b);
   const files: Array<{ file: string; type: string }> = [];
   const exact = ctx.classNameIndex.get(target.type);
