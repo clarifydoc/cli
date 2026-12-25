@@ -141,7 +141,8 @@ fn expand_level(out: &mut [u8], base: u32, tokens: &[Tok], rename: bool) {
                 Some(T::Open(b'(')) => {
                     let close = closing(tokens, k + 1);
                     let body = &tokens[k + 2..close.max(k + 2)];
-                    let metavariables = body.iter().enumerate().all(|(i, t)| matches!(t.t, T::Dollar | T::Comma | T::Semi) || i > 0 && body[i - 1].t == T::Dollar);
+                    let metavariables =
+                        body.iter().enumerate().all(|(i, t)| matches!(t.t, T::Dollar | T::Comma | T::Semi) || i > 0 && body[i - 1].t == T::Dollar);
                     let after = close + 1;
                     let separated = after < tokens.len() && !matches!(tokens[after].t, T::Open(_) | T::Close(_)) && !is_op(after) && is_op(after + 1);
                     let op = if separated { Some(after + 1) } else { Some(after).filter(|&o| is_op(o)) };

@@ -2,8 +2,8 @@
 //! arguments of its macros (which the grammar leaves as tokens) parsed on their own and hung under their token tree.
 
 use crate::lexer::{lex, Tok};
+use reader_core::lookup::LookupMap;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::sync::OnceLock;
 use tree_sitter::Node;
 
@@ -245,15 +245,24 @@ pub struct Arena<'s> {
     pub root: u32,
     pub lines: &'s Lines<'s>,
     /// The parsed arguments of a macro by its token tree.
-    arguments: HashMap<u32, u32>,
-    tokens: RefCell<HashMap<u32, std::rc::Rc<Vec<Tok>>>>,
-    last_tokens: RefCell<HashMap<u32, u32>>,
+    arguments: LookupMap<u32, u32>,
+    tokens: RefCell<LookupMap<u32, std::rc::Rc<Vec<Tok>>>>,
+    last_tokens: RefCell<LookupMap<u32, u32>>,
 }
 
 impl<'s> Arena<'s> {
     /// The tree of `text`, parsed as `root`, with the macro arguments in it; `depth` is how many macros `text` stands in.
     pub fn new(text: &'s str, base: u32, root: Node, lines: &'s Lines<'s>, depth: u32) -> Self {
-        let mut arena = Arena { nodes: Vec::with_capacity(text.len() / 4), text, base, root: 0, lines, arguments: HashMap::new(), tokens: RefCell::default(), last_tokens: RefCell::default() };
+        let mut arena = Arena {
+            nodes: Vec::with_capacity(text.len() / 4),
+            text,
+            base,
+            root: 0,
+            lines,
+            arguments: LookupMap::new(),
+            tokens: RefCell::default(),
+            last_tokens: RefCell::default(),
+        };
         arena.root = arena.add(root, i64::from(base), NONE);
         arena.open_macros(depth);
         arena
@@ -375,7 +384,10 @@ impl<'s> Arena<'s> {
     /// The operand a postfix or binary expression starts with.
     fn leftmost(&self, n: u32) -> Option<u32> {
         use K::*;
-        if !matches!(self.kind(n), CallExpr | FieldExpr | GenericFunction | TryExpr | AwaitExpr | IndexExpr | BinaryExpr | TypeCastExpr | RangeExpr | AssignExpr | CompoundAssignExpr) {
+        if !matches!(
+            self.kind(n),
+            CallExpr | FieldExpr | GenericFunction | TryExpr | AwaitExpr | IndexExpr | BinaryExpr | TypeCastExpr | RangeExpr | AssignExpr | CompoundAssignExpr
+        ) {
             return None;
         }
         self.kid(n, 0).filter(|&left| self.start(left) == self.start(n))
@@ -412,7 +424,11 @@ impl<'s> Arena<'s> {
 
     /// The tokens between a token tree's brackets.
     pub fn tokens(&self, group: u32) -> std::rc::Rc<Vec<Tok>> {
-        self.tokens.borrow_mut().entry(group).or_insert_with(|| std::rc::Rc::new(lex(self.text, self.start(group) - self.base + 1, self.end(group) - self.base - 1, self.base))).clone()
+        self.tokens
+            .borrow_mut()
+            .entry(group)
+            .or_insert_with(|| std::rc::Rc::new(lex(self.text, self.start(group) - self.base + 1, self.end(group) - self.base - 1, self.base)))
+            .clone()
     }
 
     #[inline]
@@ -465,7 +481,11 @@ impl<'s> Arena<'s> {
 
     /// Where the last token of `n` starts; read once per node, since every name of a long `match` asks for its `let`.
     pub fn last_token(&self, n: u32) -> u32 {
-        *self.last_tokens.borrow_mut().entry(n).or_insert_with(|| lex(self.text, self.start(n) - self.base, self.end(n) - self.base, self.base).last().map_or(self.start(n), |t| t.start))
+        *self
+            .last_tokens
+            .borrow_mut()
+            .entry(n)
+            .or_insert_with(|| lex(self.text, self.start(n) - self.base, self.end(n) - self.base, self.base).last().map_or(self.start(n), |t| t.start))
     }
 }
 

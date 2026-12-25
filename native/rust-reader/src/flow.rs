@@ -3,15 +3,32 @@
 use crate::arena::{Arena, F, K, NONE};
 use crate::text::{is_static_name, lower, upper};
 use crate::view::{PathName, View};
+use reader_core::lookup::LookupMap;
 use reader_core::records::{Cell, Fact};
-use std::collections::HashMap;
 
 /// Methods whose result is the receiver's value as far as a held function goes.
 fn is_transparent(m: &str) -> bool {
     matches!(
         m,
-        "clone" | "unwrap" | "expect" | "unwrap_or_default" | "as_ref" | "as_mut" | "as_deref" | "as_deref_mut" | "borrow" | "borrow_mut" | "lock" | "read" | "write" | "to_owned" | "into" | "take"
-            | "cloned" | "copied" | "ok"
+        "clone"
+            | "unwrap"
+            | "expect"
+            | "unwrap_or_default"
+            | "as_ref"
+            | "as_mut"
+            | "as_deref"
+            | "as_deref_mut"
+            | "borrow"
+            | "borrow_mut"
+            | "lock"
+            | "read"
+            | "write"
+            | "to_owned"
+            | "into"
+            | "take"
+            | "cloned"
+            | "copied"
+            | "ok"
     )
 }
 /// Methods that yield an element of a collection.
@@ -59,7 +76,7 @@ pub struct Flow<'a, 's> {
     /// A function taking no `self`.
     associated: bool,
     /// Each name with the places from which it is bound: a declaring statement's end, a parameter's own start.
-    bound: HashMap<&'s str, Vec<u32>>,
+    bound: LookupMap<&'s str, Vec<u32>>,
     temps: u32,
     pub facts: Vec<Fact>,
     /// What the function stores into a static: module facts, since no local holds it.
@@ -69,9 +86,21 @@ pub struct Flow<'a, 's> {
 impl<'a, 's> Flow<'a, 's> {
     pub fn read(a: &'a Arena<'s>, function: u32, body: u32) -> Self {
         let takes_self = a.field(function, F::Parameters).is_some_and(|ps| {
-            a.kids(ps).any(|p| a.kind(p) == K::SelfParam || a.field(p, F::Pattern).is_some_and(|q| a.kind(q) == K::SelfValue || a.kid(q, 0).is_some_and(|s| a.kind(s) == K::SelfValue)))
+            a.kids(ps).any(|p| {
+                a.kind(p) == K::SelfParam
+                    || a.field(p, F::Pattern).is_some_and(|q| a.kind(q) == K::SelfValue || a.kid(q, 0).is_some_and(|s| a.kind(s) == K::SelfValue))
+            })
         });
-        let mut flow = Flow { a, function, impl_type: a.impl_type(function), associated: !takes_self, bound: HashMap::new(), temps: 0, facts: Vec::new(), module: Vec::new() };
+        let mut flow = Flow {
+            a,
+            function,
+            impl_type: a.impl_type(function),
+            associated: !takes_self,
+            bound: LookupMap::new(),
+            temps: 0,
+            facts: Vec::new(),
+            module: Vec::new(),
+        };
         flow.collect();
         flow.visit(body);
         if let Some(tail) = flow.tail_of(body) {

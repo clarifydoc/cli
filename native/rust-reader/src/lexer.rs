@@ -52,7 +52,9 @@ fn word(w: &str) -> T {
         "await" => T::Await,
         "as" | "break" | "const" | "continue" | "else" | "enum" | "extern" | "false" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod"
         | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct" | "trait" | "true" | "type" | "unsafe" | "use" | "where" | "while" | "async"
-        | "dyn" | "abstract" | "become" | "box" | "do" | "final" | "macro" | "override" | "priv" | "typeof" | "unsized" | "virtual" | "yield" | "try" | "_" => T::Keyword,
+        | "dyn" | "abstract" | "become" | "box" | "do" | "final" | "macro" | "override" | "priv" | "typeof" | "unsized" | "virtual" | "yield" | "try" | "_" => {
+            T::Keyword
+        }
         _ => T::Name,
     }
 }
@@ -174,7 +176,11 @@ pub fn lex(text: &str, from: u32, to: u32, base: u32) -> Vec<Tok> {
                         i += 1;
                     }
                 }
-                if float { T::Float } else { T::Int }
+                if float {
+                    T::Float
+                } else {
+                    T::Int
+                }
             }
         } else if ident_byte(c) {
             // A character that is no letter (a stray `…`) is a token of its own kind, but names nothing either way.
@@ -203,8 +209,8 @@ pub fn lex(text: &str, from: u32, to: u32, base: u32) -> Vec<Tok> {
             }
         } else {
             const LONG: [&[u8]; 27] = [
-                b"<<=", b">>=", b"...", b"..=", b"&&", b"||", b"+=", b"-=", b"*=", b"/=", b"%=", b"^=", b"&=", b"|=", b"==", b"!=", b">=", b"<=", b"..", b"::", b"->", b"=>",
-                b"~", b"@", b"#", b"^", b"%",
+                b"<<=", b">>=", b"...", b"..=", b"&&", b"||", b"+=", b"-=", b"*=", b"/=", b"%=", b"^=", b"&=", b"|=", b"==", b"!=", b">=", b"<=", b"..", b"::",
+                b"->", b"=>", b"~", b"@", b"#", b"^", b"%",
             ];
             let len = LONG.iter().find(|p| b[i..].starts_with(p)).map_or(1, |p| p.len());
             i += len;

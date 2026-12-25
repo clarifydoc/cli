@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Install a packed `clarifydoc` tarball into an empty directory, the way a user
-// would, and prove it works there: every tree-sitter grammar loads (none falls
-// back to regex), and the MCP server answers `initialize` and `tools/list`.
+// would, and prove it works there: every tree-sitter grammar and every
+// WebAssembly module of dist/native/ loads (none falls back to regex), and the
+// MCP server answers `initialize` and `tools/list`.
 //
 //   node scripts/smoke-tarball.mjs <clarifydoc-x.y.z.tgz>
 //
@@ -35,14 +36,19 @@ const SOURCES = {
   "l.jl": "function greet(name)\n  \"hi $name\"\nend\n",
   "m.zig": "pub fn greet(name: []const u8) []const u8 {\n    return name;\n}\n",
   "n.ml": "let greet name = \"hi \" ^ name\n",
-  // Regex languages read by a tree-sitter front end: their grammars must load too.
+  // Regex languages read by a tree-sitter front end: their grammars (Go's and Rust's modules) must load too.
   "o.swift": "func greet(_ name: String) -> String {\n    \"hi \\(name)\"\n}\n",
   "p.dart": "String greet(String name) {\n  return 'hi ' + name;\n}\n",
   "q.ex": "defmodule Q do\n  def greet(name), do: \"hi \" <> name\nend\n",
   "r.scala": "object R {\n  def greet(name: String): String = \"hi \" + name\n}\n",
   "t.hs": "module T where\n\ngreet :: String -> String\ngreet name = \"hi \" ++ name\n",
+  "u.go": "package u\n\nfunc greet(name string) string {\n\treturn \"hi \" + name\n}\n",
+  "v.rs": "fn greet(name: &str) -> String {\n    format!(\"hi {name}\")\n}\n",
   "s.m": "@implementation S\n- (NSString *)greet:(NSString *)name {\n  return [@\"hi \" stringByAppendingString:name];\n}\n@end\n",
 };
+
+/** The file above that each module of `dist/native/` reads. */
+const MODULES = { "go-reader": "u.go", "rust-reader": "v.rs" };
 
 const work = mkdtempSync(join(tmpdir(), "clarifydoc-smoke-"));
 const problems = [];
@@ -50,6 +56,10 @@ try {
   writeFileSync(join(work, "package.json"), JSON.stringify({ name: "smoke", private: true }));
   execFileSync("npm", ["install", "--no-audit", "--no-fund", tarball], { cwd: work, stdio: "inherit" });
   const bin = join(work, "node_modules", ".bin", process.platform === "win32" ? "clarifydoc.cmd" : "clarifydoc");
+
+  const native = readdirSync(join(work, "node_modules", "clarifydoc", "dist", "native")).filter((f) => f.endsWith(".wasm")).map((f) => f.slice(0, -".wasm".length));
+  for (const name of native) if (!(name in MODULES)) problems.push(`dist/native/${name}.wasm: no file here loads it — add one to SOURCES and MODULES`);
+  for (const name of Object.keys(MODULES)) if (!native.includes(name)) problems.push(`dist/native/${name}.wasm: not in the package`);
 
   const project = join(work, "project");
   mkdirSync(project);
@@ -66,7 +76,7 @@ try {
       continue;
     }
     if (analysis.extraction?.reason === "grammar-unavailable") problems.push(`${file}: grammar did not load (${analysis.language})`);
-    else if (/\.(swift|dart|ex|scala|m|hs)$/.test(file) && (analysis.frontEnd?.parser !== "tree-sitter" || analysis.frontEnd.fallback)) {
+    else if (/\.(swift|dart|ex|scala|m|hs|go|rs)$/.test(file) && (analysis.frontEnd?.parser !== "tree-sitter" || analysis.frontEnd.fallback)) {
       problems.push(`${file}: the tree-sitter front end did not read it (${JSON.stringify(analysis.frontEnd ?? null)})`);
     }
     else {
@@ -111,7 +121,7 @@ try {
   const floor = JSON.parse(readFileSync(new URL("./install-size-floor.json", import.meta.url), "utf8"));
   const limitMB = floor.baselineMB * (1 + floor.marginPercent / 100);
   const delta = installedMB - floor.baselineMB;
-  console.log(`installed ${installedMB.toFixed(1)} MB (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} MB against the ${floor.baselineMB} MB baseline, limit ${limitMB.toFixed(1)} MB) · ${Object.keys(SOURCES).length} grammars checked · MCP ${version} with ${tools} tools`);
+  console.log(`installed ${installedMB.toFixed(1)} MB (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} MB against the ${floor.baselineMB} MB baseline, limit ${limitMB.toFixed(1)} MB) · ${Object.keys(SOURCES).length} languages and ${native.length} native modules checked · MCP ${version} with ${tools} tools`);
   if (installedMB > limitMB) problems.push(`installed size ${installedMB.toFixed(1)} MB is over the ${limitMB.toFixed(1)} MB floor (${floor.baselineMB} MB + ${floor.marginPercent} %); say why in the commit and raise scripts/install-size-floor.json`);
 } catch (err) {
   problems.push(String(err?.message ?? err));

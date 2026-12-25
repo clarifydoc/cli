@@ -4,18 +4,49 @@
 use crate::arena::{Arena, F, K, NONE};
 use crate::text::{blank_strings, initializer_call, initializer_type, is_field_path, is_lower_ident, lower, with_self};
 use crate::view::View;
+use reader_core::lookup::LookupMap;
 use reader_core::names::{Named, Nearer};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Members whose result is the value they are called on, or what it wraps.
 fn keeps(m: &str) -> bool {
     matches!(
         m,
-        "clone" | "to_owned" | "as_ref" | "as_mut" | "as_deref" | "as_deref_mut" | "borrow" | "borrow_mut" | "try_borrow" | "try_borrow_mut" | "lock" | "try_lock" | "blocking_lock" | "read"
-            | "try_read" | "write" | "try_write" | "upgrade" | "downgrade" | "cloned" | "copied" | "take" | "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or_else" | "unwrap_or" | "ok" | "ok_or"
-            | "ok_or_else" | "map_err" | "context" | "with_context" | "into_inner"
+        "clone"
+            | "to_owned"
+            | "as_ref"
+            | "as_mut"
+            | "as_deref"
+            | "as_deref_mut"
+            | "borrow"
+            | "borrow_mut"
+            | "try_borrow"
+            | "try_borrow_mut"
+            | "lock"
+            | "try_lock"
+            | "blocking_lock"
+            | "read"
+            | "try_read"
+            | "write"
+            | "try_write"
+            | "upgrade"
+            | "downgrade"
+            | "cloned"
+            | "copied"
+            | "take"
+            | "unwrap"
+            | "expect"
+            | "unwrap_or_default"
+            | "unwrap_or_else"
+            | "unwrap_or"
+            | "ok"
+            | "ok_or"
+            | "ok_or_else"
+            | "map_err"
+            | "context"
+            | "with_context"
+            | "into_inner"
     )
 }
 /// …of them the ones that take the value out of an `Option` or a `Result`.
@@ -24,7 +55,23 @@ fn takes_out(m: &str) -> bool {
 }
 /// Members that hand out what a collection holds under a key, in an `Option`.
 fn takes_item(m: &str) -> bool {
-    matches!(m, "get" | "get_mut" | "first" | "last" | "first_mut" | "last_mut" | "pop" | "pop_front" | "pop_back" | "front" | "back" | "front_mut" | "back_mut" | "remove")
+    matches!(
+        m,
+        "get"
+            | "get_mut"
+            | "first"
+            | "last"
+            | "first_mut"
+            | "last_mut"
+            | "pop"
+            | "pop_front"
+            | "pop_back"
+            | "front"
+            | "back"
+            | "front_mut"
+            | "back_mut"
+            | "remove"
+    )
 }
 /// Paths that hand on the value they are given: `Some`, `Arc::new`, `std::sync::Arc::clone`, `Weak::upgrade`.
 fn wraps(path: &str) -> bool {
@@ -48,15 +95,47 @@ fn is_iterator(m: &str) -> bool {
 fn keeps_items(m: &str) -> bool {
     matches!(
         m,
-        "filter" | "skip" | "take" | "rev" | "cloned" | "copied" | "peekable" | "skip_while" | "take_while" | "chain" | "step_by" | "inspect" | "by_ref" | "into_iter" | "iter" | "iter_mut"
+        "filter"
+            | "skip"
+            | "take"
+            | "rev"
+            | "cloned"
+            | "copied"
+            | "peekable"
+            | "skip_while"
+            | "take_while"
+            | "chain"
+            | "step_by"
+            | "inspect"
+            | "by_ref"
+            | "into_iter"
+            | "iter"
+            | "iter_mut"
     )
 }
 /// `CLOSURE_METHODS` of `element-types.ts`: members that run a closure over each item.
 fn runs_over_items(m: &str) -> bool {
     matches!(
         m,
-        "map" | "for_each" | "filter" | "filter_map" | "flat_map" | "find" | "find_map" | "position" | "any" | "all" | "take_while" | "skip_while" | "inspect" | "max_by_key" | "min_by_key"
-            | "partition" | "try_for_each" | "map_while" | "retain"
+        "map"
+            | "for_each"
+            | "filter"
+            | "filter_map"
+            | "flat_map"
+            | "find"
+            | "find_map"
+            | "position"
+            | "any"
+            | "all"
+            | "take_while"
+            | "skip_while"
+            | "inspect"
+            | "max_by_key"
+            | "min_by_key"
+            | "partition"
+            | "try_for_each"
+            | "map_while"
+            | "retain"
     )
 }
 /// …those of options and results too.
@@ -76,15 +155,15 @@ const ELEMENT: Rest = Rest { element: true, dereferenced: false, awaited: false,
 
 type Stated<'f> = &'f dyn Fn() -> Nearer;
 /// One run of a block's statements: its `let`s by the names they bind, in source order.
-type Lets<'s> = Vec<HashMap<&'s str, Vec<u32>>>;
+type Lets<'s> = Vec<LookupMap<&'s str, Vec<u32>>>;
 
 /// Reads the receivers of one text's calls; how often a function binds each name is counted once.
 pub struct Nearest<'a, 's> {
     a: &'a Arena<'s>,
-    counted: RefCell<HashMap<u32, HashMap<&'s str, u32>>>,
-    blocks: RefCell<HashMap<u32, Rc<Lets<'s>>>>,
+    counted: RefCell<LookupMap<u32, LookupMap<&'s str, u32>>>,
+    blocks: RefCell<LookupMap<u32, Rc<Lets<'s>>>>,
     /// `binder` where a source starts with a name: asked anew, a name bound over itself level after level doubles the work with each.
-    sources: RefCell<HashMap<(u32, String), Option<Nearer>>>,
+    sources: RefCell<LookupMap<(u32, String), Option<Nearer>>>,
 }
 
 impl<'a, 's> Nearest<'a, 's> {
@@ -102,7 +181,11 @@ impl<'a, 's> Nearest<'a, 's> {
         if head == "this" || !is_lower_ident(head) || receiver.is_some_and(|r| self.head_name(r) != Some(head)) {
             return None;
         }
-        if self.count(site, head) > 1 { self.binder(site, head) } else { None }
+        if self.count(site, head) > 1 {
+            self.binder(site, head)
+        } else {
+            None
+        }
     }
 
     /// The plain name an expression of members and calls starts with (`club` of `club.squad()?.first`).
@@ -134,7 +217,7 @@ impl<'a, 's> Nearest<'a, 's> {
             }
             let mut counted = self.counted.borrow_mut();
             let names = counted.entry(at).or_insert_with(|| {
-                let mut names: HashMap<&'s str, u32> = HashMap::new();
+                let mut names: LookupMap<&'s str, u32> = LookupMap::new();
                 let mut idents = Vec::new();
                 let mut stack = vec![at];
                 while let Some(n) = stack.pop() {
@@ -190,13 +273,13 @@ impl<'a, 's> Nearest<'a, 's> {
             .borrow_mut()
             .entry(block)
             .or_insert_with(|| {
-                let mut runs: Lets = vec![HashMap::new()];
+                let mut runs: Lets = vec![LookupMap::new()];
                 let mut idents = Vec::new();
                 for n in a.kids(block) {
                     let inner = if a.kind(n) == K::ExprStatement { a.kid(n, 0).unwrap_or(n) } else { n };
                     let expression = a.is_expr(inner) || a.is_tail(inner);
                     if expression && !(a.kind(inner) == K::MacroInvocation && crate::macros::is_statement_macro(a, inner)) {
-                        runs.push(HashMap::new());
+                        runs.push(LookupMap::new());
                         continue;
                     }
                     let Some(pattern) = a.field(n, F::Pattern).filter(|_| a.kind(n) == K::LetDecl) else { continue };
@@ -240,7 +323,8 @@ impl<'a, 's> Nearest<'a, 's> {
             K::ClosureExpr => self.closure_stated(scope, name),
             K::Function | K::FunctionSignature => {
                 let parameters = a.field(scope, F::Parameters)?;
-                let parameter = a.kids(parameters).filter(|&p| a.kind(p) == K::Parameter).find(|&p| a.field(p, F::Pattern).is_some_and(|q| self.binds(q, name)))?;
+                let parameter =
+                    a.kids(parameters).filter(|&p| a.kind(p) == K::Parameter).find(|&p| a.field(p, F::Pattern).is_some_and(|q| self.binds(q, name)))?;
                 Some(a.field(parameter, F::Type).map_or_else(Nearer::default, |t| self.typed(t)))
             }
             _ => None,
@@ -340,7 +424,14 @@ impl<'a, 's> Nearest<'a, 's> {
         }
         let nearer = if head == "self" { None } else { self.head_binding(at, head) };
         let Some(nearer) = nearer else {
-            return Nearer { from: Some(from.to_string()), element: rest.element, dereferenced: rest.dereferenced, awaited: rest.awaited, member: rest.member, ..Default::default() };
+            return Nearer {
+                from: Some(from.to_string()),
+                element: rest.element,
+                dereferenced: rest.dereferenced,
+                awaited: rest.awaited,
+                member: rest.member,
+                ..Default::default()
+            };
         };
         if from != head || nearer.type_name.is_none() && nearer.from.is_none() {
             return Nearer::default();

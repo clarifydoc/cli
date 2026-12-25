@@ -15,11 +15,11 @@
 //! `ERROR` or `MISSING` node is reported as having syntax errors and nothing else.
 
 use reader_core::json::structure;
+use reader_core::lookup::{LookupMap, LookupSet};
 use reader_core::names::{ids_of, pattern_call_name, Id, Named, Seg};
 use reader_core::records::{Cell, Fact, Span};
 use reader_core::tree::{all_kids, field, fields, kids, position, same, text, Kind};
 use reader_core::{export_reader, Grammar};
-use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 /// Bumped with every change to what the reader emits; `tree-sitter.ts` refuses a module of another version.
@@ -43,8 +43,15 @@ fn assign_token(n: Node) -> &'static str {
 
 const NAME_KINDS: [&str; 6] = ["identifier", "true", "false", "iota", "type_identifier", "package_identifier"];
 const LITERAL_KINDS: [&str; 9] = [
-    "nil", "int_literal", "float_literal", "imaginary_literal", "rune_literal", "interpreted_string_literal",
-    "raw_string_literal", "composite_literal", "func_literal",
+    "nil",
+    "int_literal",
+    "float_literal",
+    "imaginary_literal",
+    "rune_literal",
+    "interpreted_string_literal",
+    "raw_string_literal",
+    "composite_literal",
+    "func_literal",
 ];
 
 fn is_name(k: &str) -> bool {
@@ -57,8 +64,13 @@ fn is_primary_kind(k: &str) -> bool {
         || LITERAL_KINDS.contains(&k)
         || matches!(
             k,
-            "parenthesized_expression" | "selector_expression" | "index_expression" | "slice_expression"
-                | "type_assertion_expression" | "call_expression" | "type_conversion_expression"
+            "parenthesized_expression"
+                | "selector_expression"
+                | "index_expression"
+                | "slice_expression"
+                | "type_assertion_expression"
+                | "call_expression"
+                | "type_conversion_expression"
                 | "type_instantiation_expression"
         )
 }
@@ -68,9 +80,7 @@ fn is_primary_kind(k: &str) -> bool {
 fn continues(parent: Node, child: Node) -> bool {
     match parent.k() {
         "call_expression" => same(child, field(parent, "function")),
-        "selector_expression" | "index_expression" | "slice_expression" | "type_assertion_expression" => {
-            same(child, field(parent, "operand"))
-        }
+        "selector_expression" | "index_expression" | "slice_expression" | "type_assertion_expression" => same(child, field(parent, "operand")),
         _ => false,
     }
 }
@@ -97,15 +107,13 @@ fn type_shaped(e: Node, src: &[u8], nil_ok: bool) -> bool {
         "nil" => nil_ok,
         "selector_expression" => field(e, "operand").is_some_and(|o| matches!(o.k(), "identifier" | "true" | "false" | "iota")),
         "unary_expression" => {
-            field(e, "operator").is_some_and(|o| o.utf8_text(src).ok() == Some("*"))
-                && field(e, "operand").is_some_and(|o| type_shaped(o, src, false))
+            field(e, "operator").is_some_and(|o| o.utf8_text(src).ok() == Some("*")) && field(e, "operand").is_some_and(|o| type_shaped(o, src, false))
         }
         "parenthesized_expression" => kids(e).first().is_some_and(|i| type_shaped(*i, src, false)),
         "index_expression" => {
-            field(e, "operand").is_some_and(|o| {
-                matches!(o.k(), "identifier" | "true" | "false" | "iota")
-                    || (o.k() == "selector_expression" && type_shaped(o, src, false))
-            }) && field(e, "index").is_some_and(|i| type_shaped(i, src, true))
+            field(e, "operand")
+                .is_some_and(|o| matches!(o.k(), "identifier" | "true" | "false" | "iota") || (o.k() == "selector_expression" && type_shaped(o, src, false)))
+                && field(e, "index").is_some_and(|i| type_shaped(i, src, true))
         }
         "type_instantiation_expression" => true,
         k => is_type_kind(k),
@@ -227,10 +235,8 @@ impl<'a> Reader<'a> {
     /// The argument expressions of a list, as the grammar's `arguments` holds them.
     fn arg_exprs<'t>(&self, list: Option<Node<'t>>, mn: MakeNew) -> Vec<Node<'t>> {
         let Some(list) = list else { return Vec::new() };
-        let mut out: Vec<Node<'t>> = kids(list)
-            .into_iter()
-            .map(|k| if k.k() == "variadic_argument" { kids(k).first().copied().unwrap_or(k) } else { k })
-            .collect();
+        let mut out: Vec<Node<'t>> =
+            kids(list).into_iter().map(|k| if k.k() == "variadic_argument" { kids(k).first().copied().unwrap_or(k) } else { k }).collect();
         let drop_first = match mn {
             MakeNew::Make => true,
             MakeNew::New => out.first().is_some_and(|f| type_shaped(*f, self.src, false)),
@@ -368,9 +374,9 @@ fn cut_name(segs: &[Seg]) -> Option<Named> {
 /// What a function's calls are named from (antlr.ts `CallScope`).
 #[derive(Default)]
 struct Scope {
-    typed: HashSet<String>,
+    typed: LookupSet<String>,
     receiver: Option<String>,
-    locals: HashMap<String, Vec<(u32, u32)>>,
+    locals: LookupMap<String, Vec<(u32, u32)>>,
 }
 
 /// antlr.ts `pathFromHead`.
@@ -382,10 +388,7 @@ fn path_from_head(segs: &[Seg], scope: Option<&Scope>) -> Option<Named> {
     let ids = ids_of(segs)?;
     let head = ids[0];
     let last = ids[ids.len() - 1];
-    let local = scope
-        .locals
-        .get(&head.name)
-        .is_some_and(|v| v.iter().any(|&(l, c)| head.line > l || (head.line == l && head.col >= c)));
+    let local = scope.locals.get(&head.name).is_some_and(|v| v.iter().any(|&(l, c)| head.line > l || (head.line == l && head.col >= c)));
     let typed = scope.typed.contains(&head.name);
     if !(typed || local) || (ids.len() == 3 && scope.receiver.as_deref() == Some(head.name.as_str())) {
         return None;
@@ -427,16 +430,15 @@ struct Val {
 
 /// What the reading needs of the file (value-flow.ts `GoFlowEnv`, without the applications, which the scope names).
 struct Env {
-    package_vars: HashSet<String>,
-    func_fields: HashSet<String>,
-    func_types: HashSet<String>,
+    package_vars: LookupSet<String>,
+    func_fields: LookupSet<String>,
+    func_types: LookupSet<String>,
 }
 
 const NOT_FUNCTIONS: [&str; 7] = ["true", "false", "nil", "iota", "_", "err", "ctx"];
 const BUILTINS: [&str; 33] = [
-    "len", "cap", "make", "new", "delete", "copy", "clear", "close", "min", "max", "print", "println", "panic",
-    "complex", "real", "imag", "string", "bool", "byte", "rune", "int", "int8", "int16", "int32", "int64", "uint",
-    "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64",
+    "len", "cap", "make", "new", "delete", "copy", "clear", "close", "min", "max", "print", "println", "panic", "complex", "real", "imag", "string", "bool",
+    "byte", "rune", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "float32", "float64",
 ];
 const VALUE_PACKAGES: [&str; 5] = ["fmt", "log", "slog", "errors", "strconv"];
 
@@ -460,10 +462,13 @@ fn element_members(prefix: Option<&str>, key: Option<&str>) -> Vec<String> {
     };
     match key {
         None => vec![all],
-        Some(k) => vec![match prefix {
-            None => k.to_string(),
-            Some(p) => format!("{p}[{k}]"),
-        }, all],
+        Some(k) => vec![
+            match prefix {
+                None => k.to_string(),
+                Some(p) => format!("{p}[{k}]"),
+            },
+            all,
+        ],
     }
 }
 
@@ -472,7 +477,7 @@ struct Flow<'a, 'e> {
     env: &'e Env,
     scope: Option<&'e Scope>,
     receiver: Option<String>,
-    bound: HashMap<String, Vec<(u32, u32)>>,
+    bound: LookupMap<String, Vec<(u32, u32)>>,
     module_level: bool,
     facts: Vec<Fact>,
     module_facts: Vec<Fact>,
@@ -481,7 +486,11 @@ struct Flow<'a, 'e> {
 
 impl<'a, 'e> Flow<'a, 'e> {
     fn out(&mut self) -> &mut Vec<Fact> {
-        if self.module_level { &mut self.module_facts } else { &mut self.facts }
+        if self.module_level {
+            &mut self.module_facts
+        } else {
+            &mut self.facts
+        }
     }
 
     fn is_bound(&self, name: &str, at: &Id) -> bool {
@@ -510,7 +519,11 @@ impl<'a, 'e> Flow<'a, 'e> {
             }
             cur = field(cur, "operand")?;
         }
-        if is_primary_kind(cur.k()) { Some(self.r.flatten(cur)) } else { None }
+        if is_primary_kind(cur.k()) {
+            Some(self.r.flatten(cur))
+        } else {
+            None
+        }
     }
 
     fn steps_of<'t>(&self, p: &Prim<'t>) -> Vec<Step<'t>> {
@@ -590,10 +603,9 @@ impl<'a, 'e> Flow<'a, 'e> {
                     .map(|m| Cell { name: base.clone(), member: Some(m), package: sibling, module: false })
                     .collect()
             }
-            [Step::Dot(f), Step::Index(e)] => element_members(Some(f.as_str()), self.literal_key(*e).as_deref())
-                .into_iter()
-                .map(|m| Cell::member(&base, &m))
-                .collect(),
+            [Step::Dot(f), Step::Index(e)] => {
+                element_members(Some(f.as_str()), self.literal_key(*e).as_deref()).into_iter().map(|m| Cell::member(&base, &m)).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -698,10 +710,7 @@ impl<'a, 'e> Flow<'a, 'e> {
             } else {
                 String::new()
             };
-            if args.len() == 1
-                && !callee.is_empty()
-                && !self.known(&id.name, &id)
-                && (self.env.func_types.contains(&callee) || callee.ends_with("HandlerFunc"))
+            if args.len() == 1 && !callee.is_empty() && !self.known(&id.name, &id) && (self.env.func_types.contains(&callee) || callee.ends_with("HandlerFunc"))
             {
                 srcs.extend(self.value_of(Some(args[0])).srcs);
             }
@@ -1010,7 +1019,7 @@ impl<'a, 'e> Flow<'a, 'e> {
 }
 
 /// value-flow.ts `funcish`.
-fn funcish(t: Option<Node>, func_types: &HashSet<String>, src: &[u8]) -> bool {
+fn funcish(t: Option<Node>, func_types: &LookupSet<String>, src: &[u8]) -> bool {
     let Some(t) = t else { return false };
     match t.k() {
         "function_type" => true,
@@ -1094,7 +1103,7 @@ impl<'a> Reader<'a> {
     }
 
     /// antlr.ts `collectCalls`.
-    fn collect_calls(&self, root: Node, out: &mut Vec<Named>, skip: &HashSet<usize>, scope: Option<&Scope>) {
+    fn collect_calls(&self, root: Node, out: &mut Vec<Named>, skip: &LookupSet<usize>, scope: Option<&Scope>) {
         let mut stack: Vec<(Node, bool)> = vec![(root, false)];
         while let Some((n, continued)) = stack.pop() {
             if skip.contains(&n.id()) {
@@ -1132,7 +1141,7 @@ impl<'a> Reader<'a> {
     }
 
     /// antlr.ts `declaredNames`.
-    fn declared_names(&self, root: Node, out: &mut HashSet<String>) {
+    fn declared_names(&self, root: Node, out: &mut LookupSet<String>) {
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             for id in self.identifier_list(n).0 {
@@ -1147,8 +1156,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// antlr.ts `boundPositions`.
-    fn bound_positions(&self, root: Node, out: &mut HashMap<String, Vec<(u32, u32)>>) {
+    /// antlr.ts `boundPositions`: every place a name is bound at in `all`, those that start after a statement in
+    /// `locals` too.
+    fn bound_positions(&self, root: Node, all: &mut LookupMap<String, Vec<(u32, u32)>>, locals: &mut LookupMap<String, Vec<(u32, u32)>>) {
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             if matches!(n.k(), "struct_type" | "interface_type") {
@@ -1159,9 +1169,13 @@ impl<'a> Reader<'a> {
                 let at = if ends { self.end_of(n) } else { (0, 0) };
                 for id in ids {
                     let t = self.text(id);
-                    if t != "_" {
-                        out.entry(t.to_string()).or_default().push(at);
+                    if t == "_" {
+                        continue;
                     }
+                    if at.0 > 0 {
+                        locals.entry(t.to_string()).or_default().push(at);
+                    }
+                    all.entry(t.to_string()).or_default().push(at);
                 }
             }
             for c in all_kids(n).into_iter().rev() {
@@ -1172,8 +1186,8 @@ impl<'a> Reader<'a> {
 
     /// antlr.ts `callScope`, with the positions every name of `roots` is bound at (`boundPositions` over all of them,
     /// which `addValueFlow` reads too).
-    fn call_scope(&self, roots: &[Node], receiver: Option<Node>) -> (Scope, HashMap<String, Vec<(u32, u32)>>) {
-        let mut typed = HashSet::new();
+    fn call_scope(&self, roots: &[Node], receiver: Option<Node>) -> (Scope, LookupMap<String, Vec<(u32, u32)>>) {
+        let mut typed = LookupSet::new();
         for root in roots {
             let mut stack = vec![*root];
             while let Some(n) = stack.pop() {
@@ -1185,25 +1199,16 @@ impl<'a> Reader<'a> {
                 }
             }
         }
-        let mut own = HashSet::new();
+        let mut own = LookupSet::new();
         if let Some(r) = receiver {
             self.declared_names(r, &mut own);
         }
-        let mut locals: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
-        let mut all: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
+        let mut locals: LookupMap<String, Vec<(u32, u32)>> = LookupMap::new();
+        let mut all: LookupMap<String, Vec<(u32, u32)>> = LookupMap::new();
         for root in roots {
-            let mut bound = HashMap::new();
-            self.bound_positions(*root, &mut bound);
-            for (name, at) in bound {
-                let starts: Vec<(u32, u32)> = at.iter().copied().filter(|(l, _)| *l > 0).collect();
-                if !starts.is_empty() {
-                    locals.entry(name.clone()).or_default().extend(starts);
-                }
-                all.entry(name).or_default().extend(at);
-            }
+            self.bound_positions(*root, &mut all, &mut locals);
         }
-        let receiver = if own.len() == 1 { own.into_iter().next() } else { None };
-        (Scope { typed, receiver, locals }, all)
+        (Scope { typed, receiver: own.into_only(), locals }, all)
     }
 
     /// The function literals of an initializer that are not invoked where they are written (outermost only).
@@ -1226,7 +1231,7 @@ impl<'a> Reader<'a> {
     }
 
     /// antlr.ts `methodValue`: `h.Health` or `s.handler.Health` on a declared head.
-    fn method_value(&self, arg: Node, bound: &HashSet<String>) -> Option<Named> {
+    fn method_value(&self, arg: Node, bound: &LookupSet<String>) -> Option<Named> {
         if !is_primary_kind(arg.k()) {
             return None;
         }
@@ -1248,7 +1253,7 @@ impl<'a> Reader<'a> {
     /// antlr.ts `withPassedValues`, up to the filter against the recorded calls (done in JavaScript): every method value
     /// handed to a call, in the order the arguments are written.
     fn passed_values(&self, roots: &[Node]) -> Vec<Named> {
-        let mut bound = HashSet::new();
+        let mut bound = LookupSet::new();
         for r in roots {
             self.declared_names(*r, &mut bound);
         }
@@ -1261,7 +1266,13 @@ impl<'a> Reader<'a> {
             while let Some((n, parent)) = stack.pop() {
                 let owner = match n.k() {
                     "argument_list" => parent.filter(|p| p.k() == "call_expression"),
-                    "type_conversion_expression" if field(n, "type").is_some_and(|t| matches!(t.k(), "generic_type" | "type_identifier" | "qualified_type" | "parenthesized_type" | "pointer_type")) => Some(n),
+                    "type_conversion_expression"
+                        if field(n, "type").is_some_and(|t| {
+                            matches!(t.k(), "generic_type" | "type_identifier" | "qualified_type" | "parenthesized_type" | "pointer_type")
+                        }) =>
+                    {
+                        Some(n)
+                    }
                     _ => None,
                 };
                 if let Some(owner) = owner {
@@ -1291,7 +1302,7 @@ impl<'a> Reader<'a> {
     }
 
     fn flow_env(&self, root: Node) -> Env {
-        let mut package_vars = HashSet::new();
+        let mut package_vars = LookupSet::new();
         for child in all_kids(root) {
             if child.k() != "var_declaration" {
                 continue;
@@ -1299,10 +1310,7 @@ impl<'a> Reader<'a> {
             for spec in var_specs(child) {
                 let names = fields(spec, "name");
                 let values = field(spec, "value").map(kids).unwrap_or_default();
-                let is_function = names.len() == 1
-                    && values.len() == 1
-                    && self.text(names[0]) != "_"
-                    && !self.function_literals(values[0]).is_empty();
+                let is_function = names.len() == 1 && values.len() == 1 && self.text(names[0]) != "_" && !self.function_literals(values[0]).is_empty();
                 if !is_function {
                     for id in names {
                         package_vars.insert(self.text(id).to_string());
@@ -1310,8 +1318,8 @@ impl<'a> Reader<'a> {
                 }
             }
         }
-        let mut func_types = HashSet::new();
-        let mut method_names = HashSet::new();
+        let mut func_types = LookupSet::new();
+        let mut method_names = LookupSet::new();
         let mut structs = Vec::new();
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
@@ -1335,7 +1343,7 @@ impl<'a> Reader<'a> {
                 stack.push(c);
             }
         }
-        let mut func_fields = HashSet::new();
+        let mut func_fields = LookupSet::new();
         for st in structs {
             let Some(list) = kids(st).into_iter().find(|k| k.k() == "field_declaration_list") else { continue };
             for f in kids(list) {
@@ -1343,18 +1351,26 @@ impl<'a> Reader<'a> {
                     continue;
                 }
                 for id in fields(f, "name") {
-                    func_fields.insert(self.text(id).to_string());
+                    let name = self.text(id);
+                    if !method_names.contains(name) {
+                        func_fields.insert(name.to_string());
+                    }
                 }
             }
-        }
-        for name in &method_names {
-            func_fields.remove(name);
         }
         Env { package_vars, func_fields, func_types }
     }
 
     /// value-flow.ts `goValueFlow` over `roots`.
-    fn value_flow(&self, roots: &[Node], scope: Option<&Scope>, receiver: Option<String>, bound: HashMap<String, Vec<(u32, u32)>>, env: &Env, module_level: bool) -> (Vec<Fact>, Vec<Fact>) {
+    fn value_flow(
+        &self,
+        roots: &[Node],
+        scope: Option<&Scope>,
+        receiver: Option<String>,
+        bound: LookupMap<String, Vec<(u32, u32)>>,
+        env: &Env,
+        module_level: bool,
+    ) -> (Vec<Fact>, Vec<Fact>) {
         let mut flow = Flow { r: self, env, scope, receiver, bound, module_level, facts: Vec::new(), module_facts: Vec::new(), temps: 0 };
         for root in roots {
             flow.visit(*root);
@@ -1363,7 +1379,7 @@ impl<'a> Reader<'a> {
     }
 
     /// antlr.ts `addValueFlow`.
-    fn add_value_flow(&self, span: &mut Span, roots: &[Node], scope: &Scope, mut bound: HashMap<String, Vec<(u32, u32)>>, env: &Env, module: &mut Vec<Fact>) {
+    fn add_value_flow(&self, span: &mut Span, roots: &[Node], scope: &Scope, mut bound: LookupMap<String, Vec<(u32, u32)>>, env: &Env, module: &mut Vec<Fact>) {
         if let Some(rc) = &scope.receiver {
             bound.remove(rc);
         }
@@ -1377,7 +1393,7 @@ impl<'a> Reader<'a> {
         let mut functions: Vec<Span> = Vec::new();
         let mut top: Vec<Named> = Vec::new();
         let mut module: Vec<Fact> = Vec::new();
-        let none = HashSet::new();
+        let none = LookupSet::new();
         for child in all_kids(root) {
             match child.k() {
                 "function_declaration" | "method_declaration" => {
@@ -1425,14 +1441,14 @@ impl<'a> Reader<'a> {
             Some(n) if self.text(n) != "_" => self.function_literals(values[0]),
             _ => Vec::new(),
         };
-        let none = HashSet::new();
+        let none = LookupSet::new();
         let Some(name) = name.filter(|_| !literals.is_empty()) else {
             self.collect_calls(spec, out, &none, None);
-            let (_, m) = self.value_flow(&[spec], None, None, HashMap::new(), env, true);
+            let (_, m) = self.value_flow(&[spec], None, None, LookupMap::new(), env, true);
             module.extend(m);
             return None;
         };
-        let skip: HashSet<usize> = literals.iter().map(|l| l.id()).collect();
+        let skip: LookupSet<usize> = literals.iter().map(|l| l.id()).collect();
         self.collect_calls(spec, out, &skip, None);
         let (scope, bound) = self.call_scope(&literals, None);
         let mut found = Vec::new();
@@ -1493,3 +1509,6 @@ fn var_specs(decl: Node) -> Vec<Node> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

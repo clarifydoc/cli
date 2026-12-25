@@ -1,8 +1,8 @@
 //! A tree-sitter tree as a reader walks it: kinds by name, children without comments, fields, text and positions.
 
 use crate::grammar::grammar;
+use crate::lookup::LookupMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use tree_sitter::{Node, TreeCursor};
 
 pub trait Kind {
@@ -56,7 +56,7 @@ impl std::hash::Hasher for IdHasher {
     }
 }
 
-type IdMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<IdHasher>>;
+type IdMap<V> = LookupMap<usize, V, std::hash::BuildHasherDefault<IdHasher>>;
 
 /// Every child list read in the file being read: node id → its range in `nodes`. The walks list each node's children
 /// many times over, and a cursor steps through hidden nodes on every listing.

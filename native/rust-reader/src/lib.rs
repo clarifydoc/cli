@@ -173,7 +173,14 @@ impl<'a, 's> Reader<'a, 's> {
     fn function(&self, n: u32, out: &mut Reading, nearest: &nearer::Nearest) {
         let a = self.a;
         let Some(name) = a.field(n, F::Name) else { return };
-        let mut span = Span { name: text::unraw(a.text(name)), line: a.lines.line(a.start(name)), end_line: a.lines.line(a.end(n) - 1), found: vec![], passed: vec![], flow: vec![] };
+        let mut span = Span {
+            name: text::unraw(a.text(name)),
+            line: a.lines.line(a.start(name)),
+            end_line: a.lines.line(a.end(n) - 1),
+            found: vec![],
+            passed: vec![],
+            flow: vec![],
+        };
         if let Some(body) = a.field(n, F::Body) {
             self.walk(body, Some(&mut span.found), out, nearest);
             let flow = flow::Flow::read(a, n, body);
@@ -273,8 +280,27 @@ fn is_item(a: &Arena, n: u32) -> bool {
         ExprStatement => a.kid(n, 0).is_some_and(|m| a.kind(m) == MacroInvocation),
         kind => matches!(
             kind,
-            AssociatedType | ConstItem | EmptyStatement | EnumItem | ExternCrate | ForeignMod | Function | FunctionSignature | ImplItem | MacroDefinition | MacroInvocation | ModItem | StaticItem | StructItem
-                | TraitItem | TypeItem | UnionItem | UseDecl
+            AssociatedType
+                | ConstItem
+                | EmptyStatement
+                | EnumItem
+                | ExternCrate
+                | ForeignMod
+                | Function
+                | FunctionSignature
+                | ImplItem
+                | MacroDefinition
+                | MacroInvocation
+                | ModItem
+                | StaticItem
+                | StructItem
+                | TraitItem
+                | TypeItem
+                | UnionItem
+                | UseDecl
         ),
     }
 }
+
+#[cfg(test)]
+mod tests;

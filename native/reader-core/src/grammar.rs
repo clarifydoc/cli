@@ -3,6 +3,9 @@
 use std::sync::OnceLock;
 use tree_sitter::Language;
 
+/// The text to parse in place of a source, None where the source is parsed as it is.
+pub type Rewrite = fn(&[u8]) -> Option<Vec<u8>>;
+
 /// What a reader states of its grammar.
 pub struct Grammar {
     pub language: fn() -> Language,
@@ -10,7 +13,7 @@ pub struct Grammar {
     pub comments: &'static [&'static str],
     /// The text to parse in place of one the grammar misreads, of the same length: offsets and names stay those of the
     /// text as written. None where it reads as it is.
-    pub rewrite: Option<fn(&[u8]) -> Option<Vec<u8>>>,
+    pub rewrite: Option<Rewrite>,
 }
 
 pub(crate) struct Loaded {
@@ -18,7 +21,7 @@ pub(crate) struct Loaded {
     /// Node kind names by kind id: `Node::kind` measures and validates the C string on every call.
     pub kinds: Vec<&'static str>,
     pub comments: Vec<u16>,
-    pub rewrite: Option<fn(&[u8]) -> Option<Vec<u8>>>,
+    pub rewrite: Option<Rewrite>,
 }
 
 static LOADED: OnceLock<Loaded> = OnceLock::new();

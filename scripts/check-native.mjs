@@ -54,7 +54,6 @@ function readerOf(bytes) {
 }
 
 const folders = process.argv.slice(2);
-const sources = sourcesHash(root);
 let failed = false;
 const fail = (name, why) => {
   failed = true;
@@ -67,7 +66,7 @@ for (const { name } of NATIVE_READERS) {
     console.log(`check-native: ${name}: the same bytes`);
     continue;
   }
-  if (stampOf(new WebAssembly.Module(committed)) !== sources) {
+  if (stampOf(new WebAssembly.Module(committed)) !== sourcesHash(root, name)) {
     fail(name, "it was built from other sources");
     continue;
   }

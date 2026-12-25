@@ -45,10 +45,53 @@ impl<'s> Arena<'s> {
         !self.is_tail(n)
             && matches!(
                 self.kind(n),
-                ArrayExpr | AssignExpr | AsyncBlock | AwaitExpr | BinaryExpr | Block | BoolLit | BreakExpr | CallExpr | CharLit | ClosureExpr | CompoundAssignExpr | ConstBlock
-                    | ContinueExpr | Crate | FieldExpr | FloatLit | ForExpr | GenBlock | GenericFunction | Ident | IfExpr | IndexExpr | IntLit | LoopExpr | MacroInvocation
-                    | MatchExpr | Metavariable | ParenExpr | RangeExpr | RawStringLit | ReferenceExpr | ReturnExpr | ScopedIdent | SelfValue | StringLit | StructExpr | Super
-                    | TryBlock | TryExpr | TupleExpr | TypeCastExpr | UnaryExpr | UnitExpr | UnsafeBlock | WhileExpr | YieldExpr
+                ArrayExpr
+                    | AssignExpr
+                    | AsyncBlock
+                    | AwaitExpr
+                    | BinaryExpr
+                    | Block
+                    | BoolLit
+                    | BreakExpr
+                    | CallExpr
+                    | CharLit
+                    | ClosureExpr
+                    | CompoundAssignExpr
+                    | ConstBlock
+                    | ContinueExpr
+                    | Crate
+                    | FieldExpr
+                    | FloatLit
+                    | ForExpr
+                    | GenBlock
+                    | GenericFunction
+                    | Ident
+                    | IfExpr
+                    | IndexExpr
+                    | IntLit
+                    | LoopExpr
+                    | MacroInvocation
+                    | MatchExpr
+                    | Metavariable
+                    | ParenExpr
+                    | RangeExpr
+                    | RawStringLit
+                    | ReferenceExpr
+                    | ReturnExpr
+                    | ScopedIdent
+                    | SelfValue
+                    | StringLit
+                    | StructExpr
+                    | Super
+                    | TryBlock
+                    | TryExpr
+                    | TupleExpr
+                    | TypeCastExpr
+                    | UnaryExpr
+                    | UnitExpr
+                    | UnsafeBlock
+                    | WhileExpr
+                    | YieldExpr
             )
     }
 
@@ -184,7 +227,10 @@ impl<'s> Arena<'s> {
                 return Some(Named { keep_noise: true, ..self.named(&joined(&names), leaf.name, first.at) });
             }
             // The module path written before the type is what binds the type.
-            return Some(Named { receiver_type: Some(joined(&names[..names.len() - 1])), ..self.named(&format!("{}.{}", owner.name, leaf.name), leaf.name, owner.at) });
+            return Some(Named {
+                receiver_type: Some(joined(&names[..names.len() - 1])),
+                ..self.named(&format!("{}.{}", owner.name, leaf.name), leaf.name, owner.at)
+            });
         }
         // `self::helper(` is the module's own function; so is a type built through a path (`core::NodeId(1)`).
         if names.len() == 2 && owner.name == "self" || upper(leaf.name) {

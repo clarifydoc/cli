@@ -66,7 +66,7 @@ runs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "path=${RUNNER_TEMP}/clarifydoc-cli/node_modules/clarifydoc/dist/cli.js" >> "$GITHUB_OUTPUT"
         else
-          key="$(cd "$GITHUB_ACTION_PATH" && { cat package.json package-lock.json; find src scripts -type f | LC_ALL=C sort | xargs cat; } | sha256sum | cut -c1-20)"
+          key="$(cd "$GITHUB_ACTION_PATH" && { cat package.json package-lock.json tsconfig.json tsdown.config.ts; find src scripts native -type f -not -path 'native/target/*' | LC_ALL=C sort | xargs cat; } | sha256sum | cut -c1-20)"
           echo "source=checkout" >> "$GITHUB_OUTPUT"
           echo "key=clarifydoc-cli-${RUNNER_OS}-${key}" >> "$GITHUB_OUTPUT"
           echo "path=${GITHUB_ACTION_PATH}/dist/cli.js" >> "$GITHUB_OUTPUT"

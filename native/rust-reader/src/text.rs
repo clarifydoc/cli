@@ -211,10 +211,8 @@ pub fn initializer_type(rhs: &str) -> Option<&str> {
         }
     }
     let (last, whole) = (path.len().checked_sub(1)?, path.last()?.1);
-    if is_type(last) {
-        if after_space(&text[whole..], '{').is_some_and(|body| closes_at_end_or_never(body, b'{', b'}')) {
-            return Some(&text[..whole]);
-        }
+    if is_type(last) && after_space(&text[whole..], '{').is_some_and(|body| closes_at_end_or_never(body, b'{', b'}')) {
+        return Some(&text[..whole]);
     }
     let modules = |k: usize| path[..k].iter().all(|&(s, _)| lower(&text[s..]));
     if is_type(last) && modules(last) {
@@ -244,7 +242,13 @@ pub fn initializer_call(rhs: &str) -> Option<String> {
             next += 3 + text[next + 3..].find('>')? + 1;
         }
         let rest = &text[next..];
-        let sep = if rest.starts_with("::") { 2 } else if rest.starts_with('.') { 1 } else { 0 };
+        let sep = if rest.starts_with("::") {
+            2
+        } else if rest.starts_with('.') {
+            1
+        } else {
+            0
+        };
         if sep == 0 {
             break;
         }

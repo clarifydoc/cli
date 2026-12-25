@@ -49,7 +49,7 @@ pub unsafe fn read_source(ptr: *const u8, len: usize, grammar: &Grammar, file: f
 
 /// The JSON reading of `src` (normalized source, UTF-8): a file with an `ERROR` or `MISSING` node is reported as
 /// having syntax errors and nothing else.
-fn read(src: &[u8], grammar: &Grammar, file: fn(&[u8], Node) -> String) -> Option<String> {
+pub fn read(src: &[u8], grammar: &Grammar, file: fn(&[u8], Node) -> String) -> Option<String> {
     let tree = parse_with(src, load(grammar))?;
     clear_children();
     let root = tree.root_node();

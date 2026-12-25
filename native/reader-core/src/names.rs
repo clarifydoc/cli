@@ -65,8 +65,7 @@ pub fn pattern_call_name(segs: &[Seg], depth: usize) -> Option<Named> {
     }
     let head: Vec<&Id> = segs[..head_len].iter().filter_map(|s| if let Seg::Id(i) = s { Some(i) } else { None }).collect();
     let steps = &segs[head_len..segs.len() - 1];
-    let shaped = steps.len() % 2 == 1
-        && steps.iter().enumerate().all(|(k, s)| if k % 2 == 0 { matches!(s, Seg::Call) } else { matches!(s, Seg::Id(_)) });
+    let shaped = steps.len() % 2 == 1 && steps.iter().enumerate().all(|(k, s)| if k % 2 == 0 { matches!(s, Seg::Call) } else { matches!(s, Seg::Id(_)) });
     let calls = steps.len().div_ceil(2);
     if !shaped || calls > depth {
         return None;

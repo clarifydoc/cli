@@ -5,9 +5,13 @@
 pub mod abi;
 mod grammar;
 pub mod json;
+pub mod lookup;
 pub mod names;
 pub mod records;
 pub mod tree;
 
 pub use abi::parse;
 pub use grammar::Grammar;
+
+#[cfg(test)]
+mod tests;
