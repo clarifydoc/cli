@@ -86,4 +86,7 @@ for (const { name, links } of NATIVE_READERS) {
     if (licence) copyFileSync(join(pkgDir, licence), join(nativeOut, `${pkg}.${licence}`));
   }
 }
+// The licences of the crates in native/, kept beside its sources: a crate is in no npm package to take one from.
+const licences = join(root, "native", "licences");
+for (const licence of readdirSync(licences)) copyFileSync(join(licences, licence), join(nativeOut, licence));
 console.log(`copy-grammars: ${NATIVE_READERS.length} native reader(s) copied to dist/native/`);
