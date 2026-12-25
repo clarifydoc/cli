@@ -104,7 +104,12 @@ export function recordCall<O>(unit: string, shapes: UnitShapes, input: unknown, 
       ...(end === null ? [] : [end]),
       ...(call.unwritten.length > 0 ? [`"unwritten":${JSON.stringify(call.unwritten)}`] : []),
     ];
-    write(join(folder, unit), `{${parts.join(",\n")}}\n`);
+    try {
+      write(join(folder, unit), `{${parts.join(",\n")}}\n`);
+    } catch (error) {
+      // Thrown from here it would take the place of the call's own result.
+      console.error(`${ENV}: a call of "${unit}" is not recorded: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 }
 

@@ -127,6 +127,7 @@ describe("scripts/ported-functions.mjs", () => {
     expect(stdout.trim()).toBe(`// port: ${path}#Lift.#raise@${await hashOf("class Lift { #raise() { return 1; } }", "Lift.#raise")}`);
     rmSync(path);
     expect([run("--file", path), run("--rust", join(root, "nowhere")), run("--rust")].map((r) => [r.status, r.stderr.startsWith("no such file or folder")])).toEqual([[2, true], [2, true], [2, true]]);
+    expect(run("--hash")).toMatchObject({ status: 2, stderr: expect.stringContaining("--hash needs a file") });
   });
 
   it("lists every analysis file no comment names", async () => {

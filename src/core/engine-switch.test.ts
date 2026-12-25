@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Shape } from "./canonical-json.js";
 import { ENGINE_UNITS, EngineDifferenceError, engineCheck, engineOf, noteEngineDifferences, runUnit, takeEngineDifferences } from "./engine-switch.js";
 import { EXTRACTOR_VERSION, extractorStamp } from "./manifest.js";
@@ -209,6 +209,18 @@ describe("recording the seam", () => {
       { unit: "garage", input: { cars: [] }, steps: [{ name: "bays", value: 2 }], unwritten: ["step queue: a bigint has no JSON form", "output: a function has no JSON form"] },
       { unit: "garage", output: 1, unwritten: ["input: a function has no JSON form"] },
     ]));
+  });
+
+  it("keeps the result of a call it cannot write down", () => {
+    writeFileSync(join(folder, "garage"), "a file where the folder of the cases goes");
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(garage(["Ada's"])).toEqual({ first: "Ada's", count: 1 });
+      expect(() => runUnit("garage", { cars: [] }, { ts: () => { throw new Error("no cars"); }, rust: wash })).toThrow("no cars");
+      expect(said.mock.calls.map(([text]) => String(text).split(": ").slice(0, 2).join(": "))).toEqual(Array(2).fill('CLARIFYDOC_RECORD_SEAM: a call of "garage" is not recorded'));
+    } finally {
+      said.mockRestore();
+    }
   });
 
   it("gives a step to the unit that made it", () => {

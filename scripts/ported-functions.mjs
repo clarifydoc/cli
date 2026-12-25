@@ -106,6 +106,7 @@ async function main(argv) {
   for (const path of [...values("rust"), ...files]) if (!path || !existsSync(resolve(CLI_ROOT, path))) throw new Error(`no such file or folder: ${path}`);
   const json = argv.includes("--json");
   const [asked] = values("hash");
+  if (argv.includes("--hash") && !asked) throw new Error("--hash needs a file");
   if (asked) {
     // A private method has a # of its own.
     const [, file, name] = /^([^#]*)(?:#(.*))?$/.exec(asked);

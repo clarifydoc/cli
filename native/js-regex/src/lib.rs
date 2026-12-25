@@ -13,12 +13,16 @@
 //!   `\x4`, `\u12`, `\p{L}`, `\2` past the last group, `\k` where no group has a name;
 //! - a range with a class in it, as in `[\w-x]`;
 //! - a group that asks for its own text, as in `(\w+\1)+`;
+//! - `\k<club>` where two arms each have a group `club`;
 //! - half a surrogate pair with `i`;
 //! - a counted repetition with a choice in it inside another repetition.
 //!
 //! What differs is what a text in UTF-8 cannot tell. A character past U+FFFF is one character to every pattern, not two
 //! without `u`: `masked` stands for `/[^\n]/g`, and a pattern that asks for the two halves,
 //! `[\ud800-\udbff][\udc00-\udfff]`, finds nothing. Half of a pair is U+FFFD.
+//!
+//! With the flags `iu` a class that holds `\W` differs too: `[\W_]` matches `k` and `s` and `[^\W]` does not, because
+//! `K` (Kelvin) and `ſ` fold to them. So does `\1` with `i` on such a letter.
 mod facts;
 mod fold;
 mod kept;
