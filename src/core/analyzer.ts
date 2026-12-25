@@ -597,10 +597,9 @@ class ProgressReporter {
 
   constructor(
     verbose: boolean,
-    /** Throws once two implementations of a unit have differed in this run. */
-    private readonly enginesAgree: () => void,
+    /** Throws when the run must not go on: it was cancelled, or two implementations of a unit have differed. */
+    private readonly checkpoint: () => void,
     private readonly onEvent?: (e: AnalyzeProgressEvent) => void,
-    private readonly signal?: AbortSignal,
   ) {
     this.verbose = verbose;
   }
@@ -617,7 +616,7 @@ class ProgressReporter {
 
   /** A file finished: an event when the last one is old enough, and always for the final file. */
   fileDone(done: number, total: number): void {
-    this.signal?.throwIfAborted();
+    this.checkpoint();
     if (!this.onEvent) return;
     const now = Date.now();
     if (done < total && now - this.lastFileEvent < FILE_EVENT_MS) return;
@@ -651,8 +650,7 @@ class ProgressReporter {
 
   /** Show a top-level pipeline step (e.g. "Discovering files"). */
   step(message: string): void {
-    this.signal?.throwIfAborted();
-    this.enginesAgree();
+    this.checkpoint();
     this.mark(message);
     this.emitStage(message);
     if (this.verbose) {
@@ -664,8 +662,7 @@ class ProgressReporter {
 
   /** Update the current status line (non-verbose only). */
   status(message: string): void {
-    this.signal?.throwIfAborted();
-    this.enginesAgree();
+    this.checkpoint();
     if (!/^Analyzing \[/.test(message)) {
       this.mark(message);
       this.onEvent?.({ event: "step", stage: this.lastStage, label: message.replace(/\.{3}$/, "") });
@@ -792,7 +789,11 @@ async function analyzeProject(options: AnalyzeOptions): Promise<AnalyzeResult> {
 
 async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): Promise<AnalyzeResult> {
   const { projectRoot, outputDir, verbose, dryRun } = options;
-  const progress = new ProgressReporter(!!verbose, enginesAgree, options.onProgress, options.signal);
+  const checkpoint = () => {
+    options.signal?.throwIfAborted();
+    enginesAgree();
+  };
+  const progress = new ProgressReporter(!!verbose, checkpoint, options.onProgress);
   // A run that ends before the manifests are read (a dry run) leaves none of an earlier run's folders behind.
   setProjectTestDirectories([]);
 

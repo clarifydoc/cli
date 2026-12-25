@@ -15,7 +15,8 @@
  * `CLARIFYDOC_RECORD_SEAM=<folder>` writes every call of a unit down as a test case (seam-recorder.ts).
  */
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
-import { recordCall, unrecorded } from "./seam-recorder.js";
+import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
+import { cutText } from "./visible-text.js";
 
 /**
  * What a unit's data looks like: which of its objects are records, whose keys have no order. An object it does not
@@ -120,7 +121,7 @@ function differ(unit: string, what: string): never {
 
 const shown = (value: unknown): string => {
   const text = value === undefined ? "nothing" : JSON.stringify(value);
-  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
+  return text.length > 80 ? `${cutText(text, 77)}...` : text;
 };
 
 function agree(unit: string, what: string, a: unknown, b: unknown, shape: Shape | undefined, table: ShapeTable = {}): void {
@@ -143,8 +144,6 @@ function attempt<O>(run: () => O): Outcome<O> {
     return { error };
   }
 }
-
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
  * Run a unit with the implementation `CLARIFYDOC_ENGINE` picks. A unit runs in one go: what it returns is no promise.

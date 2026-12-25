@@ -1,24 +1,24 @@
 //! Hash maps and sets that only answer for a key. A hash map's order changes from run to run and output must not, so
-//! these cannot be listed: no `iter`, no loop over them, no `extend` with them, no `Debug`. No other file of a reader
+//! these cannot be listed: no `iter`, no loop over them, no `extend` with them, no `Debug`. No other file of `native/`
 //! names std's (`native/clippy.toml` refuses them); entries to list go in a `BTreeMap` or a sorted `Vec`.
 //!
 //! ```
-//! let mut calls = reader_core::lookup::LookupMap::new();
+//! let mut calls = lookup::LookupMap::new();
 //! calls.insert("kickoff", 1);
 //! assert_eq!(calls.get("kickoff"), Some(&1));
 //! ```
 //! ```compile_fail
-//! let mut calls = reader_core::lookup::LookupMap::new();
+//! let mut calls = lookup::LookupMap::new();
 //! calls.insert("kickoff", 1);
 //! for (name, line) in calls {}
 //! ```
 //! ```compile_fail
-//! let mut calls = reader_core::lookup::LookupMap::new();
+//! let mut calls = lookup::LookupMap::new();
 //! calls.insert("kickoff", 1);
 //! calls.iter();
 //! ```
 //! ```compile_fail
-//! let mut calls = reader_core::lookup::LookupMap::new();
+//! let mut calls = lookup::LookupMap::new();
 //! calls.insert("kickoff", 1);
 //! format!("{calls:?}");
 //! ```
@@ -42,6 +42,14 @@ impl<K, V, S: Default> Default for LookupMap<K, V, S> {
 impl<K, V> LookupMap<K, V> {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 

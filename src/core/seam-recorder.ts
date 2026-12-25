@@ -9,9 +9,9 @@
  * the same object hold two equal ones, and a unit that tells them apart has to be recorded in another form.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { threadId } from "node:worker_threads";
+import { atomicWriteSync } from "./atomic-write.js";
 import { canonicalText, type Shape } from "./canonical-json.js";
 import type { UnitShapes } from "./engine-switch.js";
 
@@ -36,6 +36,9 @@ export interface SeamCase {
 
 const ENV = "CLARIFYDOC_RECORD_SEAM";
 
+/** What a thrown value says. */
+export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 interface Recording {
   shapes: UnitShapes;
   steps: string[];
@@ -50,7 +53,7 @@ function textOf(call: Recording, part: string, value: () => unknown, shape: Shap
   try {
     return canonicalText(value(), shape, call.shapes.table);
   } catch (error) {
-    call.unwritten.push(`${part}: ${error instanceof Error ? error.message : String(error)}`);
+    call.unwritten.push(`${part}: ${messageOf(error)}`);
     return null;
   }
 }
@@ -91,7 +94,7 @@ export function recordCall<O>(unit: string, shapes: UnitShapes, input: unknown, 
     if (text !== null) end = `"output":${text}`;
     return output;
   } catch (error) {
-    end = `"error":${JSON.stringify(error instanceof Error ? error.message : String(error))}`;
+    end = `"error":${JSON.stringify(messageOf(error))}`;
     throw error;
   } finally {
     open.pop();
@@ -108,17 +111,13 @@ export function recordCall<O>(unit: string, shapes: UnitShapes, input: unknown, 
       write(join(folder, unit), `{${parts.join(",\n")}}\n`);
     } catch (error) {
       // Thrown from here it would take the place of the call's own result.
-      console.error(`${ENV}: a call of "${unit}" is not recorded: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`${ENV}: a call of "${unit}" is not recorded: ${messageOf(error)}`);
     }
   }
 }
 
 function write(folder: string, text: string): void {
   const file = join(folder, `${createHash("sha256").update(text).digest("hex").slice(0, 24)}.json`);
-  if (existsSync(file)) return;
-  mkdirSync(folder, { recursive: true });
   // Whole or not at all: threads and processes that record the same call write the same file.
-  const part = `${file}.${process.pid}-${threadId}.part`;
-  writeFileSync(part, text);
-  renameSync(part, file);
+  if (!existsSync(file)) atomicWriteSync(file, text);
 }

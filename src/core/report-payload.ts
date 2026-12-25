@@ -29,7 +29,9 @@ import { loadManifestRaw } from "./manifest.js";
 export type FileRef = number | string;
 
 /** A `routeMap` row: what the Routes tab reads of a route. */
-export interface PayloadRoute extends Partial<ParamFeeds> {
+export interface PayloadRoute
+  extends Partial<ParamFeeds>,
+    Partial<Pick<ProjectAnalysis["routeMap"][number], "middleware" | "auth" | "versions" | "deprecatedVersions" | "params" | "requestSchema" | "webhook">> {
   path: string;
   httpMethod: string | null;
   kind: string;
@@ -37,13 +39,6 @@ export interface PayloadRoute extends Partial<ParamFeeds> {
   line: number;
   filePath: string | null;
   projectId?: string;
-  middleware?: ProjectAnalysis["routeMap"][number]["middleware"];
-  auth?: ProjectAnalysis["routeMap"][number]["auth"];
-  versions?: ProjectAnalysis["routeMap"][number]["versions"];
-  deprecatedVersions?: ProjectAnalysis["routeMap"][number]["deprecatedVersions"];
-  params?: ProjectAnalysis["routeMap"][number]["params"];
-  requestSchema?: ProjectAnalysis["routeMap"][number]["requestSchema"];
-  webhook?: ProjectAnalysis["routeMap"][number]["webhook"];
   consumed?: true;
   internal?: true;
 }

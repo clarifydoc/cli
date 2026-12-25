@@ -8,23 +8,16 @@
 // other bytes), so a module with the right stamp and other bytes passes when it reads every source file in the folders
 // to the same JSON.
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WASI } from "node:wasi";
+import { filesEndingWith } from "./lib/files.mjs";
 import { NATIVE_READERS, sourcesHash, stampOf } from "./native-readers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-/** What each module reads. */
-const EXTENSIONS = { "go-reader": ".go", "rust-reader": ".rs" };
 /** Fewer files than this say too little about a module. */
 const ENOUGH = 500;
-
-function sourcesUnder(folder, extension) {
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(extension))
-    .map((e) => join(e.parentPath, e.name));
-}
 
 /** Reads a file with the module's bytes: the JSON as bytes, or why there is none. */
 function readerOf(bytes) {
@@ -59,7 +52,7 @@ const fail = (name, why) => {
   failed = true;
   console.error(`check-native: native/${name}.wasm is out of date: ${why}. Run 'node scripts/build-native.mjs' and commit the result.`);
 };
-for (const { name } of NATIVE_READERS) {
+for (const { name, reads } of NATIVE_READERS) {
   const built = readFileSync(join(root, "native", `${name}.wasm`));
   const committed = execFileSync("git", ["show", `HEAD:./native/${name}.wasm`], { cwd: root, maxBuffer: 1 << 28 });
   if (built.equals(committed)) {
@@ -71,10 +64,10 @@ for (const { name } of NATIVE_READERS) {
     continue;
   }
   const [readCommitted, readBuilt] = [readerOf(committed), readerOf(built)];
-  const files = folders.flatMap((folder) => sourcesUnder(folder, EXTENSIONS[name]));
+  const files = folders.flatMap((folder) => filesEndingWith(folder, reads));
   if (files.length < ENOUGH) {
     failed = true;
-    console.error(`check-native: ${name}: other bytes, and only ${files.length} ${EXTENSIONS[name]} files to compare what it reads (${ENOUGH} needed)`);
+    console.error(`check-native: ${name}: other bytes, and only ${files.length} ${reads} files to compare what it reads (${ENOUGH} needed)`);
     continue;
   }
   const other = files.filter((file) => {

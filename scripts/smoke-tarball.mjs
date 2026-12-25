@@ -13,6 +13,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { NATIVE_READERS } from "./native-readers.mjs";
 
 const tarball = process.argv[2] && resolve(process.argv[2]);
 if (!tarball) {
@@ -47,8 +48,8 @@ const SOURCES = {
   "s.m": "@implementation S\n- (NSString *)greet:(NSString *)name {\n  return [@\"hi \" stringByAppendingString:name];\n}\n@end\n",
 };
 
-/** The file above that each module of `dist/native/` reads. */
-const MODULES = { "go-reader": "u.go", "rust-reader": "v.rs" };
+/** Whether a second front end reads the file, a grammar or a module of `dist/native/`. */
+const hasFrontEnd = (file) => /\.(swift|dart|ex|scala|m|hs)$/.test(file) || NATIVE_READERS.some(({ reads }) => file.endsWith(reads));
 
 const work = mkdtempSync(join(tmpdir(), "clarifydoc-smoke-"));
 const problems = [];
@@ -58,8 +59,11 @@ try {
   const bin = join(work, "node_modules", ".bin", process.platform === "win32" ? "clarifydoc.cmd" : "clarifydoc");
 
   const native = readdirSync(join(work, "node_modules", "clarifydoc", "dist", "native")).filter((f) => f.endsWith(".wasm")).map((f) => f.slice(0, -".wasm".length));
-  for (const name of native) if (!(name in MODULES)) problems.push(`dist/native/${name}.wasm: no file here loads it — add one to SOURCES and MODULES`);
-  for (const name of Object.keys(MODULES)) if (!native.includes(name)) problems.push(`dist/native/${name}.wasm: not in the package`);
+  for (const name of native) if (!NATIVE_READERS.some((reader) => reader.name === name)) problems.push(`dist/native/${name}.wasm: not in the list of scripts/native-readers.mjs`);
+  for (const { name, reads } of NATIVE_READERS) {
+    if (!native.includes(name)) problems.push(`dist/native/${name}.wasm: not in the package`);
+    if (!Object.keys(SOURCES).some((file) => file.endsWith(reads))) problems.push(`dist/native/${name}.wasm: no file here loads it — add a ${reads} file to SOURCES`);
+  }
 
   const project = join(work, "project");
   mkdirSync(project);
@@ -76,7 +80,7 @@ try {
       continue;
     }
     if (analysis.extraction?.reason === "grammar-unavailable") problems.push(`${file}: grammar did not load (${analysis.language})`);
-    else if (/\.(swift|dart|ex|scala|m|hs|go|rs)$/.test(file) && (analysis.frontEnd?.parser !== "tree-sitter" || analysis.frontEnd.fallback)) {
+    else if (hasFrontEnd(file) && (analysis.frontEnd?.parser !== "tree-sitter" || analysis.frontEnd.fallback)) {
       problems.push(`${file}: the tree-sitter front end did not read it (${JSON.stringify(analysis.frontEnd ?? null)})`);
     }
     else {

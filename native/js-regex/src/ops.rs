@@ -61,54 +61,23 @@ impl JsRegex {
             out.push_str(&rest[..at]);
             let form = &rest[at + 1..];
             let digit = |i: usize| form.as_bytes().get(i).filter(|b| b.is_ascii_digit()).map(|b| usize::from(b - b'0'));
-            let used = match form.as_bytes().first() {
-                Some(b'$') => {
-                    out.push('$');
-                    1
-                }
-                Some(b'&') => {
-                    out.push_str(found.as_str());
-                    1
-                }
-                Some(b'`') => {
-                    out.push_str(&found.text()[..found.start()]);
-                    1
-                }
-                Some(b'\'') => {
-                    out.push_str(&found.text()[found.end()..]);
-                    1
-                }
+            // What the form stands for, and its length without the `$`.
+            let read = match form.as_bytes().first() {
+                Some(b'$') => Some(("$", 1)),
+                Some(b'&') => Some((found.as_str(), 1)),
+                Some(b'`') => Some((&found.text()[..found.start()], 1)),
+                Some(b'\'') => Some((&found.text()[found.end()..], 1)),
                 Some(b'0'..=b'9') => {
                     let one = digit(0).unwrap_or(0);
-                    let two = digit(1).map(|d| one * 10 + d);
-                    let groups = self.group_count();
-                    let (group, used) = match two {
-                        Some(n) if (1..=groups).contains(&n) => (n, 2),
-                        _ if (1..=groups).contains(&one) => (one, 1),
-                        _ => (0, 0),
-                    };
-                    if group > 0 {
-                        out.push_str(found.get(group).unwrap_or(""));
-                    } else {
-                        out.push('$');
-                    }
-                    used
+                    let two = digit(1).map_or(0, |d| one * 10 + d);
+                    let number = [(two, 2), (one, 1)].into_iter().find(|(n, _)| (1..=self.group_count()).contains(n));
+                    number.map(|(n, used)| (found.get(n).unwrap_or(""), used))
                 }
-                Some(b'<') if self.has_names() => match form.find('>') {
-                    Some(end) => {
-                        out.push_str(found.name(self, &form[1..end]).unwrap_or(""));
-                        end + 1
-                    }
-                    None => {
-                        out.push('$');
-                        0
-                    }
-                },
-                _ => {
-                    out.push('$');
-                    0
-                }
+                Some(b'<') if self.has_names() => form.find('>').map(|end| (found.name(self, &form[1..end]).unwrap_or(""), end + 1)),
+                _ => None,
             };
+            let (text, used) = read.unwrap_or(("$", 0));
+            out.push_str(text);
             rest = &form[used..];
         }
         out.push_str(rest);

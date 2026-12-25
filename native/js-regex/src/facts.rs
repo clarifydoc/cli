@@ -33,7 +33,7 @@ impl Texts {
 
     /// The same with the places a match can begin at: few when few characters can stand between.
     fn worth_near(&self) -> usize {
-        self.worth() + (u128::BITS - self.after.ascii.count_ones()) as usize / 4
+        self.worth() + self.after.ascii.count_zeros() as usize / 4
     }
 
     /// These texts after a part that takes some of `taken`, always `by` characters when that is known.

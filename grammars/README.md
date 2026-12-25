@@ -29,7 +29,7 @@ compiler read a file the hash leaves out.
 
 `node scripts/check-rust.mjs` runs rustfmt, clippy and the crates' own tests (`src/tests.rs`); it needs no wasi-sdk.
 Clippy refuses std's `HashMap` and `HashSet` (`native/clippy.toml`), whose order differs from run to run. A map that
-only answers for a key is `LookupMap` or `LookupSet` (`native/reader-core/src/lookup.rs`), which cannot be listed;
+only answers for a key is `LookupMap` or `LookupSet` (`native/lookup/`), which cannot be listed;
 entries to list go in a `BTreeMap` or a sorted `Vec`.
 
 `.github/workflows/native-readers.yml` runs those checks, builds the modules again on Linux and fails when a committed

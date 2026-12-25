@@ -6,7 +6,7 @@ use crate::repeat::without_counts;
 use crate::scan::{ByteSet, Needles};
 use crate::text::Text;
 use crate::tree::{read, Set, Tree};
-use crate::walk::{Spans, Walk, Walked, MOST_GROUPS, NOWHERE};
+use crate::walk::{starts_line, Spans, Walk, Walked, MOST_GROUPS, NOWHERE};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -205,6 +205,11 @@ impl Plan {
         }
     }
 
+    /// Whether the places are tried one by one: more is known of them than a search by `regress` asks.
+    fn tries_places(&self) -> bool {
+        self.start != Start::Anywhere || self.before.is_some() || self.second.is_some() || self.near.is_some()
+    }
+
     /// Whether a match can begin at `at`, as far as the characters around it tell.
     #[inline]
     fn may_begin(&self, text: &[u8], at: usize) -> bool {
@@ -251,12 +256,7 @@ impl JsRegex {
             plan,
         };
         // One of the two is compiled here, so that a wrong pattern is refused here.
-        let anchored = re.sticky
-            || re.plan.start == Start::Line
-            || re.plan.before.is_some()
-            || re.plan.second.is_some()
-            || re.plan.needles_at.is_some()
-            || re.plan.near.is_some();
+        let anchored = re.sticky || re.plan.needles_at.is_some() || re.plan.tries_places();
         let compiled = re.compile(if anchored { Search::Anchored } else { re.start_search() })?;
         let _ = if anchored { &re.anchored } else { &re.searched }.set(compiled);
         Ok(re)
@@ -281,10 +281,7 @@ impl JsRegex {
     }
 
     fn start_search(&self) -> Search {
-        match &self.plan.first {
-            Some((first, _)) if self.plan.start == Start::Anywhere => Search::First(*first),
-            _ => Search::Own,
-        }
+        self.plan.first.as_ref().map_or(Search::Own, |(first, _)| Search::First(*first))
     }
 
     /// Whether the module's own matcher is asked before `regress`, for a comparison's figures.
@@ -444,7 +441,7 @@ impl JsRegex {
         if let Some(needles) = &plan.needles {
             needle = needles.find(bytes, from)?;
         }
-        if plan.start == Start::Anywhere && plan.before.is_none() && plan.second.is_none() && plan.near.is_none() && self.walk_for(text).is_none() {
+        if !plan.tries_places() && self.walk_for(text).is_none() {
             if let Some((_, first)) = &plan.first {
                 from = first.find(bytes, from)?;
             }
@@ -485,8 +482,7 @@ impl JsRegex {
 /// The first place at or after `from` where `^` holds with the `m` flag: the start, and after each line terminator.
 fn line_start(text: Text, from: usize) -> Option<usize> {
     let (source, bytes) = (text.as_str(), text.as_str().as_bytes());
-    let ends_line = |at: usize| source[..at].ends_with(['\n', '\r', '\u{2028}', '\u{2029}']);
-    if from == 0 || ends_line(from) {
+    if starts_line(bytes, from) {
         return Some(from);
     }
     if text.is_ascii() {

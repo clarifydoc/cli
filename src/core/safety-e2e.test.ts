@@ -2,9 +2,9 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { analyze } from "./analyzer.js";
+import { CLI, CLI_BUILT } from "./built-cli-fixture.js";
 
 /**
  * An analyzed folder is data: what is written in it sends the analyzer nowhere outside it, starts nothing, and what
@@ -28,7 +28,6 @@ const filesUnder = (root: string): string[] => (readdirSync(root, { recursive: t
 const holding = (root: string, words: string[]): string[] => filesUnder(root).filter((f) => { const text = f.slice(root.length) + readFileSync(f, "utf8"); return words.some((w) => text.includes(w)); });
 const run = (root: string, out: string) => analyze({ projectRoot: root, outputDir: out, lsp: false, stableOutput: true, onProgress: () => {} });
 
-const CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 const cli = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8", timeout: 60_000 });
 
 describe("a path in the sources that climbs out of the project", () => {
@@ -70,7 +69,7 @@ describe("a path in the sources that climbs out of the project", () => {
 
   // A pipe tells who opens it: a reader waits until somebody writes, and a writer that does not wait is let in only
   // while there is a reader. So each file outside is one, and the analysis runs in another process.
-  it.skipIf(process.platform === "win32" || !existsSync(CLI))("opens nothing of it", async () => {
+  it.skipIf(process.platform === "win32" || !CLI_BUILT)("opens nothing of it", async () => {
     const outside = join(dir, "pipes", "outside");
     const pipes = Object.keys(OUTSIDE).map((name) => join(outside, name));
     for (const p of pipes) mkdirSync(dirname(p), { recursive: true });
@@ -141,13 +140,13 @@ describe("git in the analyzed repository", () => {
     await again();
     const summary = JSON.parse(readFileSync(join(out, "project-summary.json"), "utf8")) as { sourceRevision?: { commit: string } };
     expect(summary.sourceRevision?.commit).toMatch(/^[0-9a-f]{40}$/);
-    if (existsSync(CLI)) {
+    if (CLI_BUILT) {
       for (const args of [["impact", "."], ["impact", ".", "--base", "HEAD~1"], ["diff", "--base", "HEAD~1", "."]]) expect(cli(app, ...args)).toMatchObject({ status: 0 });
     }
     expect(existsSync(ran()) ? readFileSync(ran(), "utf8") : "").toBe("");
   }, 60_000);
 
-  it.skipIf(!existsSync(CLI))("takes no ref that git would read as an option", async () => {
+  it.skipIf(!CLI_BUILT)("takes no ref that git would read as an option", async () => {
     const written = join(dir, "git", "written");
     await run(app, join(app, ".clarifydoc", "app"));
     for (const command of [["impact", "."], ["diff", "."]]) {

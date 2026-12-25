@@ -137,8 +137,8 @@ export function serializeFileAnalysis(analysis: FileAnalysis, options: OutputOpt
 
 import { atomicWrite, atomicWriteSync } from "./atomic-write.js";
 
-/** A name `atomicWrite` produced: `<output name>.<decimal pid>.partial`, the output being a `.json` or `.html` file. */
-const OWN_PARTIAL = /\.(?:json|html)\.\d+\.partial$/;
+/** A name `atomicWrite` produced: `<output name>.<pid>-<thread>.partial` (older ones have no thread), the output being a `.json` or `.html` file. */
+const OWN_PARTIAL = /\.(?:json|html)\.\d+(?:-\d+)?\.partial$/;
 /** What the writer before the pid spelling left at the top level: `<fixed artifact>.json.partial`. */
 const LEGACY_PARTIAL = /^(?:project-summary|summary-head|report-data|impact-latest|lsp-enhancement|lsp-ground-truth)\.json\.partial$/;
 /** Present from the start of a run to its clean end: still there at the next run, the last one was killed. */

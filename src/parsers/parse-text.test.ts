@@ -9,7 +9,7 @@ import { analyzeEach } from "../core/scan-testkit.js";
 import { ensureLanguagesLoaded } from "../extractors/registry.js";
 import type { Language } from "../types/analysis.js";
 import { loadSwiftReader } from "../extractors/plugins/swift/tree-sitter.js";
-import { getGrammarParser } from "./parser-manager.js";
+import { getParserForKey } from "./parser-manager.js";
 import { PIECE_UNITS as UNITS, callStackTop, parseText, textPiece } from "./parse-text.js";
 
 /** A letter and a picture of two units each. */
@@ -114,7 +114,7 @@ describe("parseText", () => {
   const parsers = new Map<string, Parser>();
   beforeAll(async () => {
     await ensureLanguagesLoaded(["python", "csharp", "rust", "swift", "go", "typescript"]);
-    for (const { grammar } of SHAPES) parsers.set(grammar, await getGrammarParser(grammar));
+    for (const { grammar } of SHAPES) parsers.set(grammar, await getParserForKey(grammar));
   });
 
   for (const { grammar, comment, what, code, whole } of SHAPES) {
@@ -199,7 +199,7 @@ describe("parseText after a text its grammar throws on", () => {
   beforeAll(async () => {
     const languages = Object.keys(CODE) as Language[];
     await ensureLanguagesLoaded(languages);
-    for (const language of languages) parsers.set(language, await getGrammarParser(language));
+    for (const language of languages) parsers.set(language, await getParserForKey(language));
   });
   const fresh = (parser: Parser): Parser => {
     const made = new Parser();

@@ -1,10 +1,8 @@
 //! The patterns that are built while running, compiled once each.
 
-#![expect(clippy::disallowed_types, reason = "the maps below only answer for a key")]
-
 use crate::pattern::{Error, JsRegex};
+use lookup::LookupMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// How many patterns one generation keeps. A pattern used again moves into the new generation; one that no call asked
@@ -13,8 +11,8 @@ const KEPT: usize = 4096;
 
 #[derive(Default)]
 struct Kept {
-    new: HashMap<String, Rc<JsRegex>>,
-    old: HashMap<String, Rc<JsRegex>>,
+    new: LookupMap<String, Rc<JsRegex>>,
+    old: LookupMap<String, Rc<JsRegex>>,
 }
 
 impl Kept {

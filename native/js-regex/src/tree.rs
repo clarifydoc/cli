@@ -429,42 +429,8 @@ impl Reading {
         Some(())
     }
 
-    /// The character an escape stands for, read past; the inner None is half of a surrogate pair.
     fn character_escape(&mut self) -> Option<Option<char>> {
-        let c = self.peek()?;
-        self.at += 1;
-        let character = match c {
-            't' => '\t',
-            'n' => '\n',
-            'v' => '\u{b}',
-            'f' => '\u{c}',
-            'r' => '\r',
-            '0' if !self.peek().is_some_and(|c| c.is_ascii_digit()) => '\0',
-            'x' => return self.hex(2).map(char::from_u32),
-            'u' if self.unicode && self.eat("{") => {
-                let from = self.at;
-                while self.peek()? != '}' {
-                    self.at += 1;
-                }
-                let digits = self.at - from;
-                self.at = from;
-                let code = self.hex(digits)?;
-                self.at += 1;
-                return Some(char::from_u32(code));
-            }
-            'u' => return self.hex(4).map(char::from_u32),
-            // An escape this reading does not know: `\c`, an octal number, `\k` where no group has a name, `\p` without
-            // `u`, and a letter that stands for itself.
-            _ if c.is_ascii_alphanumeric() => return None,
-            _ => c,
-        };
-        Some(Some(character))
-    }
-
-    fn hex(&mut self, digits: usize) -> Option<u32> {
-        let text: String = self.chars.get(self.at..self.at + digits)?.iter().collect();
-        self.at += digits;
-        text.bytes().all(|b| b.is_ascii_hexdigit()).then(|| u32::from_str_radix(&text, 16).ok())?
+        character_escape(&self.chars, &mut self.at, self.unicode)
     }
 
     fn class(&mut self) -> Option<Item> {
@@ -537,4 +503,39 @@ impl Reading {
 enum Member {
     One(char),
     Set(Set, bool),
+}
+
+/// The character the escape at `at` stands for (`at` is behind its backslash), read past; the inner None is half of a
+/// surrogate pair. None for an escape this module does not know: `\c`, an octal number, `\k` where no group has a name,
+/// `\p` without `u`, and a letter that stands for itself.
+pub fn character_escape(chars: &[char], at: &mut usize, unicode: bool) -> Option<Option<char>> {
+    let c = *chars.get(*at)?;
+    *at += 1;
+    let next = chars.get(*at);
+    let character = match c {
+        't' => '\t',
+        'n' => '\n',
+        'v' => '\u{b}',
+        'f' => '\u{c}',
+        'r' => '\r',
+        '0' if !next.is_some_and(char::is_ascii_digit) => '\0',
+        'x' => return hex(chars, at, 2).map(char::from_u32),
+        'u' if unicode && next == Some(&'{') => {
+            *at += 1;
+            let digits = chars[*at..].iter().position(|&c| c == '}')?;
+            let code = hex(chars, at, digits)?;
+            *at += 1;
+            return Some(char::from_u32(code));
+        }
+        'u' => return hex(chars, at, 4).map(char::from_u32),
+        _ if c.is_ascii_alphanumeric() => return None,
+        _ => c,
+    };
+    Some(Some(character))
+}
+
+fn hex(chars: &[char], at: &mut usize, digits: usize) -> Option<u32> {
+    let text: String = chars.get(*at..*at + digits)?.iter().collect();
+    *at += digits;
+    text.bytes().all(|b| b.is_ascii_hexdigit()).then(|| u32::from_str_radix(&text, 16).ok())?
 }

@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, relative, sep } from "node:path";
+import { delimiter, join } from "node:path";
+import { posixFrom } from "./lib/files.mjs";
 
-// The WebAssembly readers of native/: crate `native/<name>/` (`crateName`) → module `native/<name>.wasm`. `links` are
-// the npm packages whose licences cover what the module links statically: tree-sitter's (web-tree-sitter carries the
-// same runtime) and the grammar's.
+// The WebAssembly readers of native/: crate `native/<name>/` (`crateName`) → module `native/<name>.wasm`. `reads` is
+// the ending of the files it reads. `links` are the npm packages whose licences cover what the module links statically:
+// tree-sitter's (web-tree-sitter carries the same runtime) and the grammar's.
 export const NATIVE_READERS = [
-  { name: "go-reader", links: ["web-tree-sitter", "tree-sitter-go"] },
-  { name: "rust-reader", links: ["web-tree-sitter", "tree-sitter-rust"] },
+  { name: "go-reader", reads: ".go", links: ["web-tree-sitter", "tree-sitter-go"] },
+  { name: "rust-reader", reads: ".rs", links: ["web-tree-sitter", "tree-sitter-rust"] },
 ];
 
 /** PATH with cargo on it: rustup installs it in ~/.cargo/bin, which a shell profile adds and a spawned node may not have. */
@@ -101,8 +102,6 @@ function crateFolders(folder, found = new Map()) {
 /** A file's bytes as text, with the line ends of a Unix checkout. */
 const textOf = (file) => readFileSync(file, "latin1").replaceAll("\r\n", "\n");
 
-const posix = (root, file) => relative(root, file).split(sep).join("/");
-
 /** The packages module `name` links, from `Cargo.lock`, and the folders of the local ones. */
 function cratesOf(root, name) {
   const packages = lockedPackages(textOf(join(root, "native", "Cargo.lock")));
@@ -145,7 +144,7 @@ export function sourcesHash(root, name) {
   // What cargo and rustup read too where it is there, by its old name as well.
   const settings = [join(native, "rust-toolchain"), ...[root, native].flatMap((folder) => ["config", "config.toml"].map((file) => join(folder, ".cargo", file)))];
   const files = [...folders.flatMap(crateFiles), join(root, "scripts", "build-native.mjs"), ...settings.filter((file) => existsSync(file))];
-  const inputs = files.map((file) => [posix(root, file), textOf(file)]);
+  const inputs = files.map((file) => [posixFrom(root, file), textOf(file)]);
   for (const p of linked) inputs.push([`package ${p.name} ${p.version}`, `${p.source} ${p.checksum} ${p.dependsOn.map((d) => `${d.name} ${d.version}`).sort().join(", ")}`]);
   const shared = (file, counts) => {
     for (const v of tomlValues(textOf(join(native, file)))) if (counts(v.path)) inputs.push([`${file} ${v.path.join(".")}`, v.written]);
@@ -167,9 +166,9 @@ const filesUnder = (path) =>
  * `sourcesHash` leaves out: data a crate includes from elsewhere, or a file named like a test. The build refuses them.
  */
 export function unhashedSources(root, name, depInfo) {
-  const hashed = new Set(cratesOf(root, name).folders.flatMap(crateFiles).map((file) => posix(root, file)));
+  const hashed = new Set(cratesOf(root, name).folders.flatMap(crateFiles).map((file) => posixFrom(root, file)));
   const read = depInfo.slice(depInfo.indexOf(": ") + 2).split("\n")[0].split(/(?<!\\) /).filter(Boolean);
-  const files = read.flatMap((path) => filesUnder(path.replaceAll("\\ ", " "))).map((file) => posix(root, file));
+  const files = read.flatMap((path) => filesUnder(path.replaceAll("\\ ", " "))).map((file) => posixFrom(root, file));
   return files.filter((file) => !hashed.has(file) && !file.startsWith("native/target/"));
 }
 

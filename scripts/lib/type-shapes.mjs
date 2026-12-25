@@ -11,8 +11,9 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { posixFrom } from "./files.mjs";
 
 export const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -89,7 +90,7 @@ export async function readShapes(roots, { root = CLI_ROOT } = {}) {
     let file = files.get(path);
     if (!file) {
       const tree = parser.parse(readFileSync(path, "utf8"));
-      files.set(path, (file = { path, name: relative(root, path).split(sep).join("/"), tree, ...declarationsOf(tree) }));
+      files.set(path, (file = { path, name: posixFrom(root, path), tree, ...declarationsOf(tree) }));
     }
     return file;
   };

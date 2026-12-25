@@ -57,9 +57,30 @@ const FAR: u128 = 1 << 127;
 impl May {
     const NONE: May = May(Bits([0; 4]));
 
+    fn of(set: u128) -> May {
+        May(Bits::of(set))
+    }
+
     #[inline]
     fn holds(&self, byte: u8) -> bool {
         self.0.holds(byte.min(127))
+    }
+}
+
+/// Where a part can match: before a character of `set`, and at the `end` of the text or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Begins {
+    set: May,
+    end: bool,
+}
+
+impl Begins {
+    const NOWHERE: Begins = Begins { set: May::NONE, end: false };
+
+    /// `next`: the character there, None at the end of the text.
+    #[inline]
+    fn before(&self, next: Option<&u8>) -> bool {
+        next.map_or(self.end, |&b| self.set.holds(b))
     }
 }
 
@@ -111,15 +132,14 @@ enum Step {
         most: usize,
         others: May,
     },
-    /// As few characters of the set as let the steps after this one match; those begin with one of `starts`, or can match
-    /// at the `end` of the text. This step and the next two try the steps after them for each way they can go. `inner`:
-    /// it stands in a part that others follow, and more characters may let those match too.
+    /// As few characters of the set as let the steps after this one match, which can do so where `after` says. This step
+    /// and the next two try the steps after them for each way they can go. `inner`: it stands in a part that others
+    /// follow, and more characters may let those match too.
     Lazy {
         set: Takes,
         least: usize,
         most: usize,
-        starts: May,
-        end: bool,
+        after: Begins,
         inner: bool,
     },
     /// As many characters of the set as let the steps after this one match. This one and `Fork` have no parts after the
@@ -128,8 +148,7 @@ enum Step {
         set: Takes,
         least: usize,
         most: usize,
-        starts: May,
-        end: bool,
+        after: Begins,
     },
     /// The first arm that lets the steps after this one match.
     Fork(Vec<Arm>),
@@ -171,12 +190,9 @@ enum Step {
 
 #[derive(Debug)]
 struct Arm {
-    /// The characters it can begin with, and whether it can match at the end of the text.
-    starts: May,
-    end: bool,
+    begins: Begins,
     /// The same of the arms after it that could match in its place.
-    others: May,
-    others_end: bool,
+    others: Begins,
     steps: Vec<Step>,
     groups: bool,
 }
@@ -312,11 +328,11 @@ impl Walker<'_> {
                 Step::One(set) => self.take(set, at),
                 Step::Text(own) => text.get(at..at + own.len()).is_some_and(|t| *t == **own).then(|| at + own.len()),
                 Step::Run { set, least, most, others } => self.run(set, *least, *most, others, at),
-                Step::Lazy { set, least, most, starts, end, inner } => {
+                Step::Lazy { set, least, most, after, inner } => {
                     let (open, found) = (self.open, self.found);
                     let mut times = 0;
                     loop {
-                        if times >= *least && text.get(at).map_or(*end, |&b| starts.holds(b)) {
+                        if times >= *least && after.before(text.get(at)) {
                             self.open = false;
                             let end = self.walk(&steps[i + 1..], at, opened);
                             if end.is_some() || self.stopped {
@@ -333,12 +349,12 @@ impl Walker<'_> {
                     self.open = open;
                     None
                 }
-                Step::Greedy { set, least, most, starts, end } => {
+                Step::Greedy { set, least, most, after } => {
                     let (open, found) = (self.open, self.found);
                     let shortest = at + least;
                     let mut longest = self.run(set, *least, *most, &May::NONE, at);
                     while let Some(at) = longest.filter(|_| !self.stopped) {
-                        if text.get(at).map_or(*end, |&b| starts.holds(b)) {
+                        if after.before(text.get(at)) {
                             self.open = false;
                             let end = self.walk(&steps[i + 1..], at, opened);
                             if end.is_some() || self.stopped {
@@ -353,8 +369,8 @@ impl Walker<'_> {
                 }
                 Step::Fork(arms) => {
                     let (open, found) = (self.open, self.found);
-                    let next = text.get(at).copied();
-                    for arm in arms.iter().filter(|arm| next.map_or(arm.end, |b| arm.starts.holds(b))) {
+                    let next = text.get(at);
+                    for arm in arms.iter().filter(|arm| arm.begins.before(next)) {
                         self.open = false;
                         // After the arm `open` tells whether it could have gone otherwise, for a failure of the rest.
                         let end = self.walk(&arm.steps, at, opened).and_then(|end| self.walk(&steps[i + 1..], end, opened));
@@ -467,14 +483,11 @@ impl Walker<'_> {
 
     /// The end of the first of `arms` that matches at `at`.
     fn one_of(&mut self, arms: &[Arm], at: usize) -> Option<usize> {
-        let next = self.text.get(at).copied();
-        for arm in arms {
-            if !next.map_or(arm.end, |b| arm.starts.holds(b)) {
-                continue;
-            }
+        let next = self.text.get(at);
+        for arm in arms.iter().filter(|arm| arm.begins.before(next)) {
             let before = arm.groups.then_some(self.found);
             if let Some(end) = self.within(&arm.steps, at) {
-                self.open |= next.map_or(arm.others_end, |b| arm.others.holds(b));
+                self.open |= arm.others.before(next);
                 return Some(end);
             }
             if self.stopped {
@@ -527,7 +540,7 @@ impl Walker<'_> {
 }
 
 /// Whether `^` with the `m` flag holds at `at`.
-fn starts_line(text: &[u8], at: usize) -> bool {
+pub fn starts_line(text: &[u8], at: usize) -> bool {
     at == 0 || matches!(text[at - 1], b'\n' | b'\r') || (text[at - 1] >= 128 && FAR_LINE_ENDS.iter().any(|end| text[..at].ends_with(end)))
 }
 
@@ -570,6 +583,10 @@ impl Rest {
 
     fn any(self) -> u128 {
         self.after_word | self.after_other
+    }
+
+    fn begins(self) -> Begins {
+        Begins { set: May::of(self.any()), end: self.end }
     }
 
     /// Whether no character lets both match after a character of `before` (None: any, or the start of the text).
@@ -654,9 +671,7 @@ fn distinct_texts(a: &[Item], b: &[Item]) -> bool {
         Item::One { text, known: true, .. } => *text,
         _ => None,
     };
-    let both = |(a, b): (&Item, &Item)| text(a).zip(text(b));
-    let shorter = a.len().min(b.len());
-    a.iter().chain(b).all(|item| text(item).is_some()) && !a.iter().zip(b).take(shorter).filter_map(both).all(|(a, b)| a == b)
+    a.iter().chain(b).all(|item| text(item).is_some()) && a.iter().zip(b).any(|(a, b)| text(a) != text(b))
 }
 
 /// `steps` with the texts that stand side by side made one.
@@ -786,16 +801,9 @@ impl Reading {
         let one = |(i, arm): (usize, &Sequence)| {
             let apart = |other: &Sequence| rest.sure || distinct_texts(arm, other) || self.only_one((arm, rest), (other, rest), before);
             let later = arms.iter().zip(&ways).skip(i + 1).filter(|(other, _)| !apart(other)).map(|(_, way)| *way);
-            let (others, others_end) = later.fold((0, false), |(set, end), way| (set | way.any(), end | way.end));
+            let others = later.reduce(Rest::or).map_or(Begins::NOWHERE, Rest::begins);
             let steps = self.steps(arm, rest, whole)?;
-            Some(Arm {
-                starts: May(Bits::of(ways[i].any())),
-                end: ways[i].end,
-                others: May(Bits::of(others)),
-                others_end,
-                steps,
-                groups: groups_in(arm).is_some(),
-            })
+            Some(Arm { begins: ways[i].begins(), others, steps, groups: groups_in(arm).is_some() })
         };
         arms.iter().enumerate().map(one).collect()
     }
@@ -826,7 +834,7 @@ impl Reading {
                 Item::Arms(arms) => {
                     let is_last = unmarked(&items[at + 1..]).next().is_none();
                     let arms = self.arms(arms, rest, before, whole && is_last)?;
-                    if whole && arms.iter().any(|arm| arm.others_end || arm.others != May::NONE) {
+                    if whole && arms.iter().any(|arm| arm.others != Begins::NOWHERE) {
                         Step::Fork(arms)
                     } else {
                         Step::Arms(arms)
@@ -843,15 +851,15 @@ impl Reading {
                     let before_all = before;
                     let before = last(body).and_then(|set| if *least == 0 { Some(set | before?) } else { Some(set) });
                     let decided = least == most || (rest.sure && *greedy) || self.only_one((body, after), (&items[at + 1..], outer), before);
-                    let others = May(Bits::of(if decided { 0 } else { round.any() & rest.any() }));
+                    let others = May::of(if decided { 0 } else { round.any() & rest.any() });
                     let (least, most) = (*least, *most);
                     match &body[..] {
                         [Item::One { set, known: true, .. }] if !decided && (whole || !greedy) => {
-                            let (set, starts, end) = (Takes::of(*set), May(Bits::of(rest.any())), rest.end);
+                            let (set, after) = (Takes::of(*set), rest.begins());
                             if *greedy {
-                                Step::Greedy { set, least, most, starts, end }
+                                Step::Greedy { set, least, most, after }
                             } else {
-                                Step::Lazy { set, least, most, starts, end, inner: !whole }
+                                Step::Lazy { set, least, most, after, inner: !whole }
                             }
                         }
                         _ if !decided && whole && most == 1 => {
@@ -862,13 +870,13 @@ impl Reading {
                         [Item::One { set, known: true, .. }] => Step::Run { set: Takes::of(*set), least, most, others },
                         [Item::Arms(arms)] if arms.iter().all(|arm| way_of(arm).is_some()) => {
                             let ways = self.arms(arms, after, None, false)?.into_iter().zip(arms);
-                            let ways = ways.filter_map(|(own, arm)| Some(Way { others: own.others, ..way_of(arm)? })).collect();
+                            let ways = ways.filter_map(|(own, arm)| Some(Way { others: own.others.set, ..way_of(arm)? })).collect();
                             Step::Short { least, most, others, ways }
                         }
                         _ => Step::Loop {
                             least,
                             most,
-                            starts: May(Bits::of(round.any())),
+                            starts: May::of(round.any()),
                             others,
                             body: self.steps(body, after, false)?,
                             groups: groups_in(body).unwrap_or(0..0),

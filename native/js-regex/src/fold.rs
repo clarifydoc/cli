@@ -3,6 +3,7 @@
 //! whose capital is two characters. So such a pattern is given to it without the flag, each letter written out in all
 //! its cases: `/bay\d/i` becomes `[bB][aA][yY]\d`.
 
+use crate::tree::character_escape;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -101,14 +102,6 @@ impl Rewriting {
             'b' | 'B' if !in_class => same(c),
             // A range can begin with one of these, or end.
             'b' => Escape::One('\u{8}'),
-            't' => Escape::One('\t'),
-            'n' => Escape::One('\n'),
-            'v' => Escape::One('\u{b}'),
-            'f' => Escape::One('\u{c}'),
-            'r' => Escape::One('\r'),
-            '0' if !self.peek(0).is_some_and(|c| c.is_ascii_digit()) => Escape::One('\0'),
-            'x' => Escape::One(self.hex(2)?),
-            'u' => Escape::One(self.hex(4)?),
             '1'..='9' if !in_class => {
                 let mut number = String::from(c);
                 while let Some(digit) = self.peek(0).filter(char::is_ascii_digit) {
@@ -122,16 +115,12 @@ impl Rewriting {
                 self.at += name.chars().count() + 1;
                 Escape::Other(format!("(?i:\\k{name}>)"))
             }
-            _ if c.is_ascii_alphanumeric() => return None,
-            _ => Escape::One(c),
+            _ => {
+                self.at -= 1;
+                // Half a pair is no character.
+                Escape::One(character_escape(&self.chars, &mut self.at, false)??)
+            }
         })
-    }
-
-    fn hex(&mut self, digits: usize) -> Option<char> {
-        let text: String = self.chars.get(self.at..self.at + digits)?.iter().collect();
-        self.at += digits;
-        // Half a pair is no character.
-        text.bytes().all(|b| b.is_ascii_hexdigit()).then(|| char::from_u32(u32::from_str_radix(&text, 16).ok()?))?
     }
 
     fn class(&mut self) -> Option<()> {

@@ -6601,9 +6601,12 @@ function typePartsHere(ctx: LinkContext, file: string, name: string): ClassInfo[
   return parts.length > 1 && parts.filter((c) => !c.extension).length > 1 ? [ctx.classAt.get(memberKey(file, name))!] : parts;
 }
 
-/** Are `language`'s identifiers case-insensitive (VB, Pascal — `caseInsensitiveNames`)? */
+/**
+ * Are `language`'s identifiers case-insensitive (VB, Pascal — `caseInsensitiveNames`)? Asked of the manifest: a language an
+ * import only names has no file in the project, so its plugin is not loaded.
+ */
 function caseInsensitive(language: string | undefined): boolean {
-  return !!language && pluginFor(language as Language)?.caseInsensitiveNames === true;
+  return manifestFor(language as Language)?.caseInsensitiveNames === true;
 }
 
 /** Are a type's parts the files of its own directory only (`typePartsInDirectory`: Go)? */
@@ -6644,10 +6647,9 @@ function convertsByName(language: string | undefined, name: string): boolean {
 
 /** Are `language`'s function and method names case-insensitive (all of its identifiers, or `caseInsensitiveCallables` — PHP)? */
 function callablesFoldCase(language: string | undefined): boolean {
-  if (!language) return false;
-  const plugin = pluginFor(language as Language);
-  return plugin?.caseInsensitiveNames === true || plugin?.caseInsensitiveCallables === true;
+  return caseInsensitive(language) || manifestFor(language as Language)?.caseInsensitiveCallables === true;
 }
+
 /** A symbol name as the language compares it: lowercased for case-insensitive languages. */
 function nameKey(language: string | undefined, name: string): string {
   return caseInsensitive(language) ? name.toLowerCase() : name;
@@ -13801,12 +13803,10 @@ function foreignImportMember(ctx: LinkContext, analysis: FileAnalysis, source: s
 }
 
 function foreignMemberLink(ctx: LinkContext, target: { language: Language; type: string; member: string }, mkLink: MkLink): SymbolLink | null {
-  // The language comes from the import's text: with no file of it in the project its plugin is not loaded, its manifest always is.
-  const fold = manifestFor(target.language)?.caseInsensitiveNames === true;
-  const same = (a: string, b: string) => (fold ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const same = (a: string, b: string) => nameKey(target.language, a) === nameKey(target.language, b);
   const files: Array<{ file: string; type: string }> = [];
   const exact = ctx.classNameIndex.get(target.type);
-  for (const [name, declaring] of exact && !fold ? [[target.type, exact] as const] : ctx.classNameIndex) {
+  for (const [name, declaring] of exact && !caseInsensitive(target.language) ? [[target.type, exact] as const] : ctx.classNameIndex) {
     if (!same(name, target.type)) continue;
     for (const file of declaring) if (ctx.languageOf.get(file) === target.language) files.push({ file, type: name });
   }
@@ -16887,8 +16887,7 @@ function hasClassNamespaces(ctx: LinkContext, language: string): boolean {
 /** A namespace-qualified name as the index keys it: `\` and `::` alike, case folded only where the language's names ignore case (PHP). */
 function namespaceKey(name: string, language: string): string {
   const key = name.replace(/::/g, "\\");
-  const manifest = manifestFor(language as Language);
-  return manifest?.caseInsensitiveCallables || manifest?.caseInsensitiveNames ? key.toLowerCase() : key;
+  return callablesFoldCase(language) ? key.toLowerCase() : key;
 }
 
 /** What tells a namespace lookup's candidates apart at the call: its line (an alias's reach) and its argument count. */

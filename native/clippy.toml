@@ -1,9 +1,7 @@
 # A hash map's order changes from run to run, and output must not. Entries to list go in an ordered container
-# (`BTreeMap`, a sorted `Vec`); a map that only answers for a key is reader_core's `LookupMap` or `LookupSet`, which
-# cannot be listed. A crate that cannot link reader_core keeps std's map in one small file with
-# `#![expect(clippy::disallowed_types, reason = "…")]`, never at the crate's root. Listing it stays refused there, by the
-# methods below and by `clippy::iter_over_hash_type` for loops (scripts/check-rust.mjs), but clippy does not see a map
-# handed on whole: `into_iter()`, `extend(map)`, `{map:?}`.
+# (`BTreeMap`, a sorted `Vec`); a map that only answers for a key is a `LookupMap` or `LookupSet` of `lookup/`, which
+# cannot be listed. That crate alone holds std's maps, with `#![expect(clippy::disallowed_types, …)]`; a listing there is
+# refused by the methods below and by `clippy::iter_over_hash_type` for loops (scripts/check-rust.mjs).
 disallowed-types = [
   { path = "std::collections::HashMap", reason = "its order changes from run to run" },
   { path = "std::collections::HashSet", reason = "its order changes from run to run" },

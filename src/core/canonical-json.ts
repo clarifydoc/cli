@@ -122,7 +122,7 @@ function read(value: unknown): Read {
 class Shapes {
   private readonly members = new Map<Shape, Shape[]>();
   private readonly records = new Map<Shape, Shape>();
-  private readonly fieldShapes = new Map<Shape, Map<string, Shape | null>>();
+  private readonly parts = new Map<Shape, Map<string, Shape | null>>();
   private readonly table: ShapeTable;
   constructor(table: ShapeTable) {
     this.table = table;
@@ -176,14 +176,12 @@ class Shapes {
 
   /** What an array's items are. */
   items(shape: Shape): Shape {
-    const items = this.alternatives(shape).filter((s): s is Shape & { kind: "array" } => s.kind === "array").map((s) => s.items);
-    return items.length === 0 ? UNKNOWN : items.length === 1 ? items[0]! : this.union(shape, "items", items);
+    return this.part(shape, "[]", (s) => (s.kind === "array" ? s.items : undefined)) ?? UNKNOWN;
   }
 
   /** What a dictionary's values are. */
   values(shape: Shape): Shape {
-    const values = this.alternatives(shape).filter((s): s is Shape & { kind: "dictionary" } => s.kind === "dictionary").map((s) => s.values);
-    return values.length === 0 ? UNKNOWN : values.length === 1 ? values[0]! : this.union(shape, "values", values);
+    return this.part(shape, "{}", (s) => (s.kind === "dictionary" ? s.values : undefined)) ?? UNKNOWN;
   }
 
   /**
@@ -191,42 +189,30 @@ class Shapes {
    * alternatives of a union), or not at all. `field` is null for a key the record does not state.
    */
   object(shape: Shape, keys: readonly string[]): { ordered: boolean; described: boolean; field: (key: string) => Shape | null } {
-    const candidates = this.alternatives(shape).filter((s) => s.kind === "record" || s.kind === "dictionary");
-    const dictionaries = candidates.filter((s) => s.kind === "dictionary");
-    let records = candidates.filter((s) => s.kind === "record");
-    if (dictionaries.length > 0 && records.length > 0) {
-      const fitting = records.filter((r) => keys.every((k) => Object.hasOwn(r.fields, k)));
-      // Both a record and a dictionary could look like this: neither is taken.
-      if (fitting.length > 0 && keys.length > 0) return { ordered: true, described: false, field: () => UNKNOWN };
-      records = [];
-    }
-    if (dictionaries.length > 0) {
+    const alternatives = this.alternatives(shape);
+    const records = alternatives.filter((s) => s.kind === "record");
+    const dictionary = alternatives.some((s) => s.kind === "dictionary");
+    // Both a record and a dictionary could look like this: neither is taken.
+    const either = dictionary && keys.length > 0 && records.some((r) => keys.every((k) => Object.hasOwn(r.fields, k)));
+    if (either || (!dictionary && records.length === 0)) return { ordered: true, described: false, field: () => UNKNOWN };
+    if (dictionary) {
       const values = this.values(shape);
       return { ordered: true, described: true, field: () => values };
     }
-    if (records.length === 0) return { ordered: true, described: false, field: () => UNKNOWN };
-    return { ordered: false, described: true, field: (key) => this.field(shape, records, key) };
+    return { ordered: false, described: true, field: (key) => this.part(shape, `.${key}`, (s) => (s.kind === "record" && Object.hasOwn(s.fields, key) ? s.fields[key] : undefined)) };
   }
 
-  private field(shape: Shape, records: ReadonlyArray<Shape & { kind: "record" }>, key: string): Shape | null {
-    let known = this.fieldShapes.get(shape);
-    if (!known) this.fieldShapes.set(shape, (known = new Map()));
-    let field = known.get(key);
-    if (field === undefined) {
-      const stated = records.filter((r) => Object.hasOwn(r.fields, key)).map((r) => r.fields[key]!);
-      field = stated.length === 0 ? null : stated.length === 1 ? stated[0]! : { kind: "union", members: stated };
-      known.set(key, field);
+  /** What the alternatives that state this part of a shape say of it, together; null when none does. Made once: a shape is known by the object it is. */
+  private part(of: Shape, name: string, state: (alternative: Shape) => Shape | undefined): Shape | null {
+    let known = this.parts.get(of);
+    if (!known) this.parts.set(of, (known = new Map()));
+    let part = known.get(name);
+    if (part === undefined) {
+      const stated = this.alternatives(of).map(state).filter((s) => s !== undefined);
+      part = stated.length > 1 ? { kind: "union", members: stated } : (stated[0] ?? null);
+      known.set(name, part);
     }
-    return field;
-  }
-
-  private readonly unions = new Map<Shape, Map<string, Shape>>();
-  private union(of: Shape, what: string, members: Shape[]): Shape {
-    let known = this.unions.get(of);
-    if (!known) this.unions.set(of, (known = new Map()));
-    let made = known.get(what);
-    if (!made) known.set(what, (made = { kind: "union", members }));
-    return made;
+    return part;
   }
 }
 

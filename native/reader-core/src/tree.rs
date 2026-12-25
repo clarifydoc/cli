@@ -1,7 +1,7 @@
 //! A tree-sitter tree as a reader walks it: kinds by name, children without comments, fields, text and positions.
 
 use crate::grammar::grammar;
-use crate::lookup::LookupMap;
+use lookup::LookupMap;
 use std::cell::RefCell;
 use tree_sitter::{Node, TreeCursor};
 

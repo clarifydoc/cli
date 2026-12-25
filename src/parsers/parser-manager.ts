@@ -143,8 +143,8 @@ function getGrammarPath(key: GrammarKey): string {
   return join(dirname(pkgJsonPath), variant.wasm);
 }
 
-/** Get or create a parser for the given grammar key */
-function getParserForKey(key: GrammarKey): Promise<Parser> {
+/** The one parser of a grammar. Exported for the tests of `parseText`: everything else reads with `parseSource` or `getGrammarParser`. */
+export function getParserForKey(key: GrammarKey): Promise<Parser> {
   let parser = parserCache.get(key);
   if (!parser) {
     parser = getLanguageForKey(key).then((lang) => {
@@ -261,17 +261,14 @@ function getLanguageForKey(key: GrammarKey): Promise<TSLanguage> {
   return lang;
 }
 
-/** Public API: get parser for a language */
-export async function getParser(language: TreeSitterLanguage): Promise<Parser> {
-  return getParserForKey(language);
-}
-
 /**
- * A parser for a grammar registered by key — a regex language's tree-sitter front end (`meta.treeSitter`),
- * whose language stays off the tree-sitter path, so it has no `TreeSitterLanguage` to be asked for by.
+ * What reads a text with a grammar registered by key (null where the parser gives up) — for a regex language's
+ * tree-sitter front end (`meta.treeSitter`), whose language stays off the tree-sitter path, so it has no
+ * `TreeSitterLanguage` to be asked for by. The tree is the WebAssembly one: see `readableTree`.
  */
-export async function getGrammarParser(key: string): Promise<Parser> {
-  return getParserForKey(key);
+export async function getGrammarParser(key: string): Promise<(text: string) => TSTree | null> {
+  const parser = await getParserForKey(key);
+  return (text) => parseText(parser, text);
 }
 
 /** Public API: get language grammar */

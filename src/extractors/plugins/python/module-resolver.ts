@@ -100,8 +100,10 @@ function normalizeJoin(dir: string, rel: string): string {
   return out.join("/");
 }
 
-/** Python files by their file name, per project file set (built on first use). */
-const filesByName = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
+/** Python files by the last two parts of their path, per project file set (built on first use). */
+const filesByEnd = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
+/** `league/models.py` of `src/league/models.py`: `models.py` and `__init__.py` alone name hundreds of files. */
+const endOf = (path: string): string => path.slice(path.lastIndexOf("/", path.lastIndexOf("/") - 1) + 1);
 
 /**
  * A dotted module no ancestor of the importer roots, found under another source root
@@ -111,22 +113,21 @@ const filesByName = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
  */
 function underAnotherRoot(importingFile: string, source: string, specifier: string | undefined, files: ReadonlySet<string>): string | null {
   if (!source.includes(".") || !isDottedName(source)) return null;
-  let byName = filesByName.get(files);
-  if (!byName) {
-    byName = new Map();
+  let byEnd = filesByEnd.get(files);
+  if (!byEnd) {
+    byEnd = new Map();
     for (const f of files) {
       if (!f.endsWith(".py")) continue;
-      const name = f.slice(f.lastIndexOf("/") + 1);
-      (byName.get(name) ?? byName.set(name, []).get(name)!).push(f);
+      const end = endOf(f);
+      (byEnd.get(end) ?? byEnd.set(end, []).get(end)!).push(f);
     }
-    filesByName.set(files, byName);
+    filesByEnd.set(files, byEnd);
   }
   const modulePath = source.replace(/\./g, "/");
   const spelled = specifier ? [`${modulePath}/${specifier}.py`, `${modulePath}/${specifier}/__init__.py`] : [];
   spelled.push(`${modulePath}.py`, `${modulePath}/__init__.py`);
   for (const path of spelled) {
-    const name = path.slice(path.lastIndexOf("/") + 1);
-    const hits = (byName.get(name) ?? []).filter((f) => f !== importingFile && f.endsWith(`/${path}`));
+    const hits = (byEnd.get(endOf(path)) ?? []).filter((f) => f !== importingFile && f.endsWith(`/${path}`));
     if (hits.length === 1) return hits[0]!;
     if (hits.length > 1) return null;
   }

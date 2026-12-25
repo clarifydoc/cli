@@ -5,15 +5,16 @@
 import { mkdir, rename, rm } from "fs/promises";
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname } from "path";
+import { threadId } from "worker_threads";
 
-/** The sibling an output file is written to before it is renamed over its final name. */
+/** The sibling an output file is written to before it is renamed over its final name; two threads that write one file have one each. */
 function partialPathOf(outPath: string): string {
-  return `${outPath}.${process.pid}.partial`;
+  return `${outPath}.${process.pid}-${threadId}.partial`;
 }
 
 /**
- * The one temp-and-rename write every output file goes through: `write` fills `<name>.<pid>.partial` beside
- * the final path (made with its directory when that is not there yet — it exists for every file but the first
+ * The one temp-and-rename write every output file goes through: `write` fills `<name>.<pid>-<thread>.partial`
+ * beside the final path (made with its directory when that is not there yet — it exists for every file but the first
  * in it, so the directory is made only on a miss), and a rename puts it in place. A run killed mid-write, or a
  * writer that throws, leaves the previous file whole; a killed run's leftover is swept by `sweepPartialFiles`.
  */

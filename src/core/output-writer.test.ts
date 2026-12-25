@@ -82,7 +82,7 @@ describe("atomic output writes", () => {
       const notes = join(dir, "notes.partial");
       const noPid = join(dir, "club.json.partial");
       const odd = join(dir, "club.txt.123.partial");
-      const owned = join(dir, "club.json.123.partial");
+      const owned = join(dir, "club.json.123-4.partial");
       for (const f of [notes, noPid, odd, owned]) writeFileSync(f, "x");
       for (const f of [notes, noPid, odd, owned]) utimesSync(f, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
       writeFileSync(stale, "{");

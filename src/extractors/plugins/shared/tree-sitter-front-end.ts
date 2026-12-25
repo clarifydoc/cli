@@ -1,7 +1,6 @@
 import type { ParsedStructure } from "../../../types/language-plugin.js";
 import { getGrammarParser, readableTree, type TSNode } from "../../../parsers/parser-manager.js";
 import { normalizeSource } from "../../../parsers/normalize-source.js";
-import { parseText } from "../../../parsers/parse-text.js";
 
 /**
  * A regex language's tree-sitter front end (`meta.treeSitter`): the registered grammar's parser, loaded once,
@@ -14,14 +13,14 @@ export async function treeSitterReader(
   read: (root: TSNode, text: string) => ParsedStructure,
   respell?: (text: string) => string | null,
 ): Promise<(source: string) => ParsedStructure> {
-  const parser = await getGrammarParser(grammar);
+  const parse = await getGrammarParser(grammar);
   return (source) => {
     let text = normalizeSource(source);
-    let parsed = parseText(parser, text);
+    let parsed = parse(text);
     if (!parsed) throw new Error(`tree-sitter-${grammar} returned no tree`);
     const respelled = parsed.rootNode.hasError ? respell?.(text) : null;
     if (respelled) {
-      const second = parseText(parser, respelled);
+      const second = parse(respelled);
       if (second && !second.rootNode.hasError) {
         parsed.delete();
         parsed = second;

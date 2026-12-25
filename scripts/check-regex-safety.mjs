@@ -32,8 +32,7 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import { Language, Parser } from "web-tree-sitter";
+import { typescriptParser } from "./lib/type-shapes.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The sources and the scripts beside them: code scanning reads both.
@@ -310,10 +309,7 @@ function trailingRun(tree) {
 
 // ── Reading the sources ──
 
-const grammar = createRequire(import.meta.url).resolve("tree-sitter-typescript/tree-sitter-typescript.wasm");
-await Parser.init();
-const parser = new Parser();
-parser.setLanguage(await Language.load(grammar));
+const parser = await typescriptParser();
 
 /** A string literal's value: the escapes a pattern can hold, read as JavaScript reads them. */
 function cook(body) {

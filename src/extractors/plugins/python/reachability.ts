@@ -64,13 +64,10 @@ async function loadPythonReachability(ctx: ReachabilityLoadContext): Promise<Rea
   const moduleFiles = (path: string): string[] =>
     [`${path}.py`, `${path}/__init__.py`].map(normalize).filter((p) => files.has(p));
   /**
-   * `a/b/c` under `root`: its files plus every `__init__.py` on the way down.
-   * null when `root` does not hold package `a` (try the next root); [] when it
-   * does but not the module.
+   * `a/b/c` under `root`, which holds package `a`: its files plus every `__init__.py` on the way down; [] when it does
+   * not hold the module.
    */
-  const loadChain = (root: string, segs: readonly string[], specifiers: readonly string[]): string[] | null => {
-    const top = join2(root, segs[0]!);
-    if (!dirs.has(top) && !files.has(`${top}.py`)) return null;
+  const loadChain = (root: string, segs: readonly string[], specifiers: readonly string[]): string[] => {
     const out: string[] = [];
     for (let i = 1; i < segs.length; i++) {
       const init = join2(root, `${segs.slice(0, i).join("/")}/__init__.py`);
@@ -84,22 +81,32 @@ async function loadPythonReachability(ctx: ReachabilityLoadContext): Promise<Rea
     if (found.length === 0) return [];
     return [...new Set([...out, ...found])];
   };
-  const candidateRoots = (fromFile: string): string[] => {
-    const out: string[] = [];
+  const holds = (root: string, top: string): boolean => {
+    const path = join2(root, top);
+    return dirs.has(path) || files.has(`${path}.py`);
+  };
+  const projectRoots = [...new Set(roots.flatMap((r) => [r, join2(r, "src")]))];
+  /** The project roots that hold a top package, by its name. */
+  const projectRootsOf = new Map<string, string[]>();
+  /** The roots that hold package `top` for an import of `fromFile`: its own folders, nearest first, then the project's. */
+  const rootsHolding = (fromFile: string, top: string): Set<string> => {
+    const out = new Set<string>();
     for (let d = dirOf(fromFile); ; d = dirOf(d)) {
-      out.push(d);
+      if (holds(d, top)) out.add(d);
       if (!d) break;
     }
-    for (const r of roots) out.push(r, join2(r, "src"));
-    return [...new Set(out)];
+    let shared = projectRootsOf.get(top);
+    if (!shared) projectRootsOf.set(top, (shared = projectRoots.filter((r) => holds(r, top))));
+    for (const r of shared) out.add(r);
+    return out;
   };
-  /** An absolute dotted module from the first root that holds its top package. */
+  /** An absolute dotted module from the first root that holds it. */
   const resolveAbsolute = (fromFile: string, dotted: string, specifiers: readonly string[]): string[] => {
     const segs = dotted.split(".");
     if (!segs.every((s) => isName(s))) return [];
-    for (const root of candidateRoots(fromFile)) {
+    for (const root of rootsHolding(fromFile, segs[0]!)) {
       const hit = loadChain(root, segs, specifiers);
-      if (hit && hit.length > 0) return hit;
+      if (hit.length > 0) return hit;
     }
     return [];
   };

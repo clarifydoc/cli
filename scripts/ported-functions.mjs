@@ -21,8 +21,9 @@
  * The hash is over the code's tokens: a comment or the layout does not change it. A function inside another is part of
  * it and has no entry. Exits with 1 when something is stale or gone, with 2 when it could not look.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { filesEndingWith, posixFrom } from "./lib/files.mjs";
 import { CLI_ROOT } from "./lib/type-shapes.mjs";
 import { functionsOf } from "./lib/ts-functions.mjs";
 
@@ -32,14 +33,12 @@ const MEANT = /^[ \t]*(?:\/\/+!?|\/\*+!?|\*)[ \t]*port:/i;
 /** What runs no part of an analysis: the entry points, the MCP server, type declarations and what only tests use. */
 const NOT_ANALYSIS = [/\.test\.ts$/, /\.d\.ts$/, /^src\/(?:cli|index|test-setup|readme-facts)\.ts$/, /^src\/mcp\//];
 
-const posix = (path) => path.split(sep).join("/");
 /** Every file under a folder with this ending, by its path from `root`. */
 function filesUnder(root, dir, ending) {
   const folder = join(root, dir);
   if (!existsSync(folder)) return [];
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(ending))
-    .map((e) => posix(relative(root, join(e.parentPath, e.name))))
+  return filesEndingWith(folder, ending)
+    .map((file) => posixFrom(root, file))
     .filter((path) => !/(?:^|\/)(?:target|node_modules)\//.test(path))
     .sort();
 }

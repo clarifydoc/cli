@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+lookup = { workspace = true }
 # Pinned: src/pattern.rs uses its public but undocumented `backends`. Its `utf16` feature stays off, and src/lib.rs does
 # not compile with it.
 regress = "=0.12.0"
