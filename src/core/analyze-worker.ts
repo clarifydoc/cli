@@ -17,11 +17,30 @@ interface WorkerRequest {
   task: FileTask | LoopShapeTask | OutputWriteTask;
 }
 
+/** No task follows: the worker ends once it has answered the ones it took up. */
+interface EndRequest {
+  end: true;
+}
+
 if (!parentPort) {
   throw new Error("analyze-worker must be run as a worker thread");
 }
 
-parentPort.on("message", (msg: WorkerRequest) => {
+let inHand = 0;
+let ending = false;
+
+/** A closed port leaves this thread nothing to wait for, so it ends and gives its heap and WASM memory back. */
+function endWhenDone(): void {
+  if (ending && inHand === 0) parentPort!.close();
+}
+
+parentPort.on("message", (msg: WorkerRequest | EndRequest) => {
+  if ("end" in msg) {
+    ending = true;
+    endWhenDone();
+    return;
+  }
+  inHand++;
   // The file's deadline runs from here: module and grammar start-up of a
   // fresh worker are not the file's time.
   parentPort!.postMessage({ id: msg.id, begin: true });
@@ -44,5 +63,7 @@ parentPort.on("message", (msg: WorkerRequest) => {
     // A file's output JSON (a task with `deferWrite`) changes hands without a copy.
     const json = result && typeof result === "object" && "json" in result ? (result as { json?: Uint8Array }).json : undefined;
     parentPort!.postMessage({ id: msg.id, result }, json ? [json.buffer as ArrayBuffer] : []);
+    inHand--;
+    endWhenDone();
   })();
 });

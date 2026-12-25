@@ -59,6 +59,7 @@ import {
   ensureSelfIgnored,
   beginOutputRun,
   fileAnalysisPath,
+  outputBatches,
   writeOutputFilesSync,
   type OutputFile,
   type OutputOptions,
@@ -68,7 +69,7 @@ import {
 import { acquireAnalysisLock, readLockOwner, AnalysisLockedError } from "./analysis-lock.js";
 import { buildReportPayload, loadReportSummary } from "./report-payload.js";
 import { analyzeFileOutcome, importRewriteStamp, type FileTask, type FileResult, type SkippedFile } from "./file-analyzer.js";
-import { AnalysisWorkerPool, boundInProcessHeapGrowth, type FailedFile } from "./worker-pool.js";
+import { AnalysisWorkerPool, boundHeapGrowth, type FailedFile } from "./worker-pool.js";
 import { byOrdinal } from "./ordinal.js";
 import { clearTsconfigAliasCache, loadTsconfigAliases } from "../extractors/shared/tsconfig-aliases.js";
 import { shareDirectoryEntries } from "../extractors/shared/dir-listings.js";
@@ -766,18 +767,16 @@ export async function analyze(options: AnalyzeOptions): Promise<AnalyzeResult> {
  *
  * @returns The counts the CLI prints and the lists of changed/removed files
  */
-/** Lifts the in-process heap-growth bound `runPipeline` set (analyses run one at a time, under the lock). */
-let liftInProcessHeapBound: () => void = () => undefined;
-
 async function analyzeProject(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Every walk of this run reads a directory once: the listings are shared until it ends.
   const endSharing = shareDirectoryEntries();
+  // Held to the run's end: a pool holds the bound only while it runs, and the passes after it fill this heap.
+  const liftHeapBound = boundHeapGrowth();
   try {
     return await runPipeline(options);
   } finally {
     endSharing();
-    liftInProcessHeapBound();
-    liftInProcessHeapBound = () => undefined;
+    liftHeapBound();
   }
 }
 
@@ -1090,28 +1089,24 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const heldMb = Number(process.env.CLARIFYDOC_HELD_OUTPUT_MB);
   const HELD_OUTPUT_BYTES = (Number.isFinite(heldMb) && heldMb >= 0 && process.env.CLARIFYDOC_HELD_OUTPUT_MB !== "" ? heldMb : 256) * 1024 * 1024;
   const OUTPUT_WRITERS = 4;
-  const OUTPUT_BATCH = 2000;
   let heldOutput: OutputFile[] = [];
   let heldBytes = 0;
   const outputWrites: Promise<OutputWriteResult["unwritten"]>[] = [];
-  const writeHeldOutput = (workers: AnalysisWorkerPool<FileTask | OutputWriteTask, FileResult | SkippedFile | OutputWriteResult>): void => {
+  type OutputPool = AnalysisWorkerPool<FileTask | OutputWriteTask, FileResult | SkippedFile | OutputWriteResult>;
+  const writeBatch = async (workers: OutputPool, batch: OutputFile[]): Promise<OutputWriteResult["unwritten"]> => {
+    const outcome = await workers.run(
+      { file: { relativePath: `the analysis of ${batch.length} files` }, write: batch },
+      batch.map((f) => f.data.buffer as ArrayBuffer),
+    );
+    if (outcome && "unwritten" in outcome) return outcome.unwritten;
+    const error = outcome && "failed" in outcome ? outcome.failed : "no answer from the worker writing it";
+    return batch.map((f) => ({ key: f.key, error }));
+  };
+  const writeHeldOutput = (workers: OutputPool): void => {
     const files = heldOutput;
     heldOutput = [];
     heldBytes = 0;
-    const size = Math.min(OUTPUT_BATCH, Math.ceil(files.length / OUTPUT_WRITERS));
-    const batches: OutputFile[][] = [];
-    for (let i = 0; i < files.length; i += size) batches.push(files.slice(i, i + size));
-    outputWrites.push(
-      runWithConcurrency(batches, OUTPUT_WRITERS, async (batch) => {
-        const outcome = await workers.run(
-          { file: { relativePath: `the analysis of ${batch.length} files` }, write: batch },
-          batch.map((f) => f.data.buffer as ArrayBuffer),
-        );
-        if (outcome && "unwritten" in outcome) return outcome.unwritten;
-        const error = outcome && "failed" in outcome ? outcome.failed : "no answer from the worker writing it";
-        return batch.map((f) => ({ key: f.key, error }));
-      }).then((parts) => parts.flat()),
-    );
+    for (const batch of outputBatches(files, OUTPUT_WRITERS)) outputWrites.push(writeBatch(workers, batch));
   };
 
   // File-based routes are read relative to the file's own sub-project, under
@@ -1129,8 +1124,6 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
 
   progress.status("Reading cached results and analyzing changed files...");
   let results: (FileResult | null)[];
-  // No pool: this heap does the whole file stage, so its growth is bounded like a worker's, to the run's end.
-  if (!pool) liftInProcessHeapBound = boundInProcessHeapGrowth();
   try {
     results = await runWithConcurrency(
       files,
@@ -1247,12 +1240,13 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     throw err;
   }
   // The sources are read: the workers write the files' JSON while the passes
-  // below run, and end when they have.
+  // below run. Each ends itself when it has: linking blocks this thread, and
+  // a worker that waited for it would hold its memory until linking ends.
   if (pool) {
-    pool.relax();
     // Writing the held output needs a few workers, not the whole pool's heaps and grammars.
     pool.shrinkTo(OUTPUT_WRITERS);
     if (heldOutput.length > 0) writeHeldOutput(pool);
+    pool.finish();
   }
   const outputWritten = Promise.all(outputWrites)
     .then((parts) => parts.flat())

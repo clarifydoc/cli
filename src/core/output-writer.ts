@@ -217,6 +217,17 @@ export interface OutputWriteResult {
   unwritten: Array<{ key: string; error: string }>;
 }
 
+/** The most files one batch holds: a pool's per-file deadline, and a writer that dies, take the whole batch. */
+const OUTPUT_BATCH = 2000;
+
+/** The files split for `writers` threads: one batch each, or more when a share would pass `OUTPUT_BATCH`. */
+export function outputBatches(files: readonly OutputFile[], writers: number): OutputFile[][] {
+  const size = Math.min(OUTPUT_BATCH, Math.ceil(files.length / writers));
+  const batches: OutputFile[][] = [];
+  for (let i = 0; i < files.length; i += size) batches.push(files.slice(i, i + size));
+  return batches;
+}
+
 /**
  * Write a batch of output files one after the other, on the calling thread,
  * making a directory when it is not there yet. This is what a worker thread

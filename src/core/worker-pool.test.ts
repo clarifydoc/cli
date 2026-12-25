@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { pathToFileURL } from "url";
-import { AnalysisWorkerPool, boundInProcessHeapGrowth } from "./worker-pool.js";
+import v8 from "v8";
+import { AnalysisWorkerPool, boundHeapGrowth } from "./worker-pool.js";
 import type { FileTask } from "./file-analyzer.js";
 
 /**
@@ -18,15 +19,23 @@ let brokenUrl: URL;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "clarifydoc-pool-"));
   const script = join(dir, "worker.mjs");
-  // Behaves by file name: answers, exits, throws outside the task, or spins.
+  // Behaves by file name: answers, exits, throws outside the task, or spins; told to end, it closes its port.
+  // `marks` names a file it leaves behind when its thread ends; `beat` counts up for as long as the thread lives,
+  // which then outlives its port.
   writeFileSync(
     script,
     `import { parentPort } from "worker_threads";
-parentPort.on("message", ({ id, task }) => {
+import { writeFileSync } from "fs";
+parentPort.on("message", ({ id, task, end }) => {
+  if (end) return parentPort.close();
   parentPort.postMessage({ id, begin: true });
   const name = task.file.relativePath;
+  if (task.marks) process.on("exit", () => writeFileSync(task.marks, name));
+  if (task.beat) setInterval(() => Atomics.add(task.beat, 0, 1), 1);
   if (name.startsWith("exit")) process.exit(3);
+  if (name.startsWith("late")) setTimeout(() => parentPort.postMessage({ id, result: { analysis: { filePath: name } } }), 200);
   if (name.startsWith("throw")) setTimeout(() => { throw new Error("gearbox seized"); });
+  else if (name.startsWith("late")) return;
   else if (name.startsWith("spin")) for (;;) {}
   else if (task.write) parentPort.postMessage({ id, result: { received: task.write.map((f) => f.data.byteLength) } });
   else parentPort.postMessage({ id, result: { analysis: { filePath: name } } });
@@ -90,6 +99,28 @@ describe("AnalysisWorkerPool", () => {
     }
   });
 
+  it("takes an answer that came in while this thread was blocked past the deadline", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const pool = AnalysisWorkerPool.create(1, vi.fn(async () => null), { workerUrl, deadlineMs: 600 })!;
+    try {
+      await pool.run(task("warm-up.c"));
+      const late = pool.run(task("late-lap.c"));
+      // Long enough for the worker's `begin` to start the deadline, not for its answer.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Past the poll phase, as after a file read: the event loop's next turn starts with the timers.
+      await new Promise((resolve) => setImmediate(resolve));
+      const until = Date.now() + 1200;
+      while (Date.now() < until);
+      expect(await late).toEqual({ analysis: { filePath: "late-lap.c" } });
+      // The deadline that ran out finds its task answered: the worker lives on and takes the next one.
+      expect(await pool.run(task("next-lap.c"))).toEqual({ analysis: { filePath: "next-lap.c" } });
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+      await pool.destroy();
+    }
+  });
+
   it("runs files in-process when no worker can start", async () => {
     const fallback = vi.fn(async (t: FileTask) => ({ analysis: { filePath: `main:${t.file.relativePath}` } }) as never);
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -110,16 +141,97 @@ describe("AnalysisWorkerPool", () => {
     expect(done.map((d) => (d as unknown as { analysis: { filePath: string } }).analysis.filePath)).toEqual(["a.ts", "b.ts", "c.ts"]);
     await pool.destroy();
   });
+
+  it("finishes on workers that end themselves while this thread is blocked, queued tasks included", async () => {
+    const fallback = vi.fn(async () => null);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const pool = AnalysisWorkerPool.create(2, fallback, { workerUrl, deadlineMs: 0 })!;
+    try {
+      const names = ["club.ts", "match.ts", "player.ts", "referee.ts", "league.ts"];
+      const marks = names.map((n) => join(dir, `ended-${n}`));
+      let answered = 0;
+      const results = names.map((n, i) => pool.run({ ...task(n), marks: marks[i] } as unknown as FileTask).finally(() => answered++));
+      pool.finish();
+      // No turn of the event loop from here on: nothing can be sent, received or terminated by this thread.
+      const until = Date.now() + 10_000;
+      while (!marks.every((m) => existsSync(m)) && Date.now() < until);
+      expect(marks.map((m) => existsSync(m))).toEqual(names.map(() => true));
+      expect(answered).toBe(0);
+      expect(await Promise.all(results)).toEqual(names.map((n) => ({ analysis: { filePath: n } })));
+      await pool.destroy();
+      expect(errors).not.toHaveBeenCalled();
+      expect(fallback).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+      await pool.destroy();
+    }
+  });
+
+  it("reports everything a worker that dies after `finish` still had in hand, and starts no other", async () => {
+    const fallback = vi.fn(async () => null);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    let started = 0;
+    const count = (): void => void started++;
+    process.on("worker", count);
+    const pool = AnalysisWorkerPool.create(1, fallback, { workerUrl, deadlineMs: 0 })!;
+    try {
+      const results = ["bay.c", "exit-garage.c", "lane.c"].map((n) => pool.run(task(n)));
+      pool.finish();
+      // The pool takes no more work, also while its workers still have some: a late task runs in this process.
+      const tooLate = pool.run(task("mechanic.c"));
+      expect(fallback).toHaveBeenCalledTimes(1);
+      expect(await tooLate).toBeNull();
+      const died = { failed: "worker exited with code 3" };
+      expect(await Promise.all(results)).toEqual([{ analysis: { filePath: "bay.c" } }, died, died]);
+      expect(errors.mock.calls.map((c) => String(c[0]).trim())).toEqual([
+        "Analysis worker died on exit-garage.c (worker exited with code 3); file skipped",
+        "Analysis worker died on lane.c (worker exited with code 3); file skipped",
+      ]);
+      expect(fallback).toHaveBeenCalledTimes(1);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(started).toBe(1);
+    } finally {
+      process.off("worker", count);
+      errors.mockRestore();
+      await pool.destroy();
+    }
+  });
+
+  it("stops a worker that was told to end and lives on", async () => {
+    const pool = AnalysisWorkerPool.create(1, vi.fn(async () => null), { workerUrl, deadlineMs: 0 })!;
+    const beat = new Int32Array(new SharedArrayBuffer(4));
+    const result = pool.run({ ...task("warm-up.c"), beat } as unknown as FileTask);
+    pool.finish();
+    expect(await result).toEqual({ analysis: { filePath: "warm-up.c" } });
+    const answered = Atomics.load(beat, 0);
+    await vi.waitFor(() => expect(Atomics.load(beat, 0)).toBeGreaterThan(answered));
+    await pool.destroy();
+    const stopped = Atomics.load(beat, 0);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(Atomics.load(beat, 0)).toBe(stopped);
+  });
 });
 
-describe("boundInProcessHeapGrowth", () => {
-  it("is held until lifted, and a second request while held changes nothing", () => {
-    const lift = boundInProcessHeapGrowth();
-    const again = boundInProcessHeapGrowth();
-    expect(() => again()).not.toThrow();
-    expect(() => lift()).not.toThrow();
-    // Held again after the first was lifted.
-    const next = boundInProcessHeapGrowth();
-    next();
+describe("boundHeapGrowth", () => {
+  it("holds from the first holder to the last, whatever order they let go in", async () => {
+    const flags = vi.spyOn(v8, "setFlagsFromString").mockImplementation(() => {});
+    const set = (): string[] => flags.mock.calls.map(([flag]) => flag.replace("--heap-growing-percent=", ""));
+    try {
+      // Two analyses that overlap in one process, the first with a pool.
+      const first = boundHeapGrowth();
+      const pool = AnalysisWorkerPool.create(1, vi.fn(async () => null), { workerUrl, deadlineMs: 0 })!;
+      const second = boundHeapGrowth();
+      first();
+      await pool.destroy();
+      await pool.destroy();
+      first();
+      expect(set()).toEqual(["50"]);
+      second();
+      expect(set()).toEqual(["50", "0"]);
+      boundHeapGrowth()();
+      expect(set()).toEqual(["50", "0", "50", "0"]);
+    } finally {
+      flags.mockRestore();
+    }
   });
 });

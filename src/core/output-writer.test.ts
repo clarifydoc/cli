@@ -3,7 +3,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { atomicWrite } from "./atomic-write.js";
-import { beginOutputRun, sweepPartialFiles, writeOutputFile, writeOutputFilesSync, writeTextFile } from "./output-writer.js";
+import { beginOutputRun, outputBatches, sweepPartialFiles, writeOutputFile, writeOutputFilesSync, writeTextFile, type OutputFile } from "./output-writer.js";
 
 describe("writeTextFile", () => {
   it("writes the bytes writeFile would, with a surrogate pair on a slice boundary", async () => {
@@ -20,6 +20,22 @@ describe("writeTextFile", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("outputBatches", () => {
+  const files = (n: number): OutputFile[] => Array.from({ length: n }, (_, i) => ({ key: `club${i}.ts`, path: `/stadium/club${i}.json`, data: new Uint8Array() }));
+
+  it("gives each writer one share", () => {
+    expect(outputBatches(files(10), 4).map((b) => b.length)).toEqual([3, 3, 3, 1]);
+    expect(outputBatches(files(2), 4).map((b) => b.length)).toEqual([1, 1]);
+    expect(outputBatches([], 4)).toEqual([]);
+  });
+
+  it("splits a share further before one deadline would have to cover too many files", () => {
+    const batches = outputBatches(files(9000), 4);
+    expect(batches.map((b) => b.length)).toEqual([2000, 2000, 2000, 2000, 1000]);
+    expect(batches.flat().map((f) => f.key)).toEqual(files(9000).map((f) => f.key));
   });
 });
 
