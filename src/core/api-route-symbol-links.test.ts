@@ -376,6 +376,14 @@ describe("synthesizeQueueSymbolLinks", () => {
     expect(out[0]!.callName).toBe("MQ car-sold");
   });
 
+  it("keeps the place of each further publish on the one link", () => {
+    const [out] = synthesizeQueueSymbolLinks([
+      row({ file: "Pub.cs", symbol: "Pub.Send", access: "queue-publish", datastore: "a", sites: [{ name: "x", line: 3 }, { name: "x", line: 9 }] }),
+      row({ file: "Con.cs", symbol: "Con.Start", access: "queue-consume", datastore: "a" }),
+    ]);
+    expect(out).toMatchObject({ sourceLine: 3, alsoAt: [{ line: 9, confidence: "INFERRED" }] });
+  });
+
   it("creates no edge across DIFFERENT destinations or for plain DB rows", () => {
     const out = synthesizeQueueSymbolLinks([
       row({ file: "Pub.cs", symbol: "Pub.Send", access: "queue-publish", datastore: "a" }),

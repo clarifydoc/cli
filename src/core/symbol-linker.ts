@@ -70,7 +70,7 @@ import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { lambdaTargets } from "./lambda-targets.js";
 import { argFit, BRACED_LIST, declaredOfCast, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesDiffer, functionAritiesMatch, isTemporaryKind, isTypeArgumentKind, isValueKey, isValueKind, NUMERIC_KIND, passingOf, pointerParts, possibleOverloads, rankingOf, type Passing, type Ranking, type TypeHierarchy, type ValueForm } from "./overload-args.js";
 import { aliasedThrough, bindingRank, bindsBetter, settleValue, type BoundValue } from "./value-binding.js";
-import { markOverloadLink, markTwinCaller, normalizedCallName, symbolLinkKey } from "./symbol-dedup.js";
+import { foldInto, markOverloadLink, markTwinCaller, normalizedCallName, sameOverload, symbolLinkKey } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type AliasDef, type TypeAliasIndex } from "./type-aliases.js";
@@ -1108,9 +1108,12 @@ export function buildSymbolLinks(
   }
   /** Per row, the lines and columns of the calls it stands for, where the overload pass read the row's call. */
   const callsOfRow = new Map<number, Array<{ line: number; column: number }>>();
+  /** The rows another overload's settled row stands for, and the first of those rows per call key. */
+  const repeats: Array<{ link: SymbolLink; callKey: string }> = [];
+  const settledRow = new Map<string, number>();
   for (const { link, pinned, callKey, held } of rows) {
     const twin = held?.row === "own" ? held.id : "";
-    if (held?.row === "repeat" && ownRows.has(callKey)) continue;
+    if (held?.row === "repeat" && ownRows.has(callKey)) { repeats.push({ link, callKey }); continue; }
     if (held?.row === "guess" && ownRows.has(`${callKey}^${held.id}`)) continue;
     if (pinned && !link.overload) markOverloadLink(link);
     const key = `${callKey}${twin && `^${twin}`}`;
@@ -1122,6 +1125,7 @@ export function buildSymbolLinks(
     }
     if (existingIdx === undefined) {
       seen.set(key, deduped.length);
+      if (held?.row === "own" && !settledRow.has(callKey)) settledRow.set(callKey, deduped.length);
       deduped.push(link);
       // The analyzer dedupes again after later passes: the links carry their twin caller to those keys.
       const caller = twin + countTwinOf(link.sourceFile, link.sourceSymbol, link.sourceLine);
@@ -1143,9 +1147,12 @@ export function buildSymbolLinks(
         const keptTwin = (kept === link ? twin : callerTwin(kept) || twin) + countTwinOf(kept.sourceFile, kept.sourceSymbol, kept.sourceLine);
         if (keptTwin) markTwinCaller(kept, keptTwin);
       }
+      if (held) for (const folded of [existing, link]) foldInto(kept, folded);
+      if (!sameOverload(existing, link)) delete kept.chosen;
       deduped[existingIdx] = kept;
     }
   }
+  for (const { link, callKey } of repeats) foldInto(deduped[settledRow.get(callKey)!]!, link);
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
   return deduped;
@@ -2340,15 +2347,16 @@ function typeParametersOf(fn: FunctionInfo, owner: ClassInfo | undefined, ranked
   return names.length > 0 ? new Set(names) : undefined;
 }
 
+/** The element of the array a language types a variadic parameter as (`String[]`, Scala `String*`). */
+const variadicElement = (type: string): string => plainParamType(type).replace(/(?:\[\]|\*|\.\.\.)$/, "");
+
 /**
  * The key of a variadic parameter's element type (`Object... args` → `object`) and of the array it is typed as (`String[]`);
  * the element null for a type parameter the overload's class or method binds.
  */
 function variadicTail(o: { params: readonly ParamInfo[]; typeParameters?: ReadonlySet<string> }, typeKey: (t: string) => string): { tail: string | null; tailArray?: string } {
   const type = o.params.find((p) => p.variadic)?.type;
-  const written = type ? plainParamType(type) : "";
-  // The element of the array a language types the parameter as (`String[]`, Scala `String*`).
-  const element = written.replace(/(?:\[\]|\*|\.\.\.)$/, "");
+  const element = type ? variadicElement(type) : "";
   return element && !o.typeParameters?.has(element) ? { tail: typeKey(element), tailArray: typeKey(`${element}[]`) } : { tail: null };
 }
 
@@ -3827,7 +3835,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A closure argument fits a project interface of one method, never a project class that is no function type (the caller's language says so).
       const closureTyped = !!callsOf(site.file)?.closureFitsFunctionalTypes && kinds.some((k) => k.startsWith("->"));
       const closureParameter = (key: string | null, kind: string | undefined, o: Overload, params: readonly ParamInfo[], a: number): string | null => {
-        if (!closureTyped || !key || !kind?.startsWith("->")) return key;
+        if (!key || !kind?.startsWith("->")) return key;
+        if (!closureTyped) {
+          const type = params[a]?.type;
+          return type && refusesClosure(o, kind, type, true) ? NOT_A_LAMBDA_TARGET : key;
+        }
         if (callsOf(site.file)?.closureFitsFunctionalTypes === "functions") {
           // Without labels to line them up, an argument after a parameter left to its default stands at another's position.
           if (params === o.params && params.length > n) return "->";
@@ -3837,6 +3849,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         }
         const target = (lambdaTarget ??= lambdaTargets(analyses))(key);
         return target === true ? "->" : target === false ? NOT_A_LAMBDA_TARGET : key;
+      };
+      /** The tail as no closure takes it, where one of its arguments is a closure the language refuses the element's type. */
+      const closuresInTail = (o: Overload, tail: { tail: string | null; tailArray?: string }): { tail: string | null; tailArray?: string } => {
+        const at = o.params.findIndex((p) => p.variadic);
+        const refused = kinds.slice(at).some((kind) => kind.startsWith("->") && refusesClosure(o, kind, variadicElement(o.params[at]!.type!), true));
+        return refused ? { tail: NOT_A_LAMBDA_TARGET, tailArray: NOT_A_LAMBDA_TARGET } : tail;
       };
       // A temporary the call makes (`std::string(x)`), or a named value it gives away (`std::move(kit)`).
       const isTemporary = (a: number): boolean => {
@@ -3888,7 +3906,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           // A variadic parameter is where the untyped arguments begin; a function-level `...` begins past them all.
           ...(variadic && !o.params.some((p) => p.variadic) ? { restFrom: o.params.length } : {}),
           // A typed variadic parameter's element type, which the arguments in the tail are scored against (a type parameter: unknown).
-          ...(variadic && o.params.some((p) => p.variadic && p.type) && !o.ranked ? variadicTail(o, typeKey) : {}),
+          ...(variadic && o.params.some((p) => p.variadic && p.type) && !o.ranked ? closuresInTail(o, variadicTail(o, typeKey)) : {}),
         };
       });
       const types = typesWithLanguageHooks(fits[0]!.file);
@@ -4022,7 +4040,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const spanOwnerIndexes = new Map<string, OwnerIndex>();
   const settle = (link: SymbolLink, choice: Choice): choice is { line: number } => {
     if (choice && "tie" in choice) link.overloadsFit = choice.tie;
-    return !!choice && "line" in choice;
+    if (!choice || !("line" in choice)) return false;
+    link.chosen = true;
+    return true;
   };
   /** The links `climbToSupertype` moved: a link climbs once, then the supertype's own overloads choose. */
   const climbed = new Set<SymbolLink>();
@@ -4039,6 +4059,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const leaveTied = (link: SymbolLink, count: number, tied: readonly Overload[]): void => {
     link.overloadsFit = count;
     link.confidence = "AMBIGUOUS";
+    delete link.chosen;
     if (ties) tiedOn.set(link, tied);
   };
   /** An overload's parameters as the overload pass keys them (`Club, int`): what an implementation's overload shares with the interface's. */
@@ -4155,6 +4176,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!hit || !ctx) return false;
     const owner = link.targetSymbol.slice(0, link.targetSymbol.lastIndexOf("."));
     climbed.add(link);
+    delete link.chosen;
     // The class's own part in another file (an extension) is no supertype: the link keeps its strategy, as `partElsewhere` does.
     // A supertype may carry the class's own name (`Club.Builder extends Coach.Builder`), so the name alone says nothing.
     const ownPart = hit.symbol.slice(0, hit.symbol.lastIndexOf(".")) === owner
@@ -4641,6 +4663,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const visit = (link: SymbolLink): void => {
     if (link.declared) {
       if (overloads.has(`${link.targetFile}\u0000${link.targetSymbol}`)) touched.add(link);
+      link.chosen = true;
       return;
     }
     // A link onto one scope's function (`scopeBound`) keeps its line: the scope chose it, no overload's pick moves it.
@@ -4662,6 +4685,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // A bare call the nesting answered for certain (`nestedDefinition`): the namesakes of other scopes tie with nothing.
     if (exact && link.strategy === "direct" && link.confidence === "EXTRACTED" && link.sourceFile === link.targetFile && link.callName === link.targetSymbol) {
       if (list) touched.add(link);
+      link.chosen = true;
       return;
     }
     // A call through an owner path (`Right.Builder.build`) onto one of two nested namesakes of one file: only the
@@ -4770,6 +4794,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         restAmong(link, scoped, seen);
       }
     }
+    // One left of them: the call's place, its receiver or its scope chose it before any argument is read.
+    if (list?.length === 1 && touched.has(link)) link.chosen = true;
     const only = list ? undefined : loneConstructors.get(`${link.targetFile}\u0000${link.targetSymbol}`);
     if (only) {
       const sites = sitesAt(link.sourceFile, link.sourceLine, link.callName);
@@ -4815,6 +4841,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         // One left: the link names that line, and keeps it apart from a call of the caller onto another namesake.
         if (narrowed.length === 1) {
           if (!scoped) link.targetLine = narrowed[0]!.line;
+          link.chosen = true;
           touched.add(link);
         }
         if (list.length < 2) return;
@@ -4823,6 +4850,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // A lone definition kept only for its span (`within`) groups nothing for a call through a path (`gate.close`).
       if (!local && list.length < 2 && !list[0]!.strict && list[0]!.within) return;
       if (!scoped && list[0]!.labelled && chosenElsewhere(link, list, ctorOfCalled)) {
+        link.chosen = true;
         touched.add(link);
         return;
       }
@@ -4841,6 +4869,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           const implemented = link.strategy === "interface-redirect" ? implementationOf(list, supertypeTaking(link, counts as number[]), counts as number[]) : undefined;
           if (implemented) {
             if (!scoped) link.targetLine = implemented.line;
+            link.chosen = true;
             touched.add(link);
             return;
           }
@@ -4948,8 +4977,10 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           const inPart = part === undefined ? [] : rests.filter((l) => list!.some((o) => o.line === l && o.defined?.file === part));
           link.targetLine = Math.min(...(inPart.length > 0 ? inPart : preferring(rests, (l) => !list!.some((o) => o.line === l && o.defined))));
         }
-        if (lines.length === 1) delete link.overloadsFit;
-        else {
+        if (lines.length === 1) {
+          delete link.overloadsFit;
+          link.chosen = true;
+        } else {
           leaveTied(link, lines.length, list.filter((o) => lines.includes(o.line)));
           if (!scoped && link.strategy === "interface-redirect") tiedRedirects.set(link, lines);
         }
@@ -11420,7 +11451,7 @@ function heldCallLinks(links: readonly SymbolLink[], ctx: LinkContext) {
         const l = reached.find((x) => x.targetFile === target.file && x.targetLine === target.line) ?? reached[0];
         if (!l) continue;
         const tied = l.overloadsFit !== undefined || reached.some((x) => x.targetFile !== l.targetFile || x.targetLine !== l.targetLine);
-        out.set(`${l.targetFile}\0${l.targetLine}\0${l.targetColumn ?? ""}\0${tied}`, { file: l.targetFile, symbol: target.symbol, line: l.targetLine, column: l.targetColumn, ...(overloaded.has(l) ? { overload: true as const } : {}), ...(tied ? { tied: true as const } : {}) });
+        out.set(`${l.targetFile}\0${l.targetLine}\0${l.targetColumn ?? ""}\0${tied}`, { file: l.targetFile, symbol: target.symbol, line: l.targetLine, column: l.targetColumn, ...(overloaded.has(l) ? { overload: true as const } : {}), ...(l.chosen && !tied ? { chosen: true as const } : {}), ...(tied ? { tied: true as const } : {}) });
       }
       return known ? [...out.values()] : undefined;
     },
@@ -25294,11 +25325,12 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
  * A requirement onto a body answering it. Navigational only: an interface does not depend on its implementors, so the link is
  * kept for the trace view and left out of the dependency and cycle graph.
  */
-function fanoutLink(from: { file: string; symbol: string; line: number; name: string }, to: { file: string; symbol: string; line: number }): SymbolLink {
+function fanoutLink(from: { file: string; symbol: string; line: number; name: string }, to: { file: string; symbol: string; line: number; chosen?: true }): SymbolLink {
   return {
     sourceFile: from.file, sourceSymbol: from.symbol, sourceLine: from.line, callName: from.name,
     targetFile: to.file, targetSymbol: plainSymbol(to.symbol), targetLine: to.line,
     confidence: "INFERRED", strategy: "interface-fanout", relation: "implements", navigational: true,
+    ...(to.chosen ? { chosen: true as const } : {}),
   };
 }
 
@@ -25431,7 +25463,7 @@ function linkInstanceMembers(links: SymbolLink[], { loneBody, members }: Anonymo
     Object.assign(l, {
       targetFile: body.file, targetSymbol: body.symbol, targetLine: body.member.line,
       confidence: l.confidence === "AMBIGUOUS" ? "AMBIGUOUS" : "INFERRED",
-      strategy: "interface-redirect", relation: relationForStrategy("interface-redirect"), declared: true,
+      strategy: "interface-redirect", relation: relationForStrategy("interface-redirect"), declared: true, chosen: true,
     });
     // The trait's method and the member may spell one name in one file: their lines tell the two rows apart.
     overloaded.add(l).add(reference);
@@ -25450,7 +25482,7 @@ function fanoutOverloads(
   ifaceFn: FunctionInfo | undefined,
   ifaceCls: ClassInfo | undefined,
   ifaceFile: string,
-): Array<{ file: string; symbol: string; line: number }> {
+): Array<{ file: string; symbol: string; line: number; chosen?: true }> {
   const beside = ifaceFn && overloadsBeside(ctx, target);
   if (!ifaceFn || !beside) return [target];
   const { cls, name, candidates } = beside;
@@ -25462,7 +25494,7 @@ function fanoutOverloads(
   if (calls?.noOverloads) {
     // A target outside these declarations is another class of the name (two of one file).
     const body = candidates.some((m) => m.line === target.line) ? bodyAnswering(ifaceFn, candidates) : undefined;
-    return [body ? { ...target, line: body.line } : target];
+    return [body ? { ...target, line: body.line, chosen: true } : target];
   }
   const placeholders = ifaceCls ? classTypeParameters(ifaceCls) : [];
   // Read only for a method that writes a type parameter of its interface as a parameter.
@@ -25477,7 +25509,7 @@ function fanoutOverloads(
       elsewhere: otherParts(ctx, cls, target.file).flatMap((c) => c.methods.filter((m) => m.name === name)),
     } : {}),
   });
-  return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
+  return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line, chosen: true }));
 }
 
 /** The class part declaring `target`, and every method of its name the class declares in that file; null where no class is read there. */
@@ -25738,13 +25770,13 @@ function explicitImplementations(
   classFile: string,
   iface: string,
   method: string,
-): Array<{ file: string; symbol: string; line: number }> {
+): Array<{ file: string; symbol: string; line: number; chosen: true }> {
   const cls = ctx.classAt.get(memberKey(classFile, className));
   const bare = plainSymbol(bareSupertypeName(iface));
   // C# `void IScout.Report()` / Rust `impl Named for Club { fn name }` (also `impl Scout<Pitch> for Club`, compared bare) — the member that answers a call through the trait.
   return (cls?.methods ?? [])
     .filter((f) => f.name === method && (f.explicitInterface === bare || (f.traitImpl !== undefined && bareSupertypeName(f.traitImpl) === bare)))
-    .map((m) => ({ file: classFile, symbol: `${className}.${method}`, line: m.line }));
+    .map((m) => ({ file: classFile, symbol: `${className}.${method}`, line: m.line, chosen: true }));
 }
 
 /**

@@ -5690,6 +5690,20 @@ export type SymbolLinkRelation =
   /** A decorator, annotation or attribute applied to a class, method or function, from the decorated one to the definition it names. */
   | "decorates";
 
+/** A function a caller must hand to `owner` before what `owner` calls through its parameter is that function (`SymbolLink.handed`). */
+export interface HandedNeed {
+  id: number;
+  /** The function whose parameter it arrives in: the calling one, or a function around it. */
+  owner: { file: string; symbol: string; line: number };
+  /**
+   * What the calls of `owner` hand it, by place (`handedSite`): the function itself, something else, or a parameter of the
+   * caller, which then has a need of its own. A call that is not listed says nothing.
+   */
+  sites: Map<string, "hands" | "other" | HandedNeed>;
+  /** No call of `owner` is known to hand it, and one of them hands something nobody can say: that `owner` runs it is a guess. */
+  unknown?: true;
+}
+
 export interface SymbolLink {
   sourceFile: string;
   sourceSymbol: string;
@@ -5777,6 +5791,12 @@ export interface SymbolLink {
   /** The plugin's reading of the scopes chose the target (`CallInfo.declaredAt`): no overload pick moves the link. In-memory only, deleted with the columns. */
   declared?: true;
   /**
+   * The target is the one overload the call can reach: its arguments, its scope or the interface method it answers ruled the
+   * others out. Without it `targetLine` is only where the link rests (a route naming an action, a call read without its
+   * arguments), and every declaration of the name may run. In-memory only: dropped once the reach ran.
+   */
+  chosen?: true;
+  /**
    * When the target is a method of a generic class: what the caller closes the
    * class's type parameters over, in order (`_clubs.All()` on an
    * `IRepository<Club>` reaching `Repository<TModel>.All` → `["Club"]`; null
@@ -5785,6 +5805,18 @@ export interface SymbolLink {
    * In-memory only: dropped once the reach ran.
    */
   typeArgs?: Array<string | null>;
+  /**
+   * With `strategy: "value-flow"`: the source calls the target through a parameter, so it runs it only for the callers
+   * that hand it over. Read by the walks from an effect back to its callers (`core/handed-calls.ts`). In-memory only:
+   * dropped once the reach ran.
+   */
+  handed?: HandedNeed;
+  /**
+   * The other calls this link stands for: rows of the same caller, callee and call name folded into it. The caller may be
+   * several declarations of one name, so a walk that tells them apart (`core/declaration-nodes.ts`) reads which of them
+   * makes the call too. In-memory only: dropped once the reach ran.
+   */
+  alsoAt?: Array<{ line: number; column?: number; confidence: SymbolLink["confidence"] }>;
   /**
    * A dispatch back to the instance that bound it: a child component's emit,
    * callback-prop call or dialog close reaching the handler a parent bound on

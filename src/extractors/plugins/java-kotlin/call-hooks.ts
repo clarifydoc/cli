@@ -211,6 +211,8 @@ export const javaCallHooks: CallExtractionHooks = {
   strictArity: true,
   noTypeAliases: true,
   callNodeTypes: new Set(["method_invocation", "object_creation_expression", "explicit_constructor_invocation"]),
+  // `load(squad)` beside a local `load` calls the method: a functional value is only ever run through its own method.
+  methodOnlyCallTypes: ["method_invocation"],
   nestedScopeTypes: JAVA_NESTED_SCOPE_TYPES,
   // A lambda passed as an argument (`orders.forEach(o -> repo.save(o))`,
   // `stream().map(x -> mapper.toDto(x))`) runs on behalf of the method that

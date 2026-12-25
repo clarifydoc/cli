@@ -95,6 +95,7 @@ import { buildSymbolLinks, type AttributeWriteSite, type LinkerAnswers } from ".
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
+import { declarationNodes } from "./declaration-nodes.js";
 import { addTransitiveThrows, joinMemberEffects } from "./member-effects.js";
 import { joinAttributeWrites } from "./attribute-writes.js";
 import { applyHttpClientBases } from "./http-client-bases.js";
@@ -2022,21 +2023,16 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   const rowLines: RowLines = new WeakMap();
   const effectFiles = (f: string): boolean => !isUnauthored(f) && !isTestFile(f, effectLanguages.get(f));
   const memberEffects = joinMemberEffects(allAnalyses, effectFiles, rowLines);
+  const declarations = declarationNodes(allAnalyses);
   if (memberEffects.thrownTypes.length > 0) {
-    // The functions a transitive throw may be listed on: those of the files the direct rows come from, as they name them, each with the
-    // parameters of every overload.
-    const effectFunctions = new Map<string, Array<FunctionInfo["params"]>>();
-    const addFunction = (key: string, params: FunctionInfo["params"]): void => {
-      const overloads = effectFunctions.get(key);
-      if (overloads) overloads.push(params);
-      else effectFunctions.set(key, [params]);
-    };
+    // The functions a transitive throw may be listed on: those of the files the direct rows come from, as they name them.
+    const effectFunctions = new Set<string>();
     for (const a of allAnalyses) {
       if (!effectFiles(a.filePath)) continue;
-      for (const fn of a.functions) addFunction(`${a.filePath}\0${fn.name}`, fn.params);
-      for (const cls of a.classes) for (const m of cls.methods) addFunction(`${a.filePath}\0${cls.name}.${m.name}`, m.params);
+      for (const fn of a.functions) effectFunctions.add(`${a.filePath}\0${fn.name}`);
+      for (const cls of a.classes) for (const m of cls.methods) effectFunctions.add(`${a.filePath}\0${cls.name}.${m.name}`);
     }
-    memberEffects.thrownTypes = addTransitiveThrows(memberEffects.thrownTypes, symbolLinks, (file, symbol) => effectFunctions.get(`${file}\0${symbol}`));
+    memberEffects.thrownTypes = addTransitiveThrows(memberEffects.thrownTypes, symbolLinks, (file, symbol) => effectFunctions.has(`${file}\0${symbol}`), declarations);
   }
 
   // Non-code files the code opens by a literal path.
@@ -2545,6 +2541,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     const reached = computeSymbolReachWithWitness({
       symbolLinks: reachLinks,
       symbolDataAccess,
+      declarations,
       apiCallAccess: attributeApiCallsToSymbols(allAnalyses, allApiCalls),
       dbAccessByLine,
       ...(genericDataAccess.length > 0 ? {
@@ -2562,8 +2559,8 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     }
   }
 
-  // The generic bindings were for the reach alone (`SymbolLink.typeArgs`).
-  for (const l of symbolLinks) delete l.typeArgs;
+  // The generic bindings and who hands a function over were for the reach alone (`SymbolLink.typeArgs`, `handed`).
+  for (const l of symbolLinks) { delete l.typeArgs; delete l.handed; delete l.alsoAt; delete l.chosen; }
 
   // ORM/DB migrations across known ecosystems (path-convention based).
   const migrations = detectMigrations(allAnalyses.map((a) => a.filePath));

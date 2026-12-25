@@ -240,3 +240,16 @@ describe("value-flow (js): a member function's own parameter shadows a module fu
     expect(await reached(["function Club() { this.run = function (other) { return apply(score, other); }; }"])).toHaveLength(1);
   });
 });
+
+describe("value-flow (js): a value read in part", () => {
+  const factsOf = async (body: string) => {
+    const [analysis] = await analyzeAll({ "src/bench.ts": `import { pick } from "somewhere-else";\nfunction save() { return 1; }\nexport function go(ready: boolean, job?: () => void) {\n  ${body}\n}\n` });
+    return (analysis!.functions.find((f) => f.name === "go")!.valueFlow ?? []).map((f) => `${f.kind} ${"from" in f ? f.from.name.replace(/^<arg.*/, "<arg>") : "fn" in f ? f.fn : ""}`);
+  };
+  it.each(["run(ready ? save : pick());", "run(pick() ?? save);", "const held = ready ? save : pick(); run(held);"])("says what it does not read beside what it does (%s)", async (body) => {
+    expect(await factsOf(body)).toEqual(expect.arrayContaining(["seed save", "copy <unread>"]));
+  });
+  it.each(["run(ready ? save : undefined);", "run(ready ? save : job);", "run(pick());", "let held = job; held = held ?? pick();"])("says nothing where all of it is read, or none (%s)", async (body) => {
+    expect(await factsOf(body)).not.toContain("copy <unread>");
+  });
+});

@@ -96,10 +96,12 @@ export function javaValueSupertypes(key: string): readonly string[] | undefined 
 }
 
 /**
- * Java's own say on `null` (`calls.refusesArgument`): a primitive parameter refuses it, a box (`Integer`), a `String` or any
- * other class takes it, though a box folds to its primitive's key. Undefined for any other argument.
+ * Java's own say on an argument (`calls.refusesArgument`): a primitive parameter refuses `null`, a box (`Integer`), a `String`
+ * or any other class takes it, though a box folds to its primitive's key; an `Object` refuses a lambda, which needs a
+ * functional interface. Undefined for any other.
  */
 export function javaRefusesArgument(kind: string, paramType: string): boolean | undefined {
+  if (kind.startsWith("->")) return simpleType(paramType) === "Object" ? true : undefined;
   if (kind !== "null") return undefined;
   return JAVA_PRIMITIVES.has(simpleType(paramType));
 }
@@ -620,7 +622,7 @@ class JavaValueScopes {
       case "enhanced_for_statement":
         return this.addFirst(nameOf(), this.keyOf(typeOf()), n.startPosition, n.endPosition);
       case "resource":
-        if (n.parent?.parent) this.add(nameOf(), this.keyOf(typeOf(), n.childForFieldName("value")), n.startPosition, n.parent.parent.endPosition);
+        if (n.parent?.parent) this.addFirst(nameOf(), this.keyOf(typeOf(), n.childForFieldName("value")), n.startPosition, n.parent.parent.endPosition);
         return;
       case "catch_formal_parameter":
         if (n.parent) this.addFirst(nameOf(), this.keyOf(n.namedChildren.find((c) => c.type === "catch_type")?.text), n.startPosition, n.parent.endPosition);

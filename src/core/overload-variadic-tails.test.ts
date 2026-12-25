@@ -88,6 +88,29 @@ describe("a value argument beside a library-typed parameter, a variadic tail", (
     expect(at.get(8)).toBe("@5 ambiguous(3)");
   });
 
+  it("Java: a lambda is no Object, neither a parameter's nor a tail's element (real-repo FP: an overload handing on to its sibling linked to itself)", async () => {
+    const a = await analyzeAll({
+      "league/Office.java": [
+        "package league;",
+        "import java.util.function.Function;",
+        "import java.util.function.Supplier;",
+        "class Office {",
+        "    <T> T post(String url, Class<T> type, Object... rest) { return post(url, type, b -> b.as(type), rest); }",
+        "    <T> T post(String url, Object type, Function<Office, T> how, Object... rest) { return how.apply(this); }",
+        "    void note(Object text) {}",
+        "    void note(Supplier<String> text) {}",
+        "    void run(String club) { note(() -> club); }",
+        "    void only(String url, Object type, Object... rest) {}",
+        "    void only(String url, Class<?> type, Function<Office, String> how) {}",
+        "    void last(Class<?> type) { only(\"/clubs\", type, b -> \"x\"); }",
+        "}",
+      ].join("\n"),
+    }, "java");
+    expect(picks(a, "league/Office.java", "post").get(5)).toBe("@6");
+    expect(picks(a, "league/Office.java", "note").get(9)).toBe("@8");
+    expect(picks(a, "league/Office.java", "only").get(12)).toBe("@11");
+  });
+
   it("Kotlin: a vararg tail by element type", async () => {
     const a = await analyzeAll({
       "league/Board.kt": [

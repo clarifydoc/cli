@@ -4,6 +4,9 @@ import { manifestFor } from "../extractors/registry.js";
 import { importResolveContext } from "./import-index.js";
 import { declaresEvidenceName, evidenceFullName } from "./class-evidence.js";
 import type { RowLines } from "./owner-paths.js";
+import { declaredName, oneName, type DeclarationNodes } from "./declaration-nodes.js";
+import { handedCalls } from "./handed-calls.js";
+import { edgeKey, fileOf, keyOf } from "./symbol-graph.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import { MAX_FACTS } from "../extractors/plugins/shared/member-effects-kit.js";
 import { buildTypeAliasIndex, followTypeAlias } from "./type-aliases.js";
@@ -406,69 +409,90 @@ const TRANSITIVE_HOPS = 2;
 /** The link relations along which a callee's exception reaches the caller: a call, a construction, a framework dispatch. */
 const THROWING_RELATIONS: ReadonlySet<string | undefined> = new Set([undefined, "calls", "instantiates", "dispatch"]);
 
-/** The variable a call reads its function from, without a sigil: `task` of `task.get`, `$task`; a parameter's name reads the same. */
-const heldName = (name: string): string => /[\p{L}\p{N}_]+/u.exec(name)?.[0] ?? "";
-
 /**
  * After `joinMemberEffects`, walk `symbolLinks` from each function to its callees' thrown types and append rows with
  * `transitive: true`: callees one hop away first, then two (`TRANSITIVE_HOPS`), at most `MAX_FACTS` rows per function.
  * Only call-shaped links that are not AMBIGUOUS count (an import reference, an HTTP or queue hop, a handler passed by
- * name, an interface fan-out state no call), and only from what `parametersOf` knows: a function or method of the
+ * name, an interface fan-out state no call), and only from what `declares` knows: a function or method of the
  * files the direct rows come from, spelled as they spell it — so a test or vendored caller and a link's pseudo-source
  * (a route anchor, an import reference) get none. A row's `line` is the call site in the caller's own file
  * that leads to the throw (the first hop's `sourceLine`), so the row is placed inside the function it names. A type
  * the function throws itself is not restated, and an unlinked namesake never appears. Where a function calls a parameter
- * that may be several functions (`value-flow`), what one of them throws is its own row and that of a caller which names
- * that function itself: each caller handed it one of them. A choice among functions of its own (a table) reaches every caller.
+ * (`SymbolLink.handed`), what the function it runs throws is its own row and that of a caller which hands that function over;
+ * a caller that hands over another one, or one of several nobody knows, gets none. A choice among functions of its own (a
+ * table) reaches every caller.
  */
 export function addTransitiveThrows(
   thrown: ThrownTypeRow[],
   links: readonly SymbolLink[],
-  parametersOf: (file: string, symbol: string) => ReadonlyArray<ReadonlyArray<{ name: string }>> | undefined = () => [],
+  declares: (file: string, symbol: string) => boolean = () => true,
+  nodes?: DeclarationNodes,
 ): ThrownTypeRow[] {
-  const key = (file: string, symbol: string): string => `${file}\0${symbol}`;
   const byFn = new Map<string, ThrownTypeRow[]>();
   for (const t of thrown) {
     if (t.transitive) continue;
-    const k = key(t.file, t.function);
-    (byFn.get(k) ?? (byFn.set(k, []), byFn.get(k)!)).push(t);
+    for (const symbol of nodes?.at(t.file, t.function, t.line) ?? [t.function]) {
+      const k = keyOf(t.file, symbol);
+      (byFn.get(k) ?? (byFn.set(k, []), byFn.get(k)!)).push(t);
+    }
   }
   if (byFn.size === 0) return thrown;
+  const calls = nodes ? nodes.split(links, "INFERRED") : links;
   /** Each caller's callees, one entry per callee: the first call site's line (links come in a stable order). */
-  const edges = new Map<string, Map<string, { line: number; held: boolean }>>();
-  const heldCall = (l: SymbolLink): string => `${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.callName}`;
-  /** Whether the call reads its function from a parameter of the caller, of any overload of it. */
-  const holdsParameter = (l: SymbolLink): boolean => {
-    const name = heldName(l.callName);
-    return !!parametersOf(l.sourceFile, l.sourceSymbol)?.some((params) => params.some((p) => heldName(p.name) === name));
-  };
+  const edges = new Map<string, Map<string, number>>();
+  const heldCall = (l: SymbolLink): string => `${l.sourceFile}\0${declaredName(l.sourceSymbol)}\0${l.sourceLine}\0${l.callName}`;
   /** How many functions each call of a held value may run, and the functions each caller names itself. */
   const heldTargets = new Map<string, number>();
   const named = new Set<string>();
   for (const l of links) {
     if (l.strategy === "value-flow") heldTargets.set(heldCall(l), (heldTargets.get(heldCall(l)) ?? 0) + 1);
-    else if (l.relation === "passes" && l.confidence !== "AMBIGUOUS") named.add(`${key(l.sourceFile, l.sourceSymbol)}\0${key(l.targetFile, l.targetSymbol)}`);
   }
-  for (const l of links) {
-    if (l.confidence === "AMBIGUOUS" || l.navigational || !THROWING_RELATIONS.has(l.relation)) continue;
+  for (const l of calls) {
+    if (l.relation === "passes" && l.confidence !== "AMBIGUOUS") named.add(edgeKey(keyOf(l.sourceFile, l.sourceSymbol), keyOf(l.targetFile, l.targetSymbol)));
+  }
+  /** The calls of a parameter that may be several functions. */
+  const several = new Set<string>();
+  const throwing: SymbolLink[] = [];
+  for (const l of calls) {
+    if (l.navigational || !THROWING_RELATIONS.has(l.relation)) continue;
     if (l.sourceFile === l.targetFile && l.sourceSymbol === l.targetSymbol) continue;
-    const from = key(l.sourceFile, l.sourceSymbol);
-    const to = key(l.targetFile, l.targetSymbol);
+    const from = keyOf(l.sourceFile, l.sourceSymbol);
+    const to = keyOf(l.targetFile, l.targetSymbol);
+    // A tie among the overloads of the function's own name: it runs one of them.
+    if (l.confidence === "AMBIGUOUS" && !oneName(from, to)) continue;
+    throwing.push(l);
     const callees = edges.get(from) ?? (edges.set(from, new Map()), edges.get(from)!);
-    const held = l.strategy === "value-flow" && heldTargets.get(heldCall(l))! > 1 && holdsParameter(l);
-    const known = callees.get(to);
-    if (!known) callees.set(to, { line: l.sourceLine, held });
-    else if (!held) known.held = false;
+    if (!callees.has(to)) callees.set(to, l.sourceLine);
+    if (l.handed && heldTargets.get(heldCall(l))! > 1) several.add(edgeKey(from, to));
   }
+  const handed = handedCalls(throwing, nodes);
+  /** Whether what `callee` throws reaches `caller` through `middle`, which calls it. */
+  const reaches = (caller: string, middle: string, callee: string): boolean => {
+    const need = handed.needOf(middle, callee);
+    if (!need || handed.ownerOf(need) !== middle) return true;
+    const says = handed.handing(need, caller);
+    if (says === undefined || (typeof says === "object" && says.unknown) ? !several.has(edgeKey(middle, callee)) : says !== "other") return true;
+    return named.has(edgeKey(caller, callee));
+  };
   const out = [...thrown];
   for (const [from, callees] of edges) {
-    const [file, symbol] = from.split("\0") as [string, string];
-    if (!parametersOf(file, symbol)) continue;
+    const file = fileOf(from);
+    const symbol = declaredName(from.slice(file.length + 2));
+    if (!declares(file, symbol)) continue;
     const types = new Set((byFn.get(from) ?? []).map((t) => t.type));
     let count = types.size;
     /** One level at a time, so a callee one hop away answers before a deeper one; each entry keeps its first hop's call line. */
-    let level: Array<{ k: string; line: number }> = [...callees].map(([k, c]) => ({ k, line: c.line }));
+    let level: Array<{ k: string; line: number }> = [...callees].map(([k, line]) => ({ k, line }));
     const visited = new Set<string>([from]);
+    // An overload of its own a function calls is the function by its name: what that one calls is one hop away too.
+    if (nodes) {
+      const own = new Set([from]);
+      for (const { k, line } of level) {
+        if (own.has(k) || !oneName(from, k)) continue;
+        own.add(k);
+        for (const nk of edges.get(k)?.keys() ?? []) if (reaches(from, k, nk)) level.push({ k: nk, line });
+      }
+    }
     for (let hop = 1; hop <= TRANSITIVE_HOPS && level.length > 0 && count < MAX_FACTS; hop++) {
       const next: Array<{ k: string; line: number }> = [];
       for (const { k, line } of level) {
@@ -480,7 +504,10 @@ export function addTransitiveThrows(
           count++;
           out.push({ type: t.type, function: symbol, file, line, ...(t.classFile ? { classFile: t.classFile } : {}), ...(t.caseOf ? { caseOf: t.caseOf } : {}), transitive: true });
         }
-        if (hop < TRANSITIVE_HOPS) for (const [nk, c] of edges.get(k) ?? []) if (!c.held || named.has(`${from}\0${nk}`)) next.push({ k: nk, line });
+        for (const nk of edges.get(k)?.keys() ?? []) {
+          const beside = nodes !== undefined && oneName(k, nk);
+          if ((beside || hop < TRANSITIVE_HOPS) && !visited.has(nk) && reaches(from, k, nk)) (beside ? level : next).push({ k: nk, line });
+        }
       }
       level = next;
     }

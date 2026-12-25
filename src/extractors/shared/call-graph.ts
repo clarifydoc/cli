@@ -356,6 +356,8 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     indexOrigin?: CallArgOrigin["origin"] | null;
     stated?: boolean;
     mapMember?: boolean;
+    /** A call of a type whose name is never a variable (`CallExtractionHooks.methodOnlyCallTypes`). */
+    methodOnly?: boolean;
     /** The plugin's per-site answer (`CallExtractionHooks.boundAt`); absent = the function-wide set decides. */
     bound?: boolean;
     /** The plugin's answer to `CallExtractionHooks.blockFunctionAt`: the block whose function value the name reaches. */
@@ -393,6 +395,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     passed?: CallInfo["passed"],
   ) => {
     candidates.push({ name, line: node.startPosition.row + 1, column: node.startPosition.column, isReference, passed, receiver, key, args, argCount, argOrigins, argKinds });
+    if (!isReference && hooks.methodOnlyCallTypes?.includes(node.type)) candidates[candidates.length - 1]!.methodOnly = true;
     if (!isReference && hooks.boundAt) candidates[candidates.length - 1]!.bound = hooks.boundAt(node, name);
     if (!isReference && hooks.callbackBoundAt?.(node, name)) candidates[candidates.length - 1]!.callback = true;
     if (!isReference && hooks.blockFunctionAt && !name.includes(".")) {
@@ -576,7 +579,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.declared) call.receiverDeclared = c.declared;
     if (c.ownExport) call.ownExport = c.ownExport;
     if (c.verb) call.throughVerb = c.verb;
-    if (!c.isReference && ((c.bound ?? localHere.has(c.name)) || boundByEnclosing(ancestors, c.name))) call.boundLocally = true;
+    if (!c.isReference && !c.methodOnly && ((c.bound ?? localHere.has(c.name)) || boundByEnclosing(ancestors, c.name))) call.boundLocally = true;
     if (c.callback) { call.boundLocally = true; call.callbackParam = true; }
     if (c.declaredAt) call.declaredAt = c.declaredAt;
     if (c.args) call.args = c.args;

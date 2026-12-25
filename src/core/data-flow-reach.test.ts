@@ -387,7 +387,7 @@ describe("attributeApiCallsToSymbols", () => {
       dataSources: [{ kind: "api-call", name: "get", target: "/api/players/{}", line: 5, calls: [] }],
     } as unknown as FileAnalysis;
     expect(attributeApiCallsToSymbols([analysis])).toEqual([
-      { file: "svc.ts", symbol: "loadPlayer", resource: "/api/players/{}" },
+      { file: "svc.ts", symbol: "loadPlayer", resource: "/api/players/{}", lines: [5] },
     ]);
   });
 
@@ -413,8 +413,8 @@ describe("attributeApiCallsToSymbols", () => {
       { filePath: "store.ts", line: 6, target: "/league/transfers/{id}" },
     ];
     expect(attributeApiCallsToSymbols([analysis], projectCalls)).toEqual([
-      { file: "store.ts", symbol: "sellPlayer", resource: "/players" },
-      { file: "store.ts", symbol: "sellPlayer", resource: "/league/transfers/{id}" },
+      { file: "store.ts", symbol: "sellPlayer", resource: "/players", lines: [4] },
+      { file: "store.ts", symbol: "sellPlayer", resource: "/league/transfers/{id}", lines: [6] },
     ]);
   });
 });
@@ -512,5 +512,43 @@ describe("fairCap", () => {
     const kept = fairCap(flows, 6).map((f) => `${f.entryLabel} ${f.resource}`);
     expect(kept).toEqual(["GET /cars Door", "GET /cars Wheel", "GET /garages Garage", "GET /garages Mechanic", "GET /parts Part"]);
     expect(fairCap(flows, 100)).toBe(flows);
+  });
+
+  it("leaves a guess out before a farther effect that is known", () => {
+    const flows = [{ ...flow("GET /cars", "Car", 1), confidence: "AMBIGUOUS" as const }, flow("GET /cars", "Engine", 3)];
+    expect(fairCap(flows, 1).map((f) => f.resource)).toEqual(["Engine"]);
+  });
+});
+
+describe("computeSymbolReach — guessed paths", () => {
+  it("states the shortest of them, not the one that leaves the sure calls last", () => {
+    const guess = (l: SymbolLink): SymbolLink => ({ ...l, confidence: "AMBIGUOUS" });
+    const reach = computeSymbolReach({
+      symbolLinks: [
+        link("a.ts", "squad", "a.ts", "save"),
+        link("a.ts", "bench", "a.ts", "squad"),
+        guess(link("a.ts", "kickoff", "a.ts", "bench")),
+        guess(link("a.ts", "whistle", "a.ts", "save")),
+        link("a.ts", "kickoff", "a.ts", "whistle"),
+      ],
+      symbolDataAccess: [dbRow("a.ts", "save", "clubs")],
+    });
+    expect(reachOf(reach, "a.ts", "kickoff")!.effects).toMatchObject([{ resource: "clubs", distance: 2, confidence: "AMBIGUOUS" }]);
+  });
+
+  it("past the cap of a symbol are left out before a farther effect that is known", () => {
+    const tables = Array.from({ length: 32 }, (_, i) => `bay${i}`);
+    const reach = computeSymbolReach({
+      symbolLinks: [
+        { ...link("a.ts", "kickoff", "a.ts", "park"), confidence: "AMBIGUOUS" },
+        link("a.ts", "kickoff", "a.ts", "squad"),
+        link("a.ts", "squad", "a.ts", "save"),
+      ],
+      symbolDataAccess: [...tables.map((t) => dbRow("a.ts", "park", t)), dbRow("a.ts", "save", "clubs")],
+    });
+    const { effects, effectCounts } = reachOf(reach, "a.ts", "kickoff")!;
+    expect(effects).toHaveLength(32);
+    expect(effects.at(-1)).toMatchObject({ resource: "clubs", distance: 2, confidence: "INFERRED" });
+    expect(effectCounts).toEqual({ db: 33 });
   });
 });

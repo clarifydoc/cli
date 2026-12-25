@@ -95,16 +95,25 @@ describe("dedupSymbolLinks — a call a macro's body makes", () => {
 
   it("keeps the call the line spells over an earlier macro use reaching the same function", () => {
     // `SAVE_CLUB(1);` on line 3 expands to `club_save(1)`, then `club_save(2);` on line 4.
-    expect(dedupSymbolLinks([call(3, "SAVE_CLUB"), call(4)])).toEqual([call(4)]);
-    expect(dedupSymbolLinks([call(4), call(3, "SAVE_CLUB")])).toEqual([call(4)]);
+    const both = { ...call(4), alsoAt: [{ line: 3, confidence: "INFERRED" }] };
+    expect(dedupSymbolLinks([call(3, "SAVE_CLUB"), call(4)])).toEqual([both]);
+    expect(dedupSymbolLinks([call(4), call(3, "SAVE_CLUB")])).toEqual([both]);
   });
 
   it("keeps the earliest macro use when no line spells the call", () => {
-    expect(dedupSymbolLinks([call(8, "SAVE_CLUB"), call(3, "SAVE_ALL")])).toEqual([call(3, "SAVE_ALL")]);
+    expect(dedupSymbolLinks([call(8, "SAVE_CLUB"), call(3, "SAVE_ALL")]))
+      .toEqual([{ ...call(3, "SAVE_ALL"), alsoAt: [{ line: 8, confidence: "INFERRED" }] }]);
   });
 
   it("keeps a macro row of higher confidence", () => {
     const ambiguous = { ...call(4), confidence: "AMBIGUOUS" } as SymbolLink;
-    expect(dedupSymbolLinks([ambiguous, call(3, "SAVE_CLUB")])).toEqual([call(3, "SAVE_CLUB")]);
+    expect(dedupSymbolLinks([ambiguous, call(3, "SAVE_CLUB")]))
+      .toEqual([{ ...call(3, "SAVE_CLUB"), alsoAt: [{ line: 4, confidence: "AMBIGUOUS" }] }]);
+  });
+
+  it("keeps every folded place, through a row that had folded one itself", () => {
+    const [first] = dedupSymbolLinks([call(4), call(6)]);
+    const [all] = dedupSymbolLinks([call(9), first!]);
+    expect([all!.sourceLine, ...all!.alsoAt!.map((p) => p.line)].sort()).toEqual([4, 6, 9]);
   });
 });

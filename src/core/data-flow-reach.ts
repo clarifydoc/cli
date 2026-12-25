@@ -4,6 +4,7 @@ import type { EntryPointInfo,
   DataFlowPath,
   FileAnalysis,
   FlowHop,
+  HandedNeed,
   ReachedEffect,
   RouteInfo,
   ScreenInfo,
@@ -12,6 +13,8 @@ import type { EntryPointInfo,
   SymbolReachSummary,
 } from "../types/analysis.js";
 import { buildSymbolAdjacency, edgeKey, fileOf, keyOf, nodeKey, stateNode, strongerFirst, usageGate } from "./symbol-graph.js";
+import { besides, declaredName, type DeclarationNodes } from "./declaration-nodes.js";
+import { handedCalls } from "./handed-calls.js";
 import { byName, innermostAt, routeHandlerKey, routeOwnLinks, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
 import { byOrdinal } from "./ordinal.js";
 
@@ -45,6 +48,12 @@ import { byOrdinal } from "./ordinal.js";
  * bound first. A call inside the class keeps the parameter; a link's in-memory `typeArgs` (from the receiver's
  * written type, a subclass's closed base or a route owner) moves it to the caller's parameter or ends it at the
  * first caller naming a type, seeding an ordinary effect at that distance. An unbound caller ends nothing.
+ *
+ * Handed functions: past a call of a parameter (`SymbolLink.handed`) the walk carries which function is still to be handed,
+ * and only the callers that hand it over go on; one nothing is known of goes on as AMBIGUOUS.
+ *
+ * Declarations: the overloads of a name, and local functions of one name, are a node each (`declaration-nodes.ts`); a step
+ * between two of them is no hop, and a row is the name's again.
  *
  * Usage gate: a walk back through a dispatch to a component's user (`SymbolLink.viaUsage`: an emit,
  * callback-prop call or dialog close, tagged with the parent's binding site) continues only into the files
@@ -84,8 +93,14 @@ import { byOrdinal } from "./ordinal.js";
 
 /** Depth cap on transitive propagation (mirrors blast-radius's depth-8 idiom). */
 const MAX_DEPTH = 8;
+/** Functions still to be handed that one path carries; past it the path is a guess. */
+const MAX_NEEDS = 4;
+const NOTHING_NEEDED: { needs: readonly HandedNeed[]; unknown: boolean } = { needs: [], unknown: false };
 /** Per-symbol stored-effects cap; `effectCounts` keeps the true totals. */
 const EFFECTS_CAP = 32;
+/** What a cap leaves out first. */
+const guessLast = (a: { confidence?: string }, b: { confidence?: string }): number =>
+  Number(a.confidence === "AMBIGUOUS") - Number(b.confidence === "AMBIGUOUS");
 
 /** An outbound api-call attributed to its containing symbol (see attributeApiCallsToSymbols). */
 export interface SymbolApiCallAccess {
@@ -93,6 +108,8 @@ export interface SymbolApiCallAccess {
   symbol: string;
   /** The api target/URL the call reaches. */
   resource: string;
+  /** The lines of the calls, which tell the declaration where the file has several of the name. */
+  lines?: number[];
 }
 
 /**
@@ -112,7 +129,7 @@ export function attributeApiCallsToSymbols(
   projectCalls: ReadonlyArray<{ filePath?: string; line: number; target?: string | null }> = [],
 ): SymbolApiCallAccess[] {
   const out: SymbolApiCallAccess[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number[]>();
   const perFileLines = new Set<string>();
   const spansByFile = new Map<string, ReturnType<typeof spansOf>>();
   const attribute = (file: string, spans: ReturnType<typeof spansOf>, line: number, target: string | null | undefined) => {
@@ -121,9 +138,11 @@ export function attributeApiCallsToSymbols(
     const at = innermostAt(spans, line);
     if (!at) return; // module-level call — no trace symbol to attach to
     const key = `${file} ${at.symbol} ${resource}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push({ file, symbol: at.symbol, resource });
+    const known = seen.get(key);
+    if (known) { known.push(line); return; }
+    const lines = [line];
+    seen.set(key, lines);
+    out.push({ file, symbol: at.symbol, resource, lines });
   };
   // A per-file target with a hole the project pass filled (`${routes.preferences}` → `/api/groups/preferences`)
   // is reached as the filled URL, when one project call sits at that line.
@@ -158,7 +177,9 @@ export function attributeApiCallsToSymbols(
  * effect that propagation starts from.
  */
 export interface SymbolReachInput {
-  symbolLinks: SymbolLink[];
+  symbolLinks: readonly SymbolLink[];
+  /** The declarations of the names a file declares several times: the walk passes through one node for each of them. */
+  declarations?: DeclarationNodes;
   /** DB + queue effects, direct-attributed (from attributeDataAccessToSymbols). */
   symbolDataAccess: SymbolDataAccess[];
   /** Outbound api-call effects, direct-attributed (from attributeApiCallsToSymbols). */
@@ -191,6 +212,7 @@ export interface GenericDataAccess {
   symbol: string;
   parameter: number;
   access?: "read" | "write";
+  line?: number;
 }
 
 /**
@@ -211,7 +233,7 @@ export function attributeGenericDataAccess(analyses: FileAnalysis[]): GenericDat
       const cls = a.classes.find((c) => c.name === at.symbol.slice(0, dot));
       const parameter = cls?.typeParameters?.indexOf(ds.entityTypeParameter!) ?? -1;
       if (parameter < 0) continue;
-      out.push({ file: a.filePath, symbol: at.symbol, parameter, ...(ds.access ? { access: ds.access } : {}) });
+      out.push({ file: a.filePath, symbol: at.symbol, parameter, line: ds.line, ...(ds.access ? { access: ds.access } : {}) });
     }
   }
   return out;
@@ -265,10 +287,17 @@ export interface ReachWitness {
  * is checkable only when the 4 are named.
  */
 export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach: SymbolReachSummary[]; witness: ReachWitness } {
-  const { reverse, confidence: edgeConfidence, callLine } = buildSymbolAdjacency(input.symbolLinks);
+  const { declarations } = input;
+  const links = declarations ? declarations.split(input.symbolLinks, "AMBIGUOUS") : input.symbolLinks;
+  const nodesAt = (file: string, symbol: string, line?: number): readonly string[] => declarations?.at(file, symbol, line) ?? [symbol];
+  const { reverse, confidence: edgeConfidence, callLine } = buildSymbolAdjacency(links);
+  const beside = declarations ? besides(reverse) : new Map<string, string[]>();
   // A walk back through a child's emit returns only to the usages that bind it (`UsageGate`): its nodes are
   // (symbol, state) pairs, `stateNode`, and a symbol is reached at the first of them.
-  const gate = usageGate(input.symbolLinks);
+  const gate = usageGate(links);
+  // A function called through a parameter is run for the callers that hand it over (`SymbolLink.handed`): past such a call
+  // the walk carries what is still to be handed, and each caller of the function that takes it answers.
+  const held = handedCalls(links, declarations);
   // (kind, resource) → reached node → the node it was reached from.
   const parents = new Map<string, Map<string, string | null>>();
   // (kind, resource) → reached symbol → the node it was first reached as.
@@ -281,19 +310,25 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
       const start = firstNodes.get(`${kind} ${resource}`)?.get(key) ?? key;
       if (!parent?.has(start)) return null;
       const hops: FlowHop[] = [];
+      // The overloads of a name a path passes through are one hop, the last of them.
+      const push = (hop: FlowHop): void => {
+        const last = hops[hops.length - 1];
+        if (last && last.file === hop.file && last.symbol === hop.symbol) hops.pop();
+        hops.push(hop);
+      };
       for (let node: string | null | undefined = start; node && hops.length <= MAX_DEPTH; node = parent.get(node)) {
         const cur = nodeKey(node);
         const nextNode = parent.get(node);
         const next = nextNode ? nodeKey(nextNode) : null;
-        const hop: FlowHop = { file: fileOf(cur), symbol: symbolOf(cur) };
+        const hop: FlowHop = { file: fileOf(cur), symbol: declaredName(symbolOf(cur)) };
         const line = next ? callLine.get(edgeKey(cur, next)) : undefined;
         if (line !== undefined) hop.line = line;
-        hops.push(hop);
+        push(hop);
         const tail = next ? undefined : tails.get(`${kind} ${resource}`)?.get(cur);
         if (tail) {
           const below = callLine.get(edgeKey(cur, keyOf(tail[0]!.file, tail[0]!.symbol)));
           if (below !== undefined) hop.line = below;
-          hops.push(...tail.map((h) => ({ ...h })));
+          for (const h of tail) push({ ...h, symbol: declaredName(h.symbol) });
         }
       }
       return hops;
@@ -302,30 +337,55 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
   // `reverse` walks callee → caller; the link it follows is caller → callee.
   const guessed = (callee: string, caller: string): boolean =>
     edgeConfidence.get(edgeKey(caller, callee)) === "AMBIGUOUS";
+  /**
+   * What is still to be handed once the walk steps from `callee` back to `caller`, and whether the step is a guess (`unknown`:
+   * nothing says what the caller hands over). Null when the caller hands something else.
+   */
+  const needsBeyond = (callee: string, caller: string, needs: readonly HandedNeed[] = []): { needs: readonly HandedNeed[]; unknown: boolean } | null => {
+    const own = held.needOf(caller, callee);
+    if (needs.length === 0 && !own) return NOTHING_NEEDED;
+    const left = new Set<HandedNeed>();
+    let unknown = false;
+    for (const need of needs) {
+      if (held.ownerOf(need) !== callee) { left.add(need); continue; }
+      const handing = held.handing(need, caller);
+      if (handing === "other") return null;
+      if (handing === undefined) unknown = true;
+      else if (handing !== "hands") { left.add(handing); unknown ||= handing.unknown === true; }
+    }
+    if (own) left.add(own);
+    if (left.size > MAX_NEEDS) return { needs: [], unknown: true };
+    return { needs: [...left].sort((a, b) => a.id - b.id), unknown };
+  };
   const dbAccessByLine = input.dbAccessByLine;
 
   // ── Seeds: every DIRECT effect, keyed to its containing symbol ──
   const seeds: Seed[] = [];
   for (const row of input.symbolDataAccess) {
-    const key = keyOf(row.file, row.symbol);
     if (row.access === "queue-publish" || row.access === "queue-consume") {
       const resource = (row.datastore ?? row.entity ?? "").trim();
       if (resource) {
-        seeds.push({ key, kind: row.access, resource, originFile: row.file, originSymbol: row.symbol });
+        const performers = new Set(row.sites.length > 0 ? row.sites.flatMap((s) => nodesAt(row.file, row.symbol, s.line)) : nodesAt(row.file, row.symbol, row.symbolLine));
+        for (const symbol of performers) {
+          seeds.push({ key: keyOf(row.file, symbol), kind: row.access, resource, originFile: row.file, originSymbol: row.symbol });
+        }
       }
     } else {
       const resource = (row.entity ?? "").trim();
       if (resource) {
         // Split the coarse `db` effect by the read/write classification of each
         // call site (a symbol that both reads and writes an entity seeds both).
-        const kinds = new Set<DataEffectKind>();
+        const performers = new Map<string, Set<DataEffectKind>>();
+        const performs = (line: number, kind: DataEffectKind): void => {
+          for (const symbol of nodesAt(row.file, row.symbol, line)) (performers.get(symbol) ?? performers.set(symbol, new Set()).get(symbol)!).add(kind);
+        };
         for (const site of row.sites) {
           const acc = site.access ?? dbAccessByLine?.get(`${row.file}::${site.line}::${resource.toLowerCase()}`) ?? dbAccessByLine?.get(`${row.file}::${site.line}`);
-          kinds.add(acc === "write" ? "db-write" : acc === "read" ? "db-read" : "db");
+          performs(site.line, acc === "write" ? "db-write" : acc === "read" ? "db-read" : "db");
         }
-        if (kinds.size === 0) kinds.add("db");
-        for (const kind of kinds) {
-          seeds.push({ key, kind, resource, originFile: row.file, originSymbol: row.symbol });
+        if (performers.size === 0) performs(row.symbolLine, "db");
+        for (const [symbol, kinds] of performers) {
+          for (const kind of kinds) seeds.push({ key: keyOf(row.file, symbol), kind, resource, originFile: row.file, originSymbol: row.symbol });
         }
       }
     }
@@ -333,10 +393,12 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
   for (const a of input.apiCallAccess ?? []) {
     const resource = (a.resource ?? "").trim();
     if (resource) {
-      seeds.push({ key: keyOf(a.file, a.symbol), kind: "api-call", resource, originFile: a.file, originSymbol: a.symbol });
+      for (const symbol of new Set(a.lines?.flatMap((line) => nodesAt(a.file, a.symbol, line)) ?? nodesAt(a.file, a.symbol))) {
+        seeds.push({ key: keyOf(a.file, symbol), kind: "api-call", resource, originFile: a.file, originSymbol: a.symbol });
+      }
     }
   }
-  if (input.genericDataAccess?.length) seeds.push(...bindGenericAccess(input, reverse, callLine, guessed));
+  if (input.genericDataAccess?.length) seeds.push(...bindGenericAccess({ ...input, symbolLinks: links }, nodesAt, reverse, beside, callLine, guessed));
   if (seeds.length === 0) return { reach: [], witness };
 
   // Group by (kind, resource) so one reverse-BFS covers every function that
@@ -370,75 +432,81 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
     parents.set(`${kind} ${resource}`, parent);
     const first = new Map<string, string>();
     firstNodes.set(`${kind} ${resource}`, first);
-    type Hop = { key: string; dist: number; oFile: string; oSym: string; guessed: boolean; state: string; bound?: true };
+    type Hop = { key: string; dist: number; oFile: string; oSym: string; guessed: boolean; state: string; needs?: readonly HandedNeed[]; bound?: true };
+    const nodeOf = (key: string, state: string, needs: readonly HandedNeed[] = []): string =>
+      needs.length === 0 ? stateNode(key, state) : stateNode(key, `${state}\u0002${needs.map((n) => n.id).join()}`);
     const reached: Hop[] = [];
     const reachedAt = new Map<string, number>();
     // Every node the walk took up, each of a symbol's states: the guessing tier resumes from all of them.
     const dequeued: Hop[] = [];
-    // Roots that start further out (bound generic accesses) join the queue when
-    // its frontier reaches their distance, so every symbol keeps its shortest one.
-    const pending: Array<Hop & { tail?: FlowHop[] }> = [];
-    // A bound access whose path crossed a tied-overload link starts in the guessing tier, as every guessed path does.
-    const pendingGuessed: typeof pending = [];
-    const walk = (queue: Hop[], allowGuess: boolean): void => {
-      let qi = 0;
-      let pi = 0;
-      while (qi < queue.length || pi < pending.length) {
-        while (pi < pending.length && (qi >= queue.length || pending[pi]!.dist <= queue[qi]!.dist)) {
-          const root = pending[pi++]!;
-          if (visited.has(root.key)) continue;
+    /** Take up the callers of `cur` at a distance: at its own, the other declarations of its name only; else every caller. */
+    const take = (cur: Hop, dist: number, into: Hop[], allowGuess: boolean): void => {
+      for (const next of (dist === cur.dist ? beside : reverse).get(cur.key) ?? []) {
+        const state = gate.active ? gate.reverse(cur.state, cur.key, next) : "";
+        if (state === null) continue;
+        const handed = held.active ? needsBeyond(cur.key, next, cur.needs) : NOTHING_NEEDED;
+        if (handed === null) continue;
+        const node = nodeOf(next, state, handed.needs);
+        if (visited.has(node)) continue;
+        const viaGuess = handed.unknown || guessed(cur.key, next);
+        if (viaGuess && !allowGuess) continue;
+        visited.add(node);
+        parent.set(node, nodeOf(cur.key, cur.state, cur.needs));
+        into.push({ key: next, dist, oFile: cur.oFile, oSym: cur.oSym, guessed: cur.guessed || viaGuess, state, ...(handed.needs.length > 0 ? { needs: handed.needs } : {}), ...(cur.bound ? { bound: true as const } : {}) });
+      }
+    };
+    /** One tier, hop by hop, so that each node is taken up at its shortest distance. A root that starts further out (a
+     *  bound generic access) joins at its own. */
+    const walk = (from: readonly Hop[], further: ReadonlyArray<Hop & { tail?: FlowHop[] }>, allowGuess: boolean): void => {
+      const levels: Hop[][] = Array.from({ length: MAX_DEPTH + 1 }, () => []);
+      for (const hop of from) levels[hop.dist]!.push(hop);
+      for (let dist = 0; dist < levels.length; dist++) {
+        const level = levels[dist]!;
+        for (const { tail, ...root } of further) {
+          if (root.dist !== dist || visited.has(root.key)) continue;
           visited.add(root.key);
           parent.set(root.key, null);
-          if (root.tail) {
+          if (tail) {
             let t = tails.get(`${kind} ${resource}`);
             if (!t) tails.set(`${kind} ${resource}`, (t = new Map()));
-            t.set(root.key, root.tail);
+            t.set(root.key, tail);
           }
-          queue.splice(qi, 0, { key: root.key, dist: root.dist, oFile: root.oFile, oSym: root.oSym, guessed: root.guessed, state: "", ...(root.bound ? { bound: true as const } : {}) });
+          level.unshift(root);
         }
-        if (qi >= queue.length) break;
-        const cur = queue[qi++]!;
-        if (!allowGuess) dequeued.push(cur);
-        if ((!allowGuess || cur.guessed) && !first.has(cur.key)) {
-          first.set(cur.key, stateNode(cur.key, cur.state));
-          reachedAt.set(cur.key, reached.length);
-          reached.push(cur);
-        } else if (!allowGuess && !cur.state && first.get(cur.key) !== cur.key) {
-          // Reached first by a parent's binding, and now by the symbol's own code: that one is its effect.
-          first.set(cur.key, cur.key);
-          reached[reachedAt.get(cur.key)!] = cur;
-        }
-        if (cur.dist >= MAX_DEPTH) continue;
-        for (const next of reverse.get(cur.key) ?? []) {
-          const state = gate.active ? gate.reverse(cur.state, cur.key, next) : "";
-          if (state === null) continue;
-          const node = stateNode(next, state);
-          if (visited.has(node)) continue;
-          const viaGuess = guessed(cur.key, next);
-          if (viaGuess && !allowGuess) continue;
-          visited.add(node);
-          parent.set(node, stateNode(cur.key, cur.state));
-          queue.push({ key: next, dist: cur.dist + 1, oFile: cur.oFile, oSym: cur.oSym, guessed: cur.guessed || viaGuess, state, ...(cur.bound ? { bound: true as const } : {}) });
+        // The other declarations of a name are as far out as it is: all of them, before anything takes one a hop further.
+        if (declarations) for (const cur of level) take(cur, dist, level, allowGuess);
+        for (const cur of level) {
+          if (!allowGuess) dequeued.push(cur);
+          const symbol = declarations ? declaredName(cur.key) : cur.key;
+          if ((!allowGuess || cur.guessed) && !first.has(symbol)) {
+            first.set(symbol, nodeOf(cur.key, cur.state, cur.needs));
+            reachedAt.set(symbol, reached.length);
+            reached.push(cur);
+          } else if (!allowGuess && !cur.state && reached[reachedAt.get(symbol)!]!.state) {
+            // Reached first by a parent's binding, and now by the symbol's own code: that one is its effect.
+            first.set(symbol, nodeOf(cur.key, "", cur.needs));
+            reached[reachedAt.get(symbol)!] = cur;
+          }
+          if (dist < MAX_DEPTH) take(cur, dist + 1, levels[dist + 1]!, allowGuess);
         }
       }
     };
     const roots: Hop[] = [];
+    // A bound access whose path crossed a tied-overload link starts in the guessing tier, as every guessed path does.
+    const further: Record<"sure" | "guessed", Array<Hop & { tail?: FlowHop[] }>> = { sure: [], guessed: [] };
     for (const s of group) {
       if (s.dist) {
-        (s.guessed ? pendingGuessed : pending).push({ key: s.key, dist: s.dist, oFile: s.originFile, oSym: s.originSymbol, guessed: !!s.guessed, state: "", ...(s.bound ? { bound: true as const } : {}), ...(s.tail ? { tail: s.tail } : {}) });
+        further[s.guessed ? "guessed" : "sure"].push({ key: s.key, dist: s.dist, oFile: s.originFile, oSym: s.originSymbol, guessed: !!s.guessed, state: "", ...(s.bound ? { bound: true as const } : {}), ...(s.tail ? { tail: s.tail } : {}) });
       } else if (!visited.has(s.key)) {
         visited.add(s.key);
         parent.set(s.key, null);
         roots.push({ key: s.key, dist: 0, oFile: s.originFile, oSym: s.originSymbol, guessed: false, state: "" });
       }
     }
-    pending.sort((a, b) => a.dist - b.dist);
-    walk(roots, false);
-    pending.length = 0;
-    pending.push(...pendingGuessed.sort((a, b) => a.dist - b.dist));
-    walk(dequeued, true);
+    walk(roots, further.sure, false);
+    walk(dequeued, further.guessed, true);
     for (const cur of reached) {
-      addEffect(cur.key, {
+      addEffect(declarations ? declaredName(cur.key) : cur.key, {
         kind,
         resource,
         originFile: cur.oFile,
@@ -454,19 +522,21 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
   // ── Assemble per-symbol summaries ──
   const out: SymbolReachSummary[] = [];
   for (const [key, effects] of bySymbol) {
-    effects.sort(
-      (a, b) =>
-        Number(!!a.viaBinding) - Number(!!b.viaBinding) ||
-        a.distance - b.distance ||
-        byOrdinal(a.kind, b.kind) ||
-        byOrdinal(a.resource, b.resource),
-    );
+    const nearest = (a: ReachedEffect, b: ReachedEffect): number =>
+      Number(!!a.viaBinding) - Number(!!b.viaBinding) ||
+      a.distance - b.distance ||
+      byOrdinal(a.kind, b.kind) ||
+      byOrdinal(a.resource, b.resource);
+    effects.sort(nearest);
     const effectCounts: Partial<Record<DataEffectKind, number>> = {};
     for (const e of effects) effectCounts[e.kind] = (effectCounts[e.kind] ?? 0) + 1;
     out.push({
       file: fileOf(key),
       symbol: symbolOf(key),
-      effects: effects.slice(0, EFFECTS_CAP),
+      effects: effects.length > EFFECTS_CAP
+        // A nearer guess never pushes out what is known.
+        ? [...effects].sort((a, b) => Number(!!a.viaBinding) - Number(!!b.viaBinding) || guessLast(a, b)).slice(0, EFFECTS_CAP).sort(nearest)
+        : effects,
       effectCounts,
       hasTransitive: effects.some((e) => e.distance >= 1),
     });
@@ -487,7 +557,9 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
  */
 function bindGenericAccess(
   input: SymbolReachInput,
+  nodesAt: (file: string, symbol: string, line?: number) => readonly string[],
   reverse: ReadonlyMap<string, string[]>,
+  beside: ReadonlyMap<string, string[]>,
   callLine: ReadonlyMap<string, number>,
   guessed: (callee: string, caller: string) => boolean,
 ): Seed[] {
@@ -517,14 +589,11 @@ function bindGenericAccess(
   for (const g of input.genericDataAccess ?? []) {
     const kind: DataEffectKind = g.access === "write" ? "db-write" : g.access === "read" ? "db-read" : "db";
     type State = { key: string; param: number; dist: number; prev: State | null; tie: boolean };
-    const start: State = { key: keyOf(g.file, g.symbol), param: g.parameter, dist: 0, prev: null, tie: false };
-    const seen = new Set<string>([`${start.key}\0${start.param}\0false`]);
-    const queue: State[] = [start];
-    for (let qi = 0; qi < queue.length; qi++) {
-      const cur = queue[qi]!;
-      if (cur.dist + 1 > MAX_DEPTH) continue;
+    let level: State[] = nodesAt(g.file, g.symbol, g.line).map((symbol) => ({ key: keyOf(g.file, symbol), param: g.parameter, dist: 0, prev: null, tie: false }));
+    const seen = new Set<string>(level.map((start) => `${start.key}\0${start.param}\0false`));
+    const take = (cur: State, dist: number, into: State[]): void => {
       const curClass = classOf(cur.key);
-      for (const caller of reverse.get(cur.key) ?? []) {
+      for (const caller of (dist === cur.dist ? beside : reverse).get(cur.key) ?? []) {
         const viaGuess = guessed(cur.key, caller);
         const ek = edgeKey(caller, cur.key);
         if (viaGuess && (!tied.has(ek) || otherGuess.has(ek))) continue;
@@ -552,14 +621,14 @@ function bindGenericAccess(
             const sk = `${caller}\0${o.param}\0${tie}`;
             if (seen.has(sk)) continue;
             seen.add(sk);
-            queue.push({ key: caller, param: o.param, dist: cur.dist + 1, prev: cur, tie });
+            into.push({ key: caller, param: o.param, dist, prev: cur, tie });
             continue;
           }
           const resource = input.canonicalEntity?.(o.type) ?? o.type;
           const id = `${caller}\0${kind}\0${resource}`;
           const held = best.get(id);
           // A path resolved link by link beats a tied-overload one at any distance; otherwise the shorter wins.
-          if (held && (!!held.guessed === tie ? (held.dist ?? 0) <= cur.dist + 1 : !held.guessed)) continue;
+          if (held && (!!held.guessed === tie ? (held.dist ?? 0) <= dist : !held.guessed)) continue;
           const tail: FlowHop[] = [];
           for (let h: State | null = cur; h; h = h.prev) {
             const hop: FlowHop = { file: fileOf(h.key), symbol: symbolOf(h.key) };
@@ -567,9 +636,16 @@ function bindGenericAccess(
             if (line !== undefined) hop.line = line;
             tail.push(hop);
           }
-          best.set(id, { key: caller, kind, resource, originFile: g.file, originSymbol: g.symbol, dist: cur.dist + 1, tail, bound: true, ...(tie ? { guessed: true as const } : {}) });
+          best.set(id, { key: caller, kind, resource, originFile: g.file, originSymbol: g.symbol, dist: Math.max(1, dist), tail, bound: true, ...(tie ? { guessed: true as const } : {}) });
         }
       }
+    };
+    // Level by level, the other declarations of a name first, as the walk of `computeSymbolReachWithWitness` takes them.
+    for (let dist = 0; level.length > 0; dist++) {
+      for (const cur of level) take(cur, dist, level);
+      const next: State[] = [];
+      if (dist < MAX_DEPTH) for (const cur of level) take(cur, dist + 1, next);
+      level = next;
     }
   }
   return [...best.values()];
@@ -796,7 +872,7 @@ export function computeDataFlows(
   return sortFlows(fairCap(out, FLOWS_CAP));
 }
 
-/** At most `cap` rows: each entry's closest effects, as many per entry as fit for all. */
+/** At most `cap` rows: each entry's closest effects, guesses last, as many per entry as fit for all. */
 export function fairCap(flows: DataFlowPath[], cap: number): DataFlowPath[] {
   if (flows.length <= cap) return flows;
   const byEntry = new Map<string, DataFlowPath[]>();
@@ -805,7 +881,7 @@ export function fairCap(flows: DataFlowPath[], cap: number): DataFlowPath[] {
     (byEntry.get(k) ?? byEntry.set(k, []).get(k)!).push(f);
   }
   const groups = [...byEntry.values()];
-  for (const g of groups) g.sort((a, b) => a.distance - b.distance);
+  for (const g of groups) g.sort((a, b) => guessLast(a, b) || a.distance - b.distance);
   // The largest per-entry quota whose total fits.
   let lo = 0;
   let hi = Math.max(...groups.map((g) => g.length));

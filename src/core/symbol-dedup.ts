@@ -176,6 +176,23 @@ export function markTwinCaller(link: SymbolLink, id: string): void {
   link.twin = id;
 }
 
+/** Whether the row that stands for two still names the one overload: neither merely rests on it, its siblings as likely (`SymbolLink.chosen`). */
+export function sameOverload(a: SymbolLink, b: SymbolLink): boolean {
+  return [a, b].every((l) => l.chosen || l.overloadsFit !== undefined);
+}
+
+/** Keep on `kept` the place of a row folded into it, with the places that row stood for itself (`SymbolLink.alsoAt`). */
+export function foldInto(kept: SymbolLink, folded: SymbolLink): void {
+  if (kept === folded) return;
+  const places = kept.alsoAt ?? [];
+  if (folded.sourceLine !== kept.sourceLine || folded.sourceColumn !== kept.sourceColumn) {
+    places.push({ line: folded.sourceLine, ...(folded.sourceColumn !== undefined ? { column: folded.sourceColumn } : {}), confidence: folded.confidence });
+  }
+  // A copy of `folded` holds its list already.
+  if (folded.alsoAt && folded.alsoAt !== places) for (const place of folded.alsoAt) places.push(place);
+  if (places.length > 0) kept.alsoAt = places;
+}
+
 /**
  * Collapse duplicate symbol links: the same caller, target symbol and
  * (normalized) call name keep one edge (one per overload reached). The higher-confidence duplicate wins;
@@ -270,6 +287,7 @@ function dedupInto(
       // occurrence rather than a later duplicate.
       kept = link;
     }
+    const folded = kept === link ? existing : link;
     // One line's calls stand in the one row left (`v!!.note(kit)` and `v?.note(kit)`).
     if (existing.callColumns && link.callColumns && existing.sourceLine === link.sourceLine) {
       const callColumns = [...new Set([...existing.callColumns, ...link.callColumns])].sort((a, b) => a - b);
@@ -281,6 +299,8 @@ function dedupInto(
       const { viaUsage: _drop, ...rest } = kept;
       kept = viaUsage ? { ...rest, viaUsage } : rest;
     }
+    foldInto(kept, folded);
+    if (kept.chosen && !sameOverload(existing, link)) kept = { ...kept, chosen: undefined };
     result[existingIdx] = kept;
   }
   return { result, seen };

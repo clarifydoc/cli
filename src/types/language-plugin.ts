@@ -1235,6 +1235,12 @@ export interface CallExtractionHooks {
    */
   bindingSites?: Readonly<Record<string, readonly string[]>>;
   /**
+   * The call node types whose bare name is always a method, in a language that keeps variables and methods apart (Java
+   * `load(squad)` beside a local `load`): no local, parameter or loop variable of that name hides the method, so such a
+   * call is never `CallInfo.boundLocally`.
+   */
+  methodOnlyCallTypes?: readonly string[];
+  /**
    * How to read the names out of a bound pattern: pattern node type → the
    * fields that hold further bound names, or `"*"` for every named child
    * (`object_pattern` → `*`, `pair_pattern` → `value`, `default_parameter` →
@@ -1700,6 +1706,7 @@ export interface CallExtractionHooks {
    * (`importsBindOverOwnFunctions`), and by the overload pass for `null` (one a value-keyed parameter does not refuse, Java
    * `Integer`, C# `int?`, both keyed `int`, stays possible there) and for a closure (`->N`, `openNames` the
    * type parameters of the overload's function and class and the project's aliases of a tuple: Swift's `{ a, b in … }` fills a `((Club, Int)) -> Void`).
+   * Java's `Object` takes no closure, as a parameter and as a variable tail's element.
    * Also for a type passed as a value (`X.Type`, Swift's `String.self`), where `openNames` holds the type parameters in
    * sight of the call and of the overload and the project's aliases too, and `declared` says whether the project declares a type.
    */

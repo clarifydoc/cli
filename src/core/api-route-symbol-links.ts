@@ -634,6 +634,7 @@ export function synthesizeQueueSymbolLinks(rows: SymbolDataAccess[]): SymbolLink
         sourceFile: pub.file,
         sourceSymbol: pub.symbol,
         sourceLine: pub.sites[0]?.line ?? pub.symbolLine,
+        ...(pub.sites.length > 1 ? { alsoAt: pub.sites.slice(1).map(({ line }) => ({ line, confidence: "INFERRED" as const })) } : {}),
         callName: `MQ ${pub.datastore}`,
         targetFile: con.file,
         targetSymbol: con.symbol,

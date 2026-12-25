@@ -67,6 +67,7 @@ import { destructuredProps } from "../../shared/destructuring.js";
  *   - a function written in place that has a held pseudo-name (`<toast.action@17>`) is a seed by that name;
  *   - an object or array literal (or `new Map()`) bound to a name also states a copy from `<literal>`, which
  *     only marks the name as bound for core — the cell it copies from is no name core knows;
+ *   - a value with a branch the walk does not follow beside one it does states a copy from `<unread>`, no name core knows either;
  *   - a function value returned or handed on by name rides a one-use cell (`<return@4>`, `<arg@9:0>`).
  */
 
@@ -78,6 +79,10 @@ const LIST_WRITERS: ReadonlySet<string> = new Set(["push", "unshift", "add", "ap
 const ELEMENT_CALLBACKS: ReadonlySet<string> = new Set(["forEach", "map", "filter", "some", "every", "find", "findLast", "flatMap"]);
 const CONTAINER_CTORS: ReadonlySet<string> = new Set(["Map", "Set", "WeakMap", "WeakSet", "Array"]);
 const LITERAL: ValueCell = { name: "<literal>" };
+/** What a branch the walk does not follow gives beside one it does (`pick(name) ?? save`): a copy from it says the value is only partly known. */
+const UNREAD: ValueCell = { name: "<unread>" };
+/** The kinds of a branch that may hold a function the walk does not name. */
+const MAY_HOLD: ReadonlySet<string> = new Set(["call_expression", "await_expression", "identifier", "member_expression", "subscript_expression"]);
 /**
  * Calls whose result stands for the value they are handed first: a reactive proxy, a frozen view, a context built
  * from its default value. `const state = reactive<Actions>({ onSave: archive })` holds `onSave` like a plain literal.
@@ -611,10 +616,10 @@ class Flow {
         return context ? [{ cell: { name: context.text } }] : [];
       }
       case "ternary_expression":
-        return [...this.refsOf(n.childForFieldName("consequence"), depth + 1), ...this.refsOf(n.childForFieldName("alternative"), depth + 1)];
+        return this.eitherOf([n.childForFieldName("consequence"), n.childForFieldName("alternative")], depth);
       case "binary_expression": {
         const op = n.childForFieldName("operator")?.text;
-        return op === "||" || op === "??" || op === "&&" ? [...this.refsOf(n.childForFieldName("left"), depth + 1), ...this.refsOf(n.childForFieldName("right"), depth + 1)] : [];
+        return op === "||" || op === "??" || op === "&&" ? this.eitherOf([n.childForFieldName("left"), n.childForFieldName("right")], depth) : [];
       }
       default:
         if (FUNCTION_VALUES.has(n.type)) {
@@ -625,11 +630,25 @@ class Flow {
     }
   }
 
+  /** What a value that is one of `branches` stands for; a branch nothing is read from counts (`UNREAD`) only beside one that is. */
+  private eitherOf(branches: Array<Node | null>, depth: number): Ref[] {
+    const read = branches.map((b) => this.refsOf(b, depth + 1));
+    const refs = read.flat();
+    const unread = refs.length > 0 && !refs.some((r) => r.cell === UNREAD) && branches.some((b, i) => {
+      const v = read[i]!.length === 0 ? unwrap(b) : null;
+      return v !== null && MAY_HOLD.has(v.type) && !NOT_VALUES.has(v.text);
+    });
+    return unread ? [...refs, { cell: UNREAD }] : refs;
+  }
+
   private emitRefs(to: ValueCell, refs: Ref[], line: number): void {
+    const before = this.facts.length;
     for (const r of refs) {
       if (r.fn) this.facts.push({ kind: "seed", to, fn: r.fn, line });
-      if (r.cell && !(r.cell.name === to.name && r.cell.member === to.member)) this.facts.push({ kind: "copy", from: r.cell, to, line });
+      if (r.cell && r.cell !== UNREAD && !(r.cell.name === to.name && r.cell.member === to.member)) this.facts.push({ kind: "copy", from: r.cell, to, line });
     }
+    // `cache = cache ?? load()` still states nothing: a fact binds the name.
+    if (this.facts.length > before && refs.some((r) => r.cell === UNREAD)) this.facts.push({ kind: "copy", from: UNREAD, to, line });
   }
 
   /** Whether `name` reads as a value a destructuring formal binds (`destructured`), no local of the walk. */
@@ -649,9 +668,21 @@ class Flow {
     this.facts.push(...own);
   }
 
+  /** The cells holding `all` for one use, one more where a branch of the value is unread: the cell `cellFor` gives keeps its members. */
+  private cellsFor(all: Ref[], tag: string, line: number): ValueCell[] {
+    const refs = all.filter((r) => r.cell !== UNREAD);
+    if (refs.length === 0) return [];
+    const cells = [this.cellFor(refs, tag, line)];
+    if (refs.length < all.length) {
+      const tmp: ValueCell = { name: `<${tag}@${line}#${this.tmp++}>` };
+      this.facts.push({ kind: "copy", from: UNREAD, to: tmp, line });
+      cells.push(tmp);
+    }
+    return cells;
+  }
+
   /** The cell holding `refs` for one use: the cell itself when it is only a cell, else a one-use cell. */
-  private cellFor(refs: Ref[], tag: string, line: number): ValueCell | null {
-    if (refs.length === 0) return null;
+  private cellFor(refs: Ref[], tag: string, line: number): ValueCell {
     if (refs.length === 1 && !refs[0]!.fn && refs[0]!.cell) return refs[0]!.cell;
     const tmp: ValueCell = { name: `<${tag}@${line}#${this.tmp++}>` };
     this.emitRefs(tmp, refs, line);
@@ -775,8 +806,7 @@ class Flow {
       this.facts.push({ kind: "result", call: name, line: call.startPosition.row + 1, to: tmp }, { kind: "return", from: tmp, line });
       return;
     }
-    const cell = this.cellFor(this.refsOf(v), "return", line);
-    if (cell) this.facts.push({ kind: "return", from: cell, line });
+    for (const cell of this.cellsFor(this.refsOf(v), "return", line)) this.facts.push({ kind: "return", from: cell, line });
   }
 
   /** A concise arrow's body is its returned value. */
@@ -788,7 +818,7 @@ class Flow {
     if (!node.children.some((c) => c.type === "of")) return;
     const left = node.childForFieldName("left");
     if (left?.type !== "identifier") return;
-    const list = this.refsOf(node.childForFieldName("right")).find((r) => r.cell)?.cell;
+    const list = this.refsOf(node.childForFieldName("right")).find((r) => r.cell && r.cell !== UNREAD)?.cell;
     if (list) {
       this.names.add(left.text);
       this.iterNames.add(left.text);
@@ -881,8 +911,7 @@ class Flow {
         // Beside another value (`ready ? score : tally`) a destructured name adds nothing the facts could follow.
         const refs = this.refsOf(a);
         const others = refs.filter((r) => r.fn !== undefined || !r.cell || r.cell.member !== undefined || !this.takenApart(r.cell.name));
-        const cell = this.cellFor(others.length > 0 ? others : refs, "arg", line);
-        if (cell) this.facts.push({ kind: "arg", call: name, line, index: at, from: cell });
+        for (const cell of this.cellsFor(others.some((r) => r.cell !== UNREAD) ? others : refs, "arg", line)) this.facts.push({ kind: "arg", call: name, line, index: at, from: cell });
       }
       this.handing = null;
     }
