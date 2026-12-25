@@ -1573,7 +1573,7 @@ export function impactTool(ctx: ToolContext): McpTool {
           impact.unknownFiles.length
             ? `Not in the analysis (new or unanalyzed): ${cap(impact.unknownFiles, 10).shown.map(visibleName).join(", ")}` +
               (impact.unknownFiles.length > 10 ? ` … +${impact.unknownFiles.length - 10}` : "") +
-              " — run clarifydoc_analyze to include them."
+              " — run clarifydoc_analyze to include any added since."
             : "",
         ]),
       };

@@ -55,7 +55,7 @@ export interface ImpactDiffResult {
   baseLabel: string;
   /** Changed files present in the analysis (canonical files[] paths). */
   changedFiles: string[];
-  /** Changed paths the analysis doesn't know (new/unanalyzed/non-source). */
+  /** Changed paths the analysis doesn't know (new, not source, or refused by their plugin). */
   unknownFiles: string[];
   /** Files deleted since the previous analysis run, when known. */
   removedFiles: string[];
@@ -279,12 +279,14 @@ export function computeImpactDiff(
     }
   }
 
+  const analyzedPath = (n: string) => canonical.get(n) ?? lower.get(n.toLowerCase());
+
   const changedFiles: string[] = [];
   const unknownFiles: string[] = [];
   const changedSet = new Set<string>();
   for (const raw of changed) {
     const n = normalizePath(raw);
-    const hit = canonical.get(n) ?? lower.get(n.toLowerCase());
+    const hit = analyzedPath(n);
     if (hit) {
       if (!changedSet.has(hit)) {
         changedSet.add(hit);
@@ -296,6 +298,9 @@ export function computeImpactDiff(
   }
   changedFiles.sort();
   unknownFiles.sort();
+  // Git history and CODEOWNERS know a path without an analysis of it: a file its plugin refuses is part of the change
+  // too.
+  const changedPaths = new Set([...changedFiles, ...unknownFiles]);
 
   const blastByFile = new Map(
     (summary.blastRadius ?? []).map((b) => [b.filePath, b]),
@@ -429,12 +434,14 @@ export function computeImpactDiff(
   }
 
   // ── Usually changed together, left out of this change ──
+  // Only an analyzed file opens a pair. A score divides by the rarer file's commits, so a hub outside the analysis
+  // (a package manifest, a lock file) would score high beside every file that seldom changes.
   const missing = new Map<string, NonNullable<ImpactDiffResult["missingCoChanges"]>[number]>();
   for (const p of summary.coChange ?? []) {
     const inA = changedSet.has(p.a);
-    const inB = changedSet.has(p.b);
-    if (inA === inB) continue;
     const file = inA ? p.b : p.a;
+    if (!inA && !changedSet.has(p.b)) continue;
+    if (changedPaths.has(file)) continue;
     const prev = missing.get(file);
     if (!prev || p.score > prev.score) missing.set(file, { file, with: inA ? p.a : p.b, count: p.count, score: p.score, ...(p.hidden ? { hidden: true } : {}) });
   }
@@ -541,15 +548,20 @@ export function computeImpactDiff(
   }
 
   // ── Owners and reviewers ──
-  const ownerFiles = new Map<string, number>();
-  for (const f of changedFiles) {
-    for (const o of summary.codeOwners ? ownersOf(summary.codeOwners.rules, f) : []) ownerFiles.set(o, (ownerFiles.get(o) ?? 0) + 1);
+  // A move is one file under two changed paths: whoever owns both counts it once.
+  const spelled = (raw: string) => analyzedPath(normalizePath(raw)) ?? normalizePath(raw);
+  const movedTo = new Map((options?.renamedFiles ?? []).map((r) => [spelled(r.from), spelled(r.to)]));
+  const ownerFiles = new Map<string, Set<string>>();
+  for (const f of changedPaths) {
+    for (const o of summary.codeOwners ? ownersOf(summary.codeOwners.rules, f) : []) {
+      (ownerFiles.get(o) ?? ownerFiles.set(o, new Set()).get(o)!).add(movedTo.get(f) ?? f);
+    }
   }
-  const owners = [...ownerFiles.entries()].map(([owner, files]) => ({ owner, files })).sort((a, b) => b.files - a.files || byOrdinal(a.owner, b.owner));
+  const owners = [...ownerFiles.entries()].map(([owner, files]) => ({ owner, files: files.size })).sort((a, b) => b.files - a.files || byOrdinal(a.owner, b.owner));
   const self = options?.author?.trim().toLowerCase();
   const byAuthor = new Map<string, { name: string; files: number; commits: number }>();
   const churnOf = new Map((summary.fileChurn ?? []).map((c) => [c.file, c]));
-  for (const f of changedFiles) {
+  for (const f of changedPaths) {
     for (const s of churnOf.get(f)?.authorShares ?? []) {
       if (self && s.name.trim().toLowerCase() === self) continue;
       const key = s.name.toLowerCase();
@@ -595,7 +607,7 @@ export function computeImpactDiff(
   }
 
   const limitations: string[] = [];
-  if (unknownFiles.length) limitations.push(`${unknownFiles.length} changed file(s) are not in the analysis (${unknownFiles.slice(0, 5).join(", ")}${unknownFiles.length > 5 ? ", …" : ""}), so what they reach was not judged — analyze again to include them`);
+  if (unknownFiles.length) limitations.push(`${unknownFiles.length} changed file(s) are not in the analysis (${unknownFiles.slice(0, 5).join(", ")}${unknownFiles.length > 5 ? ", …" : ""}), so what they reach was not judged — analyze again to include any added since`);
   for (const n of options?.notes ?? []) limitations.push(n);
   const other = options?.symbols?.otherVersion ?? [];
   if (other.length) limitations.push(`the analysis read another version of ${other.length} changed file(s) (${other.slice(0, 5).join(", ")}${other.length > 5 ? ", …" : ""}), neither side of this change: the functions are found by name, their lines and callers may be out of date — analyze again`);

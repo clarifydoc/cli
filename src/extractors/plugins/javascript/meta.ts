@@ -79,6 +79,7 @@ import { auraScriptPreprocess } from "./aura-controllers.js";
 import { astroPreprocess } from "./astro-hooks.js";
 import { markdownPagesPreprocess } from "./markdown-pages.js";
 import { bundlePreprocess } from "./bundles.js";
+import { translationFilePreprocess } from "./translation-files.js";
 import { npmPackages } from "./packages.js";
 import { typescriptManifest, javascriptManifest } from "./manifest.js";
 import { extractServerListens } from "./server-listens.js";
@@ -374,8 +375,9 @@ export const typescriptMeta: LanguagePluginMeta = {
   // .vue/.svelte/.astro files map to typescript; the SFC preprocess swaps in the
   // <script> block (dispatched by extension).
   // A call's import-type argument the grammar misreads is rewritten over whichever text is parsed.
+  // A `.ts` that holds XML is refused before any of them looks at it.
   preprocess: (raw, path) =>
-    withMixinScope(withWiredAdapters(withSubjectTriggers(withImportTypeArgs(markdownPagesPreprocess(raw, path) ?? vuePreprocess(raw, path) ?? sveltePreprocess(raw, path) ?? astroPreprocess(raw, path) ?? templateEscapePreprocess(raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript", path),
+    withMixinScope(withWiredAdapters(withSubjectTriggers(withImportTypeArgs(translationFilePreprocess(raw, path) ?? markdownPagesPreprocess(raw, path) ?? vuePreprocess(raw, path) ?? sveltePreprocess(raw, path) ?? astroPreprocess(raw, path) ?? templateEscapePreprocess(raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript", path),
   builtinTypes: TS_BUILTINS,
   typeOperators: TS_TYPE_OPERATORS,
   computedTypeText: TS_COMPUTED_TYPE_TEXT,

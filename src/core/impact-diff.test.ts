@@ -206,9 +206,55 @@ describe("computeImpactDiff — usually changed with", () => {
     expect(r.risk.reasons.some((x) => x.includes("usually changed with it (web/api.ts)"))).toBe(true);
     expect(renderImpactMarkdown(r)).toContain("Usually changed with");
   });
+
+  it("drops a pair whose other half is a changed file the analysis does not hold, and opens none from such a file", () => {
+    const withHistory = {
+      ...summary,
+      coChange: [
+        { a: "i18n/cars_en.ts", b: "srv/service.ts", count: 5, score: 1, hidden: true },
+        // A hub file scores high beside every file that rarely changes: alone it says nothing about them.
+        { a: "i18n/cars_en.ts", b: "web/api.ts", count: 3, score: 1, hidden: true },
+        { a: "srv/routes.ts", b: "srv/service.ts", count: 3, score: 0.4 },
+      ],
+    } as unknown as ProjectAnalysis;
+    const both = computeImpactDiff(withHistory, ["srv/service.ts", "i18n/cars_en.ts"]);
+    expect(both.unknownFiles).toEqual(["i18n/cars_en.ts"]);
+    expect(both.missingCoChanges).toEqual([{ file: "srv/routes.ts", with: "srv/service.ts", count: 3, score: 0.4 }]);
+    expect(both.risk.reasons.join()).not.toContain("leaves out");
+    const alone = computeImpactDiff(withHistory, ["i18n/cars_en.ts"]);
+    expect(alone.missingCoChanges ?? []).toEqual([]);
+    expect(alone.risk.reasons.join()).not.toContain("leaves out");
+    // Left out of the change, it is still named.
+    expect(computeImpactDiff(withHistory, ["srv/service.ts"]).missingCoChanges?.map((m) => m.file)).toEqual(["i18n/cars_en.ts", "srv/routes.ts"]);
+  });
 });
 
 describe("computeImpactDiff — owners and reviewers", () => {
+  it("names the owner and the authors of a changed file the analysis does not hold", () => {
+    const s = {
+      ...summary,
+      codeOwners: { file: "CODEOWNERS", rules: [{ pattern: "/i18n/", owners: ["@texts"] }] },
+      fileChurn: [{ file: "i18n/cars_en.ts", commits: 4, additions: 0, deletions: 0, lastTouched: "", authors: [], authorCount: 1, authorShares: [{ name: "Ana", commits: 4 }] }],
+    } as unknown as ProjectAnalysis;
+    const r = computeImpactDiff(s, ["i18n/cars_en.ts", "./i18n/cars_en.ts"]);
+    expect(r.changedFiles).toEqual([]);
+    expect(r.owners).toEqual([{ owner: "@texts", files: 1 }]);
+    expect(r.reviewers).toEqual([{ name: "Ana", files: 1, commits: 4 }]);
+  });
+
+  it("counts a move once for an owner of both its paths, whichever of them the analysis holds", () => {
+    const s = {
+      ...summary,
+      codeOwners: { file: "CODEOWNERS", rules: [{ pattern: "/srv/", owners: ["@backend"] }, { pattern: "/web/", owners: ["@screens"] }] },
+    } as unknown as ProjectAnalysis;
+    const ownersOfMove = (from: string, to: string) => computeImpactDiff(s, [from, to], { renamedFiles: [{ from: `./${from}`, to, similarity: 100 }] }).owners;
+    expect(ownersOfMove("srv/util.ts", "srv/tools.ts")).toEqual([{ owner: "@backend", files: 1 }]);
+    expect(ownersOfMove("srv/old.ts", "srv/util.ts")).toEqual([{ owner: "@backend", files: 1 }]);
+    expect(ownersOfMove("srv/UTIL.ts", "srv/tools.ts")).toEqual([{ owner: "@backend", files: 1 }]);
+    // Out of one owner's folder and into the other's: a change to both.
+    expect(ownersOfMove("srv/util.ts", "web/util.ts")).toEqual([{ owner: "@backend", files: 1 }, { owner: "@screens", files: 1 }]);
+  });
+
   it("names CODEOWNERS owners and the changed files' authors, the author left out", () => {
     const s = {
       ...summary,
