@@ -64,12 +64,15 @@ interface Declaration {
   calls: FunctionInfo["calls"];
 }
 
-/** Whether a call names `leaf` on the caller's own class: bare, or on the word for itself (`self.init(club)`). */
-function callsOwn(callName: string, leaf: string): boolean {
+/** Whether a call in a method of `owner` names `leaf` on the caller's own class: bare, or on the word for itself (`self.init(club)`, `this?.init(club)`, `Club.this.init()`). */
+function callsOwn(callName: string, leaf: string, owner: string): boolean {
   if (callName === leaf) return true;
   if (!callName.endsWith(leaf)) return false;
   const parts = callName.split(/\.|->|::/);
-  return parts.length === 2 && parts[1] === leaf && SELF_HEADS.has(parts[0]!);
+  if (parts.pop() !== leaf) return false;
+  const self = parts.pop()?.replace(/[?!]/g, "");
+  // `Club.this` is the instance of the class it names, which in a nested class may be the outer one.
+  return self !== undefined && SELF_HEADS.has(self) && (parts.length === 0 || (parts.length === 1 && parts[0] === owner));
 }
 
 /** Whether `inner` stands on the lines of `outer`, and `outer` on more of them. */
@@ -172,9 +175,11 @@ export function declarationNodes(analyses: readonly FileAnalysis[]): Declaration
       }
       for (const [file, names] of files) {
         for (const [name, declarations] of names) {
-          const leaf = name.slice(name.lastIndexOf(".") + 1);
+          const path = name.split(".");
+          const leaf = path.at(-1)!;
+          const owner = path.at(-2) ?? "";
           for (const d of declarations) {
-            const open = d.calls.find((c) => callsOwn(c.name, leaf) && !c.passed && !c.boundLocally && !linked.has(`${file}\0${name}\0${c.line}\0${c.name}`));
+            const open = d.calls.find((c) => callsOwn(c.name, leaf, owner) && !c.passed && !c.boundLocally && !linked.has(`${file}\0${name}\0${c.line}\0${c.name}`));
             if (!open) continue;
             for (const other of declarations) {
               if (other.node === d.node || other.family !== d.family) continue;

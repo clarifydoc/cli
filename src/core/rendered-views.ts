@@ -101,18 +101,19 @@ export function linkRenderedViews(
     for (let depth = 0; depth < 3 && frontier.length > 0 && !screen; depth++) {
       const found = new Set<ScreenInfo>();
       const next: HandlerRef[] = [];
-      for (const { file, symbol } of frontier) {
-        const k = `${file}\0${symbol}`;
+      for (const ref of frontier) {
+        const { file, symbol } = ref;
+        const k = `${file}\0${symbol}\0${ref.line ?? ""}`;
         if (seen.has(k)) continue;
         seen.add(k);
-        const span = handlers.spanOf({ file, symbol });
+        const span = handlers.spanOf(ref);
         const from = byPath.get(file);
         if (!span || !from) continue;
         for (const v of viewsIn(file, span)) {
           const s = resolve(v, from);
           if (s) found.add(s);
         }
-        next.push(...handlers.calleesOf({ file, symbol }));
+        next.push(...handlers.calleesOf(ref));
       }
       // One page per route: a handler that renders several (an error page beside the normal one) names none.
       if (found.size === 1) screen = [...found][0]!;

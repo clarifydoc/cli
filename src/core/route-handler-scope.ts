@@ -1,4 +1,4 @@
-import type { Confidence, FileAnalysis, FunctionInfo } from "../types/analysis.js";
+import type { ClassInfo, Confidence, FileAnalysis, FunctionInfo } from "../types/analysis.js";
 import { callableNesting, freeFunctionsByName, innermost, spanHolds, type ScopeNode } from "./callable-nesting.js";
 import { hasScopedImports, importsAtLine, listsOriginal } from "./import-scope.js";
 
@@ -74,6 +74,47 @@ function declarers(n: ScopeNode): string[] {
   const out: string[] = [];
   for (let p = holderOf(n); p; p = p.parent) out.push(leafOf(p.name));
   return out;
+}
+
+/** The method a route's bare handler name stands for in the class around the route. */
+export interface MethodAtRoute {
+  cls: ClassInfo;
+  fn: FunctionInfo;
+  /** The route is written on this very method (an annotation, an attribute, a decorator), so none of its overloads and no namesake in another class of the file is meant. */
+  declared: boolean;
+  /** The class declares the name again, in any of its parts in the file. */
+  overloaded: boolean;
+}
+
+/**
+ * The method of `name` a route at `line` stands for in the innermost class around it that declares one. Of several (overloads)
+ * the one whose lines hold the route's, or, where the language puts what is written above a method on lines of its own, the
+ * decorated one that follows with no other method between. The first of them, undeclared, where the line tells none: a route
+ * stated for the whole class, one a method registers, two methods on one line.
+ */
+export function methodAtRoute(analysis: FileAnalysis, name: string, line: number): MethodAtRoute | null {
+  let cls: ClassInfo | undefined;
+  for (const c of analysis.classes ?? []) {
+    if (!holdsLine(c, line) || !c.methods.some((m) => m.name === name)) continue;
+    if (!cls || c.endLine - c.line < cls.endLine - cls.line) cls = c;
+  }
+  if (!cls) return null;
+  const around = cls.methods.filter((m) => holdsLine(m, line));
+  let at: FunctionInfo[];
+  if (around.length > 0) {
+    const size = Math.min(...around.map((m) => m.endLine - m.line));
+    at = around.filter((m) => m.endLine - m.line === size);
+  } else {
+    const next = Math.min(...cls.methods.filter((m) => m.line > line).map((m) => m.line));
+    at = line > cls.line ? cls.methods.filter((m) => m.line === next) : [];
+  }
+  // Below its first line only what is written above a method declares a route on it: `show() { app.get("/clubs", show) }` registers one.
+  // So does one written on a single line, which hands its own name on there.
+  const registers = (m: FunctionInfo): boolean => m.calls?.some((c) => c.passed && c.name === name && c.line === line) ?? false;
+  const named = at.filter((m) => m.name === name && (!!m.decorators?.length || (m.line === line && !registers(m))));
+  const fn = named[0] ?? cls.methods.find((m) => m.name === name)!;
+  const overloaded = analysis.classes.some((c) => c.name === cls.name && c.methods.some((m) => m !== fn && m.name === name));
+  return { cls, fn, declared: named.length === 1, overloaded };
 }
 
 const binds = (pattern: string, name: string): boolean => pattern === name || (/^[{[(]/.test(pattern) && new Set(pattern.match(/[\p{L}_$][\p{L}\p{N}_$]*/gu)).has(name));
@@ -168,10 +209,16 @@ export function handlerInFile(analysis: FileAnalysis, name: string, line: number
 }
 
 /**
- * The rows of `spans` (the callables of `analysis`) a route's handler name can mean: every match of the name, or where the file
- * nests a function of it only what `handlerInFile` says, nothing for a tie. `null`: the name is no function of this file.
+ * The rows of `spans` (the callables of `analysis`) a route's handler name can mean: the method the route is written on
+ * (`methodAtRoute`), else every match of the name, or where the file nests a function of it only what `handlerInFile` says,
+ * nothing for a tie. `null`: the name is no function of this file.
  */
 export function handlerMatches<T extends { symbol: string; line: number }>(analysis: FileAnalysis | undefined, matches: T[], route: { handler?: string | null; line: number }): T[] | null {
+  const on = analysis && route.handler ? methodAtRoute(analysis, route.handler, route.line) : null;
+  if (on?.declared) {
+    const method = matches.filter((m) => m.line === on.fn.line && m.symbol === `${on.cls.name}.${on.fn.name}`);
+    if (method.length > 0) return method;
+  }
   const own = analysis && route.handler ? handlerInFile(analysis, route.handler, route.line) : undefined;
   if (own === undefined) return matches;
   if (own === null || own.confidence === "AMBIGUOUS") return null;

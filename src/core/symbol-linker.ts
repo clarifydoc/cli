@@ -79,7 +79,7 @@ import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
 import { callableNesting, freeFunctionsByName, innermost, nearerScope, spanHolds, type ScopeNode } from "./callable-nesting.js";
-import { handlerInFile } from "./route-handler-scope.js";
+import { handlerInFile, methodAtRoute } from "./route-handler-scope.js";
 import { hasScopedImports, importBinding, importsAtLine, isWildcardImport, listsOriginal, scopedBinders } from "./import-scope.js";
 
 /** One method of an overloaded name: its parameter count, `FunctionInfo.generic` and declared result. */
@@ -550,8 +550,9 @@ export function buildSymbolLinks(
         // A route declared on a method (a decorator, an annotation) inside a
         // class is THAT class's method: three controllers in one file each
         // define `get_all`, and the name alone found the first.
+        // Of its overloads, the one the route is written on: its siblings are other actions or no action at all.
         const declaredIn = (!handlerLink || handlerLink.targetFile === sourceFile) && !/[.#]/.test(route.handler)
-          ? enclosingMethod(analysis, route.line, route.handler)
+          ? methodAtRoute(analysis, route.handler, route.line)
           : null;
         // A bare handler named where functions of the file nest (an app factory declaring the route on its own inner
         // function) is the one the route's line reaches: a namesake nested in another function is out of reach,
@@ -560,7 +561,8 @@ export function buildSymbolLinks(
         // The name is no function of this file: an import binds it, or nothing the route sees does.
         if (inFile === null && handlerLink && namesFunction(analysis, handlerLink)) handlerLink = null;
         const placed: { symbol: string; line: number; column?: number; confidence?: Confidence } | null = declaredIn
-          ?? (inFile ? { symbol: inFile.fn.name, line: inFile.fn.line, column: inFile.fn.column, confidence: inFile.confidence } : null);
+          ? { symbol: `${declaredIn.cls.name}.${declaredIn.fn.name}`, line: declaredIn.fn.line, column: declaredIn.fn.column }
+          : (inFile ? { symbol: inFile.fn.name, line: inFile.fn.line, column: inFile.fn.column, confidence: inFile.confidence } : null);
         if (!handlerLink && placed) {
           // Several classes or functions of the file declare the name, so the file's bare entry is none of them: the one around the route is.
           handlerLink = {
@@ -574,6 +576,10 @@ export function buildSymbolLinks(
           if (placed.confidence) handlerLink.confidence = placed.confidence;
           if (placed.column !== undefined) handlerLink.targetColumn = placed.column;
           else delete handlerLink.targetColumn;
+        }
+        if (handlerLink && declaredIn?.declared && declaredIn.overloaded) {
+          delete handlerLink.overloadsFit;
+          handlerLink = { ...handlerLink, confidence: "EXTRACTED", declared: true, chosen: true };
         }
         if (nameOnlyElsewhere) {
           // No link: the route keeps its handler name, unresolved.
@@ -679,9 +685,9 @@ export function buildSymbolLinks(
           // A row a route resolver moved onto its handler's definition (a Rails
           // `resources` row on `def index`) is served by that method: the name
           // search below took the first namesake (`Api::V1::ClubsController#index`).
-          const anchoredOn = componentLinked ? null : enclosingMethod(analysis, route.line, handlerName);
-          if (anchoredOn && anchoredOn.line === route.line) {
-            pushRouteLink(sourceFile, { name: anchoredOn.symbol, line: anchoredOn.line }, "INFERRED", "route-scan");
+          const anchoredOn = componentLinked ? null : methodAtRoute(analysis, handlerName, route.line);
+          if (anchoredOn && anchoredOn.fn.line === route.line) {
+            pushRouteLink(sourceFile, { name: `${anchoredOn.cls.name}.${anchoredOn.fn.name}`, line: anchoredOn.fn.line }, "INFERRED", "route-scan");
           } else if (!componentLinked) {
             // Fallback: search all files for the handler name — best-effort, no
             // import proof. Two guards keep it from linking noise (pit-stop: a
@@ -10004,17 +10010,6 @@ const reachedByBareName = (cls: ClassInfo, name: string): boolean =>
 /** A destructuring pattern as written (`{ boost }`, `{ tune: boost }`, `[first, ...rest]`) binds `name`. */
 function bindsName(pattern: string, name: string): boolean {
   return new RegExp(`(?:^|[{\\[,]|:|\\.\\.\\.)\\s*${escapeRegex(name)}\\s*(?:$|[}\\],=])`).test(pattern);
-}
-
-function enclosingMethod(analysis: FileAnalysis, line: number, name: string): { symbol: string; line: number } | null {
-  let best: { symbol: string; line: number; span: number } | null = null;
-  for (const cls of analysis.classes) {
-    if (line < cls.line || line > cls.endLine) continue;
-    const method = cls.methods.find((m) => m.name === name);
-    const span = cls.endLine - cls.line;
-    if (method && (!best || span < best.span)) best = { symbol: `${cls.name}.${method.name}`, line: method.line, span };
-  }
-  return best && { symbol: best.symbol, line: best.line };
 }
 
 /** Whether a link inside a file lands on one of its functions, not on a class or a member. */

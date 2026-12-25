@@ -27,7 +27,7 @@ import type {
   RouteParamBinding,
   RouteParamInfo,
 } from "../types/analysis.js";
-import { handlerInFile } from "./route-handler-scope.js";
+import { handlerInFile, methodAtRoute } from "./route-handler-scope.js";
 import type { RequestSchemaHooks } from "../types/language-plugin.js";
 import { pluginFor } from "../extractors/registry.js";
 import { pathParamNames, pathParamTokens } from "../extractors/shared/route-metadata.js";
@@ -158,6 +158,9 @@ export function attachHandlerParams(routes: RouteRow[], analyses: FileAnalysis[]
     }
     // Bare name: this file first, then the sub-project.
     const own = byFile.get(route.filePath);
+    // The method the route is written on: neither an overload of it nor a namesake in another class of the file.
+    const on = own && methodAtRoute(own, handler, route.line);
+    if (on?.declared) return { fn: on.fn, filePath: route.filePath };
     // Where the file nests a function of the name, the one the route's line stands for: none for an imported name.
     const inFile = own && handlerInFile(own, handler, route.line);
     if (inFile) return inFile.confidence === "AMBIGUOUS" ? null : { fn: inFile.fn, filePath: route.filePath };

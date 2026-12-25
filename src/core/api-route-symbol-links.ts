@@ -6,7 +6,7 @@ import { queueHoleKey } from "./data-access-graph.js";
 import { keyOf, weakest } from "./symbol-graph.js";
 import { dedupExactSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { requiresServiceTie } from "../extractors/registry.js";
-import { handlerMatches } from "./route-handler-scope.js";
+import { handlerMatches, methodAtRoute } from "./route-handler-scope.js";
 import { classHolder } from "./class-nesting.js";
 
 /**
@@ -494,6 +494,10 @@ export function synthesizeApiRouteSymbolLinks(
       if (route) tgt = { symbol: routeSymbolName(route), line: route.line, endLine: route.line };
     }
     if (!tgt) continue;
+    // The one overload the route is written on answers the request, none of its siblings.
+    const served = targetFile === link.target ? fileOf.get(targetFile) : undefined;
+    const on = served && methodAtRoute(served, tgt.symbol.slice(tgt.symbol.lastIndexOf(".") + 1), link.targetLine);
+    const chosen = !!on?.declared && on.overloaded && on.fn.line === tgt.line;
     // A self-edge (route handler calling its own endpoint) adds no trace value.
     if (sourceFile === targetFile && src.symbol === tgt.symbol) continue;
 
@@ -508,6 +512,7 @@ export function synthesizeApiRouteSymbolLinks(
       confidence,
       strategy: "api-route",
       relation: "http",
+      ...(chosen ? { chosen: true as const } : {}),
     });
   }
   return out;

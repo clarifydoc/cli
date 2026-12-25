@@ -158,6 +158,12 @@ describe("a declaration calling its own name with no link to show for it", () =>
     expect(siblings("self.init")).toEqual(["Sheet.init:1", "Sheet.init:9"]);
   });
 
+  it("may run them on the word for itself with a null check or the class's name", () => {
+    for (const call of ["this?.init", "self!.init", "Sheet.this.init"]) expect(siblings(call), call).toEqual(siblings("init"));
+    // The instance of a class around this one, another object's member and a chain are none of it.
+    for (const call of ["Folder.this.init", "folder?.init", "this.folder.init", "this.Sheet.init"]) expect(siblings(call), call).toEqual([]);
+  });
+
   it("is not guessed to when the call is another object's", () => {
     expect(siblings("club.init")).toEqual([]);
     expect(siblings("self.club.init")).toEqual([]);
