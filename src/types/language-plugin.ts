@@ -1989,6 +1989,13 @@ export interface LanguagePluginManifest {
     nesting(classes: readonly ClassInfo[], line: number): string[];
   };
   /**
+   * The classes the language itself has loaded before any project file runs, where a declaration of one at the top level
+   * opens that class again instead of making a new one (Ruby `class Array … end`): constructing it runs the project's
+   * code only where some declaration of it states the constructor. A class a library adds is not listed, since a
+   * project that does not load it may declare its own.
+   */
+  reopenableClasses?: ReadonlySet<string>;
+  /**
    * The call `module.function()` names a module by a lowercase atom the plugin read as a class (Erlang's
    * `-module(club)`): a receiver that no class of the project is called is a library's module, so a unique
    * project function of the same leaf is never what the call reaches (`lists.map`, `ssl.peercert`). Leaf code.

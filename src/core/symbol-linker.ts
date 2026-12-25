@@ -8705,6 +8705,12 @@ function classNameMember(
         const cls = ctx.classAt.get(memberKey(filePath, key));
         if (!cls || isDesignFormat(ctx.languageOf.get(filePath))) continue;
         const ctor = cls.methods.find((m) => isConstructor(m, cls));
+        const reopened = ctor ? null : reopenedDeclarations(ctx, filePath, cls);
+        if (reopened) {
+          const stated = reopened.flatMap((c) => c.methods.filter((m) => isConstructor(m, c)))[0];
+          if (stated) return mkLink(filePath, `${declaredClass}.${stated.name}`, stated.line, "INFERRED", "constructor");
+          continue;
+        }
         const d = ctor ? symbolIn(ctx, filePath, `${key}.${ctor.name}`) : undefined;
         return mkLink(filePath, d?.name ?? declaredClass, d?.line ?? cls.line, "INFERRED", "constructor");
       }
@@ -8713,6 +8719,18 @@ function classNameMember(
     if (nestedRange && nestedMiss && ![...nestedRange.values()].some((r) => r.bases)) nestedMiss.value = true;
   }
   return null;
+}
+
+/**
+ * Where `cls` is a class of the language itself that `file` only adds to (`reopenableClasses`): the declarations there
+ * that open it. Null for every other class: one at another constant path, or with a base stated, is the project's own.
+ */
+function reopenedDeclarations(ctx: LinkContext, file: string, cls: ClassInfo): ClassInfo[] | null {
+  const manifest = manifestFor(ctx.languageOf.get(file) as Language);
+  if (!manifest?.reopenableClasses?.has(cls.name)) return null;
+  const classes = ctx.analysisAt.get(file)?.classes ?? [];
+  const here = classes.filter((c) => c.name === cls.name && (manifest.lexicalConstants?.pathOf(c, classes) ?? c.name) === cls.name);
+  return here.includes(cls) && !here.some((c) => !!c.extends) ? here : null;
 }
 
 /**

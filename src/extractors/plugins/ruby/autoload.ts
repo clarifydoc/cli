@@ -128,3 +128,18 @@ export const rubyModelFinders = {
     "readonly", "lock", "references", "merge", "or", "and", "in_order_of", "strict_loading", "extending",
   ],
 };
+
+/**
+ * The classes the interpreter has before any file is loaded (`LanguagePluginManifest.reopenableClasses`). `Set`, `Date`,
+ * `Logger` and the like come with a `require` or with some versions only, so a project may own a class of that name.
+ */
+export const RUBY_CORE_CLASSES: ReadonlySet<string> = new Set([
+  "Object", "BasicObject", "Module", "Class", "NilClass", "TrueClass", "FalseClass",
+  "Array", "Hash", "String", "Symbol", "Range", "Struct", "Enumerator", "Regexp", "MatchData",
+  "Numeric", "Integer", "Float", "Rational", "Complex", "Random", "Time",
+  "Proc", "Method", "UnboundMethod", "Binding", "Thread", "ThreadGroup", "Mutex", "Queue", "SizedQueue", "ConditionVariable", "Fiber", "TracePoint",
+  "IO", "File", "Dir", "Encoding",
+  "Exception", "ScriptError", "LoadError", "NotImplementedError", "SecurityError", "SystemExit", "SignalException", "Interrupt", "NoMemoryError", "SystemStackError",
+  "StandardError", "ArgumentError", "EncodingError", "FiberError", "IOError", "EOFError", "IndexError", "KeyError", "StopIteration", "LocalJumpError",
+  "NameError", "NoMethodError", "RangeError", "FloatDomainError", "RegexpError", "RuntimeError", "FrozenError", "SystemCallError", "ThreadError", "TypeError", "ZeroDivisionError",
+]);

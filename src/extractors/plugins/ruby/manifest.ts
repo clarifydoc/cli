@@ -5,7 +5,7 @@ import { rubyTestCommand } from "./test-command.js";
 import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 import { rubyFrameworkRules } from "./frameworks.js";
 import { rubygemsPackageManager } from "./package-manifests.js";
-import { rubyAutoloadedFiles, rubyLexicalConstants, rubyModelFinders, rubyTypeNamedByReceiver } from "./autoload.js";
+import { RUBY_CORE_CLASSES, rubyAutoloadedFiles, rubyLexicalConstants, rubyModelFinders, rubyTypeNamedByReceiver } from "./autoload.js";
 import { resolveRubyRequire } from "./require-paths.js";
 import { HASH_DOCS } from "../../shared/doc-comment-specs.js";
 
@@ -48,6 +48,8 @@ export const rubyManifest: LanguagePluginManifest = {
   // `Helper` inside a compact `class League::Report` is `::Helper`, never `League::Helper`.
   lexicalConstants: rubyLexicalConstants,
   mixinsCallIncluders: true,
+  // `class Array … end` adds to the interpreter's own class.
+  reopenableClasses: RUBY_CORE_CLASSES,
   // `require`d files' top-level constants (`SERVICE = ClubService.new`) are global once loaded.
   moduleBindingsFollowImports: true,
   typeNamedByReceiver: rubyTypeNamedByReceiver,
