@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { Language, CallInfo, CallArgOrigin, DeclaredReceiver, HeldCallSite, ImportInfo } from "../../types/analysis.js";
+import { type NameBinding, nameBindingFields } from "./name-binding-fields.js";
 import type { CallExtractionHooks, NearerReceiver } from "../../types/language-plugin.js";
 import { codeText } from "./node-helpers.js";
 import { dbRootRefused, isApiCall, isDatabaseCall, isDatabaseHandleOrigin } from "./call-patterns.js";
@@ -215,7 +216,7 @@ function isAnonymousFnExpression(node: Node, anonymous: ReadonlySet<string>, nam
 const DEFAULT_NAMED_BINDING: ReadonlySet<string> = new Set(["variable_declarator"]);
 
 /** The part of a dedupe key that keeps calls of one name bound to different declarations (`CallInfo.declaredAt`) apart. */
-const declaredKey = (at: CallInfo["declaredAt"] | null): string => (at ? `\0at:${at.line}:${at.column}` : "");
+const declaredKey = (at: NameBinding): string => (at === "outside" ? "\0outside" : at ? `\0at:${at.line}:${at.column}` : "");
 
 /**
  * Whether a function's name is that of one written in place and handed on — a held callback
@@ -363,7 +364,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     /** The plugin's answer to `CallExtractionHooks.blockFunctionAt`: the block whose function value the name reaches. */
     block?: string;
     /** The plugin's answer to `CallExtractionHooks.declaredAt`. */
-    declaredAt?: CallInfo["declaredAt"] | null;
+    declaredAt?: NameBinding;
     /** The plugin's answer to `CallExtractionHooks.receiverReboundAt`. */
     rebound?: boolean;
     /** The plugin's answer to `CallExtractionHooks.nearerReceiver`. */
@@ -581,7 +582,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (c.verb) call.throughVerb = c.verb;
     if (!c.isReference && !c.methodOnly && ((c.bound ?? localHere.has(c.name)) || boundByEnclosing(ancestors, c.name))) call.boundLocally = true;
     if (c.callback) { call.boundLocally = true; call.callbackParam = true; }
-    if (c.declaredAt) call.declaredAt = c.declaredAt;
+    Object.assign(call, nameBindingFields(c.declaredAt));
     if (c.args) call.args = c.args;
     if (c.argCount != null) call.argCount = c.argCount;
     if (c.argOrigins?.length) call.argOrigins = c.argOrigins;
@@ -916,7 +917,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
         // A parameter of the callback the module runs in place (`each(list, function (side, referee) { referee(side); })`) is a
         // value handed in, as in a function body.
         if (onCallback) { call.boundLocally = true; call.callbackParam = true; }
-        if (declaredAt) call.declaredAt = declaredAt;
+        Object.assign(call, nameBindingFields(declaredAt));
         const ownExport = hooks!.ownExportOf?.(node, name);
         if (ownExport) call.ownExport = ownExport;
         // Same rules as `extractCalls`: a lookup chained into the call names
@@ -975,7 +976,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
     const k = `${p.name}\0passed${declaredKey(declaredAt)}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    results.push({ name: p.name, kind: "internal", target: null, line: p.node.startPosition.row + 1, column: p.node.startPosition.column, passed: "argument", ...(declaredAt ? { declaredAt } : {}) });
+    results.push({ name: p.name, kind: "internal", target: null, line: p.node.startPosition.row + 1, column: p.node.startPosition.column, passed: "argument", ...nameBindingFields(declaredAt) });
   }
   return results;
 }
@@ -1070,6 +1071,8 @@ export function classifyCalls(
   for (const call of calls) {
     // A call on the file's own export object is into this file, whatever its leaf is called (`exports.save()`).
     if (call.ownExport) continue;
+    // Said only beside a function the file lists under the name.
+    if (call.boundOutside && !localSymbols?.has(call.name)) delete call.boundOutside;
     // 0. Auto-imported globals (e.g. Vue <script setup> compiler macros)
     // A name the file imports itself (`import { emit } from "./bus"`) is that import, never the global.
     const auto = importMap.has(call.name) ? null : hooks?.classifyAutoImported?.(call.name);
@@ -1098,7 +1101,8 @@ export function classifyCalls(
     // Where the language ranks an explicit import above the package's own declarations (`importsBindOverOwnFunctions`,
     // Kotlin), `import utils.save` wins over the file's own top-level `fun save`.
     // An import inside a function (`ImportInfo.scope`) is no module-level rebinding: it is what that function's body calls.
-    const ownDefinition = !call.name.includes(".") && ownFunctions?.has(call.name) === true && !scopedNames?.has(call.name) && !hooks?.importsBindOverOwnFunctions;
+    // Nor does a function the file only holds as a member (`CallInfo.boundOutside`) rebind the name.
+    const ownDefinition = !call.name.includes(".") && ownFunctions?.has(call.name) === true && !call.boundOutside && !scopedNames?.has(call.name) && !hooks?.importsBindOverOwnFunctions;
     const directMatch = ownParam || ownDefinition ? undefined : importMap.get(call.name);
     if (directMatch) {
       call.kind = "cross-file";
@@ -1142,7 +1146,7 @@ export function classifyCalls(
     if (variableAliases) {
       // A bare name this file defines as a function is that function — the
       // binding that made it is an identity wrapper (`const f = useCallback(() => …)`).
-      const ownFunction = !call.name.includes(".") && localSymbols?.has(call.name);
+      const ownFunction = !call.name.includes(".") && localSymbols?.has(call.name) && !call.boundOutside;
       const shadowed = ownBindings?.has(call.name.includes(".") ? root : call.name);
       // A member path bound as a whole (a typed prop read off the props object, `props.actions`) before its root.
       const parts = call.name.split(".");
@@ -1200,7 +1204,7 @@ export function classifyCalls(
     // its method is called. Steps 3-4 guess from names for receivers we cannot
     // see; applied here they labelled it `database`, and both the symbol
     // linker and the LSP enhancer skip that kind, so it could never resolve.
-    if (localSymbols?.has(root)) continue;
+    if (localSymbols?.has(root) && !call.boundOutside) continue;
 
     // A name read inside an expression is never a database or API call by its name: the
     // linker keeps it only where it resolves to the project's own routine.

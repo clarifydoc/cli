@@ -1317,9 +1317,10 @@ export interface CallExtractionHooks {
   /**
    * Where the declaration a bare called name is bound to at this site stands, or null: stated only where the file declares or
    * imports a function of that name elsewhere too, so that the scopes of the syntax tree say which one is meant. Sets
-   * `CallInfo.declaredAt`; part of the call's dedup key, so calls of two namesakes in one function stay two.
+   * `CallInfo.declaredAt`; part of the call's dedup key, so calls of two namesakes in one function stay two. `"outside"` where
+   * no function of the file is meant (`CallInfo.boundOutside`).
    */
-  declaredAt?(node: Node, name: string): DeclarationSpan | null;
+  declaredAt?(node: Node, name: string): DeclarationSpan | "outside" | null;
   /**
    * Whether the head of a dotted call (`cache` of `cache.get(x)`) is a binding of a scope below the module — a
    * parameter, a local, a loop or catch variable — at this site. Sets `CallInfo.receiverRebound`: the call is on that

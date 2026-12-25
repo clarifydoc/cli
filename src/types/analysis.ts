@@ -1702,6 +1702,11 @@ export interface CallInfo {
    */
   declaredAt?: DeclarationSpan;
   /**
+   * The file lists a function of the bare name that it holds only as a member (`exports.kickOff = function () {…}`, an exported
+   * object's method), and the scopes bind the name to none of the file's functions at this call: an import does, or nothing.
+   */
+  boundOutside?: true;
+  /**
    * `boundLocally` because the name is a parameter of a callback written in place around the call (`each(list, function (side,
    * referee) { referee(side); })`), a function no `FunctionInfo` lists: the scope holding the call does not bind it, so the
    * value-flow solver never reads an enclosing function's or the module's cell of that name as what the call runs.

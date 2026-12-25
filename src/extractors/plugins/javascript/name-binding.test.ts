@@ -3,6 +3,7 @@ import { buildSymbolLinks } from "../../../core/symbol-linker.js";
 import { analyzeEach } from "../../../core/scan-testkit.js";
 import { parseSource } from "../../../parsers/parser-manager.js";
 import { declaredAt } from "./name-binding.js";
+import { nameBindingFields } from "../../shared/name-binding-fields.js";
 
 /** A called or handed-on name is the declaration the scopes of the syntax tree bind it to (`CallInfo.declaredAt`), never a namesake. */
 const linksOf = async (lines: string[], file = "src/bundle.js"): Promise<string[]> => {
@@ -233,7 +234,7 @@ describe("what the binding leaves alone", () => {
     const tree = await parseSource(["var kit=[", ...modules, "];", "function lap(){return 1}"].join("\n"), "javascript" as never, "kit.js");
     const sites = tree!.rootNode.descendantsOfType("call_expression").map((c) => c!.childForFieldName("function")!);
     const at = performance.now();
-    const lines = sites.map((site) => declaredAt(site, "lap")?.line);
+    const lines = sites.map((site) => nameBindingFields(declaredAt(site, "lap")).declaredAt?.line);
     const took = performance.now() - at;
     expect(lines.slice(0, 2)).toEqual([2, 3]);
     expect(took).toBeLessThan(1500);

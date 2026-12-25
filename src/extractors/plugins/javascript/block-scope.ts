@@ -65,7 +65,7 @@ function publishes(decl: Node, path: string, name: string): boolean {
 }
 
 /** The names a pattern binds; a default (`{ order = rank }`, `(order = rank)`) and a renamed property's key are only read. */
-function patternNames(pattern: Node | null | undefined, into: Set<string>): void {
+export function patternNames(pattern: Node | null | undefined, into: Set<string>): void {
   if (!pattern || pattern.type === "type_annotation") return;
   if (pattern.type === "identifier" || pattern.type === "shorthand_property_identifier_pattern") into.add(pattern.text);
   else if (pattern.type === "pair_pattern") patternNames(pattern.childForFieldName("value"), into);
@@ -701,6 +701,11 @@ export function declarationAt(site: Node, name: string): Node | null {
  * (`shorthandParameter`): a function of that name elsewhere may be what it holds.
  */
 export function bindingAt(site: Node, name: string): Node | null {
+  return nearestBinding(site, name) ?? null;
+}
+
+/** `bindingAt`, with undefined where no scope around the site binds the name: an import does, or nothing in the file. */
+export function nearestBinding(site: Node, name: string): Node | null | undefined {
   for (let p = site.parent; p; p = p.parent) {
     if (p.type === "statement_block" || p.type === "switch_body" || p.type === "program") {
       const found = declarationsOf(p, false).get(name);
@@ -716,7 +721,7 @@ export function bindingAt(site: Node, name: string): Node | null {
       return p;
     }
   }
-  return null;
+  return undefined;
 }
 
 /** Whether an object literal (through `as`/`satisfies`) holds `key`: a pair, a method or a shorthand member. */

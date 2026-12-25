@@ -13280,6 +13280,8 @@ function resolveCallAt(
   if (link && call.declaredAt && link.targetFile === sourceFile && (link.targetSymbol === call.name || (link.strategy === "constructor" && link.targetSymbol.startsWith(`${call.name}.`)))) {
     link = pinnedToDeclaration(ctx, analysis, sourceSymbol, call, call.declaredAt, link, reference);
   }
+  // No function of this file is what the name means here (`CallInfo.boundOutside`); an import may lead back to its export.
+  if (link && call.boundOutside && call.kind !== "cross-file" && link.targetFile === sourceFile && link.targetSymbol === call.name) return null;
   if (!link || link.targetFile !== sourceFile || !call.line || !pluginFor(analysis.language)?.lexicalCallScope) return link;
   const dot = link.targetSymbol.indexOf(".");
   if (dot <= 0) return link;
@@ -13911,7 +13913,7 @@ function resolveCallToDefinitionBody(
     const link = mkLink(sourceFile, node.name, node.line, confidence, "direct", node.fn);
     return node.fn.column === undefined ? link : { ...link, targetColumn: node.fn.column };
   };
-  const nested = bareName ? nestedDefinition(ctx, analysis, sourceSymbol, call) : undefined;
+  const nested = bareName && !call.boundOutside ? nestedDefinition(ctx, analysis, sourceSymbol, call) : undefined;
   if (bareName && pluginFor(analysis.language)?.lexicalCallScope) {
     // Where names are lexical, the caller's own declarations come first — a class or function
     // its body declares —, then its parameters, then what the scopes around it declare.
