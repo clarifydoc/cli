@@ -1,6 +1,6 @@
 import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo, RouteInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
-import { extractCallsFromBody, extractClassesWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
+import { extractCallsFromBody, extractClassesWithSpec, extractImportsWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
 import { closeOf, window } from "../shared/code-lines.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { escapeRegex } from "../shared/path-utils.js";
@@ -56,13 +56,55 @@ const SCALA_RENAME = /\s*=>\s*|\s+as\s+/;
 /** `league.model.Club as Team` (Scala 3, no braces) → `Club`, `Team`. */
 const SCALA_RENAMED_IMPORT = /(?:^|\.)(\w+)\s+as\s+(\w+)\s*$/;
 
+/** What an import line spells, without a comment behind it. */
+const importPath = (text: string): string => text.replace(/\/\/.*$/, "").trim();
+
+/** The most lines one import's braces are read over. */
+const IMPORT_LINES = 200;
+
+/** A line of code without its comments and the backticks around a name (`com.example.`type`.Club`). */
+const plainPath = (line: string): string => line.replace(/\/\*.*?\*\/|\/\/.*$/g, "").replace(/`/g, "");
+
+/** An import's text split at the commas outside its braces: `a.Mechanic, a.{Club, Match}` is two imports. */
+function importClauses(text: string): string[] {
+  const out = [""];
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    if (ch === "," && depth === 0) out.push("");
+    else out[out.length - 1] += ch;
+  }
+  return out.map((c) => c.trim()).filter(Boolean);
+}
+
+/** The file's imports: braces open at a line's end are read to where they close, and each clause of a line is an import. */
+function extractScalaImports(lines: readonly string[]): ImportInfo[] {
+  const imports: ImportInfo[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*import\s/.test(lines[i]!)) continue;
+    let text = plainPath(lines[i]!);
+    if (text.includes("{") && !text.includes("}")) {
+      const parts = [text];
+      let at = i + 1;
+      while (at < Math.min(lines.length, i + IMPORT_LINES) && !lines[at]!.includes("}")) parts.push(plainPath(lines[at++]!));
+      // Braces that never close say nothing past their first line.
+      if (lines[at]?.includes("}")) text = [...parts, plainPath(lines[at]!)].map((p) => p.trim()).join(" ");
+    }
+    for (const clause of importClauses(text.replace(/^\s*import\s+/, "").replace(/,\s*\}/, "}"))) {
+      for (const imp of extractImportsWithSpec([`import ${clause}`], scalaSpec)) imports.push({ ...imp, line: i + 1 });
+    }
+  }
+  return imports;
+}
+
 /**
  * What an import puts in bare scope (`ImportInfo.inScope`): `import util.Fmt._` every member of `util.Fmt`, `import util.Fmt.{format, map => mapped}`
  * and `import util.Fmt.format` the lowercase names they list (an uppercase one is a type, no function or value; a selector renamed to `_`
  * is hidden, a `_` among the selectors brings every member in). Core finds out whether the module is a type the project declares.
  */
 function scalaImportScope(text: string): ImportInfo["inScope"] | undefined {
-  const t = text.replace(/\/\/.*$/, "").trim();
+  const t = importPath(text);
   const braces = /^(.+?)\.\{(.*)\}$/.exec(t);
   if (braces) {
     const selectors = braces[2]!.split(",").map((s) => s.trim().split(SCALA_RENAME).map((p) => p.trim()));
@@ -480,6 +522,19 @@ function markCompanionObjects(lines: readonly string[], classes: readonly ClassI
   for (const cls of classes) if (isObject(cls) && beside(cls)) cls.companionObject = true;
 }
 
+/** A local value under a capitalised name, which hides a class of that name (`val Match = List(1, 2)`; in a pattern such a name binds nothing). */
+const CAPITAL_LOCAL = /^\s*(?:(?:implicit|lazy|final)\s+)*va[lr]\s+([A-Z]\w*)\s*[:=]/;
+
+/** States each function's capitalised locals (`FunctionInfo.untypedLocals`). */
+function stateCapitalLocals(lines: readonly string[], fns: readonly FunctionInfo[]): void {
+  const at = lines.flatMap((line, i) => { const m = CAPITAL_LOCAL.exec(line); return m ? [{ line: i + 1, name: m[1]! }] : []; });
+  if (at.length === 0) return;
+  for (const fn of fns) {
+    const names = new Set(at.filter((l) => l.line > fn.line && l.line <= fn.endLine).map((l) => l.name));
+    if (names.size > 0) fn.untypedLocals = [...new Set([...(fn.untypedLocals ?? []), ...names])];
+  }
+}
+
 /** Where a line of code declares the type `name` (its keyword's column), or -1. */
 function declarationAt(code: string, name: string): number {
   return code.search(new RegExp(String.raw`(?<![\w$])(?:class|trait|object)\s+${escapeRegex(name)}(?!\w)`));
@@ -795,6 +850,7 @@ export const scalaSpec: RegexLangSpec = {
     dropLibraryLocals(lines, methods);
     countParameterLists(lines, methods);
     markCompanionObjects(lines, classes);
+    stateCapitalLocals(lines, classes.flatMap((c) => c.methods));
     for (const cls of classes) {
       readWrappedReturnTypes(lines, cls.methods);
       markScalaClassTypeParameters(lines, cls);
@@ -810,6 +866,7 @@ export const scalaSpec: RegexLangSpec = {
     dropLibraryLocals(lines, fns);
     readWrappedReturnTypes(lines, fns);
     countParameterLists(lines, fns);
+    stateCapitalLocals(lines, fns);
     for (const fn of fns) {
       applyEffects(fn, scalaMemberEffects(lines, fn, null, null));
       markScalaTypeParameters(lines, fn);
@@ -827,25 +884,32 @@ export const scalaSpec: RegexLangSpec = {
     for (const line of lines) {
       const t = line.trim();
       if (!t || t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")) continue;
-      const m = t.match(/^package\s+(?!object\b)([\w.]+)\s*[:{]?\s*$/);
+      const m = plainPath(t).match(/^package\s+(?!object\b)([\w.]+)\s*[:{;]?\s*$/);
       if (!m) break;
       parts.push(m[1]!);
     }
     return parts.length > 0 ? parts.join(".") : null;
   },
+  extractImports: extractScalaImports,
   importPatterns: [
     {
       pattern: /^\s*import\s+(.+)/,
-      getSource: (m) => m[1].replace(/\.\{.*/, "").replace(/\._$/, "").replace(/\s+as\s+\w+\s*$/, ""),
+      // A wildcard (`._`, Scala 3's `.*`) is no part of the path.
+      getSource: (m) => importPath(m[1]).replace(/\.\{.*/, "").replace(/\.[_*]$/, "").replace(/\s+as\s+\w+\s*$/, ""),
       getSpecifiers: (m) => {
         const braces = m[1].match(/\{([^}]+)\}/);
-        if (braces) return braces[1].split(",").map((s) => s.trim().split(SCALA_RENAME).pop()!.trim());
+        // A `_`, `*` or `given` among the selectors is no name: `isGlob` states it.
+        if (braces) return braces[1].split(",").map((s) => s.trim()).filter((s) => !/^(?:_|\*|given)$/.test(s)).map((s) => s.split(SCALA_RENAME).pop()!.trim());
         const renamed = SCALA_RENAMED_IMPORT.exec(m[1]);
         if (renamed) return [renamed[2]!];
-        const parts = m[1].replace(/_$/, "").split(".");
+        const parts = importPath(m[1]).replace(/[_*]$/, "").split(".");
         return [parts[parts.length - 1]].filter((s) => s && s !== "_");
       },
       getInScope: (m) => scalaImportScope(m[1]),
+      isGlob: (m) => {
+        const scope = scalaImportScope(m[1]);
+        return !!scope && !scope.names;
+      },
       // `import league.model.{Club => Team}` (Scala 3: `{Club as Team}`, `import league.model.Club as Team`):
       // the file calls the module's `Club` `Team`. A rename to `_` hides the name.
       getAliases: (m) => {

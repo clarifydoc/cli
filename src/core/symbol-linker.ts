@@ -8707,6 +8707,22 @@ function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSym
   return fn.params.some((p) => p.name === name && typed(p.type)) || !!fn.localTypes?.some((l) => l.name === name && typed(l.type)) || !!fn.untypedLocals?.includes(name);
 }
 
+/**
+ * Whether a value bears the capitalised `name` nearer to the caller than a class of another file: a parameter, a local, a field
+ * of the caller's class or its ancestors (`shadowedByScope`), or a field of a type whose members a wildcard import brings.
+ */
+function valueNamedNearer(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): boolean {
+  if (shadowedByScope(ctx, analysis, sourceSymbol, name) || !!findEnclosingCallable(ctx, analysis, sourceSymbol)?.untypedLocals?.includes(name)) return true;
+  return analysis.imports.some((i) => {
+    if (!i.glob) return false;
+    const owner = i.source.slice(i.source.lastIndexOf(".") + 1);
+    return (ctx.classFiles.get(owner) ?? []).some((f) => {
+      const holder = ctx.analysisAt.get(f);
+      return declaredPathOf(holder, owner) === fromImportRoot(i.source) && holder!.classes.some((c) => c.name === owner && c.properties.some((p) => p.name === name));
+    });
+  });
+}
+
 /** How a file's callables nest: each function and method, and the free functions by name. */
 interface NestedScopes {
   nodes: ScopeNode[];
@@ -10147,7 +10163,7 @@ function buildMemberTypes(
   const importedDecl = (typeName: string, consumerFile: string): string | null => {
     if ((classToFiles.get(typeName)?.length ?? 0) < 2) return null;
     // An import renaming the type (`import { Engine as Motor }`, `import Lathe from`) names its module too.
-    const imps = analysisOf.get(consumerFile)?.imports.filter((i) => (importNamesType(i, typeName) || i.isDefault) && !starYields(analysisOf.get(consumerFile)!, i, typeName, (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f))) ?? [];
+    const imps = analysisOf.get(consumerFile)?.imports.filter((i) => (importNamesType(i, typeName) || i.isDefault) && !starYields(analysisOf.get(consumerFile)!, i, typeName, (n) => classToFiles.get(n) ?? [], (f) => analysisOf.get(f), () => projectImports?.(analysisOf.get(consumerFile)!.projectId) ?? [])) ?? [];
     for (const imp of imps) {
       pathMap ??= buildFilePathMap(analyses);
       const f = resolveTarget(imp.source, consumerFile, pathMap);
@@ -13022,7 +13038,7 @@ function underProjectPackage(ctx: LinkContext, path: string): boolean {
 
 /** Whether the file names the library type `name`: one the language gives every file, or one an import spells from outside the project's packages. */
 function namesLibraryType(ctx: LinkContext, analysis: FileAnalysis, name: string): boolean {
-  const spelled = analysis.imports.find((i) => !i.glob && i.specifiers.includes(name));
+  const spelled = analysis.imports.find((i) => i.specifiers.includes(name));
   if (spelled) return ownValue(spelled.aliases, name) === undefined && !underProjectPackage(ctx, spelled.source);
   return manifestFor(analysis.language as Language)?.defaultImportedClasses?.has(name) === true;
 }
@@ -13060,7 +13076,7 @@ function statedType(ctx: LinkContext, file: string, written: string, typeKey: (t
 function classPathSeenFrom(ctx: LinkContext, file: string, name: string): string | null {
   const at = ctx.analysisAt.get(file);
   if (!at?.packageName) return null;
-  const imp = at.imports.find((i) => !i.glob && i.specifiers.includes(name));
+  const imp = at.imports.find((i) => i.specifiers.includes(name));
   if (imp) return ownValue(imp.aliases, name) === undefined ? spelledPath(imp, name) : null;
   const beside = (ctx.classFiles.get(name) ?? []).filter((f) => ctx.analysisAt.get(f)?.packageName === at.packageName);
   return beside.length === 1 ? declaredPathOf(ctx.analysisAt.get(beside[0]!), name) : null;
@@ -13170,7 +13186,7 @@ function ownOverUnfitImport(sourceFile: string, sourceSymbol: string, call: Call
   if (!calls?.importsBindOverOwnFunctions || count === undefined || call.argCountApproximate) return link;
   const linkTo = (file: string, symbol: string, line: number, confidence: Confidence, strategy: SymbolLinkStrategy): SymbolLink =>
     ({ ...callLink(sourceFile, sourceSymbol, call, { file, symbol, line }, confidence, strategy), ...(call.column !== undefined ? { sourceColumn: call.column } : {}) });
-  const binders = analysis.imports.filter((i) => !i.glob && !i.isNamespace && i.specifiers.includes(call.name));
+  const binders = analysis.imports.filter((i) => !i.isNamespace && i.specifiers.includes(call.name));
   const imported = new Map<string, { file: string; symbol: string }>();
   for (const imp of binders) {
     const { module, exported } = importedFrom(imp, call.name);
@@ -14435,7 +14451,10 @@ function resolveCallToDefinitionBody(
     // same-named type elsewhere: a conversion written through its import (`txt.Bool(x)`) is qualified and keeps the type.
     const ownPackageFunction = !isQualified && !ctorMatch && !literal && call.kind === "internal" && !!pluginFor(analysis.language)?.directoryScope
       && ownDirectoryFunction(ctx, analysis, sourceFile, call.name);
-    if (className && !(literal && qualifier) && !ownPackageFunction && !libraryConstruction) {
+    // A parameter, local or field called like the class (`Match(3)` on a `Match: Int => Int`) is what a bare call runs.
+    const ownValueNamed = !!className && !isQualified && !ctorMatch && !literal && nestedNeedsOwner(analysis.language) && ctx.classFiles.has(className)
+      && valueNamedNearer(ctx, analysis, sourceSymbol, className);
+    if (className && !(literal && qualifier) && !ownPackageFunction && !libraryConstruction && !ownValueNamed) {
       // `new Lap(…)` inside `LapLog`, which nests `LapLog::Lap`.
       const dot = sourceSymbol.indexOf(".");
       const nested = dot > 0 && !sourceSymbol.startsWith("route:") ? nestedTypeRef(ctx, sourceSymbol.slice(0, dot), className, sourceFile, false) : null;
@@ -14672,6 +14691,13 @@ function resolveCallToDefinitionBody(
     // the import names, as the in-scope step links it beside a wildcard.
     const bound = boundImportClass(ctx, analysis, call.name);
     if (bound) return mkLink(bound.file, bound.def.name, bound.def.line, "EXTRACTED", "import-file");
+    const built = bareConstructedClass(ctx, analysis, sourceSymbol, call.name);
+    // A trait is not constructed: the call runs what its companion declares.
+    if (built?.abstract) return mkLink(built.file, call.name, built.cls.line, "INFERRED", "class-name");
+    if (built) {
+      const ctor = ownConstructor(built.cls, ctx.languageOf.get(built.file), false);
+      return mkLink(built.file, ctor ? `${call.name}.${ctor.name}` : call.name, ctor?.line ?? built.cls.line, "INFERRED", "constructor");
+    }
   }
 
   // ── Strategy 6d2: a procedure the project's global scope holds ──
@@ -16544,6 +16570,31 @@ function aliasedNamespaceMember(
 }
 
 /**
+ * Where a package holds top-level classes only (`nestedNeedsOwner`), the class of another file that a bare `Match(3)` constructs
+ * though no import binds the name by itself: the top-level class the file's package or a wildcard of a package puts in scope, or
+ * the nested one whose path an import spells. A nested class that no import reaches is only a namesake,
+ * a class another file keeps private is out of its reach, and a value of the name (`val Match = List(1, 2)`) is no class.
+ * `abstract`: the file declares the name as an interface with a companion, never as a class.
+ */
+function bareConstructedClass(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, name: string): { file: string; cls: ClassInfo; abstract: boolean } | null {
+  if (!analysis.packageName || !nestedNeedsOwner(analysis.language) || !ctx.classFiles.has(name) || valueNamedNearer(ctx, analysis, sourceSymbol, name)) return null;
+  const file = typeFileFor(ctx, name, analysis.filePath, analysis.projectId ?? "");
+  const cls = file && file !== analysis.filePath ? ctx.classAt.get(memberKey(file, name)) : undefined;
+  if (!file || !cls || privateClassElsewhere(ctx, file, analysis.filePath, name)) return null;
+  if (!topLevelClass(ctx.analysisAt.get(file), name) && !importNamesNested(ctx, analysis, file, name)) return null;
+  const types = ctx.analysisAt.get(file)!.classes.filter((c) => c.name === name && !c.companionObject);
+  return { file, cls, abstract: types.length > 0 && types.every((c) => c.kind === "interface") };
+}
+
+/** Whether `hit`, found in the type `module`, is that type itself (`a.garage.Mechanic`): what a wildcard of its members (`import a.garage.Mechanic._`) does not bring. */
+function isModuleType(ctx: LinkContext, module: string, hit: { file: string; def: SymbolDef }): boolean {
+  if (!module.endsWith(`.${hit.def.name}`)) return false;
+  const named = (ctx.analysisAt.get(hit.file)?.classes ?? []).filter((c) => c.name === hit.def.name);
+  // A class nested in the type under the type's own name is one of its members.
+  return named.some((c) => c.line === hit.def.line && !named.some((outer) => holdsClass(outer, c)));
+}
+
+/**
  * The ONE definition a bare `name` reaches through the imports that put a
  * module's members in scope (`ImportInfo.inScope`) — the file's own, and
  * those of every file whose scope it is part of (a Dart library and its other
@@ -16587,6 +16638,7 @@ function inScopeMember(
     if (scope.names && !scope.names.includes(exported)) continue;
     if (scope.except?.includes(exported)) continue;
     for (const hit of moduleMembers(ctx, analysis, scope.module, from, exported)) {
+      if (!scope.names && nestedNeedsOwner(analysis.language) && isModuleType(ctx, scope.module, hit)) continue;
       if (ownFile || hit.file !== analysis.filePath) hits.set(`${hit.file}\0${hit.def.name}`, { ...hit, named: !!scope.names });
     }
   }
@@ -16728,11 +16780,21 @@ function declaredPathOf(holder: FileAnalysis | undefined, typeName: string): str
 }
 
 /**
- * Whether the wildcard `imp` (`import static a.garage.Mechanic.*;`) leaves the name its path ends in to another class.
- * It brings what `Mechanic` holds, never the name: `Mechanic` is the class the file declares, another import names, or
- * its package or a package wildcard holds at top level. Two cases keep the wildcard's class: the file sees no other one,
- * and a class of the file inherits the name (`class Pit extends Shop` under `import static a.garage.Shop.Mechanic.*;`), which
- * hides the package's.
+ * Whether `imp`, whose path ends in `name`, brings what that type holds and never the name: a wildcard, or, where a
+ * package holds top-level classes only, a list of other names (`import a.garage.Mechanic.{tune}`).
+ */
+function importsMembersOf(source: FileAnalysis, imp: ImportInfo, name: string): boolean {
+  if (!imp.source.endsWith(name) || !/[\\/.:]/.test(imp.source.charAt(imp.source.length - name.length - 1))) return false;
+  if (imp.glob) return true;
+  return imp.specifiers.length > 0 && !imp.specifiers.includes(name) && !Object.values(imp.aliases ?? {}).includes(name) && nestedNeedsOwner(source.language);
+}
+
+/**
+ * Whether the import `imp` of a type's members (`importsMembersOf`: `import static a.garage.Mechanic.*;`) leaves the name its
+ * path ends in to another class: the one the file declares, another import names, its package or a package wildcard holds at
+ * top level, or the lookup through nested namespaces finds (`nestedPackageLevel`; `projectImports` are the sub-project's).
+ * Two cases keep the import's class: the file sees no other one, and a class of the file inherits the name (`class Pit
+ * extends Shop` under `import static a.garage.Shop.Mechanic.*;`), which hides the package's.
  */
 function starYields(
   source: FileAnalysis,
@@ -16740,13 +16802,19 @@ function starYields(
   name: string,
   filesOf: (name: string) => readonly string[],
   analysisOf: (file: string) => FileAnalysis | undefined,
+  projectImports: () => readonly string[],
 ): boolean {
-  if (!imp.glob || !imp.source.endsWith(name) || !/[\\/.:]/.test(imp.source.charAt(imp.source.length - name.length - 1))) return false;
+  if (!importsMembersOf(source, imp, name)) return false;
   const declaring = filesOf(name);
   const own = declaring.filter((f) => declaredPathOf(analysisOf(f), name) === imp.source);
   if (own.includes(source.filePath) || own.some((f) => inheritsFromOwner(source, analysisOf(f)!, name, filesOf, analysisOf))) return false;
   if (source.classes.some((c) => c.name === name && !c.extension)) return true;
-  if (source.imports.some((i) => !i.glob && (i.specifiers.includes(name) || spelledPath(i, name) !== null))) return true;
+  if (source.imports.some((i) => !i.isNamespace && (i.specifiers.includes(name) || !importsMembersOf(source, i, name) && spelledPath(i, name) !== null))) return true;
+  if (manifestFor(source.language as Language)?.nestedPackageLookup) {
+    const topLevel = declaring.filter((f) => sameTypeSpace(source.filePath, source.language, f, analysisOf(f)?.language ?? "") && topLevelClass(analysisOf(f), name));
+    const seen = nestedPackageLevel(source, topLevel, (f) => analysisOf(f)?.packageName ?? "", projectImports);
+    return seen.length > 0 && !seen.some((f) => own.includes(f));
+  }
   return declaring.some((f) => {
     const holder = analysisOf(f);
     if (!nestedNeedsOwner(holder?.language) || own.includes(f) || !topLevelClass(holder, name)) return false;
@@ -16758,7 +16826,7 @@ function starYields(
 
 /** `starYields` over the link context. */
 function starYieldsIn(ctx: LinkContext, source: FileAnalysis, imp: ImportInfo, name: string): boolean {
-  return starYields(source, imp, name, (n) => ctx.classFiles.get(n) ?? [], (f) => ctx.analysisAt.get(f));
+  return starYields(source, imp, name, (n) => ctx.classFiles.get(n) ?? [], (f) => ctx.analysisAt.get(f), () => projectImportsOf(ctx, source));
 }
 
 /** Whether a class of `source` inherits, over any number of steps, from a class of `holder` that encloses its declaration of `name`. */
@@ -16836,13 +16904,13 @@ function extendsEnclosingOf(source: FileAnalysis | undefined, holder: FileAnalys
   return holder.classes.some((c) => supers.has(c.name) && holdsClass(c, own));
 }
 
-/** Whether `source` can name `file`'s class `typeName` bare: anywhere but where a package holds top-level classes only, there `packageVisible`. */
-function bareNameVisible(ctx: LinkContext, source: FileAnalysis, file: string, typeName: string): boolean {
+/** Whether `source` can name `file`'s class `typeName` bare: anywhere but where a package holds top-level classes only, there `packageVisible` (`written`: see there). */
+function bareNameVisible(ctx: LinkContext, source: FileAnalysis, file: string, typeName: string, written?: string): boolean {
   if (!nestedNeedsOwner(source.language)) return true;
   const memo = (ctx.memos.bareNameVisible ??= new Map());
-  const key = `${source.filePath}\0${file}\0${typeName}`;
+  const key = `${source.filePath}\0${file}\0${typeName}\0${written ?? ""}`;
   let visible = memo.get(key);
-  if (visible === undefined) memo.set(key, (visible = packageVisible(source, ctx.analysisAt.get(file), typeName)));
+  if (visible === undefined) memo.set(key, (visible = packageVisible(source, ctx.analysisAt.get(file), typeName, written)));
   return visible;
 }
 
@@ -16850,9 +16918,11 @@ function bareNameVisible(ctx: LinkContext, source: FileAnalysis, file: string, t
  * Where a package holds top-level classes only (`nestedNeedsOwner`), whether `source` can name the top-level class `typeName`
  * of `holder` bare: the same package, or an import naming that package or the class (`import a.b.*`, `import a.b.{Match}`,
  * `import a.b.Match`, an import through a declaration of the holder), or a type written through its package. A file with no package clause, or a
- * nested class, is not judged here.
+ * nested class, is not judged here. An import that lists other names of the package (`import a.b.{Club}`) brings no `Match`; one
+ * that renames it (`import a.b.{Match => Game}`) brings it only where the file writes the new name, when the caller knows
+ * what is `written`.
  */
-function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, typeName: string): boolean {
+function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, typeName: string, written?: string): boolean {
   if (!source.packageName || !holder || !topLevelClass(holder, typeName)) return true;
   const pkg = holder.packageName ?? "";
   if (pkg === source.packageName) return true;
@@ -16866,7 +16936,8 @@ function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, 
   const imported = source.imports.some((imp) => {
     return pathsThroughImports(source, imp, imp.source.replace(/\.[*_]$/, "")).some((from) => prefixes.some((p) => {
       const full = `${p}${from}`;
-      if (full === pkg || full === path || owners.has(full)) return true;
+      if (full === pkg) return listsName(imp, typeName, written);
+      if (full === path || owners.has(full)) return true;
       // `import a.b.Fixtures.Kickoff`: one owner segment below the package, whether or not the owner left a record (an empty object).
       const owner = full.endsWith(`.${typeName}`) ? full.slice(0, -typeName.length - 1) : "";
       return owner.startsWith(`${pkg}.`) && !owner.slice(pkg.length + 1).includes(".");
@@ -16874,6 +16945,14 @@ function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, 
   });
   // A type written through its package (`tv.league.Club?`) names it without an import.
   return imported || !!source.typeReferences?.some((ref) => ref.rawType?.replace(/[?<].*$/s, "") === path);
+}
+
+/** Whether an import whose path is a package brings its `typeName`: it lists it (as `written`, where that is known), or lists no names, the package's own, or none that can be read. */
+function listsName(imp: ImportInfo, typeName: string, written: string | undefined): boolean {
+  const names = imp.specifiers;
+  if (imp.glob || names.length === 0 || names.some((n) => !/^[\w$]+$/.test(n)) || names.length === 1 && imp.source.split(".").pop() === names[0]) return true;
+  const local = (n: string): boolean => (ownValue(imp.aliases, n) ?? n) === typeName;
+  return written === undefined ? names.some(local) : names.includes(written) && local(written);
 }
 
 /** Whether `analysis` declares a class `name` that no other class of the file encloses (a package member, not a nested type). */
@@ -22832,7 +22911,7 @@ function importedLibraryClass(
   if (defaultImportedLibraryClass(source, typeName, manifest.defaultImportedClasses, filesOf, analysisOf)) return true;
   return source.imports.some((imp) => {
     // `import static org.thirdparty.Checks.*;` says whose `Checks` is unless the file sees another one.
-    const wildcard = !!imp.glob && imp.source.endsWith(`.${typeName}`) && !starYields(source, imp, typeName, filesOf, analysisOf);
+    const wildcard = !!imp.glob && imp.source.endsWith(`.${typeName}`) && !starYields(source, imp, typeName, filesOf, analysisOf, () => []);
     if (!wildcard && (imp.glob || imp.isNamespace || imp.inScope)) return false;
     // An import naming the class by its path (`import org.thirdparty.Club`) or, in braces, a package and the classes
     // listed under their local names (`import org.thirdparty.{Match => Game, Club}`: `Game` is the package's `Match`).
@@ -23386,10 +23465,15 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // The one file the source imports that declares it, though the import names no type: `#include
   // "league/iterator.h"` means its `Iterator`, not the one another header nests in its own class.
   if (source) {
+    const yielding = source.imports.filter((imp) => starYieldsIn(ctx, source, imp, typeName));
+    const giving = yielding.length === 0 ? source.imports : source.imports.filter((imp) => !yielding.includes(imp));
+    // A file reached only through an import of a type's members gives the name up with it (`starYields`).
+    const kept = yielding.length === 0 ? null : new Set(giving.map((imp) => importPath(ctx, imp.source, sourceFile)));
     // Where a package holds top-level classes only (`nestedNeedsOwner`), an import puts in scope the class whose path it spells
     // (`import a.Outer.Config`): not a namesake of the same name that another file of an imported path declares or nests.
-    const spelled = nestedNeedsOwner(source.language) ? new Set(source.imports.filter((imp) => !starYieldsIn(ctx, source, imp, typeName)).map((imp) => spelledPath(imp, typeName))) : null;
+    const spelled = nestedNeedsOwner(source.language) ? new Set(giving.map((imp) => spelledPath(imp, typeName))) : null;
     const declaring = importedFiles(ctx, source).filter((f) => {
+      if (kept && !kept.has(f)) return false;
       const d = visibleDecl(f);
       if (!d || d.extension) return false;
       const path = spelled ? declaredPathOf(ctx.analysisAt.get(f), typeName) : null;
@@ -23450,7 +23534,13 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
       const byFile = ctx.analysisAt;
       ownFiles = named.length > 0 ? named : distinct.filter((f) => topLevelClass(byFile.get(f), typeName) || extendsEnclosingOf(source, byFile.get(f), typeName));
       // A top-level class of a package the file neither shares nor imports is no class its bare name means.
-      ownFiles = ownFiles.filter((f) => bareNameVisible(ctx, source, f, typeName));
+      ownFiles = ownFiles.filter((f) => bareNameVisible(ctx, source, f, typeName, written));
+      // Nor is the type whose members alone an import brings, where that import yields (`starYields`).
+      const yielding = source.imports.filter((imp) => starYieldsIn(ctx, source, imp, typeName));
+      if (yielding.length > 0 && ownFiles.length > 1) {
+        const giving = { ...source, imports: source.imports.filter((imp) => !yielding.includes(imp)) };
+        ownFiles = ownFiles.filter((f) => packageVisible(giving, byFile.get(f), typeName, written));
+      }
     }
     // Of several left where others are hidden (`typeHidden`), the one a module around the file declares, else
     // the one such a module imports by name: `use super::*`.
@@ -23474,7 +23564,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   )).filter(meant)) as string[];
   // A top-level class of a package the file neither shares nor imports is no class its bare name means (`packageVisible`).
   // The tiers below choose among the visible ones; none visible where some exist is no class.
-  const visibleFiles = source && nestedNeedsOwner(source.language) ? files.filter((f) => bareNameVisible(ctx, source, f, typeName)) : files;
+  const visibleFiles = source && nestedNeedsOwner(source.language) ? files.filter((f) => bareNameVisible(ctx, source, f, typeName, written)) : files;
   if (visibleFiles.length === 0 && files.length > 0) return null;
   return pickAmongFiles(ctx, visibleFiles, typeName, sourceFile, source, declOf, languageOf);
 }

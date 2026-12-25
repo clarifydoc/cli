@@ -1115,9 +1115,9 @@ export interface ImportInfo {
   includeStem?: string;
   /**
    * The import is a wildcard of the module, package or type `source` (Rust `use crate::garage::*;`, Java `import static
-   * a.Mechanic.*;`, Kotlin and Groovy stars), stated where a plain module import (`use motor_sys as sys;`, `use league;`)
-   * also has no specifier, or where the path may end in a type: a glob brings the names below `source` into scope, never
-   * the one it ends in.
+   * a.Mechanic.*;`, Kotlin and Groovy stars, Scala `import a.Mechanic._`, C# `using static A.Mechanic;`), stated where a
+   * plain module import (`use motor_sys as sys;`, `use league;`) also has no specifier, or where the path may end in a
+   * type: a glob brings the names below `source` into scope, never the one it ends in.
    */
   glob?: true;
   /**
