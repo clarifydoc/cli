@@ -33,6 +33,8 @@ export const vbManifest: LanguagePluginManifest = {
   caseInsensitiveNames: true,
   // One type spans files here: `Partial Class` splits one type across files.
   typesSpanFiles: true,
+  // A project compiles to one assembly, and the files state no namespace the linker reads.
+  typesShareProject: true,
   // `Property Get` / `Let` / `Set` twins: a read and a write of the name run different ones.
   accessorTwinsByAccess: true,
   externalNamespaceRoots: ["System", "Microsoft"],

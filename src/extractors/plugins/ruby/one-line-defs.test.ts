@@ -55,4 +55,19 @@ describe("ruby requires and autoloads", () => {
     expect(resolveRubyRequire("lib/runner.rb", "json", undefined, ctx(files))).toBeNull();
     expect(resolveRubyRequire("lib/runner.rb", "../league", undefined, ctx(files))).toBeNull();
   });
+
+  it("loads a relative path from the requiring file, and `./` from the working directory too", () => {
+    const files = ["lib/garage/car.rb", "lib/garage/bay.rb", "script/run.rb", "script/car.rb"];
+    expect(resolveRubyRequire("script/run.rb", "../lib/garage/car", undefined, ctx(files))).toBe("lib/garage/car.rb");
+    expect(resolveRubyRequire("lib/garage/bay.rb", "./car", undefined, ctx(files))).toBe("lib/garage/car.rb");
+    expect(resolveRubyRequire("script/run.rb", "./lib/garage/car", undefined, ctx(files))).toBe("lib/garage/car.rb");
+    // Out of the project, or no such file: no namesake elsewhere.
+    expect(resolveRubyRequire("script/run.rb", "../../lib/garage/car", undefined, ctx(files))).toBeNull();
+    expect(resolveRubyRequire("script/run.rb", "./garage/car", undefined, ctx(files))).toBeNull();
+  });
+
+  it("reads a require of an expanded path, against the file's directory or its name", () => {
+    const a = extractWithRegex(`require File.expand_path("../lib/car", __dir__)\nrequire File.expand_path('../../lib/bay', __FILE__)\nrequire(File.expand_path("../wheel", __FILE__))\nrequire File.expand_path(path)\n`, "script/run.rb", "ruby");
+    expect(a.imports.map((i) => `${i.source} ${i.specifiers.join(",")}`)).toEqual(["../lib/car car", "../lib/bay bay", "./wheel wheel"]);
+  });
 });

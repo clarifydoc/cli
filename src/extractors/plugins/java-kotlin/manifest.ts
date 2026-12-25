@@ -159,6 +159,8 @@ export const javaManifest: LanguagePluginManifest = {
   extensions: [".java"],
   // Maven/Gradle source sets: below `src/<set>/java/` every directory is a package.
   packageRoots: [/(?:^|\/)src\/[^/]+\/java\//],
+  // The main source set builds without `src/test`; a benchmark set (`src/jmh/`) builds on it.
+  mainSourceRoots: [/(?:^|\/)src\/main\//],
   grammar: { variants: { java: { pkg: "tree-sitter-java", wasm: "tree-sitter-java.wasm" } } },
   // The name suffix outside Maven/Gradle's `src/main/java/`, which holds production
   // code only (a `@RestController` named `AuthCheckTest` there is served).
@@ -218,6 +220,8 @@ export const kotlinManifest: LanguagePluginManifest = {
   extensions: [".kt", ".kts"],
   // Gradle source sets (`src/main/kotlin/`, multiplatform `src/commonMain/kotlin/`).
   packageRoots: [/(?:^|\/)src\/[^/]+\/kotlin\//],
+  // The main source sets (`src/main/`, a multiplatform `src/commonMain/`) build without the tests.
+  mainSourceRoots: [/(?:^|\/)src\/(?:main|[a-z][A-Za-z]*Main)\//],
   grammar: { variants: { kotlin: { pkg: "tree-sitter-kotlin", wasm: "tree-sitter-kotlin.wasm" } } },
   testFilePatterns: [/^(?!(?:.*[\\/])?src[\\/]main[\\/](?:kotlin|java)[\\/]).*(Test|Tests|IT|ITCase)\.kt$/,
     // A Gradle test source set of a multiplatform or Android module (`src/jvmTest/kotlin/`, `src/commonTest/`, `src/androidInstrumentedTest/`): the folder is not named `test`, so no folder role sees it.

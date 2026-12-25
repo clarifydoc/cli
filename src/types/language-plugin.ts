@@ -3057,6 +3057,18 @@ export interface LanguagePluginManifest {
    */
   packageRoots?: readonly RegExp[];
   /**
+   * Source roots the build compiles without the tests (Java's `src/main/`): a file below one never means a class of a
+   * test file by sharing its package. A file elsewhere may, a benchmark's source set (`src/jmh/`) being built on the
+   * tests. Omitted where the layout says nothing about it.
+   */
+  mainSourceRoots?: readonly RegExp[];
+  /**
+   * Every file of a sub-project sees every type of it and no import says so, while the files state no package either
+   * (VB: a project is one assembly): a production file may mean the class a `Tests/` folder of its own sub-project
+   * declares. Omitted where a file names what it uses, or states its package.
+   */
+  typesShareProject?: boolean;
+  /**
    * A file named with this prefix is also importable without it — Sass's
    * partials: `@use "buttons"` loads `_buttons.scss` (and `@use "theme"`
    * a `theme/_index.scss`). Import resolution tries the prefixed name.

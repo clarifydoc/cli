@@ -1800,6 +1800,13 @@ export const rubySpec: RegexLangSpec = {
       getSpecifiers: (m) => { const parts = m[1].split("/"); return [parts[parts.length - 1]]; },
     },
     {
+      // `require File.expand_path("../support/kit", __dir__)` is that path from the file's directory; against `__FILE__`
+      // the first `..` only leaves the file's own name.
+      pattern: /^\s*require\s*\(?\s*File\.expand_path\(\s*(['"])(\.[\w./-]*)\1\s*,\s*(?:__dir__|File\.dirname\(__FILE__\))\s*\)|^\s*require\s*\(?\s*File\.expand_path\(\s*(['"])\.\.\/([\w./-]+)\3\s*,\s*__FILE__\s*\)/,
+      getSource: (m) => m[2] ?? (m[4].startsWith(".") ? m[4] : `./${m[4]}`),
+      getSpecifiers: (m) => [(m[2] ?? m[4]).split("/").pop() ?? ""],
+    },
+    {
       // `autoload :Club, "league/club"` loads that file the first time `Club` is named.
       pattern: /^\s*autoload\s*\(?\s*:(\w+)\s*,\s*['"]([^'"]+)['"]/,
       getSource: (m) => m[2],

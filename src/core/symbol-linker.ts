@@ -6746,6 +6746,12 @@ function fieldHandlerLinks(analyses: readonly FileAnalysis[], ctx: LinkContext):
 
 /** What one link run caches, created with its context and never shared between two (do not spread a context); a field marked optional is built on first use. */
 interface LinkMemos {
+  /** `fileNamedAfter`, per class name and file. */
+  namedAfter?: Map<string, Map<string, boolean>>;
+  /** `loadsThroughTests`, per file. */
+  loadsThroughTests?: Map<string, Set<string>>;
+  /** `productionNamespaces`, per language. */
+  productionNamespaces?: Map<Language, ReadonlySet<string>>;
   /** Per file, the constant paths it opens and those of what they inherit (`lexicalNameFiles`). */
   openedPaths?: Map<string, { scopes: ReadonlySet<string>; inherited: ReadonlySet<string> }>;
   /** `declaredMayHold`, per caller file, declared type and member's class. */
@@ -7223,6 +7229,159 @@ function packageTest(ctx: LinkContext, file: string): boolean {
     memo.set(file, known);
   }
   return known;
+}
+
+/**
+ * Whether `file` is named after class `className`: its name, or the end of its path where the class name spells the
+ * folders too (`league/table.php` for `League_Table`, `league/club.ex` for `League.Club`), compared by letters and
+ * digits alone and without case (`lab_test.rb` for `LabTest`). A copy beside it (`table - Copy.php`) is not. Memoised for the run.
+ */
+function fileNamedAfter(ctx: LinkContext, file: string, className: string): boolean {
+  const memo = (ctx.memos.namedAfter ??= new Map());
+  let ofClass = memo.get(className);
+  if (!ofClass) memo.set(className, (ofClass = new Map()));
+  const known = ofClass.get(file);
+  if (known !== undefined) return known;
+  const plain = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+  const name = plain(className);
+  const segments = file.replace(/\.[^./]+$/, "").split("/");
+  let tail = "";
+  for (let i = segments.length - 1; i >= 0 && tail.length < name.length; i--) tail = plain(segments[i]!) + tail;
+  const named = tail !== "" && tail === name;
+  ofClass.set(file, named);
+  return named;
+}
+
+/**
+ * Of files in one directory declaring class `className` and as near by `byNearness` as each other, moves the one named after the
+ * class before the others, in place: a type never split across files is declared twice there because one is a stray
+ * copy (`table - Copy.php` beside `table.php`). Files of two directories keep their order: an archive's `old/table.php`
+ * is no better for its name.
+ */
+function copiesLast(ctx: LinkContext, files: string[], className: string, byNearness: (x: string, y: string) => number): void {
+  const directoryOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
+  for (let i = 1; i < files.length; i++) {
+    const named = files[i]!;
+    if (!fileNamedAfter(ctx, named, className)) continue;
+    const at = files.findIndex((f) => directoryOf(f) === directoryOf(named) && byNearness(f, named) === 0);
+    if (at < i && !fileNamedAfter(ctx, files[at]!, className)) [files[at], files[i]] = [named, files[at]!];
+  }
+}
+
+/**
+ * Of the files declaring class `className`, those a call at `line` of `analysis` through the name `written` can mean.
+ * A test file's declaration (a stub table a spec builds, a double in `spec/support/`) is no production caller's by its
+ * name alone: it stays only where something else points at it (`pointsAtTest`), or where it is a part of a type that stays and
+ * imports its file (the body `kit.m` its header `kit.h`). A caller that is itself test code or a double keeps them all.
+ */
+function withoutStrayTests(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, className: string, files: string[]): string[] {
+  const tests = files.filter((f) => packageTest(ctx, f));
+  if (tests.length === 0 || isTestSupport(analysis.filePath, analysis.language)) return files;
+  const meant = tests.filter((f) => pointsAtTest(ctx, analysis, line, written, className, f));
+  const stray = new Set(tests);
+  for (const f of meant) stray.delete(f);
+  if (meant.length > 0 && typesSpanFiles(analysis.language)) {
+    for (const f of stray) if (meant.some((m) => importsFile(ctx.analysisAt.get(f)!, m, ctx))) stray.delete(f);
+  }
+  return stray.size > 0 ? files.filter((f) => !stray.has(f)) : files;
+}
+
+/**
+ * Whether something besides the name says that production file `analysis` means the class `className` a test file
+ * declares: an import reaching the file (`loadsThroughTests` too) or naming its package; the class's own name
+ * (`namesItselfTest`); the caller's package or build unit (`sharesUnitWithTest`); the namespace the candidate was matched on
+ * (`\Tests\Kit`, or the caller's own); a namespace of the project, that is one the call is written in (constants looked up
+ * lexically) or one production code declares too (names that spell their namespace). A language whose packages keep
+ * their tests out of every import (Go) has no such case.
+ */
+function pointsAtTest(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, className: string, file: string): boolean {
+  const language = analysis.language;
+  if (packageScoped(language)) return false;
+  if (importsFile(analysis, file, ctx) || (importsShareScope(language) && includeClosure(ctx, analysis.filePath).has(file)) || loadsThroughTests(ctx, analysis).has(file)) return true;
+  if (fileNamedAfter(ctx, file, className) && namesItselfTest(file, className, language)) return true;
+  const holder = ctx.analysisAt.get(file);
+  const manifest = manifestFor(language);
+  if (!holder || !manifest) return false;
+  if (sharesUnitWithTest(ctx, analysis, line, holder, className)) return true;
+  const separator = manifest.classNamesByEvidence?.separator;
+  if (separator && evidenceFullName(analysis, separator, written, line).includes(separator)) return true;
+  if (manifest.importsNameDeclarations) return className.includes(".") && productionNamespaces(ctx, language).has(className.split(".")[0]!);
+  const lexical = manifest.lexicalConstants;
+  if (!lexical) return false;
+  const open = lexical.nesting(analysis.classes, line);
+  return holder.classes.some((c) => {
+    if (c.name !== className) return false;
+    const path = lexical.pathOf(c, holder.classes);
+    return open.some((scope) => path === `${scope}::${written}`) || (written.includes("::") && open.some((scope) => scope.split("::")[0] === path.split("::")[0]));
+  });
+}
+
+/**
+ * Whether production file `analysis` compiles with the class `className` of test file `holder` as far as packages and the
+ * build say: it imports the class's package (written whole, or from an enclosing package where imports may be), it is in
+ * that package, unless it lies in the main source set, which builds without the tests (`mainSourceRoots`), it sits in or
+ * below that namespace of one sub-project (`nestedPackageLookup`), or its language shares every type of a sub-project
+ * with no import to say so (`typesShareProject`).
+ */
+function sharesUnitWithTest(ctx: LinkContext, analysis: FileAnalysis, line: number, holder: FileAnalysis, className: string): boolean {
+  const manifest = manifestFor(analysis.language)!;
+  const own = packageAt(analysis, line || undefined);
+  const pkg = packageAt(holder, holder.classes.find((c) => c.name === className)?.line);
+  if (pkg) {
+    const enclosing = manifest.importsRelativeToPackage && own ? own.split(".").map((_, i, all) => `${all.slice(0, i + 1).join(".")}.`) : [];
+    const names = (source: string): boolean => source === pkg || enclosing.some((prefix) => prefix + source === pkg);
+    if (analysis.imports.some((i) => names(i.source.replace(/\.[*_]$/, ""))) || projectImportsOf(ctx, analysis).includes(pkg)) return true;
+  }
+  if ((manifest.importsDeclaredPackages || manifest.importsNamePackages) && own === pkg) {
+    const folderOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
+    return !manifest.mainSourceRoots?.some((root) => root.test(analysis.filePath)) || folderOf(holder.filePath) === folderOf(analysis.filePath);
+  }
+  if (ctx.projectOf.get(holder.filePath) !== analysis.projectId) return false;
+  return manifest.typesShareProject === true || (manifest.nestedPackageLookup === true && (pkg === "" || own === pkg || own.startsWith(`${pkg}.`)));
+}
+
+/**
+ * Whether the class's own name says test, in the file named after it: the file is a test by its name alone (`LabTest` in
+ * `lab_test.rb`), or the class name holds the word of the folder that makes it one (`TestOrder` in `tests/`).
+ */
+function namesItselfTest(file: string, className: string, language: Language): boolean {
+  const folders = file.split("/");
+  const name = folders.pop()!;
+  if (isTestFile(name, language)) return true;
+  const words = new Set((className.match(/\p{Lu}?[\p{Ll}\p{N}]+|\p{Lu}+(?!\p{Ll})/gu) ?? []).map((w) => w.toLowerCase()));
+  return folders.some((folder) => words.has(folder.toLowerCase().replace(/s$/, "")) && isTestFile(`${folder}/${name}`, language));
+}
+
+/** The files `analysis` loads by way of a test file it imports (a benchmark that requires `spec_helper`, which requires the doubles): that file's imports, transitively. */
+function loadsThroughTests(ctx: LinkContext, analysis: FileAnalysis): ReadonlySet<string> {
+  const memo = (ctx.memos.loadsThroughTests ??= new Map());
+  let files = memo.get(analysis.filePath);
+  if (!files) {
+    files = new Set<string>();
+    for (const f of importedFilesOf(analysis, ctx)) if (packageTest(ctx, f)) files.add(f);
+    // Files added while the set is walked are walked too.
+    for (const f of files) {
+      const loaded = files.size < MAX_INCLUDE_FILES ? ctx.analysisAt.get(f) : undefined;
+      if (loaded) for (const g of importedFilesOf(loaded, ctx)) files.add(g);
+    }
+    memo.set(analysis.filePath, files);
+  }
+  return files;
+}
+
+/** The first segments of the dotted class names the production files of `language` declare (`League` of `League.Clubs.Table`), once per run. */
+function productionNamespaces(ctx: LinkContext, language: Language): ReadonlySet<string> {
+  const memo = (ctx.memos.productionNamespaces ??= new Map());
+  let names = memo.get(language);
+  if (!names) {
+    names = new Set<string>();
+    for (const a of ctx.analyses) {
+      if (a.language !== language || packageTest(ctx, a.filePath)) continue;
+      for (const c of a.classes) if (c.name.includes(".")) names.add(c.name.split(".")[0]!);
+    }
+    memo.set(language, names);
+  }
+  return names;
 }
 
 /**
@@ -8370,15 +8529,17 @@ function classNameMember(
       methodName = parts[parts.length - 1]!;
     }
   }
+  // By its name alone a class means no declaration of a test file, unless the caller is a test. (An import, a full package
+  // path or a type in scope names the file by more than that.)
+  const byNameAlone = !imported && !pinnedFiles && !pathCall;
+  if (candidateFiles && byNameAlone) candidateFiles = withoutStrayTests(ctx, analysis, line, className, declaredClass, candidateFiles);
   if (candidateFiles?.length) {
-    const sameProject = candidateFiles
-      .filter((f) => ctx.projectOf.get(f) === analysis.projectId)
-      .sort(
-        (x, y) =>
-          commonPrefixLength(y, sourceFile) - commonPrefixLength(x, sourceFile) ||
-          // Two as near: the one this file imports.
-          Number(importsFile(analysis, y, ctx)) - Number(importsFile(analysis, x, ctx)),
-      );
+    const byNearness = (x: string, y: string): number =>
+      commonPrefixLength(y, sourceFile) - commonPrefixLength(x, sourceFile) ||
+      // Two as near: the one this file imports.
+      Number(importsFile(analysis, y, ctx)) - Number(importsFile(analysis, x, ctx));
+    const sameProject = candidateFiles.filter((f) => ctx.projectOf.get(f) === analysis.projectId).sort(byNearness);
+    if (sameProject.length > 1 && !typesSpanFiles(analysis.language)) copiesLast(ctx, sameProject, declaredClass, byNearness);
     const imported = candidateFiles.filter((f) => ctx.projectOf.get(f) !== analysis.projectId && importsFile(analysis, f, ctx));
     // A type whose parts span files (a Rust struct in `source/x.rs`, its `impl`
     // in `impls/x.rs`): the parts beside an imported one, in its sub-project.
@@ -8459,8 +8620,11 @@ function classNameMember(
           if (proxied) return proxied;
           break;
         }
+        // The part of the class a test adds (a spec reopening it) is no more this caller's here than among the candidates.
+        const ownMember = inherited.symbol.startsWith(`${declaredClass}.`);
+        if (byNameAlone && ownMember && withoutStrayTests(ctx, analysis, line, className, declaredClass, [inherited.file]).length === 0) break;
         const link = mkLink(inherited.file, inherited.symbol, inherited.line, "INFERRED", "inheritance");
-        if (!inherited.symbol.startsWith(`${declaredClass}.`)) Object.assign(link, { viaType: declaredClass, viaTypeFile: filePath });
+        if (!ownMember) Object.assign(link, { viaType: declaredClass, viaTypeFile: filePath });
         return link;
       }
       // A static member an extension adds to the class (C# 14 `extension(Car) { public static Car Build() … }`).

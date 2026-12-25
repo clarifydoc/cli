@@ -25,6 +25,8 @@ export const groovyManifest: LanguagePluginManifest = {
   extensions: [".groovy", ".gvy", ".gy", ".gsh"],
   // Gradle/Maven source sets: below `src/<set>/groovy/` every directory is a package.
   packageRoots: [/(?:^|\/)src\/[^/]+\/groovy\//],
+  // The main source set builds without `src/test`.
+  mainSourceRoots: [/(?:^|\/)src\/main\//],
   // A Jenkins pipeline is a Groovy script with no extension.
   namedFiles: ["Jenkinsfile"],
   testFilePatterns: [/Spec\.groovy$/, /Tests?\.groovy$/, /(?:^|\/)src\/(?:test|integration-test)\//],

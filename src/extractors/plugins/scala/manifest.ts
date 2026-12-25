@@ -55,6 +55,8 @@ export const scalaManifest: LanguagePluginManifest = {
   extensions: [".scala", ".sc"],
   // sbt/Maven/Gradle source sets: below `src/<set>/scala/` every directory is a package.
   packageRoots: [/(?:^|\/)src\/[^/]+\/scala\//],
+  // The main source set builds without `src/test`.
+  mainSourceRoots: [/(?:^|\/)src\/main\//],
   testFilePatterns: [/Spec\.scala$/, /Test\.scala$/, /\/src\/test\//],
   testSubjectAffixes: { suffixes: ["Spec", "Test"] },
   // Without these an sbt module is not a sub-project, so every Scala file in a
