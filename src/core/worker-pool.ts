@@ -18,6 +18,7 @@ import { Worker } from "worker_threads";
 import os from "os";
 import v8 from "v8";
 import { visibleName } from "./visible-text.js";
+import { noteEngineDifferences } from "./engine-switch.js";
 import type { FileTask, FileResult, SkippedFile } from "./file-analyzer.js";
 
 /** A file its worker died on, and why: the run goes on without it. */
@@ -246,8 +247,9 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
     this.workers.push(worker);
     this.idle.push(worker);
     this.pending.set(worker, []);
-    worker.on("message", (msg: { id: number; result?: Outcome<R>; begin?: true }) => {
+    worker.on("message", (msg: { id: number; result?: Outcome<R>; begin?: true; differences?: string[] }) => {
       this.started = true;
+      if (msg.differences) noteEngineDifferences(msg.differences);
       const items = this.pending.get(worker);
       // Retired since it sent this (killed past the deadline): its tasks are settled.
       if (!items) return;

@@ -360,7 +360,7 @@ type SurprisingConnection = NonNullable<ProjectAnalysis["surprisingConnections"]
 /** Page-id variants — each replaces a project-relative path with a `files[]` index. */
 type NormLinkInfo = Omit<LinkInfo, "source" | "target"> & { source: PageId; target: PageId };
 type NormSurprisingConnection = Omit<SurprisingConnection, "source" | "target"> & { source: PageId; target: PageId };
-type NormRouteInfo = RouteInfo & { filePath: PageId };
+type NormRouteInfo = Omit<ProjectAnalysis["routeMap"][number], "filePath"> & { filePath: PageId };
 type NormApiRouteLink = Omit<ApiRouteLink, "source" | "target"> & { source: PageId; target: PageId };
 type NormApiCall = Omit<ApiCallEntry, "filePath"> & { filePath: PageId };
 type NormInteractiveElement = Omit<InteractiveEntry, "filePath"> & { filePath: PageId };

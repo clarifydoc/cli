@@ -203,7 +203,7 @@ describe("buildReportPayload wire encoding", () => {
     expect(c[0]).toBe(0); // filePath → files[0]
     expect(c[1]).toBe(5); // total
     expect(c[4]).toEqual([[expect.any(Number), 5, 1, 9]]);
-    expect(strOf(c[4][0][0])).toBe("f");
+    expect(strOf((c[4] as number[][])[0][0])).toBe("f");
   });
 
   it("emits componentGraph as [fileRef, depRefs[]] pairs", () => {
@@ -215,7 +215,7 @@ describe("buildReportPayload wire encoding", () => {
     expect(b.filePath).toBe(1);
     expect(b.affectedFiles).toEqual([0]);
     expect(b.exportedSymbols[0].callers[0].file).toBe(0);
-    expect(b.traceImpact.screens[0].file).toBe(0);
+    expect(b.traceImpact!.screens[0].file).toBe(0);
     expect(payload.fileChurn[0].file).toBe(0);
     expect(payload.hotspots[0].file).toBe(0);
   });
@@ -225,9 +225,9 @@ describe("buildReportPayload wire encoding", () => {
   });
 
   it("encodes classGraph edges as node indices, keeps node ids", () => {
-    expect(payload.classGraph.edges[0]).toMatchObject({ source: 1, target: 0 });
-    expect(payload.classGraph.nodes[0].id).toBe("src/b.ts::B");
-    expect(payload.classGraph.nodes[0].filePath).toBe(1);
+    expect(payload.classGraph!.edges[0]).toMatchObject({ source: 1, target: 0 });
+    expect(payload.classGraph!.nodes[0].id).toBe("src/b.ts::B");
+    expect(payload.classGraph!.nodes[0].filePath).toBe(1);
   });
 
   it("NEVER mutates the summary (it is written to disk afterwards)", () => {

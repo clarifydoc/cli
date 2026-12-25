@@ -2963,6 +2963,8 @@ export interface PropertyInfo {
    * field held by value: read-only in a member that only reads its object.
    */
   reaches?: "readonly" | "mutable";
+  /** The object type a lookup field refers to, as the metadata states it (Salesforce). */
+  references?: string;
   /**
    * Attributes/annotations on the member, full text with arguments
    * (`Required`, `JsonPropertyName("start_date")`). Optional; populated by

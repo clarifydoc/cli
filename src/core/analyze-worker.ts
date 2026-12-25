@@ -10,6 +10,7 @@ import { analyzeFileOutcome, type FileTask } from "./file-analyzer.js";
 import { loopShapes } from "./query-in-loop.js";
 import type { LoopShapeTask } from "./loop-shape-batch.js";
 import { writeOutputFilesSync, type OutputWriteTask } from "./output-writer.js";
+import { takeEngineDifferences } from "./engine-switch.js";
 import { visibleName } from "./visible-text.js";
 
 interface WorkerRequest {
@@ -62,7 +63,9 @@ parentPort.on("message", (msg: WorkerRequest | EndRequest) => {
     }
     // A file's output JSON (a task with `deferWrite`) changes hands without a copy.
     const json = result && typeof result === "object" && "json" in result ? (result as { json?: Uint8Array }).json : undefined;
-    parentPort!.postMessage({ id: msg.id, result }, json ? [json.buffer as ArrayBuffer] : []);
+    // A difference between two implementations fails the run, whatever the task made of the error.
+    const differences = takeEngineDifferences();
+    parentPort!.postMessage({ id: msg.id, result, ...(differences.length > 0 ? { differences } : {}) }, json ? [json.buffer as ArrayBuffer] : []);
     inHand--;
     endWhenDone();
   })();

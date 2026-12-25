@@ -1,41 +1,137 @@
 import { setProjectTestDirectories } from "./test-file-detector.js";
 import { readFile } from "fs/promises";
 import { join, resolve, basename } from "path";
-import type { ApiRouteLink, ProjectAnalysis, BlastRadiusInfo, LspStats, DeadCodeReport, UsageSite } from "../types/analysis.js";
+import type {
+  ApiRouteLink,
+  ApiRouteLinkStats,
+  ProjectAnalysis,
+  BlastRadiusInfo,
+  BlastSymbolUsage,
+  ClassGraph,
+  ClassGraphEdge,
+  ClassGraphNode,
+  Confidence,
+  LspStats,
+  DeadCodeReport,
+  FileChurnInfo,
+  HotspotInfo,
+  TraceImpactInfo,
+  TraceImpactRoute,
+  TraceImpactScreen,
+  TypeUsageByFile,
+  TypeUsageSummary,
+  UsageSite,
+} from "../types/analysis.js";
 import { denormalizeProject } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";
 
+/** A file on the wire: its index in `files`, or the path itself when it is not listed there. */
+export type FileRef = number | string;
+
+/** A `routeMap` row: what the Routes tab reads of a route. */
+export interface PayloadRoute extends Partial<ParamFeeds> {
+  path: string;
+  httpMethod: string | null;
+  kind: string;
+  handler: string | null;
+  line: number;
+  filePath: string | null;
+  projectId?: string;
+  middleware?: ProjectAnalysis["routeMap"][number]["middleware"];
+  auth?: ProjectAnalysis["routeMap"][number]["auth"];
+  versions?: ProjectAnalysis["routeMap"][number]["versions"];
+  deprecatedVersions?: ProjectAnalysis["routeMap"][number]["deprecatedVersions"];
+  params?: ProjectAnalysis["routeMap"][number]["params"];
+  requestSchema?: ProjectAnalysis["routeMap"][number]["requestSchema"];
+  webhook?: ProjectAnalysis["routeMap"][number]["webhook"];
+  consumed?: true;
+  internal?: true;
+}
+
+/** An `apiCalls` row: the call, and the route it reaches. */
+export interface PayloadApiCall {
+  name: string;
+  target: string | null;
+  filePath: string;
+  line: number;
+  origin?: { host: string; external: true; service?: string };
+  route?: {
+    method: string | null;
+    path: string;
+    file: string;
+    line: number;
+    confidence: Confidence;
+    handler?: string;
+    project?: string;
+    via?: ApiRouteLink["matchedVia"];
+  };
+}
+
+/** A `blastRadius` row: `BlastRadiusInfo` with its files as {@link FileRef}s. */
+export type PayloadBlastRow = Omit<
+  BlastRadiusInfo,
+  "filePath" | "affectedFiles" | "transitiveFiles" | "dependsOn" | "exportedSymbols" | "typeUsages" | "tests" | "traceImpact"
+> & {
+  filePath: FileRef;
+  affectedFiles: FileRef[];
+  transitiveFiles: FileRef[];
+  dependsOn: FileRef[];
+  exportedSymbols: Array<Omit<BlastSymbolUsage, "callers"> & { callers: Array<{ file: FileRef; line: number }> }>;
+  typeUsages?: Array<
+    Omit<TypeUsageSummary, "usedByFiles" | "usagesByFile"> & {
+      usedByFiles: FileRef[];
+      usagesByFile: Array<Omit<TypeUsageByFile, "filePath"> & { filePath: FileRef }>;
+    }
+  >;
+  tests?: { reaching: number; sample: Array<{ file: FileRef; symbol: string; depth: number }> };
+  traceImpact?: Omit<TraceImpactInfo, "screens" | "routes"> & {
+    screens: Array<Omit<TraceImpactScreen, "file"> & { file: FileRef }>;
+    routes: Array<Omit<TraceImpactRoute, "file"> & { file: FileRef }>;
+  };
+};
+
+/** The class graph with files as {@link FileRef}s and edge ends as indices into `nodes`. */
+export interface PayloadClassGraph {
+  nodes: Array<Omit<ClassGraphNode, "filePath"> & { filePath: FileRef }>;
+  edges: Array<Omit<ClassGraphEdge, "source" | "target"> & { source: number | string; target: number | string }>;
+}
 /**
  * The curated, denormalized data object the report client (report.html) and the
  * SPA report viewer both consume. It is a reshaped SUBSET of ProjectAnalysis —
  * renamed/flattened fields, empty-array defaults — so both renderers see an
  * identical, stable shape regardless of how the on-disk summary is normalized.
  *
- * Kept intentionally loose (`any` on the nested arrays) so it can evolve
- * without churning every consumer; the field NAMES are the contract.
+ * Every object it holds is described down to its fields: a check that compares
+ * two payloads reads from these types which objects are records and which are
+ * dictionaries. The packed rows (`symbolLinks`, `linkGraph`, `complexity`) are
+ * plain arrays, laid out where they are encoded below.
  */
 export interface ReportPayload {
   /** The import edges the viewer judges cycles without (`ProjectAnalysis.loadSafeEdges`, `.lateReadEdges`): optional, absent when none. */
   loadSafeEdges?: Record<string, string[]>;
   lateReadEdges?: Record<string, string[]>;
+  /** Edges only a type or a dynamic `import()` makes: not load cycles either. Absent when none. */
+  typeOnlyEdges?: Record<string, string[]>;
+  dynamicImportEdges?: Record<string, string[]>;
+  communityNames?: ProjectAnalysis["communityNames"];
   projectName: string;
   projectRoot: string;
   analyzedAt: string;
   frameworks: Array<{ name: string; confidence: string }>;
   files: string[];
-  interactiveElements: any[];
-  linkGraph: any[];
-  screens: any[];
-  componentUsage: any[];
-  symbolLinks: any[];
-  componentLaunches: any[];
-  screenFlow?: any;
+  interactiveElements: ProjectAnalysis["interactiveElements"];
+  linkGraph: unknown[][];
+  screens: ProjectAnalysis["screens"];
+  componentUsage: Array<{ name: string; target: string | null; filePath: string; line: number }>;
+  symbolLinks: unknown[][];
+  componentLaunches: NonNullable<ProjectAnalysis["componentLaunches"]>;
+  screenFlow?: ProjectAnalysis["screenFlow"];
   /** The ways into each sub-project that are not routes (what types a container: a CLI, a worker, an extension). */
   entryPoints?: Array<{ kind: string; name: string; filePath: string; projectId?: string }>;
-  subProjects: any[];
+  subProjects: ProjectAnalysis["subProjects"];
   fileProjects: Record<string, string>;
-  routeMap: any[];
-  apiCalls: any[];
+  routeMap: PayloadRoute[];
+  apiCalls: PayloadApiCall[];
   /**
    * True when each linked `apiCalls` row carries its `route` (the linker's
    * answer). Absent on payloads from before rows carried it — the Routes tab
@@ -48,52 +144,52 @@ export interface ReportPayload {
    * plain paths, capped as the summary caps them. Absent on old artifacts.
    */
   routeGaps?: {
-    misses: any[];
+    misses: NonNullable<ApiRouteLinkStats["misses"]>;
     missedCount: number;
-    uncalled: any[];
+    uncalled: NonNullable<ApiRouteLinkStats["uncalled"]>;
     uncalledCount: number;
   };
   /** Request bodies that disagree with their route (`ProjectAnalysis.contractFindings`); plain paths. */
-  contractFindings?: any[];
+  contractFindings?: ProjectAnalysis["contractFindings"];
   /** Sub-project → sub-project runtime dependencies (`ProjectDependency[]`); small, plain paths. */
-  projectDependencies: any[];
+  projectDependencies: NonNullable<ProjectAnalysis["projectDependencies"]>;
   /** Wire form: `[fileRef, depRef[]][]` (decoded back to a Record client-side). */
-  componentGraph: any;
+  componentGraph: Array<[file: FileRef, dependencies: FileRef[]]>;
   fileLayerMap: Record<string, string>;
   generatedRoots: string[];
   unusedFiles: string[];
   /** Unreachable files + unused exports (plain paths; small, read by the Health tab). Null on old artifacts. */
   deadCode: DeadCodeReport | null;
-  healthScore: any;
-  patterns: any[];
-  securityIssues: any[];
-  complexity: any[];
-  suggestions: any[];
-  duplicates: any[];
-  layerViolations: any[];
-  blastRadius: any[];
-  fileChurn: any[];
-  hotspots: any[];
+  healthScore: NonNullable<ProjectAnalysis["healthScore"]> | null;
+  patterns: NonNullable<ProjectAnalysis["patterns"]>;
+  securityIssues: NonNullable<ProjectAnalysis["securityIssues"]>;
+  complexity: unknown[][];
+  suggestions: NonNullable<ProjectAnalysis["suggestions"]>;
+  duplicates: NonNullable<ProjectAnalysis["duplicates"]>;
+  layerViolations: NonNullable<ProjectAnalysis["layerViolations"]>;
+  blastRadius: PayloadBlastRow[];
+  fileChurn: Array<Omit<FileChurnInfo, "file"> & { file: FileRef }>;
+  hotspots: Array<Omit<HotspotInfo, "file"> & { file: FileRef }>;
   /** Why there is no churn: git history was turned off, or skipped (a shallow clone, not a repository). */
   gitHistorySkipped?: string;
-  godNodes: any[];
-  surprisingConnections: any[];
-  suggestedQuestions: any[];
-  confidenceCounts: any;
+  godNodes: NonNullable<ProjectAnalysis["godNodes"]>;
+  surprisingConnections: NonNullable<ProjectAnalysis["surprisingConnections"]>;
+  suggestedQuestions: NonNullable<ProjectAnalysis["suggestedQuestions"]>;
+  confidenceCounts: NonNullable<ProjectAnalysis["confidenceCounts"]> | null;
   communities: Record<string, string[]>;
   cohesion: Record<string, number>;
   skippedSensitive: string[];
-  classGraph: any;
-  dataAccessGraph: any;
-  entityGraph: any;
-  symbolDataAccess: any[];
-  symbolReach: any[];
+  classGraph: PayloadClassGraph | null;
+  dataAccessGraph: NonNullable<ProjectAnalysis["dataAccessGraph"]> | null;
+  entityGraph: NonNullable<ProjectAnalysis["entityGraph"]> | null;
+  symbolDataAccess: NonNullable<ProjectAnalysis["symbolDataAccess"]>;
+  symbolReach: NonNullable<ProjectAnalysis["symbolReach"]>;
   /** Parameter and return types of traced functions (`SymbolSignature[]`), plain paths. Absent when none / on old artifacts. */
-  symbolSignatures?: any[];
-  dataFlows: any[];
-  migrations: any[];
-  externalPackages: any[];
-  deployment: any;
+  symbolSignatures?: ProjectAnalysis["symbolSignatures"];
+  dataFlows: NonNullable<ProjectAnalysis["dataFlows"]>;
+  migrations: NonNullable<ProjectAnalysis["migrations"]>;
+  externalPackages: NonNullable<ProjectAnalysis["externalPackages"]>;
+  deployment: NonNullable<ProjectAnalysis["deployment"]> | null;
   /** Shared string table for tuple-encoded fields (symbol names, call names,
    * link reasons) — see the wire-encoding note on buildReportPayload. */
   wireStrings?: string[];
@@ -291,7 +387,7 @@ function encodeComplexity(
  * Copy of one blast-radius row with every file path replaced through `ref`
  * (path → files[] index), including the nested callers and type usages.
  */
-function encodeBlastRow(b: any, ref: (p: string) => string | number): any {
+function encodeBlastRow(b: any, ref: (p: string) => string | number): PayloadBlastRow {
   const out: any = {
     ...b,
     filePath: ref(b.filePath),
@@ -322,13 +418,13 @@ function encodeBlastRow(b: any, ref: (p: string) => string | number): any {
 }
 
 /** classGraph edges name nodes by id string — encode them as node INDICES. */
-function encodeClassGraph(cg: any, ref: (p: string) => string | number): any {
+function encodeClassGraph(cg: ClassGraph | null, ref: (p: string) => string | number): PayloadClassGraph | null {
   if (!cg) return null;
   const nodeIdx = new Map<string, number>();
-  cg.nodes.forEach((n: any, i: number) => nodeIdx.set(n.id, i));
+  cg.nodes.forEach((n, i) => nodeIdx.set(n.id, i));
   return {
-    nodes: cg.nodes.map((n: any) => ({ ...n, filePath: ref(n.filePath) })),
-    edges: cg.edges.map((e: any) => ({
+    nodes: cg.nodes.map((n) => ({ ...n, filePath: ref(n.filePath) })),
+    edges: cg.edges.map((e) => ({
       ...e,
       source: nodeIdx.get(e.source) ?? e.source,
       target: nodeIdx.get(e.target) ?? e.target,
@@ -377,7 +473,7 @@ export function buildReportPayload(summary: ProjectAnalysis): ReportPayload {
     subProjects: s.subProjects ?? [{ id: "root", name: "(root)", root: "", kind: "root", markers: [] }],
     fileProjects: s.fileProjects ?? {},
     routeMap: summary.routeMap.map((r: any) => {
-      const row: Record<string, unknown> = {
+      const row: PayloadRoute = {
         path: r.path,
         httpMethod: r.httpMethod,
         kind: r.kind,
@@ -470,21 +566,21 @@ export function buildReportPayload(summary: ProjectAnalysis): ReportPayload {
  * whose builder has alternatives), so that is the join. Plain paths: the rows
  * are few next to symbolLinks and the Routes tab reads them as they are.
  */
-function withRoutes(summary: ProjectAnalysis): Array<Record<string, unknown>> {
+function withRoutes(summary: ProjectAnalysis): PayloadApiCall[] {
   const byLine = new Map<string, ApiRouteLink[]>();
   for (const l of summary.apiRouteLinks ?? []) {
     const key = `${l.source}\u0000${l.sourceLine}`;
     (byLine.get(key) ?? byLine.set(key, []).get(key)!).push(l);
   }
   return (summary.apiCalls ?? []).map((c) => {
-    const row: Record<string, unknown> = { name: c.name, target: c.target, filePath: c.filePath, line: c.line };
+    const row: PayloadApiCall = { name: c.name, target: c.target, filePath: c.filePath, line: c.line };
     // Only what the Routes tab reads of an external origin: the host, and the service it belongs to.
     if (c.origin?.external && c.origin.host) row.origin = { host: c.origin.host, external: true, ...(c.origin.service ? { service: c.origin.service } : {}) };
     const here = byLine.get(`${c.filePath}\u0000${c.line}`) ?? [];
     const urls = [c.target, ...(c.targetAlternatives ?? [])];
     const link = here.find((l) => urls.includes(l.url)) ?? (here.length === 1 ? here[0] : undefined);
     if (link) {
-      const route: Record<string, unknown> = {
+      const route: NonNullable<PayloadApiCall["route"]> = {
         method: link.method,
         path: link.routePath,
         file: link.target,

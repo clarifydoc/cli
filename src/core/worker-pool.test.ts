@@ -5,6 +5,7 @@ import { join } from "path";
 import { pathToFileURL } from "url";
 import v8 from "v8";
 import { AnalysisWorkerPool, boundHeapGrowth } from "./worker-pool.js";
+import { engineCheck, takeEngineDifferences } from "./engine-switch.js";
 import type { FileTask } from "./file-analyzer.js";
 
 /**
@@ -36,6 +37,7 @@ parentPort.on("message", ({ id, task, end }) => {
   if (name.startsWith("throw")) setTimeout(() => { throw new Error("gearbox seized"); });
   else if (name.startsWith("late")) setTimeout(() => parentPort.postMessage({ id, result: { analysis: { filePath: name } } }), 200);
   else if (name.startsWith("spin")) for (;;) {}
+  else if (name.startsWith("differ")) parentPort.postMessage({ id, result: null, differences: [name] });
   else if (task.write) parentPort.postMessage({ id, result: { received: task.write.map((f) => f.data.byteLength) } });
   else parentPort.postMessage({ id, result: { analysis: { filePath: name } } });
 });
@@ -65,6 +67,20 @@ describe("AnalysisWorkerPool", () => {
       expect(fallback).not.toHaveBeenCalled();
     } finally {
       errors.mockRestore();
+      await pool.destroy();
+    }
+  });
+
+  it("passes a difference between two implementations on, from a file that came to nothing", async () => {
+    const pool = AnalysisWorkerPool.create(1, async () => null, { workerUrl, deadlineMs: 0 })!;
+    const check = engineCheck();
+    try {
+      expect(await pool.run(task("ok.ts"))).toMatchObject({ analysis: {} });
+      expect(check).not.toThrow();
+      expect(await pool.run(task("differ.ts"))).toBeNull();
+      expect(check).toThrow("differ.ts");
+    } finally {
+      takeEngineDifferences();
       await pool.destroy();
     }
   });

@@ -7,6 +7,7 @@ import { join, resolve, sep } from "path";
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { isFragmentCandidate } from "./fragment-files.js";
 import { headCommit, listGitFiles } from "./source-revision.js";
+import { engineStamp } from "./engine-switch.js";
 import { featureStamp } from "./feature-flags.js";
 import { byOrdinal } from "./ordinal.js";
 import type { Language } from "../types/analysis.js";
@@ -21,13 +22,14 @@ import type { PreprocessContext } from "../types/language-plugin.js";
 export const EXTRACTOR_VERSION = "1.866.0";
 
 /**
- * What a cache written by this run is stamped with: `EXTRACTOR_VERSION`, and
- * the features switched away from their defaults (`1.578.0+-antlr`), so a run
+ * What a cache written by this run is stamped with: `EXTRACTOR_VERSION`, the
+ * features switched away from their defaults (`1.578.0+-antlr`), and the units
+ * that run in Rust, default or not (`1.578.0+-antlr,rust:garage`), so a run
  * reading files another way re-extracts instead of reusing its JSON.
  */
 export function extractorStamp(): string {
-  const features = featureStamp();
-  return features ? `${EXTRACTOR_VERSION}+${features}` : EXTRACTOR_VERSION;
+  const deviations = [featureStamp(), engineStamp()].filter(Boolean).join(",");
+  return deviations ? `${EXTRACTOR_VERSION}+${deviations}` : EXTRACTOR_VERSION;
 }
 
 /**

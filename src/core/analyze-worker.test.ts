@@ -25,4 +25,16 @@ describe("analyze-worker", () => {
     expect(sent.slice(2, -1)).toContainEqual({ id: 8, result: { unwritten: [] } });
     expect(sent.at(-1)).toBe("closed");
   });
+
+  it("sends the differences between two implementations with its answer, once", async () => {
+    await import("./analyze-worker.js");
+    const { noteEngineDifferences } = await import("./engine-switch.js");
+    noteEngineDifferences(["garage differs"]);
+    const answers = () => sent.filter((m) => m !== null && typeof m === "object" && "id" in m && "result" in m && Number(m.id) < 3);
+    for (const id of [1, 2]) {
+      port.current.emit("message", { id, task: { file: { relativePath: "one batch" }, write: [] } });
+      await vi.waitFor(() => expect(answers()).toHaveLength(id));
+    }
+    expect(answers()).toEqual([{ id: 1, result: { unwritten: [] }, differences: ["garage differs"] }, { id: 2, result: { unwritten: [] } }]);
+  });
 });

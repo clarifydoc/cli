@@ -61,7 +61,7 @@ export class SalesforceEntityExtractor extends EntityExtractor {
     const xml = withoutXmlComments(ctx.sourceText);
     const fileName = /([^/]+)\.(?:object|field)-meta\.xml$/i.exec(path)?.[1] ?? null;
     const relations: EntityRelation[] = [];
-    const column = (f: FieldDef): PropertyInfo => ({ ...this.column(f.name, f.type), ...(f.referenceTo ? { references: f.referenceTo } : {}) } as PropertyInfo);
+    const column = (f: FieldDef): PropertyInfo => ({ ...this.column(f.name, f.type), ...(f.referenceTo ? { references: f.referenceTo } : {}) });
 
     if (/\.field-meta\.xml$/i.test(path)) {
       const object = objectOfPath(path);

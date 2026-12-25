@@ -9,6 +9,7 @@ import { discoverFiles, type DiscoveryOptions, type DiscoveredFile } from "./fil
 import { seedFromMainWorktree } from "./worktree-seed.js";
 import { runFingerprints } from "./run-fingerprint.js";
 import { featureStamp } from "./feature-flags.js";
+import { engineCheck } from "./engine-switch.js";
 import {
   extractorStamp,
   loadManifest,
@@ -462,6 +463,7 @@ async function docsOnlyResult(args: {
   sourceRevision: Promise<ProjectAnalysis["sourceRevision"] | null> | null;
   gitHistory: boolean;
   stableOutput: boolean;
+  enginesAgree: () => void;
 }): Promise<AnalyzeResult> {
   const prev = denormalizeProject(JSON.parse(await readFile(join(args.outputDir, "project-summary.json"), "utf-8")));
   // Doc drift checks class members by name; the cached per-file JSON has them.
@@ -484,6 +486,7 @@ async function docsOnlyResult(args: {
   await writeProjectSummary(summary, args.outputOpts);
   await writeReportData(buildReportPayload(summary), args.outputOpts);
   await writeImpactDiff(computeImpactDiff(summary, [], { removedFiles: [], baseLabel: "previous analysis run" }), args.outputOpts);
+  args.enginesAgree();
   await saveManifest(args.outputDir, {
     ...args.manifest,
     ...(sourceRevision ? { revision: { commit: sourceRevision.commit, branch: sourceRevision.branch } } : {}),
@@ -594,6 +597,8 @@ class ProgressReporter {
 
   constructor(
     verbose: boolean,
+    /** Throws once two implementations of a unit have differed in this run. */
+    private readonly enginesAgree: () => void,
     private readonly onEvent?: (e: AnalyzeProgressEvent) => void,
     private readonly signal?: AbortSignal,
   ) {
@@ -647,6 +652,7 @@ class ProgressReporter {
   /** Show a top-level pipeline step (e.g. "Discovering files"). */
   step(message: string): void {
     this.signal?.throwIfAborted();
+    this.enginesAgree();
     this.mark(message);
     this.emitStage(message);
     if (this.verbose) {
@@ -659,6 +665,7 @@ class ProgressReporter {
   /** Update the current status line (non-verbose only). */
   status(message: string): void {
     this.signal?.throwIfAborted();
+    this.enginesAgree();
     if (!/^Analyzing \[/.test(message)) {
       this.mark(message);
       this.onEvent?.({ event: "step", stage: this.lastStage, label: message.replace(/\.{3}$/, "") });
@@ -773,16 +780,19 @@ async function analyzeProject(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Held to the run's end, not the pool's: the passes after it fill this heap.
   const liftHeapBound = boundHeapGrowth();
   try {
-    return await runPipeline(options);
+    const enginesAgree = engineCheck();
+    const result = await runPipeline(options, enginesAgree);
+    enginesAgree();
+    return result;
   } finally {
     endSharing();
     liftHeapBound();
   }
 }
 
-async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
+async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): Promise<AnalyzeResult> {
   const { projectRoot, outputDir, verbose, dryRun } = options;
-  const progress = new ProgressReporter(!!verbose, options.onProgress, options.signal);
+  const progress = new ProgressReporter(!!verbose, enginesAgree, options.onProgress, options.signal);
   // A run that ends before the manifests are read (a dry run) leaves none of an earlier run's folders behind.
   setProjectTestDirectories([]);
 
@@ -1049,6 +1059,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
         sourceRevision: revisionPromise,
         gitHistory: options.gitHistory !== false,
         stableOutput: options.stableOutput === true,
+        enginesAgree,
       });
     }
   }
@@ -2989,6 +3000,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
       ...(fingerprints ? { codeFingerprint: fingerprints.code } : {}),
       runOptions: runOptionsOf(options, projectRoot),
     };
+    enginesAgree();
     await saveManifest(outputDir, manifest);
     // Remove per-file JSON for sources that disappeared since the last run so
     // the cache, the file browser, and the file count stay in sync.
