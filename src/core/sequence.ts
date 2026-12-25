@@ -5,6 +5,7 @@ import { byOrdinal } from "./ordinal.js";
 import { idFactory, mermaidLabel } from "./mermaid-text.js";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
 import { frameArms, frameSpan, type FileSource, type SequenceFrame } from "./sequence-frames.js";
+import { withoutArguments } from "./sequence-order.js";
 import { callsByLine, callsInRunOrder, type DrawnCall } from "./sequence-calls.js";
 import { inlineRouteDefinitions } from "./route-symbol.js";
 
@@ -19,8 +20,9 @@ import { inlineRouteDefinitions } from "./route-symbol.js";
  *
  * On demand, like `cfg`: computed from a written analysis, never stored.
  * Bounds: a visited set per path (a recursion is marked, not followed),
- * `depth` hops (default 8), and `fanOut` calls per caller (default 12) with
- * "+N more". A call the linker only guessed (AMBIGUOUS) is drawn as an
+ * `depth` hops (default 8), and `fanOut` calls per caller (default 12, for
+ * the handler of a route see `drawnOf`) with "+N more".
+ * A call the linker only guessed (AMBIGUOUS) is drawn as an
  * open-headed arrow, so it reads as uncertain. With `frames` (each walked
  * function's loops and branches, `sequence-frames.ts`), a call made inside a
  * loop or a branch is drawn inside a `loop` / `alt` / `opt` frame.
@@ -147,21 +149,38 @@ type DataAccess = NonNullable<ProjectAnalysis["symbolDataAccess"]>;
 export interface SequenceRows {
   calls: ReadonlyMap<string, readonly SymbolLink[]>;
   access: ReadonlyMap<string, Readonly<DataAccess>>;
+  /**
+   * Per route that left rows to its handler, that handler (of a route declared twice, each) and the calls left (`callId`):
+   * the way into it is no hop of `SequenceOptions.depth`, and the calls keep their room (`drawnOf`).
+   */
+  handled?: ReadonlyMap<string, { by: ReadonlySet<string>; calls: ReadonlySet<string> }>;
 }
+
+/** The hops a call costs a walk. */
+export const hopsOf = (rows: SequenceRows, caller: string, callee: string): 0 | 1 => (rows.handled?.get(caller)?.by.has(callee) ? 0 : 1);
+
+/** One call wherever it is recorded: its line and what it calls. */
+const callId = (l: SymbolLink): string => `${l.sourceFile}\0${l.sourceLine}\0${keyOf(l.targetFile, l.targetSymbol)}`;
+
+const byLine = (a: SymbolLink, b: SymbolLink): number => a.sourceLine - b.sourceLine || byOrdinal(a.targetSymbol, b.targetSymbol);
 
 /**
  * What each function (`file::symbol`) does, as a sequence walks it: its calls by line — an import, a name handed on, a
  * decorator and a navigational edge are none — and the data it reaches. What the members of an instance it builds in place
  * do (`SymbolLink.ownInstance`) stands among its own, as a lambda's calls do; a callee it calls itself too is one row.
+ * What the named handler of a route does is the handler's alone (`leaveToHandler`).
  */
 export function sequenceRows(summary: ProjectAnalysis): SequenceRows {
   const calls = new Map<string, SymbolLink[]>();
   const built = new Map<string, Set<string>>();
+  const isHandler = handlerLinks(summary);
+  const handlersOf = new Map<string, Set<string>>();
   for (const l of summary.symbolLinks ?? []) {
     const k = keyOf(l.sourceFile, l.sourceSymbol);
     if (l.ownInstance) (built.get(k) ?? built.set(k, new Set()).get(k)!).add(keyOf(l.targetFile, l.targetSymbol));
     if (l.relation === "reference" || l.relation === "passes" || l.relation === "decorates" || l.sourceSymbol === "(reference)" || l.navigational) continue;
     (calls.get(k) ?? calls.set(k, []).get(k)!).push(l);
+    if (isHandler(l)) (handlersOf.get(k) ?? handlersOf.set(k, new Set()).get(k)!).add(keyOf(l.targetFile, l.targetSymbol));
   }
   const access = new Map<string, DataAccess>();
   for (const d of summary.symbolDataAccess ?? []) {
@@ -183,8 +202,74 @@ export function sequenceRows(summary: ProjectAnalysis): SequenceRows {
     if (own.calls.length > 0) calls.set(own.builder, own.calls);
     if (own.access.length > 0) access.set(own.builder, own.access);
   }
-  for (const list of calls.values()) list.sort((a, b) => a.sourceLine - b.sourceLine || byOrdinal(a.targetSymbol, b.targetSymbol));
-  return { calls, access };
+  const leaveCalls = leaveToHandler(calls, callId, isHandler);
+  const leaveAccess = leaveToHandler(access, (d) => JSON.stringify([d.file, d.entity, d.datastore, d.access, d.sites.map((s) => [s.name, s.line])]));
+  const handled = new Map<string, { by: ReadonlySet<string>; calls: ReadonlySet<string> }>();
+  for (const [route, by] of handlersOf) {
+    const left = leaveCalls(route, by);
+    if (leaveAccess(route, by).size + left.size > 0) handled.set(route, { by, calls: left });
+  }
+  for (const list of calls.values()) list.sort(byLine);
+  return { calls, access, handled };
+}
+
+/**
+ * Whether a link leads from a route to the handler it names: the linker found it as such, or it stands on the line of a row
+ * of the route map and is called by the name the row states, whole or without its class and parameters
+ * (`ClubsController#sign`, `Club.sign(Card)`: `sign`). A handler written inline has no name and no link.
+ */
+function handlerLinks(summary: ProjectAnalysis): (l: SymbolLink) => boolean {
+  const named = new Map<string, Set<string>>();
+  for (const r of summary.routeMap ?? []) {
+    if (!r.handler) continue;
+    const at = `${r.filePath}\0${r.line}`;
+    const names = named.get(at) ?? named.set(at, new Set()).get(at)!;
+    names.add(r.handler);
+    const plain = withoutArguments(r.handler);
+    for (const part of plain.matchAll(/(?<![\w$])[\w$]/g)) names.add(plain.slice(part.index));
+  }
+  return (l) =>
+    l.sourceSymbol.startsWith("route:") &&
+    (l.strategy === "route-scan" || l.strategy === "route-component" || !!named.get(`${l.sourceFile}\0${l.sourceLine}`)?.has(l.callName));
+}
+
+/**
+ * Takes from a route's rows the ones a handler of it has too. A route may carry the calls of its handler as its own (a
+ * controller's action, an annotated method), and walked from both they would be drawn twice. What the handler has no row
+ * for stays the route's: middleware, a filter, a call only the route's own controller resolves. So does the way to the handler
+ * (`stays`), also where a handler of one line calls itself. Returns the ones taken. What a handler has is read once, however
+ * many routes name it.
+ */
+function leaveToHandler<T>(rows: Map<string, T[]>, identity: (row: T) => string, stays: (row: T) => boolean = () => false): (route: string, handlers: ReadonlySet<string>) => ReadonlySet<string> {
+  const known = new Map<string, ReadonlySet<string>>();
+  const rowsOf = (handler: string): ReadonlySet<string> => known.get(handler) ?? known.set(handler, new Set((rows.get(handler) ?? []).map(identity))).get(handler)!;
+  return (route, handlers) => {
+    const others = [...handlers].filter((h) => h !== route);
+    const own = rows.get(route) ?? [];
+    const taken = new Set<string>();
+    const kept = own.filter((row) => {
+      if (stays(row)) return true;
+      const id = identity(row);
+      if (!others.some((h) => rowsOf(h).has(id))) return true;
+      taken.add(id);
+      return false;
+    });
+    if (taken.size > 0) rows.set(route, kept);
+    return taken;
+  };
+}
+
+/**
+ * The calls of a function a diagram has room for: the first `cap`. The calls a route left to its handler (`left`) bring the
+ * room they had there, the first `cap` of them by line, one site each: getters among the arguments of a call, or repeated
+ * before it, must not push out the call that writes.
+ */
+function drawnOf(events: readonly DrawnCall[], cap: number, left?: ReadonlySet<string>): readonly DrawnCall[] {
+  if (!left || events.length <= cap) return events.slice(0, cap);
+  const brought = new Map<string, DrawnCall>();
+  for (const e of events) if (left.has(callId(e.link)) && !brought.has(callId(e.link))) brought.set(callId(e.link), e);
+  const room = new Set([...brought.values()].sort((a, b) => byLine(a.link, b.link)).slice(0, cap));
+  return events.filter((e, i) => i < cap || room.has(e));
 }
 
 /** A sequence diagram from a seed symbol (`route:GET /x` in its file, or `Class.method`). */
@@ -220,7 +305,7 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
 
   // A walk that entered a shared component from one user leaves it through that user's bindings only (`usageGate`).
   const gate = usageGate(summary.symbolLinks ?? []);
-  const walk = (file: string, symbol: string, level: number, path: Set<string>, state = ""): void => {
+  const walk = (file: string, symbol: string, level: number, path: Set<string>, state = "", left?: ReadonlySet<string>): void => {
     const here = lane(laneOf(file, symbol));
     const key = `${file}::${symbol}`;
     for (const d of access.get(key) ?? []) {
@@ -234,7 +319,7 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
       if (to !== null) next.set(l, to);
     }
     const { events, columnar: cols } = callEvents(file, symbol, [...next.keys()]);
-    const shown = events.slice(0, fanOut);
+    const shown = drawnOf(events, fanOut, left);
     // The frames open around the calls drawn so far, outermost first.
     const frames = opts.frames?.get(file) ?? [];
     const open: Array<{ frame: SequenceFrame; arm: number; end: number; arms: ReturnType<typeof frameArms> }> = [];
@@ -270,7 +355,8 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
       const text = l.relation === "http" ? `HTTP ${l.callName}` : short(l.targetSymbol);
       say(here, to, wait + text + (l.confidence === "AMBIGUOUS" ? " ?" : ""), arrow);
       const before = body.length;
-      if (level < depth) walk(l.targetFile, l.targetSymbol, level + 1, new Set([...path, callee]), next.get(l));
+      const hops = hopsOf(rows, key, callee);
+      if (level + hops <= depth) walk(l.targetFile, l.targetSymbol, level + hops, new Set([...path, callee]), next.get(l), hops === 0 ? rows.handled?.get(key)?.calls : undefined);
       else body.push(`  Note over ${to}: depth ${depth} reached`);
       // A call within the lane that led nowhere needs no return arrow to read.
       if (to !== here || body.length > before) say(to, here, "return", "-->>");
@@ -287,7 +373,7 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
 }
 
 /** The files a sequence from `seed` walks into — what `sequenceFrames` needs to read. */
-export function sequenceFiles(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: SequenceOptions = {}, { calls } = sequenceRows(summary)): string[] {
+export function sequenceFiles(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: SequenceOptions = {}, rows = sequenceRows(summary)): string[] {
   const depth = opts.depth ?? 8;
   const files = new Set([seed.file]);
   const seen = new Set<string>();
@@ -297,9 +383,11 @@ export function sequenceFiles(summary: ProjectAnalysis, seed: { file: string; sy
     for (const k of frontier) {
       if (seen.has(k)) continue;
       seen.add(k);
-      for (const l of calls.get(k) ?? []) {
+      for (const l of rows.calls.get(k) ?? []) {
         files.add(l.targetFile);
-        next.push(`${l.targetFile}::${l.targetSymbol}`);
+        const callee = `${l.targetFile}::${l.targetSymbol}`;
+        // The list being read grows by a callee that costs no hop.
+        (hopsOf(rows, k, callee) === 0 ? frontier : next).push(callee);
       }
     }
     frontier = next;

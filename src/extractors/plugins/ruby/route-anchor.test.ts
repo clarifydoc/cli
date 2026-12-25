@@ -91,6 +91,28 @@ end`;
     // The controller's own action method carries them too.
     expect(msgs.methods.find((m) => m.name === "destroy")!.calls.map((c) => c.name)).toContain("Api::MessagesController.message");
   });
+
+  it.each([["cars", "vans"], ["vans", "cars"]])("keeps a subclass's filter off the action it inherits, both classes in one file (%s routed before %s)", (first, second) => {
+    const router = `Rails.application.routes.draw do
+  get "/${first}/show", to: "${first}#show"
+  get "/${second}/show", to: "${second}#show"
+end`;
+    const cars = { ...cls("CarsController", "ActionController::Base", [["show", 4], ["warm_up", 8]]), decorators: ["before_action :warm_up"] } as ClassInfo;
+    // The bare call the per-file reading gives an action for a filter of its own class.
+    cars.methods[0]!.calls.push({ name: "warm_up", kind: "internal", target: null, line: 4 });
+    const vans = { ...cls("VansController", "CarsController", [["load_van", 14]]), decorators: ["before_action :load_van"] } as ClassInfo;
+    const out = [
+      file("config/routes.rb", [], rubySpec.extractRoutes!(router.split("\n"), [], "config/routes.rb")),
+      file("app/controllers/cars_controller.rb", [cars, vans]),
+    ];
+    const importIndex = buildImportIndex(out);
+    const ctx = { importIndex, classes: buildClassIndex(out, importIndex), resolveModule: () => null, fileOf: (p: string) => out.find((a) => a.filePath === p) } as ProjectContext;
+    reconcileProjectRoutes(out, ctx, [railsRouteAnchor]);
+    const callsOf = (path: string) => out[1]!.routes.find((r) => r.path === path)!.calls.map((c) => c.name);
+    expect(callsOf("/cars/show")).toEqual(["warm_up"]);
+    expect(callsOf("/vans/show")).toEqual(["warm_up", "VansController.load_van"]);
+    expect(cars.methods[0]!.calls.map((c) => c.name)).toEqual(["warm_up"]);
+  });
 });
 
 describe("rails-route-anchor — guards a base controller declares", () => {

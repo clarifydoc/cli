@@ -149,11 +149,16 @@ export const railsRouteAnchor: RouteResolver = {
         row.registeredAt = { file: a.filePath, line: r.line };
         // An action runs its `before_action` filters first: what they load
         // (`@match ||= Current.league.matches.find_by!(…)`) is the
-        // action's data too.
-        const filters = filterCalls(ref!, m![2]!, byName, qualified, modules, row.line);
+        // action's data too. A filter of the action's own class the action calls already, by its bare name on the
+        // line it starts (`applyControllerMeta`).
+        const ownClass = `${action.owner.cls.name}.`;
+        const stated = (name: string) => name.startsWith(ownClass) && action.fn.calls.some((c) => c.line === action.fn.line && c.name === name.slice(ownClass.length));
+        const filters = filterCalls(ref!, m![2]!, byName, qualified, modules, row.line).filter((f) => !stated(f.name));
         if (filters.length > 0) {
           row.calls = [...row.calls, ...filters];
-          if (action.file === ref!.filePath && !action.fn.calls.some((c) => filters.some((f) => f.name === c.name))) action.fn.calls.push(...filters);
+          // Only the controller that defines the action runs it with these filters every time: one that inherits it, also
+          // from the same file, adds its own, which no other route of the action runs.
+          if (action.owner === ref && !action.fn.calls.some((c) => filters.some((f) => f.name === c.name))) action.fn.calls.push(...filters);
         }
         // An action a module (a concern) defines calls, by bare name, methods the controller
         // including it supplies (`valid_token?`, `model`): THIS controller's own, not the

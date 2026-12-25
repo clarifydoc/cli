@@ -1,6 +1,6 @@
 import type { ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
-import { sequenceRows } from "./sequence.js";
+import { hopsOf, sequenceRows } from "./sequence.js";
 import { keyOf, usageGate } from "./symbol-graph.js";
 
 /**
@@ -36,7 +36,8 @@ export interface SequenceChange {
 const stepName = (l: SymbolLink): string => (l.relation === "http" ? `HTTP ${l.callName}` : `${l.targetSymbol.replace(/^route:/, "")}()`);
 
 /** The flow from `seed`, as a tree of named steps. */
-export function sequenceTree(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: { depth?: number } = {}, { calls, access } = sequenceRows(summary)): SequenceStep {
+export function sequenceTree(summary: ProjectAnalysis, seed: { file: string; symbol: string }, opts: { depth?: number } = {}, rows = sequenceRows(summary)): SequenceStep {
+  const { calls, access } = rows;
   const depth = opts.depth ?? 8;
   // The same gate `buildSequence` walks with: a shared child's emits go back to the user that entered it.
   const gate = usageGate(summary.symbolLinks ?? []);
@@ -55,7 +56,8 @@ export function sequenceTree(summary: ProjectAnalysis, seed: { file: string; sym
         steps.push({ name: `${stepName(l)} ↻`, children: [] });
         continue;
       }
-      steps.push({ name: stepName(l), children: level < depth ? walk(l.targetFile, l.targetSymbol, level + 1, new Set([...path, callee]), next) : [] });
+      const deeper = level + hopsOf(rows, key, callee);
+      steps.push({ name: stepName(l), children: deeper <= depth ? walk(l.targetFile, l.targetSymbol, deeper, new Set([...path, callee]), next) : [] });
     }
     return steps;
   };
