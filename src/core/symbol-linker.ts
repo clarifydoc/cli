@@ -201,7 +201,8 @@ export interface LinkerAnswers {
  *   its bases first; another class's member of the file only from a class it encloses, never from a free
  *   function, unless `bareCallsHideReceivers` (the extractor reads `p->foo()` as `foo`: then an INFERRED
  *   guess where the receiver, the caller's class or its bases are not known, `namesNoMemberOf`); calls on the
- *   instance itself then reach the ONE mixed-in module, trait or interface defining it.
+ *   instance itself then reach the ONE mixed-in module, trait or interface defining it, and from a module's own
+ *   method the ONE definition all the classes taking the module have beside it (`includersMember`, `mixinsCallIncluders`).
  * - Declared-type resolution (`resolveThroughDeclaredType`), then `linkThroughPoint`.
  * - Deep-qualified names never match a chain's leaf alone on a file its head's name chose; a factory-via link
  *   names the factory FUNCTION a library-made receiver came from, never a receiver the caller constructed.
@@ -6948,6 +6949,10 @@ interface LinkMemos {
   forwarded?: Map<string, ForwardedDefinition | null>;
   /** The classes that prepend a module (`ClassInfo.mixins` kind `prepend`), by the module name as written. */
   prependedBy?: Map<string, Array<{ file: string; cls: ClassInfo }>>;
+  /** Who mixes each module in, see `mixedIntoOf`. */
+  mixedInto?: MixedInto;
+  /** `includersMember` per (module, member). */
+  includersMembers?: Map<string, { file: string; symbol: string; line: number } | null>;
   /** `moduleMembers` per (caller file, scope's file, module, name); the arrays are shared, so callers only read them. */
   moduleMembers?: Map<string, Array<{ file: string; def: SymbolDef }>>;
   codeHandlers?: Map<string, Array<{ file: string; handler: string; line: number; loose: boolean }>>;
@@ -14149,6 +14154,13 @@ function resolveCallToDefinitionBody(
     && !moduleAssigns(analysis, leafName) && !nestedInBody(ctx, sourceFile, leafName, call.line)) return null;
   // Every function of that name is another function's inner helper, out of the caller's reach.
   if (nested === null && def && memberClassOf(ctx, targetFile, def) === null) def = undefined;
+  // The member a module's method calls on the object it runs on, where what mixes the module in has it from elsewhere.
+  const besideLink = (): SymbolLink | null => {
+    const onItself = isQualified ? parts.length === 2 && SELF_HEADS.has(parts[0]!) : !bareIsFunction;
+    if (!onItself || call.receiverCut || call.kind !== "internal" || isConstructorCall(analysis.language, leafName)) return null;
+    const hit = includersMember(ctx, analysis, sourceSymbol, call.line, leafName);
+    return hit && mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance");
+  };
   // A bare name where members need no `this.` is the caller's own class's
   // member, then its bases' — never whichever class of the file declares it
   // first — and never another class's from a free function.
@@ -14234,7 +14246,7 @@ function resolveCallToDefinitionBody(
   // what the call writes only when this file has no member of the name).
   if (!def && severalHere && call.kind === "internal" && targetFile === sourceFile) {
     otherRefused = namesNoOther(holdersOf(ctx, analysis, leafName));
-    if (!otherRefused) return null;
+    if (!otherRefused) return besideLink();
   }
   // With every member refused, a field of the caller's own class is what the name means (`load(3)` on a stored function, the
   // initializer `load(other)`), and else what the included headers declare.
@@ -14467,6 +14479,9 @@ function resolveCallToDefinitionBody(
       if (!mixed.symbol.startsWith(`${own}.`)) Object.assign(link, { viaType: own, viaTypeFile: sourceFile });
       return link;
     }
+    // A module's method runs on what mixes the module in: the member those classes have from elsewhere.
+    const beside = besideLink();
+    if (beside) return beside;
     // In a method whose class and bases do not declare it: a type's member an import puts in scope by
     // bare name (C# `using static League.Rules`, Java `import static …`), as the compiler looks next.
     // A whole module in scope (a Dart import, a Go dot import) keeps the steps below.
@@ -17600,6 +17615,164 @@ function mixinMember(
     name = base;
   }
   return found.size === 1 ? [...found.values()][0]! : null;
+}
+
+/** A class or module that mixes another in; `onClass`: the members land on the class object (`extend`), not on its instances. */
+interface MixinTaker {
+  file: string;
+  cls: ClassInfo;
+  onClass: boolean;
+}
+
+/** The classes and modules that mix a module in, by the module (`moduleKey`). */
+interface MixedInto {
+  takers: Map<string, MixinTaker[]>;
+  /** By the module handed on (`ClassInfo.includerExtends`): the modules whose includers are extended with it. */
+  handedOnBy: Map<string, string[]>;
+  /** `ranOn` per module. */
+  runsOn: Map<string, MixinTaker[]>;
+}
+
+/**
+ * What a class or module is, whichever file opens it: its constant path in its sub-project where constants are looked up
+ * lexically (two applications of one repository may each have a `Scoring`), else its file and name.
+ */
+function moduleKey(ctx: LinkContext, file: string, cls: ClassInfo): string {
+  const lexical = manifestFor(ctx.languageOf.get(file) as Language)?.lexicalConstants;
+  return lexical ? constantKey(ctx, file, lexical.pathOf(cls, ctx.analysisAt.get(file)?.classes ?? [])) : memberKey(file, cls.name);
+}
+
+const constantKey = (ctx: LinkContext, file: string, path: string): string => `${ctx.projectOf.get(file) ?? "root"}\0::${path}`;
+
+/** Every class's mixins read backwards, in the languages whose modules reach their includers (`mixinsCallIncluders`). A module the project does not declare, or that its name does not settle, is left out. */
+function mixedIntoOf(ctx: LinkContext): MixedInto {
+  const memos = ctx.memos;
+  if (memos.mixedInto) return memos.mixedInto;
+  const out: MixedInto = { takers: new Map(), handedOnBy: new Map(), runsOn: new Map() };
+  const push = <T>(map: Map<string, T[]>, key: string, value: T): void => void (map.get(key) ?? map.set(key, []).get(key)!).push(value);
+  for (const a of ctx.analyses) {
+    const manifest = manifestFor(a.language as Language);
+    if (!manifest?.mixinsCallIncluders) continue;
+    const lexical = manifest.lexicalConstants;
+    for (const cls of a.classes) {
+      if (!cls.mixins?.length && !cls.includerExtends?.length) continue;
+      const nesting = lexical?.nesting(a.classes, cls.line) ?? [];
+      const keysOf = (written: string): Iterable<string> => {
+        if (lexical) {
+          const path = constantFrom(ctx, lexical, written, nesting);
+          const files = path ? (ctx.typePaths?.get(path) ?? []).map((d) => d.file) : [];
+          // The sub-project's own module of the path, else the one another sub-project hands it.
+          const own = files.filter((f) => ctx.projectOf.get(f) === ctx.projectOf.get(a.filePath));
+          return new Set((own.length > 0 ? own : files).map((f) => constantKey(ctx, f, path!)));
+        }
+        const file = supertypeFile(ctx, written, a.filePath, cls);
+        const declared = file ? ctx.classAt.get(memberKey(file, declaredTypeName(ctx, file, bareClassName(written)))) : undefined;
+        return declared ? [moduleKey(ctx, file!, declared)] : [];
+      };
+      for (const m of cls.mixins ?? []) {
+        for (const key of keysOf(m.name)) push(out.takers, key, { file: a.filePath, cls, onClass: m.kind === "extend" });
+      }
+      for (const written of cls.includerExtends ?? []) {
+        for (const key of keysOf(written)) push(out.handedOnBy, key, moduleKey(ctx, a.filePath, cls));
+      }
+    }
+  }
+  return (memos.mixedInto = out);
+}
+
+/** The classes whose objects (`onClass`: the class object itself) run the methods of the module at `key`, through the modules that mix it in. */
+function ranOn(ctx: LinkContext, key: string): MixinTaker[] {
+  const { takers, handedOnBy, runsOn } = mixedIntoOf(ctx);
+  const known = runsOn.get(key);
+  if (known) return known;
+  const through = (from: string): MixinTaker[] => {
+    const out: MixinTaker[] = [];
+    const seen = new Set([from]);
+    for (const at of seen) {
+      for (const t of takers.get(at) ?? []) {
+        const own = moduleKey(ctx, t.file, t.cls);
+        if (!t.onClass && takers.has(own)) seen.add(own);
+        else out.push(t);
+      }
+    }
+    return out;
+  };
+  const all = [...through(key), ...(handedOnBy.get(key) ?? []).flatMap((holder) => through(holder).filter((t) => !t.onClass).map((t) => ({ ...t, onClass: true })))];
+  const production = all.filter((t) => !testFileAt(ctx, t.file));
+  const out = production.length > 0 ? production : all;
+  runsOn.set(key, out);
+  return out;
+}
+
+/**
+ * The member a module's method calls on itself, bare or through `self`, that the module does not have: the one the
+ * classes mixing the module in give it, from another module they mix in (`Scoring` calls `tally`, which `Match` takes
+ * from `Tallying`) or from themselves and their bases. Every class that answers has to give the same definition. One
+ * that has none may stand beside others whose module does (it lacks the module's partner), never beside others that
+ * declare the member themselves: a module many classes share is not written against what one of them happens to have.
+ * Classes of the tests count only where no other mixes the module in, and give nothing to production code.
+ */
+function includersMember(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, line: number, method: string): { file: string; symbol: string; line: number } | null {
+  if (!manifestFor(analysis.language as Language)?.mixinsCallIncluders) return null;
+  const own = callerClass(ctx, analysis, sourceSymbol, line);
+  if (!own || findEnclosingCallable(ctx, analysis, sourceSymbol)?.classLevel) return null;
+  const module = classesOpenAt(analysis.classes, line).find((c) => classKeyIn(analysis.classes, c) === own || c.name === own);
+  if (!module) return null;
+  const { takers, handedOnBy } = mixedIntoOf(ctx);
+  const key = moduleKey(ctx, analysis.filePath, module);
+  if (!takers.has(key) && !handedOnBy.has(key)) return null;
+  const memo = (ctx.memos.includersMembers ??= new Map());
+  const asked = `${key}\0${method}`;
+  let answer = memo.get(asked);
+  if (answer === undefined) memo.set(asked, (answer = memberOfIncluders(ctx, key, method)));
+  return answer && testFileAt(ctx, answer.file) && !testFileAt(ctx, analysis.filePath) ? null : answer;
+}
+
+/** `includersMember`'s answer for the module at `key`, whichever of its methods asks. */
+function memberOfIncluders(ctx: LinkContext, key: string, method: string): { file: string; symbol: string; line: number } | null {
+  const { takers, handedOnBy } = mixedIntoOf(ctx);
+  const includers = ranOn(ctx, key);
+  let answer: { file: string; symbol: string; line: number } | null = null;
+  let answered = 0;
+  let fromModule = true;
+  for (const t of includers) {
+    const hit = memberOfTaker(ctx, t, method);
+    if (!hit) continue;
+    answered++;
+    if (answer && (answer.file !== hit.file || answer.line !== hit.line || answer.symbol !== hit.symbol)) return null;
+    if (answer) continue;
+    answer = hit;
+    const owner = classesOpenAt(ctx.analysisAt.get(hit.file)?.classes ?? [], hit.line)[0];
+    if (!owner) return null;
+    const at = moduleKey(ctx, hit.file, owner);
+    fromModule = takers.has(at) || handedOnBy.has(at);
+    // A module gives its instance methods to whatever takes it, on either side; a class's own member is of one side.
+    const fn = owner.methods.find((m) => m.line === hit.line);
+    if (fn && !fn.givenToIncluders && !!fn.classLevel !== (t.onClass && !fromModule)) return null;
+  }
+  return answer && (fromModule || answered === includers.length) ? answer : null;
+}
+
+/**
+ * The member a class taking a module runs under `method`. A body stands before a declaration that only asks for one
+ * (`abstract`, `isAbstractMethod`), whichever is mixed in last. Where no body is found, the class's own or its bases' declaration is the
+ * answer (what runs is below it); a mixed-in module's is none: what meets it is out of sight, a library base's member.
+ */
+function memberOfTaker(ctx: LinkContext, taker: MixinTaker, method: string): { file: string; symbol: string; line: number } | null {
+  const name = classKeyIn(ctx.analysisAt.get(taker.file)!.classes, taker.cls);
+  const side = taker.onClass ? "class" : "instance";
+  const hit = findMethodInClass(ctx, name, taker.file, method, undefined, side, true);
+  const asksOnly = (file: string, symbol: string): boolean => {
+    const dot = symbol.lastIndexOf(".");
+    return isAbstractMethod(ctx, file, symbol.slice(0, dot), symbol.slice(dot + 1));
+  };
+  if (!hit || !asksOnly(hit.file, hit.symbol)) return hit;
+  const body = methodAlongAncestors(ctx, name, taker.file, method, undefined, new Set(), side, true, false, asksOnly);
+  if (body) return body;
+  const { takers, handedOnBy } = mixedIntoOf(ctx);
+  const owner = classesOpenAt(ctx.analysisAt.get(hit.file)?.classes ?? [], hit.line)[0];
+  const at = owner && moduleKey(ctx, hit.file, owner);
+  return !at || takers.has(at) || handedOnBy.has(at) ? null : hit;
 }
 
 /**
@@ -26221,7 +26394,7 @@ function methodAlongAncestors(
         }
         const mixinFile = supertypeFile(ctx, m.name, file, ctx.classAt.get(key), m.name);
         // A module's methods are instance methods of whatever mixes it in — on the class object, for `extend`.
-        const hit = mixinFile ? methodAlongAncestors(ctx, m.name, mixinFile, asked, undefined, seen) : null;
+        const hit = mixinFile ? methodAlongAncestors(ctx, m.name, mixinFile, asked, undefined, seen, "instance", false, false, unusable) : null;
         if (hit) return hit;
       }
       return null;
@@ -26256,7 +26429,7 @@ function methodAlongAncestors(
         const extended = mixinFile ? ctx.classAt.get(memberKey(mixinFile, declaredTypeName(ctx, mixinFile, m.name)))?.includerExtends : undefined;
         for (const written of extended ?? []) {
           const extendedFile = locateClass(ctx, written, mixinFile!, ctx.projectOf.get(mixinFile!) ?? "root");
-          const hit = extendedFile ? methodAlongAncestors(ctx, written, extendedFile, method, undefined, seen) : null;
+          const hit = extendedFile ? methodAlongAncestors(ctx, written, extendedFile, method, undefined, seen, "instance", false, false, unusable) : null;
           if (hit) return hit;
         }
       }

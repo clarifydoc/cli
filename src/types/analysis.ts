@@ -2541,6 +2541,11 @@ export interface FunctionInfo {
    */
   classLevel?: true;
   /**
+   * Beside `classLevel`, on a module's method: what mixes the module in has it as an instance method of its own too
+   * (Ruby after a bare `module_function`), where a `def self.x` stays the module's alone. Absent otherwise.
+   */
+  givenToIncluders?: true;
+  /**
    * A class-level method whose `self` return type (`SELF_TYPES`) is an INSTANCE of the receiver's class, not the
    * class object (a singleton accessor: Ruby `include Singleton`'s `instance`), so a call on the result is an
    * instance call on whichever class the call names, subclass included. Absent otherwise.

@@ -47,6 +47,7 @@ export const rubyManifest: LanguagePluginManifest = {
   autoloadedFiles: rubyAutoloadedFiles,
   // `Helper` inside a compact `class League::Report` is `::Helper`, never `League::Helper`.
   lexicalConstants: rubyLexicalConstants,
+  mixinsCallIncluders: true,
   // `require`d files' top-level constants (`SERVICE = ClubService.new`) are global once loaded.
   moduleBindingsFollowImports: true,
   typeNamedByReceiver: rubyTypeNamedByReceiver,

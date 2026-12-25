@@ -2655,6 +2655,12 @@ export interface LanguagePluginManifest {
    */
   explicitSelfMembers?: boolean;
   /**
+   * A mixed-in module's method may call on itself what only the classes taking the module have, since the member is
+   * looked up when the call runs (a Ruby module, a PHP trait): such a call links to the one definition those classes
+   * agree on. Left unset where the compiler asks the module itself for every member (a Dart `mixin … on Base`).
+   */
+  mixinsCallIncluders?: boolean;
+  /**
    * The bare names of stdlib noise (`CALL_NOISE`: `print`, `len`, `Some`) this language predeclares — a bare call of one
    * reaches no function of the project (Go's `delete(m, k)`, Rust's `Ok(x)`, Ruby's `puts`), so it is never held. Stating
    * the list, even an empty one, keeps every OTHER bare noise-named call (`format(…)`, `open(…)`, `select(…)`) as

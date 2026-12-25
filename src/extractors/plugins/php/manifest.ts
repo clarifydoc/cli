@@ -34,6 +34,7 @@ export const phpManifest: LanguagePluginManifest = {
   extensions: [".php", ".inc"],
   // A field is only reached through the instance (`this.x`); a bare name never is one.
   explicitSelfMembers: true,
+  mixinsCallIncluders: true,
   // `$this->writeUTF()` calls the declared `writeUtf`; `$Repo` is still not `$repo`.
   caseInsensitiveCallables: true,
   // `require 'lib/db.php'` puts the included file's functions in scope.

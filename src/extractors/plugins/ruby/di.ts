@@ -774,13 +774,19 @@ export function isAutoInjectInclude(line: string): boolean {
 
 // ─── Singleton / instance method collisions ──────────────────────────────────
 
-/** Is a method of `cls` a singleton (class) method — `def self.x`, or inside `class << self`? */
-function singletonTest(lines: readonly string[], cls: ClassInfo): (m: FunctionInfo) => boolean {
+/** Whether the 0-based line `i` stands inside a `class << self` body of `cls`: what it declares is the class object's. */
+export function singletonBodyTest(lines: readonly string[], cls: ClassInfo): (i: number) => boolean {
   const eigen: Array<[number, number]> = [];
   for (let i = cls.line; i < Math.min(cls.endLine, lines.length); i++) {
     if (/^\s*class\s*<<\s*self\b/.test(lines[i]!)) eigen.push([i, rubyBodyEnd(lines, i)]);
   }
-  return (m) => /^\s*def\s+self\./.test(lines[m.line - 1] ?? "") || eigen.some(([a, b]) => m.line - 1 > a && m.line - 1 < b);
+  return (i) => eigen.some(([a, b]) => i > a && i < b);
+}
+
+/** Is a method of `cls` a singleton (class) method — `def self.x`, or inside `class << self`? */
+function singletonTest(lines: readonly string[], cls: ClassInfo): (m: FunctionInfo) => boolean {
+  const inSingletonBody = singletonBodyTest(lines, cls);
+  return (m) => /^\s*def\s+self\./.test(lines[m.line - 1] ?? "") || inSingletonBody(m.line - 1);
 }
 
 /**
@@ -798,8 +804,12 @@ export function separateSingletonMethods(lines: readonly string[], cls: ClassInf
     ? lines.slice(cls.line, cls.endLine).findIndex((l) => /^\s*module_function\s*(?:#.*)?$/.test(l))
     : -1;
   for (const m of cls.methods) {
-    if (isSingleton(m) || (moduleFunctionsFrom >= 0 && m.line > cls.line + moduleFunctionsFrom)) m.classLevel = true;
-    if (instanceNames.has(m.name) && isSingleton(m)) m.name = `self.${m.name}`;
+    const singleton = isSingleton(m);
+    if (singleton || (moduleFunctionsFrom >= 0 && m.line > cls.line + moduleFunctionsFrom)) {
+      m.classLevel = true;
+      if (!singleton) m.givenToIncluders = true;
+    }
+    if (singleton && instanceNames.has(m.name)) m.name = `self.${m.name}`;
   }
 }
 
