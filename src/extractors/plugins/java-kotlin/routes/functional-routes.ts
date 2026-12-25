@@ -110,6 +110,20 @@ export interface PredicatePart { verb?: string; path?: Node }
 
 const isPredicateFactory = (obj: string | undefined): boolean => !obj || /(?:^|\.)RequestPredicates$/.test(obj);
 
+/** The static factories of `RequestPredicates`: what stands between a route's path and its handler. */
+const PREDICATE_FACTORIES = new Set([
+  "accept", "contentType", "method", "methods", "path", "pathExtension", "queryParam", "param", "headers", "version", "all", ...HTTP_VERBS,
+]);
+
+/** True for `contentType(JSON)`, `accept(JSON).and(queryParam(…))`: a chain that starts at a predicate factory, so no handler. */
+export function isPredicateCall(node: Node): boolean {
+  let first = node;
+  for (let obj = first.childForFieldName("object"); obj?.type === "method_invocation"; obj = first.childForFieldName("object")) first = obj;
+  return first.type === "method_invocation"
+    && isPredicateFactory(first.childForFieldName("object")?.text)
+    && PREDICATE_FACTORIES.has(first.childForFieldName("name")?.text ?? "");
+}
+
 /**
  * The alternatives a predicate expression stands for. `GET("/x")` is a verb and a path, `path("/x")` a path,
  * `method(HttpMethod.GET)` a verb, `a.and(b)` both sides at once and `a.or(b)` either side — so

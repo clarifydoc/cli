@@ -3,6 +3,7 @@ import {
   attributeApiCallsToSymbols,
   computeDataFlows,
   computeSymbolReach,
+  computeSymbolReachWithWitness,
   fairCap,
   type SymbolReachInput,
 } from "./data-flow-reach.js";
@@ -13,6 +14,7 @@ import type {
   SymbolLink,
   SymbolReachSummary,
 } from "../types/analysis.js";
+import { routeOwnLinks } from "./api-route-symbol-links.js";
 
 // ─── fixture helpers (mirroring trace-impact.test.ts) ────────────────────────
 
@@ -550,5 +552,77 @@ describe("computeSymbolReach — guessed paths", () => {
     expect(effects).toHaveLength(32);
     expect(effects.at(-1)).toMatchObject({ resource: "clubs", distance: 2, confidence: "INFERRED" });
     expect(effectCounts).toEqual({ db: 33 });
+  });
+});
+
+describe("computeDataFlows — a route behind middleware that reads much", () => {
+  const tables = Array.from({ length: 32 }, (_, i) => `kit${i}`);
+  const flowsOf = (count: number, idle = 0) => {
+    const routes = Array.from({ length: count }, (_, i) => ({ ...route("srv/routes.ts", `/clubs/${i}`, "PUT", "saveClub", i + 1), middlewareCalls: ["requireStaff"] }));
+    const input: SymbolReachInput = {
+      symbolLinks: [
+        ...routes.flatMap((r) => [
+          link("srv/routes.ts", `route:PUT ${r.path}`, "srv/staff.ts", "requireStaff", "requireStaff"),
+          link("srv/routes.ts", `route:PUT ${r.path}`, "srv/clubs.ts", r.line <= idle ? "ping" : "saveClub", "saveClub"),
+        ]),
+        link("srv/clubs.ts", "saveClub", "srv/clubs.ts", "store"),
+        link("srv/clubs.ts", "store", "srv/repo.ts", "insert"),
+        link("srv/clubs.ts", "store", "srv/staff.ts", "requireStaff"),
+      ],
+      symbolDataAccess: [...tables.map((t, i) => ({ ...dbRow("srv/staff.ts", "requireStaff", t), sites: [{ name: "q", line: 1, access: i === 31 ? "write" as const : "read" as const }] })), dbRow("srv/repo.ts", "insert", "clubs")],
+    };
+    const { reach, witness } = computeSymbolReachWithWitness(input);
+    const only = { ...input, symbolLinks: input.symbolLinks.filter((l) => l.sourceSymbol !== "store" || l.targetSymbol !== "requireStaff") };
+    const apart = computeSymbolReachWithWitness(only);
+    return {
+      both: computeDataFlows(reach, routes, [], [], witness, [], input.symbolLinks),
+      apart: computeDataFlows(apart.reach, routes, [], [], apart.witness, [], only.symbolLinks),
+    };
+  };
+
+  it("keeps what the handler does, past the cap of the route's own list", () => {
+    const { both, apart } = flowsOf(1);
+    expect(apart).toHaveLength(33);
+    expect(apart.find((f) => f.resource === "clubs")).toMatchObject({
+      distance: 3,
+      confidence: "INFERRED",
+      via: [{ symbol: "route:PUT /clubs/0", line: 1 }, { symbol: "saveClub" }, { symbol: "store" }, { symbol: "insert" }],
+    });
+    expect(apart.filter((f) => f.viaMiddleware)).toHaveLength(32);
+    // The handler reads the same tables itself: they are its own, at its own distance, but for the one its list has no room for.
+    expect(both.find((f) => f.resource === "kit0")).toMatchObject({ distance: 3 });
+    expect(both.filter((f) => f.viaMiddleware)).toHaveLength(1);
+  });
+
+  it("shows a page what the route rendering it does, past the cap of the route's own list", () => {
+    const page = { ...route("srv/routes.ts", "/clubs/0", "GET", "saveClub", 1), middlewareCalls: ["requireStaff"] };
+    const symbolLinks = [
+      link("srv/routes.ts", "route:GET /clubs/0", "srv/staff.ts", "requireStaff", "requireStaff"),
+      link("srv/routes.ts", "route:GET /clubs/0", "srv/clubs.ts", "saveClub", "saveClub"),
+      link("srv/clubs.ts", "saveClub", "srv/repo.ts", "insert"),
+    ];
+    const { reach, witness } = computeSymbolReachWithWitness({
+      symbolLinks,
+      symbolDataAccess: [...tables.map((t) => dbRow("srv/staff.ts", "requireStaff", t)), dbRow("srv/repo.ts", "insert", "clubs")],
+      routeLinks: routeOwnLinks([page], symbolLinks),
+    });
+    const own = reach.find((r) => r.symbol === "route:GET /clubs/0")!;
+    expect(own.effects).toHaveLength(32);
+    expect(own.effects.map((e) => e.resource)).toContain("clubs");
+    const screen = { name: "Club", filePath: "views/club.html", routePath: null, renderedBy: [{ method: "GET", path: "/clubs/0", filePath: "srv/routes.ts", line: 1 }] };
+    const flows = computeDataFlows(reach, [page], [], [screen], witness, [], symbolLinks);
+    expect(flows.some((f) => f.entryKind === "screen" && f.resource === "clubs")).toBe(true);
+    // The route's own rows hold the middleware's too, the one its list had no room for among them.
+    expect(flows.filter((f) => f.entryKind === "route" && f.viaMiddleware)).toHaveLength(32);
+    expect(flows.filter((f) => f.entryKind === "route" && !f.viaMiddleware)).toMatchObject([{ resource: "clubs", distance: 2 }]);
+  });
+
+  it("past the cap of all rows, leaves out the middleware's reads before any of the handlers'", () => {
+    const { apart } = flowsOf(700, 1);
+    expect(apart.length).toBeLessThanOrEqual(22_000);
+    expect(apart.filter((f) => f.resource === "clubs")).toHaveLength(699);
+    expect(apart.filter((f) => f.effect === "db-write")).toHaveLength(700);
+    // The one that reaches nothing but through its middleware keeps what that reads.
+    expect(apart.filter((f) => f.entryLabel === "PUT /clubs/0")).toHaveLength(32);
   });
 });

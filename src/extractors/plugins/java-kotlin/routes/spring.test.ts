@@ -387,6 +387,28 @@ class PolicyEndpoint {
     expect(routes[2]!.calls.map((c) => c.name)).toContain("attachmentService.upload");
   });
 
+  it("reads the handler behind a request predicate, and never the documentation behind a handler (real-repo FP)", async () => {
+    const src = `package x;
+class SquadEndpoint {
+  public RouterFunction<ServerResponse> endpoint() {
+    return SpringdocRouteBuilder.route()
+        .POST("/squads", contentType(APPLICATION_JSON), request -> squadService.enrol(request))
+        .POST("/crests", RequestPredicates.contentType(MULTIPART).and(accept(APPLICATION_JSON)), this::uploadCrest, builder -> builder.operationId("upload"))
+        .GET("/squads", handlers.list(), builder -> builder.operationId("list"))
+        .build();
+  }
+}`;
+    const tree = await parseSource(src, "java" as any, "SquadEndpoint.java");
+    const routes: RouteInfo[] = [];
+    extractSpringRoutes(tree.rootNode, routes);
+    routes.sort((a, b) => a.line - b.line);
+    expect(routes.map((r) => [r.path, r.handler, r.calls.map((c) => c.name)])).toEqual([
+      ["/squads", null, ["squadService.enrol"]],
+      ["/crests", "uploadCrest", []],
+      ["/squads", null, []],
+    ]);
+  });
+
   it("serves a path-less verb at its nest's path, and a method's routes under the nest that calls it (real-repo FP)", async () => {
     const src = `package x;
 class MyClubsEndpoint {

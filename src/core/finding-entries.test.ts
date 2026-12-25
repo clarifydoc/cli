@@ -115,6 +115,16 @@ describe("safeMethodWriteFindings", () => {
     ]);
     expect(found[0]!.message).toContain("writes AuditLog, Cars");
   });
+
+  it("leaves out what only the middleware writes, unless the route names no handler", async () => {
+    const { safeMethodWriteFindings } = await import("./finding-entries.js");
+    const viaMiddleware = (label: string, resource: string) => ({ ...(flow(label, "db-write", resource) as object), viaMiddleware: true }) as never;
+    const found = safeMethodWriteFindings(
+      [route("GET", "/cars"), route("GET", "/repairs"), { ...(route("GET", "/manual") as object), handler: null } as never],
+      [viaMiddleware("GET /cars", "Session"), viaMiddleware("GET /repairs", "Session"), flow("GET /repairs", "db-write", "Repairs"), viaMiddleware("GET /manual", "Manual")],
+    );
+    expect(found.map((f) => f.message.split(":")[0])).toEqual(["GET /repairs writes Repairs", "GET /manual writes Manual"]);
+  });
 });
 
 describe("filterGapFindings", () => {

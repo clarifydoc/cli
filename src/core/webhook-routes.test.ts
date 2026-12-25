@@ -38,6 +38,12 @@ describe("webhook routes", () => {
     expect(result).toEqual({ webhooks: 6, findings: [] });
   });
 
+  it("a switch for the feature is no check of the sender", () => {
+    const routes = [route("POST", "/webhooks/clubs", { middleware: ["webhookInboxEnabled"] }), route("POST", "/webhooks/cars", { middleware: ["webhookGuard"] })];
+    judge(routes);
+    expect(routes.map((r) => r.webhook?.verified)).toEqual([false, true]);
+  });
+
   it("finds a named sender's webhook that nothing it reaches verifies, through followed calls", () => {
     const routes = [route("POST", "/webhooks/shopify", { params: [header("x-shopify-topic")], calls: [call("saveCar"), call("JSON.parse")] })];
     const result = judge(routes, [file([fn("saveCar", ["db.insert"])])]);

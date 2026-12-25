@@ -213,6 +213,147 @@ describe("computeTraceImpact — routes", () => {
     expect(impacts.get("srv/reply.ts")!.routes.map((r) => r.path)).toEqual(["/players"]);
   });
 
+  it("a named function that registers many routes gives none of them what a sibling runs, and each what it sets up for all", () => {
+    const reach = (file: string, impacts: Map<string, TraceImpactInfo>): string[] => (impacts.get(file)?.routes ?? []).map((r) => r.path);
+    const input = {
+      symbolLinks: [
+        link("srv/routes.ts", "mountLeague", "srv/players.ts", "pick"),
+        link("srv/routes.ts", "mountLeague", "srv/cars.ts", "park"),
+        link("srv/routes.ts", "mountLeague", "srv/guard.ts", "requireStaff"),
+        link("srv/routes.ts", "mountLeague", "srv/training.ts", "mountTraining"),
+        link("srv/guard.ts", "requireStaff", "srv/session.ts", "open"),
+        link("srv/routes.ts", "route:GET /players", "srv/players.ts", "pick"),
+        link("srv/routes.ts", "route:GET /cars", "srv/cars.ts", "park"),
+        // Another function that registers a route: calling it runs neither its handler nor its setup for this one.
+        link("srv/training.ts", "mountTraining", "srv/drills.ts", "drill"),
+        link("srv/training.ts", "mountTraining", "srv/pitch.ts", "openPitch"),
+        link("srv/training.ts", "route:GET /drills", "srv/drills.ts", "drill"),
+      ],
+      screens: [],
+      routes: [
+        route("srv/routes.ts", "/players", "GET", null, 2),
+        route("srv/routes.ts", "/cars", "GET", null, 3),
+        route("srv/training.ts", "/drills", "GET", null, 2),
+      ],
+      symbolDataAccess: [],
+      analyses: [fns("srv/routes.ts", ["mountLeague", 1, 6]), fns("srv/training.ts", ["mountTraining", 1, 4])],
+    };
+    const impacts = computeTraceImpact(input);
+    expect(reach("srv/players.ts", impacts)).toEqual(["/players"]);
+    expect(reach("srv/cars.ts", impacts)).toEqual(["/cars"]);
+    expect(reach("srv/session.ts", impacts)).toEqual(["/cars", "/players"]);
+    expect(reach("srv/drills.ts", impacts)).toEqual(["/drills"]);
+    expect(reach("srv/pitch.ts", impacts)).toEqual(["/drills"]);
+
+    // A route nothing it runs is linked for keeps all the function links to: which of it is the route's is not known.
+    const unread = { ...input, routes: [...input.routes, route("srv/routes.ts", "/kits", "GET", "sendKits", 4)] };
+    const withUnread = computeTraceImpact(unread);
+    expect(reach("srv/players.ts", withUnread)).toEqual(["/kits", "/players"]);
+    expect(reach("srv/cars.ts", withUnread)).toEqual(["/cars", "/kits"]);
+  });
+
+  it("a contract's operation reaches all its handler does, though the handler registers the route in code", () => {
+    const analyses = [fns("api/clubs.ts", ["showClub", 1, 9]), fns("api/cars.ts", ["listCars", 1, 9])];
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        link("api/contract.json", "route:GET /v1/clubs/{club}", "api/clubs.ts", "showClub", "showClub"),
+        link("api/clubs.ts", "showClub", "db/clubs.ts", "find"),
+        link("api/clubs.ts", "showClub", "db/kits.ts", "all"),
+        link("api/clubs.ts", "route:GET /{club}", "db/clubs.ts", "find"),
+        link("api/clubs.ts", "route:GET /{club}/kits", "db/kits.ts", "all"),
+        link("api/cars.ts", "listCars", "db/cars.ts", "all"),
+        link("api/cars.ts", "route:GET /", "db/cars.ts", "all"),
+      ],
+      screens: [],
+      routes: [
+        route("api/contract.json", "/v1/clubs/{club}", "GET", "showClub", 4),
+        // Joined to nothing: its handler is found by its name.
+        route("api/contract.json", "/v1/cars", "GET", "listCars", 9),
+        route("api/clubs.ts", "/{club}", "GET", null, 3),
+        route("api/clubs.ts", "/{club}/kits", "GET", null, 6),
+        route("api/cars.ts", "/", "GET", null, 3),
+      ],
+      symbolDataAccess: [],
+      analyses,
+    });
+    const reach = (file: string): string[] => impacts.get(file)!.routes.map((r) => r.path);
+    expect(reach("db/clubs.ts")).toEqual(["/v1/clubs/{club}", "/{club}"]);
+    expect(reach("db/kits.ts")).toEqual(["/v1/clubs/{club}", "/{club}/kits"]);
+    expect(reach("db/cars.ts")).toEqual(["/", "/v1/cars"]);
+  });
+
+  it("a route added to the router another function built runs what that one set up, not what it registers", () => {
+    const at = (l: SymbolLink, sourceLine: number): SymbolLink => ({ ...l, sourceLine });
+    const call = (name: string, line: number) => ({ name, kind: "internal" as const, target: null, line });
+    const startFile = fns("web/start.ts", ["start", 1, 9]);
+    Object.assign(startFile.functions[0]!, {
+      calls: [call("openServer", 2), call("addTraining", 3), call("server.get", 4)],
+      valueFlow: [
+        { kind: "result", call: "openServer", line: 2, to: { name: "server" } },
+        { kind: "result", call: "addTraining", line: 3, to: { name: "training" } },
+      ],
+    });
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        at(link("web/start.ts", "start", "web/server.ts", "openServer", "openServer"), 2),
+        at(link("web/start.ts", "start", "web/training.ts", "addTraining", "addTraining"), 3),
+        link("web/start.ts", "route:GET /clubs", "web/clubs.ts", "listClubs"),
+        link("web/server.ts", "openServer", "web/guard.ts", "requireStaff"),
+        link("web/server.ts", "openServer", "web/health.ts", "health"),
+        link("web/server.ts", "route:GET /health", "web/health.ts", "health"),
+        link("web/server.ts", "route:GET /health", "web/guard.ts", "requireStaff", "requireStaff"),
+        link("web/training.ts", "addTraining", "web/pitch.ts", "openPitch"),
+        link("web/training.ts", "route:GET /drills", "web/drills.ts", "drill"),
+      ],
+      screens: [],
+      routes: [
+        route("web/start.ts", "/clubs", "GET", null, 4),
+        { ...route("web/server.ts", "/health", "GET", null, 5), middlewareCalls: ["requireStaff"] },
+        route("web/training.ts", "/drills", "GET", null, 5),
+      ],
+      symbolDataAccess: [],
+      analyses: [startFile, fns("web/server.ts", ["openServer", 1, 9]), fns("web/training.ts", ["addTraining", 1, 9])],
+    });
+    const reach = (file: string): string[] => impacts.get(file)!.routes.map((r) => r.path);
+    expect(reach("web/guard.ts")).toEqual(["/clubs", "/health"]);
+    expect(reach("web/health.ts")).toEqual(["/health"]);
+    expect(reach("web/pitch.ts")).toEqual(["/drills"]);
+  });
+
+  it("a registering function sharing its name with the handler of one route gives the others nothing of it", () => {
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        link("srv/account.ts", "register", "srv/auth.ts", "register"),
+        link("srv/account.ts", "register", "srv/clubs.ts", "listClubs"),
+        link("srv/account.ts", "route:POST /register", "srv/auth.ts", "register"),
+        link("srv/account.ts", "route:GET /clubs", "srv/clubs.ts", "listClubs"),
+      ],
+      screens: [],
+      routes: [route("srv/account.ts", "/register", "POST", "auth.register", 2), route("srv/account.ts", "/clubs", "GET", "listClubs", 3)],
+      symbolDataAccess: [],
+      analyses: [fns("srv/account.ts", ["register", 1, 5])],
+    });
+    expect(impacts.get("srv/clubs.ts")!.routes.map((r) => r.path)).toEqual(["/clubs"]);
+    expect(impacts.get("srv/auth.ts")!.routes.map((r) => r.path)).toEqual(["/register"]);
+  });
+
+  it("a function that is its route's own handler reaches all it calls, though it registers another route", () => {
+    const impacts = computeTraceImpact({
+      symbolLinks: [
+        link("srv/cars.ts", "CarController.showCar", "srv/garage.ts", "find"),
+        link("srv/cars.ts", "route:GET /cars", "srv/cars.ts", "CarController.showCar"),
+        link("srv/cars.ts", "route:GET /cars/parts", "srv/parts.ts", "list"),
+        link("srv/cars.ts", "CarController.showCar", "srv/parts.ts", "list"),
+      ],
+      screens: [],
+      routes: [route("srv/cars.ts", "/cars", "GET", "CarController#showCar", 1), route("srv/cars.ts", "/cars/parts", "GET", null, 5)],
+      symbolDataAccess: [],
+      analyses: [fns("srv/cars.ts", ["CarController.showCar", 1, 9])],
+    });
+    expect(impacts.get("srv/garage.ts")!.routes.map((r) => r.path)).toEqual(["/cars", "/cars/parts"]);
+    expect(impacts.get("srv/parts.ts")!.routes.map((r) => r.path)).toEqual(["/cars", "/cars/parts"]);
+  });
+
   it("still finds the handler by name where the route links to its middleware alone", () => {
     const guarded = { ...route("srv/routes.ts", "/players", "POST", "savePlayer", 3), middlewareCalls: ["requireCaptain"] };
     const impacts = computeTraceImpact({

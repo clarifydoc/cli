@@ -15,7 +15,7 @@ import type { EntryPointInfo,
 import { buildSymbolAdjacency, edgeKey, fileOf, keyOf, nodeKey, stateNode, strongerFirst, usageGate } from "./symbol-graph.js";
 import { besides, declaredName, type DeclarationNodes } from "./declaration-nodes.js";
 import { handedCalls } from "./handed-calls.js";
-import { byName, innermostAt, routeHandlerKey, routeOwnLinks, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
+import { byName, innermostAt, routeHandlerKey, routeOwnLinks, spansOf, uniqueSymbolByLeaf, type SymbolSpan, type RouteOwnLinks } from "./api-route-symbol-links.js";
 import { byOrdinal } from "./ordinal.js";
 
 /**
@@ -82,7 +82,7 @@ import { byOrdinal } from "./ordinal.js";
  * Middleware reads: what a router's middleware reads at request time is the route's. A plugin lists the
  * functions its registration names (`RouteInfo.middlewareCalls`, the route's own group only), the linker
  * resolves them as it does a handler (a link from the route's symbol), and a flow leaving the route through one
- * carries `viaMiddleware`. A middleware a function-mounted route inherits from its mount site is
+ * carries `viaMiddleware`; what the handler reaches as well is the handler's. A middleware a function-mounted route inherits from its mount site is
  * `RouteInfo.inheritedMiddleware` (names with the file each mount is written in), resolved in THAT file and
  * re-anchored on the route's symbol. A name the file's import binds resolves through it
  * (`resolveMiddlewareName`), never by a leaf name across the project; a dependency's callable reads what it
@@ -200,6 +200,11 @@ export interface SymbolReachInput {
    * caller that closes the parameter over a concrete type.
    */
   genericDataAccess?: GenericDataAccess[];
+  /**
+   * What each route's own symbol links to (`routeOwnLinks`): past the cap of a route's list, what the route runs itself
+   * stays before what its middleware reaches, which stands nearer and is the same on every route it guards.
+   */
+  routeLinks?: Pick<RouteOwnLinks, "linksFrom" | "middlewareOf">;
   /** A class's own type parameters, in order (`file`, class name). */
   typeParametersOf?: (file: string, className: string) => readonly string[] | undefined;
   /** The resource name a bound type argument reaches as (the ER node it matches). */
@@ -528,14 +533,23 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
       byOrdinal(a.kind, b.kind) ||
       byOrdinal(a.resource, b.resource);
     effects.sort(nearest);
+    let own: Set<string> | null = null;
+    const middleware = effects.length > EFFECTS_CAP ? input.routeLinks?.middlewareOf.get(key) : undefined;
+    if (middleware) {
+      own = new Set(effects.filter((e) => e.distance === 0).map((e) => `${e.kind} ${e.resource}`));
+      for (const l of input.routeLinks!.linksFrom.get(key) ?? []) {
+        if (!middleware.has(l.callName)) for (const e of bySymbol.get(keyOf(l.targetFile, l.targetSymbol)) ?? []) own.add(`${e.kind} ${e.resource}`);
+      }
+    }
+    const ofMiddleware = (e: ReachedEffect): number => Number(!!own && !own.has(`${e.kind} ${e.resource}`));
     const effectCounts: Partial<Record<DataEffectKind, number>> = {};
     for (const e of effects) effectCounts[e.kind] = (effectCounts[e.kind] ?? 0) + 1;
     out.push({
       file: fileOf(key),
       symbol: symbolOf(key),
       effects: effects.length > EFFECTS_CAP
-        // A nearer guess never pushes out what is known.
-        ? [...effects].sort((a, b) => Number(!!a.viaBinding) - Number(!!b.viaBinding) || guessLast(a, b)).slice(0, EFFECTS_CAP).sort(nearest)
+        // A nearer guess never pushes out what is known, nor a middleware what the route itself runs.
+        ? [...effects].sort((a, b) => Number(!!a.viaBinding) - Number(!!b.viaBinding) || guessLast(a, b) || ofMiddleware(a) - ofMiddleware(b)).slice(0, EFFECTS_CAP).sort(nearest)
         : effects,
       effectCounts,
       hasTransitive: effects.some((e) => e.distance >= 1),
@@ -654,9 +668,9 @@ function bindGenericAccess(
 /**
  * Total emitted source→sink rows cap (a convenience view; symbolReach holds
  * the full data). Past it every entry keeps its closest effects, the same
- * number each — never the first entries' rows and nothing for the rest.
+ * number each ({@link capFlows}) — never the first entries' rows and nothing for the rest.
  */
-const FLOWS_CAP = 20_000;
+const FLOWS_CAP = 22_000;
 
 /**
  * Derive source→sink rows: each API route's handler symbol, resolved to a
@@ -720,6 +734,25 @@ export function computeDataFlows(
 
   const { linkedRoutes, linksFrom, middlewareOf } = routeOwnLinks(routes, symbolLinks);
 
+  /**
+   * What a route's handler runs, or its middleware, read from the functions it links to and not from its own reach:
+   * the route's capped list holds one at the other's cost. An effect counts where the route's
+   * own walk took it too (a handler may be handed what it calls). The nearest first.
+   */
+  const linkedRows = (routeKey: string, ofMiddleware: boolean): Array<{ k: string; e: ReachedEffect; from: SymbolLink; ofMiddleware: boolean }> => {
+    const rows: Array<{ k: string; e: ReachedEffect; from: SymbolLink; ofMiddleware: boolean }> = [];
+    for (const from of linksFrom.get(routeKey) ?? []) {
+      if (!!middlewareOf.get(routeKey)?.has(from.callName) !== ofMiddleware) continue;
+      const k = keyOf(from.targetFile, from.targetSymbol);
+      for (const e of reachByKey.get(k)?.effects ?? []) {
+        if (e.viaBinding || e.distance >= MAX_DEPTH || !witness?.pathOf(routeKey, e.kind, e.resource)) continue;
+        const confidence = from.confidence === "AMBIGUOUS" || e.confidence === "AMBIGUOUS" ? "AMBIGUOUS" : "INFERRED";
+        rows.push({ k, e: { ...e, distance: e.distance + 1, confidence }, from, ofMiddleware });
+      }
+    }
+    return rows.sort((a, b) => a.e.distance - b.e.distance);
+  };
+
   const seen = new Set<string>();
   const out: DataFlowPath[] = [];
   for (const route of routes) {
@@ -767,11 +800,20 @@ export function computeDataFlows(
       return !!hop && mwTargets.has(keyOf(hop.file, hop.symbol));
     };
     // The handler's reach first, then what its middleware reaches (only a middleware-only symbol is read for it).
-    const sources: Array<{ k: string; effects: ReachedEffect[] }> = [];
-    if (r && key) sources.push({ k: key, effects: r.effects });
-    if (mwReach) sources.push({ k: synthetic, effects: mwReach.effects.filter((e) => isViaMiddleware(synthetic, e)) });
-    for (const { k, effects } of sources) for (const e of effects) {
-      const dk = `${route.filePath} ${entryLabel} ${route.registrar ?? ""} ${e.kind} ${e.resource}`;
+    const rows: Array<{ k: string; e: ReachedEffect; from?: SymbolLink; ofMiddleware?: boolean }> = [];
+    if (r && key) {
+      if (key === synthetic && mwTargets.size > 0 && witness) {
+        for (const e of r.effects) if (!isViaMiddleware(key, e)) rows.push({ k: key, e });
+        rows.push(...linkedRows(synthetic, false));
+      }
+      for (const e of r.effects) rows.push({ k: key, e });
+      if (key === synthetic && mwTargets.size > 0 && witness) rows.push(...linkedRows(synthetic, true));
+      // What the middleware is known to reach stands before a guess at the handler's.
+      if (rows.length > r.effects.length) rows.sort((a, b) => guessLast(a.e, b.e));
+    }
+    for (const e of mwReach?.effects ?? []) if (isViaMiddleware(synthetic, e)) rows.push({ k: synthetic, e });
+    for (const { k, e, from, ofMiddleware } of rows) {
+      const dk = `${route.filePath}\u0000${entryLabel}\u0000${route.registrar ?? ""}\u0000${e.kind}\u0000${e.resource}`;
       if (seen.has(dk)) continue;
       seen.add(dk);
       out.push({
@@ -782,8 +824,8 @@ export function computeDataFlows(
         resource: e.resource,
         distance: e.distance,
         confidence: e.confidence,
-        ...viaOf(k, e),
-        ...(mwTargets.size > 0 && isViaMiddleware(k, e) ? { viaMiddleware: true } : {}),
+        ...(from ? { via: [{ file: from.sourceFile, symbol: from.sourceSymbol, line: from.sourceLine }, ...(witness!.pathOf(k, e.kind, e.resource) ?? [])] } : viaOf(k, e)),
+        ...(ofMiddleware || (!from && mwTargets.size > 0 && isViaMiddleware(k, e)) ? { viaMiddleware: true } : {}),
       });
     }
   }
@@ -869,15 +911,47 @@ export function computeDataFlows(
       out.push({ entryKind: "command", entryLabel, entryFile: ep.filePath, effect: e.kind, resource: e.resource, distance: e.distance, confidence: e.confidence, ...viaOf(key, e) });
     }
   }
-  return sortFlows(fairCap(out, FLOWS_CAP));
+  return sortFlows(capFlows(out));
 }
+
+/**
+ * At most {@link FLOWS_CAP} rows of a whole project. What a middleware reads is the same on every route it guards and
+ * a guess may be wrong, so neither takes the room of what an entry surely reads itself. In turn, each as far as there is
+ * room: the nearest row of every entry with all that is surely more than a read (a GET that writes, through its middleware
+ * too), what the entries surely read themselves, the rows of the ones that surely do nothing themselves, all others.
+ */
+function capFlows(flows: DataFlowPath[]): DataFlowPath[] {
+  if (flows.length <= FLOWS_CAP) return flows;
+  const sure = (f: DataFlowPath): boolean => f.confidence !== "AMBIGUOUS";
+  const own = (f: DataFlowPath): boolean => !f.viaMiddleware && sure(f);
+  const moreThanRead = (f: DataFlowPath): boolean => f.effect !== "db-read" && f.effect !== "db" && sure(f);
+  const nearest = new Map<string, DataFlowPath>();
+  const surely = new Set<string>();
+  for (const f of flows) {
+    const k = entryKey(f);
+    const first = nearest.get(k);
+    if (!first || (guessLast(f, first) || f.distance - first.distance) < 0) nearest.set(k, f);
+    if (own(f)) surely.add(k);
+  }
+  const turns: DataFlowPath[][] = [[], [], [], []];
+  for (const f of flows) {
+    const k = entryKey(f);
+    turns[nearest.get(k) === f || moreThanRead(f) ? 0 : own(f) ? 1 : !surely.has(k) ? 2 : 3]!.push(f);
+  }
+  const kept: DataFlowPath[] = [];
+  for (const rows of turns) kept.push(...fairCap(rows, FLOWS_CAP - kept.length));
+  return kept;
+}
+
+/** The entry point a row belongs to. */
+const entryKey = (f: DataFlowPath): string => `${f.entryKind}\u0000${f.entryFile}\u0000${f.entryLabel}`;
 
 /** At most `cap` rows: each entry's closest effects, guesses last, as many per entry as fit for all. */
 export function fairCap(flows: DataFlowPath[], cap: number): DataFlowPath[] {
   if (flows.length <= cap) return flows;
   const byEntry = new Map<string, DataFlowPath[]>();
   for (const f of flows) {
-    const k = `${f.entryKind} ${f.entryFile} ${f.entryLabel}`;
+    const k = entryKey(f);
     (byEntry.get(k) ?? byEntry.set(k, []).get(k)!).push(f);
   }
   const groups = [...byEntry.values()];

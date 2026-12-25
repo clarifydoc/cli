@@ -164,6 +164,10 @@ const MATCH_RE = /(\w+|\))\.\s*(Match|Any)\s*\(/;
 const BASE_PLUS_PATH_RE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*\+\s*["'`](\/[^"'`]*)["'`]$/;
 /** Names that read as an authentication/authorization check. */
 const AUTH_NAME_RE = /auth|jwt|token|session|login|guard|protect|permission|role|admin|verify|require/i;
+/** A check whether a feature is on (`badgeAuthEnabled`): it asks nothing of the caller … */
+const SWITCH_NAME_RE = /Enabled$/;
+/** … unless the name demands something of them (`requireTwoFactorEnabled`). */
+const DEMAND_NAME_RE = /req|must|check|verif|ensure/i;
 /** Names that say HOW a request is authenticated. */
 const SCHEME_NAME_RE = /jwt|basic|bearer|oauth/i;
 /** Wrappers that are transparent, not middleware. */
@@ -297,11 +301,55 @@ function parseArgs(line: string, open: number): { args: string[]; end: number; c
   return { args, end: line.length, closed: false };
 }
 
+/** An open chi `Route` / `Group` closure, or a forge's `Group`. */
+interface RouteBlock {
+  /** The brace depth inside the closure; it is open until the depth drops below. */
+  depth: number;
+  prefix: string;
+  /** What `Use` adds inside it. */
+  guards: GuardAttr[];
+  /** How many guards the routers around it had when it opened: its own middleware runs after those. */
+  outer: number;
+  /** Where the routes and the facts written inside it start. */
+  routesFrom: number;
+  factsFrom: number;
+}
+
+/** Where on `line` the brace depth first falls below zero, counted from `depth` open braces: the `}` that closes the block they are in. -1 when none does. */
+function closeOf(line: string, depth: number): number {
+  let open = depth;
+  let quote: string | null = null;
+  for (let c = 0; c < line.length; c++) {
+    const ch = line[c]!;
+    if (quote) {
+      if (ch === "\\") c++;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "{") open++;
+    else if (ch === "}" && --open < 0) return c;
+  }
+  return -1;
+}
+
+/** The arguments written after the one that ends before `from` on line `row` (`}, reqStaff, loadClub())`), read on over the lines below when the call spans them. */
+function trailingArgs(lines: readonly string[], row: number, from: number): string[] {
+  let text = `(${lines[row]!.slice(from).replace(/^\s*,/, "")}`;
+  let read = parseArgs(text, 0);
+  for (let k = row + 1; !read.closed && k < Math.min(lines.length, row + 12); k++) {
+    text += ` ${lines[k]!.trim()}`;
+    read = parseArgs(text, 0);
+  }
+  return read.args;
+}
+
+/** The middleware a group's call names after its closure; a closure among them has no name to state. */
+const groupGuards = (args: readonly string[]): GuardAttr[] => args.filter((a) => !STRING_RE.test(a) && !/^func\b/.test(a)).map((a) => classifyGuard(a));
+
 /** A guard as declared, classified by what its name says. */
 function classifyGuard(raw: string): GuardAttr {
   const text = raw.replace(/\s+/g, " ").trim();
   const callee = text.match(/^[\w.]+/)?.[0] ?? text;
-  if (!AUTH_NAME_RE.test(callee)) return { text };
+  if (!AUTH_NAME_RE.test(callee) || (SWITCH_NAME_RE.test(callee) && !DEMAND_NAME_RE.test(callee))) return { text };
   if (/role/i.test(callee)) {
     const literals = [...text.matchAll(/["'`]([^"'`]+)["'`]/g)].map((m) => m[1]!);
     if (literals.length > 0) return { text, roles: literals };
@@ -319,7 +367,8 @@ export function middlewareCallees(texts: readonly string[]): string[] {
   for (const text of texts) {
     const m = /^([A-Za-z_][\w.]*)\s*(\(|$)/.exec(text.trim());
     const name = m?.[1];
-    if (!name || name === "func" || NOT_A_FUNCTION.has(name) || TRANSPARENT_WRAPPERS.has(name) || out.includes(name)) continue;
+    // `mws...` spreads a list: no function of that name.
+    if (!name || name.endsWith(".") || name === "func" || NOT_A_FUNCTION.has(name) || TRANSPARENT_WRAPPERS.has(name) || out.includes(name)) continue;
     out.push(name);
   }
   return out;
@@ -497,25 +546,41 @@ function literalReturnTypes(lines: readonly string[], row: number, col: number):
   return [...new Set([...text.matchAll(/\breturn\s+&?([A-Za-z_][\w.]*)\s*\{/g)].map((m) => m[1]!))];
 }
 
+/** The `{` at (row, column) → where its `}` stands (0-based); null for one that never closes before the next top-level `func`. */
+type BraceEnds = (row: number, column: number) => { row: number; column: number } | null;
+
+/** Pairs the braces of a whole file in one pass, on the first question: hundreds of closures in one function share it. */
+function braceEnds(code: readonly string[]): BraceEnds {
+  let ends: Map<string, { row: number; column: number }> | null = null;
+  return (row, column) => {
+    if (!ends) {
+      ends = new Map();
+      let open: string[] = [];
+      for (let r = 0; r < code.length; r++) {
+        const text = code[r]!;
+        if (open.length > 0 && /^func\b/.test(text)) open = [];
+        for (let c = 0; c < text.length; c++) {
+          if (text[c] === "{") open.push(`${r}:${c}`);
+          else if (text[c] === "}" && open.length > 0) ends.set(open.pop()!, { row: r, column: c });
+        }
+      }
+    }
+    return ends.get(`${row}:${column}`) ?? null;
+  };
+}
+
 /**
  * Where the closure registered on line `row` opens and ends: the `{` after its
  * `func(…)` signature, on that line or one of the next few, to the matching
  * close (row indexes, 0-based).
  */
-function closureSpan(lines: readonly string[], row: number): { row: number; column: number; endRow: number; endColumn: number } | null {
+function closureSpan(lines: readonly string[], row: number, endOf: BraceEnds): { row: number; column: number; endRow: number; endColumn: number } | null {
   for (let r = row; r < Math.min(lines.length, row + 12); r++) {
     const m = /\bfunc\s*\([^)]*\)[^{]*\{/.exec(lines[r]!);
     if (!m) continue;
     const column = m.index + m[0].length - 1;
-    let depth = 0;
-    for (let k = r; k < Math.min(lines.length, r + 400); k++) {
-      const text = lines[k]!;
-      for (let c = k === r ? column : 0; c < text.length; c++) {
-        if (text[c] === "{") depth++;
-        else if (text[c] === "}" && --depth === 0) return { row: r, column, endRow: k, endColumn: c };
-      }
-    }
-    return null;
+    const end = endOf(r, column);
+    return end && { row: r, column, endRow: end.row, endColumn: end.column };
   }
   return null;
 }
@@ -540,10 +605,12 @@ function middlewareNames(texts: readonly string[]): { middlewareCalls?: string[]
  * `x.y` where `x` is such a value, `y` a struct field the file declares and no method of the file is named `y`
  * (`handlers.List(s.db)`; `s.Ping` stays a method value); the set is per function (`valuesAt`), never file-wide.
  * `RouteInfo.middlewareCalls` lists the functions a router's middleware registration names (`Group("/x",
- * auth.Require(db))`, `Use(mw)`, chi `With(mw)` — the middleware of the route's own group only); the linker resolves
+ * auth.Require(db))`, `Use(mw)`, chi `With(mw)`, a forge's `Group("/x", func() { … }, mw)` — the middleware of the route's own group only); the linker resolves
  * them as it resolves a handler, and a flow whose witness leaves the route through one carries `viaMiddleware`.
+ *
+ * @param code - The same lines with strings and comments blanked, where a brace is one of the code's
  */
-export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCalls?: ClosureCalls): RouteInfo[] {
+export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCalls?: ClosureCalls, code: readonly string[] = lines): RouteInfo[] {
   const routes: RouteInfo[] = [];
   // Echo's `Group.Add` writes `g.prefix + path`: a path without a leading slash is glued to the group's
   // last segment (`u.GET("s")` under `/users` is `/userss`), where gin and fiber insert the slash.
@@ -561,13 +628,15 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
   /** Router variable → middleware chain accumulated so far (Use + Group args). */
   const varGuards = new Map<string, GuardAttr[]>();
   /** Open chi Route/Group blocks: prefix + block-scoped Use apply until depth drops below entry. */
-  const routeStack: Array<{ depth: number; prefix: string; guards: GuardAttr[] }> = [];
+  const routeStack: RouteBlock[] = [];
   /**
    * A block whose closure opens and closes on the line being read (`r.Route("/clubs", func(r chi.Router) { r.Post("/", h) })`):
    * it scopes the registration in its body, and is dropped before the next line.
    */
-  let lineBlock: { depth: number; prefix: string; guards: GuardAttr[] } | null = null;
+  let lineBlock: RouteBlock | null = null;
   let depth = 0;
+  /** The middleware each route was registered with, for the group middleware read after it. */
+  const guardsOf = new Map<RouteInfo, { inherited: GuardAttr[]; own: GuardAttr[] }>();
 
   const stackPrefix = (): string => routeStack.map((s) => s.prefix).join("");
   const prefixOf = (recv: string): string => stackPrefix() + (varPrefix.get(recv) ?? "");
@@ -604,8 +673,50 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
     const auth = buildAuth(inherited.filter(isAuthGuard), own.filter(isAuthGuard));
     if (auth) route.auth = auth;
     routes.push(route);
+    if (routeStack.length > 0) guardsOf.set(route, { inherited, own });
     if (lastInline) inlineRoutes.push(route);
     if (lastInline && lastHandlerFirst) handlerFirstRoutes.set(route, { inherited, own });
+  };
+
+  /**
+   * A forge names a group's middleware after its closure (`m.Group("/clubs", func() { … }, reqStaff, loadClub())`): read
+   * where the closure closes, it runs before every route and every handed-on router written inside, after what the
+   * routers around the group run.
+   */
+  const guardBlock = (block: RouteBlock, texts: readonly string[]): void => {
+    const added = groupGuards(texts);
+    if (added.length === 0) return;
+    for (const route of routes.slice(block.routesFrom)) {
+      const guards = guardsOf.get(route);
+      if (!guards) continue;
+      const inherited = [...guards.inherited.slice(0, block.outer), ...added, ...guards.inherited.slice(block.outer)];
+      guardsOf.set(route, { inherited, own: guards.own });
+      const first = handlerFirstRoutes.get(route);
+      if (first) first.inherited = inherited;
+      const texts = [...inherited, ...guards.own].map((g) => g.text);
+      route.middleware = texts;
+      Object.assign(route, middlewareNames(texts));
+      const auth = buildAuth(inherited.filter(isAuthGuard), guards.own.filter(isAuthGuard));
+      if (auth) route.auth = auth;
+    }
+    for (const fact of facts?.slice(block.factsFrom) ?? []) {
+      if (fact.kind !== ROUTER_CALL) continue;
+      const call = fact.data as RouterCall;
+      call.guards = [...call.guards.slice(0, block.outer), ...added, ...call.guards.slice(block.outer)];
+    }
+  };
+  /** Reads past line `row`: the blocks whose closure closes on it end, each with the middleware written after its `}`. */
+  const passLine = (row: number): void => {
+    const line = lines[row]!;
+    const before = depth;
+    depth += braceDelta(line);
+    while (routeStack.length > 0) {
+      const block = routeStack[routeStack.length - 1]!;
+      const closedAt = line.includes("}") ? closeOf(line, before - block.depth) : -1;
+      if (closedAt < 0 && depth >= block.depth) return;
+      routeStack.pop();
+      if (closedAt >= 0 && /^\s*,/.test(line.slice(closedAt + 1))) guardBlock(block, trailingArgs(lines, row, closedAt + 1));
+    }
   };
 
   /**
@@ -802,8 +913,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
     // Every registration, group, middleware and router-building pattern below names one of these words after a `.`
     // (or builds a router by one of these constructors): a line without them is read only for a router handed on.
     if (!ROUTE_WORD_RE.test(line) && !(facts && (routerVars.size > 0 || packageRouters.size > 0) && line.includes("("))) {
-      depth += braceDelta(line);
-      while (routeStack.length > 0 && depth < routeStack[routeStack.length - 1]!.depth) routeStack.pop();
+      passLine(i);
       continue;
     }
 
@@ -842,7 +952,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
 
     const chiBlock = group ? null : line.match(CHI_BLOCK_RE);
     /** chi's `Route("/p", func(r) {…})` and `Group(func(r) {…})`; a forge's `Group("/p", func() {…}, mw…)`. */
-    let block: { prefix: string; closed: boolean } | null = null;
+    let block: { prefix: string; closed: boolean; after: string[] } | null = null;
     if (chiBlock) {
       const { args, closed } = parseArgs(line, chiBlock.index! + chiBlock[0].length - 1);
       const prefixed = chiBlock[2] === "Route" || (literal(args[0]) !== null && /^func\s*\(/.test(args[1] ?? ""));
@@ -850,13 +960,13 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       const body = args[prefixed ? 1 : 0];
       // A one-line closure is a block when it names its prefix or takes the router (`func(r chi.Router)`), never `func()`.
       const takesRouter = closed ? prefixed || /^func\s*\(\s*\w/.test(body ?? "") : true;
-      if (prefix !== null && body && /^func\s*\(/.test(body) && takesRouter) block = { prefix, closed };
+      if (prefix !== null && body && /^func\s*\(/.test(body) && takesRouter) block = { prefix, closed, after: args.slice(prefixed ? 2 : 1) };
     }
     // The whole closure on this line (`r.Route("/clubs", func(r chi.Router) { r.Post("/", h) })`): what the line registers
     // after it opens sits in its body. It never pops by depth, only before the next line. A registration written before
     // the block on the line (`r.Get("/a", h); r.Route(…)`) is read instead, outside it, so the block is not opened.
     if (block?.closed && !REGISTRATION_CALL_RE.test(line.slice(0, chiBlock!.index!))) {
-      lineBlock = { depth: -Infinity, prefix: block.prefix, guards: [] };
+      lineBlock = { depth: -Infinity, prefix: block.prefix, guards: groupGuards(block.after), outer: 0, routesFrom: routes.length, factsFrom: 0 };
       routeStack.push(lineBlock);
     }
 
@@ -884,7 +994,14 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
 
     if (block && !block.closed) {
       // The block body sits one brace deeper than the current depth.
-      routeStack.push({ depth: depth + braceDelta(line), prefix: block.prefix, guards: [] });
+      routeStack.push({
+        depth: depth + braceDelta(line),
+        prefix: block.prefix,
+        guards: [],
+        outer: inheritedOf(chiBlock![1]!).length,
+        routesFrom: routes.length,
+        factsFrom: facts?.length ?? 0,
+      });
       depth += braceDelta(line);
       continue;
     }
@@ -907,8 +1024,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
           const method = v[1] === "Any" ? null : HTTP_VERBS_TITLE[v[1]!]!;
           push(joinPrefix(prefixOf(recv), path), method, handler, lineNo, inheritedOf(recv), [...comboGuards, ...guards], recv);
         }
-        depth += braceDelta(line);
-        while (routeStack.length > 0 && depth < routeStack[routeStack.length - 1]!.depth) routeStack.pop();
+        passLine(i);
         continue;
       }
     }
@@ -928,8 +1044,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
         const full = joinPrefix(prefixOf(recv), path);
         if (verbs.length > 0) for (const v of verbs) push(full, v, handler, lineNo, inheritedOf(recv), guards, recv);
         else push(full, null, handler, lineNo, inheritedOf(recv), guards, recv);
-        depth += braceDelta(line);
-        while (routeStack.length > 0 && depth < routeStack[routeStack.length - 1]!.depth) routeStack.pop();
+        passLine(i);
         continue;
       }
     }
@@ -942,8 +1057,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       if (verbs.length > 0 && path !== null && args.length >= 3) {
         const { handler, guards } = splitHandler(args.slice(2));
         for (const v of verbs) push(joinPrefix(prefixOf(recv), path), v, handler, lineNo, inheritedOf(recv), guards, recv);
-        depth += braceDelta(line);
-        while (routeStack.length > 0 && depth < routeStack[routeStack.length - 1]!.depth) routeStack.pop();
+        passLine(i);
         continue;
       }
     }
@@ -1081,10 +1195,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       }
     }
 
-    depth += braceDelta(line);
-    while (routeStack.length > 0 && depth < routeStack[routeStack.length - 1]!.depth) {
-      routeStack.pop();
-    }
+    passLine(i);
   }
 
   // The function registering a closure (`m.Get("/explore", func(ctx) {…})`
@@ -1095,8 +1206,9 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
   // A closure followed by more arguments is middleware (`m.Get("/code", func(ctx) {…}, explore.Code)`):
   // the handler is the last argument after its close — except on Echo, whose handler comes first.
   const spans = new Map<RouteInfo, ReturnType<typeof closureSpan>>();
+  const endOf = braceEnds(code);
   for (const route of inlineRoutes) {
-    const span = closureSpan(lines, route.line - 1);
+    const span = closureSpan(lines, route.line - 1, endOf);
     spans.set(route, span);
     const after = span ? lines[span.endRow]!.slice(span.endColumn + 1) : "";
     const rest = /^\s*,(.*)$/.exec(after);

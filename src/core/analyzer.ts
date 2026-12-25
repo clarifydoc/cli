@@ -152,7 +152,7 @@ import { isDockerAvailable } from "../lsp/docker-runner.js";
 import { getConfigsForLanguages } from "../lsp/lsp-configs.js";
 import { computeParamOrigins } from "./param-origins.js";
 import { computeParamColumns, fillParamColumnEntities } from "./param-columns.js";
-import { joinInheritedAndHttpLinks, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
+import { joinInheritedAndHttpLinks, routeOwnLinks, synthesizeApiRouteSymbolLinks, synthesizeQueueSymbolLinks } from "./api-route-symbol-links.js";
 import { aggregateTypeBlast, buildClassGraph } from "./data-model-blast.js";
 import { buildDataAccessGraph, attributeDataAccessToSymbols, entityMatcher } from "./data-access-graph.js";
 import {
@@ -2542,6 +2542,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
       symbolLinks: reachLinks,
       symbolDataAccess,
       declarations,
+      routeLinks: routeOwnLinks(allRoutes, reachLinks),
       apiCallAccess: attributeApiCallsToSymbols(allAnalyses, allApiCalls),
       dbAccessByLine,
       ...(genericDataAccess.length > 0 ? {

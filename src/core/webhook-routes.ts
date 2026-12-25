@@ -105,8 +105,8 @@ const MIGHT_VERIFY = /verif|valid|sign|hmac|auth|secur|check|guard|webhook|hook|
 const WEBHOOK_SEGMENT = /(?:^|[_-])(?:web-?hooks?|hooks?)(?:[_-]|$)/i;
 /** … unless it names an action on one (`register_webhook`, `setup-webhook`). */
 const MANAGES_WEBHOOK = /^(?:register|setup|set|create|delete|remove|update|add|test|list|enable|disable|subscribe|unsubscribe|configure|install)[_-]/i;
-/** A guard, middleware or decorator that checks the sender's signature (`verify_meta_signature!`, `StripeSignatureGuard`), or the shared token it sends (`validate_token`). */
-const isSignatureGuard = (g: string): boolean => NAMED_CHECK.test(g) || /(?:verif|validat|check)\w*token|token\w*(?:verif|valid|check)/i.test(g) || /webhook|signature|hmac/i.test(g.replace(/^@/, "").split(/[(\s]/)[0] ?? "");
+/** A guard, middleware or decorator that checks the sender's signature (`verify_meta_signature!`, `StripeSignatureGuard`), or the shared token it sends (`validate_token`); a switch for the feature (`webhookInboxEnabled`) checks neither. */
+const isSignatureGuard = (g: string): boolean => NAMED_CHECK.test(g) || /(?:verif|validat|check)\w*token|token\w*(?:verif|valid|check)/i.test(g) || /(?:webhook|signature|hmac)(?!\w*enabled$)/i.test(g.replace(/^@/, "").split(/[(\s]/)[0] ?? "");
 /** Segments a provider's callback URL is spelled with beside its name (`/twilio/callback`, `/paypal/ipn`). */
 const CALLBACK_SEGMENT = /^(?:callbacks?|events?|notify|notifications?|ipn|incoming|inbound|status|delivery[-_]?status)$/i;
 

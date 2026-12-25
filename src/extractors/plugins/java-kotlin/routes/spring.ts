@@ -5,7 +5,7 @@ import { stripQuotes, findChildByType, getNameFromNode } from "../../../shared/n
 import { extractCalls } from "../../../shared/call-graph.js";
 import { applyRouteMeta, type GuardAttr } from "../../../shared/route-metadata.js";
 import { guardsOn, routeParamsOf } from "./meta-annotations.js";
-import { methodRefHandler, predicateParts, staticRoutes } from "./functional-routes.js";
+import { isPredicateCall, methodRefHandler, predicateParts, staticRoutes } from "./functional-routes.js";
 import { customEndpointPrefix, customEndpointUnresolvedPrefix } from "./halo.js";
 import { HTTP_VERBS } from "../../../shared/http-verbs.js";
 
@@ -353,7 +353,8 @@ function walkForJavaKotlinRoutes(
   // WebFlux functional endpoints: `RouterFunctions.route().GET("/x", this::handle)`,
   // springdoc's `SpringdocRouteBuilder.route().GET("/x", this::handle, builder -> …)`,
   // nested under `.nest(path("/api"), b -> b.GET(…))` / `.path("/api", b -> …)`.
-  // The handler is the method reference, or the lambda's calls when inline.
+  // The handler is the method reference, or the lambda's calls when inline; a predicate
+  // may stand before it (`.POST("/x", contentType(JSON), this::save)`).
   // A predicate variable as the first argument (`GET(consolePagePredicate, …)`)
   // names no path and is skipped.
   if (!suppress && node.type === "method_invocation") {
@@ -365,7 +366,7 @@ function walkForJavaKotlinRoutes(
       const pathless = args[0]?.type === "method_reference" || args[0]?.type === "lambda_expression";
       const path = pathless ? "" : args[0] ? firstStringLiteral(args[0]) ?? (args[0].type === "identifier" ? fileStringConstant(node, args[0].text) : null) : null;
       if (path !== null) {
-        const handlerArg = pathless ? args[0] : args[1];
+        const handlerArg = pathless ? args[0] : args[1] && isPredicateCall(args[1]) ? args[2] : args[1];
         const ref = handlerArg?.type === "method_reference" ? methodRefHandler(handlerArg) : null;
         const calls = handlerArg?.type === "lambda_expression" ? extractCalls(handlerArg, "java") : [];
         const unresolved = classPrefix ? null : functionalClassUnresolved(node);

@@ -220,26 +220,31 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /**
  * A GET or HEAD route whose data flow writes a table: a safe method that
  * changes state can be triggered by a link, a prefetch or a crawler, and no
- * CSRF defence covers it. The finding names the tables written.
+ * CSRF defence covers it. The finding names the tables written. What only the
+ * middleware writes (a session's "last seen", an audit row) is the same on
+ * every route it guards and no change the request asks for; a route naming no
+ * handler counts it, since its last middleware may be the handler.
  */
 export function safeMethodWriteFindings(
   routes: ReadonlyArray<RouteInfo & { filePath: string }>,
   dataFlows: readonly DataFlowPath[],
 ): SecurityIssue[] {
-  const writes = new Map<string, Set<string>>();
+  /** Route → table → whether only its middleware writes it. */
+  const writes = new Map<string, Map<string, boolean>>();
   for (const f of dataFlows) {
     if (f.entryKind !== "route" || f.effect !== "db-write") continue;
     const key = `${f.entryFile}\u0000${f.entryLabel}`;
-    (writes.get(key) ?? writes.set(key, new Set()).get(key)!).add(f.resource);
+    const tables = writes.get(key) ?? writes.set(key, new Map()).get(key)!;
+    tables.set(f.resource, !!f.viaMiddleware && (tables.get(f.resource) ?? true));
   }
   const out: SecurityIssue[] = [];
   for (const r of routes) {
     const method = (r.httpMethod ?? "").toUpperCase();
     if (r.kind !== "api" || (method !== "GET" && method !== "HEAD")) continue;
     const label = `${method} ${r.path}`;
-    const tables = writes.get(`${r.filePath}\u0000${label}`);
-    if (!tables?.size) continue;
-    const named = [...tables].sort();
+    const runsOwn = !!r.handler || r.calls.length > 0;
+    const named = [...(writes.get(`${r.filePath}\u0000${label}`) ?? [])].filter(([, middlewareOnly]) => !middlewareOnly || !runsOwn).map(([table]) => table).sort();
+    if (named.length === 0) continue;
     out.push({
       category: "safe-method-write",
       severity: "medium",

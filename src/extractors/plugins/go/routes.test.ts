@@ -441,6 +441,50 @@ describe("Go routes: several closures in one registering function", () => {
       "GET /scout/stadiums -> null [stadium.Disabled, ctx.NotFound, scout.Stadiums]",
     ]);
   });
+
+  it("reads a closure of any length to its end, and one that never closes no further than the next function", async () => {
+    const { goSpec } = await import("./index.js");
+    const src = `func registerTransfers(m *web.Router) {
+	m.Post("/transfers", func(ctx *context.Context) {
+${"\t\tctx.Note()\n".repeat(600)}		transfers.Sign(ctx)
+	})
+	m.Get("/broken", func(ctx *context.Context) {
+}
+func Later() {
+	clubs.List()
+}`;
+    const routes = goSpec.extractRoutes!(lines(src), [], "routers/web/web.go", [], []);
+    expect(routes[0]!.calls.map((c) => c.name)).toContain("transfers.Sign");
+    expect(routes[1]!.calls.map((c) => c.name)).toEqual([]);
+  });
+
+  it("ends a closure at its own brace, whatever a string or a comment in it holds, in time linear in the function", async () => {
+    const { goSpec } = await import("./index.js");
+    const route = (n: number) => `	r.GET("/clubs/${n}", func(c *gin.Context) {
+		if strings.HasPrefix(c.Query("name"), "{") { // an open {
+			clubs.Find${n}(c)
+		}
+	})
+`;
+    const src = (count: number) => `func register(r *gin.Engine) {\n${Array.from({ length: count }, (_, n) => route(n)).join("")}}`;
+    const calls = goSpec.extractRoutes!(lines(src(2)), [], "web/routes.go", [], []).map((r) => r.calls.map((c) => c.name).filter((c) => c.startsWith("clubs.")));
+    expect(calls).toEqual([["clubs.Find0"], ["clubs.Find1"]]);
+    const start = performance.now();
+    expect(goSpec.extractRoutes!(lines(src(6000)), [], "web/routes.go", [], [])).toHaveLength(6000);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  it("reads a switch for a feature as no check of the caller", () => {
+    const route = extractGoRoutes(lines(`func register(m *web.Router) {
+	m.Group("/clubs", func() {
+		m.Get("/kits", clubs.Kits)
+	}, badgeAuthEnabled)
+	m.Group("/players", func() {
+		m.Get("/kits", clubs.Kits)
+	}, requireSessionEnabled)
+}`));
+    expect(route.map((r) => r.auth?.policies)).toEqual([undefined, ["requireSessionEnabled"]]);
+  });
 });
 
 describe("a router built by groups of closures (real-repo shape)", () => {

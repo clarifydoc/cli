@@ -1,6 +1,7 @@
 import type {
   BlastRadiusInfo,
   FileAnalysis,
+  FunctionInfo,
   RouteInfo,
   ScreenInfo,
   SymbolDataAccess,
@@ -9,7 +10,7 @@ import type {
   TraceImpactRoute,
   TraceImpactScreen,
 } from "../types/analysis.js";
-import { byName, innermostAt, ranInstead, routeHandlerKey, routeOwnLinks, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
+import { byName, declaredOn, innermostAt, ranInstead, routeHandlerKey, routeOwnLinks, spansOf, uniqueSymbolByLeaf, type SymbolSpan } from "./api-route-symbol-links.js";
 import { bfs, buildSymbolAdjacency, fileOf, keyOf, usageGate } from "./symbol-graph.js";
 import { byOrdinal } from "./ordinal.js";
 import { handlerMatches } from "./route-handler-scope.js";
@@ -48,10 +49,16 @@ import { routeSymbolName } from "./route-symbol.js";
  * unique-or-nothing lookup, unless the linker found the route to run something
  * else (`ranInstead`). Routes whose handler cannot be resolved only label
  * their own declaring file — no guessing.
+ *
+ * A function that registers many routes links to what each of them runs, and
+ * runs none of it itself: those links are not walked (`withoutRegistrations`),
+ * so a route reaches its own handler and what the function sets up for all of
+ * them (a `use(requireStaff)`, the store it opens), never a sibling's handler.
+ * Only a route that runs such a function reaches all it links to: a contract's
+ * operation joined to it, a handler that registers another route itself.
+ * A route that links to nothing it runs keeps all the function links to: which
+ * of it is the route's is not known.
  */
-
-/** The symbol of a module's function that has no name (`module.exports = (app) => …`, `export default () => …`). */
-const UNNAMED = "default";
 
 /** Per-list cap; the `*Count` fields on TraceImpactInfo carry the true totals. */
 const LIST_CAP = 12;
@@ -73,6 +80,84 @@ function addLabel<T>(map: Map<string, Set<T>>, file: string, label: T): void {
   let set = map.get(file);
   if (!set) map.set(file, (set = new Set()));
   set.add(label);
+}
+
+/** A route a function registers: its line, what it runs and the middleware it names, by symbol key. */
+interface Registration {
+  line: number;
+  runs: ReadonlySet<string>;
+  middleware: ReadonlySet<string>;
+}
+
+/**
+ * What the routes of a registering function link to, so names of the function's own that it only hands on. A middleware
+ * all of them name guards the router and is what the function sets up.
+ */
+function namedForRoutes(registrations: readonly Registration[]): Set<string> {
+  const named = new Set<string>();
+  for (const r of registrations) for (const k of [...r.runs, ...r.middleware]) named.add(k);
+  for (const k of registrations[0]?.middleware ?? []) {
+    if (registrations.every((r) => r.middleware.has(k) && !r.runs.has(k))) named.delete(k);
+  }
+  return named;
+}
+
+/**
+ * The links to walk from a route: `forward` without the ones by which a function that registers routes names what
+ * those routes run.
+ *
+ * @param registered - Such a function's key → what the routes it registers link to
+ * @param builders - Such a function's key → the functions that built the router it registers on (`routerBuilders`)
+ */
+function withoutRegistrations(
+  forward: Map<string, string[]>,
+  registered: ReadonlyMap<string, ReadonlySet<string>>,
+  builders: ReadonlyMap<string, ReadonlySet<string>>,
+): Map<string, string[]> {
+  if (registered.size === 0) return forward;
+  const walked = new Map(forward);
+  for (const [registrar, targets] of registered) {
+    const links = forward.get(registrar);
+    if (links) walked.set(registrar, links.filter((t) => !targets.has(t) && (!registered.has(t) || builders.get(registrar)?.has(t))));
+  }
+  return walked;
+}
+
+/**
+ * The functions that hand a registering function the router it registers on (`const server = openServer();
+ * server.get("/clubs", …)`): what such a one sets up runs for the routes added to its router too, though it registers
+ * a route itself. A function that is only called (`addClubRoutes(server)`) sets up its own routes.
+ *
+ * @param registrations - A registering function's key → the routes it registers
+ */
+function routerBuilders(
+  registrations: ReadonlyMap<string, readonly Registration[]>,
+  symbolLinks: readonly SymbolLink[],
+  functionsAt: (key: string) => FunctionInfo[],
+): Map<string, Set<string>> {
+  const builders = new Map<string, Set<string>>();
+  /** A registering function → the calls whose result it registers a route on, as `line call`. */
+  const building = new Map<string, Set<string>>();
+  for (const [registrar, routes] of registrations) {
+    const lines = new Set(routes.map((r) => r.line));
+    for (const fn of functionsAt(registrar)) {
+      const results = (fn.valueFlow ?? []).filter((f) => f.kind === "result" && f.to.member === undefined);
+      if (results.length === 0) continue;
+      const routers = new Set<string>();
+      for (const c of fn.calls) if (lines.has(c.line) && c.name.includes(".")) routers.add(c.name.slice(0, c.name.indexOf(".")));
+      for (const f of results) {
+        if (f.kind !== "result" || !routers.has(f.to.name)) continue;
+        (building.get(registrar) ?? building.set(registrar, new Set()).get(registrar)!).add(`${f.line} ${f.call}`);
+      }
+    }
+  }
+  if (building.size === 0) return builders;
+  for (const l of symbolLinks) {
+    const source = keyOf(l.sourceFile, l.sourceSymbol);
+    if (!building.get(source)?.has(`${l.sourceLine} ${l.callName}`)) continue;
+    (builders.get(source) ?? builders.set(source, new Set()).get(source)!).add(keyOf(l.targetFile, l.targetSymbol));
+  }
+  return builders;
 }
 
 /**
@@ -132,10 +217,13 @@ export function computeTraceImpact(input: TraceImpactInput): Map<string, TraceIm
   const globalLookup = uniqueSymbolByLeaf(analyses, (a) => spansFor(a.filePath));
   const instead = ranInstead(symbolLinks, analyses);
 
-  const { linkedRoutes } = routeOwnLinks(routes, symbolLinks);
+  const { linkedRoutes, linksFrom, middlewareOf } = routeOwnLinks(routes, symbolLinks);
+  /** A function that registers routes → those routes. */
+  const registrations = new Map<string, Registration[]>();
   const routesByFile = new Map<string, Set<number>>();
   const apiRoutes: Array<RouteInfo & { filePath: string }> = [];
-  const routeRootsList: string[][] = [];
+  /** Where each route's walk starts; `whole` = the functions it runs, every link of which is its own, registration or not. */
+  const routeStarts: Array<{ roots: string[]; whole: string[] }> = [];
   for (const route of routes) {
     if (route.kind !== "api") continue;
     const ri = apiRoutes.length;
@@ -146,35 +234,64 @@ export function computeTraceImpact(input: TraceImpactInput): Map<string, TraceIm
     const spans = spansFor(route.filePath);
     const own = keyOf(route.filePath, routeSymbolName(route));
     const around = innermostAt(spans, route.line);
-    // A function without a name that only registers the route (`module.exports = (app) => { app.get("/clubs", clubs.list); … }`)
-    // reaches what every route it mounts does: the route's own link says which of it is this route's.
-    const holder = around ? keyOf(route.filePath, around.symbol) : null;
-    const mounted = around?.symbol === UNNAMED && linkedRoutes.has(own)
-      && routeHandlerKey(route, spans, globalLookup, analysisOf.get(route.filePath)) !== holder;
     const roots = new Set<string>(forward.has(own) ? [own] : []);
-    if (holder) {
-      if (!mounted) roots.add(holder);
+    const links = linksFrom.get(own) ?? [];
+    const whole = new Set<string>();
+    const middleware = new Set<string>();
+    for (const l of links) (middlewareOf.get(own)?.has(l.callName) ? middleware : whole).add(keyOf(l.targetFile, l.targetSymbol));
+    const registration = { line: route.line, runs: new Set(whole), middleware };
+    if (around) {
+      const holder = keyOf(route.filePath, around.symbol);
+      roots.add(holder);
+      // `SquadController#show` names a method as `SquadController.show` does.
+      // What it links to is all it runs: a function named like its handler (`register` around `auth.register`) only registers it.
+      const elsewhere = linkedRoutes.has(own) && !whole.has(holder);
+      const runs = elsewhere ? null : declaredOn(around, route.handler?.replace("#", "."), route.line) ? holder : routeHandlerKey(route, spans, globalLookup, analysisOf.get(route.filePath));
+      if (runs) whole.add(runs);
+      if (runs !== holder) {
+        (registrations.get(holder) ?? registrations.set(holder, []).get(holder)!).push(registration);
+        // Nothing it runs is linked, so any of what the function links to may be it.
+        if (!linkedRoutes.has(own)) whole.add(holder);
+      }
     } else if (route.handler) {
       // Null for an imported handler and for a namesake the route does not see: what the route links to is all there is.
       const local = handlerMatches(analysisOf.get(route.filePath), byName(spans, route.handler), route);
       const global = local?.length === 0 ? globalLookup(route.handler) : null;
-      for (const s of local ?? []) roots.add(keyOf(route.filePath, s.symbol));
+      const named = (local ?? []).map((s) => keyOf(route.filePath, s.symbol));
       // The route runs another function than the one bearing the name: a route's symbol links to what it runs.
       const other = global ? instead(route, global) : null;
-      if (global) roots.add(other ? keyOf(other.file, other.symbol) : global);
+      if (global) named.push(other ? keyOf(other.file, other.symbol) : global);
+      for (const k of named) {
+        roots.add(k);
+        whole.add(k);
+      }
     }
-    routeRootsList.push([...roots]);
+    routeStarts.push({ roots: [...roots], whole: [...whole] });
   }
+  const functionsAt = (key: string): FunctionInfo[] => {
+    const a = analysisOf.get(fileOf(key));
+    const symbol = key.slice(key.indexOf("::") + 2);
+    return [
+      ...(a?.functions ?? []).filter((f) => f.name === symbol),
+      ...(a?.classes ?? []).flatMap((c) => c.methods.filter((m) => `${c.name}.${m.name}` === symbol)),
+    ];
+  };
+  /** A function that registers routes → what it names for them alone. */
+  const registered = new Map<string, Set<string>>();
+  for (const [holder, own] of registrations) if (own.some((r) => r.runs.size + r.middleware.size > 0)) registered.set(holder, namedForRoutes(own));
+  const walked = withoutRegistrations(forward, registered, routerBuilders(registrations, symbolLinks, functionsAt));
   // Routes sharing a root set (e.g. one handler serving several verbs) share one BFS.
   const routeBfsCache = new Map<string, string[]>(); // rootsKey → files reached
   apiRoutes.forEach((_route, ri) => {
-    const roots = routeRootsList[ri]!;
+    const { roots, whole } = routeStarts[ri]!;
     if (roots.length === 0) return;
-    const cacheKey = roots.slice().sort().join(" ");
+    // Only a function that registers routes has links the walk leaves out.
+    const kept = whole.filter((k) => registered.has(k)).sort();
+    const cacheKey = [...kept, "", ...roots.slice().sort()].join("\u0000");
     let reached = routeBfsCache.get(cacheKey);
     if (!reached) {
       const files = new Set<string>();
-      bfs(roots, forward, (k) => files.add(fileOf(k)));
+      bfs([...roots, ...kept.flatMap((k) => [k, ...(forward.get(k) ?? [])])], walked, (k) => files.add(fileOf(k)));
       reached = [...files];
       routeBfsCache.set(cacheKey, reached);
     }
