@@ -33,9 +33,8 @@ parentPort.on("message", ({ id, task, end }) => {
   if (task.marks) process.on("exit", () => writeFileSync(task.marks, name));
   if (task.beat) setInterval(() => Atomics.add(task.beat, 0, 1), 1);
   if (name.startsWith("exit")) process.exit(3);
-  if (name.startsWith("late")) setTimeout(() => parentPort.postMessage({ id, result: { analysis: { filePath: name } } }), 200);
   if (name.startsWith("throw")) setTimeout(() => { throw new Error("gearbox seized"); });
-  else if (name.startsWith("late")) return;
+  else if (name.startsWith("late")) setTimeout(() => parentPort.postMessage({ id, result: { analysis: { filePath: name } } }), 200);
   else if (name.startsWith("spin")) for (;;) {}
   else if (task.write) parentPort.postMessage({ id, result: { received: task.write.map((f) => f.data.byteLength) } });
   else parentPort.postMessage({ id, result: { analysis: { filePath: name } } });
@@ -213,17 +212,13 @@ describe("AnalysisWorkerPool", () => {
 });
 
 describe("boundHeapGrowth", () => {
-  it("holds from the first holder to the last, whatever order they let go in", async () => {
+  it("holds from the first holder to the last, whatever order they let go in", () => {
     const flags = vi.spyOn(v8, "setFlagsFromString").mockImplementation(() => {});
     const set = (): string[] => flags.mock.calls.map(([flag]) => flag.replace("--heap-growing-percent=", ""));
     try {
-      // Two analyses that overlap in one process, the first with a pool.
+      // Two analyses that overlap in one process.
       const first = boundHeapGrowth();
-      const pool = AnalysisWorkerPool.create(1, vi.fn(async () => null), { workerUrl, deadlineMs: 0 })!;
       const second = boundHeapGrowth();
-      first();
-      await pool.destroy();
-      await pool.destroy();
       first();
       expect(set()).toEqual(["50"]);
       second();

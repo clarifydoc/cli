@@ -377,7 +377,8 @@ export const typescriptMeta: LanguagePluginMeta = {
   // A call's import-type argument the grammar misreads is rewritten over whichever text is parsed.
   // A `.ts` that holds XML is refused before any of them looks at it.
   preprocess: (raw, path) =>
-    withMixinScope(withWiredAdapters(withSubjectTriggers(withImportTypeArgs(translationFilePreprocess(raw, path) ?? markdownPagesPreprocess(raw, path) ?? vuePreprocess(raw, path) ?? sveltePreprocess(raw, path) ?? astroPreprocess(raw, path) ?? templateEscapePreprocess(raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript", path),
+    translationFilePreprocess(raw, path) ??
+    withMixinScope(withWiredAdapters(withSubjectTriggers(withImportTypeArgs(markdownPagesPreprocess(raw, path) ?? vuePreprocess(raw, path) ?? sveltePreprocess(raw, path) ?? astroPreprocess(raw, path) ?? templateEscapePreprocess(raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript"), raw, "typescript", path),
   builtinTypes: TS_BUILTINS,
   typeOperators: TS_TYPE_OPERATORS,
   computedTypeText: TS_COMPUTED_TYPE_TEXT,

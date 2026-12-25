@@ -6,12 +6,11 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "child_process";
-import { existsSync } from "fs";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { fileURLToPath } from "url";
 import { analyze } from "../core/analyzer.js";
+import { CLI, CLI_BUILT } from "../core/built-cli-fixture.js";
 import { runHook } from "../agents/hooks.js";
 import { buildMcpServer } from "./server.js";
 import { brokenNames, joinBrokenNames } from "./broken-names.js";
@@ -162,8 +161,7 @@ describe.skipIf(process.platform === "win32")("hidden characters of the analyzed
     }
   });
 
-  const CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
-  describe.skipIf(!existsSync(CLI))("the built CLI", () => {
+  describe.skipIf(!CLI_BUILT)("the built CLI", () => {
     const run = (...args: string[]): string => {
       const r = spawnSync(process.execPath, [CLI, ...args], { cwd: proj(), encoding: "utf8" });
       return r.stdout + r.stderr;

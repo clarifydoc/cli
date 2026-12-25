@@ -1,11 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { existsSync } from "fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { fileURLToPath } from "url";
+import { CLI, WORKER_BUILT } from "./built-cli-fixture.js";
 import { analyzeFileOutcome, type FileResult, type FileTask } from "./file-analyzer.js";
 import { setProjectTestDirectories } from "./test-file-detector.js";
 import type { FileAnalysis } from "../types/analysis.js";
@@ -23,9 +22,6 @@ const FILES: Record<string, string> = {
   "crates/tests-league/src/lib.rs": ROUTES,
 };
 const HARNESS = "crates/tests-league/src/lib.rs";
-// A pooled run needs the built worker script (`npm run build`); without a build the case is skipped.
-const CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
-const WORKER_BUILT = existsSync(CLI) && existsSync(CLI.replace("cli.js", "analyze-worker.js"));
 const execFileAsync = promisify(execFile);
 
 let dir: string;

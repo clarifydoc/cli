@@ -13,9 +13,6 @@
  * when workers cannot run at all (the first ones die before taking up any
  * file, or none can be started again) do tasks go through the in-process
  * fallback.
- *
- * A pool holds V8's heap growth bound (`boundHeapGrowth`) while it runs, because each worker has its own heap and
- * V8's headroom made eight workers hold several times what they used.
  */
 import { Worker } from "worker_threads";
 import os from "os";
@@ -47,7 +44,7 @@ interface Pending<T, R> {
 
 /**
  * How far past its live size a heap may grow before the next full collection, as V8's
- * `--heap-growing-percent`, while a pool or a run holds the bound (`CLARIFYDOC_HEAP_GROWING_PERCENT`, `0` leaves V8's own).
+ * `--heap-growing-percent`, while an analysis runs (`CLARIFYDOC_HEAP_GROWING_PERCENT`, `0` leaves V8's own).
  * V8 sizes that headroom for throughput — up to four times what survived the last collection — and every
  * worker has a heap of its own, so eight workers reading large files held several times the memory their
  * files needed: a mostly-C repository peaked at 10 GB, at 50 % 6 GB, in the same time. A collection
@@ -61,7 +58,7 @@ function heapGrowingPercentFromEnv(): number {
   return Number.isInteger(n) && n >= 0 ? n : 50;
 }
 
-/** Pools and runs that hold the bound now: the first sets it, the last lifts it. */
+/** Analyses that hold the bound now: the first sets it, the last lifts it. */
 let boundHolders = 0;
 
 /** Whether the process was started with its own heap growth, which the bound then leaves alone. */
@@ -70,20 +67,16 @@ function heapGrowthGivenByUser(): boolean {
 }
 
 /**
- * Bounds the heap growth of this whole process, workers and main thread, until the returned function is called. A
- * pool holds it while it runs; an analysis holds it from start to end, because V8 sizes the headroom for
- * throughput: without a pool the token and DFA garbage of the file stage sits in it, and with one the garbage of
- * the passes that follow. Holders are counted, so pools within a run and analyses that overlap in one process lift
- * it once, after the last. Does nothing when the process was started with its own growth, or with
- * `CLARIFYDOC_HEAP_GROWING_PERCENT=0`.
+ * Bounds the heap growth of this whole process, workers and main thread, until the returned function is called
+ * (once). An analysis holds it from start to end: the garbage of the file stage sits in the headroom of whichever
+ * heap reads the files, that of the passes that follow in the main thread's. Holders are counted, so analyses that
+ * overlap in one process lift it after the last. Does nothing when the process was started with its own growth, or
+ * with `CLARIFYDOC_HEAP_GROWING_PERCENT=0`.
  */
 export function boundHeapGrowth(): () => void {
   if (HEAP_GROWING_PERCENT <= 0 || heapGrowthGivenByUser()) return () => undefined;
   if (boundHolders++ === 0) v8.setFlagsFromString(`--heap-growing-percent=${HEAP_GROWING_PERCENT}`);
-  let held = true;
   return () => {
-    if (!held) return;
-    held = false;
     // 0 is V8's own default: growth by its throughput heuristic.
     if (--boundHolders === 0) v8.setFlagsFromString("--heap-growing-percent=0");
   };
@@ -135,17 +128,13 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
   // Index-pointer queue per repo convention (no Array.shift()).
   private queue: Pending<T, R>[] = [];
   private queueHead = 0;
-  /** What each worker has in hand, oldest first: one task, or several once `finish` handed out the queue. */
+  /** What each worker of the pool has in hand, oldest first: one task at most, or several once `finish` handed out the queue. */
   private pending = new Map<Worker, Pending<T, R>[]>();
-  /** Workers that answered their last task and are ending by themselves (`finish`). */
-  private ending = new Set<Worker>();
   private finishing = false;
   private nextId = 0;
   /** Set once any worker has taken up a file: from then on a dead worker is its file's doing, not the pool's. */
   private started = false;
   private destroyed = false;
-  /** Lets go of the heap-growth bound the pool holds while it runs. */
-  private liftBound: () => void = () => undefined;
   private readonly fallback: (task: T) => Promise<Outcome<R>>;
   private readonly workerUrl: URL;
   private readonly deadlineMs: number;
@@ -168,7 +157,6 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
   ): AnalysisWorkerPool<T, R> | null {
     const workerUrl = options.workerUrl ?? new URL("./analyze-worker.js", import.meta.url);
     const pool = new AnalysisWorkerPool<T, R>(fallback, workerUrl, options.deadlineMs ?? deadlineFromEnv());
-    pool.liftBound = boundHeapGrowth();
     try {
       for (let i = 0; i < size; i++) {
         const worker = new Worker(workerUrl, WORKER_OPTIONS);
@@ -225,43 +213,30 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
     while (this.workers.length > keep && this.idle.length > 0) {
       const worker = this.idle.pop()!;
       this.workers = this.workers.filter((w) => w !== worker);
+      this.pending.delete(worker);
       void worker.terminate();
     }
   }
 
   /**
    * No task will follow: everything still queued goes out now, and each worker ends itself once it has
-   * answered what it holds. For a caller that blocks this thread next: the pool sends a queued task when
-   * an answer arrives, and `destroy` runs when all have, so a blocked thread keeps idle workers (each a
-   * V8 heap, its grammars' WASM memory and the buffers it was handed) for as long as it is busy.
+   * answered what it holds, at once when it holds nothing. For a caller that blocks this thread next: the
+   * pool sends a queued task when an answer arrives, and `destroy` runs when all have, so a blocked thread
+   * keeps idle workers (each a V8 heap, its grammars' WASM memory and the buffers it was handed) for as
+   * long as it is busy.
    */
   finish(): void {
     if (this.destroyed || this.finishing) return;
     this.finishing = true;
-    const queued = this.queue.slice(this.queueHead);
-    this.queue = [];
-    this.queueHead = 0;
     this.idle = [];
-    const workers = this.workers;
-    queued.forEach((item, i) => this.dispatch(workers[i % workers.length]!, item));
-    for (const worker of workers) {
-      worker.postMessage({ end: true });
-      if (!this.pending.has(worker)) this.letEnd(worker);
-    }
-  }
-
-  /** The worker has nothing left to answer: its exit is not a death, and `destroy` stops it should it still run. */
-  private letEnd(worker: Worker): void {
-    this.workers = this.workers.filter((w) => w !== worker);
-    this.ending.add(worker);
+    this.takeQueued().forEach((item, i) => this.dispatch(this.workers[i % this.workers.length]!, item));
+    for (const worker of this.workers) worker.postMessage({ end: true });
   }
 
   async destroy(): Promise<void> {
-    this.liftBound();
     this.destroyed = true;
-    const workers = [...this.workers, ...this.ending];
+    const workers = this.workers;
     this.workers = [];
-    this.ending.clear();
     this.idle = [];
     for (const item of [...this.pending.values()].flat()) clearTimeout(item.timer);
     await Promise.allSettled(workers.map((w) => w.terminate()));
@@ -270,17 +245,19 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
   private attach(worker: Worker): void {
     this.workers.push(worker);
     this.idle.push(worker);
+    this.pending.set(worker, []);
     worker.on("message", (msg: { id: number; result?: Outcome<R>; begin?: true }) => {
       this.started = true;
-      const items = this.pending.get(worker) ?? [];
+      const items = this.pending.get(worker);
+      // Retired since it sent this (killed past the deadline): its tasks are settled.
+      if (!items) return;
       const item = items.find((i) => i.id === msg.id);
       if (msg.begin) {
         if (item) this.startDeadline(worker, item);
         return;
       }
       const left = items.filter((i) => i !== item);
-      if (left.length > 0) this.pending.set(worker, left);
-      else this.pending.delete(worker);
+      this.pending.set(worker, left);
       if (item) {
         clearTimeout(item.timer);
         item.resolve(msg.result ?? null);
@@ -291,17 +268,15 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
       const oom = err.code === "ERR_WORKER_OUT_OF_MEMORY";
       this.retire(worker, oom ? "out of memory" : `worker error: ${err.message}`, oom);
     });
-    // A worker that ends without an error event (`process.exit`): `retire`
-    // ignores one already retired, and every one `destroy` stops.
-    worker.on("exit", (code: number) => {
-      this.ending.delete(worker);
-      this.retire(worker, `worker exited with code ${code}`, false);
-    });
+    // A worker that ends without an error event (`process.exit`, or told to by
+    // `finish`): `retire` ignores one already retired, and every one `destroy` stops.
+    worker.on("exit", (code: number) => this.retire(worker, `worker exited with code ${code}`, false));
   }
 
   /**
    * Take a dead (or killed) worker out of the pool. What it had in hand settles
-   * as failed and a fresh worker takes its place, unless the pool is finishing.
+   * as failed and a fresh worker takes its place, unless the pool is finishing;
+   * one with nothing in hand just leaves.
    * Before any worker has taken up a file, a death that is not the file's own
    * (`fatal`: out of memory, past the deadline) says workers cannot run here:
    * the file goes to the in-process fallback and nothing is respawned.
@@ -310,7 +285,7 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
     if (this.destroyed || !this.workers.includes(worker)) return;
     this.workers = this.workers.filter((w) => w !== worker);
     this.idle = this.idle.filter((w) => w !== worker);
-    const items = this.pending.get(worker) ?? [];
+    const items = this.pending.get(worker)!;
     this.pending.delete(worker);
     for (const item of items) {
       clearTimeout(item.timer);
@@ -325,13 +300,16 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
     if (items.length > 0 && (this.started || fatal) && !this.finishing) this.respawn();
     // Last worker gone: drain anything still queued through the fallback.
     if (this.workers.length === 0) {
-      const remaining = this.queue.slice(this.queueHead);
-      this.queue = [];
-      this.queueHead = 0;
-      for (const queued of remaining) {
-        void this.fallback(queued.task).then(queued.resolve);
-      }
+      for (const queued of this.takeQueued()) void this.fallback(queued.task).then(queued.resolve);
     }
+  }
+
+  /** Everything still queued, oldest first; the queue is empty afterwards. */
+  private takeQueued(): Pending<T, R>[] {
+    const queued = this.queue.slice(this.queueHead);
+    this.queue = [];
+    this.queueHead = 0;
+    return queued;
   }
 
   /** A fresh worker in a dead one's place, straight onto the queue. */
@@ -348,7 +326,7 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
   }
 
   private dispatch(worker: Worker, item: Pending<T, R>): void {
-    this.pending.set(worker, [...(this.pending.get(worker) ?? []), item]);
+    this.pending.get(worker)!.push(item);
     worker.postMessage({ id: item.id, task: item.task }, item.transfer ?? []);
   }
 
@@ -368,10 +346,8 @@ export class AnalysisWorkerPool<T extends PoolTask = FileTask, R = FileResult | 
   }
 
   private takeNext(worker: Worker): void {
-    if (!this.workers.includes(worker)) return;
-    if (this.finishing) {
-      this.letEnd(worker);
-    } else if (this.queueHead < this.queue.length) {
+    if (this.finishing || !this.workers.includes(worker)) return;
+    if (this.queueHead < this.queue.length) {
       const item = this.queue[this.queueHead++]!;
       if (this.queueHead === this.queue.length) {
         this.queue = [];

@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { CLI, CLI_BUILT } from "./built-cli-fixture.js";
 
 /**
  * The start-up paths stay light: `--version`, `hook <event>` (run on every agent action) and `mcp` up to its `initialize` answer must
@@ -14,8 +15,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * design. The deny patterns name chunks of the build, so a last case fails when a pattern matches no file of `dist/` (a renamed or
  * merged chunk would otherwise pass vacuously). Needs the built CLI (`npm run build`); without it the cases are skipped.
  */
-const CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
-const BUILT = existsSync(CLI);
 
 /** What no start-up path may load (a resolved URL matching). */
 const NEVER = [/\/node_modules\/antlr4ng\//, /\.wasm$/, /report-template/, /\/html-report/, /\/(file-)?analyzer-[\w-]+\.js$/];
@@ -63,7 +62,7 @@ async function loaded(args: string[], stdin: string, done: (stdout: string) => b
 
 const offenders = (urls: string[], deny: RegExp[]) => urls.filter((u) => deny.some((d) => d.test(u))).map((u) => u.replace(/^.*\/(dist|node_modules)\//, "$1/"));
 
-describe.skipIf(!BUILT)("start-up imports of the built CLI", () => {
+describe.skipIf(!CLI_BUILT)("start-up imports of the built CLI", () => {
   it("every deny pattern still matches a file of the build or of node_modules", () => {
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name).replace(/\\/g, "/")]));
     const built = walk(dirname(CLI));

@@ -279,21 +279,21 @@ export function computeImpactDiff(
     }
   }
 
-  const analyzedPath = (n: string) => canonical.get(n) ?? lower.get(n.toLowerCase());
+  /** A path of the change as the analysis spells it, or normalized as given when the analysis does not know it. */
+  const spelled = (raw: string): string => {
+    const n = normalizePath(raw);
+    return canonical.get(n) ?? lower.get(n.toLowerCase()) ?? n;
+  };
 
   const changedFiles: string[] = [];
   const unknownFiles: string[] = [];
   const changedSet = new Set<string>();
   for (const raw of changed) {
-    const n = normalizePath(raw);
-    const hit = analyzedPath(n);
-    if (hit) {
-      if (!changedSet.has(hit)) {
-        changedSet.add(hit);
-        changedFiles.push(hit);
-      }
-    } else {
-      unknownFiles.push(n);
+    const path = spelled(raw);
+    if (!canonical.has(path)) unknownFiles.push(path);
+    else if (!changedSet.has(path)) {
+      changedSet.add(path);
+      changedFiles.push(path);
     }
   }
   changedFiles.sort();
@@ -438,12 +438,10 @@ export function computeImpactDiff(
   // (a package manifest, a lock file) would score high beside every file that seldom changes.
   const missing = new Map<string, NonNullable<ImpactDiffResult["missingCoChanges"]>[number]>();
   for (const p of summary.coChange ?? []) {
-    const inA = changedSet.has(p.a);
-    const file = inA ? p.b : p.a;
-    if (!inA && !changedSet.has(p.b)) continue;
-    if (changedPaths.has(file)) continue;
+    const [opener, file] = changedSet.has(p.a) ? [p.a, p.b] : [p.b, p.a];
+    if (!changedSet.has(opener) || changedPaths.has(file)) continue;
     const prev = missing.get(file);
-    if (!prev || p.score > prev.score) missing.set(file, { file, with: inA ? p.a : p.b, count: p.count, score: p.score, ...(p.hidden ? { hidden: true } : {}) });
+    if (!prev || p.score > prev.score) missing.set(file, { file, with: opener, count: p.count, score: p.score, ...(p.hidden ? { hidden: true } : {}) });
   }
   const missingCoChanges = [...missing.values()].sort((x, y) => y.score - x.score || y.count - x.count || byOrdinal(x.file, y.file)).slice(0, 10);
   // The documents that name what changed: docs to update.
@@ -549,7 +547,6 @@ export function computeImpactDiff(
 
   // ── Owners and reviewers ──
   // A move is one file under two changed paths: whoever owns both counts it once.
-  const spelled = (raw: string) => analyzedPath(normalizePath(raw)) ?? normalizePath(raw);
   const movedTo = new Map((options?.renamedFiles ?? []).map((r) => [spelled(r.from), spelled(r.to)]));
   const ownerFiles = new Map<string, Set<string>>();
   for (const f of changedPaths) {

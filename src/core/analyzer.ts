@@ -770,7 +770,7 @@ export async function analyze(options: AnalyzeOptions): Promise<AnalyzeResult> {
 async function analyzeProject(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Every walk of this run reads a directory once: the listings are shared until it ends.
   const endSharing = shareDirectoryEntries();
-  // Held to the run's end: a pool holds the bound only while it runs, and the passes after it fill this heap.
+  // Held to the run's end, not the pool's: the passes after it fill this heap.
   const liftHeapBound = boundHeapGrowth();
   try {
     return await runPipeline(options);
@@ -1092,7 +1092,7 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
   let heldOutput: OutputFile[] = [];
   let heldBytes = 0;
   const outputWrites: Promise<OutputWriteResult["unwritten"]>[] = [];
-  type OutputPool = AnalysisWorkerPool<FileTask | OutputWriteTask, FileResult | SkippedFile | OutputWriteResult>;
+  type OutputPool = NonNullable<typeof pool>;
   const writeBatch = async (workers: OutputPool, batch: OutputFile[]): Promise<OutputWriteResult["unwritten"]> => {
     const outcome = await workers.run(
       { file: { relativePath: `the analysis of ${batch.length} files` }, write: batch },
@@ -1103,10 +1103,9 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     return batch.map((f) => ({ key: f.key, error }));
   };
   const writeHeldOutput = (workers: OutputPool): void => {
-    const files = heldOutput;
+    for (const batch of outputBatches(heldOutput, OUTPUT_WRITERS)) outputWrites.push(writeBatch(workers, batch));
     heldOutput = [];
     heldBytes = 0;
-    for (const batch of outputBatches(files, OUTPUT_WRITERS)) outputWrites.push(writeBatch(workers, batch));
   };
 
   // File-based routes are read relative to the file's own sub-project, under
@@ -1240,12 +1239,13 @@ async function runPipeline(options: AnalyzeOptions): Promise<AnalyzeResult> {
     throw err;
   }
   // The sources are read: the workers write the files' JSON while the passes
-  // below run. Each ends itself when it has: linking blocks this thread, and
-  // a worker that waited for it would hold its memory until linking ends.
+  // below run. Each ends itself when it has nothing left to write: linking
+  // blocks this thread, and a worker that waited for it would hold its memory
+  // until linking ends.
   if (pool) {
     // Writing the held output needs a few workers, not the whole pool's heaps and grammars.
     pool.shrinkTo(OUTPUT_WRITERS);
-    if (heldOutput.length > 0) writeHeldOutput(pool);
+    writeHeldOutput(pool);
     pool.finish();
   }
   const outputWritten = Promise.all(outputWrites)
