@@ -16,7 +16,7 @@ import type { Language } from "../types/analysis.js";
 import type { CaptureResult } from "../types/plugin.js";
 import type { GrammarSpec, GrammarVariant } from "../types/language-plugin.js";
 import { flattenTree, isFlatTree } from "./flat-tree.js";
-import { parseText } from "./parse-text.js";
+import { parseText, useCallStack } from "./parse-text.js";
 import { useRuntime } from "./tree-cursor.js";
 
 // Re-export tree-sitter types under our own names for use in extractors
@@ -86,7 +86,7 @@ function installNodeTypeCache(): void {
   });
 }
 
-/** Start the runtime from an instance made here, whose exports `flattenTree` calls directly (tree-cursor.ts). */
+/** Start the runtime from an instance made here, whose exports `flattenTree` and `parseText` call directly (tree-cursor.ts, parse-text.ts). */
 async function startRuntime(): Promise<void> {
   const wasmPath = resolvePackageFile("web-tree-sitter", "web-tree-sitter.wasm");
   const module = await WebAssembly.compile(await readFile(wasmPath));
@@ -95,6 +95,7 @@ async function startRuntime(): Promise<void> {
     instantiateWasm: (imports: WebAssembly.Imports, started: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) => {
       const instance = new WebAssembly.Instance(module, imports);
       useRuntime(instance.exports);
+      useCallStack(instance.exports);
       started(instance, module);
       return instance.exports;
     },

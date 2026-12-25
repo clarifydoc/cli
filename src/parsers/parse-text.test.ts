@@ -4,12 +4,13 @@
  * letter, and a correct file gets a syntax error for the length of a comment above. Such characters stand here as escapes.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import type { Parser, Tree } from "web-tree-sitter";
+import { Parser, type Tree } from "web-tree-sitter";
 import { analyzeEach } from "../core/scan-testkit.js";
 import { ensureLanguagesLoaded } from "../extractors/registry.js";
+import type { Language } from "../types/analysis.js";
 import { loadSwiftReader } from "../extractors/plugins/swift/tree-sitter.js";
 import { getGrammarParser } from "./parser-manager.js";
-import { PIECE_UNITS as UNITS, parseText, textPiece } from "./parse-text.js";
+import { PIECE_UNITS as UNITS, callStackTop, parseText, textPiece } from "./parse-text.js";
 
 /** A letter and a picture of two units each. */
 const X = "\u{1D4B3}";
@@ -175,6 +176,96 @@ describe("parseText", () => {
     for (const [what, text] of Object.entries(texts)) {
       expect({ what, nodes: nodesOf(parseText(parser, text)) }).toEqual({ what, nodes: nodesOf(parser.parse(text)) });
     }
+  });
+});
+
+describe("parseText after a text its grammar throws on", () => {
+  /** A heredoc word of 256 characters (Ruby), strings open in one another past the scanner's limit (Kotlin): both fail a check of the scanner. */
+  const THROWS: Partial<Record<Language, string>> = {
+    ruby: `train = <<~${"K".repeat(256)}\n  drill\n${"K".repeat(256)}\n`,
+    kotlin: `val train = ${'"${'.repeat(1_100)}1\n`,
+  };
+  const CODE: Partial<Record<Language, string>> = {
+    ruby: "class Club\n  def kick(ball)\n    pass(ball)\n  end\nend\n",
+    kotlin: "class Club {\n  fun kick(ball: Int): Int { return pass(ball, 1) }\n}\n",
+    python: "def kick(ball):\n    if ball:\n        return pass_(ball, [1, 2])\n",
+    typescript: "export function kick(ball: number): string { return `${ball}` }\n",
+    csharp: 'class Club { string Kick(int ball) { return $"{ball}"; } }\n',
+    php: "<?php\nfunction kick($ball) { return <<<KIT\n  $ball\n  KIT; }\n",
+    java: "class Club { int kick(int ball) { return pass(ball, 1); } }\n",
+    bash: 'kick() {\n  cat <<KIT\n$1\nKIT\n}\n',
+  };
+  const parsers = new Map<string, Parser>();
+  beforeAll(async () => {
+    const languages = Object.keys(CODE) as Language[];
+    await ensureLanguagesLoaded(languages);
+    for (const language of languages) parsers.set(language, await getGrammarParser(language));
+  });
+  const fresh = (parser: Parser): Parser => {
+    const made = new Parser();
+    made.setLanguage(parser.language!);
+    return made;
+  };
+  /** The nodes of `code` read by the shared parser, and by one that has read nothing yet. */
+  const both = (language: string): [string[], string[]] => {
+    const code = CODE[language as Language]!;
+    const made = fresh(parsers.get(language)!);
+    try {
+      return [nodesOf(parseText(parsers.get(language)!, code)), nodesOf(parseText(made, code))];
+    } finally {
+      made.delete();
+    }
+  };
+
+  it.each(Object.keys(THROWS))("%s reads the next text as a new parser does", (language) => {
+    const parser = parsers.get(language)!;
+    const before = parseText(parser, CODE[language as Language]!)!;
+    const top = callStackTop();
+    expect(top).toBeGreaterThan(0);
+    expect(() => parseText(parser, THROWS[language as Language]!)).toThrow();
+    // Every grammar works on this one stack: were a part of it lost with each such text, none could read anything in the end.
+    expect(callStackTop()).toBe(top);
+    const [shared, made] = both(language);
+    expect(shared).toEqual(made);
+    // A tree read before is untouched.
+    expect(nodesOf(before)).toEqual(made);
+    for (const other of parsers.keys()) expect(both(other)[0]).toEqual(both(other)[1]);
+  });
+
+  it.each(Object.keys(CODE))("%s goes on after a text that cannot be read to its end, and hands the error on", (language) => {
+    const parser = parsers.get(language)!;
+    const top = callStackTop();
+    const failure = new Error("the text ends here");
+    const text = CODE[language as Language]!.repeat(300);
+    const broken = {
+      codePointAt: (at: number) => text.codePointAt(at),
+      slice: (start: number, end: number) => {
+        if (start > UNITS) throw failure;
+        return text.slice(start, end);
+      },
+    } as unknown as string;
+    let thrown: unknown;
+    try {
+      parseText(parser, broken);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(failure);
+    expect(callStackTop()).toBe(top);
+    const [shared, made] = both(language);
+    expect(shared).toEqual(made);
+  });
+
+  it("keeps the findings of a correct Ruby file, whichever of the two is read first", async () => {
+    const controller = (lines: string) => `class ClubsController < ApplicationController\n  def train\n    ${lines}\n  end\nend\n`;
+    const good = controller('system("train " + params[:drill])');
+    const bad = controller(`system("train " + params[:drill])\n    ${THROWS.ruby!.trimEnd()}`);
+    const found = async (files: Record<string, string>) =>
+      Object.fromEntries((await analyzeEach(files, { language: "ruby" })).map((f) => [f.filePath, (f.securityIssues ?? []).filter((i) => i.message.startsWith("Request input")).map((i) => `${i.line} ${i.category}`)]));
+    const alone = (await found({ "good.rb": good }))["good.rb"];
+    expect(alone).toHaveLength(1);
+    expect((await found({ "bad.rb": bad, "good.rb": good }))["good.rb"]).toEqual(alone);
+    expect((await found({ "good.rb": good, "bad.rb": bad }))["good.rb"]).toEqual(alone);
   });
 });
 
