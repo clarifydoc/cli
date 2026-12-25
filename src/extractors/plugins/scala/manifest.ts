@@ -27,6 +27,8 @@ export const scalaManifest: LanguagePluginManifest = {
   companionPairs: true,
   // Two objects of a file may each nest a `case class Entry`: each is told apart by its object, and a bare `Entry` is the nearest one.
   twinClassesByOwner: true,
+  // A type or a value written through its object (`e: HomeTable.Entry`) is the class that object nests, never the file's own `Entry`.
+  ownerPathTypes: true,
   testCommand: scalaTestCommand,
   projectCommands: scalaProjectCommands,
   callPathsFromHead: true,

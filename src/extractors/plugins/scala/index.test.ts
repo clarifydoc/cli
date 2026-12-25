@@ -20,6 +20,18 @@ describe("scala class declarations", () => {
     expect(owners(`object Trophy { case class Shelf(a: Int) }`)).toEqual([["Shelf", undefined]]);
   });
 
+  it("states the types an object names for others, not one a function's body or a type parameter list makes", () => {
+    const names = (src: string) => classes(src).map((c) => [c.name, c.typeMembers]);
+    expect(names(`object Types {\n  type Player = league.Player\n  private[league] type Clubs = Repo[Club]\n  type Open\n  type Of[A] = Repo[A]\n  type Pair = (Int, Club)\n  // type Old = Club\n  def squad(): Int = {\n    type Local = Club\n    1\n  }\n}\nclass Plain(a: Int) {\n}`))
+      .toEqual([["Types", { Player: "league.Player", Clubs: "Repo[Club]" }], ["Plain", undefined]]);
+  });
+
+  it("states the path of a class its object's own line opens, where the file declares the name once", () => {
+    const paths = (src: string) => classes(src).map((c) => [c.name, c.nestedPath]);
+    expect(paths(`object Trophy { case class Shelf(a: Int) }\nobject Cup { object Deep { case class Tie(a: Int) } }\nclass Club(a: Int) { }`))
+      .toEqual([["Shelf", "Trophy.Shelf"], ["Tie", "Cup.Deep.Tie"], ["Club", undefined]]);
+  });
+
   it("reads the class a line declares, not one its comment or a string names", () => {
     const names = (src: string) => classes(src).map((c) => c.name);
     expect(names(`object Note { // the class Helper is gone\n  def open() = 1\n}`)).toEqual(["Note"]);

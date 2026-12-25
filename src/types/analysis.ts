@@ -3071,10 +3071,16 @@ export interface ClassInfo {
   yieldsTo?: string;
   /**
    * The owner path a generated class stands for where the generated source declares it nested (`ImmutableClub.Builder`
-   * for the synthesized `ImmutableClub_Builder`): a type written so (`ownerPathTypes`) means this class. The class keeps
-   * a unique name — a class is told apart by file and name.
+   * for the synthesized `ImmutableClub_Builder`), or that a class written on its owner's own line has (Scala `object Trophy
+   * { case class Shelf(…) }`): a type written so (`ownerPathTypes`) means this class. The class keeps a unique name — a class
+   * is told apart by file and name.
    */
   nestedPath?: string;
+  /**
+   * The types its body names for others, as written (Scala `object Types { type Player = league.Player }` → `Player:
+   * "league.Player"`): a type written through the class (`Types.Player`, `ownerPathTypes`) means the other one. Omitted for none.
+   */
+  typeMembers?: Record<string, string>;
   /**
    * The owner path the source nests the class in where its lines do not show it (a TypeScript `namespace Left { class Builder }`
    * is `Left.Builder` in `symbolLinks`, `complexity` and the like): joined with `.`, outermost first. Core derives every other

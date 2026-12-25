@@ -168,8 +168,8 @@ function visitNode(node: TSNode, owner: FunctionCalls | null, walk: Walk, lends 
       owner.calls.push({ name: names.length >= 2 ? `${names.at(-2)}.${leaf}` : leaf, leafName: leaf, line: type.startPosition.row + 1, column: type.startPosition.column });
     }
   } else if (owner && node.type === "instance_expression") {
-    const named = constructionName(node);
-    if (named) owner.calls.push(named);
+    const built = constructionName(node);
+    if (built) owner.calls.push(built.call);
     visit(node, owner, walk, owner !== walk.topLevel);
     return;
   }
@@ -209,8 +209,9 @@ function stepsOf(node: TSNode): CalleeStep[] {
       const built = constructionName(node);
       if (!built) return [{ kind: "other", bare: false }];
       // `new HomeTable.Entry(…).show()`: the object the class is written through tells it from a namesake nested in another.
-      const through = /^[A-Z]\w*\.[A-Z]\w*$/.test(built.name) ? { through: built.name } : {};
-      return [{ kind: "id", name: built.leafName, line: built.line, column: built.column }, { kind: "call", constructs: built.leafName, ...through }];
+      const { name, leafName, line, column } = built.call;
+      const through = /^[A-Z]\w*\.[A-Z]\w*$/.test(name) ? { through: built.written } : {};
+      return [{ kind: "id", name: leafName, line, column }, { kind: "call", constructs: leafName, ...through }];
     }
     case "field_expression": {
       const value = node.childForFieldName("value");
@@ -278,9 +279,9 @@ function arityOf(list: TSNode | null): Arity {
 /**
  * `new PgRepo(db)`: the type built, by its last two names, as the patterns read `PgRepo(`; a type written through a
  * package of two or more lowercase names keeps the whole path (`new com.example.league.Kickoff(1)`), so the linker
- * binds the written package's class.
+ * binds the written package's class. `written`: the type in full.
  */
-function constructionName(node: TSNode): PatternCallName | null {
+function constructionName(node: TSNode): { call: PatternCallName; written: string } | null {
   let type: TSNode | null = null;
   for (let i = 0; i < node.namedChildCount && !type; i++) {
     const part = node.namedChild(i)!;
@@ -294,7 +295,7 @@ function constructionName(node: TSNode): PatternCallName | null {
   const leaf = names.at(-1)!;
   const packagePath = names.length >= 3 && names.slice(0, -1).every((n) => /^[a-z][a-z0-9_]*$/.test(n));
   const name = packagePath ? names.join(".") : names.length >= 2 ? `${names.at(-2)}.${leaf}` : leaf;
-  return { name, leafName: leaf, line: type.startPosition.row + 1, column: type.startPosition.column };
+  return { call: { name, leafName: leaf, line: type.startPosition.row + 1, column: type.startPosition.column }, written: names.join(".") };
 }
 
 /** A ScalaTest spec's registrations as functions of the file (`scalatest.ts`): each reads its own block's calls into a scratch walk, so a `def` written inside is read once, by the main walk. */

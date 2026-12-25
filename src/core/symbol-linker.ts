@@ -6963,7 +6963,7 @@ interface LinkMemos {
   packageIndex?: PackageIndex;
   globalMembers?: Map<string, Array<{ a: FileAnalysis; g: GlobalMemberDef }>>;
   /** `typeRefFor` per (type, file, sub-project, written type), kept only where the answer did not ask for the namespace scope. */
-  typeRef?: Map<string, { typeName: string; typeFile: string } | null>;
+  typeRef?: Map<string, { typeName: string; typeFile: string; byOwner?: true } | null>;
   /** `scopedName` per (file, symbol, consumer, name, depth, whether branches are wanted): the point and the branches it pushed. */
   scopedName?: Map<string, { point: InjectionPoint | null; branches: InjectionPoint[] }>;
   /** A file's classes of each name with their methods by name (the first of a method name wins), for `findEnclosingCallable`. */
@@ -6983,7 +6983,7 @@ interface LinkMemos {
   /** `accessorTwinLine`: per file, the declaration lines of each property's read and write accessors, by symbol name. */
   accessorTwins?: Map<FileAnalysis, Map<string, { get?: number; set?: number; setObject?: number; lines: number[] }>>;
   /** `ownerPathType` per (from file, sub-project, written path). */
-  ownerPathType?: Map<string, { typeName: string; typeFile: string } | null>;
+  ownerPathType?: Map<string, OwnedType | null>;
   /** The value-flow host's `classOfType` per (file, written type). */
   classOfType?: Map<string, { file: string; name: string } | null>;
   /** `classesOfValue` per type. */
@@ -8569,7 +8569,8 @@ function classNameMember(
     for (const f of candidateFiles) {
       const classes = analysisByFile.get(f)?.classes;
       if (!classes) continue;
-      const owners = classesAtOwnerPath(classes, declaredClass, parts.slice(1, -1));
+      // The path of a class beside its companion object heads a call on the object.
+      const owners = onSide(classesAtOwnerPath(classes, declaredClass, parts.slice(1, -1)), "object");
       if (owners.length === 1) found.set(f, { line: owners[0]!.line, endLine: owners[0]!.endLine, bases: !!owners[0]!.extends || owners[0]!.implements.length > 0 || !!owners[0]!.mixins?.length });
     }
     let viaName: string | undefined;
@@ -10292,6 +10293,8 @@ interface InjectionPoint {
   classSide?: true;
   /** The type is a library's by the path it is written with, though the project declares the name where the file cannot see it. */
   library?: true;
+  /** The type was written through the class that nests it (`OwnedType`). */
+  byOwner?: true;
   /** One of several candidates a run-time choice picks between (a conditional initializer's arm, a union's member). */
   choice?: true;
 }
@@ -10562,6 +10565,24 @@ function buildMemberTypes(
     return (included && reachable(included) ? included : null) ?? declared() ?? fileOf(typeName, heirFile, false, writer, writtenAs);
   };
 
+  // A member's type written through its owner (`HomeTable.Entry`), as `ownerPathType` reads one.
+  const ownedMemberType = (path: string, asWritten: string | null, importer: FileAnalysis, heirFile: string, depth = 0): { typeName: string; typeFile: string } | null => {
+    const head = ownerHead(importer, path, ownerQualifier(asWritten, path));
+    return ownerPathIn(head.written, {
+      fileOf: (n) => memberTypeFile(n, heirFile, importer),
+      filesNamed: (n) => inSpace(classToFiles.get(n) ?? [], heirFile),
+      analysisOf: (f) => analysisOf.get(f),
+      typeOf: (type, file) => {
+        const writer = analysisOf.get(file)!;
+        const name = scopedTypeName(type, writer.language);
+        if (!name || depth >= MAX_REEXPORT_DEPTH) return null;
+        if (name.includes(".")) return ownedMemberType(name, type, writer, file, depth + 1);
+        const typeFile = packageQualifiedFile(type, name, (n) => inSpace(classToFiles.get(n) ?? [], file), (f) => analysisOf.get(f), writer) ?? memberTypeFile(name, file, writer);
+        return typeFile ? { typeName: name, typeFile } : null;
+      },
+    }, 0, namespacedOwnerPath(importer.language), head.path);
+  };
+
   // One type declared across several files of a directory — a Go struct
   // whose methods sit in sibling files (each file carries a stub class with
   // the methods it declares), a C# partial class — shares its members.
@@ -10639,7 +10660,7 @@ function buildMemberTypes(
         if (!typeNameWritten && !qualifier) return;
         // `Right.Builder` (`ownerPathTypes`): the class nested in `Right`'s file, or none — never a namesake's.
         const ownedIn = typeNameWritten?.includes(".") && manifestFor(a.language)?.ownerPathTypes
-          ? ownerPathIn(typeNameWritten, { fileOf: (n) => memberTypeFile(n, a.filePath, importer), filesNamed: (n) => inSpace(classToFiles.get(n) ?? [], a.filePath), classesOf: (f) => analysisOf.get(f)?.classes }, 0, namespacedOwnerPath(a.language))
+          ? ownedMemberType(typeNameWritten, type, importer, a.filePath)
           : undefined;
         const owned = ownedIn === null && namespacedOwnerPath(a.language) ? undefined : ownedIn;
         // A namespace-qualified type no class owner bears out (`Example.League.Club`) is read by its leaf, as before.
@@ -10657,6 +10678,7 @@ function buildMemberTypes(
             : typeName ? memberTypeFile(typeName, a.filePath, importer, within?.line, typeName === written ? local ?? undefined : undefined) : null,
           member: rawName,
           consumer: cls.name,
+          ...(owned ? { byOwner: true as const } : {}),
         };
         // `LeagueCore::Valve`, read as a nested class path: no class bears that name, but `Valve` is declared in
         // the namespace `LeagueCore` — the one such file (its declaration, not a part), else the one the includes reach.
@@ -14105,6 +14127,15 @@ function resolveCallToDefinitionBody(
   // `Color.Darken()` in a class with a member `Shade Color`: the member is the receiver, not a class `Color`.
   if (def && isQualified && targetFile === sourceFile && parts.length === 2 && pluginFor(analysis.language)?.bareMemberReceivers
     && ownMemberOfOtherType(ctx, analysis, sourceSymbol, call.line, parts[0]!)) def = undefined;
+  // `new HomeTable.Entry(1).rank()`: a class of a library's owner is no `Entry` of the project; in a file with an `Entry` of
+  // its own it is the class at the path, which another file declares.
+  if (isQualified && parts.length === 2 && call.receiverType?.includes(".")) {
+    const elsewhere = classElsewhere(ctx, analysis, call.receiverType, parts[0]!);
+    if (elsewhere === null) return null;
+    if (elsewhere && targetFile === sourceFile && ctx.classAt.has(memberKey(sourceFile, parts[0]!))) {
+      return linkThroughPoint(ctx, analysis, sourceFile, { ...elsewhere, member: "", consumer: sourceSymbol.slice(0, Math.max(0, sourceSymbol.indexOf("."))) }, parts[1]!, mkLink, callFit(call));
+    }
+  }
   // Two same-named members in one file where one is declared inside another function (a local object's `actions.get`
   // beside a module object's): the index holds one of them. The caller sees the declarations whose enclosing
   // functions all enclose the call; of those the innermost is its member, two alike are no answer.
@@ -14848,7 +14879,7 @@ function resolveCallToDefinitionBody(
     const qualifier = ctorMatch ? ctorMatch[1]!.split(/[.\\]/).slice(0, -1).join(".") : "";
     // `new Right.Builder()` (`ownerPathTypes`): the class nested in `Right`, or nothing — never a namesake's.
     const ownerPath = ctorMatch && !literal && manifestFor(analysis.language as Language)?.ownerPathTypes ? ownerTypePath(ctorMatch[1]!) : null;
-    const ownerRef = ownerPath ? ownerPathType(ctx, ownerPath, sourceFile, analysis.projectId) : null;
+    const ownerRef = ownerPath ? ownerPathType(ctx, ownerPath, sourceFile, analysis.projectId, ctorMatch![1]!) : null;
     // A namespace-qualified construction no class owner bears out (`Example.League.Club`) is read as before.
     if (ownerPath && (ownerRef || !namespacedOwnerPath(analysis.language))) {
       const ref = ownerRef;
@@ -18127,7 +18158,11 @@ function resolveThroughDeclaredType(
     let typeName = scopedTypeName(call.receiverType, analysis.language);
     if (!typeName && !call.receiverQualifier) return null;
     if (typeName) typeName = unownedPathLeaf(ctx, typeName, writtenIn, writtenProject);
-    const byPath = typeName && call.receiverType ? pathTypeRef(ctx, call.receiverType, typeName, writtenIn, writtenIn === sourceFile ? call.line : undefined) : undefined;
+    // `Away.Entry`, `league.HomeTable.Entry`: the class at the path, under the name its owner is declared by. The package it is
+    // written with holds it or nothing does.
+    const owned = typeName && call.receiverType && writtenThroughOwner(ctx.languageOf.get(writtenIn), typeName) ? ownerPathType(ctx, typeName, writtenIn, writtenProject, call.receiverType) : undefined;
+    if (owned === null && ownerQualifier(call.receiverType, typeName!)) return null;
+    const byPath = owned ?? (typeName && call.receiverType ? pathTypeRef(ctx, call.receiverType, typeName, writtenIn, writtenIn === sourceFile ? call.line : undefined) : undefined);
     if (byPath === null) return null;
     const imported = byPath ?? (typeName ? importedTypeRef(ctx, typeName, writtenIn, writtenProject) : undefined);
     // A Go alias of a package-written type (`type Expands = expand.Expand[Kind]`) is the class that package declares.
@@ -20662,7 +20697,7 @@ function methodResult(ctx: LinkContext, point: InjectionPoint, method: string, a
   if (!hit) {
     // An extension function of the type (`fun Garage.inventory(): Report`): the chain goes on from what it returns.
     const owner = ctx.analysisAt.get(point.typeFile);
-    hit = owner ? extensionMethodFor(ctx, owner, point.typeFile, point.typeName, point.typeFile, method) : null;
+    hit = owner ? extensionMethodFor(ctx, owner, point.typeFile, point.typeName, point.typeFile, method, true) : null;
   }
   if (!hit) {
     if (unwrap) return null;
@@ -21159,7 +21194,8 @@ function instancePoint(
 ): InjectionPoint | null {
   const typeName = bareCall ? written : scopedTypeName(written, (ctx.languageOf.get(sourceFile) ?? "") as Language);
   if (!typeName || (bareCall && !/^[A-Z]/.test(typeName))) return null;
-  const ref = typeRefFor(ctx, typeName, sourceFile, projectId);
+  // `new league.HomeTable.Entry(1)`: the package in front says whose `HomeTable` it is.
+  const ref = typeRefFor(ctx, typeName, sourceFile, projectId, undefined, writtenThroughOwner(ctx.languageOf.get(sourceFile), typeName) ? written : undefined);
   if (!ref || (bareCall && !ctx.classAt.has(memberKey(ref.typeFile, ref.typeName)))) return null;
   return { ...ref, member: "", consumer, container: false };
 }
@@ -21368,6 +21404,7 @@ function scopedNameUncached(
       typeFile: ref?.typeFile ?? null,
       member: name,
       consumer,
+      ...(ref && "byOwner" in ref && ref.byOwner ? { byOwner: true as const } : {}),
     };
     // A parameter or local written through a namespace path is the class declared in exactly that namespace, never a namesake's.
     const writtenPath = (local ?? param)?.typePath;
@@ -21649,7 +21686,7 @@ function typeRefFor(
   projectId: string,
   scope?: () => NamespaceScope,
   written?: string | null,
-): { typeName: string; typeFile: string } | null {
+): { typeName: string; typeFile: string; byOwner?: true } | null {
   const leaf = unownedPathLeaf(ctx, typeName, sourceFile, projectId);
   if (leaf !== typeName) {
     written ??= typeName;
@@ -21715,7 +21752,7 @@ function nestedInBody(ctx: LinkContext, file: string, name: string, line: number
 }
 
 /** `ref` by the key of the twin the written type means (`classAsWritten`). */
-function ontoWrittenTwinRef(ctx: LinkContext, ref: { typeName: string; typeFile: string }, typeName: string, sourceFile: string, written: string | null | undefined): { typeName: string; typeFile: string } {
+function ontoWrittenTwinRef(ctx: LinkContext, ref: { typeName: string; typeFile: string; byOwner?: true }, typeName: string, sourceFile: string, written: string | null | undefined): { typeName: string; typeFile: string; byOwner?: true } {
   const line = ctx.callAt?.file === sourceFile ? ctx.callAt.line : undefined;
   return { ...ref, ...classAsWritten(ctx, sourceFile, line, written, ref.typeFile, ref.typeName, typeName) };
 }
@@ -21780,10 +21817,16 @@ function typeRefForInner(
   scope?: () => NamespaceScope,
   /** The type as declared, which may spell the namespace `typeName` leaves off (`league::Club&`). */
   written?: string | null,
-): { typeName: string; typeFile: string } | null {
+): { typeName: string; typeFile: string; byOwner?: true } | null {
   // A constant path where the language looks it up lexically names one class — never its last name's namesake.
   const path = lexicalPathRef(ctx, typeName, sourceFile, projectId);
   if (path !== undefined) return path;
+  // `Rules.CupRules` (`ownerPathTypes`): the class at that path under the name its file knows it by, so that a member read on
+  // a value of it (`cfg.wait.longer()`) finds what the class declares.
+  const owned = writtenThroughOwner(ctx.languageOf.get(sourceFile), typeName) ? ownerPathType(ctx, typeName, sourceFile, projectId, written) : null;
+  if (owned) return owned;
+  // The package it is written with holds it or nothing does.
+  if (ownerQualifier(written, typeName) && writtenThroughOwner(ctx.languageOf.get(sourceFile), typeName)) return null;
   const byPath = written ? pathTypeRef(ctx, written, typeName, sourceFile, ctx.callAt?.file === sourceFile ? ctx.callAt.line : undefined) : undefined;
   if (byPath !== undefined) return byPath;
   const consumer = written ? ctx.analysisAt.get(sourceFile) : undefined;
@@ -22682,20 +22725,32 @@ function buildTypePaths(analyses: readonly FileAnalysis[]): Map<string, TypePath
  * of the leaf name (a class is told apart by file and name). `from` is the file whose scope names the owner
  * (`declaredTypeName` asks from the file already found, where the owner's name is known to be that file's).
  */
-function ownerPathType(ctx: LinkContext, written: string, from: string, projectId: string | undefined): { typeName: string; typeFile: string } | null {
+function ownerPathType(ctx: LinkContext, written: string, from: string, projectId: string | undefined, asWritten?: string | null): OwnedType | null {
   const memo = (ctx.memos.ownerPathType ??= new Map());
-  const key = `${from}\0${projectId ?? ""}\0${written}`;
+  const qualifier = ownerQualifier(asWritten, written);
+  const key = `${from}\0${projectId ?? ""}\0${qualifier ? `${qualifier}.` : ""}${written}`;
   if (memo.has(key)) return memo.get(key)!;
-  const analysisByFile = ctx.analysisAt;
+  // An alias that leads back to this path (`object Types { type Player = Types.Player }`) finds nothing.
+  memo.set(key, null);
   const lang = ctx.languageOf.get(from) ?? "";
-  const found = ownerPathIn(written, {
+  const source = ctx.analysisAt.get(from);
+  const head = source ? ownerHead(source, written, qualifier) : { written };
+  const found = ownerPathIn(head.written, {
     fileOf: (name) => typeFileFor(ctx, name, from, projectId ?? ctx.projectOf.get(from) ?? ""),
     filesNamed: (name) => (ctx.classFiles.get(name) ?? []).filter((f) => sameTypeSpace(from, lang, f, ctx.languageOf.get(f) ?? "")),
-    classesOf: (f) => analysisByFile.get(f)?.classes,
-  }, 0, !!manifestFor(lang as Language)?.ownerPathNamespaces);
-  memo.set(key, found);
-  return found;
+    analysisOf: (f) => ctx.analysisAt.get(f),
+    typeOf: (type, file) => {
+      const name = scopedTypeName(type, ctx.languageOf.get(file) as Language);
+      return name ? typeRefFor(ctx, name, file, ctx.projectOf.get(file) ?? "", undefined, type) : null;
+    },
+  }, 0, !!manifestFor(lang as Language)?.ownerPathNamespaces, head.path);
+  const owned = found && { typeName: found.typeName, typeFile: found.typeFile, byOwner: true as const };
+  memo.set(key, owned);
+  return owned;
 }
+
+/** A class found through the owner it is written with (`ownerPathType`), never by its bare name. */
+type OwnedType = { typeName: string; typeFile: string; byOwner: true };
 
 /** Whether `language`'s owner paths may lead with namespaces (`ownerPathNamespaces`): a path no owner bears out is read by its leaf. */
 /**
@@ -22717,11 +22772,110 @@ function writtenThroughOwner(language: string | undefined, written: string): boo
   return written.includes(".") && /^[A-Z]/.test(written) && !!manifestFor((language ?? "") as Language)?.ownerPathTypes;
 }
 
-/** What `ownerPathIn` reads of the project: where a class name is declared and the classes of a file. */
+/**
+ * The class `name` the written type (`HomeTable.Entry`) stands for where another file declares it inside the owner the path
+ * names. Null where the owner is imported and no project file declares it (`import vendor.Lib`): a library's class.
+ * Undefined where the path may mean the file's own class.
+ */
+function classElsewhere(ctx: LinkContext, analysis: FileAnalysis, written: string, name: string): { typeName: string; typeFile: string } | null | undefined {
+  const path = receiverTypeName(written, analysis.language as Language, true);
+  if (!path || !path.endsWith(`.${name}`) || !writtenThroughOwner(analysis.language, path)) return undefined;
+  const found = ownerPathType(ctx, path, analysis.filePath, analysis.projectId, written);
+  if (found) return found.typeFile !== analysis.filePath ? found : undefined;
+  // Where namespaces read like owners the head may be the file's own namespace.
+  if (namespacedOwnerPath(analysis.language)) return undefined;
+  const head = path.slice(0, path.indexOf("."));
+  const imported = !analysis.classes.some((c) => c.name === head) && analysis.imports.some((i) => i.specifiers.includes(head) || ownValue(i.aliases, head) !== undefined);
+  return imported ? null : undefined;
+}
+
+/** The names in front of the owner path `path` in a type as written (`league` of `league.HomeTable.Entry`); "" where there are none. */
+function ownerQualifier(asWritten: string | null | undefined, path: string): string {
+  return asWritten && asWritten !== path ? pathTo(asWritten, path).slice(0, -1).join(".") : "";
+}
+
+/** The package path that holds the owner of a written path, with the file whose text says so. */
+interface OwnerPackage {
+  path: string;
+  source: FileAnalysis;
+  /** Written in front of the owner, not read off an import. */
+  inline?: true;
+  /** Where the file looks first, not what it says: one that holds no such owner decides nothing. */
+  maybe?: true;
+}
+
+/**
+ * The owner path `written` in `source` with the name its owner is declared under (`Away.Entry` beside
+ * `import league.{AwayTable => Away}` is `AwayTable.Entry`), and the package the file takes that owner from: the one written
+ * in front of it (`qualifier`), else the import binding its name. No `path` where the file says neither, where two imports
+ * bind the name, or where the qualifier starts at a value (`shop.HomeTable.Entry` on a parameter `shop`).
+ */
+function ownerHead(source: FileAnalysis, written: string, qualifier = ""): { written: string; path?: OwnerPackage } {
+  // (An import that lists the exported name beside its rename, `import league.Shop as LeagueShop`, binds the new name only.)
+  const binding = (name: string) => source.imports.filter((i) => !i.glob && (ownValue(i.aliases, name) !== undefined || (i.specifiers.includes(name) && !Object.values(i.aliases ?? {}).includes(name))));
+  /** The full path `imp` binds `name` to. */
+  const pathOf = (imp: ImportInfo, name: string): string => {
+    const exported = ownValue(imp.aliases, name) ?? name;
+    return imp.source.split(".").pop() === exported ? imp.source : `${imp.source}.${exported}`;
+  };
+  const packaged = nestedNeedsOwner(source.language);
+  if (qualifier) {
+    if (!packaged) return { written };
+    const first = qualifier.split(".", 1)[0]!;
+    const bound = binding(first);
+    if (bound.length > 1 || (bound.length === 0 && holdsValue(source, first))) return { written };
+    const path = bound.length === 1 ? pathOf(bound[0]!, first) + qualifier.slice(first.length) : qualifier;
+    return { written, path: { path, source, inline: true } };
+  }
+  const dot = written.indexOf(".");
+  const head = written.slice(0, dot);
+  if (source.classes.some((c) => c.name === head)) return { written };
+  const bound = binding(head);
+  const exported = bound.map((i) => ownValue(i.aliases, head)).find((name) => name && /^[A-Z]\w*$/.test(name));
+  const named = exported ? exported + written.slice(dot) : written;
+  // `Shop.Entry` beside `import league.Shop as LeagueShop`: that import does not bind `Shop`, the file's own package may.
+  if (packaged && bound.length === 0 && source.packageName && source.imports.some((i) => Object.values(i.aliases ?? {}).includes(head))) {
+    return { written, path: { path: source.packageName, source, maybe: true } };
+  }
+  if (!packaged || bound.length !== 1 || bound[0]!.inScope || bound[0]!.scope) return { written: named };
+  const full = pathOf(bound[0]!, head);
+  return { written: named, path: { path: full.slice(0, Math.max(0, full.lastIndexOf("."))), source } };
+}
+
+/** Whether `source` binds `name` to a value: a parameter or a field. */
+function holdsValue(source: FileAnalysis, name: string): boolean {
+  const bindsIt = (fn: FunctionInfo): boolean => fn.params.some((p) => p.name === name);
+  return source.functions.some(bindsIt) || source.classes.some((c) => c.properties.some((p) => p.name === name) || c.methods.some(bindsIt));
+}
+
+/** What `ownerPathIn` reads of the project: where a class name is declared, a file's facts, and the class a type written in a file means. */
 interface OwnerPathEnv {
   fileOf: (name: string) => string | null;
   filesNamed: (name: string) => readonly string[];
-  classesOf: (file: string) => readonly ClassInfo[] | undefined;
+  analysisOf: (file: string) => FileAnalysis | undefined;
+  typeOf: (type: string, file: string) => { typeName: string; typeFile: string } | null;
+}
+
+/**
+ * The files of `files` whose `name` the package path of `said` holds: the file's package is the path, or the rest of the
+ * path is a class of the file (`import league.Tables.HomeTable`). Where imports are spelled relative to the enclosing
+ * packages (`importsRelativeToPackage`), the innermost one that completes the path decides, then any package ending in it
+ * (a wildcard import of the package above).
+ */
+function filesAlong(files: readonly string[], name: string, said: OwnerPackage, analysisOf: OwnerPathEnv["analysisOf"]): readonly string[] {
+  const packages = files.map((file) => {
+    const a = analysisOf(file);
+    return { file, a, pkg: declaredPackageAt(a, () => a!.classes.find((c) => c.name === name)?.line) };
+  });
+  const holding = (path: string): string[] => packages.filter(({ a, pkg }) =>
+    pkg === path || ((pkg === "" || path.startsWith(`${pkg}.`)) && !!a?.classes.some((c) => c.name === path.slice(path.lastIndexOf(".") + 1)))).map((p) => p.file);
+  if (!manifestFor(said.source.language as Language)?.importsRelativeToPackage) return holding(said.path);
+  const around = said.source.packageName?.split(".") ?? [];
+  for (let i = around.length; i >= 0; i--) {
+    const hits = holding([...around.slice(0, i), said.path].join("."));
+    if (hits.length > 0) return hits;
+  }
+  return packages.filter(({ pkg }) => pkg.endsWith(`.${said.path}`)).map((p) => p.file);
 }
 
 /**
@@ -22729,31 +22883,54 @@ interface OwnerPathEnv {
  * file is the one its name means from the written place; where that decides nothing (a same-package class of
  * another module), the one file declaring both the owner and a class nested in it. A nested type the owner
  * inherits (`TagReconciler.Request`, declared in the interface it implements) is read through its bases, three
- * hops. Several answers decide nothing.
+ * hops; an owner that names the type for another (`object Types { type Player = league.Player }`,
+ * `ClassInfo.typeMembers`) means that one. Several answers decide nothing. `said`: the package the file takes the owner
+ * from (`ownerHead`), which no namesake of another package stands in for.
  */
-function ownerPathIn(written: string, env: OwnerPathEnv, depth = 0, namespaces = false): { typeName: string; typeFile: string } | null {
+function ownerPathIn(written: string, env: OwnerPathEnv, depth = 0, namespaces = false, said?: OwnerPackage): { typeName: string; typeFile: string } | null {
   const segments = written.split(".");
   // Capitalized namespaces may lead (`ownerPathNamespaces`): the longest tail some owner bears out.
   if (namespaces) {
+    const leaf = segments.at(-1)!;
+    const space = segments.slice(0, -1).join(".");
     for (let i = 0; i < segments.length - 1; i++) {
       const hit = ownerPathIn(segments.slice(i).join("."), env, depth);
       if (hit) return hit;
+      // `Demo.League.CupRules` where a file declares `CupRules` in that namespace: no class `League` of another one is asked.
+      if (i === 0 && segments.length > 2 && env.filesNamed(leaf).some((f) => {
+        const a = env.analysisOf(f);
+        const pkg = declaredPackageAt(a, () => a!.classes.find((c) => c.name === leaf)?.line);
+        return (pkg === space || pkg.endsWith(`.${space}`)) && topLevelClass(a, leaf);
+      })) return null;
     }
     return null;
   }
   const owner = segments[0]!;
-  const ownerFile = env.fileOf(owner);
+  const named = env.filesNamed(owner);
+  // The files of the package the owner is taken from: by its own name, else by the class it holds on its own line.
+  let along = said && filesAlong(named, owner, said, env.analysisOf);
+  if (along?.length === 0) along = filesAlong(env.filesNamed(segments.at(-1)!), segments.at(-1)!, said!, env.analysisOf);
+  // (A catalog of the name's first few declarations may miss the one meant.)
+  if (along?.length === 0 && (said!.maybe || named.length >= CLASS_FILES_CAP)) along = undefined;
+  if (along?.length === 0 && said!.inline) return null;
+  const seen = env.fileOf(owner);
+  const ownerFile = !along?.length ? seen : seen && along.includes(seen) ? seen : along.length === 1 ? along[0]! : null;
   if (!ownerFile) {
-    const holders = env.filesNamed(owner).flatMap((f) => {
-      const typeName = nestedClassByPath(env.classesOf(f) ?? [], written);
+    // An owner an import takes from where no project file declares it is a library's.
+    if (along?.length === 0) return null;
+    // An owner no file lists as a class (`object HomeTable { case class Entry(…) }` on one line) is stated by the class it holds.
+    const holders = (along ?? (named.length > 0 ? named : env.filesNamed(segments.at(-1)!))).flatMap((f) => {
+      const typeName = nestedClassByPath(env.analysisOf(f)?.classes ?? [], written);
       return typeName ? [{ typeName, typeFile: f }] : [];
     });
     return holders.length === 1 ? holders[0]! : null;
   }
-  const classes = env.classesOf(ownerFile) ?? [];
+  const classes = env.analysisOf(ownerFile)?.classes ?? [];
   const own = nestedClassByPath(classes, written);
   if (own) return { typeName: own, typeFile: ownerFile };
   if (depth >= 3) return null;
+  const alias = classesAtOwnerPath(classes, owner, segments.slice(1, -1)).map((c) => ownValue(c.typeMembers, segments.at(-1)!)).find((type) => type);
+  if (alias) return env.typeOf(alias, ownerFile);
   const decl = classes.filter((c) => c.name === owner && !c.synthetic);
   if (decl.length !== 1) return null;
   const hits = new Map<string, { typeName: string; typeFile: string }>();
@@ -22772,14 +22949,31 @@ function nestedClassByPath(classes: readonly ClassInfo[], written: string): stri
   if (segments.length < 2) return null;
   const gen = classes.find((c) => c.nestedPath === written);
   if (gen) return classes.filter((c) => c.name === gen.name).length === 1 ? gen.name : null;
-  const owners = classesAtOwnerPath(classes, segments[0]!, segments.slice(1));
+  const inLines = classesAtOwnerPath(classes, segments[0]!, segments.slice(1));
+  const owners = onSide(inLines.length > 0 ? inLines : classes.filter((c) => statedAt(classes, c, written)), "class");
   // Two classes of the leaf name in the file (two nested `Builder`s): the one at this path, by its own key.
   return owners.length === 1 ? classKeyIn(classes, owners[0]!) : null;
+}
+
+/** Whether `written` ends in the path `cls` states itself (`ClassInfo.owner`, `nestedPath`), what stands before it being the classes around it. */
+function statedAt(classes: readonly ClassInfo[], cls: ClassInfo, written: string): boolean {
+  const own = cls.nestedPath ?? (cls.owner ? `${cls.owner}.${cls.name}` : undefined);
+  if (!own || own === written) return !!own;
+  if (!written.endsWith(`.${own}`)) return false;
+  const [head, ...rest] = written.slice(0, -own.length - 1).split(".");
+  return classesAtOwnerPath(classes, head!, rest).some((c) => c.line <= cls.line && cls.endLine <= c.endLine);
 }
 
 /** The classes at owner path `owner` + `rest` within one file's `classes`: the non-synthetic class `owner`, then each next name inside the previous one's lines — the one lookup of the C# call-chain walk and of `ownerPathTypes`. */
 function classesAtOwnerPath(classes: readonly ClassInfo[], owner: string, rest: readonly string[]): readonly ClassInfo[] {
   return classesNestedAlong(classes, classes.filter((c) => c.name === owner && !c.synthetic), rest);
+}
+
+/** Of a class and its companion object (`ClassInfo.companionObject`), the one a value of the type or a call on the type's name means; any other set as it is. */
+function onSide(classes: readonly ClassInfo[], side: TwinSide): readonly ClassInfo[] {
+  if (classes.length !== 2) return classes;
+  const one = classes.filter((c) => !!c.companionObject === (side === "object"));
+  return one.length === 1 ? one : classes;
 }
 
 /** The one class `name` the body of the class `key` (a twin's own key) of `file` declares. */
@@ -24920,7 +25114,7 @@ function linkThroughPoint(
   // A defined type over an interface declares no method of its own: the call runs the underlying interface's.
   const over = iface?.over ? findMethodInClass(ctx, iface.over.name, iface.over.file, method) : null;
   if (over) return mkLink(over.file, over.symbol, over.line, "INFERRED", "injection");
-  const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, point.typeFile, method);
+  const ext = extensionMethodFor(ctx, analysis, sourceFile, point.typeName, point.typeFile, method, point.byOwner);
   if (ext) return mkLink(ext.file, ext.symbol, ext.line, "INFERRED", "injection");
   // A library type the project only makes conform (`extension URLSessionDataTask: MatchTask {}`) has every requirement
   // itself: a requirement's name is its own method, never the protocol's declaration or default body.
@@ -25025,6 +25219,15 @@ function implementedBelow(
   return false;
 }
 
+/** Whether the bare name of `typeName`, a class of the caller's own file, means that class at the call: top-level, imported, inherited, or nested in a class around the call. */
+function bareNameReaches(ctx: LinkContext, analysis: FileAnalysis, typeName: string): boolean {
+  if (!nestedNeedsOwner(analysis.language) || namedBareFrom(ctx, analysis, analysis.filePath, plainSymbol(typeName))) return true;
+  const cls = ctx.classAt.get(memberKey(analysis.filePath, typeName));
+  const line = ctx.callAt?.file === analysis.filePath ? ctx.callAt.line : undefined;
+  const owner = cls && analysis.classes.filter((c) => holdsClass(c, cls)).sort((a, b) => b.line - a.line)[0];
+  return !owner || line === undefined || (owner.line <= line && line <= owner.endLine);
+}
+
 /** Extension methods by name: their receiver parameter's normalized type. */
 interface ExtensionDef {
   file: string;
@@ -25048,6 +25251,8 @@ function extensionMethodFor(
   typeName: string,
   typeFile: string | null,
   method: string,
+  /** The value's type was written through its owner (`InjectionPoint.byOwner`). */
+  byOwner = false,
 ): { file: string; symbol: string; line: number } | null {
   if (!typeName) return null;
   ctx.extensions ??= buildExtensionIndex(ctx.analyses);
@@ -25063,6 +25268,7 @@ function extensionMethodFor(
   let frontier: Array<{ name: string; file: string }> = typeFile ? [{ name: typeName, file: typeFile }] : [];
   /** The classes told apart by their number of type parameters among them, by key. */
   const twinKeys = new Set(frontier.map((t) => memberKey(t.file, t.name)));
+  const reached = [...frontier];
   for (let depth = 0; depth < MAX_BASE_DEPTH && frontier.length > 0; depth++) {
     const next: Array<{ name: string; file: string }> = [];
     for (const t of frontier) {
@@ -25083,8 +25289,21 @@ function extensionMethodFor(
       }
     }
     frontier = next;
+    reached.push(...next);
   }
-  let hits = defs.filter((d) => types.has(d.receiver));
+  // `fun Pitch.Goal.widen()`: a receiver written through its owner is the class at that path, never one of its last name. Of a
+  // value typed by a bare name only a class that name reaches from the call is known to be that class: `s: State` beside
+  // `class Screen { class State }` is the package's `State`.
+  const known = !typeFile || typeFile !== sourceFile || byOwner || bareNameReaches(ctx, analysis, typeName) ? reached : [];
+  const isOneOf = (at: { typeName: string; typeFile: string } | null, classes: typeof reached): boolean => !!at && classes.some((t) => t.file === at.typeFile && t.name === at.typeName);
+  const throughOwner = (d: ExtensionDef) => ownerPathType(ctx, d.receiver, d.file, ctx.projectOf.get(d.file), d.written);
+  const dotted = (d: ExtensionDef): boolean => d.receiver.includes(".");
+  let hits = defs.filter((d) => types.has(d.receiver) || (dotted(d) && isOneOf(throughOwner(d), known)));
+  // Beside `fun Pitch.Spot.widen()` of its base, the one written for the receiver's own class.
+  if (hits.length > 1 && hits.some(dotted)) {
+    const own = hits.filter((d) => isOneOf(dotted(d) ? throughOwner(d) : typeRefFor(ctx, d.receiver, d.file, ctx.projectOf.get(d.file) ?? ""), reached.slice(0, 1)));
+    if (own.length > 0) hits = own;
+  }
   // `this Outcome` beside `this Outcome<T>`: the one written for the receiver's own class before one for its base.
   if (typeFile && ctx.arityTwins.has(plainSymbol(typeName))) {
     const receiverOf = new Map(hits.map((d) => [d, arityTwin(ctx, d.file, d.line, d.written, typeFile, d.receiver)]));

@@ -1192,13 +1192,13 @@ export function extractLocalTypes(body: Node | null, language: JkLang): LocalTyp
       const written = rawType && rawType !== "var" ? rawType
         : init?.type === "object_creation_expression" ? init.childForFieldName("type")?.text
         : init?.type === "call_expression" && fact?.constructed ? init.children[0]?.text : undefined;
-      const path = written ? ownerTypePath(written.split("<")[0]!.replace(/\?/g, "").trim()) : null;
-      if (path && path.endsWith(`.${simple}`)) simple = path;
-      else if (written) {
-        // `com.example.league.Scout s` / `new com.example.league.Scout()`: the package stays on the local, as it does on a
-        // parameter or a field, so the linker binds the class of that package and never a namesake's.
+      if (written) {
         const base = written.split("<")[0]!.replace(/\?/g, "").replace(/\s+/g, "");
-        if (base.endsWith(`.${simple}`) && /^(?:[a-z_]\w*\.)+$/.test(base.slice(0, base.length - simple.length))) simple = base;
+        const path = ownerTypePath(base);
+        const own = path?.endsWith(`.${simple}`) ? path : simple;
+        // `com.example.league.Scout s` / `new com.example.league.Right.Builder()`: the package stays on the local, as it does
+        // on a parameter or a field, so the linker binds the class of that package and never a namesake's.
+        simple = base.endsWith(`.${own}`) && /^(?:[a-z_]\w*\.)+$/.test(base.slice(0, base.length - own.length)) ? base : own;
       }
     }
     const entry: LocalType = { name, type: simple };

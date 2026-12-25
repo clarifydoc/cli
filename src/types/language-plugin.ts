@@ -2142,7 +2142,10 @@ export interface LanguagePluginManifest {
    * A type written through its owner (`Right.Builder`, package left off) means the class declared inside `Right`'s
    * body, never a namesake nested elsewhere or a top-level one: `receiverTypeName` keeps the dotted owner path and
    * the linker resolves it through the owner's nested classes (line ranges, or `ClassInfo.nestedPath` for a
-   * generated class), refusing a path no owner bears out. Classes keep their bare names.
+   * generated class or one on its owner's own line), refusing a path no owner bears out. An owner an import renames is read
+   * under its own name, one two packages declare in the package the import or the text in front of it names (`league.Shop.Entry`),
+   * and the file's own class of the leaf name never stands for a path another file's owner bears out. A type the owner
+   * names for another (`ClassInfo.typeMembers`) is that one. Classes keep their bare names.
    */
   ownerPathTypes?: boolean;
   /**

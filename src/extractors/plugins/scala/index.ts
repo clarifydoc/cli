@@ -541,14 +541,14 @@ function declarationAt(code: string, name: string): number {
 }
 
 /**
- * The owner of each class whose own line opens it (`object HomeTable { case class Entry(…) }`), stated where the file declares
- * the name twice: one class is read per line, so no line range shows it. Every other owner is one core reads from the lines.
+ * The owner of each class whose own line opens it (`object HomeTable { case class Entry(…) }`): `ClassInfo.owner` where the file
+ * declares the name twice, else only the path a type names it by (`nestedPath`). One class is read per line, so no line range
+ * shows it. Every other owner is one core reads from the lines.
  */
 function stateHeaderLineOwners(code: readonly string[], classes: readonly ClassInfo[]): void {
   const count = new Map<string, number>();
   for (const cls of classes) count.set(cls.name, (count.get(cls.name) ?? 0) + 1);
   for (const cls of classes) {
-    if (count.get(cls.name)! < 2) continue;
     const line = code[cls.line - 1]!;
     const before = line.slice(0, declarationAt(line, cls.name));
     const open: (string | null)[] = [];
@@ -563,7 +563,25 @@ function stateHeaderLineOwners(code: readonly string[], classes: readonly ClassI
       from = i + 1;
     }
     const owners = open.filter((name) => name !== null);
-    if (owners.length > 0) cls.owner = owners.join(".");
+    if (owners.length === 0) continue;
+    if (count.get(cls.name)! > 1) cls.owner = owners.join(".");
+    else cls.nestedPath = [...owners, cls.name].join(".");
+  }
+}
+
+/** A type member that stands for one named type (`type Player = league.Player`, `type Clubs = Repo[Club]`), alone on its line. */
+const TYPE_MEMBER = /^\s*(?:(?:override|final|private|protected)(?:\[\w+\])?\s+)*type\s+([A-Z]\w*)\s*=\s*([A-Za-z_][\w.]*(?:\[.*\])?)\s*$/;
+
+/** States the types each object, trait or class names for others (`ClassInfo.typeMembers`); one a function's body declares is the function's. */
+function stateTypeMembers(code: readonly string[], classes: readonly ClassInfo[], fns: readonly FunctionInfo[]): void {
+  for (let i = 0; i < code.length; i++) {
+    const m = code[i]!.includes("type") ? TYPE_MEMBER.exec(code[i]!) : null;
+    if (!m) continue;
+    const line = i + 1;
+    const holds = (b: { line: number; endLine: number }): boolean => b.line < line && line <= b.endLine;
+    const owner = classes.filter(holds).reduce<ClassInfo | undefined>((near, c) => (!near || c.line > near.line ? c : near), undefined);
+    if (!owner || fns.some((f) => f.line > owner.line && holds(f)) || owner.methods.some((f) => f.line > owner.line && holds(f))) continue;
+    (owner.typeMembers ??= {})[m[1]!] = m[2]!;
   }
 }
 
@@ -800,10 +818,11 @@ export const scalaSpec: RegexLangSpec = {
    * trait is closer to an interface than to a base class, so the mixin list
    * maps onto the same field Ruby's `include` uses.
    */
-  extractClasses: (lines: string[], _fns: FunctionInfo[]): ClassInfo[] => {
+  extractClasses: (lines: string[], fns: FunctionInfo[]): ClassInfo[] => {
     const code = SCALA_CODE.codeLines(lines);
     const classes = extractClassesWithSpec(lines, scalaSpec);
     stateHeaderLineOwners(code, classes);
+    stateTypeMembers(code, classes, fns);
     const wrapped = lines.flatMap((line, i) => {
       const m = WRAPPED_INITIALIZER.exec(line);
       return m ? [[i, m] as const] : [];
