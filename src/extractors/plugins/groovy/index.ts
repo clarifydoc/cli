@@ -295,7 +295,7 @@ export const groovySpec: RegexLangSpec = {
   // `package league.clubs` (a Groovy script may lack one).
   extractPackageName: (lines) => {
     for (const line of lines) {
-      const m = /^\s*package\s+([\w.]+)\s*;?\s*(?:\/\/.*)?$/.exec(line);
+      const m = /^\s*package\s+([\w.]+)\s*(?:;.*|\/[/*].*)?$/.exec(line);
       if (m) return m[1]!;
       if (/^\s*(?:import|class|interface|trait|enum|def|@)/.test(line)) break;
     }
@@ -305,14 +305,14 @@ export const groovySpec: RegexLangSpec = {
   importPatterns: [
     {
       // import a.b.C / import a.b.C as D / import static a.b.C.m / import a.b.*
-      pattern: /^\s*import\s+(?:static\s+)?([\w.]+?)(?:\.\*)?(?:\s+as\s+(\w+))?\s*;?\s*$/,
+      pattern: /^\s*import\s+(?:static\s+)?([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*(?:;.*|\/[/*].*)?$/,
       getSource: (m) => m[1],
       getSpecifiers: (m) => {
-        if (m[2]) return [m[2]];
-        if (/\.\*\s*;?\s*$/.test(m[0])) return [];
+        if (m[3]) return [m[3]];
+        if (m[2]) return [];
         return [m[1].split(".").pop()!];
       },
-      isGlob: (m) => /\.\*\s*;?\s*$/.test(m[0]),
+      isGlob: (m) => !!m[2],
     },
   ],
 

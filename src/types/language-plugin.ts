@@ -2079,6 +2079,12 @@ export interface LanguagePluginManifest {
    */
   importsRelativeToPackage?: boolean;
   /**
+   * A value may give a class another name, and an import may run through a value (Scala `val Checks = support.Checks` in a
+   * package object, `import components.Clubs` of a parameter): a class whose package a file does not import may still be
+   * the project's, and an import that finds no declared package proves no library.
+   */
+  valuesRenameTypes?: boolean;
+  /**
    * A type an import lists binds that name in the file over a project type of the same name (Rust `use
    * stadium::HttpClient;`): where the import leads to a library, the name links no project type. Implied by
    * `importsBindNames`; not for a language whose import binds the module's own name only (Swift, Go). Read through

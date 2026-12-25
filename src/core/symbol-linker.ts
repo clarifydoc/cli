@@ -6774,6 +6774,8 @@ interface LinkMemos {
   recordHeld?: Map<FileAnalysis, ReadonlySet<string>>;
   /** `bareNameVisible` per source file, holder file and type name. */
   bareNameVisible?: Map<string, boolean>;
+  /** Every name a project package's path holds below its first (`spellsLibraryPath`). */
+  packageSegments?: ReadonlySet<string>;
   /** `linkedHeadDef`: the answer per caller, name and chain line (null: none), so k chains of one callable resolve its calls once each. */
   linkedHeads?: Map<string, SymbolDef | null>;
   /** `globalFunctionNames` per language. */
@@ -8183,6 +8185,8 @@ function classNameMember(
   nestedMiss?: { value: boolean },
   /** The files of the one package a full package path named (`packagePathMember`): the only candidates, whatever the caller imports. */
   pinnedFiles?: readonly string[],
+  /** Set where the name keeps only the last names of a longer path (`CallInfo.receiverCut`): its first is no bare class name. */
+  headCut?: boolean,
 ): SymbolLink | null {
   const { symbolIndex, classNameIndex } = ctx;
   // `::Club.find(id)` (`scopedHead`): the constant declared at the top level, whatever namespace the caller sits in.
@@ -8328,6 +8332,13 @@ function classNameMember(
       if (!decided) return null;
       candidateFiles = [decided];
     }
+  }
+  // Where a package holds top-level classes only, the class of several namesakes that the file's own package or an import
+  // puts in scope (`import com.example.shop.*;`), never one another file nests or one that merely sits nearer.
+  if (candidateFiles && candidateFiles.length > 1 && plainLookup && !path && !imported && !pinnedFiles && !headCut && nestedNeedsOwner(analysis.language)) {
+    const meant = typeFileFor(ctx, simpleName, sourceFile, analysis.projectId ?? "");
+    // A file that only holds a member of the name declares no namesake.
+    if (meant && candidateFiles.includes(meant) && (meant === sourceFile || namedBareFrom(ctx, analysis, meant, simpleName))) candidateFiles = candidateFiles.filter((f) => f === meant || !ctx.classAt.has(memberKey(f, simpleName)));
   }
   // `Right.Builder.build` through the owner path of a nested type: the class `Builder` declared inside `Right`'s
   // body (line ranges), never a namesake nested in another class. A path no candidate holds keeps the lookup below.
@@ -8705,6 +8716,37 @@ function localHidesClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSym
   }
   const typed = (type: string | null | undefined): boolean => !type || (receiverTypeName(type, lang) || type) !== name;
   return fn.params.some((p) => p.name === name && typed(p.type)) || !!fn.localTypes?.some((l) => l.name === name && typed(l.type)) || !!fn.untypedLocals?.includes(name);
+}
+
+/**
+ * Where a package holds top-level classes only (`nestedNeedsOwner`), whether the head `name` of a qualified call is a class
+ * the file takes from a library (`importedLibraryClassIn`), not a parameter, local or field that bears the name. A name that
+ * keeps only the last names of a longer path (`CallInfo.receiverCut`) says nothing: an owner may stand before its head.
+ * Where a value may give a class another name (`valuesRenameTypes`), a class merely out of sight says nothing either: an
+ * import has to name it by a path that is a library's for certain (`spellsLibraryPath`).
+ */
+function namesLibraryClassHead(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, name: string): boolean {
+  if (call.receiverCut || !nestedNeedsOwner(analysis.language) || !ctx.classFiles.has(name) || !importedLibraryClassIn(ctx, analysis, name)) return false;
+  if (manifestFor(analysis.language as Language)?.valuesRenameTypes && !analysis.imports.some((i) => importNamesType(i, name) && spellsLibraryPath(ctx, analysis, i, name))) return false;
+  return !valueNamedNearer(ctx, analysis, sourceSymbol, name);
+}
+
+/**
+ * Whether the path by which `imp` names `name` starts at a library's package for certain, where an import may also run through
+ * a value (`valuesRenameTypes`): one the language's manifest lists (`externalModulePrefixes`), or two packages at least
+ * (`org.thirdparty.Checks`) that are none of the project's. `components.Clubs` may be a member of a parameter, and
+ * `com.example.league.Checks` a value the project's package holds.
+ */
+function spellsLibraryPath(ctx: LinkContext, analysis: FileAnalysis, imp: ImportInfo, name: string): boolean {
+  const written = fromImportRoot(imp.source);
+  const path = written.endsWith(`.${name}`) ? written.slice(0, -name.length - 1) : written;
+  if (underProjectPackage(ctx, path)) return false;
+  const names = path.split(".");
+  if (analysis.classes.some((c) => c.properties.some((p) => p.name === names[0]))) return false;
+  if (manifestFor(analysis.language as Language)?.externalModulePrefixes?.some((prefix) => `${path}.`.startsWith(prefix))) return true;
+  // Relative to a package around the file (`internal.support.Checks`), or through a package another import brings.
+  const segments = (ctx.memos.packageSegments ??= new Set(ctx.analyses.flatMap((a) => a.packageName?.split(".").slice(1) ?? [])));
+  return names.length >= 2 && names.every((n) => !/^[A-Z]/.test(n)) && !segments.has(names[0]!);
 }
 
 /**
@@ -13466,7 +13508,8 @@ function resolveCallToDefinitionBody(
       const viaParent = resolveCallToDefinition(sourceFile, sourceSymbol, { ...call, kind: "internal" }, analysis, ctx, reference);
       if (viaParent?.strategy === "inheritance") return viaParent;
     }
-    return throughDeclaredType() ?? (parts.length === 2 && !cutNameNamesNoType(analysis, call) && ctx.classNameIndex.has(simpleClassName(analysis, parts[0]!)) ? classNameMember(ctx, analysis, sourceFile, scopedHead(call, analysis.language, parts), mkLink, call.line) : null);
+    return throughDeclaredType() ?? (parts.length === 2 && !cutNameNamesNoType(analysis, call) && ctx.classNameIndex.has(simpleClassName(analysis, parts[0]!)) && !namesLibraryClassHead(ctx, analysis, sourceSymbol, call, parts[0]!)
+      ? classNameMember(ctx, analysis, sourceFile, scopedHead(call, analysis.language, parts), mkLink, call.line, undefined, undefined, undefined, call.receiverCut) : null);
   }
 
   let targetFile: string | null;
@@ -14280,6 +14323,10 @@ function resolveCallToDefinitionBody(
     if (member) return member;
   }
 
+  // `Checks.ok()` under `import org.thirdparty.*;`: a class the file can only take from a library, though another package
+  // of the project declares its name. No later guess (a member unique in the project) is its target either.
+  if (!def && isQualified && namesLibraryClassHead(ctx, analysis, sourceSymbol, call, parts[0]!)) return null;
+
   // ── Strategy 4: ClassName.method resolution for static/class methods ──
   // For calls like "UserService.find_by_id" — searches all files for the class.
   // Without an explicit import this is at best INFERRED.
@@ -14291,7 +14338,7 @@ function resolveCallToDefinitionBody(
     !receiverFromLibrary(ctx, analysis, sourceFile, sourceSymbol, call, parts[parts.length - 2])) {
     const nestedMiss = { value: false };
     const link = nestedHeadMember(ctx, sourceFile, sourceSymbol, parts, mkLink, nestedMiss) ??
-      (nestedMiss.value ? null : classNameMember(ctx, analysis, sourceFile, scopedHead(call, analysis.language, parts), mkLink, call.line, isPathCall(analysis, call) ? call : undefined, nestedMiss));
+      (nestedMiss.value ? null : classNameMember(ctx, analysis, sourceFile, scopedHead(call, analysis.language, parts), mkLink, call.line, isPathCall(analysis, call) ? call : undefined, nestedMiss, undefined, call.receiverCut));
     if (link) return link;
     // The owner path names a nested type that has no such member: a namesake's member is no guess for it.
     if (nestedMiss.value) return null;
@@ -16581,7 +16628,7 @@ function bareConstructedClass(ctx: LinkContext, analysis: FileAnalysis, sourceSy
   const file = typeFileFor(ctx, name, analysis.filePath, analysis.projectId ?? "");
   const cls = file && file !== analysis.filePath ? ctx.classAt.get(memberKey(file, name)) : undefined;
   if (!file || !cls || privateClassElsewhere(ctx, file, analysis.filePath, name)) return null;
-  if (!topLevelClass(ctx.analysisAt.get(file), name) && !importNamesNested(ctx, analysis, file, name)) return null;
+  if (!namedBareFrom(ctx, analysis, file, name)) return null;
   const types = ctx.analysisAt.get(file)!.classes.filter((c) => c.name === name && !c.companionObject);
   return { file, cls, abstract: types.length > 0 && types.every((c) => c.kind === "interface") };
 }
@@ -16866,10 +16913,20 @@ function importNamesType(imp: ImportInfo, typeName: string): boolean {
   return imp.specifiers.includes(typeName) || imp.source.split(/[\\/.:]+/).pop() === typeName || Object.values(imp.aliases ?? {}).includes(typeName);
 }
 
-/** Does one of `source`'s imports spell the path of the class `file` nests as `typeName`? */
+/**
+ * Whether something puts the class `name` of another file, found by `typeFileFor`, in scope: it is a top-level class (that
+ * lookup judges its package), an import reaches the nested one, or a class of the file inherits from its owner.
+ */
+function namedBareFrom(ctx: LinkContext, source: FileAnalysis, file: string, name: string): boolean {
+  const holder = ctx.analysisAt.get(file);
+  return topLevelClass(holder, name) || importNamesNested(ctx, source, file, name)
+    || !!holder && inheritsFromOwner(source, holder, name, (n) => ctx.classFiles.get(n) ?? [], (f) => ctx.analysisAt.get(f));
+}
+
+/** Does one of `source`'s imports reach the class `file` nests as `typeName`: by its path, or by a wildcard of its owner (`import a.Shop.*`)? */
 function importNamesNested(ctx: LinkContext, source: FileAnalysis, file: string, typeName: string): boolean {
   const path = declaredPathOf(ctx.analysisAt.get(file), typeName);
-  return !!path && source.imports.some((imp) => spelledPath(imp, typeName) === path && !starYieldsIn(ctx, source, imp, typeName));
+  return !!path && source.imports.some((imp) => imp.glob && `${imp.source}.${typeName}` === path || spelledPath(imp, typeName) === path && !starYieldsIn(ctx, source, imp, typeName));
 }
 
 /**
@@ -22863,14 +22920,8 @@ function defaultImportedLibraryClass(
     || (imp.glob || imp.isNamespace || imp.specifiers.length === 0) && /^[A-Z]/.test(imp.source.slice(imp.source.lastIndexOf(".") + 1)))) return false;
   const declaring = filesOf(typeName);
   if (declaring.length === 0 || declaring.length >= CLASS_CANDIDATE_CAP || !declaring.every((f) => !topLevelClass(analysisOf(f), typeName))) return false;
-  // A class the file extends or implements brings the classes nested in it into scope: its nested namesake is the one meant.
-  const supers = superNames(source.classes);
-  if (supers.size === 0) return true;
-  return !declaring.some((f) => {
-    const classes = analysisOf(f)?.classes ?? [];
-    const own = classes.find((c) => c.name === typeName);
-    return !!own && classes.some((c) => c !== own && supers.has(c.name) && c.line <= own.line && own.endLine <= c.endLine);
-  });
+  // A class the file inherits from, over any number of steps, brings the classes nested in it into scope: its nested namesake is the one meant.
+  return !declaring.some((f) => inheritsFromOwner(source, analysisOf(f)!, typeName, filesOf, analysisOf));
 }
 
 /**
@@ -22893,7 +22944,9 @@ function importedLibraryClass(
   scope: NameScope,
 ): boolean {
   const manifest = manifestFor(source.language as Language);
-  if (!manifest || typeName.includes(".") || declares(source.filePath, typeName)) return false;
+  // Where imports spell packages, the import renaming a class (`{Match => Game}`) alone says whose `Game` is, not what `Match` means here.
+  const local = nestedNeedsOwner(source.language) && source.imports.some((imp) => ownValue(imp.aliases, written) === typeName) ? written : typeName;
+  if (!manifest || typeName.includes(".") || local === typeName && declares(source.filePath, typeName)) return false;
   // Where a file sees another file's declarations only through its imports (`typesOnlyThroughImports`), a name whose
   // project declarations no import of the file reaches is a library's.
   if (manifest.typesOnlyThroughImports) {
@@ -22907,17 +22960,17 @@ function importedLibraryClass(
   if (manifest.classNamesByEvidence) return importedFromOtherNamespace(source, typeName, written, manifest.classNamesByEvidence.separator, filesOf, analysisOf);
   if (manifest.nestedPackageLookup) return outOfNamespaceScope(source, typeName, filesOf, analysisOf, scope);
   if (!(manifest.importsDeclaredPackages || manifest.singleTypeImportsShadowPackage)) return false;
-  if (noPackageInSight(source, typeName, filesOf, analysisOf, scope)) return true;
-  if (defaultImportedLibraryClass(source, typeName, manifest.defaultImportedClasses, filesOf, analysisOf)) return true;
+  if (local === typeName && noPackageInSight(source, typeName, filesOf, analysisOf, scope)) return true;
+  if (local === typeName && defaultImportedLibraryClass(source, typeName, manifest.defaultImportedClasses, filesOf, analysisOf)) return true;
   return source.imports.some((imp) => {
     // `import static org.thirdparty.Checks.*;` says whose `Checks` is unless the file sees another one.
-    const wildcard = !!imp.glob && imp.source.endsWith(`.${typeName}`) && !starYields(source, imp, typeName, filesOf, analysisOf, () => []);
+    const wildcard = !!imp.glob && imp.source.endsWith(`.${local}`) && !starYields(source, imp, local, filesOf, analysisOf, () => []);
     if (!wildcard && (imp.glob || imp.isNamespace || imp.inScope)) return false;
     // An import naming the class by its path (`import org.thirdparty.Club`) or, in braces, a package and the classes
     // listed under their local names (`import org.thirdparty.{Match => Game, Club}`: `Game` is the package's `Match`).
-    const alias = ownValue(imp.aliases, typeName);
-    const exported = alias ?? typeName;
-    const listed = imp.specifiers.includes(typeName);
+    const alias = ownValue(imp.aliases, local);
+    const exported = alias ?? local;
+    const listed = imp.specifiers.includes(local);
     const direct = imp.source.endsWith(`.${exported}`);
     if (direct ? alias !== undefined && !listed : !listed) return false;
     const path = direct ? imp.source : `${imp.source}.${exported}`;
@@ -22931,6 +22984,8 @@ function importedLibraryClass(
       return files.some((f) => analysisOf(f)?.packageName === pkg) || files.length >= CLASS_CANDIDATE_CAP && scope.declaredPaths().has(`${pkg}.${name}`);
     };
     for (const segments of pathsThroughImports(source, imp, path).map((p) => p.split("."))) for (const root of roots) {
+      // `import Outer.Club` in `package a.b`: an object of that package.
+      if (root && declaredIn(root.slice(0, -1), segments[0]!)) return false;
       // `import a.b.Outer.Club`: some prefix `a.b` is a project package declaring `Outer`.
       for (let i = 1; i < segments.length; i++) if (declaredIn(root + segments.slice(0, i).join("."), segments[i]!)) return false;
       // `import a.b.Fixtures.Kickoff` where `Fixtures` is an object no class record names (Scala): the project class
@@ -23493,13 +23548,15 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // The type's name means its declaration, not a part that only extends it (a Rust `impl` block elsewhere).
   const declaredFirst = (fs: string[]): string[] => declarationCandidates(ctx.classAt, typeName, fs, "all");
   // Where the package is the scope (`packageScope`), a bare name is the class the caller's own package declares — in
-  // any folder, and before a namesake of another package that happens to sit nearer.
+  // any folder, and before a namesake of another package that happens to sit nearer. A class that a file of the package nests
+  // is none of them where a package holds top-level classes only, unless the file imports or inherits it.
+  const bareNamed = (f: string): boolean => !source || !nestedNeedsOwner(source.language) || namedBareFrom(ctx, source, f, typeName);
   if (source?.packageName && manifestFor(source.language as Language)?.packageScope) {
     const sourceIsTest = isTestFile(sourceFile, source.language);
     const inPackage = declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
       sameTypeSpace(sourceFile, ctx.languageOf.get(sourceFile) ?? "", f, ctx.languageOf.get(f) ?? "") && reachable(f)
       && ctx.analysisAt.get(f)?.packageName === source.packageName && ctx.analysisAt.get(f)?.projectId === projectId
-      && (sourceIsTest || !isTestFile(f, (ctx.languageOf.get(f) ?? source.language) as Language))));
+      && (sourceIsTest || !isTestFile(f, (ctx.languageOf.get(f) ?? source.language) as Language)) && bareNamed(f)));
     if (inPackage.length === 1) return inPackage[0]!;
   }
   // Where an import names the package a file declares (Java), a bare type no import names is the class the caller's
@@ -23507,7 +23564,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   if (source?.packageName && manifestFor(source.language as Language)?.importsDeclaredPackages && !manifestFor(source.language as Language)?.packageScope) {
     const here = declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
       f !== sourceFile && sameTypeSpace(sourceFile, ctx.languageOf.get(sourceFile) ?? "", f, ctx.languageOf.get(f) ?? "") && reachable(f)
-      && ctx.analysisAt.get(f)?.packageName === source.packageName && ctx.analysisAt.get(f)?.projectId === projectId));
+      && ctx.analysisAt.get(f)?.packageName === source.packageName && ctx.analysisAt.get(f)?.projectId === projectId && bareNamed(f)));
     if (here.length === 1) return here[0]!;
   }
   // A language whose types live in nested namespaces finds the name the compiler would.

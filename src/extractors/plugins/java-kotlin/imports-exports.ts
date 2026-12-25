@@ -117,6 +117,8 @@ export class JavaKotlinImportExportExtractor extends ImportExportExtractor {
       isWildcard = true;
       importPath = importPath.slice(0, -2);
     }
+    // Backticks around a package's name (`com.example.`in`.league`) are no part of it (`jvmPackageName`); a class keeps its own.
+    importPath = importPath.replace(isWildcard ? /`([^`]*)`/g : /`([^`]*)`(?=\.)/g, "$1");
 
     const parts = importPath.split(".");
     const lastPart = parts[parts.length - 1]!;

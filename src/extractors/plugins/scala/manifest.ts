@@ -39,6 +39,8 @@ export const scalaManifest: LanguagePluginManifest = {
   singleTypeImportsShadowPackage: true,
   // `import model.Club` in `package a.b` may be `a.b.model.Club`.
   importsRelativeToPackage: true,
+  // `val Checks = support.Checks` in a package object, `import components.Clubs` of a parameter.
+  valuesRenameTypes: true,
   // `Option`, `Some`, `Either`, the collections, `Predef` and `java.lang` need no import (see default-imports.ts).
   defaultImportedClasses: SCALA_DEFAULT_IMPORTED_CLASSES,
   // A value is named for its type more often than not (`gameRepo`, `api` of a `ClubApi`).
