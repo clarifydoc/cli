@@ -43,6 +43,8 @@ export const goManifest: LanguagePluginManifest = {
   typesSpanFiles: true,
   // A same-named type of another package directory is another type, never a part of this one.
   typePartsInDirectory: true,
+  // `save` of one package and `save` of another are two names; only an upper-case one is exported.
+  directoryMemberName: (name) => !/^\p{Lu}/u.test(name),
   // A package variable is seen by every file of its directory.
   directoryNamesShared: true,
   structuralMatch: goStructuralMatch,

@@ -6563,6 +6563,15 @@ function partsInDirectoryOf(language: string | undefined): boolean {
   return !!language && pluginFor(language as Language)?.typePartsInDirectory === true;
 }
 
+/**
+ * Whether `name`, written for a type of `file`, can be a member declared in `declaringFile`: false where such a name is its
+ * directory's own (`directoryMemberName`: a lower-case Go name) and the two sit in different ones.
+ */
+function namesMemberOf(ctx: LinkContext, file: string, declaringFile: string, name: string): boolean {
+  if (file.slice(0, file.lastIndexOf("/") + 1) === declaringFile.slice(0, declaringFile.lastIndexOf("/") + 1)) return true;
+  return manifestFor((ctx.languageOf.get(declaringFile) ?? "") as Language)?.directoryMemberName?.(name) !== true;
+}
+
 /** A member/method name as `language` compares it. */
 /** Is `language` a design format (`designFormat`: a Delphi `.dfm`) rather than code declaring types? */
 function isDesignFormat(language: string | undefined): boolean {
@@ -18248,7 +18257,7 @@ function walkChain(ctx: LinkContext, start: InjectionPoint | null, rest: readonl
     point = bound ?? (seg.call
       ? methodResult(ctx, point, seg.name, awaited && i === rest.length - 1, undefined, literalsFor(literals, seg))
       : ctx.memberTypes.get(memberKey(point.typeFile, point.typeName))?.get(nameKey(ctx.languageOf.get(point.typeFile), seg.name)) ??
-        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name, new Set()) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name) ?? beanPropertyResult(ctx, language, point, seg.name)
+        promotedMemberPoint(ctx, point.typeName, point.typeFile, seg.name) ?? readerResult(ctx, point, seg.name) ?? getterResult(ctx, point, seg.name) ?? beanPropertyResult(ctx, language, point, seg.name)
         ?? nestedClassRead(ctx, point.typeName, point.typeFile, seg.name, point.consumer));
   }
   return point;
@@ -18554,29 +18563,12 @@ function embeddedPropsOf(ctx: LinkContext, mark: string): NonNullable<ClassInfo[
 
 /**
  * The typed member a class gets from a struct it embeds (Go `type Context struct{ *Base }`, `c.Repo` is `Base.Repo`):
- * one embedded path typing it, through embedded structs in turn; several that differ → null.
+ * the nearest level typing it (`nearestEmbedded`), null where that level types it differently.
  */
-function promotedMemberPoint(ctx: LinkContext, className: string, classFile: string, name: string, searching: Set<string>): InjectionPoint | null {
-  const mark = memberKey(classFile, className);
-  if (searching.has(mark)) return null;
-  const embedded = embeddedPropsOf(ctx, mark);
-  if (embedded.length === 0) return null;
-  searching.add(mark);
-  try {
-    const language = (ctx.languageOf.get(classFile) ?? "") as Language;
-    const key = nameKey(language, name);
-    const found: InjectionPoint[] = [];
-    for (const prop of embedded) {
-      const embeds = embeddedTypeRef(ctx, prop.type, classFile);
-      if (!embeds) continue;
-      const { typeName, typeFile } = embeds;
-      const hit = ctx.memberTypes.get(memberKey(typeFile, typeName))?.get(key) ?? promotedMemberPoint(ctx, typeName, typeFile, name, searching);
-      if (hit && !found.some((f) => f.typeName === hit.typeName && f.typeFile === hit.typeFile)) found.push(hit);
-    }
-    return found.length === 1 ? found[0]! : null;
-  } finally {
-    searching.delete(mark);
-  }
+function promotedMemberPoint(ctx: LinkContext, className: string, classFile: string, name: string): InjectionPoint | null {
+  return nearestEmbedded(ctx, className, classFile, name, new Set(),
+    (at, key) => ctx.memberTypes.get(memberKey(at.typeFile, at.typeName))?.get(key),
+    (hit) => `${hit.typeFile}\0${hit.typeName}`) ?? null;
 }
 
 /** Whether a member read without parentheses runs a def the plugin marked a parameterless getter (`FunctionInfo.getter`): a method or a field of the name is a value. */
@@ -19724,8 +19716,8 @@ function fieldDeclaredType(
   ctx: LinkContext,
   point: Pick<InjectionPoint, "typeName" | "typeFile">,
   name: string,
-  /** The types whose embedded fields are being searched, against embedding cycles. */
-  searching: Set<string> = new Set(),
+  /** False: only what the type and its bases declare (`promotedFieldType` asks each embedded type in turn). */
+  withPromoted = true,
 ): { type: string; file: string } | null {
   let className = point.typeName;
   let file = point.typeFile;
@@ -19750,7 +19742,7 @@ function fieldDeclaredType(
     if (found.size > 1) return null;
     if (found.size === 1) return [...found.values()][0]!;
     // A field promoted from an embedded one (Go: `type Context struct{ *Base }` answers `c.Repo` with `Base.Repo`).
-    const promoted = promotedFieldType(ctx, className, file, name, searching);
+    const promoted = withPromoted ? promotedFieldType(ctx, className, file, name) : undefined;
     if (promoted !== undefined) return promoted;
     const written = ctx.classAt.get(memberId)?.extends?.replace(/^::/, "");
     if (!written) return libraryFieldType(ctx, point, name);
@@ -26139,43 +26131,67 @@ function definitionOf(ctx: LinkContext, hit: { file: string; symbol: string; lin
 }
 
 /**
- * The declared type of a field the class gets from a struct it embeds, one embedded path declaring it (several →
- * null, as Go rejects the ambiguous selector; no embedded field or none declaring it → undefined).
+ * What a class gets for `name` from the types it embeds (properties a plugin marked `embedded`, Go), as the language
+ * promotes it: the embedded types level by level, each read once however they embed one another. `declared` answers for a type
+ * without what it embeds itself: null where it has the name and no one answer, undefined where it has not. The first level
+ * that has the name decides: one answer is it; several that differ (`id`), a null or a field of the name without an answer →
+ * null, as for a field of the class itself. No level → undefined. A type of another directory has no name that is its
+ * directory's own (`namesMemberOf`): it is passed over for what it embeds.
+ * `seen` holds the types already asked, and takes the ones asked here.
  */
-function promotedFieldType(
+function nearestEmbedded<T>(
   ctx: LinkContext,
   className: string,
   classFile: string,
   name: string,
-  searching: Set<string>,
-): { type: string; file: string } | null | undefined {
-  const embedded = embeddedPropsOf(ctx, memberKey(classFile, className));
-  if (embedded.length === 0) return undefined;
-  const mark = memberKey(classFile, className);
-  if (searching.has(mark)) return undefined;
-  searching.add(mark);
-  try {
-    const language = (ctx.languageOf.get(classFile) ?? "") as Language;
-    const found = new Map<string, { type: string; file: string }>();
-    for (const prop of embedded) {
-      const embeds = embeddedTypeRef(ctx, prop.type, classFile);
-      if (!embeds) continue;
-      const { typeName, typeFile } = embeds;
-      const hit = fieldDeclaredType(ctx, { typeName, typeFile }, name, searching);
-      if (hit) found.set(`${hit.file}\0${hit.type}`, hit);
+  seen: Set<string>,
+  declared: (at: TypeRef, key: string) => T | null | undefined,
+  id: (hit: T) => string,
+): T | null | undefined {
+  const start = memberKey(classFile, className);
+  if (embeddedPropsOf(ctx, start).length === 0) return undefined;
+  const language = ctx.languageOf.get(classFile) ?? "";
+  const key = nameKey(language, name);
+  const holdsField = (mark: string): boolean => !!ctx.classAt.get(mark)?.properties.some((p) => nameKey(language, p.name) === key);
+  if (holdsField(start)) return null;
+  seen.add(start);
+  for (let level: TypeRef[] = [{ typeName: className, typeFile: classFile }]; level.length > 0; ) {
+    const found = new Map<string, T>();
+    const next: TypeRef[] = [];
+    let hidden = false;
+    for (const at of level) {
+      for (const prop of embeddedPropsOf(ctx, memberKey(at.typeFile, at.typeName))) {
+        // Written with its package (`billingtest.BaseSuite` beside this file's own `BaseSuite`): the package's type.
+        const embeds = embeddedTypeRef(ctx, prop.type, at.typeFile);
+        const mark = embeds && memberKey(embeds.typeFile, embeds.typeName);
+        if (!mark || seen.has(mark)) continue;
+        seen.add(mark);
+        const named = namesMemberOf(ctx, classFile, embeds.typeFile, name);
+        const hit = named ? declared(embeds, key) : undefined;
+        if (hit) found.set(id(hit), hit);
+        else if (hit === null || (named && holdsField(mark))) hidden = true;
+        else next.push(embeds);
+      }
     }
-    if (found.size === 0) return undefined;
-    return found.size === 1 ? [...found.values()][0]! : null;
-  } finally {
-    searching.delete(mark);
+    if (hidden || found.size > 1) return null;
+    if (found.size === 1) return [...found.values()][0]!;
+    level = next;
   }
+  return undefined;
 }
 
 /**
- * A method promoted from an EMBEDDED field (Go: a struct embedding `UserRepo`
- * answers `s.Find()` with the embedded value's `Find`) — properties carrying
- * the `embedded` decorator. One embedded path defining it → that method;
- * several → null (Go rejects the ambiguous selector); none → undefined.
+ * The declared type of a field the class gets from a struct it embeds (`nearestEmbedded`): null where the nearest level
+ * declares it as different types, undefined where no embedded type declares it.
+ */
+function promotedFieldType(ctx: LinkContext, className: string, classFile: string, name: string): { type: string; file: string } | null | undefined {
+  return nearestEmbedded(ctx, className, classFile, name, new Set(), (at) => fieldDeclaredType(ctx, at, name, false) ?? undefined, (hit) => `${hit.file}\0${hit.type}`);
+}
+
+/**
+ * A method promoted from an EMBEDDED field (Go: a struct embedding `UserRepo` answers `s.Find()` with the embedded value's
+ * `Find`): the one the nearest level defines (`nearestEmbedded`), an embedded interface with the methods of those it embeds.
+ * A type whose files define it more than once (`save_linux.go`, `save_windows.go`) has it and no one answer.
  */
 function promotedMethod(
   ctx: LinkContext,
@@ -26184,20 +26200,22 @@ function promotedMethod(
   method: string,
   seen: Set<string>,
 ): { file: string; symbol: string; line: number } | null | undefined {
-  const embedded = embeddedPropsOf(ctx, memberKey(classFile, className));
-  if (embedded.length === 0) return undefined;
-  const found: Array<{ file: string; symbol: string; line: number }> = [];
-  for (const prop of embedded) {
-    // Written with its package (`billingtest.BaseSuite` beside this file's own `BaseSuite`): the package's type.
-    const embeds = embeddedTypeRef(ctx, prop.type, classFile);
-    if (!embeds) continue;
-    const { typeName, typeFile } = embeds;
-    if (seen.has(memberKey(typeFile, typeName))) continue;
-    const hit = findMethodInClass(ctx, typeName, typeFile, method);
-    if (hit && !found.some((f) => f.file === hit.file && f.symbol === hit.symbol)) found.push(hit);
-  }
-  if (found.length === 0) return undefined;
-  return found.length === 1 ? found[0]! : null;
+  if (embeddedPropsOf(ctx, memberKey(classFile, className)).length === 0) return undefined;
+  if (definedBeside(ctx, className, classFile, method)) return null;
+  return nearestEmbedded(ctx, className, classFile, method, seen, ({ typeName, typeFile }) => {
+    const def = symbolIn(ctx, typeFile, `${typeName}.${method}`);
+    if (def) return { file: typeFile, symbol: def.name, line: def.line };
+    const beside = methodBesideClass(ctx, typeName, typeFile, method);
+    if (beside || definedBeside(ctx, typeName, typeFile, method)) return beside;
+    return embeddedInterfaceMethod(ctx, typeName, typeFile, method, seen);
+  }, (hit) => `${hit.file}\0${hit.symbol}`);
+}
+
+/** Whether another file of the class's directory defines `Class.method`, one or several of them. */
+function definedBeside(ctx: LinkContext, className: string, classFile: string, method: string): boolean {
+  const dir = classFile.slice(0, classFile.lastIndexOf("/") + 1);
+  const files = ctx.qualifiedDefs.get(nameKey(ctx.languageOf.get(classFile), `${className}.${method}`));
+  return !!files?.some((f) => f !== classFile && f.slice(0, f.lastIndexOf("/") + 1) === dir);
 }
 
 /**
@@ -26218,7 +26236,7 @@ function embeddedInterfaceMethod(
   for (const written of cls.embeds) {
     const typeName = bareSupertypeName(written);
     const typeFile = typeName ? writtenTypeFile(ctx, written, typeName, classFile) : null;
-    if (!typeName || !typeFile || seen.has(memberKey(typeFile, typeName))) continue;
+    if (!typeName || !typeFile || seen.has(memberKey(typeFile, typeName)) || !namesMemberOf(ctx, classFile, typeFile, method)) continue;
     // Each embedded interface is walked once per lookup: two interfaces embedding each other end here.
     const walked = new Set(seen);
     walked.add(memberKey(classFile, className));

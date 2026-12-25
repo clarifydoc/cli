@@ -2384,6 +2384,12 @@ export interface LanguagePluginManifest {
    */
   typePartsInDirectory?: boolean;
   /**
+   * Whether a member of this name belongs to the directory that declares it: a type of another directory cannot name it,
+   * and may declare the same name as another member (Go: a lower-case name is its package's own). Omitted where a member's
+   * name says nothing about who sees it.
+   */
+  directoryMemberName?: (name: string) => boolean;
+  /**
    * A type name a fact states is the type's whole name (an Elixir module, `File.Error`): core's member-effects lookup
    * matches it whole, never by its last segment.
    */
