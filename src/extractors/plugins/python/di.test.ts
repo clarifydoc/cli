@@ -231,6 +231,9 @@ def numpy(repo, a, b):
 describe("Python injection tokens", () => {
   it("names the dependency a parameter is injected by", () => {
     expect(injectionToken("Depends(get_repo)")).toBe("get_repo");
+    expect(injectionToken("Depends(équipe)")).toBe("équipe");
+    // Neither capital nor small: nothing says whether it is a class.
+    expect(injectionToken("Depends(クラブ)")).toBeNull();
     expect(injectionToken("fastapi.Depends(deps.get_repo, use_cache=False)")).toBe("get_repo");
     expect(injectionToken("Security(dependency=current_user, scopes=['a'])")).toBe("current_user");
     expect(injectionToken("Provide[Container.repo]")).toBe("Container.repo");

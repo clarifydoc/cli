@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { CallArgOrigin, DataSourceInfo } from "../../../types/analysis.js";
+import { isName } from "./identifiers.js";
 
 type Origin = CallArgOrigin["origin"];
 
@@ -244,7 +245,7 @@ function filterArg(a: Node, add: (field: string, value: Node, fieldParam?: numbe
     if (!key || !value) return;
     if (key.type === "string") {
       const text = stringText(key);
-      if (text && /^[A-Za-z_]\w*$/.test(text)) {
+      if (text && isName(text)) {
         const parts = text.split("__");
         while (parts.length > 1 && DJANGO_LOOKUPS.has(parts[parts.length - 1]!)) parts.pop();
         add(parts.join("."), value);
@@ -294,7 +295,7 @@ function filterArg(a: Node, add: (field: string, value: Node, fieldParam?: numbe
 function columnOf(n: Node): string | null {
   if (n.type !== "attribute") return null;
   const parts = n.text.split(".");
-  if (parts.length < 2 || !parts.every((p) => /^[A-Za-z_]\w*$/.test(p))) return null;
+  if (parts.length < 2 || !parts.every((p) => isName(p))) return null;
   const owner = parts.slice(0, -1);
   const isModel = owner.some((p) => /^[A-Z]/.test(p)) || (owner[0] === "self" && owner[1] === "model") || owner[owner.length - 1] === "c";
   return isModel ? parts[parts.length - 1]! : null;

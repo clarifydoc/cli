@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { RouteFact } from "../../../../types/analysis.js";
 import { DJ_INSTALLED_APPS, DJ_MIGRATION_MODULES, installedAppsOf } from "./test-setup.js";
+import { isName } from "../identifiers.js";
 /** A Python string literal's content: `r"^api/"`, `'x'`, `"""doc"""` → what is between the quotes. */
 function pyString(text: string): string {
   const m = /^[a-zA-Z]*("""|'''|"|')([\s\S]*)\1$/.exec(text);
@@ -469,9 +470,9 @@ function classFact(cls: Node, facts: RouteFact[]): void {
       data.serializerClass = right.text.split(".").pop()!;
     } else if (right.type === "call") {
       const callee = right.childForFieldName("function")?.text ?? "";
-      if (left && /^[A-Za-z_]\w*$/.test(left) && /(?:Field|Serializer)$/.test(callee)) fields.add(left);
-      if (left && /^[A-Za-z_]\w*$/.test(left) && /(?:^|\.)[A-Z]\w*Serializer$/.test(callee) && !/(?:^|\.)(?:SerializerMethodField|ListSerializer)$/.test(callee)) nested.add(callee.split(".").pop()!);
-      if (left && /^[A-Za-z_]\w*$/.test(left) && /(?:^|\.)SerializerMethodField$/.test(callee)) {
+      if (left && isName(left) && /(?:Field|Serializer)$/.test(callee)) fields.add(left);
+      if (left && isName(left) && /(?:^|\.)[A-Z]\w*Serializer$/.test(callee) && !/(?:^|\.)(?:SerializerMethodField|ListSerializer)$/.test(callee)) nested.add(callee.split(".").pop()!);
+      if (left && isName(left) && /(?:^|\.)SerializerMethodField$/.test(callee)) {
         const named = keyword(right, "method_name") ?? positional(right)[0];
         methodFields.push({ field: left, method: named?.type === "string" ? pyString(named.text) : `get_${left}` });
       }

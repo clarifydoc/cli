@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { BoundMember, ModuleNameSpan } from "../../../types/analysis.js";
 import { moduleNameSpans } from "../../shared/module-name-spans.js";
+import { isDottedName } from "./identifiers.js";
 
 /** The identifiers an assignment target binds: `x`, `a, b`, `(a, b)`, `[a, *rest]`; an attribute or subscript binds none. */
 function targetNames(node: Node | null): string[] {
@@ -104,7 +105,7 @@ export function boundMembersField(body: Node | null, declared: ReadonlyArray<{ n
     const a = s.type === "expression_statement" ? s.namedChild(0) : null;
     const left = a?.type === "assignment" ? a.childForFieldName("left") : null;
     const right = a?.childForFieldName("right")?.text;
-    if (left?.type === "identifier" && right && /^[A-Za-z_]\w*(?:\.\w+)*$/.test(right) && !/^(?:None|True|False)$/.test(right)) paths.set(left.text, right);
+    if (left?.type === "identifier" && right && isDottedName(right) && !/^(?:None|True|False)$/.test(right)) paths.set(left.text, right);
   }
   const times = new Map<string, number>();
   for (const name of names) times.set(name, (times.get(name) ?? 0) + 1);

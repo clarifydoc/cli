@@ -116,6 +116,23 @@ def build():
     expect(rows(files)).toEqual(["GET /api/clubs", "GET /v2/clubs"]);
   });
 
+  it("follows a function returning a class of a name outside ASCII", async () => {
+    const files = await analyze({
+      ...ROUTER,
+      "league/settings.py": `${SETTINGS}\ndef get_settings() -> LeagueSettings:\n    return LeagueSettings()\n`.replaceAll("LeagueSettings", "Équipe"),
+      "league/main.py": `
+from fastapi import FastAPI
+from league.api import router as api_router
+from league.settings import get_settings
+
+settings = get_settings()
+app = FastAPI()
+app.include_router(api_router, prefix=settings.api_prefix)
+`,
+    });
+    expect(rows(files)).toEqual(["GET /api/clubs"]);
+  });
+
   it("reads an instance imported from the module that builds it", async () => {
     const files = await analyze({
       ...ROUTER,

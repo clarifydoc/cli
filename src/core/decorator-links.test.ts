@@ -37,6 +37,13 @@ describe("decorator applications", () => {
     ]);
   });
 
+  it("link by the whole name, letters outside ASCII included", async () => {
+    const links = buildSymbolLinks(await analyzeAll({
+      "src/kick.ts": "export function Club() { return (t: Function) => {}; }\nexport function Clubé() { return (t: Function) => {}; }\n@Clubé()\nexport class Derby {}\n",
+    }, "typescript"));
+    expect(links.filter((l) => l.relation === "decorates").map((l) => [l.sourceSymbol, l.targetSymbol])).toEqual([["Derby", "Clubé"]]);
+  });
+
   it("are listed as facts grouped by the definition, with their arguments", async () => {
     const analyses = await analyzeAll(FILES, "typescript");
     const facts = [...factsOf({ symbolLinks: buildSymbolLinks(analyses) } as unknown as ProjectAnalysis).values()].filter((f) => f.kind === "decorator");

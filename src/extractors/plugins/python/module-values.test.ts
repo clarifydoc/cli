@@ -6,6 +6,15 @@ import { extractPythonNameAliases } from "./type-aliases.js";
 
 const parse = (src: string) => parseSource(src, "python" as never, "x.py");
 
+describe("Python module strings built from another name", () => {
+  it("keeps the name as a hole, and leaves the text out where nothing would fill it", async () => {
+    const tree = await parse(
+      ['CLUBS = f"{BASE}/clubs"', 'CARS = urls.BASE + "/cars"', 'BAYS = f"{équipe.BASE}/bays"', 'KITS = équipe.BASE + "/kits"', 'SEATS = f"{saisoné}/seats"', ""].join("\n"),
+    );
+    expect(extractPythonModuleValues(tree!)).toEqual({ CLUBS: "${BASE}/clubs", CARS: "${urls.BASE}/cars" });
+  });
+});
+
 describe("Python `global x`: a function's assignment binds the module variable", () => {
   it("a module string a function rebinds through `global` is no fixed value", async () => {
     const tree = await parse(

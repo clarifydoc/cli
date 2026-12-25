@@ -9,7 +9,7 @@ import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
  * definition), else a function or class of the same file. A dotted name (`app.route`) and a name that resolves to
  * nothing in the project make no link. Properties' decorators are not linked.
  */
-const NAME = /^@?\s*([A-Za-z_$][\w$]*)(?![\w$:.-])/;
+const NAME = /^@?\s*([\p{ID_Start}_$][\p{ID_Continue}$]*)(?![\p{ID_Continue}$:.-])/u;
 /** The longest decorator text a link carries (an argument can be a page long). */
 const MAX_TEXT = 200;
 const capped = (text: string): string => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text);

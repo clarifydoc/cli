@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { ClassInfo, FileAnalysis, Language, SymbolLink } from "../../../../types/analysis.js";
 import type { DispatchResolver } from "../../../dispatch/base.js";
+import { isName } from "../identifiers.js";
 
 /**
  * A Django management command runs by name, never by a call of its code:
@@ -18,7 +19,7 @@ import type { DispatchResolver } from "../../../dispatch/base.js";
  */
 
 const KEY_PREFIX = "django-command:";
-const COMMAND_FILE = /(?:^|\/)management\/commands\/([A-Za-z_]\w*)\.py$/;
+const COMMAND_FILE = /(?:^|\/)management\/commands\/([^/]+)\.py$/;
 /** What `call_command` runs on the command, in order: the parser's options, then the command itself. */
 const RUN_METHODS = ["add_arguments", "handle"] as const;
 
@@ -34,7 +35,7 @@ export function djangoCommandKey(node: Node, callName?: string): string | null {
   const first = node.childForFieldName("arguments")?.namedChildren.find((c) => c.type !== "comment");
   if (!first || first.type !== "string" || first.namedChildren.some((c) => c.type === "interpolation")) return null;
   const name = first.namedChildren.filter((c) => c.type === "string_content").map((c) => c.text).join("");
-  return /^[A-Za-z_]\w*$/.test(name) ? `${KEY_PREFIX}${name}` : null;
+  return isName(name) ? `${KEY_PREFIX}${name}` : null;
 }
 
 interface CommandDef {

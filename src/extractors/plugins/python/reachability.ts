@@ -7,6 +7,7 @@ import type {
   ReachabilityModel,
 } from "../../../types/language-plugin.js";
 import { normalize, dirOf, readText } from "../shared/reachability-kit.js";
+import { isName } from "./identifiers.js";
 
 /**
  * How Python finds modules — the model dead-code analysis walks.
@@ -77,7 +78,7 @@ async function loadPythonReachability(ctx: ReachabilityLoadContext): Promise<Rea
     }
     const path = join2(root, segs.join("/"));
     const found = [...moduleFiles(path)];
-    for (const s of specifiers) if (/^[A-Za-z_]\w*$/.test(s)) found.push(...moduleFiles(`${path}/${s}`));
+    for (const s of specifiers) if (isName(s)) found.push(...moduleFiles(`${path}/${s}`));
     // The top package lives here but the module does not (an attribute path
     // like "app.views.index", or a stale import): this root answers nothing.
     if (found.length === 0) return [];
@@ -95,7 +96,7 @@ async function loadPythonReachability(ctx: ReachabilityLoadContext): Promise<Rea
   /** An absolute dotted module from the first root that holds its top package. */
   const resolveAbsolute = (fromFile: string, dotted: string, specifiers: readonly string[]): string[] => {
     const segs = dotted.split(".");
-    if (!segs.every((s) => /^[A-Za-z_]\w*$/.test(s))) return [];
+    if (!segs.every((s) => isName(s))) return [];
     for (const root of candidateRoots(fromFile)) {
       const hit = loadChain(root, segs, specifiers);
       if (hit && hit.length > 0) return hit;
@@ -119,7 +120,7 @@ async function loadPythonReachability(ctx: ReachabilityLoadContext): Promise<Rea
     }
     const path = segs.length > 0 ? join2(base, segs.join("/")) : base;
     if (segs.length > 0) out.push(...moduleFiles(path));
-    for (const s of specifiers) if (/^[A-Za-z_]\w*$/.test(s)) out.push(...moduleFiles(join2(path, s)));
+    for (const s of specifiers) if (isName(s)) out.push(...moduleFiles(join2(path, s)));
     return [...new Set(out)];
   }
 

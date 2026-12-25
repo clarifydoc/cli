@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { ParamInfo } from "../../../types/analysis.js";
 import { EffectsCollector, typedNames, visitOwnScope, type Effects } from "../shared/member-effects-kit.js";
+import { isDottedName } from "./identifiers.js";
 
 /** A name a function binds itself: assignment targets, loop and `with`/`except … as` names, walrus, comprehension variables, lambda parameters, nested `def` names. */
 function boundNames(body: Node): Set<string> {
@@ -22,7 +23,7 @@ function thrownClass(n: Node | null | undefined, locals: () => ReadonlySet<strin
   const head = n?.type === "call" ? n.childForFieldName("function") : n;
   if (!head || (head.type !== "identifier" && head.type !== "attribute")) return null;
   const text = head.text.replace(/\s+/g, "");
-  if (!/^[A-Za-z_][\w.]*$/.test(text)) return null;
+  if (!isDottedName(text)) return null;
   const leaf = text.slice(text.lastIndexOf(".") + 1);
   if (!/^[A-Z]/.test(leaf) || (head.type === "identifier" && locals().has(text))) return null;
   return text;

@@ -13,6 +13,7 @@ import { DAPR_TOPIC_RE, daprRow } from "../shared/dapr-pubsub.js";
 import { HTTP_VERBS_LOWER } from "../../shared/http-verbs.js";
 import { ownValue } from "../../shared/own-value.js";
 import { codeText } from "../../shared/node-helpers.js";
+import { isDottedName } from "./identifiers.js";
 
 /**
  * Python data sources: SQLAlchemy/Django/Peewee/raw SQL, queues and MQTT.
@@ -283,8 +284,9 @@ export class PythonDataSourceExtractor extends DataSourceExtractor {
         }
         // boto3: `sqs.send_message(QueueUrl=…)`, `sqs.receive_message(QueueUrl=…)`, `sns.publish(TopicArn=…)`.
         if (this.boto3 && (leaf === "send_message" || leaf === "send_message_batch" || leaf === "receive_message" || (leaf === "publish" && /sns/i.test(fnName)))) {
-          const raw = pyArg(node, leaf === "publish" ? "TopicArn" : "QueueUrl", -1);
-          const target = raw ? queueName(raw) : null;
+          const keyword = leaf === "publish" ? "TopicArn" : "QueueUrl";
+          const raw = pyArg(node, keyword, -1);
+          const target = raw ? queueName(raw, pyArgNode(node, keyword, -1)?.type === "string") : null;
           if (target) {
             sources.push(this.ds({
               kind: leaf === "receive_message" ? "queue-consume" : "queue-publish",
@@ -737,7 +739,7 @@ function modelExpression(node: Node): { model?: string; attribute?: string; para
     const column = positional(node)[0];
     return column ? modelExpression(column) : null;
   }
-  if (!/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(node.text)) return null;
+  if (!isDottedName(node.text)) return null;
   const parts = node.text.split(".");
   if (parts.length <= 2 && /^[a-z_]/.test(parts[0]!)) {
     const listed = loopModels(parts[0]!, node);
@@ -1220,12 +1222,13 @@ function pyArgNode(call: Node, keyword: string, index: number): Node | null {
 
 /**
  * A queue or topic named by its URL, ARN or the variable holding it: the URL's
- * last segment, the ARN's, an `os.environ[…]` / `os.getenv(…)` name, or the identifier.
+ * last segment, the ARN's, an `os.environ[…]` / `os.getenv(…)` name, or the identifier. A name written as text
+ * (`"clubs.fifo"`) is whole.
  */
-function queueName(raw: string): string | null {
+function queueName(raw: string, literal: boolean): string | null {
   const env = /os\.(?:environ\[\s*['"]([^'"]+)['"]\s*\]|getenv\(\s*['"]([^'"]+)['"]|environ\.get\(\s*['"]([^'"]+)['"])/.exec(raw);
   if (env) return env[1] ?? env[2] ?? env[3]!;
-  if (/^[A-Za-z_][\w.]*$/.test(raw)) return raw.split(".").pop()!;
+  if (!literal && isDottedName(raw)) return raw.split(".").pop()!;
   const last = raw.split(/[/:]/).filter(Boolean).pop();
   return last && /^[\w.-]+$/.test(last) ? last : null;
 }
@@ -1654,7 +1657,7 @@ export function pyStringValue(node: Node, at: Node, depth = 0): string | null {
     return selfAttributeValue(node.text.slice(node.text.indexOf(".") + 1), at, depth);
   }
   // `Paths.MATCHES`, `urls.BASE`: a value another module (or a class) defines.
-  if (node.type === "attribute" && /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/.test(node.text)) {
+  if (node.type === "attribute" && isDottedName(node.text)) {
     return moduleBound(node.text, at) ? `\${${node.text}}` : null;
   }
   return null;

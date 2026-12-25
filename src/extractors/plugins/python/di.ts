@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { DiBinding, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
 import { callChainText } from "../../shared/call-graph.js";
 import { splitPyTypeArgs } from "./request-schema.js";
+import { isDottedName } from "./identifiers.js";
 
 /**
  * Dependency injection as Python code spells it — the facts the symbol linker
@@ -67,14 +68,17 @@ export function lastSegment(text: string): string {
   return text.slice(text.lastIndexOf(".") + 1);
 }
 
-/** A (possibly module-qualified) class name: the last segment is capitalised. */
+/**
+ * A (possibly module-qualified) class name: the last segment is capitalised. ASCII only, unlike {@link isDottedName}: the
+ * linker compares type names of ASCII letters, and a type it cannot read would turn a certain injection into an ambiguous one.
+ */
 export function isClassName(text: string): boolean {
   return /^(?:[A-Za-z_]\w*\.)*[A-Z]\w*$/.test(text);
 }
 
-/** A (possibly module-qualified) function name: the last segment is not capitalised. */
+/** A (possibly module-qualified) function name: the last segment starts with a small letter (a script without them says neither). */
 function isFunctionName(text: string): boolean {
-  return /^(?:[A-Za-z_]\w*\.)*[a-z_]\w*$/.test(text);
+  return isDottedName(text) && /^[\p{Ll}_]/u.test(lastSegment(text));
 }
 
 export function collapse(text: string): string {
@@ -175,7 +179,7 @@ function stringValue(node: Node): string | null {
  */
 export function injectionToken(text: string): string | null {
   const t = collapse(text);
-  const dep = /^(?:[\w.]+\.)?(?:Depends|Security)\s*\(\s*(?:dependency\s*=\s*)?([A-Za-z_][\w.]*)\s*[,)]/.exec(t);
+  const dep = /^(?:[\w.]+\.)?(?:Depends|Security)\s*\(\s*(?:dependency\s*=\s*)?([^\s,()]+)\s*[,)]/.exec(t);
   if (dep) return isFunctionName(dep[1]!) ? lastSegment(dep[1]!) : null;
   // `Closing[Provide[...]]` closes a resource after the call; the marker inside is the token.
   const provide = /^(?:(?:[\w.]+\.)?Closing\s*\[\s*)?(?:[\w.]+\.)?Provide\s*\[\s*(?:(['"])([^'"]+)\1|([A-Za-z_][\w.]*))\s*\]/.exec(t);
@@ -262,7 +266,7 @@ export function typeVarBounds(root: Node, sourceText: string): Map<string, strin
       if (arg.type !== "keyword_argument" || arg.childForFieldName("name")?.text !== "bound") continue;
       const value = arg.childForFieldName("value");
       const text = value?.type === "string" ? value.text.replace(/^[rRbBuUfF]*["']+|(?<!["'])["']+$/g, "") : value?.text;
-      if (text && /^[A-Za-z_][\w.]*$/.test(text.trim())) out.set(name.text, text.trim());
+      if (text && isDottedName(text.trim())) out.set(name.text, text.trim());
     }
   }
   return out;

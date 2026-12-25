@@ -1,6 +1,7 @@
 import type { FileAnalysis, FunctionInfo, Language, SymbolLink } from "../../../types/analysis.js";
 import type { DispatchResolver } from "../../dispatch/base.js";
 import { FIXTURE_DECORATOR } from "./functions-classes.js";
+import { isName } from "./identifiers.js";
 
 /**
  * pytest fixtures: a test names a fixture as a parameter and pytest passes in
@@ -96,7 +97,7 @@ function yieldedType(written: string): string | null {
   const gen = /^(?:typing\.|collections\.abc\.)?(?:Iterator|Generator|AsyncIterator|AsyncGenerator|Iterable)\[([^,\]]+)/.exec(t);
   const inner = (gen ? gen[1]! : t).replace(/^["']|["']$/g, "");
   const leaf = inner.split(".").pop()!;
-  return /^[A-Za-z_]\w*$/.test(leaf) ? leaf : null;
+  return isName(leaf) ? leaf : null;
 }
 
 /** `member` on the one project class named `typeName`, or the nearest base along its first-base chain that defines it. */

@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import { stripQuotes } from "../../shared/node-helpers.js";
 import type { GuardAttr } from "../../shared/route-metadata.js";
 import { collapse } from "./di.js";
+import { PY_NAME } from "./identifiers.js";
 
 // How the Python route readers read a call's arguments and a decorator: shared by `routes.ts` and `flask-wiring.ts`.
 
@@ -154,10 +155,12 @@ export function guardFromCallable(callee: Node | null): GuardAttr | null {
   return null;
 }
 
+const CONVERTER = new RegExp(String.raw`<([\w.]+)(?:\([^)]*\))?:(${PY_NAME})>`, "gu");
+
 /** Flask converters: `/x/<int:id>` → id: int. */
 export function pathConverterTypes(path: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const m of path.matchAll(/<([\w.]+)(?:\([^)]*\))?:([A-Za-z_]\w*)>/g)) out.set(m[2]!, m[1]!);
+  for (const m of path.matchAll(CONVERTER)) out.set(m[2]!, m[1]!);
   return out;
 }
 

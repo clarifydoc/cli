@@ -3,6 +3,7 @@ import { ImportExportExtractor } from "../../imports-exports/base.js";
 import type { ImportInfo, ExportInfo, Language } from "../../imports-exports/base.js";
 import { spawnImports } from "../shared/process-spawns.js";
 import { catchesImportError, pythonLoadTimeNames } from "./load-time.js";
+import { isDottedName } from "./identifiers.js";
 
 /**
  * Statements that hold other statements. An import is a statement, so it can
@@ -341,7 +342,7 @@ function moduleShimOf(root: Node, filePath: string | undefined): { source: strin
       source = imports.get(right.text);
     } else if (right.type === "call" && /^(?:importlib\.)?import_module$/.test(right.childForFieldName("function")?.text ?? "")) {
       const arg = right.childForFieldName("arguments")?.namedChildren[0];
-      if (arg?.type === "string" && /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(arg.text.slice(1, -1))) source = arg.text.slice(1, -1);
+      if (arg?.type === "string" && isDottedName(arg.text.slice(1, -1))) source = arg.text.slice(1, -1);
     }
     if (source) return { source, line: stmt.startPosition.row + 1 };
   }

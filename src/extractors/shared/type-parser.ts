@@ -577,7 +577,7 @@ function bracketsBalanced(s: string): boolean {
   return depth === 0;
 }
 
-const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const IDENT_RE = /^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u;
 
 function isIdentifier(s: string): boolean {
   return IDENT_RE.test(s);
@@ -588,8 +588,8 @@ function lastIdent(s: string): string {
   const cleaned = s.trim();
   const lastDot = cleaned.lastIndexOf(".");
   const last = lastDot >= 0 ? cleaned.slice(lastDot + 1) : cleaned;
-  // Also strip any trailing whitespace + remaining decorators we missed.
-  return last.replace(/[^A-Za-z0-9_$].*$/, "").trim();
+  // Also strip any trailing whitespace + remaining decorators we missed; never inside a name (`Clubé` is not `Club`).
+  return last.replace(/[^\p{ID_Continue}$].*$/u, "").trim();
 }
 
 function dedup(refs: ParsedTypeRef[]): ParsedTypeRef[] {

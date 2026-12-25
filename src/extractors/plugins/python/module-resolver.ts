@@ -1,6 +1,7 @@
 import type { ImportResolveContext } from "../../../types/language-plugin.js";
 import { relativeModulePath } from "../shared/path-utils.js";
 import { pythonStandardImport } from "./standard-library.js";
+import { isDottedName, isModuleText } from "./identifiers.js";
 
 /**
  * Resolve a dotted Python module (`app.api.routes`) to a file in the project.
@@ -23,7 +24,7 @@ export function resolvePythonModule(
   hasFile: (path: string) => boolean,
   specifier: string | undefined,
 ): string | null {
-  if (!/^[A-Za-z_][\w.]*$/.test(src)) return null;
+  if (!isModuleText(src)) return null;
   const modulePath = src.replace(/\./g, "/");
   const dir = importingFile.includes("/") ? importingFile.slice(0, importingFile.lastIndexOf("/")) : "";
 
@@ -109,7 +110,7 @@ const filesByName = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
  * too much —, and never a choice between two.
  */
 function underAnotherRoot(importingFile: string, source: string, specifier: string | undefined, files: ReadonlySet<string>): string | null {
-  if (!/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/.test(source)) return null;
+  if (!source.includes(".") || !isDottedName(source)) return null;
   let byName = filesByName.get(files);
   if (!byName) {
     byName = new Map();

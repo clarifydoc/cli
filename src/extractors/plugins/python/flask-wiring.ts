@@ -3,6 +3,7 @@ import type { RouteParamInfo } from "../../../types/analysis.js";
 import type { GuardAttr } from "../../shared/route-metadata.js";
 import { stripQuotes } from "../../shared/node-helpers.js";
 import { collapse } from "./di.js";
+import { isDottedName } from "./identifiers.js";
 import { scanRequestAccess } from "./request-access.js";
 import {
   collectModuleStrings, firstPositionalArg, guardFromCallable, guardFromDecorator, keywordArg,
@@ -14,7 +15,7 @@ import {
  * other, and the classes it serves at a path. `flask-class-views.ts` joins the files.
  */
 export const FLASK_WIRING = "py:flask-wiring";
-export const FLASK_WIRING_GATE = /\bflask|\b(?:add_resource|add_namespace|add_url_rule|register_blueprint)\s*\(|@[\w.]+\.(?:route|api_route|resource)\s*\(/i;
+export const FLASK_WIRING_GATE = /\bflask|\b(?:add_resource|add_namespace|add_url_rule|register_blueprint)\s*\(|@[^\s@()]+\.(?:route|api_route|resource)\s*\(/i;
 
 /** `@clubs.route(…)`, `@clubs.get(…)`: the decorators that serve a function on a blueprint. */
 const FUNCTION_ROUTE = /^(?:route|get|post|put|patch|delete|head|options|websocket)$/;
@@ -185,7 +186,7 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
     if (n?.type !== "identifier" && n?.type !== "attribute") return null;
     const name = collapse(n.text);
     const head = name.split(".")[0]!;
-    if (!/^[A-Za-z_][\w.]*$/.test(name)) return null;
+    if (!isDottedName(name)) return null;
     // `self.api` is the object's, whichever method builds it.
     for (let i = scopes.length - 1; i >= 0 && head !== "self"; i--) {
       const s = scopes[i]!;
@@ -314,10 +315,10 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
     else if (n.type === "assignment") {
       const left = n.childForFieldName("left");
       const right = n.childForFieldName("right");
-      if (left?.type === "identifier" && right) assigned.add(scopedKey(nameOf(left)!));
+      const target = nameOf(left);
+      if (target && left?.type === "identifier" && right) assigned.add(scopedKey(target));
       if (left && right?.type === "call") {
         object(left, right);
-        const target = nameOf(left);
         if (target) {
           if (asViewClass(right)) viewLocals.set(scopedKey(target), right);
           else viewLocals.delete(scopedKey(target));
@@ -337,8 +338,8 @@ export function collectFlaskWiring(root: Node): { wiring: FlaskWiring; views: Ma
 function registeredView(args: Node, locals: ReadonlyMap<string, Node>, nameOf: (n: Node | null) => FlaskName | null): ReturnType<typeof asViewClass> {
   const view = keywordArg(args, "view_func") ?? positionalArgs(args)[2] ?? null;
   if (view?.type !== "identifier") return asViewClass(view);
-  const local = nameOf(view)!;
-  return asViewClass(locals.get(scopedKey(local)) ?? null);
+  const local = nameOf(view);
+  return asViewClass((local && locals.get(scopedKey(local))) ?? null);
 }
 
 /** What a class with verb methods states about them; null when it adds nothing to its method list. */

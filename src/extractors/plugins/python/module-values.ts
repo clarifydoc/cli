@@ -64,6 +64,12 @@ export function pythonStringTemplate(n: Node): string | null {
   return stringExpr(n, "", 0);
 }
 
+/**
+ * The names the project pass fills in a text: ASCII ones only. Any other would stay a hole, and an address whose base is
+ * a hole joins the route of its tail (`f"{équipe.BASE}/clubs"` → `/clubs`), so such a text is left out.
+ */
+const FILLED_NAME = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
+
 /** A string expression's text: literals as written, names as `${…}` holes; null for anything else. */
 function stringExpr(n: Node, classPrefix: string, depth: number): string | null {
   if (depth > 8) return null;
@@ -76,7 +82,7 @@ function stringExpr(n: Node, classPrefix: string, depth: number): string | null 
         let ok = true;
         const text = m[3]!.replace(/\{\{|\}\}|\{([^{}]*)\}/g, (whole, inner: string | undefined) => {
           if (inner === undefined) return whole[0]!;
-          if (!/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(inner.trim())) ok = false;
+          if (!FILLED_NAME.test(inner.trim())) ok = false;
           return `\${${inner.trim()}}`;
         });
         return ok ? text : null;
@@ -93,7 +99,7 @@ function stringExpr(n: Node, classPrefix: string, depth: number): string | null 
       // Inside a class body a bare name is another attribute of the class.
       return `\${${classPrefix && !/^[A-Z][A-Z0-9_]*$/.test(n.text) ? "" : classPrefix}${n.text}}`;
     case "attribute":
-      return /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/.test(n.text) ? `\${${n.text}}` : null;
+      return FILLED_NAME.test(n.text) ? `\${${n.text}}` : null;
     case "binary_operator": {
       if (n.childForFieldName("operator")?.text !== "+") return null;
       const l = n.childForFieldName("left");

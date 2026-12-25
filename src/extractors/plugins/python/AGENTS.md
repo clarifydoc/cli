@@ -17,6 +17,7 @@ Reads `.py` and Jupyter `.ipynb` files with tree-sitter (a flat-tree language, s
 - `save` is a write on an instance or an ORM receiver, not on a module bound by a plain `import x` (`savesThroughLibraryModule`, [data-sources.ts](data-sources.ts)).
 - Fact maps (`fieldValues`, `moduleValues`) are read by own property only (`ownValue`).
 - An import's load-safety is stated on the `ImportInfo`: `loadSafe` for one inside `try … except ImportError` (or `ModuleNotFoundError`) or inside a function — such an import cannot fail the importer's load — and `lateReads` for a plain `import m` whose name the module reads only inside function bodies ([load-time.ts](load-time.ts)). A top-level `from m import x` is neither: it needs `x` to exist when it runs, so a cycle through it stays a cycle that can fail.
+- Whether a text is a name or a dotted path is asked of `isName` / `isDottedName` ([identifiers.ts](identifiers.ts)), which take letters of any script as the grammar does, never of `\w`; names are compared as written. Two places stay ASCII because the core that reads their facts does: a class name (`isClassName` in [di.ts](di.ts)) and a name inside an address (`FILLED_NAME` in [module-values.ts](module-values.ts)). An `identifier` node can be empty: the parser puts one in where a broken file lacks a name.
 - Plugins keep no module state; a client base's overriding variables are `ConfigEntry.envNames` (`meta.serviceConfig`).
 
 ## Files

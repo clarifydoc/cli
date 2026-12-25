@@ -6,6 +6,7 @@ import { alembicSchemaOf } from "./alembic-schema.js";
 import { fkRelation, replaySchema } from "../shared/schema-replay.js";
 import { PythonClassIndex } from "./django/drf.js";
 import type { ClassInfo, EntityRelation, FileAnalysis, FunctionInfo, Language, PropertyInfo } from "../../../types/analysis.js";
+import { isName } from "./identifiers.js";
 
 /**
  * Extracts ORM entities + relations from Python source for the major
@@ -876,7 +877,7 @@ export class PythonEntityExtractor extends EntityExtractor {
     if (!name || name === "self" || name === "this") return null;
     // Reject scalar / python builtin types — these aren't entity references.
     if (this.isScalarType(name)) return null;
-    if (!/^[A-Za-z_]\w*$/.test(name)) return null;
+    if (!isName(name)) return null;
     return name;
   }
 
@@ -957,7 +958,7 @@ export class PythonEntityExtractor extends EntityExtractor {
     if (!t) return null;
     // Drop schema prefix if present ("public.user" → "user").
     t = t.split(".").pop() ?? t;
-    if (!/^[A-Za-z_]\w*$/.test(t)) return null;
+    if (!isName(t)) return null;
     // Loose singularize.
     if (/ies$/.test(t)) t = t.replace(/ies$/, "y");
     else if (/sses$/.test(t)) t = t.replace(/es$/, "");

@@ -334,6 +334,20 @@ ${body}
   return new JavaKotlinDataSourceExtractor().extract(tree, src);
 }
 
+describe("Python boto3 queue names", () => {
+  it("keeps a queue written as text whole, and names one a member holds by that member", async () => {
+    const sources = await pySourcesOf(`    import boto3
+    sqs = boto3.client("sqs")
+    sqs.send_message(QueueUrl="clubs.fifo", MessageBody=msg)
+    sqs.send_message(QueueUrl="clubs.2026", MessageBody=msg)
+    sqs.send_message(QueueUrl="https://sqs.example/1/cars.fifo", MessageBody=msg)
+    sqs.send_message(QueueUrl=settings.club_queue, MessageBody=msg)
+    sqs.receive_message(QueueUrl="players.fifo")`);
+    expect(publishes(sources).map((s) => s.target)).toEqual(["clubs.fifo", "clubs.2026", "cars.fifo", "club_queue"]);
+    expect(consumes(sources).map((s) => s.target)).toEqual(["players.fifo"]);
+  });
+});
+
 describe("Java Spring AMQP / Kafka extraction", () => {
   it("captures rabbitTemplate.convertAndSend with a literal exchange", async () => {
     const s = await javaSourcesOf(`    rabbitTemplate.convertAndSend("cars-exchange", "car.created", payload);`);

@@ -3,6 +3,7 @@ import type { ClassRef, ProjectContext } from "../../../types/project.js";
 import type { RouteResolver } from "../../route-resolvers/base.js";
 import { joinRoutePath } from "../../shared/route-paths.js";
 import { ownValue } from "../../shared/own-value.js";
+import { isDottedName } from "./identifiers.js";
 
 /** `include_router(api, prefix=settings.api_prefix)`: the holder and the attribute the prefix reads. */
 const SETTINGS_PREFIX = /^mount:([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/;
@@ -33,7 +34,7 @@ function settingsClass(file: FileAnalysis, local: { type: string; from?: string 
     fn = (owner?.functions ?? []).filter((f) => f.name === name);
   }
   const ret = fn.length === 1 ? fn[0]!.returnType : null;
-  if (!owner || !ret || !/^[A-Za-z_][\w.]*$/.test(ret)) return null;
+  if (!owner || !ret || !isDottedName(ret)) return null;
   return ctx.classes.resolve(owner.filePath, ret);
 }
 

@@ -47,6 +47,13 @@ describe("Python reachability model", () => {
     "app/db/__init__.py", "app/db/session.py", "app/core/config.py",
   ];
 
+  it("loads modules of names outside ASCII, imported by path and from their package", async () => {
+    const m = await model(["league/__init__.py", "league/équipe/__init__.py", "league/équipe/journée.py", "league/run.py"]);
+    const loaded = ["league/__init__.py", "league/équipe/__init__.py", "league/équipe/journée.py"];
+    expect(m.resolve("league/run.py", "league.équipe", ["journée"])).toEqual(loaded);
+    expect(m.resolve("league/run.py", ".équipe", ["journée"])).toEqual(loaded.slice(1));
+  });
+
   it("runs every package __init__ on the way to an absolute import", async () => {
     const m = await model(files);
     expect(m.resolve("app/main.py", "app.db.session", ["SessionLocal"])).toEqual([

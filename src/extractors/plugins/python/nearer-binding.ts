@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { NearerReceiver } from "../../../types/language-plugin.js";
 import { KEEPS_ELEMENTS, attributeChainText, boundNames, castType, collapse, constructedType, enclosingFunction, initializerCall, isClassName, withAliases } from "./di.js";
+import { isName } from "./identifiers.js";
 
 /**
  * The binding a call's receiver name is read from where the function's own parameter of that name is no longer it:
@@ -378,5 +379,5 @@ function nearerBinding(site: Node, name: string): NearerReceiver | null {
 /** The hook `CallExtractionHooks.nearerReceiver`. */
 export function nearerReceiver(site: Node, name: string): NearerReceiver | null {
   const head = name.slice(0, name.indexOf("."));
-  return /^[A-Za-z_]\w*$/.test(head) ? nearerBinding(site, head) : null;
+  return isName(head) ? nearerBinding(site, head) : null;
 }

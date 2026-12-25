@@ -6,6 +6,10 @@ import { pythonArgOriginsOf } from "./arg-origins.js";
 import { lambdaParameterNames, nearerReceiver } from "./nearer-binding.js";
 import { djangoCommandKey } from "./django/commands.js";
 import { drfSerializerKey } from "./django/drf.js";
+import { isDottedName, isName, PY_NAME } from "./identifiers.js";
+
+/** `super(Club, self)`: the class the lookup starts above. */
+const SUPER_FROM = new RegExp(String.raw`^super\(\s*(${PY_NAME})\s*,`, "u");
 
 export const pythonCallHooks: CallExtractionHooks = {
   callNodeTypes: new Set(["call"]),
@@ -34,7 +38,7 @@ export const pythonCallHooks: CallExtractionHooks = {
   // `for club in load(): club.save()` inside `def run(club: Car)`: the loop's club, never the parameter's type.
   nearerReceiver,
   // `super(Club, self).save()` looks `save` up from the bases of `Club`.
-  superStartClass: (head) => /^super\(\s*([A-Za-z_]\w*)\s*,/.exec(head)?.[1] ?? null,
+  superStartClass: (head) => SUPER_FROM.exec(head)?.[1] ?? null,
   // `ys = list(map(lambda x: referee(), xs))` at module level: the lambda runs as the module loads.
   runsAtTopLevel: lambdaHandedToCall,
   // Module code runs top to bottom: `referee()` on line 3 and again on line 9 are two `<setup>` rows.
@@ -127,7 +131,7 @@ export const pythonCallHooks: CallExtractionHooks = {
 export function memberNamedByGetattr(callee: Node | null): string | null {
   if (callee?.type !== "call" || callee.childForFieldName("function")?.text !== "getattr") return null;
   const [object, name] = (callee.childForFieldName("arguments")?.namedChildren ?? []).filter((a) => a.type !== "comment");
-  if (!object || name?.type !== "string" || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(object.text)) return null;
+  if (!object || name?.type !== "string" || !isDottedName(object.text)) return null;
   const member = /^(['"])([A-Za-z_]\w*)\1$/.exec(name.text)?.[2];
   return member ? `${object.text}.${member}` : null;
 }
@@ -160,7 +164,7 @@ function pythonClassArgs(node: Node): string[] | null {
     positional.push(a.text);
   }
   const handsClass = positional.some((t) => /^(?:[a-z_]\w*\.)*[A-Z]\w*$/.test(t));
-  return (base ? positional.some((t) => /^[A-Za-z_]\w*$/.test(t)) : handsClass) ? positional : null;
+  return (base ? positional.some((t) => isName(t)) : handsClass) ? positional : null;
 }
 
 /**

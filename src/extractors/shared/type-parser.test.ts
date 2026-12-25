@@ -11,6 +11,12 @@ describe("the types a declaration names", () => {
     expect(names("::std::collections::HashMap<::std::string::String, Player>", "rust")).toContain("Player");
   });
 
+  it("reads a name of any script whole, never its ASCII part", () => {
+    expect(names("Clubé", "python")).toEqual(["Clubé"]);
+    expect(names("list[league.Clubé]", "python")).toContain("Clubé");
+    expect(names("Clubé?", "csharp")).toEqual(["Clubé"]);
+  });
+
   describe("in a tuple", () => {
     beforeAll(() => ensureLanguagesLoaded(["swift", "csharp"]));
 

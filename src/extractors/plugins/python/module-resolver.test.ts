@@ -55,4 +55,16 @@ describe("resolvePythonImport — a module under another source root", () => {
     const twins = ctx(["api/league/models.py", "worker/league/models.py", "web/e2e/seed.py"]);
     expect(resolvePythonImport("web/e2e/seed.py", "league.models", "Club", twins)).toBeNull();
   });
+
+  it("follows a package whose name starts with a digit, which only a text can name", () => {
+    const project = ctx(["league/2fa/urls.py", "league/twofa/urls.py", "project/urls.py"]);
+    expect(resolvePythonImport("project/urls.py", "league.2fa.urls", undefined, project)).toBe("league/2fa/urls.py");
+  });
+
+  it("finds a file of a name outside ASCII beside the importer and under another root", () => {
+    const roots = ctx(["src/league/équipe.py", "src/journée/__init__.py", "src/journée/table.py", "web/e2e/seed.py"]);
+    expect(resolvePythonImport("src/league/run.py", "équipe", "Club", roots)).toBe("src/league/équipe.py");
+    expect(resolvePythonImport("src/league/run.py", "journée", "table", roots)).toBe("src/journée/table.py");
+    expect(resolvePythonImport("web/e2e/seed.py", "league.équipe", "Club", roots)).toBe("src/league/équipe.py");
+  });
 });
