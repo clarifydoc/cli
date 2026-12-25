@@ -1,6 +1,7 @@
 import type { ClassInfo, FunctionInfo, ImportInfo, ParamInfo, PropertyInfo, RouteInfo } from "../../../types/analysis.js";
 import type { CallPattern, RegexLangSpec } from "../shared/regex-base.js";
 import { extractCallsFromBody, extractClassesWithSpec, extractImportsWithSpec, splitBracketedArgs } from "../shared/regex-base.js";
+import { splitTopLevel } from "../../shared/split-top-level.js";
 import { closeOf, window } from "../shared/code-lines.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { escapeRegex } from "../shared/path-utils.js";
@@ -56,9 +57,6 @@ const SCALA_RENAME = /\s*=>\s*|\s+as\s+/;
 /** `league.model.Club as Team` (Scala 3, no braces) → `Club`, `Team`. */
 const SCALA_RENAMED_IMPORT = /(?:^|\.)(\w+)\s+as\s+(\w+)\s*$/;
 
-/** What an import line spells, without a comment behind it. */
-const importPath = (text: string): string => text.replace(/\/\/.*$/, "").trim();
-
 /** The most lines one import's braces are read over. */
 const IMPORT_LINES = 200;
 
@@ -66,17 +64,7 @@ const IMPORT_LINES = 200;
 const plainPath = (line: string): string => line.replace(/\/\*.*?\*\/|\/\/.*$/g, "").replace(/`/g, "");
 
 /** An import's text split at the commas outside its braces: `a.Mechanic, a.{Club, Match}` is two imports. */
-function importClauses(text: string): string[] {
-  const out = [""];
-  let depth = 0;
-  for (const ch of text) {
-    if (ch === "{") depth++;
-    else if (ch === "}") depth--;
-    if (ch === "," && depth === 0) out.push("");
-    else out[out.length - 1] += ch;
-  }
-  return out.map((c) => c.trim()).filter(Boolean);
-}
+const importClauses = (text: string): string[] => splitTopLevel(text, { brackets: "{}", quotes: "", trim: true, dropBlank: true });
 
 /** The file's imports: braces open at a line's end are read to where they close, and each clause of a line is an import. */
 function extractScalaImports(lines: readonly string[]): ImportInfo[] {
@@ -104,17 +92,16 @@ function extractScalaImports(lines: readonly string[]): ImportInfo[] {
  * is hidden, a `_` among the selectors brings every member in). Core finds out whether the module is a type the project declares.
  */
 function scalaImportScope(text: string): ImportInfo["inScope"] | undefined {
-  const t = importPath(text);
-  const braces = /^(.+?)\.\{(.*)\}$/.exec(t);
+  const braces = /^(.+?)\.\{(.*)\}$/.exec(text);
   if (braces) {
     const selectors = braces[2]!.split(",").map((s) => s.trim().split(SCALA_RENAME).map((p) => p.trim()));
     if (selectors.some(([from]) => from === "_" || from === "*" || from === "given")) return { module: braces[1]! };
     const names = selectors.filter(([from, to]) => to !== "_" && /^[a-z]\w*$/.test(from ?? "")).map(([from]) => from!);
     return names.length > 0 ? { module: braces[1]!, names } : undefined;
   }
-  const wildcard = /^(.+)\.(?:_|\*)$/.exec(t);
+  const wildcard = /^(.+)\.(?:_|\*)$/.exec(text);
   if (wildcard) return { module: wildcard[1]! };
-  const single = /^(.+)\.([a-z]\w*)(?:\s+as\s+\w+)?$/.exec(t.replace(/\s*=>\s*\w+$/, ""));
+  const single = /^(.+)\.([a-z]\w*)(?:\s+as\s+\w+)?$/.exec(text.replace(/\s*=>\s*\w+$/, ""));
   return single ? { module: single[1]!, names: [single[2]!] } : undefined;
 }
 
@@ -915,14 +902,14 @@ export const scalaSpec: RegexLangSpec = {
     {
       pattern: /^\s*import\s+(.+)/,
       // A wildcard (`._`, Scala 3's `.*`) is no part of the path.
-      getSource: (m) => importPath(m[1]).replace(/\.\{.*/, "").replace(/\.[_*]$/, "").replace(/\s+as\s+\w+\s*$/, ""),
+      getSource: (m) => m[1].replace(/\.\{.*/, "").replace(/\.[_*]$/, "").replace(/\s+as\s+\w+\s*$/, ""),
       getSpecifiers: (m) => {
         const braces = m[1].match(/\{([^}]+)\}/);
         // A `_`, `*` or `given` among the selectors is no name: `isGlob` states it.
         if (braces) return braces[1].split(",").map((s) => s.trim()).filter((s) => !/^(?:_|\*|given)$/.test(s)).map((s) => s.split(SCALA_RENAME).pop()!.trim());
         const renamed = SCALA_RENAMED_IMPORT.exec(m[1]);
         if (renamed) return [renamed[2]!];
-        const parts = importPath(m[1]).replace(/[_*]$/, "").split(".");
+        const parts = m[1].replace(/[_*]$/, "").split(".");
         return [parts[parts.length - 1]].filter((s) => s && s !== "_");
       },
       getInScope: (m) => scalaImportScope(m[1]),

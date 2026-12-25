@@ -1926,6 +1926,8 @@ export interface LanguagePluginManifest {
    * packages cannot say (no manifest declares a name), and core falls back to
    * matching the import's trailing segments against directory names.
    * `packages` are this repository's packages of the language's ecosystems;
+   * where several of them carry the import's name equally well, the first
+   * listed is taken (core tells such a tie by asking with the list reversed).
    * `hasDirectory` says whether an analyzed file lies directly in a directory.
    * Leaf code.
    */

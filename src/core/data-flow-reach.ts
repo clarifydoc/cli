@@ -13,7 +13,7 @@ import type { EntryPointInfo,
   SymbolReachSummary,
 } from "../types/analysis.js";
 import { buildSymbolAdjacency, edgeKey, fileOf, keyOf, nodeKey, stateNode, strongerFirst, usageGate } from "./symbol-graph.js";
-import { besides, declaredName, type DeclarationNodes } from "./declaration-nodes.js";
+import { besides, declaredName, ONE_EACH, type DeclarationNodes } from "./declaration-nodes.js";
 import { handedCalls } from "./handed-calls.js";
 import { byName, innermostAt, routeHandlerKey, routeOwnLinks, spansOf, uniqueSymbolByLeaf, type SymbolSpan, type RouteOwnLinks } from "./api-route-symbol-links.js";
 import { byOrdinal } from "./ordinal.js";
@@ -292,11 +292,11 @@ export interface ReachWitness {
  * is checkable only when the 4 are named.
  */
 export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach: SymbolReachSummary[]; witness: ReachWitness } {
-  const { declarations } = input;
-  const links = declarations ? declarations.split(input.symbolLinks, "AMBIGUOUS") : input.symbolLinks;
-  const nodesAt = (file: string, symbol: string, line?: number): readonly string[] => declarations?.at(file, symbol, line) ?? [symbol];
+  const { declarations = ONE_EACH } = input;
+  const links = declarations.split(input.symbolLinks, "AMBIGUOUS");
+  const nodesAt = (file: string, symbol: string, line?: number): readonly string[] => declarations.at(file, symbol, line);
   const { reverse, confidence: edgeConfidence, callLine } = buildSymbolAdjacency(links);
-  const beside = declarations ? besides(reverse) : new Map<string, string[]>();
+  const beside = besides(reverse);
   // A walk back through a child's emit returns only to the usages that bind it (`UsageGate`): its nodes are
   // (symbol, state) pairs, `stateNode`, and a symbol is reached at the first of them.
   const gate = usageGate(links);
@@ -479,10 +479,10 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
           level.unshift(root);
         }
         // The other declarations of a name are as far out as it is: all of them, before anything takes one a hop further.
-        if (declarations) for (const cur of level) take(cur, dist, level, allowGuess);
+        for (const cur of level) take(cur, dist, level, allowGuess);
         for (const cur of level) {
           if (!allowGuess) dequeued.push(cur);
-          const symbol = declarations ? declaredName(cur.key) : cur.key;
+          const symbol = declaredName(cur.key);
           if ((!allowGuess || cur.guessed) && !first.has(symbol)) {
             first.set(symbol, nodeOf(cur.key, cur.state, cur.needs));
             reachedAt.set(symbol, reached.length);
@@ -511,7 +511,7 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
     walk(roots, further.sure, false);
     walk(dequeued, further.guessed, true);
     for (const cur of reached) {
-      addEffect(declarations ? declaredName(cur.key) : cur.key, {
+      addEffect(declaredName(cur.key), {
         kind,
         resource,
         originFile: cur.oFile,

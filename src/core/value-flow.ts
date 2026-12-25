@@ -393,14 +393,21 @@ interface ArgUse { index: number; cell: number; name?: string; elements?: boolea
  */
 export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
   const twins = host.twins ?? new LineTwins(host.analyses);
-  const first = solve(host, twins, false);
-  if (!first.again) return first.links;
-  const seen = new Map(first.links.map((l) => [linkKey(l), l]));
-  const again = solve(host, twins, true).links;
-  // Who hands a function over is read where every call of a holder is bound.
-  for (const l of again) { const known = seen.get(linkKey(l)); if (known) known.handed = l.handed; }
-  const more = again.filter((l) => !seen.has(linkKey(l)));
-  return more.length > 0 ? [...first.links, ...more] : first.links;
+  const { links, again } = solve(host, twins, false);
+  if (!again) return links;
+  const seen = new Map(links.map((l) => [linkKey(l), l]));
+  // Who hands a function over is read where every call of a holder is bound: the second solve says it of its links.
+  const told = new Set<SymbolLink>();
+  const more = solve(host, twins, true).links.filter((l) => {
+    const known = seen.get(linkKey(l));
+    if (known) { known.handed = l.handed; told.add(known); }
+    return !known;
+  });
+  // A link only the plain solve made keeps what that one says, which it left out: the same solve again, asked for it.
+  if (told.size < links.length) {
+    solve({ ...host, note: undefined }, twins, false, true).links.forEach((l, i) => { if (l.handed && !told.has(links[i]!)) links[i]!.handed = l.handed; });
+  }
+  return more.length > 0 ? [...links, ...more] : links;
 }
 
 /** One link of a solve: its invoke site and its target; what the two solves are merged by. */
@@ -408,8 +415,11 @@ function linkKey(l: SymbolLink): string {
   return `${callSiteKey(l.sourceFile, l.sourceSymbol, l.sourceLine, l.callName)}\0${l.sourceColumn ?? ""}\0${l.targetFile}\0${l.targetSymbol}\0${l.targetLine}\0${l.targetColumn ?? ""}`;
 }
 
-/** `again` (the plain solve only): a second solve with the repeated calls' arguments could add a link. */
-function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { links: SymbolLink[]; again: boolean } {
+/**
+ * `again` (the plain solve only): a second solve with the repeated calls' arguments could add a link. The links then say
+ * nothing of who hands their function over (`SymbolLink.handed`, costly to read), as the second solve does, unless `sayHanded`.
+ */
+function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean, sayHanded = false): { links: SymbolLink[]; again: boolean } {
   const { analyses } = host;
   if (!hasValueFlowFacts(analyses)) return { links: [], again: false };
 
@@ -1231,15 +1241,15 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     // pick one and this solver does not, so it binds none. Its results are never bound here.
     const [file, symbol, , call] = site.split("\0");
     const named = staticCalleesByName.get(`${file}\0${symbol}\0${call}`);
-    if (named && !withRepeated) unreadSites.add(named.site);
-    if (named?.callees.size !== 1) { if (named) unreadSites.add(named.site); continue; }
-    for (const callee of named.callees) {
-      if (overloaded(callee)) { unreadSites.add(named.site); continue; }
-      repeatedUses.push(...args);
-      if (!withRepeated) continue;
-      if (!callerOfSite.has(named.site)) callerOfSite.set(named.site, callerOfSite.get(site)!);
-      addCallee(site, callee, named.site);
-    }
+    if (!named) continue;
+    const [callee] = named.callees;
+    const bindable = named.callees.size === 1 && !overloaded(callee!);
+    if (!bindable || !withRepeated) unreadSites.add(named.site);
+    if (!bindable) continue;
+    repeatedUses.push(...args);
+    if (!withRepeated) continue;
+    if (!callerOfSite.has(named.site)) callerOfSite.set(named.site, callerOfSite.get(site)!);
+    addCallee(site, callee!, named.site);
   }
 
   // ── Fixpoint ─────────────────────────────────────────────────────────────
@@ -1298,32 +1308,45 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     return false;
   };
   /**
-   * The cells some value may be in that no fact names: a written name that means nothing here, the result of a call nobody
-   * resolved, a branch the plugin could not follow, and all they flow into. Read once the solve ended, and only when asked.
+   * What the facts write into each cell, as far as the state of the solve decides whether that is known: `open` whatever it
+   * says, `results` by the callees of the call at `site`, `values` by what the cells of `from` hold (any of them is enough).
    */
-  const partlyKnown = (): ReadonlySet<number> => {
-    const open = new Set<number>();
-    const empty = (c: number): boolean => !pts[c]?.size && !poisoned.has(c) && !pseudoDropped.has(c);
+  const readWritten = (): { open: readonly number[]; results: ReadonlyArray<{ to: number; site: string }>; values: ReadonlyArray<{ to: number; from: readonly number[] }> } => {
+    const open: number[] = [];
+    const results: Array<{ to: number; site: string }> = [];
+    const values: Array<{ to: number; from: number[] }> = [];
     // One written value may state a seed and a copy (a name that is a function or a variable): either is enough.
-    const written = new Map<string, { to: number; known: boolean }>();
-    const note = (to: number, line: number, name: string, known: boolean): void => {
+    const written = new Map<string, { to: number; known: boolean; from: number[] }>();
+    const writtenAs = (to: number, line: number, name: string): { known: boolean; from: number[] } => {
       const key = `${to}\0${line}\0${/^(?:<.*|[^.:([]+)/s.exec(name)?.[0] ?? name}`;
-      const w = written.get(key);
-      if (w) w.known ||= known; else written.set(key, { to, known });
+      return written.get(key) ?? written.set(key, { to, known: false, from: [] }).get(key)!;
     };
     for (const s of scopes) for (const f of s.facts) {
       if (handedOn.has(f) || f.kind === "arg" || f.kind === "invoke") continue;
       const to = f.kind === "return" ? resultCellOf(s.file, cellSymOf(s)) : cellOf(s, f.to);
       if (to === null) continue;
-      if (f.kind === "result") { if (!calleesOfSite.get(siteOf(s, f.line, f.call))?.size) open.add(to); continue; }
-      if (f.kind !== "return" && f.lambda !== undefined) { if (dropped(s, f)) open.add(to); continue; }
-      if (f.kind === "seed") { note(to, f.line, f.fn, !unresolvedSeeds.has(f)); continue; }
+      if (f.kind === "result") { results.push({ to, site: siteOf(s, f.line, f.call) }); continue; }
+      if (f.kind !== "return" && f.lambda !== undefined) { if (dropped(s, f)) open.push(to); continue; }
+      if (f.kind === "seed") { writtenAs(to, f.line, f.fn).known ||= !unresolvedSeeds.has(f); continue; }
       if (f.from.name === "<literal>") continue;
       const from = cellOf(s, f.from);
-      if (f.kind === "return") { if (from === null || empty(from)) open.add(to); }
-      else note(to, f.line, f.from.name, from !== null && !empty(from));
+      if (f.kind === "return") values.push({ to, from: from === null ? [] : [from] });
+      else { const value = writtenAs(to, f.line, f.from.name); if (from !== null) value.from.push(from); }
     }
-    for (const w of written.values()) if (!w.known) open.add(w.to);
+    for (const { to, known, from } of written.values()) if (!known) values.push({ to, from });
+    return { open, results, values };
+  };
+  let factsWritten: ReturnType<typeof readWritten> | undefined;
+  /**
+   * The cells some value may be in that no fact names: a written name that means nothing here, the result of a call nobody
+   * resolved, a branch the plugin could not follow, and all they flow into. Read once the solve ended, and only when asked.
+   */
+  const partlyKnown = (): ReadonlySet<number> => {
+    const facts = (factsWritten ??= readWritten());
+    const empty = (c: number): boolean => !pts[c]?.size && !poisoned.has(c) && !pseudoDropped.has(c);
+    const open = new Set(facts.open);
+    for (const { to, site } of facts.results) if (!calleesOfSite.get(site)?.size) open.add(to);
+    for (const { to, from } of facts.values) if (from.every(empty)) open.add(to);
     const out = new Map<number, number[]>();
     for (const step of flowSteps) {
       (out.get(step.from) ?? out.set(step.from, []).get(step.from)!).push(step.to);
@@ -1343,6 +1366,7 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
     }
     return calls;
   };
+  let callsOf: ReadonlyMap<string, ReadonlySet<string>> | undefined;
   const out: SymbolLink[] = [];
   /** The cell and the function of it each link of `out` came from, in the same order. */
   const cameFrom: Array<{ cell: number; target: number; holder: string }> = [];
@@ -1404,8 +1428,8 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean): { 
    * is asked again when an interface's callers have been. A cell overflowing since keeps the answer it had.
    */
   const stateNeeds = (): void => {
+    if (again && !sayHanded) return;
     let partly: ReadonlySet<number> | undefined;
-    let callsOf: ReadonlyMap<string, ReadonlySet<string>> | undefined;
     const handedTo = handedNeeds({
       ...graph,
       mayRun,

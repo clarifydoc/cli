@@ -65,7 +65,13 @@ export interface ImpPattern {
   isGlob?: (m: RegExpMatchArray) => boolean;
 }
 
-export type BlockStyle = "brace" | "indent" | "keyword-end";
+/**
+ * How a block ends. `indent`: with its last line indented deeper than its head (`indentBlockEnd`). `indent-to-dedent`: right
+ * before the next line that is no deeper (`dedentLine`), the blank lines above that one included, for a language whose clauses
+ * the parser folds into one function while the patterns keep each as a member too: a last clause that ends where the
+ * folded function does would read as a function nested in it.
+ */
+export type BlockStyle = "brace" | "indent" | "indent-to-dedent" | "keyword-end";
 
 /** Open/close keywords for the `keyword-end` block style (e.g. VB `Sub`/`End Sub`). */
 export interface KeywordEndConfig {
@@ -180,12 +186,6 @@ export interface RegexLangSpec {
    * (`name` `*` or a shown name, with the `source`), appended to the exports derived from the file's own declarations.
    */
   extractReExports?: (lines: string[]) => ExportInfo[];
-  /**
-   * An indented block's span also takes the blank lines below it, up to the next line that is no deeper (`dedentLine`).
-   * For a language whose clauses the parser folds into one function while the patterns keep each as a member too: a last
-   * clause that ends where the folded function does would read as a function nested in it.
-   */
-  spansRunToDedent?: boolean;
   /** @deprecated prefer `blockStyle` */
   indentBased?: boolean;
   /** How to find the end of a block. Default is "brace". */
@@ -559,6 +559,7 @@ export function findEndLine(
   hashComments = true,
 ): number {
   if (style === "indent") return indentBlockEnd(lines, startIdx, startIdx, hashComments);
+  if (style === "indent-to-dedent") return dedentLine(lines, startIdx);
 
   if (style === "keyword-end") {
     if (!keywordEnd?.openRe.test(lines[startIdx])) return Math.min(startIdx + 30, lines.length);
@@ -685,7 +686,6 @@ function bodyFollows(lines: string[], from: number): boolean {
 
 /** Where the block declared on line `i` ends: the spec's own reading, else `findEndLine`. */
 export function blockEndLine(lines: string[], i: number, spec: RegexLangSpec): number {
-  if (spec.spansRunToDedent) return dedentLine(lines, i);
   return spec.blockEnds?.(lines).get(i) ?? findEndLine(lines, i, resolveBlockStyle(spec), spec.keywordEnd, spec.lineCommentPrefixes.includes("#"));
 }
 

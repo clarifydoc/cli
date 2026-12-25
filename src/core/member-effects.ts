@@ -4,7 +4,7 @@ import { manifestFor } from "../extractors/registry.js";
 import { importResolveContext } from "./import-index.js";
 import { declaresEvidenceName, evidenceFullName } from "./class-evidence.js";
 import type { RowLines } from "./owner-paths.js";
-import { declaredName, oneName, type DeclarationNodes } from "./declaration-nodes.js";
+import { declaredName, ONE_EACH, oneName, type DeclarationNodes } from "./declaration-nodes.js";
 import { handedCalls } from "./handed-calls.js";
 import { edgeKey, fileOf, keyOf } from "./symbol-graph.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
@@ -426,18 +426,18 @@ export function addTransitiveThrows(
   thrown: ThrownTypeRow[],
   links: readonly SymbolLink[],
   declares: (file: string, symbol: string) => boolean = () => true,
-  nodes?: DeclarationNodes,
+  nodes: DeclarationNodes = ONE_EACH,
 ): ThrownTypeRow[] {
   const byFn = new Map<string, ThrownTypeRow[]>();
   for (const t of thrown) {
     if (t.transitive) continue;
-    for (const symbol of nodes?.at(t.file, t.function, t.line) ?? [t.function]) {
+    for (const symbol of nodes.at(t.file, t.function, t.line)) {
       const k = keyOf(t.file, symbol);
       (byFn.get(k) ?? (byFn.set(k, []), byFn.get(k)!)).push(t);
     }
   }
   if (byFn.size === 0) return thrown;
-  const calls = nodes ? nodes.split(links, "INFERRED") : links;
+  const calls = nodes.split(links, "INFERRED");
   /** Each caller's callees, one entry per callee: the first call site's line (links come in a stable order). */
   const edges = new Map<string, Map<string, number>>();
   const heldCall = (l: SymbolLink): string => `${l.sourceFile}\0${declaredName(l.sourceSymbol)}\0${l.sourceLine}\0${l.callName}`;
@@ -447,13 +447,11 @@ export function addTransitiveThrows(
   for (const l of links) {
     if (l.strategy === "value-flow") heldTargets.set(heldCall(l), (heldTargets.get(heldCall(l)) ?? 0) + 1);
   }
-  for (const l of calls) {
-    if (l.relation === "passes" && l.confidence !== "AMBIGUOUS") named.add(edgeKey(keyOf(l.sourceFile, l.sourceSymbol), keyOf(l.targetFile, l.targetSymbol)));
-  }
   /** The calls of a parameter that may be several functions. */
   const several = new Set<string>();
   const throwing: SymbolLink[] = [];
   for (const l of calls) {
+    if (l.relation === "passes" && l.confidence !== "AMBIGUOUS") named.add(edgeKey(keyOf(l.sourceFile, l.sourceSymbol), keyOf(l.targetFile, l.targetSymbol)));
     if (l.navigational || !THROWING_RELATIONS.has(l.relation)) continue;
     if (l.sourceFile === l.targetFile && l.sourceSymbol === l.targetSymbol) continue;
     const from = keyOf(l.sourceFile, l.sourceSymbol);
@@ -485,13 +483,11 @@ export function addTransitiveThrows(
     let level: Array<{ k: string; line: number }> = [...callees].map(([k, line]) => ({ k, line }));
     const visited = new Set<string>([from]);
     // An overload of its own a function calls is the function by its name: what that one calls is one hop away too.
-    if (nodes) {
-      const own = new Set([from]);
-      for (const { k, line } of level) {
-        if (own.has(k) || !oneName(from, k)) continue;
-        own.add(k);
-        for (const nk of edges.get(k)?.keys() ?? []) if (reaches(from, k, nk)) level.push({ k: nk, line });
-      }
+    const own = new Set([from]);
+    for (const { k, line } of level) {
+      if (own.has(k) || !oneName(from, k)) continue;
+      own.add(k);
+      for (const nk of edges.get(k)?.keys() ?? []) if (reaches(from, k, nk)) level.push({ k: nk, line });
     }
     for (let hop = 1; hop <= TRANSITIVE_HOPS && level.length > 0 && count < MAX_FACTS; hop++) {
       const next: Array<{ k: string; line: number }> = [];
@@ -505,7 +501,7 @@ export function addTransitiveThrows(
           out.push({ type: t.type, function: symbol, file, line, ...(t.classFile ? { classFile: t.classFile } : {}), ...(t.caseOf ? { caseOf: t.caseOf } : {}), transitive: true });
         }
         for (const nk of edges.get(k)?.keys() ?? []) {
-          const beside = nodes !== undefined && oneName(k, nk);
+          const beside = oneName(k, nk);
           if ((beside || hop < TRANSITIVE_HOPS) && !visited.has(nk) && reaches(from, k, nk)) (beside ? level : next).push({ k: nk, line });
         }
       }

@@ -1,6 +1,7 @@
 import type { ClassInfo, FileAnalysis, Language } from "../types/analysis.js";
 import type { StructuralMatch } from "../types/language-plugin.js";
 import { pluginFor } from "../extractors/registry.js";
+import { classTypeParameters } from "./fanout-overloads.js";
 import type { ImportDirectoryResolver } from "./import-directories.js";
 
 /** A method's parameter and result types as written, one entry per parameter (`null` where unstated), with where they are written. */
@@ -16,7 +17,7 @@ export interface MethodSignature {
 export function signatureOf(m: ClassInfo["methods"][number], cls: ClassInfo, file: string): MethodSignature {
   return {
     params: m.params.map((p) => p.type), result: m.returnType, file,
-    typeParameters: [...(cls.typeParameterNames ?? cls.typeParameters ?? []), ...(m.typeParameterNames ?? [])],
+    typeParameters: [...classTypeParameters(cls), ...(m.typeParameterNames ?? [])],
   };
 }
 

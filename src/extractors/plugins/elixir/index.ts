@@ -509,8 +509,7 @@ function writeEntity(verb: string, arg: string, lines: string[], i: number): str
 export const elixirSpec: RegexLangSpec = {
   language: "elixir",
   extensions: [".ex", ".exs"],
-  indentBased: true,
-  spansRunToDedent: true,
+  blockStyle: "indent-to-dedent",
   lineCommentPrefixes: ["#"],
   // A script's own statements outside any module (`priv/repo/seeds.exs`: `League.Club.promote(1)`) run when it does.
   topLevelCalls: "parsed",

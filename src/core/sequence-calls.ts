@@ -1,5 +1,6 @@
 import type { CallInfo, FileAnalysis, SymbolLink } from "../types/analysis.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
+import { grouped } from "./grouped.js";
 import { functionIds } from "./owner-paths.js";
 import { routeSymbolOf } from "./route-symbol.js";
 import type { FileSource } from "./sequence-frames.js";
@@ -26,6 +27,7 @@ export interface RecordedBody {
   endLine: number;
   calls: readonly CallInfo[];
 }
+type NamedBody = RecordedBody & { name: string };
 
 /** The functions, methods and routes of a file's analysis, each named as its links name it. */
 export function recordedBodies(a: FileAnalysis): RecordedBody[] {
@@ -53,7 +55,7 @@ export function callsInRunOrder(src: FileSource, range: { line: number; endLine:
   const sites = callSitesIn(src.lines, range.line, range.endLine, src.blank, src.joints);
   const byLeaf = grouped(links, (l) => leafName(l.callName));
   const leafOf = new Map([...byLeaf].flatMap(([leaf, ls]) => ls.map((l) => [l, leaf] as const)));
-  const rows = src.bodies && recordedCalls(src.lines, src.bodies, range, symbol, links, sites);
+  const rows = src.bodies && recordedCalls(src.lines, src.bodies, range, symbol, links, byLeaf, sites);
   // Per site, the column of the name's site before it on the line.
   const nameBefore = new Map<CallSite, number>();
   for (const same of grouped([...sites].sort((a, b) => a.column - b.column), (s) => `${s.line}\0${s.name}`).values()) {
@@ -146,7 +148,10 @@ function linksByWriting(byLeaf: ReadonlyMap<string, readonly SymbolLink[]>, site
       const texts = [link.callName, ...(sitesOf.get(link)?.map((s) => s.written()) ?? [pathOn(lines[link.sourceLine - 1] ?? "", leaf)])];
       for (const text of new Set(texts)) {
         if (text === undefined) continue;
-        readings.forEach((_, i) => (known.get(keyOf(leaf, i, text)) ?? known.set(keyOf(leaf, i, text), new Set()).get(keyOf(leaf, i, text))!).add(link));
+        readings.forEach((_, i) => {
+          const key = keyOf(leaf, i, text);
+          (known.get(key) ?? known.set(key, new Set()).get(key)!).add(link);
+        });
       }
     }
   }
@@ -163,7 +168,10 @@ function linksByWriting(byLeaf: ReadonlyMap<string, readonly SymbolLink[]>, site
       const same = readings.map((_, i) => known.get(keyOf(site.name, i, text))).find((ls) => ls);
       // `this.board.squad.find` for `squad.find`, not `List<Player>.find` for `Player.find`.
       const whole = shaped(untyped(text));
-      const endsIn = (l: SymbolLink) => shaped(untyped(l.callName)).includes(" ") && whole.endsWith(` ${shaped(untyped(l.callName))}`);
+      const endsIn = (l: SymbolLink) => {
+        const spelt = shaped(untyped(l.callName));
+        return spelt.includes(" ") && whole.endsWith(` ${spelt}`);
+      };
       alike.set(key, [...(same ?? links.filter(endsIn)), ...unsaid.get(site.name)!]);
     }
     return alike.get(key)!;
@@ -251,7 +259,7 @@ type SiteReading = (site: CallSite, before: number) => ReadonlySet<SymbolLink> |
  *   `load()` again in a callback). Anything else is not said (a front end records no row for a name it takes for a
  *   library's).
  */
-function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[], range: { line: number; endLine: number }, symbol: string, links: readonly SymbolLink[], sites: readonly CallSite[]): SiteReading | undefined {
+function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[], range: { line: number; endLine: number }, symbol: string, links: readonly SymbolLink[], byLeaf: ReadonlyMap<string, readonly SymbolLink[]>, sites: readonly CallSite[]): SiteReading | undefined {
   const callers = new Set([symbol, ...links.map((l) => l.sourceSymbol)]);
   const rows = bodies.flatMap((b) => (callers.has(b.symbol) ? b.calls : []));
   if (rows.length === 0) return undefined;
@@ -307,7 +315,6 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
     }),
     (m) => m.leaf,
   );
-  const linksOfLeaf = grouped(links, (l) => leafName(l.callName));
   /** The row names handed the message of a link standing apart. */
   const handedApart = remembered((m: { leaf: string; name: string }) => new Set(rows.flatMap((c) => (plainLeaf(c.name) === m.leaf && isHandedA(c, m.name) ? [c.name] : []))));
   /** What the messages a name is handed say of a row of it: the links of its own message, none, or nothing. */
@@ -319,7 +326,7 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
     if (own.length > 0) return own.map((m) => m.link);
     // A parameter of another class is another message; a local of one may hold a message made as its subclass.
     const handsOnAnother = !!c.argKinds?.[0] && !!classNamed(c.argKinds[0]) && !!c.argOrigins?.some((a) => a.index === 0 && a.origin.kind === "param");
-    if (handsOnAnother && messages.length === linksOfLeaf.get(leaf)!.length) return [];
+    if (handsOnAnother && messages.length === byLeaf.get(leaf)!.length) return [];
     return messages.some((m) => m.apart && (handedApart(m).size === 0 || handedApart(m).has(c.name))) ? "unknown" : undefined;
   };
   /**
@@ -362,7 +369,8 @@ function recordedCalls(lines: readonly string[], bodies: readonly RecordedBody[]
 
   const inside = bodies.filter((b) => b.line >= range.line && b.endLine <= range.endLine);
   const sitesNamed = grouped([...sites].sort((a, b) => a.line - b.line || a.column - b.column), (s) => s.name);
-  const declarations = new Set([...grouped(inside, (b) => at(b.line, b.name ?? "")).values()].flatMap((bs) => (bs[0]!.name ? declarationsOf(lines, bs[0]!.name, bs, sitesNamed.get(bs[0]!.name) ?? []) : [])));
+  const namedInside = inside.filter((b): b is NamedBody => !!b.name);
+  const declarations = new Set([...grouped(namedInside, (b) => at(b.line, b.name)).values()].flatMap((bs) => declarationsOf(lines, bs, sitesNamed.get(bs[0]!.name) ?? [])));
   /** The spellings of the sites standing or starting on each line: a row spelled like one of them is no other site's (`kit.dye().dye` starts where `kit.dye` does). */
   const spelledSites = new Set(sites.flatMap((s) => [at(s.line, siteSpelling(s) ?? ""), at(s.startLine, siteSpelling(s) ?? "")]));
   /** The innermost nested function with calls of its own around each line, and what it calls. */
@@ -469,20 +477,21 @@ const NAMED_TWICE = /^\s*[:=]\s*(?:[\w$.]+(?:<[^()<>]*>)?\(\s*)*(?:[a-z]+[\s*]+)
 const CALL_ENDED = /^\s*(?:[;,)\]}.?&|+*/<>]|[-=!][^>\s])/;
 
 /**
- * The sites that are the names in the declarations of the functions `name` starting on one line, of the name's sites in
- * source order. A body has no column, so where the first is a call before a declaration on the line, they are the ones with a
+ * The sites that are the names in the declarations of `bodies`, functions of one name starting on one line, of the name's
+ * sites in source order. A body has no column, so where the first is a call before a declaration on the line, they are the ones with a
  * block after their parameters.
  */
-function declarationsOf(lines: readonly string[], name: string, bodies: readonly RecordedBody[], named: readonly CallSite[]): CallSite[] {
-  const from = firstFrom(named, bodies[0]!.line);
+function declarationsOf(lines: readonly string[], bodies: readonly NamedBody[], named: readonly CallSite[]): CallSite[] {
+  const body = bodies[0]!;
+  const from = firstFrom(named, body.line);
   const first = named[from];
   if (!first) return [];
-  if (first.line === bodies[0]!.line && (bodies.length > 1 || CALL_ENDED.test(first.after()))) {
+  if (first.line === body.line && (bodies.length > 1 || CALL_ENDED.test(first.after()))) {
     const blocks: CallSite[] = [];
     for (let i = from; named[i]?.line === first.line && blocks.length < bodies.length; i++) if (named[i]!.block) blocks.push(named[i]!);
     if (blocks.length > 0) return blocks;
   }
-  const site = declarationOf(lines, name, bodies[0]!, first);
+  const site = declarationOf(lines, body, first);
   return site ? [site] : [];
 }
 
@@ -491,11 +500,11 @@ function declarationsOf(lines: readonly string[], name: string, bodies: readonly
  * receiver is written on another line (a call) or the declaration named the function before it, in a form that is no site.
  * Far along a generated line that is not asked.
  */
-function declarationOf(lines: readonly string[], name: string, body: { line: number; endLine: number }, site: CallSite): CallSite | undefined {
-  if (site.line > body.endLine || site.startLine !== site.line) return undefined;
+function declarationOf(lines: readonly string[], { name, line, endLine }: NamedBody, site: CallSite): CallSite | undefined {
+  if (site.line > endLine || site.startLine !== site.line) return undefined;
   if (site.column > LONGEST_CHAIN) return site;
   const word = new RegExp(`(?<![\\w$])${escapeRegex(name)}(?![\\w$])`, "g");
-  for (let at = body.line; at <= site.line; at++) {
+  for (let at = line; at <= site.line; at++) {
     const text = lines[at - 1] ?? "";
     for (const m of (at === site.line ? text.slice(0, site.column) : text.slice(0, LONGEST_CHAIN)).matchAll(word)) {
       const end = m.index + name.length;
@@ -518,11 +527,3 @@ function firstFrom(sites: readonly CallSite[], line: number): number {
   return lo;
 }
 
-function grouped<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
-  const out = new Map<string, T[]>();
-  for (const item of items) {
-    const k = key(item);
-    (out.get(k) ?? out.set(k, []).get(k)!).push(item);
-  }
-  return out;
-}

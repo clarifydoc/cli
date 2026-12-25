@@ -110,7 +110,9 @@ export function buildImportDirectoryResolver(
   }
   const cache = new Map<string, string | null>();
   const exactCache = new Map<string, string | null | undefined>();
+  const certainCache = new Map<string, string | null | undefined>();
   const packagesFor = new Map<Language, PackageRoot[]>();
+  const lastFirst = new Map<Language, PackageRoot[]>();
   const packagesOf = (language: Language): PackageRoot[] => {
     let packages = packagesFor.get(language);
     if (!packages) packagesFor.set(language, (packages = packageEcosystemsFor(language).flatMap((e) => roots.get(e) ?? [])));
@@ -166,9 +168,15 @@ export function buildImportDirectoryResolver(
   resolver.certain = (source, fromFile) => {
     const dir = exact(source, fromFile);
     if (typeof dir !== "string") return dir;
+    const key = `${fromFile}\0${source}`;
+    if (certainCache.has(key)) return certainCache.get(key);
+    // The rule takes the first listed of the packages that carry the name: the last one, where they are listed backwards.
     const language = languageOf.get(fromFile)!;
-    const other = manifestFor(language)!.packageDirectory!(fromFile, source, [...packagesOf(language)].reverse(), (d) => firstFileOf.has(d));
-    return other === dir ? dir : undefined;
+    const packages = lastFirst.get(language) ?? lastFirst.set(language, [...packagesOf(language)].reverse()).get(language)!;
+    const other = manifestFor(language)!.packageDirectory!(fromFile, source, packages, (d) => firstFileOf.has(d));
+    const result = other === dir ? dir : undefined;
+    certainCache.set(key, result);
+    return result;
   };
   return resolver;
 }

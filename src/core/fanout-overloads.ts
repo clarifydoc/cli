@@ -1,4 +1,4 @@
-import type { FunctionInfo, ParamInfo } from "../types/analysis.js";
+import type { ClassInfo, FunctionInfo, ParamInfo } from "../types/analysis.js";
 import { functionAritiesDiffer, isValueKey } from "./overload-args.js";
 import { arityOf } from "./overload-fit.js";
 
@@ -370,6 +370,16 @@ export function takesCountOf(requirement: Requirement, body: FunctionInfo): bool
  */
 export function isOwnStatic(requirement: Pick<FunctionInfo, "seesOuterTypeParameters">): boolean {
   return requirement.seesOuterTypeParameters === false;
+}
+
+/** Whether a method is called on its type, not on an instance, whichever field its plugin states that in. */
+export function calledOnType(fn: Pick<FunctionInfo, "isStatic" | "classLevel" | "seesOuterTypeParameters">): boolean {
+  return !!fn.isStatic || !!fn.classLevel || fn.seesOuterTypeParameters === false;
+}
+
+/** A class's own type parameters in order, whichever field its plugin states them in. */
+export function classTypeParameters(cls: ClassInfo): readonly string[] {
+  return cls.typeParameterNames ?? cls.typeParameters ?? [];
 }
 
 /** Whether a declaration can be called with `n` arguments (defaults, a variable-arity tail). */

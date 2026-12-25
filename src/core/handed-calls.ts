@@ -1,6 +1,6 @@
 import type { FlowStep, FlowGraph } from "./value-flow-arrivals.js";
 import type { HandedNeed, SymbolLink } from "../types/analysis.js";
-import { ownerSymbol, type DeclarationNodes } from "./declaration-nodes.js";
+import { ONE_EACH, ownerSymbol, type DeclarationNodes } from "./declaration-nodes.js";
 import { edgeKey, keyOf } from "./symbol-graph.js";
 
 /**
@@ -217,12 +217,21 @@ export interface HandedCalls {
  * The needs stated on `links` (`SymbolLink.handed`), by the `file::symbol` keys of the call graph; `nodes` where the links
  * carry a symbol per declaration.
  */
-export function handedCalls(links: readonly SymbolLink[], nodes?: DeclarationNodes): HandedCalls {
+export function handedCalls(links: readonly SymbolLink[], nodes: DeclarationNodes = ONE_EACH): HandedCalls {
   /** The needs of an implementing method as the requirement above it has them, by the key of the requirement. */
   const lifted = new Map<HandedNeed, { root: HandedNeed; key: string }>();
   const ownerOf = (need: HandedNeed): string => lifted.get(need)?.key ?? keyOf(need.owner.file, ownerSymbol(nodes, need));
   const needs = new Map<string, HandedNeed | null>();
-  for (const l of links) if (l.handed) needs.set(edgeKey(keyOf(l.sourceFile, l.sourceSymbol), keyOf(l.targetFile, l.targetSymbol)), l.handed);
+  // The ends of those edges: most edges of the graph have neither, which is told without building their key.
+  const callers = new Set<string>();
+  const callees = new Set<string>();
+  for (const l of links) {
+    if (!l.handed) continue;
+    const [from, to] = [keyOf(l.sourceFile, l.sourceSymbol), keyOf(l.targetFile, l.targetSymbol)];
+    callers.add(from);
+    callees.add(to);
+    needs.set(edgeKey(from, to), l.handed);
+  }
   if (needs.size === 0) return { active: false, needOf: () => undefined, ownerOf, handing: () => undefined };
   /** The places each caller calls a function some need belongs to. */
   const places = new Map<string, string[]>();
@@ -260,6 +269,7 @@ export function handedCalls(links: readonly SymbolLink[], nodes?: DeclarationNod
   for (const need of needs.values()) if (need) note(need);
   for (const l of links) {
     const to = keyOf(l.targetFile, l.targetSymbol);
+    if (!callees.has(to) && !owners.has(to)) continue;
     const edge = edgeKey(keyOf(l.sourceFile, l.sourceSymbol), to);
     const need = needs.get(edge);
     if (need && l.handed !== need) needs.set(edge, null);
@@ -267,7 +277,7 @@ export function handedCalls(links: readonly SymbolLink[], nodes?: DeclarationNod
   }
   return {
     active: true,
-    needOf: (caller, callee) => needs.get(edgeKey(caller, callee)) ?? undefined,
+    needOf: (caller, callee) => (callers.has(caller) && callees.has(callee) ? needs.get(edgeKey(caller, callee)) ?? undefined : undefined),
     ownerOf,
     handing: (need, caller) => {
       const at = places.get(edgeKey(caller, ownerOf(need)));

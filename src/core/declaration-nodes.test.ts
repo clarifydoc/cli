@@ -148,7 +148,7 @@ describe("a declaration calling its own name with no link to show for it", () =>
   const siblings = (call: string): string[] => {
     const methods = [method(1, ["Club"]), method(5, ["Match"], call), method(9, ["String"])];
     const sheet = { filePath: "Sheet.swift", language: "swift", functions: [], classes: [{ name: "Sheet", line: 1, endLine: 12, methods }] };
-    const links = declarationNodes([sheet as unknown as FileAnalysis])!.split([], "AMBIGUOUS");
+    const links = declarationNodes([sheet as unknown as FileAnalysis]).split([], "AMBIGUOUS");
     expect(links.every((l) => l.sourceSymbol === links[0]!.sourceSymbol && l.confidence === "AMBIGUOUS" && l.sourceLine === 6)).toBe(true);
     return links.map((l) => `${declaredName(l.targetSymbol)}:${l.targetLine}`);
   };
@@ -368,7 +368,7 @@ public class ClubController {
       sourceFile: "Garage.java", sourceSymbol: "Garage.close", sourceLine: 4, callName: "bay.park", targetFile: "Bay.java", targetSymbol: "Bay.park", targetLine: 2,
       confidence: "INFERRED", relation: "calls", overload: true, ...(chosen ? { chosen } : {}), ...(overloadsFit ? { overloadsFit } : {}),
     });
-    const reached = (...links: SymbolLink[]): number => declarationNodes([bay as unknown as FileAnalysis])!.split(dedupSymbolLinks(links), "AMBIGUOUS").length;
+    const reached = (...links: SymbolLink[]): number => declarationNodes([bay as unknown as FileAnalysis]).split(dedupSymbolLinks(links), "AMBIGUOUS").length;
     expect(reached(link())).toBe(2);
     expect(reached(link(true))).toBe(1);
     expect(reached(link(true), link(true))).toBe(1);

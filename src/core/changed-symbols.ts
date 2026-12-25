@@ -4,6 +4,7 @@ import { readFileSides, type AnalyzedSide } from "./analyzed-side.js";
 import { byOrdinal } from "./ordinal.js";
 import { insideRoot } from "./inside-root.js";
 import { compareExtractorVersions } from "./manifest.js";
+import { grouped } from "./grouped.js";
 import type { Confidence, FileAnalysis, ImportInfo, ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 import { GIT_SAFE_DIFF, execGit } from "./git-safe.js";
 import { dependentsOf, importersOf } from "./importers.js";
@@ -304,15 +305,6 @@ interface SideSpans {
   /** First and last line of the file's import block. */
   imports: LineRange | null;
 }
-
-const grouped = <K, T>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> => {
-  const out = new Map<K, T[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    (out.get(key) ?? out.set(key, []).get(key)!).push(item);
-  }
-  return out;
-};
 
 function sideSpans(file: string, a: HunkSpans): SideSpans {
   const types: ChangedClass[] = a.classes

@@ -232,7 +232,7 @@ const OPEN_GATE: UsageGate = { active: false, bound: () => false, forward: () =>
 export function usageGate(symbolLinks: readonly GateLink[]): UsageGate {
   const hit = GATES.get(symbolLinks);
   if (hit && hit.length === symbolLinks.length) return hit.gate;
-  const gate = buildUsageGate(symbolLinks);
+  const gate = symbolLinks.some((l) => l.viaUsage?.length) ? buildUsageGate(symbolLinks) : OPEN_GATE;
   GATES.set(symbolLinks, { length: symbolLinks.length, gate });
   return gate;
 }

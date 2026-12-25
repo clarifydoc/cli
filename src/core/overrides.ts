@@ -11,7 +11,7 @@
  */
 import { ensureLanguagesLoaded, manifestFor, pluginFor } from "../extractors/registry.js";
 import type { ClassGraph, ClassInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
-import { bodyAnswering, fitsRequirement, implementingOverloads, isOwnStatic, mayBeDefaultOf } from "./fanout-overloads.js";
+import { bodyAnswering, classTypeParameters, fitsRequirement, implementingOverloads, isOwnStatic, mayBeDefaultOf } from "./fanout-overloads.js";
 import { byOrdinal } from "./ordinal.js";
 import { bareSymbol, ownerIndex, type OwnerIndex } from "./owner-paths.js";
 
@@ -328,7 +328,7 @@ function requirementsOf(d: Declared): Member[] {
 /** The type parameters a class states, on its own declaration rather than an extension of it. */
 function typeParametersOf(d: Declared): readonly string[] {
   const cls = d.parts.find((c) => !c.extension) ?? d.parts[0];
-  return cls?.typeParameterNames ?? cls?.typeParameters ?? [];
+  return cls ? classTypeParameters(cls) : [];
 }
 
 /** The class of `Class.method`, the method's name and the declarations the symbol means: every overload where it names none of them. */

@@ -10,7 +10,7 @@ import { SELF_HEADS } from "./typed-receivers.js";
  * `start()` inherits what only `start(Match)` does. `DeclarationNodes.split` rewrites the links for one walk: each end that
  * is one of several declarations gets a symbol of its own (the name with a marker, `declaredName` takes it off again), so
  * the walk stays as it is and its rows are put back together by the name. A name declared once, or several times under one
- * id (a declaration and its definition), keeps its symbol, and a project without any keeps its links array.
+ * id (a declaration and its definition), keeps its symbol, and a project without any keeps its links array (`ONE_EACH`).
  *
  * - A link the dedupe folded further calls into (`SymbolLink.alsoAt`) leaves from the declaration around each of them.
  * - A declaration inside another of its name shares that one's node: the clauses of one function, not several functions.
@@ -24,6 +24,9 @@ export interface DeclarationNodes {
   /** The symbols that stand for `symbol` at `line` of `file`: more than one where the line does not tell the declaration. */
   at(file: string, symbol: string, line?: number, column?: number): readonly string[];
 }
+
+/** No name is declared twice: every symbol is its own node. */
+export const ONE_EACH: DeclarationNodes = { split: (links) => links, at: (_file, symbol) => [symbol] };
 
 const MARK = "\u0003";
 /** A name declared more often than this in one file (a minified bundle's `e`) stays one node. */
@@ -49,8 +52,7 @@ export function besides(neighbours: ReadonlyMap<string, readonly string[]>): Map
 }
 
 /** The symbol of the function a need belongs to. */
-export const ownerSymbol = (nodes: DeclarationNodes | undefined, { owner }: HandedNeed): string =>
-  nodes?.at(owner.file, owner.symbol, owner.line)[0] ?? owner.symbol;
+export const ownerSymbol = (nodes: DeclarationNodes, { owner }: HandedNeed): string => nodes.at(owner.file, owner.symbol, owner.line)[0]!;
 
 interface Declaration {
   /** The symbol of its node; declarations of one id share it. */
@@ -116,14 +118,14 @@ function severalOf(a: FileAnalysis): Map<string, Declaration[]> | undefined {
 
 const nodesOf = (declarations: readonly Declaration[]): string[] => [...new Set(declarations.map((d) => d.node))];
 
-/** The table for one run: built once, asked for each walk. Undefined where no name is declared twice. */
-export function declarationNodes(analyses: readonly FileAnalysis[]): DeclarationNodes | undefined {
+/** The table for one run: built once, asked for each walk. */
+export function declarationNodes(analyses: readonly FileAnalysis[]): DeclarationNodes {
   const files = new Map<string, Map<string, Declaration[]>>();
   for (const a of analyses) {
     const several = severalOf(a);
     if (several) files.set(a.filePath, several);
   }
-  if (files.size === 0) return undefined;
+  if (files.size === 0) return ONE_EACH;
 
   const holding = (declarations: readonly Declaration[], line?: number, column?: number): readonly Declaration[] => {
     if (line === undefined) return declarations;

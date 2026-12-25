@@ -1,5 +1,5 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
-import { bodyAnswering, implementingOverloads, isOwnStatic, mayBeDefaultOf, ownParams, statesParametersOf, takesCountOf } from "./fanout-overloads.js";
+import { bodyAnswering, calledOnType, classTypeParameters, implementingOverloads, isOwnStatic, mayBeDefaultOf, ownParams, statesParametersOf, takesCountOf } from "./fanout-overloads.js";
 import { signatureOf, structuralSignatures, type MethodSignature } from "./structural-signatures.js";
 import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
@@ -2522,7 +2522,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(owner && fn.visibility === "private" ? { private: true as const } : {}),
       ...(owner && fn.classLevel ? { classLevel: true as const } : {}),
       ...(receiverPassed && fn.params.some((p) => p.isReceiver) ? { receiverParam: fn.params.find((p) => p.isReceiver)! } : {}),
-      ...(fn.isStatic || fn.classLevel || fn.seesOuterTypeParameters === false ? { onClass: true as const } : {}),
+      ...(calledOnType(fn) ? { onClass: true as const } : {}),
       ...(namespace ? { namespace } : {}),
       ...(fn.pairedWith?.file === file ? { declaredAt: fn.pairedWith.line } : {}),
       ...(fn.specializedOn ? { specializedOn: fn.specializedOn } : {}),
@@ -2533,7 +2533,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       ...(generics ? { typeParameters: generics } : {}),
       ...(boxesLast && fn.typeParameterNames?.length ? { ownTypeParameters: fn.typeParameterNames } : {}),
       ...(boxesLast && fn.visibility === "package" ? { packageOnly: true as const } : {}),
-      ...(boxesLast && (fn.isStatic || fn.seesOuterTypeParameters === false) && owner?.kind === "interface" ? { ofInterfaceOnly: true as const } : {}),
+      ...(boxesLast && isOwnStatic(fn) && owner?.kind === "interface" ? { ofInterfaceOnly: true as const } : {}),
       // A class template that states its parameter names only (C++): the receiver's declared type binds them by position.
       ...(flags?.ranked && owner?.typeParameterNames?.length && !owner.typeParameters?.length ? { classParameters: owner.typeParameterNames, owner: owner.name } : {}),
       // A class name the file declares twice (nested `Builder`s): the overloads of one are not the other's.
@@ -4672,6 +4672,12 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!scoped && !left.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...left.map((o) => o.line));
     touched.add(link);
   };
+  /** Rests a link on the overload the call's scope, labels or requirement chose for it, on `line` where the choice says one. */
+  const restOn = (link: SymbolLink, scoped: boolean, line?: number): void => {
+    if (!scoped && line !== undefined) link.targetLine = line;
+    link.chosen = true;
+    touched.add(link);
+  };
   const visit = (link: SymbolLink): void => {
     if (link.declared) {
       if (overloads.has(`${link.targetFile}\u0000${link.targetSymbol}`)) touched.add(link);
@@ -4851,19 +4857,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           return;
         }
         // One left: the link names that line, and keeps it apart from a call of the caller onto another namesake.
-        if (narrowed.length === 1) {
-          if (!scoped) link.targetLine = narrowed[0]!.line;
-          link.chosen = true;
-          touched.add(link);
-        }
+        if (narrowed.length === 1) restOn(link, scoped, narrowed[0]!.line);
         if (list.length < 2) return;
         list = narrowed;
       }
       // A lone definition kept only for its span (`within`) groups nothing for a call through a path (`gate.close`).
       if (!local && list.length < 2 && !list[0]!.strict && list[0]!.within) return;
       if (!scoped && list[0]!.labelled && chosenElsewhere(link, list, ctorOfCalled)) {
-        link.chosen = true;
-        touched.add(link);
+        restOn(link, scoped);
         return;
       }
       // A call no definition's arity accepts: the name is another's (a library's). Where arity is checked
@@ -4880,9 +4881,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
           // states none: it runs the overload of the same parameters.
           const implemented = link.strategy === "interface-redirect" ? implementationOf(list, supertypeTaking(link, counts as number[]), counts as number[]) : undefined;
           if (implemented) {
-            if (!scoped) link.targetLine = implemented.line;
-            link.chosen = true;
-            touched.add(link);
+            restOn(link, scoped, implemented.line);
             return;
           }
           // The arity is no overload of the receiver's own class: a supertype's overload of that arity is the call's.
@@ -6617,7 +6616,7 @@ function partsInDirectoryOf(language: string | undefined): boolean {
  * directory's own (`directoryMemberName`: a lower-case Go name) and the two sit in different ones.
  */
 function namesMemberOf(ctx: LinkContext, file: string, declaringFile: string, name: string): boolean {
-  if (file.slice(0, file.lastIndexOf("/") + 1) === declaringFile.slice(0, declaringFile.lastIndexOf("/") + 1)) return true;
+  if (dirOf(file) === dirOf(declaringFile)) return true;
   return manifestFor((ctx.languageOf.get(declaringFile) ?? "") as Language)?.directoryMemberName?.(name) !== true;
 }
 
@@ -7322,11 +7321,10 @@ function fileNamedAfter(ctx: LinkContext, file: string, className: string): bool
  * is no better for its name.
  */
 function copiesLast(ctx: LinkContext, files: string[], className: string, byNearness: (x: string, y: string) => number): void {
-  const directoryOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
   for (let i = 1; i < files.length; i++) {
     const named = files[i]!;
     if (!fileNamedAfter(ctx, named, className)) continue;
-    const at = files.findIndex((f) => directoryOf(f) === directoryOf(named) && byNearness(f, named) === 0);
+    const at = files.findIndex((f) => dirOf(f) === dirOf(named) && byNearness(f, named) === 0);
     if (at < i && !fileNamedAfter(ctx, files[at]!, className)) [files[at], files[i]] = [named, files[at]!];
   }
 }
@@ -7391,13 +7389,12 @@ function sharesUnitWithTest(ctx: LinkContext, analysis: FileAnalysis, line: numb
   const own = packageAt(analysis, line || undefined);
   const pkg = packageAt(holder, holder.classes.find((c) => c.name === className)?.line);
   if (pkg) {
-    const enclosing = manifest.importsRelativeToPackage && own ? own.split(".").map((_, i, all) => `${all.slice(0, i + 1).join(".")}.`) : [];
-    const names = (source: string): boolean => source === pkg || enclosing.some((prefix) => prefix + source === pkg);
+    const prefixes = enclosingPrefixes(manifest.importsRelativeToPackage ? own : undefined);
+    const names = (source: string): boolean => prefixes.some((prefix) => prefix + source === pkg);
     if (analysis.imports.some((i) => names(i.source.replace(/\.[*_]$/, ""))) || projectImportsOf(ctx, analysis).includes(pkg)) return true;
   }
   if ((manifest.importsDeclaredPackages || manifest.importsNamePackages) && own === pkg) {
-    const folderOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
-    return !manifest.mainSourceRoots?.some((root) => root.test(analysis.filePath)) || folderOf(holder.filePath) === folderOf(analysis.filePath);
+    return !manifest.mainSourceRoots?.some((root) => root.test(analysis.filePath)) || dirOf(holder.filePath) === dirOf(analysis.filePath);
   }
   if (ctx.projectOf.get(holder.filePath) !== analysis.projectId) return false;
   return manifest.typesShareProject === true || (manifest.nestedPackageLookup === true && (pkg === "" || own === pkg || own.startsWith(`${pkg}.`)));
@@ -7473,7 +7470,6 @@ function definitionsBeside(
   const project = ctx.projectOf.get(header);
   const out: Array<{ file: string; def: SymbolDef }> = [];
   const sameStem = ctx.filesByStem.get(fileStem(header)) ?? [];
-  const dirOf = (f: string): string => f.slice(0, f.lastIndexOf("/") + 1);
   for (const file of sameStem) {
     if (file === header || declarations.some((ext) => file.endsWith(ext)) || extensionFamily(file) !== family) continue;
     // A body with a declaration file of its own beside it (`other/club.c` and `other/club.h`) defines that one's
@@ -17542,6 +17538,16 @@ function bareNameVisible(ctx: LinkContext, source: FileAnalysis, file: string, t
 }
 
 /**
+ * What an import's path may stand behind where it is read relative to the package clause `pkg` or a parent of it: nothing,
+ * then each of them with its dot (`package a.b`, where `import c._` may name `a.b.c`).
+ */
+function enclosingPrefixes(pkg: string | null | undefined): string[] {
+  const prefixes = [""];
+  if (pkg) for (const segment of pkg.split(".")) prefixes.push(`${prefixes[prefixes.length - 1]}${segment}.`);
+  return prefixes;
+}
+
+/**
  * Where a package holds top-level classes only (`nestedNeedsOwner`), whether `source` can name the top-level class `typeName`
  * of `holder` bare: the same package, or an import naming that package or the class (`import a.b.*`, `import a.b.{Match}`,
  * `import a.b.Match`, an import through a declaration of the holder), or a type written through its package. A file with no package clause, or a
@@ -17555,9 +17561,7 @@ function packageVisible(source: FileAnalysis, holder: FileAnalysis | undefined, 
   if (pkg === source.packageName) return true;
   if (pkg === "") return false;
   const path = `${pkg}.${typeName}`;
-  // An import may be relative to the package clause or a parent of it (`package a.b` then `import c._` names `a.b.c`).
-  const prefixes = [""];
-  for (const seg of source.packageName.split(".")) prefixes.push(`${prefixes[prefixes.length - 1]}${seg}.`);
+  const prefixes = enclosingPrefixes(source.packageName);
   // An import through a declaration of the holder (`import a.b.Fixtures._`, `import a.b.Fixtures.Kickoff`) names its members too.
   const owners = new Set(holder.classes.map((c) => `${pkg}.${c.name}`));
   const imported = source.imports.some((imp) => {
@@ -23867,9 +23871,7 @@ function importedLibraryClass(
     const path = direct ? imp.source : `${imp.source}.${exported}`;
     // `_root_.a.b.Club` (Scala) is the absolute `a.b.Club`.
     const own = filesOf(exported);
-    // Scala reads `import model.Club` relative to the enclosing packages (`package a.b` then `model` is `a.b.model`).
-    const enclosing = source.packageName ? source.packageName.split(".") : [];
-    const roots = manifest.importsRelativeToPackage ? ["", ...enclosing.map((_, k) => `${enclosing.slice(0, k + 1).join(".")}.`)] : [""];
+    const roots = enclosingPrefixes(manifest.importsRelativeToPackage ? source.packageName : undefined);
     const declaredIn = (pkg: string, name: string): boolean => {
       const files = filesOf(name);
       return files.some((f) => analysisOf(f)?.packageName === pkg) || files.length >= CLASS_CANDIDATE_CAP && scope.declaredPaths().has(`${pkg}.${name}`);
@@ -24340,12 +24342,15 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // same-named classes in other namespaces (`Auth\AuthenticationService`,
   // `Subsonic\AuthenticationService`) are told apart by the `use` that names one.
   const source = ctx.analysisAt.get(sourceFile);
+  // A single-type import of a class no project file declares binds the name to that library class, which beats the
+  // caller's own package's namesake (JLS 6.4.1): the name links no project class.
+  if (source && importedLibraryClassIn(ctx, source, typeName, written)) return null;
+  // The imports that may bring the name: not those of a type's members alone, where they give it up (`starYields`).
+  const yielding = source ? source.imports.filter((imp) => starYieldsIn(ctx, source, imp, typeName)) : [];
+  const giving = !source || yielding.length === 0 ? source?.imports ?? [] : source.imports.filter((imp) => !yielding.includes(imp));
   if (source) {
-    // A single-type import of a class no project file declares binds the name to that library class, which beats the
-    // caller's own package's namesake (JLS 6.4.1): the name links no project class.
-    if (importedLibraryClassIn(ctx, source, typeName, written)) return null;
     // An import renaming it (`import { Engine as Motor }`) names the module's `Engine` too.
-    const named = source.imports.filter((i) => importNamesType(i, typeName) && !starYieldsIn(ctx, source, i, typeName));
+    const named = giving.filter((i) => importNamesType(i, typeName));
     // Two imports of namesakes (`use crate::spare::Club as Side; use crate::squad::Club`): the one binding the name as written first.
     // One whose path merely ends in the name (`import { lap } from "./Club"`) binds nothing by it.
     const binds = (i: ImportInfo) => Object.hasOwn(i.aliases ?? {}, written) || (i.specifiers.includes(written) && !Object.values(i.aliases ?? {}).includes(written));
@@ -24411,8 +24416,6 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // The one file the source imports that declares it, though the import names no type: `#include
   // "league/iterator.h"` means its `Iterator`, not the one another header nests in its own class.
   if (source) {
-    const yielding = source.imports.filter((imp) => starYieldsIn(ctx, source, imp, typeName));
-    const giving = yielding.length === 0 ? source.imports : source.imports.filter((imp) => !yielding.includes(imp));
     // A file reached only through an import of a type's members gives the name up with it (`starYields`).
     const kept = yielding.length === 0 ? null : new Set(giving.map((imp) => importPath(ctx, imp.source, sourceFile)));
     // Where a package holds top-level classes only (`nestedNeedsOwner`), an import puts in scope the class whose path it spells
@@ -24484,10 +24487,9 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
       // A top-level class of a package the file neither shares nor imports is no class its bare name means.
       ownFiles = ownFiles.filter((f) => bareNameVisible(ctx, source, f, typeName, written));
       // Nor is the type whose members alone an import brings, where that import yields (`starYields`).
-      const yielding = source.imports.filter((imp) => starYieldsIn(ctx, source, imp, typeName));
       if (yielding.length > 0 && ownFiles.length > 1) {
-        const giving = { ...source, imports: source.imports.filter((imp) => !yielding.includes(imp)) };
-        ownFiles = ownFiles.filter((f) => packageVisible(giving, byFile.get(f), typeName, written));
+        const reading = { ...source, imports: giving };
+        ownFiles = ownFiles.filter((f) => packageVisible(reading, byFile.get(f), typeName, written));
       }
     }
     // Of several left where others are hidden (`typeHidden`), the one a module around the file declares, else
@@ -27327,9 +27329,8 @@ function promotedMethod(
 
 /** Whether another file of the class's directory defines `Class.method`, one or several of them. */
 function definedBeside(ctx: LinkContext, className: string, classFile: string, method: string): boolean {
-  const dir = classFile.slice(0, classFile.lastIndexOf("/") + 1);
   const files = ctx.qualifiedDefs.get(nameKey(ctx.languageOf.get(classFile), `${className}.${method}`));
-  return !!files?.some((f) => f !== classFile && f.slice(0, f.lastIndexOf("/") + 1) === dir);
+  return !!files?.some((f) => f !== classFile && dirOf(f) === dirOf(classFile));
 }
 
 /**
@@ -27986,11 +27987,6 @@ function parseGenericType(written: string): { name: string; args: string[] } | n
 /** A written type with each type parameter replaced by what it is bound to. */
 function substituteTypeParameters(written: string, bound: ReadonlyMap<string, string>): string {
   return bound.size === 0 ? written : written.replace(/\b\w+\b/g, (w) => bound.get(w) ?? w);
-}
-
-/** A class's own type parameters in order, whichever field its plugin states them in. */
-function classTypeParameters(cls: ClassInfo): readonly string[] {
-  return cls.typeParameterNames ?? cls.typeParameters ?? [];
 }
 
 /** The other declarations of a class written in several (`ClassInfo.partial`), of its namespace and sub-project. */
