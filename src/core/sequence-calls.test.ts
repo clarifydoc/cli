@@ -656,14 +656,16 @@ describe("callsInRunOrder", () => {
     expect(lines(text, rows, [link("self.nameOf", 2, { targetSymbol: "Board.nameOf" })])).toEqual([2, 3]);
   });
 
-  it.each([
+  it.each<[string, string, [string, string, number?][], string[]]>([
     ["a call with type arguments ends its chain", "squad.keep(1)\n    .load<Club>(2);", [["squad.keep", "Squad.keep"], ["squad.keep(1).load", "Squad.load"]], ["Squad.keep", "Squad.load"]],
     ["a call without parentheses starts one", "Stadium.seats.rows(1);", [["Stadium.seats.rows", "Seats.rows"], ["Stadium.seats", "Stadium.seats"]], ["Stadium.seats", "Seats.rows"]],
+    ["its next call is handed another one", "Stadium.seats.rows(Pitch.rows(1));", [["Stadium.seats.rows", "Seats.rows"], ["Pitch.rows", "Pitch.rows"], ["Stadium.seats", "Stadium.seats"]], ["Stadium.seats", "Pitch.rows", "Seats.rows"]],
+    ["that one stands on a line of its own", "Stadium.seats.rows(\n    Pitch.rows(1),\n  );", [["Stadium.seats.rows", "Seats.rows"], ["Pitch.rows", "Pitch.rows", 3], ["Stadium.seats", "Stadium.seats"]], ["Stadium.seats", "Pitch.rows", "Seats.rows"]],
     ["two of them stand in one", "squad.keep(1).load<Club>(2).best<Player>(3);", [["squad.keep(1).load(2).best", "Squad.best"], ["squad.keep(1).load", "Squad.load"], ["squad.keep", "Squad.keep"]], ["Squad.keep", "Squad.load", "Squad.best"]],
     ["another chain on the line says nothing of it", "Stadium.seats; Pitch.rows(1);", [["Stadium.seats", "Stadium.seats"], ["Pitch.rows", "Pitch.rows"]], ["Pitch.rows", "Stadium.seats"]],
   ])("keeps the order of a chain where %s", (_what, call, chain, expected) => {
     const text = `function review() {\n  ${call}\n}`;
-    expect(steps(text, chain.map(([name]) => row(name!, 2, { column: 2 })), chain.map(([name, targetSymbol]) => link(name!, 2, { targetSymbol }))).map((step) => step.split(" ")[1])).toEqual(expected);
+    expect(steps(text, chain.map(([name, , line = 2]) => row(name, line, { column: 2 })), chain.map(([name, targetSymbol, line = 2]) => link(name, line, { targetSymbol }))).map((step) => step.split(" ")[1])).toEqual(expected);
   });
 
   it("the row of a chain stands on the line of its first member, not of its receiver", () => {

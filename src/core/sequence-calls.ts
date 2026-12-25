@@ -111,7 +111,7 @@ export function callsInRunOrder(src: FileSource, range: { line: number; endLine:
 
 /**
  * Where a call no site shows runs (`Stadium.seats.count(1)`, `squad.keep(1).load<Club>(2)`) by the drawn calls of its line:
- * right before the first call made on its result, else right after the last one it is made on; nothing where none is.
+ * before the first call made on its result and the calls that one is handed, else right after the last one it is made on; nothing where none is.
  */
 function besideItsChain(link: SymbolLink, drawn: readonly DrawnCall[], shapeOf: (link: SymbolLink) => string): { pos: number; key: number } | undefined {
   const name = shapeOf(link);
@@ -125,13 +125,13 @@ function besideItsChain(link: SymbolLink, drawn: readonly DrawnCall[], shapeOf: 
     if (goesOn(other, name) && (!next || c.key < next.key)) next = c;
     else if (goesOn(name, other) && (!last || c.key > last.key)) last = c;
   }
-  return next ? { pos: next.pos, key: next.key - share } : last && { pos: last.pos, key: last.key + 1 - share };
+  return next ? { pos: next.pos, key: next.pos - share } : last && { pos: last.pos, key: last.key + 1 - share };
 }
 
 /**
  * The links a site may be a call of where no row and no line says so: the ones written like it. A link is written by its call
- * name (`peers.find`), and as its call is on its own line, since the name leaves out or resolves the start of a receiver
- * (`this.board.peers.find(id)`, `described_class.new`).
+ * name (`squad.find`), and as its call is on its own line, since the name leaves out or resolves the start of a receiver
+ * (`this.board.squad.find(id)`, `described_class.new`).
  */
 function linksByWriting(byLeaf: ReadonlyMap<string, readonly SymbolLink[]>, sitesOf: ReadonlyMap<SymbolLink, readonly CallSite[]>, lines: readonly string[]): (site: CallSite) => readonly SymbolLink[] {
   // The dedupe of the links keeps one of two letter cases of a receiver (`Keeper{}.goals`, `keeper.goals`).
@@ -161,7 +161,7 @@ function linksByWriting(byLeaf: ReadonlyMap<string, readonly SymbolLink[]>, site
     const key = `${site.name}\0${text}`;
     if (!alike.has(key)) {
       const same = readings.map((_, i) => known.get(keyOf(site.name, i, text))).find((ls) => ls);
-      // `this.registry.peers.find` for `peers.find`, not `List<Peer>.find` for `Peer.find`.
+      // `this.board.squad.find` for `squad.find`, not `List<Player>.find` for `Player.find`.
       const whole = shaped(untyped(text));
       const endsIn = (l: SymbolLink) => shaped(untyped(l.callName)).includes(" ") && whole.endsWith(` ${shaped(untyped(l.callName))}`);
       alike.set(key, [...(same ?? links.filter(endsIn)), ...unsaid.get(site.name)!]);
@@ -177,7 +177,7 @@ function untyped(text: string): string {
   return inner === text ? text : untyped(inner);
 }
 
-/** The path a line writes a name with, where it writes it once (`Guardian.new }`); undefined on a generated line. */
+/** The path a line writes a name with, where it writes it once (`Goalkeeper.new }`); undefined on a generated line. */
 function pathOn(line: string, name: string): string | undefined {
   if (line.length > LONGEST_CHAIN) return undefined;
   const found = [...line.matchAll(new RegExp(`(?<![\\w$])${escapeRegex(name)}(?![\\w$])`, "g"))];
