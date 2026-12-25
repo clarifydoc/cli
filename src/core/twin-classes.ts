@@ -354,8 +354,9 @@ export function heldAwayFrom(analysis: FileAnalysis, name: string, file: string,
 
 /** The class `leaf` (`Kit`, or a `Club::Kit` of a method of `Club`) the innermost function around `line` declares in its own body; undefined when none does. */
 export function functionLocalClass(analysis: FileAnalysis, leaf: string, line: number): ClassInfo | undefined {
-  const held = [...nestingOf(analysis).holders].filter(([cls, outer]) => !cls.extension && outer.line <= line && line <= outer.endLine && (cls.name === leaf || cls.name.endsWith(`::${leaf}`)));
-  return narrowest(held.map(([cls]) => cls), (cls) => directHolder(analysis, cls));
+  const held: ClassInfo[] = [];
+  for (const [cls, outer] of nestingOf(analysis).holders) if (!cls.extension && outer.line <= line && line <= outer.endLine && (cls.name === leaf || cls.name.endsWith(`::${leaf}`))) held.push(cls);
+  return narrowest(held, (cls) => directHolder(analysis, cls));
 }
 
 /** The class called `name` that code at `line` of `file` can name: one no function holds, before one held by a function around the line. */

@@ -7,7 +7,7 @@ import { extractVbDataSources } from "./data-sources.js";
 import { extractVbRoutes } from "./routes.js";
 import { extractVbProjectGlobals, extractVbImplicitMembers, extractVbOpenNamespaces, markVbAccessors, markVbExtensions, markVbLocalCalls, vbBaseMembers } from "./module-members.js";
 import { CARRIES_ON } from "./with-blocks.js";
-import { inlineVbAttributes, readVbType } from "./request-schema.js";
+import { headerVbAttributes, inlineVbAttributes, readVbType, VB_ATTRIBUTE_LISTS } from "./request-schema.js";
 import {
   extractVbDiBindings,
   extractVbLocalTypes,
@@ -17,23 +17,26 @@ import {
 } from "./di.js";
 import { vbCodeText, vbDeclarationLines, vbLambdaOpens } from "./source-lines.js";
 
-/** Inline `<Attr>` lists, as a regex source; `INLINE_ATTRS` captures them. */
-const ATTRS = String.raw`(?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)*`;
-const INLINE_ATTRS = `(${ATTRS})`;
+/** The inline `<Attr>` lists of a declaration, captured. */
+const INLINE_ATTRS = `(${VB_ATTRIBUTE_LISTS})`;
 /** The start of a declaration line, its attributes included. */
-const LINE_START = String.raw`^\s*` + ATTRS;
+const LINE_START = String.raw`^\s*` + VB_ATTRIBUTE_LISTS;
+const PARAM_ATTRS = new RegExp(`^${VB_ATTRIBUTE_LISTS}`);
 
-/** The inline attributes of a type's header line. */
-const TYPE_ATTRS = new RegExp(String.raw`^\s*` + INLINE_ATTRS);
+/** The words that may stand before each kind of declaration, as regex sources. `VB_OPEN_RE` takes them all. */
+const PROCEDURE_MODIFIERS = "Public|Private|Friend|Protected|Shared|Static|Overrides|Overridable|Overloads|NotOverridable|MustOverride|Shadows|Partial|Iterator|Async";
+const OPERATOR_MODIFIERS = "Public|Private|Friend|Protected|Shared|Overloads|Shadows|Widening|Narrowing";
+const INTERFACE_MODIFIERS = "Public|Private|Friend|Protected|Partial|Shadows";
+const CLASS_MODIFIERS = `${INTERFACE_MODIFIERS}|MustInherit|NotInheritable`;
 
 /**
  * VB block-end detection uses `Sub`/`End Sub`, `Function`/`End Function`, `Class`/`End Class`, etc.
  * The regex must consume whitespace between modifiers — otherwise `Private Async Sub` won't match — and every prefix
- * a declaration pattern accepts, attributes included: a header it does not know gets a guessed end. `Sub(` without a
- * name is a lambda (`vbLambdaOpens`), and most are written on one line.
+ * a declaration pattern accepts, attributes included (a new modifier goes in the lists above): a header it does not
+ * know gets a guessed end. `Sub(` without a name is a lambda (`vbLambdaOpens`), and most are written on one line.
  */
 const VB_OPEN_RE = new RegExp(
-  LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Shared|Static|Partial|Async|Iterator|Shadows|Overrides|Overridable|Overloads|ReadOnly|WriteOnly|Default|MustOverride|NotOverridable|NotInheritable|MustInherit|Widening|Narrowing)\s+)*((?:Sub|Function)(?!\s*\()|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace|If|Select|While|With|For|Try|SyncLock|Using|Do)\b`,
+  LINE_START + String.raw`(?:(?:${PROCEDURE_MODIFIERS}|${OPERATOR_MODIFIERS}|${CLASS_MODIFIERS}|ReadOnly|WriteOnly|Default)\s+)*((?:Sub|Function)(?!\s*\()|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace|If|Select|While|With|For|Try|SyncLock|Using|Do)\b`,
   "i",
 );
 const VB_END_RE = /^\s*End\s+(Sub|Function|Property|Operator|Class|Module|Structure|Interface|Enum|Namespace|If|Select|While|With|For|Try|SyncLock|Using|Do)\b/i;
@@ -140,7 +143,7 @@ const vbBase: RegexLangSpec = {
   // carries its key as the parameter's `qualifier`.
   // A parameter on a line of its own after a ` _` continuation is read past the `_`.
   parseParam: (p) => {
-    const trimmed = p.trim().replace(/^_\s+/, "").replace(/^(?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)+/, "").replace(/^_\s+/, "").replace(/\s_$/, "").trimEnd();
+    const trimmed = p.trim().replace(/^_\s+/, "").replace(PARAM_ATTRS, "").replace(/^_\s+/, "").replace(/\s_$/, "").trimEnd();
     if (!trimmed) return null;
     const m = trimmed.match(/^(?:(?:ByVal|ByRef|Optional|ParamArray)\s+)*(\w+)(\s*\(\s*\))?(\s+As\s+)?/i);
     if (!m) return null;
@@ -214,14 +217,14 @@ const vbBase: RegexLangSpec = {
       // Abstract (`MustOverride`) and interface members have no body; the
       // class post-pass below says so. VBScript and VB6 drop the empty
       // parentheses: `Sub Main`.
-      pattern: new RegExp(LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Shared|Static|Overrides|Overridable|Overloads|NotOverridable|MustOverride|Shadows|Partial|Iterator|Async)\s+)*(?:Sub|Function)\s+\[?([A-Za-z_]\w*)\]?(?=\s*(?:\(|'|$))`, "i"),
+      pattern: new RegExp(LINE_START + String.raw`(?:(?:${PROCEDURE_MODIFIERS})\s+)*(?:Sub|Function)\s+\[?([A-Za-z_]\w*)\]?(?=\s*(?:\(|'|$))`, "i"),
       isExported: (line) => !/\b(Private|Friend)\b/i.test(line),
       isAsync: (line) => /\bAsync\b/i.test(line),
     },
     {
       // `Public Shared Operator +(a As Score, b As Score) As Score` … `End Operator`:
       // a method under the compiler's name, so the calls in its body are kept.
-      pattern: /^\s*(?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)*(?:(?:Public|Private|Friend|Protected|Shared|Overloads|Shadows|Widening|Narrowing)\s+)*Operator\s+(CType|IsTrue|IsFalse|Not|And|Or|Xor|Mod|Like|<<|>>|<>|<=|>=|[-+*\/\\^&=<>])\s*(?=\()/i,
+      pattern: new RegExp(LINE_START + String.raw`(?:(?:${OPERATOR_MODIFIERS})\s+)*Operator\s+(CType|IsTrue|IsFalse|Not|And|Or|Xor|Mod|Like|<<|>>|<>|<=|>=|[-+*/\\^&=<>])\s*(?=\()`, "i"),
       isExported: (line) => !/\b(Private|Friend)\b/i.test(line),
       keywordNames: true,
       rename: vbOperatorName,
@@ -238,13 +241,13 @@ const vbBase: RegexLangSpec = {
       // Class Foo / Public MustInherit Class Foo / Partial Friend Class Foo / Module Foo.
       // `Inherits` / `Implements` follow on the next lines by convention, or
       // on the declaration line after a `:` — both are read by the post-pass.
-      pattern: new RegExp(LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Partial|MustInherit|NotInheritable|Shadows)\s+)*(?:Class|Module|Structure)\s+([A-Za-z_]\w*)`, "i"),
+      pattern: new RegExp(LINE_START + String.raw`(?:(?:${CLASS_MODIFIERS})\s+)*(?:Class|Module|Structure)\s+([A-Za-z_]\w*)`, "i"),
       getExtends: (line) => declarationClauses(line).inherits[0] ?? null,
       getImplements: (line) => declarationClauses(line).implements,
     },
     {
       // A VB interface seeds the linker's interface → implementation map.
-      pattern: new RegExp(LINE_START + String.raw`(?:(?:Public|Private|Friend|Protected|Partial|Shadows)\s+)*Interface\s+([A-Za-z_]\w*)`, "i"),
+      pattern: new RegExp(LINE_START + String.raw`(?:(?:${INTERFACE_MODIFIERS})\s+)*Interface\s+([A-Za-z_]\w*)`, "i"),
       kind: "interface",
       getExtends: (line) => declarationClauses(line).inherits[0] ?? null,
       getImplements: (line) => declarationClauses(line).inherits.slice(1),
@@ -268,7 +271,7 @@ const vbBase: RegexLangSpec = {
     const classes = extractClassesWithSpec(lines, vbBase);
     for (const cls of classes) {
       readHeaderClauses(lines, cls);
-      cls.decorators.push(...inlineVbAttributes(TYPE_ATTRS.exec(lines[cls.line - 1] ?? "")?.[1] ?? ""));
+      cls.decorators.push(...headerVbAttributes(lines[cls.line - 1]));
       const baseMembers = vbBaseMembers(cls.extends);
       if (baseMembers) cls.baseMembers = baseMembers;
       markVbAccessors(lines, cls.methods);

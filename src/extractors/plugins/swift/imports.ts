@@ -1,4 +1,5 @@
 import type { ImportInfo } from "../../../types/analysis.js";
+import { lineIndex } from "../shared/text-scan.js";
 import { SWIFT_CODE } from "./code.js";
 
 /**
@@ -66,10 +67,9 @@ export function swiftHandedOnTypes(lines: readonly string[], bodies: ReadonlyArr
   if (!lines.some((l) => l.includes("typealias"))) return [];
   const text = SWIFT_CODE.codeLines(lines).join("\n");
   const out: Array<{ name: string; module: string }> = [];
-  let line = 1;
-  let at = 0;
+  const lineOf = lineIndex(text);
   for (const m of text.matchAll(SAME_NAME_ALIAS)) {
-    for (; at < m.index; at++) if (text[at] === "\n") line++;
+    const line = lineOf(m.index);
     if (!m[1] && !bodies.some((b) => b.line <= line && line <= b.endLine)) out.push({ name: m[2]!, module: m[3]! });
   }
   return out;

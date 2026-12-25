@@ -3,7 +3,7 @@ import type { FunctionInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { blankStringLiterals, type CallArguments } from "../shared/regex-base.js";
 import { literalKind } from "./arg-kinds.js";
-import { escapeRegex, stripAngleGroups } from "../shared/path-utils.js";
+import { stripAngleGroups } from "../shared/path-utils.js";
 
 /** How far past its `(` a call's list is read, and how far past its `<` a template argument list: a longer one says nothing. */
 const LIST_SPAN = 4000;
@@ -213,6 +213,18 @@ const LONE_WORD = /^\w+$/;
 const TYPE_QUALIFIER = /^(?:const|volatile|struct|class|enum|union|typename|register)$/;
 const TYPE_WORD = /^(?:unsigned|signed|long|short|int|char|float|double|bool|auto)$/;
 
+/** The first place `line` writes `name`, as a whole word at its start, with the sticky `opening` straight behind it: where the name starts and where the opening ends. */
+export function nameOpening(line: string, name: string, opening: RegExp): { at: number; end: number } | null {
+  for (let at = line.indexOf(name); at >= 0; at = line.indexOf(name, at + 1)) {
+    opening.lastIndex = at + name.length;
+    if (!/\w/.test(line[at - 1] ?? "") && opening.test(line)) return { at, end: opening.lastIndex };
+  }
+  return null;
+}
+
+/** What opens a parameter list behind a name, the arguments of a specialization included. */
+const PARAMETERS_OPENING = /\s*(?:<[^()]*>\s*)?\(/y;
+
 /**
  * Whether the parameter list of `fn` is not what its parameters state: a preprocessor line inside it, a parameter that is a
  * macro alone (`load(ARGS)`), a macro after a parameter's name (`int line OPT(0)`, which may be a default), or another number of
@@ -221,9 +233,9 @@ const TYPE_WORD = /^(?:unsigned|signed|long|short|int|char|float|double|bool|aut
 function paramsUncounted(code: readonly string[], fn: FunctionInfo, macros: ReadonlySet<string>): boolean {
   let row = fn.line - 1;
   const head = code[row] ?? "";
-  const at = new RegExp(String.raw`(?<!\w)${escapeRegex(fn.name)}\s*(?:<[^()]*>\s*)?\(`).exec(head);
-  if (!at) return false;
-  let col = at.index + at[0].length;
+  const opening = nameOpening(head, fn.name, PARAMETERS_OPENING);
+  if (!opening) return false;
+  let col = opening.end;
   const text = readerOf(code);
   let depth = 0;
   let list = "";

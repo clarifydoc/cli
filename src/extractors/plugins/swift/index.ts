@@ -157,11 +157,6 @@ function declaredOnType(line: string, name: string): boolean {
   return !!declared && /\b(?:static|class)\s+(?:[\w()]+\s+)*$/.test(line.slice(0, declared.at));
 }
 
-/** Whether `line` declares `name` as a property, not as a function. */
-function declaresProperty(line: string, name: string): boolean {
-  return /^(?:var|let)$/.test(declarationOf(line, name)?.keyword ?? "");
-}
-
 /** The most lines a parameter list may span. */
 const PARAM_LINES = 200;
 
@@ -235,8 +230,8 @@ function closureValue(lines: readonly string[], fn: FunctionInfo, column: number
 function markProperties(lines: readonly string[], fns: readonly FunctionInfo[]): void {
   for (const fn of fns) {
     const line = lines[fn.line - 1] ?? "";
-    if (fn.name === "init" || !declaresProperty(line, fn.name)) continue;
-    const declared = declarationOf(line, fn.name)!;
+    const declared = fn.name === "init" ? null : declarationOf(line, fn.name);
+    if (!declared || declared.keyword === "func") continue;
     const closure = declared.own.length === 1 ? closureValue(lines, fn, declared.end) : null;
     const holdsFunction = closure?.runs ? fn.params.length > 0 && swiftFunctionType(fn.returnType ?? "") : !!closure || fn.params.length > 0;
     // The parameters of a closure run where it is written are its body's alone.

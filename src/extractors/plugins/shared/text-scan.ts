@@ -10,6 +10,18 @@ export function matchingParen(text: string, open: number): number {
   return -1;
 }
 
+/** Index of the bracket opened for the `)`, `]` or `}` at `close`, no further back than `from`, or -1; hand in blanked text. */
+export function matchingBack(text: string, close: number, from = 0): number {
+  const c = text[close]!;
+  const o = c === ")" ? "(" : c === "]" ? "[" : "{";
+  let depth = 0;
+  for (let i = close; i >= from; i--) {
+    if (text[i] === c) depth++;
+    else if (text[i] === o && --depth === 0) return i;
+  }
+  return -1;
+}
+
 /** The 1-based line of an offset, counted from the start: for a few lookups in one text (many: `lineStarts` + `lineOfOffset`). */
 export const lineAt = (text: string, index: number): number => {
   let line = 1;

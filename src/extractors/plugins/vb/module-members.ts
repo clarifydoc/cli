@@ -2,10 +2,12 @@ import type { CallInfo, ClassInfo, FunctionInfo, ProjectGlobal } from "../../../
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { matchingParen } from "../shared/text-scan.js";
 import { stateChainedCalls } from "./chained-receivers.js";
-import { inlineVbAttributes, splitVbAttributes, vbAttributeName } from "./request-schema.js";
+import { headerVbAttributes, splitVbAttributes, VB_ATTRIBUTE_LISTS, vbAttributeName } from "./request-schema.js";
 import { DECLARES, moduleVariableLists, typeReaders } from "./object-types.js";
 import { vbCodeText, vbDeclarationLines } from "./source-lines.js";
 import { bodyStart, continuesStatement, followsExpression, splitWithRows, withBlocksOf, type WithLookup } from "./with-blocks.js";
+
+const DECLARATION_START = new RegExp(String.raw`^\s*` + VB_ATTRIBUTE_LISTS);
 
 /**
  * The procedures a file puts in its project's global scope (`FileAnalysis.projectGlobals`).
@@ -32,7 +34,7 @@ export function extractVbProjectGlobals(lines: string[], classes: ClassInfo[], f
   }
   let namespaces: string[] | undefined;
   for (const cls of classes) {
-    const header = vbCodeText(lines[cls.line - 1] ?? "").replace(/^\s*(?:<[^<>]*>\s*)*/, "");
+    const header = vbCodeText(lines[cls.line - 1] ?? "").replace(DECLARATION_START, "");
     if (cls.kind !== undefined || /\bPrivate\b/i.test(header)) continue;
     const isModule = /^(?:(?:Public|Friend|Partial)\s+)*Module\b/i.test(header);
     const members = cls.methods.filter((m) => !hidden(m.line) && !/^New$/i.test(m.name) && !/^op_/.test(m.name) &&
@@ -122,8 +124,7 @@ export function markVbAccessors(lines: string[], fns: readonly FunctionInfo[]): 
 export function markVbExtensions(lines: readonly string[], fns: readonly FunctionInfo[]): void {
   for (const fn of fns) {
     if (!fn.params[0]) continue;
-    const inline = /^\s*((?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)+)/.exec(lines[fn.line - 1] ?? "")?.[1];
-    const attributes = [...fn.decorators, ...(inline ? inlineVbAttributes(inline) : [])].flatMap(splitVbAttributes);
+    const attributes = [...fn.decorators, ...headerVbAttributes(lines[fn.line - 1])].flatMap(splitVbAttributes);
     if (attributes.some((a) => /^Extension$/i.test(vbAttributeName(a)))) fn.params[0].isReceiver = true;
   }
 }
@@ -160,7 +161,7 @@ const BINDS = /^\s*(?:For\s+(?:Each\s+)?|Using\s+|Catch\s+)([A-Za-z_]\w*)/i;
  * case-insensitive.
  */
 export function markVbLocalCalls(lines: readonly string[], fns: readonly FunctionInfo[], filePath = ""): void {
-  const code = vbDeclarationLines([...lines]).map(vbCodeText);
+  const code = vbDeclarationLines(lines as string[]).map(vbCodeText);
   // VB.NET states a property's two accessors in one block: a read and a write reach one procedure, so no twin row.
   const net = /\.vb$/i.test(filePath);
   const twins = !net;

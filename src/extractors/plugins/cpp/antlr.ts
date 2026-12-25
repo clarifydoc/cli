@@ -291,18 +291,17 @@ function read(text: string, also?: string): ParsedStructure {
   );
   if (!tree) return { functions: [], topLevelCalls: [], syntaxErrors: errors };
   const bindings = new Map<PatternCallName[], LocalBinding[]>();
-  const classHeads: ParsedClassHead[] = [];
+  const classHeads = new Map<ClassSpecifierContext, ParsedClassHead>();
   const found = walk(tree, stream, text, isType, bindings, classHeads);
   defineCalls(stream, CPP_TOKENS, found);
   if (also) leftOutCalls(also, CPP_TOKENS, found);
   for (const f of found) markLocalCalls(f.calls, bindings.get(f.calls) ?? []);
   const functions = found.map(({ span, calls }) => ({ ...span, calls: recordPatternCalls(calls, (c) => c.receiverType !== undefined) }));
   functions.sort((a, b) => a.line - b.line);
-  return { functions, topLevelCalls: [], ...(classHeads.length > 0 ? { classHeads } : {}), syntaxErrors: errors };
+  return { functions, topLevelCalls: [], ...(classHeads.size > 0 ? { classHeads: [...classHeads.values()] } : {}), syntaxErrors: errors };
 }
 
-function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (name: string) => boolean, bindings: Map<PatternCallName[], LocalBinding[]>, classHeads: ParsedClassHead[]): Found[] {
-  const headOf = new Map<ClassSpecifierContext, ParsedClassHead>();
+function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (name: string) => boolean, bindings: Map<PatternCallName[], LocalBinding[]>, classHeads: Map<ClassSpecifierContext, ParsedClassHead>): Found[] {
   const hasSlot = text.includes("SLOT");
   // Per function: the parameters and locals declared as a class-typed value (not a pointer, an array or a primitive).
   const objects = new Map<PatternCallName[], Map<string, string>>();
@@ -326,11 +325,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
     if (node instanceof TerminalNode) continue;
     const ctx = node as ParserRuleContext;
     let into = calls;
-    if (ctx instanceof ClassSpecifierContext) {
-      const head = classHeadOf(ctx);
-      headOf.set(ctx, head);
-      classHeads.push(head);
-    }
+    if (ctx instanceof ClassSpecifierContext) classHeads.set(ctx, classHeadOf(ctx));
     if (ctx instanceof FunctionDefinitionContext) {
       // `Club() = default;` defines nothing the file states.
       if (ctx.functionBody().Assign()) continue;
@@ -343,7 +338,7 @@ function walk(root: ParseTree, stream: readonly Token[], text: string, isType: (
         if (owner) found[found.length - 1]!.span.owner = owner;
         const binding = objectBindingOf(ctx, !!owner);
         if (binding) found[found.length - 1]!.span.objectBinding = binding;
-        classHeadAround(ctx, headOf)?.members.push({ name: name.text, line: name.line });
+        classHeadAround(ctx, classHeads)?.members.push({ name: name.text, line: name.line });
         if (opensOwner(ctx, name.text, owner)) found[found.length - 1]!.span.openOwner = true;
         if (!name.text.startsWith("operator") && writesExplicit(ctx, stream)) found[found.length - 1]!.span.noConversion = true;
         if (owner) scopeOf(into).object = binding?.endsWith("readonly") ? "c" : "m";

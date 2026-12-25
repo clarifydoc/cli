@@ -996,6 +996,9 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
   const heads = spec.classSourceLines?.(lines) ?? lines;
   /** The 1-based line of each property read from a class's body lines, in order. */
   const propertyLines = new Map<ClassInfo, number[]>();
+  const keywordEnd = resolveBlockStyle(spec) === "keyword-end" ? spec.keywordEnd : undefined;
+  /** The keyword-delimited classes whose end was found: a guessed extent takes no field from another class. */
+  const closed = new Set<ClassInfo>();
 
   for (let i = 0; i < lines.length; i++) {
     // A comment is not a declaration. Prose mentioning a keyword — "…only the
@@ -1005,7 +1008,8 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
     for (const { pattern, getExtends, getImplements, kind } of spec.classPatterns) {
       const m = heads[i]!.match(pattern);
       if (m && m[1]) {
-        const endLine = blockEndLine(lines, i, spec);
+        const closedAt = keywordEnd ? keywordBlockEnd(lines, i, keywordEnd) : null;
+        const endLine = closedAt ?? blockEndLine(lines, i, spec);
         const bodyLines = lines.slice(i + 1, endLine);
 
         // Extract methods from body
@@ -1091,6 +1095,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
         };
         if (kind) cls.kind = kind;
         classes.push(cls);
+        if (closedAt !== null) closed.add(cls);
         propertyLines.set(cls, at.map((k) => open + 2 + k));
         // Further one-line classes on the same line after this one's `}` (`struct A {…}; struct B {…};`).
         if (spec.splitHeaderLineMembers && oneLine && closeAt >= 0) {
@@ -1104,21 +1109,14 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
   // (`module Admin` … `class UsersController`) takes its methods out of the
   // outer one, which would otherwise claim them a second time. So does a field
   // where keywords delimit blocks; between braces the depth told it already.
-  const keywordEnd = resolveBlockStyle(spec) === "keyword-end" ? spec.keywordEnd : undefined;
-  // A block whose end was not found has a guessed extent, which takes no field from another class.
-  const ends = new Map<ClassInfo, number | null>();
-  const closes = (c: ClassInfo): boolean => {
-    if (!ends.has(c)) ends.set(c, keywordEnd ? keywordBlockEnd(lines, c.line - 1, keywordEnd) : null);
-    return ends.get(c) === c.endLine;
-  };
   for (const outer of classes) {
     const inner = classes.filter((c) => c !== outer && c.line > outer.line && c.endLine <= outer.endLine);
     if (inner.length === 0) continue;
     const inMethods = linesInside(inner, outer);
     outer.methods = outer.methods.filter((m) => !inMethods[m.line - outer.line]);
     const at = propertyLines.get(outer);
-    if (!at?.length || !closes(outer)) continue;
-    const inFields = linesInside(inner.filter(closes), outer);
+    if (!at?.length || !closed.has(outer)) continue;
+    const inFields = linesInside(inner.filter((c) => closed.has(c)), outer);
     outer.properties = outer.properties.filter((_, k) => !inFields[at[k]! - outer.line]);
   }
   return classes;

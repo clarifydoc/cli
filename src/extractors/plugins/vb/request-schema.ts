@@ -32,6 +32,16 @@ export function inlineVbAttributes(prefix: string): string[] {
   return [...prefix.matchAll(/<([^<>"]*(?:"[^"]*"[^<>"]*)*)>/g)].flatMap((m) => splitVbAttributes(m[1]!));
 }
 
+/** Any number of inline `<Attr>` lists at the start of a declaration, as a regex source. */
+export const VB_ATTRIBUTE_LISTS = String.raw`(?:<[^<>"]*(?:"[^"]*"[^<>"]*)*>\s*)*`;
+
+const HEADER_ATTRIBUTES = new RegExp(String.raw`^\s*(${VB_ATTRIBUTE_LISTS})`);
+
+/** The inline attributes a declaration's header line starts with, split one per entry. */
+export function headerVbAttributes(line: string | undefined): string[] {
+  return inlineVbAttributes(HEADER_ATTRIBUTES.exec(line ?? "")![1]!);
+}
+
 /** Simple name of an attribute: `Web.Http.HttpGet("x")` → `HttpGet`; the `Attribute` suffix is dropped. */
 export function vbAttributeName(attr: string): string {
   const m = attr.match(/^(?:[\w.]+\.)?(\w+?)(?:Attribute)?\s*(?:\(|$)/);

@@ -1,3 +1,5 @@
+import { matchingBracket } from "../shared/text-scan.js";
+
 /** One target call of a `Package.swift`: its kind (`target`, `testTarget`, …), the text of its arguments and its `name:` and `path:`. */
 interface ManifestTarget { kind: string; args: string; name: string; path?: string }
 
@@ -21,17 +23,10 @@ function manifestTargets(lines: string[], kinds: string): ManifestTarget[] {
   const open = new RegExp(`\\.(${kinds})\\s*\\(`, "g");
   for (let m = open.exec(text); m; m = open.exec(text)) {
     // The call's own arguments: to the parenthesis that balances the opening one, strings skipped.
-    let depth = 1;
-    let i = open.lastIndex;
-    for (; i < text.length && depth > 0; i++) {
-      const c = text[i]!;
-      if (c === '"') { i++; while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1; }
-      else if (c === "(") depth++;
-      else if (c === ")") depth--;
-    }
-    if (depth > 0) continue;
-    const args = text.slice(open.lastIndex, i - 1);
-    open.lastIndex = i;
+    const close = matchingBracket(text, open.lastIndex - 1, { quotes: '"', pair: "()" });
+    if (close < 0) continue;
+    const args = text.slice(open.lastIndex, close);
+    open.lastIndex = close + 1;
     const name = /^\s*name\s*:\s*"([^"\\]+)"(?=\s*(?:,|$))/.exec(args)?.[1];
     // `path:` as this call's own argument, not one of a nested `.process(…)` resource rule (those say `.copy("x")`).
     const path = /(?:^|[\s,])path\s*:\s*"([^"\\]+)"(?=\s*(?:,|$))/.exec(args.replace(/\.(?:process|copy|embedInCode)\s*\([^)]*\)/g, ""))?.[1];

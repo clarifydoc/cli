@@ -60,7 +60,6 @@ export const swiftMeta: LanguagePluginMeta = {
     convertingMembers: new Set(["rawValue"]),
     closureFitsFunctionalTypes: "functions",
     isFunctionType: swiftFunctionType,
-    callableMembers: ["callAsFunction", "dynamicallyCall"],
     valueConformances: SWIFT_VALUE_CONFORMANCES,
     undeclaredTypesUnknown: true,
     // `squad(3)` on a property `squad` of a type that declares it.

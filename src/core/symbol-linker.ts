@@ -1779,16 +1779,16 @@ function registerMethod(defs: Map<string, SymbolDef>, keyPrefix: string, cls: Cl
  * Per file, the question whether a member is a property (`FunctionInfo.property`) whose stated type is surely no function,
  * so that no call of the name means it: undefined for a language that does not say which types are (`calls.isFunctionType`).
  * A property of no stated type, or of a type some file of the language names a function type or gives a member that makes it
- * callable (`calls.callableMembers`), may hold one.
+ * callable (`calls.resultApplication`), may hold one.
  */
 function uncallableProperties(analyses: readonly FileAnalysis[]): (analysis: FileAnalysis) => ((member: FunctionInfo) => boolean) | undefined {
   const byLanguage = new Map<string, ((member: FunctionInfo) => boolean) | undefined>();
   return ({ language }) => {
     if (byLanguage.has(language)) return byLanguage.get(language);
-    const { isFunctionType, callableMembers = [] } = pluginFor(language)?.calls ?? {};
+    const { isFunctionType, resultApplication } = pluginFor(language)?.calls ?? {};
     let callable: Set<string> | undefined;
     const holdsFunction = (type: string): boolean => {
-      callable ??= callableTypeNames(analyses.filter((a) => a.language === language), callableMembers);
+      callable ??= callableTypeNames(analyses.filter((a) => a.language === language), resultApplication?.members ?? []);
       return isFunctionType!(type) || (type.match(/[\p{L}\p{N}_$]+/gu) ?? []).some((name) => callable!.has(name));
     };
     const ask = isFunctionType && ((member: FunctionInfo): boolean => member.property === true && !member.heldClosure && !!member.returnType && !holdsFunction(member.returnType));
@@ -1800,13 +1800,12 @@ function uncallableProperties(analyses: readonly FileAnalysis[]): (analysis: Fil
 /** The simple names of the types whose value a call may run: aliases of a function type, and the classes that declare one of `members` or have it from a supertype. */
 function callableTypeNames(analyses: readonly FileAnalysis[], members: readonly string[]): Set<string> {
   const names = new Set(analyses.flatMap((a) => a.functionTypeAliases ?? []));
-  const leaf = (path: string): string => path.split(/::|\./).pop()!;
   const classes = analyses.flatMap((a) => a.classes);
-  let found = classes.filter((c) => c.methods.some((m) => members.includes(m.name))).map((c) => leaf(c.name));
+  let found = classes.filter((c) => c.methods.some((m) => members.includes(m.name))).map((c) => lastNameOf(c.name));
   while (found.length > 0) {
     const fresh = new Set(found);
     for (const name of fresh) names.add(name);
-    found = classes.filter((c) => !names.has(leaf(c.name)) && [c.extends ?? "", ...c.implements].some((base) => fresh.has(leaf(base)))).map((c) => leaf(c.name));
+    found = classes.filter((c) => !names.has(lastNameOf(c.name)) && [c.extends ?? "", ...c.implements].some((base) => fresh.has(lastNameOf(base)))).map((c) => lastNameOf(c.name));
   }
   return names;
 }
@@ -2960,7 +2959,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!a) return inSight;
     if (!classParameterNames) {
       classParameterNames = new Map();
-      for (const other of analyses) for (const c of other.classes) for (const n of c.typeParameterNames ?? c.typeParameters ?? []) (classParameterNames.get(c.name) ?? classParameterNames.set(c.name, new Set()).get(c.name)!).add(n);
+      for (const other of analyses) for (const c of other.classes) for (const n of classTypeParameters(c)) (classParameterNames.get(c.name) ?? classParameterNames.set(c.name, new Set()).get(c.name)!).add(n);
     }
     const ofClass = new Map<string, readonly string[]>();
     const classNames = (name: string): readonly string[] => {
@@ -4632,6 +4631,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const whole = chosenWhole.get(link);
     return whole && whole.file === link.targetFile && whole.symbol === link.targetSymbol ? whole.list : overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
   };
+  /** Rests a link on the first of the overloads left to it, unless it names one of them or its scope chose its line. */
+  const restAmong = (link: SymbolLink, scoped: boolean, left: readonly Overload[]): void => {
+    if (!scoped && !left.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...left.map((o) => o.line));
+    touched.add(link);
+  };
   const visit = (link: SymbolLink): void => {
     if (link.declared) {
       if (overloads.has(`${link.targetFile}\u0000${link.targetSymbol}`)) touched.add(link);
@@ -4695,8 +4699,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const named = written ? { kept: written, rests: written } : nearestNamespace(link, list);
       if (named) {
         list = named.kept;
-        if (!scoped && !named.rests.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...named.rests.map((o) => o.line));
-        touched.add(link);
+        restAmong(link, scoped, named.rests);
       }
     }
     // A class-level member and an instance one of its name (a Kotlin companion's `create` beside the class's own) are no
@@ -4751,8 +4754,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       }
       if (taking.length < list.length) {
         list = taking;
-        if (!scoped && !taking.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...taking.map((o) => o.line));
-        touched.add(link);
+        restAmong(link, scoped, taking);
       }
     }
     // A call through an interface means an overload the interface declares (`shelf.put(kit)` on a `Shelf` of `put(Fabric)` alone
@@ -4763,8 +4765,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const takesCount = (n: number | undefined): boolean => n === undefined || seen.some((o) => n >= o.min && n <= o.max);
       if (seen.length > 0 && seen.length < list.length && sitesOfLink(link).every((s) => takesCount(s.call.argCount))) {
         list = seen;
-        if (!scoped && !seen.some((o) => o.line === link.targetLine)) link.targetLine = Math.min(...seen.map((o) => o.line));
-        touched.add(link);
+        restAmong(link, scoped, seen);
       }
     }
     const only = list ? undefined : loneConstructors.get(`${link.targetFile}\u0000${link.targetSymbol}`);
@@ -6234,7 +6235,7 @@ function buildClassCatalog(
   const partsSeen = new Set<string>();
   const apart = new Set<string>();
   for (const a of analyses) {
-    const dir = a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1);
+    const dir = dirOf(a.filePath);
     for (const cls of classesByName(a)) {
       const family = familyOf(a.language, a.filePath);
       const partKey = typesSpanFiles(a.language) ? `${dir}\0${family}\0${cls.name}` : "";
@@ -6244,7 +6245,7 @@ function buildClassCatalog(
         for (const e of ctor ? [top, top?.byFamily?.get(family)] : []) {
           // Only an entry standing for THIS directory's definition, and only
           // when the part seen first declared no constructor.
-          if (!e || e.ctorSymbol || e.file.slice(0, e.file.lastIndexOf("/") + 1) !== dir) continue;
+          if (!e || e.ctorSymbol || dirOf(e.file) !== dir) continue;
           e.file = a.filePath;
           e.classLine = cls.line;
           e.ctorSymbol = `${cls.name}.${ctor!.name}`;
@@ -6254,7 +6255,7 @@ function buildClassCatalog(
       }
       // A part of a type another folder declares is no second declaration of its name.
       const declared = partKey && isTypePart(cls) ? declaring.get(`${family}\0${cls.name}`) : undefined;
-      if (declared && !declared.some((f) => f.slice(0, f.lastIndexOf("/") + 1) === dir) && addsTo(cls, a.filePath, declared)) {
+      if (declared && !declared.some((f) => dirOf(f) === dir) && addsTo(cls, a.filePath, declared)) {
         apart.add(`${family}\0${cls.name}`);
         continue;
       }
@@ -6333,6 +6334,17 @@ function classEntryFor(
   const family = familyOf(language ?? getLanguageForFile(sourceFile), sourceFile);
   if (!family) return entry;
   return entry.byFamily.get(family);
+}
+
+/**
+ * Whether a bare `name` in `sourceFile` may mean the class of its catalog entry: the project declares one, no `private` one of
+ * another file, and the file's imports leave the name to it.
+ */
+function meansOnlyClass(ctx: LinkContext, analysis: FileAnalysis, entry: ClassCatalogEntry, name: string, sourceFile: string): boolean {
+  return !privateClassElsewhere(ctx, entry.file, sourceFile, name)
+    && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true })
+    && countsOnceFor(ctx, entry, sourceFile)
+    && !unboundAcrossModules(ctx, analysis, name, entry.file);
 }
 
 /** Per-(project, class name) catalog: lets injection resolution disambiguate a
@@ -9429,14 +9441,19 @@ function hidesFunctions(ctx: LinkContext, from: string, file: string, hit: { fil
   return reachesBareMembersOf(ctx, from, owner) && !onlyNamesake(ctx, from, file, owner, hit.file) && !owner.methods.some((m) => m.friend && m.name === name && m.line === hit.line);
 }
 
+/** The project's class hierarchy, built on the first question. */
+const typeHierarchyOf = (ctx: LinkContext): TypeHierarchy => (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+
+/** Whether a written base is the class `name` or, through the project's classes, leads to it. */
+const leadsToClass = (ctx: LinkContext, base: string, name: string): boolean => typeLeaf(base) === name || !!typeHierarchyOf(ctx).ancestors(typeLeaf(base))?.names.has(name);
+
 /** Whether a bare name in class `from` reaches the members of `owner`, a class its lookup found: itself, or through a base that depends on no template parameter of its own (`ClassInfo.dependentBases`). */
 function reachesBareMembersOf(ctx: LinkContext, from: string, owner: ClassInfo | undefined): boolean {
   const parts = partsOfClass(ctx, from);
   const dependent = new Set(parts.flatMap((c) => c.dependentBases ?? []));
   if (dependent.size === 0 || !owner || parts.includes(owner)) return true;
   const name = typeLeaf(owner.name);
-  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
-  return parts.flatMap((c) => [c.extends, ...c.implements]).some((base) => !!base && !dependent.has(base) && (typeLeaf(base) === name || !!types.ancestors(typeLeaf(base))?.names.has(name)));
+  return parts.flatMap((c) => [c.extends, ...c.implements]).some((base) => !!base && !dependent.has(base) && leadsToClass(ctx, base, name));
 }
 
 /**
@@ -9453,8 +9470,7 @@ function onlyNamesake(ctx: LinkContext, from: string, file: string, owner: Class
   if (!own || !found || own.cls === found.cls) return false;
   if (found.cls.name === own.cls.name || !seenTogether(ctx, own.file, found.file)) return true;
   const name = typeLeaf(found.cls.name);
-  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
-  const leading = [own.cls.extends, ...own.cls.implements].filter((b): b is string => !!b && (typeLeaf(b) === name || !!types.ancestors(typeLeaf(b))?.names.has(name)));
+  const leading = [own.cls.extends, ...own.cls.implements].filter((b): b is string => !!b && leadsToClass(ctx, b, name));
   return leading.length > 0 && leading.every((b) => isAnotherBase(ctx, own, typeLeaf(b), found));
 }
 
@@ -9567,7 +9583,7 @@ function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSym
   const fits = own.filter((f) => f.paramsApproximate || call.argCount === undefined || call.argCountApproximate || passedParams(f.params).length === call.argCount);
   if (fits.length === 0) return "no";
   const passed = passedArguments(ctx, analysis, sourceSymbol, call, calls, true)?.kinds;
-  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const types = typeHierarchyOf(ctx);
   // A name that is no value type and no class of the project may be an alias of the type it is compared with.
   const settled = (k: string): boolean => {
     const type = pointerParts(k)?.element ?? k;
@@ -9599,6 +9615,10 @@ function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSym
   return likely ?? (maybe ? "maybe" : "no");
 }
 
+/** The argument count of a call where it is exact and the parse read all of `parsed`, the file whose declarations it is held against; else undefined. */
+const countedArguments = (parsed: FileAnalysis | undefined, call: CallInfo): number | undefined =>
+  parsed?.frontEnd && !parsed.frontEnd.fallback && !call.argCountApproximate ? call.argCount : undefined;
+
 /**
  * Whether a bare call names no member `name` of `others`, classes its caller is not in, in a language whose reader leaves
  * some receivers out (`bareCallsHideReceivers`). The parse must have read the file whole and state no receiver it cut off.
@@ -9606,8 +9626,8 @@ function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSym
  * base of its class, and of the classes that one is nested in, the project's. False wherever one of these is not known.
  */
 function namesNoMemberOf(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, ownerClass: string | undefined, others: MemberHolders, name: string): boolean {
-  if (!analysis.frontEnd || analysis.frontEnd.fallback) return false;
-  if (call.receiverCut || call.receiverType || call.argCountApproximate || call.argCount === undefined) return false;
+  const count = countedArguments(analysis, call);
+  if (count === undefined || call.receiverCut || call.receiverType) return false;
   if ((others.byBareName ??= [...others.classes].some((c) => reachedByBareName(c, name)))) return false;
   const path = ownerClass ? ownerClass.split("::") : [];
   const reach = path.map((_, i) => classesAbove(ctx, path.slice(0, i + 1).join("::")));
@@ -9615,8 +9635,8 @@ function namesNoMemberOf(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   const caller = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const known = ownerClass !== undefined && !!caller && !caller.openOwner && !caller.testCase && (ownerClass !== "" || !sourceSymbol.includes("."));
   if (known && reach.every((r) => r.closed && r.classes.every((c) => !c.opaqueBase))) return true;
-  let fits = others.fits.get(call.argCount);
-  if (fits === undefined) others.fits.set(call.argCount, (fits = [...others.classes].some((c) => mayTakeCount(c, name, call.argCount!))));
+  let fits = others.fits.get(count);
+  if (fits === undefined) others.fits.set(count, (fits = [...others.classes].some((c) => mayTakeCount(c, name, count))));
   return !fits;
 }
 
@@ -9655,9 +9675,10 @@ function mayTakeCount(cls: ClassInfo, name: string, count: number): boolean {
 /** Whether a call passes more arguments than any function `name` of `file` takes, where the parse read the whole file and counted both. */
 function passesTooMany(ctx: LinkContext, language: string, file: string, name: string, call: CallInfo): boolean {
   const target = ctx.analysisAt.get(file);
-  if (call.argCount === undefined || call.argCountApproximate || target?.language !== language || !target.frontEnd || target.frontEnd.fallback) return false;
+  const count = countedArguments(target, call);
+  if (count === undefined || target?.language !== language) return false;
   const functions = functionsNamed(ctx, target).get(name);
-  return !!functions && functions.every((f) => !f.paramsApproximate && call.argCount! > arityOf(passedParams(f.params), f.variadic).max);
+  return !!functions && functions.every((f) => !f.paramsApproximate && count > arityOf(passedParams(f.params), f.variadic).max);
 }
 
 /**
@@ -9665,10 +9686,11 @@ function passesTooMany(ctx: LinkContext, language: string, file: string, name: s
  * its argument count (`using Lorry::load;` beside `load(int, int)`, a call of `load(1)`). Null where an own one may take it.
  */
 function inheritedOverload(ctx: LinkContext, analysis: FileAnalysis, cls: string, name: string, call: CallInfo): { file: string; symbol: string; line: number } | null {
-  if (call.argCount === undefined || call.argCountApproximate || !analysis.frontEnd || analysis.frontEnd.fallback) return null;
+  const count = countedArguments(analysis, call);
+  if (count === undefined) return null;
   const cannot = (file: string, symbol: string): boolean => {
     const owner = symbol.slice(0, symbol.lastIndexOf("."));
-    return !partsOfClass(ctx, owner).some((c) => mayTakeCount(c, name, call.argCount!));
+    return !partsOfClass(ctx, owner).some((c) => mayTakeCount(c, name, count));
   };
   if (!cannot(analysis.filePath, `${cls}.${name}`)) return null;
   const hit = methodAlongAncestors(ctx, cls, analysis.filePath, name, undefined, new Set(), "instance", false, true, cannot);
@@ -9684,7 +9706,7 @@ const partsOfClass = (ctx: LinkContext, name: string): ClassInfo[] =>
  * members defined outside it (`ClassInfo.extension`) states no bases, and a base that is an alias's name may be the alias.
  */
 function classesAbove(ctx: LinkContext, name: string): { classes: ClassInfo[]; closed: boolean } {
-  const up = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses)).ancestors(name);
+  const up = typeHierarchyOf(ctx).ancestors(name);
   const found = [name, ...(up?.names ?? [])].map((n) => partsOfClass(ctx, n));
   const aliases = aliasNameSet(ctx);
   return { classes: found.flat(), closed: !!up?.closed && found.every((parts) => parts.some((c) => !c.extension)) && ![...up.names].some((n) => aliases.has(n)) };
@@ -13047,7 +13069,7 @@ function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   const callable = call.argKinds?.length && typeKey ? findEnclosingCallable(ctx, analysis, sourceSymbol) : null;
   if (!callable || !typeKey) return null;
   const file = analysis.filePath;
-  const declared = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const declared = typeHierarchyOf(ctx);
   const isClass = (t: string): boolean => declared.ancestors(t) !== null;
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(file, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
   const kinds = call.argKinds!.map((arg, i) => {
@@ -13696,21 +13718,23 @@ function resolveCallToDefinitionBody(
   const namesNoOther = (others: MemberHolders): boolean =>
     !!pluginFor(analysis.language)?.bareCallsHideReceivers && namesNoMemberOf(ctx, analysis, sourceSymbol, call, ownerClass, others, leafName);
   let otherRefused = false;
-  const guessesOther = (other: SymbolDef): boolean => {
-    if (!pluginFor(analysis.language)?.bareCallsHideReceivers) return false;
-    const owner = ctx.classAt.get(memberKey(sourceFile, memberClassOf(ctx, sourceFile, other) ?? ""));
-    otherRefused = !!owner && namesNoOther({ classes: new Set([owner]), fits: new Map() });
-    return !otherRefused;
+  // Another class's member is in reach only from a class it encloses (a Java inner class) — or, where the extractor
+  // drops receivers (`p->kick()`), as a guess.
+  const otherClassMember = (member: SymbolDef): "keep" | "guess" | "drop" => {
+    const plugin = pluginFor(analysis.language);
+    const other = ctx.classAt.get(memberKey(sourceFile, memberClassOf(ctx, sourceFile, member)!));
+    if (other && other.line <= call.line && call.line <= other.endLine && !plugin?.nestedClassesShareNothing) return "keep";
+    if (!plugin?.bareCallsHideReceivers) return "drop";
+    otherRefused = !!other && namesNoOther({ classes: new Set([other]), fits: new Map() });
+    return otherRefused ? "drop" : "guess";
   };
   if (twinOwner) {
     const twinDef = symbolIn(ctx, sourceFile, `${classKey(twinOwner)}.${leafName}`);
     if (twinDef) def = twinDef;
     else if (def && memberClassOf(ctx, sourceFile, def) !== null) {
-      const other = ctx.classAt.get(memberKey(sourceFile, memberClassOf(ctx, sourceFile, def)!));
-      if (!other || call.line < other.line || call.line > other.endLine || pluginFor(analysis.language)?.nestedClassesShareNothing) {
-        if (guessesOther(def)) return mkLink(sourceFile, def.name, def.line, "INFERRED", "direct");
-        def = undefined;
-      }
+      const verdict = otherClassMember(def);
+      if (verdict === "guess") return mkLink(sourceFile, def.name, def.line, "INFERRED", "direct");
+      if (verdict === "drop") def = undefined;
     }
   } else {
     const inReach = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && pluginFor(analysis.language)?.bareMembersHideFunctions === true
@@ -13718,14 +13742,16 @@ function resolveCallToDefinitionBody(
     const specialized = inReach ? meansSpecialization(ctx, analysis, sourceSymbol, call, ownerClass!, leafName) : "no";
     if (typeof specialized === "object") return mkLink(sourceFile, specialized.name, specialized.line, "INFERRED", "direct");
     const mayBeHidden = inReach && specialized !== "yes";
-    const memberFirst = mayBeHidden && hidesFunctions(ctx, ownerClass!, sourceFile, findMethodInClass(ctx, ownerClass!, sourceFile, leafName, undefined, callerSide()), leafName);
+    let own: ReturnType<typeof findMethodInClass> | undefined;
+    const ownMember = (): ReturnType<typeof findMethodInClass> => (own === undefined ? (own = findMethodInClass(ctx, ownerClass!, sourceFile, leafName, undefined, callerSide())) : own);
+    const memberFirst = mayBeHidden && hidesFunctions(ctx, ownerClass!, sourceFile, ownMember(), leafName);
     // A method of a class the file declares twice (`trait Desk` beside `object Desk`) whose own declaration the class map
     // does not hold is no free function: the caller's own class (nested in either) answers before it.
     const twinMember = !!ownerClass && !!def && memberClassOf(ctx, sourceFile, def) === null && memberOfTwin(analysis, def);
     const around = mayBeHidden && !memberFirst ? staticMemberAround(ctx, ownerClass!, sourceFile, leafName) : null;
     if (around) return mkLink(around.file, around.symbol, around.line, "INFERRED", around.file === sourceFile && ownerClass!.startsWith(`${around.owner}::`) ? "direct" : "inheritance");
     if (ownerClass !== undefined && (!def || memberClassOf(ctx, sourceFile, def) !== null || memberFirst || twinMember)) {
-      const hit = (memberFirst ? inheritedOverload(ctx, analysis, ownerClass, leafName, call) : null) ?? findMethodInClass(ctx, ownerClass, sourceFile, leafName, undefined, callerSide());
+      const hit = (memberFirst ? inheritedOverload(ctx, analysis, ownerClass, leafName, call) : null) ?? ownMember();
       if (hit && hit.file === sourceFile && hit.symbol.startsWith(`${ownerClass}.`)) {
         // The member template, where a specialization of it may be the body that runs.
         if (specialized === "maybe") return mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "direct");
@@ -13733,13 +13759,9 @@ function resolveCallToDefinitionBody(
       } else if (hit) {
         return Object.assign(mkLink(hit.file, hit.symbol, hit.line, "INFERRED", "inheritance"), { viaType: ownerClass, viaTypeFile: sourceFile });
       } else if (def && !twinMember) {
-        // Another class's member is in reach only from a class it encloses (a Java inner class) —
-        // or, where the extractor drops receivers (`p->kick()`), as a guess.
-        const other = ctx.classAt.get(memberKey(sourceFile, memberClassOf(ctx, sourceFile, def)!));
-        if (!other || call.line < other.line || call.line > other.endLine || pluginFor(analysis.language)?.nestedClassesShareNothing) {
-          if (guessesOther(def)) return mkLink(sourceFile, def.name, def.line, "INFERRED", "direct");
-          def = undefined;
-        }
+        const verdict = otherClassMember(def);
+        if (verdict === "guess") return mkLink(sourceFile, def.name, def.line, "INFERRED", "direct");
+        if (verdict === "drop") def = undefined;
       }
     }
   }
@@ -14427,8 +14449,7 @@ function resolveCallToDefinitionBody(
       // sub-projects (`new GetRoleHoldersQuery()` in Api → its record in
       // Application), so allow cross-project resolution here.
       // Where a package holds top-level classes only (`nestedNeedsOwner`), a class of a package the caller neither shares nor imports is none.
-      // A class marked `private` is nameable in its own file only.
-      if (entry && !privateClassElsewhere(ctx, entry.file, sourceFile, className) && bareNameVisible(ctx, analysis, entry.file, className) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && countsOnceFor(ctx, entry, sourceFile) && !unboundAcrossModules(ctx, analysis, className, entry.file) && !typeUnseen(ctx, analysis, entry.file, className)) {
+      if (entry && bareNameVisible(ctx, analysis, entry.file, className) && meansOnlyClass(ctx, analysis, entry, className, sourceFile) && !typeUnseen(ctx, analysis, entry.file, className)) {
         return mkLink(
           entry.file,
           literal ? className : entry.ctorSymbol ?? className,
@@ -14907,8 +14928,7 @@ function resolveCallToDefinitionBody(
       // A bare type argument a single-type import brings in from a library (`List` under `import java.util.List`) is that
       // library's class, never a project namesake.
       const libraryArgument = arg === typeName && importedLibraryClassIn(ctx, analysis, typeName);
-      // A class its declaration marks `private` is nameable in its own file only: no other file's type argument means it.
-      if (entry && !libraryArgument && !privateClassElsewhere(ctx, entry.file, sourceFile, typeName) && isSafeHeuristicTarget(entry, sourceFile, analysis.projectId, { allowCrossProject: true }) && countsOnceFor(ctx, entry, sourceFile) && !unboundAcrossModules(ctx, analysis, typeName, entry.file)) {
+      if (entry && !libraryArgument && meansOnlyClass(ctx, analysis, entry, typeName, sourceFile)) {
         return mkLink(entry.file, entry.ctorSymbol ?? typeName, entry.ctorLine ?? entry.classLine, "INFERRED", "type-argument");
       }
     }
@@ -18671,7 +18691,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   const def = symbolIn(ctx, sourceFile, head.name);
   const params = def ? functionOfDef(ctx, sourceFile, def)?.fn.params.filter((p) => !p.isReceiver) : undefined;
   if (!params) return false;
-  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const types = typeHierarchyOf(ctx);
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, consumer)) ?? null };
   // Only the call this head writes: the one on the line of the chain being linked (a plain `next(it)` beside it is another call).
   const atLine = callsOnChainLine(ctx, sourceFile, sourceSymbol, written);
@@ -18727,7 +18747,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   if (functionNameCount(ctx, target.analysis, def.name) !== 1 || methodNamesOf(ctx, target.analysis).has(def.name)) return false;
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   if (!callable) return false;
-  const types = (ctx.typeHierarchy ??= projectTypeHierarchy(ctx.analyses));
+  const types = typeHierarchyOf(ctx);
   const aliases = aliasNameSet(ctx);
   const renaming = (ctx.renamingMacroNames ??= new Set(ctx.analyses.flatMap((a) => a.renamingMacros ?? [])));
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };

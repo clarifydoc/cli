@@ -1,6 +1,7 @@
 import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
 import type { ObjectTypes } from "./object-types.js";
-import { bodyStart, followsExpression } from "./with-blocks.js";
+import { matchingBack } from "../shared/text-scan.js";
+import { bodyStart, followsExpression, lastChangeAt } from "./with-blocks.js";
 
 /**
  * What a member written after a dot belongs to, where that is no variable by its bare name. The recorder keeps the last two
@@ -99,7 +100,7 @@ function chainOwner(line: string, column: number): string | null {
   for (;;) {
     let end = text[at - 1] === "?" ? at - 1 : at;
     while (text[end - 1] === ")") {
-      end = openingParen(text, end - 1);
+      end = matchingBack(text, end - 1);
       if (end < 0) return null;
     }
     const name = nameStart(text, end, /\w/);
@@ -123,16 +124,6 @@ function nameStart(text: string, end: number, part: RegExp): number {
   let at = end;
   while (at > 0 && part.test(text[at - 1]!)) at--;
   return at;
-}
-
-/** The column of the `(` closed at `close`, or -1. */
-function openingParen(text: string, close: number): number {
-  let depth = 0;
-  for (let i = close; i >= 0; i--) {
-    if (text[i] === ")") depth++;
-    else if (text[i] === "(" && --depth === 0) return i;
-  }
-  return -1;
 }
 
 /** The type whose object initializer stands around a position (1-based line, 0-based column). */
@@ -175,17 +166,8 @@ function initializersOf(code: readonly string[], fn: FunctionInfo): InitializerL
     }
   }
   if (changes.length === 0) return null;
-  return (line, column) => {
-    let from = 0;
-    let to = changes.length;
-    while (from < to) {
-      const mid = (from + to) >> 1;
-      const c = changes[mid]!;
-      if (c.line < line || (c.line === line && c.column < column)) from = mid + 1;
-      else to = mid;
-    }
-    return changes[from - 1]?.made;
-  };
+  // A brace at the column itself does not count yet.
+  return (line, column) => lastChangeAt(changes, line, column - 1)?.made;
 }
 
 /** The type of the object whose initializer opens after `before`, else what stands around it. */
@@ -194,7 +176,7 @@ function madeBefore(before: string, around: string | null | undefined): string |
   if (!/\bWith$/i.test(text)) return around;
   let head = text.slice(0, -4).trimEnd();
   // The constructor's arguments, and the type's own (`New Squad(Of Player)(4)`).
-  while (head.endsWith(")")) head = head.slice(0, Math.max(0, openingParen(head, head.length - 1))).trimEnd();
+  while (head.endsWith(")")) head = head.slice(0, Math.max(0, matchingBack(head, head.length - 1))).trimEnd();
   const from = nameStart(head, head.length, /[\w.]/);
   return from < head.length && /\bNew\s+$/i.test(head.slice(Math.max(0, from - 12), from)) ? head.slice(from) : null;
 }

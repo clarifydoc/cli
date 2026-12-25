@@ -8,6 +8,7 @@ import {
   isControlFlowKeyword,
   type RegexLangSpec,
 } from "../shared/regex-base.js";
+import { nameOpening } from "./arg-count.js";
 import { compilerView } from "../shared/preprocessor-branches.js";
 import { stripAngleGroups, statePathIds, escapeRegex, stripTypeArguments } from "../shared/path-utils.js";
 
@@ -381,7 +382,7 @@ export function markNonDeducibleTemplates(lines: readonly string[], fns: readonl
     if (!head) continue;
     if (isOwnersTemplateHead(lines, head, fn)) {
       // …unless a head of the function's own may stand behind it, unread: a macro's, or one that starts no line.
-      if (!/\btemplate\s*<|\b[A-Z][A-Z0-9_]+\s*\(/.test(betweenHeadAndName(lines, head, fn))) fn.templateParameterKinds = [];
+      if (!/\btemplate\s*<|\b[A-Z][A-Z0-9_]+\s*\(/.test([...betweenHeadAndName(lines, head, fn)].join(" "))) fn.templateParameterKinds = [];
       continue;
     }
     const typeOf = (p: FunctionInfo["params"][number]): string => p.typeAsWritten ?? p.type ?? "";
@@ -479,6 +480,7 @@ export function markSpecializations(lines: readonly string[], fns: readonly Func
   }
 }
 
+const LIST_OPENING = /\s*\(/y;
 /** How many lines above its name a declaration is searched for its `friend`. */
 const FRIEND_HEAD_LINES = 4;
 
@@ -489,7 +491,7 @@ export function markFriends(lines: readonly string[], classes: readonly ClassInf
     for (const m of cls.methods) {
       if (m.line < cls.line || m.line > cls.endLine) continue;
       const own = lines[m.line - 1] ?? "";
-      let head = own.slice(0, Math.max(0, own.search(new RegExp(`(?<!\\w)${escapeRegex(m.name)}\\s*\\(`))));
+      let head = own.slice(0, nameOpening(own, m.name, LIST_OPENING)?.at ?? 0);
       for (let at = m.line - 2, k = 0; ; at--, k++) {
         const written = head.split("//", 1)[0]!;
         // Only what follows the last statement, body or comment is this declaration's.
@@ -515,14 +517,18 @@ function ownTemplateHead(lines: readonly string[], heads: readonly TemplateHead[
   const head = heads[lo - 1];
   const at = (lines[fn.line - 1] ?? "").indexOf(fn.name);
   if (!head || at < 0 || (head.endLine === fn.line && at <= head.closeColumn)) return undefined;
-  return /[;{}]/.test(betweenHeadAndName(lines, head, fn)) ? undefined : head;
+  for (const part of betweenHeadAndName(lines, head, fn)) if (/[;{}]/.test(part)) return undefined;
+  return head;
 }
 
-/** What stands between a template head and the name of the function under it. */
-function betweenHeadAndName(lines: readonly string[], head: TemplateHead, fn: FunctionInfo): string {
+/** What stands between a template head and the name of the function under it, line by line: a reader stops where it knows enough. */
+function* betweenHeadAndName(lines: readonly string[], head: TemplateHead, fn: FunctionInfo): Generator<string> {
   const own = lines[fn.line - 1] ?? "";
   const at = own.indexOf(fn.name);
-  return head.endLine === fn.line ? own.slice(head.closeColumn + 1, at) : [head.rest, ...lines.slice(head.endLine, fn.line - 1), own.slice(0, at)].join(" ");
+  if (head.endLine === fn.line) return yield own.slice(head.closeColumn + 1, at);
+  yield head.rest;
+  for (let n = head.endLine; n < fn.line - 1; n++) yield lines[n]!;
+  yield own.slice(0, at);
 }
 
 /**
@@ -915,6 +921,7 @@ export function outOfLineOwner(line: string, name: string): string | null {
  * template arguments its last name is written with (`T` in `int box<T>::put(`), where it is.
  */
 function outOfLineDefinition(line: string, name: string): { path: string; before: string; ownerArgs?: string } | null {
+  if (!line.includes("::")) return null;
   const escaped = name.replace(/[.*+?^${}()|[\]\\~]/g, "\\$&");
   const head = definitionHead(line);
   const m = new RegExp(`(?:^|[^\\w:])((?:[A-Za-z_]\\w*(?:<[^<>;()]*>)?\\s*::\\s*)+)${escaped}\\s*\\(`).exec(head);

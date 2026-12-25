@@ -1,7 +1,7 @@
 import type { DiBinding, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import type { CallPattern } from "../shared/regex-base.js";
 import { isBuiltinType } from "../../shared/builtin-types.js";
-import { lineIndex } from "../shared/text-scan.js";
+import { lineAt, lineIndex } from "../shared/text-scan.js";
 import { readVbType } from "./request-schema.js";
 import { vbCodeText, vbStatementBlocks, type StatementBlock } from "./source-lines.js";
 
@@ -542,7 +542,7 @@ export function extractVbLocalTypes(bodyLines: string[], _fn: { name: string; pa
       offset += part.code.length + 1;
       const decl = DECLARATION_RE.exec(part.code.trimStart());
       if (!decl) continue;
-      at = stmt.first + (stmt.code.slice(0, start).match(/\n/g)?.length ?? 0);
+      at = stmt.first + lineAt(stmt.code, start) - 1;
       const lead = part.code.length - part.code.trimStart().length + decl[0].length;
       const isFor = !decl[1];
       const end = isFor ? forDeclaratorEnd(part.code, lead) : part.code.length;

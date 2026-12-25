@@ -109,17 +109,20 @@ export function withBlocksOf(code: readonly string[], fn: FunctionInfo, types: O
     }
   }
   if (changes.length === 0) return null;
-  return (line, column) => {
-    let from = 0;
-    let to = changes.length;
-    while (from < to) {
-      const mid = (from + to) >> 1;
-      const c = changes[mid]!;
-      if (c.line < line || (c.line === line && c.column <= column)) from = mid + 1;
-      else to = mid;
-    }
-    return from > 0 ? changes[from - 1]!.target : undefined;
-  };
+  return (line, column) => lastChangeAt(changes, line, column)?.target;
+}
+
+/** The last of `changes`, in the order they stand in the file, at or before a position. */
+export function lastChangeAt<T extends { line: number; column: number }>(changes: readonly T[], line: number, column: number): T | undefined {
+  let from = 0;
+  let to = changes.length;
+  while (from < to) {
+    const mid = (from + to) >> 1;
+    const c = changes[mid]!;
+    if (c.line < line || (c.line === line && c.column <= column)) from = mid + 1;
+    else to = mid;
+  }
+  return changes[from - 1];
 }
 
 /** What `With <written>` names, inside the block of `outer` (`With .Captain` is a member of the outer object). */

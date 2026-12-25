@@ -158,7 +158,7 @@ export function swiftValueNeverCalled(type: string, ownType?: (name: string) => 
   const parts = parenthesized(t);
   if (parts) return parts.length !== 1 || swiftValueNeverCalled(parts[0]!, ownType);
   if (t.includes("&")) return false;
-  if (t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t)) return true;
+  if (t.startsWith("[") || metatypeOf(t) !== null) return true;
   const name = t.replace(/^Swift\./, "").replace(/\s*<.*$/s, "");
   return isValueType(name) && !ownType?.(name);
 }
@@ -194,7 +194,7 @@ export function swiftRefusesArgument(kind: string, paramType: string, openNames?
   t = withoutOptionalMarks(t);
   const parts = parenthesized(t);
   if (parts) return parts.length === 1 ? swiftRefusesArgument(kind, parts[0]!, openNames) : true;
-  return t.startsWith("[") || /\.(?:Type|Protocol)$/.test(t) ? true : undefined;
+  return t.startsWith("[") || metatypeOf(t) !== null ? true : undefined;
 }
 
 /**

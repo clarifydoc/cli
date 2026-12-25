@@ -1478,7 +1478,7 @@ export interface CallExtractionHooks {
    * one the call may mean. `takes(type)`, where stated, is the one list a declared library type takes, as declared types
    * (`String`, `List[Club]`: one `Int` index): a getter whose result is that type is no call's whose arguments misfit it.
    * Of a property (`FunctionInfo.property`) it says whether a call of its name may hand arguments to its value; one that may
-   * not is no candidate of the call. Unset: a call's lists are all its callee's.
+   * not is no candidate of the call. Beside `isFunctionType` its `members` say which classes' values are callable. Unset: a call's lists are all its callee's.
    */
   resultApplication?: { members: readonly string[]; never(type: string, ownType?: (name: string) => boolean): boolean; takes?(type: string): readonly string[] | undefined };
   /**
@@ -1585,11 +1585,6 @@ export interface CallExtractionHooks {
    * a parameter before a later one. Unset: a parameter with a default always gives way to the one after it.
    */
   isFunctionType?(type: string): boolean;
-  /**
-   * The members that make the value of a class callable (Swift `callAsFunction`): a call of a property of such a type is one of
-   * its value. Read beside `isFunctionType`. Unset: only a function is callable.
-   */
-  callableMembers?: readonly string[];
   /**
    * The class a super call's head names as where the member lookup starts (`super(Club, self)` → `Club`), or null where it names
    * none (`super()`): the walk starts at the bases of that class, not the caller's. Unset: a super call starts at the caller's class.

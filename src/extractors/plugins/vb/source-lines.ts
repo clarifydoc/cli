@@ -3,6 +3,7 @@
  * tell: markup inside a text (`vbDeclarationLines`), a lambda whose body follows (`vbLambdaOpens`), and the statement
  * block it sits in (`vbStatementBlocks`).
  */
+import { matchingParen } from "../shared/text-scan.js";
 
 /**
  * `line` with every string literal's contents and any `'` comment replaced by
@@ -62,6 +63,15 @@ interface TextSpan {
  * value written in a literal (`<%= squad.Select(Function(p)`) is code.
  */
 export function vbDeclarationLines(lines: string[]): string[] {
+  let read = declarationLines.get(lines);
+  if (!read) declarationLines.set(lines, (read = readDeclarationLines(lines)));
+  return read;
+}
+
+/** Per file's lines, their reading: the structure and the local calls both ask for it. */
+const declarationLines = new WeakMap<string[], string[]>();
+
+function readDeclarationLines(lines: string[]): string[] {
   if (!lines.some(mayHoldText)) return lines;
   const { texts, values } = textSpans(lines.join("\n"));
   if (texts.length === 0) return lines;
@@ -292,20 +302,15 @@ export function vbLambdaOpens(lines: readonly string[], i: number): string | und
   if (!/\b(?:Sub|Function)\s*\(/i.test(lines[i]!) || REM_LINE.test(lines[i]!)) return undefined;
   const code = vbCodeText(lines[i]!);
   for (const head of code.matchAll(LAMBDA_HEAD)) {
+    const open = head.index + head[0].length - 1;
     let text = code;
-    let depth = 0;
-    let k = head.index + head[0].length - 1;
-    for (let j = i; ; ) {
-      for (; k < text.length; k++) {
-        if (text[k] === "(") depth++;
-        else if (text[k] === ")" && --depth === 0) break;
-      }
-      if (depth === 0) break;
-      if (++j >= lines.length || j - i > MAX_LAMBDA_HEADER) return undefined;
-      text = vbCodeText(lines[j]!);
-      k = 0;
+    let close = matchingParen(text, open);
+    for (let j = i + 1; close < 0; j++) {
+      if (j >= lines.length || j - i > MAX_LAMBDA_HEADER) return undefined;
+      text += `\n${vbCodeText(lines[j]!)}`;
+      close = matchingParen(text, open);
     }
-    if (/^\s*(?:$|As\b|REM\b)/i.test(text.slice(k + 1))) return head[1];
+    if (/^\s*(?:$|As\b|REM\b)/i.test(text.slice(close + 1))) return head[1];
   }
   return undefined;
 }

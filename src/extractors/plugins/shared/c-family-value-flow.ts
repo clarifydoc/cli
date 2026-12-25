@@ -9,6 +9,7 @@
 import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo, HeldCallSite, PropertyInfo, ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { heldCallSite } from "../../shared/call-graph.js";
 import { stripTypeArguments } from "./path-utils.js";
+import { matchingBack } from "./text-scan.js";
 import { markStores, referenceParams } from "./value-flow-live.js";
 
 
@@ -156,17 +157,6 @@ function matching(text: string, open: number, to: number): number {
   for (let i = open; i < to; i++) {
     if (text[i] === o) depth++;
     else if (text[i] === c && --depth === 0) return i;
-  }
-  return -1;
-}
-
-function matchingBack(text: string, close: number, from: number): number {
-  const c = text[close]!;
-  const o = c === ")" ? "(" : c === "]" ? "[" : "{";
-  let depth = 0;
-  for (let i = close; i >= from; i--) {
-    if (text[i] === c) depth++;
-    else if (text[i] === o && --depth === 0) return i;
   }
   return -1;
 }
