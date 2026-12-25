@@ -323,6 +323,22 @@ private typealias Handler<T> = (T) -> Unit
     const alias = classes.find((c) => c.name === "Players")!;
     expect([alias.extends, alias.markers]).toEqual(["PlayerRepository", ["typealias"]]);
   });
+
+  it("records what a Kotlin companion object extends as members of the class itself, its superclass last", async () => {
+    const [club, cup] = await classesOf(`
+package a
+class Club : Side() {
+  companion object Table : Tallies<Club>(), Ranked { fun make() = Club() }
+}
+class Cup {
+  companion object {
+    val size = 1
+  }
+}
+`, "kotlin");
+    expect([club!.extends, club!.implements, club!.mixins]).toEqual(["Side", [], [{ name: "Ranked", kind: "extend" }, { name: "Tallies", kind: "extend" }]]);
+    expect(cup!.mixins).toBeUndefined();
+  });
 });
 
 describe("Java visibility from the declaration's own modifiers", () => {

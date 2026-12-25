@@ -12,6 +12,7 @@ import { FunctionClassExtractor } from "../../functions-classes/base.js";
 import type { FunctionInfo, ClassInfo, Language, PropertyInfo } from "../../functions-classes/base.js";
 import { extractCalls } from "../../shared/call-graph.js";
 import { CONTAINER_TYPES, declValue, isPub } from "./syntax.js";
+import { ANY_MEMBER, GivenMembers } from "../shared/assigned-members.js";
 
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
 
@@ -45,17 +46,22 @@ export class ZigExtractor extends FunctionClassExtractor {
 
   protected collectClasses(node: Node, classes: ClassInfo[]): void {
     if (fileIsStruct(node)) classes.push(container(FILE_STRUCT, node, node, true));
-    const visit = (scope: Node) => {
+    const given = new GivenMembers();
+    const visit = (scope: Node, owner?: string) => {
       for (const child of scope.namedChildren) {
+        // `pub usingnamespace Kit;` takes over every declaration of `Kit`; `pub const draw = Kit.draw;` one.
+        if (owner && child.type === "using_namespace_declaration") given.add(owner, ANY_MEMBER);
         if (child.type !== "variable_declaration") continue;
         const value = declValue(child);
         const name = child.namedChildren[0]?.type === "identifier" ? child.namedChildren[0].text : null;
+        if (owner && name) given.add(owner, name);
         if (!value || !name || !CONTAINER_TYPES.has(value.type)) continue;
         classes.push(container(name, value, child, isPub(child)));
-        visit(value);
+        visit(value, name);
       }
     };
     visit(node);
+    given.state(classes);
   }
 }
 

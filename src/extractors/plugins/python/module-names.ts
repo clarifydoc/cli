@@ -86,13 +86,18 @@ export function extractPythonBlockNames(tree: Tree, sourceText: string, filePath
   return [...new Set(statementNames(blocks, sourceText.includes(":="), false))];
 }
 
+/** Every name a class body binds by a statement or in a block (`draw, paint = …`, `if fast: draw = …`). */
+export function classBodyNames(body: Node): string[] {
+  return statementNames(body.namedChildren, body.text.includes(":="), true);
+}
+
 /** A name spelled like a class, the only kind a nested class can have in practice: no constant (`MAX_SEATS`), no field (`seats`). */
 const CLASS_LIKE = /^_*[A-Z]\w*[a-z]/;
 
 /** `ClassInfo.boundMembers`: the class-like names a class body binds by a statement; one `declared` as a field only where it is a path to a class. */
 export function boundMembersField(body: Node | null, declared: ReadonlyArray<{ name: string }>): { boundMembers?: BoundMember[] } {
   if (!body) return {};
-  const names = statementNames(body.namedChildren, body.text.includes(":="), true).filter((n) => CLASS_LIKE.test(n));
+  const names = classBodyNames(body).filter((n) => CLASS_LIKE.test(n));
   if (names.length === 0) return {};
   const paths = new Map<string, string>();
   for (const s of body.namedChildren) {

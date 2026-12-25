@@ -1,4 +1,5 @@
-import type { DataSourceInfo, ImportInfo, RouteInfo } from "../../../types/analysis.js";
+import type { ClassInfo, DataSourceInfo, ImportInfo, RouteInfo } from "../../../types/analysis.js";
+import { ANY_MEMBER, GivenMembers } from "../shared/assigned-members.js";
 import { extractCallsFromBody, extractClassesWithSpec, findEndLine, type CallPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { dropNestedFunctions } from "../shared/function-postprocess.js";
@@ -419,6 +420,23 @@ export function literateCode(source: string): string {
     .join("\n");
 }
 
+/** `Modal.shut = Sheet.shut` below the class, `@shut = Sheet.shut` in it, `@extend Sheet` (`ClassInfo.assignedMembers`). */
+function stateAssignedMembers(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  if (classes.length < 2) return;
+  const given = new GivenMembers();
+  for (const line of lines) {
+    const m = /^([A-Z][\w$]*)\.([\w$]+)\s*=(?!=)/.exec(line);
+    if (m) given.add(m[1]!, m[2]!);
+  }
+  for (const cls of classes) {
+    for (const line of lines.slice(cls.line, cls.endLine)) {
+      const m = /^\s+@(?:(extend)\s+@?[A-Z]|([\w$]+)\s*[=:](?!=))/.exec(line);
+      if (m) given.add(cls.name, m[1] ? ANY_MEMBER : m[2]!);
+    }
+  }
+  given.state(classes);
+}
+
 export const coffeeSpec: RegexLangSpec = {
   language: "coffeescript",
   extensions: [".coffee", ".litcoffee"],
@@ -447,6 +465,7 @@ export const coffeeSpec: RegexLangSpec = {
   extractClasses: (lines) => {
     const classes = extractClassesWithSpec(lines, coffeeSpec);
     for (const cls of classes) cls.methods = dropNestedFunctions(cls.methods, functionSpans(lines));
+    stateAssignedMembers(lines, classes);
     return classes;
   },
   postProcessFunctions: (lines, fns) => dropNestedFunctions(fns, functionSpans(lines)),

@@ -1,4 +1,5 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
+import { ANY_MEMBER, GivenMembers } from "../shared/assigned-members.js";
 import { BodyText, EffectsCollector, addBindingNames, addRegexReads, membersAtOwnDepth, ownNames, statedTypeNames, type Effects } from "../shared/member-effects-kit.js";
 
 const OP = String.raw`(?:<<|>>>?|[-+*/%&|^])?`;
@@ -38,6 +39,22 @@ export function scalaDeclaredMembers(lines: readonly string[], cls: ClassInfo, a
   // A declared property core knows already (line 0: no declaration to state).
   for (const p of cls.properties) out.set(p.name, 0);
   return out;
+}
+
+/** What a body line gives beside a `def`: `export Kit.*`, a tuple `val (draw, paint) = …`. */
+const EXPORT_LINE = /^\s*(export)\s+\w/;
+const TUPLE_VAL = /^\s*(?:(?:private|protected|override|final|lazy|implicit)\s+)*(?:val|var)\s*\(([^()]*)\)\s*=/;
+
+/** States the values a type holds under the name of another type's member (`val draw = KitTraining.draw _`) and Scala 3 `export` clauses (`ClassInfo.assignedMembers`). */
+export function stateScalaAssignedMembers(lines: readonly string[], classes: readonly ClassInfo[]): void {
+  if (classes.length < 2) return;
+  const given = new GivenMembers();
+  for (const cls of classes) {
+    for (const name of membersAtOwnDepth(lines, cls, classes, MEMBER_RE).keys()) given.add(cls.name, name);
+    for (const names of membersAtOwnDepth(lines, cls, classes, TUPLE_VAL).keys()) for (const n of names.split(",")) given.add(cls.name, n.trim());
+    if (membersAtOwnDepth(lines, cls, classes, EXPORT_LINE).size > 0) given.add(cls.name, ANY_MEMBER);
+  }
+  given.state(classes);
 }
 
 /** A line that is one argument of a call written over several lines (`name = n,` below `copy(`): a named argument, not an assignment. */

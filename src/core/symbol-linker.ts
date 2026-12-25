@@ -6914,10 +6914,12 @@ interface LinkMemos {
   fieldTypesByName?: Map<string, Set<string>>;
   /** `classNamedBySuffix` per (file, name). */
   classBySuffix?: Map<string, ClassInfo | undefined>;
-  /** Class name → the names of its written supertypes, and of the classes that write it as one, over the whole project (`classFamily`), and those stating `openMembers`. */
-  supertypeNames?: { up: Map<string, Set<string>>; down: Map<string, Set<string>>; open: Set<string> };
+  /** Class name → the names of its written supertypes, and of the classes that write it as one, over the whole project (`classFamily`), those stating `openMembers`, the members others are given by a statement (`assignedMembers`), and the names a module binds another name's class to by a value or an export clause. */
+  supertypeNames?: { up: Map<string, Set<string>>; down: Map<string, Set<string>>; open: Set<string>; given: Map<string, Set<string>>; rebound: Map<string, Set<string>> };
   /** Class name → every class name an instance of it may also be (`classFamily`). */
   classFamilies?: Map<string, ReadonlySet<string>>;
+  /** Class name → its own and every ancestor's name (`ancestorNames`). */
+  ancestorNames?: Map<string, ReadonlySet<string>>;
   /** Per file, the classes declaring each member name (`holdersOf`). */
   memberHolders?: Map<string, Map<string, MemberHolders>>;
   /** Per pair of files, whether code that sees one may see the other (`seenTogether`). */
@@ -9586,17 +9588,45 @@ function classFamily(ctx: LinkContext, name: string): ReadonlySet<string> {
   const memo = (ctx.memos.classFamilies ??= new Map());
   const known = memo.get(className);
   if (known) return known;
+  const names = supertypeNamesOf(ctx);
+  const family = nameClosure(names.up, nameClosure(names.down, [className]));
+  memo.set(className, family);
+  return family;
+}
+
+/** The class's own name and that of everything written above it, by last name (`classFamily` without the classes below). */
+function ancestorNames(ctx: LinkContext, name: string): ReadonlySet<string> {
+  const className = lastNameOf(name);
+  const memo = (ctx.memos.ancestorNames ??= new Map());
+  let names = memo.get(className);
+  if (!names) memo.set(className, (names = nameClosure(supertypeNamesOf(ctx).up, [className])));
+  return names;
+}
+
+/** `from` and every name `edges` leads to from there. */
+function nameClosure(edges: ReadonlyMap<string, ReadonlySet<string>>, from: Iterable<string>): Set<string> {
+  const seen = new Set(from);
+  for (const at of seen) for (const next of edges.get(at) ?? []) seen.add(next);
+  return seen;
+}
+
+/** The supertypes every class of the project writes, by last name, both ways, with the classes that answer more than they declare (`LinkMemos.supertypeNames`); built on the first question. */
+function supertypeNamesOf(ctx: LinkContext): NonNullable<LinkMemos["supertypeNames"]> {
   let names = ctx.memos.supertypeNames;
   if (!names) {
-    names = ctx.memos.supertypeNames = { up: new Map(), down: new Map(), open: new Set() };
+    names = ctx.memos.supertypeNames = { up: new Map(), down: new Map(), open: new Set(), given: new Map(), rebound: new Map() };
     const add = (m: Map<string, Set<string>>, k: string, v: string) => (m.get(k) ?? m.set(k, new Set()).get(k)!).add(v);
     for (const a of ctx.analyses) {
+      // `Sheet = KitTraining`, `export { KitTraining as Sheet }`: a base written `Sheet` is that class.
+      for (const f of a.moduleValueFlow ?? []) if (f.kind === "seed" && f.to.member === undefined) add(names.rebound, f.to.name, lastNameOf(f.fn));
+      for (const e of a.exports) if (e.sourceName && e.sourceName !== e.name) add(names.rebound, e.name, e.sourceName);
       if (a.classes.length === 0) continue;
       // `from desk import RowMixin as Rows` … `class Both(Rows)`: the class is `RowMixin`.
       const aliases = new Map(a.imports.flatMap((i) => Object.entries(i.aliases ?? {})));
       for (const c of a.classes) {
         const own = lastNameOf(c.name);
         if (c.openMembers) names.open.add(own);
+        for (const member of c.assignedMembers ?? []) add(names.given, own, member);
         for (const written of [...declaredSupertypes(c, a), ...(c.mixins ?? []).map((m) => m.name), ...(c.includerExtends ?? [])]) {
           // Every class the text names but the type arguments' (`Repo[Player]`): a base may be computed (`Trained(Club)`).
           for (const local of written?.replace(/\[.*$/s, "").match(NAMED_IN_BASE) ?? []) {
@@ -9608,14 +9638,7 @@ function classFamily(ctx: LinkContext, name: string): ReadonlySet<string> {
       }
     }
   }
-  const closure = (edges: Map<string, Set<string>>, from: Iterable<string>) => {
-    const seen = new Set(from);
-    for (const at of seen) for (const next of edges.get(at) ?? []) seen.add(next);
-    return seen;
-  };
-  const family = closure(names.up, closure(names.down, [className]));
-  memo.set(className, family);
-  return family;
+  return names;
 }
 
 /**
@@ -12631,7 +12654,7 @@ function resolveWithSubjectMember(
   for (const subject of withSubjects ?? []) {
     const name = `${subject}.${call.name}`;
     const extra = ctx.extraLinks.length;
-    const link = resolveCallToDefinition(sourceFile, sourceSymbol, { ...bare, name, receiverType: undefined }, analysis, ctx);
+    const link = resolveCallToDefinition(sourceFile, sourceSymbol, { ...bare, name, receiverType: undefined, headIsSubject: true }, analysis, ctx);
     // The reference kept on the declared type beside the link is of the same call.
     for (const l of ctx.extraLinks.slice(extra)) if (l.callName === name) l.callName = call.name;
     if (!link || !link.targetSymbol.includes(".") || (link.strategy && GUESSING_STRATEGIES.has(link.strategy))) continue;
@@ -14578,8 +14601,29 @@ function resolveCallToDefinitionBody(
     }
   }
 
+  // The class of the target file the call's head names: the class itself, or the one its default export is an instance of
+  // (`import AgentAPI from './agents'` where './agents' ends `export default new Agents()`).
+  const instanceClass = (): string | undefined => {
+    const imported = boundName ?? ownValue(importsHere.find((i) => i.source === call.target && i.specifiers.includes(parts[0]!))?.aliases, parts[0]!) ?? parts[0]!;
+    const bound = targetFile && boundName === undefined ? exportedClassName(ctx, targetFile, imported) : imported;
+    if (!targetFile || ctx.classAt.has(memberKey(targetFile, bound))) return bound;
+    if (!boundDefault && !importsHere.some((i) => defaultBinding(i, parts[0]!))) return undefined;
+    const target = ctx.analysisAt.get(targetFile);
+    const cls = target?.exports.find((e) => e.kind === "default")?.instanceOf;
+    return cls && ctx.classAt.has(memberKey(targetFile, cls)) ? cls : undefined;
+  };
+
+  // The member of `className` (of `file`): its own, or one it inherits, which the link says.
+  const inheritedLink = (hit: ClassMember, className: string, file: string): SymbolLink =>
+    Object.assign(mkLink(hit.file, hit.symbol, hit.line, call.confidence === "AMBIGUOUS" ? "AMBIGUOUS" : "INFERRED", hit.symbol.startsWith(`${className}.`) ? "class-name" : "inheritance"), hit.symbol.startsWith(`${className}.`) ? {} : { viaType: className, viaTypeFile: file });
+
   // ── Strategy 3: Deep qualified call resolution ──
   // For calls like "prisma.user.findMany" where "prisma" is imported from another file
+  const written = !def && call.kind === "cross-file" && isQualified && targetFile && !call.receiverRebound
+    ? parts.length > 2 ? classWrittenBeforeMember(ctx, importsHere, targetFile, parts) : bindsWholeModule(ctx, importsHere, parts[0]!, targetFile) ? undefined : instanceClass()
+    : undefined;
+  // What the leaf alone found in the target file and the class written there does not have.
+  let lacked: SymbolDef | undefined;
   if (!def && call.kind === "cross-file" && isQualified && targetFile) {
     const targetSymbols = symbolIndex.get(targetFile);
     if (targetSymbols) {
@@ -14614,6 +14658,15 @@ function resolveCallToDefinitionBody(
             defStrategy = "deep-qualified";
             break;
           }
+        }
+        // Found by the leaf alone: a sibling's override of what the written class inherits, or a member it lacks.
+        if (written && suffixDef && (!bySuffix || suffix === leafName)) {
+          const meant = memberMeant(ctx, targetFile, written, leafName, suffixDef);
+          if (meant === null && !call.headIsSubject) {
+            lacked = suffixDef;
+            break;
+          }
+          if (meant) return inheritedLink(meant, written, targetFile);
         }
         if (suffixDef && suffixDef.name.includes(".") && (
           (headGuessed && (!bySuffix || i === parts.length - 1)) ||
@@ -14653,24 +14706,11 @@ function resolveCallToDefinitionBody(
   // `MonitorsAPI.update(id)` where './monitors' declares `class MonitorsAPI
   // extends ApiClient` (and exports its instance) without its own `update`:
   // the member is the base class's.
-  // The binding may name the module's exported instance rather than its class:
-  // `import AgentAPI from './agents'` where './agents' ends `export default new Agents()`.
-  const instanceClass = (): string | undefined => {
-    const bound = boundName ?? parts[0]!;
-    if (!targetFile || ctx.classAt.has(memberKey(targetFile, bound))) return bound;
-    if (!boundDefault && !importsHere.some((i) => defaultBinding(i, parts[0]!))) return undefined;
-    const target = ctx.analysisAt.get(targetFile);
-    const cls = target?.exports.find((e) => e.kind === "default")?.instanceOf;
-    return cls && ctx.classAt.has(memberKey(targetFile, cls)) ? cls : undefined;
-  };
-  const headClass = !def && call.kind === "cross-file" && isQualified && parts.length === 2 && targetFile ? instanceClass() : undefined;
+  // The binding may name the module's exported instance rather than its class (`instanceClass`).
+  const headClass = !def && call.kind === "cross-file" && isQualified && targetFile ? (parts.length === 2 ? instanceClass() : written) : undefined;
   if (headClass) {
     const inherited = findMethodInClass(ctx, headClass, targetFile!, leafName);
-    if (inherited) {
-      const link = mkLink(inherited.file, inherited.symbol, inherited.line, "INFERRED", "inheritance");
-      if (!inherited.symbol.startsWith(`${headClass}.`)) Object.assign(link, { viaType: headClass, viaTypeFile: targetFile });
-      return link;
-    }
+    if (inherited) return inheritedLink(inherited, headClass, targetFile!);
   }
 
   // ── Strategy 3b: factory fallback via the binding's provenance ──
@@ -15030,8 +15070,19 @@ function resolveCallToDefinitionBody(
       if (impFile && impFile !== sourceFile) {
         // Import maps to a single file (TS namespace import, Python module)
         const syms = symbolIndex.get(impFile);
-        let d = syms?.get(parts.slice(1).join(".")) ?? syms?.get(leafName)
+        const bare = syms?.get(leafName);
+        let d = (parts.length > 2 ? syms?.get(parts.slice(1).join(".")) : undefined) ?? bare
           ?? (syms && severalDeclared(symbolIndex, impFile, leafName) ? declarerUnderWrittenPath(ctx, impFile, syms, parts, leafName) : undefined);
+        // Found by the leaf alone: the member the class the call writes has, never a sibling's (as in Strategy 3).
+        const writes = !d || d !== bare || call.receiverRebound ? undefined
+          : parts.length > 2 ? classWrittenBeforeMember(ctx, importsHere, impFile, parts)
+          : bindsWholeModule(ctx, importsHere, head, impFile) || !imp.specifiers.includes(head) ? undefined
+          : exportedClassName(ctx, impFile, ownValue(imp.aliases, head) ?? head);
+        // The head may as well be a module, or a module's alias (`alias League.Kits, as: K`).
+        const written = writes && ctx.classAt.has(memberKey(impFile, writes)) ? writes : undefined;
+        const meant = written ? memberMeant(ctx, impFile, written, leafName, d!) : undefined;
+        if (written && meant) return inheritedLink(meant, written, impFile);
+        if ((meant === null && !call.headIsSubject) || (d && d === lacked && impFile === targetFile)) d = undefined;
         // What the module exports under the name, never its own private one of it (as the member read on the module above).
         if (d && parts.length === 2) {
           d = exportedByModule(ctx, importsHere, head, impFile, leafName, d) ?? undefined;
@@ -15518,6 +15569,75 @@ function resolveCallToDefinitionBody(
   // Several trait impls share the bare name: file order picked one; the call cannot tell them apart.
   if (def.traitAmbiguous) link.confidence = "AMBIGUOUS";
   return reference ? link : constructionLink(link, call, ctx);
+}
+
+/**
+ * The class of `file` a call of three or more names writes right before its member: under the module's own binding
+ * (`import kits` … `kits.Warmup.plan()`), or nested in the class written before it (`Kits.Warmup.plan()`) where that one
+ * binds no value of the name. Undefined for any other path (`club.Kit.wash()` may read a property `Kit`).
+ */
+function classWrittenBeforeMember(ctx: LinkContext, imports: readonly ImportInfo[], file: string, parts: readonly string[]): string | undefined {
+  const name = parts[parts.length - 2]!;
+  const before = parts.slice(0, -2);
+  if (bindsWholeModule(ctx, imports, before.join("."), file)) {
+    // `kits.Warmup().plan()`: the object it builds has the members of the class too.
+    const exported = exportedClassName(ctx, file, name.replace(/\(\)$/, ""));
+    return ctx.classAt.has(memberKey(file, exported)) ? exported : undefined;
+  }
+  const cls = ctx.classAt.get(memberKey(file, name));
+  if (!cls) return undefined;
+  const outer = ctx.classAt.get(memberKey(file, before[before.length - 1]!));
+  return outer && outer !== cls && outer.line <= cls.line && cls.endLine <= outer.endLine
+    && !outer.boundMembers?.some((m) => m.name === name) ? name : undefined;
+}
+
+/** The file's own name for what it exports as `name` (`export { Inner as Warmup }` → `Inner`), else `name`. */
+function exportedClassName(ctx: LinkContext, file: string, name: string): string {
+  return renamedExportsOf(ctx, file).get(name) ?? name;
+}
+
+/** A member as the class lookups answer it: the file and symbol that declare it. */
+type ClassMember = { file: string; symbol: string; line: number };
+
+/**
+ * The member `Warmup.plan()` means where the call writes `className`, a class of `file`, and the leaf alone found `found`, a
+ * member of another class there: the one the written class declares or inherits; null where no class of its family declares
+ * one (a library's base may, which no sibling's member stands for). Undefined where `found` stands: it is the written
+ * class's own or inherited member, or no class's, or the declarations leave open whose it is.
+ */
+function memberMeant(ctx: LinkContext, file: string, className: string, leaf: string, found: SymbolDef): ClassMember | null | undefined {
+  const analysis = ctx.analysisAt.get(file);
+  const owner = analysis ? memberPartOf(ctx, file, { ...found, name: found.name.replace(/\(.*$/s, "") }) : null;
+  if (!analysis || owner === null || owner === className || ctx.extensionMethods.has(`${file}\0${found.name}`)) return undefined;
+  // A value the module binds under the name (`Warmup = traced(Warmup)`, a TypeScript `const` beside an interface) may be any class.
+  if (moduleAssigns(analysis, className)) return undefined;
+  const ancestors = ancestorNames(ctx, className);
+  const inFamily = ancestors.has(lastNameOf(owner));
+  // A class and its companion object bear one name: whichever of them has the member.
+  const twins = twinClassNames(analysis.classes)?.has(className) ? analysis.classes.filter((c) => c.name === className).map(classKey) : null;
+  const hits = new Map<string, ClassMember>();
+  for (const key of twins ?? [className]) {
+    const hit = findMethodInClass(ctx, key, file, leaf) ?? findMethodInClass(ctx, key, file, leaf, undefined, "class");
+    if (hit) hits.set(`${hit.file}\0${hit.symbol}`, hit);
+  }
+  if (hits.has(`${file}\0${found.name}`)) return undefined;
+  const { open, given, rebound } = supertypeNamesOf(ctx);
+  // The family holds a value under the name (`plan = KitTraining.plan` in a body, `Warmup.plan = KitTraining.plan` below it).
+  const chain = baseChain(ctx, className, file).map((c) => ctx.classAt.get(memberKey(c.file, c.name)));
+  if (chain.some((c) => c?.properties.some((p) => p.name === leaf) || c?.assignedMembers?.some((m) => m === leaf || m === "*"))) return undefined;
+  // A base beside that chain is known by its name alone.
+  const placed = new Set(chain.map((c) => c && lastNameOf(c.name)));
+  if ([...ancestors].some((n) => !placed.has(n) && (given.get(n)?.has(leaf) || given.get(n)?.has("*")))) return undefined;
+  const hit = hits.size === 1 ? [...hits.values()][0]! : undefined;
+  // Of two bases (`class Friendly(Drills, KitTraining)`), one that overrides what the other inherits comes before it.
+  if (hit && !(inFamily && ancestorNames(ctx, owner).has(lastNameOf(hit.symbol.slice(0, Math.max(0, hit.symbol.lastIndexOf("."))))))) return hit;
+  if (hits.size > 0 || inFamily || !declaresOwnType(ctx, analysis, owner)) return undefined;
+  const mayBeOwner = (n: string): boolean => [...nameClosure(rebound, [n])].some((of) => ancestorNames(ctx, of).has(lastNameOf(owner)));
+  if ([...ancestors].some((n) => open.has(n) || (!ctx.classFiles.has(n) && mayBeOwner(n)))) return undefined;
+  // A base that is a call (`extends timed(Training)`) is the class that function declares.
+  const made = classPartsNamed(ctx, file).get(owner)!;
+  const functions = functionsNamed(ctx, analysis);
+  return [...ancestors].some((n) => functions.get(n)?.some((f) => made.some((c) => f.line <= c.line && c.endLine <= f.endLine))) ? undefined : null;
 }
 
 /** Whether a class, its bases or the modules they mix in name one the project does not declare (`class X < UnseenBase`). */

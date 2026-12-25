@@ -262,12 +262,18 @@ export class JavaKotlinExtractor extends FunctionClassExtractor {
 
     const strings = body ? stringConstants(body) : null;
     // `companion object Factory { … }`: Java reaches its members as `Club.Factory.create()`, not `Club.Companion…`.
-    const memberHolder = lang === "kotlin" ? body?.children.find((c) => c.type === "companion_object")?.children.find((c) => c.type === "type_identifier")?.text : undefined;
+    const companion = lang === "kotlin" ? body?.children.find((c) => c.type === "companion_object") : undefined;
+    const memberHolder = companion?.children.find((c) => c.type === "type_identifier")?.text;
+    // `companion object : Drills()`: the members of the companion's supertypes are called on the class (`Warmup.plan()`).
+    const onClass = companion ? jvmSupertypes(companion) : undefined;
+    // The superclass last, where the lookup starts: its member wins over an interface's.
+    const mixins = onClass ? [...onClass.implementsList, ...(onClass.extendsName ? [onClass.extendsName] : [])].map((t) => ({ name: t, kind: "extend" as const })) : [];
     markMarkedTests(methods, name, JUNIT_CASES, JUNIT_HOOKS);
     markJUnit3Tests(methods, name, extendsName, () => node.tree.rootNode.text);
     return {
       name,
       ...(memberHolder ? { memberHolder } : {}),
+      ...(mixins.length > 0 ? { mixins } : {}),
       kind: isInterface ? "interface" : isEnum ? "enum" : "class",
       ...(!isInterface && !isEnum && isAbstract(node) ? { abstract: true as const } : {}),
       // A `private` class (nested in Java, file-private in Kotlin) is nameable in its own file only.

@@ -1799,6 +1799,11 @@ export interface CallInfo {
    */
   withSubjects?: string[];
   /**
+   * Only on the call the linker makes up to ask one of `withSubjects`: the source writes no head, and the object the name
+   * is looked up in first may be one no subject names, so a subject without the member rules out no other class's.
+   */
+  headIsSubject?: true;
+  /**
    * The name is read without parentheses inside an expression (Pascal `N := ACar.Shine`, `if qry.IsEmpty then`,
    * `N + Points`), where the language runs a routine named so and a property's read accessor. The linker keeps it
    * only when it resolves, without guessing by name, to a function or method — a `calls` edge when that returns a
@@ -3308,7 +3313,8 @@ export interface ClassInfo {
    * `prepend` before its own, `extend` on the class itself (`Club.table`, never
    * an instance). Names as written (`League::Scoring`). They are in `implements`
    * too; this keeps the lookup order a mixin language resolves members by.
-   * Absent where the language has no mixins. (Elixir `use` records the mixin only, not in `implements`.)
+   * Absent where the language has no mixins. (Elixir `use` records the mixin only, not in `implements`; so do the
+   * supertypes of a Kotlin companion object, kind `extend`.)
    */
   mixins?: Array<{
     name: string;
@@ -3344,6 +3350,14 @@ export interface ClassInfo {
    * `self` is annotated, a manager handing its calls on to the queryset it builds; Rust: `impl Deref`). Absent otherwise.
    */
   openMembers?: true;
+  /**
+   * The members statements of the file give the class beside its declaration (Python `setattr(Warmup, "draw", …)`,
+   * JavaScript `Modal.shut = Sheet.shut`, Scala `val draw = …`), of the names another class of the file declares; `*`
+   * where they may give any (the class is handed to a function of the file, takes over all another type has, or its name
+   * is bound anew). A call on the class that finds no declared member of its family is then not one it lacks. Absent
+   * where the file gives none.
+   */
+  assignedMembers?: string[];
   /**
    * The names spelled like a class that the class body binds by a statement (Python `Kit, Bay = make()`, `for Kit in …`,
    * `from away import Kit`), where a nested class is an attribute of its owner: `self.Kit()` runs this value, never the

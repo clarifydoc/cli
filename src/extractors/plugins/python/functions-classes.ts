@@ -7,6 +7,7 @@ import { extractCalls } from "../../shared/call-graph.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { scanRequestAccess } from "./request-access.js";
 import { importedModuleLocals, returnedModule } from "./returned-modules.js";
+import { stateAssignedMembers } from "./assigned-members.js";
 import { boundMembersField } from "./module-names.js";
 import { NestedTypeNames } from "./nested-type-names.js";
 import { pyStringValue } from "./data-sources.js";
@@ -144,6 +145,7 @@ export class PythonExtractor extends FunctionClassExtractor {
     try {
       const classes = super.extractClasses(tree, sourceText);
       if (sourceText.includes(".register(")) applyVirtualSubclasses(tree.rootNode, classes);
+      stateAssignedMembers(tree, sourceText, classes);
       return classes;
     } finally {
       this.moduleNames = new Set();

@@ -5,7 +5,7 @@ import { closeOf, window } from "../shared/code-lines.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { boundedType, dropLetterBounds } from "../shared/type-parameter-bounds.js";
-import { scalaDeclaredMembers, scalaMemberEffects } from "./member-effects.js";
+import { scalaDeclaredMembers, stateScalaAssignedMembers, scalaMemberEffects } from "./member-effects.js";
 import { extractPlayRoutes, isPlayRoutesFile } from "./routes.js";
 import { JAXRS_SCALA_GATE_RE, extractScalaJaxrsRoutes } from "./jaxrs.js";
 import { extractHttp4sRoutes } from "./http4s.js";
@@ -869,6 +869,7 @@ export const scalaSpec: RegexLangSpec = {
     dropLibraryLocals(lines, methods);
     countParameterLists(lines, methods);
     markCompanionObjects(lines, classes);
+    stateScalaAssignedMembers(lines, classes);
     stateCapitalLocals(lines, classes.flatMap((c) => c.methods));
     for (const cls of classes) {
       readWrappedReturnTypes(lines, cls.methods);

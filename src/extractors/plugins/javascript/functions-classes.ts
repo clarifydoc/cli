@@ -22,6 +22,7 @@ import { exportedFactoryNames } from "./imports-exports.js";
 import { BLOCK_OWNERS } from "./block-scope.js";
 import { derivedLocalsOf } from "./arg-origins.js";
 import { extractZodSchemas } from "./zod-schemas.js";
+import { stateAssignedMembers } from "./assigned-members.js";
 import type { Node, Tree } from "web-tree-sitter";
 import { renderUrlExpr } from "./url-expr.js";
 import { FunctionClassExtractor } from "../../functions-classes/base.js";
@@ -2503,6 +2504,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const declared = new Set(classes.map((c) => c.name));
     for (const p of this.prototypeClasses(tree)) if (!declared.has(p.cls.name)) classes.push(p.cls);
     for (const cls of this.angularClasses(tree)) if (!declared.has(cls.name)) classes.push(cls);
+    stateAssignedMembers(tree, classes);
     return classes;
   }
 
