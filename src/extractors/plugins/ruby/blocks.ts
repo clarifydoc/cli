@@ -1,4 +1,4 @@
-import { findEndLine } from "../shared/regex-base.js";
+import { dedentLine } from "../shared/regex-base.js";
 
 /**
  * Where Ruby's blocks end, read the way Ruby reads them: by keywords, not
@@ -470,7 +470,7 @@ export function rubyBlockEndsOf(lines: readonly string[]): RubyBlockEnds {
  */
 export function rubyBodyEnd(lines: readonly string[], i: number): number {
   const end = rubyBlockEndsOf(lines).get(i);
-  return end !== undefined ? end - 1 : findEndLine(lines as string[], i, "indent");
+  return end !== undefined ? end - 1 : dedentLine(lines, i);
 }
 
 const codeMemo = new WeakMap<readonly string[], readonly string[]>();

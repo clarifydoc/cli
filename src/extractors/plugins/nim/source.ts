@@ -1,4 +1,9 @@
+import { dedentLine, indentBlockEnd } from "../shared/regex-base.js";
 import { lineEnd } from "../shared/text-scan.js";
+
+/** What a multi-line string's closing quotes become where they end their line: blank to every reader but `nimBlockEnd`. */
+const LITERAL_END = "\u00a0\u00a0\u00a0";
+
 /**
  * Nim source preparation. The spec reads lines, so what is not code is
  * blanked before extraction, line structure kept:
@@ -8,8 +13,9 @@ import { lineEnd } from "../shared/text-scan.js";
  *    there would otherwise read as code (`select name from person` → a
  *    command call of `select`), and a closing `"""` in column 0 would end the
  *    enclosing proc of an indentation-delimited language. Such a string
- *    becomes `""` on its first line; its SQL is read from the RAW source
- *    (`nimSqlLines`).
+ *    becomes `""` on its first line, and its closing quotes the
+ *    `LITERAL_END` that tells its last line from a blank one; its SQL is read
+ *    from the RAW source (`nimSqlLines`).
  *
  * Character literals (`'"'`) and one-line strings are stepped over so a quote
  * or `#` inside them opens nothing.
@@ -41,7 +47,12 @@ export function blankNimNonCode(source: string): string {
       const end = close < 0 ? source.length : close + 3;
       const literal = source.slice(i, end);
       // One-line triple strings stay: the line scanner reads them as strings.
-      out += /[\r\n]/.test(literal) ? '""' + blank(literal.slice(2)) : literal;
+      if (!/[\r\n]/.test(literal)) out += literal;
+      else {
+        const nl = lineEnd(source, end);
+        const endsLine = close >= 0 && source.slice(end, nl < 0 ? source.length : nl).trim() === "";
+        out += '""' + (endsLine ? blank(literal.slice(2, -3)) + LITERAL_END : blank(literal.slice(2)));
+      }
       i = end;
       continue;
     }
@@ -175,25 +186,18 @@ export function nimSqlLines(lines: string[]): string[] {
 
 /**
  * 1-based last line of the indented block opened on line `i` (0-based): the
- * line before the next code line indented no deeper, or the file's last code
- * line. Two things the generic indent finder gets wrong for Nim:
- *
- *  - it gives up 20 lines into a block nothing dedents after, which cut a
- *    module's last routine — and a Jester `routes:` block, usually the
- *    module's tail — short;
- *  - a signature wrapped over several lines often closes its parameter list
- *    in column 0 (`) {.async.} =`), which it read as the end of the routine.
- *    The block starts after the declaration head has closed its brackets.
+ * last line indented deeper than it. A signature wrapped over several lines
+ * often closes its parameter list in column 0 (`) {.async.} =`), which the
+ * generic finder reads as the end of the routine: here the block starts after
+ * the declaration head has closed its brackets. A string the block ends in is
+ * blanked, closing quotes included, but its lines are the block's.
  */
 export function nimBlockEnd(lines: string[], i: number): number {
-  const indent = /^\s*/.exec(lines[i]!)![0].length;
-  for (let j = headEnd(lines, i) + 1; j < lines.length; j++) {
-    const text = lines[j]!.trim();
-    if (text === "" || text.startsWith("#")) continue;
-    if (/^\s*/.exec(lines[j]!)![0].length <= indent) return j;
+  const head = headEnd(lines, i);
+  const end = indentBlockEnd(lines, i, head);
+  for (let j = dedentLine(lines, i, head); j > end; j--) {
+    if (lines[j - 1]!.trimEnd() === "" && lines[j - 1]!.includes(LITERAL_END)) return j;
   }
-  let end = lines.length;
-  while (end > i + 1 && lines[end - 1]!.trim() === "") end--;
   return end;
 }
 

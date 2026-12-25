@@ -1,4 +1,4 @@
-import type { CallPattern, ImpPattern, RegexLangSpec } from "../shared/regex-base.js";
+import { indentBlockEnd, type CallPattern, type ImpPattern, type RegexLangSpec } from "../shared/regex-base.js";
 import type { ParamInfo } from "../../../types/analysis.js";
 
 /**
@@ -95,6 +95,21 @@ export function scssSpec(): RegexLangSpec {
   };
 }
 
+/** `=button($c)` is the indented syntax's `@mixin button($c)`. */
+const SASS_MIXIN = /^\s*(?:@mixin\s+|@function\s+|=)([\w-]+)/;
+
+const sassEnds = new WeakMap<readonly string[], ReadonlyMap<number, number>>();
+/** Where the indented syntax's mixins and functions end: read as the shared finder does, but a `#header` line is a rule, no comment. */
+function sassBlockEnds(lines: readonly string[]): ReadonlyMap<number, number> {
+  let ends = sassEnds.get(lines);
+  if (!ends) {
+    const rules = lines.map((line) => line.replace(/^(\s*)#/, "$1."));
+    ends = new Map(rules.flatMap((line, i): Array<[number, number]> => (SASS_MIXIN.test(line) ? [[i, indentBlockEnd(rules, i)]] : [])));
+    sassEnds.set(lines, ends);
+  }
+  return ends;
+}
+
 export function sassSpec(): RegexLangSpec {
   return {
     language: "sass",
@@ -102,8 +117,8 @@ export function sassSpec(): RegexLangSpec {
     extensions: [".sass"],
     blockStyle: "indent",
     lineCommentPrefixes: ["//"],
-    // `=button($c)` is the indented syntax's `@mixin button($c)`.
-    functionPatterns: [{ pattern: /^\s*(?:@mixin\s+|@function\s+|=)([\w-]+)/ }],
+    blockEnds: sassBlockEnds,
+    functionPatterns: [{ pattern: SASS_MIXIN }],
     classPatterns: [],
     importPatterns: [
       ...SASS_IMPORTS,

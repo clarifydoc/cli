@@ -66,6 +66,11 @@ describe("Nim routines and types", () => {
     expect(calls(a, "sendMail")).toEqual(["smtp.send", "logLine"]);
   });
 
+  it("ends a routine above the blank line and the comment of the next one, past a signature closing in column 0", () => {
+    const b = analyze("proc longKick(a: int,\n  b: int\n) {.async.} =\n  shoot(a)\n\n# Ends the match.\nproc whistle() =\n  longKick(1, 2)\n\n");
+    expect(b.functions.map((f) => [f.name, f.line, f.endLine])).toEqual([["longKick", 1, 4], ["whistle", 7, 8]]);
+  });
+
   it("reads parenthesized, method and command calls — never keywords", () => {
     // `echo` is stdlib noise; a nested proc's calls belong to its enclosing routine.
     expect(calls(a, "loadPlayer")).toEqual(["db.getRow", "toPlayer", "local"]);
@@ -167,6 +172,39 @@ describe("Nim data access", () => {
     ]);
     expect(calls(a, "report")).toEqual(["db.getAllRows", "db.exec", "publish"]);
     expect(fn(a, "report")!.endLine).toBe(8);
+  });
+
+  it("keeps the lines of a string a routine ends in, and their SQL, with the routine", () => {
+    const a = analyze([
+      "proc parkCar(db: DbConn) =",
+      "  db.exec sql\"\"\"",
+      "    UPDATE cars",
+      "",
+      "    SET bay = 1\"\"\"",
+      "",
+      "#[",
+      "  What banner shows.",
+      "]#",
+      "proc banner(): string =",
+      "  result = \"\"\"",
+      "<h1>Garage</h1>",
+      "\"\"\"",
+      "",
+      "# The routes.",
+      "routes:",
+      "  delete \"/cars\":",
+      "    db.exec sql\"\"\"",
+      "DELETE FROM cars",
+      "\"\"\"",
+      "",
+      "proc last(): string = \"\"\"",
+      "  a",
+      "  \"\"\"  ",
+      "",
+    ].join("\n"));
+    expect(a.functions.filter((f) => f.name !== "<setup>").map((f) => [f.name, f.line, f.endLine])).toEqual([["parkCar", 1, 5], ["banner", 10, 13], ["last", 22, 24]]);
+    expect(a.dataSources.map((d) => `${d.entity} ${d.access ?? "-"}@${d.line}`)).toEqual(["cars write@3", "cars write@19"]);
+    expect(a.routes.map((r) => `${r.httpMethod} ${r.path}`)).toEqual(["DELETE /cars"]);
   });
 
   it("reads httpclient and Karax ajax calls, URLs bound to a local included", () => {

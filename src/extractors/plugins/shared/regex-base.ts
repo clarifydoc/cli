@@ -180,6 +180,12 @@ export interface RegexLangSpec {
    * (`name` `*` or a shown name, with the `source`), appended to the exports derived from the file's own declarations.
    */
   extractReExports?: (lines: string[]) => ExportInfo[];
+  /**
+   * An indented block's span also takes the blank lines below it, up to the next line that is no deeper (`dedentLine`).
+   * For a language whose clauses the parser folds into one function while the patterns keep each as a member too: a last
+   * clause that ends where the folded function does would read as a function nested in it.
+   */
+  spansRunToDedent?: boolean;
   /** @deprecated prefer `blockStyle` */
   indentBased?: boolean;
   /** How to find the end of a block. Default is "brace". */
@@ -510,30 +516,49 @@ export const CALL_NOISE = new Set([
   "Ok", "Err", "Some", "None", "vec", "Box", "Arc", "Rc",
 ]);
 
+/** The length of `line`'s leading whitespace. */
+const indentOf = (line: string): number => /^\s*/.exec(line)![0].length;
+
+/**
+ * The 0-based line that ends the indented block opened on `lines[startIdx]`: the first line after `headEnd` that is no
+ * deeper than it, blank lines and `#` comments passed over, or `lines.length`. In a language that closes its blocks
+ * with a word this is the `end` line; the blank lines and comments just above it are not the block's (`indentBlockEnd`).
+ */
+export function dedentLine(lines: readonly string[], startIdx: number, headEnd = startIdx): number {
+  const startIndent = indentOf(lines[startIdx]!);
+  for (let i = headEnd + 1; i < lines.length; i++) {
+    const trimmed = lines[i]!.trim();
+    if (trimmed !== "" && !trimmed.startsWith("#") && indentOf(lines[i]!) <= startIndent) return i;
+  }
+  return lines.length;
+}
+
+/**
+ * The 1-based last line of the indented block opened on `lines[startIdx]`: the last one before `dedentLine` that is not
+ * blank and is indented deeper than the opener, so what stands between two blocks belongs to neither. `headEnd` is the
+ * line the declaration's head ends on, which the block holds even where a wrapped parameter list closes in column 0.
+ * Without `hashComments` a line that starts with `#` is code (an Erlang map `#{…}` written in column 0), and stays.
+ */
+export function indentBlockEnd(lines: readonly string[], startIdx: number, headEnd = startIdx, hashComments = true): number {
+  const startIndent = indentOf(lines[startIdx]!);
+  let end = dedentLine(lines, startIdx, headEnd);
+  while (end > headEnd + 1 && (lines[end - 1]!.trim() === "" || (hashComments && indentOf(lines[end - 1]!) <= startIndent))) end--;
+  return end;
+}
+
 /**
  * Estimate where a function/class body ends.
  * The strategy is configured via `style`; for `keyword-end`, the language spec
- * provides the `openRe`/`endRe` via the `keywordEnd` config.
+ * provides the `openRe`/`endRe` via the `keywordEnd` config. `hashComments`: see `indentBlockEnd`.
  */
 export function findEndLine(
   lines: string[],
   startIdx: number,
   style: BlockStyle,
   keywordEnd?: KeywordEndConfig,
+  hashComments = true,
 ): number {
-  if (style === "indent") {
-    const startIndent = (lines[startIdx].match(/^(\s*)/) ?? ["", ""])[1].length;
-    for (let i = startIdx + 1; i < lines.length; i++) {
-      const trimmed = lines[i].trim();
-      if (trimmed === "") continue;
-      const indent = (lines[i].match(/^(\s*)/) ?? ["", ""])[1].length;
-      if (indent <= startIndent && trimmed !== "" && !trimmed.startsWith("#")) {
-        return i;
-      }
-    }
-    // Nothing dedents again: the block runs to the end of the file.
-    return lines.length;
-  }
+  if (style === "indent") return indentBlockEnd(lines, startIdx, startIdx, hashComments);
 
   if (style === "keyword-end") {
     if (!keywordEnd?.openRe.test(lines[startIdx])) return Math.min(startIdx + 30, lines.length);
@@ -660,7 +685,8 @@ function bodyFollows(lines: string[], from: number): boolean {
 
 /** Where the block declared on line `i` ends: the spec's own reading, else `findEndLine`. */
 export function blockEndLine(lines: string[], i: number, spec: RegexLangSpec): number {
-  return spec.blockEnds?.(lines).get(i) ?? findEndLine(lines, i, resolveBlockStyle(spec), spec.keywordEnd);
+  if (spec.spansRunToDedent) return dedentLine(lines, i);
+  return spec.blockEnds?.(lines).get(i) ?? findEndLine(lines, i, resolveBlockStyle(spec), spec.keywordEnd, spec.lineCommentPrefixes.includes("#"));
 }
 
 /** Resolve the block style for a spec, honoring the legacy `indentBased` flag. */

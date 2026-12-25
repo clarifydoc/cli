@@ -160,6 +160,14 @@ end
   });
 });
 
+describe("the last clause of a folded function", () => {
+  it("ends below the folded function, never inside it", () => {
+    const src = "defmodule League.Match do\n  def kick(:home), do: Ball.roll()\n\n  def kick(:away), do: Ball.stop()\n\n  def whistle(club), do: Club.rest(club)\nend\n";
+    const a = extractWithRegex(src, "lib/match.ex", "elixir", undefined, readElixir(src));
+    expect(a.classes.flatMap((c) => c.methods).filter((m) => m.name === "kick").map((m) => [m.line, m.endLine])).toEqual([[2, 4], [4, 5]]);
+  });
+});
+
 describe("Elixir delegation and scripts", () => {
   const SRC = `defmodule League.Api do
   defdelegate promote(club), to: League.Club

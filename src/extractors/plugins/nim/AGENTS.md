@@ -10,7 +10,7 @@ Reads `.nim` / `.nims` source with a regex front end (`RegexLangSpec`, `source.t
 
 ## Blanking
 
-- Command-call syntax is read; block comments and `"""` strings are blanked.
+- Command-call syntax is read; block comments and `"""` strings are blanked. A routine that ends in such a string keeps its lines (`LITERAL_END` in [source.ts](source.ts) marks the last one): its SQL belongs to the routine.
 
 ## Packages and dead code
 

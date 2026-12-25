@@ -1,6 +1,6 @@
 # Elixir plugin
 
-Reads `.ex` / `.exs` through a regex `RegexLangSpec` ([index.ts](index.ts)) with a tree-sitter front end (`meta.treeSitter`, [tree-sitter.ts](tree-sitter.ts); `parsing` stays `"regex"`, feature `tree-sitter`, off with `no-tree-sitter:elixir`) supplying functions and calls; a file with syntax errors keeps the regex reading. The grammar reads a HEEx `~H` sigil as text, so the front end reads that markup line by line (details in [parsers/AGENTS.md](../../../parsers/AGENTS.md)). The `heex` plugin (last section) is documented here.
+Reads `.ex` / `.exs` through a regex `RegexLangSpec` ([index.ts](index.ts)) with a tree-sitter front end (`meta.treeSitter`, [tree-sitter.ts](tree-sitter.ts); `parsing` stays `"regex"`, feature `tree-sitter`, off with `no-tree-sitter:elixir`) supplying functions and calls; a file with syntax errors keeps the regex reading. The front end folds a function's clauses into one while the patterns keep each later clause as a method, so `spansRunToDedent` leaves the blank lines below a clause in its span: a last clause ending where the folded function does would be named as nested in it. The grammar reads a HEEx `~H` sigil as text, so the front end reads that markup line by line (details in [parsers/AGENTS.md](../../../parsers/AGENTS.md)). The `heex` plugin (last section) is documented here.
 
 ## Modules, imports and naming
 

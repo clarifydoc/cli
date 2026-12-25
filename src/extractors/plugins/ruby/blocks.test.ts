@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { blankRubyNonCode, rubyBlockEnds, rubyCodeLinesOf } from "./blocks.js";
+import { blankRubyNonCode, rubyBlockEnds, rubyBodyEnd, rubyCodeLinesOf } from "./blocks.js";
 
 /** 1-based start line → 1-based end line, for the blocks starting on the given lines. */
 const endsOf = (src: string, ...starts: number[]): Record<number, number | undefined> => {
@@ -126,6 +126,12 @@ def run(cmd)
   meta = class << cmd; self; end
 end`;
     expect(endsOf(src, 1)).toEqual({ 1: 7 });
+  });
+});
+
+describe("ruby body end", () => {
+  it("is the line below the body, blank lines passed over, for a line the scan opens no block on", () => {
+    expect(rubyBodyEnd(["CLUBS =", "  load_clubs", "", "kick_off"], 0)).toBe(3);
   });
 });
 

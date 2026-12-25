@@ -37,6 +37,6 @@ Shared logic for regex-path language plugins (the ones whose manifest says `pars
 ## Conventions
 
 - **Line-by-line processing** — all pattern matching operates on one line at a time.
-- **Indent-based languages** need `indentBased: true` and correct indentation — ragged inputs give bad end-line estimates.
+- **Indent-based languages** need `indentBased: true` and correct indentation — ragged inputs give bad end-line estimates. A span ends on its last line indented deeper than its first (`indentBlockEnd`): the blank lines and `#` comments below belong to no function. `dedentLine` is the other bound, the line that closes the block (an `end` line); a caller that wants that line calls it, never `findEndLine`. A front end that blanks text before extraction must leave the last line of a trailing string something to tell it from a blank line.
 - **Params and properties are best-effort** — the regex will not handle every corner (default values with commas, generic brackets with commas); tree-sitter is the accurate path when there is a grammar.
 - Calls get `kind: "internal"` by default; classification happens later in `classifyCalls()`.

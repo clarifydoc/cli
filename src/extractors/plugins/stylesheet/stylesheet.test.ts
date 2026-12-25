@@ -52,6 +52,12 @@ describe("Sass (indented) and Less", () => {
     expect(a.imports.map((i) => i.source)).toEqual(["./theme"]);
   });
 
+  it("ends a mixin above an id rule, whose `#` opens no comment", () => {
+    const a = analyze(["=bay($color)", "  color: $color", "  #sign", "    +rounded(4px)", "#header", "  +garage(red)"].join("\n"), "src/_bays.sass", "sass");
+    expect(fns(a)).toEqual([["<setup>", [], ["garage"]], ["bay", ["color"], ["rounded"]]]);
+    expect(a.functions.find((f) => f.name === "bay")!.endLine).toBe(4);
+  });
+
   it("reads Less mixins with guards and their calls", () => {
     const a = analyze([
       '@import (reference) "variables";',

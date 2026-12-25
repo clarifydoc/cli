@@ -96,6 +96,11 @@ describe("Crystal routes", () => {
     expect(fn(a, "<setup>")!.calls.map((c) => c.name)).toEqual(["Kemal.run"]);
   });
 
+  it("keeps the `end` line of a route block with the block, whatever stands above it", () => {
+    const a = analyze(['get "/cars" do |env|', "  list_cars(env)", "", "  # nothing more", "", "end.register(router)", "Kemal.run"].join("\n"));
+    expect(fn(a, "<setup>")!.calls.map((c) => c.name)).toEqual(["Kemal.run"]);
+  });
+
   it("reads Amber routes and resources under a scope prefix", () => {
     const a = analyze([
       "Amber::Server.configure do",

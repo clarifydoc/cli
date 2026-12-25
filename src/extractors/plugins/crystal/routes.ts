@@ -1,5 +1,5 @@
 import type { ClassInfo, RouteInfo } from "../../../types/analysis.js";
-import { extractCallsFromBody, findEndLine } from "../shared/regex-base.js";
+import { dedentLine, extractCallsFromBody, findEndLine } from "../shared/regex-base.js";
 import { CRYSTAL_CALL_PATTERNS, extractCrystalLocalTypes } from "./calls.js";
 import { singularize, underscore } from "../shared/inflection.js";
 import { joinTrimmedPath as joinPath } from "../../shared/route-paths.js";
@@ -46,7 +46,7 @@ function crystalPath(path: string): string {
 export function crystalRouteBlocks(lines: string[]): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
   for (let i = 0; i < lines.length; i++) {
-    if (DEFERRED_OPENER.test(lines[i]!)) spans.push([i + 1, findEndLine(lines, i, "indent") + 1]);
+    if (DEFERRED_OPENER.test(lines[i]!)) spans.push([i + 1, dedentLine(lines, i) + 1]);
   }
   return spans;
 }

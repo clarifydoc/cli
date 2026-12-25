@@ -6,6 +6,7 @@ Reads `.scss`, `.sass` and `.less` with a regex front end of the `stylesheet` fa
 
 - `@mixin`, `@function` and Less parameter mixins are functions.
 - `@include`, `+mixin`, Less mixin statements and project function calls are calls. CSS and `sass:` built-ins never are.
+- A mixin of the indented syntax ends above an id rule (`#header`): `#` opens no comment there (`sassBlockEnds`).
 
 ## Imports
 
