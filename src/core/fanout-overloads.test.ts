@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { scanFiles } from "./scan-testkit.js";
 import { buildSymbolLinks } from "./symbol-linker.js";
 import { implementingOverloads, mayBeDefaultOf, statesParametersOf } from "./fanout-overloads.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ParamInfo } from "../types/analysis.js";
@@ -68,6 +69,152 @@ describe("interface fan-out onto overloads", () => {
     expect(fanout([iface, impl])).toEqual(["Repo.save:3 -> ClubRepo.save:10"]);
   });
 
+  it("a lone method that cannot take the requirement's arguments implements nothing: the base class's does (real-repo FP)", () => {
+    const iface = file("league/Keeper.java", [cls("Keeper", { kind: "interface", methods: [method("save", 3), method("hold", 4, ["int"])] })]);
+    const base = file("league/BaseKeeper.java", [cls("BaseKeeper", { methods: [method("save", 5)] })]);
+    const impl = file("league/ClubKeeper.java", [cls("ClubKeeper", { extends: "BaseKeeper", implements: ["Keeper"], methods: [method("save", 10, ["boolean"]), method("hold", 12, ["int"])] })]);
+    expect(fanout([iface, base, impl])).toEqual(["Keeper.hold:4 -> ClubKeeper.hold:12", "Keeper.save:3 -> BaseKeeper.save:5"]);
+  });
+
+  it("the overload left over from the other requirements answers none that states no argument", () => {
+    const iface = file("league/Whistle.java", [cls("Whistle", { kind: "interface", methods: [method("blow", 3, ["int"]), method("blow", 4, ["String"]), method("blow", 5)] })]);
+    const impl = file("league/Referee.java", [cls("Referee", { implements: ["Whistle"], methods: [method("blow", 10, ["int", "boolean"]), method("blow", 12, ["String"]), method("blow", 14, ["int"])] })]);
+    expect(fanout([iface, impl])).toEqual(["Whistle.blow:3 -> Referee.blow:14", "Whistle.blow:4 -> Referee.blow:12"]);
+  });
+
+  it("a default, a variable tail and a language with no overloads keep a method of another count", () => {
+    const iface = (path: string, language: string) => file(path, [cls("Keeper", { kind: "interface", methods: [method("save", 3), method("hold", 4, ["int", "int"])] })], language);
+    const methods = [
+      { ...method("save", 10), params: [{ ...param("int"), defaultValue: "1" }] },
+      { ...method("hold", 12), params: [{ ...param("int"), variadic: true }] },
+    ];
+    const kept = ["Keeper.hold:4 -> ClubKeeper.hold:12", "Keeper.save:3 -> ClubKeeper.save:10"];
+    expect(fanout([iface("league/Keeper.cs", "csharp"), file("league/ClubKeeper.cs", [cls("ClubKeeper", { implements: ["Keeper"], methods })], "csharp")])).toEqual(kept);
+    const fewer = [method("save", 10), method("hold", 12, ["int"])];
+    expect(fanout([iface("league/keeper.ts", "typescript"), file("league/club-keeper.ts", [cls("ClubKeeper", { implements: ["Keeper"], methods: fewer })], "typescript")])).toEqual(kept);
+  });
+
+  it("past a subclass declaring an overload of its own, the override further down is the requirement's", () => {
+    const at = (name: string, o: Partial<ClassInfo>) => file(`league/${name}.java`, [cls(name, o)]);
+    const abstractly = (line: number) => ({ ...method("open", line, ["int"]), abstract: true as const });
+    expect(fanout([
+      at("Bay", { kind: "interface", methods: [method("open", 3, ["int"])] }),
+      at("BaseBay", { abstract: true, implements: ["Bay"] }),
+      at("WideBay", { abstract: true, extends: "BaseBay", methods: [method("open", 5, ["int", "int"])] }),
+      at("CarBay", { extends: "WideBay", methods: [method("open", 7, ["int"])] }),
+      at("Gate", { abstract: true, methods: [abstractly(3)] }),
+      at("WideGate", { abstract: true, extends: "Gate", methods: [method("open", 5, ["int", "int"])] }),
+      at("CarGate", { extends: "WideGate", methods: [method("open", 7, ["int"])] }),
+    ])).toEqual(["Bay.open:3 -> CarBay.open:7", "Gate.open:3 -> CarGate.open:7"]);
+  });
+
+  it("a call on an abstract method runs the one override that takes its arguments, past an overload of its own", async () => {
+    const scan = await scanFiles({ "league/Gate.java": `package league;
+abstract class Gate { abstract void open(int bay); void run() { open(1); } }
+abstract class WideGate extends Gate { void open(int bay, int width) { } }
+class CarGate extends WideGate { void open(int bay) { } }
+` });
+    try {
+      expect((scan.summary.symbolLinks ?? []).filter((l) => l.strategy === "interface-redirect").map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}`)).toEqual(["Gate.run -> CarGate.open"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("a call on an abstract method keeps the override whose parameter is spelled through an alias, beside an overload of its own", async () => {
+    const bay = (name: string) => `
+abstract class ${name}Bay {
+  abstract fun repair(order: Map<String, String>): Int
+  fun open(order: Map<String, String>): Int { return repair(order) }
+}
+open class ${name}FrontBay : ${name}Bay() {
+  fun repair(id: Int): Int { return id }
+  override fun repair(order: Order): Int { return 1 }
+}
+`;
+    const scan = await scanFiles({ "garage/Bay.kt": `package garage
+typealias Order = Map<String, String>
+${bay("Car")}${bay("Van")}
+class VanSideBay : VanFrontBay() {
+  override fun repair(order: Map<String, String>): Int { return 2 }
+}
+` });
+    try {
+      // The nearest class runs the call: the one below it, whose types agree, is no sure target.
+      expect((scan.summary.symbolLinks ?? []).filter((l) => l.strategy === "interface-redirect").map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}:${l.targetLine}`).sort())
+        .toEqual(["CarBay.open -> CarFrontBay.repair(Order):10", "VanBay.open -> VanFrontBay.repair(Order):19"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("an override taking fewer arguments, in a language with one body per name, is one of two: the call names neither", async () => {
+    const scan = await scanFiles({ "src/bay.ts": `export abstract class Bay {
+  abstract open(car: string, width: number): void;
+  run() { this.open("a", 1); }
+}
+export class CarBay extends Bay { open(car: string) { console.log(car); } }
+export class VanBay extends Bay { open(car: string, width: number) { console.log(car, width); } }
+` });
+    try {
+      expect((scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === "Bay.run").map((l) => l.targetSymbol)).toEqual(["Bay.open"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("the count tells nothing between two languages: an extension's receiver is the Java method's first parameter", () => {
+    const whistle = file("league/Whistle.kt", [cls("Whistle", { kind: "interface", methods: [{ ...method("shout", 3, ["String", "Int"]), params: [{ ...param("String", "this"), isReceiver: true }, param("Int")] }] })], "kotlin");
+    const referee = (language: string) => file(`league/Referee.${language}`, [cls("Referee", { implements: ["Whistle"], methods: [method("shout", 6, ["String", "int"])] })], language);
+    expect(fanout([whistle, referee("java")])).toEqual(["Whistle.shout:3 -> Referee.shout:6"]);
+    expect(fanout([whistle, referee("kotlin")])).toEqual([]);
+  });
+
+  it("both bodies a build condition picks between answer the requirement", async () => {
+    const twin = (system: string) => `
+#[cfg(${system})]
+mod inner {
+    use crate::Lamp;
+    pub struct FogLamp;
+    impl Lamp for FogLamp {
+        fn dim(&mut self, level: u32) {}
+    }
+}
+`;
+    const scan = await scanFiles({ "Cargo.toml": `[package]\nname = "garage"\nversion = "0.1.0"\n`, "src/lib.rs": `pub trait Lamp {
+    fn dim(&mut self, level: u32);
+}
+${twin(`target_os = "linux"`)}${twin(`not(target_os = "linux")`)}` });
+    try {
+      expect((scan.summary.symbolLinks ?? []).filter((l) => l.strategy === "interface-fanout").map((l) => l.targetLine).sort((a, b) => a - b)).toEqual([10, 19]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("a class's companion declaring none of its methods hides no overload (real-repo FP)", () => {
+    const rule = file("league/Rule.scala", [cls("Rule", { kind: "interface", methods: [method("make", 2, ["Match"])] })], "scala");
+    const cup = file("league/CupRule.scala", [
+      cls("CupRule", { implements: ["Rule"], methods: [method("make", 4, ["Match"]), method("make", 5, ["String", "Score"])] }),
+      cls("CupRule", { line: 20, endLine: 22, methods: [] }),
+    ], "scala");
+    expect(fanout([rule, cup])).toEqual(["Rule.make:2 -> CupRule.make:4"]);
+  });
+
+  it("a static of the interface's own is no requirement; one a class must supply is", () => {
+    const own = { ...method("of", 3, ["int"]), seesOuterTypeParameters: false };
+    const java = [
+      file("league/Rules.java", [cls("Rules", { kind: "interface", methods: [own, method("play", 4)] })]),
+      file("league/HomeRules.java", [cls("HomeRules", { implements: ["Rules"], methods: [{ ...method("of", 10, ["int"]), seesOuterTypeParameters: false }, method("play", 12)] })]),
+    ];
+    expect(fanout(java)).toEqual(["Rules.play:4 -> HomeRules.play:12"]);
+    const swift = file("League/Rules.swift", [
+      cls("Rules", { kind: "interface", endLine: 4, methods: [{ ...method("of", 3, ["Int"]), classLevel: true }] }),
+      cls("HomeRules", { implements: ["Rules"], line: 5, methods: [{ ...method("of", 10, ["Int"]), classLevel: true }] }),
+    ], "swift");
+    expect(fanout([swift])).toHaveLength(1);
+  });
+
   it("an interface method whose parameters the reading states none of keeps its link to an overload taking some", () => {
     // A signature-only member (`abstract member Find: int -> Car option`) reads with no parameters.
     const iface = file("league/Domain.fs", [cls("ICarRepo", { kind: "interface", methods: [method("Find", 7)] })], "fsharp");
@@ -108,6 +255,18 @@ describe("implementingOverloads", () => {
 
   it("nothing tells when the interface method states no parameters and every overload takes some", () => {
     expect(implementingOverloads(method("save", 1), undefined, [method("save", 5, ["Car"]), method("save", 6, ["Garage"])], undefined, undefined)).toBeNull();
+  });
+});
+
+describe("the count of arguments", () => {
+  it("rules an overload out only where it binds", () => {
+    const save = method("save", 1), wide = method("save", 5, ["Car"]);
+    expect(implementingOverloads(save, undefined, [wide], undefined, undefined)).toBeNull();
+    expect(implementingOverloads(save, undefined, [wide], undefined, undefined, { countBinds: true })).toEqual([]);
+    expect(implementingOverloads(save, undefined, [method("save", 6)], undefined, undefined, { countBinds: true })).toBeNull();
+    // A receiver and a constraint no call passes are no arguments.
+    const extended = { ...method("save", 7), params: [{ ...param("Car"), isReceiver: true }, { ...param("Codec"), phantom: true }] } as FunctionInfo;
+    expect(implementingOverloads(save, undefined, [extended], undefined, undefined, { countBinds: true })).toBeNull();
   });
 });
 
@@ -191,8 +350,8 @@ describe("an overloaded requirement keeps the overloads that answer it", () => {
     const iface = file("league/Kicker.java", [cls("Kicker", { kind: "interface", methods: [method("kick", 3, ["Ball", "Foot"]), method("kick", 4, ["Ball"])] })]);
     const winger = file("league/Winger.java", [cls("Winger", { implements: ["Kicker"], methods: [method("kick", 10, ["Ball"])] })]);
     const keeper = file("league/Keeper.java", [cls("Keeper", { implements: ["Kicker"], methods: [method("kick", 10, ["Glove"])] })]);
-    // `kick(Glove)` answers neither requirement: it keeps the link a lone overload had.
-    expect(fanout([iface, winger, keeper])).toEqual(["Kicker.kick:3 -> Keeper.kick:10", "Kicker.kick:4 -> Winger.kick:10"]);
+    // `kick(Glove)` states neither requirement's types: a lone method keeps the link of the one whose argument count it takes.
+    expect(fanout([iface, winger, keeper])).toEqual(["Kicker.kick:4 -> Keeper.kick:10", "Kicker.kick:4 -> Winger.kick:10"]);
   });
 
   it("a lone override answering another abstract overload is that one's", () => {

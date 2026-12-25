@@ -1,5 +1,5 @@
 import { buildOverloadAliases } from "./overload-aliases.js";
-import { bodyAnswering, implementingOverloads, mayBeDefaultOf, statesParametersOf } from "./fanout-overloads.js";
+import { bodyAnswering, implementingOverloads, isOwnStatic, mayBeDefaultOf, statesParametersOf, takesCountOf } from "./fanout-overloads.js";
 import { signatureOf, structuralSignatures, type MethodSignature } from "./structural-signatures.js";
 import { arityOf, boundCall, filledParams, overloadsFitting, overloadsLabelsFit, passedParams, type FitCall } from "./overload-fit.js";
 import { fittingByCount, type DeclaredMember, type MemberLookup } from "./member-lookup.js";
@@ -857,6 +857,7 @@ export function buildSymbolLinks(
       if (ifaceMethod.inherited) continue; // its own interface's fan-out links it
       const ifaceSymbol = `${info.interfaceName}.${ifaceMethod.name}`;
       const ifaceFn = ifaceMethod.fn;
+      if (ifaceFn && isOwnStatic(ifaceFn)) continue;
       const from = { file: info.interfaceFile, symbol: ifaceSymbol, line: ifaceMethod.line, name: ifaceMethod.name };
       // Each overload of the interface reaches the implementation's overload of its parameters, never the last one declared.
       const implementing = (target: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, target, ifaceFn, ifaceCls, info.interfaceFile);
@@ -883,7 +884,7 @@ export function buildSymbolLinks(
         // class below it that inherits the interface through it (`ClubRepo extends BaseRepo implements Repo`).
         if (!declared[0]) {
           const implIsTest = isTestSupport(info.interfaceFile, (ctx.languageOf.get(info.interfaceFile) ?? "") as Language);
-          for (const target of overridesBelow(ctx, className, impl.classFile, ifaceMethod.name, implIsTest).flatMap(implementing)) {
+          for (const target of overridesBelow(ctx, className, impl.classFile, ifaceMethod.name, implIsTest, (t) => implementing(t).length > 0).flatMap(implementing)) {
             links.push(fanoutLink(from, target));
           }
           continue;
@@ -25178,7 +25179,8 @@ function concreteBelow(ctx: LinkContext, className: string, classFile: string, s
 /**
  * Every override of `method` below `className`: on each path down from it,
  * the nearest class declaring the method with a body (an abstract
- * re-declaration is passed through). Test classes left out of production
+ * re-declaration is passed through, as is a class whose method of the name
+ * `answers` refuses: an overload of its own). Test classes left out of production
  * calls.
  */
 function overridesBelow(
@@ -25187,6 +25189,7 @@ function overridesBelow(
   classFile: string,
   method: string,
   sourceIsTest: boolean,
+  answers?: (target: { file: string; symbol: string; line: number }) => boolean,
 ): Array<{ file: string; symbol: string; line: number }> {
   const below = (ctx.subclasses ??= buildSubclassIndex(ctx));
   const found: Array<{ file: string; symbol: string; line: number }> = [];
@@ -25201,7 +25204,8 @@ function overridesBelow(
         seen.add(key);
         if (!sourceIsTest && (isTestSupport(sub.file, (ctx.languageOf.get(sub.file) ?? "") as Language))) continue;
         const def = isAbstractMethod(ctx, sub.file, sub.name, method) ? undefined : symbolIn(ctx, sub.file, `${sub.name}.${method}`);
-        if (def) found.push({ file: sub.file, symbol: def.name, line: def.line });
+        const target = def && { file: sub.file, symbol: def.name, line: def.line };
+        if (target && (!answers || answers(target))) found.push(target);
         else next.push(key);
       }
     }
@@ -25223,6 +25227,7 @@ function overridesBelow(
  */
 function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
   const added: SymbolLink[] = [];
+  const overridesOf = new Map<string, ReturnType<typeof overridesBelow>>();
   for (let i = 0; i < links.length; i++) {
     const l = links[i]!;
     if (l.navigational || (l.relation && l.relation !== "calls")) continue;
@@ -25246,7 +25251,15 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     }
     if (!root) continue;
     const sourceIsTest = isTestSupport(l.sourceFile, (ctx.languageOf.get(l.sourceFile) ?? "") as Language);
-    const overrides = overridesBelow(ctx, root.name, root.file, method, sourceIsTest);
+    // Every call of one abstract method on one class asks the same question.
+    const asked = [l.targetFile, l.targetSymbol, l.targetLine, root.file, root.name, sourceIsTest].join("\0");
+    let overrides = overridesOf.get(asked);
+    if (!overrides) {
+      const abstractFn = ownerClass.methods.find((m) => m.line === l.targetLine && m.name === method);
+      overrides = overridesBelow(ctx, root.name, root.file, method, sourceIsTest,
+        (t) => !abstractFn || mayOverrideByCount(ctx, t, abstractFn, l.targetFile));
+      overridesOf.set(asked, overrides);
+    }
     if (overrides.length !== 1) continue;
     const target = overrides[0]!;
     const call = ctx.callOf.get(l);
@@ -25269,7 +25282,8 @@ function abstractDispatchLinks(links: SymbolLink[], ctx: LinkContext): void {
     for (const m of cls.methods) {
       if (!m.abstract) continue;
       // Each abstract overload reaches the override of its own parameters.
-      for (const target of overridesBelow(ctx, name, file, m.name, baseIsTest).flatMap((t) => fanoutOverloads(ctx, t, m, cls, file))) {
+      const overriding = (t: { file: string; symbol: string; line: number }) => fanoutOverloads(ctx, t, m, cls, file);
+      for (const target of overridesBelow(ctx, name, file, m.name, baseIsTest, (t) => overriding(t).length > 0).flatMap(overriding)) {
         links.push(fanoutLink({ file, symbol: `${cls.name}.${m.name}`, line: m.line, name: m.name }, target));
       }
     }
@@ -25437,21 +25451,14 @@ function fanoutOverloads(
   ifaceCls: ClassInfo | undefined,
   ifaceFile: string,
 ): Array<{ file: string; symbol: string; line: number }> {
-  const dot = target.symbol.lastIndexOf(".");
-  if (!ifaceFn || dot <= 0) return [target];
-  const owner = target.symbol.slice(0, dot);
-  const name = target.symbol.slice(dot + 1);
-  const cls = ctx.classAt.get(memberKey(target.file, owner)) ?? ctx.classAt.get(memberKey(target.file, owner.slice(owner.lastIndexOf(".") + 1)));
-  if (!cls) return [target];
+  const beside = ifaceFn && overloadsBeside(ctx, target);
+  if (!ifaceFn || !beside) return [target];
+  const { cls, name, candidates } = beside;
   const language = ctx.languageOf.get(target.file) as Language;
   const calls = pluginFor(language)?.calls;
   const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
   // The interface's other methods of the name claim the overloads that answer them alone.
   const siblings = ifaceCls?.methods.filter((m) => m !== ifaceFn && m.name === ifaceFn.name) ?? [];
-  // `classAt` holds one declaration of the name per file: the class's extensions there (`ClassInfo.extension`) declare
-  // overloads too (a `private extension Club` after the one that declares `kick`).
-  const parts = (classPartsNamed(ctx, target.file).get(cls.name) ?? []).filter((c) => c === cls || c.extension || cls.extension);
-  const candidates = (parts.length > 1 ? parts : [cls]).flatMap((c) => c.methods.filter((m) => m.name === name));
   if (calls?.noOverloads) {
     // A target outside these declarations is another class of the name (two of one file).
     const body = candidates.some((m) => m.line === target.line) ? bodyAnswering(ifaceFn, candidates) : undefined;
@@ -25464,13 +25471,51 @@ function fanoutOverloads(
   const whole = typePartsOf(ctx, cls, target.file);
   const typeParams = classTypeParameters(whole.find((c) => !c.extension) ?? cls);
   const fit = implementingOverloads(ifaceFn, placeholders, candidates, typeParams, typeKey, {
-    labelsBind: !!manifestFor(language)?.bindingLabels, siblings, bindings: memberAliasesOf(whole),
+    labelsBind: !!manifestFor(language)?.bindingLabels, countBinds: countBinds(ctx, target.file, ifaceFile), siblings, bindings: memberAliasesOf(whole),
     ...(generic ? {
       typeArguments: typeArgumentsOver(ctx, cls, target.file, ifaceCls!, ifaceFile),
       elsewhere: otherParts(ctx, cls, target.file).flatMap((c) => c.methods.filter((m) => m.name === name)),
     } : {}),
   });
   return fit === null ? [target] : fit.map((m) => ({ file: target.file, symbol: target.symbol, line: m.line }));
+}
+
+/** The class part declaring `target`, and every method of its name the class declares in that file; null where no class is read there. */
+function overloadsBeside(ctx: LinkContext, target: { file: string; symbol: string; line: number }): { cls: ClassInfo; name: string; candidates: FunctionInfo[] } | null {
+  const dot = target.symbol.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const owner = target.symbol.slice(0, dot);
+  const name = target.symbol.slice(dot + 1);
+  let cls = ctx.classAt.get(memberKey(target.file, owner)) ?? ctx.classAt.get(memberKey(target.file, owner.slice(owner.lastIndexOf(".") + 1)));
+  if (!cls) return null;
+  const named = classPartsNamed(ctx, target.file).get(cls.name) ?? [];
+  // `classAt` may hold a namesake without the method (a class's companion `object`): the overloads stand beside the target.
+  if (!pluginFor(ctx.languageOf.get(target.file) as Language)?.calls?.noOverloads && !cls.methods.some((m) => m.name === name)) {
+    cls = named.find((c) => c.methods.some((m) => m.name === name && m.line === target.line)) ?? cls;
+  }
+  // `classAt` holds one declaration of the name per file: the class's extensions there (`ClassInfo.extension`) declare
+  // overloads too (a `private extension Club` after the one that declares `kick`).
+  const parts = named.filter((c) => c === cls || c.extension || cls.extension);
+  return { cls, name, candidates: (parts.length > 1 ? parts : [cls]).flatMap((c) => c.methods.filter((m) => m.name === name)) };
+}
+
+/**
+ * Whether the argument count tells a requirement of `ifaceFile` and a method of `file` apart (`RequirementContext.countBinds`):
+ * never where a class has one body per name (`calls.noOverloads`), which may take fewer arguments than it is passed.
+ */
+function countBinds(ctx: LinkContext, file: string, ifaceFile: string): boolean {
+  const language = ctx.languageOf.get(file) as Language;
+  return language === ctx.languageOf.get(ifaceFile) && !!manifestFor(language)?.overloadedMembers && !pluginFor(language)?.calls?.noOverloads;
+}
+
+/**
+ * Whether the class of `target` may override an abstract method: one of its methods of the name takes as many arguments.
+ * Its types are not asked, as an override may spell one another way (an alias), and the class then still runs the call.
+ */
+function mayOverrideByCount(ctx: LinkContext, target: { file: string; symbol: string; line: number }, abstractFn: FunctionInfo, abstractFile: string): boolean {
+  if (!countBinds(ctx, target.file, abstractFile)) return true;
+  const candidates = overloadsBeside(ctx, target)?.candidates ?? [];
+  return candidates.length === 0 || candidates.some((m) => takesCountOf(abstractFn, m));
 }
 
 /**

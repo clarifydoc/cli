@@ -29,6 +29,18 @@ public class HeadReferee extends Referee {
   @Override public void blow(int seconds) {}
 }
 `,
+  "league/Rules.java": `package league;
+public interface Rules {
+  static Rules of(int minutes) { return new HomeRules(); }
+  int minutes(int half);
+}
+`,
+  "league/HomeRules.java": `package league;
+public class HomeRules implements Rules {
+  public static Rules of(int minutes) { return new HomeRules(); }
+  public int minutes(int half) { return 45; }
+}
+`,
   "garage/Bay.cs": `namespace Garage;
 public interface IBay {
   object Take();
@@ -193,6 +205,12 @@ describe("overrides of an overloaded method", () => {
     expect(await read(overridesBelow, "referee/Referee.java", "Referee.blow()")).toEqual([]);
     expect(await read(overridesBelow, "referee/Referee.java", "Referee.blow(String)")).toEqual([]);
     expect(await read(declarationsAbove, "referee/HeadReferee.java", "HeadReferee.blow(String,boolean)")).toEqual([]);
+  });
+
+  it("lists nothing for a static an interface writes a body for, up or down", async () => {
+    expect(await read(overridesBelow, "league/Rules.java", "Rules.of")).toEqual([]);
+    expect(await read(declarationsAbove, "league/HomeRules.java", "HomeRules.of")).toEqual([]);
+    expect(await read(overridesBelow, "league/Rules.java", "Rules.minutes")).toEqual(["HomeRules.minutes HomeRules.java:4"]);
   });
 
   it("names every overload that overrides one where the asked name states none", async () => {

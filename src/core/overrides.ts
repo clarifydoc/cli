@@ -11,7 +11,7 @@
  */
 import { ensureLanguagesLoaded, manifestFor, pluginFor } from "../extractors/registry.js";
 import type { ClassGraph, ClassInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
-import { bodyAnswering, fitsRequirement, implementingOverloads, mayBeDefaultOf } from "./fanout-overloads.js";
+import { bodyAnswering, fitsRequirement, implementingOverloads, isOwnStatic, mayBeDefaultOf } from "./fanout-overloads.js";
 import { byOrdinal } from "./ordinal.js";
 import { bareSymbol, ownerIndex, type OwnerIndex } from "./owner-paths.js";
 
@@ -95,6 +95,8 @@ interface Member {
   fn: FunctionInfo;
   /** Declared without a body: an interface method, or an abstract one. */
   abstract: boolean;
+  /** A static of an interface's own (`isOwnStatic`): nothing below answers it. */
+  ownStatic: boolean;
   /** Declared by an extension of the type (`ClassInfo.extension`), not by its declaration. */
   extension: boolean;
 }
@@ -187,6 +189,7 @@ class Hierarchy {
     const at = await this.classAt(id);
     const members = at?.parts.flatMap((c) => c.methods.filter((m) => m.name === method && !m.synthetic).map((fn) => ({
       symbol: at.ids.functionSymbol(`${c.name}.${method}`, fn.line), fn, abstract: !!fn.abstract || c.kind === "interface",
+      ownStatic: c.kind === "interface" && isOwnStatic(fn),
       extension: !!c.extension,
     })));
     const redefines = !!at?.language && !!members && members.length > 1 && !!(await loaded(at.language))?.calls?.noOverloads;
@@ -236,7 +239,7 @@ async function pairingOf(above: Declared, below: Declared, fanout: readonly Symb
   /** A pairing that reads the members only where no edge names them, each upper method once. */
   const told = (read: (method: Member) => readonly Member[]): Pairing => {
     const answers = new Map(linked as Map<Member, readonly Member[]>);
-    return { fannedOut, answering: (method) => once(answers, method, () => read(method)) };
+    return { fannedOut, answering: (method) => (method.ownStatic ? [] : once(answers, method, () => read(method))) };
   };
   const lone = above.members.length < 2 && members.length < 2;
   if (!manifest || (lone && !manifest.overloadedMembers)) return told(() => members);
@@ -315,10 +318,11 @@ async function loaded(language: NonNullable<Declared["language"]>): Promise<Retu
   return pluginFor(language);
 }
 
-/** What a type declares to be answered: the members of its declaration, never the defaults an extension of it gives. */
+/** What a type declares to be answered: the members of its declaration, never the defaults an extension of it gives, nor an interface's own statics. */
 function requirementsOf(d: Declared): Member[] {
-  const declared = d.members.filter((m) => !m.extension);
-  return declared.length > 0 ? declared : d.members;
+  const members = d.members.filter((m) => !m.ownStatic);
+  const declared = members.filter((m) => !m.extension);
+  return declared.length > 0 ? declared : members;
 }
 
 /** The type parameters a class states, on its own declaration rather than an extension of it. */

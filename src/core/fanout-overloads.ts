@@ -6,6 +6,13 @@ import { arityOf } from "./overload-fit.js";
 export interface RequirementContext {
   /** The language's argument labels bind (manifest `bindingLabels`): an overload answers a method of its own labels only. */
   labelsBind?: boolean;
+  /**
+   * Both sides are of one language, which tells a type's methods of one name apart by their parameters (manifest
+   * `overloadedMembers`): one that cannot take as many arguments as the method states is an overload of its own, also where
+   * the class declares no other. Two languages may count one method differently (a Kotlin extension function's receiver is
+   * the first parameter of the Java method implementing it).
+   */
+  countBinds?: boolean;
   /** The interface's other methods of the name: an overload that answers one of them, and not this one, is that one's. */
   siblings?: readonly Pick<FunctionInfo, "params" | "typeParameterNames">[];
   /** The implementing class's member aliases (`ClassInfo.memberTypeAliases`): the types it binds placeholders to. */
@@ -38,6 +45,9 @@ type Requirement = Pick<FunctionInfo, "params" | "typeParameterNames">;
  * this one keys apart, never through a type parameter taking any there (`save<S: Sequence>(_ items: S)` claims no
  * `save(_ item: Club)`). Every overload ruled out so: an empty list. Of several overloads, the ones left are compared as below.
  *
+ * Where the number of arguments binds (`RequirementContext.countBinds`), a method that cannot take the interface method's
+ * is ruled out, a class's only one too: `save(boolean flush)` implements no `save()`, which its base class answers.
+ *
  * The overloads taking as many arguments as the interface method are compared
  * parameter by parameter: a pair whose types the plugin keys apart
  * (`overloadTypeKey`) rules the overload out, unless either side is a type
@@ -48,8 +58,8 @@ type Requirement = Pick<FunctionInfo, "params" | "typeParameterNames">;
  * count, the ones whose arity accepts it (defaults) are compared alike.
  *
  * Null where nothing can tell: the class declares one overload of the name, no
- * side states parameters, or the interface method states none and every
- * overload takes some. An empty list: no overload of the class implements
+ * side states parameters, or the interface method states none, every
+ * overload takes some and the count does not bind. An empty list: no overload of the class implements
  * the method (its implementation is elsewhere, or the reading missed it).
  *
  * `RequirementContext.bindings` are the implementing class's member aliases (`ClassInfo.memberTypeAliases`): a parameter
@@ -113,6 +123,12 @@ export function implementingOverloads(
     if (req.labelsBind && labelsOf(r.params) !== labelsOf(c.params)) return false;
     return takes(c, sideOf(r, ifaceNames).length);
   };
+  if (req.countBinds) {
+    const taking = candidates.filter((c) => takes(c, sideOf(iface, ifaceNames).length));
+    if (taking.length === 0) return [];
+    narrowed ||= taking.length < candidates.length;
+    candidates = taking;
+  }
   if (siblings.length > 0) {
     const bounds: Bindings[] = req.typeArguments?.length ? closed : [{}];
     const own = candidates.filter((c) => {
@@ -341,6 +357,19 @@ function labelsOf(params: readonly ParamInfo[]): string {
 /** The parameters a call passes: no receiver, no phantom constraint. */
 function ownParams(params: readonly ParamInfo[]): ParamInfo[] {
   return params.filter((p) => !p.isReceiver && !p.phantom);
+}
+
+/** Whether a declaration can be called with as many arguments as a requirement states. */
+export function takesCountOf(requirement: Requirement, body: FunctionInfo): boolean {
+  return takesCount(body, ownParams(requirement.params).length);
+}
+
+/**
+ * Whether an interface's method is a static it writes a body for (Java `static Rules of()`, a Kotlin companion's function):
+ * no implementing class answers it.
+ */
+export function isOwnStatic(requirement: Pick<FunctionInfo, "seesOuterTypeParameters">): boolean {
+  return requirement.seesOuterTypeParameters === false;
 }
 
 /** Whether a declaration can be called with `n` arguments (defaults, a variable-arity tail). */
