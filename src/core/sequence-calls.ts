@@ -173,7 +173,7 @@ function linksByWriting(byLeaf: ReadonlyMap<string, readonly SymbolLink[]>, site
 /** A text without its type arguments, which never choose the member: `Maker<Card>.make` → `Maker.make`. */
 function untyped(text: string): string {
   if (text.length > LONGEST_CHAIN) return text;
-  const inner = text.replace(/(?<=[\w$:])<[^<>()]*>/g, "");
+  const inner = text.split(/(?<=[\w$:])<[^<>()]*>/).join("");
   return inner === text ? text : untyped(inner);
 }
 
