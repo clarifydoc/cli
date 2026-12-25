@@ -1,5 +1,7 @@
 import { keyOf, usageGate } from "./symbol-graph.js";
+import { lastPartStart } from "./owner-paths.js";
 import { routeSymbolPath } from "./route-symbol.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 import type { ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
 import { idFactory, mermaidLabel } from "./mermaid-text.js";
@@ -120,27 +122,30 @@ export function sequenceSeed(summary: ProjectAnalysis, subject: { route?: string
   return { file: defs[0]!, symbol, title: symbol };
 }
 
-const classLane = (file: string, symbol: string): string => {
+/** The title of the test a symbol is, whose dots are text; undefined for every other symbol. */
+type TitleOf = (file: string, symbol: string) => string | undefined;
+
+const classLane = (file: string, symbol: string, title?: string): string => {
   if (symbol.startsWith("route:")) return file.split("/").pop()!;
-  const dot = symbol.lastIndexOf(".");
-  return dot > 0 ? symbol.slice(0, dot) : file.split("/").pop()!;
+  const last = lastPartStart(symbol, title);
+  return last > 1 ? symbol.slice(0, last - 1) : file.split("/").pop()!;
 };
 
 /** The lane a call lands in, by the options' lane level. */
-function laneRule(opts: SequenceOptions): (file: string, symbol: string) => string {
-  if (opts.lanes !== "package") return classLane;
+function laneRule(opts: SequenceOptions, titleOf: TitleOf): (file: string, symbol: string) => string {
+  const byClass = (file: string, symbol: string) => classLane(file, symbol, titleOf(file, symbol));
+  if (opts.lanes !== "package") return byClass;
   const expand = (opts.expand ?? []).map((d) => trimTrailingSlashes(d.replace(/^\.\//, ""))).filter(Boolean);
   return (file, symbol) => {
-    if (expand.some((d) => file === d || file.startsWith(`${d}/`))) return classLane(file, symbol);
+    if (expand.some((d) => file === d || file.startsWith(`${d}/`))) return byClass(file, symbol);
     const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ".";
     return `${dir}/`;
   };
 }
 
-const short = (symbol: string): string => {
+const short = (symbol: string, title?: string): string => {
   if (symbol.startsWith("route:")) return symbol.slice("route:".length);
-  const dot = symbol.lastIndexOf(".");
-  return `${dot > 0 ? symbol.slice(dot + 1) : symbol}()`;
+  return `${symbol.slice(lastPartStart(symbol, title))}()`;
 };
 
 type DataAccess = NonNullable<ProjectAnalysis["symbolDataAccess"]>;
@@ -275,7 +280,8 @@ function drawnOf(events: readonly DrawnCall[], cap: number, left?: ReadonlySet<s
 /** A sequence diagram from a seed symbol (`route:GET /x` in its file, or `Class.method`). */
 export function buildSequence(summary: ProjectAnalysis, seed: { file: string; symbol: string; title: string }, opts: SequenceOptions = {}, rows = sequenceRows(summary)): string {
   const depth = opts.depth ?? 8;
-  const laneOf = laneRule(opts);
+  const titleOf: TitleOf = (file, symbol) => ownValue(summary.testFunctions, file)?.find((t) => t.symbol === symbol)?.title;
+  const laneOf = laneRule(opts, titleOf);
   const fanOut = opts.fanOut ?? 12;
   const { calls, access } = rows;
   const lanes = new Map<string, string>();
@@ -348,11 +354,11 @@ export function buildSequence(summary: ProjectAnalysis, seed: { file: string; sy
       const arrow = l.confidence === "AMBIGUOUS" ? "-)" : "->>";
       const wait = ev.awaited ? "await " : "";
       if (path.has(callee)) {
-        say(here, to, `${wait}${short(l.targetSymbol)} ↻ recursion`, arrow);
+        say(here, to, `${wait}${short(l.targetSymbol, titleOf(l.targetFile, l.targetSymbol))} ↻ recursion`, arrow);
         continue;
       }
       // An HTTP hop into another tier says the request, not the method it lands in.
-      const text = l.relation === "http" ? `HTTP ${l.callName}` : short(l.targetSymbol);
+      const text = l.relation === "http" ? `HTTP ${l.callName}` : short(l.targetSymbol, titleOf(l.targetFile, l.targetSymbol));
       say(here, to, wait + text + (l.confidence === "AMBIGUOUS" ? " ?" : ""), arrow);
       const before = body.length;
       const hops = hopsOf(rows, key, callee);

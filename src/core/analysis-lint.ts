@@ -3,8 +3,7 @@ import { readFile } from "fs/promises";
 import { join } from "path";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ProjectAnalysis } from "../types/analysis.js";
 import { routeIdentityKey } from "./route-linker.js";
-import { bareSymbol } from "./owner-paths.js";
-import { isHandedOnName } from "../extractors/shared/call-graph.js";
+import { bareSymbol, ownerIndex } from "./owner-paths.js";
 
 /**
  * A lint of our own output: contradictions inside one `ProjectAnalysis` that no
@@ -67,18 +66,19 @@ function leafOf(symbol: string): string {
   return parts[parts.length - 1] ?? symbol;
 }
 
+/** What a link may name in a file: each declaration as written, and by the id its owner path gives it (`Garage.<worker.onmessage@4>`). */
 function declaredNames(fa: FileAnalysis): Set<string> {
   const names = new Set<string>();
-  const addFn = (f: FunctionInfo) => {
+  const ids = ownerIndex(fa);
+  const addFn = (f: FunctionInfo, owner?: string) => {
     names.add(f.name);
-    // A callback written in place (`<ScreenHeader:actions[].onPress@25>`) is owned by the function around it, and an owned
-    // function's id takes the part of its name after the last dot (`renderAccount.onPress@25>`): that is its spelling in a link.
-    if (isHandedOnName(f.name) && f.name.includes(".")) names.add(f.name.slice(f.name.lastIndexOf(".") + 1));
+    names.add(ids.functionSymbol(owner ? `${owner}.${f.name}` : f.name, f.line, f.column));
   };
   for (const f of fa.functions ?? []) addFn(f);
   const addClass = (c: ClassInfo) => {
     names.add(c.name);
-    for (const m of c.methods ?? []) addFn(m);
+    names.add(ids.classSymbol(c.name, c.line));
+    for (const m of c.methods ?? []) addFn(m, c.name);
     for (const p of c.properties ?? []) names.add(p.name);
   };
   for (const c of fa.classes ?? []) addClass(c);

@@ -12,12 +12,14 @@
  * language syntax here, and never parses an id back into a path.
  *
 
- * A function inside a function (a local function) is owned by its enclosing function (`via_def.kickoff`).
+ * A function inside a function (a local function) is owned by its enclosing function (`via_def.kickoff`); one written
+ * in place keeps its whole name behind the owner's (`warmUp.<worker.onmessage@11>`).
  * A class whose range equals its container's (two one-line classes) cannot be told nested from side by side
  * and stays as written.
  */
 
 import { manifestFor } from "../extractors/registry.js";
+import { isHandedOnName } from "../extractors/shared/call-graph.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, Language, ParamInfo, ProjectAnalysis } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
 import { handlerInFile } from "./route-handler-scope.js";
@@ -44,6 +46,8 @@ interface Node {
   cfg?: string;
   /** `FunctionInfo.templated`: declared under a template head of its own. */
   templated?: boolean;
+  /** A registered test's title (`FunctionInfo.testCase` of a function, never of a method): a dot in it is text. */
+  title?: boolean;
   /** Memoized id symbol. */
   q?: string;
 }
@@ -158,8 +162,8 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
   for (const f of a.functions ?? []) addFn(f.name, f.line, f.endLine, false, f);
   for (const c of classes) for (const m of c.methods ?? []) addFn(`${c.name}.${m.name}`, m.line, m.endLine, true);
   {
-    const declared = new Map<string, { params: ParamInfo[]; accessor: boolean; traitImpl?: string; cfg?: string; templated?: boolean }>();
-    for (const f of a.functions ?? []) declared.set(`${f.name}|${f.line}`, { params: f.params ?? [], accessor: !!f.accessor || !!f.getter, traitImpl: f.traitImpl, cfg: f.cfg, templated: f.templated });
+    const declared = new Map<string, { params: ParamInfo[]; accessor: boolean; traitImpl?: string; cfg?: string; templated?: boolean; title?: boolean }>();
+    for (const f of a.functions ?? []) declared.set(`${f.name}|${f.line}`, { params: f.params ?? [], accessor: !!f.accessor || !!f.getter, traitImpl: f.traitImpl, cfg: f.cfg, templated: f.templated, title: !!f.testCase });
     for (const c of a.classes ?? []) for (const m of c.methods ?? []) declared.set(`${c.name}.${m.name}|${m.line}`, { params: m.params ?? [], accessor: !!m.accessor || !!m.getter, traitImpl: m.traitImpl, cfg: m.cfg, templated: m.templated });
     for (const n of nodes) {
       const d = n.kind === "fn" ? declared.get(`${n.name}|${n.line}`) : undefined;
@@ -168,6 +172,7 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       if (d.traitImpl) n.traitImpl = d.traitImpl;
       if (d.cfg) n.cfg = d.cfg;
       if (d.templated) n.templated = true;
+      if (d.title) n.title = true;
     }
   }
   {
@@ -222,6 +227,12 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
     return rest && rest !== n.name.slice(owner.name.length) ? rest : n.name;
   };
 
+  /**
+   * What a local function adds to its owner's path: the member of a path-shaped name (`Club.build` → `build`). The name of
+   * a function written in place (`<worker.onmessage@11>`) and a test's title (`parses 1.5 goals`) are one part, dots included.
+   */
+  const localPart = (n: Node): string => (n.title || isHandedOnName(n.name) ? n.name : n.name.slice(n.name.lastIndexOf(".") + 1));
+
   /** The innermost module block whose lines hold `line`..`endLine` (a module is never its own owner). */
   const moduleAround = (line: number, endLine: number, self?: ModuleNode): ModuleNode | undefined => {
     let best: ModuleNode | undefined;
@@ -272,7 +283,7 @@ export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language a
       if (/[›>]/.test(n.name) && (n.name.startsWith(`${owner.name} ›`) || n.name.startsWith(`${owner.name} >`) || n.name.startsWith(`${owner.name}:`))) {
         q = n.name;
       } else {
-        q = `${ownerQ}.${n.name.includes(".") ? n.name.slice(n.name.lastIndexOf(".") + 1) : n.name}`;
+        q = `${ownerQ}.${localPart(n)}`;
       }
     }
     n.q = q;
@@ -520,6 +531,29 @@ export function bareSymbol(symbol: string): string {
   }
   const open = base.indexOf("(");
   return open > 0 && base.endsWith(")") ? base.slice(0, open) : base;
+}
+
+const LABEL_AT_END = /<[^<>]*@\d+(?:#\d+)?>$/;
+
+/** A member at the end of an id: a plain name, a closing `!`, `?` or `=` some languages allow, a twin's number. */
+const NAME_AT_END = /\.[\p{L}_$][\p{L}\p{N}_$]*[!?=]?(?:#\d+)?$/u;
+
+/**
+ * Where the last part of an id starts, for a reader that shows the owner and the member apart: 0 when it has one part.
+ * A label written in place (`warmUp.<worker.onmessage@11>`) is one part. A dot after the first space or bracket is the
+ * text of a test's title or a parameter's type, unless a plain name ends the id: a helper inside a test (`parses goals.kickOff`).
+ * Only the `title` of a test's own row (`TestFunctionRow.title`) tells `reads garage.car` from such a helper; pass it where known.
+ */
+export function lastPartStart(symbol: string, title?: string): number {
+  const label = LABEL_AT_END.exec(symbol);
+  if (label) return label.index;
+  const titled = !!title && symbol.endsWith(title);
+  const head = titled ? symbol.slice(0, -title.length) : symbol;
+  if (titled && head.endsWith(".")) return head.length;
+  const helper = titled ? -1 : symbol.search(NAME_AT_END);
+  if (helper >= 0) return helper + 1;
+  const text = head.search(/[\s(]/);
+  return (text < 0 ? head : head.slice(0, text)).lastIndexOf(".") + 1;
 }
 
 /**

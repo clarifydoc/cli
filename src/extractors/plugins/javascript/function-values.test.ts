@@ -249,9 +249,9 @@ describe("function values flowing through members, options and arrays", () => {
     expect(rows).toEqual(expect.arrayContaining([
       "<BaseDialog@submit@25> -dialog.callback-> src/views/ClubBulk.vue#deleteClubs",
       "<BaseDialog@submit@25> -dialog.callback-> src/views/ClubBulk.vue#exportClubs",
-      "<setup> -toast.action-> src/views/ClubBulk.vue#warn.action@20>",
-      "warn.action@20> -reloadLeague-> src/views/ClubBulk.vue#reloadLeague",
-      "warn -<toast.action@20>-> src/views/ClubBulk.vue#warn.action@20>",
+      "<setup> -toast.action-> src/views/ClubBulk.vue#warn.<toast.action@20>",
+      "warn.<toast.action@20> -reloadLeague-> src/views/ClubBulk.vue#reloadLeague",
+      "warn -<toast.action@20>-> src/views/ClubBulk.vue#warn.<toast.action@20>",
     ]));
     // The callback is not its writer's call, and a parameter named like the module object is another object.
     expect(rows).not.toContain("warn -reloadLeague-> src/views/ClubBulk.vue#reloadLeague");

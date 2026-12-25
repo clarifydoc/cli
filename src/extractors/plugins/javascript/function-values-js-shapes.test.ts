@@ -257,10 +257,10 @@ describe("function values: six JS shapes", () => {
     expect(from("src/ctx/alias.tsx")).toEqual(["SellButton -ctx.onSell-> src/ctx/alias.tsx:sell"]);
   });
   it("8 a JSX array of arrows written in place under a prop", () => {
-    expect(from("src/r/ActionList.jsx")).toEqual(["ActionList -a.run-> src/r/ListPage.jsx:ListPage.run@5#2>", "ActionList -a.run-> src/r/ListPage.jsx:ListPage.run@5>"]);
+    expect(from("src/r/ActionList.jsx")).toEqual(["ActionList -a.run-> src/r/ListPage.jsx:ListPage.<ActionList:actions[].run@5#2>", "ActionList -a.run-> src/r/ListPage.jsx:ListPage.<ActionList:actions[].run@5>"]);
     // The arrow that hands on a declared function reaches it through its own call.
     const onward = summary.symbolLinks.filter((l) => l.sourceFile === "src/r/ListPage.jsx" && l.callName === "award").map((l) => `${l.sourceSymbol} -> ${l.targetFile}:${l.targetSymbol}`);
-    expect(onward).toEqual(["ListPage.run@5> -> src/r/ListPage.jsx:award"]);
+    expect(onward).toEqual(["ListPage.<ActionList:actions[].run@5> -> src/r/ListPage.jsx:award"]);
   });
   it("9 a computed key below the first level", () => {
     expect(from("src/r/deep.js")).toEqual(["runDeep -kits.club[].run-> src/r/deep.js:runDeep.archive", "runDeep -kits.club[].run-> src/r/deep.js:runDeep.purge"]);

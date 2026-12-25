@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
-import { ownerIndex, qualifyNestedSymbols } from "./owner-paths.js";
+import { lastPartStart, ownerIndex, qualifyNestedSymbols } from "./owner-paths.js";
 import type { ClassInfo, ComplexityInfo, FileAnalysis, FunctionInfo, ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 
 /**
@@ -65,6 +65,25 @@ describe("ownerIndex", () => {
     expect(flat.functionSymbol("outer", 3)).toBe("outer");
     expect(flat.classSymbol("A", 1)).toBe("A");
     expect(flat.classSymbol("B", 1)).toBe("B");
+  });
+
+  it("keeps the whole name of a function written in place, so two of one line stay apart", () => {
+    const flat = ownerIndex(file("x.js", [], [
+      fn("warmUp", 1, 12), fn("<horn.onerror@3>", 3, 3), fn("<radio.onerror@3>", 3, 3), fn("<radio.onerror@3#2>", 3, 3),
+      fn("<bays[].open@5>", 5, 8), fn("<lift.doors.onopen@6>", 6, 7), fn("Garage.close", 9, 10),
+    ]));
+    expect(["<horn.onerror@3>", "<radio.onerror@3>", "<radio.onerror@3#2>"].map((n) => flat.functionSymbol(n, 3)))
+      .toEqual(["warmUp.<horn.onerror@3>", "warmUp.<radio.onerror@3>", "warmUp.<radio.onerror@3#2>"]);
+    expect(flat.functionSymbol("<lift.doors.onopen@6>", 6)).toBe("warmUp.<bays[].open@5>.<lift.doors.onopen@6>");
+    // A path-shaped name still adds its member.
+    expect(flat.functionSymbol("Garage.close", 9)).toBe("warmUp.close");
+  });
+
+  it("keeps a test's title whole", () => {
+    const title = { ...fn("parses 1.5 goals", 2, 3), testCase: { title: "parses 1.5 goals", path: [], kind: "case" } } as FunctionInfo;
+    const flat = ownerIndex(file("x_test.js", [], [fn("main", 1, 9), title, fn("Club.wins", 6, 7)]));
+    expect(flat.functionSymbol("parses 1.5 goals", 2)).toBe("main.parses 1.5 goals");
+    expect(flat.functionSymbol("Club.wins", 6)).toBe("main.wins");
   });
 
   it("names a generated member of a nested one-line record, and a member the file's functions do not list", () => {
@@ -173,6 +192,11 @@ describe("owner-qualified ids, end to end", () => {
         "class Right {", "    static class Builder {", "        static int build() {", "            return 2;", "        }", "    }", "}", "",
         "class Garage {", "    void go() {", "        Right.Builder.build();", "    }", "}", "",
       ].join("\n"),
+      "warm-up.js": [
+        "function warmUp() {", '  const worker = new Worker("./match.js");', "  worker.onmessage = () => kickOff();",
+        "  horn.onerror = () => stopHorn(); radio.onerror = () => stopRadio();", "}",
+        "function kickOff() {}", "function stopHorn() {}", "function stopRadio() {}", "",
+      ].join("\n"),
       "Decoy.java": ["class Builder {", "    static int build() {", "        return 3;", "    }", "}", ""].join("\n"),
       "N.cs": [
         "namespace Example.League", "{", "    public class Left", "    {", "        public class Builder", "        {", "            public static int Build() { return 1; }", "        }", "    }", "",
@@ -241,6 +265,13 @@ describe("owner-qualified ids, end to end", () => {
     expect(to("t.build")).toEqual(["o.cpp:Builder.build"]);
   });
 
+  it("spells a handler assigned to a member by its whole label, on its line's own links", () => {
+    const ids = ["warmUp.<horn.onerror@4>", "warmUp.<radio.onerror@4>", "warmUp.<worker.onmessage@3>"];
+    const from = (summary.symbolLinks as Array<{ sourceSymbol: string; sourceFile: string; targetSymbol: string }>)
+      .filter((l) => l.sourceFile === "warm-up.js" && /kickOff|stop/.test(l.targetSymbol)).map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}`).sort();
+    expect(from).toEqual([`${ids[0]} -> stopHorn`, `${ids[1]} -> stopRadio`, `${ids[2]} -> kickOff`]);
+  });
+
   it("leaves a decoy namesake in a file with no nesting untouched", () => {
     expect(functions("Decoy.java")).toEqual(["Builder.build"]);
   });
@@ -278,6 +309,42 @@ describe("ownerIndex where a file spells only namesakes by their owner", () => {
 
   it("keeps the name of a class one object declares, with its companion", () => {
     expect([ix.classSymbol("Round", 22), ix.classSymbol("Round", 26), ix.functionSymbol("Round.show", 23), ix.classSymbol("CupTable", 21)]).toEqual(["Round", "Round", "Round.show", "CupTable"]);
+  });
+});
+
+describe("lastPartStart", () => {
+  it.each([
+    ["Club.build", "Club"],
+    ["warmUp.<worker.onmessage@11>", "warmUp"],
+    ["warmUp.<bays[].open@5#2>", "warmUp"],
+    ["warmUp.<horn.onplay@9>.inner", "warmUp.<horn.onplay@9>"],
+    ["<horn.onplay@9>", ""],
+    ["Club.sign(java.util.List<Player>)", "Club"],
+    ["main.parses 1.5 goals", "main"],
+    ["parses 1.5 goals", ""],
+    ["parses 1.5 goals (home).kickOff", "parses 1.5 goals (home)"],
+    ["wins on match day.kick_off!", "wins on match day"],
+    ["wins on match day.ready?", "wins on match day"],
+    ["wins on match day.captain=", "wins on match day"],
+    ["wins on match day.kick_off!#2", "wins on match day"],
+    ['handle("save").handle("clear.all")', ""],
+    ["(reference)", ""],
+    ["warmUp", ""],
+  ])("%s is owned by `%s`", (symbol, owner) => {
+    const start = lastPartStart(symbol);
+    expect(symbol.slice(0, Math.max(0, start - 1))).toBe(owner);
+  });
+
+  it.each([
+    ["main.reads garage.car", "reads garage.car", "main"],
+    ["main.suite Garage.open", "Garage.open", "main"],
+    ["main.suite Garage.Garage › counts Bay.all", "counts Bay.all", "main"],
+    ["Garage.open", "Garage.open", ""],
+    ["GarageTest.wins?", "wins?", "GarageTest"],
+    // A title the id spells otherwise says nothing.
+    ["wins on match day.ready?", "ready", "wins on match day"],
+  ])("%s, a test titled `%s`, is owned by `%s`", (symbol, title, owner) => {
+    expect(symbol.slice(0, Math.max(0, lastPartStart(symbol, title) - 1))).toBe(owner);
   });
 });
 

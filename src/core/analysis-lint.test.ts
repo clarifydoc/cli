@@ -83,13 +83,13 @@ describe("lintAnalysis rules", () => {
   });
 
   it("takes a callback written in place under the id its owner path gives it", () => {
-    const fa = { filePath: "a.ts", functions: [{ name: "renderTable", line: 1, calls: [] }, { name: "<TableHeader:actions[].onPress@4>", line: 4, calls: [] }, { name: "<ClubCard:onPick@9>", line: 9, calls: [] }], classes: [], routes: [], dataSources: [], lineCount: 10 } as unknown as FileAnalysis;
-    const link = (o: object) => ({ sourceFile: "a.ts", sourceSymbol: "renderTable", sourceLine: 4, callName: "x", targetFile: "a.ts", targetSymbol: "renderTable.onPress@4>", targetLine: 4, confidence: "EXTRACTED", ...o });
+    const fa = { filePath: "a.ts", functions: [{ name: "renderTable", line: 1, endLine: 10, calls: [] }, { name: "<TableHeader:actions[].onPress@4>", line: 4, endLine: 4, calls: [] }, { name: "<TableHeader:actions[].onPress@4#2>", line: 4, endLine: 4, calls: [] }, { name: "<ClubCard:onPick@9>", line: 9, endLine: 9, calls: [] }], classes: [], routes: [], dataSources: [], lineCount: 10 } as unknown as FileAnalysis;
+    const link = (o: object) => ({ sourceFile: "a.ts", sourceSymbol: "renderTable", sourceLine: 4, callName: "x", targetFile: "a.ts", targetSymbol: "renderTable.<TableHeader:actions[].onPress@4>", targetLine: 4, confidence: "EXTRACTED", ...o });
     const files = new Map([["a.ts", fa]]);
-    // The id the owner path gives a dotted handed-on name, and the plain one of a dotless name.
-    expect(lintAnalysis({ ...base, symbolLinks: [link({}), link({ targetSymbol: "renderTable.<ClubCard:onPick@9>", targetLine: 9 })] as never }, files)).toEqual([]);
-    // A leaf no function of the file has still counts as missing.
-    expect(lintAnalysis({ ...base, symbolLinks: [link({ targetSymbol: "renderTable.onPress@7>" })] as never }, files).map((f) => f.rule)).toEqual(["symbol-link-symbol-missing"]);
+    // The id keeps a dotted label whole, as it does a dotless one and the second of one line.
+    expect(lintAnalysis({ ...base, symbolLinks: [link({}), link({ targetSymbol: "renderTable.<TableHeader:actions[].onPress@4#2>" }), link({ targetSymbol: "renderTable.<ClubCard:onPick@9>", targetLine: 9 })] as never }, files)).toEqual([]);
+    // A label no function of the file has still counts as missing.
+    expect(lintAnalysis({ ...base, symbolLinks: [link({ targetSymbol: "renderTable.<TableHeader:actions[].onPress@7>" })] as never }, files).map((f) => f.rule)).toEqual(["symbol-link-symbol-missing"]);
   });
 });
 

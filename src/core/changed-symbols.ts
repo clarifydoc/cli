@@ -8,7 +8,7 @@ import type { Confidence, FileAnalysis, ImportInfo, ProjectAnalysis, SymbolLink 
 import { GIT_SAFE_DIFF, execGit } from "./git-safe.js";
 import { dependentsOf, importersOf } from "./importers.js";
 import { manifestFor } from "../extractors/registry.js";
-import { bareSymbol, functionIds } from "./owner-paths.js";
+import { bareSymbol, functionIds, lastPartStart } from "./owner-paths.js";
 import { stateNode, usageGate } from "./symbol-graph.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
@@ -854,7 +854,7 @@ export function signatureChanges(
     const again = byLineAgain(prev, next);
     // Functions the change added to this file: a removed one with the same parameters may be it, renamed.
     const added = [...next].filter(([name]) => !prev.has(name) && !again.keys.has(lineless(name)));
-    const sameClass = (a: string, b: string) => a.slice(0, a.lastIndexOf(".") + 1) === b.slice(0, b.lastIndexOf(".") + 1);
+    const sameClass = (a: string, b: string) => a.slice(0, lastPartStart(a)) === b.slice(0, lastPartStart(b));
     for (const [symbol, sig] of prev) {
       // Some callbacks of the name are left and nothing says which: no statement about this one.
       if (again.unsure.has(symbol)) continue;

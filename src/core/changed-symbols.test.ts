@@ -132,6 +132,23 @@ describe("signatureChanges", () => {
       ["drop", "removed", false],
     ]);
   });
+
+  it("takes a handler written in place as its owner's: assigned to another member, it is possibly renamed", async () => {
+    const { signatureChanges } = await import("./changed-symbols.js");
+    const side = (owner: string, member: string) =>
+      new Map([["garage.ts", { functions: [{ ...fn(owner, 1, []), endLine: 9 }, fn(`<${member}@4>`, 4, [["event", null]])], classes: [], language: "typescript" } as never]]);
+    const renamed = (owner: string) => signatureChanges(side("warmUp", "horn.onplay"), side(owner, "radio.onstop"), []).map((c) => [c.symbol, c.kind, c.renamedTo]);
+    expect(renamed("warmUp")).toEqual([["warmUp.<horn.onplay@4>", "removed", "warmUp.<radio.onstop@4>"]]);
+    expect(renamed("coolDown")[1]).toEqual(["warmUp.<horn.onplay@4>", "removed", undefined]);
+  });
+
+  it("offers no rename across two suites whose titles hold a space, whatever ends the helper's name", async () => {
+    const { signatureChanges } = await import("./changed-symbols.js");
+    const side = (...names: string[]) => new Map([["garage_spec.rb", { functions: names.map((n, i) => fn(n, i + 1, [])), classes: [], language: "ruby" } as never]]);
+    const renamed = (added: string) => signatureChanges(side("home doors on match day.sign_in!"), side(added), []).map((c) => c.renamedTo);
+    expect(renamed("away doors on match day.hand_over!")).toEqual([undefined]);
+    expect(renamed("home doors on match day.hand_over!")).toEqual(["home doors on match day.hand_over!"]);
+  });
 });
 
 describe("parameter types and visibility", () => {

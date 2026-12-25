@@ -52,6 +52,30 @@ describe("buildSequence", () => {
   });
 });
 
+describe("lanes of ids with a dot inside a part", () => {
+  it("stands a handler written in place, and an overload with a dotted type, in the lane of its owner", () => {
+    const link = (sourceSymbol: string, sourceLine: number, targetSymbol: string) =>
+      ({ sourceFile: "src/kickoff.js", sourceSymbol, sourceLine, callName: targetSymbol, targetFile: "src/kickoff.js", targetSymbol, targetLine: 1, confidence: "EXTRACTED" });
+    const summary = { symbolLinks: [link("warmUp.<horn.onplay@9>", 9, "Club.sign(league.Player)"), link("warmUp.<horn.onplay@9>", 10, "Club.rest")] } as unknown as ProjectAnalysis;
+    const text = buildSequence(summary, { file: "src/kickoff.js", symbol: "warmUp.<horn.onplay@9>", title: "x" });
+    expect(text.split("\n").filter((l) => l.includes("participant")).map((l) => l.replace(/^.* as /, ""))).toEqual(["Client", "warmUp", "Club"]);
+    expect(text).toContain("sign(league.Player)()");
+  });
+
+  it("stands a test whose title ends in a dotted word with its siblings, and a suite's `!` helper in the suite's lane", () => {
+    const link = (sourceSymbol: string, sourceLine: number, targetSymbol: string) =>
+      ({ sourceFile: "src/kickoff_test.js", sourceSymbol, sourceLine, callName: targetSymbol, targetFile: "src/kickoff_test.js", targetSymbol, targetLine: 1, confidence: "EXTRACTED" });
+    const row = (symbol: string, title: string) => ({ symbol, title, line: 9, kind: "case" });
+    const summary = {
+      symbolLinks: [link("main.reads garage.car", 9, "wins on match day.warm_up"), link("main.reads garage.car", 10, "wins on match day.kick_off!")],
+      testFunctions: { "src/kickoff_test.js": [row("main.reads garage.car", "reads garage.car")] },
+    } as unknown as ProjectAnalysis;
+    const text = buildSequence(summary, { file: "src/kickoff_test.js", symbol: "main.reads garage.car", title: "x" });
+    expect(text.split("\n").filter((l) => l.includes("participant")).map((l) => l.replace(/^.* as /, ""))).toEqual(["Client", "main", "wins on match day"]);
+    expect(text).toContain(": kick_off!()");
+  });
+});
+
 describe("sequence frames", () => {
   it("wraps calls in the loops, branches and catches around them, from each function's control flow", async () => {
     const { sequenceFrames } = await import("./sequence-frames.js");
