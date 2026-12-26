@@ -3,8 +3,9 @@
  * forms), its name, and the arenas. `model-layout.mjs` says what the types do not. Every type gets exactly one form; one
  * that has none is an error with its place, so nothing is left out in silence.
  */
+import { CLI_ROOT } from "./files.mjs";
 import * as defaultLayout from "./model-layout.mjs";
-import { alternatives, CLI_ROOT, readTypes } from "./type-model.mjs";
+import { alternatives, readTypes } from "./type-model.mjs";
 
 /** Words Rust keeps for itself; `r#` before one makes it a name. */
 const KEYWORDS = new Set(
@@ -12,10 +13,10 @@ const KEYWORDS = new Set(
 );
 /** The names of `native/model/src` a generated type cannot have. */
 const TAKEN = new Set(
-  "Arena Box Dict Entry FileId FileRef Files ForwardedKey Handed HandedNeed HasArenas HasModel Id Key Kind List Literal Model ModelArenas ModuleMembersKey NeedId Needs None Num Ok Opaque Option Ordered Output OutputArenas Problem Rare RareFields RareRow Read Reader ScopedNameKey Site Slot Some Stored Str String Strings True Value Vec Writer".split(" "),
+  "Arena Box Dict Entry FileId FileRef Files ForwardedKey HasArenas HasModel Id Key Kind List Literal Model ModelArenas ModuleMembersKey None Num Ok Opaque Option Ordered Output OutputArenas Problem Rare RareFields RareRow Read Reader ScopedNameKey Slot Some Stored Str String Strings True Value Vec Writer".split(" "),
 );
 /** The kind of JSON value a type is written as, as `Kind` names it. */
-const JSON_KINDS = { string: "Text", template: "Text", number: "Number", boolean: "Boolean", array: "List", tuple: "List", record: "Object", dictionary: "Object" };
+const JSON_KINDS = { string: "Text", template: "Text", texts: "Text", number: "Number", boolean: "Boolean", array: "List", tuple: "List", record: "Object", dictionary: "Object" };
 const HEADER = "// Written by scripts/generate-model.mjs from the TypeScript types. Change those, and run it again.\n";
 
 const words = (name) => name.split(/[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).filter(Boolean);
@@ -36,8 +37,9 @@ function variant(value) {
   return /^\d/.test(name) ? `N${name}` : name === "Self" ? "Itself" : name;
 }
 
-const kindOf = (type) => (type.kind === "literal" ? { string: "Text", number: "Number", boolean: "Boolean" }[typeof type.value] : JSON_KINDS[type.kind]);
-const literal = (value) => `${{ string: "Text", number: "Number", boolean: "Boolean" }[typeof value]}(${typeof value === "string" ? quoted(value) : value})`;
+const kindOf = (type) => JSON_KINDS[type.kind === "literal" ? typeof type.value : type.kind];
+const isText = (type) => type.kind === "template" || (type.kind === "literal" && typeof type.value === "string");
+const literal = (value) => `${JSON_KINDS[typeof value]}(${typeof value === "string" ? quoted(value) : value})`;
 
 /**
  * @param options.root - the folder the types are read from (default: the root of this package)
@@ -57,7 +59,7 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
   // The entries of the layout, each marked once a type has it.
   const used = new Set();
   const byPath = (lists) => new Map(Object.entries(lists).flatMap(([type, paths]) => paths.map((path) => [path, type])));
-  const entries = { NUMBERS: byPath(layout.NUMBERS), FILES: byPath(layout.FILES), OPAQUE: new Map(layout.OPAQUE.map((path) => [path, "Opaque"])), MEMORY: new Map(Object.entries(layout.MEMORY)), INLINE: new Map(Object.entries(layout.INLINE)), NAMES: new Map(Object.entries(layout.NAMES)), SIZES: new Map(Object.entries(layout.SIZES)) };
+  const entries = { NUMBERS: byPath(layout.NUMBERS), FILES: byPath(layout.FILES), OPAQUE: new Map(layout.OPAQUE.map((path) => [path, true])), MEMORY: byPath(layout.MEMORY), INLINE: new Map(Object.entries(layout.INLINE)), NAMES: new Map(Object.entries(layout.NAMES)), SIZES: new Map(Object.entries(layout.SIZES)) };
   const laidOut = (list, path) => {
     if (!entries[list].has(path)) return undefined;
     used.add(`${list} ${path}`);
@@ -75,6 +77,7 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
     if (TAKEN.has(name)) fail(path, `the name ${name} is taken, give it one in NAMES`);
     const known = defined.get(name);
     if (known?.open) return known.type === type ? name : fail(path, `the name ${name} is that of the type it lies in (${known.path})`);
+    if (known?.type === type && known.path === path) return name;
     const entry = { path, type, open: true, body: known?.body };
     defined.set(name, entry);
     const slot = known ? undefined : out.push({ form, name, body: "" }) - 1;
@@ -103,7 +106,6 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
     return { type: target, own, name: laidOut("NAMES", type.name) ?? pascal(own) };
   };
 
-  const done = new Map();
   /** The Rust type of a TypeScript type. `inField`: it lies in a field, so a record is one of an arena. */
   const rustOf = (given, path, { inField = false, small = false } = {}) => {
     const { type, own, name } = resolve(given, path);
@@ -120,6 +122,8 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
         return type.value === true ? "True" : literals([type], name, own, type);
       case "template":
         return literals([type], name, own, type);
+      case "texts":
+        return literals(type.members, name, own, type);
       case "array":
         if (type.set) return fail(path, "a Set, which JSON cannot carry: say so in MEMORY");
         return `List<${inArena(rustOf(item(type.items, path), path))}>`;
@@ -147,11 +151,8 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
   };
   const whole = (name, inField) => (inField ? `Id<${inArena(name)}>` : name);
 
-  const record = (type, name, path) => {
-    const key = `${name} ${path}`;
-    if (done.get(key) === type) return name;
-    done.set(key, type);
-    return define("records", name, path, type, () => {
+  const record = (type, name, path) =>
+    define("records", name, path, type, () => {
       const inline = laidOut("INLINE", path);
       const groups = { only: [], required: [], optional: [], rare: [], memory: [] };
       const names = new Set();
@@ -162,8 +163,8 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
         if (names.has(own)) fail(`${path}.${field}`, `a second field ${own}`);
         names.add(own);
         const memory = laidOut("MEMORY", where);
-        if (memory !== undefined) {
-          if (memory) groups.memory.push(`${own}: ${memory},`);
+        if (memory) {
+          if (memory === "rust") groups.memory.push(`${own}: ${rustOf(of, where, { inField: true, small: true })},`);
           if (!optional && !kinds.includes("function")) fail(where, "a field that is always there is in JSON too");
           continue;
         }
@@ -180,25 +181,19 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
       if (blocks.length === 0) return "{ required {} }";
       return groupsOf(blocks);
     });
-  };
 
-  const tuple = (type, name, path) => {
-    const key = `${name} ${path}`;
-    if (done.get(key) === type) return name;
-    done.set(key, type);
-    return define("tuples", name, path, type, () => {
+  const tuple = (type, name, path) =>
+    define("tuples", name, path, type, () => {
       const groups = { required: [], optional: [], rest: [] };
       type.items.forEach((given, at) => {
         const label = given.label ?? `at${at}`;
         const group = given.rest ? "rest" : given.optional ? "optional" : "required";
-        const of = given.rest && given.type.kind === "array" ? given.type.items : given.type;
-        const rust = rustOf(given.optional ? of : item(of, `${path}.${label}`), `${path}.${label}`, { inField: !given.rest, small: group === "optional" });
+        const rust = rustOf(given.optional ? given.type : item(given.type, `${path}.${label}`), `${path}.${label}`, { inField: !given.rest, small: group === "optional" });
         groups[group].push(`${snake(label)}: ${given.rest ? inArena(rust) : rust} = ${quoted(label)},`);
       });
       const blocks = Object.entries(groups).filter(([group, lines]) => group === "required" || lines.length > 0);
       return groupsOf(blocks);
     });
-  };
 
   /** A union of texts, numbers and booleans. */
   const literals = (members, name, path, type) => {
@@ -224,8 +219,11 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
     if (members.length === 1) return rustOf(members[0], path, { inField, small });
     const plain = members.map((m) => resolve(m, path).type);
     if (plain.every((m) => m.kind === "literal" || m.kind === "template")) return literals(plain, name, own, type);
-    if (plain.every((m) => m.kind === "string" || m.kind === "template" || (m.kind === "literal" && typeof m.value === "string"))) return laidOut("FILES", path) ?? "Str";
+    if (plain.every((m) => m.kind === "string" || isText(m))) return laidOut("FILES", path) ?? "Str";
     if (plain.every((m) => m.kind === "record")) return variants(members, plain, name, own, type);
+    // Several texts beside something else are one of its kinds.
+    const texts = plain.filter(isText);
+    if (texts.length > 1) return union({ ...given, members: [...members.filter((_, i) => !isText(plain[i])), { kind: "texts", name: `${own}.text`, members: texts }] }, { ...at, whole: type });
     const kinds = plain.map(kindOf);
     if (kinds.includes(undefined) || new Set(kinds).size < kinds.length) return fail(path, `its values cannot be told apart: ${plain.map((m) => m.kind).join(", ")}`);
     // One without a name in a list is called after the same field as this union.
@@ -259,27 +257,23 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
 
   const files = new Map();
   let at = 0;
-  const perCrate = [];
   for (; at < layout.CRATES.length; at++) {
     const { folder, store, macros, arenas: all, files: parts } = layout.CRATES[at];
     const enums = [];
-    const rootTypes = [];
+    const head = `${HEADER}\nuse crate::*;\n${macros === "crate" ? "" : "use model::*;\n"}`;
     const path = (name) => `native/${folder}/src/generated/${name}.rs`;
     for (const part of parts) {
       out = [];
-      for (const r of part.roots) rootTypes.push(inArena(rustOf(types[`${r.file}#${r.type}`], r.type)));
+      for (const r of part.roots) inArena(rustOf(types[`${r.file}#${r.type}`], r.type));
       const texts = out.filter((d) => d.form === "literals" || d.form === "open_literals");
       enums.push(...texts);
-      files.set(path(part.name), HEADER + "\nuse crate::*;\n" + (macros === "crate" ? "" : "use model::*;\n") + forms(out.filter((d) => !texts.includes(d)), macros, store));
+      files.set(path(part.name), head + forms(out.filter((d) => !texts.includes(d)), macros, store));
     }
     files.set(path("enums"), HEADER + forms(enums, macros, undefined));
-    perCrate.push({ folder, store, macros, all, path });
-  }
-  for (const { folder, store, macros, all, path } of perCrate) {
     const own = [...arenas].filter(([, of]) => of === folder).map(([type]) => type);
     const names = own.map((type) => snake(type.replace(/[<>, ]+/g, " ")));
     const text = `\n${macros}::arenas! { ${store}; ${all} {\n${own.map((type, i) => `    ${names[i]}: ${type},\n`).join("")}} }\n`;
-    files.set(path("arenas"), HEADER + "\nuse crate::*;\n" + (macros === "crate" ? "" : "use model::*;\n") + text);
+    files.set(path("arenas"), head + text);
   }
 
   const sizes = [...entries.SIZES].map(([path, most]) => {

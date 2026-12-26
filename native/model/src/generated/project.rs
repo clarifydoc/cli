@@ -89,7 +89,7 @@ crate::records! { [S: HasModel] S;
             via_usage: List<UsageSite> = "viaUsage",
         }
         memory {
-            handed: NeedId,
+            handed: Num,
         }
     }
     SymbolLinkAlsoAt {
@@ -115,5 +115,30 @@ crate::records! { [S: HasModel] S;
             file: Str = "file",
             line: u32 = "line",
         }
+    }
+    HandedNeed {
+        required {
+            id: u32 = "id",
+            in_solve: u32 = "inSolve",
+            owner: Id<HandedNeedOwner> = "owner",
+            sites: Dict<HandedNeedSites> = "sites",
+        }
+        optional {
+            unknown: True = "unknown",
+        }
+    }
+    HandedNeedOwner {
+        required {
+            file: FileId = "file",
+            symbol: Str = "symbol",
+            line: u32 = "line",
+        }
+    }
+}
+
+crate::choices! { [S: HasModel] S;
+    HandedNeedSites {
+        Number(u32) = Number,
+        Text(HandedNeedSitesText) = Text,
     }
 }

@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempTree } from "./files-testkit.js";
 
 interface Problem {
   path: string;
@@ -26,12 +26,7 @@ const crate = (name: string, dependencies = "") => `[package]\nname = "${name}"\
 
 /** Writes a folder with a core crate `league` and Go's crate `club`; `<rule> <name>` of each problem, by its file. */
 async function problems(files: Record<string, string>): Promise<string[]> {
-  const dir = mkdtempSync(join(tmpdir(), "rust-source-"));
-  const all = { "Cargo.toml": WORKSPACE, "league/Cargo.toml": crate("league"), "club/Cargo.toml": crate("club", 'league = { workspace = true }\ntree-sitter-go = "1"'), "league/src/duels/lib.rs": "", ...files };
-  for (const [file, text] of Object.entries(all)) {
-    mkdirSync(dirname(join(dir, file)), { recursive: true });
-    writeFileSync(join(dir, file), text);
-  }
+  const dir = tempTree("rust-source-", { "Cargo.toml": WORKSPACE, "league/Cargo.toml": crate("league"), "club/Cargo.toml": crate("club", 'league = { workspace = true }\ntree-sitter-go = "1"'), "league/src/duels/lib.rs": "", ...files });
   return (await rustSourceProblems(dir, REGISTRY)).map((p) => `${p.path}:${p.line} ${p.rule} ${p.name}`);
 }
 const core = (source: string) => problems({ "league/src/lib.rs": source });
@@ -43,13 +38,13 @@ describe("check-rust-source", () => {
     expect(run.stdout).toContain("every rule holds");
   }, 60_000);
 
-  it("fails on a planted break of each rule, and on an exception that allows nothing", () => {
-    const dir = mkdtempSync(join(tmpdir(), "rust-source-"));
-    mkdirSync(join(dir, "league", "src"), { recursive: true });
-    writeFileSync(join(dir, "Cargo.toml"), "[workspace]\n");
-    writeFileSync(join(dir, "league", "Cargo.toml"), crate("league"));
-    writeFileSync(join(dir, "league", "src", "lib.rs"), 'pub fn is_goal(file: &str) -> bool { file.ends_with(".kt") }\nstatic mut GOALS: u32 = 0;\n');
-    writeFileSync(join(dir, "allow.json"), JSON.stringify({ "native/league/src/lib.rs:global:GOALS": "a test", "native/league/src/lib.rs:global:CARDS": "gone" }));
+  it("fails on a planted break of each rule, on an exception that allows nothing and on one without a reason", () => {
+    const dir = tempTree("rust-source-", {
+      "Cargo.toml": "[workspace]\n",
+      "league/Cargo.toml": crate("league"),
+      "league/src/lib.rs": 'pub fn is_goal(file: &str) -> bool { file.ends_with(".kt") }\nstatic mut GOALS: u32 = 0;\n',
+      "allow.json": JSON.stringify({ "native/league/src/lib.rs:global:GOALS": "a test", "native/league/src/lib.rs:global:CARDS": "gone", "native/league/src/lib.rs:language:.kt": "" }),
+    });
     const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('allow key: "native/league/src/lib.rs:language:.kt"');
@@ -128,6 +123,19 @@ describe("check-rust-source", () => {
         "native/league/Cargo.toml:1 dependency regress",
       ]);
       expect(await problems({ "Cargo.toml": shared, "js-regex/Cargo.toml": crate("js_regex", "keeper = { workspace = true }") })).toEqual([]);
+    });
+
+    it("reads the manifest of a crate also through a link, and no file whose name only ends like one", async () => {
+      const dir = tempTree("rust-source-", {
+        "Cargo.toml": WORKSPACE,
+        "club/Cargo.toml": crate("club"),
+        "league/src/duels/lib.rs": "",
+        "league/manifest.toml": crate("league", 'club = { path = "../club" }'),
+        "referee/Cargo.toml": crate("referee"),
+        "referee/old.Cargo.toml": crate("referee", 'club = { path = "../club" }'),
+      });
+      symlinkSync("manifest.toml", join(dir, "league", "Cargo.toml"));
+      expect((await rustSourceProblems(dir, REGISTRY)).map((p) => `${p.path} ${p.rule} ${p.name}`)).toEqual(["native/league/Cargo.toml dependency club"]);
     });
 
     it("says which entry of the table names nothing", async () => {

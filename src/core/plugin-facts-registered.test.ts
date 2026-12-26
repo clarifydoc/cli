@@ -12,7 +12,7 @@ import { factsFor, loadedFactsFor, sharedFacts } from "./plugin-facts.js";
  * reader outside this process, so an answer worked out from the table must be the one those files give.
  */
 
-const facts = REGISTERED_LANGUAGES.map((language) => ({ language, ...loadedFactsFor(language)! }));
+const facts = REGISTERED_LANGUAGES.map((language) => ({ language, ...factsFor(language)!, ...loadedFactsFor(language)! }));
 const every = (names: (f: (typeof facts)[number]) => Iterable<string> | undefined): string[] => [...new Set(facts.flatMap((f) => [...(names(f) ?? [])]))];
 
 describe("the plugin facts beside what the registry hands to shared extractor files", () => {

@@ -3,7 +3,7 @@
  *
  * A string is counted and cut in UTF-16 units, and a character outside the basic plane (an emoji, for one) is two of them. A
  * cut between the two leaves half a character: `JSON.stringify` writes it as an escape no strict reader accepts, and an
- * encoder writes a replacement mark. So text on its way into an output is cut by `cutText` or `textFrom`, and text whose
+ * encoder writes a replacement mark. So text on its way into an output is cut by `cutText`, `shortened` or `textFrom`, and text whose
  * source can already hold a half goes through `wholeText` or `parseJson`. A line cut at a fixed column (a card) goes through
  * `wholeText` too: the mark keeps the length and says a character stood there, where a shorter text could read as a complete
  * name. A piece that is only tested may be cut anywhere.
@@ -12,12 +12,9 @@
  */
 
 /** Whether `text` is cut inside a character at `at`: its first half stands before, its second half after. */
-function insideCharacter(text: string, at: number): boolean {
-  if (at <= 0 || at >= text.length) return false;
-  const low = text.charCodeAt(at);
-  if (low < 0xdc00 || low > 0xdfff) return false;
-  const high = text.charCodeAt(at - 1);
-  return high >= 0xd800 && high <= 0xdbff;
+export function insideCharacter(text: string, at: number): boolean {
+  // Above 0xffff only for a first half whose second half follows.
+  return (text.codePointAt(at - 1) ?? 0) > 0xffff;
 }
 
 /**
@@ -30,6 +27,11 @@ export function cutText(text: string, max: number): string {
   if (insideCharacter(text, end)) end--;
   if (text.charCodeAt(end - 1) === 0x200d) end--;
   return text.slice(0, end);
+}
+
+/** `text`; one longer than `max` is cut to `kept` characters and ends in `mark`. */
+export function shortened(text: string, max: number, kept = max, mark = "…"): string {
+  return text.length > max ? cutText(text, kept) + mark : text;
 }
 
 /** `text` from `from` on, without the second half of a character that starts before it. */

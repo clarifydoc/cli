@@ -34,7 +34,7 @@ export function isConstructor(method: FunctionInfo, cls: ClassInfo): boolean {
  */
 export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitive = false, factoryHeads: ReadonlySet<string> = new Set()): void {
   const language = analysis.language;
-  const bareIsMember = loadedFactsFor(language)?.explicitSelfMembers !== true;
+  const bareIsMember = factsFor(language)?.explicitSelfMembers !== true;
   const fold = (n: string): string => (caseInsensitive ? n.toLowerCase() : n);
   const predeclared = manifestFor(language)?.predeclaredCalls;
   const predeclaredNames = predeclared ? new Set(predeclared.map(fold)) : undefined;

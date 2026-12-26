@@ -23,8 +23,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { filesEndingWith, posixFrom } from "./lib/files.mjs";
-import { CLI_ROOT } from "./lib/type-shapes.mjs";
+import { CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
 import { functionsOf } from "./lib/ts-functions.mjs";
 
 const PORT = /^[ \t]*\/\/+!?[ \t]*port:[ \t]*(\S+?)#(\S+)@([0-9a-f]+)[ \t]*$/;
@@ -136,7 +135,7 @@ async function main(argv) {
   return result.stale.length + result.gone.length + result.unreadable.length > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).then(
     (code) => (process.exitCode = code),
     (error) => {

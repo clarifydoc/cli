@@ -1,4 +1,5 @@
 import type { FileAnalysis } from "../types/analysis.js";
+import { grouped } from "./grouped.js";
 
 /**
  * A fact of a file's analysis that only the whole project tells, by the place of its record: the names an import really
@@ -22,8 +23,7 @@ export function applyPatches(analyses: readonly FileAnalysis[], patches: readonl
 
 /** The analyses with the patches in them: a new record for each patched one and what holds it, every other object as it is. */
 export function withPatches(analyses: readonly FileAnalysis[], patches: readonly AnalysisPatch[]): FileAnalysis[] {
-  const byFile = new Map<string, AnalysisPatch[]>();
-  for (const patch of patches) (byFile.get(patch.file) ?? byFile.set(patch.file, []).get(patch.file)!).push(patch);
+  const byFile = grouped(patches, (patch) => patch.file);
   return analyses.map((a) => {
     const own = byFile.get(a.filePath);
     if (!own) return a;

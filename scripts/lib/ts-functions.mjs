@@ -3,7 +3,7 @@
  * coverage reading is asked about.
  */
 import { createHash } from "node:crypto";
-import { typescriptParser } from "./type-model.mjs";
+import { typescriptParser } from "./parsers.mjs";
 
 const FUNCTIONS = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"]);
 const CLASSES = new Set(["class_declaration", "abstract_class_declaration", "class"]);

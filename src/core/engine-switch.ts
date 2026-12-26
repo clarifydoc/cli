@@ -16,7 +16,7 @@
  */
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
 import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
-import { cutText } from "./cut-text.js";
+import { shortened } from "./cut-text.js";
 
 /**
  * What a unit's data looks like: which of its objects are records, whose keys have no order. An object it does not
@@ -119,10 +119,7 @@ function differ(unit: string, what: string): never {
   throw new EngineDifferenceError(message);
 }
 
-const shown = (value: unknown): string => {
-  const text = value === undefined ? "nothing" : JSON.stringify(value);
-  return text.length > 80 ? `${cutText(text, 77)}...` : text;
-};
+const shown = (value: unknown): string => shortened(value === undefined ? "nothing" : JSON.stringify(value), 80, 77, "...");
 
 function agree(unit: string, what: string, a: unknown, b: unknown, shape: Shape | undefined, table: ShapeTable = {}): void {
   const comparison = attempt(() => compareJson(a, b, { limit: 1, table, ...(shape ? { shape } : {}) }));

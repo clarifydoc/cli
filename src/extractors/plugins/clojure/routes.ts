@@ -5,7 +5,7 @@ import type { Form, SeqForm, StringForm, SymbolForm } from "./forms.js";
 import { isKeyword, isSymbol, mapGet, printForm, tryReadFirst, tryReadForms, walk } from "./forms.js";
 import { joinRootedPath } from "../../shared/route-paths.js";
 import { HTTP_VERBS_LOWER } from "../../shared/http-verbs.js";
-import { cutText } from "../../../core/cut-text.js";
+import { shortened } from "../../../core/cut-text.js";
 
 /**
  * Clojure web routes with their attribute layer, read from the form tree:
@@ -180,7 +180,7 @@ export function clojureRequestAccess(bodyLines: string[]): RouteParamInfo[] {
 // ─── Guards ──────────────────────────────────────────────────────────────────
 
 function short(text: string): string {
-  return text.length > 80 ? cutText(text, 77) + "…" : text;
+  return shortened(text, 80, 77);
 }
 
 /** A middleware reference (`wrap-auth`, `[wrap-auth opts]`, `auth/wrap-jwt`) → guard or plain name. */

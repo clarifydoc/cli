@@ -30,19 +30,17 @@ describe("the plugin facts of the linker", () => {
       const [manifest, plugin] = [manifestFor(language)!, pluginFor(language)!];
       for (const name of MANIFEST_FACTS) {
         expect(factsFor(language)![name], `${language} ${name}`).toBe(manifest[name]);
-        // A manifest fact only the plugin states belongs in LOADED_FACTS: `factsFor` would not know it.
-        expect(loadedFactsFor(language)![name], `${language} ${name}`).toBe(manifest[name]);
+        // One only the loaded plugin states belongs in LOADED_FACTS: `factsFor` would not know it.
+        expect(plugin[name], `${language} ${name}`).toBe(manifest[name]);
       }
       for (const name of LOADED_FACTS) expect(loadedFactsFor(language)![name], `${language} ${name}`).toBe(plugin[name]);
       expect(!!loadedFactsFor(language)!.calls, language).toBe(!!plugin.calls);
       for (const name of CALL_FACTS) expect(loadedFactsFor(language)!.calls?.[name], `${language} calls.${name}`).toBe(plugin.calls?.[name]);
-      const facts = mixed(loadedFactsFor(language)!);
+      const facts = mixed({ ...factsFor(language)!, ...loadedFactsFor(language)! });
       for (const [i, [name, stated, members]] of mixed(plugin).entries()) {
         expect(facts[i]![1] && Object.keys(facts[i]![1]!).sort(), `${language} ${name}`).toEqual(stated && [...members].sort());
         for (const member of members) expect(facts[i]![1]?.[member], `${language} ${name}.${member}`).toBe(stated?.[member]);
       }
-      expect(factsFor(language)!.valueOut, language).toEqual(loadedFactsFor(language)!.valueOut);
-      expect(factsFor(language)!.structuralMatch, language).toEqual(loadedFactsFor(language)!.structuralMatch);
     }
   });
 

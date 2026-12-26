@@ -27,15 +27,14 @@
  *   node scripts/check-rust-source.mjs [native folder] [allow-list]
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { posixFrom } from "./lib/files.mjs";
+import { pathToFileURL } from "node:url";
+import { allowList } from "./lib/allow-list.mjs";
+import { CLI_ROOT, isMain, posixFrom } from "./lib/files.mjs";
 import { languageOf, nativeLanguages, nativeManifests } from "./lib/native-crates.mjs";
 import { boundAt, isBinder } from "./lib/rust-names.mjs";
-import { ahead, HOLE, importing, isTestFile, rustFiles, rustTokens, split, withoutComments } from "./lib/rust-source.mjs";
-
-const ROOT = join(fileURLToPath(import.meta.url), "..", "..");
+import { ahead, HOLE, importing, isTestFile, rustFiles, rustTokens, split } from "./lib/rust-source.mjs";
 
 /** Languages named with a word that code uses for other things: `to_pascal_case`, `Kind::Less`, `core_data`. */
 const ORDINARY = new Set(["batch", "c", "coredata", "go", "html", "less", "pascal", "r", "scheme", "sql", "velocity"]);
@@ -260,7 +259,7 @@ export async function rustSourceProblems(folder, { ids, endings, plugins }) {
   const files = [];
   for (const file of rustFiles(folder)) {
     const path = posixFrom(folder, file);
-    const tokens = withoutComments(await rustTokens(readFileSync(file, "utf8")));
+    const tokens = await rustTokens(readFileSync(file, "utf8"));
     const types = typesOf(tokens);
     files.push({ path, tokens, test: isTestFile(path), core: languageOf(path, languages) === null, types, statics: staticsOf(tokens, types) });
   }
@@ -313,29 +312,22 @@ export async function rustSourceProblems(folder, { ids, endings, plugins }) {
 /** The languages and file endings of the plugin registry, read by a Node that takes TypeScript. */
 export function registeredLanguages() {
   const code = `
-    const registry = await import(${JSON.stringify(pathToFileURL(join(ROOT, "src", "extractors", "registry.ts")).href)});
-    await registry.loadAllPlugins();
-    console.log(JSON.stringify({ ids: registry.allPluginMetas().map((m) => m.language), endings: Object.keys(registry.EXTENSION_TO_LANGUAGE) }));`;
-  const flags = ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", pathToFileURL(join(ROOT, "scripts", "lib", "ts-register.mjs")).href];
+    const registry = await import(${JSON.stringify(pathToFileURL(join(CLI_ROOT, "src", "extractors", "registry.ts")).href)});
+    console.log(JSON.stringify({ ids: registry.REGISTERED_LANGUAGES, endings: Object.keys(registry.EXTENSION_TO_LANGUAGE) }));`;
+  const flags = ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", pathToFileURL(join(CLI_ROOT, "scripts", "lib", "ts-register.mjs")).href];
   const { ids, endings } = JSON.parse(execFileSync(process.execPath, [...flags, "--input-type=module", "-e", code], { encoding: "utf8" }));
-  const plugins = readdirSync(join(ROOT, "src", "extractors", "plugins"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  const plugins = readdirSync(join(CLI_ROOT, "src", "extractors", "plugins"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
   return { ids, endings, plugins };
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const folder = process.argv[2] ?? join(ROOT, "native");
-  const allowPath = process.argv[3] ?? join(ROOT, "scripts", "rust-source-allow.json");
-  const allow = existsSync(allowPath) ? JSON.parse(readFileSync(allowPath, "utf8")) : {};
-  const used = new Set();
-  const allowed = ({ path, rule, name }) => {
-    const key = [`${path}:${rule}:${name}`, ...(rule === "language" ? [`${path}:language`] : [])].find((k) => k in allow);
-    used.add(key);
-    return key !== undefined;
-  };
+if (isMain(import.meta.url)) {
+  const folder = process.argv[2] ?? join(CLI_ROOT, "native");
+  const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "rust-source-allow.json"));
+  const allowed = ({ path, rule, name }) => allow.allows(`${path}:${rule}:${name}`) || (rule === "language" && allow.allows(`${path}:language`));
   const found = (await rustSourceProblems(folder, registeredLanguages())).filter((p) => !allowed(p));
   for (const p of found) console.error(`${p.path}:${p.line}  ${p.rule}  ${p.name}: ${p.why}\n    allow key: ${JSON.stringify(`${p.path}:${p.rule}:${p.name}`)}`);
-  const stale = Object.keys(allow).filter((key) => !used.has(key));
-  for (const key of stale) console.error(`scripts/rust-source-allow.json: ${JSON.stringify(key)} allows nothing any more: remove it`);
+  const stale = allow.unused();
+  for (const [key] of stale) console.error(`scripts/rust-source-allow.json: ${JSON.stringify(key)} allows nothing any more: remove it`);
   if (found.length + stale.length > 0) {
     console.error(`\nrust sources: ${found.length + stale.length} problem(s)`);
     process.exit(1);

@@ -1,7 +1,8 @@
 import { spawn } from "child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
-import { cutText, visibleName } from "../core/visible-text.js";
+import { cutText } from "../core/cut-text.js";
+import { visibleName } from "../core/visible-text.js";
 import { defaultAnalysisDir, locateProjectRoot } from "../mcp/project-root.js";
 
 /**

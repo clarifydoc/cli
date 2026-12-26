@@ -183,6 +183,7 @@ fn what_the_types_do_not_state_is_refused() {
     refused::<Match>(r#"{"players":[{"position":"keeper"},{"position":"keeper","goals":null}]}"#, "Player.goals: Null where the types say Number (at byte 63)");
     refused::<Match>(r#"{"scores":{"home":1,"away":"2"}}"#, "Match.scores: Text where the types say Number (at byte 27)");
     refused::<Match>(r#"{"kind":"match"}"#, "Match.best: a required field that is not there (at byte 16)");
+    refused::<Match>(r#"{"seen":2}"#, "Match.seen: a field the types do not state (at byte 8)");
     refused::<Event>(r#"{"event":"corner"}"#, r#"{"event":"corner"}, which its type does not list (at byte 0)"#);
     refused::<Event>(r#"{"minute":4}"#, r#"{"minute":4}, which its type does not list (at byte 0)"#);
     refused::<Place>(r#"{"bench":4}"#, r#"{"bench":4}, which its type does not list (at byte 0)"#);

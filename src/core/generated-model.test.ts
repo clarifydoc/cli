@@ -48,11 +48,12 @@ describe("the generated types", () => {
   result: \`won:\${string}\` | "draw";
   seed?: string;
   warmedUp?: boolean;
+  substitutes?: number;
   tag?: unknown;
 }
 type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boolean };
 `,
-      { NUMBERS: { f64: ["Match.ratio"] }, FILES: { FileId: ["Match.report"] }, OPAQUE: ["Match.tag"], MEMORY: { "Match.warmedUp": null }, INLINE: { Match: ["minute", "captain", "tag"] }, SIZES: { Match: 60 } },
+      { NUMBERS: { f64: ["Match.ratio"] }, FILES: { FileId: ["Match.report"] }, OPAQUE: ["Match.tag"], MEMORY: { rust: ["Match.substitutes"], typescript: ["Match.warmedUp"] }, INLINE: { Match: ["minute", "captain", "tag"] }, SIZES: { Match: 60 } },
     );
     expect(match).toContain(`    Match {
         only {
@@ -72,6 +73,9 @@ type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boole
         }
         rare(Rare) {
             seed: Str = "seed",
+        }
+        memory {
+            substitutes: Num,
         }
     }`);
     expect(match).toContain(`    Goal by field {
@@ -105,7 +109,7 @@ type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boole
     ["an item of a tuple that can be undefined", "export interface Match { goal: [by: string | undefined, minute: number] }", {}, "Match.goal.by: an item that can be undefined, which JSON writes as null: its type must say null"],
     ["a list with no end", "export interface Match { bench: Array<string; minute: number }", {}, "match.ts:1: a syntax error"],
     ["an interface with no end", "export interface Match { minute: number\nexport interface Goal { by: string }", {}, "match.ts:2: a member that could not be parsed"],
-    ["a field left out of JSON that is always there", "export interface Match { bench: string }", { MEMORY: { "Match.bench": null } }, "Match.bench: a field that is always there is in JSON too"],
+    ["a field left out of JSON that is always there", "export interface Match { bench: string }", { MEMORY: { rust: ["Match.bench"] } }, "Match.bench: a field that is always there is in JSON too"],
     ["values that cannot be told apart", "export interface Match { minute: number | 1 | string[] | Goal[] } interface Goal { by: string }", {}, "Match.minute: its values cannot be told apart: number, literal, array, array"],
     ["objects that cannot be told apart", "export interface Match { goal: { by: string } | { by: string; own?: true } }", {}, "Match.goal: its objects cannot be told apart"],
     ["a template that is more than a start", "export interface Match { result: `won:${string}!` }", {}, "Match.result: the template `won:${string}!` is more than a start"],
@@ -121,7 +125,7 @@ type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boole
   });
 
   it("leaves a field that can be undefined out of what must be there, and Required makes one so", async () => {
-    const { match } = await generate("export interface Match { captain: string | undefined; bench: Required<Bench>; stand: Bench; play?(): void } interface Bench { seats?: number }", { MEMORY: { "Match.play": null } });
+    const { match } = await generate("export interface Match { captain: string | undefined; bench: Required<Bench>; stand: Bench; play?(): void } interface Bench { seats?: number }", { MEMORY: { typescript: ["Match.play"] } });
     expect(match).toContain(`    Match {
         required {
             bench: Id<MatchBench> = "bench",
@@ -160,6 +164,18 @@ type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boole
         rest {
             by_half: u32 = "byHalf",
         }
+    }`);
+  });
+
+  it("makes several texts beside a number one kind of value", async () => {
+    const { match, enums } = await generate(`export interface Match { minute: "early" | "late" | number }`);
+    expect(match).toContain(`    MatchMinute {
+        Number(u32) = Number,
+        Text(MatchMinuteText) = Text,
+    }`);
+    expect(enums).toContain(`    MatchMinuteText {
+        Early = Text("early"),
+        Late = Text("late"),
     }`);
   });
 

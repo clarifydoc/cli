@@ -17,6 +17,7 @@ import { LspManager } from "./lsp-manager.js";
 import { linkStandsFor, resolvedCallRows, symbolLinkKey } from "../core/symbol-dedup.js";
 import type { DefinitionResult, ReferenceResult } from "./lsp-client.js";
 import { closestByDir } from "../core/definition-pick.js";
+import { grouped } from "../core/grouped.js";
 import { interfaceTable, type InterfaceRow } from "../core/interface-table.js";
 
 export interface LspEnhancerOptions {
@@ -310,8 +311,7 @@ export async function enhanceWithLsp(options: LspEnhancerOptions): Promise<LspEn
     // field declaration — neither of which is what a reader navigating a call graph
     // wants. We rewrite those to the implementing class's method.
     const interfaces = interfaceTable(analyses);
-    const ifacesByName = new Map<string, InterfaceRow[]>();
-    for (const row of interfaces) (ifacesByName.get(row.interfaceName) ?? ifacesByName.set(row.interfaceName, []).get(row.interfaceName)!).push(row);
+    const ifacesByName = grouped(interfaces, (row) => row.interfaceName);
     const redirectedDefinitions = resolved.map(({ rec, link }) => {
       const redirected = redirectThroughInterface(link, analyses, interfaces, ifacesByName);
       if (

@@ -51,6 +51,7 @@ function lintsAllowedIn(values) {
  * name, the packages it depends on, for tests and builds too, by every name they have, and the lints it allows.
  */
 export function nativeManifests(folder) {
+  // By its whole name, and not only a plain file: Cargo reads a manifest through a link too.
   const paths = readdirSync(folder, { recursive: true, withFileTypes: true })
     .filter((e) => e.name === "Cargo.toml")
     .map((e) => posixFrom(folder, join(e.parentPath, e.name)))

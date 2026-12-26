@@ -13,7 +13,7 @@
  * at a line, below that, keeps the way on.
  */
 
-import { cutText } from "../core/visible-text.js";
+import { cutText } from "../core/cut-text.js";
 
 /** Rough characters per token, as the extract tool counts its budget. */
 const CHARS_PER_TOKEN = 4;

@@ -1,7 +1,6 @@
-import type { Language } from "../types/analysis.js";
-import type { CallExtractionHooks, LanguagePluginMeta } from "../types/language-plugin.js";
+import type { Language, PackageEcosystem } from "../types/analysis.js";
+import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta } from "../types/language-plugin.js";
 import type { CallFacts, LoadedFacts, ManifestFacts, ManifestHooks, Plain, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
-import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
 import {
   ALL_BUILTIN_MEMBERS,
   ALL_EXTERNAL_MODULE_PREFIXES,
@@ -23,8 +22,9 @@ import {
  * keeps the linker's files from importing the plugins off the registry, and the lookups here (`manifestFor`, `pluginFor`)
  * give a plugin without its data.
  *
- * One record per language, with the same members in the same order, holds the plugin's own values. It is written as one
- * object literal: a lookup is one `Map.get` and one property read, about ten times per call of the analyzed code.
+ * Two records per language, each with the same members in the same order, hold the plugin's own values: what its manifest
+ * states, and what only the loaded plugin has. Each is written as one object literal: a lookup is one `Map.get` and one
+ * property read, about ten times per call of the analyzed code.
  *
  * Shared extractor files (`type-parser.ts`, `link-scoring.ts`, …) answer the linker from data the registry handed them at
  * load. The table holds that data too, for a reader outside this process; `plugin-facts-registered.test.ts` compares the two.
@@ -58,7 +58,7 @@ const callsOf = (calls: CallExtractionHooks): Stated<CallFacts> => ({
   resultApplication: calls.resultApplication && ({ members: calls.resultApplication.members } satisfies Stated<CallFacts["resultApplication"]>),
 });
 
-const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
+const manifestRecord = (plugin: LanguagePluginManifest): Stated<ManifestFacts> => ({
   caseInsensitiveNames: plugin.caseInsensitiveNames,
   caseInsensitiveCallables: plugin.caseInsensitiveCallables,
   classCallConverts: plugin.classCallConverts,
@@ -159,6 +159,9 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   platformSuffixes: plugin.platformSuffixes,
   valueOut: plugin.valueOut && ({ index: plugin.valueOut.index, arrayIndex: plugin.valueOut.arrayIndex } satisfies Stated<ManifestFacts["valueOut"]>),
   structuralMatch: plugin.structuralMatch && ({ receiverKinds: plugin.structuralMatch.receiverKinds } satisfies Stated<ManifestFacts["structuralMatch"]>),
+});
+
+const loadedRecord = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   nestedClassesShareNothing: plugin.nestedClassesShareNothing,
   nestedTypePaths: plugin.nestedTypePaths,
   nestedTypeSeparator: plugin.nestedTypeSeparator,
@@ -180,23 +183,28 @@ export function factsFor(language: Language): ManifestFacts | undefined {
   if (known) return known;
   const manifest = registeredManifest(language);
   if (!manifest) return undefined;
-  const facts = recordOf(manifest);
+  const facts = manifestRecord(manifest);
   FACTS.set(language, facts);
   return facts;
 }
 
 /**
- * What the loaded plugin of `language` states; undefined for a language no plugin registers. Throws where the plugin is
- * not loaded, as `pluginFor` does: a record of its manifest alone would read as a plugin that states nothing more.
+ * What only the loaded plugin of `language` states; undefined for a language no plugin registers. Throws where the plugin
+ * is not loaded, as `pluginFor` does: nothing would read as a plugin that states none of it.
  */
 export function loadedFactsFor(language: Language): LoadedFacts | undefined {
   const known = LOADED.get(language);
   if (known) return known;
   const meta = registeredPlugin(language);
   if (!meta) return undefined;
-  const facts = recordOf(meta);
+  const facts = loadedRecord(meta);
   LOADED.set(language, facts);
   return facts;
+}
+
+/** The package ecosystems `language` imports from. */
+export function packageEcosystemsOf(language: Language): readonly PackageEcosystem[] {
+  return factsFor(language)?.packageEcosystems ?? [];
 }
 
 /**
@@ -243,18 +251,16 @@ function plain<T>(value: T): Plain<T> {
   return of(value) as Plain<T>;
 }
 
-const pick = <T, K extends keyof T>(from: T, names: readonly K[]): Pick<T, K> => Object.fromEntries(names.map((name) => [name, from[name]])) as Pick<T, K>;
-
 /**
  * The facts as plain data. `languages` are those of the run's analyses: a process that analyzed another folder before
  * holds more plugins, and what is loaded must not change the table.
  */
 export function pluginFactsTable(languages: Iterable<Language>): PluginFactsTable {
   const table: PluginFactsTable = { shared: plain(sharedFacts), manifests: {}, loaded: {} };
-  for (const language of REGISTERED_LANGUAGES) table.manifests[language] = plain(pick(factsFor(language)!, [...MANIFEST_FACTS, "valueOut", "structuralMatch"]));
+  for (const language of REGISTERED_LANGUAGES) table.manifests[language] = plain(factsFor(language)!);
   for (const language of languages) {
     const facts = loadedFactsFor(language);
-    if (facts) table.loaded[language] = plain({ ...pick(facts, LOADED_FACTS), ...(facts.calls ? { calls: pick(facts.calls, [...CALL_FACTS, "resultApplication"]) } : {}) });
+    if (facts) table.loaded[language] = plain(facts);
   }
   return table;
 }

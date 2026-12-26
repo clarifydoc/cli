@@ -700,8 +700,7 @@ class ProgressReporter {
   }
 
   private writeStatus(message: string): void {
-    const shown = visibleName(message);
-    const line = shown.length > 79 ? cutText(shown, 76) + "..." : shown;
+    const line = shortened(visibleName(message), 79, 76, "...");
     const padding = Math.max(0, this.lastLine.length - line.length);
     process.stdout.write("\r" + line + " ".repeat(padding));
     this.active = true;
@@ -1375,9 +1374,9 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   const knownFiles = new Set(allAnalyses.map((a) => a.filePath));
   const analysisByPath = new Map(allAnalyses.map((a) => [a.filePath, a]));
   const subProjectRoots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "")]));
-  const thirdPartyImport = declaredPackageImports(externalPackages);
   const workspacePackage = (source: string): boolean => namesWorkspacePackage(projectRoot, source);
   const packageNames = packageNamesOf(externalPackages, workspacePackageNames(projectRoot));
+  const thirdPartyImport = declaredPackageImports(packageNames.declared);
   const otherPackage = outsidePackageImports(packageNames);
   const outsideImports: OutsideImports = {
     libraryImport: libraryImportTest(allAnalyses, (f) => analysisByPath.get(f), buildFilePathMap(allAnalyses), packageRootsOf(subProjects), otherPackage),
@@ -4645,7 +4644,8 @@ import { importSarif } from "./sarif-import.js";
 import { assessCoverage } from "./coverage.js";
 import { applyExtractPatterns } from "./config-patterns.js";
 import { hasMarker } from "./markers.js";
-import { cutText, visibleName, visibleText } from "./visible-text.js";
+import { shortened } from "./cut-text.js";
+import { visibleName, visibleText } from "./visible-text.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
 /**

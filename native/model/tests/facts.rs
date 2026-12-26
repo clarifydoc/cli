@@ -69,20 +69,27 @@ fn a_symbol_link_names_its_files_by_number() {
     assert_eq!(link.type_args(&model).unwrap().of(&model)[1], None);
     assert_eq!(write(&model, &link), json("dispatch:goal"));
 
-    // A need that waits for its call belongs to the run, not to what is written.
-    let need = HandedNeed {
-        id: 0,
-        owner_file: link.source_file.analyzed().unwrap(),
-        owner_symbol: link.source_symbol,
-        owner_line: 3,
-        sites: Ordered::default(),
-        unknown: false,
-    };
-    link.handed = Some(model.needs.add(need));
+    // The need a link waits for is a number of the run: it is neither written nor read.
+    link.handed = Some(Num::new(3).unwrap());
     assert_eq!(write(&model, &link), json("dispatch:goal"));
+    let handed = json("dispatch:goal").replace(r#","typeArgs""#, r#","handed":3,"typeArgs""#);
+    let error = read::<_, SymbolLink>(&mut model, &handed).unwrap_err().to_string();
+    assert!(error.starts_with("SymbolLink.handed: a field the types do not state"), "{error}");
 
     let error = read::<_, SymbolLink>(&mut model, &json("guess")).unwrap_err().to_string();
     assert!(error.starts_with(r#"SymbolLink.strategy: "guess", which its type does not list"#), "{error}");
+}
+
+#[test]
+fn a_need_names_what_each_call_hands_over() {
+    let mut model = Model::default();
+    read_club(&mut model);
+    let need = r#"{"id":3,"inSolve":1,"owner":{"file":"src/club.ts","symbol":"transfer","line":2},"sites":{"src/bench.ts\u00004\u0000transfer":"hands","src/club.ts\u00005\u0000transfer":3},"unknown":true}"#;
+    let read: HandedNeed = read(&mut model, need).unwrap();
+    assert_eq!(read.owner.of(&model).file.index(), 1);
+    let handed: Vec<HandedNeedSites> = read.sites.rows(&model).iter().map(|site| site.value).collect();
+    assert!(matches!(handed[..], [HandedNeedSites::Text(HandedNeedSitesText::Hands), HandedNeedSites::Number(3)]), "{handed:?}");
+    assert_eq!(write(&model, &read), need);
 }
 
 #[test]

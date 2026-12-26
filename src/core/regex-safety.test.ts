@@ -1,18 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempTree } from "./files-testkit.js";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "check-regex-safety.mjs");
 
 /** Runs the check over one file holding `source`, with an optional allow-list; its exit status and report. */
 function check(source: string, allow: Record<string, string> = {}, name = "club.ts"): { status: number | null; report: string } {
-  const dir = mkdtempSync(join(tmpdir(), "regex-safety-"));
-  mkdirSync(dirname(join(dir, name)), { recursive: true });
-  writeFileSync(join(dir, name), source);
-  writeFileSync(join(dir, "allow.json"), JSON.stringify(allow));
+  const dir = tempTree("regex-safety-", { [name]: source, "allow.json": JSON.stringify(allow) });
   const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
   return { status: run.status, report: run.stderr };
 }
@@ -107,13 +103,22 @@ describe("check-regex-safety", () => {
     expect(check(xml, { "club.ts:comment:<!--[\\s\\S]*?-->": "XML: a comment ends only at -->" }).status).toBe(0);
   });
 
+  it("fails on an entry without a reason, and on one nothing needs", () => {
+    const key = "club.ts:comment:<!--[\\s\\S]*?-->";
+    const run = check("const strip = /<!--[\\s\\S]*?-->/g;", { [key]: "" });
+    expect(run.status).toBe(1);
+    expect(run.report).toContain("club.ts:1  comment");
+    const gone = check("const strip = 1;", { [key]: "XML: a comment ends only at -->" });
+    expect(gone.status).toBe(1);
+    expect(gone.report).toContain(`nothing needs any more, remove it: ${JSON.stringify(key)}`);
+  });
+
   describe("in Rust", () => {
     const rust = (source: string, allow: Record<string, string> = {}, name = "club/src/lib.rs") => check(source, allow, name);
     const NESTED = String.raw`^(\w+\s?)*$`;
     /** What one run reports of each of `sources`, a file each: `<rule> <pattern>`, `separator` left out as it comes with `nested`. */
     const rules = (sources: string[]): string[][] => {
-      const dir = mkdtempSync(join(tmpdir(), "regex-safety-"));
-      sources.forEach((source, i) => writeFileSync(join(dir, `club${i}.rs`), source));
+      const dir = tempTree("regex-safety-", Object.fromEntries(sources.map((source, i) => [`club${i}.rs`, source])));
       const { stderr } = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
       return sources.map((_, i) => [...stderr.matchAll(new RegExp(`^club${i}\\.rs:\\d+  (?!separator)(\\w+)  (.*)$`, "gm"))].map((m) => `${m[1]} ${m[2]}`));
     };

@@ -9,7 +9,7 @@ import { symbolAnswersTo } from "../../core/owner-paths.js";
 import { ownerIndex } from "../../core/owner-paths.js";
 import { readFile } from "fs/promises";
 import { join } from "path";
-import { cutText } from "../../core/visible-text.js";
+import { cutText } from "../../core/cut-text.js";
 import type { McpTool } from "../protocol.js";
 import type { AnalysisStore, LoadedAnalysis } from "../store.js";
 import { bulletList, fenced, joinLines, plural, section, stringArg } from "../format.js";

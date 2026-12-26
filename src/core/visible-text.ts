@@ -7,7 +7,7 @@
  * a printed line, a Markdown cell); the analysis on disk keeps the raw text.
  */
 
-export { cutText } from "./cut-text.js";
+import { insideCharacter } from "./cut-text.js";
 
 /** Subdivision flags are spelled with tag characters. Only the three in general use are a picture; any other run is text. */
 const FLAG = ["gbeng", "gbsct", "gbwls"]
@@ -50,9 +50,7 @@ const MARK = /^\p{M}$/u;
 /** The code point that ends before `at`, "" at the start of the text. */
 function before(text: string, at: number): string {
   if (at <= 0) return "";
-  const low = text.charCodeAt(at - 1);
-  const pair = low >= 0xdc00 && low <= 0xdfff && at > 1 && text.charCodeAt(at - 2) >= 0xd800 && text.charCodeAt(at - 2) <= 0xdbff;
-  return text.slice(pair ? at - 2 : at - 1, at);
+  return text.slice(insideCharacter(text, at - 1) ? at - 2 : at - 1, at);
 }
 
 function after(text: string, at: number): string {

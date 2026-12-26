@@ -1,28 +1,22 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempTree } from "./files-testkit.js";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "check-linker-plugin-reads.mjs");
 const LINKER = "src/core/symbol-linker.ts";
 
 /** Runs the check over a tree holding a linker of `source` and what else `files` names; its exit status and report. */
 function check(source: string, { allow = {}, files = {} }: { allow?: Record<string, string>; files?: Record<string, string> } = {}): { status: number | null; report: string } {
-  const root = mkdtempSync(join(tmpdir(), "linker-plugin-reads-"));
-  const all: Record<string, string> = {
+  const root = tempTree("linker-plugin-reads-", {
     [LINKER]: source,
     "src/extractors/registry.ts": "",
     "src/types/language-plugin.ts": "",
     "src/types/plugin-facts.ts": 'import type { LanguagePluginManifest } from "./language-plugin.js";',
     ...files,
-  };
-  for (const [name, text] of Object.entries(all)) {
-    mkdirSync(dirname(join(root, name)), { recursive: true });
-    writeFileSync(join(root, name), text);
-  }
-  writeFileSync(join(root, "allow.json"), JSON.stringify(allow));
+    "allow.json": JSON.stringify(allow),
+  });
   const run = spawnSync("node", [script, root, join(root, "allow.json")], { encoding: "utf8" });
   return { status: run.status, report: run.stderr };
 }
@@ -74,9 +68,12 @@ describe("check-linker-plugin-reads", () => {
     expect(check('import type { LanguagePluginManifest } from "../types/language-plugin.js";', { allow: { [`${LINKER}:LanguagePluginManifest`]: "asked after the linker" } }).report).toBe("");
   }, 60_000);
 
-  it("fails on an allow-list entry nothing needs any more", () => {
+  it("fails on an allow-list entry nothing needs any more, and on one without a reason", () => {
     const run = check("export const clubs = 1;", { allow: { [`${LINKER}:manifestFor`]: "functions" } });
     expect(run.status).toBe(1);
     expect(run.report).toContain("nothing needs");
+    const bare = check('import { manifestFor } from "../extractors/registry.js";', { allow: { [`${LINKER}:manifestFor`]: "" } });
+    expect(bare.status).toBe(1);
+    expect(bare.report).toContain(`${LINKER}:1  import`);
   });
 });

@@ -1,7 +1,7 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language, PackageEcosystem } from "../types/analysis.js";
 import type { ImportResolveContext, PackageRoot } from "../types/language-plugin.js";
 import { packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor, manifestFor, sharedFacts } from "./plugin-facts.js";
+import { factsFor, loadedFactsFor, manifestFor, packageEcosystemsOf, sharedFacts } from "./plugin-facts.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { importResolveContext as buildImportResolveContext, isExternalImportSource } from "./import-index.js";
 
@@ -44,12 +44,12 @@ export function closestByDir<T>(items: T[], sourceFile: string, fileOf: (t: T) =
  * of one directory one type; in Python or Java they are different classes.
  */
 export function typesSpanFiles(language: string | undefined): boolean {
-  return !!language && loadedFactsFor(language as Language)?.typesSpanFiles === true;
+  return !!language && factsFor(language as Language)?.typesSpanFiles === true;
 }
 
 /** Does an import put the imported file's top-level functions in scope (`importsShareScope`)? */
 export function importsShareScope(language: string | undefined): boolean {
-  return !!language && loadedFactsFor(language as Language)?.importsShareScope === true;
+  return !!language && factsFor(language as Language)?.importsShareScope === true;
 }
 
 /**
@@ -138,7 +138,7 @@ export function libraryImportTest(
     if (!keys) ownKeys.set(ecosystem, (keys = (packageRoots.get(ecosystem) ?? []).filter((p) => !p.external).map((p) => packageKeyOf(ecosystem, p.name))));
     return keys;
   };
-  const ownPackage = (source: string, language: Language): boolean => (factsFor(language)?.packageEcosystems ?? []).some((ecosystem) => {
+  const ownPackage = (source: string, language: Language): boolean => packageEcosystemsOf(language).some((ecosystem) => {
     const key = packageMatchingFor(ecosystem)?.importKey?.(source);
     if (!key) return false;
     const separator = sharedFacts.packageSeparators.get(ecosystem);

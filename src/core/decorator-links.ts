@@ -1,5 +1,5 @@
 import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
-import { cutText } from "./cut-text.js";
+import { shortened } from "./cut-text.js";
 
 /**
  * Where a decorator (an annotation, an attribute) is applied to a class, a method or a function, as links to the
@@ -13,7 +13,7 @@ import { cutText } from "./cut-text.js";
 const NAME = /^@?\s*([\p{ID_Start}_$][\p{ID_Continue}$]*)(?![\p{ID_Continue}$:.-])/u;
 /** The longest decorator text a link carries (an argument can be a page long). */
 const MAX_TEXT = 200;
-const capped = (text: string): string => (text.length > MAX_TEXT ? `${cutText(text, MAX_TEXT - 1)}…` : text);
+const capped = (text: string): string => shortened(text, MAX_TEXT, MAX_TEXT - 1);
 
 export function buildDecoratorLinks(analyses: readonly FileAnalysis[], links: readonly SymbolLink[]): SymbolLink[] {
   const importedAs = new Map<string, SymbolLink>();

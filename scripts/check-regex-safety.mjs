@@ -37,20 +37,20 @@
 // it reasons about what each part can match over a sample of characters, and it does not see polynomial
 // (quadratic) shapes — code scanning still runs on every push, and its alerts are read after it.
 // A shape kept on purpose goes in scripts/regex-safety-allow.json as { "<path from the cli root>:<rule>:<pattern>": "reason" }.
-import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { posixFrom } from "./lib/files.mjs";
+// An entry nothing needs any more fails too: it would excuse the next pattern written the same way in that file.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, sep } from "node:path";
+import { allowList } from "./lib/allow-list.mjs";
+import { CLI_ROOT, posixFrom } from "./lib/files.mjs";
+import { typescriptParser } from "./lib/parsers.mjs";
 import { constantsOf } from "./lib/rust-names.mjs";
 import { rustPatterns } from "./lib/rust-patterns.mjs";
-import { rustFiles, rustTokens, withoutComments } from "./lib/rust-source.mjs";
-import { typescriptParser } from "./lib/type-shapes.mjs";
+import { rustFiles, rustTokens } from "./lib/rust-source.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The sources and the scripts beside them: code scanning reads both.
-const srcDirs = process.argv[2] ? [process.argv[2]] : [join(root, "src"), join(root, "scripts")];
-const rustDir = process.argv[2] ?? join(root, "native");
-const allowPath = process.argv[3] ?? join(root, "scripts", "regex-safety-allow.json");
+const srcDirs = process.argv[2] ? [process.argv[2]] : [join(CLI_ROOT, "src"), join(CLI_ROOT, "scripts")];
+const rustDir = process.argv[2] ?? join(CLI_ROOT, "native");
+const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "regex-safety-allow.json"));
 const ESCAPE_HOME = join("extractors", "plugins", "shared", "path-utils.ts");
 // The `adjacent` rule reads the readers of router mounts and pairs, and the whole-text patterns rewritten in E-635 (go/huma,
 // Angular outputs, glob and computed imports, Solidity imports, C# reachability, Rust fn heads, Convex constants, Vue router
@@ -436,16 +436,15 @@ function checkRust(file, text, tokens, constants) {
   const found = patterns.flatMap((p) => (p.source === null ? [{ line: p.line, rule: "unread", pattern: p.written }] : shapes(p.line, p.source, p.flags, files)));
   for (const line of engines) found.push({ line, rule: "engine", pattern: "regress" });
   for (const e of escapes) if (!e.pattern || e.pattern.source === null || partialEscape(e.pattern.source, e.pattern.flags)) found.push({ line: e.line, rule: "escape", pattern: e.written });
-  return RUST_HOME.test(posixFrom(root, file)) ? found.filter((f) => f.rule !== "unread" && f.rule !== "engine") : found;
+  return RUST_HOME.test(posixFrom(CLI_ROOT, file)) ? found.filter((f) => f.rule !== "unread" && f.rule !== "engine") : found;
 }
 
-const allow = existsSync(allowPath) ? JSON.parse(readFileSync(allowPath, "utf8")) : {};
 const problems = [];
 let regexFiles = 0;
 const report = (file, found) => {
   regexFiles++;
-  const rel = posixFrom(srcDirs.length > 1 ? root : srcDirs[0], file);
-  for (const f of found) if (!allow[`${rel}:${f.rule}:${f.pattern}`]) problems.push({ rel, ...f });
+  const rel = posixFrom(srcDirs.length > 1 ? CLI_ROOT : srcDirs[0], file);
+  for (const f of found) if (!allow.allows(`${rel}:${f.rule}:${f.pattern}`)) problems.push({ rel, ...f });
 };
 for (const srcDir of srcDirs)
   for (const file of walk(srcDir)) {
@@ -455,7 +454,7 @@ for (const srcDir of srcDirs)
 const rust = [];
 for (const file of rustFiles(rustDir)) {
   const text = readFileSync(file, "utf8");
-  const tokens = withoutComments(await rustTokens(text));
+  const tokens = await rustTokens(text);
   rust.push({ file, text, tokens, path: posixFrom(rustDir, file) });
 }
 const constants = constantsOf(rust);
@@ -470,9 +469,12 @@ const ADVICE = {
   unread: "the pattern is not in the sources where it is compiled, so no rule sees it: write it there (a literal, a const, concat!, format!)",
   engine: "patterns run through js_regex! and dynamic of native/js-regex, which this check reads",
 };
-if (problems.length) {
+// The list speaks of the whole package: beside one folder it is not asked for what it holds too much.
+const unused = process.argv[2] && !process.argv[3] ? [] : allow.unused();
+if (problems.length + unused.length > 0) {
   for (const p of problems) console.error(`${p.rel}:${p.line}  ${p.rule}  ${p.pattern.length > 120 ? p.pattern.slice(0, 117) + "…" : p.pattern}\n    ${ADVICE[p.rule]}\n    allow key: ${JSON.stringify(`${p.rel}:${p.rule}:${p.pattern}`)}`);
-  console.error(`\nregex safety: ${problems.length} problem(s)`);
+  for (const [key] of unused) console.error(`allow-list entry nothing needs any more, remove it: ${JSON.stringify(key)}`);
+  console.error(`\nregex safety: ${problems.length + unused.length} problem(s)`);
   process.exit(1);
 }
 console.log(`regex safety: no unsafe shape (${regexFiles} files)`);

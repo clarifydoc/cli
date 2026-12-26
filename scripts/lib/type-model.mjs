@@ -28,24 +28,9 @@
  * through relative imports.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { posixFrom } from "./files.mjs";
-
-export const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-let loading;
-/** A parser of TypeScript sources, loaded once. */
-export function typescriptParser() {
-  return (loading ??= (async () => {
-    const { Language, Parser } = await import("web-tree-sitter");
-    await Parser.init();
-    const parser = new Parser();
-    parser.setLanguage(await Language.load(createRequire(import.meta.url).resolve("tree-sitter-typescript/tree-sitter-typescript.wasm")));
-    return parser;
-  })());
-}
+import { CLI_ROOT, posixFrom } from "./files.mjs";
+import { typescriptParser } from "./parsers.mjs";
 
 /** The named children that are no comment. */
 const kids = (node) => node?.namedChildren.filter((n) => n.type !== "comment") ?? [];

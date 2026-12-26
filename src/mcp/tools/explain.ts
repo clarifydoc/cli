@@ -8,7 +8,7 @@ import { noResults } from "../empty.js";
 import { bestNamed } from "../search-rank.js";
 import { findRoutes, routeAnchor } from "../../core/sequence.js";
 import { measuredLabel, measuredTestsFor, testsReaching } from "../../core/impact-diff.js";
-import { cutText } from "../../core/visible-text.js";
+import { cutText } from "../../core/cut-text.js";
 import { roleLine } from "../role.js";
 import { routeFactId } from "../../core/fact-ids.js";
 import { byOrdinal } from "../../core/ordinal.js";

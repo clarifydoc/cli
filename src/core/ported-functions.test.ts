@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // The scripts are plain JavaScript; a variable path keeps tsc out of them.
@@ -128,6 +129,12 @@ describe("scripts/ported-functions.mjs", () => {
     rmSync(path);
     expect([run("--file", path), run("--rust", join(root, "nowhere")), run("--rust")].map((r) => [r.status, r.stderr.startsWith("no such file or folder")])).toEqual([[2, true], [2, true], [2, true]]);
     expect(run("--hash")).toMatchObject({ status: 2, stderr: expect.stringContaining("--hash needs a file") });
+  });
+
+  it("stays quiet where another program loads it, whatever that one was started with", () => {
+    const load = `await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "../../scripts/ported-functions.mjs")).href)})`;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", load, "season-2026"], { encoding: "utf8" });
+    expect(run).toMatchObject({ status: 0, stdout: "", stderr: "" });
   });
 
   it("lists every analysis file no comment names", async () => {

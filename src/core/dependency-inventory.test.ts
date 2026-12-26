@@ -10,7 +10,7 @@ import {
   deriveFrameworksFromPackages,
   mergeFrameworkDetections,
 } from "./dependency-inventory.js";
-import { declaredPackageImports } from "./outside-packages.js";
+import { declaredPackageImports, packageNamesOf } from "./outside-packages.js";
 import type {
   ExternalPackage,
   FileAnalysis,
@@ -387,12 +387,13 @@ function pkg(eco: PackageEcosystem, name: string): ExternalPackage {
 
 describe("declaredPackageImports", () => {
   it("answers for a declared package and its subpaths, never for a local one or a project path", () => {
-    const declared = declaredPackageImports([
+    const packages = [
       pkg("npm", "track-parser"),
       pkg("npm", "@pitwall/timing"),
       { ...pkg("npm", "@league/kit"), local: "kit" },
       pkg("go", "gorm.io/gorm"),
-    ]);
+    ];
+    const declared = declaredPackageImports(packageNamesOf(packages, []).declared);
     expect(declared("track-parser", "typescript")).toBe(true);
     expect(declared("@pitwall/timing/laps", "javascript")).toBe(true);
     expect(declared("@league/kit", "typescript")).toBe(false);

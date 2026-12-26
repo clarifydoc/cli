@@ -13,7 +13,7 @@ import {
   DEFAULT_CONTROL_FLOW_FIELDS,
   DEFAULT_WILDCARD_LABELS,
 } from "../extractors/shared/control-flow-defaults.js";
-import { cutText } from "./visible-text.js";
+import { cutText } from "./cut-text.js";
 import { branchesAt, findBodyNode, makeEndRowMemo } from "./complexity-analyzer.js";
 
 /**

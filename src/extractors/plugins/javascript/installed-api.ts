@@ -10,7 +10,7 @@
 import { readFile, stat } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import type { InstalledPackageApi } from "../../../types/language-plugin.js";
-import { cutText, parseJson } from "../../../core/cut-text.js";
+import { parseJson, shortened } from "../../../core/cut-text.js";
 
 const NAME = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
 const MAX_FILES = 25;
@@ -108,7 +108,7 @@ function signatureAt(lines: string[], i: number): string {
   let text = lines[i]!.trim();
   for (let j = i + 1; j < Math.min(lines.length, i + 6) && !/[;{]\s*$/.test(text) && !/=>\s*\S/.test(text); j++) text += ` ${lines[j]!.trim()}`;
   text = text.replace(/\s*\{\s*$/, "").replace(/;\s*$/, "").replace(/\s+/g, " ");
-  return text.length > 200 ? `${cutText(text, 197)}…` : text;
+  return shortened(text, 200, 197);
 }
 
 const DECL = /^export\s+(?:declare\s+)?(?:default\s+)?(?:abstract\s+)?(async\s+function|function\*?|const|let|var|class|interface|type|enum|namespace|module)\s+([A-Za-z_$][\w$]*)/;

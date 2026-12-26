@@ -1,5 +1,16 @@
-import { readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** The root of this package. */
+export const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Whether the module at `url` is the script Node was started with, also when that was through a link. */
+export function isMain(url) {
+  // `node -e` has the first argument of its code there, which need not be a file.
+  const [, started] = process.argv;
+  return existsSync(started ?? "") && realpathSync(started) === fileURLToPath(url);
+}
 
 /** `file` as its path from `root`, with `/` between the folders on every system. */
 export const posixFrom = (root, file) => relative(root, file).split(sep).join("/");

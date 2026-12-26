@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempTree } from "./files-testkit.js";
 
 interface Crate {
   /** The files beside its manifest. */
@@ -26,15 +26,11 @@ const { licenceProblems, writeLicences } = (await import(/* @vite-ignore */ scri
 
 /** A folder with the sources of `crates` and the texts that are kept of them, and what `cargo metadata` would say. */
 function setUp(crates: Record<string, Crate>, kept: Record<string, string> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "licences-"));
-  const put = (path: string, text: string) => {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  };
-  mkdirSync(join(dir, "kept"));
-  for (const [name, text] of Object.entries(kept)) put(`kept/${name}`, text);
-  put("modules/web-tree-sitter/LICENSE", "text of the npm package");
-  for (const [name, { files = {} }] of Object.entries(crates)) for (const [file, text] of Object.entries({ "Cargo.toml": "", ...files })) put(`sources/${name}/${file}`, text);
+  const files: Record<string, string> = { "modules/web-tree-sitter/LICENSE": "text of the npm package" };
+  for (const [name, text] of Object.entries(kept)) files[`kept/${name}`] = text;
+  for (const [name, crate] of Object.entries(crates)) for (const [file, text] of Object.entries({ "Cargo.toml": "", ...crate.files })) files[`sources/${name}/${file}`] = text;
+  const dir = tempTree("licences-", files);
+  mkdirSync(join(dir, "kept"), { recursive: true });
   const metadata = {
     packages: Object.entries(crates).map(([id, { macro, own, name = id, version = "1.0.0", local }]) => ({ id, name, version, manifest_path: join(dir, "sources", id, "Cargo.toml"), source: own || local ? null : "registry", targets: [{ kind: [macro ? "proc-macro" : "lib"] }] })),
     resolve: { nodes: Object.entries(crates).map(([id, { needs = {} }]) => ({ id, deps: Object.entries(needs).map(([pkg, kind]) => ({ pkg, dep_kinds: [{ kind }] })) })) },

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { cutText, meantName, visibleJson, visibleJsonText, visibleName, visibleNames, visibleText, visibleXmlText } from "./visible-text.js";
+import { cutText } from "./cut-text.js";
+import { meantName, visibleJson, visibleJsonText, visibleName, visibleNames, visibleText, visibleXmlText } from "./visible-text.js";
 
 const cp = (...codes: number[]): string => String.fromCodePoint(...codes);
 /** `text` in the invisible Unicode tag characters. */

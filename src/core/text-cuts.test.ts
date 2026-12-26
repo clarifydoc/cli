@@ -1,26 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempTree } from "./files-testkit.js";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "check-text-cuts.mjs");
 
 /** Runs the check over files, one per source, with an optional allow-list; its exit status and the rule per reported file. */
 function check(sources: Record<string, string>, allow: Record<string, string> = {}): { status: number | null; report: string; found: string[] } {
-  const dir = mkdtempSync(join(tmpdir(), "text-cuts-"));
-  try {
-    for (const [name, source] of Object.entries(sources)) {
-      mkdirSync(dirname(join(dir, name)), { recursive: true });
-      writeFileSync(join(dir, name), source);
-    }
-    writeFileSync(join(dir, "allow.json"), JSON.stringify(allow));
-    const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
-    return { status: run.status, report: run.stderr, found: [...run.stderr.matchAll(/^(\S+\.ts):(\d+) {2}(cut|json) {2}/gm)].map((m) => `${m[1]}:${m[2]} ${m[3]}`) };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const dir = tempTree("text-cuts-", { ...sources, "allow.json": JSON.stringify(allow) });
+  const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
+  return { status: run.status, report: run.stderr, found: [...run.stderr.matchAll(/^(\S+\.ts):(\d+) {2}(cut|json) {2}/gm)].map((m) => `${m[1]}:${m[2]} ${m[3]}`) };
 }
 
 /** One file per line of code. */
@@ -93,5 +83,14 @@ describe("check-text-cuts", () => {
     const allow = { "league/club.ts:cut:text.slice(0, 4096)": "only looked at" };
     expect(check({ "league/club.ts": source + source }, allow).status).toBe(0);
     expect(check({ "league/match.ts": source }, allow).found).toEqual(["league/match.ts:1 cut"]);
+  });
+
+  it("fails on an entry without a reason, and on one nothing needs", () => {
+    const key = "club.ts:cut:name.slice(0, 80)";
+    const source = { "club.ts": "export const short = (name: string) => name.slice(0, 80);" };
+    expect(check(source, { [key]: "" })).toMatchObject({ status: 1, found: ["club.ts:1 cut"] });
+    const run = check({ "club.ts": "export const name = 1;" }, { [key]: "only looked at" });
+    expect(run.status).toBe(1);
+    expect(run.report).toContain(`nothing needs any more, remove it: ${JSON.stringify(key)}`);
   });
 });

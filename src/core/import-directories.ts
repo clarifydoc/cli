@@ -1,6 +1,6 @@
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 import type { PackageRoot } from "../types/language-plugin.js";
-import { factsFor, manifestFor } from "./plugin-facts.js";
+import { manifestFor, packageEcosystemsOf } from "./plugin-facts.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 
 /** Resolves a package import to a directory; `exact` says whether the language's own package rule decided it. */
@@ -33,6 +33,11 @@ export function packageRootsOf(subProjects: readonly SubProject[]): Map<string, 
     for (const pkg of p.packages ?? []) add(pkg.ecosystem, pkg.name, pkg.root ?? root);
   }
   return out;
+}
+
+/** Those of them that `language` can import: the packages of its ecosystems, in their order. */
+export function packagesOfLanguage(language: Language, roots: ReadonlyMap<string, readonly PackageRoot[]>): PackageRoot[] {
+  return packageEcosystemsOf(language).flatMap((ecosystem) => roots.get(ecosystem) ?? []);
 }
 
 /** `packageRoot` of an import resolver's context: the ONE root a package name has in an ecosystem. */
@@ -115,7 +120,7 @@ export function buildImportDirectoryResolver(
   const lastFirst = new Map<Language, PackageRoot[]>();
   const packagesOf = (language: Language): PackageRoot[] => {
     let packages = packagesFor.get(language);
-    if (!packages) packagesFor.set(language, (packages = (factsFor(language)?.packageEcosystems ?? []).flatMap((e) => roots.get(e) ?? [])));
+    if (!packages) packagesFor.set(language, (packages = packagesOfLanguage(language, roots)));
     return packages;
   };
   const exact = (source: string, fromFile: string): string | null | undefined => {

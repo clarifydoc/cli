@@ -6,7 +6,8 @@
  * Text the writer authors itself (headings, counts) is not passed through.
  */
 
-import { cutText, visibleText } from "./visible-text.js";
+import { shortened } from "./cut-text.js";
+import { visibleText } from "./visible-text.js";
 
 /** A longer string is cut (with an ellipsis) so one label cannot fill a comment. */
 const MAX_LEN = 500;
@@ -16,8 +17,7 @@ const ZWJ = "\u200d";
 
 /** One line, capped, hidden characters shown: a newline would end a table row or open a block. */
 function oneLine(s: string): string {
-  const flat = visibleText(String(s).replace(/[\r\n\u2028\u2029]+/g, " "));
-  return flat.length > MAX_LEN ? `${cutText(flat, MAX_LEN)}…` : flat;
+  return shortened(visibleText(String(s).replace(/[\r\n\u2028\u2029]+/g, " ")), MAX_LEN);
 }
 
 /**

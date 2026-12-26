@@ -7,7 +7,7 @@ import { entryFileOf, type RepoFiles } from "./dockerfiles.js";
 import { parseSimpleYaml, projectOfContext, type YamlMap, type YamlValue } from "./deployment.js";
 import type { CiDeploy, SubProject } from "../types/analysis.js";
 import { readTextFile } from "./read-text-file.js";
-import { cutText } from "./cut-text.js";
+import { shortened } from "./cut-text.js";
 
 /**
  * What a repository's CI deploys, and when: the deploy steps of its
@@ -136,7 +136,7 @@ function remoteDeploys(step: Step): Array<{ kind: Kind; path?: string; via: stri
     if (!m) continue;
     const file = m[1] && !m[1].includes("$") ? m[1] : undefined;
     const via = `${step.uses.replace(/@.*$/, "")}: ${part.trim()}`;
-    return [{ kind: "docker", ...(file ? { path: dir ? posix.join(dir, posix.dirname(file)) : posix.dirname(file) } : dir ? { path: dir } : {}), via: via.length > 100 ? `${cutText(via, 97)}…` : via }];
+    return [{ kind: "docker", ...(file ? { path: dir ? posix.join(dir, posix.dirname(file)) : posix.dirname(file) } : dir ? { path: dir } : {}), via: shortened(via, 100, 97) }];
   }
   return [];
 }
@@ -157,7 +157,7 @@ function deploysOf(step: Step): Array<{ kind: Kind; path?: string; via: string }
     for (const c of COMMANDS) {
       const m = c.re.exec(l);
       if (!m) continue;
-      out.push({ kind: c.kind, path: c.path?.(m, l) ?? step.workdir, via: l.length > 100 ? `${cutText(l, 97)}…` : l });
+      out.push({ kind: c.kind, path: c.path?.(m, l) ?? step.workdir, via: shortened(l, 100, 97) });
       break;
     }
   }

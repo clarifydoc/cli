@@ -135,6 +135,7 @@ export function serializeFileAnalysis(analysis: FileAnalysis, options: OutputOpt
   return options.pretty ? JSON.stringify(analysis, null, 2) : JSON.stringify(analysis);
 }
 
+import { insideCharacter } from "./cut-text.js";
 import { atomicWrite, atomicWriteSync } from "./atomic-write.js";
 
 /** A name `atomicWrite` produced: `<output name>.<pid>-<thread>.partial` (older ones have no thread), the output being a `.json` or `.html` file. */
@@ -278,10 +279,7 @@ export async function writeTextFile(outPath: string, text: string): Promise<void
     try {
       for (let start = 0; start < text.length; ) {
         let end = Math.min(start + TEXT_WRITE_CHUNK, text.length);
-        if (end < text.length) {
-          const last = text.charCodeAt(end - 1);
-          if (last >= 0xd800 && last < 0xdc00) end--;
-        }
+        if (insideCharacter(text, end)) end--;
         await handle.write(text.slice(start, end));
         start = end;
       }

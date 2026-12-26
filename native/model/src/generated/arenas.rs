@@ -290,4 +290,7 @@ crate::arenas! { [S: HasModel] S; ModelArenas {
     usage_site_through: UsageSiteThrough,
     usage_site: UsageSite,
     symbol_link: SymbolLink,
+    handed_need_owner: HandedNeedOwner,
+    entry_str_handed_need_sites: Entry<Str, HandedNeedSites>,
+    handed_need: HandedNeed,
 } }

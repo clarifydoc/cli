@@ -10,13 +10,10 @@
  * A text is `<crate>.<file>`, `/` in the file's path written as `__`; two versions of one crate are `<crate>-<version>`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { posixFrom } from "./lib/files.mjs";
+import { CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
 import { TARGET, cargoPath } from "./native-readers.mjs";
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The crates that come without the text of their licence, and the npm package of the same authors that has it. */
 const ELSEWHERE = { "tree-sitter": "web-tree-sitter", "tree-sitter-rust": "tree-sitter-rust" };
@@ -39,7 +36,7 @@ function licenceTexts(metadata, modules) {
   return linked.flatMap(({ name, version, manifest_path }) => {
     const crate = linked.filter((p) => p.name === name).length > 1 ? `${name}-${version}` : name;
     const folder = dirname(manifest_path);
-    const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => posixFrom(folder, join(e.parentPath, e.name))).filter((file) => LICENCE.test(file)).sort();
+    const files = filesEndingWith(folder, "").map((file) => posixFrom(folder, file)).filter((file) => LICENCE.test(file)).sort();
     const own = files.map((file) => ({ crate, name: `${crate}.${file.replaceAll("/", "__")}`, from: join(folder, file) }));
     if (files.some((file) => !file.includes("/"))) return own;
     return [...own, { crate, name: `${crate}.LICENSE`, from: ELSEWHERE[name] ? join(modules, ELSEWHERE[name], "LICENSE") : null }];
@@ -67,14 +64,14 @@ export function writeLicences(metadata, folder, modules) {
   for (const name of readdirSync(folder)) if (!texts.some((t) => t.name === name)) rmSync(join(folder, name));
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = ["metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET];
-  const run = spawnSync("cargo", args, { cwd: join(ROOT, "native"), env: { ...process.env, PATH: cargoPath() }, encoding: "utf8", maxBuffer: 1 << 28 });
+  const run = spawnSync("cargo", args, { cwd: join(CLI_ROOT, "native"), env: { ...process.env, PATH: cargoPath() }, encoding: "utf8", maxBuffer: 1 << 28 });
   if (run.status !== 0) {
     console.error(`cargo ${args.join(" ")}\n${run.error?.message ?? run.stderr}`);
     process.exit(2);
   }
-  const given = [JSON.parse(run.stdout), join(ROOT, "native", "licences"), join(ROOT, "node_modules")];
+  const given = [JSON.parse(run.stdout), join(CLI_ROOT, "native", "licences"), join(CLI_ROOT, "node_modules")];
   if (process.argv.includes("--write")) writeLicences(...given);
   const problems = licenceProblems(...given);
   for (const problem of problems) console.error(`native/licences: ${problem}`);

@@ -3,7 +3,7 @@ import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta, S
 
 /**
  * The plugin members the linker reads as plain data: booleans, strings, lists, sets, regular expressions and small
- * objects of them. `src/core/plugin-facts.ts` builds one record per language from these lists and is the linker's only
+ * objects of them. `src/core/plugin-facts.ts` builds two records per language from these lists and is the linker's only
  * way to them, so a member missing here does not compile there. A function of a plugin is no fact and has no row.
  */
 
@@ -79,7 +79,7 @@ export type CallFacts = Pick<CallExtractionHooks, (typeof CALL_FACTS)[number]> &
 };
 
 /** What `loadedFactsFor` answers. */
-export type LoadedFacts = ManifestFacts & Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & { calls?: CallFacts };
+export type LoadedFacts = Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & { calls?: CallFacts };
 
 /** What is left of a plugin's member for its functions: a function whole, an object without its data, nothing of a value. */
 type HookOf<V> = V extends (...args: never[]) => unknown
@@ -145,5 +145,5 @@ export interface PluginFactsTable {
   /** Per registered language, what its manifest states. */
   manifests: Record<string, Plain<ManifestFacts>>;
   /** Per language of the run, what only its loaded plugin has. */
-  loaded: Record<string, Plain<Omit<LoadedFacts, keyof ManifestFacts>>>;
+  loaded: Record<string, Plain<LoadedFacts>>;
 }

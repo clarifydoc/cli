@@ -22,6 +22,7 @@ export const CRATES = [
         roots: [
           { file: "src/types/analysis.ts", type: "SubProject" },
           { file: "src/types/analysis.ts", type: "SymbolLink" },
+          { file: "src/types/analysis.ts", type: "HandedNeed" },
         ],
       },
     ],
@@ -95,7 +96,7 @@ export const NUMBERS = {
 /** The texts that are paths of files. The others may be one, but a run holds none that must be. */
 export const FILES = {
   /** Always an analyzed file. */
-  FileId: ["FileAnalysis.filePath", "TypeReference.sourceFile"],
+  FileId: ["FileAnalysis.filePath", "TypeReference.sourceFile", "HandedNeed.owner.file"],
   /** An analyzed file, or another path. */
   FileRef: [
     // A language server answers for every file of the project, analyzed or not (`node_modules/scoreboard/index.d.ts`).
@@ -117,12 +118,12 @@ export const FILES = {
 /** The fields whose value is data no type describes. It is kept as JSON. */
 export const OPAQUE = ["RouteFact.data"];
 
-/** The fields that are never in JSON: the Rust type of one a run needs, `null` for one only TypeScript has. */
+/** The fields that are never in JSON. */
 export const MEMORY = {
-  "SymbolLink.handed": "NeedId",
-  "CallInfo.headIsSubject": null,
-  "TypeReference.resolvedTargetFile": null,
-  "DataSourceInfo.getterReads": null,
+  /** The Rust record holds it too: a run sets it. */
+  rust: ["SymbolLink.handed"],
+  /** Only the TypeScript side of a run has it. */
+  typescript: ["CallInfo.headIsSubject", "TypeReference.resolvedTargetFile", "DataSourceInfo.getterReads"],
 };
 
 /**

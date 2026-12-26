@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempTree } from "../../../core/files-testkit.js";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "scripts", "check-plugin-helpers.mjs");
 
@@ -14,14 +14,7 @@ function lastSegment(path: string, separator: string): string {
 }
 `;
 
-function plugins(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "plugin-helpers-"));
-  for (const [file, text] of Object.entries(files)) {
-    mkdirSync(join(dir, file, ".."), { recursive: true });
-    writeFileSync(join(dir, file), text);
-  }
-  return dir;
-}
+const plugins = (files: Record<string, string>): string => tempTree("plugin-helpers-", files);
 
 describe("check-plugin-helpers", () => {
   // It reads every plugin folder: seconds on a loaded machine.
@@ -37,14 +30,23 @@ describe("check-plugin-helpers", () => {
     expect(run.stderr).toContain("player/index.ts  tail");
   });
 
-  it("accepts the body when the allow-list names it, and ignores two copies in one folder", () => {
+  it("accepts the body when the allow-list gives a reason for it, and ignores two copies in one folder", () => {
     const dir = plugins({ "club/index.ts": HELPER, "player/index.ts": HELPER });
     const first = spawnSync("node", [script, dir, join(dir, "none.json")], { encoding: "utf8" });
     const hash = /^ {2}([0-9a-f]{12})$/m.exec(first.stderr)![1]!;
     writeFileSync(join(dir, "allow.json"), JSON.stringify({ [hash]: "left on purpose" }));
     expect(spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" }).status).toBe(0);
+    writeFileSync(join(dir, "allow.json"), JSON.stringify({ [hash]: "" }));
+    expect(spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" }).status).toBe(1);
     const same = plugins({ "club/a.ts": HELPER, "club/b.ts": HELPER });
     expect(spawnSync("node", [script, same, join(same, "none.json")], { encoding: "utf8" }).status).toBe(0);
+  });
+
+  it("names an entry that matches no duplicate any more, with its reason", () => {
+    const dir = plugins({ "club/index.ts": HELPER, "allow.json": JSON.stringify({ "0123456789ab": "left on purpose" }) });
+    const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain("0123456789ab matches no duplicate any more (left on purpose)");
   });
 
   const wrapper = (name: string) => `export function ${name}(text: string): string[] {\n  return splitTopLevel(text, { escapes: "'", dropBlank: true, trim: true, quotes: "'" });\n}\n`;

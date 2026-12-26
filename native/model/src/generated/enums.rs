@@ -552,6 +552,10 @@ crate::literals! {
         Text = Text("text"),
         Lsp = Text("lsp"),
     }
+    HandedNeedSitesText {
+        Hands = Text("hands"),
+        Other = Text("other"),
+    }
 }
 
 crate::open_literals! {

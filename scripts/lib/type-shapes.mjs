@@ -10,8 +10,6 @@
  */
 import { readTypes } from "./type-model.mjs";
 
-export { CLI_ROOT, typescriptParser } from "./type-model.mjs";
-
 const VALUE = { kind: "value" };
 
 /** The alternatives of a type as one shape: plain values say nothing beside an object or a list. */

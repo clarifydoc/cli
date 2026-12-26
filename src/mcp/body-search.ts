@@ -21,7 +21,7 @@
  * `signature=` reads parameters and return types from the per-file JSON of the candidates only.
  */
 
-import { cutText } from "../core/visible-text.js";
+import { cutText } from "../core/cut-text.js";
 import { splitTokens } from "./search-rank.js";
 
 export interface BodyDoc {

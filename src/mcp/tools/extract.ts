@@ -12,7 +12,7 @@
  */
 import { symbolAnswersTo } from "../../core/owner-paths.js";
 import { ownerIndex } from "../../core/owner-paths.js";
-import { cutText } from "../../core/visible-text.js";
+import { cutText, shortened } from "../../core/cut-text.js";
 import type { McpTool } from "../protocol.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, PropertyInfo, SymbolLink } from "../../types/analysis.js";
 import { symbolKey } from "../store.js";
@@ -395,6 +395,5 @@ function declarationText(lines: string[], line: number): string | null {
     }
   }
   if (cut >= 0) text = text.slice(0, cut);
-  text = text.replace(/\s+/g, " ").trim();
-  return text.length > MAX_SIGNATURE_CHARS ? `${cutText(text, MAX_SIGNATURE_CHARS)}…` : text;
+  return shortened(text.replace(/\s+/g, " ").trim(), MAX_SIGNATURE_CHARS);
 }

@@ -18,18 +18,17 @@
 //
 //   node scripts/check-plugin-helpers.mjs [plugins folder] [allow-list] [native folder]
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { posixFrom } from "./lib/files.mjs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { allowList } from "./lib/allow-list.mjs";
+import { CLI_ROOT, posixFrom } from "./lib/files.mjs";
 import { languageOf, nativeLanguages } from "./lib/native-crates.mjs";
-import { ahead, isTestFile, rustFiles, rustTokens, withoutComments } from "./lib/rust-source.mjs";
+import { ahead, isTestFile, rustFiles, rustTokens } from "./lib/rust-source.mjs";
 
 const MIN_BODY = Number(process.env.MIN_BODY ?? 80);
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const pluginsDir = process.argv[2] ?? join(root, "src", "extractors", "plugins");
-const allowPath = process.argv[3] ?? join(root, "scripts", "plugin-helpers-allow.json");
-const nativeDir = process.argv[4] ?? (process.argv[2] ? null : join(root, "native"));
+const pluginsDir = process.argv[2] ?? join(CLI_ROOT, "src", "extractors", "plugins");
+const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "plugin-helpers-allow.json"));
+const nativeDir = process.argv[4] ?? (process.argv[2] ? null : join(CLI_ROOT, "native"));
 
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -87,7 +86,7 @@ const normalizeRust = (tokens) => tokens.filter((t, i) => t.kind !== "lifetime" 
 async function rustHelpers(file, languages) {
   const at = posixFrom(nativeDir, file);
   const language = languageOf(at, languages);
-  const tokens = withoutComments(await rustTokens(readFileSync(file, "utf8")));
+  const tokens = await rustTokens(readFileSync(file, "utf8"));
   return tokens.flatMap((token, i) => {
     if (token.text !== "fn" || token.inTest || tokens[i + 1]?.kind !== "word") return [];
     const open = ahead(tokens, i + 2, /^[;{]$/);
@@ -116,16 +115,12 @@ function findDuplicates(helpers) {
   return [...byHash].filter(([, v]) => new Set(v.map((x) => x.folder)).size > 1 && v.some((x) => !x.core));
 }
 
-const allow = existsSync(allowPath) ? JSON.parse(readFileSync(allowPath, "utf8")) : {};
 const files = [...walk(pluginsDir)].map((path) => ({ path, text: readFileSync(path, "utf8") }));
 const native = nativeDir ? rustFiles(nativeDir).filter((file) => !isTestFile(posixFrom(nativeDir, file))) : [];
 const languages = nativeDir ? nativeLanguages(nativeDir) : new Map();
 const rust = await Promise.all(native.map((file) => rustHelpers(file, languages)));
-const duplicates = findDuplicates([...files.flatMap(helpersOf), ...rust.flat()]);
-const found = duplicates.filter(([hash]) => !(hash in allow));
-for (const hash of Object.keys(allow)) {
-  if (!duplicates.some(([h]) => h === hash)) console.warn(`plugin helpers: allow-list entry ${hash} matches no duplicate any more (${allow[hash]}); remove or update it`);
-}
+const found = findDuplicates([...files.flatMap(helpersOf), ...rust.flat()]).filter(([hash]) => !allow.allows(hash));
+for (const [hash, reason] of allow.unused()) console.warn(`plugin helpers: allow-list entry ${hash} matches no duplicate any more (${reason}); remove or update it`);
 if (found.length) {
   console.error("Identical helper bodies declared in more than one plugin folder:");
   for (const [hash, where] of found) {

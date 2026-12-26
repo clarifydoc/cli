@@ -4,11 +4,10 @@
 //   node scripts/generate-model.mjs --check    exit 1 when they are not what the types give
 //
 // Needs no Rust. The files are calls of the macros of native/model/src/macros.rs, which hold what the code does.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { CLI_ROOT, isMain } from "./lib/files.mjs";
 import { modelFiles } from "./lib/model-rust.mjs";
-import { CLI_ROOT } from "./lib/type-model.mjs";
 
 /** The generated files that are not what the types give, each with its text; `undefined` for one they no longer give. */
 export async function staleModelFiles() {
@@ -22,7 +21,7 @@ export async function staleModelFiles() {
   return new Map([...all].filter((path) => files.get(path) !== there.get(path)).map((path) => [path, files.get(path)]));
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const stale = await staleModelFiles();
   if (process.argv.includes("--check")) {
     if (stale.size > 0) {

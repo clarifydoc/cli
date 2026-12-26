@@ -12,15 +12,17 @@
 // list, a digest or a date, and a piece that is only looked at. It does not see a cut whose limit has another name, a start
 // alone (`text.slice(at - 40)`), a single unit read as a character, or a length in bytes.
 // A list or a look it cannot tell goes in scripts/text-cuts-allow.json as { "<path from the cli root>:<rule>:<call>": "reason" }.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { filesEndingWith, posixFrom } from "./lib/files.mjs";
-import { typescriptParser } from "./lib/type-shapes.mjs";
+// An entry nothing needs any more fails too: it would excuse the next cut written the same way in that file.
+//
+//   node scripts/check-text-cuts.mjs [folder] [allow-list]
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { allowList } from "./lib/allow-list.mjs";
+import { CLI_ROOT, filesEndingWith, posixFrom } from "./lib/files.mjs";
+import { typescriptParser } from "./lib/parsers.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const srcDir = process.argv[2] ?? join(root, "src");
-const allowPath = process.argv[3] ?? join(root, "scripts", "text-cuts-allow.json");
+const srcDir = process.argv[2] ?? join(CLI_ROOT, "src");
+const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "text-cuts-allow.json"));
 /** The helpers themselves: the one file that cuts and parses by hand. */
 const HOME = "core/cut-text.ts";
 
@@ -97,7 +99,6 @@ function ruleOf(node, lists) {
     const called = node.parent?.type === "call_expression" && node.parent.childForFieldName("function")?.id === node.id;
     return node.text === "JSON.parse" && !called ? "json" : null;
   }
-  if (node.type !== "call_expression") return null;
   if (node.childForFieldName("function")?.text === "JSON.parse") return "json";
   const name = methodOf(node);
   const args = node.childForFieldName("arguments")?.namedChildren ?? [];
@@ -110,22 +111,17 @@ function check(text) {
   const found = [];
   const tree = parser.parse(text);
   let lists;
-  const stack = [tree.rootNode];
-  while (stack.length) {
-    const node = stack.pop();
+  for (const node of tree.rootNode.descendantsOfType(["call_expression", "member_expression"])) {
     const rule = ruleOf(node, () => (lists ??= listNames(tree)));
-    if (rule) {
-      const call = node.text.replace(/\s+/g, " ");
-      found.push({ line: node.startPosition.row + 1, rule, call: call.length > 100 ? `…${call.slice(-99)}` : call });
-    }
-    for (let k = node.namedChildCount - 1; k >= 0; k--) stack.push(node.namedChild(k));
+    if (!rule) continue;
+    const call = node.text.replace(/\s+/g, " ");
+    found.push({ line: node.startPosition.row + 1, rule, call: call.length > 100 ? `…${call.slice(-99)}` : call });
   }
   tree.delete();
   return found;
 }
 
-const allow = existsSync(allowPath) ? JSON.parse(readFileSync(allowPath, "utf8")) : {};
-const base = process.argv[2] ?? root;
+const base = process.argv[2] ?? CLI_ROOT;
 const problems = [];
 let files = 0;
 for (const file of filesEndingWith(srcDir, ".ts").sort()) {
@@ -134,15 +130,18 @@ for (const file of filesEndingWith(srcDir, ".ts").sort()) {
   const text = readFileSync(file, "utf8");
   if (!/\.(?:slice|substring|substr|json)\(|JSON\.parse/.test(text)) continue;
   files++;
-  for (const f of check(text)) if (!allow[`${rel}:${f.rule}:${f.call}`]) problems.push({ rel, ...f });
+  for (const f of check(text)) if (!allow.allows(`${rel}:${f.rule}:${f.call}`)) problems.push({ rel, ...f });
 }
 const ADVICE = {
   cut: "the end can fall inside a character: use cutText (src/core/cut-text.ts), or wholeText around a cut at a fixed column",
   json: "an escape in the text can spell half a character: use parseJson (src/core/cut-text.ts) unless this engine wrote the text",
 };
-if (problems.length) {
+// The list speaks of the whole of src/: beside another folder it is not asked for what it holds too much.
+const unused = process.argv[2] && !process.argv[3] ? [] : allow.unused();
+if (problems.length + unused.length > 0) {
   for (const p of problems) console.error(`${p.rel}:${p.line}  ${p.rule}  ${p.call}\n    ${ADVICE[p.rule]}\n    allow key: ${JSON.stringify(`${p.rel}:${p.rule}:${p.call}`)}`);
-  console.error(`\ntext cuts: ${problems.length} problem(s)`);
+  for (const [key] of unused) console.error(`allow-list entry nothing needs any more, remove it: ${JSON.stringify(key)}`);
+  console.error(`\ntext cuts: ${problems.length + unused.length} problem(s)`);
   process.exit(1);
 }
 console.log(`text cuts: no half character (${files} files)`);

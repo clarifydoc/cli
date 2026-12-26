@@ -1,5 +1,5 @@
-//! The facts of a run in Rust: what each file holds, the sub-projects and the symbol links, one record for each type of
-//! `src/types/analysis.ts` that they reach.
+//! The facts of a run in Rust: what each file holds, the sub-projects, the symbol links and what they need handed
+//! over, one record for each type of `src/types/analysis.ts` that they reach.
 //!
 //! The types stay the source of truth. `scripts/generate-model.mjs` writes `src/generated/` from them and from
 //! `scripts/lib/model-layout.mjs`, which says what a type cannot: which numbers have a fraction, which texts are paths,
@@ -31,7 +31,6 @@ mod files;
 mod js;
 mod keys;
 mod macros;
-mod needs;
 mod ordered;
 mod rare;
 mod read;
@@ -52,7 +51,6 @@ pub use files::{FileId, FileRef, Files};
 pub use generated::{arenas::*, enums::*, file::*, project::*};
 pub use js::{array_index, compare, spelled, trim};
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
-pub use needs::{Handed, HandedNeed, NeedId, Needs, Site};
 pub use ordered::Ordered;
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
@@ -68,7 +66,6 @@ pub use write::Writer;
 pub struct Model {
     pub strings: Strings,
     pub files: Files,
-    pub needs: Needs,
     #[doc(hidden)]
     pub rare: RareFields,
     arenas: ModelArenas,

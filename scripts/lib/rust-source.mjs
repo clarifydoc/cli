@@ -4,20 +4,8 @@
  * its tokens; so a file is read as the list of its tokens, with the place of each bracket's partner.
  */
 import { existsSync, readdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
-
-let loading;
-/** A parser of Rust sources, loaded once. */
-function rustParser() {
-  return (loading ??= (async () => {
-    const { Language, Parser } = await import("web-tree-sitter");
-    await Parser.init();
-    const parser = new Parser();
-    parser.setLanguage(await Language.load(createRequire(import.meta.url).resolve("tree-sitter-rust/tree-sitter-rust.wasm")));
-    return parser;
-  })());
-}
+import { rustParser } from "./parsers.mjs";
 
 /** The Rust files under `folder`, without what a build left there. */
 export function rustFiles(folder) {
@@ -35,7 +23,7 @@ export const isTestFile = (path) => /(?:^|\/)(?:(?:tests|benches|examples)\/.*|t
 
 const ATOMS = {
   string_literal: "string", raw_string_literal: "string", char_literal: "char", lifetime: "lifetime",
-  line_comment: "comment", block_comment: "comment", integer_literal: "number", float_literal: "number",
+  integer_literal: "number", float_literal: "number",
 };
 const OPEN = { "(": ")", "[": "]", "{": "}" };
 
@@ -67,15 +55,16 @@ function onlyInTests(part) {
 }
 
 /**
- * The tokens of a Rust text, comments among them: `{ kind, text, line, start, end }` with kind `word` (names and
- * keywords), `string`, `char`, `number`, `lifetime`, `comment` or `mark`; a string has its `value` and a bracket has
- * `mate`, the index of its partner. `inTest` says that the token is compiled for tests only.
+ * The tokens of a Rust text without its comments: `{ kind, text, line, start, end }` with kind `word` (names and
+ * keywords), `string`, `char`, `number`, `lifetime` or `mark`; a string has its `value` and a bracket has `mate`, the
+ * index of its partner. `inTest` says that the token is compiled for tests only.
  */
 export async function rustTokens(text) {
   const tree = (await rustParser()).parse(text);
   const tokens = [];
   const tests = [];
   const visit = (node) => {
+    if (node.type === "line_comment" || node.type === "block_comment") return;
     const kind = ATOMS[node.type];
     if (kind || node.childCount === 0) {
       const own = text.slice(node.startIndex, node.endIndex);
@@ -94,7 +83,7 @@ export async function rustTokens(text) {
     const from = tokens.length;
     for (const child of node.children) visit(child);
     if (node.type !== "attribute_item" && node.type !== "inner_attribute_item") return;
-    const [name, ...rest] = tokens.slice(from).filter((t) => t.kind !== "comment" && !/^[#![\]]$/.test(t.text));
+    const [name, ...rest] = tokens.slice(from).filter((t) => !/^[#![\]]$/.test(t.text));
     if (!(name?.text === "cfg" ? onlyInTests(rest.slice(1, -1)) : name?.text === "test")) return;
     if (node.type === "inner_attribute_item") {
       tests.push([node.parent.startIndex, node.parent.endIndex]);
@@ -117,13 +106,6 @@ export async function rustTokens(text) {
     }
   });
   return tokens;
-}
-
-/** The tokens without the comments, their brackets' partners counted anew. */
-export function withoutComments(tokens) {
-  const place = new Map();
-  const kept = tokens.filter((t, i) => t.kind !== "comment" && place.set(i, place.size));
-  return kept.map((t) => (t.mate === undefined ? t : { ...t, mate: place.get(t.mate) }));
 }
 
 /** The index, from `from` on, of the first token that `marks` matches outside the brackets opened since, or of the bracket that closes around it; `to` when none comes before. */

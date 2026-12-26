@@ -17,11 +17,12 @@
 //   node scripts/check-linker-plugin-reads.mjs [root] [allow-list]
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { posixFrom } from "./lib/files.mjs";
-import { CLI_ROOT, typescriptParser } from "./lib/type-shapes.mjs";
+import { allowList } from "./lib/allow-list.mjs";
+import { CLI_ROOT, posixFrom } from "./lib/files.mjs";
+import { typescriptParser } from "./lib/parsers.mjs";
 
 const root = process.argv[2] ?? CLI_ROOT;
-const allow = JSON.parse(readFileSync(process.argv[3] ?? join(CLI_ROOT, "scripts", "linker-plugin-reads-allow.json"), "utf8"));
+const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "linker-plugin-reads-allow.json"));
 const START = "src/core/symbol-linker.ts";
 const REGISTRY = "src/extractors/registry.ts";
 const TABLE = "src/core/plugin-facts.ts";
@@ -63,7 +64,7 @@ const needed = new Set();
 const need = (rule, file, line, name, advice) => {
   const key = `${file}:${name}`;
   needed.add(key);
-  if (!allow[key]) problems.push(`${file}:${line}  ${rule}  \`${name}\`\n    ${advice}; allow key: ${JSON.stringify(key)}`);
+  if (!allow.allows(key)) problems.push(`${file}:${line}  ${rule}  \`${name}\`\n    ${advice}; allow key: ${JSON.stringify(key)}`);
 };
 for (const file of seen) {
   for (const { file: target, names, types, line } of importsOf(file)) {
@@ -72,7 +73,7 @@ for (const file of seen) {
     if (target === PLUGIN_TYPES) for (const name of types) if (name === "*" || pluginTypes.has(name)) need("type", file, line, name, `a plugin is typed by its functions alone (\`ManifestHooks\`, \`PluginHooks\`, \`CallHooks\` of ${LISTS})`);
   }
 }
-for (const key of Object.keys(allow)) if (!needed.has(key)) problems.push(`${key}  allow-list entry nothing needs any more: remove it`);
+for (const [key] of allow.unused()) problems.push(`${key}  allow-list entry nothing needs any more: remove it`);
 
 if (problems.length) {
   for (const p of problems) console.error(p);

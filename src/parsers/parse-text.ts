@@ -1,4 +1,5 @@
 import type { Parser, Tree } from "web-tree-sitter";
+import { insideCharacter } from "../core/cut-text.js";
 
 /**
  * The most UTF-16 units web-tree-sitter takes of a string its input callback returns: its buffer holds 10 KB, the last
@@ -13,9 +14,7 @@ export const PIECE_UNITS = 5_119;
  */
 export function textPiece(text: string, start: number): string {
   const end = start + PIECE_UNITS;
-  // Above 0xffff only for a first half whose second half follows.
-  const cutsPair = (text.codePointAt(end - 1) ?? 0) > 0xffff;
-  return text.slice(start, cutsPair ? end - 1 : end);
+  return text.slice(start, insideCharacter(text, end) ? end - 1 : end);
 }
 
 /**
