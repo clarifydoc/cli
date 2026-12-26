@@ -61,7 +61,7 @@ import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, 
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, CLIENT_ONLY_LANGUAGES, declaresSchemaTypes, importsNameDirectories, isApiContractLanguage, manifestFor, requiresServiceTie, packageKeyOf, packageMatchingFor, pluginFor, testCasesAreNoLinkTarget, testFilePatternsFor } from "../extractors/registry.js";
+import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, manifestFor, packageKeyOf, packageMatchingFor, pluginFor, testFilePatternsFor } from "../extractors/registry.js";
 import { factsFor, loadedFactsFor } from "./plugin-facts.js";
 import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
@@ -169,7 +169,7 @@ interface SymbolDef {
  * that marker is read: a file's own calls still reach its own definitions through `symbolIndex`.
  */
 function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<typeof buildSymbolIndex>) {
-  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemaTypes(a.language) && !a.localDefinitions);
+  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemas(a.language) && !a.localDefinitions);
   const hasLocal = analyses.some((a) => a.localDefinitions);
   const localFiles = hasLocal ? new Set(analyses.filter((a) => a.localDefinitions).map((a) => a.filePath)) : null;
   const sharedSymbols = localFiles ? withoutFiles(symbolIndex, localFiles) : symbolIndex;
@@ -290,7 +290,7 @@ export interface LinkerAnswers {
  * `resolveReadName` only when it resolves without guessing to a function or method (`calls` when it returns a
  * value, `passes` when a procedure) or a construction; a field, variable or class read draws no edge.
  * `PropertyInfo.readAccessor` answers in the symbol index with its method. Schema classes
- * (`declaresSchemaTypes`) are no strategy's target and stay out of the symbol index.
+ * (`declaresSchemas`) are no strategy's target and stay out of the symbol index.
  * A name a `use` imports and parentheses follow (`CallInfo.mayBeElement`, Fortran) links only to a function or subroutine the importer's module defines, never by a guess; an array of that name draws no edge.
  *
  * Heuristic-tier guards: same sub-project, never into test-fixture paths, the registry's `builtinMembers`
@@ -425,7 +425,7 @@ export function buildSymbolLinks(
     if (SPEC_JOIN_CLASS_SUFFIX_RE.test(filePath)) return true;
     // A test file, or a file of a language that serves no endpoint (`clientOnly`), never implements a contract row.
     specTestFiles ??= new Set(
-      analyses.filter((a) => isTestFile(a.filePath, a.language) || CLIENT_ONLY_LANGUAGES.has(a.language)).map((a) => a.filePath),
+      analyses.filter((a) => isTestFile(a.filePath, a.language) || factsFor(a.language)?.clientOnly).map((a) => a.filePath),
     );
     return specTestFiles.has(filePath);
   };
@@ -448,7 +448,7 @@ export function buildSymbolLinks(
     if (!codeTwins) {
       const code: FiledTwin[] = [];
       for (const a of analyses) {
-        if (isApiContractLanguage(a.language) || isSpecJoinExcluded(a.filePath)) continue;
+        if (factsFor(a.language)?.apiContract || isSpecJoinExcluded(a.filePath)) continue;
         for (const r of a.routes) if (r.kind === "api" && isJoinableRoute(r)) {
           code.push({ ...r, filePath: a.filePath });
         }
@@ -474,7 +474,7 @@ export function buildSymbolLinks(
     // Contract languages (OpenAPI, GraphQL SDL, …) declare the served surface but
     // carry no handler code — their routes join the implementing method BY NAME
     // (operationId / field / operation).
-    const isSpecFile = isApiContractLanguage(analysis.language);
+    const isSpecFile = factsFor(analysis.language)?.apiContract;
     // A call's link, then the links of the calls a macro it lands on makes.
     const linkCall = (sourceSymbol: string, call: CallInfo): void => {
       const link = resolveOwnCall(sourceFile, sourceSymbol, call, analysis, ctx);
@@ -784,7 +784,7 @@ export function buildSymbolLinks(
       // (`pairContractTwins`) says so — so a name derived from the path (a client's `deleteClubs`) is not tried;
       // the operation's own id still is.
       if (route.kind === "api" && isSpecFile) {
-        const specLink = specRouteHandlerLink(route, sourceFile, sourceSymbol, ctx, isSpecJoinExcluded, codeTwinFile(route), requiresServiceTie(analysis.language), isFrontendFile);
+        const specLink = specRouteHandlerLink(route, sourceFile, sourceSymbol, ctx, isSpecJoinExcluded, codeTwinFile(route), factsFor(analysis.language)?.handlerByServiceTie === true, isFrontendFile);
         if (specLink) links.push(specLink);
       }
 
@@ -2081,7 +2081,7 @@ function buildSymbolIndex(
     const fileSymbols: Map<string, SymbolDef> = twins || nestedPaths ? new TwinKeyedMap<SymbolDef>() : new Map<string, SymbolDef>();
 
     // Functions (a test case a harness runs is no target of a call, for a language that says so)
-    const casesAreNoTarget = testCasesAreNoLinkTarget(analysis.language);
+    const casesAreNoTarget = factsFor(analysis.language)?.testCasesAreNoLinkTarget === true;
     const caseNames = new Set<string>();
     for (const fn of analysis.functions) {
       if (casesAreNoTarget && fn.testCase?.kind === "case") {
@@ -2095,7 +2095,7 @@ function buildSymbolIndex(
     // Class methods (store both qualified and unqualified names). A schema's
     // classes (an API contract's messages, a SQL table, a Prisma model) are
     // data shapes no call runs or constructs: no strategy may land on one.
-    const schemaClasses = declaresSchemaTypes(analysis.language) ? new Set(analysis.classes.map((c) => c.name)) : null;
+    const schemaClasses = declaresSchemas(analysis.language) ? new Set(analysis.classes.map((c) => c.name)) : null;
     // The bare-name entries set from a method, and the classes behind each: a name two differently named classes
     // declare has no bare entry (which one a call means is not known; the first declared is no answer).
     const bareFromMethod = new Map<string, SymbolDef>();
@@ -5979,8 +5979,8 @@ function frontendProjectIds(analyses: readonly FileAnalysis[]): Set<string> {
   const ui = new Map<string, number>();
   for (const a of analyses) {
     if (a.projectId === undefined) continue;
-    if (!isApiContractLanguage(a.language) && (a.routes.some((r) => r.kind === "api") || a.serverListens?.length)) serves.add(a.projectId);
-    if (!isApiContractLanguage(a.language)) files.set(a.projectId, (files.get(a.projectId) ?? 0) + 1);
+    if (!factsFor(a.language)?.apiContract && (a.routes.some((r) => r.kind === "api") || a.serverListens?.length)) serves.add(a.projectId);
+    if (!factsFor(a.language)?.apiContract) files.set(a.projectId, (files.get(a.projectId) ?? 0) + 1);
     if (a.routes.some((r) => r.kind === "frontend") || a.screens?.length || a.subComponents?.length || a.interactiveElements?.length || a.uiComponents?.length) ui.set(a.projectId, (ui.get(a.projectId) ?? 0) + 1);
   }
   // One page beside a dozen handler files is a server whose routes went unread, not a frontend: the UI files must be a
@@ -6077,7 +6077,7 @@ function specRouteHandlerLink(
     if (served.length === 1) return link(served[0]!.symbol, served[0]!.file, { name: served[0]!.symbol, line: served[0]!.line, endLine: served[0]!.line });
   }
   for (const cand of contractType && opId ? candidates.slice(0, 2) : []) {
-    const methods = methodLeafIndex(ctx).get(cand)?.filter((m) => !isExcluded(m.file) && !isApiContractLanguage(ctx.languageOf.get(m.file) as Language)) ?? [];
+    const methods = methodLeafIndex(ctx).get(cand)?.filter((m) => !isExcluded(m.file) && !factsFor(ctx.languageOf.get(m.file) as Language)?.apiContract) ?? [];
     // The class states the contract — implementing the interface by name, or
     // extending the base protoc generated for the service (`GreeterBase`, …).
     const states = (file: string, cls: ClassInfo | undefined): boolean =>
@@ -6178,7 +6178,7 @@ function codeHandlerRoutes(ctx: LinkContext): Map<string, Array<{ file: string; 
   if (idx) return idx;
   idx = new Map();
   for (const a of ctx.analyses) {
-    if (isApiContractLanguage(a.language)) continue;
+    if (factsFor(a.language)?.apiContract) continue;
     for (const r of a.routes) {
       if (r.kind !== "api" || !r.handler || !r.httpMethod) continue;
       const leaf = r.handler.split(/[.#:]/).pop()!;
@@ -6199,7 +6199,7 @@ function codeContractRoutes(ctx: LinkContext): Map<string, Array<{ file: string;
   if (idx) return idx;
   idx = new Map();
   for (const a of ctx.analyses) {
-    if (isApiContractLanguage(a.language)) continue;
+    if (factsFor(a.language)?.apiContract) continue;
     for (const r of a.routes) {
       if (!r.contract || r.kind !== "api") continue;
       const key = `${r.contract.type.split(".").pop()}#${r.contract.method.toLowerCase()}`;
@@ -6635,6 +6635,12 @@ function namesMemberOf(ctx: LinkContext, file: string, declaringFile: string, na
 /** Is `language` a design format (`designFormat`: a Delphi `.dfm`) rather than code declaring types? */
 function isDesignFormat(language: string | undefined): boolean {
   return !!language && loadedFactsFor(language as Language)?.designFormat === true;
+}
+
+/** Whether a file of `language` declares its classes as data shapes (an API contract's messages, a SQL table), never as types code constructs or calls. */
+function declaresSchemas(language: Language): boolean {
+  const facts = factsFor(language);
+  return !!facts?.apiContract || !!facts?.schemaFormat;
 }
 
 /** Class-level call names that construct an instance in `language` (`constructorCalls`). */
@@ -7282,7 +7288,7 @@ function fileStem(filePath: string): string {
  * file of a package imports is in scope for its siblings' values too.
  */
 function packageScoped(language: string): boolean {
-  return importsNameDirectories(language) && !!loadedFactsFor(language as Language)?.directoryScope;
+  return !!factsFor(language as Language)?.importsNameDirectories && !!loadedFactsFor(language as Language)?.directoryScope;
 }
 
 /**
@@ -17648,7 +17654,7 @@ function moduleMembersUncached(
     return out;
   };
   // Where an import names a directory (Go), the directory is what it loads.
-  if (importsNameDirectories(analysis.language)) return inDirectory();
+  if (factsFor(analysis.language)?.importsNameDirectories) return inDirectory();
   const file = importPath(ctx, module, from);
   if (file) {
     const hit = memberOf(file, [module, typeName]);

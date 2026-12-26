@@ -19,7 +19,7 @@ export const MANIFEST_FACTS = [
   // what an import gives
   "directoryScope", "nestedPackageLookup", "typesShareProject", "mainSourceRoots", "typesOnlyThroughImports",
   "classNamesByEvidence", "importsBindNames", "importsDeclaredPackages", "importsNameDeclarations",
-  "importsNamePackages", "importsReachWholeModule", "importsRelativeToPackage", "importsShareScope",
+  "importsNameDirectories", "importsNamePackages", "importsReachWholeModule", "importsRelativeToPackage", "importsShareScope",
   "importedTypesShadow", "singleTypeImportsShadowPackage", "moduleBindingsFollowImports", "externalModulePrefixes",
   "packageEcosystems", "libraryNamespaces", "defaultImportedClasses", "extensionsNeedImport",
   "libraryPartsNeedInterfaceInScope", "modulesAsReceivers",
@@ -35,6 +35,8 @@ export const MANIFEST_FACTS = [
   "overloadsDelegate", "platformFunctionTypes", "rightmostBaseFirst", "selfReceivers", "selfTypedMembers",
   "untypedReceiverMembers", "untypedReceiverNeedsClassInSight",
   "asyncResultTypes", "bindsStructFields",
+  // what a language is for
+  "clientOnly", "apiContract", "schemaFormat", "handlerByServiceTie", "testCasesAreNoLinkTarget",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */

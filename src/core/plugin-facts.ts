@@ -75,6 +75,7 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   importsBindNames: plugin.importsBindNames,
   importsDeclaredPackages: plugin.importsDeclaredPackages,
   importsNameDeclarations: plugin.importsNameDeclarations,
+  importsNameDirectories: plugin.importsNameDirectories,
   importsNamePackages: plugin.importsNamePackages,
   importsReachWholeModule: plugin.importsReachWholeModule,
   importsRelativeToPackage: plugin.importsRelativeToPackage,
@@ -134,6 +135,11 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   bindsStructFields: plugin.bindsStructFields,
   valueOut: plugin.valueOut && ({ index: plugin.valueOut.index, arrayIndex: plugin.valueOut.arrayIndex } satisfies Stated<ManifestFacts["valueOut"]>),
   structuralMatch: plugin.structuralMatch && ({ receiverKinds: plugin.structuralMatch.receiverKinds } satisfies Stated<ManifestFacts["structuralMatch"]>),
+  clientOnly: plugin.clientOnly,
+  apiContract: plugin.apiContract,
+  schemaFormat: plugin.schemaFormat,
+  handlerByServiceTie: plugin.handlerByServiceTie,
+  testCasesAreNoLinkTarget: plugin.testCasesAreNoLinkTarget,
 });
 
 const FACTS = new Map<Language, ManifestFacts>();
