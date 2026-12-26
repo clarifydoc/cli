@@ -4,7 +4,7 @@ import { packageAt } from "./class-evidence.js";
 import { isExternalImportSource } from "./import-index.js";
 import { classesNamed } from "./twin-classes.js";
 import { sameTypeSpace } from "./typed-receivers.js";
-import { declaresSchemaTypes } from "../extractors/registry.js";
+import { declaresSchemaTypes } from "./plugin-facts.js";
 
 /**
  * How the symbol linker knows that a type name a file writes is a library's although the project declares one of that

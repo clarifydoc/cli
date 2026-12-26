@@ -1,7 +1,6 @@
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 import type { PackageRoot } from "../types/language-plugin.js";
-import { manifestFor } from "../extractors/registry.js";
-import { factsFor } from "./plugin-facts.js";
+import { factsFor, manifestFor } from "./plugin-facts.js";
 
 /** Resolves a package import to a directory; `exact` says whether the language's own package rule decided it. */
 export interface ImportDirectoryResolver {

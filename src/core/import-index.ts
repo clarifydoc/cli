@@ -2,8 +2,8 @@ import type { FileAnalysis, ImportInfo, SubProject } from "../types/analysis.js"
 import { packageRootLookup, packageRootsOf } from "./import-directories.js";
 import type { ImportIndex } from "../types/project.js";
 import { extensionFamily, relativeModulePath } from "../extractors/plugins/shared/path-utils.js";
-import { isStandardImport, manifestFor, resolveImportByFiles } from "../extractors/registry.js";
-import { factsFor, sharedFacts } from "./plugin-facts.js";
+import { isStandardImport, resolveImportByFiles } from "../extractors/registry.js";
+import { factsFor, manifestFor, sharedFacts } from "./plugin-facts.js";
 import type { ImportResolveContext } from "../types/language-plugin.js";
 import { byOrdinal } from "./ordinal.js";
 import { isExternalPackage } from "../extractors/shared/link-scoring.js";

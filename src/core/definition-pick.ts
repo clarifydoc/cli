@@ -1,7 +1,7 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language, PackageEcosystem } from "../types/analysis.js";
 import type { ImportResolveContext, PackageRoot } from "../types/language-plugin.js";
-import { manifestFor, packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor, sharedFacts } from "./plugin-facts.js";
+import { packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
+import { factsFor, loadedFactsFor, manifestFor, sharedFacts } from "./plugin-facts.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { importResolveContext as buildImportResolveContext, isExternalImportSource } from "./import-index.js";
 

@@ -1,6 +1,6 @@
 import type { ClassInfo, FileAnalysis, Language } from "../types/analysis.js";
-import type { StructuralMatch } from "../types/language-plugin.js";
-import { pluginFor } from "../extractors/registry.js";
+import type { ManifestHooks } from "../types/plugin-facts.js";
+import { pluginFor } from "./plugin-facts.js";
 import { classTypeParameters } from "./fanout-overloads.js";
 import type { ImportDirectoryResolver } from "./import-directories.js";
 
@@ -21,8 +21,10 @@ export function signatureOf(m: ClassInfo["methods"][number], cls: ClassInfo, fil
   };
 }
 
+type StructuralHooks = NonNullable<ManifestHooks["structuralMatch"]>;
+
 /** Whether a structural implementation's signature may be the one its interface demands (`structuralSignatures`). */
-export type SignaturesCompatible = (match: StructuralMatch, want: MethodSignature, have: MethodSignature | undefined) => boolean;
+export type SignaturesCompatible = (match: StructuralHooks, want: MethodSignature, have: MethodSignature | undefined) => boolean;
 
 const dirOf = (file: string): string => file.slice(0, Math.max(file.lastIndexOf("/"), 0));
 
@@ -68,7 +70,7 @@ export function structuralSignatures(analyses: readonly FileAnalysis[], importDi
   };
   /** The declaring directory of each type a written type names, in order, read once per signature. */
   const owners = new WeakMap<MethodSignature, Map<string, (string | undefined)[]>>();
-  const ownersOf = (match: StructuralMatch, sig: MethodSignature, type: string): (string | undefined)[] => {
+  const ownersOf = (match: StructuralHooks, sig: MethodSignature, type: string): (string | undefined)[] => {
     const read = owners.get(sig) ?? owners.set(sig, new Map()).get(sig)!;
     let out = read.get(type);
     if (!out) read.set(type, (out = match.typeNames!(type).map((t) => ownerOf(sig, t.name, t.qualifier))));

@@ -42,7 +42,8 @@ import {
   type DeclarationSpan,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
-import type { AliasedValue, CallExtractionHooks, ImportResolveContext, LanguagePluginManifest, PackageRoot, RecordChoice, ValueOutHook } from "../types/language-plugin.js";
+import type { AliasedValue, ImportResolveContext, PackageRoot, RecordChoice } from "../types/language-plugin.js";
+import type { CallHooks, ManifestHooks } from "../types/plugin-facts.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { classEncloses, classesAround, classesInOrder, classesOpenAt, classHolder, classHolders } from "./class-nesting.js";
@@ -61,8 +62,8 @@ import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, 
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { manifestFor, packageKeyOf, packageMatchingFor, pluginFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor, sharedFacts } from "./plugin-facts.js";
+import { packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
+import { declaresSchemaTypes, factsFor, loadedFactsFor, manifestFor, pluginFor, sharedFacts } from "./plugin-facts.js";
 import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -169,7 +170,7 @@ interface SymbolDef {
  * that marker is read: a file's own calls still reach its own definitions through `symbolIndex`.
  */
 function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<typeof buildSymbolIndex>) {
-  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemas(a.language) && !a.localDefinitions);
+  const typeDecls = analyses.filter((a) => !isDesignFormat(a.language) && !declaresSchemaTypes(a.language) && !a.localDefinitions);
   const hasLocal = analyses.some((a) => a.localDefinitions);
   const localFiles = hasLocal ? new Set(analyses.filter((a) => a.localDefinitions).map((a) => a.filePath)) : null;
   const sharedSymbols = localFiles ? withoutFiles(symbolIndex, localFiles) : symbolIndex;
@@ -290,7 +291,7 @@ export interface LinkerAnswers {
  * `resolveReadName` only when it resolves without guessing to a function or method (`calls` when it returns a
  * value, `passes` when a procedure) or a construction; a field, variable or class read draws no edge.
  * `PropertyInfo.readAccessor` answers in the symbol index with its method. Schema classes
- * (`declaresSchemas`) are no strategy's target and stay out of the symbol index.
+ * (`declaresSchemaTypes`) are no strategy's target and stay out of the symbol index.
  * A name a `use` imports and parentheses follow (`CallInfo.mayBeElement`, Fortran) links only to a function or subroutine the importer's module defines, never by a guess; an array of that name draws no edge.
  *
  * Heuristic-tier guards: same sub-project, never into test-fixture paths, the registry's `builtinMembers`
@@ -2095,7 +2096,7 @@ function buildSymbolIndex(
     // Class methods (store both qualified and unqualified names). A schema's
     // classes (an API contract's messages, a SQL table, a Prisma model) are
     // data shapes no call runs or constructs: no strategy may land on one.
-    const schemaClasses = declaresSchemas(analysis.language) ? new Set(analysis.classes.map((c) => c.name)) : null;
+    const schemaClasses = declaresSchemaTypes(analysis.language) ? new Set(analysis.classes.map((c) => c.name)) : null;
     // The bare-name entries set from a method, and the classes behind each: a name two differently named classes
     // declare has no bare entry (which one a call means is not known; the first declared is no answer).
     const bareFromMethod = new Map<string, SymbolDef>();
@@ -6637,12 +6638,6 @@ function isDesignFormat(language: string | undefined): boolean {
   return !!language && loadedFactsFor(language as Language)?.designFormat === true;
 }
 
-/** Whether a file of `language` declares its classes as data shapes (an API contract's messages, a SQL table), never as types code constructs or calls. */
-function declaresSchemas(language: Language): boolean {
-  const facts = factsFor(language);
-  return !!facts?.apiContract || !!facts?.schemaFormat;
-}
-
 /** Class-level call names that construct an instance in `language` (`constructorCalls`). */
 function constructorCallsOf(language: string | undefined): readonly string[] {
   return (language && loadedFactsFor(language as Language)?.constructorCalls) || [];
@@ -8825,7 +8820,7 @@ function inheritanceChainNames(ctx: LinkContext, classes: readonly ClassInfo[]):
 function lexicallyNamedFiles(
   ctx: LinkContext,
   analysis: FileAnalysis,
-  lexical: NonNullable<LanguagePluginManifest["lexicalConstants"]>,
+  lexical: NonNullable<ManifestHooks["lexicalConstants"]>,
   written: string,
   line: number,
   candidateFiles: readonly string[],
@@ -13589,13 +13584,13 @@ function classPathSeenFrom(ctx: LinkContext, file: string, name: string): string
 }
 
 /** A call's arguments as `passes` weighs them: each one's kind, and whether the calling file itself spells its type. */
-interface PassedArguments { kinds: Array<{ kind: string; own: boolean }>; file: string; language: string; calls: CallExtractionHooks; types: TypeHierarchy }
+interface PassedArguments { kinds: Array<{ kind: string; own: boolean }>; file: string; language: string; calls: CallHooks; types: TypeHierarchy }
 
 /** An argument kind as the fits compare it: a box the call states by its own name (`calls.valueForm`) is its primitive's key. */
-const unboxedKind = (calls: CallExtractionHooks, kind: string): string => (calls.valueForm?.(kind) === "boxed" ? calls.overloadTypeKey!(kind) : kind);
+const unboxedKind = (calls: CallHooks, kind: string): string => (calls.valueForm?.(kind) === "boxed" ? calls.overloadTypeKey!(kind) : kind);
 
 /** What a bare call passes, its variables typed as the overload pass types them (`pointers`: a pointer's keyed as one). Null where the call states no kinds. */
-function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, calls: CallExtractionHooks, pointers = false): PassedArguments | null {
+function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, calls: CallHooks, pointers = false): PassedArguments | null {
   const typeKey = calls.overloadTypeKey;
   const callable = call.argKinds?.length && typeKey ? findEnclosingCallable(ctx, analysis, sourceSymbol) : null;
   if (!callable || !typeKey) return null;
@@ -19183,7 +19178,7 @@ function typeArgumentMember(ctx: LinkContext, point: InjectionPoint, seg: ChainS
 }
 
 /** The language's hook for taking a value out of a declared type (`valueOut`), if it states one. */
-function valueOutOf(language: string | undefined): ValueOutHook | undefined {
+function valueOutOf(language: string | undefined): ManifestHooks["valueOut"] {
   return manifestFor((language ?? "") as Language)?.valueOut;
 }
 
@@ -19627,6 +19622,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
   const aliases = aliasNameSet(ctx);
   const renaming = (ctx.renamingMacroNames ??= new Set(ctx.analyses.flatMap((a) => a.renamingMacros ?? [])));
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, callerClass(ctx, analysis, sourceSymbol, call.line) ?? "")) ?? null };
+  const ranking = rankingOf(loadedFactsFor(analysis.language as Language)?.calls);
   return call.argKinds.some((arg, i) => {
     const param = params[i]!;
     if (!arg.startsWith("@") || call.reboundArgs?.includes(i) || !param.type || !param.typeAsWritten || !calls.misfitCheckedParam!(param.typeAsWritten)) return false;
@@ -19635,7 +19631,7 @@ function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
     const kind = variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, inheritedFieldOf(ctx, sourceFile));
     // A name that is no project class is a fact only where the plugin says so (`knownForeignType`); otherwise it may stand for anything.
     const known = types.ancestors(kind) !== null || calls.knownForeignType?.(kind) === true;
-    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !renaming.has(kind) && !analysis.templateParameterNames?.includes(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, rankingOf(calls)) === 0;
+    return kind !== "?" && !kind.startsWith("@") && known && !aliases.has(kind) && !renaming.has(kind) && !analysis.templateParameterNames?.includes(kind) && !callable.localAliases?.some((al) => al.name === kind) && !calls.placeholderType?.(kind) && argFit(kind, want, types, ranking) === 0;
   });
 }
 
@@ -19911,7 +19907,7 @@ function argumentDeclaredType(
 const MAX_INITIALIZER_DEPTH = 3;
 
 /** The element at `path` of the tuple type `written`, one position per nesting level; a negative one counts from the end. */
-function tupleElementAt(plugin: LanguagePluginManifest | undefined, written: string, path: readonly number[]): string | undefined {
+function tupleElementAt(plugin: ManifestHooks | undefined, written: string, path: readonly number[]): string | undefined {
   let type: string | undefined = written;
   for (const at of path) {
     const held: string[] | { each: string } | null | undefined = type === undefined ? undefined : plugin?.tupleElementsOf?.(type);
@@ -27480,7 +27476,7 @@ function methodBesideClass(
   return def ? { file: hit, symbol: def.name, line: def.line } : null;
 }
 
-type LexicalConstants = NonNullable<LanguagePluginManifest["lexicalConstants"]>;
+type LexicalConstants = NonNullable<ManifestHooks["lexicalConstants"]>;
 
 /** The constant path class `className` (its name, or a twin's key) of `file` is declared at; undefined where the file declares none. */
 function constantPathAt(ctx: LinkContext, lexical: LexicalConstants, file: string, className: string): string | undefined {

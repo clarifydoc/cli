@@ -81,6 +81,27 @@ export type CallFacts = Pick<CallExtractionHooks, (typeof CALL_FACTS)[number]> &
 /** What `loadedFactsFor` answers. */
 export type LoadedFacts = ManifestFacts & Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & { calls?: CallFacts };
 
+/** What is left of a plugin's member for its functions: a function whole, an object without its data, nothing of a value. */
+type HookOf<V> = V extends (...args: never[]) => unknown
+  ? V
+  : V extends RegExp | readonly unknown[] | ReadonlySet<unknown> | ReadonlyMap<unknown, unknown>
+    ? never
+    : V extends object
+      ? keyof Hooks<V> extends never
+        ? never
+        : Hooks<V>
+      : never;
+
+/** The functions of `T`, in the objects it holds too. Data is no member of it, so reading data off it does not compile. */
+export type Hooks<T> = {
+  [K in keyof T as [HookOf<NonNullable<T[K]>>] extends [never] ? never : K]: HookOf<NonNullable<T[K]>> | Extract<T[K], undefined>;
+};
+
+/** What the linker may ask a manifest, a loaded plugin and its `calls` themselves. */
+export type ManifestHooks = Hooks<LanguagePluginManifest>;
+export type PluginHooks = Hooks<LanguagePluginMeta>;
+export type CallHooks = Hooks<CallExtractionHooks>;
+
 /** What the plugins state together: one value for all languages. */
 export interface SharedFacts {
   /** The member names of every language's standard library (`builtinMembers`). */

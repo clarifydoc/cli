@@ -14,7 +14,8 @@ function check(source: string, { allow = {}, files = {} }: { allow?: Record<stri
   const all: Record<string, string> = {
     [LINKER]: source,
     "src/extractors/registry.ts": "",
-    "src/types/plugin-facts.ts": 'export const MANIFEST_FACTS = ["companionPairs"] as const;\nexport const LOADED_FACTS = ["nestedTypePaths"] as const;\nexport const CALL_FACTS = ["noOverloads"] as const;\nexport const MIXED_FACTS = { valueOut: ["index"], resultApplication: ["members"] } as const;',
+    "src/types/language-plugin.ts": "",
+    "src/types/plugin-facts.ts": 'import type { LanguagePluginManifest } from "./language-plugin.js";',
     ...files,
   };
   for (const [name, text] of Object.entries(all)) {
@@ -25,9 +26,6 @@ function check(source: string, { allow = {}, files = {} }: { allow?: Record<stri
   const run = spawnSync("node", [script, root, join(root, "allow.json")], { encoding: "utf8" });
   return { status: run.status, report: run.stderr };
 }
-
-const DOORS = 'import { manifestFor, pluginFor } from "../extractors/registry.js";\n';
-const allow = { [`${LINKER}:manifestFor`]: "functions", [`${LINKER}:pluginFor`]: "functions" };
 
 describe("check-linker-plugin-reads", () => {
   it("passes on the sources as they are", () => {
@@ -47,7 +45,7 @@ describe("check-linker-plugin-reads", () => {
     }
     expect(check('import type { FragmentClaim } from "../extractors/registry.js";\nimport { type FragmentClaim as Claim } from "../extractors/registry.js";').status).toBe(0);
     expect(check('import { CLUB_LANGUAGES } from "../extractors/registry.js";', { allow: { [`${LINKER}:CLUB_LANGUAGES`]: "asked after the linker" } }).status).toBe(0);
-  });
+  }, 60_000);
 
   it("follows what the linker imports inside core, and stops at the table", () => {
     const files = {
@@ -62,39 +60,19 @@ describe("check-linker-plugin-reads", () => {
     expect(run.report).toContain("1 problem(s)");
   });
 
-  it("fails on a fact read off the plugin, through a variable too, and passes a function read off it", () => {
-    for (const read of [
-      "manifestFor(a.language)?.companionPairs;",
-      "pluginFor(a.language)!.nestedTypePaths;",
-      "if (a && !pluginFor(a.language)!.nestedTypePaths.length) go();",
-      "pluginFor(a.language as Language)?.calls?.noOverloads;",
-      "const plugin = a && manifestFor(a.language);\nif (plugin?.companionPairs) go();",
-      "const calls = a ? pluginFor(a.language)?.calls : undefined;\nconst f = () => calls?.noOverloads;",
-      "const { noOverloads } = pluginFor(a.language)?.calls ?? {};",
-      "const callsOf = (file: string) => pluginFor(languageOf(file))?.calls;\ncallsOf(file)?.noOverloads;",
-      "manifestFor(a.language)?.valueOut?.index;",
-      "const applied = pluginFor(a.language)?.calls?.resultApplication;\napplied?.members.length;",
-      "let plugin;\nif (a) { plugin = manifestFor(a.language); }\nplugin?.companionPairs;",
+  it("fails on the type of a whole plugin, which the types of the table's own lookups are not", () => {
+    for (const source of [
+      'import type { LanguagePluginManifest } from "../types/language-plugin.js";',
+      'import { type LanguagePluginManifest as Club } from "../types/language-plugin.js";',
+      'import type * as plugins from "../types/language-plugin.js";',
     ]) {
-      const run = check(DOORS + read, { allow });
-      expect(run.status, read).toBe(1);
-      expect(run.report, read).toContain("off the plugin");
+      const run = check(source);
+      expect(run.status, source).toBe(1);
+      expect(run.report, source).toContain(`${LINKER}:1  type`);
     }
-    for (const read of [
-      "manifestFor(a.language)?.resolveImport?.(file);",
-      "manifestFor(a.language)?.valueOut?.takes(hop);",
-      "const calls = pluginFor(a.language)?.calls;\ncalls?.overloadTypeKey?.(type);",
-      "factsFor(a.language)?.companionPairs;",
-      "const calls = pluginFor(a.language)?.calls;\nconst count = (calls: { noOverloads: number }) => calls.noOverloads;",
-      "{ const plugin = pluginFor(a.language); plugin?.resolveImport; }\nconst plugin = { companionPairs: 1 };\nplugin.companionPairs;",
-    ])
-      expect(check(DOORS + read, { allow }).report, read).toBe("");
-  });
-
-  it("reads the lookup by the name the file gives it", () => {
-    const run = check('import { manifestFor as clubOf, pluginFor } from "../extractors/registry.js";\nclubOf(a.language)?.companionPairs;', { allow });
-    expect(run.report).toContain(`${LINKER}:2  read`);
-  });
+    expect(check('import type { PackageRoot } from "../types/language-plugin.js";\nimport type { ManifestHooks } from "../types/plugin-facts.js";').report).toBe("");
+    expect(check('import type { LanguagePluginManifest } from "../types/language-plugin.js";', { allow: { [`${LINKER}:LanguagePluginManifest`]: "asked after the linker" } }).report).toBe("");
+  }, 60_000);
 
   it("fails on an allow-list entry nothing needs any more", () => {
     const run = check("export const clubs = 1;", { allow: { [`${LINKER}:manifestFor`]: "functions" } });

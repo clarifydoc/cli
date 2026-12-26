@@ -1,6 +1,6 @@
 import type { Language } from "../types/analysis.js";
 import type { CallExtractionHooks, LanguagePluginMeta } from "../types/language-plugin.js";
-import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PluginFactsTable, SharedFacts } from "../types/plugin-facts.js";
+import type { CallFacts, LoadedFacts, ManifestFacts, ManifestHooks, Plain, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
 import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
 import {
   ALL_BUILTIN_MEMBERS,
@@ -14,13 +14,14 @@ import {
   PATH_SCOPED_EXTENSIONS,
   REGISTERED_LANGUAGES,
   STRIP_SOURCE_EXTENSION_RE,
-  manifestFor,
-  pluginFor,
+  manifestFor as registeredManifest,
+  pluginFor as registeredPlugin,
 } from "../extractors/registry.js";
 
 /**
  * The linker's door to what the plugins state as data (`src/types/plugin-facts.ts`). `scripts/check-linker-plugin-reads.mjs`
- * keeps the linker's files from reading such a fact off the registry.
+ * keeps the linker's files from importing the plugins off the registry, and the lookups here (`manifestFor`, `pluginFor`)
+ * give a plugin without its data.
  *
  * One record per language, with the same members in the same order, holds the plugin's own values. It is written as one
  * object literal: a lookup is one `Map.get` and one property read, about ten times per call of the analyzed code.
@@ -177,7 +178,7 @@ const LOADED = new Map<Language, LoadedFacts>();
 export function factsFor(language: Language): ManifestFacts | undefined {
   const known = FACTS.get(language);
   if (known) return known;
-  const manifest = manifestFor(language);
+  const manifest = registeredManifest(language);
   if (!manifest) return undefined;
   const facts = recordOf(manifest);
   FACTS.set(language, facts);
@@ -191,12 +192,28 @@ export function factsFor(language: Language): ManifestFacts | undefined {
 export function loadedFactsFor(language: Language): LoadedFacts | undefined {
   const known = LOADED.get(language);
   if (known) return known;
-  const meta = pluginFor(language);
+  const meta = registeredPlugin(language);
   if (!meta) return undefined;
   const facts = recordOf(meta);
   LOADED.set(language, facts);
   return facts;
 }
+
+/**
+ * Whether a file of `language` declares its classes as schemas (an API contract's messages, a SQL table, a Prisma model)
+ * rather than as types code can construct or call: the linker never resolves a call to one.
+ */
+export function declaresSchemaTypes(language: string | undefined): boolean {
+  const facts = language ? factsFor(language as Language) : undefined;
+  return !!facts?.apiContract || !!facts?.schemaFormat;
+}
+
+/**
+ * The plugin itself, for its functions and for whether a language has one: the registry's lookups, typed without a
+ * plugin's data (`Hooks`), so that data read off what they give, or by a function it is handed to, does not compile.
+ */
+export const manifestFor: (language: Language) => ManifestHooks | undefined = registeredManifest;
+export const pluginFor: (language: Language) => PluginHooks | undefined = registeredPlugin;
 
 /** What is one value for all languages. */
 export const sharedFacts: SharedFacts = {

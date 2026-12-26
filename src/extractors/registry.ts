@@ -590,20 +590,6 @@ export function isApiContractLanguage(language: string): boolean {
   return API_CONTRACT_LANGUAGES.has(language);
 }
 
-/** Languages whose classes are declared data shapes (`apiContract` or `schemaFormat`), never code types. */
-const SCHEMA_TYPE_LANGUAGES: ReadonlySet<string> = new Set(
-  ALL_MANIFESTS.filter((m) => m.apiContract || m.schemaFormat).map((m) => m.language),
-);
-
-/**
- * Whether a file of `language` declares its classes as schemas — an API
- * contract's messages, a SQL table, a Prisma model — rather than as types code
- * can construct or call: the symbol linker never resolves a call to one.
- */
-export function declaresSchemaTypes(language: string | undefined): boolean {
-  return !!language && SCHEMA_TYPE_LANGUAGES.has(language);
-}
-
 /** Languages whose test cases are no link target (see `LanguagePluginManifest.testCasesAreNoLinkTarget`). */
 const NO_TEST_TARGET_LANGUAGES: ReadonlySet<string> = new Set(
   ALL_MANIFESTS.filter((m) => m.testCasesAreNoLinkTarget).map((m) => m.language),

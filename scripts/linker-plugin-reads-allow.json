@@ -1,19 +1,13 @@
 {
-  "src/core/symbol-linker.ts:manifestFor": "the functions of a manifest, and whether it has one",
   "src/core/symbol-linker.ts:packageKeyOf": "a function",
   "src/core/symbol-linker.ts:packageMatchingFor": "the function importKey",
-  "src/core/symbol-linker.ts:pluginFor": "the functions of a plugin, and whether it has one",
-  "src/core/structural-signatures.ts:pluginFor": "whether the plugin has the function structuralMatch.typeNames",
-  "src/core/library-type-names.ts:declaresSchemaTypes": "asked by libraryNamesakeFilter, which runs after the linker",
-  "src/core/definition-pick.ts:manifestFor": "the function resolveImport, and whether a language has one",
   "src/core/definition-pick.ts:packageKeyOf": "a function",
   "src/core/definition-pick.ts:packageMatchingFor": "the function importKey",
   "src/core/route-liveness.ts:allPluginMetas": "asked by dropUncalledRegistrarRoutes, which runs after the linker",
+  "src/core/route-liveness.ts:LanguagePluginMeta": "read by dropUncalledRegistrarRoutes, which runs after the linker",
   "src/core/import-index.ts:isStandardImport": "a function",
-  "src/core/import-index.ts:manifestFor": "the function resolveImport, asked by buildImportIndex, which the linker does not run",
   "src/core/import-index.ts:resolveImportByFiles": "a function",
   "src/core/test-file-detector.ts:testSubjectAffixesFor": "asked for a test's subject, never by the linker",
   "src/parsers/language-map.ts:SHEBANG_INTERPRETERS": "asked at discovery for a script without an extension, never by the linker",
-  "src/core/import-directories.ts:manifestFor": "the functions importBindingNames and packageDirectory",
   "src/core/typed-receivers.ts:manifestFor": "predeclaredCalls, asked by restoreTypedReceiverCalls for one file before the linker runs"
 }

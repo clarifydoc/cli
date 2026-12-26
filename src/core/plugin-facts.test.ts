@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Language } from "../types/analysis.js";
+import type { LanguagePluginManifest } from "../types/language-plugin.js";
 import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS, MIXED_FACTS } from "../types/plugin-facts.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor, pluginFactsTable, sharedFacts } from "./plugin-facts.js";
+import { factsFor, loadedFactsFor, manifestFor as manifestHooks, pluginFactsTable, pluginFor as pluginHooks, sharedFacts } from "./plugin-facts.js";
 
 type Members = Record<string, unknown> | undefined;
 
@@ -75,5 +76,52 @@ describe("the plugin facts of the linker", () => {
     expect(factsFor("kickoff" as Language)).toBeUndefined();
     expect(loadedFactsFor("kickoff" as Language)).toBeUndefined();
     expect(pluginFactsTable(["kickoff" as Language]).loaded).toEqual({});
+  });
+
+  it("are no member of what the table's own lookups give", () => {
+    // The registry's lookups at run time, for a plugin's functions.
+    expect(manifestHooks).toBe(manifestFor);
+    expect(pluginHooks).toBe(pluginFor);
+    // The compiler judges the rest (`npm run lint`): each marked line has to stay an error, however the plugin is handed on.
+    const callsOf = (l: Language) => pluginHooks(l)?.calls;
+    const pairsOf = (stated: { companionPairs?: boolean } | undefined) => stated?.companionPairs;
+    const pairsOfWhole = (plugin: LanguagePluginManifest | undefined) => plugin?.companionPairs;
+    const reads = (l: Language) => {
+      // @ts-expect-error destructured
+      const { importsBindNames } = manifestHooks(l) ?? {};
+      // @ts-expect-error destructured in depth
+      const { calls: { strictArity } = {} } = pluginHooks(l) ?? {};
+      const { calls } = pluginHooks(l) ?? {};
+      return [
+        importsBindNames,
+        strictArity,
+        // @ts-expect-error a fact of the manifest
+        manifestHooks(l)?.companionPairs,
+        // @ts-expect-error by its text
+        manifestHooks(l)?.["companionPairs"],
+        // @ts-expect-error a fact of the loaded plugin
+        pluginHooks(l)?.nestedTypePaths,
+        // @ts-expect-error data no list names
+        manifestHooks(l)?.predeclaredCalls,
+        // @ts-expect-error a fact of the calls, through a variable
+        calls?.noOverloads,
+        // @ts-expect-error through a function
+        callsOf(l)?.noOverloads,
+        // @ts-expect-error the data beside a member's functions
+        manifestHooks(l)?.valueOut?.index,
+        // @ts-expect-error the same inside the calls
+        callsOf(l)?.resultApplication?.members,
+        // @ts-expect-error through a callback
+        [l].map(manifestHooks).filter((m) => m?.companionPairs),
+        // @ts-expect-error handed to a function that reads it
+        pairsOf(manifestHooks(l)),
+        // @ts-expect-error handed over as the whole plugin
+        pairsOfWhole(manifestHooks(l)),
+        manifestHooks(l)?.resolveImport,
+        manifestHooks(l)?.valueOut?.takes,
+        callsOf(l)?.overloadTypeKey,
+      ];
+    };
+    expect(reads("kickoff" as Language).every((read) => read === undefined || Array.isArray(read))).toBe(true);
   });
 });
