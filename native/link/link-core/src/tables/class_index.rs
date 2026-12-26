@@ -1,4 +1,5 @@
-use super::twin_classes::{class_key, Twins};
+use super::twin_classes::class_key;
+use super::Twins;
 use crate::{SymbolIndex, TwinKeyed};
 use link_api::{NumberTable, Run, Text};
 use model::{ClassInfo, FileAnalysis, FileId, Id, Language};
@@ -43,13 +44,12 @@ pub(super) fn declares_schema_types(run: &Run, language: Language) -> bool {
 /// The class that a file means by a name: of several the last one, and of one that a function holds and one that none does
 /// the latter. Each of several has its own key beside that.
 // port: src/core/symbol-linker.ts#buildClassAt@a8715732f1c7
-pub fn build_class_at(run: &Run) -> TwinKeyed<Id<ClassInfo>> {
+pub fn build_class_at(run: &Run, twins: &[Twins]) -> TwinKeyed<Id<ClassInfo>> {
     let mut at = TwinKeyed::default();
-    for analysis in run.files() {
+    for (analysis, twins) in run.files().iter().zip(twins) {
         let (file, classes) = (analysis.file_path, analysis.classes);
-        let twins = Twins::of(run, file);
         for place in twins.classes_by_name(run) {
-            let class = classes.id(place).expect("a class of the file");
+            let class = classes.id(*place).expect("a class of the file");
             at.own.set((file, class.of(run.model()).name.into()), class);
         }
         for (id, class) in classes.ids().zip(classes.of(run.model())).filter(|(_, class)| twins.has(class.name.into())) {
@@ -118,7 +118,7 @@ mod tests {
     fn a_name_means_the_last_class_and_a_twin_has_its_own_key() {
         let files = format!("[{},{}]", file("club", "go", &["Club", "Kit", "Club"]), file("cup", "go", &["Kit"]));
         with_run(&files, NO_FACTS, |run| {
-            let table = build_class_at(run);
+            let table = build_class_at(run, &Twins::of_files(run));
             let place = |file: usize, key: &str| {
                 let found = table.get(run.files()[file].file_path, run.texts.keep(key))?;
                 run.files().iter().position(|one| one.classes.ids().any(|id| id == *found)).map(|at| (at, found.of(run.model()).line))
@@ -135,7 +135,7 @@ mod tests {
         let rows = r#"{"name":"Club","line":20,"endLine":30},{"name":"Club","line":2,"endLine":8}"#;
         let files = format!(r#"[{{"filePath":"club","language":"go","functions":[{{"name":"open","line":1,"endLine":9}}],"classes":[{rows}]}}]"#);
         with_run(&files, NO_FACTS, |run| {
-            let table = build_class_at(run);
+            let table = build_class_at(run, &Twins::of_files(run));
             let line = |key: &str| table.get(run.files()[0].file_path, run.texts.keep(key)).map(|class| class.of(run.model()).line);
             assert_eq!([line("Club"), line("Club@L2")], [Some(20), Some(2)]);
         });

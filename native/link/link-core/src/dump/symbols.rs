@@ -161,7 +161,7 @@ fn texts(run: &Run, line: &mut Writer, names: impl Iterator<Item = Text>) {
 mod tests {
     use super::*;
     use crate::tables::testing::{with_run, NO_FACTS};
-    use crate::{build_symbol_index, CutAnswers};
+    use crate::{build_symbol_index, CutAnswers, Twins};
 
     const FILES: &str = concat!(
         r#"[{"filePath":"clubs/Club.java","language":"java","functions":[],"imports":[],"exports":[],"classes":["#,
@@ -175,7 +175,7 @@ mod tests {
     fn lines(tell: impl FnOnce(&Run, &SymbolIndex) -> String) -> Vec<String> {
         let mut found = Vec::new();
         with_run(FILES, NO_FACTS, |run| {
-            let symbols = build_symbol_index(run, &CutAnswers::default()).expect("no type is asked about");
+            let symbols = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).expect("no type is asked about");
             found = tell(run, &symbols).lines().map(String::from).collect();
         });
         found

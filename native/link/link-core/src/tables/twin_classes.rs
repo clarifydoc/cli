@@ -16,6 +16,7 @@ pub struct Twins {
     pub(crate) names: Option<NameSet>,
     /// Made for a file with twins when somebody asks where they stand.
     nesting: OnceCell<Nesting>,
+    by_name: OnceCell<Vec<u32>>,
 }
 
 /// Where the classes of a file stand, `holders` and `members` by the place of the class.
@@ -66,13 +67,18 @@ pub(super) fn class_key(run: &Run, class: &ClassInfo) -> Text {
 }
 
 impl Twins {
+    /// Those of each file, by its number.
+    pub fn of_files(run: &Run) -> Box<[Self]> {
+        run.files().iter().map(|file| Twins::of(run, file.file_path)).collect()
+    }
+
     // port: src/core/twin-classes.ts#twinClassNames@c67d7bf07155
     pub(crate) fn of(run: &Run, file: FileId) -> Self {
         let model = run.model();
         let classes = run.analysis(file).classes.of(model);
         let written = classes.iter().filter(|c| c.synthetic(model).is_none()).map(|c| Text::from(c.name));
         let names = (classes.len() > 1).then(|| written_twice(written)).filter(|names| !names.is_empty());
-        Twins { file, names, nesting: OnceCell::new() }
+        Twins { file, names, nesting: OnceCell::new(), by_name: OnceCell::new() }
     }
 
     pub(crate) fn has(&self, name: Text) -> bool {
@@ -132,7 +138,11 @@ impl Twins {
     /// The classes that the file's own names mean from outside a function: of a class that a function holds, or that is an
     /// attribute of its owner, and a namesake at the top of the file, the second alone.
     // port: src/core/twin-classes.ts#classesByName@d613080f961c
-    pub(super) fn classes_by_name(&self, run: &Run) -> Vec<u32> {
+    pub(super) fn classes_by_name(&self, run: &Run) -> &[u32] {
+        self.by_name.get_or_init(|| self.make_classes_by_name(run))
+    }
+
+    fn make_classes_by_name(&self, run: &Run) -> Vec<u32> {
         let model = run.model();
         let classes = run.analysis(self.file).classes.of(model);
         let all = 0..classes.len() as u32;

@@ -108,7 +108,7 @@ mod tests {
             ("kits.go", r#""classes":[{"name":"Badge","line":2}]"#),
         ];
         let fill = |run: &Run, tables: &mut Tables| {
-            tables.class_at = build_class_at(run);
+            tables.class_at = build_class_at(run, &tables.twins);
             tables.class_files = files_by_class_name(shared_catalog_inputs(run, &tables.symbols).0);
         };
         with_tables(Given { files: &files, stated: "" }, fill, |cx| {

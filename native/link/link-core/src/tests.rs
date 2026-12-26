@@ -1,6 +1,6 @@
 //! A run of few small files, for the tests of the parts that only a whole [`Cx`] can be asked about.
 
-use crate::{Caches, Cx, DeclaredLeaves, MapFamilies, Site, SymbolDef, SymbolIndex, Tables, TwinKeyed};
+use crate::{Caches, Cx, Site, SymbolDef, Tables, Twins};
 use link_api::{Hooks, Plugin, Run, RunFacts, Text};
 use link_shared::FilePathMap;
 use model::{CallInfo, FileAnalysis, FileId, Language, Model};
@@ -48,13 +48,7 @@ pub(crate) fn with_tables(given: Given, add: impl FnOnce(&Run, &mut Tables), tes
 /// Every function, class and method under its own name.
 pub(crate) fn declared(run: &Run) -> Tables {
     let model = run.model();
-    let mut tables = Tables {
-        symbols: SymbolIndex::default(),
-        class_at: TwinKeyed::default(),
-        class_files: Default::default(),
-        declared_leaves: DeclaredLeaves { bits: Vec::new(), lowered: Default::default() },
-        map_families: MapFamilies { holders: Vec::new(), families: Vec::new() },
-    };
+    let mut tables = Tables { twins: Twins::of_files(run), ..Tables::default() };
     for file in run.files() {
         for function in file.functions.of(model) {
             tables.symbols.declare(file.file_path, function.name.into(), definition(function.name.into(), function.line));

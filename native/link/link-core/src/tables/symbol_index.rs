@@ -203,10 +203,10 @@ impl MemberNames {
 }
 
 // port: src/core/symbol-linker.ts#buildSymbolIndex@ec8ba3faf1f5
-pub fn build_symbol_index(run: &Run, cut: &CutAnswers) -> Result<SymbolIndex, NotAnswered> {
+pub fn build_symbol_index(run: &Run, twins: &[Twins], cut: &CutAnswers) -> Result<SymbolIndex, NotAnswered> {
     let mut builder = Builder { run, cut, index: SymbolIndex::default(), callable: BTreeMap::new() };
-    for file in run.files() {
-        builder.add_file(file)?;
+    for (file, twins) in run.files().iter().zip(twins) {
+        builder.add_file(file, twins)?;
     }
     Ok(builder.index)
 }
@@ -258,14 +258,12 @@ impl<'m> Builder<'_, 'm> {
         self.index.add(&self.run.texts, held, file, key, made)
     }
 
-    fn add_file(&mut self, file: &'m FileAnalysis) -> Result<(), NotAnswered> {
+    fn add_file(&mut self, file: &'m FileAnalysis, twins: &Twins) -> Result<(), NotAnswered> {
         let (run, model, path) = (self.run, self.run.model(), file.file_path);
         let stated = run.facts_for(file.language);
         let classes = file.classes.of(model);
         let members = MemberNames::of(run, file);
         let first_row = self.index.definitions.own.len();
-        // A file that declares a class name twice also holds that name's declarations.
-        let twins = Twins::of(run, path);
         // A nested class's qualified path, where the file's lines or its plugin state one.
         let nested = nested_class_paths(run, file, &members);
         if twins.names.is_some() || !nested.is_empty() {
@@ -297,8 +295,8 @@ impl<'m> Builder<'_, 'm> {
             |class: usize| Registered { file: path, language: file.language, tells_functions, class: &classes[class], names: members.of_class(class) };
         let mut bare_names = BareNames::default();
         // A function's own class leaves the plain keys to a namesake no function holds: it is reached by its declaration's key.
-        let named = if schema { Vec::new() } else { twins.classes_by_name(run) };
-        for class in &named {
+        let named = if schema { &[] } else { twins.classes_by_name(run) };
+        for class in named {
             let class = registered(*class as usize);
             self.register_class(Held::Name, class.class.name.into(), class, Some(&mut bare_names))?;
         }
@@ -329,7 +327,7 @@ impl<'m> Builder<'_, 'm> {
         }
         let exported = first_export..self.index.made.len() as u32;
 
-        if self.settle_bare_names(path, bare_names, classes, &named) {
+        if self.settle_bare_names(path, bare_names, classes, named) {
             let SymbolIndex { definitions, several, .. } = &mut self.index;
             definitions.own.delete_from(first_row, |key| several.get(key).is_some());
         }
@@ -838,7 +836,7 @@ mod tests {
             for (written, function) in [("Kit", false), ("League.Handler", false), ("() -> Kit", true)] {
                 cut.function_type.insert((language, run.texts.keep(written)), function);
             }
-            answer = Some(ask(run, &build_symbol_index(run, &cut).unwrap()));
+            answer = Some(ask(run, &build_symbol_index(run, &Twins::of_files(run), &cut).unwrap()));
         });
         answer.expect("asked")
     }
@@ -1041,12 +1039,12 @@ mod tests {
     fn a_question_without_an_answer_stops() {
         let files = r#"[{"filePath":"club","language":"swift","classes":[{"name":"Club","methods":[{"name":"crest","property":true,"returnType":"Kit"}]}]}]"#;
         with_run(files, FACTS, |run| {
-            let asked = build_symbol_index(run, &CutAnswers::default()).err().expect("no answer");
+            let asked = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("calls.is_function_type", Language::Swift));
         });
         let files = r#"[{"filePath":"club","language":"kotlin","functions":[{"name":"first","returnType":"T","params":[{"name":"all","type":"List<T>"}]}]}]"#;
         with_run(files, FACTS, |run| {
-            let asked = build_symbol_index(run, &CutAnswers::default()).err().expect("no answer");
+            let asked = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("collection_element_of", Language::Kotlin));
         });
     }

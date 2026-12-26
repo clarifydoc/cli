@@ -6,7 +6,7 @@ mod nesting;
 mod twins;
 
 use crate::shape::names_twin;
-use crate::{Cx, Res, Site, SymbolDef, Twins};
+use crate::{Cx, Res, Site, SymbolDef};
 use link_api::{PerFile, Run, Text};
 use model::{FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Id, Language};
 use nesting::ClassNesting;
@@ -33,20 +33,13 @@ pub(crate) struct Cache {
     pub(crate) nested_class_names: OnceCell<crate::name_set::NameSet>,
     /// `memos.classNesting`, by the number of the file.
     pub(crate) nestings: PerFile<ClassNesting>,
-    /// What the twins of a file are, by its number.
-    pub(crate) twins: PerFile<Twins>,
     /// Where a name is put together to be looked up, so that no lookup makes a text of its own.
     joined: RefCell<String>,
 }
 
 impl Cache {
     pub(crate) fn new(run: &Run) -> Self {
-        Cache {
-            nested_class_names: OnceCell::new(),
-            nestings: PerFile::new(run.files().len()),
-            twins: PerFile::new(run.files().len()),
-            joined: RefCell::default(),
-        }
+        Cache { nested_class_names: OnceCell::new(), nestings: PerFile::new(run.files().len()), joined: RefCell::default() }
     }
 }
 

@@ -8,6 +8,7 @@ use model::{says, CallInfo, CallInfoPassed, FileAnalysis, List};
 
 /// `memos.mapFamilies` and `MAP_HOLDERS`: the names that hold a map of functions, by file, and the families of the files
 /// that have one.
+#[derive(Default)]
 pub struct MapFamilies {
     pub(crate) holders: Vec<NameSet>,
     pub(crate) families: Vec<Option<Text>>,

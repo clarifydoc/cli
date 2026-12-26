@@ -10,6 +10,7 @@ use std::borrow::Cow;
 /// `memos.declaredLeaves`: whether anything of the project is declared under the last part of a name. A bit for each text
 /// of the facts, and the names in lower case that are none of those: a text that the run makes has no bit, whenever it
 /// was made.
+#[derive(Default)]
 pub struct DeclaredLeaves {
     pub(crate) bits: Vec<u64>,
     pub(crate) lowered: LookupSet<Box<str>>,
