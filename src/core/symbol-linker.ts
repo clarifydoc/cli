@@ -307,7 +307,7 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
  * `typePaths`.
  */
 export function linkProject(
-  { analyses: input, subProjects = [], importDirectory, attributeWrites, thirdPartyImport, loopOrder }: LinkerInput,
+  { analyses: input, subProjects = [], importDirectory, wants = {}, thirdPartyImport, loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
 ): LinkerOutput {
   // In path order, whatever order the caller holds them in: where two
@@ -368,7 +368,7 @@ export function linkProject(
     analyses,
     extraLinks: [],
     callOf: new WeakMap(),
-    ...(attributeWrites ? { attributeWrites } : {}),
+    ...(wants.attributeWrites ? { attributeWrites: [] } : {}),
     supertypes,
     interfaceImplMap: buildInterfaceImplMap(typeDecls, supertypes, arityTwins, packageDirectory),
     classCatalog: new Map(),
@@ -1169,7 +1169,7 @@ export function linkProject(
   for (const { link, callKey } of repeats) foldInto(deduped[settledRow.get(callKey)!]!, link);
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
-  return { links: deduped, patches };
+  return { links: deduped, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}) };
 }
 
 /** The links of one `linkProject` run, its patches written into `input`. */
@@ -7200,7 +7200,7 @@ interface LinkContext {
    * makes has none, and stands for every call of its name on its line.
    */
   callOf: WeakMap<SymbolLink, CallInfo>;
-  /** The sink `linkProject` was handed for attribute assignments; absent when nobody reads them. */
+  /** `LinkerOutput.attributeWrites`; absent when nobody reads them. */
   attributeWrites?: AttributeWriteSite[];
   interfaceImplMap: Map<string, InterfaceImplInfo>;
   /** Where a supertype written through its package or namespace is declared. */

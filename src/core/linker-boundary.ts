@@ -12,8 +12,8 @@ export interface LinkerInput {
   subProjects?: readonly SubProject[];
   /** The package-import resolver the project shares (built by the linker when absent). */
   importDirectory?: ImportDirectoryResolver;
-  /** Receives each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`). */
-  attributeWrites?: AttributeWriteSite[];
+  /** What else the output shall hold: nothing is worked out that nobody reads. */
+  wants?: { attributeWrites?: boolean };
   /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
   thirdPartyImport?: (source: string, language: Language) => boolean;
   /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order. */
@@ -25,6 +25,8 @@ export interface LinkerOutput {
   links: SymbolLink[];
   /** What the linker found out about records of its input; the caller writes them there (`applyPatches`) for the passes after it. */
   patches: AnalysisPatch[];
+  /** Each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`), where `wants` names them. */
+  attributeWrites?: AttributeWriteSite[];
 }
 
 /** What a run leaves to the passes after it beside its output. */

@@ -93,7 +93,7 @@ import {
   EXTENSION_TO_LANGUAGE,
 } from "../extractors/registry.js";
 import { libraryImportTest } from "./definition-pick.js";
-import { linkProject, type AttributeWriteSite } from "./symbol-linker.js";
+import { linkProject } from "./symbol-linker.js";
 import type { LinkerAnswers } from "./linker-boundary.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
@@ -1460,11 +1460,10 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   progress.status("Resolving cross-file symbols...");
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
-  const attributeWriteSites: AttributeWriteSite[] = [];
   const linkerAnswers: LinkerAnswers = {};
-  const linked = linkProject({ analyses: allAnalyses, subProjects, importDirectory, attributeWrites: attributeWriteSites, thirdPartyImport: otherPackage }, linkerAnswers);
-  applyPatches(allAnalyses, linked.patches);
-  let symbolLinks = dedupSymbolLinks(linked.links);
+  const { links: linkedRows, patches, attributeWrites: attributeWriteSites = [] } = linkProject({ analyses: allAnalyses, subProjects, importDirectory, wants: { attributeWrites: true }, thirdPartyImport: otherPackage }, linkerAnswers);
+  applyPatches(allAnalyses, patches);
+  let symbolLinks = dedupSymbolLinks(linkedRows);
   if (projectPassResult.pendingLinks.length > 0) {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
     if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);

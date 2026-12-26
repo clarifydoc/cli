@@ -4,7 +4,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { analyzeEach } from "./scan-testkit.js";
-import { linkProject, type AttributeWriteSite } from "./symbol-linker.js";
+import { linkProject } from "./symbol-linker.js";
 import type { LinkerAnswers } from "./linker-boundary.js";
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 
@@ -122,10 +122,9 @@ const GARAGE: SubProject = { id: "garage", name: "garage", root: "garage", kind:
 
 /** Everything one run of the linker gives. */
 function run(analyses: FileAnalysis[], loopOrder?: readonly number[]) {
-  const attributeWrites: AttributeWriteSite[] = [];
   const answers: LinkerAnswers = {};
-  const output = linkProject({ analyses, subProjects: [GARAGE], attributeWrites, loopOrder }, answers);
-  return { ...output, attributeWrites, libraryTypes: answers.libraryTypes };
+  const output = linkProject({ analyses, subProjects: [GARAGE], wants: { attributeWrites: true }, loopOrder }, answers);
+  return { ...output, libraryTypes: answers.libraryTypes };
 }
 
 /** `value` with every object in it closed for writing: a write throws. */
@@ -147,7 +146,7 @@ describe("the linker's input is data", () => {
     expect(sharedIn(analyses)).toBeGreaterThan(0);
     expect(sharedIn(isolated(analyses))).toBe(0);
     expect(expected.links.filter((l) => l.handed).length).toBeGreaterThan(3);
-    expect(expected.attributeWrites.map((w) => w.member)).toEqual(["name", "status"]);
+    expect(expected.attributeWrites!.map((w) => w.member)).toEqual(["name", "status"]);
     expect(expected.links.some((l) => l.targetFile === "garage/club/v2/club.go" && l.callName === "c.Sell")).toBe(true);
     expect(expected.patches).toEqual([
       { file: "garage/play/play.go", import: 0, specifiers: ["club"] },
