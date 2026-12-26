@@ -17,6 +17,8 @@ const isolated = (readdirSync(join(import.meta.dirname, "src"), { recursive: tru
 // Scope vitest to ClarifyDoc's own source tests.
 export default defineConfig({
   test: {
+    // A temp folder of its own for each run, removed after it.
+    globalSetup: ["src/test-temp-folder.ts"],
     // Plugins load lazily in production; tests get everything up front.
     setupFiles: ["src/test-setup.ts"],
     projects: [
