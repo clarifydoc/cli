@@ -1,11 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { pluginFor } from "../../registry.js";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { analyze as analyzeProject } from "../../../core/analyzer.js";
-import { loadReportSummary } from "../../../core/report-payload.js";
+import { scanFiles } from "../../../core/scan-testkit.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 import { systemverilogImports } from "./index.js";
 import { resolveSystemVerilogImport } from "./resolve.js";
@@ -125,18 +121,21 @@ describe("SystemVerilog instantiation links across files", () => {
     "legacy/old_driver.sv": "module old_driver (input logic clk_i);\nendmodule\n",
   };
 
-  it("links an instantiation to the module of that name", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-sv-"));
-    for (const [path, text] of Object.entries(files)) {
-      await mkdir(dirname(join(dir, "app", path)), { recursive: true });
-      await writeFile(join(dir, "app", path), text);
-    }
-    await analyzeProject({ projectRoot: join(dir, "app"), outputDir: join(dir, "out"), lsp: false, gitHistory: false });
-    const summary = await loadReportSummary(join(dir, "out"));
-    const rows = summary.symbolLinks
-      .filter((l) => l.sourceFile === "rtl/top.sv")
+  it("links an instantiation to the module of that name, and a package's function through the import naming it", async () => {
+    const widthPackage = (name: string): string => `package ${name};\n  function automatic int unsigned width(int unsigned n);\n    return n;\n  endfunction\nendpackage\n`;
+    const scan = await scanFiles({
+      ...files,
+      "rtl/garage_pkg.sv": widthPackage("garage_pkg"),
+      "rtl/spare_pkg.sv": widthPackage("spare_pkg"),
+      "rtl/driver.sv": "import garage_pkg::*;\nimport spare_pkg::width;\n\nclass Driver;\n  function int unsigned run(int unsigned n);\n    return width(n);\n  endfunction\nendclass\n",
+    });
+    await scan.done();
+    const rows = scan.summary.symbolLinks!
+      .filter((l) => l.strategy !== "reference" && /top|driver\.sv/.test(l.sourceFile))
       .map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol}`);
-    expect(rows).toEqual(["top.top -motor_driver-> rtl/motor_driver.sv#motor_driver.motor_driver"]);
-    await rm(dir, { recursive: true, force: true });
-  }, 120_000);
+    expect(rows).toEqual([
+      "Driver.run -width-> rtl/spare_pkg.sv#spare_pkg.width",
+      "top.top -motor_driver-> rtl/motor_driver.sv#motor_driver.motor_driver",
+    ]);
+  });
 });

@@ -1,29 +1,12 @@
 import { describe, it, expect } from "vitest";
 import "../../registry.js";
-import { parseSource } from "../../../parsers/parser-manager.js";
-import { extractFunctions } from "../../functions-classes/index.js";
-import { extractImports } from "../../imports-exports/index.js";
-import { extractTopLevelCalls } from "../../shared/call-graph.js";
-import { extractStoreModules, VuexDispatchResolver } from "./vuex.js";
+import { VuexDispatchResolver } from "./vuex.js";
 import type { FileAnalysis, SymbolLink } from "../../../types/analysis.js";
-import { join } from "node:path";
-import { analyzeEach } from "../../../core/scan-testkit.js";
+import { analyzeEach, scanLinks } from "../../../core/scan-testkit.js";
 
-async function project(files: Record<string, string>): Promise<FileAnalysis[]> {
-  const out: FileAnalysis[] = [];
-  for (const [filePath, src] of Object.entries(files)) {
-    const tree = await parseSource(src, "typescript" as never, filePath);
-    const functions = extractFunctions(tree, src, "typescript" as never);
-    const top = extractTopLevelCalls(tree, "typescript" as never);
-    if (top.length) functions.unshift({ name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls: top, line: 1, endLine: 1 });
-    const storeModules = extractStoreModules(tree, src);
-    out.push({
-      filePath, language: "typescript", projectId: "root", exports: [], classes: [],
-      imports: extractImports(tree, src, "typescript" as never), functions,
-      ...(storeModules.length ? { storeModules } : {}),
-    } as unknown as FileAnalysis);
-  }
-  return out;
+/** Every file through the real per-file pipeline, so each hook's facts are there. */
+async function analyzeAll(files: Record<string, string>): Promise<FileAnalysis[]> {
+  return analyzeEach(files, { language: "javascript" });
 }
 
 const FILES = {
@@ -48,12 +31,12 @@ const onSave = (c) => { store.dispatch('contacts/update', c); store.dispatch('ar
 
 describe("vuex-action dispatch", () => {
   it("reads module registrations from createStore and module definitions", async () => {
-    const [store] = await project({ "store/index.js": FILES["store/index.js"] });
+    const [store] = await analyzeAll({ "store/index.js": FILES["store/index.js"] });
     expect(store!.storeModules?.map((m) => `${m.name}=${m.ref}`)).toEqual(["contacts=contacts", "articles=articles"]);
   });
 
   it("joins each keyed dispatch to its module's action, one link per key", async () => {
-    const links = new VuexDispatchResolver().resolve(await project(FILES));
+    const links = await vuexLinks(FILES);
     expect(links.map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol}`)).toEqual([
       "<setup> -dispatch:contacts/get-> store/modules/contacts/actions.js#actions.get",
       "onSave -dispatch:contacts/update-> store/modules/contacts/actions.js#actions.update",
@@ -74,7 +57,7 @@ export default {
   },
 };`,
     };
-    const links = new VuexDispatchResolver().resolve(await project(files));
+    const links = await vuexLinks(files);
     expect(links.filter((l) => l.sourceFile.startsWith("components/")).map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetSymbol}`)).toEqual([
       "save -dispatch:contacts/get-> actions.get",
       "save -dispatch:articles/index-> actions.index",
@@ -82,13 +65,11 @@ export default {
   });
 });
 
-/** Every file through the real per-file pipeline, so each hook's facts are there. */
-async function analyzeAll(files: Record<string, string>): Promise<FileAnalysis[]> {
-  return analyzeEach(files, { language: "javascript" });
-}
+/** The dispatch links the analyzer draws over these files (text by path). */
+const vuexLinks = (files: Record<string, string>): Promise<SymbolLink[]> => scanLinks(files, "dispatch:vuex-action");
 
 const show = (links: SymbolLink[], from: string) =>
-  links.filter((l) => l.sourceFile === from).map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol}${l.viaType ? ` (on ${l.viaType})` : ""}`);
+  links.filter((l) => l.sourceFile === from).map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol}`);
 
 const FACTORY = {
   "src/api/ApiClient.js": `class ApiClient {
@@ -172,26 +153,29 @@ describe("vuex-action dispatch into a module a project factory builds", () => {
   });
 
   it("runs the helper the factory's action calls, on the API class the module passes", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll(FACTORY));
+    const links = await vuexLinks(FACTORY);
     expect(show(links, "src/pages/ClubPage.js")).toEqual([
       "save -dispatch:clubs/update-> src/store/factoryHelpers.js#updateRecord",
-      "save -dispatch:clubs/update-> src/api/ApiClient.js#ApiClient.update (on Clubs)",
+      "save -dispatch:clubs/update-> src/api/ApiClient.js#ApiClient.update",
       "load -dispatch:clubs/get-> src/store/factoryHelpers.js#getRecords",
-      "load -dispatch:clubs/get-> src/api/ApiClient.js#ApiClient.get (on Clubs)",
+      "load -dispatch:clubs/get-> src/api/ApiClient.js#ApiClient.get",
       // `players` overrides `get` with its own action: never the factory's (its function, an action of its own).
       "loadPlayers -dispatch:players/get-> src/store/modules/players.js#actions.get",
       "editPlayer -dispatch:players/update-> src/store/factoryHelpers.js#updateRecord",
-      "editPlayer -dispatch:players/update-> src/api/ApiClient.js#ApiClient.update (on Clubs)",
+      "editPlayer -dispatch:players/update-> src/api/ApiClient.js#ApiClient.update",
       // An action written in place in the factory call is a function of its own: the dispatch lands on it,
       // and the API method it calls is its own link.
       "transferPlayer -dispatch:players/transfer-> src/store/modules/players.js#actions.transfer",
     ]);
+    // The class the call ran on, a fact of the resolver that later passes use up.
+    const inherited = new VuexDispatchResolver().resolve(await analyzeAll(FACTORY)).filter((l) => l.targetFile === "src/api/ApiClient.js");
+    expect(inherited.map((l) => l.viaType)).toEqual(["Clubs", "Clubs", "Clubs"]);
   });
 });
 
 describe("vuex-action dispatch without a namespace", () => {
   it("skips a module declaring namespaced: true, whose actions are never global", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll({
+    const links = await vuexLinks({
       "src/store/index.js": `import { createStore } from 'vuex';
 import auth from './modules/auth';
 import players from './modules/players';
@@ -203,7 +187,7 @@ export default { namespaced: true, state: {}, actions };`,
       "src/pages/Profile.js": `import { useStore } from 'vuex';
 const store = useStore();
 export const remove = () => store.dispatch('deleteAvatar');`,
-    }));
+    });
     expect(show(links, "src/pages/Profile.js")).toEqual(["remove -dispatch:deleteAvatar-> src/store/modules/auth.js#actions.deleteAvatar"]);
   });
 });
@@ -256,7 +240,7 @@ export const save = c => store.dispatch('contacts/update', c);`,
 
 describe("vuex-action dispatch with several root stores", () => {
   it("joins the root store the caller's app mounts, else the one of its app directory", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll(TWO_APPS));
+    const links = await vuexLinks(TWO_APPS);
     expect([...show(links, "src/dashboard/pages/ContactsPage.js"), ...show(links, "src/dashboard/components/ContactCard.js"), ...show(links, "src/widget/App.js")]).toEqual([
       "save -dispatch:contacts/update-> src/dashboard/store/modules/contacts.js#actions.update",
       "save -dispatch:contacts/update-> src/dashboard/store/modules/contacts.js#actions.update",
@@ -265,7 +249,7 @@ describe("vuex-action dispatch with several root stores", () => {
   });
 
   it("joins an action context's dispatch inside a module to the module's own action first", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll(TWO_APPS));
+    const links = await vuexLinks(TWO_APPS);
     expect(show(links, "src/dashboard/store/modules/conversations/actions.js")).toEqual([
       "actions.send -dispatch:sendWithData-> src/dashboard/store/modules/conversations/actions.js#actions.sendWithData",
       // `{ root: true }`: the global name, in the store of the module's app.
@@ -276,7 +260,7 @@ describe("vuex-action dispatch with several root stores", () => {
 
 describe("vuex-action dispatch of a computed action name", () => {
   it("joins every name a template, a concatenation, a ternary, a fallback, a default or a map of literals can take", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll({
+    const links = await vuexLinks({
       "src/store/index.js": `import { createStore } from 'vuex';
 import clubs from './modules/clubs';
 export default createStore({ modules: { clubs } });`,
@@ -297,7 +281,7 @@ export const finish = (club, draftAction) => store.dispatch(\`clubs/\${draftActi
 export const keep = (club, action = 'update') => store.dispatch('clubs/' + action, club);
 export const byKind = (club, kind) => store.dispatch(KINDS[kind], club);
 export const unknown = (club, name) => store.dispatch(\`clubs/\${name}\`, club);`,
-    }));
+    });
     expect(show(links, "src/pages/ClubForm.js")).toEqual([
       "save -dispatch:clubs/update-> src/store/modules/clubs.js#actions.update",
       "save -dispatch:clubs/create-> src/store/modules/clubs.js#actions.create",
@@ -311,7 +295,7 @@ export const unknown = (club, name) => store.dispatch(\`clubs/\${name}\`, club);
 
 describe("vuex-action dispatch from the root store's own imports", () => {
   it("reads a module's actions in the module, never in the root store that imports it", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll({
+    const links = await vuexLinks({
       "src/store/index.js": `import { createStore } from 'vuex';
 import auth from './modules/auth';
 import bots from './modules/bots';
@@ -323,14 +307,14 @@ export default { namespaced: true, state: {}, actions };`,
       "src/pages/Profile.js": `import { useStore } from 'vuex';
 const store = useStore();
 export const reset = () => store.dispatch('resetToken');`,
-    }));
+    });
     expect(show(links, "src/pages/Profile.js")).toEqual(["reset -dispatch:resetToken-> src/store/modules/auth.js#actions.resetToken"]);
   });
 });
 
 describe("vuex-action dispatch of an action spread in from another file", () => {
   it("follows `...readActions` / `...transferActions` in a module's actions to the object each import names", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll({
+    const links = await vuexLinks({
       "src/store/index.js": `import { createStore } from 'vuex';
 import squads from './modules/squads';
 import clubs from './modules/clubs';
@@ -361,7 +345,7 @@ const store = useStore();
 export const markRead = (id) => store.dispatch('markSquadRead', id);
 export const sign = (p) => store.dispatch('clubs/signPlayer', p);
 export const missing = () => store.dispatch('clubs/markSquadRead');`,
-    }));
+    });
     expect(show(links, "src/pages/SquadPage.js")).toEqual([
       "markRead -dispatch:markSquadRead-> src/store/modules/squads/actions/readActions.js#markSquadRead",
       "sign -dispatch:clubs/signPlayer-> src/store/modules/clubs/transferActions.js#transferActions.signPlayer",
@@ -371,7 +355,7 @@ export const missing = () => store.dispatch('clubs/markSquadRead');`,
 
 describe("vuex-action dispatch of an action written as a method in a factory call", () => {
   it("records `actions: types => ({ async sync() {…} })` as the module's action, with its calls", async () => {
-    const analyses = await analyzeAll({
+    const files = {
       ...FACTORY,
       "src/store/modules/fixtures.js": `import ClubsAPI from '../../api/clubs';
 import { createStore } from '../factory';
@@ -402,7 +386,8 @@ export const useLeagueStore = defineStore('league', {
       "src/pages/FixturePage.js": `import { useStore } from 'vuex';
 const store = useStore();
 export const reschedule = id => store.dispatch('fixtures/reschedule', id);`,
-    });
+    };
+    const analyses = await analyzeAll(files);
     const fixtures = analyses.find((a) => a.filePath === "src/store/modules/fixtures.js")!;
     expect(fixtures.functions.filter((f) => f.name.startsWith("actions.")).map((f) => `${f.name}: ${f.calls.map((c) => c.name).join(",")}`)).toEqual([
       "actions.setFetching: commit",
@@ -410,7 +395,7 @@ export const reschedule = id => store.dispatch('fixtures/reschedule', id);`,
     ]);
     // A Pinia store's actions are its class's methods, never functions of their own as well.
     expect(analyses.find((a) => a.filePath === "src/stores/league.js")!.functions.some((f) => f.name.startsWith("actions."))).toBe(false);
-    expect(show(new VuexDispatchResolver().resolve(analyses), "src/pages/FixturePage.js")).toEqual([
+    expect(show(await vuexLinks(files), "src/pages/FixturePage.js")).toEqual([
       "reschedule -dispatch:fixtures/reschedule-> src/store/modules/fixtures.js#actions.reschedule",
     ]);
   });
@@ -418,7 +403,7 @@ export const reschedule = id => store.dispatch('fixtures/reschedule', id);`,
 
 describe("vuex-action dispatch of actions spread inline or passed through a helper", () => {
   it("follows `actions: { ...clubActions }` in the module object and `const actions = defineActions({ load() {} })`", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll({
+    const links = await vuexLinks({
       "src/store/index.js": `import { createStore } from 'vuex';
 import clubs from './modules/clubs';
 import cars from './modules/cars';
@@ -435,7 +420,7 @@ const store = useStore();
 export const a = () => store.dispatch('clubs/load');
 export const b = () => store.dispatch('cars/load');
 export const c = () => store.dispatch('garages/load');`,
-    }));
+    });
     expect(show(links, "src/pages/Page.js")).toEqual([
       "a -dispatch:clubs/load-> src/store/modules/clubActions.js#load",
       "b -dispatch:cars/load-> src/store/modules/cars.js#actions.load",
@@ -445,7 +430,7 @@ export const c = () => store.dispatch('garages/load');`,
 
 describe("vuex-action dispatch of actions merged by Object.assign", () => {
   it("follows `actions: Object.assign({}, baseActions, { save() {} })` and `const actions = Object.assign(…)`", async () => {
-    const links = new VuexDispatchResolver().resolve(await analyzeAll({
+    const links = await vuexLinks({
       "src/store/index.js": `import { createStore } from 'vuex';
 import clubs from './modules/clubs';
 import cars from './modules/cars';
@@ -471,7 +456,7 @@ export const c = () => store.dispatch('clubs/drop');
 export const d = () => store.dispatch('cars/rev');
 export const e = () => store.dispatch('cars/park');
 export const f = () => store.dispatch('cars/save');`,
-    }));
+    });
     expect(show(links, "src/pages/Page.js")).toEqual([
       "a -dispatch:clubs/list-> src/store/modules/base.js#baseActions.list",
       "b -dispatch:clubs/save-> src/store/modules/clubs.js#actions.save",

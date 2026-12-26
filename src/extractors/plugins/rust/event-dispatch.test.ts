@@ -1,40 +1,50 @@
 import { describe, it, expect } from "vitest";
 import "../../registry.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
-import { AfDispatchResolver } from "./event-dispatch.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
+
+const EVENT_MAP = `use crate::event_handler::*;
+pub fn init(squad: Weak<SquadManager>) -> AFPlugin {
+  AFPlugin::new()
+    .name("League-Squad")
+    .event(SquadEvent::SignPlayer, sign_player_handler)
+    .event(
+      SquadEvent::ReadLineup,
+      read_lineup_handler,
+    )
+}`;
 
 describe("af-dispatch (an event-dispatch library)", () => {
-  it("joins a Flutter call of a generated event class to the Rust handler registered for it", () => {
-    const eventMap = extractWithRegex(`use crate::event_handler::*;
-pub fn init(folder: Weak<FolderManager>) -> AFPlugin {
-  AFPlugin::new()
-    .name("Flowy-Folder")
-    .event(FolderEvent::CreateView, create_view_handler)
-    .event(
-      FolderEvent::ReadCurrentWorkspace,
-      read_current_workspace_handler,
-    )
-}`, "frontend/rust-lib/flowy-folder/src/event_map.rs", "rust");
-    expect(eventMap.messageHandlers).toEqual([
-      { message: "FolderEvent::CreateView", handler: "create_view_handler", line: 5 },
-      { message: "FolderEvent::ReadCurrentWorkspace", handler: "read_current_workspace_handler", line: 6 },
+  it("reads the handler registered for each event", () => {
+    expect(extractWithRegex(EVENT_MAP, "core/league-squad/src/event_map.rs", "rust").messageHandlers).toEqual([
+      { message: "SquadEvent::SignPlayer", handler: "sign_player_handler", line: 5 },
+      { message: "SquadEvent::ReadLineup", handler: "read_lineup_handler", line: 6 },
     ]);
-    const handlers = extractWithRegex(`pub(crate) async fn create_view_handler(data: AFPluginData<CreateViewPayloadPB>) -> DataResult<ViewPB, FlowyError> {
-  let view = folder.create_view_with_params(params).await?;
-  data_result_ok(view)
+  });
+
+  it("joins a Flutter call of a generated event class to the Rust handler registered for it", async () => {
+    const links = await scanLinks(
+      {
+        "core/league-squad/src/event_map.rs": EVENT_MAP,
+        "core/league-squad/src/event_handler.rs": `pub(crate) async fn sign_player_handler(data: AFPluginData<SignPlayerPayload>) -> DataResult<Player, LeagueError> {
+  let player = squad.sign_player_with_params(params).await?;
+  data_result_ok(player)
 }
-pub(crate) async fn read_current_workspace_handler() -> DataResult<WorkspacePB, FlowyError> {
+pub(crate) async fn read_lineup_handler() -> DataResult<Lineup, LeagueError> {
   Ok(())
-}`, "frontend/rust-lib/flowy-folder/src/event_handler.rs", "rust");
-    const dart = extractWithRegex(`class ViewBackendService {
-  static Future<FlowyResult<ViewPB, FlowyError>> createView({required String name}) {
-    final payload = CreateViewPayloadPB.create()..name = name;
-    return FolderEventCreateView(payload).send();
+}`,
+        "app/lib/squad/squad_service.dart": `class SquadBackendService {
+  static Future<Result<Player, LeagueError>> signPlayer({required String name}) {
+    final payload = SignPlayerPayload.create()..name = name;
+    return SquadEventSignPlayer(payload).send();
   }
-}`, "frontend/league_flutter/lib/workspace/application/view/view_service.dart", "dart");
-    const links = new AfDispatchResolver().resolve([eventMap, handlers, dart]);
+}`,
+      },
+      "dispatch:af-dispatch",
+    );
     expect(links.map((l) => `${l.sourceSymbol} -${l.callName}-> ${l.targetFile}::${l.targetSymbol}`)).toEqual([
-      "ViewBackendService.createView -FolderEventCreateView-> frontend/rust-lib/flowy-folder/src/event_handler.rs::create_view_handler",
+      "SquadBackendService.signPlayer -SquadEventSignPlayer-> core/league-squad/src/event_handler.rs::sign_player_handler",
+      "SquadBackendService.signPlayer -SquadEventSignPlayer.send-> core/league-squad/src/event_handler.rs::sign_player_handler",
     ]);
   });
 });

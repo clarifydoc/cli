@@ -28,6 +28,7 @@ describe("TypeScript tuple destructuring", () => {
 export class Player { save(): void {} }
 export function load(): [Club, Player] { return [new Club(), new Player()]; }
 export async function loadLater(): Promise<[Club, Player]> { return [new Club(), new Player()]; }
+export async function loadLabelled(): Promise<[club: Club, player: Player]> { return [new Club(), new Player()]; }
 export function loadMany(): Club[] { return []; }
 export function sync() {
   const [club, player] = load();
@@ -36,6 +37,11 @@ export function sync() {
 }
 export async function later() {
   const [club, player] = await loadLater();
+  club.save();
+  player.save();
+}
+export async function labelled() {
+  const [club, player] = await loadLabelled();
   club.save();
   player.save();
 }
@@ -55,9 +61,11 @@ export function many() {
     expect(targets(summary, "sync", "club.save")).toEqual(["Club.save"]);
     expect(targets(summary, "sync", "player.save")).toEqual(["Player.save"]);
   });
-  it("reads an awaited Promise of a tuple", () => {
-    expect(targets(summary, "later", "club.save")).toEqual(["Club.save"]);
-    expect(targets(summary, "later", "player.save")).toEqual(["Player.save"]);
+  it("reads an awaited Promise of a tuple, its members labelled or not", () => {
+    for (const from of ["later", "labelled"]) {
+      expect(targets(summary, from, "club.save"), from).toEqual(["Club.save"]);
+      expect(targets(summary, from, "player.save"), from).toEqual(["Player.save"]);
+    }
   });
   it("counts a hole", () => {
     expect(targets(summary, "skipped", "player.save")).toEqual(["Player.save"]);

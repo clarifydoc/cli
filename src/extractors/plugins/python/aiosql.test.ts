@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { AiosqlQueryResolver } from "./aiosql.js";
 import { namedQueries } from "../sql/named-queries.js";
-import type { FileAnalysis } from "../../../types/analysis.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
 
 const SQL = `-- name: add-report-to-favorites!
 INSERT INTO favorites (player_id, report_id)
@@ -26,28 +25,39 @@ describe("named-query .sql files", () => {
   });
 });
 
-const py = (filePath: string, o: Partial<FileAnalysis>): FileAnalysis =>
-  ({ filePath, language: "python", projectId: "root", imports: [], exports: [], functions: [], classes: [], ...o }) as unknown as FileAnalysis;
-const setup = (calls: string[]) => ({ name: "<setup>", line: 1, endLine: 1, params: [], calls: calls.map((name) => ({ name, kind: "cross-file", target: "aiosql", line: 3 })), decorators: [], returnType: null, isAsync: false, isExported: false });
-
 describe("aiosql calls", () => {
-  const sql = { filePath: "app/db/queries/sql/reports.sql", language: "sql", projectId: "root", functions: namedQueries(SQL.split("\n")), classes: [], imports: [], exports: [] } as unknown as FileAnalysis;
-  const loader = py("app/db/queries/queries.py", { functions: [setup(["aiosql.from_path", "pathlib.Path"])] as never });
-  const repo = (calls: Array<{ name: string; target: string }>) =>
-    py("app/db/repositories/reports.py", {
-      classes: [{ name: "ReportsRepository", methods: [{ name: "get_report", line: 10, endLine: 20, params: [], decorators: [], calls: calls.map((c) => ({ ...c, kind: "cross-file", line: 12 })) }] }] as never,
-    });
+  const repository = (loader: string, query: string) => `from ${loader} import queries
 
-  it("links `queries.get_report_by_slug` to the block of that name under the loader's directory", () => {
-    const links = new AiosqlQueryResolver().resolve([sql, loader, repo([{ name: "queries.get_report_by_slug", target: "app.db.queries.queries" }])]);
-    expect(links.map((l) => `${l.sourceSymbol} → ${l.targetFile}::${l.targetSymbol}@${l.targetLine}`)).toEqual([
-      "ReportsRepository.get_report → app/db/queries/sql/reports.sql::get-report-by-slug@6",
+class ReportsRepository:
+    async def get_report(self, slug):
+        return await queries.${query}(self.connection, slug=slug)
+`;
+  const drawn = async (repo: string) =>
+    (
+      await scanLinks(
+        {
+          "league/store/sql/reports.sql": SQL,
+          "league/store/queries.py": `import pathlib
+import aiosql
+
+queries = aiosql.from_path(pathlib.Path(__file__).parent / "sql", "asyncpg")
+`,
+          "league/other.py": `queries = connect()\n`,
+          "archive/reports.sql": SQL,
+          "league/reports.py": repo,
+        },
+        "dispatch:aiosql",
+      )
+    ).map((l) => `${l.sourceSymbol} → ${l.targetFile}::${l.targetSymbol}@${l.targetLine}`);
+
+  it("links `queries.get_report_by_slug` to the block of that name under the loader's directory", async () => {
+    expect(await drawn(repository("league.store.queries", "get_report_by_slug"))).toEqual([
+      "ReportsRepository.get_report → league/store/sql/reports.sql::get-report-by-slug@6",
     ]);
   });
 
-  it("links nothing for an object from a module that loads no queries, or a name no block has", () => {
-    const resolver = new AiosqlQueryResolver();
-    expect(resolver.resolve([sql, loader, repo([{ name: "queries.get_report_by_slug", target: "app.services.other" }])])).toEqual([]);
-    expect(resolver.resolve([sql, loader, repo([{ name: "queries.drop_everything", target: "app.db.queries.queries" }])])).toEqual([]);
+  it("links nothing for an object from a module that loads no queries, or a name no block has", async () => {
+    expect(await drawn(repository("league.other", "get_report_by_slug"))).toEqual([]);
+    expect(await drawn(repository("league.store.queries", "drop_everything"))).toEqual([]);
   });
 });

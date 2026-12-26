@@ -46,6 +46,18 @@ paths:
     post:
       operationId: createTransfer
       responses: {"200": {description: ok}}
+  /api/v1/kits/{id}:
+    get:
+      operationId: loadKit
+      responses: {"200": {description: ok}}
+  /api/v3/leagues:
+    get:
+      operationId: listLeagues
+      responses: {"200": {description: ok}}
+  /api/v1/squads/{id}:
+    get:
+      operationId: loadSquad
+      responses: {"200": {description: ok}}
 `,
   "server/app.js": `const express = require("express");
 const app = express();
@@ -65,7 +77,22 @@ function runImport(req, res) { res.send("ok"); }
 app.post("/api/v1/imports/:kind/run", runImport);
 function signTransfer(req, res) { res.send("ok"); }
 app.post("/transfers/:id/sign", signTransfer);
+function kitById(req, res) { res.send("ok"); }
+app.get("/api/v1/kits/([0-9]+)$", kitById);
+function leagueIndex(req, res) { res.send("ok"); }
+app.get("/api/v2/leagues", leagueIndex);
 module.exports = app;
+`,
+  // Its paths hold a constant no file states: no URL names them.
+  "scouting/SquadsController.cs": `using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+[Route("api/" + Paths.Region + "/squads")]
+public class SquadsController : ControllerBase
+{
+    [HttpGet("{id?}")]
+    public IActionResult Squads(int? id) => Ok();
+}
 `,
   // A test-support service under production sources (real-repo FP): its handler shares the operation's name, at another path.
   "server/seed.js": `const express = require("express");
@@ -87,6 +114,9 @@ export function listStadiums() { return []; }
 export function postApprove() { return 1; }
 export function postRun() { return 1; }
 export function loadReferee() { return 1; }
+export function loadKit() { return 1; }
+export function listLeagues() { return []; }
+export function loadSquad() { return 1; }
 `,
 };
 
@@ -122,6 +152,17 @@ describe("spec join beside a code route of the same method and path", () => {
 
   it("finds the twin behind a parameter segment of the code row", () => {
     expect(links.filter((l) => l.strategy === "spec-join" && l.sourceSymbol === "route:POST /api/v1/imports/csv/run")).toEqual([]);
+  });
+
+  it("finds the twin whose path the code writes as a regular expression, closed by an anchor", () => {
+    expect(links.filter((l) => l.strategy === "spec-join" && l.sourceSymbol === "route:GET /api/v1/kits/{id}")).toEqual([]);
+  });
+
+  it("takes no row of another API version, nor one whose path holds a constant nothing states, for the twin", () => {
+    expect(links.filter((l) => l.strategy === "spec-join" && /leagues|squads/.test(l.sourceSymbol)).map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}`).sort()).toEqual([
+      "route:GET /api/v1/squads/{id} -> loadSquad",
+      "route:GET /api/v3/leagues -> listLeagues",
+    ]);
   });
 
   it("keeps the operation-id join of a row no code serves", () => {

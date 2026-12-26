@@ -1,16 +1,16 @@
 import { describe, it, expect } from "vitest";
 import "../../registry.js"; // side effect: registers tree-sitter grammars
 import { reactiveTriggerLinks } from "../../../core/reactive-triggers.js";
-import { join } from "node:path";
-import { JsSubjectResolver } from "./subject-flows.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
-import { analyzeEach } from "../../../core/scan-testkit.js";
+import { analyzeEach, scanLinks } from "../../../core/scan-testkit.js";
 
 async function analyzeAll(files: Record<string, string>): Promise<FileAnalysis[]> {
   return analyzeEach(files, { language: "typescript" });
 }
 
 const show = (l: { sourceFile: string; sourceSymbol: string; targetFile: string; targetSymbol: string }) => `${l.sourceFile}::${l.sourceSymbol} -> ${l.targetFile}::${l.targetSymbol}`;
+/** The links from a `next` to the subject's listeners that the analyzer draws over these files (text by path). */
+const subjectLinks = async (files: Record<string, string>): Promise<string[]> => (await scanLinks(files, "dispatch:subject")).map(show);
 
 describe("Angular signals read through toObservable", () => {
   const component = (name: string, extra = "") => `import { Component, signal } from '@angular/core';
@@ -97,20 +97,18 @@ export class ClubFormComponent {
   };
 
   it("runs the listeners of the service's subject from a next through the service or in it, by type", async () => {
-    const links = new JsSubjectResolver().resolve(await analyzeAll(files)).map(show);
+    const links = await subjectLinks(files);
     expect(links.sort()).toEqual([
-      "src/club-form.component.ts::ClubFormComponent.rename -> src/club-detail.component.ts::<pipe@9>",
-      "src/garage.service.ts::GarageService.announce -> src/car-detail.component.ts::<pipe@9>",
-      "src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::<pipe@9>",
+      "src/club-form.component.ts::ClubFormComponent.rename -> src/club-detail.component.ts::LeagueListenerComponent.constructor.<pipe@9>",
+      "src/garage.service.ts::GarageService.announce -> src/car-detail.component.ts::GarageListenerComponent.constructor.<pipe@9>",
+      "src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::LeagueListenerComponent.constructor.<pipe@9>",
     ]);
   });
 
   it("joins a listener on an asObservable member to the subject behind it", async () => {
-    const links = new JsSubjectResolver()
-      .resolve(
-        await analyzeAll({
-          ...files,
-          "src/league.service.ts": `import { Injectable } from '@angular/core';
+    const links = await subjectLinks({
+      ...files,
+      "src/league.service.ts": `import { Injectable } from '@angular/core';
 import { Subject } from 'rxjs';
 @Injectable({ providedIn: 'root' })
 export class LeagueService {
@@ -118,18 +116,14 @@ export class LeagueService {
   readonly changes$ = this.changes.asObservable();
   announce(c: string) { this.changes.next(c); }
 }`,
-        }),
-      )
-      .map(show);
-    expect(links).toContain("src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::<pipe@9>");
-    expect(links.filter((l) => l.includes("car-detail"))).toEqual(["src/garage.service.ts::GarageService.announce -> src/car-detail.component.ts::<pipe@9>"]);
+    });
+    expect(links).toContain("src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::LeagueListenerComponent.constructor.<pipe@9>");
+    expect(links.filter((l) => l.includes("car-detail"))).toEqual(["src/garage.service.ts::GarageService.announce -> src/car-detail.component.ts::GarageListenerComponent.constructor.<pipe@9>"]);
   });
 
   it("joins a service and its listener declared in one file", async () => {
-    const links = new JsSubjectResolver()
-      .resolve(
-        await analyzeAll({
-          "src/league.ts": `import { Subject } from 'rxjs';
+    const links = await subjectLinks({
+      "src/league.ts": `import { Subject } from 'rxjs';
 import { Component } from '@angular/core';
 export class LeagueService {
   changes$ = new Subject<string>();
@@ -141,10 +135,8 @@ export class ClubDetailComponent {
     this.svc.changes$.subscribe(() => this.clubs.list());
   }
 }`,
-        }),
-      )
-      .map(show);
-    expect(links).toEqual(["src/league.ts::LeagueService.announce -> src/league.ts::<subscribe@10>"]);
+    });
+    expect(links).toEqual(["src/league.ts::LeagueService.announce -> src/league.ts::ClubDetailComponent.constructor.<subscribe@10>"]);
   });
 
   const serviceWith = (body: string) => `import { Injectable } from '@angular/core';
@@ -155,8 +147,8 @@ ${body}
   announce(c: string) { this.changes.next(c); }
 }`;
   const chained = async (body: string, extra: Record<string, string> = {}) =>
-    new JsSubjectResolver().resolve(await analyzeAll({ ...files, ...extra, "src/league.service.ts": serviceWith(body) })).map(show);
-  const announce = "src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::<pipe@9>";
+    subjectLinks({ ...files, ...extra, "src/league.service.ts": serviceWith(body) });
+  const announce = "src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::LeagueListenerComponent.constructor.<pipe@9>";
 
   it("follows an alias of an alias, and a pipe or shareReplay on the way", async () => {
     expect(await chained(`  private readonly changes = new Subject<string>();
@@ -183,10 +175,8 @@ export class FacadeService {
   readonly changes$ = this.league.changes$;
 }`;
     const listenerOnFacade = listener("Facade", "facade.service", "/api/facade");
-    const links = new JsSubjectResolver()
-      .resolve(await analyzeAll({ ...files, "src/facade.service.ts": facade, "src/facade-listener.component.ts": listenerOnFacade }))
-      .map(show);
-    expect(links).toContain("src/league.service.ts::LeagueService.announce -> src/facade-listener.component.ts::<pipe@9>");
+    const links = await subjectLinks({ ...files, "src/facade.service.ts": facade, "src/facade-listener.component.ts": listenerOnFacade });
+    expect(links).toContain("src/league.service.ts::LeagueService.announce -> src/facade-listener.component.ts::FacadeListenerComponent.constructor.<pipe@9>");
     const cyc = await chained(`  readonly a$ = this.b$;
   readonly b$ = this.a$;
   readonly changes$ = this.a$;
@@ -195,11 +185,9 @@ export class FacadeService {
   });
 
   it("listens through a service injected into a local of the function", async () => {
-    const links = new JsSubjectResolver()
-      .resolve(
-        await analyzeAll({
-          ...files,
-          "src/club-detail.component.ts": `import { Component, inject } from '@angular/core';
+    const links = await subjectLinks({
+      ...files,
+      "src/club-detail.component.ts": `import { Component, inject } from '@angular/core';
 import { switchMap } from 'rxjs/operators';
 import { HttpClient } from '@angular/common/http';
 import { LeagueService } from './league.service';
@@ -211,18 +199,14 @@ export class LeagueListenerComponent {
     svc.changes$.pipe(switchMap(() => this.http.get('/api/matches'))).subscribe();
   }
 }`,
-        }),
-      )
-      .map(show);
-    expect(links).toContain("src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::<pipe@10>");
+    });
+    expect(links).toContain("src/league.service.ts::LeagueService.announce -> src/club-detail.component.ts::LeagueListenerComponent.ngOnInit.<pipe@10>");
   });
 
   it("leaves a local name two methods inject different services into alone", async () => {
-    const links = new JsSubjectResolver()
-      .resolve(
-        await analyzeAll({
-          ...files,
-          "src/club-detail.component.ts": `import { Component, inject } from '@angular/core';
+    const links = await subjectLinks({
+      ...files,
+      "src/club-detail.component.ts": `import { Component, inject } from '@angular/core';
 import { switchMap } from 'rxjs/operators';
 import { LeagueService } from './league.service';
 import { GarageService } from './garage.service';
@@ -231,14 +215,12 @@ export class MixedComponent {
   a() { const svc = inject(LeagueService); svc.changes$.pipe(switchMap(() => this.http.get('/api/a'))).subscribe(); }
   b() { const svc = inject(GarageService); svc.changes$.pipe(switchMap(() => this.http.get('/api/b'))).subscribe(); }
 }`,
-        }),
-      )
-      .map(show);
+    });
     expect(links.filter((l) => l.includes("MixedComponent") || l.includes("club-detail"))).toEqual([]);
   });
 
   it("leaves a subject of a service no listener holds, and a listener on a framework service, alone", async () => {
-    const analyses = await analyzeAll({
+    const alone = {
       "src/league.service.ts": service("League"),
       "src/route-watch.component.ts": `import { Component } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
@@ -248,9 +230,9 @@ export class RouteWatchComponent {
     this.route.params.subscribe(() => this.clubs.list());
   }
 }`,
-    });
-    expect(new JsSubjectResolver().resolve(analyses)).toEqual([]);
-    expect(analyses[1]!.subjectFlows?.listens).toBeUndefined();
+    };
+    expect(await subjectLinks(alone)).toEqual([]);
+    expect((await analyzeAll(alone))[1]!.subjectFlows?.listens).toBeUndefined();
   });
 });
 
@@ -277,7 +259,7 @@ export class Club${i}Component {
   }
 }`;
     }
-    const links = new JsSubjectResolver().resolve(await analyzeAll(files)).map(show);
+    const links = await subjectLinks(files);
     expect(links).toHaveLength(11);
   });
 });

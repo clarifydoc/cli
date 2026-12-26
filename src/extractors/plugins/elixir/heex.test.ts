@@ -3,6 +3,7 @@ import { readHeex, heexSigils } from "./heex.js";
 import { elixirSpec } from "./index.js";
 import { heexSpec } from "../heex/index.js";
 import { PhoenixEventResolver } from "./phoenix-event-resolver.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 
 describe("HEEx markup", () => {
@@ -76,13 +77,9 @@ end`.split("\n");
     ]);
   });
 
-  it("sends a LiveComponent's untargeted event to the clause of the view rendering it, never a targeted one (real-repo FP)", () => {
-    const analyse = (filePath: string, src: string) => {
-      const lines = src.split("\n");
-      const classes = elixirSpec.postProcessClasses!(lines, elixirSpec.extractClasses!(lines, []));
-      return { filePath, language: "elixir", classes, interactiveElements: elixirSpec.extractInteractiveElements!(lines), subComponents: elixirSpec.extractSubComponents!(lines), imports: elixirSpec.extractImports ? elixirSpec.extractImports(lines) : [], routes: [] } as unknown as FileAnalysis;
-    };
-    const list = analyse("lib/league_web/live/squad_settings/list.ex", `defmodule LeagueWeb.Live.SquadSettings.List do
+  it("sends a LiveComponent's untargeted event to the clause of the view rendering it, never a targeted one (real-repo FP)", async () => {
+    const links = await scanLinks({
+      "lib/league_web/live/squad_settings/list.ex": `defmodule LeagueWeb.Live.SquadSettings.List do
   use LeagueWeb, :live_component
 
   def render(assigns) do
@@ -92,8 +89,8 @@ end`.split("\n");
     <button phx-click="scout-player">Scout</button>
     """
   end
-end`);
-    const settings = analyse("lib/league_web/live/squad_settings.ex", `defmodule LeagueWeb.Live.SquadSettings do
+end`,
+      "lib/league_web/live/squad_settings.ex": `defmodule LeagueWeb.Live.SquadSettings do
   use LeagueWeb, :live_view
   alias LeagueWeb.Live.SquadSettings.List
 
@@ -110,9 +107,9 @@ end`);
   def handle_event("sort-players", _value, socket) do
     {:noreply, socket}
   end
-end`);
-    // A second view renders the component but handles none of its events.
-    const preview = analyse("lib/league_web/live/squad_preview.ex", `defmodule LeagueWeb.Live.SquadPreview do
+end`,
+      // A second view renders the component but handles none of its events.
+      "lib/league_web/live/squad_preview.ex": `defmodule LeagueWeb.Live.SquadPreview do
   use LeagueWeb, :live_view
 
   def render(assigns) do
@@ -120,8 +117,8 @@ end`);
     <.live_component module={LeagueWeb.Live.SquadSettings.List} id="preview-list" />
     """
   end
-end`);
-    const links = new PhoenixEventResolver().resolve([list, settings, preview]);
+end`,
+    }, "dispatch:phoenix-event");
     expect(links.map((l) => `${l.sourceSymbol} -> ${l.targetFile}#${l.targetSymbol}`)).toEqual([
       'add-player -> lib/league_web/live/squad_settings.ex#LeagueWeb.Live.SquadSettings.handle_event("add-player")',
     ]);

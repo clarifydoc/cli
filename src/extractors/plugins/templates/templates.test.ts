@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readTemplate } from "./index.js";
-import { RazorTargetResolver } from "./razor-target-resolver.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
 import type { FileAnalysis } from "../../../types/analysis.js";
 
 const analysis = (filePath: string, language: string): FileAnalysis =>
@@ -115,21 +115,51 @@ describe("server templates", () => {
     expect(liquid.subComponents.map((s) => s.name)).toEqual(["logo"]);
   });
 
-  it("names Razor tag-helper targets and joins them to the controller action by verb", () => {
-    const view = analysis("Identity.API/Views/Account/Login.cshtml", "razor");
-    readTemplate(view, `@model LoginViewModel
-<partial name="_ValidationSummary" />
+  it("names Razor tag-helper targets and joins them to the controller action by verb", async () => {
+    const view = analysis("League.Web/Views/Account/Login.cshtml", "razor");
+    const page = `@model LoginViewModel
+<partial name="_KitErrors" />
 <form asp-route-returnUrl="@Model.ReturnUrl" method="post">
 </form>
 <form asp-action="Login" method="post"></form>
-<a asp-controller="Home" asp-action="Index">Home</a>`, "razor");
+<a asp-controller="Home" asp-action="Index">Home</a>`;
+    readTemplate(view, page, "razor");
     expect(view.interactiveElements.map((e) => [e.handler, e.request?.target])).toEqual([["post_Account_Login", "Account#Login"], ["Home_Index", "Home#Index"]]);
     expect(view.screens[0]).toMatchObject({ name: "Account#Login", formType: "RazorView" });
-    const controller = { filePath: "Identity.API/Controllers/AccountController.cs", language: "csharp", interactiveElements: [], classes: [
-      { name: "AccountController", methods: [{ name: "Login", line: 20, decorators: ["HttpGet"] }, { name: "Login", line: 40, decorators: ["HttpPost", "ValidateAntiForgeryToken"] }] },
-    ] } as unknown as FileAnalysis;
-    const links = new RazorTargetResolver().resolve([view, controller]);
-    expect(links.map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}:${l.targetLine}`)).toEqual(["post_Account_Login -> AccountController.Login:40"]);
+    const links = await scanLinks({
+      "League.Web/Views/Account/Login.cshtml": page,
+      "League.Web/Controllers/AccountController.cs": `public class AccountController : Controller
+{
+    [HttpGet]
+    public IActionResult Login(string returnUrl) { return View(); }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public IActionResult Login(LoginViewModel model) { return View(model); }
+}
+`,
+      "League.Web/Pages/Kits.cshtml": `@page
+<form asp-page="/Kits" asp-page-handler="Wash" method="post"></form>
+<a asp-page="/Index">Home</a>
+`,
+      "League.Web/Pages/Kits.cshtml.cs": `public class KitsModel : PageModel
+{
+    public void OnGet() { }
+
+    public IActionResult OnPostWash() { return Page(); }
+}
+`,
+      "League.Web/Pages/Index.cshtml.cs": `public class IndexModel : PageModel
+{
+    public void OnGet() { }
+}
+`,
+    }, "dispatch:razor-target");
+    expect(links.map((l) => `${l.sourceSymbol} -> ${l.targetSymbol}:${l.targetLine}`)).toEqual([
+      "post_page_Kits_Wash -> KitsModel.OnPostWash:5",
+      "page_Index -> IndexModel.OnGet:3",
+      "post_Account_Login -> AccountController.Login(LoginViewModel):6",
+    ]);
   });
 });
 

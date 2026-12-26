@@ -1,76 +1,72 @@
 import { describe, it, expect } from "vitest";
-import { QmlCppBridgeResolver } from "./dispatch.js";
-import { createEmptyAnalysis, type FileAnalysis, type FunctionInfo, type ClassInfo } from "../../../types/analysis.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
 
-const fn = (name: string, calls: { name: string; line: number }[]): FunctionInfo => ({
-  name,
-  params: [],
-  returnType: null,
-  isAsync: false,
-  isExported: true,
-  decorators: [],
-  calls: calls.map((c) => ({ name: c.name, kind: "internal", target: null, line: c.line, column: 0 })),
-  line: 1,
-  endLine: 20,
-});
+const BENCH = `import QtQuick 2.12
+import League 1.0
 
-const cls = (name: string, decorators: string[], methods: string[] = []): ClassInfo => ({
-  name,
-  extends: null,
-  implements: [],
-  decorators: [],
-  markers: decorators,
-  methods: methods.map((m, i) => fn(m, []) && { ...fn(m, []), name: m, line: 10 + i }),
-  properties: [],
-  isExported: true,
-  line: 5,
-  endLine: 40,
-});
+Item {
+    id: root
+
+    function loadPlayer(number) {
+        Squad.getPlayer(number)
+        Squad.nameChanged(number)
+        Pitch.water()
+    }
+
+    KitPicker {
+        group: "home"
+    }
+
+    PitchView {
+        group: "away"
+    }
+
+    Rectangle {
+        color: "green"
+    }
+}
+`;
+
+const SQUAD = `#pragma once
+#include <QObject>
+
+class SquadProxy : public QObject {
+    Q_OBJECT
+    QML_NAMED_ELEMENT(Squad)
+    QML_SINGLETON
+  public:
+    int getPlayer(int number) { return number; }
+};
+`;
+
+const VIEWS = `#pragma once
+#include <QObject>
+
+class KitPicker : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+};
+
+class PitchProxy : public QObject {
+    Q_OBJECT
+    QML_NAMED_ELEMENT(PitchView)
+};
+`;
+
+const links = async (files: Record<string, string>): Promise<string[]> =>
+  (await scanLinks(files, "dispatch:qml-cpp")).map((l) => `${l.sourceFile}::${l.sourceSymbol}:${l.sourceLine} ${l.callName} -> ${l.targetFile}::${l.targetSymbol}:${l.targetLine} ${l.confidence}`);
 
 describe("QmlCppBridgeResolver", () => {
-  const cpp: FileAnalysis = {
-    ...createEmptyAnalysis("src/qml/qmlplayermanagerproxy.h", "cpp"),
-    classes: [cls("QmlPlayerManagerProxy", ["qml-element:PlayerManager", "qml-singleton"], ["getPlayer"])],
-  };
-  const cppControl: FileAnalysis = {
-    ...createEmptyAnalysis("src/qml/qmlcontrolproxy.h", "cpp"),
-    classes: [cls("QmlControlProxy", ["qml-element:ControlProxy"])],
-  };
-  const qml: FileAnalysis = {
-    ...createEmptyAnalysis("res/qml/Deck.qml", "qml"),
-    subComponents: [
-      { name: "ControlProxy", importSource: null, props: [], line: 12 },
-      { name: "Rectangle", importSource: null, props: [], line: 20 },
-    ],
-    functions: [fn("loadTrack", [{ name: "PlayerManager.getPlayer", line: 7 }])],
-  };
-
-  it("links component usages and singleton calls to the registered C++ classes", () => {
-    const links = new QmlCppBridgeResolver().resolve([cpp, cppControl, qml]);
-    expect(links).toHaveLength(2);
-
-    const usage = links.find((l) => l.callName === "ControlProxy")!;
-    expect(usage).toMatchObject({
-      sourceFile: "res/qml/Deck.qml",
-      sourceSymbol: "<component>",
-      targetFile: "src/qml/qmlcontrolproxy.h",
-      targetSymbol: "QmlControlProxy",
-      confidence: "INFERRED",
-    });
-
-    const call = links.find((l) => l.callName === "PlayerManager.getPlayer")!;
-    expect(call).toMatchObject({
-      sourceSymbol: "loadTrack",
-      targetFile: "src/qml/qmlplayermanagerproxy.h",
-      targetSymbol: "QmlPlayerManagerProxy.getPlayer",
-    });
+  it("links component usages and singleton calls to the registered C++ classes", async () => {
+    expect(await links({ "league/squad.h": SQUAD, "league/views.h": VIEWS, "screens/Bench.qml": BENCH })).toEqual([
+      "screens/Bench.qml::<component>:13 KitPicker -> league/views.h::KitPicker:4 INFERRED",
+      "screens/Bench.qml::<component>:17 PitchView -> league/views.h::PitchProxy:9 INFERRED",
+      "screens/Bench.qml::loadPlayer:8 Squad.getPlayer -> league/squad.h::SquadProxy.getPlayer:9 INFERRED",
+      "screens/Bench.qml::loadPlayer:9 Squad.nameChanged -> league/squad.h::SquadProxy:4 INFERRED",
+    ]);
   });
 
-  it("returns nothing when no C++ class registers a QML element", () => {
-    const plainCpp: FileAnalysis = {
-      ...createEmptyAnalysis("src/engine.cpp", "cpp"),
-      classes: [cls("Engine", [])],
-    };
-    expect(new QmlCppBridgeResolver().resolve([plainCpp, qml])).toEqual([]);
+  it("returns nothing when no C++ class registers a QML element", async () => {
+    expect(await links({ "league/engine.h": "class Squad {\n  public:\n    void getPlayer(int number);\n};\n", "screens/Bench.qml": BENCH })).toEqual([]);
   });
 });

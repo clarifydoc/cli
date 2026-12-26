@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { CsharpUiBridgeResolver } from "./ui-bridge.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, InteractiveElementInfo, ScreenInfo } from "../../../types/analysis.js";
 
 function fn(name: string, line: number): FunctionInfo {
@@ -140,21 +141,34 @@ describe("CsharpUiBridgeResolver — XAML code-behind", () => {
 });
 
 describe("CsharpUiBridgeResolver — MAUI command bindings", () => {
-  it("joins `{Binding CheckoutCommand}` to the view model's [RelayCommand] method (x:DataType)", () => {
-    const view = analysis("src/ClientApp/Views/GarageView.xaml", "xaml", {
-      screens: [{ name: "GarageView", viewModel: "GarageViewModel" } as ScreenInfo],
-      interactiveElements: [
-        { element: "button", event: "command", handler: "CheckoutCommand", line: 88 },
-        { element: "button", event: "command", handler: "Source", line: 90 },
-        { element: "button", event: "command", handler: "MissingCommand", line: 92 },
-      ],
-    });
-    const relay = (name: string, line: number) => ({ ...fn(name, line), decorators: ["RelayCommand"] });
-    const vm = analysis("src/ClientApp/ViewModels/GarageViewModel.cs", "csharp", {
-      classes: [cls("GarageViewModel", [relay("AddAsync", 53), relay("CheckoutAsync", 104), fn("Missing", 120)])],
-    });
-    const links = resolver.resolve([view, vm]);
-    expect(links.map((l) => `${l.callName}@${l.sourceLine} -> ${l.targetSymbol}`)).toEqual(["CheckoutCommand@88 -> GarageViewModel.CheckoutAsync"]);
+  it("joins `{Binding CheckoutCommand}` to the view model's [RelayCommand] method (x:DataType)", async () => {
+    const links = await scanLinks({
+      "src/GarageApp/Views/GarageView.xaml": `<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="GarageApp.Views.GarageView"
+             x:DataType="viewModels:GarageViewModel">
+    <Button Text="Check out" Command="{Binding CheckoutCommand}" />
+    <Button Text="Missing" Command="{Binding MissingCommand}" />
+    <Button Text="Wash" Command="{Binding Source={x:Reference Bay}, Path=WashCommand}" />
+</ContentPage>
+`,
+      "src/GarageApp/ViewModels/GarageViewModel.cs": `public partial class GarageViewModel : GarageModel
+{
+    [RelayCommand]
+    private async Task AddAsync() { await Task.Delay(1); }
+
+    [RelayCommand]
+    private async Task CheckoutAsync() { await Task.Delay(2); }
+
+    private void Missing() { }
+
+    private void Source() { }
+}
+`,
+    }, "dispatch:dotnet-ui");
+    expect(links.map((l) => `${l.callName}@${l.sourceLine} -> ${l.targetSymbol}`)).toEqual([
+      "CheckoutCommand@5 -> GarageViewModel.CheckoutAsync",
+    ]);
   });
 });
 

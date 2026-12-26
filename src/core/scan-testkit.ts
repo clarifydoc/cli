@@ -4,13 +4,14 @@ import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { analyzeFile } from "./file-analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
-import type { FileAnalysis, Language, ProjectAnalysis } from "../types/analysis.js";
+import type { FileAnalysis, Language, ProjectAnalysis, SymbolLink } from "../types/analysis.js";
 
 /**
  * Vitest helpers that build a small project from inline files and read the analysis back. Not imported by the
  * product. Two shapes:
  *
  *  - `scanFiles` runs the whole pipeline (`analyze`) and returns the denormalized summary; the caller calls `done()`.
+ *    `scanLinks` is the short form for a test that asks only for the symbol links of one strategy.
  *  - `analyzeEach` runs only the per-file stage (`analyzeFile`) and returns each file's `FileAnalysis`, for tests that
  *    feed the linkers by hand; its temp folders are gone when it returns.
  *
@@ -65,6 +66,13 @@ export async function scanFiles(files: Record<string, string>, options: ScanOpti
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
+}
+
+/** The symbol links of one strategy (`dispatch:<resolver id>`) that the whole pipeline finds in `files`. */
+export async function scanLinks(files: Record<string, string>, strategy: SymbolLink["strategy"]): Promise<SymbolLink[]> {
+  const scan = await scanFiles(files);
+  await scan.done();
+  return (scan.summary.symbolLinks ?? []).filter((link) => link.strategy === strategy);
 }
 
 export interface AnalyzeEachOptions {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { CSharpAssemblyScanResolver, collectAssemblyScans, CS_ASSEMBLY_SCAN_FACT } from "./assembly-scan.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, RouteFact } from "../../../types/analysis.js";
 
 const method = (name: string, line: number): FunctionInfo => ({ name, line, endLine: line + 2, params: [], calls: [] }) as unknown as FunctionInfo;
@@ -57,12 +58,19 @@ describe("CSharpAssemblyScanResolver", () => {
     ]);
   });
 
-  it("follows a marker type into the project that declares it, preferring the registering project's namesake", () => {
-    const reg = registering("x.AddConsumers(typeof(ClubJoinedConsumer).Assembly);");
-    const consumer = (project: string, path: string) =>
-      file(path, project, [cls("ClubJoinedConsumer", "IConsumer<ClubJoined>", [method("Consume", 4)])]);
-    const links = new CSharpAssemblyScanResolver().resolve([reg, consumer("league-api", "League.Api/C.cs"), consumer("league-other", "League.Other/C.cs")]);
-    expect(links.map((l) => l.targetFile)).toEqual(["League.Api/C.cs"]);
+  it("follows a marker type into the project that declares it, preferring the registering project's namesake", async () => {
+    const consumer = "public class ClubJoinedConsumer : IConsumer<ClubJoined>\n{\n    public Task Consume(ConsumeContext<ClubJoined> context) { return Task.CompletedTask; }\n}\n";
+    const project = `<Project Sdk="Microsoft.NET.Sdk"></Project>`;
+    const links = await scanLinks({
+      "League.Api/League.Api.csproj": project,
+      "League.Api/Program.cs": "services.AddMassTransit(x => x.AddConsumers(typeof(ClubJoinedConsumer).Assembly));\n",
+      "League.Api/ClubJoinedConsumer.cs": consumer,
+      "League.Other/League.Other.csproj": project,
+      "League.Other/ClubJoinedConsumer.cs": consumer,
+    }, "dispatch:assembly-scan");
+    expect(links.map((l) => `${l.sourceFile}#${l.sourceSymbol} -> ${l.targetFile}#${l.targetSymbol}`)).toEqual([
+      "League.Api/Program.cs#<setup> -> League.Api/ClubJoinedConsumer.cs#ClubJoinedConsumer.Consume",
+    ]);
   });
 
   it("scans the registering project for an NServiceBus endpoint and ignores a marker it cannot place", () => {

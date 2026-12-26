@@ -36,6 +36,9 @@ class Dugout extends Bench {
   def add() = Seat(1)
   def read(seat: Seat) = seat.label()
 }
+class Captain(seat: Seat) extends Bench {
+  def call() = seat.label()
+}
 class Terrace {
   def add() = Seat(1)
   def read(seat: Seat) = seat.label()
@@ -179,6 +182,7 @@ class Mechanic(home: HomeBranch.Repo, away: AwayBranch.Repo) {
   it("finds a class nested in a trait the scope extends before a top-level one", () => {
     expect(links("Benches.scala", "Dugout.add")).toEqual(["Bench.Seat:6 EXTRACTED"]);
     expect(links("Benches.scala", "Dugout.read")).toEqual(["Bench.Seat.label:6 INFERRED"]);
+    expect(links("Benches.scala", "Captain.call")).toEqual(["Bench.Seat.label:6 INFERRED"]);
     expect(links("Benches.scala", "Terrace.add")).toEqual(["Seat:3 EXTRACTED"]);
     expect(links("Benches.scala", "Terrace.read")).toEqual(["Seat.label:3 INFERRED"]);
   });

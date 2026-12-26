@@ -1,56 +1,118 @@
 import { describe, it, expect } from "vitest";
-import type { ClassInfo, DataSourceInfo, FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
-import { StoredRoutineResolver } from "./routine-dispatch.js";
+import { scanLinks } from "../../../core/scan-testkit.js";
 
-const fn = (name: string, line: number, endLine: number): FunctionInfo =>
-  ({ name, params: [], returnType: null, isAsync: false, isExported: true, decorators: [], calls: [], line, endLine }) as FunctionInfo;
+const links = async (files: Record<string, string>): Promise<string[]> =>
+  (await scanLinks(files, "dispatch:sql-routine")).map((l) => `${l.sourceFile}::${l.sourceSymbol}:${l.sourceLine} -> ${l.targetFile}::${l.targetSymbol} ${l.confidence}`);
 
-const routine = (target: string, line: number): DataSourceInfo => ({ kind: "database", name: "EXEC", target, routine: true, calls: [], line });
+const PROCEDURES = `CREATE PROCEDURE dbo.usp_SignPlayer @PlayerId INT
+AS
+BEGIN
+  INSERT INTO Signings (PlayerId) VALUES (@PlayerId);
+  EXEC dbo.usp_NotifyAgent @PlayerId;
+END
+GO
+CREATE PROCEDURE dbo.usp_NotifyAgent @PlayerId INT
+AS
+BEGIN
+  INSERT INTO AgentNotices (PlayerId) VALUES (@PlayerId);
+END
+GO
+`;
 
-const file = (filePath: string, language: string, functions: FunctionInfo[], dataSources: DataSourceInfo[] = [], classes: ClassInfo[] = [], projectId = "root"): FileAnalysis =>
-  ({ filePath, language, functions, classes, dataSources, imports: [], exports: [], projectId }) as unknown as FileAnalysis;
+const CONTROLLER = `using System.Data;
+using Dapper;
 
-const links = (analyses: FileAnalysis[]) =>
-  new StoredRoutineResolver().resolve(analyses).map((l) => `${l.sourceFile}::${l.sourceSymbol} -> ${l.targetFile}::${l.targetSymbol} ${l.confidence}`);
+public class PlayersController
+{
+    private readonly IDbConnection connection;
+
+    public void Sign()
+    {
+        using var cmd = new SqlCommand("dbo.usp_SignPlayer", conn);
+        cmd.CommandType = CommandType.StoredProcedure;
+        cmd.ExecuteNonQuery();
+    }
+
+    public async Task Agent()
+    {
+        await connection.ExecuteAsync("EXEC usp_NotifyAgent @PlayerId", new { PlayerId = 7 });
+    }
+}
+`;
 
 describe("a stored routine called by name reaches the routine a script declares", () => {
-  const procs = file("db/procs.sql", "sql", [fn("dbo.usp_SignPlayer", 1, 9), fn("dbo.usp_NotifyAgent", 11, 12)], [routine("dbo.usp_NotifyAgent", 7)]);
-  const controller = file("Api/PlayersController.cs", "csharp", [], [routine("dbo.usp_SignPlayer", 18), routine("usp_NotifyAgent", 29)], [
-    { name: "PlayersController", methods: [fn("Sign", 14, 22), fn("Agent", 25, 31)], properties: [], decorators: [], implements: [], extends: null, isExported: true, line: 9, endLine: 40 } as unknown as ClassInfo,
-  ]);
-
-  it("links the method holding the call, by the name as written or by its bare name", () => {
-    expect(links([procs, controller])).toEqual([
-      "db/procs.sql::dbo.usp_SignPlayer -> db/procs.sql::dbo.usp_NotifyAgent EXTRACTED",
-      "Api/PlayersController.cs::PlayersController.Sign -> db/procs.sql::dbo.usp_SignPlayer EXTRACTED",
-      "Api/PlayersController.cs::PlayersController.Agent -> db/procs.sql::dbo.usp_NotifyAgent INFERRED",
+  it("links the method holding the call, by the name as written or by its bare name", async () => {
+    expect(await links({ "db/procs.sql": PROCEDURES, "Api/PlayersController.cs": CONTROLLER })).toEqual([
+      "Api/PlayersController.cs::PlayersController.Sign:12 -> db/procs.sql::dbo.usp_SignPlayer EXTRACTED",
+      "Api/PlayersController.cs::PlayersController.Agent:17 -> db/procs.sql::dbo.usp_NotifyAgent INFERRED",
+      "db/procs.sql::dbo.usp_SignPlayer:5 -> db/procs.sql::dbo.usp_NotifyAgent EXTRACTED",
     ]);
   });
 
-  it("decides nothing between two routines of one bare name, unless one is the caller's sub-project's", () => {
-    const twin = file("db/reports.sql", "sql", [fn("reports.usp_NotifyAgent", 1, 3)]);
-    expect(links([procs, twin, controller]).filter((l) => l.includes("Agent ->"))).toEqual([]);
-    const other = file("reports/procs.sql", "sql", [fn("reports.usp_NotifyAgent", 1, 3)], [], [], "reports");
-    const reportsCaller = file("reports/run.py", "python", [fn("run", 1, 5)], [routine("usp_NotifyAgent", 3)], [], "reports");
-    expect(links([procs, other, reportsCaller])).toContain("reports/run.py::run -> reports/procs.sql::reports.usp_NotifyAgent INFERRED");
+  it("decides nothing between two routines of one bare name, unless exactly one is the caller's sub-project's", async () => {
+    const notify = (schema: string): string => `CREATE PROCEDURE ${schema}.usp_NotifyAgent @PlayerId INT\nAS\nBEGIN\n  SELECT PlayerId FROM AgentNotices;\nEND\nGO\n`;
+    const project = `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Dapper" Version="2.1.0" /></ItemGroup></Project>\n`;
+    expect(await links({
+      "Api/Api.csproj": project,
+      "Api/PlayersController.cs": CONTROLLER,
+      "Api/procs.sql": PROCEDURES,
+      "Reports/Reports.csproj": project,
+      "Reports/procs.sql": notify("reports"),
+      "Reports/NightlyReport.cs": CONTROLLER.replace("PlayersController", "NightlyReport"),
+      "Scouting/Scouting.csproj": project,
+      "Scouting/home.sql": notify("home"),
+      "Scouting/away.sql": notify("away"),
+      "Scouting/Scout.cs": CONTROLLER.replace("PlayersController", "Scout"),
+      "Tools/Tools.csproj": project,
+      "Tools/Resend.cs": CONTROLLER.replace("PlayersController", "Resend"),
+    })).toEqual([
+      "Api/PlayersController.cs::PlayersController.Sign:12 -> Api/procs.sql::dbo.usp_SignPlayer EXTRACTED",
+      "Api/PlayersController.cs::PlayersController.Agent:17 -> Api/procs.sql::dbo.usp_NotifyAgent INFERRED",
+      "Api/procs.sql::dbo.usp_SignPlayer:5 -> Api/procs.sql::dbo.usp_NotifyAgent EXTRACTED",
+      "Reports/NightlyReport.cs::NightlyReport.Sign:12 -> Api/procs.sql::dbo.usp_SignPlayer EXTRACTED",
+      "Reports/NightlyReport.cs::NightlyReport.Agent:17 -> Reports/procs.sql::reports.usp_NotifyAgent INFERRED",
+      "Scouting/Scout.cs::Scout.Sign:12 -> Api/procs.sql::dbo.usp_SignPlayer EXTRACTED",
+      "Tools/Resend.cs::Resend.Sign:12 -> Api/procs.sql::dbo.usp_SignPlayer EXTRACTED",
+    ]);
   });
 });
 
 describe("a package's subprograms are reached as package.routine", () => {
-  const pkgClass = (name: string, methods: FunctionInfo[]): ClassInfo =>
-    ({ name, methods, properties: [], decorators: [], markers: ["package-body"], implements: [], extends: null, isExported: true, line: 1, endLine: 30 }) as unknown as ClassInfo;
-  const feePkg = file("db/fee_pkg.pkb", "sql", [], [], [pkgClass("fee_pkg", [fn("bill_club", 3, 9)])]);
-  const decoy = file("db/other_pkg.pkb", "sql", [], [], [pkgClass("other_pkg", [fn("bill_club", 3, 9)])]);
+  const packageBody = (name: string): string => `CREATE OR REPLACE PACKAGE BODY ${name} AS
+  PROCEDURE bill_club(p_club_id IN NUMBER) IS
+  BEGIN
+    INSERT INTO invoices (club_id) VALUES (p_club_id);
+  END bill_club;
+END ${name};
+/
+`;
 
-  it("links an EXEC or a client's routine call whatever the case, never by the bare routine name", () => {
-    const caller = file("Api/Billing.cs", "csharp", [], [routine("FEE_PKG.BILL_CLUB", 5), routine("bill_club", 9)], [
-      { name: "Billing", methods: [fn("Run", 4, 7), fn("Bare", 8, 10)], properties: [], decorators: [], implements: [], extends: null, isExported: true, line: 1, endLine: 12 } as unknown as ClassInfo,
+  it("links a client's call and a SQL routine's whatever the case, never by the bare routine name", async () => {
+    expect(await links({
+      "db/fee_pkg.pkb": packageBody("fee_pkg"),
+      "db/other_pkg.pkb": packageBody("other_pkg"),
+      "db/season.sql": "CREATE OR REPLACE PROCEDURE close_season(p_club_id IN NUMBER) IS\nBEGIN\n  FEE_PKG.Bill_Club(p_club_id);\nEND close_season;\n/\n",
+      "Api/Billing.cs": `using System.Data;
+using Dapper;
+
+public class Billing
+{
+    private readonly IDbConnection connection;
+
+    public async Task Run()
+    {
+        await connection.ExecuteAsync("FEE_PKG.BILL_CLUB", new { p = 1 }, commandType: CommandType.StoredProcedure);
+    }
+
+    public async Task Bare()
+    {
+        await connection.ExecuteAsync("bill_club", new { p = 1 }, commandType: CommandType.StoredProcedure);
+    }
+}
+`,
+    })).toEqual([
+      "Api/Billing.cs::Billing.Run:10 -> db/fee_pkg.pkb::fee_pkg.bill_club EXTRACTED",
+      "db/season.sql::close_season:3 -> db/fee_pkg.pkb::fee_pkg.bill_club EXTRACTED",
     ]);
-    expect(links([feePkg, decoy, caller])).toEqual(["Api/Billing.cs::Billing.Run -> db/fee_pkg.pkb::fee_pkg.bill_club EXTRACTED"]);
-  });
-
-  it("links a call inside a SQL routine written in another case than the package", () => {
-    const close = file("db/season.sql", "sql", [{ ...fn("close_season", 1, 6), calls: [{ name: "FEE_PKG.Bill_Club", line: 3, kind: "internal" }] } as FunctionInfo]);
-    expect(links([feePkg, decoy, close])).toEqual(["db/season.sql::close_season -> db/fee_pkg.pkb::fee_pkg.bill_club EXTRACTED"]);
   });
 });

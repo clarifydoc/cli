@@ -5,7 +5,6 @@ import { dirname, join } from "path";
 import { analyze } from "./analyzer.js";
 import { loadReportSummary } from "./report-payload.js";
 import { dropUncalledRegistrarRoutes } from "./route-liveness.js";
-import { goKeepUncalledRoutes } from "../extractors/plugins/go/router-fn-resolver.js";
 import { jsKeepUncalledRoutes } from "../extractors/plugins/javascript/keep-uncalled-routes.js";
 import { pythonKeepUncalledRoutes } from "../extractors/plugins/python/keep-uncalled-routes.js";
 import { createEmptyAnalysis, type FileAnalysis, type FunctionInfo, type ProjectAnalysis, type RouteInfo, type SymbolLink } from "../types/analysis.js";
@@ -156,15 +155,22 @@ describe("jsKeepUncalledRoutes / pythonKeepUncalledRoutes", () => {
 
 describe("goKeepUncalledRoutes", () => {
   it("keeps an exported function in a package nothing scanned imports, and not an unexported one", () => {
-    const lib = { ...createEmptyAnalysis("garage/cars.go", "go"), functions: [fn("Mount"), fn("registerOld")] };
-    const user = { ...createEmptyAnalysis("main.go", "go"), imports: [] };
-    expect(goKeepUncalledRoutes(lib.functions[0]!, lib, [user, lib])).toBe(true);
-    expect(goKeepUncalledRoutes(lib.functions[1]!, lib, [user, lib])).toBe(false);
-    const importer = {
-      ...createEmptyAnalysis("main.go", "go"),
-      imports: [{ source: "example.com/league/garage", specifiers: ["garage"], isDefault: false, isNamespace: false, isType: false, line: 1 }],
+    /** The routes left of a Go library that an importer of `source` is scanned beside. */
+    const leftBeside = (source: string): string[] => {
+      const lib = {
+        ...createEmptyAnalysis("garage/cars.go", "go"),
+        functions: [fn("Mount"), fn("registerOld")],
+        routes: [api("/cars", { declaredIn: "Mount" }), api("/legacy", { declaredIn: "registerOld" })],
+      };
+      const importer = {
+        ...createEmptyAnalysis("main.go", "go"),
+        imports: [{ source, specifiers: [source.split("/").pop()!], isDefault: false, isNamespace: false, isType: false, line: 1 }],
+      };
+      dropUncalledRegistrarRoutes([importer, lib], []);
+      return pathsOf(lib);
     };
-    expect(goKeepUncalledRoutes(lib.functions[0]!, lib, [importer, lib])).toBe(false);
+    expect(leftBeside("example.com/league/stadium")).toEqual(["GET /cars"]);
+    expect(leftBeside("example.com/league/garage")).toEqual([]);
   });
 });
 

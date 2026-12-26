@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildComponentGraph } from "./analyzer.js";
+import { scanFiles } from "./scan-testkit.js";
 import { createEmptyAnalysis, type FileAnalysis, type ImportInfo, type ExportInfo } from "../types/analysis.js";
 
 function file(
@@ -160,6 +161,21 @@ describe("buildComponentGraph — package-directory imports (Go)", () => {
       goFile("tools/gen.go", [], ["example.com/internal/models"], ["models.Player"]),
     ]);
     expect(graph["tools/gen.go"]).toBeUndefined();
+  });
+
+  it("of two directories that match equally well takes the one of the importer's own sub-project", async () => {
+    // No go.mod: the package rule decides nothing, and only the end of the path speaks for a directory.
+    const side = (name: string): Record<string, string> => ({
+      [`${name}/package.json`]: `{ "name": "${name}" }\n`,
+      [`${name}/main.go`]: `package main\n\nimport "example.com/league/api/kits"\n\nfunc main() {\n\tk := &kits.Kit{Size: 1}\n\t_ = k\n}\n`,
+      [`${name}/api/kits/kits.go`]: "package kits\n\ntype Kit struct {\n\tSize int\n}\n",
+    });
+    const scan = await scanFiles({ ...side("home"), ...side("away") });
+    await scan.done();
+    expect((scan.summary.symbolLinks ?? []).filter((l) => l.callName === "kits.Kit").map((l) => `${l.sourceFile} -> ${l.targetFile}`).sort()).toEqual([
+      "away/main.go -> away/api/kits/kits.go",
+      "home/main.go -> home/api/kits/kits.go",
+    ]);
   });
 });
 
