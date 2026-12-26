@@ -2447,9 +2447,8 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
   for (const l of links) {
     if (l.sourceFile !== l.targetFile || l.sourceSymbol !== l.targetSymbol || l.navigational || (l.relation && l.relation !== "calls")) continue;
     const a = analysisAt.get(l.sourceFile);
-    const calls = a ? pluginFor(a.language as Language)?.calls : undefined;
     const callFacts = a ? loadedFactsFor(a.language as Language)?.calls : undefined;
-    if (!a || !calls?.overloadTypeKey || callFacts?.noOverloads) continue;
+    if (!a || !callFacts?.has.overloadTypeKey || callFacts.noOverloads) continue;
     const dot = l.targetSymbol.lastIndexOf(".");
     const owner = dot > 0 ? a.classes.find((c) => c.name === l.targetSymbol.slice(0, dot)) : undefined;
     const fns = owner ? owner.methods : dot > 0 ? [] : a.functions;
@@ -2461,7 +2460,7 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
     if (sites.length === 0 || sites.some((c) => c.argCount === undefined || c.argCountApproximate)) continue;
     const params = passedParams(fn.params);
     const { min, max } = arityOf(params, fn.variadic);
-    const receiver = !callFacts?.receiverNeverPassed && fn.params.some((p) => p.isReceiver);
+    const receiver = !callFacts.receiverNeverPassed && fn.params.some((p) => p.isReceiver);
     const takes = (n: number): boolean => (n >= min && n <= max) || (receiver && n - 1 >= min && n - 1 <= max);
     if (!sites.every((c) => !takes(c.argCount!))) continue;
     const elsewhere = ctx && owner ? memberElsewhere(ctx, a, owner, name, sites.map((c) => c.argCount!)) : null;
@@ -2633,8 +2632,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // A second definition is no overload where the language has none (a TS overload signature, a typing stub).
     if (callFacts?.noOverloads) continue;
     receiverPassed = !callFacts?.receiverNeverPassed;
-    resultsApplied = !!calls?.resultApplication;
-    boxesLast = !!calls?.valueForm;
+    resultsApplied = !!callFacts?.resultApplication;
+    boxesLast = !!callFacts?.has.valueForm;
     const typeKey = calls?.overloadTypeKey && oncePerType(calls.overloadTypeKey);
     const strict = callFacts?.strictArity;
     const flags = callFacts?.conversionRanks || callFacts?.explicitSpecializations ? { ranked: rankingOf(callFacts), explicit: callFacts.explicitSpecializations } : undefined;
@@ -3100,8 +3099,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** Whether a type the call passes as a value (`isTypeArgumentKind`) is surely none the overload's parameter takes, as the overload's language says. */
   const refusesTypeArgument = (o: Overload, site: Site, group: readonly Overload[], link: SymbolLink): boolean => {
-    const calls = callsOf(o.file);
-    if (!calls?.refusesArgument || !site.call.argKinds?.some(isTypeArgumentKind)) return false;
+    if (!callFactsOf(o.file)?.has.refusesArgument || !site.call.argKinds?.some(isTypeArgumentKind)) return false;
+    const calls = callsOf(o.file)!;
     const named = labelsOf(site, group, link);
     const params = named.bound && named.positional !== undefined ? filledParams(o, named, calls.isFunctionType) : null;
     if (!params) return false;
@@ -3441,7 +3440,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const reachesLibrary = (link: SymbolLink): boolean => {
     const dot = link.targetSymbol.lastIndexOf(".");
-    if (dot <= 0 || !callsOf(link.targetFile)?.valueSupertypes) return false;
+    if (dot <= 0 || !callFactsOf(link.targetFile)?.has.valueSupertypes) return false;
     return !!typesOf().ancestors(link.targetSymbol.slice(0, dot))?.libraryReached;
   };
   /**
@@ -4291,7 +4290,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * any that takes them where each of the class's misfits.
    */
   const climbToBetterOverload = (link: SymbolLink, own: readonly Overload[]): boolean => {
-    if (!ctx || climbed.has(link) || !callsOf(link.targetFile)?.valueForm || !callsOf(link.sourceFile)?.valueForm) return false;
+    if (!ctx || climbed.has(link) || !callFactsOf(link.targetFile)?.has.valueForm || !callFactsOf(link.sourceFile)?.has.valueForm) return false;
     if (link.relation === "reference" || link.strategy === "interface-redirect" || link.strategy === "di-binding") return false;
     const dot = link.targetSymbol.lastIndexOf(".");
     if (dot <= 0 || ctorsOf.get(`${link.targetFile}\u0000${link.targetSymbol.slice(0, dot)}`) === link.targetSymbol || !inheritsOverload(link, own)) return false;
@@ -4359,7 +4358,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * where the arguments settle on none, or the project declares the type's name in two files.
    */
   const chosenElsewhere = (link: SymbolLink, own: readonly Overload[], classLink = false): boolean => {
-    if (!ctx || movedToPart.has(link) || link.strategy === "value-flow" || !callsOf(link.targetFile) || !factsFor(ctx.languageOf.get(link.targetFile) as Language)?.bindingLabels) return false;
+    if (!ctx || movedToPart.has(link) || link.strategy === "value-flow" || !callFactsOf(link.targetFile) || !factsFor(ctx.languageOf.get(link.targetFile) as Language)?.bindingLabels) return false;
     const files = partFilesOf(link);
     const caller = files.length > 0 ? analysisAt.get(link.sourceFile) : undefined;
     if (!caller) return false;
@@ -4828,8 +4827,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // A property whose value takes no call (`var name: String`) is no candidate, nor an overload whose language refuses it a type
     // the call passes (`String.self` for `Array<Any>.Type`): a namesake that takes the call, the supertype's method, else none.
     const hooks = list && link.strategy !== "value-flow" ? callsOf(link.targetFile) : undefined;
-    const properties = !!hooks?.resultApplication && list!.some((o) => o.property);
-    const sites = properties || hooks?.refusesArgument ? sitesOfLink(link) : [];
+    const hookFacts = hooks && callFactsOf(link.targetFile);
+    const properties = !!hookFacts?.resultApplication && list!.some((o) => o.property);
+    const sites = properties || hookFacts?.has.refusesArgument ? sitesOfLink(link) : [];
     // A call read without its arguments (the line-based reading) still hands some over.
     const unread = properties && sites.length === 0 && hooks === callsOf(link.sourceFile) ? ownCall(link) : undefined;
     const uncounted = !!unread && !unread.read && !unread.handed;
@@ -8105,7 +8105,7 @@ function importPathUncached(ctx: LinkContext, source: string, fromFile: string):
  * the constants it names (`autoloadedFiles`): naming none is evidence too.
  */
 function importsNothing(analysis: FileAnalysis, ctx: LinkContext): boolean {
-  if (manifestFor(analysis.language as Language)?.autoloadedFiles) return false;
+  if (factsFor(analysis.language as Language)?.has.autoloadedFiles) return false;
   return importedFilesOf(analysis, ctx).size === 0 && importedProjectsOf(analysis, ctx).size === 0 && packageScopeOf(analysis, ctx).size === 0;
 }
 
@@ -10490,16 +10490,16 @@ function buildMemberTypes(
   let resolveCtx: ImportResolveContext | undefined;
   const inConfinement = (source: string, consumerFile: string, file: string, name: string): boolean => {
     const plugin = pluginFor(languageOfFile.get(consumerFile) as Language);
-    if (!plugin?.importConfinement) return true;
+    if (!factsFor(languageOfFile.get(consumerFile) as Language)?.has.importConfinement) return true;
     resolveCtx ??= buildImportResolveContext(analyses, new Set(languageOfFile.keys()));
-    const dir = plugin.importConfinement(consumerFile, source, resolveCtx);
+    const dir = plugin!.importConfinement!(consumerFile, source, resolveCtx);
     if (dir === null || dir === "" || file.startsWith(`${dir}/`)) return true;
     // A module of the unit that re-exports the name from elsewhere (`pub use other::{Garage, …};`) is the language's own answer.
-    return plugin.resolveImport?.(consumerFile, source, name, resolveCtx) === file;
+    return plugin!.resolveImport?.(consumerFile, source, name, resolveCtx) === file;
   };
   // A type the consumer's own import names through a confined path lives inside it, never in a namesake outside.
   const confinedAway = (typeName: string, consumerFile: string, file: string): boolean =>
-    !!pluginFor(languageOfFile.get(consumerFile) as Language)?.importConfinement && (analysisOf.get(consumerFile)?.imports ?? []).some((imp) =>
+    !!factsFor(languageOfFile.get(consumerFile) as Language)?.has.importConfinement && (analysisOf.get(consumerFile)?.imports ?? []).some((imp) =>
       (imp.specifiers.includes(typeName) || Object.values(imp.aliases ?? {}).includes(typeName)) && !inConfinement(imp.source, consumerFile, file, typeName));
   // A type its declaration keeps from the file that writes the name is no candidate (`hiddenTypeLookup`).
   const hiddenType = hiddenTypeLookup((f) => analysisOf.get(f), () => (resolveCtx ??= buildImportResolveContext(analyses, new Set(languageOfFile.keys()))));
@@ -13152,13 +13152,13 @@ function includedDeclaration(ctx: LinkContext, part: ClassInfo, partFile: string
 function importedDeclaration(ctx: LinkContext, file: string, name: string, reached = new Map<string, PartDeclaration | null>()): PartDeclaration | null {
   const manifest = manifestFor(ctx.languageOf.get(file) as Language);
   const imports = ctx.analysisAt.get(file)?.imports;
-  if (!manifest?.resolveImport || !imports) return null;
+  if (!factsFor(ctx.languageOf.get(file) as Language)?.has.resolveImport || !imports) return null;
   const at = `${file}\0${name}`;
   const known = reached.get(at);
   if (known !== undefined) return known;
   reached.set(at, null);
   const follow = (imp: ImportInfo, exported: string): PartDeclaration | null => {
-    const target = manifest.resolveImport!(file, imp.source, exported, importResolveContext(ctx));
+    const target = manifest!.resolveImport!(file, imp.source, exported, importResolveContext(ctx));
     if (!target || target === file || ctx.filePathMap.get(target) !== target) return null;
     const there = declarationIn(ctx, target, exported);
     return there ? { ...there, stated: true } : importedDeclaration(ctx, target, exported, reached);
@@ -13491,7 +13491,7 @@ function scopedHead(call: CallInfo, language: string, parts: string[]): string[]
 }
 
 function writtenFromTop(call: CallInfo, language: string): boolean {
-  return !!call.globalScope && /^[A-Z]/.test(call.name) && !!manifestFor(language as Language)?.lexicalConstants;
+  return !!call.globalScope && /^[A-Z]/.test(call.name) && !!factsFor(language as Language)?.has.lexicalConstants;
 }
 
 /** Whether the file declares the class the first of `parts` names at the top level, not only inside a namespace. */
@@ -13807,7 +13807,7 @@ function resolveCallUnscoped(
   // `::bind(…)` names the global namespace's function: a class or namespace member of that name (the enclosing one) is no target.
   // The symbol index holds one definition per name: where that is a namespace's, the global one of the same file is meant.
   // (Where constants are looked up lexically, `::Club.find` states the class instead: `scopedHead`.)
-  if (link && call.globalScope && !manifestFor(analysis.language as Language)?.lexicalConstants && !declaredGlobally(ctx, link)) {
+  if (link && call.globalScope && !factsFor(analysis.language as Language)?.has.lexicalConstants && !declaredGlobally(ctx, link)) {
     const at: SymbolLink = link;
     const target = at.targetSymbol === call.name ? ctx.analysisAt.get(at.targetFile) : undefined;
     const global = target && functionsNamed(ctx, target).get(call.name)?.find((f) => declaredGlobally(ctx, { ...at, targetLine: f.line }));
@@ -15428,7 +15428,7 @@ function resolveCallToDefinitionBody(
         // Where a capitalized name is a constant looked up lexically (`lexicalConstants`: Ruby `I18n.t`),
         // one no class or module of the project spells is a library's: its methods are never a project
         // method of the same name.
-        const foreignConstant = !headEntry && /^[A-Z]/.test(head) && !!manifestFor(analysis.language as Language)?.lexicalConstants &&
+        const foreignConstant = !headEntry && /^[A-Z]/.test(head) && !!factsFor(analysis.language as Language)?.has.lexicalConstants &&
           !projectConstantNames(ctx).has(head) && !shadowedLocally(ctx, analysis, sourceSymbol, head);
         // Where classes bind only through the file's evidence (`classNamesByEvidence`), a class head that
         // Strategy 4 refused is not found again by its method's name being unique.
@@ -18702,7 +18702,7 @@ function constantInScope(ctx: LinkContext, analysis: FileAnalysis, line: number,
  */
 function scopedTypeName(raw: string | null | undefined, language: Language): string | null {
   const name = receiverTypeName(raw, language, true);
-  if (!name || !raw?.includes("::") || !manifestFor(language)?.lexicalConstants) return name;
+  if (!name || !raw?.includes("::") || !factsFor(language)?.has.lexicalConstants) return name;
   const leaf = name.slice(name.lastIndexOf(":") + 1);
   const absolute = /(?<![\w:])(?:::[A-Z]\w*)+(?![\w:])/.exec(raw)?.[0];
   return absolute?.endsWith(`::${leaf}`) ? absolute : name;
@@ -19686,7 +19686,7 @@ function methodNamesOf(ctx: LinkContext, analysis: FileAnalysis): Set<string> {
 function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, call: CallInfo, targetFile: string, def: SymbolDef): boolean {
   const calls = pluginFor(analysis.language as Language)?.calls;
   const typeKey = calls?.overloadTypeKey;
-  if (!typeKey || !calls.misfitCheckedParam || def.name.includes(".") || !call.argKinds?.some((arg) => arg.startsWith("@"))) return false;
+  if (!typeKey || !loadedFactsFor(analysis.language as Language)?.calls?.has.misfitCheckedParam || def.name.includes(".") || !call.argKinds?.some((arg) => arg.startsWith("@"))) return false;
   const target = functionOfDef(ctx, targetFile, def);
   if (!target) return false;
   const params = target.fn.params.filter((p) => !p.isReceiver);
@@ -22809,7 +22809,7 @@ function nestedHeadMember(ctx: LinkContext, sourceFile: string, sourceSymbol: st
  * up otherwise.
  */
 function lexicalPathRef(ctx: LinkContext, written: string, sourceFile: string, projectId: string): { typeName: string; typeFile: string } | null | undefined {
-  if (!written.includes("::") || !manifestFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.lexicalConstants) return undefined;
+  if (!written.includes("::") || !factsFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.has.lexicalConstants) return undefined;
   ctx.typePaths ??= buildTypePaths(ctx.analyses);
   const analysisByFile = ctx.analysisAt;
   return lexicalPathIn({
@@ -23674,7 +23674,7 @@ function importersOfName(ctx: LinkContext, name: string): ReadonlyArray<{ from: 
 
 /** Whether some declaration of `typeName` is kept from `sourceFile` (`typeHidden`). */
 function hasHiddenNamesake(ctx: LinkContext, typeName: string, sourceFile: string): boolean {
-  if (!manifestFor(ctx.languageOf.get(sourceFile) as Language)?.seesRestrictedMember) return false;
+  if (!factsFor(ctx.languageOf.get(sourceFile) as Language)?.has.seesRestrictedMember) return false;
   const known = (ctx.memos.hiddenNamesakes ??= new Map<string, boolean>());
   const key = `${sourceFile}\0${typeName}`;
   let answer = known.get(key);
@@ -23696,7 +23696,7 @@ function nameableClassFiles(ctx: LinkContext, typeName: string, sourceFile: stri
  */
 function namesakeFiles(ctx: LinkContext, typeName: string, sourceFile: string): readonly string[] {
   const files = ctx.classFiles.get(typeName) ?? [];
-  if (files.length < CLASS_FILES_CAP || !manifestFor(ctx.languageOf.get(sourceFile) as Language)?.seesRestrictedMember) return files;
+  if (files.length < CLASS_FILES_CAP || !factsFor(ctx.languageOf.get(sourceFile) as Language)?.has.seesRestrictedMember) return files;
   const all = (ctx.memos.allNamesakes ??= new Map<string, string[]>());
   let found = all.get(typeName);
   if (!found) {
@@ -23848,7 +23848,7 @@ function typeFileForUncached(ctx: LinkContext, typeName: string, sourceFile: str
   // A type the file's own import names through a path confined to the importer's unit (`importConfinement`)
   // lives inside it: a namesake outside is no answer.
   const imports = ctx.analysisAt.get(sourceFile)?.imports;
-  if (!imports || !pluginFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.importConfinement) return file;
+  if (!imports || !factsFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.has.importConfinement) return file;
   const binding = imports.filter((imp) => imp.specifiers.includes(typeName) || Object.values(imp.aliases ?? {}).includes(typeName));
   return binding.length > 0 && binding.every((imp) => !withinImportConfinement(ctx, imp.source, sourceFile, file, typeName)) ? null : file;
 }
@@ -24259,11 +24259,12 @@ function importReachLookup(
     if (!librariesOf) {
       librariesOf = new Map();
       for (const a of analyses) {
-        const manifest = manifestFor(a.language as Language);
-        if (!factsFor(a.language as Language)?.typesOnlyThroughImports || !manifest?.importedFile) continue;
+        const facts = factsFor(a.language as Language);
+        if (!facts?.typesOnlyThroughImports || !facts.has.importedFile) continue;
+        const manifest = manifestFor(a.language as Language)!;
         for (const imp of a.imports) {
           if (!imp.inScope?.shared) continue;
-          const part = manifest.importedFile(a.filePath, imp.source, []);
+          const part = manifest.importedFile!(a.filePath, imp.source, []);
           if (part && filePathMap.get(part) === part) (librariesOf.get(part) ?? librariesOf.set(part, []).get(part)!).push(a.filePath);
         }
       }
@@ -25873,7 +25874,7 @@ function collectionElementName(type: string | null | undefined, language: string
 function buildCollectionExtensionIndex(analyses: FileAnalysis[]): Map<string, CollectionExtensionDef[]> {
   const out = new Map<string, CollectionExtensionDef[]>();
   for (const a of analyses) {
-    if (!pluginFor(a.language)?.collectionElementOf) continue;
+    if (!factsFor(a.language)?.has.collectionElementOf) continue;
     const visit = (fn: FileAnalysis["functions"][number], symbol: string): void => {
       const recv = fn.params.find((p) => p.isReceiver);
       const element = recv ? collectionElementName(recv.type, a.language) : null;

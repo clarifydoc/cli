@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Language } from "../types/analysis.js";
 import type { LanguagePluginManifest } from "../types/language-plugin.js";
-import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS, MIXED_FACTS } from "../types/plugin-facts.js";
+import { CALL_FACTS, CALL_HOOKS, LOADED_FACTS, LOADED_HOOKS, MANIFEST_FACTS, MANIFEST_HOOKS, MIXED_FACTS, NESTED_HOOKS } from "../types/plugin-facts.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
 import { factsFor, loadedFactsFor, manifestFor as manifestHooks, pluginFactsTable, pluginFor as pluginHooks, sharedFacts } from "./plugin-facts.js";
 
@@ -38,10 +38,43 @@ describe("the plugin facts of the linker", () => {
       for (const name of CALL_FACTS) expect(loadedFactsFor(language)!.calls?.[name], `${language} calls.${name}`).toBe(plugin.calls?.[name]);
       const facts = mixed({ ...factsFor(language)!, ...loadedFactsFor(language)! });
       for (const [i, [name, stated, members]] of mixed(plugin).entries()) {
-        expect(facts[i]![1] && Object.keys(facts[i]![1]!).sort(), `${language} ${name}`).toEqual(stated && [...members].sort());
+        const flags = name === "structuralMatch" ? ["namesTypes"] : [];
+        expect(facts[i]![1] && Object.keys(facts[i]![1]!).sort(), `${language} ${name}`).toEqual(stated && [...members, ...flags].sort());
         for (const member of members) expect(facts[i]![1]?.[member], `${language} ${name}.${member}`).toBe(stated?.[member]);
       }
     }
+  });
+
+  it("flag each function a language has, in the records and in the table", () => {
+    const table = JSON.parse(JSON.stringify(pluginFactsTable(REGISTERED_LANGUAGES))) as ReturnType<typeof pluginFactsTable>;
+    /** The flags that a member of `of` stands behind, as both the record and the table have to write them. */
+    const flags = (of: object | undefined, names: readonly string[]) => Object.fromEntries(names.filter((name) => (of as Members)?.[name]).map((name) => [name, true]));
+    const found = new Set<string>();
+    for (const language of REGISTERED_LANGUAGES) {
+      const [manifest, plugin] = [manifestFor(language)!, pluginFor(language)!];
+      const rows: [string, unknown, unknown, object][] = [
+        ["has", factsFor(language)!.has, table.manifests[language]!.has, flags(manifest, MANIFEST_HOOKS)],
+        ["hasLoaded", loadedFactsFor(language)!.hasLoaded, table.loaded[language]!.hasLoaded, flags(plugin, LOADED_HOOKS)],
+        ["calls.has", loadedFactsFor(language)!.calls?.has ?? {}, table.loaded[language]!.calls?.has ?? {}, flags(plugin.calls, CALL_HOOKS)],
+      ];
+      for (const [name, record, written, expected] of rows) {
+        expect(record, `${language} ${name}`).toEqual(expected);
+        expect(written, `${language} ${name} of the table`).toStrictEqual(expected);
+        for (const flag of Object.keys(expected)) found.add(flag);
+      }
+      // What only the loaded plugin has would be lost behind a flag of the manifest: it belongs in LOADED_HOOKS.
+      for (const name of MANIFEST_HOOKS) expect(plugin[name], `${language} ${name}`).toBe(manifest[name]);
+      expect(factsFor(language)!.structuralMatch?.namesTypes, language).toBe(manifest.structuralMatch?.typeNames && true);
+      expect(!!factsFor(language)!.valueOut, language).toBe(!!manifest.valueOut);
+      expect(!!loadedFactsFor(language)!.calls?.resultApplication, language).toBe(!!plugin.calls?.resultApplication);
+      for (const [member, names] of Object.entries(NESTED_HOOKS)) {
+        const holder = (plugin as unknown as Record<string, Members>)[member] ?? (plugin.calls as unknown as Record<string, Members>)?.[member];
+        if (holder) expect(Object.keys(holder).filter((name) => typeof holder[name] === "function" && !(names as readonly string[]).includes(name)), `${language} ${member}`).toEqual([]);
+      }
+    }
+    expect([...found].sort(), "a function no language has").toEqual([...new Set<string>([...MANIFEST_HOOKS, ...LOADED_HOOKS, ...CALL_HOOKS])].sort());
+    // Stated by the loaded plugin alone, which is why its flag is no member of what `factsFor` gives.
+    expect([manifestFor("swift")!.tupleElementsOf, loadedFactsFor("swift")!.hasLoaded.tupleElementsOf]).toEqual([undefined, true]);
   });
 
   it("survive JSON: no fact is a function, and each comes back as it was", () => {

@@ -147,7 +147,7 @@ export function libraryImportTest(
   // `export { Club } from "@stadium/clubs"`: a project module that only hands the library's class on. A language with its
   // own resolver follows a re-export to the declaring file itself.
   const handsOn = (source: FileAnalysis, from: string, name: string, depth: number): boolean => {
-    const target = manifestFor(source.language as Language)?.resolveImport ? null : resolveTarget(from, source.filePath, filePathMap);
+    const target = factsFor(source.language as Language)?.has.resolveImport ? null : resolveTarget(from, source.filePath, filePathMap);
     const module = target && target !== source.filePath ? analysisOf(target) : undefined;
     if (!module || depth >= MAX_REEXPORT_DEPTH || module.classes.some((c) => c.name === name)) return false;
     const exported = module.exports.filter((e) => e.kind === "re-export" && e.source && e.name === name);

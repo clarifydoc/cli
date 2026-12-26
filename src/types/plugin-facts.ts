@@ -4,7 +4,8 @@ import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta, S
 /**
  * The plugin members the linker reads as plain data: booleans, strings, lists, sets, regular expressions and small
  * objects of them. `src/core/plugin-facts.ts` builds two records per language from these lists and is the linker's only
- * way to them, so a member missing here does not compile there. A function of a plugin is no fact and has no row.
+ * way to them, so a member missing here does not compile there. A function of a plugin is no fact; that a language has it is
+ * one (`MANIFEST_HOOKS`, `LOADED_HOOKS`, `CALL_HOOKS`).
  */
 
 /** Facts every manifest may state: they answer for any registered language, loaded or not. */
@@ -67,19 +68,73 @@ export const MIXED_FACTS = {
   resultApplication: readonly (keyof NonNullable<CallExtractionHooks["resultApplication"]>)[];
 };
 
+/**
+ * The functions the linker calls of a manifest, itself or through a shared extractor file. That a language has one is a
+ * fact, `has.<name>` of its record: the linker branches on it, and calls the function where it is `true`.
+ */
+export const MANIFEST_HOOKS = [
+  // what an import names
+  "resolveImport", "resolveImportByFiles", "standardImport", "importedFile", "foreignImportTarget", "childModules",
+  "importBindingNames", "importedItemName", "importConfinement", "packageDirectory", "autoloadedFiles",
+  // names, members and types
+  "lexicalConstants", "seesRestrictedMember", "directoryMemberName", "typeNamedByReceiver", "beanPropertyReads",
+  "collectionElementOf", "functionTypeParameters", "parameterInjector",
+] as const satisfies readonly (keyof ManifestHooks)[];
+
+/**
+ * The functions a loaded plugin may add to its manifest, `hasLoaded.<name>` of its record. `tupleElementsOf` is here and
+ * not above because one plugin (Swift) states it only once loaded: its manifest would answer that it has none.
+ */
+export const LOADED_HOOKS = [
+  "tupleElementsOf", "grpcServiceOf", "libraryPropertyType", "librarySupertypes", "recordChoice", "keepUncalledRoutes",
+] as const satisfies readonly (keyof PluginHooks)[];
+
+/** The functions of a loaded plugin's `calls`, `calls.has.<name>` of its record. */
+export const CALL_HOOKS = [
+  // the overload a call means
+  "overloadTypeKey", "refusesArgument", "handedArguments", "valueForm", "valueSupertypes", "libraryAncestors",
+  "isFunctionType", "emptyClosurePicks", "resultTypeHint", "bracedListType", "forwardedParameter", "misfitCheckedParam",
+  "parameterBinding", "placeholderType", "pointeeConst", "templateArgumentKind", "knownForeignType",
+  // what a value or a member of a library is
+  "aliasedValue", "libraryMemberResult", "libraryStaticResult", "superStartClass",
+] as const satisfies readonly (keyof CallHooks)[];
+
+/** The functions inside the members that hold more than one, or data too. The record of the member is there where they are. */
+export const NESTED_HOOKS = {
+  lexicalConstants: ["pathOf", "nesting"],
+  valueOut: ["takes", "at"],
+  structuralMatch: ["typeKey", "typeNames", "packagePrivate"],
+  resultApplication: ["never", "takes"],
+} as const satisfies {
+  lexicalConstants: readonly (keyof NonNullable<ManifestHooks["lexicalConstants"]>)[];
+  valueOut: readonly (keyof NonNullable<ManifestHooks["valueOut"]>)[];
+  structuralMatch: readonly (keyof NonNullable<ManifestHooks["structuralMatch"]>)[];
+  resultApplication: readonly (keyof NonNullable<CallHooks["resultApplication"]>)[];
+};
+
+/** Which functions a language has: `true`, or no member. */
+export type HookFlags<Name extends string> = Partial<Record<Name, true>>;
+
 /** What `factsFor` answers. */
 export type ManifestFacts = Pick<LanguagePluginManifest, (typeof MANIFEST_FACTS)[number]> & {
+  has: HookFlags<(typeof MANIFEST_HOOKS)[number]>;
+  /** There where the language has the member, whose functions `valueOut` of the plugin gives. */
   valueOut?: Pick<ValueOutHook, (typeof MIXED_FACTS.valueOut)[number]>;
-  structuralMatch?: Pick<StructuralMatch, (typeof MIXED_FACTS.structuralMatch)[number]>;
+  /** The same; `namesTypes`: it has the optional `typeNames` among them. */
+  structuralMatch?: Pick<StructuralMatch, (typeof MIXED_FACTS.structuralMatch)[number]> & { namesTypes?: true };
 };
 
 /** What a language states about its calls. */
 export type CallFacts = Pick<CallExtractionHooks, (typeof CALL_FACTS)[number]> & {
+  has: HookFlags<(typeof CALL_HOOKS)[number]>;
   resultApplication?: Pick<NonNullable<CallExtractionHooks["resultApplication"]>, (typeof MIXED_FACTS.resultApplication)[number]>;
 };
 
-/** What `loadedFactsFor` answers. */
-export type LoadedFacts = Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & { calls?: CallFacts };
+/** What `loadedFactsFor` answers. `calls` is there where the plugin has call rules at all. */
+export type LoadedFacts = Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & {
+  hasLoaded: HookFlags<(typeof LOADED_HOOKS)[number]>;
+  calls?: CallFacts;
+};
 
 /** What is left of a plugin's member for its functions: a function whole, an object without its data, nothing of a value. */
 type HookOf<V> = V extends (...args: never[]) => unknown

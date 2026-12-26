@@ -31,7 +31,10 @@ import {
  */
 
 /** Every listed member named once, so that a forgotten one does not compile. */
-type Stated<T> = { [K in keyof Required<NonNullable<T>>]: NonNullable<T>[K] | undefined };
+type Stated<T> = { [K in keyof Required<NonNullable<T>>]: NonNullable<T>[K] };
+
+/** The flag of a plugin's function: `true`, or left out of the JSON. */
+const there = (hook: unknown): true | undefined => (hook ? true : undefined);
 
 const callsOf = (calls: CallExtractionHooks): Stated<CallFacts> => ({
   argumentDependentLookup: calls.argumentDependentLookup,
@@ -55,6 +58,29 @@ const callsOf = (calls: CallExtractionHooks): Stated<CallFacts> => ({
   uncountedCallsTie: calls.uncountedCallsTie,
   undeclaredTypesUnknown: calls.undeclaredTypesUnknown,
   valueConformances: calls.valueConformances,
+  has: {
+    overloadTypeKey: there(calls.overloadTypeKey),
+    refusesArgument: there(calls.refusesArgument),
+    handedArguments: there(calls.handedArguments),
+    valueForm: there(calls.valueForm),
+    valueSupertypes: there(calls.valueSupertypes),
+    libraryAncestors: there(calls.libraryAncestors),
+    isFunctionType: there(calls.isFunctionType),
+    emptyClosurePicks: there(calls.emptyClosurePicks),
+    resultTypeHint: there(calls.resultTypeHint),
+    bracedListType: there(calls.bracedListType),
+    forwardedParameter: there(calls.forwardedParameter),
+    misfitCheckedParam: there(calls.misfitCheckedParam),
+    parameterBinding: there(calls.parameterBinding),
+    placeholderType: there(calls.placeholderType),
+    pointeeConst: there(calls.pointeeConst),
+    templateArgumentKind: there(calls.templateArgumentKind),
+    knownForeignType: there(calls.knownForeignType),
+    aliasedValue: there(calls.aliasedValue),
+    libraryMemberResult: there(calls.libraryMemberResult),
+    libraryStaticResult: there(calls.libraryStaticResult),
+    superStartClass: there(calls.superStartClass),
+  } satisfies Stated<CallFacts["has"]>,
   resultApplication: calls.resultApplication && ({ members: calls.resultApplication.members } satisfies Stated<CallFacts["resultApplication"]>),
 });
 
@@ -157,8 +183,29 @@ const manifestRecord = (plugin: LanguagePluginManifest): Stated<ManifestFacts> =
   folderRoleRoots: plugin.folderRoleRoots,
   partialPrefix: plugin.partialPrefix,
   platformSuffixes: plugin.platformSuffixes,
+  has: {
+    resolveImport: there(plugin.resolveImport),
+    resolveImportByFiles: there(plugin.resolveImportByFiles),
+    standardImport: there(plugin.standardImport),
+    importedFile: there(plugin.importedFile),
+    foreignImportTarget: there(plugin.foreignImportTarget),
+    childModules: there(plugin.childModules),
+    importBindingNames: there(plugin.importBindingNames),
+    importedItemName: there(plugin.importedItemName),
+    importConfinement: there(plugin.importConfinement),
+    packageDirectory: there(plugin.packageDirectory),
+    autoloadedFiles: there(plugin.autoloadedFiles),
+    lexicalConstants: there(plugin.lexicalConstants),
+    seesRestrictedMember: there(plugin.seesRestrictedMember),
+    directoryMemberName: there(plugin.directoryMemberName),
+    typeNamedByReceiver: there(plugin.typeNamedByReceiver),
+    beanPropertyReads: there(plugin.beanPropertyReads),
+    collectionElementOf: there(plugin.collectionElementOf),
+    functionTypeParameters: there(plugin.functionTypeParameters),
+    parameterInjector: there(plugin.parameterInjector),
+  } satisfies Stated<ManifestFacts["has"]>,
   valueOut: plugin.valueOut && ({ index: plugin.valueOut.index, arrayIndex: plugin.valueOut.arrayIndex } satisfies Stated<ManifestFacts["valueOut"]>),
-  structuralMatch: plugin.structuralMatch && ({ receiverKinds: plugin.structuralMatch.receiverKinds } satisfies Stated<ManifestFacts["structuralMatch"]>),
+  structuralMatch: plugin.structuralMatch && ({ receiverKinds: plugin.structuralMatch.receiverKinds, namesTypes: there(plugin.structuralMatch.typeNames) } satisfies Stated<ManifestFacts["structuralMatch"]>),
 });
 
 const loadedRecord = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
@@ -171,6 +218,14 @@ const loadedRecord = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   peeledTypeWrappers: plugin.peeledTypeWrappers,
   typeOperators: plugin.typeOperators,
   computedTypeText: plugin.computedTypeText,
+  hasLoaded: {
+    tupleElementsOf: there(plugin.tupleElementsOf),
+    grpcServiceOf: there(plugin.grpcServiceOf),
+    libraryPropertyType: there(plugin.libraryPropertyType),
+    librarySupertypes: there(plugin.librarySupertypes),
+    recordChoice: there(plugin.recordChoice),
+    keepUncalledRoutes: there(plugin.keepUncalledRoutes),
+  } satisfies Stated<LoadedFacts["hasLoaded"]>,
   calls: plugin.calls && callsOf(plugin.calls),
 });
 

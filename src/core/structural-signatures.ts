@@ -1,6 +1,6 @@
 import type { ClassInfo, FileAnalysis, Language } from "../types/analysis.js";
 import type { ManifestHooks } from "../types/plugin-facts.js";
-import { pluginFor } from "./plugin-facts.js";
+import { factsFor } from "./plugin-facts.js";
 import { classTypeParameters } from "./fanout-overloads.js";
 import type { ImportDirectoryResolver } from "./import-directories.js";
 
@@ -42,11 +42,12 @@ const dirOf = (file: string): string => file.slice(0, Math.max(file.lastIndexOf(
  * or one of two (a copy of its module in each of two folders).
  */
 export function structuralSignatures(analyses: readonly FileAnalysis[], importDirectory?: ImportDirectoryResolver): SignaturesCompatible {
+  /** The files of the languages whose signatures name the types they mention (`StructuralMatch.typeNames`). */
   const at = new Map<string, FileAnalysis>();
   /** Directory → each type name it declares: false for one some file of it declares as an alias. */
   const declared = new Map<string, Map<string, boolean>>();
   for (const a of analyses) {
-    if (!pluginFor(a.language as Language)?.structuralMatch?.typeNames) continue;
+    if (!factsFor(a.language as Language)?.structuralMatch?.namesTypes) continue;
     at.set(a.filePath, a);
     const dir = dirOf(a.filePath);
     const names = declared.get(dir) ?? declared.set(dir, new Map()).get(dir)!;
@@ -83,7 +84,7 @@ export function structuralSignatures(analyses: readonly FileAnalysis[], importDi
       const x = match.typeKey(a, result), y = match.typeKey(b, result);
       if (x === null || y === null) return false;
       if (x !== y) return true;
-      if (!match.typeNames || dirOf(want.file) === dirOf(have.file)) return false;
+      if (!at.has(want.file) || dirOf(want.file) === dirOf(have.file)) return false;
       const [wanted, had] = [ownersOf(match, want, a!), ownersOf(match, have, b!)];
       return wanted.length === had.length && wanted.some((dir, i) => dir !== undefined && had[i] !== undefined && dir !== had[i]);
     };
