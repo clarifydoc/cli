@@ -1,5 +1,6 @@
 import type { Language } from "../types/analysis.js";
-import { folderRoleRootsFor, testFilePatternsFor, testSubjectAffixesFor } from "../extractors/registry.js";
+import { testSubjectAffixesFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
 
 /**
@@ -50,11 +51,12 @@ const FOLDER_TEST_PATTERN = /(^|[\\/])(?:tests?|specs?)[\\/]/i;
 export function folderRolePrefix(filePath: string, language?: Language): string {
   const lang = language ?? getLanguageForFile(filePath) ?? undefined;
   if (!lang) return filePath;
-  const roots = folderRoleRootsFor(lang);
-  if (roots.length === 0) return filePath;
+  // A package root (`src/main/java/`) is a folder-role root too: below it every directory is a package segment.
+  const { packageRoots = [], folderRoleRoots = [] } = factsFor(lang) ?? {};
+  if (packageRoots.length + folderRoleRoots.length === 0) return filePath;
   const path = filePath.includes("\\") ? filePath.replace(/\\/g, "/") : filePath;
   let end = -1;
-  for (const re of roots) {
+  for (const roots of [packageRoots, folderRoleRoots]) for (const re of roots) {
     const m = re.exec(path);
     if (m && (end < 0 || m.index + m[0].length < end)) end = m.index + m[0].length;
   }
@@ -70,7 +72,7 @@ function patternsFor(language?: Language): readonly RegExp[] {
   let combined = combinedCache.get(key);
   if (!combined) {
     combined = language
-      ? [...GENERIC_TEST_PATTERNS, ...testFilePatternsFor(language)]
+      ? [...GENERIC_TEST_PATTERNS, ...(factsFor(language)?.testFilePatterns ?? [])]
       : GENERIC_TEST_PATTERNS;
     combinedCache.set(key, combined);
   }

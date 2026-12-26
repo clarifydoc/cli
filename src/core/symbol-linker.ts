@@ -61,8 +61,8 @@ import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, 
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { ALL_BUILTIN_MEMBERS, BUILTIN_MEMBERS_BY_LANGUAGE, manifestFor, packageKeyOf, packageMatchingFor, pluginFor, testFilePatternsFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor } from "./plugin-facts.js";
+import { manifestFor, packageKeyOf, packageMatchingFor, pluginFor } from "../extractors/registry.js";
+import { factsFor, loadedFactsFor, sharedFacts } from "./plugin-facts.js";
 import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -7302,7 +7302,7 @@ function packageTest(ctx: LinkContext, file: string): boolean {
   let known = memo.get(file);
   if (known === undefined) {
     const language = (ctx.languageOf.get(file) ?? "") as Language;
-    const own = testFilePatternsFor(language);
+    const own = factsFor(language)?.testFilePatterns ?? [];
     known = own.length > 0 && packageScoped(language) ? own.some((re) => re.test(file)) : isTestFile(file, language);
     memo.set(file, known);
   }
@@ -8103,10 +8103,9 @@ function packageProjectOf(source: string, language: Language, ctx: LinkContext):
   for (const ecosystem of factsFor(language)?.packageEcosystems ?? []) {
     const candidates = ctx.packageProjects.get(ecosystem);
     if (!candidates) continue;
-    const spec = packageMatchingFor(ecosystem);
-    const key = spec?.importKey?.(source) ?? source.toLowerCase();
+    const key = packageMatchingFor(ecosystem)?.importKey?.(source) ?? source.toLowerCase();
     if (!key) continue;
-    const separator = spec?.prefixMatch?.separator;
+    const separator = sharedFacts.packageSeparators.get(ecosystem);
     for (const c of candidates) {
       if ((key === c.key || (separator !== undefined && key.startsWith(c.key + separator))) && (!best || c.key.length > best.key.length)) best = c;
     }
@@ -14769,7 +14768,7 @@ function resolveCallToDefinitionBody(
     }
   } else if (
     !def && call.kind === "cross-file" && call.via && targetFile &&
-    !BUILTIN_MEMBERS_BY_LANGUAGE.get(analysis.language)?.has(leafName)
+    !factsFor(analysis.language)?.builtinMembers?.includes(leafName)
   ) {
     const viaDef = symbolIndex.get(targetFile)?.get(call.via);
     // A barrel forwarding the factory (`export * from "./use-club-store"`,
@@ -15278,7 +15277,7 @@ function resolveCallToDefinitionBody(
   // Qualified internal call whose receiver type we can't track
   // (`parser.tokenize()`): if exactly one file in the whole project defines the
   // leaf, link it. Uniqueness is the guard — on large projects common names are
-  // never unique. Note stdlib-shaped names (ALL_BUILTIN_MEMBERS) never qualify,
+  // never unique. Note stdlib-shaped names (`sharedFacts.builtinMembers`) never qualify,
   // however unique the app-side definition.
   if (!def && call.kind === "internal" && isQualified) {
     // Trimmed: multiline chains leave whitespace in extracted call names.
@@ -15287,7 +15286,7 @@ function resolveCallToDefinitionBody(
     // indexed/call receiver (`signatures[0].getReturnType`) yields an element
     // of unknown type, where a unique-name match is usually coincidence.
     const isPlainReceiver = /^[\w$]+\??$/.test(head);
-    if (isPlainReceiver && head !== "this" && head !== "self" && head !== "Self" && !ALL_BUILTIN_MEMBERS.has(leafName) && !factsFor(analysis.language as Language)?.untypedReceiverMembers?.includes(leafName)) {
+    if (isPlainReceiver && head !== "this" && head !== "self" && head !== "Self" && !sharedFacts.builtinMembers.has(leafName) && !factsFor(analysis.language as Language)?.untypedReceiverMembers?.includes(leafName)) {
       const entry = leafEntryFor(leafCatalog.get(leafName), sourceFile, analysis.language);
       // An imported crate/project can unique-name-blind to a candidate it holds
       // (`use league::*` still reaches a method the glob did not list). Same-project

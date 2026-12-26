@@ -1,3 +1,4 @@
+import type { Language, PackageEcosystem } from "./analysis.js";
 import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta, StructuralMatch, ValueOutHook } from "./language-plugin.js";
 
 /**
@@ -37,6 +38,8 @@ export const MANIFEST_FACTS = [
   "asyncResultTypes", "bindsStructFields",
   // what a language is for
   "clientOnly", "apiContract", "schemaFormat", "handlerByServiceTie", "testCasesAreNoLinkTarget",
+  // what file and member names mean
+  "builtinMembers", "testFilePatterns", "packageRoots", "folderRoleRoots", "partialPrefix",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */
@@ -78,19 +81,38 @@ export type CallFacts = Pick<CallExtractionHooks, (typeof CALL_FACTS)[number]> &
 /** What `loadedFactsFor` answers. */
 export type LoadedFacts = ManifestFacts & Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & { calls?: CallFacts };
 
-/** A fact as JSON holds it: a regular expression as its source and flags, a set as a sorted list. */
+/** What the plugins state together: one value for all languages. */
+export interface SharedFacts {
+  /** The member names of every language's standard library (`builtinMembers`). */
+  builtinMembers: ReadonlySet<string>;
+  /** The language of a file extension, with its dot and in lower case (`extensions`). */
+  languageOfExtension: Readonly<Record<string, Language>>;
+  /** The language of a file name, in lower case (`namedFiles`). */
+  languageOfNamedFile: ReadonlyMap<string, Language>;
+  /** The extensions a language claims only below a folder, in the order they are asked (`pathScopedExtensions`). */
+  pathScopedExtensions: readonly { language: Language; extension: string; under: string }[];
+  /** The extensions of a language family, in the order they are tried. */
+  extensionsOfFamily: ReadonlyMap<string, readonly string[]>;
+  /** What stands between a package's name and the rest of an import, per ecosystem (`prefixMatch`). */
+  packageSeparators: ReadonlyMap<PackageEcosystem, string>;
+}
+
+/** A fact as JSON holds it: a regular expression as its source and flags, a set as a sorted list, a map as an object. */
 export type Plain<T> = T extends RegExp
   ? { source: string; flags: string }
-  : T extends ReadonlySet<infer V>
-    ? V[]
-    : T extends readonly (infer V)[]
-      ? Plain<V>[]
-      : T extends object
-        ? { [K in keyof T]: Plain<T[K]> }
-        : T;
+  : T extends ReadonlyMap<string, infer V>
+    ? Record<string, Plain<V>>
+    : T extends ReadonlySet<infer V>
+      ? V[]
+      : T extends readonly (infer V)[]
+        ? Plain<V>[]
+        : T extends object
+          ? { [K in keyof T]: Plain<T[K]> }
+          : T;
 
 /** The facts of a run as plain data, for a reader outside this process. */
 export interface PluginFactsTable {
+  shared: Plain<SharedFacts>;
   /** Per registered language, what its manifest states. */
   manifests: Record<string, Plain<ManifestFacts>>;
   /** Per language of the run, what only its loaded plugin has. */

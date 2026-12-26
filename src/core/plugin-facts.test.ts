@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Language } from "../types/analysis.js";
 import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS, MIXED_FACTS } from "../types/plugin-facts.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor, pluginFactsTable } from "./plugin-facts.js";
+import { factsFor, loadedFactsFor, pluginFactsTable, sharedFacts } from "./plugin-facts.js";
 
 type Members = Record<string, unknown> | undefined;
 
@@ -17,6 +17,7 @@ const mixed = (of: { valueOut?: object; structuralMatch?: object; calls?: { resu
 function revived(plain: unknown, original: unknown): unknown {
   if (original instanceof RegExp) return new RegExp((plain as { source: string }).source, (plain as { flags: string }).flags);
   if (original instanceof Set) return new Set(plain as unknown[]);
+  if (original instanceof Map) return new Map([...original].map(([k, v]) => [k, revived((plain as Record<string, unknown>)[k], v)]));
   if (Array.isArray(original)) return original.map((v, i) => revived((plain as unknown[])[i], v));
   if (original && typeof original === "object") return Object.fromEntries(Object.entries(original).filter(([, v]) => v !== undefined).map(([k, v]) => [k, revived((plain as Record<string, unknown>)[k], v)]));
   return plain;
@@ -55,6 +56,18 @@ describe("the plugin facts of the linker", () => {
       const facts = mixed({ ...table.manifests[language], ...table.loaded[language] });
       for (const [i, [name, stated, members]] of mixed(plugin).entries())
         for (const member of members) expect(facts[i]![1]?.[member], `${language} ${name}.${member}`).toEqual(stated?.[member]);
+    }
+  });
+
+  it("gather what is one value for all languages", () => {
+    const manifests = REGISTERED_LANGUAGES.map((language) => manifestFor(language)!);
+    const { shared } = JSON.parse(JSON.stringify(pluginFactsTable([]))) as { shared: Record<string, unknown> };
+    for (const [name, value] of Object.entries(sharedFacts)) expect(revived(shared[name], value), name).toEqual(value);
+    expect(sharedFacts.builtinMembers).toEqual(new Set(manifests.flatMap((m) => m.builtinMembers ?? [])));
+    for (const m of manifests) {
+      for (const extension of m.extensions) expect(sharedFacts.languageOfExtension[extension.toLowerCase()], extension).toBe(m.language);
+      if (m.family) expect(sharedFacts.extensionsOfFamily.get(m.family), m.language).toEqual(expect.arrayContaining(m.extensions.map((e) => e.toLowerCase())));
+      for (const spec of m.packageManagers ?? []) if (spec.prefixMatch) expect(sharedFacts.packageSeparators.get(spec.ecosystem), spec.ecosystem).toBe(spec.prefixMatch.separator);
     }
   });
 

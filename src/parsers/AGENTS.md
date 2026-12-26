@@ -46,7 +46,7 @@ The only tree path (no feature flag; a leftover `no-flat-tree` in `CLARIFYDOC_FE
 
 ## language-map.ts
 
-Single source of truth for extension → `Language` mapping. Keep in sync with `EXTENSION_MAP` in [../core/file-discovery.ts](../core/file-discovery.ts).
+Single source of truth for extension → `Language` mapping, built from the claims the plugins state (`sharedFacts` of [../core/plugin-facts.ts](../core/plugin-facts.ts)). Keep in sync with `EXTENSION_MAP` in [../core/file-discovery.ts](../core/file-discovery.ts).
 
 ## Component and form parsers
 

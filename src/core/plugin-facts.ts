@@ -1,8 +1,18 @@
 import type { Language } from "../types/analysis.js";
 import type { CallExtractionHooks, LanguagePluginMeta } from "../types/language-plugin.js";
-import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PluginFactsTable } from "../types/plugin-facts.js";
+import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PluginFactsTable, SharedFacts } from "../types/plugin-facts.js";
 import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
-import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
+import {
+  ALL_BUILTIN_MEMBERS,
+  EXTENSION_TO_LANGUAGE,
+  FAMILY_EXTENSIONS,
+  NAMED_FILE_LANGUAGE,
+  PACKAGE_SEPARATORS,
+  PATH_SCOPED_EXTENSIONS,
+  REGISTERED_LANGUAGES,
+  manifestFor,
+  pluginFor,
+} from "../extractors/registry.js";
 
 /**
  * The linker's door to what the plugins state as data (`src/types/plugin-facts.ts`). `scripts/check-linker-plugin-reads.mjs`
@@ -140,6 +150,11 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   schemaFormat: plugin.schemaFormat,
   handlerByServiceTie: plugin.handlerByServiceTie,
   testCasesAreNoLinkTarget: plugin.testCasesAreNoLinkTarget,
+  builtinMembers: plugin.builtinMembers,
+  testFilePatterns: plugin.testFilePatterns,
+  packageRoots: plugin.packageRoots,
+  folderRoleRoots: plugin.folderRoleRoots,
+  partialPrefix: plugin.partialPrefix,
 });
 
 const FACTS = new Map<Language, ManifestFacts>();
@@ -170,12 +185,23 @@ export function loadedFactsFor(language: Language): LoadedFacts | undefined {
   return facts;
 }
 
+/** What is one value for all languages. */
+export const sharedFacts: SharedFacts = {
+  builtinMembers: ALL_BUILTIN_MEMBERS,
+  languageOfExtension: EXTENSION_TO_LANGUAGE,
+  languageOfNamedFile: NAMED_FILE_LANGUAGE,
+  pathScopedExtensions: PATH_SCOPED_EXTENSIONS.map(({ language, extension, under }) => ({ language, extension, under })),
+  extensionsOfFamily: FAMILY_EXTENSIONS,
+  packageSeparators: PACKAGE_SEPARATORS,
+};
+
 /** `value` as JSON holds it (`Plain`). Throws on a function: it is no fact. */
 function plain<T>(value: T): Plain<T> {
   const of = (v: unknown): unknown => {
     if (typeof v === "function") throw new Error("a function is no plugin fact");
     if (v instanceof RegExp) return { source: v.source, flags: v.flags };
     if (v instanceof Set) return [...v].sort();
+    if (v instanceof Map) return of(Object.fromEntries(v));
     if (Array.isArray(v)) return v.map(of);
     if (v === null || typeof v !== "object") return v;
     return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, of(x)]));
@@ -190,7 +216,7 @@ const pick = <T, K extends keyof T>(from: T, names: readonly K[]): Pick<T, K> =>
  * holds more plugins, and what is loaded must not change the table.
  */
 export function pluginFactsTable(languages: Iterable<Language>): PluginFactsTable {
-  const table: PluginFactsTable = { manifests: {}, loaded: {} };
+  const table: PluginFactsTable = { shared: plain(sharedFacts), manifests: {}, loaded: {} };
   for (const language of REGISTERED_LANGUAGES) table.manifests[language] = plain(pick(factsFor(language)!, [...MANIFEST_FACTS, "valueOut", "structuralMatch"]));
   for (const language of languages) {
     const facts = loadedFactsFor(language);

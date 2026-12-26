@@ -35,7 +35,7 @@ import { registerGrammar } from "../parsers/parser-manager.js";
 // `family`, parsing kind, grammar location, test-file patterns, external prefixes and roots, builtin members, framework
 // rules, `activationFiles`, `projectMarkers`, `dispatchLanguages`, `docComments`, `packageManagers`/`packageEcosystems`/
 // `importPackageNames`. The module-scope constants below (`EXTENSION_TO_LANGUAGE`, `ALL_EXTERNAL_MODULE_PREFIXES`,
-// `ALL_BUILTIN_MEMBERS`, `FRAMEWORK_RULES`, `PACKAGE_MANAGERS`, `testFilePatternsFor`, `inferFileFrameworks`, …) are
+// `ALL_BUILTIN_MEMBERS`, `FRAMEWORK_RULES`, `PACKAGE_MANAGERS`, `inferFileFrameworks`, …) are
 // built from them. Manifests are leaf modules (types, the plugin's `frameworks.ts` and `package-manifests.ts`, leaf
 // rules); static data a tool reads on demand — the MCP server loads no plugin until it analyzes — belongs there, never
 // on the meta, and each meta spreads its manifest so a static field has one source. Known-package tables answer by
@@ -491,9 +491,6 @@ export function claimShebangInterpreters(
 export const SHEBANG_INTERPRETERS: ReadonlyArray<{ language: Language; pattern: RegExp }> =
   claimShebangInterpreters(ALL_MANIFESTS);
 
-/** Languages that run only in a client and serve no endpoint (`clientOnly`). */
-export const CLIENT_ONLY_LANGUAGES: ReadonlySet<Language> = new Set(ALL_MANIFESTS.filter((m) => m.clientOnly).map((m) => m.language));
-
 /** The folders, besides the usual script ones, where an extension-less script is read (`shebangScriptDirs`). */
 export const SHEBANG_EXTRA_SCRIPT_DIRS: readonly string[] = [...new Set(ALL_MANIFESTS.flatMap((m) => m.shebangScriptDirs ?? []))].sort();
 
@@ -748,7 +745,7 @@ export const UNCLAIMED_CODE_EXTENSIONS: ReadonlyMap<string, string> = new Map(
  * → `.ts`, `.tsx`, `.vue`, …, `.coffee`): what a relative import written
  * without an extension may name.
  */
-const FAMILY_EXTENSIONS: ReadonlyMap<string, readonly string[]> = (() => {
+export const FAMILY_EXTENSIONS: ReadonlyMap<string, readonly string[]> = (() => {
   const map = new Map<string, string[]>();
   for (const manifest of ALL_MANIFESTS) {
     if (!manifest.family) continue;
@@ -757,10 +754,6 @@ const FAMILY_EXTENSIONS: ReadonlyMap<string, readonly string[]> = (() => {
   }
   return map;
 })();
-
-export function extensionsOfFamily(family: string | null): readonly string[] {
-  return family ? FAMILY_EXTENSIONS.get(family) ?? [] : [];
-}
 
 // Push each extension's language family into path-utils (a leaf module plugin
 // code imports — it cannot import the registry, see link-scoring below).
@@ -1102,6 +1095,11 @@ export function packageMatchingFor(ecosystem: PackageEcosystem): PackageManagerS
   return PACKAGE_MATCHING.get(ecosystem);
 }
 
+/** Per ecosystem, what stands between a package's name and the rest of an import (`PackageManagerSpec.prefixMatch`). */
+export const PACKAGE_SEPARATORS: ReadonlyMap<PackageEcosystem, string> = new Map(
+  [...PACKAGE_MATCHING].flatMap(([ecosystem, spec]) => (spec.prefixMatch ? [[ecosystem, spec.prefixMatch.separator] as const] : [])),
+);
+
 /**
  * A package name in its ecosystem's key form — how two manifests naming one
  * package compare (PyPI `Club_Stats` is `club-stats`); lower case where the
@@ -1281,31 +1279,6 @@ export function securityRulesFor(language: Language): readonly SecurityRule[] {
 }
 
 // ─── Test-file patterns ──────────────────────────────────────────────────
-
-/** Language-specific test-file path patterns from every plugin manifest, bucketed per language. */
-const TEST_FILE_PATTERNS_BY_LANGUAGE: ReadonlyMap<Language, readonly RegExp[]> = (() => {
-  const map = new Map<Language, readonly RegExp[]>();
-  for (const manifest of ALL_MANIFESTS) {
-    if (manifest.testFilePatterns && manifest.testFilePatterns.length > 0) {
-      map.set(manifest.language, manifest.testFilePatterns);
-    }
-  }
-  return map;
-})();
-
-// A package root (`src/main/java/`) is a folder-role root too: below it every directory is a package segment.
-const FOLDER_ROLE_ROOTS_BY_LANGUAGE: ReadonlyMap<Language, readonly RegExp[]> = new Map(
-  ALL_MANIFESTS.map((m) => [m.language, [...(m.packageRoots ?? []), ...(m.folderRoleRoots ?? [])]] as const).filter(([, roots]) => roots.length > 0),
-);
-
-/** The language's `packageRoots` and `folderRoleRoots`: where the part of a path that holds folder roles ends. */
-export function folderRoleRootsFor(language: Language): readonly RegExp[] {
-  return FOLDER_ROLE_ROOTS_BY_LANGUAGE.get(language) ?? [];
-}
-
-export function testFilePatternsFor(language: Language): readonly RegExp[] {
-  return TEST_FILE_PATTERNS_BY_LANGUAGE.get(language) ?? [];
-}
 
 /** The affixes a language's test file names put on their subject's stem (`LanguagePluginManifest.testSubjectAffixes`). */
 export function testSubjectAffixesFor(language: Language): { prefixes: readonly string[]; suffixes: readonly string[] } {

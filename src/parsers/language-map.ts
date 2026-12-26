@@ -1,17 +1,13 @@
 import type { Language } from "../types/analysis.js";
-import {
-  EXTENSION_TO_LANGUAGE as REGISTRY_EXTENSION_TO_LANGUAGE,
-  NAMED_FILE_LANGUAGE,
-  PATH_SCOPED_EXTENSIONS,
-  SHEBANG_INTERPRETERS,
-} from "../extractors/registry.js";
+import { sharedFacts } from "../core/plugin-facts.js";
+import { SHEBANG_INTERPRETERS } from "../extractors/registry.js";
 
 /**
  * Map file extensions to Language — aggregated from every plugin's meta
  * (`plugins/<lang>/meta.ts`, `extensions` field) by the plugin registry.
  */
 export const EXTENSION_TO_LANGUAGE: Record<string, Language> = {
-  ...REGISTRY_EXTENSION_TO_LANGUAGE,
+  ...sharedFacts.languageOfExtension,
 };
 
 /** Get language for a file path based on its extension (case-insensitive:
@@ -21,7 +17,7 @@ export function getLanguageForFile(filePath: string): Language | null {
   const posix = filePath.replace(/\\/g, "/");
   const base = posix.slice(posix.lastIndexOf("/") + 1).toLowerCase();
   // Extension-less source files a plugin claims by name (Play `conf/routes`).
-  const named = NAMED_FILE_LANGUAGE.get(base);
+  const named = sharedFacts.languageOfNamedFile.get(base);
   if (named) return named;
   const lastDot = posix.lastIndexOf(".");
   if (lastDot < 0) return null;
@@ -29,7 +25,7 @@ export function getLanguageForFile(filePath: string): Language | null {
   const global = EXTENSION_TO_LANGUAGE[ext];
   if (global) return global;
   // Path-scoped: `.md` under `pages/`, never a root README.
-  for (const rule of PATH_SCOPED_EXTENSIONS) {
+  for (const rule of sharedFacts.pathScopedExtensions) {
     if (ext !== rule.extension) continue;
     if (new RegExp(`(?:^|/)${rule.under.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`).test(posix)) {
       return rule.language;

@@ -1,7 +1,7 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language, PackageEcosystem } from "../types/analysis.js";
 import type { ImportResolveContext, PackageRoot } from "../types/language-plugin.js";
 import { manifestFor, packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor } from "./plugin-facts.js";
+import { factsFor, loadedFactsFor, sharedFacts } from "./plugin-facts.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { importResolveContext as buildImportResolveContext, isExternalImportSource } from "./import-index.js";
 
@@ -139,10 +139,9 @@ export function libraryImportTest(
     return keys;
   };
   const ownPackage = (source: string, language: Language): boolean => (factsFor(language)?.packageEcosystems ?? []).some((ecosystem) => {
-    const spec = packageMatchingFor(ecosystem);
-    const key = spec?.importKey?.(source);
+    const key = packageMatchingFor(ecosystem)?.importKey?.(source);
     if (!key) return false;
-    const separator = spec?.prefixMatch?.separator;
+    const separator = sharedFacts.packageSeparators.get(ecosystem);
     return ownKeysOf(ecosystem).some((own) => key === own || (separator !== undefined && key.startsWith(own + separator)));
   });
   // `export { Club } from "@stadium/clubs"`: a project module that only hands the library's class on. A language with its

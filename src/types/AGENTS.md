@@ -30,7 +30,7 @@ Types for runtime-registered extractor plugins — `CaptureResult` for tree-sitt
 
 ## plugin-facts.ts
 
-The names of the plugin members the linker reads as plain data (`MANIFEST_FACTS`, `LOADED_FACTS`) and the types made from them. A new data member of `language-plugin.ts` that the linker reads gets its name here and its line in the record of [../core/plugin-facts.ts](../core/plugin-facts.ts).
+The names of the plugin members the linker reads as plain data (`MANIFEST_FACTS`, `LOADED_FACTS`, `CALL_FACTS`, and `MIXED_FACTS` for the data beside functions), the types made from them, and `SharedFacts` for what is one value for all languages. A new data member of `language-plugin.ts` that the linker reads gets its name here and its line in the record of [../core/plugin-facts.ts](../core/plugin-facts.ts).
 
 ## Conventions
 

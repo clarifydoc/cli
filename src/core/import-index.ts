@@ -2,7 +2,8 @@ import type { FileAnalysis, ImportInfo, SubProject } from "../types/analysis.js"
 import { packageRootLookup, packageRootsOf } from "./import-directories.js";
 import type { ImportIndex } from "../types/project.js";
 import { extensionFamily, relativeModulePath } from "../extractors/plugins/shared/path-utils.js";
-import { EXTENSION_TO_LANGUAGE, PARTIAL_PREFIX_BY_LANGUAGE, extensionsOfFamily, isStandardImport, manifestFor, resolveImportByFiles } from "../extractors/registry.js";
+import { isStandardImport, manifestFor, resolveImportByFiles } from "../extractors/registry.js";
+import { factsFor, sharedFacts } from "./plugin-facts.js";
 import type { ImportResolveContext } from "../types/language-plugin.js";
 import { byOrdinal } from "./ordinal.js";
 import { isExternalPackage } from "../extractors/shared/link-scoring.js";
@@ -603,9 +604,10 @@ export function resolveImportSource(
   // Any other extension of the importer's own family: CoffeeScript's
   // `require './routes/orders'` names `orders.coffee`. A family whose
   // partials carry a prefix (Sass `_buttons.scss`) is tried with it too.
-  const partial = PARTIAL_PREFIX_BY_LANGUAGE.get(EXTENSION_TO_LANGUAGE[norm.slice(norm.lastIndexOf(".")).toLowerCase()] ?? "");
+  const language = sharedFacts.languageOfExtension[norm.slice(norm.lastIndexOf(".")).toLowerCase()];
+  const partial = language && factsFor(language)?.partialPrefix;
   const slash = joined.lastIndexOf("/");
-  for (const ext of extensionsOfFamily(extensionFamily(norm))) {
+  for (const ext of sharedFacts.extensionsOfFamily.get(extensionFamily(norm) ?? "") ?? []) {
     const candidates = [joined + ext, `${joined}/index${ext}`];
     if (partial) candidates.push(`${joined.slice(0, slash + 1)}${partial}${joined.slice(slash + 1)}${ext}`, `${joined}/${partial}index${ext}`);
     for (const candidate of candidates) {
