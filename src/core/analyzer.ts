@@ -93,7 +93,8 @@ import {
   EXTENSION_TO_LANGUAGE,
 } from "../extractors/registry.js";
 import { libraryImportTest } from "./definition-pick.js";
-import { buildSymbolLinks, type AttributeWriteSite, type LinkerAnswers } from "./symbol-linker.js";
+import { linkProject, type AttributeWriteSite } from "./symbol-linker.js";
+import type { LinkerAnswers } from "./linker-boundary.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches } from "./analysis-patches.js";
@@ -1323,7 +1324,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   await ensureLanguagesLoaded(new Set(allAnalyses.map((a) => a.language)));
 
   // Plugin project passes (routes generated from a page folder, a component's external template): they add
-  // routes and screen facts in memory, so they run BEFORE buildSymbolLinks, which anchors every route.
+  // routes and screen facts in memory, so they run BEFORE linkProject, which anchors every route.
   // Links the linker cannot see (C++ header ↔ definition) go on `pendingLinks` — never rewrite per-file JSON.
   const projectPassResult = await runProjectPasses(allAnalyses, { projectRoot, subProjectRoots: subProjects.map((sp) => sp.root) });
   for (const { label, count } of projectPassResult.results) {
@@ -1461,7 +1462,9 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const attributeWriteSites: AttributeWriteSite[] = [];
   const linkerAnswers: LinkerAnswers = {};
-  let symbolLinks = dedupSymbolLinks(buildSymbolLinks(allAnalyses, subProjects, importDirectory, attributeWriteSites, linkerAnswers, otherPackage));
+  const linked = linkProject({ analyses: allAnalyses, subProjects, importDirectory, attributeWrites: attributeWriteSites, thirdPartyImport: otherPackage }, linkerAnswers);
+  applyPatches(allAnalyses, linked.patches);
+  let symbolLinks = dedupSymbolLinks(linked.links);
   if (projectPassResult.pendingLinks.length > 0) {
     symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
     if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);

@@ -78,6 +78,7 @@ import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type AliasDef, type TypeAliasIndex } from "./type-aliases.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches, withPatches } from "./analysis-patches.js";
+import type { LinkerAnswers, LinkerInput, LinkerOutput } from "./linker-boundary.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
@@ -176,14 +177,6 @@ function sharedCatalogInputs(analyses: FileAnalysis[], symbolIndex: ReturnType<t
   const localFiles = hasLocal ? new Set(analyses.filter((a) => a.localDefinitions).map((a) => a.filePath)) : null;
   const sharedSymbols = localFiles ? withoutFiles(symbolIndex, localFiles) : symbolIndex;
   return { typeDecls, sharedSymbols };
-}
-
-/** What `buildSymbolLinks` leaves to the passes that run after it. */
-export interface LinkerAnswers {
-  /** For the dispatch resolvers, which run next. It holds the linker's indexes: dropped once they are done. */
-  lookup?: MemberLookup;
-  /** The type names that are a library's, for the class graph and the type blast. Plain data, kept to the end of the run. */
-  libraryTypes?: LibraryTypeNames;
 }
 
 /** Puts what the per-file loop added to each of `lists` in path order: `starts` holds, per turn of the loop, the length of each list when the file at `loopOrder[turn]` began. */
@@ -313,20 +306,10 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
  * `classesAtOwnerPath`. `nestedTypePaths`/`lexicalConstants` name the class by its path in the class id and
  * `typePaths`.
  */
-export function buildSymbolLinks(
-  input: FileAnalysis[],
-  subProjects: readonly SubProject[] = [],
-  /** The package-import resolver the project shares (built here when absent). */
-  importDirectory?: ImportDirectoryResolver,
-  /** Receives each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`). */
-  attributeWrites?: AttributeWriteSite[],
-  /** Receives what the passes after the linker ask it (`LinkerAnswers`). */
+export function linkProject(
+  { analyses: input, subProjects = [], importDirectory, attributeWrites, thirdPartyImport, loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
-  /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
-  thirdPartyImport?: (source: string, language: Language) => boolean,
-  /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order (`inPathOrder`). */
-  loopOrder?: readonly number[],
-): SymbolLink[] {
+): LinkerOutput {
   // In path order, whatever order the caller holds them in: where two
   // candidates tie, which one an index met first must not depend on it.
   const sorted = input.every((a, i) => i === 0 || byOrdinal(input[i - 1]!.filePath, a.filePath) <= 0)
@@ -1186,8 +1169,14 @@ export function buildSymbolLinks(
   for (const { link, callKey } of repeats) foldInto(deduped[settledRow.get(callKey)!]!, link);
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
+  return { links: deduped, patches };
+}
+
+/** The links of one `linkProject` run, its patches written into `input`. */
+export function buildSymbolLinks(input: readonly FileAnalysis[], subProjects: readonly SubProject[] = []): SymbolLink[] {
+  const { links, patches } = linkProject({ analyses: input, subProjects });
   applyPatches(input, patches);
-  return deduped;
+  return links;
 }
 
 /**
@@ -7044,7 +7033,7 @@ interface LinkMemos {
   includedBy?: Map<string, Array<{ file: string; symbol: string; line: number }>>;
 }
 
-/** Lookup tables built once per buildSymbolLinks run, shared by every call resolution. */
+/** Lookup tables built once per linkProject run, shared by every call resolution. */
 interface LinkContext {
   filePathMap: Map<string, string>;
   /** The classes told apart by their number of type parameters (`typeParameterCountNamesClass`). */
@@ -7211,7 +7200,7 @@ interface LinkContext {
    * makes has none, and stands for every call of its name on its line.
    */
   callOf: WeakMap<SymbolLink, CallInfo>;
-  /** The sink `buildSymbolLinks` was handed for attribute assignments; absent when nobody reads them. */
+  /** The sink `linkProject` was handed for attribute assignments; absent when nobody reads them. */
   attributeWrites?: AttributeWriteSite[];
   interfaceImplMap: Map<string, InterfaceImplInfo>;
   /** Where a supertype written through its package or namespace is declared. */

@@ -2,7 +2,8 @@ import { relationForStrategy, type FileAnalysis, type SymbolLink } from "../../t
 import { newDispatchRun, type DispatchResolver } from "./base.js";
 import { allPluginMetas } from "../registry.js";
 import { isTestFile } from "../../core/test-file-detector.js";
-import { buildSymbolLinks } from "../../core/symbol-linker.js";
+import { linkProject } from "../../core/symbol-linker.js";
+import { applyPatches } from "../../core/analysis-patches.js";
 import type { MemberLookup } from "../../core/member-lookup.js";
 
 /**
@@ -30,7 +31,7 @@ export function resolveProjectDispatch(analyses: FileAnalysis[], members?: Membe
 
   const run = newDispatchRun(members ?? (() => {
     const sink: { lookup?: MemberLookup } = {};
-    buildSymbolLinks(analyses, [], undefined, undefined, sink);
+    applyPatches(analyses, linkProject({ analyses }, sink).patches);
     return sink.lookup!;
   }));
   const out: SymbolLink[] = [];

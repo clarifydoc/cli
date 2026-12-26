@@ -4,8 +4,9 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { analyzeEach } from "./scan-testkit.js";
-import { buildSymbolLinks, type AttributeWriteSite, type LinkerAnswers } from "./symbol-linker.js";
-import type { FileAnalysis, Language } from "../types/analysis.js";
+import { linkProject, type AttributeWriteSite } from "./symbol-linker.js";
+import type { LinkerAnswers } from "./linker-boundary.js";
+import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 
 /** `value` as text: Maps and Sets by their entries, an object met again as the number of its first place, so what is shared or runs in a circle shows. */
 function graphText(value: unknown): string {
@@ -117,12 +118,20 @@ function sharedIn(value: unknown): number {
 /** A copy without any object two places share. */
 const isolated = (analyses: FileAnalysis[]): FileAnalysis[] => JSON.parse(JSON.stringify(analyses)) as FileAnalysis[];
 
-/** Everything one run of the linker gives, with what it leaves in its input. */
+const GARAGE: SubProject = { id: "garage", name: "garage", root: "garage", kind: "go", markers: ["go.mod"], packageName: "example.com/league/garage", packageEcosystem: "go" };
+
+/** Everything one run of the linker gives. */
 function run(analyses: FileAnalysis[], loopOrder?: readonly number[]) {
   const attributeWrites: AttributeWriteSite[] = [];
   const answers: LinkerAnswers = {};
-  const links = buildSymbolLinks(analyses, [], undefined, attributeWrites, answers, undefined, loopOrder);
-  return { links, attributeWrites, libraryTypes: answers.libraryTypes, imports: analyses.map((a) => a.imports), classes: analyses.map((a) => a.classes.map((c) => [c.name, c.namespace])) };
+  const output = linkProject({ analyses, subProjects: [GARAGE], attributeWrites, loopOrder }, answers);
+  return { ...output, attributeWrites, libraryTypes: answers.libraryTypes };
+}
+
+/** `value` with every object in it closed for writing: a write throws. */
+function frozen<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(frozen);
+  return value;
 }
 
 describe("the linker's input is data", () => {
@@ -140,8 +149,15 @@ describe("the linker's input is data", () => {
     expect(expected.links.filter((l) => l.handed).length).toBeGreaterThan(3);
     expect(expected.attributeWrites.map((w) => w.member)).toEqual(["name", "status"]);
     expect(expected.links.some((l) => l.targetFile === "garage/club/v2/club.go" && l.callName === "c.Sell")).toBe(true);
-    expect(expected.classes.flat()).toContainEqual(["Club", "Away"]);
+    expect(expected.patches).toEqual([
+      { file: "garage/play/play.go", import: 0, specifiers: ["club"] },
+      { file: "engine/club.cpp", class: 0, name: "Club", namespace: "Away" },
+    ]);
     expect(new Set(expected.links.map((l) => l.sourceFile.split("/")[0]))).toEqual(new Set(["web", "api", "jobs", "garage", "engine", "lawn", "shop"]));
+  });
+
+  it("is read and never written", () => {
+    expect(graphText(run(frozen(structuredClone(analyses))))).toBe(graphText(expected));
   });
 
   it("gives the same answers from a copy that shares nothing", () => {

@@ -74,7 +74,7 @@ export interface ProjectPassContext {
   /** Every sub-project's root, relative to `projectRoot` (`""` for the root itself). */
   subProjectRoots: readonly string[];
   /**
-   * Symbol links the pass wants appended after `buildSymbolLinks` (C++ header ↔ definition).
+   * Symbol links the pass wants appended after `linkProject` (C++ header ↔ definition).
    * Core dedups them with the linker's edges. Omit when the pass adds no links.
    * Cross-file joins stay here — never rewrite per-file JSON from a pass (a content-hash cache
    * would go stale when another file moves).

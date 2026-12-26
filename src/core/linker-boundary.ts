@@ -1,0 +1,36 @@
+import type { FileAnalysis, Language, SubProject, SymbolLink } from "../types/analysis.js";
+import type { AnalysisPatch } from "./analysis-patches.js";
+import type { ImportDirectoryResolver } from "./import-directories.js";
+import type { LibraryTypeNames } from "./library-type-names.js";
+import type { MemberLookup } from "./member-lookup.js";
+import type { AttributeWriteSite } from "./symbol-linker.js";
+
+/** What one run of the symbol linker (`linkProject`) reads. */
+export interface LinkerInput {
+  /** In any order: the linker takes them in path order. It changes none of them. */
+  analyses: readonly FileAnalysis[];
+  subProjects?: readonly SubProject[];
+  /** The package-import resolver the project shares (built by the linker when absent). */
+  importDirectory?: ImportDirectoryResolver;
+  /** Receives each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`). */
+  attributeWrites?: AttributeWriteSite[];
+  /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
+  thirdPartyImport?: (source: string, language: Language) => boolean;
+  /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order. */
+  loopOrder?: readonly number[];
+}
+
+/** What one run of the symbol linker gives back, all of it data. */
+export interface LinkerOutput {
+  links: SymbolLink[];
+  /** What the linker found out about records of its input; the caller writes them there (`applyPatches`) for the passes after it. */
+  patches: AnalysisPatch[];
+}
+
+/** What a run leaves to the passes after it beside its output. */
+export interface LinkerAnswers {
+  /** For the dispatch resolvers, which run next. It holds the linker's indexes: dropped once they are done. */
+  lookup?: MemberLookup;
+  /** The type names that are a library's, for the class graph and the type blast. Plain data, kept to the end of the run. */
+  libraryTypes?: LibraryTypeNames;
+}

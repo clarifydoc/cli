@@ -5654,7 +5654,7 @@ export type SymbolLinkStrategy =
   | "value-flow"
   /** A closure that pops a dialog's answer, linked to the method awaiting the dialog (`CallInfo.linkAs`, strategy `dialog-result`); INFERRED. */
   | "dialog-result"
-  // ── Outer pipeline (symbol-linker.ts `buildSymbolLinks`) ──
+  // ── Outer pipeline (symbol-linker.ts `linkProject`) ──
   /** Frontend route → the component file its handler names. */
   | "route-component"
   /** Route file IS the page component; anchored at its own setup block. */

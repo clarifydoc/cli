@@ -37,7 +37,7 @@ const MEDIATOR_RECEIVER_RE = /mediat|sender|publish|bus/i;
 
 interface HandlerDef {
   file: string;
-  /** `ClassName.Handle` — matches the symbol form buildSymbolLinks uses for methods. */
+  /** `ClassName.Handle` — matches the symbol form linkProject uses for methods. */
   symbol: string;
   line: number;
 }

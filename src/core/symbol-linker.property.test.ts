@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
-import { buildSymbolLinks } from "./symbol-linker.js";
+import { buildSymbolLinks, linkProject } from "./symbol-linker.js";
 import { isTestFile } from "./test-file-detector.js";
 import { buildReportPayload, SYMBOL_LINK_RELATIONS, SYMBOL_LINK_STRATEGIES } from "./report-payload.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
@@ -287,7 +287,7 @@ describe("symbol linker properties", () => {
   });
 
   it("nor on the order the per-file loop takes them in: the same links, in the same order", () => {
-    const run = (analyses: FileAnalysis[], subProjects: SubProject[], loopOrder?: number[]) => buildSymbolLinks(structuredClone(analyses), subProjects, undefined, undefined, undefined, undefined, loopOrder);
+    const run = (analyses: FileAnalysis[], subProjects: SubProject[], loopOrder?: number[]) => linkProject({ analyses: structuredClone(analyses), subProjects, loopOrder }).links;
     fc.assert(
       fc.property(projects, fc.nat(), ({ analyses, subProjects }, seed) => {
         expect(run(analyses, subProjects, shuffle(analyses.map((_, i) => i), seed))).toEqual(run(analyses, subProjects));
