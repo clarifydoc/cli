@@ -1,5 +1,6 @@
 import type { ClassInfo, FileAnalysis } from "../types/analysis.js";
 import { loadedFactsFor } from "./plugin-facts.js";
+import type { AnalysisPatch } from "./analysis-patches.js";
 
 /**
  * Out-of-line definitions written through a namespace their file never opens
@@ -13,9 +14,9 @@ import { loadedFactsFor } from "./plugin-facts.js";
  * and keeps it. A part written with no qualifier at all (`void Club::sign() {` after `using namespace league;`)
  * joins the class of that name a header it includes (or is paired with by file name) declares in a namespace the
  * file opens, when that is exactly one namespace: the file states none, so it would otherwise count as a second,
- * namespace-less class. Idempotent; mutates the analyses in memory.
+ * namespace-less class. States the places and writes nothing; once they are applied it finds none.
  */
-export function placeNamespacedParts(analyses: readonly FileAnalysis[]): number {
+export function namespacedPartPlaces(analyses: readonly FileAnalysis[]): AnalysisPatch[] {
   // Declared classes by language + name → the namespaces declaring one ("" for none).
   const declared = new Map<string, Set<string>>();
   // The files declaring a namespaced class, by language + name, with the namespace each declares it in.
@@ -30,30 +31,24 @@ export function placeNamespacedParts(analyses: readonly FileAnalysis[]): number 
       if (cls.namespace) (declarers.get(key) ?? declarers.set(key, []).get(key)!).push({ file: a.filePath, namespace: cls.namespace });
     }
   }
-  if (!namespaced) return 0;
-  let moved = 0;
+  const places: AnalysisPatch[] = [];
+  if (!namespaced) return places;
   for (const a of analyses) {
     // What the file includes and opens, read once per file for every bare part in it.
     let scope: FileScope | undefined;
-    for (const cls of a.classes) {
+    for (const [i, cls] of a.classes.entries()) {
       if (cls.extension && !cls.name.includes("::") && !cls.namespace) {
         scope ??= fileScope(a);
         const ns = bareExtensionNamespace(scope, cls, declarers.get(`${a.language}\0${cls.name}`), declared.get(`${a.language}\0${cls.name}`));
-        if (ns) {
-          cls.namespace = ns;
-          moved++;
-        }
+        if (ns) places.push({ file: a.filePath, class: i, name: cls.name, namespace: ns });
         continue;
       }
       if (!cls.extension || !cls.name.includes("::") || declared.has(`${a.language}\0${cls.name}`)) continue;
       const place = namespacePlacement(cls, (name) => declared.get(`${a.language}\0${name}`));
-      if (!place) continue;
-      cls.name = place.name;
-      cls.namespace = place.namespace;
-      moved++;
+      if (place) places.push({ file: a.filePath, class: i, ...place });
     }
   }
-  return moved;
+  return places;
 }
 
 function namespacePlacement(

@@ -76,7 +76,7 @@ import { foldInto, markOverloadLink, markTwinCaller, normalizedCallName, sameOve
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type AliasDef, type TypeAliasIndex } from "./type-aliases.js";
-import { placeNamespacedParts } from "./class-namespaces.js";
+import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches, withPatches } from "./analysis-patches.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -333,9 +333,8 @@ export function buildSymbolLinks(
     ? input
     : [...input].sort(byOrdinalKey((a) => a.filePath));
   const packageDirectory = importDirectory ?? buildImportDirectoryResolver(sorted, subProjects);
-  const patches = narrowedImportBindings(sorted, packageDirectory);
+  const patches = [...narrowedImportBindings(sorted, packageDirectory), ...namespacedPartPlaces(sorted)];
   const analyses = withPatches(sorted, patches);
-  placeNamespacedParts(analyses);
   const symbolIndex = buildSymbolIndex(analyses);
   const projectOf = new Map(analyses.map((a) => [a.filePath, a.projectId]));
   const languageOf = new Map(analyses.map((a) => [a.filePath, a.language as string]));

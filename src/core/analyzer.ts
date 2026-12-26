@@ -95,7 +95,8 @@ import {
 import { libraryImportTest } from "./definition-pick.js";
 import { buildSymbolLinks, type AttributeWriteSite, type LinkerAnswers } from "./symbol-linker.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
-import { placeNamespacedParts } from "./class-namespaces.js";
+import { namespacedPartPlaces } from "./class-namespaces.js";
+import { applyPatches } from "./analysis-patches.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
 import { declarationNodes } from "./declaration-nodes.js";
 import { addTransitiveThrows, joinMemberEffects } from "./member-effects.js";
@@ -1367,7 +1368,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   if (searchPathCount > 0 && verbose) progress.detail(`  imports placed by build search paths: ${searchPathCount}`);
 
   // Out-of-line definitions written through a namespace their file never opens join their class.
-  placeNamespacedParts(allAnalyses);
+  applyPatches(allAnalyses, namespacedPartPlaces(allAnalyses));
   const importIndex = buildImportIndex(allAnalyses, subProjects);
   const starReexports = starReexportTargets(allAnalyses, importIndex);
   const knownFiles = new Set(allAnalyses.map((a) => a.filePath));
