@@ -1,6 +1,6 @@
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 import type { PackageRoot } from "../types/language-plugin.js";
-import { factsFor, manifestFor, packageEcosystemsOf } from "./plugin-facts.js";
+import { factsFor, hooksFor, packageEcosystemsOf } from "./plugin-facts.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 
 /** Resolves a package import to a directory; `exact` says whether the language's own package rule decided it. */
@@ -65,7 +65,7 @@ export function narrowedImportBindings(analyses: ReadonlyArray<FileAnalysis>, re
   if (clausesOf.size === 0) return narrowed;
   for (const a of analyses) {
     if (!factsFor(a.language as Language)?.has.importBindingNames) continue;
-    const narrow = manifestFor(a.language as Language)!.importBindingNames!;
+    const narrow = hooksFor(a.language as Language)!.importBindingNames!;
     for (const [i, imp] of a.imports.entries()) {
       if (imp.specifiers.length < 2 || imp.inScope) continue;
       const dir = resolver.exact(imp.source, a.filePath);
@@ -129,7 +129,7 @@ export function buildImportDirectoryResolver(
     const key = `${fromFile}\0${source}`;
     if (exactCache.has(key)) return exactCache.get(key);
     const packages = packagesOf(language);
-    const dir = manifestFor(language)!.packageDirectory!(fromFile, source, packages, (d) => firstFileOf.has(d));
+    const dir = hooksFor(language)!.packageDirectory!(fromFile, source, packages, (d) => firstFileOf.has(d));
     // A package of the repository whose directory holds no analyzed file (generated code, gitignored)
     // is not foreign: the trailing-segment match may still find its source (the `.proto` it is built from).
     const result = dir === null || dir === undefined ? dir : firstFileOf.has(dir) ? dir : undefined;
@@ -177,7 +177,7 @@ export function buildImportDirectoryResolver(
     // The rule takes the first listed of the packages that carry the name: the last one, where they are listed backwards.
     const language = languageOf.get(fromFile)!;
     const packages = lastFirst.get(language) ?? lastFirst.set(language, [...packagesOf(language)].reverse()).get(language)!;
-    const other = manifestFor(language)!.packageDirectory!(fromFile, source, packages, (d) => firstFileOf.has(d));
+    const other = hooksFor(language)!.packageDirectory!(fromFile, source, packages, (d) => firstFileOf.has(d));
     const result = other === dir ? dir : undefined;
     certainCache.set(key, result);
     return result;

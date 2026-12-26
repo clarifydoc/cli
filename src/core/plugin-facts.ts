@@ -1,6 +1,6 @@
 import type { Language, PackageEcosystem } from "../types/analysis.js";
 import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta } from "../types/language-plugin.js";
-import type { CallFacts, LoadedFacts, ManifestFacts, ManifestHooks, Plain, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
+import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
 import {
   ALL_BUILTIN_MEMBERS,
   ALL_EXTERNAL_MODULE_PREFIXES,
@@ -19,8 +19,8 @@ import {
 
 /**
  * The linker's door to what the plugins state as data (`src/types/plugin-facts.ts`). `scripts/check-linker-plugin-reads.mjs`
- * keeps the linker's files from importing the plugins off the registry, and the lookups here (`manifestFor`, `pluginFor`)
- * give a plugin without its data.
+ * keeps the linker's files from importing the plugins off the registry, and the one lookup of a plugin here (`hooksFor`)
+ * gives it without its data.
  *
  * Two records per language, each with the same members in the same order, hold the plugin's own values: what its manifest
  * states, and what only the loaded plugin has. Each is written as one object literal: a lookup is one `Map.get` and one
@@ -245,7 +245,7 @@ export function factsFor(language: Language): ManifestFacts | undefined {
 
 /**
  * What only the loaded plugin of `language` states; undefined for a language no plugin registers. Throws where the plugin
- * is not loaded, as `pluginFor` does: nothing would read as a plugin that states none of it.
+ * is not loaded, as `hooksFor` does: nothing would read as a plugin that states none of it.
  */
 export function loadedFactsFor(language: Language): LoadedFacts | undefined {
   const known = LOADED.get(language);
@@ -272,11 +272,12 @@ export function declaresSchemaTypes(language: string | undefined): boolean {
 }
 
 /**
- * The plugin itself, for its functions and for whether a language has one: the registry's lookups, typed without a
- * plugin's data (`Hooks`), so that data read off what they give, or by a function it is handed to, does not compile.
+ * The functions of a loaded plugin, to call where a flag of its record says it has them: the registry's lookup, typed
+ * without a plugin's data (`Hooks`), so that data read off what it gives, or by a function it is handed to, does not
+ * compile. Undefined for a language no plugin registers; throws where the plugin is not loaded, so a language only a fact
+ * names (`foreignImportTarget`), which no file need have, is asked of `factsFor` alone.
  */
-export const manifestFor: (language: Language) => ManifestHooks | undefined = registeredManifest;
-export const pluginFor: (language: Language) => PluginHooks | undefined = registeredPlugin;
+export const hooksFor: (language: Language) => PluginHooks | undefined = registeredPlugin;
 
 /** What is one value for all languages. */
 export const sharedFacts: SharedFacts = {

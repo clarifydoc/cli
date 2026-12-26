@@ -78,7 +78,7 @@ export function structuralSignatures(analyses: readonly FileAnalysis[], importDi
     return out;
   };
 
-  return (match, want, have) => {
+  return (match: StructuralHooks, want, have) => {
     if (!have) return true;
     const differs = (a: string | null, b: string | null, result = false): boolean => {
       const x = match.typeKey(a, result), y = match.typeKey(b, result);

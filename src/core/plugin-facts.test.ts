@@ -3,7 +3,7 @@ import type { Language } from "../types/analysis.js";
 import type { LanguagePluginManifest } from "../types/language-plugin.js";
 import { CALL_FACTS, CALL_HOOKS, LOADED_FACTS, LOADED_HOOKS, MANIFEST_FACTS, MANIFEST_HOOKS, MIXED_FACTS, NESTED_HOOKS } from "../types/plugin-facts.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor, manifestFor as manifestHooks, pluginFactsTable, pluginFor as pluginHooks, sharedFacts } from "./plugin-facts.js";
+import { factsFor, hooksFor, loadedFactsFor, pluginFactsTable, sharedFacts } from "./plugin-facts.js";
 
 type Members = Record<string, unknown> | undefined;
 
@@ -63,7 +63,7 @@ describe("the plugin facts of the linker", () => {
         for (const flag of Object.keys(expected)) found.add(flag);
       }
       // What only the loaded plugin has would be lost behind a flag of the manifest: it belongs in LOADED_HOOKS.
-      for (const name of MANIFEST_HOOKS) expect(plugin[name], `${language} ${name}`).toBe(manifest[name]);
+      for (const name of [...MANIFEST_HOOKS, "valueOut", "structuralMatch"] as const) expect(plugin[name], `${language} ${name}`).toBe(manifest[name]);
       expect(factsFor(language)!.structuralMatch?.namesTypes, language).toBe(manifest.structuralMatch?.typeNames && true);
       expect(!!factsFor(language)!.valueOut, language).toBe(!!manifest.valueOut);
       expect(!!loadedFactsFor(language)!.calls?.resultApplication, language).toBe(!!plugin.calls?.resultApplication);
@@ -123,47 +123,46 @@ describe("the plugin facts of the linker", () => {
     expect(pluginFactsTable(["kickoff" as Language]).loaded).toEqual({});
   });
 
-  it("are no member of what the table's own lookups give", () => {
-    // The registry's lookups at run time, for a plugin's functions.
-    expect(manifestHooks).toBe(manifestFor);
-    expect(pluginHooks).toBe(pluginFor);
+  it("are no member of what the table's own lookup gives", () => {
+    // The registry's lookup at run time, for a loaded plugin's functions.
+    expect(hooksFor).toBe(pluginFor);
     // The compiler judges the rest (`npm run lint`): each marked line has to stay an error, however the plugin is handed on.
-    const callsOf = (l: Language) => pluginHooks(l)?.calls;
+    const callsOf = (l: Language) => hooksFor(l)?.calls;
     const pairsOf = (stated: { companionPairs?: boolean } | undefined) => stated?.companionPairs;
     const pairsOfWhole = (plugin: LanguagePluginManifest | undefined) => plugin?.companionPairs;
     const reads = (l: Language) => {
       // @ts-expect-error destructured
-      const { importsBindNames } = manifestHooks(l) ?? {};
+      const { importsBindNames } = hooksFor(l) ?? {};
       // @ts-expect-error destructured in depth
-      const { calls: { strictArity } = {} } = pluginHooks(l) ?? {};
-      const { calls } = pluginHooks(l) ?? {};
+      const { calls: { strictArity } = {} } = hooksFor(l) ?? {};
+      const { calls } = hooksFor(l) ?? {};
       return [
         importsBindNames,
         strictArity,
         // @ts-expect-error a fact of the manifest
-        manifestHooks(l)?.companionPairs,
+        hooksFor(l)?.companionPairs,
         // @ts-expect-error by its text
-        manifestHooks(l)?.["companionPairs"],
+        hooksFor(l)?.["companionPairs"],
         // @ts-expect-error a fact of the loaded plugin
-        pluginHooks(l)?.nestedTypePaths,
+        hooksFor(l)?.nestedTypePaths,
         // @ts-expect-error data no list names
-        manifestHooks(l)?.predeclaredCalls,
+        hooksFor(l)?.predeclaredCalls,
         // @ts-expect-error a fact of the calls, through a variable
         calls?.noOverloads,
         // @ts-expect-error through a function
         callsOf(l)?.noOverloads,
         // @ts-expect-error the data beside a member's functions
-        manifestHooks(l)?.valueOut?.index,
+        hooksFor(l)?.valueOut?.index,
         // @ts-expect-error the same inside the calls
         callsOf(l)?.resultApplication?.members,
         // @ts-expect-error through a callback
-        [l].map(manifestHooks).filter((m) => m?.companionPairs),
+        [l].map(hooksFor).filter((m) => m?.companionPairs),
         // @ts-expect-error handed to a function that reads it
-        pairsOf(manifestHooks(l)),
+        pairsOf(hooksFor(l)),
         // @ts-expect-error handed over as the whole plugin
-        pairsOfWhole(manifestHooks(l)),
-        manifestHooks(l)?.resolveImport,
-        manifestHooks(l)?.valueOut?.takes,
+        pairsOfWhole(hooksFor(l)),
+        hooksFor(l)?.resolveImport,
+        hooksFor(l)?.valueOut?.takes,
         callsOf(l)?.overloadTypeKey,
       ];
     };

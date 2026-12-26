@@ -3,7 +3,7 @@ import { packageRootLookup, packageRootsOf } from "./import-directories.js";
 import type { ImportIndex } from "../types/project.js";
 import { extensionFamily, relativeModulePath } from "../extractors/plugins/shared/path-utils.js";
 import { isStandardImport, resolveImportByFiles } from "../extractors/registry.js";
-import { factsFor, manifestFor, sharedFacts } from "./plugin-facts.js";
+import { factsFor, hooksFor, sharedFacts } from "./plugin-facts.js";
 import type { ImportResolveContext } from "../types/language-plugin.js";
 import { byOrdinal } from "./ordinal.js";
 import { isExternalPackage } from "../extractors/shared/link-scoring.js";
@@ -442,7 +442,7 @@ export function buildImportIndex(analyses: FileAnalysis[], subProjects?: readonl
   const resolveSpecifier = (file: string, imp: ImportInfo, spec: string | undefined): string | null => {
     const name = spec === undefined ? undefined : exportedName(imp, spec);
     const language = byPath.get(file)!.language;
-    return factsFor(language)?.has.resolveImport ? manifestFor(language)!.resolveImport!(file, imp.source, name as string, resolveCtx) : resolveImportSource(file, imp.source, knownFiles, name);
+    return factsFor(language)?.has.resolveImport ? hooksFor(language)!.resolveImport!(file, imp.source, name as string, resolveCtx) : resolveImportSource(file, imp.source, knownFiles, name);
   };
 
   for (const a of analyses) {

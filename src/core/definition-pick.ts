@@ -1,7 +1,7 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language, PackageEcosystem } from "../types/analysis.js";
 import type { ImportResolveContext, PackageRoot } from "../types/language-plugin.js";
 import { packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
-import { factsFor, loadedFactsFor, manifestFor, packageEcosystemsOf, sharedFacts } from "./plugin-facts.js";
+import { factsFor, hooksFor, loadedFactsFor, packageEcosystemsOf, sharedFacts } from "./plugin-facts.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { importResolveContext as buildImportResolveContext, isExternalImportSource } from "./import-index.js";
 
@@ -159,7 +159,7 @@ export function libraryImportTest(
     if (ownPackage(from, language)) return false;
     if (!factsFor(language)?.has.resolveImport) return true;
     resolveCtx ??= buildImportResolveContext(analyses, new Set(analyses.map((a) => a.filePath)));
-    return manifestFor(language)!.resolveImport!(source.filePath, from, name, resolveCtx) === null;
+    return hooksFor(language)!.resolveImport!(source.filePath, from, name, resolveCtx) === null;
   };
   return (source, imp, name) => fromLibrary(source, imp.source, name, 0);
 }

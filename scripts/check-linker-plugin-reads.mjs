@@ -4,8 +4,8 @@
 //  1. import — a file of the linker imports a value from the plugin registry that is not on the allow-list with a reason.
 //     Without the import no alias and no value handed on can reach a plugin.
 //  2. type — a file of the linker names a type of a whole plugin (`LanguagePluginManifest`, `CallExtractionHooks`, …),
-//     which would give the data back that the table's own `manifestFor` and `pluginFor` leave out of what they return.
-//     What is read off those two is the compiler's part (`npm run lint`): a plugin's data is no member of their types.
+//     which would give the data back that the table's own `hooksFor` leaves out of what it returns. What is read off that
+//     is the compiler's part (`npm run lint`): a plugin's data is no member of its type.
 //  3. presence — a function of a plugin is asked whether it is there: `if (hook)`, `!hook`, `hook && …`, `hook ?? …`,
 //     `hook ? … : …`, `hook === undefined`. That a language has a function is a flag of the table (`has`, `hasLoaded`),
 //     which a linker that holds no function can read too. An optional call, `hook?.(…)`, is none: no function and a
@@ -13,11 +13,15 @@
 //  4. in — the same question as `"hook" in plugin`.
 //  5. identity — a function or a member of a plugin is compared with another (`callsOf(a) === callsOf(b)`), or is the key
 //     of a map or an entry of a set. What it stands for there is its language, so the language is compared.
+//  6. door — a file of the linker takes a plugin from the table by a second lookup. There is one, `hooksFor`, which throws
+//     for a language nothing loaded; one that answers with the manifest alone would say of some functions that none is there.
+//  7. list — a function is read off a plugin that no list of `src/types/plugin-facts.ts` names, or a list names one no file
+//     of the linker reads. The lists are what a linker outside this process may call back.
 //
-// Rules 3 to 5 have no types to go by. They follow what `manifestFor` and `pluginFor` give, and a parameter typed by the
-// functions of a plugin (`CallHooks`), through members, constants of a block and functions of the file that return it; and
-// they take a member named like a function of `MANIFEST_HOOKS`, `LOADED_HOOKS` or `CALL_HOOKS` for one, whatever it is
-// read off. A function handed on as `(t: string) => string` is not seen, nor a parameter only its context types.
+// Rules 3 to 5 and 7 have no types to go by. They follow what `hooksFor` gives, and a parameter typed by the functions of a
+// plugin (`CallHooks`), through members, constants of a block and functions of the file that return it; and they take a
+// member named like a function of `MANIFEST_HOOKS`, `LOADED_HOOKS` or `CALL_HOOKS` for one, whatever it is read off. A
+// function handed on as `(t: string) => string` is not seen, nor a parameter only its context types.
 //
 // The files of the linker are `src/core/symbol-linker.ts` and what it imports as values, followed inside `src/core/` and
 // to `src/parsers/language-map.ts`. The types of a plugin are those `src/types/plugin-facts.ts` picks the facts from.
@@ -39,7 +43,9 @@ const REGISTRY = "src/extractors/registry.ts";
 const TABLE = "src/core/plugin-facts.ts";
 const LISTS = "src/types/plugin-facts.ts";
 const PLUGIN_TYPES = "src/types/language-plugin.ts";
-const DOORS = ["manifestFor", "pluginFor"];
+const DOOR = "hooksFor";
+/** The registry's own lookups, which the table once gave on. */
+const OTHER_DOORS = ["manifestFor", "pluginFor"];
 const isLinkerFile = (file) => (file.startsWith("src/core/") && file !== TABLE) || file === "src/parsers/language-map.ts";
 
 const parser = await typescriptParser();
@@ -92,14 +98,15 @@ function importsOf(program, file) {
   return out;
 }
 
-/** The functions of a plugin that the lists of the table name, without those inside another member (`takes`, `at`), whose names say nothing. */
-const listedHooks = (program) =>
-  new Set(
-    program
-      .descendantsOfType("variable_declarator")
-      .filter((list) => list.childForFieldName("name").text.endsWith("_HOOKS") && list.descendantsOfType("pair").length === 0)
-      .flatMap((list) => list.descendantsOfType("string_fragment").map((name) => name.text)),
-  );
+/**
+ * The functions of a plugin that the lists of the table name, each with its line. `hooks` leaves out those inside another
+ * member (`takes`, `at`), whose names say nothing of what they are read off.
+ */
+function listedHooks(program) {
+  const lists = program.descendantsOfType("variable_declarator").filter((list) => list.childForFieldName("name").text.endsWith("_HOOKS"));
+  const named = (of) => new Map(of.flatMap((list) => list.childForFieldName("value").descendantsOfType("array")).flatMap((names) => names.descendantsOfType("string_fragment")).map((name) => [name.text, name.startPosition.row + 1]));
+  return { hooks: named(lists.filter((list) => list.descendantsOfType("pair").length === 0)), listed: named(lists), holders: new Set(["calls", ...lists.flatMap((list) => list.descendantsOfType("pair")).map((pair) => pair.childForFieldName("key").text)]) };
+}
 
 const WRAPPED = new Set(["parenthesized_expression", "as_expression", "satisfies_expression"]);
 const unwrapped = (node) => {
@@ -156,11 +163,16 @@ function isSideOfChoice(node) {
   return parent?.type === "binary_expression" && ["&&", "||", "??"].includes(parent.childForFieldName("operator").text);
 }
 
-/** The places of a file that ask whether a plugin has a function, or which one it is: `{ rule, name, line }`. */
+/** The places of a file that rules 3 to 5 and 7 report, `{ rule, name, line }`, and the members it reads off a plugin. */
 function hookReadsOf(program, imports) {
   const out = new Map();
+  const members = new Set();
   const followed = new Set();
   const add = (rule, node, name) => out.set(node.id, { rule, name, line: node.startPosition.row + 1 });
+  const read = (node, name) => {
+    members.add(name);
+    if (!listed.has(name) && !holders.has(name)) add("list", node, name);
+  };
   /** Follows an expression that gives a plugin, or its member `name`, to every place it is used in. */
   const follow = (node, name) => {
     if (followed.has(node.id)) return;
@@ -168,7 +180,11 @@ function hookReadsOf(program, imports) {
     if (name && isTested(node)) return add("presence", node, name);
     if (name && isIdentity(node)) return add("identity", node, name);
     let whole = unwrapped(node);
-    if (whole.parent?.type === "member_expression") return follow(whole.parent, whole.parent.childForFieldName("property").text);
+    if (whole.parent?.type === "member_expression") {
+      const member = whole.parent.childForFieldName("property").text;
+      read(whole.parent, member);
+      return follow(whole.parent, member);
+    }
     while (isSideOfChoice(whole)) whole = unwrapped(whole.parent);
     const { parent } = whole;
     if (parent?.type === "return_statement" || parent?.type === "arrow_function") {
@@ -179,7 +195,11 @@ function hookReadsOf(program, imports) {
     const kept = parent.childForFieldName("name");
     const block = enclosing(parent, ["statement_block", "program"]);
     if (kept.type === "identifier") return followUses(block, parent, kept.text, name);
-    for (const part of kept.namedChildren) followUses(block, parent, (part.childForFieldName("value") ?? part).text, (part.childForFieldName("key") ?? part).text);
+    for (const part of kept.namedChildren) {
+      const member = (part.childForFieldName("key") ?? part).text;
+      read(part, member);
+      followUses(block, parent, (part.childForFieldName("value") ?? part).text, member);
+    }
   };
   const followUses = (block, declared, constant, name) => {
     for (const use of block.descendantsOfType("identifier")) if (use.text === constant && use.startIndex >= declared.endIndex) follow(use, name);
@@ -190,8 +210,7 @@ function hookReadsOf(program, imports) {
   };
 
   const calls = program.descendantsOfType("call_expression");
-  const doors = imports.filter((i) => i.file === TABLE).flatMap((i) => i.names.filter((name) => DOORS.includes(name)));
-  for (const call of calls) if (doors.includes(call.childForFieldName("function")?.text)) follow(call);
+  for (const call of calls) if (call.childForFieldName("function")?.text === DOOR) follow(call);
   const types = imports.filter((i) => i.file === LISTS).flatMap((i) => i.types.filter((name) => name.endsWith("Hooks")));
   const isTyped = (node) => node?.descendantsOfType("type_identifier").some((name) => types.includes(name.text));
   for (const alias of program.descendantsOfType("type_alias_declaration")) if (isTyped(alias.childForFieldName("value"))) types.push(alias.childForFieldName("name").text);
@@ -201,26 +220,36 @@ function hookReadsOf(program, imports) {
   }
   for (const member of program.descendantsOfType("member_expression")) {
     const name = member.childForFieldName("property").text;
-    if (hooks.has(name) && !/\.has(?:Loaded)?$/.test(member.childForFieldName("object").text)) follow(member, name);
+    if (hooks.has(name) && !/\.has(?:Loaded)?$/.test(member.childForFieldName("object").text)) {
+      members.add(name);
+      follow(member, name);
+    }
   }
   for (const asked of program.descendantsOfType("binary_expression")) {
     const left = asked.childForFieldName("left");
     const name = left?.type === "string" ? left.text.slice(1, -1) : "";
     if (asked.childForFieldName("operator").text === "in" && hooks.has(name)) add("in", asked, name);
   }
-  return [...out.values()];
+  return { places: [...out.values()], members };
 }
 
-const { pluginTypes, hooks } = withTree(sourceOf(LISTS), (program) => ({
+const { pluginTypes, hooks, listed, holders } = withTree(sourceOf(LISTS), (program) => ({
   pluginTypes: new Set(importsOf(program, LISTS).filter((i) => i.file === PLUGIN_TYPES).flatMap((i) => i.types)),
-  hooks: listedHooks(program),
+  ...listedHooks(program),
 }));
 if (pluginTypes.size === 0) throw new Error(`${LISTS} takes no type from ${PLUGIN_TYPES}`);
 if (hooks.size === 0) throw new Error(`${LISTS} lists no function of a plugin`);
 const problems = [];
 const seen = new Set([START]);
 const needed = new Set();
+const readOff = new Set();
 const FLAGS = "whether a language has it is a flag of its record: `factsFor(l)?.has`, `loadedFactsFor(l)?.hasLoaded`, `….calls.has`";
+const ADVICE = {
+  presence: FLAGS,
+  in: FLAGS,
+  identity: "compare the languages: a function is the same one only where the language is",
+  list: `name it in the \`_HOOKS\` list of ${LISTS} it belongs to`,
+};
 const need = (rule, file, line, name, advice) => {
   const key = `${file}:${["import", "type"].includes(rule) ? "" : `${rule} `}${name}`;
   needed.add(key);
@@ -231,13 +260,16 @@ for (const file of seen) {
     const taken = importsOf(program, file);
     return { imports: taken, hookReads: hookReadsOf(program, taken) };
   });
-  for (const { rule, name, line } of hookReads) need(rule, file, line, name, rule === "identity" ? "compare the languages: a function is the same one only where the language is" : FLAGS);
+  for (const { rule, name, line } of hookReads.places) need(rule, file, line, name, ADVICE[rule]);
+  for (const name of hookReads.members) readOff.add(name);
   for (const { file: target, names, types, line } of imports) {
     if (names.length > 0 && isLinkerFile(target) && existsSync(join(root, target))) seen.add(target);
     if (target === REGISTRY) for (const name of names) need("import", file, line, name, `data and the plugins themselves come from ${TABLE}`);
+    if (target === TABLE) for (const name of names) if (OTHER_DOORS.includes(name)) need("door", file, line, name, `a plugin comes from \`${DOOR}\` alone`);
     if (target === PLUGIN_TYPES) for (const name of types) if (name === "*" || pluginTypes.has(name)) need("type", file, line, name, `a plugin is typed by its functions alone (\`ManifestHooks\`, \`PluginHooks\`, \`CallHooks\` of ${LISTS})`);
   }
 }
+for (const [name, line] of listed) if (!readOff.has(name)) need("list", LISTS, line, name, "no file of the linker reads it: take it off the list");
 for (const [key] of allow.unused()) problems.push(`${key}  allow-list entry nothing needs any more: remove it`);
 
 if (problems.length) {
