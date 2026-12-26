@@ -73,6 +73,11 @@ impl<T> Id<T> {
         Id { number, of: PhantomData }
     }
 
+    /// Its place in a table that has a row for each record.
+    pub fn index(self) -> usize {
+        self.number.get() as usize - 1
+    }
+
     pub(crate) fn number(self) -> u32 {
         self.number.get()
     }

@@ -1,20 +1,24 @@
 //! What a language gives the linker, and what the linker gives it back. The linker and every language depend on this
 //! crate; it names no language.
 //!
-//! A language is a [`Hooks`]: for each function the TypeScript plugin may have, whether it has none, has one that is not
-//! ported, or is here. The linker asks through the [`Run`], which counts what no Rust function answered:
+//! A language is a [`Hooks`]: the functions of its TypeScript plugin that are ported. Which ones the plugin has says the
+//! plugin table. The linker asks through the [`Run`], which knows both and counts what no Rust function answered:
 //! `run.ask(language).resolve_import()?`.
 
 mod context;
-mod facts;
 mod hooks;
 mod memo;
+mod numbers;
+mod packages;
 mod run;
+mod shared;
 mod texts;
 
 pub use context::{ImportCx, NamedImport};
-pub use facts::{LanguageFacts, Pattern, PluginFacts};
 pub use hooks::*;
 pub use memo::Memo;
-pub use run::{Package, Run, RunFacts};
+pub use numbers::{NumberHasher, NumberMap};
+pub use packages::Package;
+pub use run::{no_plugin_facts, Run, RunFacts};
+pub use shared::Shared;
 pub use texts::{Text, Texts};

@@ -1,11 +1,10 @@
 use crate::extension_family;
-use js_regex::{dynamic, JsRegex};
-use link_api::{NotAnswered, Pattern, Run};
+use js_regex::{js_regex, JsRegex};
+use link_api::{NotAnswered, Run};
 use lookup::{LookupMap, LookupSet};
 use model::{FileAnalysis, FileId, Str};
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::rc::Rc;
 
 /// The names that the files of a run answer to: what the path rules look an import up in. A file answers to its path, to
 /// its path without the source ending, and as the entry file of a folder (`…/index`) to the folder; where two files answer
@@ -16,12 +15,13 @@ pub struct FilePathMap<'r, 'm> {
     /// of one name are tried in that order.
     places: LookupMap<Cow<'m, str>, usize>,
     answers: Vec<FileId>,
+    /// The name of each place, for [`FilePathMap::rows`].
+    names: Vec<Cow<'m, str>>,
     /// By the name of a file without folders and source ending, in lower case: the files that answer to their own path,
     /// by `match_extensions`.
     by_stem: LookupMap<String, Vec<FileId>>,
     /// By the name of its folder in lower case: the entry files.
     entries: LookupMap<String, Vec<FileId>>,
-    pub(crate) endings: Endings,
     /// By the number of a file.
     per_file: Vec<PerFile<'m>>,
     /// The modules that a file declares below itself, by name.
@@ -38,31 +38,17 @@ struct PerFile<'m> {
     lower_stripped: OnceCell<String>,
 }
 
-/// The patterns of the plugin table, compiled.
-pub(crate) struct Endings {
-    source: Rc<JsRegex>,
-    pub(crate) compiled: Rc<JsRegex>,
-    pub(crate) aliased: Rc<JsRegex>,
+// The two patterns are constants of `link-scoring.ts` and not in the plugin table. `link-cases.test.ts` holds them together.
+
+/// `COMPILED_EXTENSION`: finds the ending of a compiled script at the end of a path. The source it was made from has
+/// another one.
+pub(crate) fn compiled_extension() -> &'static JsRegex {
+    js_regex!(r"\.(?:mjs|cjs|jsx|js)$")
 }
 
-impl Endings {
-    fn new(run: &Run) -> Self {
-        let compile =
-            |pattern: &Pattern| dynamic(&pattern.source, &pattern.flags).unwrap_or_else(|error| panic!("/{}/ of the plugin table: {error:?}", pattern.source));
-        let facts = run.plugins();
-        Endings { source: compile(&facts.source_extension), compiled: compile(&facts.compiled_extension), aliased: compile(&facts.aliased_extension) }
-    }
-
-    /// The path without the ending of a source file.
-    pub(crate) fn strip<'p>(&self, path: &'p str) -> &'p str {
-        cut(path, &self.source)
-    }
-
-    /// A file's name without its folders and source ending.
-    // port: src/extractors/shared/link-scoring.ts#stemOf@a94bb668a7e1
-    pub(crate) fn stem_of<'p>(&self, file: &'p str) -> &'p str {
-        self.strip(&file[file.rfind('/').map_or(0, |at| at + 1)..])
-    }
+/// `ALIASED_EXTENSION`: finds an ending that a path behind an alias of the source root (`@/`, `~/`) is written with.
+pub(crate) fn aliased_extension() -> &'static JsRegex {
+    js_regex!(r"\.(?:[mc]?[jt]sx?|vue|svelte)$")
 }
 
 /// `path` up to an ending that `pattern` finds at its end.
@@ -70,11 +56,22 @@ pub(crate) fn cut<'p>(path: &'p str, pattern: &JsRegex) -> &'p str {
     pattern.exec(path, 0).map_or(path, |found| &path[..found.start()])
 }
 
+/// The path without the ending of a source file.
+pub(crate) fn strip<'p>(path: &'p str, run: &Run) -> &'p str {
+    cut(path, &run.shared().source_extension)
+}
+
+/// A file's name without its folders and source ending.
+// port: src/extractors/shared/link-scoring.ts#stemOf@a94bb668a7e1
+pub(crate) fn stem_of<'p>(file: &'p str, run: &Run) -> &'p str {
+    strip(&file[file.rfind('/').map_or(0, |at| at + 1)..], run)
+}
+
 /// What two files that answer to one name are compared by: the place of the ending in the list, unknown ones last.
 // port: src/extractors/shared/link-scoring.ts#extPriority@34b8a155243a
 fn ext_priority(path: &str, run: &Run) -> usize {
-    let known = &run.plugins().match_extensions;
-    let place = path.rfind('.').and_then(|dot| known.iter().position(|ending| *ending == path[dot..]));
+    let known = &run.shared().match_extensions;
+    let place = path.rfind('.').and_then(|dot| known.iter().position(|ending| **ending == path[dot..]));
     place.unwrap_or(known.len())
 }
 
@@ -86,9 +83,9 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
             run,
             places: LookupMap::new(),
             answers: Vec::new(),
+            names: Vec::new(),
             by_stem: LookupMap::new(),
             entries: LookupMap::new(),
-            endings: Endings::new(run),
             per_file: Vec::new(),
             child_modules: LookupMap::new(),
             declared_members: LookupMap::new(),
@@ -97,7 +94,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         };
         for analysis in run.files() {
             let path = run.path(analysis.file_path);
-            map.per_file.push(PerFile { family: extension_family(path, run.plugins()), lower_stripped: OnceCell::new() });
+            map.per_file.push(PerFile { family: extension_family(path, run), lower_stripped: OnceCell::new() });
             map.add_declared_members(analysis);
             if let Some(modules_of) = run.ask(analysis.language).child_modules()? {
                 for (name, module) in modules_of(analysis.file_path, run.imports_of(analysis.file_path), run) {
@@ -114,14 +111,14 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
     fn add_names(&mut self, analysis: &FileAnalysis) {
         let (file, path) = (analysis.file_path, self.run.path(analysis.file_path));
         self.set(Cow::Borrowed(path), file);
-        let base = self.endings.strip(path);
+        let base = strip(path, self.run);
         self.set_preferring(Cow::Borrowed(base), file);
         if let Some(folder) = base.strip_suffix("/index") {
             self.set_preferring(Cow::Borrowed(folder), file);
         }
         // A partial answers to its name without the prefix as well: the import leaves it out.
-        let facts = self.run.plugins().languages.get(&analysis.language);
-        let Some(prefix) = facts.and_then(|facts| facts.partial_prefix.as_deref()) else { return };
+        let facts = self.run.facts_for(analysis.language);
+        let Some(prefix) = facts.and_then(|facts| facts.partial_prefix).map(|prefix| self.run.text(prefix)) else { return };
         let (folder, name) = base.split_at(base.rfind('/').map_or(0, |at| at + 1));
         let Some(plain) = name.strip_prefix(prefix) else { return };
         self.set_preferring(Cow::Owned([folder, plain].concat()), file);
@@ -136,9 +133,10 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         let mut chosen: LookupMap<&'m str, usize> = LookupMap::new();
         let mut names: Vec<(&'m str, usize, FileId)> = Vec::new();
         for analysis in self.run.files() {
-            let Some(facts) = self.run.plugins().languages.get(&analysis.language) else { continue };
-            let base = self.endings.strip(self.run.path(analysis.file_path));
-            let found = facts.platform_suffixes.iter().enumerate().find_map(|(rank, suffix)| Some((rank, base.strip_suffix(suffix.as_str())?)));
+            let suffixes = self.run.facts_for(analysis.language).and_then(|facts| facts.platform_suffixes);
+            let Some(suffixes) = suffixes.map(|suffixes| suffixes.of(self.run.model())) else { continue };
+            let base = strip(self.run.path(analysis.file_path), self.run);
+            let found = suffixes.iter().enumerate().find_map(|(rank, suffix)| Some((rank, base.strip_suffix(self.run.text(*suffix))?)));
             let Some((rank, plain)) = found.filter(|(_, plain)| !self.places.contains_key(*plain)) else { continue };
             let place = *chosen.entry(plain).or_insert(names.len());
             if place == names.len() {
@@ -155,7 +153,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
     fn add_declared_members(&mut self, analysis: &FileAnalysis) {
         let (run, model) = (self.run, self.run.model());
         let package = analysis.package_name(model).map_or("", |package| run.text(package));
-        if package.is_empty() || !run.plugins().languages.get(&analysis.language).is_some_and(|facts| facts.imports_declared_packages) {
+        if package.is_empty() || run.facts_for(analysis.language).and_then(|facts| facts.imports_declared_packages) != Some(true) {
             return;
         }
         let file = analysis.file_path;
@@ -177,7 +175,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         // The files of a stem by their endings, those of one ending in the order of the map.
         files.sort_by_cached_key(|file| ext_priority(self.run.path(*file), self.run));
         for file in files {
-            let stem = self.endings.stem_of(self.run.path(file)).to_lowercase();
+            let stem = stem_of(self.run.path(file), self.run).to_lowercase();
             self.by_stem.entry(stem).or_default().push(file);
         }
         for stem in ["__init__", "index"] {
@@ -190,12 +188,13 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
     }
 
     fn set(&mut self, name: Cow<'m, str>, file: FileId) {
-        let place = *self.places.entry(name).or_insert(self.answers.len());
-        if place == self.answers.len() {
-            self.answers.push(file);
-        } else {
-            self.answers[place] = file;
+        if let Some(place) = self.places.get(&name) {
+            self.answers[*place] = file;
+            return;
         }
+        self.places.insert(name.clone(), self.answers.len());
+        self.names.push(name);
+        self.answers.push(file);
     }
 
     /// Of two files that answer to a name the one whose ending comes first in the list, the earlier file of equal ones.
@@ -212,12 +211,17 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         self.places.get(name).map(|place| self.answers[*place])
     }
 
+    /// Every name with the file that answers to it, in the order the names came: for who compares the map as a whole.
+    pub fn rows(&self) -> impl Iterator<Item = (&str, FileId)> {
+        self.names.iter().map(|name| &**name).zip(self.answers.iter().copied())
+    }
+
     pub(crate) fn family(&self, file: FileId) -> Option<&'m str> {
         self.per_file[file.index()].family
     }
 
     pub(crate) fn lower_stripped(&self, file: FileId) -> &str {
-        self.per_file[file.index()].lower_stripped.get_or_init(|| self.endings.strip(self.run.path(file)).to_lowercase())
+        self.per_file[file.index()].lower_stripped.get_or_init(|| strip(self.run.path(file), self.run).to_lowercase())
     }
 
     pub(crate) fn project(&self, file: FileId) -> Option<Str> {

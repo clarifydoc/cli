@@ -8,6 +8,11 @@ use std::num::NonZeroU32;
 pub struct Str(NonZeroU32);
 
 impl Str {
+    /// Its place in a table that has a row for each string.
+    pub const fn index(self) -> usize {
+        self.0.get() as usize - 1
+    }
+
     /// The empty text, which every [`Strings`] holds.
     pub const EMPTY: Str = Str(NonZeroU32::MIN);
 
@@ -40,6 +45,11 @@ impl Default for Strings {
 }
 
 impl Strings {
+    /// The string at a place; none beyond the last.
+    pub fn at(&self, index: usize) -> Option<Str> {
+        (index < self.len()).then(|| Str::from_number(index as u32 + 1))
+    }
+
     /// How many different strings there are.
     pub fn len(&self) -> usize {
         self.ends.len() - 1

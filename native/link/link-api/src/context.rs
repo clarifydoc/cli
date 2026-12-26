@@ -74,9 +74,19 @@ impl<'r, 'm> ImportCx<'r, 'm> {
 
     /// The root of the one package of the name; also `None` where the packages are not known.
     // port: src/core/import-directories.ts#packageRootLookup@021763129ab1
-    pub fn package_root(self, ecosystem: PackageEcosystem, name: &str) -> Option<&'m str> {
+    pub fn package_root(self, ecosystem: PackageEcosystem, name: &str) -> Option<&'r str> {
         if self.packages {
             self.run.package_root(ecosystem, name)
+        } else {
+            None
+        }
+    }
+
+    /// The root of the first package of the name, whoever declares or requires it; also `None` where the packages are not
+    /// known. A language that asks for one names the registry it imports from (`packagesOfLanguage`).
+    pub fn first_package_root(self, ecosystem: PackageEcosystem, name: &str) -> Option<&'r str> {
+        if self.packages {
+            self.run.first_package_root(ecosystem, name)
         } else {
             None
         }

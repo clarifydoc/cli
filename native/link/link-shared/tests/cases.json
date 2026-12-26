@@ -1,5 +1,5 @@
 {
-"facts": {"languageOfExtension":{".ts":"typescript",".tsx":"typescript",".vue":"typescript",".js":"javascript",".jsx":"javascript",".mjs":"javascript",".cs":"csharp",".py":"python",".java":"java",".kt":"kotlin",".php":"php",".inc":"php",".rs":"rust",".rb":"ruby",".sql":"sql",".c":"c",".h":"cpp",".cc":"cpp",".hh":"cpp",".ex":"elixir",".razor":"blazor",".heex":"heex",".json":"openapi",".sh":"bash",".scss":"scss",".d":"dlang"},"familyOfExtension":{"ts":"script","tsx":"script","vue":"script","js":"script","jsx":"script","mjs":"script","cs":"dotnet","py":"python","java":"jvm","kt":"jvm","php":"php","inc":"php","rs":"rust","rb":"ruby","c":"cfam","h":"cfam","cc":"cfam","hh":"cfam","ex":"elixir","razor":"dotnet","heex":"elixir","sh":"shell","scss":"stylesheet","d":"dlang"},"fragmentExtensions":{"cfam":[".inc",".def"]},"sourceExtension":{"source":"\\.(ts|tsx|vue|js|jsx|mjs|cs|py|java|kt|php|inc|rs|rb|sql|c|h|cc|hh|ex|sh|scss|d)$","flags":"i"},"externalModulePrefixes":["os","re","typing","logging","java.","org.junit.","Illuminate\\","log","std::","serde","Map","file"],"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[".py",".rs",".rb"],"compiledExtension":{"source":"\\.(?:mjs|cjs|jsx|js)$","flags":""},"aliasedExtension":{"source":"\\.(?:[mc]?[jt]sx?|vue|svelte)$","flags":""},"languages":{"bash":{},"blazor":{},"c":{},"cpp":{},"csharp":{},"dlang":{},"elixir":{},"heex":{},"java":{"importsDeclaredPackages":true},"javascript":{"platformSuffixes":[".native",".ios",".android",".web"]},"kotlin":{"importsDeclaredPackages":true},"openapi":{},"php":{},"python":{},"ruby":{},"rust":{},"scss":{"partialPrefix":"_"},"sql":{},"typescript":{"platformSuffixes":[".native",".ios",".android",".web"]}}},
+"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".ts":"typescript",".tsx":"typescript",".vue":"typescript",".js":"javascript",".jsx":"javascript",".mjs":"javascript",".cs":"csharp",".py":"python",".java":"java",".kt":"kotlin",".php":"php",".inc":"php",".rs":"rust",".rb":"ruby",".sql":"sql",".c":"c",".h":"cpp",".cc":"cpp",".hh":"cpp",".ex":"elixir",".razor":"blazor",".heex":"heex",".json":"openapi",".sh":"bash",".scss":"scss",".d":"dlang"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"ts":"script","tsx":"script","vue":"script","js":"script","jsx":"script","mjs":"script","cs":"dotnet","py":"python","java":"jvm","kt":"jvm","php":"php","inc":"php","rs":"rust","rb":"ruby","c":"cfam","h":"cfam","cc":"cfam","hh":"cfam","ex":"elixir","razor":"dotnet","heex":"elixir","sh":"shell","scss":"stylesheet","d":"dlang"},"fragmentExtensions":{"cfam":[".def",".inc"]},"sourceExtension":{"source":"\\.(ts|tsx|vue|js|jsx|mjs|cs|py|java|kt|php|inc|rs|rb|sql|c|h|cc|hh|ex|sh|scss|d)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[".py",".rb",".rs"],"externalModulePrefixes":["os","re","typing","logging","java.","org.junit.","Illuminate\\","log","std::","serde","Map","file"],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"typescript":{"has":{"standardImport":true,"importedFile":true,"foreignImportTarget":true,"collectionElementOf":true},"platformSuffixes":[".native",".ios",".android",".web"]},"javascript":{"has":{"standardImport":true,"importedFile":true,"foreignImportTarget":true,"collectionElementOf":true},"platformSuffixes":[".native",".ios",".android",".web"]},"csharp":{"has":{"collectionElementOf":true},"valueOut":{}},"python":{"has":{"resolveImport":true,"resolveImportByFiles":true,"standardImport":true,"collectionElementOf":true,"parameterInjector":true}},"java":{"has":{"collectionElementOf":true},"importsDeclaredPackages":true,"valueOut":{"arrayIndex":true}},"kotlin":{"has":{"collectionElementOf":true},"importsDeclaredPackages":true,"valueOut":{"index":"get"}},"php":{"has":{"collectionElementOf":true}},"rust":{"has":{"resolveImport":true,"childModules":true,"importedItemName":true,"importConfinement":true,"seesRestrictedMember":true,"collectionElementOf":true,"functionTypeParameters":true}},"ruby":{"has":{"resolveImport":true,"autoloadedFiles":true,"lexicalConstants":true,"typeNamedByReceiver":true}},"sql":{"has":{}},"c":{"has":{}},"cpp":{"has":{"collectionElementOf":true}},"elixir":{"has":{"resolveImport":true}},"blazor":{"has":{}},"heex":{"has":{}},"openapi":{"has":{}},"bash":{"has":{}},"scss":{"has":{},"partialPrefix":"_"},"dlang":{"has":{}}},"loaded":{"bash":{"hasLoaded":{},"calls":{"has":{}}},"blazor":{"hasLoaded":{}},"cpp":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"bracedListType":true,"forwardedParameter":true,"misfitCheckedParam":true,"parameterBinding":true,"placeholderType":true,"pointeeConst":true,"templateArgumentKind":true,"knownForeignType":true,"aliasedValue":true}}},"csharp":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"refusesArgument":true,"handedArguments":true,"libraryAncestors":true}}},"elixir":{"hasLoaded":{}},"heex":{"hasLoaded":{}},"java":{"hasLoaded":{"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"refusesArgument":true,"handedArguments":true,"valueForm":true,"valueSupertypes":true,"libraryAncestors":true,"resultTypeHint":true,"libraryMemberResult":true,"libraryStaticResult":true}}},"javascript":{"hasLoaded":{"tupleElementsOf":true,"recordChoice":true,"keepUncalledRoutes":true},"calls":{"has":{}}},"kotlin":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"refusesArgument":true,"valueSupertypes":true,"libraryAncestors":true,"resultTypeHint":true}}},"php":{"hasLoaded":{},"calls":{"has":{}}},"python":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true,"keepUncalledRoutes":true},"calls":{"has":{"superStartClass":true}}},"ruby":{"hasLoaded":{},"calls":{"has":{}}},"rust":{"hasLoaded":{},"calls":{"has":{}}},"scss":{"hasLoaded":{}},"sql":{"hasLoaded":{}},"typescript":{"hasLoaded":{"tupleElementsOf":true,"recordChoice":true,"keepUncalledRoutes":true},"calls":{"has":{}}}}},
 "worlds": [
 {
 "files": [
@@ -28,7 +28,7 @@
 {"filePath":"src/.graph.ts","language":"typescript","imports":[],"functions":[],"classes":[]},
 {"filePath":"config/router","language":"bash","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -65,7 +65,7 @@
 {"filePath":"src/pages/Match.vue","language":"typescript","projectId":"web","imports":[],"functions":[],"classes":[]},
 {"filePath":"src/pages/Match.tsx","language":"typescript","projectId":"web","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -88,7 +88,7 @@
 {"filePath":"League/Services/Cup/Rules.cs","language":"csharp","imports":[],"functions":[],"classes":[]},
 {"filePath":"League/Other/Rules.cs","language":"csharp","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -125,7 +125,7 @@
 {"filePath":"lib/league/cup.ex","language":"elixir","imports":[],"functions":[],"classes":[]},
 {"filePath":"lib/league/kick-off/clock.ex","language":"elixir","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -162,7 +162,7 @@
 {"filePath":"scripts/lib/tools.sh","language":"bash","imports":[],"functions":[],"classes":[]},
 {"filePath":"mod.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -213,7 +213,7 @@
 {"filePath":"src/B.java","language":"java","packageName":"com.example.club.Player","imports":[],"functions":[],"classes":[{"name":"Card"}]},
 {"filePath":"src/C.java","language":"java","packageName":"com.example.club*","imports":[],"functions":[],"classes":[{"name":"Kit"},{"name":"*"}]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -261,7 +261,7 @@
 {"filePath":"league/other/deep/team.ts","language":"typescript","projectId":"server","imports":[],"functions":[],"classes":[]},
 {"filePath":"league/table/team.ts","language":"typescript","projectId":"web","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -288,7 +288,7 @@
 {"filePath":"src/...ts","language":"typescript","imports":[],"functions":[],"classes":[]},
 {"filePath":"src/.ts","language":"typescript","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -304,15 +304,17 @@
 {"filePath":"crates/club/src/goal.rs","language":"rust","pathReferences":["../data/goals.json","x"],"imports":[{"source":"std::fmt","specifiers":["Display"]},{"source":"super","specifiers":["kick","*"]}],"functions":[],"classes":[{"name":"Net"}]},
 {"filePath":"crates/club/build.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
-["cargo","club","crates/club"],
-["cargo","goal","crates/club/src",true],
-["cargo","kit","crates/kit"],
-["cargo","bay","crates/bay",true],
-["npm","club","web"],
-["npm","twice","a"],
-["npm","twice","b"],
-["maven","org:club",""]
+"subProjects": [
+{"root":"crates/club","packageName":"club","packageEcosystem":"cargo"},
+{"root":"crates/club/src","requiredPackages":[{"ecosystem":"cargo","name":"goal"}]},
+{"root":"crates\\kit","packageName":"kit","packageEcosystem":"cargo"},
+{"root":"crates/kit/","packageName":"kit","packageEcosystem":"cargo"},
+{"root":"crates/bay","requiredPackages":[{"ecosystem":"cargo","name":"bay"}]},
+{"root":"crates/bay","packageName":"bay","packageEcosystem":"cargo"},
+{"root":"web","packageName":"club","packageEcosystem":"npm"},
+{"root":"a","packageName":"twice","packageEcosystem":"npm"},
+{"root":"b","packageName":"twice","packageEcosystem":"npm"},
+{"root":"","packageName":"org:club","packageEcosystem":"maven"}
 ],
 "questions": [
 {"ask":"resolveTarget","of":[["goal","logging","post","goal::Net","club::goal","./goal/post.rs","std::fmt","serde","self","super","crate::goal"],"every file"],"answers":[3,3,3,3,3,null,null,null,null,null,2,2,2,2,2,null,null,null,null,null,3,3,3,3,3,2,2,null,2,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3,3,3,3,3]},
@@ -328,7 +330,21 @@
 "files": [
 {"filePath":"a.ts","language":"typescript","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
+{"root":"web\\club//","packageName":"club","packageEcosystem":"npm","requiredPackages":[{"ecosystem":"npm","name":"kit"},{"ecosystem":"npm","name":"bay"}]},
+{"root":"kits","packageName":"","packageEcosystem":"npm","packages":[{"ecosystem":"npm","name":"kit"},{"ecosystem":"npm","name":"goal","root":"goals/"},{"ecosystem":"maven","name":"club"}]},
+{"root":"/","packageName":"league","packageEcosystem":"npm","packages":[{"ecosystem":"npm","name":"cup"},{"ecosystem":"npm","name":"cup","root":"cups"}]},
+{"root":"none","packageName":"pitch"}
+],
+"questions": [
+{"ask":"packageRoot","of":[["npm","maven"],["club","kit","bay","goal","league","cup","pitch",""]],"answers":["web/club","kits",null,"goals/","",null,null,null,"kits",null,null,null,null,null,null,null]}
+]
+},
+{
+"files": [
+{"filePath":"a.ts","language":"typescript","imports":[],"functions":[],"classes":[]}
+],
+"subProjects": [
 
 ],
 "questions": [
@@ -354,7 +370,7 @@
 {"filePath":"Club/index.ts","language":"typescript","imports":[],"functions":[],"classes":[]},
 {"filePath":"src/Match.ts","language":"typescript","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -367,7 +383,7 @@
 {"filePath":"src/League.Other/Rules.cs","language":"csharp","imports":[],"functions":[],"classes":[]},
 {"filePath":"src/League.Other/Table.cs","language":"csharp","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -380,7 +396,7 @@
 {"filePath":"src/_grass.scss","language":"scss","imports":[],"functions":[],"classes":[]},
 {"filePath":"src/Match.ts","language":"typescript","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -393,7 +409,7 @@
 {"filePath":"lib/league/goal_http_client.cs","language":"csharp","imports":[],"functions":[],"classes":[]},
 {"filePath":"lib/match.cs","language":"csharp","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -404,7 +420,7 @@
 "files": [
 {"filePath":"a.ts","language":"typescript","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [

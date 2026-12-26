@@ -14,8 +14,8 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects, the symbol links, what the linker takes and gives, and what the plugins state (`PluginFactsTable`); and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand. [recording.rs](model/src/recording.rs) reads a recorded run of the linker |
 | [link/link-api/](link/link-api/src/lib.rs) | what a language gives the linker (`Hooks`) and what the linker gives it back (`Run`, `ImportCx`, `Memo`, `Texts`) |
 | [link/link-shared/](link/link-shared/src/lib.rs) | what core and the languages share of the linker: paths, and the resolution of an import by path rules (`FilePathMap`) |
-| [link/link-javascript/](link/link-javascript/src/lib.rs), [link/link-rust/](link/link-rust/src/lib.rs) | the hooks of one plugin folder each |
-| [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: every registered language with its hooks, in the order of the registry; its tests compare them with TypeScript |
+| [link/link-dart/](link/link-dart/src/lib.rs), [link/link-javascript/](link/link-javascript/src/lib.rs), [link/link-rust/](link/link-rust/src/lib.rs) | the hooks of one plugin folder each |
+| [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: the languages with a crate, and `RESOLVERS`: the dispatch resolvers of all plugins; its tests compare both with TypeScript |
 
 A module's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
 modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs).
@@ -49,34 +49,43 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 
 ## The hooks of the linker
 
-A language is one record, `Hooks`: a field for each function of its plugin that the linker calls, under the plugin's name
-for it (`resolveImport`: `resolve_import`), and a record inside for each object of functions (`calls`, `lexicalConstants`).
-A dispatch resolver is a row; two languages that share one name the same `static`.
+A language is one record, `Hooks`: the functions of its plugin that are ported, each under the plugin's name for it
+(`resolveImport`: `resolve_import`), with a record inside for each object of functions (`calls`, `lexicalConstants`).
+Which functions the plugin has says the plugin table, whose flags TypeScript writes. A language without a crate is in no
+list.
 
-- **A hook is in one of three states.** `Absent`: the TypeScript plugin has no such function, and the linker branches on
-  that. `NotPorted`: it has one that is not here. `There`: it is here. The linker asks through the run,
+- **A hook is in one of three states.** A flag and a function: it is asked. A flag alone: it is not ported. No flag: the
+  language has no such rule, and the linker branches on that. The linker asks through the run,
   `run.ask(language).resolve_import()?`, and a hook that is not ported gives `NotAnswered`, which the run counts by hook
   and language. It ends the work that needed the answer, up to where the linker leaves the call unanswered. It never
-  becomes `None`, a default or a kept answer: that would say the language has no such rule.
+  becomes `None`, a default or a kept answer: that would say the language has no such rule. `run.hooks(language)` has the
+  functions alone and says nothing of a missing one.
+- **A dispatch resolver has no flag.** All of them are rows of
+  [resolvers.rs](link/link-plugins/src/resolvers.rs), ported or not, in the order that the linker runs them in.
+- **The run is given data only**: the model, the files, the sub-projects and the plugin table. It makes its look-ups
+  (`run.shared()`) and the package roots itself.
 - **Who depends on whom:** `link-shared` on `link-api`; a language's crate on both, and on no other language's; only
   `link-plugins` on the languages.
 - **A hook takes numbers and gives texts.** A file is a `FileId`, a name that a fact holds a `Str`; a text it makes is a
   `String` or a `Cow`. It adds nothing to the model. A text that has to outlive the call is kept in `run.texts`, beside
   the model, and a value that a language builds once for a run in `run.memo`, under a type of its own.
-- **`link-shared` names no ending of a file.** Those come with `PluginFacts`, which holds the data of the plugins.
+- **An ending of a file comes with the plugin table.** `link-shared` has two patterns of its own, constants of
+  `link-scoring.ts`, and `link-cases.test.ts` holds them together.
 
 To port a hook:
 
 1. Give it its form in [hooks.rs](link/link-api/src/hooks.rs) where that still says `Unwritten`.
 2. Write it in the crate of its plugin folder. A new crate is `link/link-<folder>`: a line in `[workspace.dependencies]`
-   and one in `[workspace.metadata.languages]`. Its record moves there from
-   [not_ported.rs](link/link-plugins/src/not_ported.rs), and its other hooks stay `NotPorted`.
+   and one in `[workspace.metadata.languages]`, and a row in [PLUGINS](link/link-plugins/src/lib.rs). Its record states
+   what is ported and ends with `..Hooks::NONE`.
 3. Ask it in the crate's `tests/cases.mjs`, over invented files. A new function needs its line in
    [answers.mjs](link/link-plugins/tests/answers.mjs) and in [typescript.rs](link/link-plugins/tests/typescript.rs).
    `node native/link/link-plugins/tests/answers.mjs` writes what the TypeScript function says, never typed by hand, and
-   `cargo test -p link-plugins` compares. Ask what two engines read differently: letters of two UTF-16 units and those
-   whose case changes their length, empty names, `..` above the root, two files of one name, a name that nothing has.
+   `cargo test -p link-plugins` compares. A field of the table that no ported function read before goes into `READ` there.
+   Ask what two engines read differently: letters of two UTF-16 units and those whose case changes their length, empty
+   names, `..` above the root, two files of one name, a name that nothing has.
    `CLARIFYDOC_LINK_CASES=<file>` compares one more file of questions, as those over a real repository.
+   `cargo run -p link-plugins --example ported` prints the ported hooks of each language as JSON.
 
 ## The checks
 

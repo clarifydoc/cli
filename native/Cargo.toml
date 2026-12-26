@@ -5,6 +5,7 @@ members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "mod
 [workspace.dependencies]
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
+link-dart = { path = "link/link-dart" }
 link-javascript = { path = "link/link-javascript" }
 link-rust = { path = "link/link-rust" }
 link-shared = { path = "link/link-shared" }
@@ -16,6 +17,7 @@ tree-sitter = "=0.25.10"
 # What of native/ belongs to one language: its plugin folder in src/extractors/plugins/, and the crates, or files and
 # folders inside one, that hold its code. Everything else is core and names no language (scripts/check-rust-source.mjs).
 [workspace.metadata.languages]
+dart = ["link/link-dart"]
 go = ["go-reader"]
 javascript = ["link/link-javascript"]
 rust = ["rust-reader", "link/link-rust"]

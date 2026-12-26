@@ -257,6 +257,18 @@ export const worlds = [
       ["packageRoot", ["cargo", "npm", "maven"], ["club", "goal", "kit", "bay", "twice", "org:club", "none"]],
     ],
   },
+  // What a sub-project states: a root of backslashes or with slashes at its end, a package that is declared and required, one
+  // with a root of its own, an empty name.
+  {
+    files: [at("a.ts")],
+    subProjects: [
+      { root: "web\\club//", packageName: "club", packageEcosystem: "npm", requiredPackages: [{ ecosystem: "npm", name: "kit" }, { ecosystem: "npm", name: "bay" }] },
+      { root: "kits", packageName: "", packageEcosystem: "npm", packages: [{ ecosystem: "npm", name: "kit" }, { ecosystem: "npm", name: "goal", root: "goals/" }, { ecosystem: "maven", name: "club" }] },
+      { root: "/", packageName: "league", packageEcosystem: "npm", packages: [{ ecosystem: "npm", name: "cup" }, { ecosystem: "npm", name: "cup", root: "cups" }] },
+      { root: "none", packageName: "pitch" },
+    ],
+    ask: [["packageRoot", ["npm", "maven"], ["club", "kit", "bay", "goal", "league", "cup", "pitch", ""]]],
+  },
   {
     files: [at("a.ts")],
     ask: [

@@ -1,4 +1,4 @@
-use crate::file_path_map::cut;
+use crate::file_path_map::{aliased_extension, compiled_extension, cut, stem_of};
 use crate::{extension_family, has_own_import_rules, is_external_package, is_fragment_extension, is_standard_import};
 use crate::{pick_by_path_affinity, posix, relative_module_path, FilePathMap};
 use js_regex::{js_regex, offset_of, units};
@@ -111,7 +111,7 @@ impl FilePathMap<'_, '_> {
             let project = self.project(importing).map_or("", |project| self.run.text(project));
             let next = scopes.len();
             let scope = (posix::dirname(path), posix::extname(path), project, has_own_import_rules(importing, self.run));
-            (*scopes.entry(scope).or_insert(next), folder_key(self.endings.stem_of(path)))
+            (*scopes.entry(scope).or_insert(next), folder_key(stem_of(path, self.run)))
         });
         let number = numbers.get(source).copied().unwrap_or_else(|| {
             numbers.insert(source.to_string(), sources.len());
@@ -139,7 +139,7 @@ impl FilePathMap<'_, '_> {
         // An alias without a name of its own stands for a source root that no configuration here maps: the one file whose
         // path ends so is the module.
         if let Some(found) = js_regex!(r"^[@~]\/(.+)$").exec(source, 0) {
-            let path = cut(found.get(1).unwrap_or(""), &self.endings.aliased);
+            let path = cut(found.get(1).unwrap_or(""), aliased_extension());
             return Ok(self.unique_suffix_match(path).file());
         }
 
@@ -181,9 +181,9 @@ impl FilePathMap<'_, '_> {
     /// last comes the one file whose path ends so, since a site rarely runs from the root of its repository.
     fn by_written_path(&self, source: &str, importer: &Importer) -> Option<FileId> {
         let (own, written) = (posix::extname(importer.path), posix::extname(source));
-        let facts = self.run.plugins();
+        let run = self.run;
         let of_family =
-            || importer.family.is_some() && (extension_family(source, facts) == importer.family || is_fragment_extension(importer.family, written, facts));
+            || importer.family.is_some() && (extension_family(source, run) == importer.family || is_fragment_extension(importer.family, written, run));
         if own.is_empty() || written.is_empty() || !(source.ends_with(own) || of_family()) {
             return None;
         }
@@ -278,7 +278,7 @@ impl FilePathMap<'_, '_> {
         let of_family = |file: &FileId| importer.family.is_none() || self.family(*file).is_none() || self.family(*file) == importer.family;
         let kin: Vec<FileId> = self.by_stem(&lower).iter().chain(entries).copied().filter(of_family).collect();
         // The name as it is written comes first: a generated `Leagueclubs.java` is no `LeagueClubs`.
-        let exact: Vec<FileId> = kin.iter().copied().filter(|file| entries.contains(file) || self.endings.stem_of(path(*file)) == name).collect();
+        let exact: Vec<FileId> = kin.iter().copied().filter(|file| entries.contains(file) || stem_of(path(*file), self.run) == name).collect();
         let candidates = if exact.is_empty() { kin } else { exact };
         // How many of the last parts of the package the folders of a file spell, one folder at times several (`League.Cup/`).
         let spelled = |file: FileId| {
@@ -332,7 +332,7 @@ impl FilePathMap<'_, '_> {
         if near.iter().any(|file| owner(*file).is_some_and(|owner| self.get(&[folder, owner].concat()).is_some())) {
             importer.name_decided.set(true);
         }
-        let own = self.endings.stem_of(importer.path);
+        let own = stem_of(importer.path, self.run);
         near.iter().find(|file| owner(**file) == Some(own)).or(near.first()).copied()
     }
 
@@ -353,7 +353,7 @@ impl FilePathMap<'_, '_> {
     // port: src/extractors/shared/link-scoring.ts#uniquePathEnding@de268c189292
     fn unique_path_ending(&self, name: &str) -> Found {
         let lower = name.to_lowercase();
-        unique_of(self.by_stem(self.endings.stem_of(&lower)).iter().copied(), |file| {
+        unique_of(self.by_stem(stem_of(&lower, self.run)).iter().copied(), |file| {
             let path = self.run.path(file).to_lowercase();
             path.strip_suffix(lower.as_str()).is_some_and(|before| before.is_empty() || before.ends_with('/'))
         })
@@ -375,14 +375,14 @@ impl FilePathMap<'_, '_> {
         }
         // `./router.js` names what the compiled module will be, on disk is `router.ts`: the source answers to its path
         // without the ending. No other ending is taken off, `./router.css` is no `router.ts`.
-        let compiled = cut(candidate, &self.endings.compiled);
+        let compiled = cut(candidate, compiled_extension());
         if compiled.len() < candidate.len() {
             if let Some(file) = answering(compiled) {
                 return Some(file);
             }
         }
         let mut name = candidate.to_string();
-        for ending in self.run.plugins().match_extensions.iter().map(String::as_str).chain(["/index", "/__init__"]) {
+        for ending in self.run.shared().match_extensions.iter().copied().chain(["/index", "/__init__"]) {
             name.truncate(candidate.len());
             name.push_str(ending);
             if let Some(file) = answering(&name) {

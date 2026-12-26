@@ -1,8 +1,9 @@
-use js_regex::js_regex;
 use link_api::{ImportCx, Run};
 use link_shared::{dir_of, posix};
 use lookup::LookupMap;
 use model::{FileId, ImportInfo, PackageEcosystem, Str};
+use std::borrow::Cow;
+use std::cell::OnceCell;
 
 /// Cargo's folders of extra crates: each file directly inside one is the root of a crate.
 const TARGET_DIRS: [&str; 3] = ["tests", "benches", "examples"];
@@ -27,20 +28,20 @@ fn resolve(importing: FileId, source: &str, specifier: Option<&str>, cx: ImportC
     let head = *segments.first()?;
     // `self` alone is the importing module itself; `mod tools;` names its child `tools`.
     if segments == ["self"] {
-        let child = specifier.and_then(|name| exact_module_file(&self_dir_of(path, &cx), &[name], &cx));
+        let child = specifier.and_then(|name| exact_module_file(self_dir_of(path, &cx), &[name], &cx));
         return child.or(Some(importing));
     }
     let start = match head {
-        "crate" => crate_src_of(path, &cx).map(str::to_string),
-        "self" | "super" => Some(self_dir_of(path, &cx)),
-        _ => workspace_crate(head, cx),
+        "crate" => crate_src_of_file(importing, cx).map(Cow::Borrowed),
+        "self" | "super" => Some(Cow::Borrowed(self_dir_of(path, &cx))),
+        _ => workspace_crate(head, cx).map(Cow::Owned),
     };
     let is_child = start.is_none();
     let base = match start {
         Some(base) => base,
-        None => dir_of_child_module(importing, head, cx)?,
+        None => Cow::Borrowed(dir_of_child_module(importing, head, cx)?),
     };
-    let (mut dir, mut below) = (base.as_str(), "");
+    let (mut dir, mut below) = (base.as_ref(), "");
     let mut rest = if is_child { &segments[..] } else { &segments[1..] };
     // Each `super` is one module, so one folder, up.
     if head == "super" {
@@ -78,15 +79,15 @@ fn resolve_loaded_file(importing: FileId, source: &str, specifier: Option<&str>,
 
 /// The folder of a child module of the importing one that a path names outright (`pub use club_sql::*` in
 /// `persistence/mod.rs`): below the file, or beside it for a file loaded by `#[path]` that declares the module itself.
-fn dir_of_child_module(importing: FileId, name: &str, cx: ImportCx) -> Option<String> {
+fn dir_of_child_module<'m>(importing: FileId, name: &str, cx: ImportCx<'_, 'm>) -> Option<&'m str> {
     let path = cx.path(importing);
     let own = self_dir_of(path, &cx);
-    if exact_module_file(&own, &[name], &cx).is_some() {
+    if exact_module_file(own, &[name], &cx).is_some() {
         return Some(own);
     }
     let beside = dir_of(path);
     let declared = cx.named_import_of(importing, name).is_some_and(|import| import.source == "self");
-    (declared && exact_module_file(beside, &[name], &cx).is_some()).then(|| beside.to_string())
+    (declared && exact_module_file(beside, &[name], &cx).is_some()).then_some(beside)
 }
 
 /// The module that `path` names below `dir`, then the file that declares `specifier`. `below`: see [`module_file`].
@@ -116,6 +117,13 @@ fn finish_module_path(dir: &str, path: &[&str], specifier: Option<&str>, cx: Imp
 pub(crate) fn imported_item_name(importing: FileId, source: &str, name: &str, target: FileId, cx: ImportCx) -> Option<String> {
     let written = colons(source);
     let segments = segments_of(&written);
+    // Asked for each import that a call may mean, and hardly a file names a function so: that is seen before any module is
+    // looked for.
+    let below_the_first = [segments.get(1..)?, &[name]].concat().join("::");
+    let mut inline = segments.iter().skip(1).scan(0, |at, segment| Some(std::mem::replace(at, *at + segment.len() + 2)));
+    if !inline.any(|at| cx.declares(target, &below_the_first[at..])) {
+        return None;
+    }
     let to_the_file = (1..=segments.len()).find(|length| resolve(importing, &segments[..*length].join("::"), None, cx, 0) == Some(target))?;
     let inline = &segments[to_the_file..];
     let named = [inline, &[name]].concat().join("::");
@@ -127,12 +135,12 @@ pub(crate) fn imported_item_name(importing: FileId, source: &str, name: &str, ta
 // port: src/extractors/plugins/rust/module-resolver.ts#rustImportConfinement@4c5e6fdf3d89
 pub(crate) fn import_confinement(importing: FileId, source: &str, cx: ImportCx) -> Option<String> {
     let below_crate = colons(source.strip_prefix("crate::")?);
-    let src = crate_src_of(cx.path(importing), &cx)?;
+    let src = crate_src_of_file(importing, cx)?;
     let segments = segments_of(&below_crate);
     // Another crate's path begins with no keyword and no child of the module that holds the `use`.
     let foreign = |from: &str, holder: FileId| {
         let head = from.split("::").next().unwrap_or("");
-        let is_child = || exact_module_file(&self_dir_of(cx.path(holder), &cx), &[head], &cx).is_some();
+        let is_child = || exact_module_file(self_dir_of(cx.path(holder), &cx), &[head], &cx).is_some();
         !matches!(head, "crate" | "self" | "super") && !is_child() && workspace_crate(head, cx).is_some()
     };
     // A folder of extra crates has no root file.
@@ -172,20 +180,29 @@ fn crate_src_of<'p>(path: &'p str, run: &Run) -> Option<&'p str> {
     }
 }
 
+/// By the number of a file: the length of its [`crate_src_of`], which starts its path.
+struct CrateSources(Box<[OnceCell<Option<usize>>]>);
+
+/// The same for a file of the run, whose folders are gone up once.
+fn crate_src_of_file<'m>(file: FileId, cx: ImportCx<'_, 'm>) -> Option<&'m str> {
+    let known = cx.memo(|| CrateSources(cx.files().iter().map(|_| OnceCell::new()).collect()));
+    let path = cx.path(file);
+    known.0[file.index()].get_or_init(|| crate_src_of(path, &cx).map(str::len)).map(|end| &path[..end])
+}
+
 fn holds_crate_root(dir: &str, run: &Run) -> bool {
     ["lib.rs", "main.rs"].iter().any(|root| run.file(&join(dir, root)).is_some())
 }
 
 /// The folder of a file's child modules: `a/b.rs` has them in `a/b`, `a/mod.rs` and the root of a crate in `a`.
 // port: src/extractors/plugins/rust/module-resolver.ts#selfDirOf@3a0f08897274
-fn self_dir_of(path: &str, run: &Run) -> String {
-    let (dir, name) = (dir_of(path), last_segment(path));
-    let stem = name.strip_suffix(".rs").unwrap_or(name);
+fn self_dir_of<'p>(path: &'p str, run: &Run) -> &'p str {
+    let (dir, module) = (dir_of(path), path.strip_suffix(".rs").unwrap_or(path));
     let is_target_root = TARGET_DIRS.contains(&last_segment(dir)) && crate_src_of(path, run) == Some(dir);
-    if is_target_root || matches!(stem, "mod" | "lib" | "main") {
-        dir.to_string()
+    if is_target_root || matches!(last_segment(module), "mod" | "lib" | "main") {
+        dir
     } else {
-        join(dir, stem)
+        module
     }
 }
 
@@ -205,10 +222,10 @@ fn workspace_crate(name: &str, cx: ImportCx) -> Option<String> {
     let crates = cx.memo(|| {
         let mut crates = LookupMap::new();
         for analysis in cx.files() {
-            let Some(found) = js_regex!(r"^(?:(.*)\/)?([^/]+)\/src\/lib\.rs$").exec(cx.path(analysis.file_path), 0) else { continue };
-            let folder = found.get(2).unwrap_or("");
-            let src = join(found.get(1).unwrap_or(""), &join(folder, "src"));
-            crates.entry(folder.replace('-', "_")).and_modify(|known| *known = None).or_insert(Some(src));
+            let root = cx.path(analysis.file_path).strip_suffix("/src/lib.rs");
+            // TypeScript finds no crate below a folder with a line break in its name.
+            let Some(root) = root.filter(|root| !dir_of(root).contains(['\n', '\r', '\u{2028}', '\u{2029}'])) else { continue };
+            crates.entry(last_segment(root).replace('-', "_")).and_modify(|known| *known = None).or_insert(Some(join(root, "src")));
         }
         Crates(crates)
     });
@@ -232,7 +249,7 @@ fn module_file(dir: &str, path: &[&str], cx: ImportCx, below: &str) -> Option<Fi
     if let Some(root) = ["lib.rs", "mod.rs", "main.rs"].iter().find_map(|root| cx.file(&join(dir, root))) {
         return Some(root);
     }
-    let beside = cx.file(&format!("{dir}.rs")).filter(|_| !dir.is_empty())?;
+    let beside = cx.file(&[dir, ".rs"].concat()).filter(|_| !dir.is_empty())?;
     if below.is_empty() {
         return Some(beside);
     }
@@ -245,8 +262,21 @@ fn module_file(dir: &str, path: &[&str], cx: ImportCx, below: &str) -> Option<Fi
 /// `a/b.rs` or `a/b/mod.rs` below `dir`.
 // port: src/extractors/plugins/rust/module-resolver.ts#exactModuleFile@08ee97054ccf
 fn exact_module_file(dir: &str, path: &[&str], run: &Run) -> Option<FileId> {
-    let module = join(dir, &path.join("/"));
-    run.file(&format!("{module}.rs")).or_else(|| run.file(&format!("{module}/mod.rs")))
+    let mut module = String::with_capacity(dir.len() + path.iter().map(|name| name.len() + 1).sum::<usize>() + "/mod.rs".len());
+    module.push_str(dir);
+    for name in path {
+        if !module.is_empty() {
+            module.push('/');
+        }
+        module.push_str(name);
+    }
+    let named = module.len();
+    module.push_str(".rs");
+    run.file(&module).or_else(|| {
+        module.truncate(named);
+        module.push_str("/mod.rs");
+        run.file(&module)
+    })
 }
 
 /// The modules that a file declares: `mod x;` below the file, else beside it, where the root of a crate and a file loaded
@@ -267,7 +297,7 @@ pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run
         for &name in import.specifiers.of(run.model()) {
             let below = || {
                 let child = [run.text(name)];
-                exact_module_file(&self_dir_of(path, run), &child, run).or_else(|| exact_module_file(beside, &child, run))
+                exact_module_file(self_dir_of(path, run), &child, run).or_else(|| exact_module_file(beside, &child, run))
             };
             let module = if is_loaded { loaded } else { below() };
             if let Some(module) = module.filter(|module| *module != importing && modules.iter().all(|(known, _)| *known != name)) {
@@ -279,8 +309,12 @@ pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run
 }
 
 /// A path may be joined with `.` to the name that an import binds (`crate::garage.tools`).
-fn colons(path: &str) -> String {
-    path.replace('.', "::")
+fn colons(path: &str) -> Cow<'_, str> {
+    if path.contains('.') {
+        path.replace('.', "::").into()
+    } else {
+        path.into()
+    }
 }
 
 fn segments_of(path: &str) -> Vec<&str> {
@@ -295,6 +329,6 @@ fn join(dir: &str, path: &str) -> String {
     if dir.is_empty() {
         path.to_string()
     } else {
-        format!("{dir}/{path}")
+        [dir, path].join("/")
     }
 }

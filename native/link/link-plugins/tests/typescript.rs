@@ -3,11 +3,10 @@
 //!
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
-use link_api::{Hook, LanguageFacts, NotAnswered, Package, Pattern, PluginFacts, Resolver, Run, RunFacts};
-use link_plugins::PLUGINS;
+use link_api::{NotAnswered, Run, RunFacts};
+use link_plugins::{PLUGINS, RESOLVERS};
 use link_shared::{posix, FilePathMap};
-use lookup::LookupMap;
-use model::{FileAnalysis, FileId, Key, Language, Model};
+use model::{FileAnalysis, FileId, Key, Language, List, Model, PluginFactsTable, SubProject};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,40 +37,6 @@ fn named<T: Key<()>>(id: &str) -> T {
 
 fn id(value: impl Key<()>) -> String {
     value.text(&()).to_string()
-}
-
-fn map<K: Eq + std::hash::Hash, V>(object: &Value, item: impl Fn(&str, &Value) -> (K, V)) -> LookupMap<K, V> {
-    let mut out = LookupMap::new();
-    for (name, value) in object.as_object().unwrap() {
-        let (key, value) = item(name, value);
-        out.insert(key, value);
-    }
-    out
-}
-
-fn plugin_facts(facts: &Value) -> PluginFacts {
-    let pattern = |name: &str| Pattern { source: text(&facts[name]["source"]).to_string(), flags: text(&facts[name]["flags"]).to_string() };
-    let of_language = |facts: &Value| LanguageFacts {
-        partial_prefix: facts["partialPrefix"].as_str().map(str::to_string),
-        platform_suffixes: texts(&facts["platformSuffixes"]),
-        imports_declared_packages: facts["importsDeclaredPackages"] == true,
-    };
-    PluginFacts {
-        language_of_extension: map(&facts["languageOfExtension"], |ending, id| (ending.to_string(), named(text(id)))),
-        family_of_extension: map(&facts["familyOfExtension"], |ending, family| (ending.to_string(), text(family).to_string())),
-        fragment_extensions: map(&facts["fragmentExtensions"], |family, endings| (family.to_string(), texts(endings))),
-        source_extension: pattern("sourceExtension"),
-        external_module_prefixes: texts(&facts["externalModulePrefixes"]),
-        match_extensions: texts(&facts["matchExtensions"]),
-        own_import_rule_extensions: texts(&facts["ownImportRuleExtensions"]).into_iter().collect(),
-        compiled_extension: pattern("compiledExtension"),
-        aliased_extension: pattern("aliasedExtension"),
-        languages: map(&facts["languages"], |id, facts| (named(id), of_language(facts))),
-    }
-}
-
-fn package(row: &Value) -> Package {
-    Package { ecosystem: named(text(&row[0])), name: text(&row[1]).to_string(), root: text(&row[2]).to_string(), external: row[3] == true }
 }
 
 /// One world while it is asked about.
@@ -138,8 +103,8 @@ impl Asking<'_, '_> {
             ("pathReferencesOf", [from]) => run.imports().path_references_of(self.file(from)).collect(),
             ("packageRoot", [ecosystem, name]) => json!(run.imports().package_root(named(text(ecosystem)), text(name))),
 
-            ("extensionFamily", [path]) => json!(link_shared::extension_family(text(path), run.plugins())),
-            ("isFragmentExtension", [family, ending]) => json!(link_shared::is_fragment_extension(family.as_str(), text(ending), run.plugins())),
+            ("extensionFamily", [path]) => json!(link_shared::extension_family(text(path), run)),
+            ("isFragmentExtension", [family, ending]) => json!(link_shared::is_fragment_extension(family.as_str(), text(ending), run)),
             ("relativeModulePath", [path]) => json!(link_shared::relative_module_path(text(path))),
             ("stripTypeArguments", [path]) => json!(link_shared::strip_type_arguments(text(path))),
             ("stripAngleGroups", [path]) => json!(link_shared::strip_angle_groups(text(path))),
@@ -176,13 +141,14 @@ struct Compared {
 }
 
 /// Asks every question of a world.
-fn ask(world: &Value, plugins: &PluginFacts, compared: &mut Compared) {
+fn ask(world: &Value, table: &str, compared: &mut Compared) {
     let mut model = Model::default();
+    let table: PluginFactsTable = model::read(&mut model, table).unwrap();
     let paths: Vec<Value> = list(&world["files"]).iter().map(|file| file["filePath"].clone()).collect();
     model.list_files(paths.iter().map(text));
     let files: Vec<FileAnalysis> = list(&world["files"]).iter().map(|file| model::read(&mut model, &file.to_string()).unwrap()).collect();
-    let packages: Vec<Package> = list(&world["packages"]).iter().map(package).collect();
-    let run = Run::new(RunFacts { model: &model, files: &files, packages: &packages, plugins }, PLUGINS);
+    let sub_projects: List<SubProject> = model::read(&mut model, &world["subProjects"].to_string()).unwrap();
+    let run = Run::new(RunFacts { model: &model, files: &files, sub_projects: sub_projects.of(&model), table: &table }, PLUGINS);
     let asking = Asking { run: &run, paths: FilePathMap::new(&run).unwrap() };
     let mut ended = 0;
     for question in list(&world["questions"]) {
@@ -209,9 +175,9 @@ fn ask(world: &Value, plugins: &PluginFacts, compared: &mut Compared) {
 
 fn compare(path: &Path) -> Compared {
     let cases = read(path);
-    let plugins = plugin_facts(&cases["facts"]);
+    let table = cases["table"].to_string();
     let mut compared = Compared::default();
-    list(&cases["worlds"]).iter().for_each(|world| ask(world, &plugins, &mut compared));
+    list(&cases["worlds"]).iter().for_each(|world| ask(world, &table, &mut compared));
     let Compared { count, different, not_answered } = &compared;
     println!("{}: {count} compared, {} different, not answered {not_answered:?}", path.display(), different.len());
     assert!(different.is_empty(), "{} answers differ:\n{}", different.len(), different[..different.len().min(40)].join("\n"));
@@ -234,39 +200,47 @@ fn the_answers_are_those_of_the_typescript_functions() {
     }
 }
 
+/// The flags of the plugin table, by which the run asks, beside the functions of the plugins themselves.
 #[test]
 fn every_language_has_the_hooks_of_its_plugin() {
     let plugins = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugins.json"));
-    let ids: Vec<String> = PLUGINS.iter().map(|plugin| id(plugin.language)).collect();
-    assert_eq!(json!(ids), list(&plugins["languages"]).iter().map(|row| row["language"].clone()).collect::<Value>(), "the languages in their order");
+    let rows = list(&plugins["languages"]);
+    let mut model = Model::default();
+    let of = |name: &str| rows.iter().map(|row| (text(&row["language"]).to_string(), row[name].clone())).collect::<serde_json::Map<_, _>>();
+    let table = link_api::no_plugin_facts(&mut model);
+    let (manifests, loaded) = (json!(of("manifest")).to_string(), json!(of("loaded")).to_string());
+    let table = PluginFactsTable { manifests: model::read(&mut model, &manifests).unwrap(), loaded: model::read(&mut model, &loaded).unwrap(), ..table };
+    model.list_files([]);
+    let run = Run::new(RunFacts { model: &model, files: &[], sub_projects: &[], table: &table }, PLUGINS);
 
-    let mut resolvers: Vec<&Resolver> = Vec::new();
-    for (plugin, row) in PLUGINS.iter().zip(list(&plugins["languages"])) {
-        let language = id(plugin.language);
-        let there: Vec<&str> = plugin.hooks.states().iter().filter(|(_, state)| *state != "absent").map(|(name, _)| *name).collect();
-        assert_eq!(sorted(json!(there)), sorted(row["hooks"].clone()), "{language}: the hooks that are there or not ported");
-
-        let packages = plugin.hooks.packages.iter().map(|rules| json!([id(rules.ecosystem), rules.import_key.exists(), rules.package_key.exists()]));
-        assert_eq!(packages.collect::<Value>(), row["packages"], "{language}: the package registries with a function");
-
-        for resolver in plugin.hooks.resolvers {
-            if !resolvers.iter().any(|known| std::ptr::eq(*known, *resolver)) {
-                resolvers.push(*resolver);
-            }
+    // The one function that the table does not tell of where the object around it is there.
+    const UNTOLD: &str = "calls.result_application.takes";
+    let known = |names: Vec<String>| {
+        let mut names: Vec<String> = names.into_iter().filter(|name| name != UNTOLD).collect();
+        names.sort();
+        names
+    };
+    let mut ported = 0;
+    for row in rows {
+        let language: Language = named(text(&row["language"]));
+        let has = texts(&row["hooks"]);
+        assert_eq!(known(run.ask(language).paths().iter().map(|path| path.to_string()).collect()), known(has.clone()), "{language:?}");
+        for path in run.hooks(language).ported() {
+            assert!(has.iter().any(|name| name == path), "{language:?}: {path} is ported, and the plugin has no such function");
+            ported += 1;
         }
-        let numbers = plugin.hooks.resolvers.iter().map(|resolver| json!(resolvers.iter().position(|known| std::ptr::eq(*known, *resolver))));
-        assert_eq!(numbers.collect::<Value>(), row["resolvers"], "{language}: its resolvers, one that two languages share being one");
     }
-    let rows = resolvers.iter().map(|resolver| {
-        assert!(matches!(resolver.resolve, Hook::NotPorted | Hook::There(_)), "{}: a resolver is a function", resolver.id);
-        let languages: Vec<String> = resolver.languages.iter().copied().map(id).collect();
-        json!({ "id": resolver.id, "languages": languages, "priority": resolver.priority })
-    });
-    assert_eq!(rows.collect::<Value>(), plugins["resolvers"], "the resolvers in the order of the languages");
+    assert!(ported > 0 && PLUGINS.iter().all(|plugin| !plugin.hooks.ported().is_empty()), "a language with a crate has a function in it");
 }
 
-fn sorted(names: Value) -> Vec<String> {
-    let mut names = texts(&names);
-    names.sort();
-    names
+#[test]
+fn the_resolvers_are_those_of_the_plugins_in_their_order() {
+    let plugins = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugins.json"));
+    let ids = |languages: &[Language]| languages.iter().copied().map(id).collect::<Vec<_>>();
+    let rows = RESOLVERS.iter().map(|resolver| json!({ "id": resolver.id, "languages": ids(resolver.languages), "priority": resolver.priority }));
+    assert_eq!(rows.collect::<Value>(), plugins["resolvers"]);
+    for (number, resolver) in RESOLVERS.iter().enumerate() {
+        let having = list(&plugins["languages"]).iter().filter(|row| list(&row["resolvers"]).contains(&json!(number)));
+        assert_eq!(json!(ids(resolver.of)), having.map(|row| row["language"].clone()).collect::<Value>(), "whose plugins have {}", resolver.id);
+    }
 }

@@ -6,11 +6,11 @@ publish = false
 
 [dependencies]
 link-api = { workspace = true }
+link-dart = { workspace = true }
 link-javascript = { workspace = true }
 link-rust = { workspace = true }
 model = { workspace = true }
 
 [dev-dependencies]
 link-shared = { workspace = true }
-lookup = { workspace = true }
 serde_json = "1"

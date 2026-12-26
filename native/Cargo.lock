@@ -83,7 +83,27 @@ dependencies = [
 name = "link-api"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "lookup",
+ "model",
+]
+
+[[package]]
+name = "link-core"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "link-shared",
+ "lookup",
+ "model",
+]
+
+[[package]]
+name = "link-dart"
+version = "0.1.0"
+dependencies = [
+ "link-api",
  "model",
 ]
 
@@ -102,10 +122,10 @@ name = "link-plugins"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-dart",
  "link-javascript",
  "link-rust",
  "link-shared",
- "lookup",
  "model",
  "serde_json",
 ]
@@ -114,7 +134,6 @@ dependencies = [
 name = "link-rust"
 version = "0.1.0"
 dependencies = [
- "js_regex",
  "link-api",
  "link-shared",
  "lookup",

@@ -1,17 +1,31 @@
 use lookup::LookupMap;
 use model::{Model, Str};
 use std::cell::{OnceCell, RefCell};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
-/// A text of a run by its number. Two are equal when their texts are.
+/// A text of a run by its number: those of the model first, under the number they have there, then the ones the run made.
+/// Two are equal when their texts are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Text(Held);
+pub struct Text(NonZeroU32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Held {
-    Model(Str),
-    /// The n-th text the run made, from 1.
-    Made(u32),
+impl Text {
+    pub const EMPTY: Text = Text::from_index(Str::EMPTY.index());
+
+    const fn from_index(index: usize) -> Self {
+        Text(NonZeroU32::MIN.saturating_add(index as u32))
+    }
+
+    /// Its place in a table with a row for each text. A table made before a text has no row for it.
+    pub const fn index(self) -> usize {
+        self.0.get() as usize - 1
+    }
+}
+
+impl From<Str> for Text {
+    fn from(string: Str) -> Self {
+        Text::from_index(string.index())
+    }
 }
 
 /// The texts of a run. The model is borrowed for as long as the run lives, so nothing is interned in it: a text that no
@@ -33,25 +47,36 @@ impl<'m> Texts<'m> {
     }
 
     pub fn keep(&self, text: &str) -> Text {
-        if let Some(known) = self.model.strings.find(text) {
-            return Text(Held::Model(known));
-        }
-        let mut made = self.made.borrow_mut();
-        if let Some(known) = made.get(text) {
-            return Text(Held::Made(*known));
-        }
-        let number = u32::try_from(made.len() + 1).expect("fewer texts than 2^32");
-        let text: Rc<str> = text.into();
-        self.place(number).get_or_init(|| Rc::clone(&text));
-        made.insert(text, number);
-        Text(Held::Made(number))
+        self.find(text).unwrap_or_else(|| {
+            let mut made = self.made.borrow_mut();
+            let number = u32::try_from(made.len() + 1).expect("fewer texts than 2^32");
+            let text: Rc<str> = text.into();
+            self.place(number).get_or_init(|| Rc::clone(&text));
+            made.insert(text, number);
+            self.made_text(number)
+        })
+    }
+
+    /// A text that somebody has kept or a fact holds. No table can have another one, so `None` is an answer.
+    pub fn find(&self, text: &str) -> Option<Text> {
+        let known = self.model.strings.find(text).map(Text::from);
+        known.or_else(|| self.made.borrow().get(text).map(|number| self.made_text(*number)))
     }
 
     pub fn get(&self, text: Text) -> &str {
-        match text.0 {
-            Held::Model(string) => self.model.strings.get(string),
-            Held::Made(number) => self.place(number).get().expect("a number is given with its text"),
+        match self.in_model(text) {
+            Some(string) => self.model.strings.get(string),
+            None => self.place((text.index() - self.model.strings.len()) as u32 + 1).get().expect("a number is given with its text"),
         }
+    }
+
+    /// The text as the facts hold it.
+    pub fn in_model(&self, text: Text) -> Option<Str> {
+        self.model.strings.at(text.index())
+    }
+
+    fn made_text(&self, number: u32) -> Text {
+        Text::from_index(self.model.strings.len() + number as usize - 1)
     }
 
     fn place(&self, number: u32) -> &OnceCell<Rc<str>> {
@@ -70,7 +95,7 @@ mod tests {
         let mut model = Model::default();
         let known = model.strings.intern("Garage");
         let texts = Texts::new(&model);
-        assert_eq!(texts.keep("Garage"), Text(Held::Model(known)));
+        assert_eq!(texts.keep("Garage"), Text::from(known));
         let first = texts.keep("Garage.park");
         let lent = texts.get(first);
         let more: Vec<Text> = (0..1000).map(|n| texts.keep(&format!("Garage.bay{n}"))).collect();

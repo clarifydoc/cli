@@ -1,7 +1,7 @@
 //! Helpers over paths and names that core and the languages share (`plugins/shared/path-utils.ts`).
 
 use js_regex::js_regex;
-use link_api::{PluginFacts, Run};
+use link_api::Run;
 use model::{FileId, Language};
 use std::borrow::Cow;
 
@@ -79,20 +79,22 @@ pub(crate) fn ending(path: &str) -> Option<String> {
 
 /// The language family of a file by its ending. An import by a bare name only means a file of the importer's own family.
 // port: src/extractors/plugins/shared/path-utils.ts#extensionFamily@4418707d1cad
-pub fn extension_family<'f>(path: &str, facts: &'f PluginFacts) -> Option<&'f str> {
-    facts.family_of_extension.get(&ending(path)?[1..]).map(String::as_str)
+pub fn extension_family<'m>(path: &str, run: &Run<'m>) -> Option<&'m str> {
+    run.shared().family_of_ending(&ending(path)?)
 }
 
 /// The language of a file by its ending alone. A rule that has the importing file's path and not its facts asks this.
-pub fn language_of_ending(path: &str, facts: &PluginFacts) -> Option<Language> {
-    facts.language_of_extension.get(&ending(path)?).copied()
+pub fn language_of_ending(path: &str, run: &Run) -> Option<Language> {
+    run.shared().language_of_ending(&ending(path)?)
 }
 
 /// Whether `ending` (with its dot) is one of the pieces of a file that an include of the family names.
 // port: src/extractors/plugins/shared/path-utils.ts#isFragmentExtension@dd3caa8ee4a1
-pub fn is_fragment_extension(family: Option<&str>, ending: &str, facts: &PluginFacts) -> bool {
-    let of_family = family.and_then(|family| facts.fragment_extensions.get(family));
-    !ending.is_empty() && of_family.is_some_and(|endings| endings.contains(&ending.to_lowercase()))
+pub fn is_fragment_extension(family: Option<&str>, ending: &str, run: &Run) -> bool {
+    let families = run.shared_facts().fragment_extensions.rows(run.model());
+    let of_family = families.iter().find(|row| Some(run.text(row.key)) == family);
+    let ending = ending.to_lowercase();
+    of_family.is_some_and(|row| row.value.0.of(run.model()).iter().any(|known| run.text(*known) == ending))
 }
 
 /// The folder of a file; a file at the root is in ``.

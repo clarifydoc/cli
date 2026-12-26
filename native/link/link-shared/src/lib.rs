@@ -1,5 +1,5 @@
 //! What core and the languages share of the ported linker: paths, and the resolution of an import by path rules. It names
-//! no language and no ending of a file; those come with the plugin table.
+//! no language. The endings of files come with the plugin table, but for two patterns that `link-scoring.ts` has itself.
 
 mod external;
 mod file_path_map;

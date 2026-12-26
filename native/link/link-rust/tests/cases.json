@@ -1,5 +1,5 @@
 {
-"facts": {"languageOfExtension":{".rs":"rust"},"familyOfExtension":{"rs":"rust"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(rs)$","flags":"i"},"externalModulePrefixes":["re","log","serde","file"],"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[".rs"],"compiledExtension":{"source":"\\.(?:mjs|cjs|jsx|js)$","flags":""},"aliasedExtension":{"source":"\\.(?:[mc]?[jt]sx?|vue|svelte)$","flags":""},"languages":{"rust":{}}},
+"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".rs":"rust"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"rs":"rust"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(rs)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[".rs"],"externalModulePrefixes":["re","log","serde","file"],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"rust":{"has":{"resolveImport":true,"childModules":true,"importedItemName":true,"importConfinement":true,"seesRestrictedMember":true,"collectionElementOf":true,"functionTypeParameters":true}}},"loaded":{"rust":{"hasLoaded":{},"calls":{"has":{}}}}},
 "worlds": [
 {
 "files": [
@@ -32,14 +32,14 @@
 {"filePath":"home/stadium/src/lib.rs","language":"rust","imports":[],"functions":[],"classes":[]},
 {"filePath":"away/stadium/src/lib.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
-["cargo","garage","crates/garage"],
-["cargo","club-kit","crates/club-kit"],
-["cargo","league-clubs","crates/clubs"],
-["cargo","utils","crates/none"],
-["cargo","stadium","home/stadium"],
-["cargo","stadium","away/stadium"],
-["cargo","serde","crates/garage",true]
+"subProjects": [
+{"root":"crates/garage","packageName":"garage","packageEcosystem":"cargo"},
+{"root":"crates/club-kit","packageName":"club-kit","packageEcosystem":"cargo"},
+{"root":"crates/clubs","packageName":"league-clubs","packageEcosystem":"cargo"},
+{"root":"crates/none","packageName":"utils","packageEcosystem":"cargo"},
+{"root":"home/stadium","packageName":"stadium","packageEcosystem":"cargo"},
+{"root":"away/stadium","packageName":"stadium","packageEcosystem":"cargo"},
+{"root":"crates/garage","requiredPackages":[{"ecosystem":"cargo","name":"serde"}]}
 ],
 "questions": [
 {"ask":"childModules","of":["every file"],"answers":[[["tools",1],["bay",3],["parts",13],["tests",11],["gate_",5],["fleet",8]],[["wrench",2]],[],[["lift",4]],[],[["hinge",6]],[],[],[["van",9],["again",1]],[],[],[["support",12]],[],[],[],[["support",16]],[["auth",17]],[],[["lap",19]],[],[["cars",21]],[],[["referee",23]],[],[],[],[],[]]},
@@ -79,7 +79,7 @@
 {"filePath":"home/stadium/src/lib.rs","language":"rust","imports":[],"functions":[],"classes":[]},
 {"filePath":"away/stadium/src/lib.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -107,9 +107,9 @@
 {"filePath":"tests/x.rs","language":"rust","imports":[{"source":"self","specifiers":["y"]},{"source":"super","specifiers":["x"]}],"functions":[],"classes":[]},
 {"filePath":"tests/y.rs","language":"rust","imports":[{"source":"super","specifiers":["x"]}],"functions":[],"classes":[]}
 ],
-"packages": [
-["cargo","kit",""],
-["cargo","old-küche","crates/küche"]
+"subProjects": [
+{"root":"","packageName":"kit","packageEcosystem":"cargo"},
+{"root":"crates/küche","packageName":"old-küche","packageEcosystem":"cargo"}
 ],
 "questions": [
 {"ask":"childModules","of":["every file"],"answers":[[["club",1],["köln",2]],[],[],[],[],[],[],[],[],[["helper",10]],[],[],[["mod",13]],[],[["helper",10],["x",15]],[["y",16]],[]]},
@@ -134,9 +134,9 @@
 {"filePath":".rs","language":"rust","imports":[],"functions":[],"classes":[]},
 {"filePath":"bay/lift.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
-["cargo","league","league"],
-["cargo","kit","kit"]
+"subProjects": [
+{"root":"league","packageName":"league","packageEcosystem":"cargo"},
+{"root":"kit","packageName":"kit","packageEcosystem":"cargo"}
 ],
 "questions": [
 {"ask":"childModules","of":["every file"],"answers":[[["first",1],["rows",8]],[["kit",2]],[],[],[],[],[],[],[["seat",9]],[],[],[],[]]},
@@ -170,7 +170,7 @@
 {"filePath":"kit/examples/deep/examples/fold.rs","language":"rust","imports":[{"source":"self","specifiers":["pack"]}],"functions":[],"classes":[]},
 {"filePath":"kit/examples/deep/examples/pack.rs","language":"rust","imports":[],"functions":[{"name":"press"}],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -187,7 +187,7 @@
 {"filePath":"club/src/bay/lift.rs","language":"rust","imports":[{"source":"self","specifiers":["motor"]}],"functions":[],"classes":[]},
 {"filePath":"club/src/bay/lift/motor.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -200,7 +200,7 @@
 {"filePath":"club/src/doors/gate.rs","language":"rust","imports":[{"source":"crate::doors::hinge","specifiers":["hinge"]}],"functions":[],"classes":[]},
 {"filePath":"club/src/doors/hinge.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [
@@ -213,7 +213,7 @@
 {"filePath":"club/src/bay.rs","language":"rust","imports":[],"functions":[],"classes":[]},
 {"filePath":"club/src/bay/mod.rs","language":"rust","imports":[],"functions":[],"classes":[]}
 ],
-"packages": [
+"subProjects": [
 
 ],
 "questions": [

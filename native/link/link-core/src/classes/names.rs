@@ -1,0 +1,36 @@
+//! Names that are put together of two, or cut in two, to be looked up.
+
+use crate::Cx;
+use link_api::Text;
+
+impl Cx<'_, '_> {
+    /// The paths that can be the class of a member's name (`Garage.Car.park`): what stands before its last dot, then what
+    /// stands before the first one. One that is empty or that the run has not as a text bears no class.
+    pub(crate) fn owners_of(self, name: Text) -> impl Iterator<Item = Text> {
+        let shape = self.shape(name);
+        let first = shape.head.filter(|head| shape.parts > 2 && *head != Text::EMPTY);
+        shape.owner.into_iter().chain(first)
+    }
+
+    /// A name cut at its first dot. `None` where it has none, and where no class or no member of the run is called so.
+    pub(crate) fn cut_name(self, name: Text) -> Option<(Text, Text)> {
+        let shape = self.shape(name);
+        let rest = match shape.parts {
+            1 => None,
+            2 => shape.tail,
+            _ => self.run.texts.get(name).split_once('.').and_then(|(_, rest)| self.run.texts.find(rest)),
+        };
+        shape.head.filter(|head| *head != Text::EMPTY).zip(rest)
+    }
+
+    /// `` `${class}.${member}` ``, where the run has that text.
+    pub(super) fn member_name(self, class: Text, member: Text) -> Option<Text> {
+        let texts = &self.run.texts;
+        let mut joined = self.caches.classes.joined.borrow_mut();
+        joined.clear();
+        joined.push_str(texts.get(class));
+        joined.push('.');
+        joined.push_str(texts.get(member));
+        texts.find(&joined)
+    }
+}

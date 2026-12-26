@@ -1,0 +1,29 @@
+//! A set of names that is made once and then only asked.
+
+use link_api::Text;
+use std::ops::Deref;
+
+/// Sorted by the number of the text, so a question is a binary search. The order says nothing of the source.
+pub struct NameSet(Box<[Text]>);
+
+impl NameSet {
+    pub fn contains(&self, name: Text) -> bool {
+        self.0.binary_search_by_key(&name.index(), |held| held.index()).is_ok()
+    }
+}
+
+impl FromIterator<Text> for NameSet {
+    fn from_iter<I: IntoIterator<Item = Text>>(names: I) -> Self {
+        let mut names: Vec<Text> = names.into_iter().collect();
+        names.sort_unstable_by_key(|name| name.index());
+        names.dedup();
+        Self(names.into())
+    }
+}
+
+impl Deref for NameSet {
+    type Target = [Text];
+    fn deref(&self) -> &[Text] {
+        &self.0
+    }
+}

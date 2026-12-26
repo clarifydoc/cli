@@ -5,5 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
+js_regex = { workspace = true }
 lookup = { workspace = true }
 model = { workspace = true }

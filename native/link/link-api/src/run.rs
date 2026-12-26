@@ -1,19 +1,11 @@
-use crate::{Asked, Hooks, ImportCx, Memo, NotAnswered, Plugin, PluginFacts, Texts};
-use lookup::{LookupMap, LookupSet};
-use model::{FileAnalysis, FileId, ImportInfo, Language, Model, PackageEcosystem, Str};
+use crate::hooks::Facts;
+use crate::packages::{Package, Packages};
+use crate::{Asked, Hooks, ImportCx, Memo, NotAnswered, Plugin, Shared, Texts};
+use lookup::LookupMap;
+use model::{FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable, SharedFacts};
+use model::{Str, SubProject};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
-
-/// A package that a sub-project declares or requires (`PackageRoot`, with the registry it is one of). The list is that of
-/// `packageRootsOf` (`src/core/import-directories.ts`), not the sub-projects' own rows: a root has `/` and none at its end,
-/// and a declared package is left out when an earlier row, declared or required, has its name and root.
-pub struct Package {
-    pub ecosystem: PackageEcosystem,
-    pub name: String,
-    pub root: String,
-    /// Required from outside, so its root is that of who requires it.
-    pub external: bool,
-}
 
 /// What a run is given. None of it changes while the run lives.
 #[derive(Clone, Copy)]
@@ -21,46 +13,58 @@ pub struct RunFacts<'m> {
     pub model: &'m Model,
     /// In the order of the model's files: the number of a file is its place here.
     pub files: &'m [FileAnalysis],
-    pub packages: &'m [Package],
-    pub plugins: &'m PluginFacts,
+    pub sub_projects: &'m [SubProject],
+    /// What the plugins state as data (`src/core/plugin-facts.ts`).
+    pub table: &'m PluginFactsTable,
 }
 
 /// The facts of a run, and what is built over them when somebody first asks for it. Functions get it by shared reference:
 /// what they add (a value of the memo, a text, a question without an answer) lies in a cell and is dropped with the run.
 pub struct Run<'m> {
     facts: RunFacts<'m>,
-    hooks: LookupMap<Language, &'static Hooks>,
+    shared: Shared<'m>,
+    /// By the number of a language, like the two below.
+    hooks: Box<[&'static Hooks]>,
+    stated: Box<[Option<&'m ManifestFacts>]>,
+    loaded: Box<[Option<&'m LoadedFacts>]>,
     memo: Memo,
     /// The texts that the run makes itself.
     pub texts: Texts<'m>,
-    declared: OnceCell<Declared>,
-    package_roots: OnceCell<LookupMap<(PackageEcosystem, &'m str), Option<&'m str>>>,
+    declared: OnceCell<LookupMap<Str, Vec<FileId>>>,
+    /// The names that a file declares, by number, made when the file is first asked.
+    own_names: Box<[OnceCell<Box<[Str]>>]>,
+    packages: OnceCell<Packages<'m>>,
     not_answered: NotAnsweredCounts,
 }
 
-/// Who declares a name of a function or a class at the top of a file: the files in the order of their paths, and the pairs.
-#[derive(Default)]
-struct Declared {
-    by_name: LookupMap<Str, Vec<FileId>>,
-    pairs: LookupSet<(FileId, Str)>,
-}
-
 impl<'m> Run<'m> {
-    /// `plugins` is the list of `link-plugins`, or a shorter one in a test.
+    /// `plugins` is the list of `link-plugins`, or a shorter one in a test. What a language outside it has is not ported.
     pub fn new(facts: RunFacts<'m>, plugins: &[Plugin]) -> Self {
         assert!(facts.files.len() == facts.model.files.len(), "the files of the model are the analyzed ones");
         debug_assert!(facts.files.iter().enumerate().all(|(n, file)| file.file_path.index() == n), "the files are in the model's order");
-        let mut hooks = LookupMap::new();
+        let mut hooks = vec![&Hooks::NONE; Language::ALL.len()];
         for plugin in plugins {
-            hooks.insert(plugin.language, plugin.hooks);
+            hooks[plugin.language as usize] = plugin.hooks;
+        }
+        let (mut stated, mut loaded) = (vec![None; Language::ALL.len()], vec![None; Language::ALL.len()]);
+        let number = |key: Str| Language::ALL.iter().position(|language| language.text(facts.model) == facts.model.strings.get(key));
+        for row in facts.table.manifests.rows(facts.model) {
+            stated[number(row.key).expect("a language of the model")] = Some(&row.value);
+        }
+        for row in facts.table.loaded.rows(facts.model) {
+            loaded[number(row.key).expect("a language of the model")] = Some(&row.value);
         }
         Run {
             facts,
-            hooks,
+            shared: Shared::new(facts.table.shared.of(facts.model), facts.model),
+            hooks: hooks.into(),
+            stated: stated.into(),
+            loaded: loaded.into(),
             memo: Memo::default(),
             texts: Texts::new(facts.model),
             declared: OnceCell::new(),
-            package_roots: OnceCell::new(),
+            own_names: facts.files.iter().map(|_| OnceCell::new()).collect(),
+            packages: OnceCell::new(),
             not_answered: NotAnsweredCounts::default(),
         }
     }
@@ -73,24 +77,61 @@ impl<'m> Run<'m> {
         self.facts.files
     }
 
-    pub fn packages(&self) -> &'m [Package] {
-        self.facts.packages
+    /// The packages of the sub-projects, made when they are first asked for.
+    pub fn packages(&self) -> &[Package<'m>] {
+        &self.known_packages().rows
     }
 
-    /// The data of the plugins.
-    pub fn plugins(&self) -> &'m PluginFacts {
-        self.facts.plugins
+    fn known_packages(&self) -> &Packages<'m> {
+        self.packages.get_or_init(|| Packages::new(self.facts.sub_projects, self.facts.model))
     }
 
-    /// The hooks of a language, to look at without a question: whether one exists, its rows. A language that is in no
-    /// list is a mistake of who made the list, and no language without hooks.
+    /// The one root of the packages of a name; `None` where they have several.
+    pub(crate) fn package_root(&self, ecosystem: PackageEcosystem, name: &str) -> Option<&str> {
+        self.known_packages().root(ecosystem, name)
+    }
+
+    /// The root of the first one of a name, a required one too.
+    pub(crate) fn first_package_root(&self, ecosystem: PackageEcosystem, name: &str) -> Option<&str> {
+        self.known_packages().first_root(ecosystem, name)
+    }
+
+    /// What is one value for all languages.
+    pub fn shared_facts(&self) -> &'m SharedFacts {
+        self.facts.table.shared.of(self.facts.model)
+    }
+
+    /// The look-ups over it.
+    pub fn shared(&self) -> &Shared<'m> {
+        &self.shared
+    }
+
+    /// The functions of a language that are here. A missing one says nothing of the language: whether it has the rule says
+    /// [`Run::ask`].
     pub fn hooks(&self, language: Language) -> &'static Hooks {
-        self.hooks.get(&language).copied().unwrap_or_else(|| panic!("the list of plugins has no {language:?}"))
+        self.hooks[language as usize]
+    }
+
+    /// What the manifest of a language states.
+    // port: src/core/plugin-facts.ts#factsFor@e2bcbc70fae5
+    pub fn facts_for(&self, language: Language) -> Option<&'m ManifestFacts> {
+        self.stated[language as usize]
+    }
+
+    /// What only the loaded plugin adds. Asked of a language that has a plugin and no file here, it panics: that plugin is
+    /// not loaded, which is not one that adds nothing.
+    // port: src/core/plugin-facts.ts#loadedFactsFor@05da4572d5c2
+    pub fn loaded_facts_for(&self, language: Language) -> Option<&'m LoadedFacts> {
+        self.facts_of(language).loaded()
+    }
+
+    fn facts_of(&self, language: Language) -> Facts<'m> {
+        Facts { language, model: self.facts.model, stated: self.stated[language as usize], loaded: self.loaded[language as usize] }
     }
 
     /// The hooks of a language, to call one.
     pub fn ask(&self, language: Language) -> Asked<'_, Hooks> {
-        Asked { language, group: self.hooks(language), counts: &self.not_answered }
+        Asked { facts: self.facts_of(language), group: self.hooks(language), counts: &self.not_answered }
     }
 
     /// The questions that no Rust function answered, each with how often it was asked, in the order of the first.
@@ -135,47 +176,42 @@ impl<'m> Run<'m> {
     }
 
     pub(crate) fn declares(&self, file: FileId, name: Str) -> bool {
-        self.declared().pairs.contains(&(file, name))
+        self.own_names[file.index()].get_or_init(|| self.names_of(self.analysis(file)).into()).binary_search_by_key(&name.index(), |own| own.index()).is_ok()
     }
 
     pub(crate) fn declared_by(&self, name: Str) -> &[FileId] {
-        self.declared().by_name.get(&name).map_or(&[], Vec::as_slice)
-    }
-
-    fn declared(&self) -> &Declared {
-        self.declared.get_or_init(|| {
-            let model = self.facts.model;
-            let mut declared = Declared::default();
-            let mut in_path_order: Vec<&FileAnalysis> = self.facts.files.iter().collect();
-            in_path_order.sort_by(|a, b| model::compare(self.path(a.file_path), self.path(b.file_path)));
-            for file in in_path_order {
-                let functions = file.functions.of(model).iter().map(|function| function.name);
-                for name in functions.chain(file.classes.of(model).iter().map(|class| class.name)) {
-                    if declared.pairs.insert((file.file_path, name)) {
-                        declared.by_name.entry(name).or_default().push(file.file_path);
+        self.declared
+            .get_or_init(|| {
+                let mut by_name: LookupMap<Str, Vec<FileId>> = LookupMap::new();
+                let mut in_path_order: Vec<&FileAnalysis> = self.facts.files.iter().collect();
+                in_path_order.sort_by(|a, b| model::compare(self.path(a.file_path), self.path(b.file_path)));
+                for file in in_path_order {
+                    for name in self.names_of(file) {
+                        by_name.entry(name).or_default().push(file.file_path);
                     }
                 }
-            }
-            declared
-        })
+                by_name
+            })
+            .get(&name)
+            .map_or(&[], Vec::as_slice)
     }
 
-    /// The one root of the packages of a name; `None` where they have several.
-    pub(crate) fn package_root(&self, ecosystem: PackageEcosystem, name: &str) -> Option<&'m str> {
-        let roots = self.package_roots.get_or_init(|| {
-            let mut roots = LookupMap::new();
-            for package in self.facts.packages.iter().filter(|package| !package.external) {
-                let root = Some(package.root.as_str());
-                let known = roots.entry((package.ecosystem, package.name.as_str())).or_insert(root);
-                if *known != root {
-                    *known = None;
-                }
-            }
-            roots
-        });
-        *roots.get(&(ecosystem, name))?
+    fn names_of(&self, file: &FileAnalysis) -> Vec<Str> {
+        let model = self.facts.model;
+        let mut names: Vec<Str> =
+            file.functions.of(model).iter().map(|function| function.name).chain(file.classes.of(model).iter().map(|class| class.name)).collect();
+        names.sort_unstable_by_key(|name| name.index());
+        names.dedup();
+        names
     }
 }
+
+/// The table of the plugins with nothing in it, for tests. No file has a source ending.
+pub fn no_plugin_facts(model: &mut Model) -> PluginFactsTable {
+    model::read(model, &format!(r#"{{"shared":{NO_SHARED_FACTS},"manifests":{{}},"loaded":{{}}}}"#)).unwrap()
+}
+
+const NO_SHARED_FACTS: &str = r#"{"builtinMembers":[],"languageOfExtension":{},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{},"fragmentExtensions":{},"sourceExtension":{"source":"$^","flags":""},"externalModulePrefixes":[],"packageSeparators":{}}"#;
 
 /// How often each question had no answer.
 #[derive(Default)]
@@ -195,72 +231,83 @@ impl NotAnsweredCounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CallHooks, Hook, Pattern};
+    use crate::{CallHooks, ResultApplication};
+    use model::List;
 
     static HOOKS: Hooks = Hooks {
-        import_confinement: Hook::There(|_, path, cx| cx.package_root(PackageEcosystem::Npm, path).map(str::to_string)),
-        standard_import: Hook::NotPorted,
-        calls: Some(&CallHooks { super_start_class: Hook::NotPorted, ..CallHooks::NONE }),
+        import_confinement: Some(|_, path, cx| cx.package_root(PackageEcosystem::Npm, path).map(str::to_string)),
+        foreign_import_target: Some(|_| None),
         ..Hooks::NONE
     };
 
-    fn plugin_facts() -> PluginFacts {
-        let pattern = || Pattern { source: String::new(), flags: String::new() };
-        PluginFacts {
-            language_of_extension: LookupMap::new(),
-            family_of_extension: LookupMap::new(),
-            fragment_extensions: LookupMap::new(),
-            source_extension: pattern(),
-            external_module_prefixes: Vec::new(),
-            match_extensions: Vec::new(),
-            own_import_rule_extensions: LookupSet::new(),
-            compiled_extension: pattern(),
-            aliased_extension: pattern(),
-            languages: LookupMap::new(),
-        }
-    }
-
-    fn package(name: &str, root: &str, external: bool) -> Package {
-        Package { ecosystem: PackageEcosystem::Npm, name: name.to_string(), root: root.to_string(), external }
+    /// A run without files over a table whose one language with hooks here is Go.
+    fn with_table<T>(manifests: &str, loaded: &str, of: impl FnOnce(&Run) -> T) -> T {
+        let mut model = Model::default();
+        let table = model::read(&mut model, &format!(r#"{{"shared":{NO_SHARED_FACTS},"manifests":{manifests},"loaded":{loaded}}}"#)).unwrap();
+        let sub_projects: List<SubProject> = model::read(&mut model, r#"[{"root":"web","packageName":"club","packageEcosystem":"npm"}]"#).unwrap();
+        model.list_files([]);
+        let facts = RunFacts { model: &model, files: &[], sub_projects: sub_projects.of(&model), table: &table };
+        of(&Run::new(facts, &[Plugin { language: Language::Go, hooks: &HOOKS }]))
     }
 
     #[test]
     fn a_hook_that_is_not_ported_is_none_that_is_missing() {
-        let (mut model, plugins) = (Model::default(), plugin_facts());
-        model.list_files([]);
-        let run = Run::new(RunFacts { model: &model, files: &[], packages: &[], plugins: &plugins }, &[Plugin { language: Language::Go, hooks: &HOOKS }]);
-        let go = run.ask(Language::Go);
-        assert!(go.resolve_import().unwrap().is_none() && go.import_confinement().unwrap().is_some());
-        assert_eq!(run.not_answered(), [], "a rule that a language does not have is an answer");
+        let stated = r#"{"go":{"has":{"importConfinement":true,"standardImport":true}}}"#;
+        with_table(stated, r#"{"go":{"hasLoaded":{},"calls":{"has":{"superStartClass":true}}}}"#, |run| {
+            let go = run.ask(Language::Go);
+            assert!(go.import_confinement().unwrap().is_some() && go.resolve_import().unwrap().is_none());
+            assert!(go.foreign_import_target().unwrap().is_none(), "a function that no flag states is not called");
+            assert!(go.tuple_elements_of().unwrap().is_none() && go.lexical_constants().is_none() && go.value_out().is_none());
+            assert_eq!(run.not_answered(), [], "a rule that a language does not have is an answer");
 
-        let standard = NotAnswered { hook: "standard_import", language: Language::Go };
-        let start = NotAnswered { hook: "calls.super_start_class", language: Language::Go };
-        assert_eq!(go.standard_import().unwrap_err(), standard);
-        let calls = go.calls().unwrap();
-        assert_eq!(calls.super_start_class().unwrap_err(), start);
-        assert!(calls.misfit_checked_param().unwrap().is_none() && calls.result_application().is_none());
-        assert_eq!(run.ask(Language::Go).standard_import().unwrap_err(), standard);
-        assert_eq!(run.not_answered(), [(standard, 2), (start, 1)]);
-        assert!(run.hooks(Language::Go).standard_import.exists() && !run.hooks(Language::Go).resolve_import.exists());
+            let standard = NotAnswered { hook: "standard_import", language: Language::Go };
+            let start = NotAnswered { hook: "calls.super_start_class", language: Language::Go };
+            assert_eq!(go.standard_import().unwrap_err(), standard);
+            let calls = go.calls().unwrap();
+            assert_eq!(calls.super_start_class().unwrap_err(), start);
+            assert!(calls.misfit_checked_param().unwrap().is_none() && calls.result_application().is_none());
+            assert_eq!(run.ask(Language::Go).standard_import().unwrap_err(), standard);
+            assert_eq!(run.not_answered(), [(standard, 2), (start, 1)]);
+        });
+    }
+
+    #[test]
+    fn a_language_without_a_crate_has_what_its_plugin_has() {
+        with_table(r#"{"rust":{"has":{"childModules":true}}}"#, r#"{"rust":{"hasLoaded":{}}}"#, |run| {
+            assert!(run.ask(Language::Rust).child_modules().is_err() && run.ask(Language::Rust).calls().is_none());
+            assert!(run.ask(Language::Dart).child_modules().unwrap().is_none(), "no plugin registers the language");
+            assert_eq!(run.hooks(Language::Rust).ported(), [""; 0]);
+            assert_eq!(run.hooks(Language::Go).ported(), ["foreign_import_target", "import_confinement"]);
+        });
+    }
+
+    #[test]
+    fn a_group_is_asked_where_the_table_has_its_record() {
+        let stated = r#"{"go":{"has":{"lexicalConstants":true},"valueOut":{},"structuralMatch":{}},"dart":{"has":{},"structuralMatch":{"namesTypes":true}}}"#;
+        with_table(stated, r#"{"go":{"hasLoaded":{},"calls":{"has":{},"resultApplication":{"members":[]}}},"dart":{"hasLoaded":{}}}"#, |run| {
+            let paths = ["lexical_constants", "structural_match", "value_out", "calls", "lexical_constants.path_of", "lexical_constants.nesting"];
+            let within = ["structural_match.type_key", "structural_match.package_private", "value_out.takes", "value_out.at"];
+            let calls = ["calls.result_application", "calls.result_application.never", "calls.result_application.takes"];
+            assert_eq!(run.ask(Language::Go).paths(), [&paths[..], &within, &calls].concat());
+            assert!(run.ask(Language::Go).structural_match().unwrap().type_names().unwrap().is_none());
+            assert!(run.ask(Language::Dart).structural_match().unwrap().type_names().is_err());
+            let result = run.ask(Language::Go).calls().unwrap().result_application().unwrap();
+            assert_eq!(result.takes().unwrap_err().hook, "calls.result_application.takes", "the table does not say that it is missing");
+        });
+        assert!(ResultApplication::NONE.ported().is_empty() && CallHooks::NONE.ported().is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "no file is in Rust")]
+    fn a_plugin_that_is_not_loaded_is_not_asked_what_only_loading_tells() {
+        with_table(r#"{"rust":{"has":{}}}"#, "{}", |run| run.loaded_facts_for(Language::Rust).is_some());
     }
 
     #[test]
     fn a_context_without_packages_knows_no_root() {
-        let (mut model, plugins) = (Model::default(), plugin_facts());
-        model.list_files([]);
-        let packages =
-            [package("club", "web", false), package("kit", "web", true), package("cup", "a", false), package("cup", "b", false), package("cup", "a", false)];
-        let run = Run::new(RunFacts { model: &model, files: &[], packages: &packages, plugins: &plugins }, &[Plugin { language: Language::Go, hooks: &HOOKS }]);
-        let root = |cx: ImportCx, name: &str| cx.package_root(PackageEcosystem::Npm, name).map(str::to_string);
-        assert_eq!(["club", "kit", "cup", "none"].map(|name| root(run.imports(), name)), [Some("web".to_string()), None, None, None]);
-        assert_eq!(root(run.imports_without_packages(), "club"), None);
-    }
-
-    #[test]
-    #[should_panic(expected = "the list of plugins has no Rust")]
-    fn a_language_that_is_in_no_list_is_a_mistake() {
-        let (mut model, plugins) = (Model::default(), plugin_facts());
-        model.list_files([]);
-        Run::new(RunFacts { model: &model, files: &[], packages: &[], plugins: &plugins }, &[]).hooks(Language::Rust);
+        with_table("{}", "{}", |run| {
+            assert_eq!(run.imports().package_root(PackageEcosystem::Npm, "club"), Some("web"));
+            assert_eq!(run.imports_without_packages().package_root(PackageEcosystem::Npm, "club"), None);
+        });
     }
 }

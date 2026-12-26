@@ -1,12 +1,13 @@
 /**
  * What the TypeScript functions say that the crates of native/link are ported from. A crate has its questions in
  * `tests/cases.mjs`, over worlds of invented files, and beside them the answers in `cases.json`; `typescript.rs` asks
- * the crates the same. `plugins.json` says which functions each plugin has.
+ * the crates the same. `plugins.json` says which functions each plugin has, and what the plugin table says of them.
  *
  *   node native/link/link-plugins/tests/answers.mjs     writes them after a change of a plugin, a function or a question
  *
- * A world:     { files: [{ path, language?, project?, package?, pathReferences?, imports?, functions?, classes? }], packages?, ask }
- *              an import is [source, ...names] or the fields of `ImportInfo`, a package [ecosystem, name, root, external?]
+ * A world:     { files: [{ path, language?, project?, package?, pathReferences?, imports?, functions?, classes? }], packages?, subProjects?, ask }
+ *              an import is [source, ...names] or the fields of `ImportInfo`; a package is [ecosystem, name, root, external?]
+ *              and stands for a sub-project of its own, `subProjects` for those as they are
  * A question:  [function, ...lists]: it is asked for every combination of one item per list, `FILES` being all files.
  *              The answers come in that order; a file is its number in the world.
  */
@@ -43,19 +44,22 @@ export const MODULES = {
   importDirectories: "src/core/import-directories.ts",
 };
 
-/** Per language, in the order of the registry, the hooks and rows of its plugin. */
-function plugins({ registry, lists }) {
+/** Per language, in the order of the registry, the hooks of its plugin and what the plugin table says of them. */
+function plugins({ registry, lists, facts }) {
   const named = hooksIn(lists);
   const resolvers = [];
   const numberOf = (resolver) => (resolvers.includes(resolver) ? resolvers.indexOf(resolver) : resolvers.push(resolver) - 1);
+  const { manifests, loaded } = facts.pluginFactsTable(registry.REGISTERED_LANGUAGES);
   const languages = registry.REGISTERED_LANGUAGES.map((language) => {
     const plugin = registry.pluginFor(language);
     const hooks = named.filter((path) => path.split(".").reduce((held, name) => held?.[name], plugin) !== undefined).map(inRust);
-    const packages = (plugin.packageManagers ?? []).filter((manager) => manager.importKey || manager.packageKey);
+    const { has, valueOut, structuralMatch } = manifests[language];
+    const { hasLoaded, calls } = loaded[language];
     return {
       language,
       hooks,
-      packages: packages.map((manager) => [manager.ecosystem, !!manager.importKey, !!manager.packageKey]),
+      manifest: { has, valueOut, structuralMatch },
+      loaded: { hasLoaded, calls: calls && { has: calls.has, resultApplication: calls.resultApplication } },
       resolvers: (plugin.dispatchResolvers ?? []).map(numberOf),
     };
   });
@@ -84,14 +88,15 @@ const projectsOf = (packages) =>
     external ? { root, requiredPackages: [{ ecosystem, name }] } : { root, packageName: name, packageEcosystem: ecosystem });
 
 /** The answers to the questions about one world. */
-function asked(ts, { analyses, packages, ask }) {
-  const { registry, linkScoring, pathUtils, reachability, importIndex } = ts;
+function asked(ts, { analyses, subProjects, ask }) {
+  const { registry, linkScoring, pathUtils, reachability, importIndex, importDirectories } = ts;
   const paths = analyses.map((analysis) => analysis.filePath);
   const number = new Map(paths.map((path, place) => [path, place]));
   const known = new Set(paths);
   const languageOf = new Map(analyses.map((analysis) => [analysis.filePath, analysis.language]));
   const map = linkScoring.buildFilePathMap(analyses);
-  const context = importIndex.importResolveContext(analyses, known, projectsOf(packages));
+  const context = importIndex.importResolveContext(analyses, known, subProjects);
+  const packageRoots = importDirectories.packageRootsOf(subProjects);
   const hook = (file, name) => registry.manifestFor(languageOf.get(file))[name];
   const file = (path) => (path == null ? null : (number.get(path) ?? path));
   const functions = {
@@ -108,7 +113,8 @@ function asked(ts, { analyses, packages, ask }) {
       return [...hook(from, "childModules")(from, held.imports, known)].map(([name, module]) => [name, file(module)]);
     },
     importedFile: (from, source) => {
-      const answer = hook(from, "importedFile")(from, source, context);
+      const packages = importDirectories.packagesOfLanguage(languageOf.get(from), packageRoots);
+      const answer = hook(from, "importedFile")(from, source, packages);
       return answer === undefined ? "unknown" : answer === null ? "outside" : (number.get(answer) ?? "not analyzed");
     },
     standardImport: (from, source) => hook(from, "standardImport")(from, source, (path) => known.has(path)),
@@ -152,67 +158,74 @@ function asked(ts, { analyses, packages, ask }) {
   });
 }
 
-/** Of the data of all plugins, what the texts of the worlds can meet: a new language then changes no answer here. */
-function factsFor({ facts, linkScoring }, worlds) {
-  const { sharedFacts } = facts;
+/** Of a language's row in the plugin table, what ported functions read. A function that reads more needs it named here. */
+const READ = ["has", "partialPrefix", "platformSuffixes", "importsDeclaredPackages", "valueOut", "structuralMatch"];
+/** Of the part for all languages, what none reads. */
+const NOT_READ = { builtinMembers: [], languageOfNamedFile: {}, pathScopedExtensions: [], extensionsOfFamily: {}, packageSeparators: {}, ecosystemsWithImportKey: [] };
+/** The plugin table with what the worlds can meet of it: a new language, or data that no ported function reads, then changes no file here. */
+function cut({ shared, manifests, loaded }, worlds) {
   const texts = [...new Set((JSON.stringify(worlds).match(/"(?:[^"\\]|\\.)*"/g) ?? []).map((text) => JSON.parse(text)))];
   const endings = new Set(texts.map((text) => text.slice(text.lastIndexOf(".")).toLowerCase()));
   const met = (record) => Object.fromEntries(Object.entries(record).filter(([ending]) => endings.has(ending.startsWith(".") ? ending : `.${ending}`)));
-  const { source, flags } = sharedFacts.sourceExtension;
+  const { source, flags } = shared.sourceExtension;
   const [, before, alternatives, after] = /^(.*\()([^()]*)(\)\$)$/.exec(source);
   const written = alternatives.split("|").filter((ending) => {
     const alone = new RegExp(`${before}${ending}${after}`, flags);
     return texts.some((text) => alone.test(text));
   });
-  const families = met(Object.fromEntries(sharedFacts.familyOfExtension));
-  const fragments = [...sharedFacts.fragmentExtensions].map(([family, held]) => [family, [...held].filter((ending) => endings.has(ending))]);
-  const languages = new Set([...worlds.flatMap((world) => world.analyses.map((analysis) => analysis.language)), ...Object.values(met(sharedFacts.languageOfExtension))]);
-  const pattern = (regex) => ({ source: regex.source, flags: regex.flags });
+  const languageOfExtension = met(shared.languageOfExtension);
+  const fragments = Object.entries(shared.fragmentExtensions).map(([family, held]) => [family, held.filter((ending) => endings.has(ending))]);
+  const languages = new Set([...Object.keys(loaded), ...Object.values(languageOfExtension)]);
+  const read = (facts) => Object.fromEntries(READ.flatMap((name) => (facts[name] === undefined ? [] : [[name, facts[name]]])));
   return {
-    languageOfExtension: met(sharedFacts.languageOfExtension),
-    familyOfExtension: families,
-    fragmentExtensions: Object.fromEntries(fragments.filter(([, held]) => held.length > 0)),
-    sourceExtension: { source: before + written.join("|") + after, flags },
-    externalModulePrefixes: sharedFacts.externalModulePrefixes.filter((prefix) => texts.some((text) => text.startsWith(prefix))),
-    matchExtensions: linkScoring.MATCH_EXTENSIONS,
-    ownImportRuleExtensions: [...sharedFacts.ownImportRuleExtensions].filter((ending) => endings.has(ending)),
-    compiledExtension: pattern(linkScoring.COMPILED_EXTENSION),
-    aliasedExtension: pattern(linkScoring.ALIASED_EXTENSION),
-    languages: Object.fromEntries([...languages].sort().map((language) => {
-      const { partialPrefix, platformSuffixes, importsDeclaredPackages } = facts.factsFor(language);
-      return [language, { partialPrefix, platformSuffixes, importsDeclaredPackages }];
-    })),
+    shared: {
+      ...shared,
+      ...NOT_READ,
+      languageOfExtension,
+      familyOfExtension: met(shared.familyOfExtension),
+      fragmentExtensions: Object.fromEntries(fragments.filter(([, held]) => held.length > 0)),
+      sourceExtension: { source: before + written.join("|") + after, flags },
+      ownImportRuleExtensions: shared.ownImportRuleExtensions.filter((ending) => endings.has(ending)),
+      externalModulePrefixes: shared.externalModulePrefixes.filter((prefix) => texts.some((text) => text.startsWith(prefix))),
+    },
+    manifests: Object.fromEntries(Object.entries(manifests).filter(([language]) => languages.has(language)).map(([language, facts]) => [language, read(facts)])),
+    loaded: Object.fromEntries(Object.entries(loaded).map(([language, { hasLoaded, calls }]) => [language, { hasLoaded, calls: calls && { has: calls.has } }])),
   };
 }
 
 const readWorlds = (ts, worlds) =>
-  worlds.map(({ files, packages = [], ask }) => ({ analyses: files.map((file) => analysisOf(file, ts.facts.sharedFacts)), packages, ask }));
+  worlds.map(({ files, packages = [], subProjects = [], ask }) => ({
+    analyses: files.map((file) => analysisOf(file, ts.facts.sharedFacts)),
+    subProjects: [...subProjects, ...projectsOf(packages)],
+    ask,
+  }));
 
 /** The questions of each of `worlds`, with their answers alone. */
 export const questionsOf = (ts, worlds) => readWorlds(ts, worlds).map((world) => asked(ts, world));
 
-/** The questions of `worlds` with their answers, and the data of the plugins that they are answered from. */
+/** The questions of `worlds` with their answers, and the plugin table that they are answered from. */
 export function answered(ts, worlds) {
   const read = readWorlds(ts, worlds);
-  // The crates get the packages as core lists them.
-  const listed = (packages) => [...ts.importDirectories.packageRootsOf(projectsOf(packages))].flatMap(([ecosystem, held]) =>
-    held.map(({ name, root, external }) => [ecosystem, name, root, ...(external ? [true] : [])]));
-  return { facts: factsFor(ts, read), worlds: read.map((world) => ({ files: world.analyses, packages: listed(world.packages), questions: asked(ts, world) })) };
+  const languages = new Set(read.flatMap(({ analyses }) => analyses.map((analysis) => analysis.language)));
+  return {
+    table: ts.facts.pluginFactsTable([...languages].sort()),
+    worlds: read.map((world) => ({ files: world.analyses, subProjects: world.subProjects, questions: asked(ts, world) })),
+  };
 }
 
+const lines = (items) => `[\n${items.map((item) => JSON.stringify(item)).join(",\n")}\n]`;
+
 /** One line for each file and each question. */
-function printed({ facts, worlds }) {
-  const lines = (name, held, last) => `"${name}": [\n${held.map((item) => JSON.stringify(item)).join(",\n")}\n]${last ? "" : ",\n"}`;
-  const world = ({ files, packages, questions }) => `{\n${lines("files", files)}${lines("packages", packages)}${lines("questions", questions, true)}\n}`;
-  return `{\n"facts": ${JSON.stringify(facts)},\n"worlds": [\n${worlds.map(world).join(",\n")}\n]\n}\n`;
+function printed({ table, worlds }) {
+  const world = ({ files, subProjects, questions }) => `{\n"files": ${lines(files)},\n"subProjects": ${lines(subProjects)},\n"questions": ${lines(questions)}\n}`;
+  return `{\n"table": ${JSON.stringify(cut(table, worlds))},\n"worlds": [\n${worlds.map(world).join(",\n")}\n]\n}\n`;
 }
 
 /** The files with the answers: path, what is there and what the functions say today. */
 export async function answerFiles(ts) {
   await ts.registry.ensureLanguagesLoaded(ts.registry.REGISTERED_LANGUAGES);
   const { languages, resolvers } = plugins(ts);
-  const lines = (items) => items.map((item) => JSON.stringify(item)).join(",\n");
-  const files = [{ path: PLUGINS, written: `{\n"languages": [\n${lines(languages)}\n],\n"resolvers": [\n${lines(resolvers)}\n]\n}\n` }];
+  const files = [{ path: PLUGINS, written: `{\n"languages": ${lines(languages)},\n"resolvers": ${lines(resolvers)}\n}\n` }];
   for (const crate of readdirSync(LINK).sort()) {
     const questions = new URL(`${crate}/tests/cases.mjs`, LINK);
     if (!existsSync(questions)) continue;
