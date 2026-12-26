@@ -2,8 +2,8 @@ import type { ClassInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { heldCallsOf, isHandedOnName, isHeldBareCall, restoreHeldCalls } from "../extractors/shared/call-graph.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
-import { manifestFor, pluginFor } from "../extractors/registry.js";
-import { factsFor } from "./plugin-facts.js";
+import { manifestFor } from "../extractors/registry.js";
+import { factsFor, loadedFactsFor } from "./plugin-facts.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
 /** Receiver heads that name the current instance (VB spells it `Me`). */
@@ -34,7 +34,7 @@ export function isConstructor(method: FunctionInfo, cls: ClassInfo): boolean {
  */
 export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitive = false, factoryHeads: ReadonlySet<string> = new Set()): void {
   const language = analysis.language;
-  const bareIsMember = pluginFor(language)?.explicitSelfMembers !== true;
+  const bareIsMember = loadedFactsFor(language)?.explicitSelfMembers !== true;
   const fold = (n: string): string => (caseInsensitive ? n.toLowerCase() : n);
   const predeclared = manifestFor(language)?.predeclaredCalls;
   const predeclaredNames = predeclared ? new Set(predeclared.map(fold)) : undefined;

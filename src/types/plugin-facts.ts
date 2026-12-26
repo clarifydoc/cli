@@ -28,6 +28,12 @@ export const MANIFEST_FACTS = [
   "ownerPathNamespaces", "ownerPathTypes", "pathCallTypesNeedScope", "relativeTypeQualifiers", "reopenableClasses",
   "twinClassesByOwner", "typeParameterCountNamesClass", "valuesRenameTypes", "valuePathsNameNoType",
   "entryQualifierJoin", "callPathsFromHead", "partsExtendLibraryTypes",
+  // members, receivers and inheritance
+  "accessorTwinsByAccess", "bareMemberReceivers", "bareMembersHideFunctions", "basesStatedOnClass",
+  "candidateTypeUnions", "classMemberHolders", "explicitSelfMembers", "interfacesGiveClassMembers", "memberBlocks",
+  "memberForwarders", "mixinsCallIncluders", "multipleInheritance", "namedArgumentsByDeclaredType",
+  "overloadsDelegate", "platformFunctionTypes", "rightmostBaseFirst", "selfReceivers", "selfTypedMembers",
+  "untypedReceiverMembers", "untypedReceiverNeedsClassInSight",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */
