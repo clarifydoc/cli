@@ -20,8 +20,11 @@ crate::records! { [S: HasModel] S;
             family_of_extension: Dict<Str> = "familyOfExtension",
             fragment_extensions: Dict<Set<Str>> = "fragmentExtensions",
             source_extension: Id<Pattern> = "sourceExtension",
+            match_extensions: List<Str> = "matchExtensions",
+            own_import_rule_extensions: Set<Str> = "ownImportRuleExtensions",
             external_module_prefixes: List<Str> = "externalModulePrefixes",
             package_separators: Dict<Str, PackageEcosystem> = "packageSeparators",
+            ecosystems_with_import_key: Set<PackageEcosystem> = "ecosystemsWithImportKey",
         }
     }
     SharedFactsPathScopedExtensions {
@@ -38,6 +41,9 @@ crate::records! { [S: HasModel] S;
         }
     }
     ManifestFacts {
+        required {
+            has: Dict<True, ManifestFactsHas> = "has",
+        }
         optional {
             imports_name_declarations: True = "importsNameDeclarations",
             platform_function_types: Id<LanguagePluginManifestPlatformFunctionTypes> = "platformFunctionTypes",
@@ -197,9 +203,13 @@ crate::records! { [S: HasModel] S;
     ManifestFactsStructuralMatch {
         optional {
             receiver_kinds: True = "receiverKinds",
+            names_types: True = "namesTypes",
         }
     }
     LoadedFacts {
+        required {
+            has_loaded: Dict<True, LoadedFactsHasLoaded> = "hasLoaded",
+        }
         optional {
             nested_classes_share_nothing: bool = "nestedClassesShareNothing",
             builtin_types: Set<Str> = "builtinTypes",
@@ -214,6 +224,9 @@ crate::records! { [S: HasModel] S;
         }
     }
     CallFacts {
+        required {
+            has: Dict<True, CallFactsHas> = "has",
+        }
         optional {
             generator_binds_element: bool = "generatorBindsElement",
             converting_members: Set<Str> = "convertingMembers",

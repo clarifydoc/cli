@@ -30,6 +30,8 @@ export const CRATES = [
         roots: [
           { file: "src/core/linker-boundary.ts", type: "LinkerInput" },
           { file: "src/core/linker-boundary.ts", type: "LinkerOutput" },
+          { file: "src/core/linker-boundary.ts", type: "ChainInput" },
+          { file: "src/core/linker-boundary.ts", type: "ChainOutput" },
         ],
       },
       { name: "plugins", roots: [{ file: "src/types/plugin-facts.ts", type: "PluginFactsTable" }] },

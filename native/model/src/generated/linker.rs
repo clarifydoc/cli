@@ -6,12 +6,13 @@ crate::records! { [S: HasModel] S;
     LinkerInput {
         required {
             analyses: List<FileAnalysis> = "analyses",
+            test_directories: List<Str> = "testDirectories",
         }
         optional {
             sub_projects: List<SubProject> = "subProjects",
             wants: Id<LinkerInputWants> = "wants",
-            test_directories: List<Str> = "testDirectories",
             packages: Id<PackageNames> = "packages",
+            package_keys: List<PackageKey> = "packageKeys",
             loop_order: List<u32> = "loopOrder",
         }
     }
@@ -31,6 +32,13 @@ crate::records! { [S: HasModel] S;
         required {
             name: Str = "name",
             ecosystem: PackageEcosystem = "ecosystem",
+        }
+    }
+    PackageKey {
+        required {
+            ecosystem: PackageEcosystem = "ecosystem",
+            name: Str = "name",
+            key: Str = "key",
         }
     }
     LinkerOutput {
@@ -73,6 +81,32 @@ crate::records! { [S: HasModel] S;
         required {
             file: FileId = "file",
             names: List<LibraryTypeNamesNames> = "names",
+        }
+    }
+    ChainInput {
+        required {
+            analyses: List<FileAnalysis> = "analyses",
+            test_directories: List<Str> = "testDirectories",
+            pending_links: List<SymbolLink> = "pendingLinks",
+        }
+        optional {
+            sub_projects: List<SubProject> = "subProjects",
+            wants: Id<LinkerInputWants> = "wants",
+            packages: Id<PackageNames> = "packages",
+            package_keys: List<PackageKey> = "packageKeys",
+            loop_order: List<u32> = "loopOrder",
+        }
+    }
+    ChainOutput {
+        required {
+            links: List<SymbolLink> = "links",
+            needs: List<HandedNeed> = "needs",
+            dropped_routes: u32 = "droppedRoutes",
+            dispatch_links: u32 = "dispatchLinks",
+        }
+        optional {
+            attribute_writes: List<AttributeWriteSite> = "attributeWrites",
+            library_types: List<LibraryTypeNames> = "libraryTypes",
         }
     }
 }

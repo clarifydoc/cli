@@ -107,8 +107,10 @@ export const analysesOf = (files: Record<string, string>): Promise<FileAnalysis[
 /** The analyses of the project, in path order. */
 export const leagueAnalyses = async (): Promise<FileAnalysis[]> => (await analysesOf(FILES)).sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
 
-/** What the linker takes for it, with everything asked for that a run can give. */
+/** The packages it uses. */
 const PACKAGES = { declared: [{ ecosystem: "npm", name: "squad-kit" }], workspaceNames: [] } as const;
+
+/** What the linker takes for it, with everything asked for that a run can give. */
 export const leagueInput = (analyses: readonly FileAnalysis[]): LinkerInput => ({
   analyses,
   subProjects: [GARAGE],

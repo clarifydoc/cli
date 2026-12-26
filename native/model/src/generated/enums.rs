@@ -564,12 +564,64 @@ crate::literals! {
     LanguagePluginManifestBindingLabelsOwn {
         Own = Text("own"),
     }
+    ManifestFactsHas {
+        ResolveImport = Text("resolveImport"),
+        ResolveImportByFiles = Text("resolveImportByFiles"),
+        StandardImport = Text("standardImport"),
+        ImportedFile = Text("importedFile"),
+        ForeignImportTarget = Text("foreignImportTarget"),
+        ChildModules = Text("childModules"),
+        ImportBindingNames = Text("importBindingNames"),
+        ImportedItemName = Text("importedItemName"),
+        ImportConfinement = Text("importConfinement"),
+        PackageDirectory = Text("packageDirectory"),
+        AutoloadedFiles = Text("autoloadedFiles"),
+        LexicalConstants = Text("lexicalConstants"),
+        SeesRestrictedMember = Text("seesRestrictedMember"),
+        DirectoryMemberName = Text("directoryMemberName"),
+        TypeNamedByReceiver = Text("typeNamedByReceiver"),
+        BeanPropertyReads = Text("beanPropertyReads"),
+        CollectionElementOf = Text("collectionElementOf"),
+        FunctionTypeParameters = Text("functionTypeParameters"),
+        ParameterInjector = Text("parameterInjector"),
+    }
     LanguagePluginMetaNestedTypeSeparator {
         U2e = Text("."),
         U3aU3a = Text("::"),
     }
+    LoadedFactsHasLoaded {
+        TupleElementsOf = Text("tupleElementsOf"),
+        GrpcServiceOf = Text("grpcServiceOf"),
+        LibraryPropertyType = Text("libraryPropertyType"),
+        LibrarySupertypes = Text("librarySupertypes"),
+        RecordChoice = Text("recordChoice"),
+        KeepUncalledRoutes = Text("keepUncalledRoutes"),
+    }
     CallExtractionHooksClosureFitsFunctionalTypesFunctions {
         Functions = Text("functions"),
+    }
+    CallFactsHas {
+        OverloadTypeKey = Text("overloadTypeKey"),
+        RefusesArgument = Text("refusesArgument"),
+        HandedArguments = Text("handedArguments"),
+        ValueForm = Text("valueForm"),
+        ValueSupertypes = Text("valueSupertypes"),
+        LibraryAncestors = Text("libraryAncestors"),
+        IsFunctionType = Text("isFunctionType"),
+        EmptyClosurePicks = Text("emptyClosurePicks"),
+        ResultTypeHint = Text("resultTypeHint"),
+        BracedListType = Text("bracedListType"),
+        ForwardedParameter = Text("forwardedParameter"),
+        MisfitCheckedParam = Text("misfitCheckedParam"),
+        ParameterBinding = Text("parameterBinding"),
+        PlaceholderType = Text("placeholderType"),
+        PointeeConst = Text("pointeeConst"),
+        TemplateArgumentKind = Text("templateArgumentKind"),
+        KnownForeignType = Text("knownForeignType"),
+        AliasedValue = Text("aliasedValue"),
+        LibraryMemberResult = Text("libraryMemberResult"),
+        LibraryStaticResult = Text("libraryStaticResult"),
+        SuperStartClass = Text("superStartClass"),
     }
 }
 
