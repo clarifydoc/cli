@@ -16,6 +16,13 @@ export const MANIFEST_FACTS = [
   "typesSpanFiles", "typePartsInDirectory", "packageScope", "directoryNamesShared", "companionPairs",
   "textualInclude", "lexicalCallScope", "lexicalClassRanges", "overloadedMembers", "enclosingTypesFirst",
   "moduleLocalsInScope",
+  // what an import gives
+  "directoryScope", "nestedPackageLookup", "typesShareProject", "mainSourceRoots", "typesOnlyThroughImports",
+  "classNamesByEvidence", "importsBindNames", "importsDeclaredPackages", "importsNameDeclarations",
+  "importsNamePackages", "importsReachWholeModule", "importsRelativeToPackage", "importsShareScope",
+  "importedTypesShadow", "singleTypeImportsShadowPackage", "moduleBindingsFollowImports", "externalModulePrefixes",
+  "packageEcosystems", "libraryNamespaces", "defaultImportedClasses", "extensionsNeedImport",
+  "libraryPartsNeedInterfaceInScope", "modulesAsReceivers",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */

@@ -1,5 +1,5 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language } from "../types/analysis.js";
-import { manifestFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { buildFilePathMap } from "../extractors/shared/link-scoring.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { declaredPackageAt, filesByTypePath, packageAt } from "./class-evidence.js";
@@ -133,7 +133,7 @@ export function createWrittenSupertypes(analyses: readonly FileAnalysis[], outsi
   const memo = new Map<ClassInfo | FileAnalysis, Map<string, string | null | undefined>>();
   const find = (from: FileAnalysis, cls: ClassInfo | undefined, written: string): string | null | undefined => {
     const leaf = bareSupertypeName(written);
-    const manifest = manifestFor(from.language as Language);
+    const manifest = factsFor(from.language as Language);
     const stated = ownValue(cls?.supertypePaths, leaf);
     if (stated !== undefined) {
       const sep = manifest?.classNamesByEvidence?.separator;

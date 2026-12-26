@@ -3,6 +3,7 @@ import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { heldCallsOf, isHandedOnName, isHeldBareCall, restoreHeldCalls } from "../extractors/shared/call-graph.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { manifestFor, pluginFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
 /** Receiver heads that name the current instance (VB spells it `Me`). */
@@ -80,7 +81,7 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
 
   // A class the file can name: one it declares, one an import binds (where imports name what a
   // module uses), or — where a package's types need no import — any name shaped like a type.
-  const bindsNames = manifestFor(language)?.importsBindNames !== undefined;
+  const bindsNames = factsFor(language)?.importsBindNames !== undefined;
   const imported = new Set<string>();
   for (const imp of analysis.imports) for (const n of [...imp.specifiers, ...Object.keys(imp.aliases ?? {})]) imported.add(fold(n));
   // A name a named import binds (`import { send } from "./match"`, `from m import parse`): a bare call of it

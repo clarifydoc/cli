@@ -1,6 +1,7 @@
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 import type { PackageRoot } from "../types/language-plugin.js";
-import { manifestFor, packageEcosystemsFor } from "../extractors/registry.js";
+import { manifestFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 
 /** Resolves a package import to a directory; `exact` says whether the language's own package rule decided it. */
 export interface ImportDirectoryResolver {
@@ -115,7 +116,7 @@ export function buildImportDirectoryResolver(
   const lastFirst = new Map<Language, PackageRoot[]>();
   const packagesOf = (language: Language): PackageRoot[] => {
     let packages = packagesFor.get(language);
-    if (!packages) packagesFor.set(language, (packages = packageEcosystemsFor(language).flatMap((e) => roots.get(e) ?? [])));
+    if (!packages) packagesFor.set(language, (packages = (factsFor(language)?.packageEcosystems ?? []).flatMap((e) => roots.get(e) ?? [])));
     return packages;
   };
   const exact = (source: string, fromFile: string): string | null | undefined => {

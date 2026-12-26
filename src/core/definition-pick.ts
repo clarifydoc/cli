@@ -1,7 +1,7 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language, PackageEcosystem } from "../types/analysis.js";
 import type { ImportResolveContext, PackageRoot } from "../types/language-plugin.js";
-import { manifestFor, packageEcosystemsFor, packageKeyOf, packageMatchingFor, pluginFor } from "../extractors/registry.js";
-import { loadedFactsFor } from "./plugin-facts.js";
+import { manifestFor, packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
+import { factsFor, loadedFactsFor } from "./plugin-facts.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { importResolveContext as buildImportResolveContext, isExternalImportSource } from "./import-index.js";
 
@@ -49,7 +49,7 @@ export function typesSpanFiles(language: string | undefined): boolean {
 
 /** Does an import put the imported file's top-level functions in scope (`importsShareScope`)? */
 export function importsShareScope(language: string | undefined): boolean {
-  return !!language && pluginFor(language as Language)?.importsShareScope === true;
+  return !!language && loadedFactsFor(language as Language)?.importsShareScope === true;
 }
 
 /**
@@ -138,7 +138,7 @@ export function libraryImportTest(
     if (!keys) ownKeys.set(ecosystem, (keys = (packageRoots.get(ecosystem) ?? []).filter((p) => !p.external).map((p) => packageKeyOf(ecosystem, p.name))));
     return keys;
   };
-  const ownPackage = (source: string, language: Language): boolean => packageEcosystemsFor(language).some((ecosystem) => {
+  const ownPackage = (source: string, language: Language): boolean => (factsFor(language)?.packageEcosystems ?? []).some((ecosystem) => {
     const spec = packageMatchingFor(ecosystem);
     const key = spec?.importKey?.(source);
     if (!key) return false;
