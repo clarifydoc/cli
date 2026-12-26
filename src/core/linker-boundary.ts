@@ -38,3 +38,9 @@ export interface LinkerAnswers {
   /** For the dispatch resolvers, which run next. It holds the linker's indexes: dropped once they are done. */
   lookup?: MemberLookup;
 }
+
+/** What looks on while the linker works: a recording (linker-recording.ts), a timer, or a run held against a recorded one. It changes nothing; what it throws ends the run. */
+export interface LinkerWatch {
+  /** The run is over. */
+  output?(output: LinkerOutput): void;
+}

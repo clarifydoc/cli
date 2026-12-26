@@ -7,6 +7,8 @@
  * A case is `<folder>/<unit>/<hash of its text>.json`, canonical JSON (canonical-json.ts): the same call recorded
  * twice, by another thread or in another run, is one file. A copy as JSON has no shared objects: two places that held
  * the same object hold two equal ones, and a unit that tells them apart has to be recorded in another form.
+ *
+ * The symbol linker is recorded as a folder of files instead (linker-recording.ts): a run of it is too long for one text.
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -35,6 +37,12 @@ export interface SeamCase {
 }
 
 const ENV = "CLARIFYDOC_RECORD_SEAM";
+
+/** The folder recordings go to, or undefined when recording is off. */
+export const recordingFolder = (): string | undefined => process.env[ENV] || undefined;
+
+/** Says that something is missing from the recordings: a recording that fails never fails what it records. */
+export const notRecorded = (what: string, error: unknown): void => console.error(`${ENV}: ${what} is not recorded: ${messageOf(error)}`);
 
 /** What a thrown value says. */
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -81,7 +89,7 @@ export function unrecorded<O>(run: () => O): O {
 
 /** Run a call of a unit, and write it down when recording is on. */
 export function recordCall<O>(unit: string, shapes: UnitShapes, input: unknown, run: () => O): O {
-  const folder = process.env[ENV];
+  const folder = recordingFolder();
   if (!folder) return run();
   const call: Recording = { shapes, steps: [], unwritten: [] };
   // The text is made before the call: the unit may change what it is given.
@@ -111,7 +119,7 @@ export function recordCall<O>(unit: string, shapes: UnitShapes, input: unknown, 
       write(join(folder, unit), `{${parts.join(",\n")}}\n`);
     } catch (error) {
       // Thrown from here it would take the place of the call's own result.
-      console.error(`${ENV}: a call of "${unit}" is not recorded: ${messageOf(error)}`);
+      notRecorded(`a call of "${unit}"`, error);
     }
   }
 }

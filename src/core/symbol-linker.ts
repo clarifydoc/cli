@@ -80,7 +80,7 @@ import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followU
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches, withPatches } from "./analysis-patches.js";
 import { outsidePackageImports } from "./outside-packages.js";
-import type { LinkerAnswers, LinkerInput, LinkerOutput } from "./linker-boundary.js";
+import type { LinkerAnswers, LinkerInput, LinkerOutput, LinkerWatch } from "./linker-boundary.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
@@ -1174,9 +1174,11 @@ function linkFiles(
   return { links: deduped, needs, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}), ...(libraryTypes ? { libraryTypes } : {}) };
 }
 
-/** One run of the linker (`linkFiles`): data in, data out, and the one live answer in `answers`. */
-export function linkProject(input: LinkerInput, answers?: LinkerAnswers): LinkerOutput {
-  return withProjectTestDirectories(input.testDirectories, () => linkFiles(input, answers));
+/** One run of the linker (`linkFiles`): data in, data out, and the one live answer in `answers`. `watch` is told how it goes. */
+export function linkProject(input: LinkerInput, answers?: LinkerAnswers, watch?: LinkerWatch): LinkerOutput {
+  const output = withProjectTestDirectories(input.testDirectories, () => linkFiles(input, answers));
+  watch?.output?.(output);
+  return output;
 }
 
 /** The links of one `linkProject` run with the test folders now declared, its patches written into `input`. */

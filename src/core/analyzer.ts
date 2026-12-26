@@ -93,7 +93,8 @@ import {
 } from "../extractors/registry.js";
 import { libraryImportTest } from "./definition-pick.js";
 import { linkProject } from "./symbol-linker.js";
-import type { LinkerAnswers } from "./linker-boundary.js";
+import type { LinkerAnswers, LinkerInput } from "./linker-boundary.js";
+import { recorded } from "./linker-recording.js";
 import { declaredPackageImports, outsidePackageImports, packageNamesOf } from "./outside-packages.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
@@ -1461,7 +1462,8 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const linkerAnswers: LinkerAnswers = {};
-  const { links: linkedRows, needs: handedNeeds, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = linkProject({ analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames }, linkerAnswers);
+  const linkerInput: LinkerInput = { analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames };
+  const { links: linkedRows, needs: handedNeeds, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = recorded(linkerInput, (watch) => linkProject(linkerInput, linkerAnswers, watch));
   applyPatches(allAnalyses, patches);
   let symbolLinks = dedupSymbolLinks(linkedRows);
   if (projectPassResult.pendingLinks.length > 0) {
