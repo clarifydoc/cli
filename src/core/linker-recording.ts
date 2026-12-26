@@ -11,6 +11,8 @@
  * - `analyses.ndjson`: `LinkerInput.analyses`, in the order the caller holds them in;
  * - `sub-projects.json`, `packages.json` (null where the input names none), `plugin-facts.json` (`pluginFactsTable` of the
  *   languages of the analyses): the rest of what the linker reads;
+ * - `runs.ndjson` ({@link RecordedRun}): each call resolved from scratch, in the order of its number, those of steps after
+ *   the loop among them;
  * - `links-<step>.ndjson` ({@link LinkStep}): the whole list of links as it stands after the step; `08-fanouts` is not that
  *   list but the links an interface's methods get, then those of an abstract class's, which join it at step 10. The links
  *   `04-extra` has more than `03-loop` are those a resolution keeps beside its own;
@@ -24,7 +26,7 @@ import { closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, writeFi
 import { join } from "node:path";
 import { threadId } from "node:worker_threads";
 import type { CallInfo, FileAnalysis, Language, SymbolLink } from "../types/analysis.js";
-import type { LinkerInput, LinkerOutput, LinkerState, LinkerWatch, LinkStep, StepResults } from "./linker-boundary.js";
+import type { LinkerInput, LinkerOutput, LinkerRun, LinkerState, LinkerWatch, LinkStep, StepResults } from "./linker-boundary.js";
 import { EXTRACTOR_VERSION } from "./manifest.js";
 import { pluginFactsTable } from "./plugin-facts.js";
 import { notRecorded, recordingFolder } from "./seam-recorder.js";
@@ -35,6 +37,25 @@ import type { AttributeWriteSite, LoneBody } from "./symbol-linker.js";
  * 12 of `analyses.ndjson`, all counted from 0. That is the caller's order, not the path order the linker works in.
  */
 export type Place = string;
+
+/** A line of `runs.ndjson`: a {@link LinkerRun} with what is empty left out. */
+export interface RecordedRun {
+  n: number;
+  file: string;
+  symbol: string;
+  /** The place of the call, or the call itself where the linker made it. */
+  at?: Place;
+  call?: CallInfo;
+  reference?: true;
+  /** `LinkerRun.tailHead`. */
+  tail?: string;
+  /** `LinkerRun.receiverWrittenIn`. */
+  written?: string;
+  resolving?: string[];
+  extra?: number;
+  /** As the run gave it. */
+  link: SymbolLink | null;
+}
 
 /** `state.json` of a recording. */
 export interface RecordedState {
@@ -50,7 +71,7 @@ export interface RecordedState {
   overloaded: number[];
 }
 
-/** `times.json` of a recording: milliseconds, the writing left out. */
+/** `times.json` of a recording: milliseconds, the writing left out. What each run costs to be told of is in them. */
 export interface RecordedTimes {
   /** Building the indexes. */
   indexes: number;
@@ -72,6 +93,8 @@ export interface RecordingMeta {
   loopOrder?: readonly number[];
   /** The number of lines of each `.ndjson` part. */
   lines: Record<string, number>;
+  /** How many runs there were by the end of each step. */
+  runs: Partial<Record<LinkStep, number>>;
   /** How many of `links-08-fanouts` are an interface's; the rest are an abstract class's. */
   fanouts: number;
   /** How long the list of links is once a function has done its part of a step (`LinkerWatch.within`). */
@@ -80,6 +103,8 @@ export interface RecordingMeta {
 
 /** The folder under the one the switch names, by the function a recording holds a run of. */
 export const RECORDINGS = "linkProject";
+
+const RUNS = "runs.ndjson";
 
 /** A part being written. */
 class Part {
@@ -141,6 +166,7 @@ class LinkerRecording implements LinkerWatch {
   readonly #lineOf: ReadonlyMap<string, number>;
   /** The place of each call and each method. */
   readonly #places = new Map<object, Place>();
+  #runs?: Part;
   /** How many calls had settled a twin when last asked. */
   #settled = 0;
   #failed = false;
@@ -156,6 +182,7 @@ class LinkerRecording implements LinkerWatch {
       wants: input.wants ?? {},
       ...(input.loopOrder ? { loopOrder: input.loopOrder } : {}),
       lines: {},
+      runs: {},
       fanouts: 0,
       within: {},
     };
@@ -210,6 +237,7 @@ class LinkerRecording implements LinkerWatch {
     this.#times.indexes = this.#elapsed();
     this.#attempt(() => {
       for (const analysis of analyses) this.#place(analysis, String(this.#lineOf.get(analysis.filePath)));
+      this.#runs = this.#part(RUNS);
     });
   }
 
@@ -236,10 +264,20 @@ class LinkerRecording implements LinkerWatch {
     return place;
   }
 
+  run({ n, file, symbol, call, reference, tailHead: tail, receiverWrittenIn: written, resolving, unrepeatable, extra, link }: LinkerRun): void {
+    this.#attempt(() => {
+      if (unrepeatable) throw new Error(`run ${n} (${call.name} in ${file}) reads what no recording says`);
+      const at = this.#places.get(call);
+      const run: RecordedRun = { n, file, symbol, ...(at ? { at } : { call }), ...(reference ? { reference } : {}), tail, written, resolving, ...(extra ? { extra } : {}), link };
+      this.#runs!.line(JSON.stringify(run));
+    });
+  }
+
   list(step: LinkStep, links: readonly SymbolLink[], state: LinkerState, results: StepResults = {}): void {
     if (step === "03-loop") this.#times.loop = this.#elapsed() - this.#times.indexes;
     this.#attempt(() => {
       const { overrides, instances, overloaded } = results;
+      this.#meta.runs[step] = this.#runs!.lines;
       if (overrides) this.#meta.fanouts = links.length;
       const listed = overrides ? [...links, ...overrides] : links;
       this.#list(`links-${step}`, listed);
@@ -266,6 +304,7 @@ class LinkerRecording implements LinkerWatch {
 
   output({ links: _, ...rest }: LinkerOutput): void {
     this.#attempt(() => {
+      this.#end(RUNS);
       this.#json("state", this.#state);
       this.#json("output", rest);
     });

@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
 import { canonicalText } from "./canonical-json.js";
-import type { LinkerInput, LinkerOutput, LinkStep } from "./linker-boundary.js";
-import type { Place, RecordedState, RecordingMeta } from "./linker-recording.js";
+import type { LinkerInput, LinkerOutput, LinkerRun, LinkStep } from "./linker-boundary.js";
+import type { Place, RecordedRun, RecordedState, RecordingMeta } from "./linker-recording.js";
 import { linkProject, type LoneBody } from "./symbol-linker.js";
 
 /**
@@ -131,5 +131,30 @@ export function replaySteps({ folder, meta, input }: Recording): string[] {
       }
     },
   });
+  return differences;
+}
+
+/** Ends a run of the linker that has shown what it was started for. */
+class Enough extends Error {}
+
+/** Builds the linker's indexes from a recorded input and repeats each recorded run on them. Gives the differences. */
+export function replayRuns({ folder, input }: Recording): string[] {
+  const differences: string[] = [];
+  try {
+    linkProject(input, {}, {
+      ready({ analyses }, again) {
+        const placed = new Placed(input, analyses);
+        for (const line of linesOf(folder, "runs")) {
+          const { at, call = placed.at<CallInfo>(at!), tail, written, extra = 0, link: recorded, ...run } = JSON.parse(line) as RecordedRun;
+          const { link, extra: kept } = again({ ...run, call, reference: !!run.reference, tailHead: tail, receiverWrittenIn: written, unrepeatable: false, extra, link: null } satisfies LinkerRun);
+          const [a, b] = [JSON.stringify({ link, extra: kept }), JSON.stringify({ link: recorded, extra })];
+          if (!sameText(a, b)) differences.push(`run ${run.n}, ${call.name} in ${run.file}: ${a.slice(0, 300)} instead of ${b.slice(0, 300)}`);
+        }
+        throw new Enough();
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof Enough)) throw error;
+  }
   return differences;
 }

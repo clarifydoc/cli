@@ -65,13 +65,39 @@ export interface StepResults {
   overloaded?: Set<SymbolLink>;
 }
 
+/** One call resolved from scratch (`resolveCallToDefinitionBody`), with the calls resolved on its way in it. */
+export interface LinkerRun {
+  /** Its number, from 0 in the order the runs start: the same for the same input and loop order. */
+  n: number;
+  file: string;
+  symbol: string;
+  /** Of the input, or made by the linker: one call of the source can be asked as written, then in another form. */
+  call: CallInfo;
+  /** The name refers to a callable, it calls none. */
+  reference: boolean;
+  /** What the run reads of what goes on around it: two fields of the linker's context and the guard keys of the calls being resolved (`resolvingPackageCalls`). */
+  tailHead?: string;
+  receiverWrittenIn?: string;
+  resolving?: string[];
+  /** It reads more than that: what is said here is not enough to run it again. */
+  unrepeatable: boolean;
+  /** How many links it kept beside its own (`LinkContext.extraLinks`). */
+  extra: number;
+  /** The answer as the run gave it: what asked for the run can still replace or drop it. */
+  link: SymbolLink | null;
+}
+
 /**
  * What looks on while the linker works: a recording (linker-recording.ts), a timer, or a run held against a recorded one.
  * What it throws ends the run.
  */
 export interface LinkerWatch {
-  /** The indexes are built, no call is resolved yet. */
-  ready?(state: LinkerState): void;
+  /** The indexes are built, no call is resolved yet. `again` repeats a run of another time from what it says. */
+  ready?(state: LinkerState, again: (run: LinkerRun) => Pick<LinkerRun, "link" | "extra">): void;
+  /** A run starts. */
+  runStarts?(n: number): void;
+  /** A run has its answer; one that throws has none. */
+  run?(run: LinkerRun): void;
   /** A step is over. Later steps change the links and the list in place. */
   list?(step: LinkStep, links: SymbolLink[], state: LinkerState, results?: StepResults): void;
   /** How long the list is once this function has done its part of a step. */

@@ -80,7 +80,7 @@ import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followU
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches, withPatches } from "./analysis-patches.js";
 import { outsidePackageImports } from "./outside-packages.js";
-import type { LinkerAnswers, LinkerInput, LinkerOutput, LinkerWatch } from "./linker-boundary.js";
+import type { LinkerAnswers, LinkerInput, LinkerOutput, LinkerRun, LinkerWatch } from "./linker-boundary.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
@@ -412,7 +412,8 @@ function linkFiles(
     ctx.invokeFiles = new Set([...ctx.invokeSites.keys()].map((site) => site.slice(0, site.indexOf("\0"))));
   }
   const interfaceImplMap = ctx.interfaceImplMap;
-  watch?.ready?.(ctx);
+  if (watch?.run || watch?.runStarts) ctx.runs = { watch, count: 0, open: false };
+  watch?.ready?.(ctx, (run) => repeatRun(ctx, run));
   const links: SymbolLink[] = [];
 
   // Spec-route joins must never bind a test file (a uniquely-named test
@@ -7071,6 +7072,8 @@ interface LinkContext {
   memos: LinkMemos;
   /** The call whose receiver chain is being typed (`argumentsMisfit` reads the head call written on its line). */
   chainSite?: { file: string; symbol: string; line: number };
+  /** The runs of `resolveCallToDefinitionBody` counted for who looks on (`resolveRun`); absent where nobody asks for them. */
+  runs?: { readonly watch: LinkerWatch; count: number; open: boolean };
   /** While a call's tail reading (`CallInfo.fallbackName`) resolves: the tail's first name, a member the written head states and no local or parameter. */
   tailHead?: string;
   /** While a call resolves on a type its owner class hands the base that makes it (`ownerOverrideLinks`): the file writing `CallInfo.receiverType`. */
@@ -13434,7 +13437,7 @@ function throughNamespaceByBareName(sourceFile: string, sourceSymbol: string, ca
   const named = aliased?.path ?? outwardNames(callerNs, path).find((n) => known.has(n));
   if (named === undefined || inLibraryNamespace(analysis.language, named)) return null;
   const { receiverType: _receiverType, ...bare } = call;
-  const link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...bare, name: leaf }, analysis, ctx);
+  const link = resolveRun(sourceFile, sourceSymbol, { ...bare, name: leaf }, analysis, ctx);
   const target = link ? linkTargetScope(ctx, link) : null;
   if (!link || !target) return null;
   const fits = target.namespace === named || withoutInlineNamespaces(ctx, analysis.language, target.namespace) === withoutInlineNamespaces(ctx, analysis.language, named);
@@ -13542,7 +13545,7 @@ function verbReceiverMember(sourceFile: string, sourceSymbol: string, call: Call
   const boundByImport = importsAtLine(analysis, call.line).some((i) => i.specifiers.some((n) => n === call.name || n.endsWith(` as ${call.name}`)));
   const boundHere = shadowedLocally(ctx, analysis, sourceSymbol, call.name);
   // The verb the site wrote: `r.call(x)` never runs a member named `apply`.
-  const found = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...rest, name: `${call.name}.${throughVerb}` }, analysis, ctx, reference);
+  const found = resolveRun(sourceFile, sourceSymbol, { ...rest, name: `${call.name}.${throughVerb}` }, analysis, ctx, reference);
   if (!found) return link;
   const member = boundHere ? !!found.strategy && TYPED_RECEIVER_STRATEGIES.has(found.strategy) && found.targetSymbol.endsWith(`.${throughVerb}`)
     : found.targetSymbol === `${call.name}.${throughVerb}` && (found.targetFile === sourceFile || boundByImport);
@@ -13792,13 +13795,13 @@ function resolveCallUnscoped(
   /** A name that REFERS to a callable (a route's handler), not a call written in a body. */
   reference = false,
 ): SymbolLink | null {
-  let link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+  let link = resolveRun(sourceFile, sourceSymbol, call, analysis, ctx, reference);
   if (!reference) link = ownOverUnfitImport(sourceFile, sourceSymbol, call, analysis, ctx, link);
   if (!link && !reference) link = throughNamespaceByBareName(sourceFile, sourceSymbol, call, analysis, ctx);
   // A struct literal (`User{...}`) only ever builds a type: a function or method of that name (the enclosing
   // `Client.User()` itself) is no target. The class lookup a `new` takes is asked instead, or nothing links.
   if (link && call.construction === "literal" && link.strategy !== "constructor") {
-    const asNew = resolveCallToDefinitionBody(sourceFile, sourceSymbol, { ...call, name: `new ${call.name.replace(/::/g, ".")}` }, analysis, ctx, reference);
+    const asNew = resolveRun(sourceFile, sourceSymbol, { ...call, name: `new ${call.name.replace(/::/g, ".")}` }, analysis, ctx, reference);
     link = asNew && asNew.strategy === "constructor" ? { ...asNew, callName: call.name } : null;
   }
   // `::bind(…)` names the global namespace's function: a class or namespace member of that name (the enclosing one) is no target.
@@ -13881,6 +13884,44 @@ function ownExportDefinition(ctx: LinkContext, analysis: FileAnalysis, { name, l
   if (cls) return { file: analysis.filePath, def: at(cls) };
   const imported = importedDefinition(ctx, analysis.filePath, local, 0, new Set());
   return imported && !imported.namespace ? { file: imported.file, def: imported.def } : null;
+}
+
+/**
+ * One run of `resolveCallToDefinitionBody`, told to who looks on (`LinkContext.runs`). The body resolves further calls on
+ * its way: they are part of the run they start in.
+ */
+function resolveRun(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext, reference = false): SymbolLink | null {
+  const runs = ctx.runs;
+  if (!runs || runs.open) return resolveCallToDefinitionBody(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+  const n = runs.count++;
+  const { callAt, tailHead, receiverWrittenIn } = ctx;
+  const stated = callAt?.file === sourceFile && callAt.symbol === sourceSymbol && callAt.line === call.line && callAt.column === call.column;
+  const unrepeatable = !stated || !!ctx.chainSite || !!ctx.mapCallsInFlight?.size || typingResults.size > 0 || resolvingBindings.size > 0;
+  const resolving = resolvingPackageCalls.size > 0 ? [...resolvingPackageCalls] : undefined;
+  const extraBefore = ctx.extraLinks.length;
+  runs.open = true;
+  try {
+    runs.watch.runStarts?.(n);
+    const link = resolveCallToDefinitionBody(sourceFile, sourceSymbol, call, analysis, ctx, reference);
+    runs.watch.run?.({ n, file: sourceFile, symbol: sourceSymbol, call, reference, tailHead, receiverWrittenIn, resolving, unrepeatable, extra: ctx.extraLinks.length - extraBefore, link });
+    return link;
+  } finally {
+    runs.open = false;
+  }
+}
+
+/** Runs what a run was again, from what it says of its surroundings alone: the link, and how many it kept beside it. */
+function repeatRun(ctx: LinkContext, { file, symbol, call, reference, tailHead, receiverWrittenIn, resolving = [] }: LinkerRun): Pick<LinkerRun, "link" | "extra"> {
+  const extraBefore = ctx.extraLinks.length;
+  Object.assign(ctx, { callAt: { file, symbol, line: call.line, column: call.column }, tailHead, receiverWrittenIn });
+  for (const key of resolving) resolvingPackageCalls.add(key);
+  try {
+    const link = resolveCallToDefinitionBody(file, symbol, call, ctx.analysisAt.get(file)!, ctx, reference);
+    return { link, extra: ctx.extraLinks.length - extraBefore };
+  } finally {
+    Object.assign(ctx, { callAt: undefined, tailHead: undefined, receiverWrittenIn: undefined });
+    for (const key of resolving) resolvingPackageCalls.delete(key);
+  }
 }
 
 function resolveCallToDefinitionBody(
