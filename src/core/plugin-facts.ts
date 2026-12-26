@@ -1,0 +1,75 @@
+import type { Language } from "../types/analysis.js";
+import type { LanguagePluginMeta } from "../types/language-plugin.js";
+import type { LoadedFacts, ManifestFacts, Plain, PluginFactsTable } from "../types/plugin-facts.js";
+import { LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
+import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
+
+/**
+ * The linker's door to what the plugins state as data (`src/types/plugin-facts.ts`). `scripts/check-linker-plugin-reads.mjs`
+ * keeps the linker's files from reading such a fact off the registry.
+ *
+ * One record per language, with the same members in the same order, holds the plugin's own values. It is written as one
+ * object literal: a lookup is one `Map.get` and one property read, about ten times per call of the analyzed code.
+ */
+
+/** Every listed member named once, so that a forgotten one does not compile. */
+type Stated<T> = { [K in keyof Required<T>]: T[K] | undefined };
+
+const recordOf = (_plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({});
+
+const FACTS = new Map<Language, ManifestFacts>();
+const LOADED = new Map<Language, LoadedFacts>();
+
+/** What the manifest of `language` states; undefined for a language no plugin registers. Needs no plugin loaded. */
+export function factsFor(language: Language): ManifestFacts | undefined {
+  const known = FACTS.get(language);
+  if (known) return known;
+  const manifest = manifestFor(language);
+  if (!manifest) return undefined;
+  const facts = recordOf(manifest);
+  FACTS.set(language, facts);
+  return facts;
+}
+
+/**
+ * What the loaded plugin of `language` states; undefined for a language no plugin registers. Throws where the plugin is
+ * not loaded, as `pluginFor` does: a record of its manifest alone would read as a plugin that states nothing more.
+ */
+export function loadedFactsFor(language: Language): LoadedFacts | undefined {
+  const known = LOADED.get(language);
+  if (known) return known;
+  const meta = pluginFor(language);
+  if (!meta) return undefined;
+  const facts = recordOf(meta);
+  LOADED.set(language, facts);
+  return facts;
+}
+
+/** `value` as JSON holds it (`Plain`). Throws on a function: it is no fact. */
+function plain<T>(value: T): Plain<T> {
+  const of = (v: unknown): unknown => {
+    if (typeof v === "function") throw new Error("a function is no plugin fact");
+    if (v instanceof RegExp) return { source: v.source, flags: v.flags };
+    if (v instanceof Set) return [...v].sort();
+    if (Array.isArray(v)) return v.map(of);
+    if (v === null || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, of(x)]));
+  };
+  return of(value) as Plain<T>;
+}
+
+const pick = <T, K extends keyof T>(from: T, names: readonly K[]): Pick<T, K> => Object.fromEntries(names.map((name) => [name, from[name]])) as Pick<T, K>;
+
+/**
+ * The facts as plain data. `languages` are those of the run's analyses: a process that analyzed another folder before
+ * holds more plugins, and what is loaded must not change the table.
+ */
+export function pluginFactsTable(languages: Iterable<Language>): PluginFactsTable {
+  const table: PluginFactsTable = { manifests: {}, loaded: {} };
+  for (const language of REGISTERED_LANGUAGES) table.manifests[language] = plain(pick(factsFor(language)!, MANIFEST_FACTS));
+  for (const language of languages) {
+    const facts = loadedFactsFor(language);
+    if (facts) table.loaded[language] = plain(pick(facts, LOADED_FACTS));
+  }
+  return table;
+}

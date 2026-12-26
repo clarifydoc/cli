@@ -28,6 +28,10 @@ Single source of truth for all analysis types. If you're reading this to underst
 
 Types for runtime-registered extractor plugins — `CaptureResult` for tree-sitter query results, plus the plugin interfaces. The per-language plugin contract (`LanguagePluginMeta`) is in `language-plugin.ts`; each plugin's facts are in its folder's `AGENTS.md` under [../extractors/plugins/](../extractors/plugins/AGENTS.md).
 
+## plugin-facts.ts
+
+The names of the plugin members the linker reads as plain data (`MANIFEST_FACTS`, `LOADED_FACTS`) and the types made from them. A new data member of `language-plugin.ts` that the linker reads gets its name here and its line in the record of [../core/plugin-facts.ts](../core/plugin-facts.ts).
+
 ## Conventions
 
 - **Line numbers are 1-based** everywhere in these types. Tree-sitter uses 0-based internally — extractors convert at the boundary.

@@ -202,6 +202,9 @@ for (const manifest of ALL_MANIFESTS) {
   registerGrammar(manifest.language, manifest.grammar);
 }
 
+/** Every language a plugin registers, in registration order. */
+export const REGISTERED_LANGUAGES: readonly Language[] = ALL_MANIFESTS.map((m) => m.language);
+
 /** Manifest for a language (static data — always available, no load needed). */
 export function manifestFor(language: Language): LanguagePluginManifest | undefined {
   return MANIFEST_BY_LANGUAGE.get(language);

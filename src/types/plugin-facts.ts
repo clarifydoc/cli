@@ -1,0 +1,38 @@
+import type { LanguagePluginManifest, LanguagePluginMeta } from "./language-plugin.js";
+
+/**
+ * The plugin members the linker reads as plain data: booleans, strings, lists, sets, regular expressions and small
+ * objects of them. `src/core/plugin-facts.ts` builds one record per language from these lists and is the linker's only
+ * way to them, so a member missing here does not compile there. A function of a plugin is no fact and has no row.
+ */
+
+/** Facts every manifest may state: they answer for any registered language, loaded or not. */
+export const MANIFEST_FACTS = [] as const satisfies readonly (keyof LanguagePluginManifest)[];
+
+/** Facts only a loaded plugin has: its manifest does not state them. */
+export const LOADED_FACTS = [] as const satisfies readonly (keyof LanguagePluginMeta)[];
+
+/** What `factsFor` answers. */
+export type ManifestFacts = Pick<LanguagePluginManifest, (typeof MANIFEST_FACTS)[number]>;
+
+/** What `loadedFactsFor` answers. */
+export type LoadedFacts = ManifestFacts & Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]>;
+
+/** A fact as JSON holds it: a regular expression as its source and flags, a set as a sorted list. */
+export type Plain<T> = T extends RegExp
+  ? { source: string; flags: string }
+  : T extends ReadonlySet<infer V>
+    ? V[]
+    : T extends readonly (infer V)[]
+      ? Plain<V>[]
+      : T extends object
+        ? { [K in keyof T]: Plain<T[K]> }
+        : T;
+
+/** The facts of a run as plain data, for a reader outside this process. */
+export interface PluginFactsTable {
+  /** Per registered language, what its manifest states. */
+  manifests: Record<string, Plain<ManifestFacts>>;
+  /** Per language of the run, what only its loaded plugin has. */
+  loaded: Record<string, Plain<Omit<LoadedFacts, keyof ManifestFacts>>>;
+}
