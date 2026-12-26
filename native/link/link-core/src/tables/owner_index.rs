@@ -572,7 +572,7 @@ fn spell_cfg_variants(run: &Run, nodes: &mut [Node]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::symbol_index::testing::with_run;
+    use crate::tests::with_facts;
 
     const FACTS: [&str; 2] = [
         r#"{"java":{"has":{},"lexicalClassRanges":true,"overloadedMembers":true},"rust":{"has":{},"lexicalClassRanges":true},"scala":{"has":{},"twinClassesByOwner":true}}"#,
@@ -583,7 +583,7 @@ mod tests {
     #[track_caller]
     fn symbols(language: &str, file: &str, wanted: &[&str]) {
         let files = format!(r#"[{{"filePath":"club","language":"{language}",{file}}}]"#);
-        with_run(&files, FACTS, |run| {
+        with_facts(&files, FACTS, |run| {
             let nodes = owner_nodes(run, &run.files()[0], &MemberNames::of(run, &run.files()[0]));
             let text = |text: Text| run.texts.get(text);
             let found: Vec<String> = nodes.iter().map(|n| format!("{}@{} {}", text(n.name), n.line, text(n.symbol))).collect();
@@ -780,7 +780,7 @@ mod tests {
             {"filePath":"club","language":"java","classes":[
                 {"name":"Club","line":1,"endLine":9},{"name":"Kit","line":2,"endLine":3},{"name":"Bag","line":4,"endLine":5,"synthetic":true}]},
             {"filePath":"league","language":"java","classes":[{"name":"League","line":1,"endLine":9}]}]"#;
-        with_run(files, FACTS, |run| {
+        with_facts(files, FACTS, |run| {
             let index = |at: usize| owner_index(run, &run.files()[at], &MemberNames::of(run, &run.files()[at]));
             let classes = run.files()[0].classes.of(run.model());
             let spelled: Vec<&str> = classes.iter().map(|class| run.texts.get(index(0).class_symbol(class))).collect();

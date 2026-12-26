@@ -98,23 +98,14 @@ fn package_list<'p, 'm: 'p>(line: &mut Writer, packages: impl Iterator<Item = &'
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{with_tables, Given};
-    use crate::{build_class_at, files_by_class_name, shared_catalog_inputs, Tables};
+    use crate::tests::{with_run, Given};
 
     fn lines(name: &'static str) -> Vec<String> {
-        let mut found = Vec::new();
         let files = [
             ("kits/index.go", r#""classes":[{"name":"Kit","line":1},{"name":"Badge","line":4},{"name":"Kit","line":9}]"#),
             ("kits.go", r#""classes":[{"name":"Badge","line":2}]"#),
         ];
-        let fill = |run: &Run, tables: &mut Tables| {
-            tables.class_at = build_class_at(run, &tables.twins);
-            tables.class_files = files_by_class_name(shared_catalog_inputs(run, &tables.symbols).0);
-        };
-        with_tables(Given { files: &files, stated: "" }, fill, |cx| {
-            found = table_lines(cx, name).expect("a table").lines().map(String::from).collect();
-        });
-        found
+        with_run(Given { files: &files, ..Given::default() }, |cx| table_lines(cx, name).expect("a table").lines().map(String::from).collect())
     }
 
     #[test]
@@ -138,13 +129,9 @@ mod tests {
 
     #[test]
     fn what_is_no_table_has_no_lines() {
-        with_tables(
-            Given::default(),
-            |_, _| (),
-            |cx| {
-                assert_eq!(table_lines(cx, "packageRoots").as_deref(), Some(""));
-                assert_eq!(table_lines(cx, "loopOrder"), None);
-            },
-        );
+        with_run(Given::default(), |cx| {
+            assert_eq!(table_lines(cx, "packageRoots").as_deref(), Some(""));
+            assert_eq!(table_lines(cx, "loopOrder"), None);
+        });
     }
 }

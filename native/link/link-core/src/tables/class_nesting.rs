@@ -92,11 +92,11 @@ pub(crate) fn class_holders<'m>(model: &'m Model, file: &FileAnalysis) -> Vec<Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::symbol_index::testing::{with_run, NO_FACTS};
+    use crate::tests::{with_facts, NO_FACTS};
 
     /// The classes of a file of which the text gives the rows of `classes`.
     fn with_classes(classes: &str, ask: impl FnOnce(&Model, &[ClassInfo])) {
-        with_run(&format!(r#"[{{"filePath":"club.ts","language":"typescript","classes":[{classes}]}}]"#), NO_FACTS, |run| {
+        with_facts(&format!(r#"[{{"filePath":"club.ts","language":"typescript","classes":[{classes}]}}]"#), NO_FACTS, |run| {
             ask(run.model(), run.files()[0].classes.of(run.model()));
         });
     }
@@ -145,7 +145,7 @@ mod tests {
         let file = r#"[{"filePath":"club.ts","language":"typescript",
             "functions":[{"name":"season","line":1,"endLine":30},{"name":"match","line":2,"endLine":10},{"name":"replay","line":2,"endLine":10},{"name":"exact","line":4,"endLine":6}],
             "classes":[{"name":"Kit","line":4,"endLine":6},{"name":"Club","line":12,"endLine":20,"methods":[{"name":"play","line":13,"endLine":18}]},{"name":"Badge","line":14,"endLine":15},{"name":"Away","line":40,"endLine":41}]}]"#;
-        with_run(file, NO_FACTS, |run| {
+        with_facts(file, NO_FACTS, |run| {
             let holders = class_holders(run.model(), &run.files()[0]);
             let names: Vec<_> = holders.iter().map(|f| f.map(|f| run.text(f.name))).collect();
             assert_eq!(names, [Some("match"), Some("season"), Some("play"), None]);

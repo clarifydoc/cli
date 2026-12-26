@@ -780,42 +780,9 @@ fn overload_return(run: &Run, before: Option<&Rest>, returned: Option<Text>) -> 
 
 /// A run to ask in a test.
 #[cfg(test)]
-pub(crate) mod testing {
-    use super::{Rest, SymbolDef, SymbolIndex};
-    use link_api::{Hooks, Plugin, Run, RunFacts, Text};
-    use model::{FileAnalysis, FileId, Language, List, Model};
-
-    impl SymbolIndex {
-        /// The definition under its name, with nothing beside it.
-        pub(crate) fn declare(&mut self, file: FileId, key: Text, def: SymbolDef) {
-            self.definitions.own.set((file, key), self.made.len() as u32);
-            self.made.push((def, Rest::default()));
-        }
-    }
-
-    /// No language states anything.
-    pub(crate) const NO_FACTS: [&str; 2] = ["{}", "{}"];
-
-    /// `files` is the list of analyses, `facts` what the manifests of the languages state and what the loaded plugins add,
-    /// all as JSON that need not have every field.
-    pub(crate) fn with_run(files: &str, facts: [&str; 2], ask: impl FnOnce(&Run)) {
-        let mut model = Model::default();
-        let mut table = link_api::no_plugin_facts(&mut model);
-        table.manifests = model::read(&mut model, facts[0]).unwrap();
-        table.loaded = model::read(&mut model, facts[1]).unwrap();
-        let paths: Vec<&str> = files.split(r#""filePath":""#).skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
-        model.list_files(paths);
-        let files: List<FileAnalysis> = model::read(&mut model, files).unwrap();
-        let files = files.of(&model).to_vec();
-        let list: Vec<Plugin> = Language::ALL.iter().map(|language| Plugin { language: *language, hooks: &Hooks::NONE }).collect();
-        ask(&Run::new(RunFacts { model: &model, files: &files, sub_projects: &[], table: &table }, &list));
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::testing::with_run;
     use super::*;
+    use crate::tests::with_facts;
 
     const FACTS: [&str; 2] = [
         r#"{"typescript":{"has":{}},"java":{"has":{},"lexicalClassRanges":true},"kotlin":{"has":{"collectionElementOf":true}},"protobuf":{"has":{},"apiContract":true},"sql":{"has":{},"schemaFormat":true},"robot":{"has":{},"testCasesAreNoLinkTarget":true}}"#,
@@ -826,8 +793,7 @@ mod tests {
     #[track_caller]
     fn with_index<T>(language: &str, file: &str, ask: impl FnOnce(&Run, &SymbolIndex) -> T) -> T {
         let files = format!(r#"[{{"filePath":"club","language":"{language}",{file}}}]"#);
-        let mut answer = None;
-        with_run(&files, FACTS, |run| {
+        with_facts(&files, FACTS, |run| {
             let mut cut = CutAnswers::default();
             let language = run.files()[0].language as u32;
             for (written, element) in [("List<T>", Some("T")), ("T", None), ("Kit", None)] {
@@ -836,9 +802,8 @@ mod tests {
             for (written, function) in [("Kit", false), ("League.Handler", false), ("() -> Kit", true)] {
                 cut.function_type.insert((language, run.texts.keep(written)), function);
             }
-            answer = Some(ask(run, &build_symbol_index(run, &Twins::of_files(run), &cut).unwrap()));
-        });
-        answer.expect("asked")
+            ask(run, &build_symbol_index(run, &Twins::of_files(run), &cut).unwrap())
+        })
     }
 
     /// The entries of a table: the key, and the definition as `name@line` with the fields that say something.
@@ -1020,7 +985,7 @@ mod tests {
             {"filePath":"a","language":"swift","classes":[{"name":"League.Rule","methods":[{"name":"callAsFunction"}]},{"name":"Kit"}]},
             {"filePath":"b","language":"swift","functionTypeAliases":["Handler"],"classes":[{"name":"Offside","implements":["Ranked","League.Rule"]},{"name":"Late","extends":"Offside"}]},
             {"filePath":"c","language":"java","classes":[{"name":"Whistle","methods":[{"name":"callAsFunction"}]}]}]"#;
-        with_run(files, FACTS, |run| {
+        with_facts(files, FACTS, |run| {
             let names = callable_type_names(run, Language::Swift);
             let known = ["Rule", "Handler", "Offside", "Late", "Kit", "Whistle", "League.Rule"].map(|name| names.contains(name));
             assert_eq!(known, [true, true, true, true, false, false, false]);
@@ -1038,12 +1003,12 @@ mod tests {
     #[test]
     fn a_question_without_an_answer_stops() {
         let files = r#"[{"filePath":"club","language":"swift","classes":[{"name":"Club","methods":[{"name":"crest","property":true,"returnType":"Kit"}]}]}]"#;
-        with_run(files, FACTS, |run| {
+        with_facts(files, FACTS, |run| {
             let asked = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("calls.is_function_type", Language::Swift));
         });
         let files = r#"[{"filePath":"club","language":"kotlin","functions":[{"name":"first","returnType":"T","params":[{"name":"all","type":"List<T>"}]}]}]"#;
-        with_run(files, FACTS, |run| {
+        with_facts(files, FACTS, |run| {
             let asked = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("collection_element_of", Language::Kotlin));
         });
@@ -1069,7 +1034,7 @@ mod tests {
     #[test]
     fn a_type_is_one_name_by_its_letters() {
         let files = ["T", " $own ", "_a1", "9x", "", "Élan", "a b"].map(|written| format!(r#"{{"name":"f","returnType":"{written}"}}"#));
-        with_run(&format!(r#"[{{"filePath":"club","language":"go","functions":[{},{{"name":"f"}}]}}]"#, files.join(",")), FACTS, |run| {
+        with_facts(&format!(r#"[{{"filePath":"club","language":"go","functions":[{},{{"name":"f"}}]}}]"#, files.join(",")), FACTS, |run| {
             let functions = run.files()[0].functions.of(run.model());
             let named: Vec<_> = functions.iter().map(|function| named_return(run, function)).collect();
             assert_eq!(named, [Some("T"), Some("$own"), Some("_a1"), None, None, None, None, None]);

@@ -1,71 +1,119 @@
-//! A run of few small files, for the tests of the parts that only a whole [`Cx`] can be asked about.
+//! A run of few small files, for the tests, and the facts such a file holds. The JSON need not have every field: an absent
+//! list, text or option is an empty one.
 
-use crate::{Caches, Cx, Site, SymbolDef, Tables, Twins};
+use crate::tables::{CutAnswers, Rest};
+use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables};
 use link_api::{Hooks, Plugin, Run, RunFacts, Text};
 use link_shared::FilePathMap;
-use model::{CallInfo, FileAnalysis, FileId, Language, Model};
+use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Language, List, Model};
+use std::borrow::Borrow;
 
-/// What a run is made of, as the facts are written.
-#[derive(Default)]
-pub(crate) struct Given<'a> {
-    /// The files in their order, each with what stands in its functions, classes and imports.
-    pub files: &'a [(&'a str, &'a str)],
-    /// What the manifest of their language states beside the hooks it has.
-    pub stated: &'a str,
+/// What the manifests of the languages state and what the loaded plugins add, where no language states anything.
+pub(crate) const NO_FACTS: [&str; 2] = ["{}", "{}"];
+
+/// Asks about a run without its tables. `files` is the list of analyses and `facts` is as [`NO_FACTS`].
+pub(crate) fn with_facts<T>(files: &str, facts: [&str; 2], ask: impl FnOnce(&Run) -> T) -> T {
+    with_hooks(files, facts, &Hooks::NONE, ask)
 }
 
-/// Asks about the run. The tables hold what every declaration gives by itself: the functions, the methods and the classes
-/// under their names. What a rule adds to them is of who asks.
-pub(crate) fn with_run(given: Given, test: impl FnOnce(Cx)) {
-    with_tables(given, |_, _| (), test);
-}
-
-pub(crate) fn with_tables(given: Given, add: impl FnOnce(&Run, &mut Tables), test: impl FnOnce(Cx)) {
+fn with_hooks<T>(files: &str, facts: [&str; 2], hooks: &'static Hooks, ask: impl FnOnce(&Run) -> T) -> T {
     let mut model = Model::default();
     let mut table = link_api::no_plugin_facts(&mut model);
-    let stated = if given.stated.is_empty() { String::new() } else { format!(",{}", given.stated) };
-    table.manifests = model::read(&mut model, &format!(r#"{{"go":{{"has":{{}}{stated}}}}}"#)).unwrap();
-    model.list_files(given.files.iter().map(|(path, _)| *path));
-    let empty = [("functions", "[]"), ("classes", "[]"), ("imports", "[]"), ("exports", "[]")];
-    let files: Vec<FileAnalysis> = given
-        .files
-        .iter()
-        .map(|(path, holds)| {
-            let rest: String =
-                empty.iter().filter(|(field, _)| !holds.contains(&format!("\"{field}\":"))).map(|(field, none)| format!(",\"{field}\":{none}")).collect();
-            model::read(&mut model, &format!(r#"{{"filePath":"{path}","language":"go",{holds}{rest}}}"#)).unwrap()
-        })
-        .collect();
-    let run = Run::new(RunFacts { model: &model, files: &files, sub_projects: &[], table: &table }, &[Plugin { language: Language::Go, hooks: &Hooks::NONE }]);
-    let paths = FilePathMap::new(&run).unwrap();
-    let mut tables = declared(&run);
-    add(&run, &mut tables);
-    tables.declared_leaves = crate::declared_leaf_names(&run, &tables.symbols);
-    let caches = Caches::new(&run);
-    test(Cx { run: &run, paths: &paths, tables: &tables, caches: &caches });
+    table.manifests = model::read(&mut model, facts[0]).unwrap();
+    table.loaded = model::read(&mut model, facts[1]).unwrap();
+    model.list_files(files.split(r#""filePath":""#).skip(1).map(|rest| rest.split('"').next().unwrap()));
+    let files: List<FileAnalysis> = model::read(&mut model, files).unwrap();
+    let files = files.of(&model).to_vec();
+    let plugins: Vec<Plugin> = Language::ALL.iter().map(|language| Plugin { language: *language, hooks }).collect();
+    ask(&Run::new(RunFacts { model: &model, files: &files, sub_projects: &[], table: &table }, &plugins))
 }
 
-/// Every function, class and method under its own name.
-pub(crate) fn declared(run: &Run) -> Tables {
-    let model = run.model();
-    let mut tables = Tables { twins: Twins::of_files(run), ..Tables::default() };
-    for file in run.files() {
-        for function in file.functions.of(model) {
-            tables.symbols.declare(file.file_path, function.name.into(), definition(function.name.into(), function.line));
-        }
-        for (class, id) in file.classes.of(model).iter().zip(file.classes.ids()) {
-            tables.class_at.own.set((file.file_path, class.name.into()), id);
-            for method in class.methods.of(model) {
-                let name = run.texts.keep(&format!("{}.{}", run.text(class.name), run.text(method.name)));
-                tables.symbols.declare(file.file_path, name, definition(name, method.line));
-            }
-        }
+/// A run in one language.
+pub(crate) struct Given<'a> {
+    pub language: &'a str,
+    pub hooks: &'static Hooks,
+    /// What the manifest of the language states; `has` names the hooks.
+    pub stated: &'a str,
+    /// The files in their order, each with the fields it holds.
+    pub files: &'a [(&'a str, &'a str)],
+}
+
+impl Default for Given<'_> {
+    fn default() -> Self {
+        Given { language: "go", hooks: &Hooks::NONE, stated: "", files: &[] }
     }
-    tables
+}
+
+/// Asks about the run with the tables it makes.
+pub(crate) fn with_run<T>(given: Given, test: impl FnOnce(Cx) -> T) -> T {
+    with_tables(given, |_, _| (), test)
+}
+
+/// The same with rows that no file of the test gives.
+pub(crate) fn with_tables<T>(given: Given, add: impl FnOnce(&Run, &mut Tables), test: impl FnOnce(Cx) -> T) -> T {
+    let file = |(path, holds): &(&str, &str)| object(&[&format!(r#""filePath":"{path}","language":"{}""#, given.language), holds]);
+    let files: Vec<String> = given.files.iter().map(file).collect();
+    let of_language = |facts: &str| format!(r#"{{"{}":{facts}}}"#, given.language);
+    let facts = [of_language(&object(&[r#""has":{}"#, given.stated])), of_language("{}")];
+    with_hooks(&format!("[{}]", files.join(",")), [&facts[0], &facts[1]], given.hooks, |run| {
+        let paths = FilePathMap::new(run).unwrap();
+        let mut tables = Tables::build(run, &CutAnswers::default()).unwrap();
+        add(run, &mut tables);
+        let caches = Caches::new(run);
+        let cx = Cx { run, paths: &paths, tables: &tables, caches: &caches };
+        cx.no_family_holds_maps();
+        test(cx)
+    })
+}
+
+/// These groups of fields as one. A group can be empty.
+pub(crate) fn fields(groups: &[&str]) -> String {
+    groups.iter().copied().filter(|group| !group.is_empty()).collect::<Vec<_>>().join(",")
+}
+
+fn object(groups: &[&str]) -> String {
+    format!("{{{}}}", fields(groups))
+}
+
+/// The field of a list.
+pub(crate) fn list<S: Borrow<str>>(field: &str, rows: &[S]) -> String {
+    format!(r#""{field}":[{}]"#, rows.join(","))
+}
+
+/// A function or a method; `more` is the fields it has beside its name and its lines.
+pub(crate) fn function(name: &str, [line, end]: [u32; 2], more: &str) -> String {
+    object(&[&format!(r#""name":"{name}","line":{line},"endLine":{end}"#), more])
+}
+
+pub(crate) fn class(name: &str, [line, end]: [u32; 2], methods: &[String], more: &str) -> String {
+    object(&[&format!(r#""name":"{name}","line":{line},"endLine":{end}"#), &list("methods", methods), more])
+}
+
+/// A call inside the file, unless `more` says of which kind it is: of two fields of one name the last holds.
+pub(crate) fn call(name: &str, line: u32, more: &str) -> String {
+    object(&[&format!(r#""name":"{name}","line":{line},"kind":"internal""#), more])
+}
+
+/// The field of a function that holds this one call.
+pub(crate) fn calls(name: &str, line: u32, more: &str) -> String {
+    list("calls", &[call(name, line, more)])
+}
+
+/// What a question of the linker gives that ends on this line of the TypeScript.
+pub(crate) fn stop<T>(line: u32) -> Res<T> {
+    Err(Stop::Outside(("symbol-linker", line)))
 }
 
 pub(crate) fn definition(name: Text, line: u32) -> SymbolDef {
     SymbolDef { name, line, flags: 0 }
+}
+
+impl SymbolIndex {
+    /// The definition under its name, with nothing beside it.
+    pub(crate) fn declare(&mut self, file: FileId, key: Text, def: SymbolDef) {
+        self.definitions.own.set((file, key), self.made.len() as u32);
+        self.made.push((def, Rest::default()));
+    }
 }
 
 impl<'m> Cx<'_, 'm> {
@@ -81,7 +129,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn site(self, path: &str, caller: &str, line: u32) -> Site<'m> {
         let (file, model) = (self.file_of(path), self.run.model());
         let analysis = self.run.analysis(file);
-        let of = |functions: model::List<model::FunctionInfo>| functions.of(model).iter().flat_map(|function| function.calls.of(model));
+        let of = |functions: List<FunctionInfo>| functions.of(model).iter().flat_map(|function| function.calls.of(model));
         let calls = of(analysis.functions).chain(analysis.classes.of(model).iter().flat_map(|class| of(class.methods)));
         let on_line: Vec<&CallInfo> = calls.filter(|call| call.line == line).collect();
         let [call] = on_line[..] else { panic!("one call on line {line}, not {}", on_line.len()) };

@@ -160,25 +160,23 @@ fn texts(run: &Run, line: &mut Writer, names: impl Iterator<Item = Text>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::testing::{with_run, NO_FACTS};
+    use crate::tests::{with_facts, NO_FACTS};
     use crate::{build_symbol_index, CutAnswers, Twins};
 
     const FILES: &str = concat!(
-        r#"[{"filePath":"clubs/Club.java","language":"java","functions":[],"imports":[],"exports":[],"classes":["#,
+        r#"[{"filePath":"clubs/Club.java","language":"java","classes":["#,
         r#"{"name":"Club","line":1,"endLine":30,"methods":[{"name":"sign","line":3,"endLine":4,"returnType":"Player","params":[{"name":"player"}]},"#,
         r#"{"name":"sign","line":5,"endLine":6}]},"#,
         r#"{"name":"Kit","owner":"Club","line":10,"endLine":20,"methods":[{"name":"sign","line":11,"endLine":12}]},"#,
         r#"{"name":"Board","line":40,"endLine":50,"methods":[{"name":"sign","line":41,"endLine":42}]}]},"#,
-        r#"{"filePath":"clubs/pitch.go","language":"go","functions":[{"name":"mow","line":1,"endLine":2}],"imports":[],"exports":[],"classes":[]}]"#
+        r#"{"filePath":"clubs/pitch.go","language":"go","functions":[{"name":"mow","line":1,"endLine":2}]}]"#
     );
 
     fn lines(tell: impl FnOnce(&Run, &SymbolIndex) -> String) -> Vec<String> {
-        let mut found = Vec::new();
-        with_run(FILES, NO_FACTS, |run| {
+        with_facts(FILES, NO_FACTS, |run| {
             let symbols = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).expect("no type is asked about");
-            found = tell(run, &symbols).lines().map(String::from).collect();
-        });
-        found
+            tell(run, &symbols).lines().map(String::from).collect()
+        })
     }
 
     #[test]

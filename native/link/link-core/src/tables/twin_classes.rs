@@ -318,7 +318,7 @@ pub(crate) struct TwinAsked<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::symbol_index::testing::with_run;
+    use crate::tests::with_facts;
     use crate::Stop;
 
     const FACTS: [&str; 2] = [
@@ -329,7 +329,7 @@ mod tests {
     /// Asks about the one file of a language with these functions and classes.
     fn with_twins(language: &str, functions: &str, classes: &str, ask: impl FnOnce(&Run, &Twins)) {
         let file = format!(r#"[{{"filePath":"club","language":"{language}","functions":[{functions}],"classes":[{classes}]}}]"#);
-        with_run(&file, FACTS, |run| ask(run, &Twins::of(run, run.files()[0].file_path)));
+        with_facts(&file, FACTS, |run| ask(run, &Twins::of(run, run.files()[0].file_path)));
     }
 
     #[test]
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn an_owner_tells_twins_apart_where_a_language_says_so() {
-        with_run("[]", FACTS, |run| {
+        with_facts("[]", FACTS, |run| {
             let known = [Language::Scala, Language::Python, Language::Csharp, Language::Go].map(|language| twins_known_by_owner(run, language));
             assert_eq!(known, [true, true, false, false]);
         });
@@ -490,7 +490,7 @@ mod tests {
         let files = format!(
             r#"[{{"filePath":"club.ts","language":"typescript"}},{{"filePath":"league.ts","language":"typescript","functions":[{HOLDING}],"classes":[{HELD}]}},{{"filePath":"League.scala","language":"scala","classes":[{HELD}]}}]"#
         );
-        with_run(&files, FACTS, |run| {
+        with_facts(&files, FACTS, |run| {
             let club = run.texts.keep("Club");
             let from = TwinAsked { imports: &[], line: Some(5), written: &[club], name: club };
             let [here, league, scala] = [0, 1, 2].map(|file| Twins::of(run, run.files()[file].file_path));

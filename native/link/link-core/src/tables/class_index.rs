@@ -78,7 +78,7 @@ pub fn files_by_class_name(type_decls: impl Iterator<Item = (FileId, Text)>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::symbol_index::testing::{with_run, NO_FACTS};
+    use crate::tests::{with_facts, NO_FACTS};
     use crate::SymbolDef;
 
     fn classes(names: &[&str]) -> String {
@@ -99,7 +99,7 @@ mod tests {
         let own = file("notes", "go", &["Draft"]).replace(r#""language""#, r#""localDefinitions":true,"language""#);
         let files =
             [file("form", "dfm", &["Form"]), own, file("api", "graphql", &["Reply"]), file("table", "prisma", &["Row"]), file("club", "go", &["Club", "Kit"])];
-        with_run(&format!("[{}]", files.join(",")), facts, |run| {
+        with_facts(&format!("[{}]", files.join(",")), facts, |run| {
             let mut symbols = SymbolIndex::default();
             for (place, name) in [(0, "Form"), (1, "Draft"), (3, "Row"), (4, "Club"), (4, "Kit")] {
                 let name = run.texts.keep(name);
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn a_name_means_the_last_class_and_a_twin_has_its_own_key() {
         let files = format!("[{},{}]", file("club", "go", &["Club", "Kit", "Club"]), file("cup", "go", &["Kit"]));
-        with_run(&files, NO_FACTS, |run| {
+        with_facts(&files, NO_FACTS, |run| {
             let table = build_class_at(run, &Twins::of_files(run));
             let place = |file: usize, key: &str| {
                 let found = table.get(run.files()[file].file_path, run.texts.keep(key))?;
@@ -134,7 +134,7 @@ mod tests {
     fn a_class_of_a_function_gives_way_to_one_at_the_top() {
         let rows = r#"{"name":"Club","line":20,"endLine":30},{"name":"Club","line":2,"endLine":8}"#;
         let files = format!(r#"[{{"filePath":"club","language":"go","functions":[{{"name":"open","line":1,"endLine":9}}],"classes":[{rows}]}}]"#);
-        with_run(&files, NO_FACTS, |run| {
+        with_facts(&files, NO_FACTS, |run| {
             let table = build_class_at(run, &Twins::of_files(run));
             let line = |key: &str| table.get(run.files()[0].file_path, run.texts.keep(key)).map(|class| class.of(run.model()).line);
             assert_eq!([line("Club"), line("Club@L2")], [Some(20), Some(2)]);
@@ -145,7 +145,7 @@ mod tests {
     fn a_name_has_its_first_files_each_once() {
         let mut files = vec![file("a", "go", &["Kit", "Club", "Kit"])];
         files.extend((0..40).map(|n| file(&format!("f{n}"), "go", &["Club"])));
-        with_run(&format!("[{}]", files.join(",")), NO_FACTS, |run| {
+        with_facts(&format!("[{}]", files.join(",")), NO_FACTS, |run| {
             let table = files_by_class_name(shared_catalog_inputs(run, &SymbolIndex::default()).0);
             let paths = |name: &str| table.of(run.texts.keep(name)).iter().map(|file| run.path(*file)).collect::<Vec<_>>();
             assert_eq!(paths("Kit"), ["a"]);

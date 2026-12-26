@@ -1,43 +1,21 @@
 use super::*;
-use crate::tables::{Held, Rest};
-use crate::tests::{definition, with_run, with_tables, Given};
+use crate::tests::{calls, class, definition, function, list, stop, with_run, with_tables, Given};
 use crate::Stop;
 use js_regex::js_regex;
 
 const NO_RULE: &str = "";
 const FILE: &str = "club.go";
 
-/// A function with its span and whatever else it states.
-fn function(name: &str, [line, end]: [u32; 2], more: &str) -> String {
-    let given = |field: &str, none: &str| if more.contains(&format!("\"{field}\":")) { String::new() } else { format!(r#","{field}":{none}"#) };
-    let comma = if more.is_empty() { "" } else { "," };
-    format!(r#"{{"name":"{name}","line":{line},"endLine":{end}{}{}{comma}{more}}}"#, given("params", "[]"), given("calls", "[]"))
-}
-
-fn class(name: &str, [line, end]: [u32; 2], methods: &[String], more: &str) -> String {
-    let given = |field: &str, none: &str| if more.contains(&format!("\"{field}\":")) { String::new() } else { format!(r#","{field}":{none}"#) };
-    let (comma, methods) = (if more.is_empty() { "" } else { "," }, methods.join(","));
-    format!(r#"{{"name":"{name}","line":{line},"endLine":{end},"methods":[{methods}]{}{}{comma}{more}}}"#, given("extends", "null"), given("implements", "[]"))
-}
-
-fn call(name: &str, line: u32) -> String {
-    format!(r#""calls":[{{"name":"{name}","target":null,"line":{line},"kind":"internal"}}]"#)
-}
-
 fn holding(functions: &[String], classes: &[String]) -> String {
-    format!(r#""functions":[{}],"classes":[{}]"#, functions.join(","), classes.join(","))
+    [list("functions", functions), list("classes", classes)].join(",")
 }
 
-fn with_stated(stated: &str, functions: &[String], classes: &[String], test: impl FnOnce(Cx, FileId)) {
-    with_run(Given { files: &[(FILE, &holding(functions, classes))], stated }, |cx| test(cx, cx.file_of(FILE)));
+fn with_stated<T>(stated: &str, functions: &[String], classes: &[String], test: impl FnOnce(Cx, FileId) -> T) -> T {
+    with_run(Given { files: &[(FILE, &holding(functions, classes))], stated, ..Given::default() }, |cx| test(cx, cx.file_of(FILE)))
 }
 
-fn with_file(functions: &[String], classes: &[String], test: impl FnOnce(Cx, FileId)) {
-    with_stated(NO_RULE, functions, classes, test);
-}
-
-fn stop<T>(line: u32) -> Res<T> {
-    Err(Stop::Outside(("symbol-linker", line)))
+fn with_file<T>(functions: &[String], classes: &[String], test: impl FnOnce(Cx, FileId) -> T) -> T {
+    with_stated(NO_RULE, functions, classes, test)
 }
 
 /// The line of the definition of a name.
@@ -47,23 +25,17 @@ fn line_of(def: Res<Option<&SymbolDef>>) -> Res<Option<u32>> {
 
 /// The class the caller of the one call on line 5 stands in.
 fn caller_of(functions: &[String], classes: &[String], caller: &str) -> Res<Option<String>> {
-    let mut found = Ok(None);
-    with_file(functions, classes, |cx, _| {
-        found = cx.caller_class(cx.site(FILE, caller, 5)).map(|class| class.map(|class| cx.run.texts.get(class).to_string()));
-    });
-    found
+    with_file(functions, classes, |cx, _| Ok(cx.caller_class(cx.site(FILE, caller, 5))?.map(|class| cx.run.texts.get(class).to_string())))
 }
 
 #[test]
 fn a_file_defines_a_name_as_it_is_written() {
     let functions = [function("play", [3, 4], "")];
     let miss = |stated: &str| {
-        let mut found = None;
         with_stated(stated, &functions, &[], |cx, file| {
             assert_eq!(line_of(cx.symbol_in(file, cx.name("play"))), Ok(Some(3)));
-            found = Some(line_of(cx.symbol_in(file, cx.name("Play"))));
-        });
-        found.unwrap()
+            line_of(cx.symbol_in(file, cx.name("Play")))
+        })
     };
     assert_eq!(miss(NO_RULE), Ok(None));
     assert_eq!(miss(r#""caseInsensitiveCallables":true"#), stop(27343));
@@ -72,14 +44,11 @@ fn a_file_defines_a_name_as_it_is_written() {
 
 #[test]
 fn a_name_by_the_key_of_a_twin_stops_where_it_is_defined() {
-    let twin = |run: &Run, tables: &mut crate::Tables| {
-        let (file, key) = (run.file(FILE).unwrap(), run.texts.keep("Table@L12.row"));
-        tables.symbols.add(&run.texts, Held::Twin, file, key, (definition(run.texts.keep("Table.row"), 13), Rest::default()));
-    };
-    with_tables(Given { files: &[(FILE, &holding(&[], &[]))], stated: NO_RULE }, twin, |cx| {
-        let of = |name: &str| line_of(cx.symbol_in(cx.file_of(FILE), cx.name(name)));
+    let table = |line: u32| class("Table", [line, line + 1], &[function("row", [line + 1, line + 1], "")], "");
+    with_file(&[], &[table(2), table(12)], |cx, file| {
+        let of = |name: &str| line_of(cx.symbol_in(file, cx.name(name)));
         assert_eq!(of("Table@L12.row"), stop(27341));
-        assert_eq!([of("Table@L14.row"), of("Table.row")], [Ok(None), Ok(None)]);
+        assert_eq!([of("Table@L14.row"), of("Table.row")], [Ok(None), Ok(Some(13))]);
     });
 }
 
@@ -108,11 +77,7 @@ fn a_function_inside_another_is_no_member() {
 
 #[test]
 fn a_factory_hands_back_the_one_function_it_holds() {
-    let asked = |functions: &[String]| {
-        let mut found = Ok(());
-        with_file(functions, &[], |cx, file| found = cx.factory_member_def(file, cx.name("useMatch"), cx.name("kickoff")));
-        found
-    };
+    let asked = |functions: &[String]| with_file(functions, &[], |cx, file| cx.factory_member_def(file, cx.name("useMatch"), cx.name("kickoff")));
     let factory = |more: &str| function("useMatch", [1, 9], more);
     let inner = |name: &str, line: u32| function(name, [line, line], "");
     assert_eq!(asked(&[factory(""), inner("kickoff", 2)]), stop(27287));
@@ -138,7 +103,7 @@ fn a_hit_has_the_definition_of_its_line() {
 
 #[test]
 fn a_caller_stands_in_the_class_its_name_says() {
-    let play = || function("play", [4, 6], &call("run", 5));
+    let play = || function("play", [4, 6], &calls("run", 5, ""));
     let classes = [class("Club", [2, 9], &[play()], ""), class("Garage", [20, 30], &[], "")];
     let of = |caller: &str| caller_of(&[], &classes, caller);
     let club = || Ok(Some("Club".to_string()));
@@ -152,7 +117,7 @@ fn a_caller_stands_in_the_class_its_name_says() {
 
 #[test]
 fn a_caller_stands_in_the_innermost_class_around_the_call() {
-    let run = [function("run", [4, 6], &call("play", 5))];
+    let run = [function("run", [4, 6], &calls("play", 5, ""))];
     let of = |classes: &[String]| caller_of(&run, classes, "run");
     assert_eq!(of(&[]), Ok(Some(String::new())), "in none");
     assert_eq!(of(&[class("Club", [1, 9], &[], ""), class("Kit", [3, 7], &[], "")]), Ok(Some("Kit".to_string())));
@@ -161,7 +126,7 @@ fn a_caller_stands_in_the_innermost_class_around_the_call() {
 
 #[test]
 fn a_function_that_extends_a_type_stops() {
-    let param = |more: &str| format!(r#""params":[{{"name":"club","type":"Club"{more}}}],{}"#, call("play", 5));
+    let param = |more: &str| format!(r#""params":[{{"name":"club","type":"Club"{more}}}],{}"#, calls("play", 5, ""));
     let of = |span: [u32; 2], more: &str| caller_of(&[function("extra", span, &param(more))], &[], "extra");
     assert_eq!(of([4, 6], r#","isReceiver":true"#), stop(8928));
     assert_eq!(of([4, 6], ""), Ok(Some(String::new())));
@@ -199,11 +164,7 @@ fn functions_and_classes_can_be_called() {
 
 #[test]
 fn names_are_the_same_as_their_language_reads_them() {
-    let same = |stated: &str, a: &str, b: &str| {
-        let mut found = false;
-        with_stated(stated, &[], &[], |cx, _| found = cx.same_name(Language::Go, cx.name(a), cx.name(b)));
-        found
-    };
+    let same = |stated: &str, a: &str, b: &str| with_stated(stated, &[], &[], |cx, _| cx.same_name(Language::Go, cx.name(a), cx.name(b)));
     let ignores = r#""caseInsensitiveNames":true"#;
     assert_eq!([same(NO_RULE, "Play", "Play"), same(NO_RULE, "Play", "play")], [true, false]);
     assert_eq!([same(ignores, "Play", "pLAY"), same(ignores, "Play", "Plays"), same(ignores, "ΟΔΟΣ", "οδος")], [true, false, true]);
@@ -223,7 +184,7 @@ fn a_nested_class_is_out_of_reach_where_it_is_a_member() {
     ];
     let other = [class("Badge", [1, 2], &[], ""), class("Match", [3, 4], &[], "")];
     let files: [(&str, &str); 2] = [(FILE, &holding(&[], &classes)), ("match.go", &holding(&[], &other))];
-    with_run(Given { files: &files, stated: MEMBERS }, |cx| {
+    with_run(Given { files: &files, stated: MEMBERS, ..Given::default() }, |cx| {
         let of = |path: &str, name: &str| cx.only_nested_in(cx.file_of(path), cx.name(name));
         assert_eq!([of(FILE, "Badge"), of(FILE, "Kit"), of(FILE, "Club"), of(FILE, "Car")], [Ok(true), Ok(false), Ok(false), Ok(false)]);
         assert_eq!([of("match.go", "Badge"), of("match.go", "Kit")], [Ok(false), Ok(false)], "another file nests it");
@@ -232,23 +193,21 @@ fn a_nested_class_is_out_of_reach_where_it_is_a_member() {
         let named = |name: &str| nesting.named.of(cx.name(name)).collect::<Vec<_>>();
         assert_eq!([named("Badge"), named("Kit")], [vec![3, 2], vec![4, 0]], "by line, not as the list has them");
     });
-    with_run(Given { files: &files, stated: NO_RULE }, |cx| assert_eq!(cx.only_nested_in(cx.file_of(FILE), cx.name("Badge")), Ok(false)));
+    with_run(Given { files: &files, ..Given::default() }, |cx| assert_eq!(cx.only_nested_in(cx.file_of(FILE), cx.name("Badge")), Ok(false)));
 }
 
 /// Two classes `Kit`, one of them in a function around the call on line 5.
-fn with_twins(stated: &str, test: impl FnOnce(Cx)) {
-    let functions = [function("wash", [1, 9], &call("Kit", 5)), function("dry", [20, 29], &call("Kit", 25))];
+fn with_twins<T>(stated: &str, test: impl FnOnce(Cx) -> T) -> T {
+    let functions = [function("wash", [1, 9], &calls("Kit", 5, "")), function("dry", [20, 29], &calls("Kit", 25, ""))];
     let kit = |line: u32| class("Kit", [line, line + 1], &[function("fold", [line, line], "")], "");
     let once = holding(&[], &[class("Kit", [1, 2], &[], "")]);
-    with_run(Given { files: &[(FILE, &holding(&functions, &[kit(2), kit(12)])), ("kit.go", &once)], stated }, test);
+    with_run(Given { files: &[(FILE, &holding(&functions, &[kit(2), kit(12)])), ("kit.go", &once)], stated, ..Given::default() }, test)
 }
 
 #[test]
 fn a_call_of_a_class_that_is_declared_twice_stops() {
     let of = |stated: &str, line: u32, written: &str, path: &str| {
-        let mut found = Ok(());
-        with_twins(stated, |cx| found = cx.lexical_twin_key(cx.site(FILE, "wash", line), cx.name(written), cx.file_of(path), cx.name("Kit")));
-        found
+        with_twins(stated, |cx| cx.lexical_twin_key(cx.site(FILE, "wash", line), cx.name(written), cx.file_of(path), cx.name("Kit")))
     };
     assert_eq!(of(NO_RULE, 5, "Kit", FILE), stop(8344));
     assert_eq!([of(NO_RULE, 25, "Kit", FILE), of(NO_RULE, 5, "Club.Kit", FILE), of(NO_RULE, 5, "Kit", "kit.go")], [Ok(()), Ok(()), Ok(())]);
@@ -280,18 +239,12 @@ fn the_keys_of_twins_go_as_the_pattern_takes_them() {
 
 /// Asks the class `Club` for its method `play`, on line 3.
 fn played(stated: &str, more: &str, name: &str, side: MemberSide, class_level: bool) -> Res<Option<u32>> {
-    let mut found = Ok(None);
-    let club = |line: u32| class("Club", [line, line + 8], &[function("play", [line + 2, line + 3], "")], more);
-    with_stated(stated, &[], &[club(1)], |cx, file| {
+    with_stated(stated, &[], &[class("Club", [1, 9], &[function("play", [3, 4], "")], more)], |cx, file| {
         let (class, method) = name.rsplit_once('.').unwrap();
-        found = cx.find_method_in_class(cx.name(class), file, cx.name(method), file, side, class_level).map(|hit| {
-            hit.map(|hit| {
-                assert_eq!((hit.file, cx.run.texts.get(hit.symbol)), (file, name));
-                hit.line
-            })
-        });
-    });
-    found
+        let hit = cx.find_method_in_class(cx.name(class), file, cx.name(method), file, side, class_level)?;
+        assert!(hit.is_none_or(|hit| (hit.file, cx.run.texts.get(hit.symbol)) == (file, name)));
+        Ok(hit.map(|hit| hit.line))
+    })
 }
 
 #[test]
@@ -323,7 +276,7 @@ fn a_property_that_holds_no_function_stops() {
         let name = run.texts.keep("Club.name");
         tables.symbols.declare(run.file(FILE).unwrap(), name, SymbolDef { name, line: 2, flags: SymbolDef::UNCALLABLE });
     };
-    with_tables(Given { files: &[(FILE, &holding(&[], &[class("Club", [1, 9], &[], "")]))], stated: NO_RULE }, property, |cx| {
+    with_tables(Given { files: &[(FILE, &holding(&[], &[class("Club", [1, 9], &[], "")]))], ..Given::default() }, property, |cx| {
         let file = cx.file_of(FILE);
         assert_eq!(cx.find_method_in_class(cx.name("Club"), file, cx.name("name"), file, MemberSide::Instance, false), stop(26785));
     });
@@ -331,11 +284,7 @@ fn a_property_that_holds_no_function_stops() {
 
 #[test]
 fn a_class_with_a_base_stops() {
-    let of = |more: &str, name: &str| {
-        let mut found = Ok(true);
-        with_file(&[], &[class("Club", [1, 9], &[], more)], |cx, file| found = cx.unseen_ancestor(cx.name(name), file));
-        found
-    };
+    let of = |more: &str, name: &str| with_file(&[], &[class("Club", [1, 9], &[], more)], |cx, file| cx.unseen_ancestor(cx.name(name), file));
     assert_eq!([of("", "Club"), of("", "Match"), of(r#""extends":"league.Team<Kit>""#, "Club")], [Ok(false), stop(15752), stop(15757)]);
     assert_eq!(of(r#""extends":"<Kit>""#, "Club"), Ok(false), "a base without a name");
     let mixed = |more: &str| of(&format!(r#""mixins":[{{"name":"Timed",{more}}}]"#), "Club");

@@ -45,11 +45,11 @@ impl<V> TwinKeyed<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::symbol_index::testing::{with_run, NO_FACTS};
+    use crate::tests::{with_facts, NO_FACTS};
 
     #[test]
     fn a_key_is_asked_before_a_twin_and_a_twin_before_a_path() {
-        with_run(r#"[{"filePath":"club.ts","language":"go"},{"filePath":"cup.ts","language":"go"}]"#, NO_FACTS, |run| {
+        with_facts(r#"[{"filePath":"club.ts","language":"go"},{"filePath":"cup.ts","language":"go"}]"#, NO_FACTS, |run| {
             let (club, cup) = (run.files()[0].file_path, run.files()[1].file_path);
             let [kit, badge, crest] = ["Kit", "Badge", "Crest"].map(|name| run.texts.keep(name));
             let mut map = TwinKeyed::default();

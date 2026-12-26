@@ -1,1 +1,0 @@
-{"filePath": "club.go", "language": "go", "functions": [{"name": "train", "line": 3, "endLine": 4, "params": [], "calls": []}, {"name": "play", "line": 6, "endLine": 7, "params": [], "calls": []}, {"name": "train", "line": 9, "endLine": 10, "params": [], "calls": []}], "classes": [], "imports": [], "exports": []}
