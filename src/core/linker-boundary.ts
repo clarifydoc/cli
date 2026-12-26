@@ -12,6 +12,8 @@ export interface LinkerInput {
   subProjects?: readonly SubProject[];
   /** What else the output shall hold: nothing is worked out that nobody reads. */
   wants?: { attributeWrites?: boolean; libraryTypes?: boolean };
+  /** The folders a manifest makes test code (`ProjectAnalysis.testDirectories`); where absent those now declared stand (`setProjectTestDirectories`). */
+  testDirectories?: readonly string[];
   /** What tells an import of another package (`outsidePackageImports`); where absent no import is taken for one. */
   packages?: PackageNames;
   /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order. */

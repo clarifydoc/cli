@@ -57,7 +57,7 @@ import { nearerTypeOf } from "../extractors/shared/call-graph.js";
 import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
-import { inFixtureFolder, isTestFile, isTestSupport } from "./test-file-detector.js";
+import { inFixtureFolder, isTestFile, isTestSupport, withProjectTestDirectories } from "./test-file-detector.js";
 import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, FunctionTypeQuestion, HeldTarget, InvokeVerdict, SeedFact, ValueFlowHost } from "./value-flow.js";
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
@@ -307,7 +307,7 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
  * `classesAtOwnerPath`. `nestedTypePaths`/`lexicalConstants` name the class by its path in the class id and
  * `typePaths`.
  */
-export function linkProject(
+function linkFiles(
   { analyses: input, subProjects = [], wants = {}, packages, loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
 ): LinkerOutput {
@@ -1170,6 +1170,11 @@ export function linkProject(
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
   return { links: deduped, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}), ...(libraryTypes ? { libraryTypes } : {}) };
+}
+
+/** One run of the linker (`linkFiles`): data in, data out, and the one live answer in `answers`. */
+export function linkProject(input: LinkerInput, answers?: LinkerAnswers): LinkerOutput {
+  return withProjectTestDirectories(input.testDirectories, () => linkFiles(input, answers));
 }
 
 /** The links of one `linkProject` run, its patches written into `input`. */

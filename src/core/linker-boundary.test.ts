@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { analyzeEach, scanFiles } from "./scan-testkit.js";
-import { buildSymbolLinks } from "./symbol-linker.js";
+import { buildSymbolLinks, linkProject } from "./symbol-linker.js";
 import { getProjectTestDirectories, setProjectTestDirectories } from "./test-file-detector.js";
 import type { SymbolLink } from "../types/analysis.js";
 
@@ -103,11 +103,19 @@ describe("what the project declares", () => {
         "pitchside/QuietNotifier.cs": "using League;\nnamespace Pitchside;\npublic class QuietNotifier : INotifier { public void Send(string text) { } }\n",
         "pitchside/Startup.cs": "using League;\nnamespace Pitchside;\npublic class Startup { public void Configure(IServiceCollection services) { services.AddScoped<INotifier, QuietNotifier>(); } }\n",
       }, { language: "csharp" });
-      const sent = (): string[] => drawn(buildSymbolLinks(analyses)).filter((l) => l.startsWith("League/MatchService.cs"));
+      const toInterface = ["League/MatchService.cs MatchService.Play _notifier.Send -> League/INotifier.cs INotifier.Send"];
+      const toMail = ["League/MatchService.cs MatchService.Play _notifier.Send -> League/MailNotifier.cs MailNotifier.Send"];
+      const sent = (testDirectories?: string[]): string[] => drawn(linkProject({ analyses, testDirectories }).links).filter((l) => l.startsWith("League/MatchService.cs"));
+      // The folders the input names, whatever is declared, and what is declared stays so.
       setProjectTestDirectories([]);
-      expect(sent()).toEqual(["League/MatchService.cs MatchService.Play _notifier.Send -> League/INotifier.cs INotifier.Send"]);
+      expect(sent(["pitchside"])).toEqual(toMail);
+      expect(getProjectTestDirectories()).toEqual([]);
+      expect(sent()).toEqual(toInterface);
       setProjectTestDirectories(["pitchside"]);
-      expect(sent()).toEqual(["League/MatchService.cs MatchService.Play _notifier.Send -> League/MailNotifier.cs MailNotifier.Send"]);
+      expect(sent([])).toEqual(toInterface);
+      expect(getProjectTestDirectories()).toEqual(["pitchside"]);
+      // An input that names none leaves the declared ones in force.
+      expect(sent()).toEqual(toMail);
     });
   });
 });
