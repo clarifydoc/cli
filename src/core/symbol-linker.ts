@@ -11361,7 +11361,7 @@ function uniqueImpls(impls: InterfaceImplInfo["impls"]): InterfaceImplInfo["impl
 }
 
 /** Interface definitions grouped by name. */
-export function interfacesNamed(map: Map<string, InterfaceImplInfo>): Map<string, InterfaceImplInfo[]> {
+function interfacesNamed(map: Map<string, InterfaceImplInfo>): Map<string, InterfaceImplInfo[]> {
   const byName = new Map<string, InterfaceImplInfo[]>();
   for (const entry of map.values()) {
     let list = byName.get(entry.interfaceName);
