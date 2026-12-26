@@ -29,30 +29,31 @@ export interface Match {
   rest: Exclude<Side, "home">;
   same: Match["side"];
   captain: Omit<Player, "age"> & { since: number };
+  loan?: Partial<Pick<Player, "age">>;
 }
 interface Player { name: string; age: number }
 export interface Broken { score: Side extends string ? 1 : 2 }
 `,
 );
 const readMatch = () => model.readTypes([{ name: "match", file: "match.ts", type: "Match" }], { root });
-const literals = (...values: unknown[]) => ({ kind: "union", members: values.map((value) => ({ kind: "literal", value })) });
+const literals = (name: string, ...values: unknown[]) => ({ kind: "union", name, members: values.map((value) => ({ kind: "literal", value })) });
 
 describe("readTypes", () => {
   it("keeps literals, null, optional marks and tuple places apart", async () => {
     const { types, table, unread } = await readMatch();
     expect([...unread]).toEqual([]);
     const { fields } = table[types["match"]!["name"] as string] as unknown as { fields: Record<string, { type: Type; optional: boolean }> };
-    expect(table["match.ts#Side"]).toEqual(literals("home", "away"));
-    expect(fields["kickOff"]!.type).toEqual({ kind: "union", members: [{ kind: "string" }, { kind: "null" }] });
-    expect(fields["result"]!.type).toEqual({ kind: "union", members: [{ kind: "template", text: "won:${string}" }, { kind: "literal", value: "draw" }] });
-    expect(fields["half"]).toEqual({ type: literals(1, 2, -1), optional: true });
-    expect(fields["extra"]).toEqual({ type: literals(true, "golden"), optional: false });
-    expect((fields["card"]!.type["items"] as Array<{ optional: boolean; rest: boolean }>).map(({ optional, rest }) => ({ optional, rest }))).toEqual([
-      { optional: false, rest: false },
-      { optional: true, rest: false },
-      { optional: false, rest: true },
+    expect(table["match.ts#Side"]).toEqual(literals("Side", "home", "away"));
+    expect(fields["kickOff"]!.type).toEqual({ kind: "union", name: "Match.kickOff", members: [{ kind: "string" }, { kind: "null" }] });
+    expect(fields["result"]!.type).toEqual({ kind: "union", name: "Match.result", members: [{ kind: "template", text: "won:${string}" }, { kind: "literal", value: "draw" }] });
+    expect(fields["half"]).toEqual({ type: literals("Match.half", 1, 2, -1), optional: true, of: "Match.half" });
+    expect(fields["extra"]).toEqual({ type: literals("Match.extra", true, "golden"), optional: false, of: "Match.extra" });
+    expect((fields["card"]!.type["items"] as Array<Record<string, unknown>>).map(({ label, optional, rest }) => ({ label, optional, rest }))).toEqual([
+      { label: "player", optional: false, rest: false },
+      { label: "minute", optional: true, rest: false },
+      { label: "reasons", optional: false, rest: true },
     ]);
-    expect(fields["only"]!.type).toEqual(literals("home", "none"));
+    expect(fields["only"]!.type).toEqual(literals("Match.only", "home", "none"));
     expect(fields["rest"]!.type).toEqual({ kind: "literal", value: "away" });
   });
 
@@ -65,12 +66,22 @@ describe("readTypes", () => {
       ["Match.goal", "match.ts:8:44"],
     ]);
     expect(fields["captain"]!.type["name"]).toBe("Match.captain");
-    expect(Object.keys(fields["captain"]!.type["fields"] as object)).toEqual(["name", "since"]);
+  });
+
+  it("says where each field of a type made from another is declared", async () => {
+    const { types, table } = await readMatch();
+    const { fields } = table[types["match"]!["name"] as string] as unknown as { fields: Record<string, { type: Type }> };
+    const declared = (field: string) => Object.entries(fields[field]!.type["fields"] as Record<string, { of: string }>).map(([name, { of }]) => [name, of]);
+    expect(declared("captain")).toEqual([
+      ["name", "Player.name"],
+      ["since", "Match.captain.since"],
+    ]);
+    expect(declared("loan")).toEqual([["age", "Player.age"]]);
   });
 
   it("names a construct it cannot read", async () => {
     const { unread } = await model.readTypes([{ name: "broken", file: "match.ts", type: "Broken" }], { root });
-    expect([...unread]).toEqual([["match.ts:17", "a conditional type"]]);
+    expect([...unread]).toEqual([["match.ts:18", "a conditional type"]]);
   });
 });
 

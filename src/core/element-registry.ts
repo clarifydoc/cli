@@ -148,7 +148,7 @@ export interface NormSymbolLink {
    * `SymbolLink.viaUsage`: each binding site as [file element index, line], followed by the `through` sites of a
    * drilled handler as more [file, line] pairs, nearest first.
    */
-  viaUsage?: Array<[number, number, ...number[]]>;
+  viaUsage?: Array<[file: number, line: number, ...through: number[]]>;
   /** `SymbolLink.overloadsFit`. */
   overloadsFit?: number;
   /** `SymbolLink.callColumns`. */

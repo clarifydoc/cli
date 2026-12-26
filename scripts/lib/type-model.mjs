@@ -10,15 +10,16 @@
  *   { kind: "literal", value }                     "text", 3, true
  *   { kind: "template", text }                     `dispatch:${string}`, as written between the backticks
  *   { kind: "array", items }
- *   { kind: "tuple", items: [{ type, optional, rest }] }
+ *   { kind: "tuple", name, items: [{ type, optional, rest, label }] }
  *   { kind: "dictionary", keys, values, map }      Record, an index signature; `map`: a Map, which JSON cannot carry
- *   { kind: "record", name, at, fields: { [name]: { type, optional } } }
- *   { kind: "union", members }
+ *   { kind: "record", name, at, fields: { [name]: { type, optional, of } } }
+ *   { kind: "union", name, members }
  *   { kind: "named", name }                        an entry of `table`
  *   { kind: "unread", why }                        a construct this reader does not know
  *
- * A record is called after its declaration; one with no name of its own after its owner and field (`Car.doors`). Two
- * records with one name and one place (`at`) are the same record.
+ * A record, a tuple and a union are called after their declaration; one with no name of its own after its owner and field
+ * (`Car.doors`). `at` is the place a record is written at, `of` the record and field a field is declared as, which an
+ * `Omit` or a `Partial` keeps.
  * `Omit`, `Pick`, `Partial`, `NonNullable`, `A & B` and indexed access are worked out: what they give is a record like
  * any other. Every `unread` type is listed in `unread` with its place, so a caller that needs all of them can fail.
  *
@@ -51,9 +52,9 @@ const stringOf = (node) => node.text.slice(1, -1);
 const isNothing = (type) => type.kind === "null" || type.kind === "undefined";
 
 /** One type for several alternatives, a union in a union taken apart. */
-function unionOf(types) {
+function unionOf(types, name) {
   const members = types.flatMap((t) => (t.kind === "union" ? t.members : [t]));
-  return members.length === 1 ? members[0] : { kind: "union", members };
+  return members.length === 1 ? members[0] : { kind: "union", name, members };
 }
 
 /** The declarations of one source file: its types by name, and where its imported names come from. */
@@ -174,7 +175,7 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
   const together = (file, node, parts, name) => {
     const opened = parts.map(open);
     const choice = opened.findIndex((t) => t?.kind === "union");
-    if (choice >= 0) return unionOf(opened[choice].members.map((member) => together(file, node, parts.with(choice, member), name)));
+    if (choice >= 0) return unionOf(opened[choice].members.map((member) => together(file, node, parts.with(choice, member), name)), name);
     const fields = Object.create(null);
     for (const part of opened) {
       if (part?.kind !== "record") return give(file, node, "an intersection of something else than objects");
@@ -204,13 +205,13 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
         const of = open(arg(0));
         if (of?.kind === "dictionary") return of;
         if (of?.kind !== "record") return give(file, node, "Partial of something else than an object");
-        const fields = Object.fromEntries(Object.entries(of.fields).map(([field, { type }]) => [field, { type, optional: true }]));
+        const fields = Object.fromEntries(Object.entries(of.fields).map(([field, declared]) => [field, { ...declared, optional: true }]));
         return { kind: "record", name: hint, at: placeOf(file, node), fields };
       }
       case "NonNullable": {
         const type = arg(0);
         const of = open(type);
-        return of?.kind === "union" ? unionOf(of.members.filter((m) => !isNothing(m))) : type;
+        return of?.kind === "union" ? unionOf(of.members.filter((m) => !isNothing(m)), of.name) : type;
       }
       case "Omit":
       case "Pick": {
@@ -226,7 +227,7 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
       case "Exclude": {
         const [of, by] = [arg(0), arg(1)].map((t) => alternatives(t, table));
         if (![...of, ...by].every((t) => t?.kind === "literal")) return give(file, node, `${name} of something else than literals`);
-        return unionOf(of.filter((t) => by.some((b) => b.value === t.value) === (name === "Extract")));
+        return unionOf(of.filter((t) => by.some((b) => b.value === t.value) === (name === "Extract")), hint);
       }
       case "Date":
       case "RegExp":
@@ -273,13 +274,13 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
         const key = member.childForFieldName("name");
         const field = key.type === "string" ? stringOf(key) : key.text;
         const optional = member.children.some((c) => c.type === "?");
-        fields[field] = { type: annotation ? read(file, kids(annotation)[0], bound, `${name}.${field}`) : give(file, member, "a field with no type"), optional };
+        fields[field] = { type: annotation ? read(file, kids(annotation)[0], bound, `${name}.${field}`) : give(file, member, "a field with no type"), optional, of: `${name}.${field}` };
       } else if (member.type === "index_signature") {
         values = annotation ? read(file, kids(annotation)[0], bound, name) : give(file, member, "a field with no type");
       } else if (member.type === "ERROR") {
         // The grammar cannot read a field called by a modifier (`abstract?: true`).
         const plain = /^(\w+)(\??):\s*true;?$/.exec(member.text);
-        if (plain) fields[plain[1]] = { type: { kind: "literal", value: true }, optional: plain[2] === "?" };
+        if (plain) fields[plain[1]] = { type: { kind: "literal", value: true }, optional: plain[2] === "?", of: `${name}.${plain[1]}` };
         else give(file, member, "a member that could not be parsed");
       }
       // Methods are not written.
@@ -318,9 +319,11 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
     // `...through: FileRef[]`: the grammar puts the dots in the name.
     if (annotation && node.childForFieldName("name")?.type === "rest_pattern") {
       const rest = open(read(file, kids(annotation)[0], bound, hint));
-      return { type: rest?.kind === "array" ? rest.items : give(file, node, "the rest of a tuple"), optional: false, rest: true };
+      const label = kids(node.childForFieldName("name"))[0]?.text;
+      return { type: rest?.kind === "array" ? rest.items : give(file, node, "the rest of a tuple"), optional: false, rest: true, label };
     }
-    if (annotation) return { type: read(file, kids(annotation)[0], bound, hint), optional: node.type === "optional_parameter", rest: false };
+    const label = node.childForFieldName("name")?.text;
+    if (annotation) return { type: read(file, kids(annotation)[0], bound, label ? `${hint}.${label}` : hint), optional: node.type === "optional_parameter", rest: false, label };
     if (node.type === "optional_type") return { type: read(file, kids(node)[0], bound, hint), optional: true, rest: false };
     return { type: read(file, node, bound, hint), optional: false, rest: false };
   };
@@ -341,9 +344,9 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
       case "array_type":
         return { kind: "array", items: read(file, kids(node)[0], bound, hint) };
       case "tuple_type":
-        return { kind: "tuple", items: kids(node).map((n) => tupleItem(file, n, bound, hint)) };
+        return { kind: "tuple", name: hint, items: kids(node).map((n) => tupleItem(file, n, bound, hint)) };
       case "union_type":
-        return unionOf(kids(node).map((n) => read(file, n, bound, hint)));
+        return unionOf(kids(node).map((n) => read(file, n, bound, hint)), hint);
       case "intersection_type":
         return together(file, node, kids(node).map((n) => read(file, n, bound, hint)), hint);
       case "object_type":
@@ -363,12 +366,12 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
           if (t?.kind !== "record" || !list) return [];
           return list.filter((n) => n in t.fields).flatMap((n) => (t.fields[n].optional ? [t.fields[n].type, { kind: "undefined" }] : [t.fields[n].type]));
         });
-        if (found.length > 0) return unionOf(found);
+        if (found.length > 0) return unionOf(found, hint);
         // A type that refers to a field of itself is still being read: the field is read where it is declared.
         const home = of.type === "type_identifier" && list ? find(file, of.text) : null;
         const fields = home?.nodes.flatMap((n) => kids(n.childForFieldName("body"))).filter((n) => n.type === "property_signature" && list.includes(n.childForFieldName("name").text)) ?? [];
         if (fields.length === 0) return give(file, node, "an indexed access this reader cannot follow");
-        return unionOf(fields.map((n) => read(home.file, kids(n.childForFieldName("type"))[0], new Map(), `${home.name}.${n.childForFieldName("name").text}`)));
+        return unionOf(fields.map((n) => read(home.file, kids(n.childForFieldName("type"))[0], new Map(), `${home.name}.${n.childForFieldName("name").text}`)), hint);
       }
       case "member_expression": {
         // `import("./car.js").Car`
