@@ -1,6 +1,5 @@
 import type { FileAnalysis, FunctionInfo, RouteInfo, SymbolLink } from "../types/analysis.js";
-import type { LanguagePluginMeta } from "../types/language-plugin.js";
-import { allPluginMetas } from "../extractors/registry.js";
+import { hooksFor } from "./plugin-facts.js";
 import { routeSymbolName } from "./route-symbol.js";
 
 /**
@@ -74,17 +73,12 @@ export function dropUncalledRegistrarRoutes(analyses: FileAnalysis[], symbolLink
     }
   }
 
-  const keepByLanguage = new Map<string, NonNullable<LanguagePluginMeta["keepUncalledRoutes"]>>();
-  for (const m of allPluginMetas()) {
-    if (m.keepUncalledRoutes) keepByLanguage.set(m.language, m.keepUncalledRoutes);
-  }
-
   const live = (fn: FunctionInfo, file: FileAnalysis): boolean => {
     const leaf = leafOf(fn.name);
     if (isEntry(fn, file)) return true;
     if (targetedIn.has(`${file.filePath}#${leaf}`) || targeted.has(leaf)) return true;
     if (called.has(leaf)) return true;
-    return keepByLanguage.get(file.language)?.(fn, file, analyses) === true;
+    return hooksFor(file.language)?.keepUncalledRoutes?.(fn, file, analyses) === true;
   };
 
   const resolve = (fileHint: string, name: string): Array<{ file: FileAnalysis; fn: FunctionInfo }> => {

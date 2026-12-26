@@ -20,8 +20,19 @@
 //
 // Rules 3 to 5 and 7 have no types to go by. They follow what `hooksFor` gives, and a parameter typed by the functions of a
 // plugin (`CallHooks`), through members, constants of a block and functions of the file that return it; and they take a
-// member named like a function of `MANIFEST_HOOKS`, `LOADED_HOOKS` or `CALL_HOOKS` for one, whatever it is read off. A
-// function handed on as `(t: string) => string` is not seen, nor a parameter only its context types.
+// member named like a function of `MANIFEST_HOOKS`, `LOADED_HOOKS` or `CALL_HOOKS` for one, whatever it is read off: a
+// member of the linker's own that bears such a name needs an exception, and so does a constant that takes the name of one
+// around it which holds a plugin's functions.
+//
+// Not seen are
+//  - a function handed on as `(t: string) => string`, or to a function of the file that tests it, one kept under another
+//    name in an object, a map or a class, one a `let` takes later, and a parameter only its context types;
+//  - `hooksFor` under another name;
+//  - a presence asked by `do … while (hook)`, by the condition of a `for`, by `Boolean(hook)` or `.filter(Boolean)`, by
+//    `Object.hasOwn(plugin, "hook")` or of `plugin["hook"]`;
+//  - an identity asked by `.includes(hook)` or `new Set([hook])`;
+//  - what a file outside the linker asks for it: `isStandardImport` and `resolveImportByFiles` of the registry and
+//    `buildFilePathMap` of `extractors/shared/link-scoring.ts` test and call a plugin's function themselves.
 //
 // The files of the linker are `src/core/symbol-linker.ts` and what it imports as values, followed inside `src/core/` and
 // to `src/parsers/language-map.ts`. The types of a plugin are those `src/types/plugin-facts.ts` picks the facts from.
