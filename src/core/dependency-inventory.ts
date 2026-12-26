@@ -374,7 +374,7 @@ export async function collectInstalledOwners(
  * `prefixMatch` one way: the import under the declared name); an ecosystem
  * whose imports name no package (Maven, NuGet) never answers true.
  */
-export function declaredPackageImports(packages: readonly ExternalPackage[]): (source: string, language: Language) => boolean {
+export function declaredPackageImports(packages: ReadonlyArray<Pick<ExternalPackage, "ecosystem" | "name" | "local">>): (source: string, language: Language) => boolean {
   const exact = new Map<PackageEcosystem, Set<string>>();
   for (const pkg of packages) {
     if (pkg.local !== undefined) continue;

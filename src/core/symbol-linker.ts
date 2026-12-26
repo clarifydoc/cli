@@ -78,6 +78,7 @@ import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type AliasDef, type TypeAliasIndex } from "./type-aliases.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches, withPatches } from "./analysis-patches.js";
+import { outsidePackageImports } from "./outside-packages.js";
 import type { LinkerAnswers, LinkerInput, LinkerOutput } from "./linker-boundary.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -307,7 +308,7 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
  * `typePaths`.
  */
 export function linkProject(
-  { analyses: input, subProjects = [], importDirectory, wants = {}, thirdPartyImport, loopOrder }: LinkerInput,
+  { analyses: input, subProjects = [], importDirectory, wants = {}, packages, loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
 ): LinkerOutput {
   // In path order, whatever order the caller holds them in: where two
@@ -316,6 +317,7 @@ export function linkProject(
     ? input
     : [...input].sort(byOrdinalKey((a) => a.filePath));
   const packageDirectory = importDirectory ?? buildImportDirectoryResolver(sorted, subProjects);
+  const thirdPartyImport = packages && outsidePackageImports(packages);
   const patches = [...narrowedImportBindings(sorted, packageDirectory), ...namespacedPartPlaces(sorted)];
   const analyses = withPatches(sorted, patches);
   const symbolIndex = buildSymbolIndex(analyses);

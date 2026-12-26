@@ -74,7 +74,7 @@ import { AnalysisWorkerPool, boundHeapGrowth, type FailedFile } from "./worker-p
 import { byOrdinal } from "./ordinal.js";
 import { clearTsconfigAliasCache, loadTsconfigAliases } from "../extractors/shared/tsconfig-aliases.js";
 import { shareDirectoryEntries } from "../extractors/shared/dir-listings.js";
-import { clearWorkspacePackageCache, namesWorkspacePackage } from "../extractors/shared/workspace-packages.js";
+import { clearWorkspacePackageCache, namesWorkspacePackage, workspacePackageNames } from "../extractors/shared/workspace-packages.js";
 import { buildFilePathMap, buildLinkGraph, isExternalPackage, resolveTarget } from "../extractors/shared/link-scoring.js";
 import {
   STRIP_SOURCE_EXTENSION_RE,
@@ -95,6 +95,7 @@ import {
 import { libraryImportTest } from "./definition-pick.js";
 import { linkProject } from "./symbol-linker.js";
 import type { LinkerAnswers } from "./linker-boundary.js";
+import { outsidePackageImports, packageNamesOf } from "./outside-packages.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches } from "./analysis-patches.js";
@@ -1377,7 +1378,8 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   const subProjectRoots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "")]));
   const thirdPartyImport = declaredPackageImports(externalPackages);
   const workspacePackage = (source: string): boolean => namesWorkspacePackage(projectRoot, source);
-  const otherPackage = (source: string, language: Language): boolean => !workspacePackage(source) && thirdPartyImport(source, language);
+  const packageNames = packageNamesOf(externalPackages, workspacePackageNames(projectRoot));
+  const otherPackage = outsidePackageImports(packageNames);
   const outsideImports: OutsideImports = {
     libraryImport: libraryImportTest(allAnalyses, (f) => analysisByPath.get(f), buildFilePathMap(allAnalyses), packageRootsOf(subProjects), otherPackage),
     thirdParty: otherPackage,
@@ -1461,7 +1463,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const linkerAnswers: LinkerAnswers = {};
-  const { links: linkedRows, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = linkProject({ analyses: allAnalyses, subProjects, importDirectory, wants: { attributeWrites: true, libraryTypes: true }, thirdPartyImport: otherPackage }, linkerAnswers);
+  const { links: linkedRows, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = linkProject({ analyses: allAnalyses, subProjects, importDirectory, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames }, linkerAnswers);
   applyPatches(allAnalyses, patches);
   let symbolLinks = dedupSymbolLinks(linkedRows);
   if (projectPassResult.pendingLinks.length > 0) {

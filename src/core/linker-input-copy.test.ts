@@ -127,7 +127,7 @@ const GARAGE: SubProject = { id: "garage", name: "garage", root: "garage", kind:
 
 /** Everything one run of the linker gives. */
 function run(analyses: FileAnalysis[], loopOrder?: readonly number[]) {
-  return linkProject({ analyses, subProjects: [GARAGE], thirdPartyImport: (source) => source === "squad-kit", wants: { attributeWrites: true, libraryTypes: true }, loopOrder });
+  return linkProject({ analyses, subProjects: [GARAGE], packages: { declared: [{ ecosystem: "npm", name: "squad-kit" }], workspaceNames: [] }, wants: { attributeWrites: true, libraryTypes: true }, loopOrder });
 }
 
 /** `value` with every object in it closed for writing: a write throws. */

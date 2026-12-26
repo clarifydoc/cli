@@ -1,8 +1,9 @@
-import type { FileAnalysis, Language, SubProject, SymbolLink } from "../types/analysis.js";
+import type { FileAnalysis, SubProject, SymbolLink } from "../types/analysis.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 import type { ImportDirectoryResolver } from "./import-directories.js";
 import type { LibraryTypeNames } from "./library-type-names.js";
 import type { MemberLookup } from "./member-lookup.js";
+import type { PackageNames } from "./outside-packages.js";
 import type { AttributeWriteSite } from "./symbol-linker.js";
 
 /** What one run of the symbol linker (`linkProject`) reads. */
@@ -14,8 +15,8 @@ export interface LinkerInput {
   importDirectory?: ImportDirectoryResolver;
   /** What else the output shall hold: nothing is worked out that nobody reads. */
   wants?: { attributeWrites?: boolean; libraryTypes?: boolean };
-  /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
-  thirdPartyImport?: (source: string, language: Language) => boolean;
+  /** What tells an import of another package (`outsidePackageImports`); where absent no import is taken for one. */
+  packages?: PackageNames;
   /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order. */
   loopOrder?: readonly number[];
 }

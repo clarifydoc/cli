@@ -102,18 +102,27 @@ export function loadWorkspacePackages(projectRoot: string): Map<string, Workspac
   return out;
 }
 
+/** Every name a `package.json` under the root declares, its own left out: resolved to a member or not. */
+export function workspacePackageNames(projectRoot: string): ReadonlySet<string> {
+  const root = resolve(projectRoot);
+  if (!nameCache.has(root)) {
+    cache.delete(root);
+    loadWorkspacePackages(root);
+  }
+  return nameCache.get(root)!;
+}
+
 /**
  * Whether `importSource` names a package some `package.json` under the root
  * declares (`@league/kit`, `@league/kit/standings`), resolved to a member or
  * not: such an import names that package, never a file whose name it ends in.
  */
 export function namesWorkspacePackage(projectRoot: string, importSource: string): boolean {
-  const root = resolve(projectRoot);
-  if (!nameCache.has(root)) {
-    cache.delete(root);
-    loadWorkspacePackages(root);
-  }
-  const names = nameCache.get(root)!;
+  return namesPackageOf(workspacePackageNames(projectRoot), importSource);
+}
+
+/** Whether `importSource` is one of the package `names` or a path inside one. */
+export function namesPackageOf(names: ReadonlySet<string>, importSource: string): boolean {
   if (names.size === 0 || /^[./]/.test(importSource)) return false;
   const parts = importSource.split("/");
   return names.has(importSource.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!);
