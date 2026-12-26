@@ -14768,7 +14768,7 @@ function resolveCallToDefinitionBody(
     }
   } else if (
     !def && call.kind === "cross-file" && call.via && targetFile &&
-    !factsFor(analysis.language)?.builtinMembers?.includes(leafName)
+    !(sharedFacts.builtinMembers.has(leafName) && factsFor(analysis.language)?.builtinMembers?.includes(leafName))
   ) {
     const viaDef = symbolIndex.get(targetFile)?.get(call.via);
     // A barrel forwarding the factory (`export * from "./use-club-store"`,
