@@ -11,18 +11,54 @@
  * - `analyses.ndjson`: `LinkerInput.analyses`, in the order the caller holds them in;
  * - `sub-projects.json`, `packages.json` (null where the input names none), `plugin-facts.json` (`pluginFactsTable` of the
  *   languages of the analyses): the rest of what the linker reads;
- * - `links-13-rows.ndjson`: `LinkerOutput.links`; `output.json`: everything else of the output;
- * - `times.json`: how long the run took, in milliseconds, the writing left out. Not part of the hash.
+ * - `links-<step>.ndjson` ({@link LinkStep}): the whole list of links as it stands after the step; `08-fanouts` is not that
+ *   list but the links an interface's methods get, then those of an abstract class's, which join it at step 10. The links
+ *   `04-extra` has more than `03-loop` are those a resolution keeps beside its own;
+ * - `links-<step>.calls.json`: for each link of the list the {@link Place} of the call it was made for, or null;
+ * - `state.json` ({@link RecordedState}): what else a step leaves for the ones after it;
+ * - `output.json`: the output without its links, which are `links-13-rows`;
+ * - `times.json` ({@link RecordedTimes}): not part of the hash.
  */
 import { createHash, type Hash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { threadId } from "node:worker_threads";
-import type { Language, SymbolLink } from "../types/analysis.js";
-import type { LinkerInput, LinkerOutput, LinkerWatch } from "./linker-boundary.js";
+import type { CallInfo, FileAnalysis, Language, SymbolLink } from "../types/analysis.js";
+import type { LinkerInput, LinkerOutput, LinkerState, LinkerWatch, LinkStep, StepResults } from "./linker-boundary.js";
 import { EXTRACTOR_VERSION } from "./manifest.js";
 import { pluginFactsTable } from "./plugin-facts.js";
 import { notRecorded, recordingFolder } from "./seam-recorder.js";
+import type { AttributeWriteSite, LoneBody } from "./symbol-linker.js";
+
+/**
+ * Where a record of the input is: `12.functions.3.calls.4` is the fifth call of the fourth function of the file on line
+ * 12 of `analyses.ndjson`, all counted from 0. That is the caller's order, not the path order the linker works in.
+ */
+export type Place = string;
+
+/** `state.json` of a recording. */
+export interface RecordedState {
+  /** `LinkerState.attributeWrites` after the loop. */
+  attributeWrites?: readonly AttributeWriteSite[];
+  /** `LinkerState.settledTwins` after the loop, and after each later step it grew in. */
+  settledTwins: Partial<Record<LinkStep, string[]>>;
+  /** `AnonymousInstances.loneBody`, the member by its place. */
+  loneBody: Array<[string, Omit<LoneBody, "member"> & { member: Place }]>;
+  /** `AnonymousInstances.members`. */
+  members: string[];
+  /** The links of overloaded methods, as positions in `links-12-overloads`. */
+  overloaded: number[];
+}
+
+/** `times.json` of a recording: milliseconds, the writing left out. */
+export interface RecordedTimes {
+  /** Building the indexes. */
+  indexes: number;
+  /** The loop over the files that resolves their calls. */
+  loop: number;
+  /** The whole run. */
+  whole: number;
+}
 
 /** `meta.json` of a recording. */
 export interface RecordingMeta {
@@ -36,6 +72,10 @@ export interface RecordingMeta {
   loopOrder?: readonly number[];
   /** The number of lines of each `.ndjson` part. */
   lines: Record<string, number>;
+  /** How many of `links-08-fanouts` are an interface's; the rest are an abstract class's. */
+  fanouts: number;
+  /** How long the list of links is once a function has done its part of a step (`LinkerWatch.within`). */
+  within: Record<string, number>;
 }
 
 /** The folder under the one the switch names, by the function a recording holds a run of. */
@@ -96,6 +136,13 @@ class LinkerRecording implements LinkerWatch {
   readonly #meta: RecordingMeta;
   readonly #hashes = new Map<string, string>();
   readonly #open = new Map<string, Part>();
+  readonly #times: RecordedTimes = { indexes: 0, loop: 0, whole: 0 };
+  readonly #state: RecordedState = { settledTwins: {}, loneBody: [], members: [], overloaded: [] };
+  readonly #lineOf: ReadonlyMap<string, number>;
+  /** The place of each call and each method. */
+  readonly #places = new Map<object, Place>();
+  /** How many calls had settled a twin when last asked. */
+  #settled = 0;
   #failed = false;
 
   constructor(folder: string, input: LinkerInput) {
@@ -109,7 +156,10 @@ class LinkerRecording implements LinkerWatch {
       wants: input.wants ?? {},
       ...(input.loopOrder ? { loopOrder: input.loopOrder } : {}),
       lines: {},
+      fanouts: 0,
+      within: {},
     };
+    this.#lineOf = new Map(input.analyses.map((a, line) => [a.filePath, line]));
     this.#attempt(() => {
       mkdirSync(this.#partial, { recursive: true });
       this.#list("analyses", input.analyses);
@@ -156,15 +206,69 @@ class LinkerRecording implements LinkerWatch {
     this.#end(`${name}.ndjson`);
   }
 
-  output({ links, ...rest }: LinkerOutput): void {
+  ready({ analyses }: LinkerState): void {
+    this.#times.indexes = this.#elapsed();
     this.#attempt(() => {
-      this.#links("13-rows", links);
-      this.#json("output", rest);
+      for (const analysis of analyses) this.#place(analysis, String(this.#lineOf.get(analysis.filePath)));
     });
   }
 
-  #links(step: string, links: readonly SymbolLink[]): void {
-    this.#list(`links-${step}`, links);
+  /** Notes where the calls and methods of a file are. Two places can hold one record: the first names it. */
+  #place(analysis: FileAnalysis, line: string): void {
+    const note = (record: object, at: Place): void => {
+      if (!this.#places.has(record)) this.#places.set(record, at);
+    };
+    const callers = (list: ReadonlyArray<{ calls: readonly CallInfo[] }>, at: Place): void =>
+      list.forEach((caller, i) => {
+        note(caller, `${at}.${i}`);
+        caller.calls.forEach((call, k) => note(call, `${at}.${i}.calls.${k}`));
+      });
+    callers(analysis.functions, `${line}.functions`);
+    analysis.classes.forEach((cls, i) => callers(cls.methods, `${line}.classes.${i}.methods`));
+    callers(analysis.routes, `${line}.routes`);
+    callers(analysis.dataSources, `${line}.dataSources`);
+  }
+
+  /** The place of a record the linker took from its input. */
+  #placeOf(record: object): Place {
+    const place = this.#places.get(record);
+    if (place === undefined) throw new Error(`no record of the input: ${JSON.stringify(record).slice(0, 200)}`);
+    return place;
+  }
+
+  list(step: LinkStep, links: readonly SymbolLink[], state: LinkerState, results: StepResults = {}): void {
+    if (step === "03-loop") this.#times.loop = this.#elapsed() - this.#times.indexes;
+    this.#attempt(() => {
+      const { overrides, instances, overloaded } = results;
+      if (overrides) this.#meta.fanouts = links.length;
+      const listed = overrides ? [...links, ...overrides] : links;
+      this.#list(`links-${step}`, listed);
+      this.#json(`links-${step}.calls`, listed.map((link) => {
+        const call = state.callOf.get(link);
+        return call ? this.#placeOf(call) : null;
+      }));
+      const kept = this.#state;
+      if (step === "03-loop" && state.attributeWrites) kept.attributeWrites = [...state.attributeWrites];
+      const settled = state.settledTwins?.size ?? 0;
+      if (settled > this.#settled) kept.settledTwins[step] = [...state.settledTwins!];
+      this.#settled = settled;
+      if (instances) {
+        kept.loneBody = [...instances.loneBody].map(([method, body]) => [method, { ...body, member: this.#placeOf(body.member) }]);
+        kept.members = [...instances.members];
+      }
+      if (overloaded) kept.overloaded = links.flatMap((link, i) => (overloaded.has(link) ? [i] : []));
+    });
+  }
+
+  within(part: string, length: number): void {
+    this.#meta.within[part] = length;
+  }
+
+  output({ links: _, ...rest }: LinkerOutput): void {
+    this.#attempt(() => {
+      this.#json("state", this.#state);
+      this.#json("output", rest);
+    });
   }
 
   /** The time of the run so far, in milliseconds. */
@@ -174,12 +278,12 @@ class LinkerRecording implements LinkerWatch {
 
   /** Gives the recording its name. */
   keep(): void {
-    const whole = this.#elapsed();
+    this.#times.whole = this.#elapsed();
     this.#attempt(() => {
       this.#json("meta", this.#meta);
       const parts = [...this.#hashes].map(([name, hash]) => `${name} ${hash}\n`).sort();
       const name = createHash("sha256").update(parts.join("")).digest("hex").slice(0, 24);
-      writeFileSync(join(this.#partial, "times.json"), `${JSON.stringify({ whole })}\n`);
+      writeFileSync(join(this.#partial, "times.json"), `${JSON.stringify(this.#times)}\n`);
       const named = join(this.#folder, name);
       try {
         renameSync(this.#partial, named);

@@ -1,13 +1,19 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { vi } from "vitest";
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
+import { tempTree } from "./files-testkit.js";
 import type { LinkerInput } from "./linker-boundary.js";
+import { recorded, RECORDINGS } from "./linker-recording.js";
 import { analyzeEach } from "./scan-testkit.js";
+import { linkProject } from "./symbol-linker.js";
 
 /**
  * Vitest helper: one small project in many languages that holds a case of everything the symbol linker reads and gives,
- * for the tests about its input and output as data. Not imported by the product.
+ * for the tests about its input and output as data, and what records a run of the linker. Not imported by the product.
  */
 
-const LANGUAGES: Record<string, Language> = { ts: "typescript", js: "javascript", rb: "ruby", go: "go", cs: "csharp", h: "cpp", cpp: "cpp", rs: "rust" };
+const LANGUAGES: Record<string, Language> = { ts: "typescript", js: "javascript", rb: "ruby", go: "go", cs: "csharp", h: "cpp", cpp: "cpp", rs: "rust", java: "java", scala: "scala" };
 
 const FILES: Record<string, string> = {
   // Function values handed on, one helper handing its parameter to itself, an interface with two classes, a nested function.
@@ -92,9 +98,11 @@ public class Till {
 
 const GARAGE: SubProject = { id: "garage", name: "garage", root: "garage", kind: "go", markers: ["go.mod"], packageName: "example.com/league/garage", packageEcosystem: "go" };
 
+/** The analyses of `files`, each read in the language of its ending. */
+export const analysesOf = (files: Record<string, string>): Promise<FileAnalysis[]> => analyzeEach(files, { language: (rel) => LANGUAGES[rel.split(".").pop()!]! });
+
 /** The analyses of the project, in path order. */
-export const leagueAnalyses = async (): Promise<FileAnalysis[]> =>
-  (await analyzeEach(FILES, { language: (rel) => LANGUAGES[rel.split(".").pop()!]! })).sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
+export const leagueAnalyses = async (): Promise<FileAnalysis[]> => (await analysesOf(FILES)).sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
 
 /** What the linker takes for it, with everything asked for that a run can give. */
 export const leagueInput = (analyses: readonly FileAnalysis[]): LinkerInput => ({
@@ -104,3 +112,22 @@ export const leagueInput = (analyses: readonly FileAnalysis[]): LinkerInput => (
   packages: { declared: [{ ecosystem: "npm", name: "squad-kit" }], workspaceNames: [] },
   wants: { attributeWrites: true, libraryTypes: true },
 });
+
+/** What turns recording on. */
+export const RECORDING = "CLARIFYDOC_RECORD_SEAM";
+
+export const recordingsIn = (folder: string): string[] => readdirSync(join(folder, RECORDINGS)).map((name) => join(folder, RECORDINGS, name));
+
+/** Runs the linker on `input` as the analyzer does, with recording on for this one run, and names the recording. It is removed when the running test is over. */
+export function recordRun(input: LinkerInput): string {
+  const folder = tempTree("clarifydoc-linker-recording-", {});
+  vi.stubEnv(RECORDING, folder);
+  try {
+    recorded(input, (watch) => linkProject(input, {}, watch));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const [recording, ...others] = recordingsIn(folder);
+  if (!recording || others.length > 0) throw new Error(`${others.length + (recording ? 1 : 0)} recordings of one run`);
+  return recording;
+}

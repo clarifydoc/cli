@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
-import type { LinkerInput, LinkerOutput } from "./linker-boundary.js";
-import type { RecordingMeta } from "./linker-recording.js";
+import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
+import { canonicalText } from "./canonical-json.js";
+import type { LinkerInput, LinkerOutput, LinkStep } from "./linker-boundary.js";
+import type { Place, RecordedState, RecordingMeta } from "./linker-recording.js";
+import { linkProject, type LoneBody } from "./symbol-linker.js";
 
 /**
  * Reads what `linker-recording.ts` wrote and runs it again: for the tests, and for a check of a recording made of a large
@@ -17,7 +19,7 @@ export interface Recording {
   output: LinkerOutput;
 }
 
-const readJson = <T>(folder: string, name: string): T => JSON.parse(readFileSync(join(folder, `${name}.json`), "utf8")) as T;
+export const readJson = <T>(folder: string, name: string): T => JSON.parse(readFileSync(join(folder, `${name}.json`), "utf8")) as T;
 
 /** The lines of an `.ndjson` part, one at a time: a part can be longer than one string can. */
 export function* linesOf(folder: string, name: string): Generator<string> {
@@ -48,4 +50,86 @@ export function readRecording(folder: string): Recording {
     },
     output: { links: readList<SymbolLink>(folder, "links-13-rows"), ...readJson<Omit<LinkerOutput, "links">>(folder, "output") },
   };
+}
+
+/** Whether two JSON texts say the same, whatever order their keys have. */
+const sameText = (a: string, b: string): boolean => a === b || canonicalText(JSON.parse(a)) === canonicalText(JSON.parse(b));
+
+/** Puts `values` in the place of what `list` holds. */
+function refill<T>(list: T[], values: readonly T[]): void {
+  list.length = 0;
+  for (const value of values) list.push(value);
+}
+
+/** The records of a run by their place, and the other way round. */
+class Placed {
+  readonly #analyses: Map<string, FileAnalysis>;
+  readonly #paths: string[];
+
+  constructor(input: LinkerInput, analyses: readonly FileAnalysis[]) {
+    this.#paths = input.analyses.map((a) => a.filePath);
+    this.#analyses = new Map(analyses.map((a) => [a.filePath, a]));
+  }
+
+  at<T>(place: Place): T {
+    const [line, ...way] = place.split(".");
+    const found = way.reduce<unknown>((held, key) => (held as Record<string, unknown> | undefined)?.[key], this.#analyses.get(this.#paths[Number(line)]!));
+    if (found === undefined) throw new Error(`nothing is at ${place}`);
+    return found as T;
+  }
+}
+
+/**
+ * Runs the linker on a recorded input, and after each step holds what it left against what the recording says, then puts
+ * the recorded links and state in its place: each step works on what was written down, so it shows whether that is all a
+ * step needs. Gives the differences, none when each step does what it did.
+ */
+export function replaySteps({ folder, meta, input }: Recording): string[] {
+  const differences: string[] = [];
+  const state = readJson<RecordedState>(folder, "state");
+  let settled: string[] = [];
+  const hold = (step: LinkStep, what: string, now: unknown, recorded: unknown): void => {
+    const [a, b] = [JSON.stringify(now), JSON.stringify(recorded)];
+    if (!sameText(a, b)) differences.push(`${step}, ${what}: ${a.slice(0, 300)} instead of ${b.slice(0, 300)}`);
+  };
+  linkProject(input, {}, {
+    list(step, links, live, { overrides, instances, overloaded } = {}) {
+      const placed = new Placed(input, live.analyses);
+      const now = overrides ? [...links, ...overrides] : [...links];
+      const recorded = readList<SymbolLink>(folder, `links-${step}`);
+      const calls = readJson<Array<Place | null>>(folder, `links-${step}.calls`);
+      hold(step, "links", now.length, recorded.length);
+      recorded.forEach((link, i) => {
+        const call = calls[i] ? placed.at<CallInfo>(calls[i]) : null;
+        if (now[i]) {
+          hold(step, `link ${i}`, now[i], link);
+          // The text, not the record: a call two places of the input share has one place in a recording, and two copies here.
+          hold(step, `the call of link ${i}`, live.callOf.get(now[i]!) ?? null, call);
+        }
+        if (call) live.callOf.set(link, call);
+      });
+      if (overrides) {
+        refill(links, recorded.slice(0, meta.fanouts));
+        refill(overrides, recorded.slice(meta.fanouts));
+      } else refill(links, recorded);
+
+      settled = state.settledTwins[step] ?? settled;
+      hold(step, "settled twins", [...(live.settledTwins ?? [])], settled);
+      live.settledTwins = settled.length > 0 ? new Set(settled) : undefined;
+      if (step === "03-loop") hold(step, "attribute writes", live.attributeWrites ?? null, state.attributeWrites ?? null);
+      if (instances) {
+        const bodies = state.loneBody.map(([method, body]): [string, LoneBody] => [method, { ...body, member: placed.at<FunctionInfo>(body.member) }]);
+        hold(step, "lone bodies", [...instances.loneBody], bodies);
+        hold(step, "members of instances", [...instances.members], state.members);
+        instances.loneBody = new Map(bodies);
+        instances.members = new Set(state.members);
+      }
+      if (overloaded) {
+        hold(step, "overloaded", links.flatMap((_, i) => (overloaded.has(now[i]!) ? [i] : [])), state.overloaded);
+        overloaded.clear();
+        for (const i of state.overloaded) overloaded.add(links[i]!);
+      }
+    },
+  });
+  return differences;
 }

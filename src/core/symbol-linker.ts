@@ -311,6 +311,7 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
 function linkFiles(
   { analyses: input, subProjects = [], wants = {}, packages, loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
+  watch?: LinkerWatch,
 ): LinkerOutput {
   // In path order, whatever order the caller holds them in: where two
   // candidates tie, which one an index met first must not depend on it.
@@ -411,6 +412,7 @@ function linkFiles(
     ctx.invokeFiles = new Set([...ctx.invokeSites.keys()].map((site) => site.slice(0, site.indexOf("\0"))));
   }
   const interfaceImplMap = ctx.interfaceImplMap;
+  watch?.ready?.(ctx);
   const links: SymbolLink[] = [];
 
   // Spec-route joins must never bind a test file (a uniquely-named test
@@ -827,13 +829,20 @@ function linkFiles(
   }
 
   if (loopOrder) inPathOrder(perFile, starts!, loopOrder);
+  watch?.list?.("03-loop", links, ctx);
 
   links.push(...ctx.extraLinks);
+  watch?.list?.("04-extra", links, ctx);
   links.push(...reactiveTriggerLinks(analyses));
+  watch?.list?.("05-reactive", links, ctx);
   links.push(...inheritedHandlerLinks(analyses, ctx));
+  watch?.within?.("inheritedHandlerLinks", links.length);
   links.push(...fieldHandlerLinks(analyses, ctx));
+  watch?.list?.("06-handlers", links, ctx);
   links.push(...parameterDispatchLinks(links, analyses, interfaceImplMap, ctx));
+  watch?.within?.("parameterDispatchLinks", links.length);
   links.push(...handedParameterLinks(links, ctx));
+  watch?.within?.("handedParameterLinks", links.length);
   const handed = handedClientLinks(links, ctx);
   if (handed.length > 0) {
     // The factory stood in for a member it could not name; once the member is found, the stand-in goes —
@@ -844,6 +853,7 @@ function linkFiles(
     links.length = kept;
     links.push(...handed);
   }
+  watch?.list?.("07-parameters", links, ctx);
 
   // Fan-out: emit a link from each interface method to every implementation's
   // matching method so the trace tab can navigate from interface → impls. A
@@ -911,28 +921,37 @@ function linkFiles(
   const instances = anonymousInstances(analyses, ctx);
   for (const l of instances.fanout) fanout.push(l);
   const overrides = abstractFanout(ctx);
+  watch?.list?.("08-fanouts", fanout, ctx, { overrides, instances });
 
   // Function values followed through locals, parameters, fields, lists and returns to the call that runs them, and through
   // an interface's method to the ones it fans out to.
   const needs: HandedNeed[] = [];
   links.push(...valueFlowLinks(links, [fanout, overrides], needs, ctx));
+  watch?.within?.("valueFlowLinks", links.length);
   abstractDispatchLinks(links, ctx);
+  watch?.list?.("09-values", links, ctx);
   // One by one: a spread of a wide project's fan-out (400 classes on an interface of 300 methods) overflows the stack.
   for (const l of overrides) links.push(l);
   for (const l of fanout) links.push(l);
+  watch?.list?.("10-appended", links, ctx);
 
   // Phase B: Reverse reference scanning — find which files import each exported symbol
   const reverseLinks = buildReverseReferenceLinks(analyses, ctx, symbolIndex);
   links.push(...reverseLinks);
+  watch?.within?.("buildReverseReferenceLinks", links.length);
   links.push(...buildDecoratorLinks(analyses, links));
+  watch?.list?.("11-references", links, ctx);
 
   // Each call to an overloaded method points at the overload it means, before
   // the dedupe below: `score("a", 1)` and `score(new Object(), "t")` from one
   // method reach two bodies, and stay two links.
   const overloaded = pickOverloads(links, analyses, ctx.analysisAt, ctx);
+  watch?.within?.("pickOverloads", links.length);
   linkInstanceMembers(links, instances, overloaded, ctx);
+  watch?.within?.("linkInstanceMembers", links.length);
   for (const l of overloaded) markOverloadLink(l);
   dropUnfitSelfCalls(links, ctx.analysisAt, ctx);
+  watch?.list?.("12-overloads", links, ctx, { overloaded });
 
   // Deduplicate links (same source→target with same call can appear from handler + calls).
   // Keep the highest-confidence entry per key — a directly-extracted match should win
@@ -1171,12 +1190,13 @@ function linkFiles(
   for (const { link, callKey } of repeats) foldInto(deduped[settledRow.get(callKey)!]!, link);
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
+  watch?.list?.("13-rows", deduped, ctx);
   return { links: deduped, needs, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}), ...(libraryTypes ? { libraryTypes } : {}) };
 }
 
 /** One run of the linker (`linkFiles`): data in, data out, and the one live answer in `answers`. `watch` is told how it goes. */
 export function linkProject(input: LinkerInput, answers?: LinkerAnswers, watch?: LinkerWatch): LinkerOutput {
-  const output = withProjectTestDirectories(input.testDirectories, () => linkFiles(input, answers));
+  const output = withProjectTestDirectories(input.testDirectories, () => linkFiles(input, answers, watch));
   watch?.output?.(output);
   return output;
 }
@@ -26102,7 +26122,7 @@ function fanoutLink(from: { file: string; symbol: string; line: number; name: st
 }
 
 /** The anonymous instances of a project (`FunctionInfo.instanceOf`), as the links onto their members need them. */
-interface AnonymousInstances {
+export interface AnonymousInstances {
   /** An interface's method onto the members answering it. */
   fanout: SymbolLink[];
   /** The one body an interface's method has, by the method (`memberKey` and its line): a member of the only instance, where no class implements the interface. */
@@ -26111,7 +26131,7 @@ interface AnonymousInstances {
   members: ReadonlySet<string>;
 }
 
-interface LoneBody {
+export interface LoneBody {
   file: string;
   symbol: string;
   member: FunctionInfo;

@@ -1,9 +1,9 @@
-import type { FileAnalysis, HandedNeed, SubProject, SymbolLink } from "../types/analysis.js";
+import type { CallInfo, FileAnalysis, HandedNeed, SubProject, SymbolLink } from "../types/analysis.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 import type { LibraryTypeNames } from "./library-type-names.js";
 import type { MemberLookup } from "./member-lookup.js";
 import type { PackageNames } from "./outside-packages.js";
-import type { AttributeWriteSite } from "./symbol-linker.js";
+import type { AnonymousInstances, AttributeWriteSite } from "./symbol-linker.js";
 
 /** What one run of the symbol linker (`linkProject`) reads. */
 export interface LinkerInput {
@@ -39,8 +39,43 @@ export interface LinkerAnswers {
   lookup?: MemberLookup;
 }
 
-/** What looks on while the linker works: a recording (linker-recording.ts), a timer, or a run held against a recorded one. It changes nothing; what it throws ends the run. */
+/** The steps of a run a list of links stands after, in the order they are taken. */
+export type LinkStep =
+  | "03-loop" | "04-extra" | "05-reactive" | "06-handlers" | "07-parameters" | "08-fanouts"
+  | "09-values" | "10-appended" | "11-references" | "12-overloads" | "13-rows";
+
+/** What the steps of a run share beside the list of links (fields of the linker's context): the live objects, no copies. */
+export interface LinkerState {
+  /** In path order, with the patches of the run in them. */
+  readonly analyses: readonly FileAnalysis[];
+  /** The call each link was made for. */
+  readonly callOf: WeakMap<SymbolLink, CallInfo>;
+  /** The calls told which of two same-named classes they mean. */
+  settledTwins?: Set<string>;
+  readonly attributeWrites?: readonly AttributeWriteSite[];
+}
+
+/** What one step hands the ones after it, live like the rest. */
+export interface StepResults {
+  /** Of step 08, whose list is the links from an interface's methods: those from an abstract class's. Both join the list at step 10. */
+  overrides?: SymbolLink[];
+  /** Of step 08. */
+  instances?: AnonymousInstances;
+  /** Of step 12: the links of overloaded methods. */
+  overloaded?: Set<SymbolLink>;
+}
+
+/**
+ * What looks on while the linker works: a recording (linker-recording.ts), a timer, or a run held against a recorded one.
+ * What it throws ends the run.
+ */
 export interface LinkerWatch {
+  /** The indexes are built, no call is resolved yet. */
+  ready?(state: LinkerState): void;
+  /** A step is over. Later steps change the links and the list in place. */
+  list?(step: LinkStep, links: SymbolLink[], state: LinkerState, results?: StepResults): void;
+  /** How long the list is once this function has done its part of a step. */
+  within?(part: string, length: number): void;
   /** The run is over. */
   output?(output: LinkerOutput): void;
 }
