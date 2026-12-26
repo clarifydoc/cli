@@ -20,10 +20,10 @@ export type LibraryNameReason = "declared" | "imported" | "unseen";
 
 /**
  * The linker's answers for the type names the files' `typeReferences` write (`libraryTypeNamesOf`, symbol-linker.ts):
- * file → name as written (`writtenNames`: `Club`, `clubs.Club`) → reason. A name it does not hold is no library's as far
- * as the linker can tell. Plain data, so what runs after the linker asks the same question without holding its indexes.
+ * per file each such name as written (`writtenNames`: `Club`, `clubs.Club`) with the reason. A name it does not hold is no
+ * library's as far as the linker can tell. Plain data, so what runs after the linker asks the same question without holding its indexes.
  */
-export type LibraryTypeNames = ReadonlyMap<string, ReadonlyMap<string, LibraryNameReason>>;
+export type LibraryTypeNames = ReadonlyArray<{ file: string; names: ReadonlyArray<readonly [name: string, reason: LibraryNameReason]> }>;
 
 const PATH_CHAR = /[\w$.:\\]/;
 const NAME_CHAR = /[\w$]/;
@@ -80,6 +80,7 @@ function liesAtModule(filePath: string, path: string): boolean {
  */
 export function libraryNamesakeFilter(analyses: readonly FileAnalysis[], importIndex: ImportIndex, names?: LibraryTypeNames) {
   const analysisOf = new Map(analyses.map((a) => [a.filePath, a]));
+  const reasonsOf = new Map(names?.map((of) => [of.file, new Map(of.names)]));
   const isFile = (path: string): boolean => analysisOf.has(path);
   /** The path of the known library type `written` names in the file, undefined where its import is none or resolves to a project file. */
   const knownLibraryPath = (file: string, written: string): string | undefined => {
@@ -100,7 +101,7 @@ export function libraryNamesakeFilter(analyses: readonly FileAnalysis[], importI
   return <T>(ref: TypeReference, source: FileAnalysis, candidates: readonly T[], fileOf: (candidate: T) => string): readonly T[] => {
     if (candidates.length === 0) return candidates;
     const file = source.filePath;
-    const known = names?.get(file);
+    const known = reasonsOf.get(file);
     const ways = writtenNames(ref);
     const reasons = known && answer(ways, (written) => known.get(written));
     const paths = answer(ways, (written) => knownLibraryPath(file, written))?.map((path) => path.replace(PATH_SEPARATOR, "."));

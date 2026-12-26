@@ -13,7 +13,7 @@ export interface LinkerInput {
   /** The package-import resolver the project shares (built by the linker when absent). */
   importDirectory?: ImportDirectoryResolver;
   /** What else the output shall hold: nothing is worked out that nobody reads. */
-  wants?: { attributeWrites?: boolean };
+  wants?: { attributeWrites?: boolean; libraryTypes?: boolean };
   /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
   thirdPartyImport?: (source: string, language: Language) => boolean;
   /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order. */
@@ -27,12 +27,12 @@ export interface LinkerOutput {
   patches: AnalysisPatch[];
   /** Each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`), where `wants` names them. */
   attributeWrites?: AttributeWriteSite[];
+  /** The type names that are a library's, for the class graph and the type blast, where `wants` names them. */
+  libraryTypes?: LibraryTypeNames;
 }
 
-/** What a run leaves to the passes after it beside its output. */
+/** The one live thing a run leaves, beside its output. */
 export interface LinkerAnswers {
   /** For the dispatch resolvers, which run next. It holds the linker's indexes: dropped once they are done. */
   lookup?: MemberLookup;
-  /** The type names that are a library's, for the class graph and the type blast. Plain data, kept to the end of the run. */
-  libraryTypes?: LibraryTypeNames;
 }

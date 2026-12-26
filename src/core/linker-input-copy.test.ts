@@ -5,7 +5,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { analyzeEach } from "./scan-testkit.js";
 import { linkProject } from "./symbol-linker.js";
-import type { LinkerAnswers } from "./linker-boundary.js";
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 
 /** `value` as text: Maps and Sets by their entries, an object met again as the number of its first place, so what is shared or runs in a circle shows. */
@@ -49,6 +48,12 @@ export class Match {
   kickOff() { const go = () => sellClub(); wrap(go); save(sellClub); save(sign); }
   replay() { again(sellClub, 2); this.ledger.post(sign); }
 }
+`,
+  // A type name that is a package's, although the project declares one.
+  "web/squad.ts": `export class Squad { size = 11; }
+`,
+  "web/roster.ts": `import type { Squad } from "squad-kit";
+export function count(squad: Squad): number { return squad.size; }
 `,
   "api/clubs.js": `const club = require("./store");
 function list(req, res) { club.load(); res.send("ok"); }
@@ -122,9 +127,7 @@ const GARAGE: SubProject = { id: "garage", name: "garage", root: "garage", kind:
 
 /** Everything one run of the linker gives. */
 function run(analyses: FileAnalysis[], loopOrder?: readonly number[]) {
-  const answers: LinkerAnswers = {};
-  const output = linkProject({ analyses, subProjects: [GARAGE], wants: { attributeWrites: true }, loopOrder }, answers);
-  return { ...output, libraryTypes: answers.libraryTypes };
+  return linkProject({ analyses, subProjects: [GARAGE], thirdPartyImport: (source) => source === "squad-kit", wants: { attributeWrites: true, libraryTypes: true }, loopOrder });
 }
 
 /** `value` with every object in it closed for writing: a write throws. */
@@ -148,6 +151,7 @@ describe("the linker's input is data", () => {
     expect(expected.links.filter((l) => l.handed).length).toBeGreaterThan(3);
     expect(expected.attributeWrites!.map((w) => w.member)).toEqual(["name", "status"]);
     expect(expected.links.some((l) => l.targetFile === "garage/club/v2/club.go" && l.callName === "c.Sell")).toBe(true);
+    expect(expected.libraryTypes).toEqual([{ file: "web/roster.ts", names: [["Squad", "declared"]] }]);
     expect(expected.patches).toEqual([
       { file: "garage/play/play.go", import: 0, specifiers: ["club"] },
       { file: "engine/club.cpp", class: 0, name: "Club", namespace: "Away" },

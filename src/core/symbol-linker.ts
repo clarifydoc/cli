@@ -399,10 +399,8 @@ export function linkProject(
   ctx.classCatalog = buildClassCatalog(typeDecls, (part, file, declaring) => addsToDeclared(ctx, part, file, declaring));
   typeMembersInScope(ctx);
   typeOwnNestedMembers(ctx, ownNested);
-  if (answers) {
-    answers.lookup = memberLookupOf(ctx);
-    answers.libraryTypes = libraryTypeNamesOf(ctx);
-  }
+  if (answers) answers.lookup = memberLookupOf(ctx);
+  const libraryTypes = wants.libraryTypes ? libraryTypeNamesOf(ctx) : undefined;
   // After the context exists: the function-type question reads its import and scope resolution.
   if (hasValueFlowFacts(analyses)) {
     ctx.lineTwins = new LineTwins(analyses);
@@ -1169,7 +1167,7 @@ export function linkProject(
   for (const { link, callKey } of repeats) foldInto(deduped[settledRow.get(callKey)!]!, link);
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
-  return { links: deduped, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}) };
+  return { links: deduped, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}), ...(libraryTypes ? { libraryTypes } : {}) };
 }
 
 /** The links of one `linkProject` run, its patches written into `input`. */
@@ -24310,7 +24308,7 @@ function typeTakenFromLibrary(ctx: LinkContext, source: FileAnalysis, typeName: 
 function libraryTypeNamesOf(ctx: LinkContext): LibraryTypeNames {
   const declared = new Set(ctx.classFiles.keys());
   for (const a of ctx.analyses) for (const e of a.exports ?? []) if (e.kind === "interface" || e.kind === "type" || e.kind === "enum") declared.add(e.name);
-  const out = new Map<string, Map<string, LibraryNameReason>>();
+  const out: Array<LibraryTypeNames[number]> = [];
   // Where imports are spelled relative to the enclosing packages (Scala), a file may see those packages' members bare
   // (`package league.model` then `package sub`), and a package object holds its package's types one level up: the
   // package clause says neither, so a class of an enclosing package is not judged out of sight.
@@ -24324,6 +24322,7 @@ function libraryTypeNamesOf(ctx: LinkContext): LibraryTypeNames {
   };
   for (const a of ctx.analyses) {
     const asked = new Set<string>();
+    const names: Array<[string, LibraryNameReason]> = [];
     for (const ref of a.typeReferences ?? []) {
       if (!declared.has(ref.typeName)) continue;
       for (const written of writtenNames(ref)) {
@@ -24335,11 +24334,10 @@ function libraryTypeNamesOf(ctx: LinkContext): LibraryTypeNames {
         const reason: LibraryNameReason = binding.length > 0 && binding.every((imp) => ctx.nameScope.foreignDependency(a, imp.source)) ? "declared"
           : !bare || importBindsType(a, written) ? "imported" : "unseen";
         if (reason === "unseen" && mayBeEnclosing(a, written)) continue;
-        let names = out.get(a.filePath);
-        if (!names) out.set(a.filePath, (names = new Map()));
-        names.set(written, reason);
+        names.push([written, reason]);
       }
     }
+    if (names.length > 0) out.push({ file: a.filePath, names });
   }
   return out;
 }
