@@ -7417,8 +7417,8 @@ function pointsAtTest(ctx: LinkContext, analysis: FileAnalysis, line: number, wr
   const separator = manifest.classNamesByEvidence?.separator;
   if (separator && evidenceFullName(analysis, separator, written, line).includes(separator)) return true;
   if (manifest.importsNameDeclarations) return className.includes(".") && productionNamespaces(ctx, language).has(className.split(".")[0]!);
-  const lexical = manifestFor(language)?.lexicalConstants;
-  if (!lexical) return false;
+  if (!manifest.has.lexicalConstants) return false;
+  const lexical = manifestFor(language)!.lexicalConstants!;
   const open = lexical.nesting(analysis.classes, line);
   return holder.classes.some((c) => {
     if (c.name !== className) return false;
@@ -8324,18 +8324,19 @@ function simpleClassName(analysis: FileAnalysis, written: string): string {
  * reopened) — the plain name stands then.
  */
 function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, filePath: string, className: string, side: TwinSide = "class"): string | null {
-  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
   if (twinsKnownByOwner(analysis.language)) {
     const twin = line && written === className ? twinAsWritten(ctx, analysis.filePath, line, [written], filePath, className, side) : null;
     return twin && classKey(twin);
   }
   const local = line && written === className && filePath === analysis.filePath ? functionTwin(analysis, line, className) : null;
   if (local) return classKey(local);
-  if (!lexical) return factsFor(analysis.language as Language)?.enclosingTypesFirst ? enclosingTwinKey(ctx, analysis, line, written, filePath, className) : null;
+  const facts = factsFor(analysis.language as Language);
+  if (!facts?.has.lexicalConstants) return facts?.enclosingTypesFirst ? enclosingTwinKey(ctx, analysis, line, written, filePath, className) : null;
   if (!line || written.split("::").pop() !== className) return null;
   const target = ctx.analysisAt.get(filePath);
   if (!target || !twinClassNames(target.classes)?.has(className)) return null;
   ctx.typePaths ??= buildTypePaths(ctx.analyses);
+  const lexical = manifestFor(analysis.language as Language)!.lexicalConstants!;
   const found = constantFrom(ctx, lexical, written, lexical.nesting(analysis.classes, line));
   const cls = found ? twinAtPath(ctx.typePaths.get(found)!, filePath, className, target.classes) : undefined;
   return cls ? classKey(cls) : null;
@@ -8547,9 +8548,9 @@ function classNameMember(
   // A bare name where the language looks class names up lexically: the class at the first
   // path the caller's nesting gives (`League::Report::Helper`, …, `Helper`) — never another
   // namespace's class of that name, which the language would not find from here.
-  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
+  const lexical = factsFor(analysis.language as Language)?.has.lexicalConstants;
   if (lexical && candidateFiles?.length && declaredClass === className && !className.includes("::")) {
-    candidateFiles = lexicallyNamedFiles(ctx, analysis, lexical, parts[0]!, line, candidateFiles);
+    candidateFiles = lexicallyNamedFiles(ctx, analysis, manifestFor(analysis.language as Language)!.lexicalConstants!, parts[0]!, line, candidateFiles);
     if (candidateFiles.length === 0) return null;
   }
   // A class a namespace-looked-up language finds only where the file says so: its own file, an import naming it,
@@ -8745,7 +8746,7 @@ function classNameMember(
     // `TfrmPlayers.Create(AOwner)` / `Foo.new` — the language constructs
     // through a class-level call the class does not declare by that name.
     if (isConstructorCall(analysis.language, methodName)) {
-      const ownPart = lexical && eligible.length > 0 ? constructedOwnPart(ctx, lexical, sourceFile, declaredClass, eligible[0]!) : undefined;
+      const ownPart = lexical && eligible.length > 0 ? constructedOwnPart(ctx, manifestFor(analysis.language as Language)!.lexicalConstants!, sourceFile, declaredClass, eligible[0]!) : undefined;
       for (const filePath of ownPart ? [sourceFile] : eligible) {
         const key = ownPart ?? (path === undefined ? lexicalTwinKey(ctx, analysis, line, parts[0]!, filePath, declaredClass) : null) ?? declaredClass;
         const cls = ctx.classAt.get(memberKey(filePath, key));
@@ -8772,10 +8773,11 @@ function classNameMember(
  * that open it. Null for every other class: one at another constant path, or with a base stated, is the project's own.
  */
 function reopenedDeclarations(ctx: LinkContext, file: string, cls: ClassInfo): ClassInfo[] | null {
-  const manifest = manifestFor(ctx.languageOf.get(file) as Language);
-  if (!factsFor(ctx.languageOf.get(file) as Language)?.reopenableClasses?.has(cls.name)) return null;
+  const language = ctx.languageOf.get(file) as Language;
+  const facts = factsFor(language);
+  if (!facts?.reopenableClasses?.has(cls.name)) return null;
   const classes = ctx.analysisAt.get(file)?.classes ?? [];
-  const here = classes.filter((c) => c.name === cls.name && (manifest?.lexicalConstants?.pathOf(c, classes) ?? c.name) === cls.name);
+  const here = classes.filter((c) => c.name === cls.name && (facts.has.lexicalConstants ? manifestFor(language)!.lexicalConstants!.pathOf(c, classes) : c.name) === cls.name);
   return here.includes(cls) && !here.some((c) => !!c.extends) ? here : null;
 }
 
@@ -17896,8 +17898,10 @@ interface MixedInto {
  * lexically (two applications of one repository may each have a `Scoring`), else its file and name.
  */
 function moduleKey(ctx: LinkContext, file: string, cls: ClassInfo): string {
-  const lexical = manifestFor(ctx.languageOf.get(file) as Language)?.lexicalConstants;
-  return lexical ? constantKey(ctx, file, lexical.pathOf(cls, ctx.analysisAt.get(file)?.classes ?? [])) : memberKey(file, cls.name);
+  const language = ctx.languageOf.get(file) as Language;
+  return factsFor(language)?.has.lexicalConstants
+    ? constantKey(ctx, file, manifestFor(language)!.lexicalConstants!.pathOf(cls, ctx.analysisAt.get(file)?.classes ?? []))
+    : memberKey(file, cls.name);
 }
 
 const constantKey = (ctx: LinkContext, file: string, path: string): string => `${ctx.projectOf.get(file) ?? "root"}\0::${path}`;
@@ -17909,14 +17913,15 @@ function mixedIntoOf(ctx: LinkContext): MixedInto {
   const out: MixedInto = { takers: new Map(), handedOnBy: new Map(), runsOn: new Map() };
   const push = <T>(map: Map<string, T[]>, key: string, value: T): void => void (map.get(key) ?? map.set(key, []).get(key)!).push(value);
   for (const a of ctx.analyses) {
-    if (!factsFor(a.language as Language)?.mixinsCallIncluders) continue;
-    const lexical = manifestFor(a.language as Language)?.lexicalConstants;
+    const facts = factsFor(a.language as Language);
+    if (!facts?.mixinsCallIncluders) continue;
+    const lexical = facts.has.lexicalConstants ? manifestFor(a.language as Language)!.lexicalConstants! : undefined;
     for (const cls of a.classes) {
       if (!cls.mixins?.length && !cls.includerExtends?.length) continue;
       const nesting = lexical?.nesting(a.classes, cls.line) ?? [];
       const keysOf = (written: string): Iterable<string> => {
-        if (lexical) {
-          const path = constantFrom(ctx, lexical, written, nesting);
+        if (facts.has.lexicalConstants) {
+          const path = constantFrom(ctx, lexical!, written, nesting);
           const files = path ? (ctx.typePaths?.get(path) ?? []).map((d) => d.file) : [];
           // The sub-project's own module of the path, else the one another sub-project hands it.
           const own = files.filter((f) => ctx.projectOf.get(f) === ctx.projectOf.get(a.filePath));
@@ -18569,8 +18574,7 @@ function recordAttributeWrite(sourceFile: string, sourceSymbol: string, call: Ca
  */
 function readByItsType(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext): boolean {
   const member = call.name.slice(call.name.lastIndexOf(".") + 1);
-  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
-  if (!lexical || !/^[A-Za-z_]\w*[?!]?$/.test(member)) return true;
+  if (!factsFor(analysis.language as Language)?.has.lexicalConstants || !/^[A-Za-z_]\w*[?!]?$/.test(member)) return true;
   const dot = sourceSymbol.indexOf(".");
   const consumer = dot > 0 && !sourceSymbol.startsWith("route:") ? sourceSymbol.slice(0, dot) : "";
   let point: InjectionPoint | null;
@@ -18587,6 +18591,7 @@ function readByItsType(sourceFile: string, sourceSymbol: string, call: CallInfo,
   if (!hit) return false;
   const owner = ctx.classAt.get(memberKey(hit.file, hit.symbol.slice(0, hit.symbol.lastIndexOf("."))));
   if (!owner || owner === type) return true;
+  const lexical = manifestFor(analysis.language as Language)!.lexicalConstants!;
   const pathIn = (file: string, cls: ClassInfo): string => lexical.pathOf(cls, ctx.analysisAt.get(file)?.classes ?? []);
   const leafOf = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
   const ownerPath = pathIn(hit.file, owner);
@@ -18668,8 +18673,9 @@ function constantRefIn(
   env: () => ConstantEnv, name: string, declaring: readonly string[] | undefined, analysis: FileAnalysis, line: number,
   at: (path: string) => { typeName: string; typeFile: string } | null | undefined,
 ): { typeName: string; typeFile: string } | undefined {
-  const lexical = (declaring?.length ?? 0) > 1 && !name.includes("::") ? manifestFor(analysis.language as Language)?.lexicalConstants : undefined;
-  const found = lexical && constantFrom(env(), lexical, name, lexical.nesting(analysis.classes, line));
+  if ((declaring?.length ?? 0) < 2 || name.includes("::") || !factsFor(analysis.language as Language)?.has.lexicalConstants) return undefined;
+  const lexical = manifestFor(analysis.language as Language)!.lexicalConstants!;
+  const found = constantFrom(env(), lexical, name, lexical.nesting(analysis.classes, line));
   return (found && at(`::${found}`)) || undefined;
 }
 
@@ -18691,8 +18697,8 @@ const constantPaths = (written: string, nesting: readonly string[]): string[] =>
  * written where no class of the project has such a path.
  */
 function constantInScope(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string): string {
-  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
-  if (!lexical) return written;
+  if (!factsFor(analysis.language as Language)?.has.lexicalConstants) return written;
+  const lexical = manifestFor(analysis.language as Language)!.lexicalConstants!;
   const found = constantFrom(ctx, lexical, written, lexical.nesting(analysis.classes, line));
   return found ? `::${found}` : written;
 }
@@ -21069,8 +21075,8 @@ function nestedElsewhere(ctx: LinkContext, file: string, def: Pick<SymbolDef, "n
  * constants are looked up lexically, a base is the class declared at its constant path (`lexicalBase`).
  */
 function classByPath(ctx: LinkContext, written: string, file: string, within?: string): { typeName: string; typeFile: string } | null | undefined {
-  const manifest = manifestFor(ctx.languageOf.get(file) as Language);
-  if (manifest?.lexicalConstants) return within === undefined ? undefined : lexicalBase(ctx, manifest.lexicalConstants, written, file, within);
+  const language = ctx.languageOf.get(file) as Language;
+  if (factsFor(language)?.has.lexicalConstants) return within === undefined ? undefined : lexicalBase(ctx, manifestFor(language)!.lexicalConstants!, written, file, within);
   const pinned = within === undefined ? undefined : writtenSupertype(ctx, written, file, ctx.classAt.get(memberKey(file, within)));
   if (pinned !== undefined) return pinned;
   if (!factsFor(ctx.languageOf.get(file) as Language)?.nestedClassesAreMembers) return undefined;
@@ -22850,8 +22856,8 @@ function declaringParts(decls: readonly TypePathDecl[]): readonly TypePathDecl[]
 /** `lexicalPathRef` over the facts it needs, so the member-type index (built before the link context) shares it. */
 function lexicalPathIn(env: LexicalPathEnv, written: string, sourceFile: string, projectId: string): { typeName: string; typeFile: string } | null | undefined {
   const language = env.languageOf(sourceFile) ?? "";
-  const lexical = written.includes("::") ? manifestFor(language as Language)?.lexicalConstants : undefined;
-  if (!lexical) return undefined;
+  if (!written.includes("::") || !factsFor(language as Language)?.has.lexicalConstants) return undefined;
+  const lexical = manifestFor(language as Language)!.lexicalConstants!;
   const path = written.replace(/^::/, "");
   const source = env.analysisOf(sourceFile);
   const scopes = written.startsWith("::") || !source
@@ -22884,13 +22890,14 @@ function lexicalPathIn(env: LexicalPathEnv, written: string, sourceFile: string,
  * there: the lookup by name alone stands.
  */
 function lexicalNameFiles(ctx: LinkContext, name: string, sourceFile: string): readonly string[] | undefined {
-  const lexical = name.includes("::") ? undefined : manifestFor((ctx.languageOf.get(sourceFile) ?? "") as Language)?.lexicalConstants;
+  const language = (ctx.languageOf.get(sourceFile) ?? "") as Language;
   const source = ctx.analysisAt.get(sourceFile);
-  if (!lexical || !source || (ctx.classFiles.get(name)?.length ?? 0) < 2) return undefined;
+  if (name.includes("::") || !factsFor(language)?.has.lexicalConstants || !source || (ctx.classFiles.get(name)?.length ?? 0) < 2) return undefined;
   const typePaths = (ctx.typePaths ??= buildTypePaths(ctx.analyses));
   const memo = (ctx.memos.openedPaths ??= new Map());
   let opened = memo.get(sourceFile);
   if (!opened) {
+    const lexical = manifestFor(language)!.lexicalConstants!;
     const scopes = new Set(source.classes.map((c) => lexical.pathOf(c, source.classes)));
     memo.set(sourceFile, (opened = { scopes, inherited: new Set([...scopes].flatMap((scope) => [...ancestorPathsOf(ctx, lexical, scope)])) }));
   }
@@ -22916,8 +22923,8 @@ function projectConstantNames(ctx: LinkContext): Set<string> {
 function buildTypePaths(analyses: readonly FileAnalysis[]): Map<string, TypePathDecl[]> {
   const out = new Map<string, TypePathDecl[]>();
   for (const a of analyses) {
-    const lexical = manifestFor(a.language as Language)?.lexicalConstants;
-    if (!lexical) continue;
+    if (!factsFor(a.language as Language)?.has.lexicalConstants) continue;
+    const lexical = manifestFor(a.language as Language)!.lexicalConstants!;
     for (const cls of a.classes) {
       const path = lexical.pathOf(cls, a.classes);
       (out.get(path) ?? out.set(path, []).get(path)!).push({ file: a.filePath, name: cls.name, line: cls.line, cls });
@@ -27470,13 +27477,14 @@ function methodBesideClass(
   if (!typesSpanFiles(language)) return null;
   // Where constants are looked up lexically, the parts of one class are declared at one path: `Pages::Transfer` is no
   // part of `Transfer`, in any folder. The class file may key its own declaration (`Club@L1`); the parts have the name.
-  const lexical = manifestFor(language as Language)?.lexicalConstants;
+  const lexical = factsFor(language as Language)?.has.lexicalConstants;
+  const constants = lexical ? manifestFor(language as Language)!.lexicalConstants! : undefined;
   const declared = ctx.classAt.get(memberKey(classFile, className));
   const name = (lexical && declared?.name) || className;
   const qualified = `${name}.${method}`;
   const files = ctx.qualifiedDefs.get(nameKey(language, qualified));
   if (!files) return null;
-  const ownPath = lexical ? constantPathAt(ctx, lexical, classFile, className) : undefined;
+  const ownPath = lexical ? constantPathAt(ctx, constants!, classFile, className) : undefined;
   // A field of the declared type (`Annotations`) is the name: a method of it in another directory is a namesake's, no
   // part of this type. A part beside the declaration still counts (a Rust `impl` in a sibling module may declare a getter
   // named like its field).
@@ -27502,7 +27510,7 @@ function methodBesideClass(
   const oneDeclaration = nearFile === classFile && !!declared && !isTypePart(declared) && !!factsFor(language as Language)?.memberBlocks;
   let hits = files.filter((f) => {
     if (f === classFile || extensionFamily(f) !== family) return false;
-    if (lexical && ownPath !== undefined && !declaresAtPath(ctx, lexical, f, name, method, ownPath)) return false;
+    if (lexical && ownPath !== undefined && !declaresAtPath(ctx, constants!, f, name, method, ownPath)) return false;
     if (packageOf && ctx.languageOf.get(f) === language && packageOf(f) !== ownPackage) return false;
     const part = ctx.classAt.get(memberKey(f, name));
     if (part?.namespace !== undefined && part.namespace !== namespace) return false;
@@ -27551,7 +27559,7 @@ function methodBesideClass(
   // it is one of them, is the one its build compiles.
   const hit = hits.length === 1 ? hits[0]! : nearFile && hits.includes(nearFile) ? nearFile : null;
   if (!hit) return null;
-  const part = lexical && ownPath !== undefined ? twinDeclaringAt(ctx, lexical, hit, name, method, ownPath) : undefined;
+  const part = lexical && ownPath !== undefined ? twinDeclaringAt(ctx, constants!, hit, name, method, ownPath) : undefined;
   const def = symbolIn(ctx, hit, part ? `${classKey(part)}.${method}` : qualified);
   return def ? { file: hit, symbol: def.name, line: def.line } : null;
 }
@@ -27596,8 +27604,8 @@ function twinDeclaringAt(ctx: LinkContext, lexical: LexicalConstants, file: stri
  * ancestor of the type. False where the language looks no constants up lexically.
  */
 function namesakeAtOtherPath(ctx: LinkContext, language: string, type: string, typeFile: string, owner: string, ownerFile: string): boolean {
-  const lexical = manifestFor(language as Language)?.lexicalConstants;
-  if (!lexical || ctx.classAt.get(memberKey(ownerFile, owner))?.module !== undefined) return false;
+  if (!factsFor(language as Language)?.has.lexicalConstants || ctx.classAt.get(memberKey(ownerFile, owner))?.module !== undefined) return false;
+  const lexical = manifestFor(language as Language)!.lexicalConstants!;
   const path = constantPathAt(ctx, lexical, typeFile, type);
   const other = constantPathAt(ctx, lexical, ownerFile, owner);
   return path !== undefined && other !== undefined && path !== other && !isAncestorAt(ctx, lexical, path, other);
@@ -27691,13 +27699,15 @@ function baseOfSplitType(ctx: LinkContext, className: string, classFile: string)
   if (!typesSpanFiles(ctx.languageOf.get(classFile))) return null;
   const dir = classFile.slice(0, classFile.lastIndexOf("/") + 1);
   const own = ctx.classAt.get(memberKey(classFile, className));
-  const lexical = manifestFor((ctx.languageOf.get(classFile) ?? "") as Language)?.lexicalConstants;
-  const path = lexical && constantPathAt(ctx, lexical, classFile, className);
+  const language = (ctx.languageOf.get(classFile) ?? "") as Language;
+  const lexical = factsFor(language)?.has.lexicalConstants;
+  const constants = lexical ? manifestFor(language)!.lexicalConstants! : undefined;
+  const path = lexical ? constantPathAt(ctx, constants!, classFile, className) : undefined;
   for (const f of ctx.classFiles.get(path !== undefined && own ? own.name : className) ?? []) {
     if (f === classFile || f.slice(0, f.lastIndexOf("/") + 1) !== dir) continue;
-    if (lexical && path !== undefined) {
+    if (path !== undefined) {
       const classes = ctx.analysisAt.get(f)?.classes ?? [];
-      const stating = classes.find((c) => c.extends && c.name === own?.name && lexical.pathOf(c, classes) === path);
+      const stating = classes.find((c) => c.extends && c.name === own?.name && constants!.pathOf(c, classes) === path);
       if (stating) return stating.extends;
       continue;
     }
