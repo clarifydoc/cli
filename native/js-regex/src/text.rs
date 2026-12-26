@@ -77,6 +77,19 @@ pub fn offset_of(text: &str, at: usize) -> Option<usize> {
     (seen >= at).then_some(text.len())
 }
 
+/// `text` as a pattern that matches it and nothing else. The one place that escapes text for a pattern.
+// port: src/extractors/plugins/shared/path-utils.ts#escapeRegex@fa78026dd85d
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if ".*+?^${}()|[]\\".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// `text` with everything but its line feeds turned into spaces, one for each byte: what `text.replace(/[^\n]/g, " ")`
 /// is for in JavaScript. The masked text has the byte offsets of the original, so a match in it is a place in the
 /// original, and a column is counted there. (`/[^\n]/g` itself would write one space for each character, which keeps

@@ -59,4 +59,68 @@ describe("check-plugin-helpers", () => {
     expect(run(nested)).toBe(1);
     expect(run(alternative)).toBe(1);
   });
+
+  describe("in Rust", () => {
+    const TOML = '[workspace]\nmembers = ["league", "club", "match"]\n\n[workspace.metadata.languages]\ngo = ["club"]\n"java-kotlin" = ["match", "league/src/java.rs"]\n';
+    const last = (name: string) => `    /// The last part.
+    fn ${name}(path: &str) -> &str {
+        // Where the parts end.
+        let from = path.rfind("::").map_or(0, |i| i + 2);
+        if from < path.len() { &path[from..] } else { path }
+    }
+`;
+    const run = (files: Record<string, string>, allow: Record<string, string> = {}) => {
+      const dir = plugins({ "native/Cargo.toml": TOML, "plugins/club/index.ts": HELPER, "allow.json": JSON.stringify(allow), ...files });
+      return spawnSync("node", [script, join(dir, "plugins"), join(dir, "allow.json"), join(dir, "native")], { encoding: "utf8" });
+    };
+
+    it("fails on a function of two languages, or of a language and a core crate, in whatever block it stands", () => {
+      const two = run({ "native/club/src/lib.rs": last("tail"), "native/match/src/lib.rs": `impl Match {\n${last("last_part")}}` });
+      expect(two.status).toBe(1);
+      expect(two.stderr).toContain("native/club/src/lib.rs  tail");
+      expect(two.stderr).toContain("native/match/src/lib.rs  last_part");
+      expect(run({ "native/club/src/lib.rs": last("tail"), "native/league/src/names.rs": last("tail") }).status).toBe(1);
+      // One file of a core crate is a language's.
+      expect(run({ "native/club/src/lib.rs": last("tail"), "native/league/src/java.rs": last("tail") }).stderr).toContain("native/league/src/java.rs");
+      const hash = /^ {2}([0-9a-f]{12})$/m.exec(two.stderr)![1]!;
+      expect(run({ "native/club/src/lib.rs": last("tail"), "native/match/src/lib.rs": last("tail") }, { [hash]: "left on purpose" }).status).toBe(0);
+    });
+
+    it("fails on a copy whose signature or line breaks are written another way", () => {
+      const spelled = (signature: string, commas = false) => `impl Match {\nfn ${signature} {\n    let goals = club.goals(season, league${commas ? "," : ""});\n    goals.iter().filter(|goal| goal.minute > 45).count()\n}\n}\n`;
+      for (const other of [spelled("goals(club: Club<'_>, season: u8)"), spelled("goals<'a>(club: &'a Club<'a>, season: u8)"), spelled("goals(&self, club: Club, season: u8)"), spelled("goals(club: Club, season: u8)", true)]) {
+        expect(run({ "native/club/src/lib.rs": spelled("goals(club: Club, season: u8)"), "native/match/src/lib.rs": other }).status, other).toBe(1);
+      }
+    });
+
+    it("fails on a copy that is one call with statements in it, or a value that is built", () => {
+      for (const body of [
+        "CLUBS.with(|clubs| {\n        let mut clubs = clubs.borrow_mut();\n        clubs.clear();\n        clubs.extend(season.clubs());\n        clubs.len()\n    })",
+        "Ok(match season.clubs().first() {\n        Some(club) => club.goals() + season.goals(),\n        None => season.goals() * 2,\n    })",
+        "Some(Club { goals: season.goals() + 1, minutes: season.minutes() * 90, name: season.name().to_string() })",
+        "return Goals::Counted(season.goals() + 1, season.minutes() * 90, season.name().to_string());",
+      ]) {
+        const source = `fn count(season: &Season) -> usize {\n    ${body}\n}\n`;
+        expect(run({ "native/club/src/lib.rs": source, "native/match/src/lib.rs": source }).status, body).toBe(1);
+      }
+    });
+
+    it("passes a short answer behind a long signature, as two languages give for one trait", () => {
+      const source = "impl Rules for Match {\n    fn injury_of(&self, player: &Player, season: &Season, league: &League, training: &[Training]) -> Option<Injury> {\n        None\n    }\n}\n";
+      expect(run({ "native/club/src/lib.rs": source, "native/match/src/lib.rs": source }).status).toBe(0);
+    });
+
+    it("passes copies in one language, in two core crates, in tests, and a call of a shared function", () => {
+      const call = "fn tail(path: &str) -> Vec<&str> {\n    league::names::split_parts(path, Options { trim: true, blanks: false, quotes: true })\n}\n";
+      for (const [a, b, body] of [
+        ["match/src/lib.rs", "league/src/java.rs", last("tail")],
+        ["league/src/lib.rs", "referee/src/lib.rs", last("tail")],
+        ["club/src/tests.rs", "match/src/tests.rs", last("tail")],
+        ["club/src/lib.rs", "match/src/lib.rs", `#[cfg(test)]\nmod tests {\n${last("tail")}}`],
+        ["club/src/lib.rs", "match/src/lib.rs", call],
+      ] as const) {
+        expect(run({ [`native/${a}`]: body, [`native/${b}`]: body }).stderr, `${a} ${b}`).toBe("");
+      }
+    });
+  });
 });

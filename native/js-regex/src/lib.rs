@@ -36,7 +36,7 @@ mod walk;
 
 pub use kept::dynamic;
 pub use pattern::{Error, JsRegex, Match};
-pub use text::{column, mask, masked, offset_of, units, Text};
+pub use text::{column, escape, mask, masked, offset_of, units, Text};
 
 /// The regular expression `/source/flags` as a `&'static JsRegex`, compiled when it is first used:
 /// `js_regex!(r"\bgoal\(", "g")`. It panics there when the pattern is wrong, so each one needs a test that uses it.

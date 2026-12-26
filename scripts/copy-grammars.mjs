@@ -72,7 +72,7 @@ console.log(`copy-grammars: ${variants.size - missing.length} of ${variants.size
 const nativeOut = join(root, "dist", "native");
 rmSync(nativeOut, { recursive: true, force: true });
 mkdirSync(nativeOut, { recursive: true });
-for (const { name, links } of NATIVE_READERS) {
+for (const { name } of NATIVE_READERS) {
   const wasm = `${name}.wasm`;
   const from = join(root, "native", wasm);
   if (!existsSync(from)) {
@@ -80,13 +80,8 @@ for (const { name, links } of NATIVE_READERS) {
     process.exit(1);
   }
   copyFileSync(from, join(nativeOut, wasm));
-  for (const pkg of links) {
-    const pkgDir = join(root, "node_modules", ...pkg.split("/"));
-    const licence = existsSync(pkgDir) ? readdirSync(pkgDir).find((f) => /^(LICEN[CS]E|COPYING)/i.test(f)) : undefined;
-    if (licence) copyFileSync(join(pkgDir, licence), join(nativeOut, `${pkg}.${licence}`));
-  }
 }
-// The licences of the crates in native/, kept beside its sources: a crate is in no npm package to take one from.
+// The licences of every crate they link, which scripts/check-licences.mjs compares with the crates themselves.
 const licences = join(root, "native", "licences");
 for (const licence of readdirSync(licences)) copyFileSync(join(licences, licence), join(nativeOut, licence));
 console.log(`copy-grammars: ${NATIVE_READERS.length} native reader(s) copied to dist/native/`);

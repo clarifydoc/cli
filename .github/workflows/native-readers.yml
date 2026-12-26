@@ -1,7 +1,7 @@
 name: Native readers
 
 # What a change under native/ has to pass.
-#   check    formatting, lints and tests of the crates (scripts/check-rust.mjs)
+#   check    formatting, lints and tests of the crates, and the licence texts of what they link (scripts/check-rust.mjs)
 #   rebuild  native/*.wasm is committed, so a build needs no Rust. The modules are built again with the pinned compiler
 #            (native/rust-toolchain.toml) and wasi-sdk (WASI_SDK in scripts/build-native.mjs), and a committed module
 #            that was built from other sources or reads a file differently fails (scripts/check-native.mjs)
@@ -12,6 +12,7 @@ on:
     paths:
       - "native/**"
       - "scripts/build-native.mjs"
+      - "scripts/check-licences.mjs"
       - "scripts/check-native.mjs"
       - "scripts/check-rust.mjs"
       - "scripts/copy-grammars.mjs"
@@ -24,6 +25,7 @@ on:
     paths:
       - "native/**"
       - "scripts/build-native.mjs"
+      - "scripts/check-licences.mjs"
       - "scripts/check-native.mjs"
       - "scripts/check-rust.mjs"
       - "scripts/copy-grammars.mjs"

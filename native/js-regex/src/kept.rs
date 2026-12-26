@@ -39,8 +39,8 @@ thread_local! {
 }
 
 /// `new RegExp(source, flags)` for a pattern that is built while running, compiled when it is first asked for. An
-/// error is JavaScript's SyntaxError or a form this module refuses. Text that stands for itself in `source` is escaped
-/// by the caller.
+/// error is JavaScript's SyntaxError or a form this module refuses. Text that stands for itself in `source` goes
+/// through `escape`.
 pub fn dynamic(source: &str, flags: &str) -> Result<Rc<JsRegex>, Error> {
     PATTERNS.with_borrow_mut(|kept| kept.get(source, flags))
 }
@@ -55,6 +55,15 @@ mod tests {
         assert!(Rc::ptr_eq(&goal, &dynamic("goal", "g").unwrap()));
         assert!(!Rc::ptr_eq(&goal, &dynamic("goal", "gi").unwrap()));
         assert!(dynamic("goal(", "").is_err());
+    }
+
+    #[test]
+    fn text_that_is_escaped_matches_itself() {
+        let marks: String = (' '..='~').chain(['é', '🏆', '\n']).collect();
+        for flags in ["", "u", "i"] {
+            assert_eq!(dynamic(&crate::escape(&marks), flags).unwrap().exec(&*marks, 0).unwrap().text(), marks);
+        }
+        assert_eq!(crate::escape("Car.park(a|b) $1 \\d-é"), r"Car\.park\(a\|b\) \$1 \\d-é");
     }
 
     #[test]

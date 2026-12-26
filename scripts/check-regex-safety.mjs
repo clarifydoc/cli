@@ -24,19 +24,32 @@
 //  6. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`, `-->|\]\]>`) as `-->` only: an HTML comment
 //               also ends at `--!>`, so write `--!?>`.
 //
+// In the Rust sources of native/ the same rules read every `js_regex!`, `dynamic` and `JsRegex::new`, whose text is put
+// together from literals, consts, `concat!` and `format!` (an argument reads as one letter), and there are two more:
+//
+//  7. unread — a pattern whose text is not where it is compiled (a parameter, what a function returns, a constant that
+//               each implementation of a trait gives), or where several constants could be meant.
+//  8. engine — `regress` named outside native/js-regex/, which would run a pattern past this check.
+//
 // Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates (a `${…}` reads
-// as one letter) and `+` of them is read with tree-sitter's TypeScript grammar, in src/ (tests included) and scripts/. The nested rule is a heuristic:
+// as one letter) and `+` of them is read with tree-sitter's TypeScript grammar, in src/ (tests included) and scripts/; the Rust
+// sources with its Rust grammar. The nested rule is a heuristic:
 // it reasons about what each part can match over a sample of characters, and it does not see polynomial
 // (quadratic) shapes — code scanning still runs on every push, and its alerts are read after it.
 // A shape kept on purpose goes in scripts/regex-safety-allow.json as { "<path from the cli root>:<rule>:<pattern>": "reason" }.
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { posixFrom } from "./lib/files.mjs";
+import { constantsOf } from "./lib/rust-names.mjs";
+import { rustPatterns } from "./lib/rust-patterns.mjs";
+import { rustFiles, rustTokens, withoutComments } from "./lib/rust-source.mjs";
 import { typescriptParser } from "./lib/type-shapes.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The sources and the scripts beside them: code scanning reads both.
 const srcDirs = process.argv[2] ? [process.argv[2]] : [join(root, "src"), join(root, "scripts")];
+const rustDir = process.argv[2] ?? join(root, "native");
 const allowPath = process.argv[3] ?? join(root, "scripts", "regex-safety-allow.json");
 const ESCAPE_HOME = join("extractors", "plugins", "shared", "path-utils.ts");
 // The `adjacent` rule reads the readers of router mounts and pairs, and the whole-text patterns rewritten in E-635 (go/huma,
@@ -46,6 +59,10 @@ const ESCAPE_HOME = join("extractors", "plugins", "shared", "path-utils.ts");
 // them), so it is checked only here; `REGEX_SAFETY_ADJACENT=all` lists it everywhere.
 const ADJACENT_FILES = /(?:^|\/)(?:scala\/http4s|java-kotlin\/routes\/ktor|go\/router-fn-resolver|javascript\/routes\/express-(?:router-functions|mounted-routers)|rust\/nest-resolver|shared\/router-functions|go\/huma|javascript\/events|javascript\/path-references|solidity\/index|csharp\/reachability|rust\/data-sources|javascript\/routes\/(?:convex|file-based|verb-shapes)|pascal\/directives)\.ts$|(?:^|\/)core\/security-scanner\.ts$/;
 const ADJACENT_ALL = process.env.REGEX_SAFETY_ADJACENT === "all";
+/** The TypeScript files a Rust file is written from: the `adjacent` rule follows the code. */
+const PORTED_FROM = /^[ \t]*\/\/[ \t]*port:[ \t]*(\S+?)#/gm;
+/** The crate behind `js_regex!`: it alone names the engine, and it is handed its patterns by the others. */
+const RUST_HOME = /(?:^|\/)js-regex\//;
 
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -357,9 +374,7 @@ function literalText(node) {
  * can then be undone by a backslash in the input. An escape that leaves `*` or `?` out on purpose (a glob turned into
  * a pattern) is fine.
  */
-function partialEscape(regexNode) {
-  const source = regexNode.childForFieldName("pattern")?.text ?? "";
-  const flags = regexNode.childForFieldName("flags")?.text ?? "";
+function partialEscape(source, flags) {
   if (!flags.includes("g")) return true;
   let tree;
   try { tree = parseRegex(source, flags); } catch { return true; }
@@ -367,22 +382,26 @@ function partialEscape(regexNode) {
   return !escapesBackslash(tree.alts);
 }
 
+/** The unsafe shapes of one pattern. `files` are the sources its code comes from. */
+function shapes(line, source, flags, files) {
+  const found = [];
+  // An HTML comment matcher (`<!--`), or a comment-end check beside `*/` or `]]>`; a Mermaid or Raku `-->` arrow is
+  // no comment.
+  // Plain text tests: a regex matching `-->` here reads, to the code scanner, as a comment filter of its own.
+  if (source.includes("-->") && ["<!--", "\\*\\/", "\\]\\]>"].some((beside) => source.includes(beside))) found.push({ line, rule: "comment", pattern: source });
+  let parsed;
+  try { parsed = parseRegex(source, flags); } catch { return found; }
+  if (nestedRepetition(parsed)) found.push({ line, rule: "nested", pattern: source });
+  if (ambiguousSeparator(parsed)) found.push({ line, rule: "separator", pattern: source });
+  if (trailingRun(parsed)) found.push({ line, rule: "trailing", pattern: source });
+  if ((ADJACENT_ALL || files.some((file) => ADJACENT_FILES.test(file))) && adjacentRuns(parsed)) found.push({ line, rule: "adjacent", pattern: source });
+  return found;
+}
+
 function check(file, text) {
   const tree = parser.parse(text);
   const found = [];
-  const judge = (node, source, flags) => {
-    const line = node.startPosition.row + 1;
-    // An HTML comment matcher (`<!--`), or a comment-end check beside `*/` or `]]>`; a Mermaid or Raku `-->` arrow is
-    // no comment.
-    // Plain text tests: a regex matching `-->` here reads, to the code scanner, as a comment filter of its own.
-    if (source.includes("-->") && ["<!--", "\\*\\/", "\\]\\]>"].some((beside) => source.includes(beside))) found.push({ line, rule: "comment", pattern: source });
-    let parsed;
-    try { parsed = parseRegex(source, flags); } catch { return; }
-    if (nestedRepetition(parsed)) found.push({ line, rule: "nested", pattern: source });
-    if (ambiguousSeparator(parsed)) found.push({ line, rule: "separator", pattern: source });
-    if (trailingRun(parsed)) found.push({ line, rule: "trailing", pattern: source });
-    if ((ADJACENT_ALL || ADJACENT_FILES.test(file.split(sep).join("/"))) && adjacentRuns(parsed)) found.push({ line, rule: "adjacent", pattern: source });
-  };
+  const judge = (node, source, flags) => found.push(...shapes(node.startPosition.row + 1, source, flags, [file.split(sep).join("/")]));
   const stack = [tree.rootNode];
   while (stack.length) {
     const node = stack.pop();
@@ -400,7 +419,8 @@ function check(file, text) {
       const name = fn?.type === "member_expression" ? fn.childForFieldName("property")?.text : null;
       const [pattern, replacement] = node.childForFieldName("arguments")?.namedChildren ?? [];
       if ((name === "replace" || name === "replaceAll") && pattern?.type === "regex" && replacement?.type === "string" &&
-          cook(replacement.text.slice(1, -1)).startsWith("\\$") && !file.endsWith(ESCAPE_HOME) && partialEscape(pattern))
+          cook(replacement.text.slice(1, -1)).startsWith("\\$") && !file.endsWith(ESCAPE_HOME) &&
+          partialEscape(pattern.childForFieldName("pattern")?.text ?? "", pattern.childForFieldName("flags")?.text ?? ""))
         found.push({ line: node.startPosition.row + 1, rule: "escape", pattern: pattern.text });
     }
     for (let k = node.namedChildCount - 1; k >= 0; k--) stack.push(node.namedChild(k));
@@ -409,24 +429,46 @@ function check(file, text) {
   return found;
 }
 
+/** What `check` finds, in a Rust file. `constants` are those of all files. */
+function checkRust(file, text, tokens, constants) {
+  const { patterns, escapes, engines } = rustPatterns(tokens, constants);
+  const files = [...text.matchAll(PORTED_FROM)].map((m) => m[1]);
+  const found = patterns.flatMap((p) => (p.source === null ? [{ line: p.line, rule: "unread", pattern: p.written }] : shapes(p.line, p.source, p.flags, files)));
+  for (const line of engines) found.push({ line, rule: "engine", pattern: "regress" });
+  for (const e of escapes) if (!e.pattern || e.pattern.source === null || partialEscape(e.pattern.source, e.pattern.flags)) found.push({ line: e.line, rule: "escape", pattern: e.written });
+  return RUST_HOME.test(posixFrom(root, file)) ? found.filter((f) => f.rule !== "unread" && f.rule !== "engine") : found;
+}
+
 const allow = existsSync(allowPath) ? JSON.parse(readFileSync(allowPath, "utf8")) : {};
 const problems = [];
 let regexFiles = 0;
+const report = (file, found) => {
+  regexFiles++;
+  const rel = posixFrom(srcDirs.length > 1 ? root : srcDirs[0], file);
+  for (const f of found) if (!allow[`${rel}:${f.rule}:${f.pattern}`]) problems.push({ rel, ...f });
+};
 for (const srcDir of srcDirs)
   for (const file of walk(srcDir)) {
+    const text = readFileSync(file, "utf8");
+    if (/\/|RegExp/.test(text)) report(file, check(file, text));
+  }
+const rust = [];
+for (const file of rustFiles(rustDir)) {
   const text = readFileSync(file, "utf8");
-  if (!/\/|RegExp/.test(text)) continue;
-  regexFiles++;
-  const rel = relative(srcDirs.length > 1 ? root : srcDir, file).split(sep).join("/");
-  for (const f of check(file, text)) if (!allow[`${rel}:${f.rule}:${f.pattern}`]) problems.push({ rel, ...f });
+  const tokens = withoutComments(await rustTokens(text));
+  rust.push({ file, text, tokens, path: posixFrom(rustDir, file) });
 }
+const constants = constantsOf(rust);
+for (const { file, text, tokens } of rust) report(file, checkRust(file, text, tokens, constants));
 const ADVICE = {
-  escape: "a hand-rolled escape leaves other metacharacters (a backslash first): use escapeRegex (plugins/shared/path-utils.ts)",
+  escape: "a hand-rolled escape leaves other metacharacters (a backslash first): use escapeRegex (plugins/shared/path-utils.ts), in Rust js_regex::escape",
   nested: "a repeated group holds a run that can swallow a whole iteration: exponential backtracking on a failing match",
   separator: "two runs of the same characters with only optional parts between them (across iterations too): the run between two items splits at every position, polynomial on a failing match",
   trailing: "a run at the start of the pattern right before `$` is retried from every position of a long run: quadratic; scan back from the end instead",
   adjacent: "two runs of the same characters with only optional parts between them (`\\s*(?:…)?\\s*x`): when the optional part is empty they are adjacent, and a failing match splits the stretch at every position; read the whitespace once (`\\s{2,}` → one space first) or make the part between them not optional",
   comment: "an HTML comment also ends at `--!>`: write `--!?>`",
+  unread: "the pattern is not in the sources where it is compiled, so no rule sees it: write it there (a literal, a const, concat!, format!)",
+  engine: "patterns run through js_regex! and dynamic of native/js-regex, which this check reads",
 };
 if (problems.length) {
   for (const p of problems) console.error(`${p.rel}:${p.line}  ${p.rule}  ${p.pattern.length > 120 ? p.pattern.slice(0, 117) + "…" : p.pattern}\n    ${ADVICE[p.rule]}\n    allow key: ${JSON.stringify(`${p.rel}:${p.rule}:${p.pattern}`)}`);

@@ -7,6 +7,12 @@ lookup = { path = "lookup" }
 reader_core = { path = "reader-core" }
 tree-sitter = "=0.25.10"
 
+# What of native/ belongs to one language: its plugin folder in src/extractors/plugins/, and the crates, or files and
+# folders inside one, that hold its code. Everything else is core and names no language (scripts/check-rust-source.mjs).
+[workspace.metadata.languages]
+go = ["go-reader"]
+rust = ["rust-reader"]
+
 [profile.release]
 opt-level = 3
 lto = true

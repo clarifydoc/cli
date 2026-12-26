@@ -5,12 +5,14 @@ import { delimiter, join } from "node:path";
 import { posixFrom } from "./lib/files.mjs";
 
 // The WebAssembly readers of native/: crate `native/<name>/` (`crateName`) → module `native/<name>.wasm`. `reads` is
-// the ending of the files it reads. `links` are the npm packages whose licences cover what the module links statically:
-// tree-sitter's (web-tree-sitter carries the same runtime) and the grammar's.
+// the ending of the files it reads. The licences of what a module links are in native/licences/ (scripts/check-licences.mjs).
 export const NATIVE_READERS = [
-  { name: "go-reader", reads: ".go", links: ["web-tree-sitter", "tree-sitter-go"] },
-  { name: "rust-reader", reads: ".rs", links: ["web-tree-sitter", "tree-sitter-rust"] },
+  { name: "go-reader", reads: ".go" },
+  { name: "rust-reader", reads: ".rs" },
 ];
+
+/** The target the modules are compiled for. */
+export const TARGET = "wasm32-wasip1";
 
 /** PATH with cargo on it: rustup installs it in ~/.cargo/bin, which a shell profile adds and a spawned node may not have. */
 export const cargoPath = () => [join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "bin"), process.env.PATH].filter(Boolean).join(delimiter);
@@ -29,7 +31,7 @@ const plainToml = (text) =>
   text.replace(/#.*|("""|''')[\s\S]*?\1|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'/g, (part, several) => (part.startsWith("#") ? "" : several ? JSON.stringify(part) : part));
 
 /** A TOML file's values, each with the full path of its key (`["profile", "release", "lto"]`) and as it is written. */
-function tomlValues(text) {
+export function tomlValues(text) {
   const values = [];
   let table = [];
   let open = null;

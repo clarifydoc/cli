@@ -9,33 +9,8 @@ A language is read by one of three front ends. All three produce the same `FileA
 | patterns only (`RegexLangSpec`) | `src/core/regex-extractor.ts` | no grammar is viable |
 
 A second front end can also run as a WebAssembly module of its own: Rust over the tree-sitter runtime and one grammar,
-statically linked (`native/<reader>/`: Go's and Rust's). `native/` is one Cargo workspace: `reader-core` holds what every
-reader shares (the module's exports, tree helpers, call names, the records and their JSON), and a reader crate adds
-its grammar and the walk of its language and calls `export_reader!`. The JavaScript side is
-`src/extractors/plugins/shared/native-reader.ts`; the list of modules is `scripts/native-readers.mjs`.
-
-`node scripts/build-native.mjs` builds them (see its header) and writes `native/<reader>.wasm`, which is committed, so
-a CLI build needs no Rust. `tree-sitter`, the grammar crates, the Rust compiler (`native/rust-toolchain.toml`) and the
-wasi-sdk are pinned, and the build remaps source paths, so the module holds no local path and two builds on one system
-give the same bytes. The module's `READER_VERSION` and the reader's TypeScript constant must match: a module of another
-version is refused.
-
-Each module carries the hash of its own sources (`sourcesHash`): the crates it links, their pinned packages, the
-workspace settings that reach them, the compiler and the build script. Every module is built by itself, so a crate or a
-dependency it does not link changes neither its hash nor its bytes. One exception asks for a rebuild that gives the
-same code: a crate that turns on an optional dependency of a package the module links, which `Cargo.lock` then lists
-for both. `native-reader.test.ts` fails when a module's sources have changed since, and the build fails when the
-compiler read a file the hash leaves out.
-
-`node scripts/check-rust.mjs` runs rustfmt, clippy and the crates' own tests (`src/tests.rs`); it needs no wasi-sdk.
-Clippy refuses std's `HashMap` and `HashSet` (`native/clippy.toml`), whose order differs from run to run. A map that
-only answers for a key is `LookupMap` or `LookupSet` (`native/lookup/`), which cannot be listed;
-entries to list go in a `BTreeMap` or a sorted `Vec`.
-
-`.github/workflows/native-readers.yml` runs those checks, builds the modules again on Linux and fails when a committed
-one reads the Rust or Go standard library differently (`scripts/check-native.mjs`: the bytes may differ between
-systems), and packs the CLI and runs it from the tarball. `scripts/smoke-tarball.mjs` reads one file with each module,
-so a new module needs a case there.
+statically linked (Go's and Rust's). The crates, how the modules are built and what checks them:
+[native/AGENTS.md](../native/AGENTS.md).
 
 ## Rules
 
