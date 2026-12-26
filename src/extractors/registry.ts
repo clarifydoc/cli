@@ -755,25 +755,24 @@ export const FAMILY_EXTENSIONS: ReadonlyMap<string, readonly string[]> = (() => 
   return map;
 })();
 
-// Push each extension's language family into path-utils (a leaf module plugin
-// code imports — it cannot import the registry, see link-scoring below).
-registerExtensionFamilies(
-  new Map(
-    ALL_MANIFESTS.flatMap((manifest) =>
-      manifest.family ? manifest.extensions.map((ext) => [ext.slice(1).toLowerCase(), manifest.family!] as const) : [],
-    ),
+/** The language family of each extension, written without its dot. */
+export const FAMILY_OF_EXTENSION: ReadonlyMap<string, string> = new Map(
+  ALL_MANIFESTS.flatMap((manifest) =>
+    manifest.family ? manifest.extensions.map((ext) => [ext.slice(1).toLowerCase(), manifest.family!] as const) : [],
   ),
 );
 
-// ...and the fragment extensions a family's includes name (`.def` is no family's file by extension).
-registerFragmentExtensions(
-  new Map(
-    [...new Set([...FRAGMENT_CLAIMS.values()].map((c) => c.family))].map((family) => [
-      family,
-      new Set([...FRAGMENT_CLAIMS].filter(([, c]) => c.family === family).map(([ext]) => ext)),
-    ]),
-  ),
+/** The fragment extensions a family's includes name (`.def` is no family's file by extension). */
+export const FRAGMENT_EXTENSIONS_OF_FAMILY: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  [...new Set([...FRAGMENT_CLAIMS.values()].map((c) => c.family))].map((family) => [
+    family,
+    new Set([...FRAGMENT_CLAIMS].filter(([, c]) => c.family === family).map(([ext]) => ext)),
+  ]),
 );
+
+// Push both into path-utils (a leaf module plugin code imports — it cannot import the registry, see link-scoring below).
+registerExtensionFamilies(FAMILY_OF_EXTENSION);
+registerFragmentExtensions(FRAGMENT_EXTENSIONS_OF_FAMILY);
 
 /**
  * Regex that strips a known source-file extension from a path, for building

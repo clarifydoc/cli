@@ -14,15 +14,14 @@ export const MANIFEST_FACTS = [
   "constructorsBearClassName", "designFormat", "declarationExtensions", "family", "marksEndNames",
   "passedNameIsNoClass", "propertyIsGetter", "bindingLabels", "parenlessMemberReads",
   // where a name is in scope
-  "typesSpanFiles", "typePartsInDirectory", "packageScope", "directoryNamesShared", "companionPairs",
-  "textualInclude", "lexicalCallScope", "lexicalClassRanges", "overloadedMembers", "enclosingTypesFirst",
-  "moduleLocalsInScope",
+  "typesSpanFiles", "typePartsInDirectory", "packageScope", "directoryNamesShared", "companionPairs", "textualInclude",
+  "lexicalCallScope", "lexicalClassRanges", "overloadedMembers", "enclosingTypesFirst", "moduleLocalsInScope",
   // what an import gives
   "directoryScope", "nestedPackageLookup", "typesShareProject", "mainSourceRoots", "typesOnlyThroughImports",
   "classNamesByEvidence", "importsBindNames", "importsDeclaredPackages", "importsNameDeclarations",
-  "importsNameDirectories", "importsNamePackages", "importsReachWholeModule", "importsRelativeToPackage", "importsShareScope",
-  "importedTypesShadow", "singleTypeImportsShadowPackage", "moduleBindingsFollowImports", "externalModulePrefixes",
-  "packageEcosystems", "libraryNamespaces", "defaultImportedClasses", "extensionsNeedImport",
+  "importsNameDirectories", "importsNamePackages", "importsReachWholeModule", "importsRelativeToPackage",
+  "importsShareScope", "importedTypesShadow", "singleTypeImportsShadowPackage", "moduleBindingsFollowImports",
+  "externalModulePrefixes", "packageEcosystems", "libraryNamespaces", "defaultImportedClasses", "extensionsNeedImport",
   "libraryPartsNeedInterfaceInScope", "modulesAsReceivers",
   // nested and same-named types
   "directoryIndexStems", "submodulesAreMembers", "bareCallsHideReceivers", "nestedClassesAreMembers",
@@ -32,19 +31,20 @@ export const MANIFEST_FACTS = [
   // members, receivers and inheritance
   "accessorTwinsByAccess", "bareMemberReceivers", "bareMembersHideFunctions", "basesStatedOnClass",
   "candidateTypeUnions", "classMemberHolders", "explicitSelfMembers", "interfacesGiveClassMembers", "memberBlocks",
-  "memberForwarders", "mixinsCallIncluders", "multipleInheritance", "namedArgumentsByDeclaredType",
-  "overloadsDelegate", "platformFunctionTypes", "rightmostBaseFirst", "selfReceivers", "selfTypedMembers",
-  "untypedReceiverMembers", "untypedReceiverNeedsClassInSight",
-  "asyncResultTypes", "bindsStructFields",
+  "memberForwarders", "mixinsCallIncluders", "multipleInheritance", "namedArgumentsByDeclaredType", "overloadsDelegate",
+  "platformFunctionTypes", "rightmostBaseFirst", "selfReceivers", "selfTypedMembers", "untypedReceiverMembers",
+  "untypedReceiverNeedsClassInSight", "asyncResultTypes", "bindsStructFields",
   // what a language is for
   "clientOnly", "apiContract", "schemaFormat", "handlerByServiceTie", "testCasesAreNoLinkTarget",
   // what file and member names mean
-  "builtinMembers", "testFilePatterns", "packageRoots", "folderRoleRoots", "partialPrefix",
+  "builtinMembers", "testFilePatterns", "packageRoots", "folderRoleRoots", "partialPrefix", "platformSuffixes",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */
 export const LOADED_FACTS = [
   "nestedClassesShareNothing", "nestedTypePaths", "nestedTypeSeparator", "nestedTypesScopeBare",
+  // asked of the shared extractor files, which the registry hands them to; here for a reader outside this process
+  "builtinTypes", "transparentTypeWrappers", "peeledTypeWrappers", "typeOperators", "computedTypeText",
 ] as const satisfies readonly (keyof LanguagePluginMeta)[];
 
 /** Facts of a loaded plugin's `calls`, whose other members are functions. */
@@ -93,6 +93,14 @@ export interface SharedFacts {
   pathScopedExtensions: readonly { language: Language; extension: string; under: string }[];
   /** The extensions of a language family, in the order they are tried. */
   extensionsOfFamily: ReadonlyMap<string, readonly string[]>;
+  /** The family of a file extension, without its dot and in lower case (`family`). */
+  familyOfExtension: ReadonlyMap<string, string>;
+  /** Per family, the extensions of the fragments its includes name (`includedFragments`). */
+  fragmentExtensions: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The source extension at the end of a path an import may name: not one of a language with `importTarget: false`. */
+  sourceExtension: RegExp;
+  /** The first segments of what an import names outside the project, of every language (`externalModulePrefixes`). */
+  externalModulePrefixes: readonly string[];
   /** What stands between a package's name and the rest of an import, per ecosystem (`prefixMatch`). */
   packageSeparators: ReadonlyMap<PackageEcosystem, string>;
 }

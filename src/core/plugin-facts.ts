@@ -4,12 +4,16 @@ import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PluginFactsTable, Sh
 import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
 import {
   ALL_BUILTIN_MEMBERS,
+  ALL_EXTERNAL_MODULE_PREFIXES,
   EXTENSION_TO_LANGUAGE,
   FAMILY_EXTENSIONS,
+  FAMILY_OF_EXTENSION,
+  FRAGMENT_EXTENSIONS_OF_FAMILY,
   NAMED_FILE_LANGUAGE,
   PACKAGE_SEPARATORS,
   PATH_SCOPED_EXTENSIONS,
   REGISTERED_LANGUAGES,
+  STRIP_SOURCE_EXTENSION_RE,
   manifestFor,
   pluginFor,
 } from "../extractors/registry.js";
@@ -20,6 +24,9 @@ import {
  *
  * One record per language, with the same members in the same order, holds the plugin's own values. It is written as one
  * object literal: a lookup is one `Map.get` and one property read, about ten times per call of the analyzed code.
+ *
+ * Shared extractor files (`type-parser.ts`, `link-scoring.ts`, …) answer the linker from data the registry handed them at
+ * load. The table holds that data too, for a reader outside this process; `plugin-facts-registered.test.ts` compares the two.
  */
 
 /** Every listed member named once, so that a forgotten one does not compile. */
@@ -116,10 +123,6 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   entryQualifierJoin: plugin.entryQualifierJoin,
   callPathsFromHead: plugin.callPathsFromHead,
   partsExtendLibraryTypes: plugin.partsExtendLibraryTypes,
-  nestedClassesShareNothing: plugin.nestedClassesShareNothing,
-  nestedTypePaths: plugin.nestedTypePaths,
-  nestedTypeSeparator: plugin.nestedTypeSeparator,
-  nestedTypesScopeBare: plugin.nestedTypesScopeBare,
   accessorTwinsByAccess: plugin.accessorTwinsByAccess,
   bareMemberReceivers: plugin.bareMemberReceivers,
   bareMembersHideFunctions: plugin.bareMembersHideFunctions,
@@ -140,11 +143,8 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   selfTypedMembers: plugin.selfTypedMembers,
   untypedReceiverMembers: plugin.untypedReceiverMembers,
   untypedReceiverNeedsClassInSight: plugin.untypedReceiverNeedsClassInSight,
-  calls: plugin.calls && callsOf(plugin.calls),
   asyncResultTypes: plugin.asyncResultTypes,
   bindsStructFields: plugin.bindsStructFields,
-  valueOut: plugin.valueOut && ({ index: plugin.valueOut.index, arrayIndex: plugin.valueOut.arrayIndex } satisfies Stated<ManifestFacts["valueOut"]>),
-  structuralMatch: plugin.structuralMatch && ({ receiverKinds: plugin.structuralMatch.receiverKinds } satisfies Stated<ManifestFacts["structuralMatch"]>),
   clientOnly: plugin.clientOnly,
   apiContract: plugin.apiContract,
   schemaFormat: plugin.schemaFormat,
@@ -155,6 +155,19 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   packageRoots: plugin.packageRoots,
   folderRoleRoots: plugin.folderRoleRoots,
   partialPrefix: plugin.partialPrefix,
+  platformSuffixes: plugin.platformSuffixes,
+  valueOut: plugin.valueOut && ({ index: plugin.valueOut.index, arrayIndex: plugin.valueOut.arrayIndex } satisfies Stated<ManifestFacts["valueOut"]>),
+  structuralMatch: plugin.structuralMatch && ({ receiverKinds: plugin.structuralMatch.receiverKinds } satisfies Stated<ManifestFacts["structuralMatch"]>),
+  nestedClassesShareNothing: plugin.nestedClassesShareNothing,
+  nestedTypePaths: plugin.nestedTypePaths,
+  nestedTypeSeparator: plugin.nestedTypeSeparator,
+  nestedTypesScopeBare: plugin.nestedTypesScopeBare,
+  builtinTypes: plugin.builtinTypes,
+  transparentTypeWrappers: plugin.transparentTypeWrappers,
+  peeledTypeWrappers: plugin.peeledTypeWrappers,
+  typeOperators: plugin.typeOperators,
+  computedTypeText: plugin.computedTypeText,
+  calls: plugin.calls && callsOf(plugin.calls),
 });
 
 const FACTS = new Map<Language, ManifestFacts>();
@@ -192,6 +205,10 @@ export const sharedFacts: SharedFacts = {
   languageOfNamedFile: NAMED_FILE_LANGUAGE,
   pathScopedExtensions: PATH_SCOPED_EXTENSIONS.map(({ language, extension, under }) => ({ language, extension, under })),
   extensionsOfFamily: FAMILY_EXTENSIONS,
+  familyOfExtension: FAMILY_OF_EXTENSION,
+  fragmentExtensions: FRAGMENT_EXTENSIONS_OF_FAMILY,
+  sourceExtension: STRIP_SOURCE_EXTENSION_RE,
+  externalModulePrefixes: ALL_EXTERNAL_MODULE_PREFIXES,
   packageSeparators: PACKAGE_SEPARATORS,
 };
 
