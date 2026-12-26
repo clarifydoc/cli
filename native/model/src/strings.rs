@@ -41,14 +41,13 @@ pub struct Strings {
     text: String,
     /// `ends[n]` is where string `n` ends and the next one begins; the first item stands for no string.
     ends: Vec<u32>,
-    /// Numbers of strings by hash, 0 where there is none; as many as a power of two.
-    slots: Vec<u32>,
+    slots: Slots,
     hasher: RandomState,
 }
 
 impl Default for Strings {
     fn default() -> Self {
-        let mut strings = Strings { text: String::new(), ends: vec![0], slots: vec![0; 64], hasher: RandomState::new() };
+        let mut strings = Strings { text: String::new(), ends: vec![0], slots: Slots::default(), hasher: RandomState::new() };
         assert_eq!(strings.intern(""), Str::EMPTY);
         strings
     }
@@ -76,60 +75,89 @@ impl Strings {
 
     /// The string of a text, if it was interned.
     pub fn find(&self, text: &str) -> Option<Str> {
-        self.slot(text).ok()
+        self.find_hashed(self.hash(text), text)
+    }
+
+    /// The hash that [`Strings::find_hashed`] takes. [`Slots`] of further texts can go by it too.
+    pub fn hash(&self, text: &str) -> u64 {
+        self.hasher.hash_one(text)
+    }
+
+    pub fn find_hashed(&self, hash: u64, text: &str) -> Option<Str> {
+        self.slots.find(hash, |number| self.get(Str::from_number(number)) == text).map(Str::from_number)
     }
 
     /// The string of a text; the same one for the same text.
     ///
     /// Panics when all texts together pass 4 GiB, which is all the memory a WebAssembly module has.
     pub fn intern(&mut self, text: &str) -> Str {
-        let slot = match self.slot(text) {
-            Ok(known) => return known,
-            Err(slot) => slot,
-        };
+        let hash = self.hash(text);
+        if let Some(known) = self.find_hashed(hash, text) {
+            return known;
+        }
         let number = u32::try_from(self.ends.len()).expect("fewer strings than 2^32");
         self.text.push_str(text);
         self.ends.push(u32::try_from(self.text.len()).expect("the texts of a run stay under 4 GiB"));
-        self.slots[slot] = number;
-        // One slot in four stays free, so that a search ends.
-        if self.ends.len() * 4 > self.slots.len() * 3 {
-            self.grow();
-        }
+        let mut slots = std::mem::take(&mut self.slots);
+        slots.add(hash, number, |known| self.hash(self.get(Str::from_number(known))));
+        self.slots = slots;
         Str::from_number(number)
-    }
-
-    /// The string of a text, or the slot it belongs into.
-    fn slot(&self, text: &str) -> Result<Str, usize> {
-        let last = self.slots.len() - 1;
-        let mut slot = self.hasher.hash_one(text) as usize & last;
-        while self.slots[slot] != 0 {
-            let known = Str::from_number(self.slots[slot]);
-            if self.get(known) == text {
-                return Ok(known);
-            }
-            slot = (slot + 1) & last;
-        }
-        Err(slot)
-    }
-
-    fn grow(&mut self) {
-        self.slots = vec![0; self.slots.len() * 2];
-        for number in 1..self.ends.len() as u32 {
-            if let Err(slot) = self.slot(self.get(Str::from_number(number))) {
-                self.slots[slot] = number;
-            }
-        }
     }
 
     /// The bytes they take, without the room kept for more.
     pub fn bytes(&self) -> usize {
-        self.text.len() + (self.ends.len() + self.slots.len()) * size_of::<u32>()
+        self.text.len() + (self.ends.len() + self.slots.numbers.len()) * size_of::<u32>()
     }
 
     /// Gives back the memory kept for growing.
     pub fn shrink(&mut self) {
         self.text.shrink_to_fit();
         self.ends.shrink_to_fit();
+    }
+}
+
+/// Numbers of texts, 0 for none, each in the first free place from the one its hash gives. Who has the texts says which is
+/// meant.
+#[derive(Default)]
+pub struct Slots {
+    /// As many as a power of two, or none.
+    numbers: Vec<u32>,
+    held: u32,
+}
+
+impl Slots {
+    pub fn len(&self) -> u32 {
+        self.held
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.held == 0
+    }
+
+    pub fn find(&self, hash: u64, is_meant: impl Fn(u32) -> bool) -> Option<u32> {
+        self.places(hash).map(|at| self.numbers[at]).take_while(|number| *number != 0).find(|number| is_meant(*number))
+    }
+
+    /// Adds a number that is not there. `hash_of` is asked for those that are, when they need more room.
+    pub fn add(&mut self, hash: u64, number: u32, hash_of: impl Fn(u32) -> u64) {
+        // One place in four stays free, so that a search ends.
+        if (self.held as usize + 1) * 4 > self.numbers.len() * 3 {
+            let room = (self.numbers.len() * 2).max(64);
+            let held = std::mem::replace(&mut self.numbers, vec![0; room]);
+            held.into_iter().filter(|number| *number != 0).for_each(|number| self.put(hash_of(number), number));
+        }
+        self.put(hash, number);
+        self.held += 1;
+    }
+
+    fn put(&mut self, hash: u64, number: u32) {
+        let free = self.places(hash).find(|at| self.numbers[*at] == 0).expect("a free place");
+        self.numbers[free] = number;
+    }
+
+    fn places(&self, hash: u64) -> impl Iterator<Item = usize> {
+        let room = self.numbers.len();
+        (0..room).map(move |step| (hash as usize).wrapping_add(step) & (room - 1))
     }
 }
 

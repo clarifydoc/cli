@@ -1,8 +1,6 @@
-use lookup::LookupMap;
-use model::{Model, Str};
+use model::{Model, Slots, Str};
 use std::cell::{OnceCell, RefCell};
 use std::num::NonZeroU32;
-use std::rc::Rc;
 
 /// A text of a run by its number: those of the model first, under the number they have there, then the ones the run made.
 /// Two are equal when their texts are.
@@ -40,12 +38,13 @@ impl PartialEq<Text> for Str {
 /// output reads it back with `get`.
 pub struct Texts<'m> {
     model: &'m Model,
-    made: RefCell<LookupMap<Rc<str>, u32>>,
+    /// The numbers of `rows`, from 1.
+    made: RefCell<Slots>,
     /// Row n has room for 2^n texts and is made whole, so a text never moves and `get` can lend it.
     rows: [OnceCell<Row>; 32],
 }
 
-type Row = Box<[OnceCell<Rc<str>>]>;
+type Row = Box<[OnceCell<Box<str>>]>;
 
 impl<'m> Texts<'m> {
     pub(crate) fn new(model: &'m Model) -> Self {
@@ -53,20 +52,25 @@ impl<'m> Texts<'m> {
     }
 
     pub fn keep(&self, text: &str) -> Text {
-        self.find(text).unwrap_or_else(|| {
+        let hash = self.model.strings.hash(text);
+        self.find_hashed(hash, text).unwrap_or_else(|| {
             let mut made = self.made.borrow_mut();
-            let number = u32::try_from(made.len() + 1).expect("fewer texts than 2^32");
-            let text: Rc<str> = text.into();
-            self.place(number).get_or_init(|| Rc::clone(&text));
-            made.insert(text, number);
+            let number = made.len().checked_add(1).expect("fewer texts than 2^32");
+            self.place(number).get_or_init(|| text.into());
+            made.add(hash, number, |known| self.model.strings.hash(self.get(self.made_text(known))));
             self.made_text(number)
         })
     }
 
     /// A text that somebody has kept or a fact holds. No table can have another one, so `None` is an answer.
     pub fn find(&self, text: &str) -> Option<Text> {
-        let known = self.model.strings.find(text).map(Text::from);
-        known.or_else(|| self.made.borrow().get(text).map(|number| self.made_text(*number)))
+        self.find_hashed(self.model.strings.hash(text), text)
+    }
+
+    fn find_hashed(&self, hash: u64, text: &str) -> Option<Text> {
+        let known = self.model.strings.find_hashed(hash, text).map(Text::from);
+        let is_meant = |number| self.get(self.made_text(number)) == text;
+        known.or_else(|| self.made.borrow().find(hash, is_meant).map(|number| self.made_text(number)))
     }
 
     pub fn get(&self, text: Text) -> &str {
@@ -85,7 +89,7 @@ impl<'m> Texts<'m> {
         Text::from_index(self.model.strings.len() + number as usize - 1)
     }
 
-    fn place(&self, number: u32) -> &OnceCell<Rc<str>> {
+    fn place(&self, number: u32) -> &OnceCell<Box<str>> {
         let row = number.ilog2();
         let texts = self.rows[row as usize].get_or_init(|| (0..1usize << row).map(|_| OnceCell::new()).collect());
         &texts[(number - (1 << row)) as usize]

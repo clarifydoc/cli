@@ -59,7 +59,7 @@ pub use ordered::Ordered;
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
 pub use read::{Kind, Problem, Read, Reader};
-pub use strings::{said, says, Str, Strings};
+pub use strings::{said, says, Slots, Str, Strings};
 #[doc(hidden)]
 pub use values::{read_literal, write_literal};
 pub use values::{Key, Literal, Num, Opaque, True, Value};
