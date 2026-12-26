@@ -5,6 +5,7 @@ mod names;
 mod nesting;
 mod twins;
 
+use crate::shape::names_twin;
 use crate::{Cx, Res, Site, SymbolDef, Twins};
 use link_api::{Run, Text};
 use model::{FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Id, Language};
@@ -56,7 +57,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn symbol_in(self, file: FileId, name: Text) -> Res<Option<&'r SymbolDef>> {
         let exact = self.tables.symbols.get(file, name);
         never!(exact.is_some() && names_twin(self.run.texts.get(name)), 27341);
-        never!(exact.is_none() && self.callables_fold_case(self.run.analysis(file).language), 27343);
+        never!(exact.is_none() && self.callables_fold_case(self.run.language_of(file)), 27343);
         Ok(exact)
     }
 
@@ -87,8 +88,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (Some(holder), None) = (holders.next(), holders.next()) else { return Ok(()) };
         let holder = scopes.nodes[holder as usize].function;
         let returns = holder.of(model);
-        let members = returns.returned_members(model).or(returns.returned_listed(model)).map_or(&[][..], |members| members.of(model));
-        let listed = members.iter().find(|member| Text::from(member.key) == name && member.kind == FunctionInfoReturnedMembersKind::Function);
+        let members = returns.returned_members(model).or(returns.returned_listed(model)).unwrap_or_default().of(model);
+        let listed = members.iter().find(|member| member.key == name && member.kind == FunctionInfoReturnedMembersKind::Function);
         let local = listed.and_then(|member| member.local).map_or(name, Text::from);
         let of_holder = |at: &u32| scopes.nodes[*at as usize].parent.is_some_and(|parent| scopes.nodes[parent as usize].function == holder);
         never!(scopes.by_name.of(local).filter(of_holder).count() == 1, 27287);
@@ -146,13 +147,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     // port: src/core/symbol-linker.ts#caseInsensitive@587eca28cae9
-    fn case_insensitive(self, language: Language) -> bool {
-        self.run.facts_for(language).is_some_and(|stated| stated.case_insensitive_names == Some(true))
+    pub(crate) fn case_insensitive(self, language: Language) -> bool {
+        self.run.states(language, |stated| stated.case_insensitive_names)
     }
 
     // port: src/core/symbol-linker.ts#callablesFoldCase@b7c662d2cb0c
     fn callables_fold_case(self, language: Language) -> bool {
-        self.case_insensitive(language) || self.run.facts_for(language).is_some_and(|stated| stated.case_insensitive_callables == Some(true))
+        self.case_insensitive(language) || self.run.states(language, |stated| stated.case_insensitive_callables)
     }
 
     /// `nameKey(language, a) === nameKey(language, b)`. The lowercase texts are made only for a language that ignores the case
@@ -162,11 +163,6 @@ impl<'r, 'm> Cx<'r, 'm> {
         let lower = |name: Text| self.run.texts.get(name).to_lowercase();
         a == b || (self.case_insensitive(language) && lower(a) == lower(b))
     }
-}
-
-/// `name.includes("@L")`. Asked of every name that is found, so the usual answer looks for one character.
-fn names_twin(name: &str) -> bool {
-    name.contains('@') && name.contains("@L")
 }
 
 #[cfg(test)]

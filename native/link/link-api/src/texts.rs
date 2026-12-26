@@ -28,6 +28,12 @@ impl From<Str> for Text {
     }
 }
 
+impl PartialEq<Text> for Str {
+    fn eq(&self, text: &Text) -> bool {
+        Text::from(*self) == *text
+    }
+}
+
 /// The texts of a run. The model is borrowed for as long as the run lives, so nothing is interned in it: a text that no
 /// fact holds (`Garage.park.next`, the name a path gives a function) is kept here, once, and dropped with the run. A hook
 /// does not write here. It returns a `String` or a `Cow`, and the linker keeps what goes into a link; who writes the

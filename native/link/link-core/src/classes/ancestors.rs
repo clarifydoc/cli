@@ -14,16 +14,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a type is named through its owner (`Right.Builder`) in a language where that is a path of types.
     // port: src/core/symbol-linker.ts#writtenThroughOwner@029f44557a0d
     fn written_through_owner(self, language: Language, written: &str) -> bool {
-        written.contains('.')
-            && written.starts_with(|first: char| first.is_ascii_uppercase())
-            && self.run.facts_for(language).is_some_and(|stated| stated.owner_path_types == Some(true))
+        written.contains('.') && written.starts_with(|first: char| first.is_ascii_uppercase()) && self.run.states(language, |stated| stated.owner_path_types)
     }
 
     /// The name the file declares the class under that the path `written` leads to. It is the written one, or a stop.
     // port: src/core/symbol-linker.ts#declaredTypeName@c443aa8eb5b6
     fn declared_type_name(self, file: FileId, written: Text) -> Res<Text> {
         let text = self.run.texts.get(written);
-        never!(self.written_through_owner(self.run.analysis(file).language, text), 23254);
+        never!(self.written_through_owner(self.run.language_of(file), text), 23254);
         never!(text.contains("::") && !self.tables.class_at.has(file, written), 23257);
         Ok(written)
     }
@@ -33,8 +31,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#findMethodInClass@3da5c4565623
     pub(crate) fn find_method_in_class(self, class: Text, file: FileId, method: Text, _near: FileId, side: MemberSide, class_level: bool) -> Res<Option<Hit>> {
         let bases = self.class_named(file, class).is_some_and(|class| !class.implements.is_empty());
-        let several = |language| self.run.facts_for(language).is_some_and(|stated| stated.multiple_inheritance == Some(true));
-        never!(bases && several(self.run.analysis(file).language), 26765);
+        let several = |language| self.run.states(language, |stated| stated.multiple_inheritance);
+        never!(bases && several(self.run.language_of(file)), 26765);
         let hit = self.method_along_ancestors(class, file, method, side, class_level)?;
         never!(self.no_call_reaches(hit)?, 26776);
         Ok(Some(hit))
@@ -55,7 +53,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let model = self.run.model();
         let name = self.declared_type_name(file, class)?;
         if side == MemberSide::Instance {
-            let mixins = self.class_named(file, name).and_then(|class| class.mixins(model)).map_or(&[][..], |mixins| mixins.of(model));
+            let mixins = self.class_named(file, name).and_then(|class| class.mixins(model)).unwrap_or_default().of(model);
             never!(mixins.iter().any(|mixin| mixin.kind == ClassInfoMixinsKind::Prepend), 26863);
         }
         let own = match self.member_name(name, method) {
@@ -73,7 +71,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn unseen_ancestor(self, class: Text, file: FileId) -> Res<bool> {
         let model = self.run.model();
         let Some(class) = self.class_named(file, class) else { outside!(15752) };
-        let mixins = class.mixins(model).map_or(&[][..], |mixins| mixins.of(model));
+        let mixins = class.mixins(model).unwrap_or_default().of(model);
         let mixed = mixins.iter().filter(|mixin| mixin.kind != ClassInfoMixinsKind::Extend && mixin.injected_only.is_none());
         let mut supertypes = class.extends.into_iter().chain(mixed.map(|mixin| mixin.name));
         never!(supertypes.any(|written| !bare_class_name(self.run.text(written)).is_empty()), 15757);

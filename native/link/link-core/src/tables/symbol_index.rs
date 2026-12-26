@@ -6,12 +6,13 @@ use super::keys::{bare_class_name, CLASS_LEVEL};
 use super::owner_index::owner_index;
 use super::twin_classes::class_key;
 use super::Twins;
+use crate::shape::is_plain_name;
 use crate::TwinKeyed;
 use js_regex::js_regex;
 use link_api::{NotAnswered, NumberMap, Run, Text};
 use lookup::LookupSet;
 use model::{
-    CallFactsHas, ClassInfo, ClassInfoKind, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoGeneric, FunctionInfoTestCaseKind,
+    said, says, CallFactsHas, ClassInfo, ClassInfoKind, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoGeneric, FunctionInfoTestCaseKind,
     FunctionInfoVisibility, Id, Language, ManifestFactsHas, Str,
 };
 use std::cell::RefCell;
@@ -131,7 +132,7 @@ impl Overload {
     // port: src/core/symbol-linker.ts#overloadEntry@1d90e4e3e500
     fn of(run: &Run, method: &FunctionInfo) -> Self {
         let returned = method.declared_return_type(run.model()).or(method.return_type);
-        Overload { arity: method.params.len() as i32, generic: method.generic(run.model()), returned: said(returned) }
+        Overload { arity: method.params.len() as i32, generic: method.generic(run.model()), returned: said(returned).map(Text::from) }
     }
 }
 
@@ -152,11 +153,6 @@ impl SymbolIndex {
     pub fn several_declared(&self, file: FileId, name: Text) -> bool {
         self.several.get(&(file, name)).is_some()
     }
-}
-
-/// The text, unless it is empty.
-fn said(text: Option<Str>) -> Option<Text> {
-    text.map(Text::from).filter(|text| *text != Text::EMPTY)
 }
 
 /// `Class.method` for each method of each class of a file. Both indexes spell it.
@@ -303,7 +299,7 @@ impl<'m> Builder<'_, 'm> {
         }
 
         // A test case a harness runs is no target of a call, for a language that says so.
-        let cases_are_no_target = stated.is_some_and(|stated| stated.test_cases_are_no_link_target == Some(true));
+        let cases_are_no_target = run.states(file.language, |stated| stated.test_cases_are_no_link_target);
         let tells_elements = stated.is_some_and(|stated| stated.has.get(model, ManifestFactsHas::CollectionElementOf).is_some());
         let mut case_names: LookupSet<Text> = LookupSet::default();
         for function in file.functions.of(model) {
@@ -365,7 +361,7 @@ impl<'m> Builder<'_, 'm> {
 
         // An exported module-level alias (`export const s = attrs`) forwards to another definition, as a re-export does; one
         // that is not exported is no symbol of its own.
-        for alias in file.name_aliases(model).map_or(&[][..], |list| list.of(model)) {
+        for alias in file.name_aliases(model).unwrap_or_default().of(model) {
             let name = Text::from(alias.name);
             // An alias of the name before this one has made it a re-export already.
             if let Some(own) = self.find(path, name).filter(|own| exported.contains(own)) {
@@ -405,7 +401,7 @@ impl<'m> Builder<'_, 'm> {
         let name = Text::from(method.name);
         bare_names.declarers.push((name, of.class.name.into()));
         let def = self.def(made);
-        let explicit = said(method.explicit_interface(model)).is_some();
+        let explicit = says(method.explicit_interface(model));
         let bare = self.find(of.file, name).map(|bare| self.def(bare));
         let displaced =
             |bare: SymbolDef| bare.name == def.name && ((bare.has(SymbolDef::EXPLICIT_ONLY) && !explicit) || (bare.uncallable() && !def.uncallable()));
@@ -468,7 +464,7 @@ impl<'m> Builder<'_, 'm> {
     // port: src/core/symbol-linker.ts#registerMethod@d0cbd3d9c8ac
     fn register_method(&mut self, held: Held, prefix: &str, key: Text, of: Registered, method: &FunctionInfo, name: Text) -> Result<Option<u32>, NotAnswered> {
         let (run, model, table) = (self.run, self.run.model(), held as usize);
-        let explicit = said(method.explicit_interface(model)).is_some();
+        let explicit = says(method.explicit_interface(model));
         let class_level = method.class_level(model).is_some();
         // What an explicit interface implementation stored first is not an overload of the class's own member.
         let mut prev = self.tables[table].get(of.file, key).filter(|prev| explicit || !self.def(*prev).has(SymbolDef::EXPLICIT_ONLY));
@@ -497,7 +493,7 @@ impl<'m> Builder<'_, 'm> {
         if !no_call {
             prev = prev.filter(callable);
         }
-        let trait_impl = said(method.trait_impl(model)).is_some();
+        let trait_impl = says(method.trait_impl(model));
         if let Some(own) = prev.filter(|prev| !self.def(*prev).has(SymbolDef::EXPLICIT_ONLY)) {
             // An explicit interface implementation shares its name with the class's own member: the member a class-typed
             // receiver reaches is the latter, whichever line comes first.
@@ -559,7 +555,7 @@ impl<'m> Builder<'_, 'm> {
     // port: src/core/symbol-linker.ts#uncallableProperties@80d2d187d918
     fn uncallable(&mut self, of: Registered, member: &FunctionInfo) -> Result<bool, NotAnswered> {
         let (run, model) = (self.run, self.run.model());
-        let Some(written) = said(member.return_type).filter(|_| of.tells_functions) else { return Ok(false) };
+        let Some(written) = said(member.return_type).map(Text::from).filter(|_| of.tells_functions) else { return Ok(false) };
         if member.property(model).is_none() || member.held_closure(model).is_some() {
             return Ok(false);
         }
@@ -579,7 +575,7 @@ impl<'m> Builder<'_, 'm> {
     fn register_read_accessors(&mut self, held: Held, prefix: &str, of: Registered) {
         let (run, table) = (self.run, held as usize);
         for property in of.class.properties.of(run.model()) {
-            let Some(accessor) = said(property.read_accessor(run.model())) else { continue };
+            let Some(accessor) = said(property.read_accessor(run.model())).map(Text::from) else { continue };
             let key_of = |name: &str| [prefix, ".", name].concat();
             let accessor = run.texts.find(&key_of(run.texts.get(accessor))).and_then(|key| self.tables[table].get(of.file, key));
             let key = run.texts.keep(&key_of(run.text(property.name)));
@@ -597,7 +593,7 @@ impl<'m> Builder<'_, 'm> {
         let mut rest = Rest { end_line: function.end_line, ..rest_of(run, before, function) };
         let mut flags = 0;
         if before.is_none() {
-            rest.returns_module = said(function.returns_module(model));
+            rest.returns_module = said(function.returns_module(model)).map(Text::from);
             rest.passes_through = pass_through_index(run, function);
             if rest.passes_through.is_none() && tells_elements {
                 rest.passes_element = self.pass_element_index(language, function)?;
@@ -615,7 +611,7 @@ impl<'m> Builder<'_, 'm> {
         let run = self.run;
         let Some(returned) = named_return(run, function) else { return Ok(None) };
         for (at, param) in function.params.of(run.model()).iter().enumerate() {
-            let Some(written) = said(param.r#type) else { continue };
+            let Some(written) = said(param.r#type).map(Text::from) else { continue };
             let element = self.cut.element_of.get(&(language as u32, written)).ok_or(NotAnswered { hook: "collection_element_of", language })?;
             if element.is_some_and(|element| run.texts.get(element) == returned) {
                 return Ok(Some(at as u32));
@@ -663,11 +659,11 @@ impl<'m> Builder<'_, 'm> {
 /// name left. Such an overload only keeps what both say.
 fn rest_of(run: &Run, before: Option<&Rest>, function: &FunctionInfo) -> Rest {
     let model = run.model();
-    let restricted_to = said(function.restricted_to);
+    let restricted_to = said(function.restricted_to).map(Text::from);
     let first = before.is_none();
     Rest {
         return_type: overload_return(run, before, function.return_type.map(Text::from)),
-        declared_return: said(function.declared_return_type(model)).filter(|_| first),
+        declared_return: said(function.declared_return_type(model)).map(Text::from).filter(|_| first),
         generic: function.generic(model).filter(|_| first),
         restricted_to: restricted_to.filter(|_| before.is_none_or(|before| before.restricted_to == restricted_to)),
         type_parameter_names: own_type_parameters(run, before, function),
@@ -681,7 +677,7 @@ fn rest_of(run: &Run, before: Option<&Rest>, function: &FunctionInfo) -> Rest {
 fn callable_type_names<'m>(run: &Run<'m>, language: Language) -> LookupSet<&'m str> {
     let model = run.model();
     let application = run.loaded_facts_for(language).and_then(|loaded| loaded.calls).and_then(|calls| calls.of(model).result_application);
-    let members = application.map_or(&[][..], |application| application.of(model).members.of(model));
+    let members = application.map(|application| application.of(model).members).unwrap_or_default().of(model);
     let files = || run.files().iter().filter(|file| file.language == language);
     let aliases = files().filter_map(|file| file.function_type_aliases(model)).flat_map(|aliases| aliases.of(model));
     let mut names: LookupSet<&str> = aliases.map(|alias| run.text(*alias)).collect();
@@ -720,7 +716,7 @@ fn on_companion_object(run: &Run, class: &ClassInfo, method: &FunctionInfo) -> b
 fn nested_class_paths(run: &Run, file: &FileAnalysis, members: &MemberNames) -> Vec<(usize, Text)> {
     let model = run.model();
     let classes = file.classes.of(model);
-    let states_path = |c: &ClassInfo| said(c.owner(model)).is_some() || said(c.id_path).is_some();
+    let states_path = |c: &ClassInfo| says(c.owner(model)) || says(c.id_path);
     if classes.is_empty() || (classes.len() == 1 && !states_path(&classes[0])) {
         return Vec::new();
     }
@@ -749,14 +745,14 @@ impl<'c> Family<'c> {
         let model = run.model();
         let class = |at: &u32| &classes[*at as usize];
         let is_interface = |at: &u32| class(at).kind == Some(ClassInfoKind::Interface);
-        let bare = |written: Str| run.texts.keep(&bare_class_name(run.text(written)));
+        let bare = |written: Str| run.texts.keep(bare_class_name(run.text(written)));
         let interfaces: LookupSet<Text> = named.iter().filter(|at| is_interface(at)).map(|at| class(at).name.into()).collect();
         let mut family = Family { classes, named, by_name: NumberMap::default(), parents: NumberMap::default(), asked: NumberMap::default() };
         for at in named {
             let c = class(at);
             family.by_name.entry(c.name.into()).or_insert(*at);
             let parents = family.parents.entry(c.name.into()).or_default();
-            parents.extend(c.extends.filter(|written| said(Some(*written)).is_some()).map(bare));
+            parents.extend(said(c.extends).map(bare));
             parents.extend(c.implements.of(model).iter().map(|written| bare(*written)).filter(|name| interfaces.contains(name)));
         }
         // A type that has every method of an interface of the file answers to it where the language states no `implements`
@@ -799,8 +795,7 @@ impl<'c> Family<'c> {
 /// The return type of a function where it is one name.
 fn named_return<'m>(run: &Run<'m>, function: &FunctionInfo) -> Option<&'m str> {
     let returned = model::trim(run.text(function.return_type?));
-    let named = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
-    (returned.starts_with(|c: char| named(c) && !c.is_ascii_digit()) && returned.chars().all(named)).then_some(returned)
+    is_plain_name(returned).then_some(returned)
 }
 
 /// The first parameter typed as the function's return type (`c: T` of `identity<T>(c: T): T`).
@@ -816,7 +811,7 @@ fn pass_through_index(run: &Run, function: &FunctionInfo) -> Option<u32> {
 fn own_type_parameters(run: &Run, before: Option<&Rest>, function: &FunctionInfo) -> Box<[Text]> {
     let model = run.model();
     let own = function.type_parameter_names(model).or_else(|| Some(function.generic(model)?.of(model).type_params));
-    let own = own.map_or(&[][..], |own| own.of(model)).iter().map(|name| Text::from(*name));
+    let own = own.unwrap_or_default().of(model).iter().map(|name| Text::from(*name));
     let mut names = before.map_or_else(Vec::new, |before| before.type_parameter_names.to_vec());
     if names.is_empty() {
         return own.collect();

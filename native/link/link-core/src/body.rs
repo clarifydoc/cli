@@ -1,8 +1,8 @@
-use crate::shape::{says, Recorded, HAS_COLONS};
+use crate::shape::{behind, names_twin, Recorded, HAS_COLONS};
 use crate::{Cx, Link, LinkForm, MemberSide, Res, Site, SymbolDef};
 use js_regex::js_regex;
 use link_api::Text;
-use model::{CallInfoKind, Confidence, FunctionInfo, Id, ManifestFactsHas, SymbolLinkRelation, SymbolLinkStrategy};
+use model::{said, says, CallInfoKind, Confidence, FunctionInfo, Id, ManifestFactsHas, SymbolLinkRelation, SymbolLinkStrategy};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The definition that a call means.
@@ -29,7 +29,6 @@ impl<'r, 'm> Cx<'r, 'm> {
         never!(call.syntax(model).is_some(), 13988);
 
         let analysis = self.run.analysis(file);
-        let facts = self.run.facts_for(analysis.language);
         let is_qualified = shape.parts > 1;
         let of_two = shape.parts == 2;
         let (internal, cross_file) = (call.kind == CallInfoKind::Internal, call.kind == CallInfoKind::CrossFile);
@@ -40,7 +39,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             self.capitalized_module_call(site)?;
         }
         // In a language whose members are named through a receiver, a bare name is a function and never a member.
-        let bare_is_function = !is_qualified && !reference && facts.is_some_and(|facts| facts.explicit_self_members == Some(true));
+        let bare_is_function = !is_qualified && !reference && self.run.states(analysis.language, |facts| facts.explicit_self_members);
         never!(call.own_export(model).is_some(), 14040);
         if of_two && !reference {
             self.module_local_call(site, shape)?;
@@ -64,7 +63,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let bare_name = !is_qualified && !reference;
         let nested = if bare_name && call.bound_outside(model).is_none() { self.nested_definition(site)? } else { None };
-        if bare_name && facts.is_some_and(|facts| facts.lexical_call_scope == Some(true)) {
+        if bare_name && self.run.states(analysis.language, |facts| facts.lexical_call_scope) {
             let caller = self.callable_holding(site)?;
             self.local_class_definition(site)?;
             if let Some((nested, caller)) = nested.zip(caller) {
@@ -85,7 +84,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !reference {
             self.bare_nested_construction(site, shape)?;
         }
-        let imported_from = call.target.filter(|target| says(Some(*target)));
+        let imported_from = said(call.target);
         let bound_elsewhere = || imported_from.is_some_and(|target| self.run.imports_of(file).iter().any(|i| i.source == target && i.in_scope.is_none()));
         if bare_name && cross_file && !bound_elsewhere() {
             self.in_scope_member(site, name)?;
@@ -96,7 +95,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             never!(is_qualified, 14130);
             let target = Text::from(target);
             self.foreign_import_member(file, target)?;
-            let own_resolver = facts.is_some_and(|facts| facts.has.get(model, ManifestFactsHas::ResolveImport).is_some());
+            let own_resolver = self.run.facts_for(analysis.language).is_some_and(|facts| facts.has.get(model, ManifestFactsHas::ResolveImport).is_some());
             let found = if own_resolver {
                 let member = if call.module_member.is_some() { call.member.map(Text::from) } else { Some(name) };
                 self.resolve_import(file, target, member)?
@@ -136,7 +135,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 def = crate::class_level_key(self.run, head, tail).and_then(|key| symbols.get(file, key)).or(def);
             }
         }
-        if let (false, Some(member), Some(via)) = (is_qualified, call.member, call.via(model).filter(|via| says(Some(*via)))) {
+        if let (false, Some(member), Some(via)) = (is_qualified, call.member, said(call.via(model))) {
             if cross_file && target_file != file {
                 self.factory_member_def(target_file, via.into(), exported.unwrap_or(member.into()))?;
             }
@@ -149,7 +148,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             never!(is_qualified && self.written_from_top(site)?, 14251);
             let counted = call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty());
             never!(bare_name && counted && self.direct_call_misfit(site, target_file, def)?, 14253);
-            never!(is_qualified && target_file == file && of_two && facts.is_some_and(|facts| facts.bare_member_receivers == Some(true)), 14255);
+            never!(is_qualified && target_file == file && of_two && self.run.states(analysis.language, |facts| facts.bare_member_receivers), 14255);
         }
         never!(of_two && call.receiver_type.is_some_and(|receiver| self.run.text(receiver).contains('.')), 14260);
         if of_two && target_file == file && shape.is & HAS_COLONS == 0 {
@@ -175,10 +174,10 @@ impl<'r, 'm> Cx<'r, 'm> {
         let several_here = bare_name && symbols.several_declared(target_file, name);
         if def.is_none() && !renamed_there && !is_qualified && !bare_is_function {
             def = self.symbol_in(target_file, name)?;
-            let hide_receivers = || facts.is_some_and(|facts| facts.bare_calls_hide_receivers == Some(true));
+            let hide_receivers = || self.run.states(analysis.language, |facts| facts.bare_calls_hide_receivers);
             if def.is_none() && several_here && internal && target_file == file && hide_receivers() {
                 let caller = self.find_enclosing_callable(site, site.symbol)?;
-                let suite = caller.and_then(|caller| caller.of(model).test_case).map_or(&[][..], |case| case.of(model).path.of(model));
+                let suite = caller.and_then(|caller| caller.of(model).test_case).map(|case| case.of(model).path).unwrap_or_default().of(model);
                 never!(analysis.classes.of(model).iter().any(|class| suite.contains(&class.name)), 14323);
             }
         }
@@ -190,14 +189,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         let owner_class = if bare_name && !bare_is_function && internal && target_file == file { self.caller_class(site)? } else { None };
         let in_class = owner_class.filter(|owner| *owner != Text::EMPTY);
         if let Some(owner) = in_class {
-            let twins = || analysis.classes.of(model).iter().filter(|class| Text::from(class.name) == owner);
+            let twins = || analysis.classes.of(model).iter().filter(|class| class.name == owner);
             if twins().nth(1).is_some() && !twins().all(|class| class.partial(model).is_some()) {
                 never!(twins().any(|class| class.line <= call.line && call.line <= class.end_line), 14373);
             }
         }
         if let Some(owner) = owner_class {
             let beside = def.filter(|def| in_class.is_some() && self.member_class_of(file, def).is_none());
-            let hides = facts.is_some_and(|facts| facts.bare_members_hide_functions == Some(true));
+            let hides = self.run.states(analysis.language, |facts| facts.bare_members_hide_functions);
             never!(beside.is_some() && hides && call.global_scope(model).is_none() && !says(call.namespace_qualified(model)), 14381);
             let may_be_own = match def {
                 Some(def) => beside.is_some_and(|def| self.member_of_twin(file, def)) || self.member_class_of(file, def).is_some(),
@@ -243,7 +242,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let Some(def) = def else { outside!(14562) };
 
         if internal && bare_name && target_file == file && !says(call.via(model)) {
-            let made = |export: &model::ExportInfo| Text::from(export.name) == def.name && says(export.factory_of);
+            let made = |export: &model::ExportInfo| export.name == def.name && says(export.factory_of);
             never!(analysis.exports.of(model).iter().any(made), 15627);
         }
         let mut link = Link {
@@ -297,7 +296,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         };
         never!(self.namesake_of_class(site.file, function)?, 14036);
         let link = self.construction_link(link, site.call)?;
-        never!(self.run.texts.get(link.target_symbol).contains("@L"), 14037);
+        never!(names_twin(self.run.texts.get(link.target_symbol)), 14037);
         never!(nested.column(self.run.model()).is_some(), 14086);
         Ok(link)
     }
@@ -330,7 +329,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// `symbol.startsWith(`${owner}.`)`.
     fn is_under(self, symbol: Text, owner: Text) -> bool {
-        self.run.texts.get(symbol).strip_prefix(self.run.texts.get(owner)).is_some_and(|rest| rest.starts_with('.'))
+        behind(self.run.texts.get(symbol), self.run.texts.get(owner)).is_some()
     }
 }
 

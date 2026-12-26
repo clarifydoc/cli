@@ -8,9 +8,17 @@ pub fn spelled(text: Option<&str>) -> &str {
     text.unwrap_or("undefined")
 }
 
-/// `String.prototype.trim`. Rust's `trim` removes U+0085, which JavaScript keeps, and keeps U+FEFF, which it removes.
+/// What ends a line in JavaScript: `.` of a pattern takes none of them.
+pub const LINE_ENDS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
+/// What `\s` of JavaScript takes: unlike Rust's white space U+FEFF is part of it and U+0085 is not.
+pub fn is_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
+/// `String.prototype.trim`.
 pub fn trim(text: &str) -> &str {
-    text.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
+    text.trim_matches(is_space)
 }
 
 /// The order `<` and `sort()` give two strings: by UTF-16 unit. Rust compares by character, which differs where one past

@@ -1,8 +1,9 @@
 //! Which file an import names, and what a file gives out under a name.
 
+use crate::groups::Groups;
 use crate::{Cx, Res, Site, SymbolDef};
 use link_api::{ImportedFile, NumberMap, Run, Text};
-use model::{Dict, ExportInfoKind, FileId, ImportInfo, Language, Str};
+use model::{said, says, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str};
 use std::cell::{OnceCell, RefCell};
 
 /// How many files a re-export is followed through (`src/core/definition-pick.ts`).
@@ -25,8 +26,6 @@ pub struct Exported<'r> {
 
 /// Where the symbol index has a definition.
 type DefinitionKey = (FileId, Text);
-/// A name that a file gives out, and the file's own name for it where the clause renames.
-type ExportedName = (Text, Option<Text>);
 
 pub(crate) struct Cache {
     /// `memos.importPath`. A miss is an answer too.
@@ -43,7 +42,7 @@ pub(crate) struct Cache {
 #[derive(Default)]
 struct FileCache {
     /// `memos.renamedExports`: by the number of the name, the first row of each.
-    renamed_exports: OnceCell<Box<[ExportedName]>>,
+    renamed_exports: OnceCell<Groups<Option<Str>>>,
     /// Whether an import of the file states a scope.
     scoped: OnceCell<bool>,
     /// Whether one puts the members of a module in scope.
@@ -97,7 +96,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     // port: src/core/symbol-linker.ts#importPathUncached@3191c347ea78
     fn import_path_uncached(self, source: Text, from: FileId) -> Res<Option<FileId>> {
-        let (written, language) = (self.run.texts.get(source), self.run.analysis(from).language);
+        let (written, language) = (self.run.texts.get(source), self.run.language_of(from));
         if let Some(rule) = self.run.ask(language).imported_file()? {
             match rule(from, written, self.run.imports()) {
                 ImportedFile::Unknown => {}
@@ -113,8 +112,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         let target = self.paths.resolve_target(written, from)?;
         if target.is_some() {
             self.within_import_confinement(from)?;
-            let facts = self.run.facts_for(language);
-            let by_package = facts.is_some_and(|facts| facts.nested_package_lookup == Some(true) || facts.imports_declared_packages == Some(true));
+            let by_package =
+                self.run.states(language, |facts| facts.nested_package_lookup) || self.run.states(language, |facts| facts.imports_declared_packages);
             never!(by_package && written.contains('.'), 8109);
         }
         Ok(target)
@@ -123,7 +122,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The file by the name of the module it declares. No import is one that names such a module so far.
     // port: src/core/symbol-linker.ts#ownImportFile@07dca6fb791b
     fn own_import_file(self, from: FileId) -> Res<()> {
-        let language = self.run.analysis(from).language;
+        let language = self.run.language_of(from);
         let by_declaration = self.run.facts_for(language).is_some_and(|facts| facts.imports_name_declarations.is_some());
         never!(by_declaration && self.run.ask(language).resolve_import()?.is_some(), 8065);
         Ok(())
@@ -132,7 +131,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a file lies where the path of the import is confined to: it does for a language that confines none.
     // port: src/core/symbol-linker.ts#withinImportConfinement@be2677332fa0
     fn within_import_confinement(self, importing: FileId) -> Res<()> {
-        never!(self.run.ask(self.run.analysis(importing).language).import_confinement()?.is_some(), 22391);
+        never!(self.run.ask(self.run.language_of(importing)).import_confinement()?.is_some(), 22391);
         Ok(())
     }
 
@@ -144,7 +143,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(known) = memo.borrow().get(&key) {
             return Ok(*known);
         }
-        let rule = self.run.ask(self.run.analysis(from).language).resolve_import()?.expect("the language has an import rule");
+        let rule = self.run.ask(self.run.language_of(from)).resolve_import()?.expect("the language has an import rule");
         let found = rule(from, self.run.texts.get(source), name.map(|name| self.run.texts.get(name)), self.run.imports());
         memo.borrow_mut().insert(key, found);
         Ok(found)
@@ -153,14 +152,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Finds none so far: no import names a member of a type of another language.
     // port: src/core/symbol-linker.ts#foreignImportMember@4ef040f50bad
     pub(crate) fn foreign_import_member(self, file: FileId, source: Text) -> Res<()> {
-        let rule = self.run.ask(self.run.analysis(file).language).foreign_import_target()?;
+        let rule = self.run.ask(self.run.language_of(file)).foreign_import_target()?;
         never!(rule.is_some_and(|rule| rule(self.run.texts.get(source)).is_some()), 13871);
         Ok(())
     }
 
     // port: src/core/symbol-linker.ts#importedItemNameIn@e6a0bbac43ca
     pub(crate) fn imported_item_name_in(self, file: FileId, source: Text, name: Text, target: FileId) -> Res<Option<Text>> {
-        let Some(rule) = self.run.ask(self.run.analysis(file).language).imported_item_name()? else { return Ok(None) };
+        let Some(rule) = self.run.ask(self.run.language_of(file)).imported_item_name()? else { return Ok(None) };
         let texts = &self.run.texts;
         Ok(rule(file, texts.get(source), texts.get(name), target, self.run.imports()).map(|name| texts.keep(&name)))
     }
@@ -169,7 +168,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#memberModuleStems@deb56e5bf193
     #[cfg_attr(not(test), expect(dead_code, reason = "asked only by code that is not ported"))]
     pub(crate) fn member_module_stems(self, language: Language) -> Res<()> {
-        never!(self.run.facts_for(language).is_some_and(|facts| facts.submodules_are_members == Some(true)), 16335);
+        never!(self.run.states(language, |facts| facts.submodules_are_members), 16335);
         Ok(())
     }
 
@@ -184,17 +183,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// name: nothing where that one does not rename.
     // port: src/core/symbol-linker.ts#renamedExportsOf@74903620404d
     fn renamed_export(self, file: FileId, name: Text) -> Option<Text> {
-        let first_rows = || {
+        let rows = || {
             let exports = self.run.analysis(file).exports.of(self.run.model()).iter();
-            let own = exports.filter(|export| export.kind == ExportInfoKind::ReExport && !self.stated(export.source));
-            let mut rows: Vec<ExportedName> = own.map(|export| (export.name.into(), export.source_name.map(Text::from))).collect();
-            rows.sort_by_key(|(name, _)| name.index());
-            rows.dedup_by_key(|(name, _)| *name);
-            rows.into()
+            let own = exports.filter(|export| export.kind == ExportInfoKind::ReExport && !says(export.source));
+            Groups::new(own.map(|export| (export.name.into(), export.source_name)).collect())
         };
-        let rows = self.caches.imports.files[file.index()].renamed_exports.get_or_init(first_rows);
-        let row = rows.binary_search_by_key(&name.index(), |(own, _)| own.index()).ok()?;
-        rows[row].1.filter(|own| *own != Text::EMPTY)
+        let first = self.caches.imports.files[file.index()].renamed_exports.get_or_init(rows).of(name).next()?;
+        said(first).map(Text::from)
     }
 
     /// The definition that a name leads to through the re-exports of a file, further files included.
@@ -235,10 +230,10 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
             // `export * from`: what it hands on of a module, and what it leaves out.
             never!(self.run.text(export.name) == "*", 16417);
-            if Text::from(export.name) != name {
+            if export.name != name {
                 continue;
             }
-            let hit = if self.stated(export.source) {
+            let hit = if says(export.source) {
                 let target = self.paths.resolve_target(self.run.text(export.source.unwrap_or(Str::EMPTY)), file)?;
                 let Some(target) = target.filter(|target| *target != file) else { continue };
                 let inner = export.source_name.map_or(name, Text::from);
@@ -246,7 +241,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 self.definition_in(target, inner, depth + 1, seen)?
             } else {
                 // `import { fitPads } from "./pads"; export { fitPads };`: the name is that of the import.
-                never!(self.stated(export.source_name), 16424);
+                never!(says(export.source_name), 16424);
                 self.imported_from(file, export.source_name.map_or(name, Text::from), depth + 1, seen)?
             };
             if hit.is_some() {
@@ -266,8 +261,8 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     fn aliased_from(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined<'r>>> {
         never!(depth > MAX_REEXPORT_DEPTH, 16449);
-        let aliases = self.run.analysis(file).name_aliases(self.run.model()).map_or(&[][..], |aliases| aliases.of(self.run.model()));
-        let mut targets = aliases.iter().filter(|alias| Text::from(alias.name) == name).map(|alias| Text::from(alias.target));
+        let aliases = self.run.analysis(file).name_aliases(self.run.model()).unwrap_or_default().of(self.run.model());
+        let mut targets = aliases.iter().filter(|alias| alias.name == name).map(|alias| Text::from(alias.target));
         let Some(target) = targets.next() else { return Ok(None) };
         if targets.any(|other| other != target) {
             return Ok(None);
@@ -332,13 +327,13 @@ impl<'r, 'm> Cx<'r, 'm> {
         let any = || self.run.imports_of(file).iter().any(|import| import.in_scope.is_some());
         never!(*self.caches.imports.files[file.index()].in_scope.get_or_init(any), 17333);
         never!(!self.scope_libraries(file)?.is_empty(), 17336);
-        self.project_static_scopes(self.run.analysis(file).language)
+        self.project_static_scopes(self.run.language_of(file))
     }
 
     /// The types whose static members every file of a sub-project has in scope.
     // port: src/core/symbol-linker.ts#projectStaticScopes@333c92edcbc3
     fn project_static_scopes(self, language: Language) -> Res<()> {
-        never!(self.run.facts_for(language).is_some_and(|facts| facts.nested_package_lookup == Some(true)), 17408);
+        never!(self.run.states(language, |facts| facts.nested_package_lookup), 17408);
         Ok(())
     }
 
@@ -375,18 +370,13 @@ impl<'r, 'm> Cx<'r, 'm> {
         import.is_default && import.specifiers.of(model).first().is_some_and(|first| Text::from(*first) == local)
             || self.own_value(import.aliases(model), local).is_some_and(|name| self.run.texts.get(name) == "default")
     }
-
-    /// Whether an optional text is there and says something (`!!text`).
-    fn stated(self, text: Option<Str>) -> bool {
-        text.is_some_and(|text| text != Str::EMPTY)
-    }
 }
 
 /// Whether an import puts what the imported file declares at its top level in scope.
 // port: src/core/definition-pick.ts#importsShareScope@578cf1d3f940
 #[cfg_attr(not(test), expect(dead_code, reason = "asked only by code that is not ported"))]
 pub(crate) fn imports_share_scope(run: &Run, language: Language) -> bool {
-    run.facts_for(language).is_some_and(|facts| facts.imports_share_scope == Some(true))
+    run.states(language, |facts| facts.imports_share_scope)
 }
 
 #[cfg(test)]

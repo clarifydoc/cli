@@ -1,6 +1,7 @@
 //! How the functions of one file stand in one another, read from their spans alone (`src/core/callable-nesting.ts`).
 
-use super::Groups;
+use crate::groups::Groups;
+use crate::shape::SETUP;
 use link_api::{Run, Text};
 use model::{DeclarationSpan, FileAnalysis, FunctionInfo, Id, Model, Num};
 use std::cell::OnceCell;
@@ -42,7 +43,7 @@ pub(super) struct Children {
 // port: src/core/callable-nesting.ts#freeFunctionsByName@c373ca5c5b0e
 pub(super) fn callable_nesting(run: &Run, analysis: &FileAnalysis) -> NestedScopes {
     let model = run.model();
-    let setup = run.texts.find("<setup>");
+    let setup = run.texts.find(SETUP);
     let placed = |function: Id<FunctionInfo>| {
         let of = function.of(model);
         Some(Text::from(of.name)) != setup && of.end_line >= of.line

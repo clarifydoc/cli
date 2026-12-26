@@ -118,6 +118,11 @@ impl<'m> Run<'m> {
         self.stated[language as usize]
     }
 
+    /// Whether the manifest of a language states a flag as `true`.
+    pub fn states(&self, language: Language, flag: impl FnOnce(&ManifestFacts) -> Option<bool>) -> bool {
+        self.facts_for(language).and_then(flag) == Some(true)
+    }
+
     /// What only the loaded plugin adds. Asked of a language that has a plugin and no file here, it panics: that plugin is
     /// not loaded, which is not one that adds nothing.
     // port: src/core/plugin-facts.ts#loadedFactsFor@05da4572d5c2
@@ -154,6 +159,10 @@ impl<'m> Run<'m> {
 
     pub fn analysis(&self, file: FileId) -> &'m FileAnalysis {
         &self.facts.files[file.index()]
+    }
+
+    pub fn language_of(&self, file: FileId) -> Language {
+        self.analysis(file).language
     }
 
     pub fn imports_of(&self, file: FileId) -> &'m [ImportInfo] {

@@ -2,6 +2,7 @@
 
 use super::callable_nesting::{callable_nesting, innermost, span_holds, Children, NestedScopes, ScopeNode};
 use super::Nested;
+use crate::shape::behind;
 use crate::{Cx, Res, Site};
 use link_api::Text;
 use model::{CallInfoKind, DeclarationSpan, FileId, Model, Num};
@@ -184,9 +185,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// `node.name === symbol`.
     fn bears(self, node: &ScopeNode, symbol: Text) -> bool {
         let name = node.function.of(self.run.model()).name;
-        let Some(class) = node.class else { return Text::from(name) == symbol };
-        let rest = self.run.texts.get(symbol).strip_prefix(self.run.texts.get(class));
-        rest.and_then(|rest| rest.strip_prefix('.')) == Some(self.run.text(name))
+        let Some(class) = node.class else { return name == symbol };
+        behind(self.run.texts.get(symbol), self.run.texts.get(class)) == Some(self.run.text(name))
     }
 
     /// The class of the name that a function declares. None has one that a call reaches so far, so it is "none", or a stop.
@@ -204,7 +204,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return known;
         }
         let model = self.run.model();
-        let mut named = self.run.analysis(file).classes.of(model).iter().filter(|class| Text::from(class.name) == name);
+        let mut named = self.run.analysis(file).classes.of(model).iter().filter(|class| class.name == name);
         let owned = named.any(|class| {
             self.nesting(file).nodes.iter().any(|node| {
                 let function = node.function.of(model);

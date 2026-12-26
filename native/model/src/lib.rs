@@ -53,13 +53,13 @@ mod generated {
 pub use arena::{Arena, Dict, Entry, Id, List, Set, Stored};
 pub use files::{FileId, FileRef, Files};
 pub use generated::{arenas::*, enums::*, file::*, linker::*, plugins::*, project::*};
-pub use js::{array_index, compare, spelled, trim};
+pub use js::{array_index, compare, is_space, spelled, trim, LINE_ENDS};
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
 pub use ordered::Ordered;
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
 pub use read::{Kind, Problem, Read, Reader};
-pub use strings::{Str, Strings};
+pub use strings::{said, says, Str, Strings};
 #[doc(hidden)]
 pub use values::{read_literal, write_literal};
 pub use values::{Key, Literal, Num, Opaque, True, Value};

@@ -1,10 +1,10 @@
 //! Whether anything of the project is declared under the last part of a name.
 
-use super::{dotted_leaf, says, NameShape, HAS_ANGLE, LEAF_STOPS, NOTHING_DECLARED};
+use super::{dotted_leaf, NameShape, HAS_ANGLE, LEAF_STOPS, NOTHING_DECLARED};
 use crate::{Cx, Res, SymbolIndex};
 use link_api::{Run, Text};
 use lookup::LookupSet;
-use model::{CallInfo, CallInfoKind, FunctionInfo, Language, List, Str};
+use model::{says, CallInfo, CallInfoKind, FunctionInfo, Language, List, Str};
 use std::borrow::Cow;
 
 /// `memos.declaredLeaves`: whether anything of the project is declared under the last part of a name. A bit for each text
@@ -59,7 +59,7 @@ fn each_declared_name(run: &Run, symbols: &SymbolIndex, mut add: impl FnMut(Text
         let functions = |functions: List<FunctionInfo>, add: &mut dyn FnMut(Str)| {
             for function in functions.of(model) {
                 add(function.name);
-                function.returned_members(model).map_or(&[][..], |members| members.of(model)).iter().for_each(|member| add(member.key));
+                function.returned_members(model).unwrap_or_default().of(model).iter().for_each(|member| add(member.key));
             }
         };
         // The names of a language are the same for each of its files.
@@ -69,26 +69,26 @@ fn each_declared_name(run: &Run, symbols: &SymbolIndex, mut add: impl FnMut(Text
             names.for_each(|names| names.of(model).iter().for_each(|name| add(*name)));
         }
         functions(file.functions, &mut add);
-        for alias in file.name_aliases(model).map_or(&[][..], |aliases| aliases.of(model)) {
+        for alias in file.name_aliases(model).unwrap_or_default().of(model) {
             add(alias.name);
             add(alias.target);
         }
         file.exports.of(model).iter().for_each(|export| add(export.name));
         for import in file.imports.of(model) {
             import.specifiers.of(model).iter().for_each(|specifier| add(*specifier));
-            for alias in import.aliases(model).map_or(&[][..], |aliases| aliases.rows(model)) {
+            for alias in import.aliases(model).unwrap_or_default().rows(model) {
                 add(alias.key);
                 add(alias.value);
             }
         }
-        file.module_bindings(model).map_or(&[][..], |bindings| bindings.of(model)).iter().for_each(|binding| add(binding.name));
+        file.module_bindings(model).unwrap_or_default().of(model).iter().for_each(|binding| add(binding.name));
         for class in file.classes.of(model) {
             add(class.name);
             functions(class.methods, &mut add);
             class.properties.of(model).iter().for_each(|property| add(property.name));
-            class.events(model).map_or(&[][..], |events| events.of(model)).iter().for_each(|event| add(*event));
-            for mixin in class.mixins(model).map_or(&[][..], |mixins| mixins.of(model)) {
-                for alias in mixin.aliases.map_or(&[][..], |aliases| aliases.rows(model)) {
+            class.events(model).unwrap_or_default().of(model).iter().for_each(|event| add(*event));
+            for mixin in class.mixins(model).unwrap_or_default().of(model) {
+                for alias in mixin.aliases.unwrap_or_default().rows(model) {
                     add(alias.key);
                     add(alias.value);
                 }

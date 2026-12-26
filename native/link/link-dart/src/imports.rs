@@ -37,7 +37,7 @@ fn analyzed(path: &str, cx: ImportCx) -> ImportedFile {
 fn package_path(source: &str) -> Option<(&str, &str)> {
     let (package, path) = source.strip_prefix("package:")?.split_once('/')?;
     let is_name = !package.is_empty() && package.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-    (is_name && !path.is_empty() && !path.contains(['\n', '\r', '\u{2028}', '\u{2029}'])).then_some((package, path))
+    (is_name && !path.is_empty() && !path.contains(model::LINE_ENDS)).then_some((package, path))
 }
 
 /// Whether a text begins as a URI with a scheme does (`https:`, `asset:`).

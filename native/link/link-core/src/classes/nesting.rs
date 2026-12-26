@@ -1,7 +1,7 @@
 //! The classes of a file by where they stand in one another, for the languages whose nested classes are attributes of their
 //! owners.
 
-use crate::scopes::Groups;
+use crate::groups::Groups;
 use crate::tables::{classes_around, classes_in_order};
 use crate::{name_set::NameSet, Cx, Res};
 use link_api::Text;
@@ -46,7 +46,7 @@ impl<'r> Cx<'r, '_> {
     }
 
     fn nested_are_members(self, file: FileId) -> bool {
-        self.run.facts_for(self.run.analysis(file).language).is_some_and(|stated| stated.nested_classes_are_members.is_some())
+        self.run.facts_for(self.run.language_of(file)).is_some_and(|stated| stated.nested_classes_are_members.is_some())
     }
 
     /// Whether the file declares classes of the name and each one inside another class, so that no bare name outside their

@@ -69,7 +69,7 @@ impl<'r, 'm> ImportCx<'r, 'm> {
         'm: 'r,
     {
         let run = self.run;
-        run.analysis(file).path_references.map_or(&[][..], |paths| paths.of(run.model())).iter().map(|path| run.text(*path))
+        run.analysis(file).path_references.unwrap_or_default().of(run.model()).iter().map(|path| run.text(*path))
     }
 
     /// The root of the one package of the name; also `None` where the packages are not known.

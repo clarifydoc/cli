@@ -1,5 +1,5 @@
 use lookup::LookupMap;
-use model::{Model, PackageEcosystem, Str, SubProject};
+use model::{said, Model, PackageEcosystem, Str, SubProject};
 use std::borrow::Cow;
 
 /// A package that a sub-project declares or requires (`PackageRoot`, with the registry it is one of).
@@ -27,16 +27,16 @@ impl<'m> Packages<'m> {
         let mut packages = Packages { rows: Vec::new(), by_name: LookupMap::new() };
         for project in sub_projects {
             let root = root_of(text(project.root));
-            if let (Some(name), Some(ecosystem)) = (project.package_name.map(text).filter(|name| !name.is_empty()), project.package_ecosystem) {
+            if let (Some(name), Some(ecosystem)) = (said(project.package_name).map(text), project.package_ecosystem) {
                 packages.declare(ecosystem, name, root.clone());
             }
-            for package in project.required_packages.map_or(&[][..], |required| required.of(model)) {
+            for package in project.required_packages.unwrap_or_default().of(model) {
                 let name = text(package.name);
                 if !packages.by_name.contains_key(&(package.ecosystem, name)) {
                     packages.add(Package { ecosystem: package.ecosystem, name, root: root.clone(), external: true });
                 }
             }
-            for package in project.packages.map_or(&[][..], |declared| declared.of(model)) {
+            for package in project.packages.unwrap_or_default().of(model) {
                 let own = package.root.map(|own| Cow::Borrowed(text(own)));
                 packages.declare(package.ecosystem, text(package.name), own.unwrap_or_else(|| root.clone()));
             }

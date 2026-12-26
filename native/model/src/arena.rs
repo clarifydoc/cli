@@ -201,6 +201,19 @@ pub struct Entry<K, V> {
 }
 
 // Derived, these would ask the same of `T`, which lies elsewhere.
+/// A list that the facts leave out reads as an empty one.
+impl<T> Default for List<T> {
+    fn default() -> Self {
+        List::EMPTY
+    }
+}
+
+impl<V, K> Default for Dict<V, K> {
+    fn default() -> Self {
+        Dict::EMPTY
+    }
+}
+
 macro_rules! plain {
     ($($name:ident<$($p:ident),+> |$self:ident| $key:expr;)*) => {$(
         impl<$($p),+> Clone for $name<$($p),+> {

@@ -42,13 +42,13 @@ pub fn shared_catalog_inputs(run: &Run, symbols: &SymbolIndex) -> SharedCatalog 
 
 // port: src/core/symbol-linker.ts#isDesignFormat@a5089652f756
 fn is_design_format(run: &Run, language: Language) -> bool {
-    run.facts_for(language).is_some_and(|stated| stated.design_format == Some(true))
+    run.states(language, |stated| stated.design_format)
 }
 
 /// Whether the classes of a file are the schemas of an interface or of a store and no types that code constructs.
 // port: src/core/plugin-facts.ts#declaresSchemaTypes@1900e6bf4d98
 pub(super) fn declares_schema_types(run: &Run, language: Language) -> bool {
-    run.facts_for(language).is_some_and(|stated| stated.api_contract == Some(true) || stated.schema_format == Some(true))
+    run.states(language, |stated| stated.api_contract) || run.states(language, |stated| stated.schema_format)
 }
 
 /// The class that a file means by a name: of several the last one, and of one that a function holds and one that none does

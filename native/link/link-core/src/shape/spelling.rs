@@ -22,11 +22,6 @@ pub(super) const CLASS_HEAD: u16 = 1 << 7;
 /// The first part writes `::`.
 pub(crate) const HAS_COLONS: u16 = 1 << 8;
 
-/// `\s` of JavaScript.
-fn is_space(c: char) -> bool {
-    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
-}
-
 /// Where the name `[A-Za-z_$][\w$]*` that begins at `from` ends; `from` where none does.
 fn name_end(text: &[u8], from: usize) -> usize {
     let starts = |b: u8| b.is_ascii_alphabetic() || b == b'_' || b == b'$';
@@ -36,8 +31,18 @@ fn name_end(text: &[u8], from: usize) -> usize {
     }
 }
 
+/// What a name has behind its owner and a dot: `rank` of `Table.rank` for `Table`.
+pub(crate) fn behind<'t>(name: &'t str, owner: &str) -> Option<&'t str> {
+    name.strip_prefix(owner)?.strip_prefix('.')
+}
+
+/// `name.includes("@L")`. Asked of every name that is found, so the usual answer looks for one character.
+pub(crate) fn names_twin(name: &str) -> bool {
+    name.contains('@') && name.contains("@L")
+}
+
 /// `/^[A-Za-z_$][\w$]*$/`.
-fn is_plain_name(text: &str) -> bool {
+pub(crate) fn is_plain_name(text: &str) -> bool {
     !text.is_empty() && name_end(text.as_bytes(), 0) == text.len()
 }
 
@@ -48,7 +53,7 @@ pub(super) fn record_call_parts(text: &str) -> Option<(&str, Option<&str>)> {
     if rest.is_empty() {
         return Some((&text[..end], None));
     }
-    let member = rest.strip_prefix('.').filter(|member| !member.is_empty() && !member.contains(['\n', '\r', '\u{2028}', '\u{2029}']))?;
+    let member = rest.strip_prefix('.').filter(|member| !member.is_empty() && !member.contains(model::LINE_ENDS))?;
     Some((&text[..end], Some(member)))
 }
 
@@ -73,7 +78,7 @@ pub(super) fn call_forms(text: &str) -> u16 {
 
 /// `/^new\s/i`.
 pub(super) fn spells_new(text: &str) -> bool {
-    text.get(..3).is_some_and(|word| word.eq_ignore_ascii_case("new")) && text[3..].starts_with(is_space)
+    text.get(..3).is_some_and(|word| word.eq_ignore_ascii_case("new")) && text[3..].starts_with(model::is_space)
 }
 
 /// `/^[A-Z]\w*$/`.
@@ -108,7 +113,7 @@ pub(crate) fn binds_name(pattern: &str, name: &str) -> bool {
     let mut from = 0;
     while let Some(found) = pattern[from..].find(name) {
         let at = from + found;
-        if begins(pattern[..at].trim_end_matches(is_space)) && ends(pattern[at + name.len()..].trim_start_matches(is_space)) {
+        if begins(pattern[..at].trim_end_matches(model::is_space)) && ends(pattern[at + name.len()..].trim_start_matches(model::is_space)) {
             return true;
         }
         let Some(next) = pattern[at..].chars().next() else { return false };

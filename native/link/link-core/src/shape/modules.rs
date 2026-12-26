@@ -1,9 +1,9 @@
 //! The call on a local that holds a module (`const bay = require(…)`).
 
-use super::{says, NameShape};
+use super::{NameShape, SETUP};
 use crate::{Cx, Res, Site};
 use link_api::Text;
-use model::ManifestFactsHas;
+use model::{said, says, ManifestFactsHas};
 
 /// `/^([A-Za-z_]\w*)\(\)$/`: the callee of a call without arguments.
 fn plain_callee(from: &str) -> Option<&str> {
@@ -17,17 +17,17 @@ impl<'m> Cx<'_, 'm> {
     /// module.
     // port: src/core/symbol-linker.ts#moduleLocalCall@976089a93a62
     pub(crate) fn module_local_call(self, site: Site<'m>, shape: NameShape) -> Res<()> {
-        let (model, language) = (self.run.model(), self.run.analysis(site.file).language);
+        let (model, language) = (self.run.model(), self.run.language_of(site.file));
         let callable = self.find_enclosing_callable(site, site.symbol)?;
         let Some(callable) = callable else { return Ok(()) };
-        if self.run.texts.get(site.symbol) == "<setup>" {
+        if self.run.texts.get(site.symbol) == SETUP {
             return Ok(());
         }
         let facts = self.run.facts_for(language);
         // What the languages that tell apart upper and lower case have no text of, no local is named.
         let head = match shape.head {
             Some(head) => head,
-            None if facts.and_then(|facts| facts.case_insensitive_names) != Some(true) => return Ok(()),
+            None if !self.case_insensitive(language) => return Ok(()),
             None => self.run.texts.keep(self.run.texts.get(site.name).split('.').next().unwrap_or("")),
         };
         let is_head = |name: Text| name == head || self.same_name(language, name, head);
@@ -38,10 +38,10 @@ impl<'m> Cx<'_, 'm> {
         if facts.is_none_or(|facts| facts.has.get(model, ManifestFactsHas::ResolveImport).is_none()) {
             return Ok(());
         }
-        let typed = says(Some(local.r#type));
+        let typed = says(local.r#type);
         never!(says(local.module(model)), 20569);
         let given_whole = local.awaited != Some(true) && local.element(model).is_none() && local.from_index.is_none();
-        let Some(from) = local.from.filter(|from| !typed && says(Some(*from))) else { return Ok(()) };
+        let Some(from) = said(local.from).filter(|_| !typed) else { return Ok(()) };
         if !given_whole || local.destructured(model).is_some() || local.member(model).is_some() {
             return Ok(());
         }

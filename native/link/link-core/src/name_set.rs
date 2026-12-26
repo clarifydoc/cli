@@ -8,7 +8,11 @@ pub struct NameSet(Box<[Text]>);
 
 impl NameSet {
     pub fn contains(&self, name: Text) -> bool {
-        self.0.binary_search_by_key(&name.index(), |held| held.index()).is_ok()
+        self.place(name).is_some()
+    }
+
+    pub(crate) fn place(&self, name: Text) -> Option<usize> {
+        self.0.binary_search_by_key(&name.index(), |held| held.index()).ok()
     }
 }
 

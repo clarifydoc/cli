@@ -1,10 +1,10 @@
 //! The call of a member that a record of call results holds: `garages[].park()`.
 
-use super::{record_call_parts, says, NameShape, RECORD_CALL};
+use super::{record_call_parts, NameShape, RECORD_CALL, SETUP};
 use crate::{name_set::NameSet, Cx, Res, Site};
 use js_regex::js_regex;
 use link_api::Text;
-use model::{FunctionInfo, FunctionInfoLocalTypes, Id};
+use model::{says, FunctionInfo, FunctionInfoLocalTypes, Id};
 
 /// `null` or `undefined` of `recordCall`: for the first there is no link, for the second the search goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Recorded {
 
 /// Those that hold what a call or a name gave and state no type.
 fn from_a_name(local: &FunctionInfoLocalTypes) -> bool {
-    !says(Some(local.r#type)) && says(local.from)
+    !says(local.r#type) && says(local.from)
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -35,7 +35,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The functions around the caller are not asked.
     fn record_locals(self, site: Site<'m>, caller: Option<Id<FunctionInfo>>, name: Text) -> Res<Vec<&'m FunctionInfoLocalTypes>> {
         let model = self.run.model();
-        let named = |local: &&FunctionInfoLocalTypes| Text::from(local.name) == name;
+        let named = |local: &&FunctionInfoLocalTypes| local.name == name;
         // A caller that shows only the locals its line sees is a copy, which the scopes then hold beside the function itself.
         let mut is_whole = true;
         if let Some(caller) = caller {
@@ -48,7 +48,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut setup = None;
         for function in self.run.analysis(site.file).functions.ids() {
             let of = function.of(model);
-            if self.run.text(of.name) == "<setup>" {
+            if self.run.text(of.name) == SETUP {
                 setup = setup.or(Some(function));
             } else if let Some(caller) = caller.filter(|caller| *caller != function || !is_whole) {
                 never!(of.line <= caller.of(model).line && of.end_line >= caller.of(model).end_line, 12531);

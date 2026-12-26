@@ -1,7 +1,6 @@
 //! The keys of the tables that are spelled and not written in the source.
 
 use link_api::{Run, Text};
-use std::borrow::Cow;
 
 /// What the key of a class-level member carries before its name, where an instance member of that name is declared beside it.
 pub(super) const CLASS_LEVEL: &str = ".self";
@@ -15,15 +14,15 @@ pub(crate) fn class_level_key(run: &Run, owner: Text, name: Text) -> Option<Text
 
 /// A type as written without its arguments and its namespace: `Base<T>`, Python's `Base[T]`, `league.Base`.
 // port: src/core/symbol-linker.ts#bareClassName@fca47ad910e9
-pub(crate) fn bare_class_name(written: &str) -> Cow<'_, str> {
+pub(crate) fn bare_class_name(written: &str) -> &str {
     let bare = model::trim(before_arguments(written));
-    Cow::Borrowed(bare.rsplit('.').next().unwrap_or(bare))
+    bare.rsplit('.').next().unwrap_or(bare)
 }
 
 /// `written.replace(/[<[].*$/, "")`. The point takes no line end and `$` is the end of the text, so what goes begins with a
 /// bracket that has none behind it.
 fn before_arguments(written: &str) -> &str {
-    let last_line = written.rfind(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(0);
+    let last_line = written.rfind(model::LINE_ENDS).unwrap_or(0);
     let cut = written[last_line..].find(['<', '[']).map_or(written.len(), |at| last_line + at);
     &written[..cut]
 }

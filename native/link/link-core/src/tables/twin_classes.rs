@@ -45,7 +45,7 @@ type Block = (u32, u32);
 
 // port: src/core/twin-classes.ts#twinsKnownByOwner@19eca8cba25e
 pub(crate) fn twins_known_by_owner(run: &Run, language: Language) -> bool {
-    run.facts_for(language).is_some_and(|stated| stated.twin_classes_by_owner == Some(true) || stated.nested_classes_are_members.is_some())
+    run.states(language, |stated| stated.twin_classes_by_owner) || run.facts_for(language).is_some_and(|stated| stated.nested_classes_are_members.is_some())
 }
 
 /// For each class that another one of the file holds the innermost around it, where a nested class is an attribute of its
@@ -100,7 +100,7 @@ impl Twins {
     }
 
     fn place_of(&self, name: Text) -> Option<usize> {
-        self.names.as_ref()?.binary_search_by_key(&name.index(), |held| held.index()).ok()
+        self.names.as_ref()?.place(name)
     }
 
     /// The classes of the file called `name`, where it writes the name twice.
@@ -199,7 +199,7 @@ impl Twins {
     /// that writes it. Stops where the other one declares the name in several scopes.
     // port: src/core/twin-classes.ts#namedTwin@bb7394af9410
     pub(crate) fn named_twin(&self, run: &Run, from: TwinAsked, target: &Twins) -> Res<Option<u32>> {
-        let known = twins_known_by_owner(run, run.analysis(target.file).language);
+        let known = twins_known_by_owner(run, run.language_of(target.file));
         if known {
             target.twins_of(from.name)?;
         }
@@ -232,7 +232,7 @@ fn written(run: &Run, classes: &[ClassInfo], class: u32) -> bool {
 
 /// Whether the number of type parameters is part of the name of a class.
 fn counts_name_classes(run: &Run, language: Language) -> bool {
-    run.facts_for(language).is_some_and(|stated| stated.type_parameter_count_names_class == Some(true))
+    run.states(language, |stated| stated.type_parameter_count_names_class)
 }
 
 /// The class whose code is the narrowest at each line: from the line of a row to that of the next one it is the row's.

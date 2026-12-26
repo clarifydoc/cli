@@ -10,15 +10,18 @@ mod types;
 pub use declared::{declared_leaf_names, DeclaredLeaves};
 pub use maps::{family_holds_maps, MapFamilies};
 pub use records::Recorded;
-pub(crate) use spelling::{binds_name, HAS_COLONS};
+pub(crate) use spelling::{behind, binds_name, is_plain_name, names_twin, HAS_COLONS};
 
 use crate::{Cx, Site};
 use js_regex::JsRegex;
 use link_api::{Run, Text};
-use model::{FunctionInfo, FunctionInfoLocalTypes, Id, Language, Str};
+use model::{FunctionInfo, FunctionInfoLocalTypes, Id, Language};
 use spelling::*;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
+
+/// The function that a component's set-up code is.
+pub(crate) const SETUP: &str = "<setup>";
 
 /// What the text of a name says, made once for each different one (`split`, `slice`, `toLowerCase` and the patterns).
 #[derive(Clone, Copy, Debug)]
@@ -56,11 +59,6 @@ impl Cache {
             type_segments: Language::ALL.iter().map(|_| OnceCell::new()).collect(),
         }
     }
-}
-
-/// Whether a text of the facts is there and says something: `""` is false in JavaScript.
-pub(crate) fn says(text: Option<Str>) -> bool {
-    text.is_some_and(|text| text != Str::EMPTY)
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -120,7 +118,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let text = self.run.texts.get(name);
         function.of(self.run.model()).params.of(self.run.model()).iter().any(|param| {
             let pattern = self.run.text(param.name);
-            Text::from(param.name) == name || (pattern.starts_with(['{', '[']) && binds_name(pattern, text))
+            param.name == name || (pattern.starts_with(['{', '[']) && binds_name(pattern, text))
         })
     }
 }

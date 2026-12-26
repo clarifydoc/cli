@@ -224,7 +224,7 @@ fn workspace_crate(name: &str, cx: ImportCx) -> Option<String> {
         for analysis in cx.files() {
             let root = cx.path(analysis.file_path).strip_suffix("/src/lib.rs");
             // TypeScript finds no crate below a folder with a line break in its name.
-            let Some(root) = root.filter(|root| !dir_of(root).contains(['\n', '\r', '\u{2028}', '\u{2029}'])) else { continue };
+            let Some(root) = root.filter(|root| !dir_of(root).contains(model::LINE_ENDS)) else { continue };
             crates.entry(last_segment(root).replace('-', "_")).and_modify(|known| *known = None).or_insert(Some(join(root, "src")));
         }
         Crates(crates)

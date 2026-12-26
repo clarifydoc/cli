@@ -1,3 +1,4 @@
+use crate::shape::names_twin;
 use link_api::{NumberMap, Text, Texts};
 use model::FileId;
 
@@ -31,7 +32,7 @@ impl<V> TwinKeyed<V> {
 
     /// `qualified.set`.
     pub(crate) fn set_path(&mut self, texts: &Texts, file: FileId, path: Text, value: V) {
-        if texts.get(path).contains("@L") {
+        if names_twin(texts.get(path)) {
             self.unasked.insert((file, path), ());
         }
         self.qualified.insert((file, path), value);

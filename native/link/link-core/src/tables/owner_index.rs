@@ -3,9 +3,10 @@
 use super::symbol_index::MemberNames;
 use super::twin_classes::written_twice;
 use crate::name_set::NameSet;
+use crate::shape::behind;
 use js_regex::js_regex;
 use link_api::{NumberMap, Run, Text};
-use model::{ClassInfo, FileAnalysis, FunctionInfo, InlineModuleSpan, Model, ParamInfo, Str};
+use model::{said, says, ClassInfo, FileAnalysis, FunctionInfo, InlineModuleSpan, Model, ParamInfo};
 use std::cmp::Reverse;
 
 /// The owner paths of a file. Of the names that the TypeScript answers with one, only a class is asked for so far.
@@ -74,17 +75,12 @@ impl<'m> Node<'m> {
     }
 
     fn trait_impl<'t>(&self, run: &'t Run) -> Option<&'t str> {
-        written(run, self.stated.last?.trait_impl(run.model()))
+        said(self.stated.last?.trait_impl(run.model())).map(|text| run.text(text))
     }
 
     fn cfg<'t>(&self, run: &'t Run) -> Option<&'t str> {
-        written(run, self.stated.last?.cfg(run.model()))
+        said(self.stated.last?.cfg(run.model())).map(|text| run.text(text))
     }
-}
-
-/// A text that says something: the TypeScript asks whether it is truthy.
-fn written<'t>(run: &'t Run, text: Option<Str>) -> Option<&'t str> {
-    text.map(|text| run.text(text)).filter(|text| !text.is_empty())
 }
 
 /// Strictly larger lines; a function on exactly its class's lines (a one-line record's accessor) is the class's member. Two
@@ -123,26 +119,25 @@ pub(super) fn owner_index(run: &Run, file: &FileAnalysis, members: &MemberNames)
 /// The declarations of a file in source order, each with its symbol; none where no owner can be told.
 fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) -> Vec<Node<'m>> {
     let model = run.model();
-    let stated = run.facts_for(file.language);
-    let lexical = stated.is_some_and(|stated| stated.lexical_class_ranges == Some(true));
-    let overloading = stated.is_some_and(|stated| stated.overloaded_members == Some(true));
+    let lexical = run.states(file.language, |stated| stated.lexical_class_ranges);
+    let overloading = run.states(file.language, |stated| stated.overloaded_members);
     let all_classes = file.classes.of(model);
     let has_block = |c: &ClassInfo| c.synthetic(model).is_none() && c.line > 0 && c.end_line >= c.line;
     let classes = || all_classes.iter().enumerate().filter(|(_, c)| has_block(c));
     // Where only a name the file declares in two scopes is spelled by its owner: the names written twice.
-    let by_owner = !lexical && stated.is_some_and(|stated| stated.twin_classes_by_owner == Some(true));
+    let by_owner = !lexical && run.states(file.language, |stated| stated.twin_classes_by_owner);
     let twin_names = if by_owner { written_twice(classes().map(|(_, c)| c.name.into())) } else { NameSet::from_iter([]) };
     let modules = Modules::of(run, file);
     let functions = file.functions.of(model);
-    let complexities = file.complexities.map_or(&[][..], |list| list.of(model));
+    let complexities = file.complexities.unwrap_or_default().of(model);
 
     // Trait and cfg facts need the index even without lexical nesting, as nested functions, overloads and modules do.
-    let has_id_facts = |f: &FunctionInfo| written(run, f.trait_impl(model)).is_some() || written(run, f.cfg(model)).is_some();
+    let has_id_facts = |f: &FunctionInfo| says(f.trait_impl(model)) || says(f.cfg(model));
     let needed = overloading
         || !modules.spans.is_empty()
         || functions.len() + complexities.len() >= 2
         || all_classes.iter().flat_map(|c| c.methods.of(model)).chain(functions).any(has_id_facts);
-    let states_path = |c: &ClassInfo| written(run, c.owner(model)).or(written(run, c.id_path)).is_some();
+    let states_path = |c: &ClassInfo| says(c.owner(model)) || says(c.id_path);
     if !needed && !lexical && twin_names.is_empty() && !classes().any(|(_, c)| states_path(c)) {
         return Vec::new();
     }
@@ -212,7 +207,7 @@ fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) ->
         .collect();
     // A class whose plugin states its path (`ClassInfo.idPath`) owns the members named through its label, wherever their
     // lines are: `Left::Builder.build` defined outside the class is `Left.Builder.build`.
-    for (at, n) in nodes.iter().enumerate().filter(|(_, n)| n.class.is_some_and(|c| written(run, c.id_path).is_some())) {
+    for (at, n) in nodes.iter().enumerate().filter(|(_, n)| n.class.is_some_and(|c| says(c.id_path))) {
         for (m, member) in nodes.iter().enumerate() {
             if member.is_function() && owners.container[m].is_none() && owners.behind(member.name, n.name).is_some() {
                 owners.container[m] = Some(at as u32);
@@ -299,7 +294,7 @@ struct Modules<'m> {
 impl<'m> Modules<'m> {
     fn of(run: &Run<'m>, file: &FileAnalysis) -> Self {
         let model = run.model();
-        let all = file.inline_modules.map_or(&[][..], |list| list.of(model));
+        let all = file.inline_modules.unwrap_or_default().of(model);
         let spans = all.iter().filter(|m| !run.text(m.name).is_empty() && m.line > 0 && m.end_line >= m.line).collect();
         let mut modules = Modules { spans, symbols: Vec::new() };
         modules.symbols = (0..modules.spans.len()).map(|at| modules.symbol(run, at)).collect();
@@ -345,9 +340,9 @@ impl<'r> Owners<'r, '_> {
         self.twins.as_ref().is_some_and(|twins| twins[at])
     }
 
-    /// `.rank` for `Table.rank` of `Table`: what a name has behind that of a class, from the point on.
+    /// What a name has behind that of a class.
     fn behind(&self, name: Text, class: Text) -> Option<&'r str> {
-        self.run.texts.get(name).strip_prefix(self.run.texts.get(class)).filter(|rest| rest.starts_with('.'))
+        behind(self.run.texts.get(name), self.run.texts.get(class))
     }
 
     fn symbol_of(&self, nodes: &[Node], symbols: &mut [Option<Text>], at: usize) -> Text {
@@ -367,10 +362,7 @@ impl<'r> Owners<'r, '_> {
             (None, Some(owner), Some(path)) if owner.class.is_some() => {
                 // A name that already starts with the class (`Builder.build`) takes the class's id in its place; a bare member
                 // name is qualified only when the class itself is nested.
-                (path != owner.name).then(|| match self.behind(n.name, owner.name) {
-                    Some(rest) => [texts.get(path), rest].concat(),
-                    None => [texts.get(path), ".", name].concat(),
-                })
+                (path != owner.name).then(|| [texts.get(path), ".", self.behind(n.name, owner.name).unwrap_or(name)].concat())
             }
             (None, Some(owner), Some(path)) => {
                 // A local function is always owned (`via_def.kickoff`). A test whose label already opens with the suite
@@ -395,8 +387,8 @@ impl<'r> Owners<'r, '_> {
     fn class_path(&self, class: &ClassInfo, name: &str, twin: bool, owner: Option<(&Node, Text)>) -> Option<String> {
         // Where only the twins are spelled by their owner, the owner a plugin states stands inside the one the lines show.
         let says_owner = if self.twins.is_some() { twin } else { owner.is_none() };
-        let stated = says_owner.then(|| written(self.run, class.owner(self.run.model()))).flatten();
-        let id_path = written(self.run, class.id_path);
+        let stated = said(class.owner(self.run.model())).filter(|_| says_owner).map(|text| self.run.text(text));
+        let id_path = said(class.id_path).map(|text| self.run.text(text));
         // A path-shaped label the owner's name does not lead (a compact `League::Table` in `module Cup`) is spelled by its path.
         if let (None, Some(path)) = (owner, id_path) {
             return Some(path.to_string());
@@ -466,11 +458,6 @@ fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// What `\s` takes.
-fn is_space(c: char) -> bool {
-    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
-}
-
 /// A parameter list as the id writes it: each type as the source writes it, whitespace dropped, no names, an untyped
 /// parameter `_` (so `Pick(_,_)` still says two); joined with `,`.
 // port: src/core/owner-paths.ts#parameterTypes@fe5814b90c16
@@ -492,7 +479,7 @@ fn parameter_types(run: &Run, params: &[ParamInfo]) -> String {
 
 /// The type without whitespace, except one space where two words would otherwise run together (`const string`).
 fn spell_type(spelled: &mut String, written: &str) {
-    let mut parts = written.split(is_space).filter(|part| !part.is_empty());
+    let mut parts = written.split(model::is_space).filter(|part| !part.is_empty());
     spelled.push_str(parts.next().unwrap_or(""));
     for part in parts {
         if spelled.ends_with(is_word) && part.starts_with(is_word) {
@@ -521,7 +508,7 @@ fn spell_overloads(run: &Run, nodes: &mut [Node]) {
         let spelled: Vec<String> = group
             .iter()
             .map(|at| {
-                let params = nodes[*at].stated.last.map_or(&[][..], |f| f.params.of(model));
+                let params = nodes[*at].stated.last.map(|f| f.params).unwrap_or_default().of(model);
                 [run.texts.get(nodes[*at].symbol), "(", &parameter_types(run, params), ")"].concat()
             })
             .collect();
@@ -545,7 +532,7 @@ fn spell_overloads(run: &Run, nodes: &mut [Node]) {
 /// Trait or cfg text as an id's suffix: `::` → `.`, whitespace dropped.
 // port: src/core/owner-paths.ts#idFactSuffix@aae2dba7618c
 fn id_fact_suffix(text: &str) -> String {
-    text.replace("::", ".").split(is_space).collect()
+    text.replace("::", ".").split(model::is_space).collect()
 }
 
 /// Where an inherent method and a trait method of one type share a name, or two traits' methods do, the trait one's id carries

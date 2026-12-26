@@ -1,10 +1,10 @@
 //! The call of a function that a map holds: `handlers.goal()`, `handlers[]()`.
 
-use super::{record_call_parts, NameShape, DEEP_MEMBER_CALL, MAP_CALL, RECORD_CALL};
+use super::{record_call_parts, NameShape, DEEP_MEMBER_CALL, MAP_CALL, RECORD_CALL, SETUP};
 use crate::{name_set::NameSet, Cx, Res, Site};
 use link_api::{Run, Text};
 use link_shared::extension_family;
-use model::{CallInfo, CallInfoPassed, FileAnalysis, List};
+use model::{says, CallInfo, CallInfoPassed, FileAnalysis, List};
 
 /// `memos.mapFamilies` and `MAP_HOLDERS`: the names that hold a map of functions, by file, and the families of the files
 /// that have one.
@@ -92,24 +92,24 @@ impl<'m> Cx<'_, 'm> {
             return self.imported_dispatch_map_call(site, holder);
         }
         let (model, file) = (self.run.model(), self.run.analysis(site.file));
-        let setup = file.functions.of(model).iter().find(|function| self.run.text(function.name) == "<setup>");
+        let setup = file.functions.of(model).iter().find(|function| self.run.text(function.name) == SETUP);
         // An entry of an element, `bays[].park`, is asked for in another way.
         never!(shape.is & RECORD_CALL != 0, 12444);
         let deep = shape.is & DEEP_MEMBER_CALL != 0;
         let held = |calls: List<CallInfo>| {
-            let passed = |call: &CallInfo| call.passed(model) == Some(CallInfoPassed::Property) && (!deep || super::says(call.library_option(model)));
+            let passed = |call: &CallInfo| call.passed(model) == Some(CallInfoPassed::Property) && (!deep || says(call.library_option(model)));
             calls.of(model).iter().any(passed)
         };
         let caller = self.find_enclosing_callable(site, site.symbol)?;
         let Some(caller) = caller else { outside!(12447) };
-        if self.run.texts.get(site.symbol) != "<setup>" {
+        if self.run.texts.get(site.symbol) != SETUP {
             never!(!caller.of(model).params.is_empty() || self.caller_locals(site, caller).next().is_some(), 12450);
         }
         never!(held(caller.of(model).calls), 12447);
         let Some(setup) = setup else { outside!(12454) };
         never!(held(setup.calls), 12454);
         for function in file.functions.of(model) {
-            let other = self.run.text(function.name) != "<setup>" && Text::from(function.name) != site.symbol;
+            let other = self.run.text(function.name) != SETUP && function.name != site.symbol;
             never!(other && held(function.calls), 12460);
         }
         never!(file.classes.of(model).iter().flat_map(|class| class.methods.of(model)).any(|method| held(method.calls)), 12461);
@@ -122,7 +122,7 @@ impl<'m> Cx<'_, 'm> {
         // No parameter, local or import has a name that the run has no text of.
         let Some(holder) = holder else { return Ok(()) };
         if let Some(caller) = self.find_enclosing_callable(site, site.symbol)? {
-            if self.param_binds(caller, holder) || self.caller_locals(site, caller).any(|local| Text::from(local.name) == holder) {
+            if self.param_binds(caller, holder) || self.caller_locals(site, caller).any(|local| local.name == holder) {
                 return Ok(());
             }
         }

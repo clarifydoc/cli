@@ -14,7 +14,7 @@ pub(super) fn states_blocks(model: &Model, function: &FunctionInfo) -> bool {
 // port: src/core/block-locals.ts#visibleLocals@dabaac50958f
 // port: src/core/block-locals.ts#readAtLine@ae56a92cb2cd
 pub(super) fn visible_locals(model: &Model, function: Id<FunctionInfo>, line: Option<u32>) -> impl Iterator<Item = &FunctionInfoLocalTypes> {
-    let locals = function.of(model).local_types.map_or(&[][..], |locals| locals.of(model));
+    let locals = function.of(model).local_types.unwrap_or_default().of(model);
     let from = |local: &FunctionInfoLocalTypes| local.line.map(Num::get);
     let to = |local: &FunctionInfoLocalTypes| local.end_line(model).map(Num::get);
     let holds = move |local: &FunctionInfoLocalTypes, line: u32| from(local).is_none_or(|from| from <= line) && to(local).is_none_or(|to| line <= to);

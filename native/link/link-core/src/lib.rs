@@ -9,6 +9,7 @@ mod context;
 mod body;
 mod classes;
 mod dump;
+mod groups;
 mod imports;
 mod link;
 mod name_set;

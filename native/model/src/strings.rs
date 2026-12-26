@@ -26,6 +26,16 @@ impl Str {
     }
 }
 
+/// A text of the facts that says something: `""` is false in JavaScript, as an absent text is.
+pub fn said(text: impl Into<Option<Str>>) -> Option<Str> {
+    text.into().filter(|text| *text != Str::EMPTY)
+}
+
+/// Whether [`said`] gives a text (`!!text`).
+pub fn says(text: impl Into<Option<Str>>) -> bool {
+    said(text).is_some()
+}
+
 /// The strings: their texts one after the other, where each ends, and a hash table of their numbers.
 pub struct Strings {
     text: String,
