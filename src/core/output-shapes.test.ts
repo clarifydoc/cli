@@ -9,9 +9,26 @@ const path = "../../scripts/lib/type-shapes.mjs";
 const lib = (await import(/* @vite-ignore */ path)) as {
   readShapes: (roots: Array<{ name: string; file: string; type: string }>, options?: { root?: string }) => Promise<{ shapes: Record<string, Shape>; table: ShapeTable; unread: Map<string, string> }>;
   outputShapes: () => Promise<{ of: (path: string) => Shape; table: ShapeTable; unread: Map<string, string> }>;
+  outputTypes: () => Promise<{ of: (path: string) => unknown; table: object }>;
+};
+const modelPath = "../../scripts/lib/type-model.mjs";
+const model = (await import(/* @vite-ignore */ modelPath)) as {
+  readTypes: (roots: Array<{ name: string; file: string; type: string }>, options?: { root?: string }) => Promise<{ types: Record<string, unknown>; table: object; unread: Map<string, string> }>;
+  misfits: (value: unknown, type: unknown, table: object) => Map<string, string>;
 };
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
+
+/** Every recorded output of the fixtures, parsed. */
+function* recordedOutputs(): Generator<{ fixture: string; name: string; value: unknown }> {
+  for (const fixture of readdirSync(join(REPO_ROOT, "test-output"))) {
+    const folder = join(REPO_ROOT, "test-output", fixture);
+    if (!statSync(folder).isDirectory()) continue;
+    for (const name of readdirSync(folder, { recursive: true }) as string[]) {
+      if (name.endsWith(".json")) yield { fixture, name: name.replaceAll("\\", "/"), value: JSON.parse(readFileSync(join(folder, name), "utf8")) };
+    }
+  }
+}
 
 describe("the shapes of what an analysis writes", async () => {
   const { of, table, unread } = await lib.outputShapes();
@@ -25,21 +42,26 @@ describe("the shapes of what an analysis writes", async () => {
   it("describes every object of the recorded outputs", { timeout: 30_000 }, () => {
     const undescribed = new Map<string, string>();
     let files = 0;
-    for (const fixture of readdirSync(join(REPO_ROOT, "test-output"))) {
-      const folder = join(REPO_ROOT, "test-output", fixture);
-      if (!statSync(folder).isDirectory()) continue;
-      for (const name of readdirSync(folder, { recursive: true }) as string[]) {
-        if (!name.endsWith(".json")) continue;
-        files++;
-        const value: unknown = JSON.parse(readFileSync(join(folder, name), "utf8"));
-        const result = compareJson(value, value, { shape: of(name.replaceAll("\\", "/")), table });
-        for (const field of result.undescribed.keys()) if (!undescribed.has(field)) undescribed.set(field, `${fixture}/${name}`);
-      }
+    for (const { fixture, name, value } of recordedOutputs()) {
+      files++;
+      const result = compareJson(value, value, { shape: of(name), table });
+      for (const field of result.undescribed.keys()) if (!undescribed.has(field)) undescribed.set(field, `${fixture}/${name}`);
     }
     expect(files).toBeGreaterThan(50);
     // What a route fact holds is private to the framework that wrote it (`unknown` in its type).
     undescribed.delete("routeFacts[].data");
     expect([...undescribed]).toEqual([]);
+  });
+
+  // The Rust data model is generated from these types and refuses what they do not say: a path in a field typed as a
+  // number, a literal its union does not list, a required field that is not written.
+  it("says of every recorded value what it is", { timeout: 30_000 }, async () => {
+    const types = await lib.outputTypes();
+    const wrong = new Map<string, string>();
+    for (const { fixture, name, value } of recordedOutputs()) {
+      for (const [field, why] of model.misfits(value, types.of(name), types.table)) if (!wrong.has(field)) wrong.set(field, `${why} (${fixture}/${name})`);
+    }
+    expect([...wrong]).toEqual([]);
   });
 });
 
