@@ -7575,8 +7575,9 @@ function importedFilesOf(analysis: FileAnalysis, ctx: LinkContext): Set<string> 
       set = new Set();
       for (const imp of analysis.imports) for (const f of importFiles(ctx, imp, analysis.filePath)) if (f !== analysis.filePath) set.add(f);
       // Files its loader finds by the constants it names (Zeitwerk) count as imported.
-      const autoload = manifestFor(analysis.language as Language)?.autoloadedFiles;
-      if (autoload) for (const f of autoload(analysis, (suffix) => filesEndingWith(ctx, suffix))) if (f !== analysis.filePath) set.add(f);
+      if (factsFor(analysis.language as Language)?.has.autoloadedFiles) {
+        for (const f of manifestFor(analysis.language as Language)!.autoloadedFiles!(analysis, (suffix) => filesEndingWith(ctx, suffix))) if (f !== analysis.filePath) set.add(f);
+      }
       forwardThroughBarrels(set, analysis.filePath, ctx);
     }
     ctx.importedFilesCache.set(analysis.filePath, set);
@@ -7592,11 +7593,11 @@ function importedFilesOf(analysis: FileAnalysis, ctx: LinkContext): Set<string> 
  */
 function importFiles(ctx: LinkContext, imp: ImportInfo, fromFile: string): string[] {
   const language = ctx.languageOf.get(fromFile) as Language | undefined;
-  const own = language ? manifestFor(language)?.resolveImport : undefined;
-  if (!own) {
+  if (!language || !factsFor(language)?.has.resolveImport) {
     const f = importPath(ctx, imp.source, fromFile);
     return f ? [f] : [];
   }
+  const own = manifestFor(language)!.resolveImport!;
   const out = new Set<string>();
   for (const spec of imp.specifiers.length > 0 ? imp.specifiers : [undefined]) {
     const f = own(fromFile, imp.source, spec === "*" ? undefined : spec, importResolveContext(ctx));
@@ -7610,8 +7611,8 @@ function importFiles(ctx: LinkContext, imp: ImportInfo, fromFile: string): strin
  * the caller's own file first, else the nearest file declaring it (a `conftest.py` closer to the caller).
  */
 function injectedFunction(ctx: LinkContext, analysis: FileAnalysis, name: string): { file: string; name: string; line: number } | null {
-  const injects = manifestFor(analysis.language)?.parameterInjector;
-  if (!injects) return null;
+  if (!factsFor(analysis.language)?.has.parameterInjector) return null;
+  const injects = manifestFor(analysis.language)!.parameterInjector!;
   const analysisAt = ctx.analysisAt;
   const hits: Array<{ file: string; name: string; line: number }> = [];
   for (const file of filesDefining(ctx, name)) {
@@ -8048,8 +8049,8 @@ function importPath(ctx: LinkContext, source: string, fromFile: string): string 
  */
 function ownImportFile(ctx: LinkContext, source: string, fromFile: string): string | null {
   const language = ctx.languageOf.get(fromFile) as Language | undefined;
-  const own = language && factsFor(language)?.importsNameDeclarations ? manifestFor(language)?.resolveImport : undefined;
-  const file = own ? own(fromFile, source, undefined, importResolveContext(ctx)) : null;
+  const facts = language && factsFor(language);
+  const file = facts?.importsNameDeclarations && facts.has.resolveImport ? manifestFor(language!)!.resolveImport!(fromFile, source, undefined, importResolveContext(ctx)) : null;
   return file && ctx.filePathMap.get(file) === file ? file : null;
 }
 
@@ -8074,11 +8075,10 @@ function importsOtherPackage(ctx: LinkContext, source: string, target: string, r
 
 function importPathUncached(ctx: LinkContext, source: string, fromFile: string): string | null {
   const language = ctx.languageOf.get(fromFile) as Language | undefined;
-  const rule = language ? manifestFor(language)?.importedFile : undefined;
-  if (rule) {
-    let packages = ctx.packagesByLanguage.get(language!);
-    if (!packages) ctx.packagesByLanguage.set(language!, (packages = packagesOfLanguage(language!, ctx.packageRoots)));
-    const file = rule(fromFile, source, packages);
+  if (language && factsFor(language)?.has.importedFile) {
+    let packages = ctx.packagesByLanguage.get(language);
+    if (!packages) ctx.packagesByLanguage.set(language, (packages = packagesOfLanguage(language, ctx.packageRoots)));
+    const file = manifestFor(language)!.importedFile!(fromFile, source, packages);
     if (file === null) return null;
     if (file !== undefined) return ctx.filePathMap.get(file) === file ? file : null;
   }
@@ -11343,16 +11343,17 @@ export function buildInterfaceImplMap(
       const ifaceLang = languageOf.get(entry.interfaceFile) ?? "";
       // Beyond name and parameter count some languages demand identical
       // signatures and package-private methods (Go).
-      const match = pluginFor(ifaceLang as Language)?.structuralMatch;
+      const strict = !!factsFor(ifaceLang as Language)?.structuralMatch;
+      const match = strict ? pluginFor(ifaceLang as Language)!.structuralMatch! : undefined;
       const ifaceDir = dirOf(entry.interfaceFile);
       for (const set of methodSets.values()) {
         if (set.methods.size === 0) continue;
         if (!sameTypeSpace(entry.interfaceFile, ifaceLang, set.file, languageOf.get(set.file) ?? "")) continue;
         // Name AND parameter count: an HTTP handler's `GetByID(c)` is not a
         // repository's `GetByID(ctx, id)`.
-        const samePackage = !match || ifaceDir === set.dir;
+        const samePackage = !strict || ifaceDir === set.dir;
         if (!entry.methods.every((m) => set.methods.has(m.name) && (m.arity === undefined || set.arity.get(m.name) === m.arity)
-          && (!match || !m.sig || signaturesCompatible(match, m.sig, set.sigs.get(m.name)))
+          && (!strict || !m.sig || signaturesCompatible(match!, m.sig, set.sigs.get(m.name)))
           && (samePackage || !match!.packagePrivate(m.name)))) continue;
         if (entry.impls.some((im) => im.className === set.name && im.classFile === set.file)) continue;
         entry.impls.push({ className: set.name, classFile: set.file, methods: set.methods });
@@ -14108,8 +14109,8 @@ function resolveCallToDefinitionBody(
     if (foreign) return foreign.link;
     // Resolve import source to actual file path — by the language's own module rules when it has them (`crate::util`,
     // and `importedFile`: a Node built-in is never the project's `assert.js`).
-    const ownResolver = pluginFor(analysis.language)?.resolveImport;
-    targetFile = ownResolver ? ownResolver(sourceFile, call.target, call.moduleMember ? call.member : leafName, importResolveContext(ctx)) : importPath(ctx, call.target, sourceFile);
+    const ownRules = factsFor(analysis.language)?.has.resolveImport;
+    targetFile = ownRules ? pluginFor(analysis.language)!.resolveImport!(sourceFile, call.target, call.moduleMember ? call.member : leafName, importResolveContext(ctx)) : importPath(ctx, call.target, sourceFile);
     // `use function League\Utils\format as leagueFormat;` names a function by its namespace, not a file: the one that
     // namespace declares, wherever its file sits and whatever the file is called. A file the path's tail finds that
     // declares only other namespaces (`Club\Utils\Format.php`) holds no function of this one.
@@ -14133,7 +14134,7 @@ function resolveCallToDefinitionBody(
     if (moduleImport && !shadowedLocally(ctx, analysis, sourceSymbol, parts[0]!)) {
       const moduleName = ownValue(moduleImport.aliases, parts[0]!) ?? parts[0]!;
       const subSource = `${call.target}${call.target.endsWith(".") ? "" : "."}${moduleName}`;
-      const sub = ownResolver ? ownResolver(sourceFile, subSource, leafName, importResolveContext(ctx)) : resolveTarget(subSource, sourceFile, filePathMap);
+      const sub = ownRules ? pluginFor(analysis.language)!.resolveImport!(sourceFile, subSource, leafName, importResolveContext(ctx)) : resolveTarget(subSource, sourceFile, filePathMap);
       // Only a file that IS that module — named so, or the entry of a directory named so — never one a re-export leads to.
       // Nor where the package's index file binds the name to something else (`from league import draw`, `draw = make()` in it).
       const isModule = !!sub && namesModule(sub, moduleName)
@@ -15268,8 +15269,8 @@ function resolveCallToDefinitionBody(
       if (!sharesScope && !wildcard) continue;
       // A language with module rules of its own (`use crate::util::pitch::*`) resolves a glob by them — not a
       // `self`/`super` path, which names the module holding the `use`, an inline block this pass cannot see.
-      const ownResolver = wildcard && !sharesScope && !/^(?:self|super)(?:::|$)/.test(imp.source) ? pluginFor(analysis.language)?.resolveImport : undefined;
-      const impFile = importPath(ctx, imp.source, sourceFile) ?? (ownResolver ? ownResolver(sourceFile, imp.source, undefined, importResolveContext(ctx)) : null);
+      const ownRules = wildcard && !sharesScope && !/^(?:self|super)(?:::|$)/.test(imp.source) && factsFor(analysis.language)?.has.resolveImport;
+      const impFile = importPath(ctx, imp.source, sourceFile) ?? (ownRules ? pluginFor(analysis.language)!.resolveImport!(sourceFile, imp.source, undefined, importResolveContext(ctx)) : null);
       if (!impFile || impFile === sourceFile || hits.has(impFile)) continue;
       // A header declares what its same-stem files define (`helpers.h` → `helpers.cc`).
       if (declarations?.some((ext) => impFile.endsWith(ext))) {
@@ -16221,8 +16222,9 @@ function dottedModuleMember(
   let module = entry;
   if (rest.length > 1) {
     const source = `${call.target}${call.target!.endsWith(".") ? "" : "."}${rest.slice(0, -1).join(".")}`;
-    const ownResolver = pluginFor(analysis.language)?.resolveImport;
-    const sub = ownResolver ? ownResolver(sourceFile, source, leaf, importResolveContext(ctx)) : resolveTarget(source, sourceFile, ctx.filePathMap);
+    const sub = factsFor(analysis.language)?.has.resolveImport
+      ? pluginFor(analysis.language)!.resolveImport!(sourceFile, source, leaf, importResolveContext(ctx))
+      : resolveTarget(source, sourceFile, ctx.filePathMap);
     // Only a file that IS that module — named so, or the entry of a directory named so.
     const name = rest[rest.length - 2]!;
     if (!sub || sub === sourceFile || !namesModule(sub, name)) return null;
@@ -16274,8 +16276,8 @@ function packageSubmodule(ctx: LinkContext, analysis: FileAnalysis, sourceFile: 
 
 function packageSubmoduleUncached(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, path: readonly string[]): string | null {
   const stems = memberModuleStems(analysis.language);
-  const resolve = pluginFor(analysis.language)?.resolveImport;
-  if (!stems || !resolve) return null;
+  if (!stems || !factsFor(analysis.language)?.has.resolveImport) return null;
+  const resolve = pluginFor(analysis.language)!.resolveImport!;
   const head = path[0]!;
   if (moduleAssigns(analysis, head)) return null;
   const moduleAt = (dotted: string) => resolve(sourceFile, dotted, undefined, importResolveContext(ctx));
@@ -18826,10 +18828,9 @@ function foreignOrUntyped(ctx: LinkContext, analysis: FileAnalysis, callable: Fu
   const param = callable.params.find((p) => p.name === name);
   if (param) return !param.type;
   if (callable.boundNames?.includes(name)) return false;
-  const resolve = pluginFor(analysis.language)?.resolveImport;
   const binding = analysis.imports.filter((i) => (i.specifiers.includes(name) && !listsOriginal(i, name)) || Object.values(i.aliases ?? {}).includes(name));
-  return !!resolve && binding.length > 0 && binding.every((i) =>
-    !resolve(analysis.filePath, i.source, ownValue(i.aliases, name) ?? name, importResolveContext(ctx)));
+  return !!factsFor(analysis.language)?.has.resolveImport && binding.length > 0 && binding.every((i) =>
+    !pluginFor(analysis.language)!.resolveImport!(analysis.filePath, i.source, ownValue(i.aliases, name) ?? name, importResolveContext(ctx)));
 }
 
 /**
@@ -20037,8 +20038,7 @@ function handedParameterPoint(
   handed: NonNullable<NonNullable<CallInfo["receiverFrom"]>["handed"]>,
   awaited: boolean,
 ): InjectionPoint | null {
-  const parametersOf = pluginFor(analysis.language)?.functionTypeParameters;
-  const calls = parametersOf ? findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.filter((c) => c.name === callee && c.line === handed.line) ?? [] : [];
+  const calls = factsFor(analysis.language)?.has.functionTypeParameters ? findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls.filter((c) => c.name === callee && c.line === handed.line) ?? [] : [];
   let link: SymbolLink | null = null;
   for (const call of calls) {
     const next = writtenCallLink(ctx, analysis, sourceSymbol, call);
@@ -20047,7 +20047,7 @@ function handedParameterPoint(
   }
   const def = link ? linkedDef(ctx, link) : undefined;
   const declared = link && def ? functionOfDef(ctx, link.targetFile, def)?.fn.params[handed.arg]?.type : undefined;
-  const type = declared ? parametersOf!(declared)?.[handed.param] : undefined;
+  const type = declared ? pluginFor(analysis.language)!.functionTypeParameters!(declared)?.[handed.param] : undefined;
   return type ? returnedPoint(ctx, type, link!.targetFile, receiver, awaited, def) : null;
 }
 
@@ -20534,8 +20534,8 @@ function moduleLocalCall(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   const key = nameKey(analysis.language, head);
   const locals = callable.localTypes?.filter((l) => nameKey(analysis.language, l.name) === key) ?? [];
   if (locals.length === 0 || callable.params.some((p) => nameKey(analysis.language, p.name) === key)) return null;
-  const resolveImport = pluginFor(analysis.language)?.resolveImport;
-  if (!resolveImport) return null;
+  if (!factsFor(analysis.language)?.has.resolveImport) return null;
+  const resolveImport = pluginFor(analysis.language)!.resolveImport!;
   let target: string | null = null;
   for (const l of locals) {
     let from: { file: string; module: string } | null = null;
@@ -21775,7 +21775,7 @@ function innermostLexicalBinding(analysis: FileAnalysis, name: string, at: numbe
  * (`moduleBindingsFollowImports`), a few files deep — each file once, never `analysis` itself.
  */
 function requiredModuleBindings(ctx: LinkContext, analysis: FileAnalysis, name: string, key: string): Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }> {
-  const ownResolver = pluginFor(analysis.language)?.resolveImport;
+  const ownRules = factsFor(analysis.language)?.has.resolveImport;
   const found: Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }> = [];
   const seen = new Set([analysis.filePath]);
   let frontier = [analysis];
@@ -21783,7 +21783,7 @@ function requiredModuleBindings(ctx: LinkContext, analysis: FileAnalysis, name: 
     const next: FileAnalysis[] = [];
     for (const from of frontier) {
       for (const imp of from.imports) {
-        const file = (ownResolver ? ownResolver(from.filePath, imp.source, undefined, importResolveContext(ctx)) : null) ?? importPath(ctx, imp.source, from.filePath);
+        const file = (ownRules ? pluginFor(analysis.language)!.resolveImport!(from.filePath, imp.source, undefined, importResolveContext(ctx)) : null) ?? importPath(ctx, imp.source, from.filePath);
         const holder = file && !seen.has(file) ? ctx.analysisAt.get(file) : undefined;
         if (!holder) continue;
         seen.add(file!);
@@ -22076,8 +22076,8 @@ function moduleQualifiedType(ctx: LinkContext, written: string, typeName: string
   if (!qualifier) return null;
   const analysis = ctx.analysisAt.get(sourceFile);
   if (!analysis) return null;
-  const ownResolver = pluginFor(analysis.language)?.resolveImport;
-  const resolve = (source: string): string | null => (ownResolver ? ownResolver(sourceFile, source, typeName, importResolveContext(ctx)) ?? null : importPath(ctx, source, sourceFile));
+  const ownRules = factsFor(analysis.language)?.has.resolveImport;
+  const resolve = (source: string): string | null => (ownRules ? pluginFor(analysis.language)!.resolveImport!(sourceFile, source, typeName, importResolveContext(ctx)) ?? null : importPath(ctx, source, sourceFile));
   const found = new Map<string, { typeName: string; typeFile: string }>();
   for (const imp of analysis.imports) {
     if (imp.isType || imp.source.includes("/") || !imp.specifiers.includes(qualifier)) continue;
@@ -23771,17 +23771,20 @@ function hiddenTypeLookup(
     if (file === sourceFile) return false;
     const target = analysisOf(file);
     const source = analysisOf(sourceFile);
-    const sees = target && source && target.language === source.language ? manifestFor(target.language as Language)?.seesRestrictedMember : undefined;
-    const at = sees && scopesOf(target!).get(typeName);
-    if (!sees || !at || (at.open && !at.part)) return false;
+    if (!target || !source || target.language !== source.language || !factsFor(target.language as Language)?.has.seesRestrictedMember) return false;
+    const at = scopesOf(target).get(typeName);
+    if (!at || (at.open && !at.part)) return false;
     const key = `${file}\0${typeName}\0${sourceFile}`;
     let answer = answers.get(key);
     if (answer === undefined) {
       const context = resolveContext();
       if (at.part) {
-        const declaring = ownersOf(target!, typeName, context);
+        const declaring = ownersOf(target, typeName, context);
         answer = declaring.length > 0 && declaring.every((f) => hidden(f, typeName, sourceFile));
-      } else answer = !at.kept.some((scope) => sees(file, scope, sourceFile, context));
+      } else {
+        const sees = manifestFor(target.language as Language)!.seesRestrictedMember!;
+        answer = !at.kept.some((scope) => sees(file, scope, sourceFile, context));
+      }
       answers.set(key, answer);
     }
     return answer;
@@ -24280,8 +24283,8 @@ function importReachLookup(
     return found;
   };
   const targetsUncached = (a: FileAnalysis): string[] | null => {
-    const rule = manifestFor(a.language as Language)?.importedFile;
-    if (!rule) return null;
+    if (!factsFor(a.language as Language)?.has.importedFile) return null;
+    const rule = manifestFor(a.language as Language)!.importedFile!;
     let packages = packagesByLanguage.get(a.language);
     if (!packages) packagesByLanguage.set(a.language, (packages = packagesOfLanguage(a.language as Language, packageRoots)));
     const out: string[] = [];
@@ -24448,9 +24451,9 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
     // A glob (`use crate::garage::*`) brings what its module re-exports (`pub use self::engine::Engine`): the language's own
     // resolver follows the re-export to the declaring file, which the module's path alone does not name. The file's own
     // declaration comes first; globs reaching different declarations of the name settle nothing (the later tiers decide).
-    const resolveImport = pluginFor(source.language as Language)?.resolveImport;
     const own = declOf(sourceFile, typeName);
-    if (resolveImport && !(own && !own.extension)) {
+    if (factsFor(source.language as Language)?.has.resolveImport && !(own && !own.extension)) {
+      const resolveImport = pluginFor(source.language as Language)!.resolveImport!;
       const reached = new Set<string>();
       for (const imp of source.imports) {
         if (!imp.glob) continue;
@@ -28026,8 +28029,9 @@ function buildReverseReferenceLinks(
 
 /** The name an import path's inline modules give a function of `targetFile` (`LanguagePluginManifest.importedItemName`); null when the language has none. */
 function importedItemNameIn(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, source: string, name: string, targetFile: string): string | null {
-  const hook = manifestFor(analysis.language as Language)?.importedItemName;
-  return hook ? hook(sourceFile, source, name, targetFile, importResolveContext(ctx)) : null;
+  return factsFor(analysis.language as Language)?.has.importedItemName
+    ? manifestFor(analysis.language as Language)!.importedItemName!(sourceFile, source, name, targetFile, importResolveContext(ctx))
+    : null;
 }
 
 /** Whether the file may name the member at all: one its declaration keeps to a module (`SymbolDef.restrictedTo`) is seen from inside it only. */

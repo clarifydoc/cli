@@ -157,10 +157,9 @@ export function libraryImportTest(
     const language = source.language as Language;
     if (!isExternalImportSource(source.filePath, from, hasFile) && !thirdParty?.(from, language)) return handsOn(source, from, name, depth);
     if (ownPackage(from, language)) return false;
-    const resolve = manifestFor(language)?.resolveImport;
-    if (!resolve) return true;
+    if (!factsFor(language)?.has.resolveImport) return true;
     resolveCtx ??= buildImportResolveContext(analyses, new Set(analyses.map((a) => a.filePath)));
-    return resolve(source.filePath, from, name, resolveCtx) === null;
+    return manifestFor(language)!.resolveImport!(source.filePath, from, name, resolveCtx) === null;
   };
   return (source, imp, name) => fromLibrary(source, imp.source, name, 0);
 }

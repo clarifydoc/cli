@@ -1,6 +1,6 @@
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 import type { PackageRoot } from "../types/language-plugin.js";
-import { manifestFor, packageEcosystemsOf } from "./plugin-facts.js";
+import { factsFor, manifestFor, packageEcosystemsOf } from "./plugin-facts.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 
 /** Resolves a package import to a directory; `exact` says whether the language's own package rule decided it. */
@@ -64,8 +64,8 @@ export function narrowedImportBindings(analyses: ReadonlyArray<FileAnalysis>, re
   const narrowed: AnalysisPatch[] = [];
   if (clausesOf.size === 0) return narrowed;
   for (const a of analyses) {
-    const narrow = manifestFor(a.language as Language)?.importBindingNames;
-    if (!narrow) continue;
+    if (!factsFor(a.language as Language)?.has.importBindingNames) continue;
+    const narrow = manifestFor(a.language as Language)!.importBindingNames!;
     for (const [i, imp] of a.imports.entries()) {
       if (imp.specifiers.length < 2 || imp.inScope) continue;
       const dir = resolver.exact(imp.source, a.filePath);
@@ -125,12 +125,11 @@ export function buildImportDirectoryResolver(
   };
   const exact = (source: string, fromFile: string): string | null | undefined => {
     const language = languageOf.get(fromFile);
-    const rule = language ? manifestFor(language)?.packageDirectory : undefined;
-    if (!language || !rule) return undefined;
+    if (!language || !factsFor(language)?.has.packageDirectory) return undefined;
     const key = `${fromFile}\0${source}`;
     if (exactCache.has(key)) return exactCache.get(key);
     const packages = packagesOf(language);
-    const dir = rule(fromFile, source, packages, (d) => firstFileOf.has(d));
+    const dir = manifestFor(language)!.packageDirectory!(fromFile, source, packages, (d) => firstFileOf.has(d));
     // A package of the repository whose directory holds no analyzed file (generated code, gitignored)
     // is not foreign: the trailing-segment match may still find its source (the `.proto` it is built from).
     const result = dir === null || dir === undefined ? dir : firstFileOf.has(dir) ? dir : undefined;

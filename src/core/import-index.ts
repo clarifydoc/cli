@@ -441,8 +441,8 @@ export function buildImportIndex(analyses: FileAnalysis[], subProjects?: readonl
   // resolver when it has one, else the generic one.
   const resolveSpecifier = (file: string, imp: ImportInfo, spec: string | undefined): string | null => {
     const name = spec === undefined ? undefined : exportedName(imp, spec);
-    const ownResolver = manifestFor(byPath.get(file)!.language)?.resolveImport;
-    return ownResolver ? ownResolver(file, imp.source, name as string, resolveCtx) : resolveImportSource(file, imp.source, knownFiles, name);
+    const language = byPath.get(file)!.language;
+    return factsFor(language)?.has.resolveImport ? manifestFor(language)!.resolveImport!(file, imp.source, name as string, resolveCtx) : resolveImportSource(file, imp.source, knownFiles, name);
   };
 
   for (const a of analyses) {
