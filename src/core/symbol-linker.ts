@@ -22668,7 +22668,7 @@ function constructorOfParts(ctx: LinkContext, analysis: FileAnalysis, cls: Class
 function bareNestedConstruction(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, parts: readonly string[], mkLink: MkLink): SymbolLink | null {
   const name = parts[0]!;
   const language = analysis.language as Language;
-  if (parts.length > 2 || !/^[A-Z]\w*$/.test(name) || !loadedFactsFor(language)?.nestedTypesScopeBare || (parts.length === 2 && !pluginFor(language)!.constructorNames?.includes(parts[1]!))) return null;
+  if (parts.length > 2 || !/^[A-Z]\w*$/.test(name) || !loadedFactsFor(language)?.nestedTypesScopeBare || (parts.length === 2 && !loadedFactsFor(language)!.constructorNames?.includes(parts[1]!))) return null;
   const link = (cls: ClassInfo, file: string, confidence: Confidence): SymbolLink => {
     const at = constructorOfParts(ctx, analysis, cls, file, call) ?? { file, part: cls };
     const key = classKeyIn(ctx.analysisAt.get(at.file)!.classes, at.part);

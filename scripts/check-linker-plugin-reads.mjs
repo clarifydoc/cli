@@ -103,8 +103,14 @@ function factReads(tree, doors) {
         return held(node.childForFieldName("consequence")) ?? held(node.childForFieldName("alternative"));
       case "binary_expression":
         return held(node.childForFieldName("left")) ?? held(node.childForFieldName("right"));
-      case "parenthesized_expression": case "non_null_expression": case "as_expression":
+      case "parenthesized_expression": case "as_expression":
         return held(node.namedChild(0));
+      case "non_null_expression": {
+        // The grammar binds the postfix `!` weaker than an operator: `a && !plugin!.x` reads as `(a && !plugin)!.x`.
+        let asserted = node.namedChild(0);
+        while (asserted.type === "binary_expression" || asserted.type === "unary_expression") asserted = asserted.childForFieldName("right") ?? asserted.childForFieldName("argument");
+        return held(asserted);
+      }
       default:
         return undefined;
     }

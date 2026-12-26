@@ -66,6 +66,7 @@ describe("check-linker-plugin-reads", () => {
     for (const read of [
       "manifestFor(a.language)?.companionPairs;",
       "pluginFor(a.language)!.nestedTypePaths;",
+      "if (a && !pluginFor(a.language)!.nestedTypePaths.length) go();",
       "pluginFor(a.language as Language)?.calls?.noOverloads;",
       "const plugin = a && manifestFor(a.language);\nif (plugin?.companionPairs) go();",
       "const calls = a ? pluginFor(a.language)?.calls : undefined;\nconst f = () => calls?.noOverloads;",
