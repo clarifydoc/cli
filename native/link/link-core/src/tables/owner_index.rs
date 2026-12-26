@@ -4,8 +4,8 @@ use super::symbol_index::MemberNames;
 use super::twin_classes::written_twice;
 use crate::name_set::NameSet;
 use crate::shape::behind;
-use js_regex::js_regex;
 use link_api::{NumberMap, Run, Text};
+use link_shared::is_handed_on_name;
 use model::{said, says, ClassInfo, FileAnalysis, FunctionInfo, InlineModuleSpan, Model, ParamInfo};
 use std::cmp::Reverse;
 
@@ -166,14 +166,14 @@ fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) ->
     }
     // A complexities row states no column: the functions of a twin line stand for their rows.
     for c in complexities {
-        nodes.add_function(c.function_name.into(), c.line, c.end_line, None);
+        nodes.add_function(c.function_name.into(), c.line, c.end_line, Placed::Row);
     }
     for f in functions {
-        nodes.add_function(f.name.into(), f.line, f.end_line, Some((Columns::of(model, f), false)));
+        nodes.add_function(f.name.into(), f.line, f.end_line, Placed::Function(Columns::of(model, f)));
     }
     for (at, c) in classes() {
         for (m, name) in c.methods.of(model).iter().zip(members.of_class(at)) {
-            nodes.add_function(*name, m.line, m.end_line, Some((None, true)));
+            nodes.add_function(*name, m.line, m.end_line, Placed::Method);
         }
     }
     let mut nodes = nodes.finish();
@@ -240,6 +240,15 @@ struct Nodes<'m> {
     columns: NumberMap<(Text, u32, Option<u32>), ()>,
 }
 
+/// Where a function was found.
+enum Placed {
+    /// A row of the complexities, which states no column.
+    Row,
+    /// A function of the file.
+    Function(Option<Columns>),
+    Method,
+}
+
 impl<'m> Nodes<'m> {
     /// The functions of the file come before the methods. Only two of them can be twins: one stands at another column than the
     /// first of the name.
@@ -254,16 +263,18 @@ impl<'m> Nodes<'m> {
         *stated = Stated { last: Some(function), title, columns: columns.or(stated.columns), twins, ..*stated };
     }
 
-    /// `placed` has the columns of a function of the file, and whether it is a method.
-    fn add_function(&mut self, name: Text, line: u32, end_line: u32, placed: Option<(Option<Columns>, bool)>) {
+    fn add_function(&mut self, name: Text, line: u32, end_line: u32, placed: Placed) {
         if name == Text::EMPTY || line == 0 {
             return;
         }
         let stated = self.stated.entry((name, line)).or_default();
-        let columns = placed.and_then(|(columns, _)| columns).filter(|_| stated.twins);
+        let columns = match placed {
+            Placed::Function(columns) => columns.filter(|_| stated.twins),
+            _ => None,
+        };
         if stated.twins {
             let at = (name, line, columns.map(|at| at.start));
-            if placed.is_none() || self.columns.insert(at, ()).is_some() {
+            if matches!(placed, Placed::Row) || self.columns.insert(at, ()).is_some() {
                 return;
             }
         } else if std::mem::replace(&mut stated.noded, true) {
@@ -271,7 +282,7 @@ impl<'m> Nodes<'m> {
         }
         // A generated member states no end line of its own: it is the line it is generated from.
         let end_line = end_line.max(line);
-        let member = placed.is_some_and(|(_, member)| member);
+        let member = matches!(placed, Placed::Method);
         self.list.push(Node { class: None, name, line, end_line, columns, member, stated: Stated::default(), symbol: name });
     }
 
@@ -421,13 +432,6 @@ fn local_part<'t>(n: &Node, name: &'t str) -> &'t str {
         Some(dot) if !n.stated.title && !is_handed_on_name(name) => &name[dot + 1..],
         _ => name,
     }
-}
-
-/// Whether a function's name is that of one written in place and handed on: a held callback (`<toast.action@17>`,
-/// `<items[].run@3#2>`) or a template's (`<ClubCard:onPick@9>`), named for where it is written.
-// port: src/extractors/shared/call-graph.ts#isHandedOnName@af70cc19caa8
-fn is_handed_on_name(name: &str) -> bool {
-    name.starts_with('<') && js_regex!(r"^<.+@\d+(?:#\d+)?>$").test(name)
 }
 
 /// For each node whether it is a class among `names` that the file declares in two scopes or more (`Entry` in `HomeTable` and
@@ -637,16 +641,6 @@ mod tests {
             "cup › builds@32 league › builds.cup › builds",
         ];
         symbols("go", functions, &wanted);
-    }
-
-    #[test]
-    fn a_function_written_in_place_is_named_for_where_it_is() {
-        for name in ["<ClubCard:onPick@9>", "<a@1#22>"] {
-            assert!(is_handed_on_name(name), "{name}");
-        }
-        for name in ["<@9>", "<pick@>", "<pick@9> ", "pick@9>", "<pick@9#>"] {
-            assert!(!is_handed_on_name(name), "{name}");
-        }
     }
 
     #[test]
