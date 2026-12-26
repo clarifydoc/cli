@@ -11,7 +11,21 @@
  *   gone   there is no such function (or file) any more,
  *   new    a function of a file that has Rust partners, without one of its own.
  *
- *   node scripts/ported-functions.mjs                      the three lists and their counts
+ * Where a branch is not ported, the Rust code states the line of the TypeScript it would stand for: `outside!(1204)`,
+ * `never!(car.bay > 9, "garage", 88)`. `native/stops.txt` holds which place of which function each of these numbers means;
+ * how is in scripts/lib/stop-lines.mjs. Listed are
+ *   moved     the function is as it was and the line is another one: --fix-lines writes it,
+ *   changed   the function is another one now, so the line has to be read again (under its `stale`, where it has one),
+ *   unclear   the number has more than one meaning, as after a merge,
+ *   unknown   it is on no line of code of any function,
+ *   added     it is right as far as one can see and not in stops.txt yet: --fix-lines puts it there.
+ *
+ *   node scripts/ported-functions.mjs                      the lists and their counts
+ *   node scripts/ported-functions.mjs --fix-lines          writes the lines that moved, also where a test or a comment
+ *                                                          repeats them, and stops.txt
+ *   node scripts/ported-functions.mjs --take-lines <path.ts>#<name>   the same, and takes every stop of a function that
+ *                                                          changed as it stands: its lines were read again, after
+ *                                                          a run with --fix-lines (repeatable)
  *   node scripts/ported-functions.mjs --file <path.ts>     that file as well, though no comment names it yet (repeatable)
  *   node scripts/ported-functions.mjs --hash <path.ts>[#name]   the comments to write for a file, or for one function
  *   node scripts/ported-functions.mjs --unported           every analysis file of src/ that no comment names
@@ -19,11 +33,12 @@
  *   … --rust <dir>                                         where the Rust sources are (default: native)
  *
  * The hash is over the code's tokens: a comment or the layout does not change it. A function inside another is part of
- * it and has no entry. Exits with 1 when something is stale or gone, with 2 when it could not look.
+ * it and has no entry. Exits with 1 when something is stale or gone or a stop is in a list, with 2 when it could not look.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
+import { stopLines, writeStops } from "./lib/stop-lines.mjs";
 import { functionsOf } from "./lib/ts-functions.mjs";
 
 const PORT = /^[ \t]*\/\/+!?[ \t]*port:[ \t]*(\S+?)#(\S+)@([0-9a-f]+)[ \t]*$/;
@@ -55,19 +70,29 @@ export function portComments(root, rust = "native") {
   return out;
 }
 
+/** Gives the functions of a TypeScript file by name, without those inside another, or null where there is no such file. Each file is read once. */
+function functionsReader(root) {
+  const read = new Map();
+  const outer = async (path) => (existsSync(path) ? new Map((await functionsOf(readFileSync(path, "utf8"))).filter((f) => !f.nested).map((f) => [f.name, f])) : null);
+  return (file) => {
+    const path = resolve(root, file);
+    if (!read.has(path)) read.set(path, outer(path));
+    return read.get(path);
+  };
+}
+
 /** The three lists. `files` are TypeScript files counted as ported though no comment names them. */
-export async function ledger({ root = CLI_ROOT, rust = "native", files = [] } = {}) {
+export async function ledger({ root = CLI_ROOT, rust = "native", files = [], functionsAt = functionsReader(root) } = {}) {
   const comments = portComments(root, rust);
   const result = { ported: 0, stale: [], gone: [], new: [], unreadable: comments.filter((c) => c.unreadable) };
   const named = Map.groupBy(comments.filter((c) => !c.unreadable), (c) => c.file);
   for (const file of files) if (!named.has(file)) named.set(file, []);
   for (const [file, ported] of [...named].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const path = resolve(root, file);
-    if (!existsSync(path)) {
+    const functions = await functionsAt(file);
+    if (!functions) {
       for (const c of ported) result.gone.push({ ...c, why: "the file is gone" });
       continue;
     }
-    const functions = new Map((await functionsOf(readFileSync(path, "utf8"))).filter((f) => !f.nested).map((f) => [f.name, f]));
     for (const c of ported) {
       const f = functions.get(c.name);
       if (!f) result.gone.push({ ...c, why: "no function of this name" });
@@ -78,6 +103,44 @@ export async function ledger({ root = CLI_ROOT, rust = "native", files = [] } = 
     for (const f of functions.values()) if (!known.has(f.name)) result.new.push({ file, name: f.name, line: f.line, hash: f.hash });
   }
   return result;
+}
+
+/** The three lists, and in `stops` what `stopLines` says of the lines the Rust code states. `take` has `<file>#<function>`. */
+export async function fullLedger({ root = CLI_ROOT, rust = "native", files = [], take = [] } = {}) {
+  const functionsAt = functionsReader(root);
+  const result = await ledger({ root, rust, files, functionsAt });
+  const stale = new Set([...result.stale, ...result.gone].map((c) => `${c.file}#${c.name}`));
+  return { ...result, stops: await stopLines({ root, rust, functionsAt, stale, take: new Set(take) }) };
+}
+
+/** Prints the lists of `fullLedger`; `fixed` says that the lines were written. */
+function print(result, fixed) {
+  const { stops } = result;
+  const stop = (kind, s) => `${kind}  ${s.rust}${s.line === undefined ? "" : `  ${s.file}:${s.line}`}`;
+  const inside = Map.groupBy(stops.changed, (s) => `${s.file}#${s.name}`);
+  const withStops = (c) => {
+    for (const s of inside.get(`${c.file}#${c.name}`) ?? []) console.log(`  ${stop("changed", s)}`);
+    inside.delete(`${c.file}#${c.name}`);
+  };
+  for (const c of result.unreadable) console.log(`unreadable  ${c.rust}  ${c.unreadable}`);
+  for (const c of result.stale) {
+    console.log(`stale  ${c.file}:${c.line} ${c.name}  (${c.rust}, now @${c.now})`);
+    withStops(c);
+  }
+  for (const c of result.gone) {
+    console.log(`gone   ${c.file} ${c.name}  (${c.rust}): ${c.why}`);
+    withStops(c);
+  }
+  for (const f of result.new) console.log(`new    ${f.file}:${f.line} ${f.name}`);
+  for (const s of [...inside.values()].flat()) console.log(`${stop("changed", s)} ${s.name}`);
+  for (const s of stops.moved) console.log(`${stop("moved", s)} -> ${s.now} ${s.name}`);
+  for (const kind of ["unclear", "unknown"]) for (const s of stops[kind]) console.log(`${stop(kind, s)}: ${s.why}`);
+  for (const s of stops.added) console.log(`${stop("added", s)} ${s.name}`);
+  console.log(`${result.ported} up to date, ${result.stale.length} stale, ${result.gone.length} gone, ${result.new.length} new`);
+  const counts = ["moved", "changed", "unclear", "unknown", "added"].map((kind) => `${stops[kind].length} ${kind}`).join(", ");
+  console.log(`${stops.count} stops: ${counts}`);
+  if (fixed) console.log(`written: ${stops.writes.size} files, ${stops.echoes} numbers of tests and comments among it`);
+  else if (stops.writes.size > 0) console.log("--fix-lines writes the lines that moved and stops.txt");
 }
 
 /** Every analysis file of `src/` that no `// port:` comment names, with how many functions it has. */
@@ -96,8 +159,8 @@ export async function unported({ root = CLI_ROOT, rust = "native" } = {}) {
 
 async function main(argv) {
   const values = (name) => argv.flatMap((a, i) => (a === `--${name}` ? [argv[i + 1]] : []));
-  const known = new Set(["--file", "--hash", "--unported", "--json", "--rust"]);
-  const odd = argv.find((a, i) => (a.startsWith("--") ? !known.has(a) : !["--file", "--hash", "--rust"].includes(argv[i - 1])));
+  const known = new Set(["--file", "--hash", "--unported", "--json", "--rust", "--fix-lines", "--take-lines"]);
+  const odd = argv.find((a, i) => (a.startsWith("--") ? !known.has(a) : !["--file", "--hash", "--rust", "--take-lines"].includes(argv[i - 1])));
   if (odd) throw new Error(`unknown argument ${odd}`);
   const [rust = "native"] = values("rust");
   const files = values("file");
@@ -123,16 +186,21 @@ async function main(argv) {
     }
     return 0;
   }
-  const result = await ledger({ rust, files });
-  if (json) console.log(JSON.stringify(result, null, 1));
-  else {
-    for (const c of result.unreadable) console.log(`unreadable  ${c.rust}  ${c.unreadable}`);
-    for (const c of result.stale) console.log(`stale  ${c.file}:${c.line} ${c.name}  (${c.rust}, now @${c.now})`);
-    for (const c of result.gone) console.log(`gone   ${c.file} ${c.name}  (${c.rust}): ${c.why}`);
-    for (const f of result.new) console.log(`new    ${f.file}:${f.line} ${f.name}`);
-    console.log(`${result.ported} up to date, ${result.stale.length} stale, ${result.gone.length} gone, ${result.new.length} new`);
+  const take = values("take-lines");
+  const functionsAt = functionsReader(CLI_ROOT);
+  for (const name of take) {
+    const [, file, own] = /^([^#]+)#(.+)$/.exec(name ?? "") ?? [];
+    if (!file) throw new Error("--take-lines needs <path.ts>#<name>");
+    if (!(await functionsAt(file))?.has(own)) throw new Error(`${file} has no function ${own}`);
   }
-  return result.stale.length + result.gone.length + result.unreadable.length > 0 ? 1 : 0;
+  const result = await fullLedger({ rust, files, take });
+  const { writes, ...stops } = result.stops;
+  const fix = argv.includes("--fix-lines") || take.length > 0;
+  if (fix) writeStops(result.stops);
+  if (json) console.log(JSON.stringify({ ...result, stops }, null, 1));
+  else print(result, fix);
+  const open = stops.changed.length + stops.unclear.length + stops.unknown.length + (fix ? 0 : writes.size);
+  return result.stale.length + result.gone.length + result.unreadable.length + open > 0 ? 1 : 0;
 }
 
 if (isMain(import.meta.url)) {

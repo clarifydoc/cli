@@ -44,6 +44,10 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
   writes it.
 - **A function that stands for a TypeScript one says so** in a comment above it, with the hash of that function:
   `// port: src/core/car-linker.ts#linkCars@3f2a9c1d77e0` (`node scripts/ported-functions.mjs --hash <file>` prints it).
+- **A branch that is not ported states its TypeScript line**, `outside!(1204)` or `never!(test, "garage", 88)`. After adding
+  one, and after the TypeScript moved, run `node scripts/ported-functions.mjs --fix-lines`: it records in
+  [stops.txt](stops.txt) what each number stands for and writes the ones that moved. Never shift them by hand; a stop of
+  a function that changed is read again and confirmed with `--take-lines <file>#<function>`.
 - **A lint of Clippy is turned off by `#[expect(clippy::…, reason = "…")]`**, never by `allow`: it says why, and it
   fails once it is not needed.
 
@@ -100,7 +104,7 @@ To port a hook:
 | [check-plugin-helpers.mjs](../scripts/check-plugin-helpers.mjs) | one function body in the code of two languages, or in a language's and in core, however the signature is written | in the vitest suite, no cargo |
 | [generate-model.mjs](../scripts/generate-model.mjs) `--check` | generated code of the model that is behind the types; without `--check` it writes the code | in the vitest suite, no cargo |
 | [link-cases.test.ts](../src/extractors/link-cases.test.ts) | a hook that a plugin got or lost, or an answer of a ported TypeScript function, that the files of `link/*/tests/` do not have | in the vitest suite, no cargo |
-| [ported-functions.mjs](../scripts/ported-functions.mjs) | a TypeScript function that changed since its Rust one was written, or is gone | by hand |
+| [ported-functions.mjs](../scripts/ported-functions.mjs) | a TypeScript function that changed since its Rust one was written, or is gone; a stop whose line moved or is not recorded | by hand |
 | [native-reader.test.ts](../src/extractors/plugins/shared/native-reader.test.ts) | a module that was built from other sources | in the vitest suite, no cargo |
 | [check-native.mjs](../scripts/check-native.mjs) | a committed module that a fresh build does not match | in the workflow, after `build-native.mjs` |
 

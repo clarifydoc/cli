@@ -1,0 +1,2 @@
+# One row per stop: a merge keeps the rows of both sides, and ported-functions.mjs says which contradict each other.
+native/stops.txt merge=union

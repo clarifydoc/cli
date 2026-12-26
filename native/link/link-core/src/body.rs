@@ -106,7 +106,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let Some(found) = found else { outside!(14188) };
             target_file = found;
         } else {
-            never!(!internal, 14203);
+            never!(!internal, 14204);
         }
 
         // Every file that is analyzed has symbols, so the look for a file without any is not made.

@@ -32,16 +32,19 @@ function nameOf(node) {
   return `(${word && /^[\w$#]+$/.test(word.text) ? word.text : "fn"})`;
 }
 
-/** A hash of a function's tokens: neither a comment nor the layout changes it. */
-function hashOf(node) {
+/** A hash of a function's tokens, which neither a comment nor the layout changes, and the line of each, `line` being the text's first. */
+function tokensOf(node, line) {
   const hash = createHash("sha256");
+  const tokens = [];
   const walk = (n) => {
     if (n.type === "comment") return;
-    if (n.childCount === 0) hash.update(`${n.text}\0`);
-    else for (const child of n.children) walk(child);
+    if (n.childCount === 0) {
+      hash.update(`${n.text}\0`);
+      tokens.push(n.startPosition.row + line);
+    } else for (const child of n.children) walk(child);
   };
   walk(node);
-  return hash.digest("hex").slice(0, 12);
+  return { hash: hash.digest("hex").slice(0, 12), tokens };
 }
 
 /** The functions of one parsed text whose first line is `line` of its file. */
@@ -57,7 +60,7 @@ function functionsIn(tree, line) {
       const n = (taken.get(name) ?? 0) + 1;
       taken.set(name, n);
       if (n > 1) name += `~${n}`;
-      out.push({ name, line: node.startPosition.row + line, nested, hash: nested ? null : hashOf(node), start: at((node.childForFieldName("name") ?? node).startPosition), end: at(node.childForFieldName("body").endPosition) });
+      out.push({ name, line: node.startPosition.row + line, nested, ...(nested ? { hash: null } : tokensOf(node, line)), start: at((node.childForFieldName("name") ?? node).startPosition), end: at(node.childForFieldName("body").endPosition) });
       [scope, inside] = [name, true];
     } else if (CLASSES.has(node.type)) {
       const own = nameOf(node);
@@ -80,6 +83,7 @@ function functionsIn(tree, line) {
  * `Garage.open`, `linkCalls.visit` for one inside another, and `linkCalls.(map)` for one without a name; a repeated
  * name gets `~2`. `nested` marks what is inside another function, whose text holds it. `start` is where its name is,
  * or where it starts when it has none, and `end` where its body ends (1-based line, 0-based column in UTF-16 units).
+ * `tokens` has the line of each token the hash is over; a nested function has neither.
  *
  * The grammar stumbles over some valid code (a variable called `using`) and then drops the function around it. Such a
  * top-level function is read again on its own; one that cannot be read so either is hashed by its text.
@@ -101,7 +105,7 @@ export async function functionsOf(source) {
       if (!own.rootNode.hasError || lines[i].trimEnd().endsWith("{")) {
         const start = { line: i + 1, column: lines[i].indexOf(name, lines[i].indexOf("function") + 8) };
         const read = own.rootNode.hasError
-          ? [{ name, line: i + 1, nested: false, hash: createHash("sha256").update(text.replace(/\s+/g, " ")).digest("hex").slice(0, 12), start, end: { line: last + 1, column: lines[last].length } }]
+          ? [{ name, line: i + 1, nested: false, hash: createHash("sha256").update(text.replace(/\s+/g, " ")).digest("hex").slice(0, 12), tokens: lines.slice(i, last + 1).flatMap((l, k) => l.split(/\s+/).filter(Boolean).map(() => i + k + 1)), start, end: { line: last + 1, column: lines[last].length } }]
           : functionsIn(own, i + 1);
         out = [...out.filter((f) => f.line <= i || f.line > last + 1), ...read].sort((a, b) => a.start.line - b.start.line || a.start.column - b.start.column);
       }
