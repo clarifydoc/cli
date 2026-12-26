@@ -11,16 +11,19 @@ import type {
   ClassGraphEdge,
   ClassGraphNode,
   Confidence,
+  FileComplexityInfo,
+  LinkInfo,
+  LinkProximity,
   LspStats,
   DeadCodeReport,
   FileChurnInfo,
   HotspotInfo,
+  SymbolLink,
   TraceImpactInfo,
   TraceImpactRoute,
   TraceImpactScreen,
   TypeUsageByFile,
   TypeUsageSummary,
-  UsageSite,
 } from "../types/analysis.js";
 import { denormalizeProject } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";
@@ -28,6 +31,40 @@ import { parseJson } from "./cut-text.js";
 
 /** A file on the wire: its index in `files`, or the path itself when it is not listed there. */
 export type FileRef = number | string;
+
+/** A symbol, call name or link reason on the wire: its index in `wireStrings`. */
+export type WireString = number;
+
+/** A `symbolLinks` row. The items from `meta` on are written only on a link that has them, or has a later one. */
+export type PayloadSymbolLink = [
+  sourceFile: FileRef,
+  sourceSymbol: WireString,
+  sourceLine: number,
+  callName: WireString,
+  targetFile: FileRef,
+  targetSymbol: WireString,
+  targetLine: number,
+  /** Relation, strategy, resolver, confidence and `navigational` packed in one number (see the enum packing below). */
+  meta?: number,
+  /** `SymbolLink.viaUsage`, 0 for none: each binding site, then a drilled handler's `through` sites, as file and line in turn. */
+  viaUsage?: 0 | Array<[file: FileRef, line: number, ...through: FileRef[]]>,
+  /** 1-based index in `GATE_KINDS`, 0 for none. */
+  gateKind?: number,
+  /** The macro whose body makes the call (its line is the macro's use, which does not spell the callee). */
+  viaMacro?: string,
+];
+
+/** A `linkGraph` row. */
+export type PayloadLink = [source: FileRef, target: FileRef, proximity: LinkProximity, reason: WireString, calls: WireString[], confidence?: number];
+
+/** A `complexity` row: a file's total, highest and average complexity, and each of its functions. */
+export type PayloadComplexity = [
+  file: FileRef,
+  total: number,
+  max: number,
+  average: number,
+  functions: Array<[name: WireString, complexity: number, line: number, endLine: number]>,
+];
 
 /** A `routeMap` row: what the Routes tab reads of a route. */
 export interface PayloadRoute
@@ -100,7 +137,7 @@ export interface PayloadClassGraph {
  * Every object it holds is described down to its fields: a check that compares
  * two payloads reads from these types which objects are records and which are
  * dictionaries. The packed rows (`symbolLinks`, `linkGraph`, `complexity`) are
- * plain arrays, laid out where they are encoded below.
+ * tuples.
  */
 export interface ReportPayload {
   /** The import edges the viewer judges cycles without (`ProjectAnalysis.loadSafeEdges`, `.lateReadEdges`): optional, absent when none. */
@@ -116,10 +153,10 @@ export interface ReportPayload {
   frameworks: Array<{ name: string; confidence: string }>;
   files: string[];
   interactiveElements: ProjectAnalysis["interactiveElements"];
-  linkGraph: unknown[][];
+  linkGraph: PayloadLink[];
   screens: ProjectAnalysis["screens"];
   componentUsage: Array<{ name: string; target: string | null; filePath: string; line: number }>;
-  symbolLinks: unknown[][];
+  symbolLinks: PayloadSymbolLink[];
   componentLaunches: NonNullable<ProjectAnalysis["componentLaunches"]>;
   screenFlow?: ProjectAnalysis["screenFlow"];
   /** The ways into each sub-project that are not routes (what types a container: a CLI, a worker, an extension). */
@@ -159,7 +196,7 @@ export interface ReportPayload {
   healthScore: NonNullable<ProjectAnalysis["healthScore"]> | null;
   patterns: NonNullable<ProjectAnalysis["patterns"]>;
   securityIssues: NonNullable<ProjectAnalysis["securityIssues"]>;
-  complexity: unknown[][];
+  complexity: PayloadComplexity[];
   suggestions: NonNullable<ProjectAnalysis["suggestions"]>;
   duplicates: NonNullable<ProjectAnalysis["duplicates"]>;
   layerViolations: NonNullable<ProjectAnalysis["layerViolations"]>;
@@ -220,7 +257,7 @@ export const DEFERRED_FIELDS = ["blastRadius", "complexity", "classGraph"] as co
  * Encoding builds NEW row objects: the summary is written to disk after this
  * runs and must not see index-typed fields.
  */
-function refEncoder(files: string[]): (p: string) => string | number {
+function refEncoder(files: string[]): (p: string) => FileRef {
   const idx = new Map<string, number>();
   files.forEach((f, i) => idx.set(f, i));
   return (p) => idx.get(p) ?? p;
@@ -235,7 +272,7 @@ function refEncoder(files: string[]): (p: string) => string | number {
 function stringTable() {
   const table: string[] = [];
   const idx = new Map<string, number>();
-  const sym = (v: string): number | string => {
+  const sym = (v: string): WireString => {
     if (typeof v !== "string") return v;
     let i = idx.get(v);
     if (i === undefined) {
@@ -323,43 +360,32 @@ export const GATE_KINDS: readonly string[] = ["dispatch:template-ref", "dispatch
 
 /**
  * symbolLinks wire row (the payload's biggest field — 58k rows on a 5k-file
- * corpus repeated ~90 chars of KEY NAMES per row as objects):
- *   [sourceFile, sourceSymbol, sourceLine, callName, targetFile, targetSymbol, targetLine, meta?]
+ * corpus repeated ~90 chars of KEY NAMES per row as objects).
  */
-function encodeSymbolLink(
-  l: any,
-  ref: (p: string) => string | number,
-  sym: (v: string) => number | string,
-): unknown[] {
+function encodeSymbolLink(l: SymbolLink, ref: (p: string) => FileRef, sym: (v: string) => WireString): PayloadSymbolLink {
   const meta =
-    (SYMBOL_LINK_RELATIONS.indexOf(l.relation) + 1) * 100000 +
+    (SYMBOL_LINK_RELATIONS.indexOf(l.relation ?? "") + 1) * 100000 +
     strategyCode(l.strategy) * 1000 +
-    (RESOLVED_ENUM[l.resolvedBy] ?? 0) * 100 +
-    (CONF_ENUM[l.confidence] ?? 0) * 10 +
+    (RESOLVED_ENUM[l.resolvedBy ?? ""] ?? 0) * 100 +
+    (CONF_ENUM[l.confidence ?? ""] ?? 0) * 10 +
     (l.navigational ? 1 : 0);
-  const row = [
+  const row: PayloadSymbolLink = [
     ref(l.sourceFile), sym(l.sourceSymbol), l.sourceLine, sym(l.callName),
     ref(l.targetFile), sym(l.targetSymbol), l.targetLine,
   ];
-  // Rare tail slots, written only on a link that has them: [7] meta, [8] viaUsage as [fileRef, line] pairs (a drilled
-  // handler's `through` sites follow as more pairs in the same array), [9] gate kind, [10] viaMacro.
-  const kind = GATE_KINDS.indexOf(l.strategy) + 1;
-  // [10] viaMacro: the macro whose body makes the call (its line is the macro's use, which does not spell the callee).
+  // Rare tail slots, written only on a link that has them.
+  const kind = GATE_KINDS.indexOf(l.strategy ?? "") + 1;
   if (meta !== 0 || l.viaUsage?.length || kind || l.viaMacro) row.push(meta);
-  if (l.viaUsage?.length || kind || l.viaMacro) row.push(l.viaUsage?.length ? l.viaUsage.map((u: UsageSite) => [ref(u.file), u.line, ...(u.through ?? []).flatMap((t) => [ref(t.file), t.line])]) : 0);
+  if (l.viaUsage?.length || kind || l.viaMacro) row.push(l.viaUsage?.length ? l.viaUsage.map((u): [FileRef, number, ...FileRef[]] => [ref(u.file), u.line, ...(u.through ?? []).flatMap((t): FileRef[] => [ref(t.file), t.line])]) : 0);
   if (kind || l.viaMacro) row.push(kind);
   if (l.viaMacro) row.push(l.viaMacro);
   return row;
 }
 
-/** linkGraph wire row: [source, target, proximity, reason, calls[], confidence?] */
-function encodeLink(
-  l: any,
-  ref: (p: string) => string | number,
-  sym: (v: string) => number | string,
-): unknown[] {
-  const conf = CONF_ENUM[l.confidence] ?? 0;
-  const row = [
+/** linkGraph wire row. */
+function encodeLink(l: LinkInfo, ref: (p: string) => FileRef, sym: (v: string) => WireString): PayloadLink {
+  const conf = CONF_ENUM[l.confidence ?? ""] ?? 0;
+  const row: PayloadLink = [
     ref(l.source), ref(l.target), l.proximity, sym(l.reason),
     (l.calls ?? []).map(sym),
   ];
@@ -367,15 +393,11 @@ function encodeLink(
   return row;
 }
 
-/** complexity wire row: [filePath, total, max, avg, [[fn, cx, line, endLine], …]] */
-function encodeComplexity(
-  c: any,
-  ref: (p: string) => string | number,
-  sym: (v: string) => number | string,
-): unknown[] {
+/** complexity wire row. */
+function encodeComplexity(c: FileComplexityInfo, ref: (p: string) => FileRef, sym: (v: string) => WireString): PayloadComplexity {
   return [
     ref(c.filePath), c.totalComplexity, c.maxComplexity, c.averageComplexity,
-    c.functions.map((f: any) => [sym(f.functionName), f.complexity, f.line, f.endLine]),
+    c.functions.map((f) => [sym(f.functionName), f.complexity, f.line, f.endLine]),
   ];
 }
 
@@ -383,7 +405,7 @@ function encodeComplexity(
  * Copy of one blast-radius row with every file path replaced through `ref`
  * (path → files[] index), including the nested callers and type usages.
  */
-function encodeBlastRow(b: any, ref: (p: string) => string | number): PayloadBlastRow {
+function encodeBlastRow(b: any, ref: (p: string) => FileRef): PayloadBlastRow {
   const out: any = {
     ...b,
     filePath: ref(b.filePath),
@@ -414,7 +436,7 @@ function encodeBlastRow(b: any, ref: (p: string) => string | number): PayloadBla
 }
 
 /** classGraph edges name nodes by id string — encode them as node INDICES. */
-function encodeClassGraph(cg: ClassGraph | null, ref: (p: string) => string | number): PayloadClassGraph | null {
+function encodeClassGraph(cg: ClassGraph | null, ref: (p: string) => FileRef): PayloadClassGraph | null {
   if (!cg) return null;
   const nodeIdx = new Map<string, number>();
   cg.nodes.forEach((n, i) => nodeIdx.set(n.id, i));
@@ -454,7 +476,7 @@ export function buildReportPayload(summary: ProjectAnalysis): ReportPayload {
     frameworks: summary.detectedFrameworks.map((f) => ({ name: f.name, confidence: f.confidence })),
     files: summary.files,
     interactiveElements: s.interactiveElements ?? [],
-    linkGraph: (s.linkGraph ?? []).map((l: any) => encodeLink(l, ref, sym)),
+    linkGraph: (summary.linkGraph ?? []).map((l) => encodeLink(l, ref, sym)),
     screens: s.screens ?? [],
     componentUsage: (s.componentUsage ?? []).map((c: any) => ({
       name: c.name,
@@ -462,7 +484,7 @@ export function buildReportPayload(summary: ProjectAnalysis): ReportPayload {
       filePath: c.filePath,
       line: c.line,
     })),
-    symbolLinks: (s.symbolLinks ?? []).map((l: any) => encodeSymbolLink(l, ref, sym)),
+    symbolLinks: (summary.symbolLinks ?? []).map((l) => encodeSymbolLink(l, ref, sym)),
     componentLaunches: s.componentLaunches ?? [],
     ...(s.screenFlow ? { screenFlow: s.screenFlow } : {}),
     ...(s.entryPoints ? { entryPoints: s.entryPoints.map((e: any) => ({ kind: e.kind, name: e.name, filePath: e.filePath, ...(e.projectId ? { projectId: e.projectId } : {}) })) } : {}),

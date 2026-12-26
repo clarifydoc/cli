@@ -69,6 +69,17 @@ import type {
   SymbolLinkStrategy,
   TraceImpactInfo,
   ContextBurden,
+  DataFlowPath,
+  FileChurnInfo,
+  FlowHop,
+  HotspotInfo,
+  ReachedEffect,
+  RefactorPressureInfo,
+  ResponsibilityProfile,
+  SignatureModel,
+  SignatureType,
+  SymbolReachSummary,
+  SymbolSignature,
   TypeReference,
   TypeUsageByFile,
   TypeUsageKind,
@@ -148,8 +159,6 @@ export interface NormSymbolLink {
   decorator?: string;
   /** `SymbolLink.jump`. */
   jump?: true;
-  /** `SymbolLink.inGetter`. */
-  inGetter?: "computed" | "watch";
   /** `SymbolLink.navigational`: a trace-only edge (interface fan-out, C++ header ↔ definition), no dependency. */
   navigational?: true;
   /** `SymbolLink.ownInstance`. */
@@ -350,6 +359,8 @@ export interface NormDataAccessGraph {
 // ── page layer ──
 /** A reference into the top-level `files[]` registry: `files[pageId]` is the path. */
 export type PageId = number;
+/** A file reference as `rewritePageRefs` leaves it: the page id, or the path where `files[]` does not list it (a data file a source includes). */
+export type PageRef = PageId | string;
 
 type ApiCallEntry = DataSourceInfo & { filePath: string };
 type InteractiveEntry = InteractiveElementInfo & { filePath: string };
@@ -357,29 +368,44 @@ type EventEntry = EventInfo & { filePath: string };
 type ComponentUsageEntry = SubComponentInfo & { filePath: string };
 type SurprisingConnection = NonNullable<ProjectAnalysis["surprisingConnections"]>[number];
 
-/** Page-id variants — each replaces a project-relative path with a `files[]` index. */
-type NormLinkInfo = Omit<LinkInfo, "source" | "target"> & { source: PageId; target: PageId };
-type NormSurprisingConnection = Omit<SurprisingConnection, "source" | "target"> & { source: PageId; target: PageId };
-type NormRouteInfo = Omit<ProjectAnalysis["routeMap"][number], "filePath"> & { filePath: PageId };
-type NormApiRouteLink = Omit<ApiRouteLink, "source" | "target"> & { source: PageId; target: PageId };
-type NormApiCall = Omit<ApiCallEntry, "filePath"> & { filePath: PageId };
-type NormInteractiveElement = Omit<InteractiveEntry, "filePath"> & { filePath: PageId };
-type NormEventEntry = Omit<EventEntry, "filePath"> & { filePath: PageId };
-type NormComponentUsage = Omit<ComponentUsageEntry, "filePath"> & { filePath: PageId };
-type NormScreenInfo = Omit<ScreenInfo, "filePath"> & { filePath: PageId };
-type NormComponentLaunch = Omit<ComponentLaunch, "sourceFile" | "targetFile"> & { sourceFile: PageId; targetFile: PageId };
-type NormPatternInfo = Omit<PatternInfo, "filePath"> & { filePath: PageId };
-type NormSecurityIssue = Omit<SecurityIssue, "filePath"> & { filePath: PageId };
-type NormSuggestion = Omit<Suggestion, "filePath"> & { filePath?: PageId };
+/** Page-id variants — each replaces a project-relative path with a {@link PageRef}. */
+type NormLinkInfo = Omit<LinkInfo, "source" | "target"> & { source: PageRef; target: PageRef };
+type NormSurprisingConnection = Omit<SurprisingConnection, "source" | "target"> & { source: PageRef; target: PageRef };
+type NormRouteInfo = Omit<ProjectAnalysis["routeMap"][number], "filePath"> & { filePath: PageRef };
+type NormApiRouteLink = Omit<ApiRouteLink, "source" | "target"> & { source: PageRef; target: PageRef };
+type NormApiCall = Omit<ApiCallEntry, "filePath"> & { filePath: PageRef };
+type NormInteractiveElement = Omit<InteractiveEntry, "filePath"> & { filePath: PageRef };
+type NormEventEntry = Omit<EventEntry, "filePath"> & { filePath: PageRef };
+type NormComponentUsage = Omit<ComponentUsageEntry, "filePath"> & { filePath: PageRef };
+type NormScreenInfo = Omit<ScreenInfo, "filePath"> & { filePath: PageRef };
+type NormComponentLaunch = Omit<ComponentLaunch, "sourceFile" | "targetFile"> & { sourceFile: PageRef; targetFile: PageRef };
+type NormPatternInfo = Omit<PatternInfo, "filePath"> & { filePath: PageRef };
+type NormSecurityIssue = Omit<SecurityIssue, "filePath"> & { filePath: PageRef };
+type NormSuggestion = Omit<Suggestion, "filePath"> & { filePath?: PageRef };
 type NormDuplicateGroup = Omit<DuplicateGroup, "occurrences"> & {
-  occurrences: { filePath: PageId; line: number; similarity: number }[];
+  occurrences: { filePath: PageRef; line: number; similarity: number }[];
 };
-type NormLayerViolation = Omit<LayerViolation, "sourceFile" | "targetFile"> & { sourceFile: PageId; targetFile: PageId };
-type NormMigrationInfo = Omit<MigrationInfo, "filePath"> & { filePath: PageId };
-type NormSymbolDataAccess = Omit<SymbolDataAccess, "file"> & { file: PageId };
+type NormLayerViolation = Omit<LayerViolation, "sourceFile" | "targetFile"> & { sourceFile: PageRef; targetFile: PageRef };
+type NormMigrationInfo = Omit<MigrationInfo, "filePath"> & { filePath: PageRef };
+type NormSymbolDataAccess = Omit<SymbolDataAccess, "file"> & { file: PageRef };
+type NormFileChurnInfo = Omit<FileChurnInfo, "file"> & { file: PageRef };
+type NormHotspotInfo = Omit<HotspotInfo, "file"> & { file: PageRef };
+type NormResponsibilityProfile = Omit<ResponsibilityProfile, "filePath"> & { filePath: PageRef };
+type NormRefactorPressureInfo = Omit<RefactorPressureInfo, "filePath"> & { filePath: PageRef };
+type NormReachedEffect = Omit<ReachedEffect, "originFile"> & { originFile: PageRef };
+type NormSymbolReachSummary = Omit<SymbolReachSummary, "file" | "effects"> & { file: PageRef; effects: NormReachedEffect[] };
+type NormSignatureModel = Omit<SignatureModel, "file"> & { file: PageRef };
+type NormSignatureType = Omit<SignatureType, "models"> & { models?: NormSignatureModel[] };
+type NormSymbolSignature = Omit<SymbolSignature, "file" | "params" | "returns"> & {
+  file: PageRef;
+  params: NormSignatureType[];
+  returns?: NormSignatureType;
+};
+type NormFlowHop = Omit<FlowHop, "file"> & { file: PageRef };
+type NormDataFlowPath = Omit<DataFlowPath, "entryFile" | "via"> & { entryFile: PageRef; via?: NormFlowHop[] };
 type NormDeadCodeReport = Omit<DeadCodeReport, "files" | "exports"> & {
-  files: Array<Omit<UnreachableFile, "filePath"> & { filePath: PageId }>;
-  exports: Array<Omit<UnusedExport, "filePath"> & { filePath: PageId }>;
+  files: Array<Omit<UnreachableFile, "filePath"> & { filePath: PageRef }>;
+  exports: Array<Omit<UnusedExport, "filePath"> & { filePath: PageRef }>;
 };
 
 /**
@@ -414,11 +440,12 @@ export type NormalizedProjectAnalysis = Omit<
   | "routeMap" | "apiCalls" | "apiRouteLinks" | "interactiveElements" | "events" | "componentUsage" | "screens"
   | "componentLaunches" | "patterns" | "securityIssues" | "suggestions" | "duplicates"
   | "layerViolations" | "migrations" | "symbolDataAccess" | "unusedFiles" | "deadCode"
+  | "fileChurn" | "hotspots" | "responsibilityProfiles" | "refactorPressure" | "symbolReach" | "symbolSignatures" | "dataFlows"
 > & {
-  componentGraph: Record<string, PageId[]>;
+  componentGraph: Record<string, PageRef[]>;
   linkGraph: NormLinkInfo[];
-  communities?: Record<string, PageId[]>;
-  godNodes?: { file: PageId; degree: number }[];
+  communities?: Record<string, PageRef[]>;
+  godNodes?: { file: PageRef; degree: number }[];
   surprisingConnections?: NormSurprisingConnection[];
   routeMap: NormRouteInfo[];
   apiCalls: NormApiCall[];
@@ -435,7 +462,14 @@ export type NormalizedProjectAnalysis = Omit<
   layerViolations?: NormLayerViolation[];
   migrations?: NormMigrationInfo[];
   symbolDataAccess?: NormSymbolDataAccess[];
-  unusedFiles?: PageId[];
+  fileChurn?: NormFileChurnInfo[];
+  hotspots?: NormHotspotInfo[];
+  responsibilityProfiles?: NormResponsibilityProfile[];
+  refactorPressure?: NormRefactorPressureInfo[];
+  symbolReach?: NormSymbolReachSummary[];
+  symbolSignatures?: NormSymbolSignature[];
+  dataFlows?: NormDataFlowPath[];
+  unusedFiles?: PageRef[];
   deadCode?: NormDeadCodeReport;
 };
 
