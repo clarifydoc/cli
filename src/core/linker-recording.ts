@@ -1,25 +1,27 @@
 /**
- * Writes the analyzer's run of the symbol linker (`linkProject`) down: what went in and what came out.
- * `CLARIFYDOC_RECORD_SEAM=<folder>` turns it on, as it does for the units of engine-switch.ts. A run over a large project
- * is longer than one string can be, so a recording is a folder of part files, `<folder>/linkProject/<hash of the parts>/`, written in pieces: the same run
- * recorded twice by one build is one folder. It is there whole or not at all, and a recording that fails (a full disk)
- * says so and leaves the run alone.
+ * Writes the analyzer's run of the symbol linker, with the steps after it (`linkChain`), down: what went in and what
+ * came out. `CLARIFYDOC_RECORD_SEAM=<folder>` turns it on, as it does for the units of engine-switch.ts. A run over a
+ * large project is longer than one string can be, so a recording is a folder of part files written in pieces,
+ * `<folder>/linkProject/<hash of the parts>/`: the same run recorded twice by one build is one folder. It is there
+ * whole or not at all, and a recording that fails (a full disk) says so and leaves the run alone.
  *
  * `.ndjson` is one JSON text a line. The keys of an object stand in the order they have in memory.
  *
  * - `meta.json` ({@link RecordingMeta}): the parts of the input that are small, the engine, how many lines each part has;
  * - `analyses.ndjson`: `LinkerInput.analyses`, in the order the caller holds them in;
  * - `sub-projects.json`, `packages.json` (null where the input names none), `plugin-facts.json` (`pluginFactsTable` of the
- *   languages of the analyses): the rest of what the linker reads;
+ *   languages of the analyses), `pending-links.ndjson`: the rest of what goes in;
  * - `tables/<name>.ndjson`: the indexes the calls are resolved with (linker-tables.ts);
  * - `runs.ndjson` ({@link RecordedRun}): each call resolved from scratch, in the order of its number, those of steps after
  *   the loop among them;
  * - `links-<step>.ndjson` ({@link LinkStep}): the whole list of links as it stands after the step; `08-fanouts` is not that
  *   list but the links an interface's methods get, then those of an abstract class's, which join it at step 10. The links
  *   `04-extra` has more than `03-loop` are those a resolution keeps beside its own;
- * - `links-<step>.calls.json`: for each link of the list the {@link Place} of the call it was made for, or null;
+ * - `links-<step>.calls.json`: for each link of a list of the linker the {@link Place} of the call it was made for, or null;
+ * - `dispatch-links.ndjson`: what the dispatch resolvers found, repeats and all; `links-16-dispatch` is the list with it,
+ *   the last one;
  * - `state.json` ({@link RecordedState}): what else a step leaves for the ones after it;
- * - `output.json`: the output without its links, which are `links-13-rows`;
+ * - `output.json`: the output of the linker without its links, which are `links-13-rows`;
  * - `times.json` ({@link RecordedTimes}): not part of the hash.
  */
 import { createHash, type Hash } from "node:crypto";
@@ -27,7 +29,8 @@ import { closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, writeFi
 import { join } from "node:path";
 import { threadId } from "node:worker_threads";
 import type { CallInfo, Language, SymbolLink } from "../types/analysis.js";
-import type { LinkerInput, LinkerOutput, LinkerRun, LinkerState, LinkerWatch, LinkStep, StepResults } from "./linker-boundary.js";
+import { cutText } from "./cut-text.js";
+import type { ChainInput, ChainResults, ChainStep, LinkerInput, LinkerOutput, LinkerRun, LinkerState, LinkerWatch, LinkStep, StepResults } from "./linker-boundary.js";
 import { placesOf, tableLines, type Place } from "./linker-tables.js";
 import { EXTRACTOR_VERSION } from "./manifest.js";
 import { pluginFactsTable } from "./plugin-facts.js";
@@ -65,6 +68,8 @@ export interface RecordedState {
   members: string[];
   /** The links of overloaded methods, as positions in `links-12-overloads`. */
   overloaded: number[];
+  /** The routes step 15 took out. */
+  droppedRoutes: Place[];
 }
 
 /** `times.json` of a recording: milliseconds, the writing left out. What each run costs to be told of is in them. */
@@ -73,7 +78,9 @@ export interface RecordedTimes {
   indexes: number;
   /** The loop over the files that resolves their calls. */
   loop: number;
-  /** The whole run. */
+  /** The linker, those two in it. */
+  linker: number;
+  /** The linker and the steps after it. */
   whole: number;
 }
 
@@ -90,14 +97,14 @@ export interface RecordingMeta {
   /** The number of lines of each `.ndjson` part. */
   lines: Record<string, number>;
   /** How many runs there were by the end of each step. */
-  runs: Partial<Record<LinkStep, number>>;
+  runs: Partial<Record<LinkStep | ChainStep, number>>;
   /** How many of `links-08-fanouts` are an interface's; the rest are an abstract class's. */
   fanouts: number;
   /** How long the list of links is once a function has done its part of a step (`LinkerWatch.within`). */
   within: Record<string, number>;
 }
 
-/** The folder under the one the switch names, by the function a recording holds a run of. */
+/** The folder under the one the switch names, by the function a recording is about. */
 export const RECORDINGS = "linkProject";
 
 const RUNS = "runs.ndjson";
@@ -162,8 +169,8 @@ class LinkerRecording implements LinkerWatch {
   readonly #meta: RecordingMeta;
   readonly #hashes = new Map<string, string>();
   readonly #open = new Map<string, Part>();
-  readonly #times: RecordedTimes = { indexes: 0, loop: 0, whole: 0 };
-  readonly #state: RecordedState = { settledTwins: {}, loneBody: [], members: [], overloaded: [] };
+  readonly #times: RecordedTimes = { indexes: 0, loop: 0, linker: 0, whole: 0 };
+  readonly #state: RecordedState = { settledTwins: {}, loneBody: [], members: [], overloaded: [], droppedRoutes: [] };
   /** The caller's files, in the order of `analyses.ndjson`. */
   readonly #files: readonly string[];
   #places: ReadonlyMap<object, Place> = new Map();
@@ -172,7 +179,7 @@ class LinkerRecording implements LinkerWatch {
   #settled = 0;
   #failed = false;
 
-  constructor(folder: string, input: LinkerInput) {
+  constructor(folder: string, input: ChainInput) {
     this.#folder = join(folder, RECORDINGS);
     this.#partial = join(this.#folder, `${process.pid}-${threadId}-${recordings++}.partial`);
     this.#meta = {
@@ -194,6 +201,7 @@ class LinkerRecording implements LinkerWatch {
       this.#json("sub-projects", input.subProjects ?? []);
       this.#json("packages", input.packages ?? null);
       this.#json("plugin-facts", pluginFactsTable(this.#meta.languages));
+      this.#list("pending-links", input.pendingLinks);
     });
   }
 
@@ -250,7 +258,7 @@ class LinkerRecording implements LinkerWatch {
   /** The place of a record the linker took from its input. */
   #placeOf(record: object): Place {
     const place = this.#places.get(record);
-    if (place === undefined) throw new Error(`no record of the input: ${JSON.stringify(record).slice(0, 200)}`);
+    if (place === undefined) throw new Error(`no record of the input: ${cutText(JSON.stringify(record), 200)}`);
     return place;
   }
 
@@ -293,10 +301,19 @@ class LinkerRecording implements LinkerWatch {
   }
 
   output({ links: _, ...rest }: LinkerOutput): void {
+    this.#times.linker = this.#elapsed();
+    this.#attempt(() => this.#json("output", rest));
+  }
+
+  dispatch(links: readonly SymbolLink[]): void {
+    this.#attempt(() => this.#list("dispatch-links", links));
+  }
+
+  chain(step: ChainStep, links: readonly SymbolLink[], { droppedRoutes }: ChainResults = {}): void {
     this.#attempt(() => {
-      this.#end(RUNS);
-      this.#json("state", this.#state);
-      this.#json("output", rest);
+      this.#meta.runs[step] = this.#runs!.lines;
+      this.#list(`links-${step}`, links);
+      if (droppedRoutes) this.#state.droppedRoutes = droppedRoutes.map((route) => this.#placeOf(route));
     });
   }
 
@@ -309,6 +326,8 @@ class LinkerRecording implements LinkerWatch {
   keep(): void {
     this.#times.whole = this.#elapsed();
     this.#attempt(() => {
+      this.#end(RUNS);
+      this.#json("state", this.#state);
       this.#json("meta", this.#meta);
       const parts = [...this.#hashes].map(([name, hash]) => `${name} ${hash}\n`).sort();
       const name = createHash("sha256").update(parts.join("")).digest("hex").slice(0, 24);
@@ -336,8 +355,8 @@ class LinkerRecording implements LinkerWatch {
   }
 }
 
-/** Runs the linker, and writes the run down when recording is on: `run` then gets the recording as what looks on. */
-export function recorded<T>(input: LinkerInput, run: (watch?: LinkerWatch) => T): T {
+/** Runs the linker and the steps after it, and writes the run down when recording is on: `run` then gets the recording as what looks on. */
+export function recorded<T>(input: ChainInput, run: (watch?: LinkerWatch) => T): T {
   const folder = recordingFolder();
   if (!folder) return run();
   const recording = new LinkerRecording(folder, input);

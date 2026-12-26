@@ -107,7 +107,7 @@ describe("the runs of the call resolution", () => {
     const recordings = tempTree("clarifydoc-linker-recording-", {});
     vi.stubEnv(RECORDING, recordings);
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
-    const input = leagueInput(analyses);
+    const input = { ...leagueInput(analyses), analyses, pendingLinks: [] };
     const { links } = recorded(input, (watch) => {
       const run = watch!.run!.bind(watch);
       watch!.run = (told) => run({ ...told, unrepeatable: told.n === 3 });

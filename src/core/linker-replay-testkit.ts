@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
 import { canonicalText } from "./canonical-json.js";
-import type { LinkerInput, LinkerOutput, LinkerRun, LinkerWatch, LinkStep } from "./linker-boundary.js";
+import { cutText } from "./cut-text.js";
+import { linkChain } from "./link-chain.js";
+import type { ChainInput, ChainStep, LinkerInput, LinkerOutput, LinkerRun, LinkerWatch, LinkStep } from "./linker-boundary.js";
 import type { RecordedRun, RecordedState, RecordingMeta } from "./linker-recording.js";
 import { placesOf, tableLines, type Place } from "./linker-tables.js";
 import { linkProject, type LoneBody } from "./symbol-linker.js";
@@ -12,15 +14,24 @@ import { linkProject, type LoneBody } from "./symbol-linker.js";
  * project. Not imported by the product.
  */
 
-/** A recorded run of the linker, its input and output as data. */
+/** A recorded run of the linker and the steps after it, its input and output as data. */
 export interface Recording {
   folder: string;
   meta: RecordingMeta;
-  input: LinkerInput;
+  input: ChainInput;
+  /** Of the linker alone. */
   output: LinkerOutput;
+  /** The list the steps after it leave. */
+  links: SymbolLink[];
 }
 
-export const readJson = <T>(folder: string, name: string): T => JSON.parse(readFileSync(join(folder, `${name}.json`), "utf8")) as T;
+/** JSON this engine wrote. Half a character comes back as half a one: a replay that got something else would show a difference. */
+const parsed = <T>(json: string): T => JSON.parse(json) as T;
+
+/** As much of a text as a difference shows. */
+const shown = (text: string | undefined): string | undefined => text && cutText(text, 300);
+
+export const readJson = <T>(folder: string, name: string): T => parsed(readFileSync(join(folder, `${name}.json`), "utf8"));
 
 /** The lines of an `.ndjson` part, one at a time: a part can be longer than one string can. */
 export function* linesOf(folder: string, name: string): Generator<string> {
@@ -33,7 +44,7 @@ export function* linesOf(folder: string, name: string): Generator<string> {
 }
 
 /** Each line of an `.ndjson` part as what it says. */
-export const readList = <T>(folder: string, name: string): T[] => Array.from(linesOf(folder, name), (line) => JSON.parse(line) as T);
+export const readList = <T>(folder: string, name: string): T[] => Array.from(linesOf(folder, name), (line) => parsed<T>(line));
 
 export function readRecording(folder: string): Recording {
   const meta = readJson<RecordingMeta>(folder, "meta");
@@ -48,13 +59,38 @@ export function readRecording(folder: string): Recording {
       wants: meta.wants,
       ...(packages ? { packages } : {}),
       ...(meta.loopOrder ? { loopOrder: meta.loopOrder } : {}),
+      pendingLinks: readList(folder, "pending-links"),
     },
-    output: { links: readList<SymbolLink>(folder, "links-13-rows"), ...readJson<Omit<LinkerOutput, "links">>(folder, "output") },
+    output: { links: readList(folder, "links-13-rows"), ...readJson<Omit<LinkerOutput, "links">>(folder, "output") },
+    links: readList(folder, "links-16-dispatch"),
   };
 }
 
+/** A recorded input for one run: the steps after the linker write into the analyses and the pending links. */
+const forOneRun = (input: ChainInput): ChainInput => ({ ...input, analyses: structuredClone(input.analyses), pendingLinks: structuredClone(input.pendingLinks) });
+
+/** Runs the linker and the steps after it on a recorded input. Gives where what comes out is not what was recorded. */
+export function replayOutput({ input, output, links }: Recording): string[] {
+  const differences: string[] = [];
+  const hold = (what: string, now: readonly unknown[], recorded: readonly unknown[]): void => {
+    for (let i = 0; i < Math.max(now.length, recorded.length); i++) {
+      const [a, b] = [JSON.stringify(now[i]), JSON.stringify(recorded[i])];
+      if (a !== b) differences.push(`${what} ${i}: ${shown(a)} instead of ${shown(b)}`);
+    }
+  };
+  const last = linkChain(forOneRun(input), {
+    output({ links: now, ...rest }) {
+      const { links: recorded, ...recordedRest } = output;
+      hold("link of the linker", now, recorded);
+      hold("output of the linker", [rest], [recordedRest]);
+    },
+  });
+  hold("link", last.links, links);
+  return differences;
+}
+
 /** Whether two JSON texts say the same, whatever order their keys have. */
-const sameText = (a: string, b: string): boolean => a === b || canonicalText(JSON.parse(a)) === canonicalText(JSON.parse(b));
+const sameText = (a: string, b: string): boolean => a === b || canonicalText(parsed(a)) === canonicalText(parsed(b));
 
 /** Puts `values` in the place of what `list` holds. */
 function refill<T>(list: T[], values: readonly T[]): void {
@@ -81,19 +117,32 @@ class Placed {
 }
 
 /**
- * Runs the linker on a recorded input, and after each step holds what it left against what the recording says, then puts
- * the recorded links and state in its place: each step works on what was written down, so it shows whether that is all a
- * step needs. Gives the differences, none when each step does what it did.
+ * Runs the linker and the steps after it on a recorded input, and after each step holds what it left against what the
+ * recording says, then puts the recorded links and state in its place: each step works on what was written down, so it
+ * shows whether that is all a step needs. Gives the differences, none when each step does what it did.
  */
-export function replaySteps({ folder, meta, input }: Recording): string[] {
+export function replaySteps({ folder, meta, input: recordedInput }: Recording): string[] {
+  const input = forOneRun(recordedInput);
   const differences: string[] = [];
   const state = readJson<RecordedState>(folder, "state");
   let settled: string[] = [];
-  const hold = (step: LinkStep, what: string, now: unknown, recorded: unknown): void => {
+  let places: ReadonlyMap<object, Place> = new Map();
+  const hold = (step: LinkStep | ChainStep, what: string, now: unknown, recorded: unknown): void => {
     const [a, b] = [JSON.stringify(now), JSON.stringify(recorded)];
-    if (!sameText(a, b)) differences.push(`${step}, ${what}: ${a.slice(0, 300)} instead of ${b.slice(0, 300)}`);
+    if (!sameText(a, b)) differences.push(`${step}, ${what}: ${shown(a)} instead of ${shown(b)}`);
   };
-  linkProject(input, {}, {
+  linkChain(input, {
+    dispatch(links) {
+      hold("16-dispatch", "links of the dispatch resolvers", links, readList(folder, "dispatch-links"));
+    },
+    chain(step, links, { droppedRoutes } = {}) {
+      const recorded = readList<SymbolLink>(folder, `links-${step}`);
+      hold(step, "links", links.length, recorded.length);
+      recorded.forEach((link, i) => links[i] && hold(step, `link ${i}`, links[i], link));
+      refill(links, recorded);
+      if (step === "14-merged") places = placesOf(input.analyses.map((a) => a.filePath), input.analyses);
+      if (droppedRoutes) hold(step, "routes taken out", droppedRoutes.map((route) => places.get(route)), state.droppedRoutes);
+    },
     list(step, links, live, { overrides, instances, overloaded } = {}) {
       const placed = new Placed(input, live.analyses);
       const now = overrides ? [...links, ...overrides] : [...links];
@@ -161,7 +210,7 @@ export function replayTables({ folder, meta, input }: Recording): string[] {
       const name = `tables/${table}`;
       const [now, then] = [[...lines], recorded.delete(name) ? [...linesOf(folder, name)] : []];
       const at = Array.from({ length: Math.max(now.length, then.length) }).findIndex((_, i) => now[i] !== then[i]);
-      if (at >= 0) differences.push(`${name}, line ${at + 1}: ${now[at]?.slice(0, 300)} instead of ${then[at]?.slice(0, 300)}`);
+      if (at >= 0) differences.push(`${name}, line ${at + 1}: ${shown(now[at])} instead of ${shown(then[at])}`);
     }
     for (const name of recorded) differences.push(`${name} is not built`);
   });
@@ -174,10 +223,10 @@ export function replayRuns({ folder, input }: Recording): string[] {
   withIndexes(input, ({ analyses }, again) => {
     const placed = new Placed(input, analyses);
     for (const line of linesOf(folder, "runs")) {
-      const { at, call = placed.at<CallInfo>(at!), tail, written, extra = 0, link: recorded, ...run } = JSON.parse(line) as RecordedRun;
+      const { at, call = placed.at<CallInfo>(at!), tail, written, extra = 0, link: recorded, ...run } = parsed<RecordedRun>(line);
       const { link, extra: kept } = again({ ...run, call, reference: !!run.reference, tailHead: tail, receiverWrittenIn: written, unrepeatable: false, extra, link: null } satisfies LinkerRun);
       const [a, b] = [JSON.stringify({ link, extra: kept }), JSON.stringify({ link: recorded, extra })];
-      if (!sameText(a, b)) differences.push(`run ${run.n}, ${call.name} in ${run.file}: ${a.slice(0, 300)} instead of ${b.slice(0, 300)}`);
+      if (!sameText(a, b)) differences.push(`run ${run.n}, ${call.name} in ${run.file}: ${shown(a)} instead of ${shown(b)}`);
     }
   });
   return differences;

@@ -41,7 +41,7 @@ function matchesName(fn: FunctionInfo, name: string): boolean {
 }
 
 export interface RouteLivenessResult {
-  dropped: number;
+  dropped: RouteInfo[];
   symbolLinks: SymbolLink[];
 }
 
@@ -117,7 +117,7 @@ export function dropUncalledRegistrarRoutes(analyses: FileAnalysis[], symbolLink
     return r.declaredIn ? [h, leaf, `${r.declaredIn}.${leaf}`] : [h, leaf];
   };
 
-  let dropped = 0;
+  const dropped: RouteInfo[] = [];
   const droppedKeys = new Set<string>();
   const survivingKeys = new Set<string>();
   const deadHandlers = new Map<string, Set<string>>();
@@ -136,7 +136,7 @@ export function dropUncalledRegistrarRoutes(analyses: FileAnalysis[], symbolLink
       const key = `${a.filePath}\0${routeSymbolName(r)}`;
       droppedKeys.add(key);
       addHandlers(deadHandlers, key, r);
-      dropped++;
+      dropped.push(r);
       return false;
     });
     if (next.length !== a.routes.length) a.routes = next;
@@ -147,7 +147,7 @@ export function dropUncalledRegistrarRoutes(analyses: FileAnalysis[], symbolLink
       addHandlers(liveHandlers, key, r);
     }
   }
-  if (droppedKeys.size === 0) return { dropped: 0, symbolLinks: symbolLinks as SymbolLink[] };
+  if (droppedKeys.size === 0) return { dropped, symbolLinks: symbolLinks as SymbolLink[] };
   const gone = (file: string, symbol: string, target: string): boolean => {
     const key = `${file}\0${symbol}`;
     if (!droppedKeys.has(key)) return false;

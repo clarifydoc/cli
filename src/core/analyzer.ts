@@ -48,7 +48,6 @@ import { linkOwnViewPosts } from "./own-view-posts.js";
 import { resolveRouteNameRequests } from "./route-name-requests.js";
 import { runProjectPasses } from "../extractors/project-passes.js";
 import { resolveRouterMounts } from "../extractors/shared/router-mounts.js";
-import { dropUncalledRegistrarRoutes } from "./route-liveness.js";
 import { gitPathHistory } from "./doc-history.js";
 import {
   writeProjectSummary,
@@ -92,8 +91,8 @@ import {
   EXTENSION_TO_LANGUAGE,
 } from "../extractors/registry.js";
 import { libraryImportTest } from "./definition-pick.js";
-import { linkProject } from "./symbol-linker.js";
-import type { LinkerAnswers, LinkerInput } from "./linker-boundary.js";
+import { linkChain } from "./link-chain.js";
+import type { ChainInput } from "./linker-boundary.js";
 import { recorded } from "./linker-recording.js";
 import { declaredPackageImports, outsidePackageImports, packageNamesOf } from "./outside-packages.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
@@ -183,7 +182,7 @@ import { grpcClientCalls } from "./grpc-clients.js";
 import { specClientCalls, specClients } from "./spec-client-calls.js";
 import { attachHandlerParams, attachRequestSchemas, attachResponseSchemas } from "./request-schemas.js";
 import { attachWebhookRoutes } from "./webhook-routes.js";
-import { dropProductionToTestLinks, resolveProjectDispatch } from "../extractors/dispatch/index.js";
+import { dropProductionToTestLinks } from "../extractors/dispatch/index.js";
 import { applyAutoImports } from "../extractors/imports-exports/auto-imports.js";
 import { applyModuleSearchPaths } from "./module-search-paths.js";
 import { includesOf, loadCompilationDatabase, macrosOf, macrosStamp, placeIncludes } from "./compilation-database.js";
@@ -1461,34 +1460,13 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   progress.status("Resolving cross-file symbols...");
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
-  const linkerAnswers: LinkerAnswers = {};
-  const linkerInput: LinkerInput = { analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames };
-  const { links: linkedRows, needs: handedNeeds, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = recorded(linkerInput, (watch) => linkProject(linkerInput, linkerAnswers, watch));
-  applyPatches(allAnalyses, patches);
-  let symbolLinks = dedupSymbolLinks(linkedRows);
-  if (projectPassResult.pendingLinks.length > 0) {
-    symbolLinks = dedupSymbolLinksAppend(symbolLinks, projectPassResult.pendingLinks);
-    if (verbose) progress.detail(`  Project-pass links: ${projectPassResult.pendingLinks.length}`);
-  }
-
-  // Routes declared or mounted in a named function nothing in the scan calls
-  // (no link, no call name, not an entry). Plugins may keep a library export
-  // or an app factory another process invokes. Dropped `route:` links go too.
-  const liveness = dropUncalledRegistrarRoutes(allAnalyses, symbolLinks);
-  symbolLinks = liveness.symbolLinks;
-  if (liveness.dropped > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${liveness.dropped}`);
-
-  // Resolve dispatch indirection (mediator / command-bus) the generic linker
-  // can't see: a controller's `Send(new XQuery())` has no call edge to the
-  // handler's Handle method. Language plugins contribute these links; core stays
-  // framework-agnostic. Added before LSP + graph enrichment so they flow into
-  // the component/link graphs and any LSP pass treats them as existing links.
-  const dispatchLinks = resolveProjectDispatch(allAnalyses, linkerAnswers.lookup);
-  linkerAnswers.lookup = undefined;
-  if (dispatchLinks.length > 0) {
-    symbolLinks = dedupSymbolLinksAppend(symbolLinks, dispatchLinks);
-    progress.detail(`  Dispatch links: ${dispatchLinks.length}`);
-  }
+  const { pendingLinks } = projectPassResult;
+  const chainInput: ChainInput = { analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames, pendingLinks };
+  const { links, needs: handedNeeds, attributeWrites: attributeWriteSites = [], libraryTypes, droppedRoutes, dispatchLinks } = recorded(chainInput, (watch) => linkChain(chainInput, watch));
+  let symbolLinks = links;
+  if (pendingLinks.length > 0 && verbose) progress.detail(`  Project-pass links: ${pendingLinks.length}`);
+  if (droppedRoutes > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${droppedRoutes}`);
+  if (dispatchLinks > 0) progress.detail(`  Dispatch links: ${dispatchLinks}`);
   // Calls through a generated language bridge (flutter_rust_bridge, wasm-bindgen) to the function it binds.
   const bridgeLinks = foreignBindingLinks(allAnalyses, collectForeignBindingRules(projectRoot, subProjects, allAnalyses));
   if (bridgeLinks.length > 0) {

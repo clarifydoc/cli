@@ -1,4 +1,4 @@
-import type { CallInfo, FileAnalysis, HandedNeed, SubProject, SymbolLink } from "../types/analysis.js";
+import type { CallInfo, FileAnalysis, HandedNeed, RouteInfo, SubProject, SymbolLink } from "../types/analysis.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 import type { LibraryTypeNames } from "./library-type-names.js";
 import type { MemberLookup } from "./member-lookup.js";
@@ -33,6 +33,22 @@ export interface LinkerOutput {
   libraryTypes?: LibraryTypeNames;
 }
 
+/** What the linker and the steps after it (`linkChain`) read. */
+export interface ChainInput extends LinkerInput {
+  /** The steps after the linker write in them. */
+  analyses: FileAnalysis[];
+  /** Links the passes before the linker found, that it cannot see. A repeat is folded into its first link: they are written into too. */
+  pendingLinks: readonly SymbolLink[];
+}
+
+/** What they give back; the patches are in the analyses. */
+export interface ChainOutput extends Omit<LinkerOutput, "patches"> {
+  /** How many routes nothing reaches were taken out of the analyses. */
+  droppedRoutes: number;
+  /** How many links the dispatch resolvers found. */
+  dispatchLinks: number;
+}
+
 /** The one live thing a run leaves, beside its output. */
 export interface LinkerAnswers {
   /** For the dispatch resolvers, which run next. It holds the linker's indexes: dropped once they are done. */
@@ -63,6 +79,15 @@ export interface StepResults {
   instances?: AnonymousInstances;
   /** Of step 12: the links of overloaded methods. */
   overloaded?: Set<SymbolLink>;
+}
+
+/** The steps after the linker, numbered on. */
+export type ChainStep = "14-merged" | "15-live" | "16-dispatch";
+
+/** What a step after the linker did, beside the list. */
+export interface ChainResults {
+  /** Of step 15: the routes it took out, records of the input. */
+  droppedRoutes?: RouteInfo[];
 }
 
 /** One call resolved from scratch (`resolveCallToDefinitionBody`), with the calls resolved on its way in it. */
@@ -102,6 +127,10 @@ export interface LinkerWatch {
   list?(step: LinkStep, links: SymbolLink[], state: LinkerState, results?: StepResults): void;
   /** How long the list is once this function has done its part of a step. */
   within?(part: string, length: number): void;
-  /** The run is over. */
+  /** The linker is done. */
   output?(output: LinkerOutput): void;
+  /** The dispatch resolvers have found these links; step 16 joins them to the list, which folds a repeat into its first link. */
+  dispatch?(links: readonly SymbolLink[]): void;
+  /** A step after the linker is over. */
+  chain?(step: ChainStep, links: SymbolLink[], results?: ChainResults): void;
 }

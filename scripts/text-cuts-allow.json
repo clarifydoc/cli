@@ -28,6 +28,7 @@
   "src/core/impact-diff.ts:cut:routes.slice(0, 50)": "a list",
   "src/core/impact-diff.ts:cut:testCallers.slice(0, 50)": "a list",
   "src/core/impact-diff.ts:cut:tests.slice(0, 50)": "a list",
+  "src/core/linker-replay-testkit.ts:json:JSON.parse(json)": "written by this engine, and compared with what a run gives now: every unit has to come back as it was",
   "src/core/loop-shape-cache.ts:json:JSON.parse(await readFile(path, \"utf-8\"))": "written by this version of the engine, which writes no half: another version's file is not read",
   "src/core/manifest.ts:json:JSON.parse(await readFile(path, \"utf-8\"))": "written by this engine: paths, content ids, counts and dates",
   "src/core/manifest.ts:json:JSON.parse(raw)": "written by this version of the engine, which writes no half: another version's file is not read",
