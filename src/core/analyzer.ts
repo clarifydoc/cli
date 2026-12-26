@@ -28,7 +28,6 @@ import {
   collectExternalPackages,
   collectInstalledOwners,
   attachPackageUsage,
-  declaredPackageImports,
   deriveFrameworksFromPackages,
   markLocalPackages,
   mergeFrameworkDetections,
@@ -95,7 +94,7 @@ import {
 import { libraryImportTest } from "./definition-pick.js";
 import { linkProject } from "./symbol-linker.js";
 import type { LinkerAnswers } from "./linker-boundary.js";
-import { outsidePackageImports, packageNamesOf } from "./outside-packages.js";
+import { declaredPackageImports, outsidePackageImports, packageNamesOf } from "./outside-packages.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches } from "./analysis-patches.js";

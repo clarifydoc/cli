@@ -1,6 +1,7 @@
 {
   "src/core/symbol-linker.ts:packageKeyOf": "a function",
   "src/core/symbol-linker.ts:packageMatchingFor": "the function importKey",
+  "src/core/outside-packages.ts:packageMatchingFor": "the functions importKey and packageKey",
   "src/core/definition-pick.ts:packageKeyOf": "a function",
   "src/core/definition-pick.ts:packageMatchingFor": "the function importKey",
   "src/core/route-liveness.ts:allPluginMetas": "asked by dropUncalledRegistrarRoutes, which runs after the linker",

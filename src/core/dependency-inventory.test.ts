@@ -6,11 +6,11 @@ import {
   collectExternalPackages,
   collectInstalledOwners,
   attachPackageUsage,
-  declaredPackageImports,
   markLocalPackages,
   deriveFrameworksFromPackages,
   mergeFrameworkDetections,
 } from "./dependency-inventory.js";
+import { declaredPackageImports } from "./outside-packages.js";
 import type {
   ExternalPackage,
   FileAnalysis,
