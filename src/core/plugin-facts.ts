@@ -15,7 +15,22 @@ import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/regi
 /** Every listed member named once, so that a forgotten one does not compile. */
 type Stated<T> = { [K in keyof Required<T>]: T[K] | undefined };
 
-const recordOf = (_plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({});
+const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
+  caseInsensitiveNames: plugin.caseInsensitiveNames,
+  caseInsensitiveCallables: plugin.caseInsensitiveCallables,
+  classCallConverts: plugin.classCallConverts,
+  constructorCalls: plugin.constructorCalls,
+  constructorNames: plugin.constructorNames,
+  constructorsBearClassName: plugin.constructorsBearClassName,
+  designFormat: plugin.designFormat,
+  declarationExtensions: plugin.declarationExtensions,
+  family: plugin.family,
+  marksEndNames: plugin.marksEndNames,
+  passedNameIsNoClass: plugin.passedNameIsNoClass,
+  propertyIsGetter: plugin.propertyIsGetter,
+  bindingLabels: plugin.bindingLabels,
+  parenlessMemberReads: plugin.parenlessMemberReads,
+});
 
 const FACTS = new Map<Language, ManifestFacts>();
 const LOADED = new Map<Language, LoadedFacts>();

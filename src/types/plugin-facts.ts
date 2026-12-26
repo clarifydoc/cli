@@ -7,7 +7,12 @@ import type { LanguagePluginManifest, LanguagePluginMeta } from "./language-plug
  */
 
 /** Facts every manifest may state: they answer for any registered language, loaded or not. */
-export const MANIFEST_FACTS = [] as const satisfies readonly (keyof LanguagePluginManifest)[];
+export const MANIFEST_FACTS = [
+  // how names are written and compared
+  "caseInsensitiveNames", "caseInsensitiveCallables", "classCallConverts", "constructorCalls", "constructorNames",
+  "constructorsBearClassName", "designFormat", "declarationExtensions", "family", "marksEndNames",
+  "passedNameIsNoClass", "propertyIsGetter", "bindingLabels", "parenlessMemberReads",
+] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */
 export const LOADED_FACTS = [] as const satisfies readonly (keyof LanguagePluginMeta)[];
