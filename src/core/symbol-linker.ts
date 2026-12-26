@@ -64,7 +64,7 @@ import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveVal
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
 import { declaresSchemaTypes, factsFor, loadedFactsFor, manifestFor, pluginFor, sharedFacts } from "./plugin-facts.js";
-import { buildImportDirectoryResolver, narrowImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
+import { buildImportDirectoryResolver, narrowedImportBindings, packageRootLookup, packageRootsOf, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
@@ -77,6 +77,7 @@ import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
 import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type AliasDef, type TypeAliasIndex } from "./type-aliases.js";
 import { placeNamespacedParts } from "./class-namespaces.js";
+import { applyPatches, withPatches } from "./analysis-patches.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { hasMarker, markersOf } from "./markers.js";
@@ -328,11 +329,12 @@ export function buildSymbolLinks(
 ): SymbolLink[] {
   // In path order, whatever order the caller holds them in: where two
   // candidates tie, which one an index met first must not depend on it.
-  const analyses = input.every((a, i) => i === 0 || byOrdinal(input[i - 1]!.filePath, a.filePath) <= 0)
+  const sorted = input.every((a, i) => i === 0 || byOrdinal(input[i - 1]!.filePath, a.filePath) <= 0)
     ? input
     : [...input].sort(byOrdinalKey((a) => a.filePath));
-  const packageDirectory = importDirectory ?? buildImportDirectoryResolver(analyses, subProjects);
-  narrowImportBindings(analyses, packageDirectory);
+  const packageDirectory = importDirectory ?? buildImportDirectoryResolver(sorted, subProjects);
+  const patches = narrowedImportBindings(sorted, packageDirectory);
+  const analyses = withPatches(sorted, patches);
   placeNamespacedParts(analyses);
   const symbolIndex = buildSymbolIndex(analyses);
   const projectOf = new Map(analyses.map((a) => [a.filePath, a.projectId]));
@@ -1185,6 +1187,7 @@ export function buildSymbolLinks(
   for (const { link, callKey } of repeats) foldInto(deduped[settledRow.get(callKey)!]!, link);
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
+  applyPatches(input, patches);
   return deduped;
 }
 

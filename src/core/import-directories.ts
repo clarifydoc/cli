@@ -1,6 +1,7 @@
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
 import type { PackageRoot } from "../types/language-plugin.js";
 import { factsFor, manifestFor } from "./plugin-facts.js";
+import type { AnalysisPatch } from "./analysis-patches.js";
 
 /** Resolves a package import to a directory; `exact` says whether the language's own package rule decided it. */
 export interface ImportDirectoryResolver {
@@ -43,31 +44,30 @@ export function packageRootLookup(roots: ReadonlyMap<string, readonly PackageRoo
 }
 
 /**
- * Narrows the spellings an import reads from its path alone to the name the directory's package clauses state
- * (`importBindingNames`): in memory, before any linking reads `ImportInfo.specifiers`; the per-file JSON keeps what the
+ * The imports whose spellings, read from their path alone, the directory's package clauses narrow to the name they state
+ * (`importBindingNames`), before any linking reads `ImportInfo.specifiers`; the per-file JSON keeps what the
  * file says. Only an unaliased import of several spellings that the language's own package rule resolves to a
  * directory of analyzed files is asked.
  */
-export function narrowImportBindings(analyses: ReadonlyArray<FileAnalysis>, resolver: ImportDirectoryResolver): number {
+export function narrowedImportBindings(analyses: ReadonlyArray<FileAnalysis>, resolver: ImportDirectoryResolver): AnalysisPatch[] {
   const clausesOf = new Map<string, Set<string>>();
   for (const a of analyses) {
     if (!a.packageClause) continue;
     const dir = a.filePath.slice(0, Math.max(a.filePath.lastIndexOf("/"), 0));
     (clausesOf.get(dir) ?? clausesOf.set(dir, new Set()).get(dir)!).add(a.packageClause);
   }
-  if (clausesOf.size === 0) return 0;
-  let narrowed = 0;
+  const narrowed: AnalysisPatch[] = [];
+  if (clausesOf.size === 0) return narrowed;
   for (const a of analyses) {
     const narrow = manifestFor(a.language as Language)?.importBindingNames;
     if (!narrow) continue;
-    for (const imp of a.imports) {
+    for (const [i, imp] of a.imports.entries()) {
       if (imp.specifiers.length < 2 || imp.inScope) continue;
       const dir = resolver.exact(imp.source, a.filePath);
       const clauses = typeof dir === "string" ? clausesOf.get(dir) : undefined;
       const names = clauses && narrow(imp.specifiers, clauses);
-      if (names && names.length > 0 && (names.length !== imp.specifiers.length || names.some((n, i) => n !== imp.specifiers[i]))) {
-        imp.specifiers = names;
-        narrowed++;
+      if (names && names.length > 0 && (names.length !== imp.specifiers.length || names.some((n, at) => n !== imp.specifiers[at]))) {
+        narrowed.push({ file: a.filePath, import: i, specifiers: [...names] });
       }
     }
   }
