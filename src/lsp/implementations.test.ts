@@ -119,4 +119,33 @@ describe("LSP implementations at DI refusals", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("takes the class whose supertype a package may declare as the one implementation, and leaves a field of two on its interface", async () => {
+    const root = await mkdtemp(join(tmpdir(), "clarifydoc-impl-package-"));
+    try {
+      await writeFile(join(root, "match.ts"), `${"\n".repeat(9)}  this.scorer.score(2);\n  this.referee.whistle();\n`);
+      const calls = ["scorer.score", "referee.whistle"].map((name, i) => ({ name: `this.${name}`, kind: "internal", target: null, line: 10 + i }));
+      const typed = (filePath: string, classes: unknown[], imports: unknown[] = []): FileAnalysis => ({ ...file(filePath, classes), language: "typescript", imports }) as unknown as FileAnalysis;
+      const analyses = [
+        typed("scorer.ts", [cls("Scorer", "interface", [method("score", 2)]), cls("Referee", "interface", [method("whistle", 8)])]),
+        // `turf.Scorer` of the package `stadium-turf`: the step knows no declared packages and reads the project's `Scorer`.
+        typed("home.ts", [cls("Home", "class", [method("score", 3)], { implements: ["turf.Scorer"] })], [{ source: "stadium-turf", specifiers: ["turf"], isDefault: false, isNamespace: true, isType: false, line: 1 }]),
+        typed("referees.ts", [cls("Main", "class", [method("whistle", 4)], { implements: ["Referee"] }), cls("Fourth", "class", [method("whistle", 9)], { implements: ["Referee"] })], [{ source: "./scorer", specifiers: ["Referee"], isDefault: false, isNamespace: false, isType: true, line: 1 }]),
+        typed("match.ts", [cls("Match", "class", [method("play", 8, calls)], { properties: [
+          { name: "scorer", type: "Scorer", visibility: "private", isStatic: false, isReadonly: true }, { name: "referee", type: "Referee", visibility: "private", isStatic: false, isReadonly: true },
+        ] })], [{ source: "./scorer", specifiers: ["Scorer", "Referee"], isDefault: false, isNamespace: false, isType: true, line: 1 }]),
+      ];
+      const client: DefinitionClient = {
+        // On the interface's member, then on the field.
+        getDefinition: async (_f, asked) => [asked === 9 ? { uri: "scorer.ts", line: 1, character: 4 } : { uri: "match.ts", line: 1, character: 4 }], getReferences: async () => [], supportsReferences: false, supportsImplementation: false, getImplementation: async () => [],
+      };
+      const source: DefinitionSource = { kind: "fake", initialize: async () => ["fake-typescript"], clientFor: () => client, shutdown: async () => {} };
+      const r = await enhanceWithLsp({ projectRoot: root, analyses, existingLinks: [], files: [], verbose: false, source });
+      expect(r.enhancedLinks.filter((l) => l.sourceFile === "match.ts").map((l) => `${l.callName} → ${l.targetFile} ${l.targetSymbol} ${l.targetLine}`).sort()).toEqual([
+        "this.referee.whistle → scorer.ts Referee.whistle 8", "this.scorer.score → home.ts Home.score 3",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
