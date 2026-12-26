@@ -12552,6 +12552,10 @@ function recordCall(
   // The key is a value the component's users bind (a prop): the entries they pick, each kept to its binding sites.
   let chosen: Map<string, Array<{ file: string; line: number }>> | null = null;
   if (indexOrigin && entries.every((e) => e.key)) {
+    // `recordChoice` stays a function of the plugin: it reads every analysis and resolves their imports by a path map
+    // of its own (`buildFilePathMap`, `resolveTarget`). So the registry must be loaded where it runs, also for a linker
+    // that calls it back from outside: what the registry hands to `extractors/shared/link-scoring.ts` at load, the
+    // endings, prefixes and import rules of the languages, is read there, and without the endings the map throws.
     const recordChoices = (ctx.recordChoices ??= new Map());
     if (!recordChoices.has(analysis.language)) recordChoices.set(analysis.language, hooksFor(analysis.language)?.recordChoice?.(ctx.analyses) ?? null);
     chosen = recordChoices.get(analysis.language)?.(sourceFile, indexOrigin, entries.map((e) => e.key!)) ?? null;
