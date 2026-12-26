@@ -80,6 +80,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-api"
+version = "0.1.0"
+dependencies = [
+ "lookup",
+ "model",
+]
+
+[[package]]
+name = "link-javascript"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "lookup",
+ "model",
+]
+
+[[package]]
+name = "link-plugins"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-javascript",
+ "link-rust",
+ "link-shared",
+ "lookup",
+ "model",
+ "serde_json",
+]
+
+[[package]]
+name = "link-rust"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "link-shared",
+ "lookup",
+ "model",
+]
+
+[[package]]
+name = "link-shared"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "lookup"
 version = "0.1.0"
 

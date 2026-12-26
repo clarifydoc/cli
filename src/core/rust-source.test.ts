@@ -52,6 +52,19 @@ describe("check-rust-source", () => {
     expect(run.stderr).not.toContain("GOALS:");
   }, 60_000);
 
+  it("takes an exception for all languages that one file names and one manifest depends on", () => {
+    const dir = tempTree("rust-source-", {
+      "Cargo.toml": '[workspace]\n\n[workspace.metadata.languages]\ngo = ["club"]\n',
+      "club/Cargo.toml": crate("club"),
+      "league/Cargo.toml": crate("league", 'club = { path = "../club" }'),
+      "league/src/lib.rs": 'pub const ALL: [&str; 2] = ["kotlin", "java"];\n',
+      "allow.json": JSON.stringify({ "native/league/src/lib.rs:language": "the list", "native/league/Cargo.toml:dependency": "the list" }),
+    });
+    const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+  }, 60_000);
+
   describe("core names no language", () => {
     it("finds one in a name, a text, a variant, a file and a crate", async () => {
       for (const [source, name] of [
@@ -123,6 +136,14 @@ describe("check-rust-source", () => {
         "native/league/Cargo.toml:1 dependency regress",
       ]);
       expect(await problems({ "Cargo.toml": shared, "js-regex/Cargo.toml": crate("js_regex", "keeper = { workspace = true }") })).toEqual([]);
+    });
+
+    it("lets no language's crate depend on another language's", async () => {
+      const table = '[workspace]\n\n[workspace.dependencies]\nplayer = { package = "duels", path = "duels" }\n\n[workspace.metadata.languages]\ngo = ["club", "club-kit"]\njava-kotlin = ["duels", "league/src/duels"]\n';
+      const own = { "Cargo.toml": table, "club-kit/Cargo.toml": crate("club-kit"), "duels/Cargo.toml": crate("duels") };
+      expect(await problems({ ...own, "club/Cargo.toml": crate("club", 'league = { path = "../league" }\nclub-kit = { path = "../club-kit" }\ntree-sitter-go = "1"') })).toEqual([]);
+      expect(await problems({ ...own, "club/Cargo.toml": crate("club", "player = { workspace = true }") })).toEqual(["native/club/Cargo.toml:1 dependency duels"]);
+      expect(await problems({ ...own, "club/Cargo.toml": `${crate("club")}\n[dev-dependencies]\nduels = { path = "../duels" }\n` })).toEqual(["native/club/Cargo.toml:1 dependency duels"]);
     });
 
     it("reads the manifest of a crate also through a link, and no file whose name only ends like one", async () => {

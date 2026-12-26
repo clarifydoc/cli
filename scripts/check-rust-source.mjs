@@ -9,7 +9,8 @@
  *               whole text, as a file or folder, in `is_go` and `LANG_GO`, and in or after what means languages
  *               (`enum Language { Go }`, `Language::Go`, `plugins::go`). An ending that is one (`.page`) counts with its
  *               dot, and `.json` is no language's.
- *   dependency  a core crate depends on no crate of a language and on no grammar, and js-regex alone on `regress`.
+ *   dependency  a core crate depends on no crate of a language and on no grammar, and js-regex alone on `regress`; a
+ *               language's crate depends on none of another language.
  *   global      nothing at module level changes while a file is read, so no reading can depend on the one before: no
  *               `static mut`, no `thread_local!`, no `static` that holds a cell, a lock or an atomic, itself or in its
  *               fields, and no `OnceLock` that is `set`, or computed from what the first caller hands over, or handed on
@@ -22,7 +23,8 @@
  *
  * Tests are exempt but for `lint`: what is under `#[cfg(test)]`, a file `tests.rs`, and `tests/`, `benches/`,
  * `examples/`. An exception goes into scripts/rust-source-allow.json as { "<key>": "reason" } with the key a failure
- * prints; `<path>:language` covers a whole file, as one that is generated from the list of the languages.
+ * prints; `<path>:language` covers a whole file, as one that is generated from the list of the languages, and
+ * `<path>:dependency` the manifest of the crate that lists them all.
  *
  *   node scripts/check-rust-source.mjs [native folder] [allow-list]
  */
@@ -272,11 +274,21 @@ export async function rustSourceProblems(folder, { ids, endings, plugins }) {
           if (!itself || statics.some((s) => s.name === name && s.isLock)) filled.set(`${path} ${name}`, how);
   const crates = nativeManifests(folder);
   for (const { path, allows } of crates) for (const lint of allows) report(path, 1, "lint", lint, "a manifest turns it off for a whole crate: write #[expect(…, reason = \"…\")] where it is needed");
-  for (const crate of crates.filter((c) => c.name !== "" && languageOf(c.folder, languages) === null)) {
+  /** Whose crate a dependency is: a language, or null. */
+  const ownerOf = (dependency) => languageOf(crates.find((c) => c.name === dependency)?.folder ?? "", languages);
+  for (const crate of crates.filter((c) => c.name !== "")) {
+    const owner = languageOf(crate.folder, languages);
+    if (owner !== null) {
+      for (const dependency of crate.dependsOn) {
+        const other = ownerOf(dependency);
+        if (other && other !== owner) report(crate.path, 1, "dependency", dependency, `is ${other}'s, and ${crate.name} is ${owner}'s: what both need goes into a crate of core`);
+      }
+      continue;
+    }
     const own = known.has(crate.name) ? crate.name : wordsOf(crate.name).find((word) => known.has(word) && !ORDINARY.has(word));
     if (own) report(crate.path, 1, "language", own, `a core crate is called ${crate.name}`);
     for (const dependency of crate.dependsOn) {
-      const language = languageOf(crates.find((c) => c.name === dependency)?.folder ?? "", languages);
+      const language = ownerOf(dependency);
       if (language || /^tree.sitter.(?!language$)/.test(dependency)) report(crate.path, 1, "dependency", dependency, `is ${language ? `${language}'s` : "a grammar"}, and ${crate.name} is a core crate`);
       if (dependency === "regress" && crate.name !== "js_regex") report(crate.path, 1, "dependency", dependency, "patterns run through js_regex, where they are checked");
     }
@@ -323,7 +335,7 @@ export function registeredLanguages() {
 if (isMain(import.meta.url)) {
   const folder = process.argv[2] ?? join(CLI_ROOT, "native");
   const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "rust-source-allow.json"));
-  const allowed = ({ path, rule, name }) => allow.allows(`${path}:${rule}:${name}`) || (rule === "language" && allow.allows(`${path}:language`));
+  const allowed = ({ path, rule, name }) => allow.allows(`${path}:${rule}:${name}`) || (/^(?:language|dependency)$/.test(rule) && allow.allows(`${path}:${rule}`));
   const found = (await rustSourceProblems(folder, registeredLanguages())).filter((p) => !allowed(p));
   for (const p of found) console.error(`${p.path}:${p.line}  ${p.rule}  ${p.name}: ${p.why}\n    allow key: ${JSON.stringify(`${p.path}:${p.rule}:${p.name}`)}`);
   const stale = allow.unused();

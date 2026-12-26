@@ -1,8 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output"]
+members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*"]
 
 [workspace.dependencies]
+js_regex = { path = "js-regex" }
+link-api = { path = "link/link-api" }
+link-javascript = { path = "link/link-javascript" }
+link-rust = { path = "link/link-rust" }
+link-shared = { path = "link/link-shared" }
 lookup = { path = "lookup" }
 model = { path = "model" }
 reader_core = { path = "reader-core" }
@@ -12,7 +17,8 @@ tree-sitter = "=0.25.10"
 # folders inside one, that hold its code. Everything else is core and names no language (scripts/check-rust-source.mjs).
 [workspace.metadata.languages]
 go = ["go-reader"]
-rust = ["rust-reader"]
+javascript = ["link/link-javascript"]
+rust = ["rust-reader", "link/link-rust"]
 
 [profile.release]
 opt-level = 3

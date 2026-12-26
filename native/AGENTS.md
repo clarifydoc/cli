@@ -12,6 +12,10 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [js-regex/](js-regex/src/lib.rs) | JavaScript's regular expressions; the only code that names the engine behind them |
 | [lookup/](lookup/src/lib.rs) | `LookupMap` and `LookupSet`: hash maps that answer for a key and cannot be listed |
 | [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects, the symbol links, what the linker takes and gives, and what the plugins state (`PluginFactsTable`); and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand. [recording.rs](model/src/recording.rs) reads a recorded run of the linker |
+| [link/link-api/](link/link-api/src/lib.rs) | what a language gives the linker (`Hooks`) and what the linker gives it back (`Run`, `ImportCx`, `Memo`, `Texts`) |
+| [link/link-shared/](link/link-shared/src/lib.rs) | what core and the languages share of the linker: paths, and the resolution of an import by path rules (`FilePathMap`) |
+| [link/link-javascript/](link/link-javascript/src/lib.rs), [link/link-rust/](link/link-rust/src/lib.rs) | the hooks of one plugin folder each |
+| [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: every registered language with its hooks, in the order of the registry; its tests compare them with TypeScript |
 
 A module's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
 modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs).
@@ -20,7 +24,8 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 
 - **Core names no language.** `[workspace.metadata.languages]` in [Cargo.toml](Cargo.toml) is the one place that says
   which crates, or files and folders inside a crate, belong to a language. All the rest is core: no language id, file
-  ending or grammar in it, and no dependency on a language's crate.
+  ending or grammar in it, and no dependency on a language's crate. A key there is the name of the plugin folder
+  (`java-kotlin`), and the code of two languages that share a folder is one crate.
 - **Nothing at module level changes while a file is read**: no `static mut`, no `thread_local!`, no `static` that holds
   a cell, a lock or an atomic. A `LazyLock` that computes one value is fine, and so is a `OnceLock` as long as its value
   comes from no argument: not from a `set`, nor from a `get_or_init` that uses one. The lock itself is not handed on
@@ -32,7 +37,8 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
   Each one needs a test that uses it: a wrong pattern panics on its first use. The forms `js_regex` refuses, and where it
   differs from V8, are listed in its `src/lib.rs`. Its cases (`js-regex/tests/cases.mjs`) carry V8's own answers, never typed
   ones; `cargo test -p js_regex` runs them.
-- **A helper is written once.** What two readers need goes in `reader-core`.
+- **A helper is written once.** What two readers need goes in `reader-core`, what the hooks of two languages need in
+  `link-shared`.
 - **What only a run knows stays out of every output.** Such a field is in `MEMORY` of
   [model-layout.mjs](../scripts/lib/model-layout.mjs), and the model refuses it in JSON; `model::recording` alone reads and
   writes it.
@@ -41,16 +47,48 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 - **A lint of Clippy is turned off by `#[expect(clippy::…, reason = "…")]`**, never by `allow`: it says why, and it
   fails once it is not needed.
 
+## The hooks of the linker
+
+A language is one record, `Hooks`: a field for each function of its plugin that the linker calls, under the plugin's name
+for it (`resolveImport`: `resolve_import`), and a record inside for each object of functions (`calls`, `lexicalConstants`).
+A dispatch resolver is a row; two languages that share one name the same `static`.
+
+- **A hook is in one of three states.** `Absent`: the TypeScript plugin has no such function, and the linker branches on
+  that. `NotPorted`: it has one that is not here. `There`: it is here. The linker asks through the run,
+  `run.ask(language).resolve_import()?`, and a hook that is not ported gives `NotAnswered`, which the run counts by hook
+  and language. It ends the work that needed the answer, up to where the linker leaves the call unanswered. It never
+  becomes `None`, a default or a kept answer: that would say the language has no such rule.
+- **Who depends on whom:** `link-shared` on `link-api`; a language's crate on both, and on no other language's; only
+  `link-plugins` on the languages.
+- **A hook takes numbers and gives texts.** A file is a `FileId`, a name that a fact holds a `Str`; a text it makes is a
+  `String` or a `Cow`. It adds nothing to the model. A text that has to outlive the call is kept in `run.texts`, beside
+  the model, and a value that a language builds once for a run in `run.memo`, under a type of its own.
+- **`link-shared` names no ending of a file.** Those come with `PluginFacts`, which holds the data of the plugins.
+
+To port a hook:
+
+1. Give it its form in [hooks.rs](link/link-api/src/hooks.rs) where that still says `Unwritten`.
+2. Write it in the crate of its plugin folder. A new crate is `link/link-<folder>`: a line in `[workspace.dependencies]`
+   and one in `[workspace.metadata.languages]`. Its record moves there from
+   [not_ported.rs](link/link-plugins/src/not_ported.rs), and its other hooks stay `NotPorted`.
+3. Ask it in the crate's `tests/cases.mjs`, over invented files. A new function needs its line in
+   [answers.mjs](link/link-plugins/tests/answers.mjs) and in [typescript.rs](link/link-plugins/tests/typescript.rs).
+   `node native/link/link-plugins/tests/answers.mjs` writes what the TypeScript function says, never typed by hand, and
+   `cargo test -p link-plugins` compares. Ask what two engines read differently: letters of two UTF-16 units and those
+   whose case changes their length, empty names, `..` above the root, two files of one name, a name that nothing has.
+   `CLARIFYDOC_LINK_CASES=<file>` compares one more file of questions, as those over a real repository.
+
 ## The checks
 
 | Check | Fails on | Runs |
 | --- | --- | --- |
 | [check-rust.mjs](../scripts/check-rust.mjs) | rustfmt, any warning of Clippy (for this machine and for the module's target, [clippy.toml](clippy.toml)), the crates' tests, a linked crate without its licence text | by hand and in the workflow; needs cargo, not the wasi-sdk |
 | [check-licences.mjs](../scripts/check-licences.mjs) | a text in [licences/](licences/) that is missing, differs or belongs to no linked crate; `--write` takes them from the crates | in `check-rust.mjs` |
-| [check-rust-source.mjs](../scripts/check-rust-source.mjs) | a language in core, a dependency of core on a language's crate, `regress` as one outside `js-regex/`, state at module level, a lint turned off without a reason (in a manifest too); exceptions with their reason in `scripts/rust-source-allow.json` | in the vitest suite, no cargo |
+| [check-rust-source.mjs](../scripts/check-rust-source.mjs) | a language in core, a dependency of core on a language's crate or of that on another language's, `regress` as one outside `js-regex/`, state at module level, a lint turned off without a reason (in a manifest too); exceptions with their reason in `scripts/rust-source-allow.json` | in the vitest suite, no cargo |
 | [check-regex-safety.mjs](../scripts/check-regex-safety.mjs) | a pattern that can take exponential or quadratic time, one whose text it cannot read, `regress` named outside `js-regex/` | in the vitest suite, no cargo |
 | [check-plugin-helpers.mjs](../scripts/check-plugin-helpers.mjs) | one function body in the code of two languages, or in a language's and in core, however the signature is written | in the vitest suite, no cargo |
 | [generate-model.mjs](../scripts/generate-model.mjs) `--check` | generated code of the model that is behind the types; without `--check` it writes the code | in the vitest suite, no cargo |
+| [link-cases.test.ts](../src/extractors/link-cases.test.ts) | a hook that a plugin got or lost, or an answer of a ported TypeScript function, that the files of `link/*/tests/` do not have | in the vitest suite, no cargo |
 | [ported-functions.mjs](../scripts/ported-functions.mjs) | a TypeScript function that changed since its Rust one was written, or is gone | by hand |
 | [native-reader.test.ts](../src/extractors/plugins/shared/native-reader.test.ts) | a module that was built from other sources | in the vitest suite, no cargo |
 | [check-native.mjs](../scripts/check-native.mjs) | a committed module that a fresh build does not match | in the workflow, after `build-native.mjs` |
@@ -77,6 +115,7 @@ with it: a module of another version is refused.
 
 ## Adding a crate
 
-- Add it to `members` in [Cargo.toml](Cargo.toml), and to `[workspace.metadata.languages]` when it holds a language's code.
+- Add it to `members` in [Cargo.toml](Cargo.toml), which has all of `link/` already, and to
+  `[workspace.metadata.languages]` when it holds a language's code.
 - A new dependency that is linked brings its licence text: `node scripts/check-licences.mjs --write`.
 - A new module also goes in `NATIVE_READERS`, and [smoke-tarball.mjs](../scripts/smoke-tarball.mjs) reads one file with each.

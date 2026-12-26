@@ -1,0 +1,278 @@
+use crate::extension_family;
+use js_regex::{dynamic, JsRegex};
+use link_api::{NotAnswered, Pattern, Run};
+use lookup::{LookupMap, LookupSet};
+use model::{FileAnalysis, FileId, Str};
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
+
+/// The names that the files of a run answer to: what the path rules look an import up in. A file answers to its path, to
+/// its path without the source ending, and as the entry file of a folder (`…/index`) to the folder; where two files answer
+/// to one name, `match_extensions` says which. [`FilePathMap::resolve_target`] is what everybody asks.
+pub struct FilePathMap<'r, 'm> {
+    pub(crate) run: &'r Run<'m>,
+    /// The place in `answers` of each name. A place stays where its name came first, whoever answers to it later: files
+    /// of one name are tried in that order.
+    places: LookupMap<Cow<'m, str>, usize>,
+    answers: Vec<FileId>,
+    /// By the name of a file without folders and source ending, in lower case: the files that answer to their own path,
+    /// by `match_extensions`.
+    by_stem: LookupMap<String, Vec<FileId>>,
+    /// By the name of its folder in lower case: the entry files.
+    entries: LookupMap<String, Vec<FileId>>,
+    pub(crate) endings: Endings,
+    /// By the number of a file.
+    per_file: Vec<PerFile<'m>>,
+    /// The modules that a file declares below itself, by name.
+    child_modules: LookupMap<(FileId, &'m str), FileId>,
+    /// By family, package and name: the file that declares the type or the function; `None` where several do.
+    declared_members: LookupMap<(&'m str, &'m str, &'m str), Option<FileId>>,
+    folder_names: OnceCell<LookupSet<&'m str>>,
+    pub(crate) resolved: RefCell<crate::resolve_target::Resolved<'m>>,
+}
+
+struct PerFile<'m> {
+    family: Option<&'m str>,
+    /// The path without its source ending, in lower case.
+    lower_stripped: OnceCell<String>,
+}
+
+/// The patterns of the plugin table, compiled.
+pub(crate) struct Endings {
+    source: Rc<JsRegex>,
+    pub(crate) compiled: Rc<JsRegex>,
+    pub(crate) aliased: Rc<JsRegex>,
+}
+
+impl Endings {
+    fn new(run: &Run) -> Self {
+        let compile =
+            |pattern: &Pattern| dynamic(&pattern.source, &pattern.flags).unwrap_or_else(|error| panic!("/{}/ of the plugin table: {error:?}", pattern.source));
+        let facts = run.plugins();
+        Endings { source: compile(&facts.source_extension), compiled: compile(&facts.compiled_extension), aliased: compile(&facts.aliased_extension) }
+    }
+
+    /// The path without the ending of a source file.
+    pub(crate) fn strip<'p>(&self, path: &'p str) -> &'p str {
+        cut(path, &self.source)
+    }
+
+    /// A file's name without its folders and source ending.
+    // port: src/extractors/shared/link-scoring.ts#stemOf@a94bb668a7e1
+    pub(crate) fn stem_of<'p>(&self, file: &'p str) -> &'p str {
+        self.strip(&file[file.rfind('/').map_or(0, |at| at + 1)..])
+    }
+}
+
+/// `path` up to an ending that `pattern` finds at its end.
+pub(crate) fn cut<'p>(path: &'p str, pattern: &JsRegex) -> &'p str {
+    pattern.exec(path, 0).map_or(path, |found| &path[..found.start()])
+}
+
+/// What two files that answer to one name are compared by: the place of the ending in the list, unknown ones last.
+// port: src/extractors/shared/link-scoring.ts#extPriority@34b8a155243a
+fn ext_priority(path: &str, run: &Run) -> usize {
+    let known = &run.plugins().match_extensions;
+    let place = path.rfind('.').and_then(|dot| known.iter().position(|ending| *ending == path[dot..]));
+    place.unwrap_or(known.len())
+}
+
+impl<'r, 'm> FilePathMap<'r, 'm> {
+    /// Over all files of the run.
+    // port: src/extractors/shared/link-scoring.ts#buildFilePathMap@e7c9397d8b23
+    pub fn new(run: &'r Run<'m>) -> Result<Self, NotAnswered> {
+        let mut map = FilePathMap {
+            run,
+            places: LookupMap::new(),
+            answers: Vec::new(),
+            by_stem: LookupMap::new(),
+            entries: LookupMap::new(),
+            endings: Endings::new(run),
+            per_file: Vec::new(),
+            child_modules: LookupMap::new(),
+            declared_members: LookupMap::new(),
+            folder_names: OnceCell::new(),
+            resolved: RefCell::default(),
+        };
+        for analysis in run.files() {
+            let path = run.path(analysis.file_path);
+            map.per_file.push(PerFile { family: extension_family(path, run.plugins()), lower_stripped: OnceCell::new() });
+            map.add_declared_members(analysis);
+            if let Some(modules_of) = run.ask(analysis.language).child_modules()? {
+                for (name, module) in modules_of(analysis.file_path, run.imports_of(analysis.file_path), run) {
+                    map.child_modules.insert((analysis.file_path, run.text(name)), module);
+                }
+            }
+            map.add_names(analysis);
+        }
+        map.add_platform_names();
+        map.index_stems();
+        Ok(map)
+    }
+
+    fn add_names(&mut self, analysis: &FileAnalysis) {
+        let (file, path) = (analysis.file_path, self.run.path(analysis.file_path));
+        self.set(Cow::Borrowed(path), file);
+        let base = self.endings.strip(path);
+        self.set_preferring(Cow::Borrowed(base), file);
+        if let Some(folder) = base.strip_suffix("/index") {
+            self.set_preferring(Cow::Borrowed(folder), file);
+        }
+        // A partial answers to its name without the prefix as well: the import leaves it out.
+        let facts = self.run.plugins().languages.get(&analysis.language);
+        let Some(prefix) = facts.and_then(|facts| facts.partial_prefix.as_deref()) else { return };
+        let (folder, name) = base.split_at(base.rfind('/').map_or(0, |at| at + 1));
+        let Some(plain) = name.strip_prefix(prefix) else { return };
+        self.set_preferring(Cow::Owned([folder, plain].concat()), file);
+        if plain == "index" {
+            self.set_preferring(Cow::Borrowed(folder.strip_suffix('/').unwrap_or(folder)), file);
+        }
+    }
+
+    /// A file for one platform (`Lineup.ios`) answers to the plain name where no other file does: of several the one
+    /// whose suffix its language lists first.
+    fn add_platform_names(&mut self) {
+        let mut chosen: LookupMap<&'m str, usize> = LookupMap::new();
+        let mut names: Vec<(&'m str, usize, FileId)> = Vec::new();
+        for analysis in self.run.files() {
+            let Some(facts) = self.run.plugins().languages.get(&analysis.language) else { continue };
+            let base = self.endings.strip(self.run.path(analysis.file_path));
+            let found = facts.platform_suffixes.iter().enumerate().find_map(|(rank, suffix)| Some((rank, base.strip_suffix(suffix.as_str())?)));
+            let Some((rank, plain)) = found.filter(|(_, plain)| !self.places.contains_key(*plain)) else { continue };
+            let place = *chosen.entry(plain).or_insert(names.len());
+            if place == names.len() {
+                names.push((plain, rank, analysis.file_path));
+            } else if rank < names[place].1 {
+                names[place] = (plain, rank, analysis.file_path);
+            }
+        }
+        for (plain, _, file) in names {
+            self.set(Cow::Borrowed(plain), file);
+        }
+    }
+
+    fn add_declared_members(&mut self, analysis: &FileAnalysis) {
+        let (run, model) = (self.run, self.run.model());
+        let package = analysis.package_name(model).map_or("", |package| run.text(package));
+        if package.is_empty() || !run.plugins().languages.get(&analysis.language).is_some_and(|facts| facts.imports_declared_packages) {
+            return;
+        }
+        let file = analysis.file_path;
+        let family = self.family(file).unwrap_or("");
+        let classes = analysis.classes.of(model).iter().map(|class| run.text(class.name)).map(|name| name.split('.').next().unwrap_or(name));
+        let functions = analysis.functions.of(model).iter().map(|function| run.text(function.name));
+        for name in classes.chain(functions.filter(|name| !name.contains('.') && !name.starts_with('<'))) {
+            let declaring = self.declared_members.entry((family, package, name)).or_insert(Some(file));
+            if *declaring != Some(file) {
+                *declaring = None;
+            }
+        }
+    }
+
+    // port: src/extractors/shared/link-scoring.ts#getBasenameCandidates@a04096af1719
+    fn index_stems(&mut self) {
+        let holds_its_path = |(place, file): (usize, FileId)| (self.places.get(self.run.path(file)) == Some(&place)).then_some(file);
+        let mut files: Vec<FileId> = self.answers.iter().copied().enumerate().filter_map(holds_its_path).collect();
+        // The files of a stem by their endings, those of one ending in the order of the map.
+        files.sort_by_cached_key(|file| ext_priority(self.run.path(*file), self.run));
+        for file in files {
+            let stem = self.endings.stem_of(self.run.path(file)).to_lowercase();
+            self.by_stem.entry(stem).or_default().push(file);
+        }
+        for stem in ["__init__", "index"] {
+            for &file in self.by_stem.get(stem).map_or(&[][..], Vec::as_slice) {
+                if let Some(folder) = self.run.path(file).rsplit('/').nth(1) {
+                    self.entries.entry(folder.to_lowercase()).or_default().push(file);
+                }
+            }
+        }
+    }
+
+    fn set(&mut self, name: Cow<'m, str>, file: FileId) {
+        let place = *self.places.entry(name).or_insert(self.answers.len());
+        if place == self.answers.len() {
+            self.answers.push(file);
+        } else {
+            self.answers[place] = file;
+        }
+    }
+
+    /// Of two files that answer to a name the one whose ending comes first in the list, the earlier file of equal ones.
+    // port: src/extractors/shared/link-scoring.ts#setPreferring@4bbc42935e9a
+    fn set_preferring(&mut self, name: Cow<'m, str>, file: FileId) {
+        let priority = |file: FileId| ext_priority(self.run.path(file), self.run);
+        if self.get(&name).is_none_or(|known| priority(file) < priority(known)) {
+            self.set(name, file);
+        }
+    }
+
+    /// The file that answers to a name.
+    pub fn get(&self, name: &str) -> Option<FileId> {
+        self.places.get(name).map(|place| self.answers[*place])
+    }
+
+    pub(crate) fn family(&self, file: FileId) -> Option<&'m str> {
+        self.per_file[file.index()].family
+    }
+
+    pub(crate) fn lower_stripped(&self, file: FileId) -> &str {
+        self.per_file[file.index()].lower_stripped.get_or_init(|| self.endings.strip(self.run.path(file)).to_lowercase())
+    }
+
+    pub(crate) fn project(&self, file: FileId) -> Option<Str> {
+        let project = self.run.analysis(file).project_id;
+        (!self.run.text(project).is_empty()).then_some(project)
+    }
+
+    /// The files of a name in lower case, wherever they lie.
+    pub(crate) fn by_stem(&self, stem: &str) -> &[FileId] {
+        self.by_stem.get(stem).map_or(&[], Vec::as_slice)
+    }
+
+    /// The entry files of the folders of a name in lower case.
+    pub(crate) fn entries_of(&self, folder: &str) -> &[FileId] {
+        self.entries.get(folder).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn child_module(&self, file: FileId, name: &str) -> Option<FileId> {
+        self.child_modules.get(&(file, name)).copied()
+    }
+
+    /// The one file that declares the package and the member that `source` names, by the longest package that has a
+    /// declaring file: `com.x.Club.Builder` names `Club` in `com.x`.
+    // port: src/extractors/shared/link-scoring.ts#declaredPackageTarget@f346f4411305
+    pub(crate) fn declared_package_target(&self, source: &str, importing: FileId) -> Option<FileId> {
+        if self.declared_members.is_empty() || source.contains('*') {
+            return None;
+        }
+        let family = self.family(importing).unwrap_or("");
+        let mut end = source.len();
+        for (at, _) in source.rmatch_indices('.') {
+            if let Some(declaring) = self.declared_members.get(&(family, &source[..at], &source[at + 1..end])) {
+                return *declaring;
+            }
+            end = at;
+        }
+        None
+    }
+
+    /// Whether some file lies in a folder of the name, at any depth.
+    // port: src/extractors/shared/link-scoring.ts#directoryNames@8742afa2cfa2
+    pub(crate) fn has_folder_named(&self, name: &str) -> bool {
+        let names = self.folder_names.get_or_init(|| {
+            let mut names = LookupSet::new();
+            for file in self.answers.iter().copied() {
+                let path = self.run.path(file);
+                if self.get(path) == Some(file) {
+                    let folders = path.split('/').rev().skip(1);
+                    folders.for_each(|folder| {
+                        names.insert(folder);
+                    });
+                }
+            }
+            names
+        });
+        names.contains(name)
+    }
+}
