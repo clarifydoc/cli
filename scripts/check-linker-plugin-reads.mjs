@@ -71,6 +71,9 @@ function importsOf(file, tree) {
   return out;
 }
 
+/** What a call of a function that looks a plugin up hands on. */
+const handedOn = new Map([["() plugin", "plugin"], ["() calls", "calls"]]);
+
 const SCOPES = new Set(["program", "statement_block", "arrow_function", "function_declaration", "function_expression", "method_definition", "for_statement", "for_in_statement"]);
 
 /** The reads of a fact off what the functions `doors` return (`manifestFor`, `pluginFor`), or off its `calls`. */
@@ -78,11 +81,13 @@ function factReads(tree, doors) {
   const found = [];
   const scopes = [];
   const named = (name) => scopes.findLast((s) => s.has(name))?.get(name);
-  /** What an expression holds: `plugin`, `calls` or undefined. */
+  /** What an expression holds: `plugin`, `calls`, a function that hands one on or undefined. */
   const held = (node) => {
     switch (node?.type) {
-      case "call_expression":
-        return doors.has(node.childForFieldName("function")?.text) ? "plugin" : undefined;
+      case "call_expression": {
+        const called = node.childForFieldName("function");
+        return doors.has(called?.text) ? "plugin" : called?.type === "identifier" ? handedOn.get(named(called.text)) : undefined;
+      }
       case "member_expression":
         return held(node.childForFieldName("object")) === "plugin" && node.childForFieldName("property").text === "calls" ? "calls" : undefined;
       case "identifier":
@@ -98,7 +103,7 @@ function factReads(tree, doors) {
     }
   };
   const report = (kind, node) => {
-    if (kind && FACTS[kind].has(node.text)) found.push({ line: lineOf(node), name: node.text });
+    if (FACTS[kind]?.has(node.text)) found.push({ line: lineOf(node), name: node.text });
   };
   const walk = (node) => {
     const opens = SCOPES.has(node.type);
@@ -110,7 +115,9 @@ function factReads(tree, doors) {
     for (const child of node.namedChildren) walk(child);
     if (node.type === "variable_declarator") {
       const [name, value] = [node.childForFieldName("name"), node.childForFieldName("value")];
-      const kind = held(value);
+      // A function that only looks the plugin up (`(file) => pluginFor(…)?.calls`) hands it on to who calls it.
+      const looksUp = value?.type === "arrow_function" ? held(value.childForFieldName("body")) : undefined;
+      const kind = looksUp ? `() ${looksUp}` : held(value);
       if (name.type === "object_pattern") for (const key of name.descendantsOfType(["shorthand_property_identifier_pattern", "property_identifier"])) report(kind, key);
       else scopes.at(-1).set(name.text, kind);
     }

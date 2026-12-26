@@ -1,4 +1,4 @@
-import type { LanguagePluginManifest, LanguagePluginMeta } from "./language-plugin.js";
+import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta } from "./language-plugin.js";
 
 /**
  * The plugin members the linker reads as plain data: booleans, strings, lists, sets, regular expressions and small
@@ -34,6 +34,7 @@ export const MANIFEST_FACTS = [
   "memberForwarders", "mixinsCallIncluders", "multipleInheritance", "namedArgumentsByDeclaredType",
   "overloadsDelegate", "platformFunctionTypes", "rightmostBaseFirst", "selfReceivers", "selfTypedMembers",
   "untypedReceiverMembers", "untypedReceiverNeedsClassInSight",
+  "asyncResultTypes", "bindsStructFields",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */
@@ -41,11 +42,23 @@ export const LOADED_FACTS = [
   "nestedClassesShareNothing", "nestedTypePaths", "nestedTypeSeparator", "nestedTypesScopeBare",
 ] as const satisfies readonly (keyof LanguagePluginMeta)[];
 
+/** Facts of a loaded plugin's `calls`, whose other members are functions. */
+export const CALL_FACTS = [
+  "argumentDependentLookup", "closureFitsFunctionalTypes", "conversionRanks", "convertingConstructors",
+  "convertingMembers", "convertsAmong", "convertsTo", "enclosedMethodsAreLocal", "explicitSpecializations",
+  "generatorBindsElement", "hidesInheritedOverloads", "implicitCopies", "importsBindOverOwnFunctions", "noOverloads",
+  "overloadsChosenAtRuntime", "receiverNeverPassed", "signedTwin", "strictArity", "uncountedCallsTie",
+  "undeclaredTypesUnknown", "valueConformances",
+] as const satisfies readonly (keyof CallExtractionHooks)[];
+
 /** What `factsFor` answers. */
 export type ManifestFacts = Pick<LanguagePluginManifest, (typeof MANIFEST_FACTS)[number]>;
 
+/** What a language states about its calls. */
+export type CallFacts = Pick<CallExtractionHooks, (typeof CALL_FACTS)[number]>;
+
 /** What `loadedFactsFor` answers. */
-export type LoadedFacts = ManifestFacts & Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]>;
+export type LoadedFacts = ManifestFacts & Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & { calls?: CallFacts };
 
 /** A fact as JSON holds it: a regular expression as its source and flags, a set as a sorted list. */
 export type Plain<T> = T extends RegExp

@@ -2410,7 +2410,8 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
     if (l.sourceFile !== l.targetFile || l.sourceSymbol !== l.targetSymbol || l.navigational || (l.relation && l.relation !== "calls")) continue;
     const a = analysisAt.get(l.sourceFile);
     const calls = a ? pluginFor(a.language as Language)?.calls : undefined;
-    if (!a || !calls?.overloadTypeKey || calls.noOverloads) continue;
+    const callFacts = a ? loadedFactsFor(a.language as Language)?.calls : undefined;
+    if (!a || !calls?.overloadTypeKey || callFacts?.noOverloads) continue;
     const dot = l.targetSymbol.lastIndexOf(".");
     const owner = dot > 0 ? a.classes.find((c) => c.name === l.targetSymbol.slice(0, dot)) : undefined;
     const fns = owner ? owner.methods : dot > 0 ? [] : a.functions;
@@ -2422,7 +2423,7 @@ function dropUnfitSelfCalls(links: SymbolLink[], analysisAt: ReadonlyMap<string,
     if (sites.length === 0 || sites.some((c) => c.argCount === undefined || c.argCountApproximate)) continue;
     const params = passedParams(fn.params);
     const { min, max } = arityOf(params, fn.variadic);
-    const receiver = !calls.receiverNeverPassed && fn.params.some((p) => p.isReceiver);
+    const receiver = !callFacts?.receiverNeverPassed && fn.params.some((p) => p.isReceiver);
     const takes = (n: number): boolean => (n >= min && n <= max) || (receiver && n - 1 >= min && n - 1 <= max);
     if (!sites.every((c) => !takes(c.argCount!))) continue;
     const elsewhere = ctx && owner ? memberElsewhere(ctx, a, owner, name, sites.map((c) => c.argCount!)) : null;
@@ -2590,14 +2591,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   for (const a of analyses) {
     const calls = pluginFor(a.language)?.calls;
+    const callFacts = loadedFactsFor(a.language)?.calls;
     // A second definition is no overload where the language has none (a TS overload signature, a typing stub).
-    if (calls?.noOverloads) continue;
-    receiverPassed = !calls?.receiverNeverPassed;
+    if (callFacts?.noOverloads) continue;
+    receiverPassed = !callFacts?.receiverNeverPassed;
     resultsApplied = !!calls?.resultApplication;
     boxesLast = !!calls?.valueForm;
     const typeKey = calls?.overloadTypeKey && oncePerType(calls.overloadTypeKey);
-    const strict = calls?.strictArity;
-    const flags = calls?.conversionRanks || calls?.explicitSpecializations ? { ranked: rankingOf(calls), explicit: calls.explicitSpecializations } : undefined;
+    const strict = callFacts?.strictArity;
+    const flags = callFacts?.conversionRanks || callFacts?.explicitSpecializations ? { ranked: rankingOf(callFacts), explicit: callFacts.explicitSpecializations } : undefined;
     const labelled = !!factsFor(a.language as Language)?.bindingLabels;
     // A function nested in another is its own scope's, never an overload of a namesake elsewhere in the file.
     const names = new Set<string>();
@@ -2630,7 +2632,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const generic = a.classes.filter((c) => classTypeParameters(c).length > 0);
     for (const cls of a.classes) {
       const enclosed = enclosedMethods(cls);
-      const within = calls?.enclosedMethodsAreLocal ? enclosingSpans(cls, enclosed) : new Map<FunctionInfo, EnclosingSpan>();
+      const within = callFacts?.enclosedMethodsAreLocal ? enclosingSpans(cls, enclosed) : new Map<FunctionInfo, EnclosingSpan>();
       const outerNames = generic.length > 0 && !flags?.ranked
         ? generic.filter((g) => holdsClass(g, cls)).flatMap(classTypeParameters)
         : undefined;
@@ -2715,7 +2717,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   for (const [cls, constructor] of ctorsOf) {
     const key = `${cls.slice(0, cls.indexOf("\u0000"))}\u0000${constructor}`;
     const list = overloads.get(key);
-    if (list && lone(list) && pluginFor(analysisAt.get(list[0]!.file)?.language as Language)?.calls?.implicitCopies) loneConstructors.set(key, list);
+    if (list && lone(list) && loadedFactsFor(analysisAt.get(list[0]!.file)?.language as Language)?.calls?.implicitCopies) loneConstructors.set(key, list);
   }
   for (const [key, list] of overloads) if (lone(list)) overloads.delete(key);
   if (overloads.size === 0 && wholeClass.size === 0 && loneConstructors.size === 0) return touched;
@@ -2766,7 +2768,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (call.handed) return [];
       const counted = atColumn(all);
       if (counted) return [counted];
-      return !call.read && callsOf(link.sourceFile)?.uncountedCallsTie ? [] : all;
+      return !call.read && callFactsOf(link.sourceFile)?.uncountedCallsTie ? [] : all;
     }
     const exact = call.argCountApproximate ? atColumn(all.filter((s) => !s.call.argCountApproximate)) : undefined;
     if (exact) return [exact];
@@ -2863,7 +2865,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * list. Undefined otherwise.
    */
   const uncountedTie = (list: Overload[], link: SymbolLink): Choice => {
-    if (!callsOf(link.sourceFile)?.uncountedCallsTie) return undefined;
+    if (!callFactsOf(link.sourceFile)?.uncountedCallsTie) return undefined;
     const sites = sitesOfLink(link);
     if (sites.length > 0) {
       if (sites.some(({ call }) => !call.argCountApproximate || list.some((o) => o.min <= call.argCount! && call.argCount! <= o.max))) return undefined;
@@ -2916,6 +2918,8 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const typesOf = (): ProjectTypes => (hierarchy ??= projectTypeHierarchy(analyses));
   /** The `calls` hooks of the language a file is written in. */
   const callsOf = (file: string) => pluginFor(analysisAt.get(file)?.language as Language)?.calls;
+  /** What that language states about its calls as data. */
+  const callFactsOf = (file: string) => loadedFactsFor(analysisAt.get(file)?.language as Language)?.calls;
   /**
    * Per `calls` hooks: the hierarchy with the language's value supertypes (`calls.valueSupertypes`) and the supertypes of
    * the library classes it knows (`calls.libraryAncestors`), where it states them.
@@ -2923,10 +2927,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const languageTyped = new Map<object, TypeHierarchy>();
   const typesWithLanguageHooks = (file: string): TypeHierarchy => {
     const calls = callsOf(file);
+    const callFacts = callFactsOf(file);
     const hook = calls?.valueSupertypes;
     const library = calls?.libraryAncestors;
-    const values = calls?.valueConformances;
-    if (!calls || (!hook && !library && !values && !calls.undeclaredTypesUnknown)) return typesOf();
+    const values = callFacts?.valueConformances;
+    if (!calls || (!hook && !library && !values && !callFacts?.undeclaredTypesUnknown)) return typesOf();
     let wrapped = languageTyped.get(calls);
     if (!wrapped) {
       const types = typesOf();
@@ -2936,7 +2941,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
         const own = types.ancestors(t);
         return !!types.ancestors(value.type)?.names.has(t) || value.literals.some((l) => own?.names.has(l));
       };
-      const mayBeAny = (t: string): boolean => !!calls.undeclaredTypesUnknown && !types.declares(t);
+      const mayBeAny = (t: string): boolean => !!callFacts?.undeclaredTypesUnknown && !types.declares(t);
       wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => (types.buildsFrom?.(t, k) ?? false) || conforms(t, k) || mayBeAny(t), refusesTemporary: (t, k, of) => types.refusesTemporary?.(t, k, of) ?? false };
       if (hook) wrapped.valueSupertypes = (k) => hook.call(calls, k);
       if (library) wrapped.libraryAncestors = (k) => library.call(calls, k);
@@ -3107,7 +3112,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const keyIn = (typeKey: (t: string) => string, file: string, written: string, ranked?: Ranking, variable?: FunctionInfo): string => {
     const whole = typeKey(written);
     // `Ticket.Tag` names what `Ticket` declares under that name, an alias perhaps (`undeclaredTypesUnknown`): never a class `Tag` of another scope.
-    if (callsOf(file)?.undeclaredTypesUnknown && typesOf().ancestors(whole) !== null) {
+    if (callFactsOf(file)?.undeclaredTypesUnknown && typesOf().ancestors(whole) !== null) {
       const path = /[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+/.exec(written.replace(/<.*$/s, ""))?.[0];
       if (path?.endsWith(`.${whole}`) && !typesOf().declares(path.replaceAll(".", "::"))) return path;
     }
@@ -3221,7 +3226,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const kindsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): readonly string[] => argumentsOf(site, link, typeKey, ranked).kinds;
   const readArguments = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): ArgumentKinds => {
     const calls = callsOf(site.file);
-    const open = calls?.undeclaredTypesUnknown;
+    const open = callFactsOf(site.file)?.undeclaredTypesUnknown;
     const valueForm = calls?.valueForm;
     /** The declared type of the argument being read that was folded to its key last, a box to its primitive's, and the form it was written in. */
     let folded: { key: string; form: ValueForm | undefined } | undefined;
@@ -3383,7 +3388,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const t = o.params[i]?.type;
       return !t || !o.typeKey || keyIn(o.typeKey, o.file, t, o.ranked) !== "object";
     });
-    const converting = callsOf(site.file)?.convertingMembers;
+    const converting = callFactsOf(site.file)?.convertingMembers;
     const converts = (site.call.argKinds ?? []).some((k, i) => {
       const name = params[i]?.name;
       if (converting && !k.includes("(") && !converting.has(k.slice(k.lastIndexOf(".") + 1))) return false;
@@ -3681,7 +3686,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // The link names the class itself, or its constructor.
     const onClass = ctorsOf.has(`${link.targetFile}\u0000${link.targetSymbol}`);
     const owner = onClass ? link.targetSymbol : link.targetSymbol.slice(0, Math.max(link.targetSymbol.lastIndexOf("."), 0));
-    if (site.call.argCount !== 1 || !site.call.argKinds || !typeKey || !owner || !callsOf(file)?.implicitCopies) return false;
+    if (site.call.argCount !== 1 || !site.call.argKinds || !typeKey || !owner || !callFactsOf(file)?.implicitCopies) return false;
     const headOf = (key: string): string => (pointerParts(key)?.element ?? key).replace(/<.*$/s, "");
     const own = headOf(typeKey(owner));
     if (!(maybe && mayPassOwnClass(site.call)) && kindsOf(site, link, typeKey, ranked)[0]!.replace(/<.*>$/s, "") !== own) return false;
@@ -3779,6 +3784,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     // A call writing template arguments reaches only a function whose template head can take them (a function the plugin states
     // no parameters for, `templateParameterKinds: []`, never does, nor `bind_front<&Fn>(s)` the overload whose head is `class F, class... A`), when one is left.
     const calls = fits.length > 0 ? callsOf(fits[0]!.file) : undefined;
+    const callFacts = fits.length > 0 ? callFactsOf(fits[0]!.file) : undefined;
     const argKind = site.call.templateArgs && fits.length > 1 ? calls?.templateArgumentKind : undefined;
     if (site.call.templateArgs && argKind) {
       const kinds = site.call.templateArgs.map(argKind);
@@ -3846,14 +3852,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const kinds = kindsOf(site!, link, typeKey, fits[0]!.ranked);
       const received = receiverArguments(site);
       // A closure argument fits a project interface of one method, never a project class that is no function type (the caller's language says so).
-      const closureTyped = !!callsOf(site.file)?.closureFitsFunctionalTypes && kinds.some((k) => k.startsWith("->"));
+      const closureTyped = !!callFactsOf(site.file)?.closureFitsFunctionalTypes && kinds.some((k) => k.startsWith("->"));
       const closureParameter = (key: string | null, kind: string | undefined, o: Overload, params: readonly ParamInfo[], a: number): string | null => {
         if (!key || !kind?.startsWith("->")) return key;
         if (!closureTyped) {
           const type = params[a]?.type;
           return type && refusesClosure(o, kind, type, true) ? NOT_A_LAMBDA_TARGET : key;
         }
-        if (callsOf(site.file)?.closureFitsFunctionalTypes === "functions") {
+        if (callFactsOf(site.file)?.closureFitsFunctionalTypes === "functions") {
           // Without labels to line them up, an argument after a parameter left to its default stands at another's position.
           if (params === o.params && params.length > n) return "->";
           const type = params[a]?.type;
@@ -3953,7 +3959,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const fitting = possible.length > 0 ? possible : fits;
       const family = withoutVoidFills(fitting, kinds, site.call.argKinds);
       let choice: Choice = family.length === 1 && fitting.length > 1 ? { line: family[0]!.line } : tiedExactly(family, fits[0]!.ranked);
-      if (choice && "tie" in choice && closureTyped && calls?.closureFitsFunctionalTypes === "functions") {
+      if (choice && "tie" in choice && closureTyped && callFacts?.closureFitsFunctionalTypes === "functions") {
         const takesClosure = (o: Overload): boolean => {
           const { params } = compared(o);
           return kinds.every((k, a) => {
@@ -4143,7 +4149,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     }
     const owner = link.targetSymbol.slice(0, dot);
     const method = link.targetSymbol.slice(dot + 1);
-    if (callsOf(link.targetFile)?.hidesInheritedOverloads) return null;
+    if (callFactsOf(link.targetFile)?.hidesInheritedOverloads) return null;
     if (!hasStatedSupertype(link.targetFile, owner)) return null;
     const takes = (file: string, symbol: string): boolean => {
       const at = symbol.lastIndexOf(".");
@@ -4635,7 +4641,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * `rests`: those a tie rests on, the nearest's and a `using`'s before an argument's.
    */
   const nearestNamespace = (link: SymbolLink, list: Overload[]): { kept: Overload[]; rests: Overload[] } | undefined => {
-    if (!ctx || !callsOf(link.sourceFile)?.argumentDependentLookup || !/^[A-Za-z_]\w*$/.test(link.callName) || link.callName !== link.targetSymbol || !list.some((o) => o.namespace !== list[0]!.namespace)) return undefined;
+    if (!ctx || !callFactsOf(link.sourceFile)?.argumentDependentLookup || !/^[A-Za-z_]\w*$/.test(link.callName) || link.callName !== link.targetSymbol || !list.some((o) => o.namespace !== list[0]!.namespace)) return undefined;
     sitesAt(link.sourceFile, link.sourceLine, link.callName);
     const own = ownCall(link);
     const call = own && !secondReading(link, own) ? own : writtenScopesOf.get(link.sourceFile)?.get(`${link.sourceLine}\u0000${link.callName}`);
@@ -4804,7 +4810,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     }
     // A call through an interface means an overload the interface declares (`shelf.put(kit)` on a `Shelf` of `put(Fabric)` alone
     // runs that one's implementation, whatever closer `put(Kit)` the class adds), where the language chooses by the declared types.
-    if (list && list.length > 1 && link.strategy === "interface-redirect" && !callsOf(link.targetFile)?.overloadsChosenAtRuntime) {
+    if (list && list.length > 1 && link.strategy === "interface-redirect" && !callFactsOf(link.targetFile)?.overloadsChosenAtRuntime) {
       const lines = exposedLines(`${link.targetFile}\u0000${link.targetSymbol}`);
       const seen = lines ? list.filter((o) => lines.has(o.line)) : [];
       const takesCount = (n: number | undefined): boolean => n === undefined || seen.some((o) => n >= o.min && n <= o.max);
@@ -5148,7 +5154,7 @@ function writtenArgCount(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
  * beside `Club pick(int)` and `Garage pick(int, int)` returns a `Club`. Overloads of one count that disagree still state none.
  */
 function overloadsTakingCount(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, hit: { file: string; def: SymbolDef }, args: string | undefined): SymbolDef {
-  if (hit.def.returnType !== undefined || pluginFor(analysis.language)?.calls?.noOverloads) return hit.def;
+  if (hit.def.returnType !== undefined || loadedFactsFor(analysis.language)?.calls?.noOverloads) return hit.def;
   const target = ctx.analysisAt.get(hit.file);
   const overloads = target ? functionsNamed(ctx, target).get(hit.def.name) : undefined;
   if (!target || !overloads || overloads.length < 2) return hit.def;
@@ -5634,9 +5640,9 @@ function initializedKind(name: string, site: { fn: FunctionInfo; cls: ClassInfo 
  */
 function awaitedHeld(ctx: LinkContext, analysis: FileAnalysis, declared: { type: string; file: string }, awaited: boolean): { held: string | null; wrapped: boolean } {
   const written = declared.type.trim();
-  const unwrapped = awaited ? awaitedType(written, pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes) : written;
+  const unwrapped = awaited ? awaitedType(written, loadedFactsFor((ctx.languageOf.get(declared.file) ?? "") as Language)?.asyncResultTypes) : written;
   if (!awaited || unwrapped !== written || !/[<[]/.test(unwrapped)) return { held: unwrapped, wrapped: false };
-  return { held: pluginFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(unwrapped, (n) => ctx.classFiles.has(n)) : null, wrapped: true };
+  return { held: loadedFactsFor(analysis.language)?.calls?.generatorBindsElement ? soleTypeArgument(unwrapped, (n) => ctx.classFiles.has(n)) : null, wrapped: true };
 }
 
 /**
@@ -5692,14 +5698,15 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
   const builds = new Map<string, Builders>();
   for (const a of analyses) {
     const calls = pluginFor(a.language as Language)?.calls;
-    const typeKey = calls?.convertingConstructors ? calls.overloadTypeKey : undefined;
+    const callFacts = loadedFactsFor(a.language as Language)?.calls;
+    const typeKey = callFacts?.convertingConstructors ? calls?.overloadTypeKey : undefined;
     // The classes of this file already met: `ClassInfo.declaredMembers` is stated for none it declares twice (a branch each).
     const seen = new Set<string>();
     for (const cls of a.classes) {
       if (!isTypePart(cls)) declared.add(cls.name);
       if (typeKey) {
         const leaf = simple(cls.name);
-        const into = builds.get(leaf) ?? { keys: new Set(), written: new Set(), open: false, refusing: [], ranked: rankingOf(calls), among: calls?.convertsAmong ?? [] };
+        const into = builds.get(leaf) ?? { keys: new Set(), written: new Set(), open: false, refusing: [], ranked: rankingOf(callFacts), among: callFacts?.convertsAmong ?? [] };
         builds.set(leaf, into);
         addConvertingKeys(cls, typeKey, into);
         if (!cls.extension) {
@@ -9902,7 +9909,7 @@ const BOOLEAN_KEY = "boolean";
 function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, owner: string, name: string): "yes" | "maybe" | "no" | FunctionInfo {
   const calls = pluginFor(analysis.language)?.calls;
   const key = calls?.overloadTypeKey;
-  if (!calls?.explicitSpecializations || !key) return "no";
+  if (!calls || !loadedFactsFor(analysis.language)?.calls?.explicitSpecializations || !key) return "no";
   const specialized = functionsNamed(ctx, analysis).get(name)?.filter((f) => f.specializedOn && f.specializedIn);
   if (!specialized?.length) return "no";
   const reach = owner.split("::").flatMap((_, i, path) => classesAbove(ctx, path.slice(0, i + 1).join("::")).classes);
@@ -11600,7 +11607,7 @@ function valueFlowLinks(links: readonly SymbolLink[], fanout: ReadonlyArray<read
     mayBeDefault(file, requirement, body) {
       const language = ctx.languageOf.get(file) as Language;
       const calls = pluginFor(language)?.calls;
-      return !!calls?.noOverloads || mayBeDefaultOf(requirement, body, calls?.overloadTypeKey?.bind(calls), !!factsFor(language)?.bindingLabels);
+      return !!loadedFactsFor(language)?.calls?.noOverloads || mayBeDefaultOf(requirement, body, calls?.overloadTypeKey?.bind(calls), !!factsFor(language)?.bindingLabels);
     },
     resolveSeed(file, symbol, name, line, within) {
       const analysis = analysisAt.get(file);
@@ -13677,7 +13684,7 @@ function ownOverUnfitImport(sourceFile: string, sourceSymbol: string, call: Call
   if (call.kind !== "cross-file" || call.name.includes(".") || link?.targetFile === sourceFile) return link;
   const calls = pluginFor(analysis.language as Language)?.calls;
   const count = call.argCount;
-  if (!calls?.importsBindOverOwnFunctions || count === undefined || call.argCountApproximate) return link;
+  if (!calls || !loadedFactsFor(analysis.language as Language)?.calls?.importsBindOverOwnFunctions || count === undefined || call.argCountApproximate) return link;
   const linkTo = (file: string, symbol: string, line: number, confidence: Confidence, strategy: SymbolLinkStrategy): SymbolLink =>
     ({ ...callLink(sourceFile, sourceSymbol, call, { file, symbol, line }, confidence, strategy), ...(call.column !== undefined ? { sourceColumn: call.column } : {}) });
   const binders = analysis.imports.filter((i) => !i.isNamespace && i.specifiers.includes(call.name));
@@ -16573,7 +16580,7 @@ function oneFileOverloads(ctx: LinkContext, hits: ReadonlyArray<{ file: string; 
  * overloads.
  */
 function acceptingOverload(ctx: LinkContext, analysis: FileAnalysis, hits: ReadonlyArray<{ file: string; def: SymbolDef }>, call: NamespaceCall): NamespacedHit | null {
-  if (call.argCount === undefined || pluginFor(analysis.language)?.calls?.noOverloads) return null;
+  if (call.argCount === undefined || loadedFactsFor(analysis.language)?.calls?.noOverloads) return null;
   const accepting = hits.filter((h) => {
     const fn = functionAt(ctx, h);
     return !!fn && acceptsCount(fn, call.argCount);
@@ -17038,7 +17045,7 @@ function fittingConstructor(
   // A call the reading could not count (a macro's arguments, the regex fallback) of a class with several constructors:
   // nothing tells which one, so the construction reaches the class rather than whichever constructor the lookup met.
   const unsaid = overloads.length > 1 && cls ? { file: ref.typeFile, symbol: ref.typeName, line: cls.line } : found;
-  if (call.argCount === undefined || (mayPassOwnClass(call) && pluginFor(ctx.languageOf.get(ref.typeFile) as Language)?.calls?.implicitCopies)) return unsaid;
+  if (call.argCount === undefined || (mayPassOwnClass(call) && loadedFactsFor(ctx.languageOf.get(ref.typeFile) as Language)?.calls?.implicitCopies)) return unsaid;
   if (!overloads.some((o) => o.file === found.file && o.line === found.line)) return found;
   const fits = overloads.filter((o) => acceptsCount(o.fn, call.argCount));
   if (fits.some((o) => o.file === found.file && o.line === found.line)) return found;
@@ -19555,6 +19562,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
   const params = def ? functionOfDef(ctx, sourceFile, def)?.fn.params.filter((p) => !p.isReceiver) : undefined;
   if (!params) return false;
   const types = typeHierarchyOf(ctx);
+  const ranking = rankingOf(loadedFactsFor(analysis.language as Language)?.calls);
   const at = { fn: callable, cls: ctx.classAt.get(memberKey(sourceFile, consumer)) ?? null };
   // Only the call this head writes: the one on the line of the chain being linked (a plain `next(it)` beside it is another call).
   const atLine = callsOnChainLine(ctx, sourceFile, sourceSymbol, written);
@@ -19563,7 +19571,7 @@ function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: s
     const param = params[i];
     if (!param?.type || param.variadic || call.reboundArgs?.includes(i)) return false;
     const kind = arg.startsWith("@") ? variableKind(arg.slice(1), at, typeKey, (t) => types.ancestors(t) !== null, inheritedFieldOf(ctx, sourceFile)) : unboxedKind(calls, arg);
-    return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, rankingOf(calls)) === 0;
+    return kind !== "?" && !kind.startsWith("@") && argFit(kind, typeKey(param.type), types, ranking) === 0;
   }));
 }
 
@@ -20082,10 +20090,11 @@ function initializerPoint(
     const declared = chainDeclaredType(ctx, analysis, sourceFile, sourceSymbol, consumer, chain, depth);
     if (!declared) return null;
     const plugin = pluginFor((ctx.languageOf.get(declared.file) ?? "") as Language);
-    const written = local.awaited ? awaitedType(declared.type.trim(), plugin?.asyncResultTypes) : declared.type.trim();
+    const facts = loadedFactsFor((ctx.languageOf.get(declared.file) ?? "") as Language);
+    const written = local.awaited ? awaitedType(declared.type.trim(), facts?.asyncResultTypes) : declared.type.trim();
     const held = local.fromIndex !== undefined ? undefined : declaredElementIn(ctx, (ctx.languageOf.get(declared.file) ?? "") as Language, written, declared.file);
     const element = local.fromIndex !== undefined ? tupleElementAt(plugin, written, [local.fromIndex, ...(local.fromInner ?? [])]) : held?.element;
-    if (!element && local.fromIndex !== undefined && plugin?.bindsStructFields) {
+    if (!element && local.fromIndex !== undefined && facts?.bindsStructFields) {
       // `auto [club, rank] = standing()` over a class the project declares: its data members, in declaration order.
       const holder = returnedPoint(ctx, written, declared.file, { typeName: "", typeFile: null, consumer });
       const cls = holder?.typeFile ? ctx.classAt.get(memberKey(holder.typeFile, holder.typeName)) : undefined;
@@ -21159,7 +21168,7 @@ function returnedPoint(
   const pointOf = (ref: Pick<InjectionPoint, "typeName" | "typeFile">): InjectionPoint => ({ ...ref, member: "", consumer: receiver.consumer, container: false });
   let written = returnType.trim();
   if (awaited) {
-    const plugin = pluginFor((ctx.languageOf.get(declFile) ?? "") as Language);
+    const plugin = loadedFactsFor((ctx.languageOf.get(declFile) ?? "") as Language);
     const unwrapped = awaitedType(written, plugin?.asyncResultTypes);
     // A generator over a wrapper the async types leave (`Box[Club]`, a project's own) binds the element inside, never the wrapper.
     if (unwrapped === written && plugin?.calls?.generatorBindsElement && /[<[]/.test(written)) {
@@ -26233,7 +26242,7 @@ function fanoutOverloads(
   const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
   // The interface's other methods of the name claim the overloads that answer them alone.
   const siblings = ifaceCls?.methods.filter((m) => m !== ifaceFn && m.name === ifaceFn.name) ?? [];
-  if (calls?.noOverloads) {
+  if (loadedFactsFor(language)?.calls?.noOverloads) {
     // A target outside these declarations is another class of the name (two of one file).
     const body = candidates.some((m) => m.line === target.line) ? bodyAnswering(ifaceFn, candidates) : undefined;
     return [body ? { ...target, line: body.line, chosen: true } : target];
@@ -26264,7 +26273,7 @@ function overloadsBeside(ctx: LinkContext, target: { file: string; symbol: strin
   if (!cls) return null;
   const named = classPartsNamed(ctx, target.file).get(cls.name) ?? [];
   // `classAt` may hold a namesake without the method (a class's companion `object`): the overloads stand beside the target.
-  if (!pluginFor(ctx.languageOf.get(target.file) as Language)?.calls?.noOverloads && !cls.methods.some((m) => m.name === name)) {
+  if (!loadedFactsFor(ctx.languageOf.get(target.file) as Language)?.calls?.noOverloads && !cls.methods.some((m) => m.name === name)) {
     cls = named.find((c) => c.methods.some((m) => m.name === name && m.line === target.line)) ?? cls;
   }
   // `classAt` holds one declaration of the name per file: the class's extensions there (`ClassInfo.extension`) declare
@@ -26279,7 +26288,7 @@ function overloadsBeside(ctx: LinkContext, target: { file: string; symbol: strin
  */
 function countBinds(ctx: LinkContext, file: string, ifaceFile: string): boolean {
   const language = ctx.languageOf.get(file) as Language;
-  return language === ctx.languageOf.get(ifaceFile) && !!factsFor(language)?.overloadedMembers && !pluginFor(language)?.calls?.noOverloads;
+  return language === ctx.languageOf.get(ifaceFile) && !!factsFor(language)?.overloadedMembers && !loadedFactsFor(language)?.calls?.noOverloads;
 }
 
 /**
@@ -26347,7 +26356,7 @@ function landsOnVariadic(ctx: LinkContext, link: SymbolLink): boolean {
 function answersRequirement(ctx: LinkContext, link: SymbolLink): boolean {
   const language = ctx.languageOf.get(link.targetFile) as Language;
   const calls = pluginFor(language)?.calls;
-  if (calls?.noOverloads) return true;
+  if (loadedFactsFor(language)?.calls?.noOverloads) return true;
   const requirement = memberDeclaredAt(ctx, link.sourceFile, link.sourceSymbol, link.sourceLine);
   const body = memberDeclaredAt(ctx, link.targetFile, link.targetSymbol, link.targetLine);
   if (!requirement || !body) return false;

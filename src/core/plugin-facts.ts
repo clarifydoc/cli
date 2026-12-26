@@ -1,7 +1,7 @@
 import type { Language } from "../types/analysis.js";
-import type { LanguagePluginMeta } from "../types/language-plugin.js";
-import type { LoadedFacts, ManifestFacts, Plain, PluginFactsTable } from "../types/plugin-facts.js";
-import { LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
+import type { CallExtractionHooks, LanguagePluginMeta } from "../types/language-plugin.js";
+import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PluginFactsTable } from "../types/plugin-facts.js";
+import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
 
 /**
@@ -14,6 +14,30 @@ import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/regi
 
 /** Every listed member named once, so that a forgotten one does not compile. */
 type Stated<T> = { [K in keyof Required<T>]: T[K] | undefined };
+
+const callsOf = (calls: CallExtractionHooks): Stated<CallFacts> => ({
+  argumentDependentLookup: calls.argumentDependentLookup,
+  closureFitsFunctionalTypes: calls.closureFitsFunctionalTypes,
+  conversionRanks: calls.conversionRanks,
+  convertingConstructors: calls.convertingConstructors,
+  convertingMembers: calls.convertingMembers,
+  convertsAmong: calls.convertsAmong,
+  convertsTo: calls.convertsTo,
+  enclosedMethodsAreLocal: calls.enclosedMethodsAreLocal,
+  explicitSpecializations: calls.explicitSpecializations,
+  generatorBindsElement: calls.generatorBindsElement,
+  hidesInheritedOverloads: calls.hidesInheritedOverloads,
+  implicitCopies: calls.implicitCopies,
+  importsBindOverOwnFunctions: calls.importsBindOverOwnFunctions,
+  noOverloads: calls.noOverloads,
+  overloadsChosenAtRuntime: calls.overloadsChosenAtRuntime,
+  receiverNeverPassed: calls.receiverNeverPassed,
+  signedTwin: calls.signedTwin,
+  strictArity: calls.strictArity,
+  uncountedCallsTie: calls.uncountedCallsTie,
+  undeclaredTypesUnknown: calls.undeclaredTypesUnknown,
+  valueConformances: calls.valueConformances,
+});
 
 const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   caseInsensitiveNames: plugin.caseInsensitiveNames,
@@ -104,6 +128,9 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   selfTypedMembers: plugin.selfTypedMembers,
   untypedReceiverMembers: plugin.untypedReceiverMembers,
   untypedReceiverNeedsClassInSight: plugin.untypedReceiverNeedsClassInSight,
+  calls: plugin.calls && callsOf(plugin.calls),
+  asyncResultTypes: plugin.asyncResultTypes,
+  bindsStructFields: plugin.bindsStructFields,
 });
 
 const FACTS = new Map<Language, ManifestFacts>();
@@ -158,7 +185,7 @@ export function pluginFactsTable(languages: Iterable<Language>): PluginFactsTabl
   for (const language of REGISTERED_LANGUAGES) table.manifests[language] = plain(pick(factsFor(language)!, MANIFEST_FACTS));
   for (const language of languages) {
     const facts = loadedFactsFor(language);
-    if (facts) table.loaded[language] = plain(pick(facts, LOADED_FACTS));
+    if (facts) table.loaded[language] = plain({ ...pick(facts, LOADED_FACTS), ...(facts.calls ? { calls: pick(facts.calls, CALL_FACTS) } : {}) });
   }
   return table;
 }

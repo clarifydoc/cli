@@ -70,6 +70,7 @@ describe("check-linker-plugin-reads", () => {
       "const plugin = a && manifestFor(a.language);\nif (plugin?.companionPairs) go();",
       "const calls = a ? pluginFor(a.language)?.calls : undefined;\nconst f = () => calls?.noOverloads;",
       "const { noOverloads } = pluginFor(a.language)?.calls ?? {};",
+      "const callsOf = (file: string) => pluginFor(languageOf(file))?.calls;\ncallsOf(file)?.noOverloads;",
       "let plugin;\nif (a) { plugin = manifestFor(a.language); }\nplugin?.companionPairs;",
     ]) {
       const run = check(DOORS + read, { allow });

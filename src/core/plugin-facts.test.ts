@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Language } from "../types/analysis.js";
-import { LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
+import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
 import { factsFor, loadedFactsFor, pluginFactsTable } from "./plugin-facts.js";
 
@@ -23,14 +23,18 @@ describe("the plugin facts of the linker", () => {
         expect(loadedFactsFor(language)![name], `${language} ${name}`).toBe(manifest[name]);
       }
       for (const name of LOADED_FACTS) expect(loadedFactsFor(language)![name], `${language} ${name}`).toBe(plugin[name]);
+      expect(!!loadedFactsFor(language)!.calls, language).toBe(!!plugin.calls);
+      for (const name of CALL_FACTS) expect(loadedFactsFor(language)!.calls?.[name], `${language} calls.${name}`).toBe(plugin.calls?.[name]);
     }
   });
 
   it("survive JSON: no fact is a function, and each comes back as it was", () => {
     const table = JSON.parse(JSON.stringify(pluginFactsTable(REGISTERED_LANGUAGES))) as Record<"manifests" | "loaded", Record<string, Record<string, unknown>>>;
+    const calls = (language: string) => table.loaded[language]!.calls as Record<string, unknown> | undefined;
     for (const language of REGISTERED_LANGUAGES) {
       const [manifest, plugin] = [manifestFor(language)!, pluginFor(language)!];
       for (const name of MANIFEST_FACTS) expect(revived(table.manifests[language]![name], manifest[name]), `${language} ${name}`).toEqual(manifest[name]);
+      for (const name of CALL_FACTS) expect(revived(calls(language)?.[name], plugin.calls?.[name]), `${language} calls.${name}`).toEqual(plugin.calls?.[name]);
       for (const name of LOADED_FACTS) expect(revived(table.loaded[language]![name], plugin[name]), `${language} ${name}`).toEqual(plugin[name]);
     }
   });
