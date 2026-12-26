@@ -789,15 +789,16 @@ export const BUILTIN_MEMBERS_BY_LANGUAGE: ReadonlyMap<Language, ReadonlySet<stri
 })();
 
 /**
- * Whether the importing file's language resolves its own imports by the path they spell (`LanguagePluginManifest.resolveImport`
- * without `importsNameDeclarations`): the generic rules then read a dotted import only as that path.
+ * The extensions, in lower case, of the languages that resolve their own imports by the path they spell
+ * (`LanguagePluginManifest.resolveImport` without `importsNameDeclarations`): the generic rules then read a dotted
+ * import only as that path. A question about the extension: a script known by its first line has none, and is not asked.
  */
-export function hasOwnImportRules(importingFile: string): boolean {
-  const dot = importingFile.lastIndexOf(".");
-  const language = dot >= 0 ? EXTENSION_TO_LANGUAGE[importingFile.slice(dot).toLowerCase()] : undefined;
-  const manifest = language ? manifestFor(language) : undefined;
-  return !!manifest?.resolveImport && !manifest.importsNameDeclarations;
-}
+export const OWN_IMPORT_RULE_EXTENSIONS: ReadonlySet<string> = new Set(
+  Object.entries(EXTENSION_TO_LANGUAGE).flatMap(([extension, language]) => {
+    const manifest = manifestFor(language);
+    return manifest?.resolveImport && !manifest.importsNameDeclarations ? [extension] : [];
+  }),
+);
 
 /**
  * Whether an import names the standard library of the importing file's
@@ -843,7 +844,7 @@ export const EXTERNAL_NAMESPACE_ROOT_RE: RegExp = (() => {
 // Push the aggregates into link-scoring (it cannot import the registry: it is
 // imported by plugin code, and metas are imported by the registry — a static
 // import here would close an ESM cycle and TDZ plugin classes).
-registerLinkScoringData(ALL_EXTERNAL_MODULE_PREFIXES, STRIP_SOURCE_EXTENSION_RE, PARTIAL_PREFIX_BY_LANGUAGE, PLATFORM_SUFFIXES_BY_LANGUAGE, isStandardImport, DECLARED_PACKAGE_LANGUAGES, hasOwnImportRules, CHILD_MODULES_BY_LANGUAGE);
+registerLinkScoringData(ALL_EXTERNAL_MODULE_PREFIXES, STRIP_SOURCE_EXTENSION_RE, PARTIAL_PREFIX_BY_LANGUAGE, PLATFORM_SUFFIXES_BY_LANGUAGE, isStandardImport, DECLARED_PACKAGE_LANGUAGES, OWN_IMPORT_RULE_EXTENSIONS, CHILD_MODULES_BY_LANGUAGE);
 
 // ─── Framework detection rules ───────────────────────────────────────────
 

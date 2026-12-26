@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FileAnalysis, Language } from "../types/analysis.js";
 import { REGISTERED_LANGUAGES, isStandardImport, manifestFor, resolveImportByFiles } from "../extractors/registry.js";
@@ -86,6 +87,24 @@ describe("the plugin facts beside what the registry hands to shared extractor fi
     }
     expect([standard > 0, resolved > 0]).toEqual([true, true]);
     for (const file of ["bin/match", "league/match.kickoff"]) expect([isStandardImport(file, "os", hasFile), resolveImportByFiles(file, "./club", undefined, hasFile)]).toEqual([false, undefined]);
+  });
+
+  it("say by the file's extension whether a dotted import is only the path it spells", () => {
+    const { ownImportRuleExtensions, languageOfExtension, sourceExtension } = sharedFacts;
+    // `league/club` beside a file of another package's `club`. An extension no import names keeps its file out of the answer.
+    const reads = (file: string) => resolveTarget("cloudvendor.docs.club", file, buildFilePathMap([{ filePath: `league/club${posix.extname(file)}` } as FileAnalysis])) === null;
+    const odd: string[] = [];
+    for (const [extension, language] of Object.entries(languageOfExtension)) {
+      const own = !!factsFor(language)!.has.resolveImport && !factsFor(language)!.importsNameDeclarations;
+      expect(ownImportRuleExtensions.has(extension), extension).toBe(own);
+      for (const file of [`match${extension}`, `match${extension.toUpperCase()}`, `v1.0/match${extension}`]) if (reads(file) !== (own || !sourceExtension.test(file))) odd.push(file);
+    }
+    expect(odd).toEqual([]);
+    expect([...ownImportRuleExtensions].filter((extension) => !languageOfExtension[extension])).toEqual([]);
+    expect(["club.RB", "club.py", "v1.py/club.go", "club.go"].map(reads)).toEqual([true, true, false, false]);
+    // A script known by its first line has no extension, so a dotted import of it may be a file of that name.
+    const map = buildFilePathMap([{ filePath: "league/club.py" } as FileAnalysis]);
+    expect(["bin/match", "v1.py/match", "match.py"].map((file) => resolveTarget("cloudvendor.docs.club", file, map))).toEqual(["league/club.py", "league/club.py", null]);
   });
 
   it("name what an import reaches outside the project", () => {

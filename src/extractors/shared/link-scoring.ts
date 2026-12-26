@@ -22,11 +22,14 @@ let standardImportRule: (importingFile: string, source: string, hasFile: (path: 
 /** Languages whose imports name the package a file declares (`LanguagePluginManifest.importsDeclaredPackages`). */
 let declaredPackageLanguages: ReadonlySet<string> = new Set();
 
+/** The extensions, in lower case, of the languages that resolve their own imports (`LanguagePluginManifest.resolveImport`). */
+let ownImportRuleExtensions: ReadonlySet<string> = new Set();
+
 /**
- * The importing file's language resolves its own imports (`LanguagePluginManifest.resolveImport`): a
- * dotted import is the module at the path it spells, never a file named like its last segment.
+ * The importing file's language, by the file's extension, resolves its own imports: a dotted import is the
+ * module at the path it spells, never a file named like its last segment.
  */
-let ownModuleRules: (importingFile: string) => boolean = () => false;
+const ownModuleRules = (importingFile: string): boolean => ownImportRuleExtensions.has(importingFile.slice(importingFile.lastIndexOf(".")).toLowerCase());
 
 type ChildModules = NonNullable<LanguagePluginManifest["childModules"]>;
 /** Language → the modules a file declares below itself, with their files (`LanguagePluginManifest.childModules`). */
@@ -40,12 +43,12 @@ export function registerLinkScoringData(
   platformSuffixes: ReadonlyMap<string, readonly string[]> = new Map(),
   standardImport?: (importingFile: string, source: string, hasFile: (path: string) => boolean) => boolean,
   declaredPackages: ReadonlySet<string> = new Set(),
-  ownImportRules?: (importingFile: string) => boolean,
+  ownImportRules: ReadonlySet<string> = new Set(),
   childModules: ReadonlyMap<string, ChildModules> = new Map(),
 ): void {
   childModulesByLanguage = childModules;
   declaredPackageLanguages = declaredPackages;
-  if (ownImportRules) ownModuleRules = ownImportRules;
+  ownImportRuleExtensions = ownImportRules;
   if (standardImport) standardImportRule = standardImport;
   externalModulePrefixes = prefixes;
   stripSourceExtensionReSlot = stripRe;

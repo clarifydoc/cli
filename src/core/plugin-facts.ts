@@ -1,15 +1,16 @@
 import type { Language, PackageEcosystem, SubProject } from "../types/analysis.js";
 import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta } from "../types/language-plugin.js";
-import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PackageKey, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
+import type { CallFacts, LoadedFacts, ManifestFacts, PackageKey, Plain, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
 import {
-  ECOSYSTEMS_WITH_IMPORT_KEY,
   ALL_BUILTIN_MEMBERS,
   ALL_EXTERNAL_MODULE_PREFIXES,
+  ECOSYSTEMS_WITH_IMPORT_KEY,
   EXTENSION_TO_LANGUAGE,
   FAMILY_EXTENSIONS,
   FAMILY_OF_EXTENSION,
   FRAGMENT_EXTENSIONS_OF_FAMILY,
   NAMED_FILE_LANGUAGE,
+  OWN_IMPORT_RULE_EXTENSIONS,
   PACKAGE_SEPARATORS,
   PATH_SCOPED_EXTENSIONS,
   REGISTERED_LANGUAGES,
@@ -313,6 +314,7 @@ export const sharedFacts: SharedFacts = {
   fragmentExtensions: FRAGMENT_EXTENSIONS_OF_FAMILY,
   sourceExtension: STRIP_SOURCE_EXTENSION_RE,
   matchExtensions: MATCH_EXTENSIONS,
+  ownImportRuleExtensions: OWN_IMPORT_RULE_EXTENSIONS,
   externalModulePrefixes: ALL_EXTERNAL_MODULE_PREFIXES,
   packageSeparators: PACKAGE_SEPARATORS,
   ecosystemsWithImportKey: ECOSYSTEMS_WITH_IMPORT_KEY,

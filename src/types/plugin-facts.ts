@@ -177,6 +177,8 @@ export interface SharedFacts {
   sourceExtension: RegExp;
   /** The extensions an import may leave out, in the order they are tried: a list of its own, not the order the languages are registered in. */
   matchExtensions: readonly string[];
+  /** The extensions, in lower case, of the languages that read a dotted import only as the path it spells (`resolveImport`). */
+  ownImportRuleExtensions: ReadonlySet<string>;
   /** The first segments of what an import names outside the project, of every language (`externalModulePrefixes`). */
   externalModulePrefixes: readonly string[];
   /** What stands between a package's name and the rest of an import, per ecosystem (`prefixMatch`). */
