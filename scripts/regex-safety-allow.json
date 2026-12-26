@@ -9,6 +9,5 @@
   "src/extractors/plugins/springxml/orm-mappings.ts:comment:<!--[\\s\\S]*?-->": "XML: a comment ends only at -->",
   "src/extractors/plugins/xaml/index.ts:comment:<!--[\\s\\S]*?-->": "XML: a comment ends only at -->",
   "src/core/quadratic-whitespace.test.ts:separator:(?<![\\w:])((?:[A-Za-z_]\\w*\\s*(?:<[^<>]*>)?\\s*::\\s*)+)(~?[A-Za-z_]\\w*)": "the previous spelling of keepTypeScopes, kept as the equivalence oracle of its test (run on short samples only)",
-  "native/link/link-api/src/shared.rs:unread:source": "the patterns are data of the plugin table, whose TypeScript literals this check reads",
-  "native/link/link-core/src/shape/types.rs:unread:self.run.text(pattern.source)": "typeSegment of the plugin table, a TypeScript literal this check reads"
+  "native/link/link-api/src/shared.rs:unread:source": "the patterns are data of the plugin table, whose TypeScript literals this check reads"
 }

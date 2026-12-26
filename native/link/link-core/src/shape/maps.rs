@@ -54,7 +54,7 @@ impl<'m> Cx<'_, 'm> {
     /// Whether some file of the caller's language family holds a map of functions.
     // port: src/core/symbol-linker.ts#familyHoldsMaps@2389874a3842
     fn family_holds_maps(self, site: Site<'m>) -> Res<bool> {
-        let held = self.caches.shape.family_has_maps[site.file.index()].get_or_init(|| {
+        let held = self.caches.shape.family_has_maps.of(site.file, || {
             let family = extension_family(self.run.path(site.file), self.run)?;
             // A family that no text of the run spells is none of the list.
             Some(self.run.texts.find(family).is_some_and(|family| self.tables.map_families.families.contains(&Some(family))))

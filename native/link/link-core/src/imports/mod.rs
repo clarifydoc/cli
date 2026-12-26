@@ -2,9 +2,9 @@
 
 use crate::groups::Groups;
 use crate::{Cx, Res, Site, SymbolDef};
-use link_api::{ImportedFile, NumberMap, Run, Text};
+use link_api::{Cached, ImportedFile, NumberMap, PerFile, Run, Text};
 use model::{said, says, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str};
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 
 /// How many files a re-export is followed through (`src/core/definition-pick.ts`).
 const MAX_REEXPORT_DEPTH: u32 = 5;
@@ -29,34 +29,32 @@ type DefinitionKey = (FileId, Text);
 
 pub(crate) struct Cache {
     /// `memos.importPath`. A miss is an answer too.
-    pub(crate) import_path: RefCell<NumberMap<(FileId, Text), Option<FileId>>>,
+    pub(crate) import_path: Cached<(FileId, Text), Option<FileId>>,
     /// In front of the import rule of a language: by file, source and the number of the name after 1, or 0 for the module.
-    resolved_import: RefCell<NumberMap<(FileId, Text, u32), Option<FileId>>>,
+    resolved_import: Cached<(FileId, Text, u32), Option<FileId>>,
     /// `memos.forwarded`: the place of the definition in the symbol index.
-    pub(crate) forwarded: RefCell<NumberMap<(FileId, Text), Option<DefinitionKey>>>,
+    pub(crate) forwarded: Cached<(FileId, Text), Option<DefinitionKey>>,
     /// `ctx.scopeLibraries`: by the file that is a part.
     scope_libraries: OnceCell<NumberMap<FileId, Vec<FileId>>>,
-    files: Box<[FileCache]>,
-}
-
-#[derive(Default)]
-struct FileCache {
     /// `memos.renamedExports`: by the number of the name, the first row of each.
-    renamed_exports: OnceCell<Groups<Option<Str>>>,
+    renamed_exports: PerFile<Groups<Option<Str>>>,
     /// Whether an import of the file states a scope.
-    scoped: OnceCell<bool>,
+    scoped: PerFile<bool>,
     /// Whether one puts the members of a module in scope.
-    in_scope: OnceCell<bool>,
+    in_scope: PerFile<bool>,
 }
 
 impl Cache {
     pub(crate) fn new(run: &Run) -> Self {
+        let files = run.files().len();
         Cache {
-            import_path: RefCell::default(),
-            resolved_import: RefCell::default(),
-            forwarded: RefCell::default(),
+            import_path: Cached::default(),
+            resolved_import: Cached::default(),
+            forwarded: Cached::default(),
             scope_libraries: OnceCell::new(),
-            files: run.files().iter().map(|_| FileCache::default()).collect(),
+            renamed_exports: PerFile::new(files),
+            scoped: PerFile::new(files),
+            in_scope: PerFile::new(files),
         }
     }
 }
@@ -74,7 +72,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/import-scope.ts#scopedRows@87d00d4729c3
     fn scoped_imports_of(self, file: FileId) -> bool {
         let any = || self.run.imports_of(file).iter().any(|import| import.scope(self.run.model()).is_some());
-        *self.caches.imports.files[file.index()].scoped.get_or_init(any)
+        *self.caches.imports.scoped.of(file, any)
     }
 
     /// The value of a key that the analyzed source chose. The facts hold no other keys than the written ones.
@@ -85,13 +83,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     // port: src/core/symbol-linker.ts#importPath@d571f97d0dab
     pub(crate) fn import_path(self, source: Text, from: FileId) -> Res<Option<FileId>> {
-        let memo = &self.caches.imports.import_path;
-        if let Some(known) = memo.borrow().get(&(from, source)) {
-            return Ok(*known);
-        }
-        let found = self.import_path_uncached(source, from)?;
-        memo.borrow_mut().insert((from, source), found);
-        Ok(found)
+        self.caches.imports.import_path.get_or_try((from, source), || self.import_path_uncached(source, from))
     }
 
     // port: src/core/symbol-linker.ts#importPathUncached@3191c347ea78
@@ -138,15 +130,11 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The file that the import rule of the language names, for who has seen that it has one. The same import is asked for
     /// at each call of a name, so what the rule said is kept here, for every language alike.
     pub(crate) fn resolve_import(self, from: FileId, source: Text, name: Option<Text>) -> Res<Option<FileId>> {
-        let memo = &self.caches.imports.resolved_import;
         let key = (from, source, name.map_or(0, |name| name.index() as u32 + 1));
-        if let Some(known) = memo.borrow().get(&key) {
-            return Ok(*known);
-        }
-        let rule = self.run.ask(self.run.language_of(from)).resolve_import()?.expect("the language has an import rule");
-        let found = rule(from, self.run.texts.get(source), name.map(|name| self.run.texts.get(name)), self.run.imports());
-        memo.borrow_mut().insert(key, found);
-        Ok(found)
+        self.caches.imports.resolved_import.get_or_try(key, || {
+            let rule = self.run.ask(self.run.language_of(from)).resolve_import()?.expect("the language has an import rule");
+            Ok(rule(from, self.run.texts.get(source), name.map(|name| self.run.texts.get(name)), self.run.imports()))
+        })
     }
 
     /// Finds none so far: no import names a member of a type of another language.
@@ -188,7 +176,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let own = exports.filter(|export| export.kind == ExportInfoKind::ReExport && !says(export.source));
             Groups::new(own.map(|export| (export.name.into(), export.source_name)).collect())
         };
-        let first = self.caches.imports.files[file.index()].renamed_exports.get_or_init(rows).of(name).next()?;
+        let first = self.caches.imports.renamed_exports.of(file, rows).of(name).next()?;
         said(first).map(Text::from)
     }
 
@@ -204,15 +192,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         if depth != 0 || !seen.is_empty() {
             return self.forwarded_definition_uncached(file, name, depth, seen);
         }
-        let memo = &self.caches.imports.forwarded;
-        let known = memo.borrow().get(&(file, name)).copied();
-        if let Some(known) = known {
-            let Some((file, name)) = known else { return Ok(None) };
-            return Ok(self.symbol_in(file, name)?.map(|def| Defined { file, def }));
-        }
-        let found = self.forwarded_definition_uncached(file, name, depth, seen)?;
-        memo.borrow_mut().insert((file, name), found.map(|found| (found.file, found.def.name)));
-        Ok(found)
+        let place = self.caches.imports.forwarded.get_or_try((file, name), || {
+            let found = self.forwarded_definition_uncached(file, name, depth, seen)?;
+            Res::Ok(found.map(|found| (found.file, found.def.name)))
+        })?;
+        let Some((file, name)) = place else { return Ok(None) };
+        Ok(self.symbol_in(file, name)?.map(|def| Defined { file, def }))
     }
 
     // port: src/core/symbol-linker.ts#forwardedDefinitionUncached@4845d8cb3360
@@ -325,7 +310,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn in_scope_member(self, site: Site<'m>, _: Text) -> Res<()> {
         let file = site.file;
         let any = || self.run.imports_of(file).iter().any(|import| import.in_scope.is_some());
-        never!(*self.caches.imports.files[file.index()].in_scope.get_or_init(any), 17333);
+        never!(*self.caches.imports.in_scope.of(file, any), 17333);
         never!(!self.scope_libraries(file)?.is_empty(), 17336);
         self.project_static_scopes(self.run.language_of(file))
     }

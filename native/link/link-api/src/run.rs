@@ -1,9 +1,11 @@
 use crate::hooks::Facts;
 use crate::packages::{Package, Packages};
-use crate::{Asked, Hooks, ImportCx, Memo, NotAnswered, Plugin, Shared, Texts};
+use crate::shared::compiled;
+use crate::{Asked, Cached, Hooks, ImportCx, Memo, NotAnswered, PerFile, Plugin, Shared, Texts};
+use js_regex::JsRegex;
 use lookup::LookupMap;
 use model::{FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable, SharedFacts};
-use model::{Str, SubProject};
+use model::{Id, Pattern, Str, SubProject};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -32,7 +34,8 @@ pub struct Run<'m> {
     pub texts: Texts<'m>,
     declared: OnceCell<LookupMap<Str, Vec<FileId>>>,
     /// The names that a file declares, by number, made when the file is first asked.
-    own_names: Box<[OnceCell<Box<[Str]>>]>,
+    own_names: PerFile<Box<[Str]>>,
+    patterns: Cached<Id<Pattern>, Rc<JsRegex>>,
     packages: OnceCell<Packages<'m>>,
     not_answered: NotAnsweredCounts,
 }
@@ -63,7 +66,8 @@ impl<'m> Run<'m> {
             memo: Memo::default(),
             texts: Texts::new(facts.model),
             declared: OnceCell::new(),
-            own_names: facts.files.iter().map(|_| OnceCell::new()).collect(),
+            own_names: PerFile::new(facts.files.len()),
+            patterns: Cached::default(),
             packages: OnceCell::new(),
             not_answered: NotAnsweredCounts::default(),
         }
@@ -165,6 +169,11 @@ impl<'m> Run<'m> {
         self.analysis(file).language
     }
 
+    /// A pattern of the plugin table, compiled once.
+    pub fn pattern(&self, pattern: Id<Pattern>) -> Rc<JsRegex> {
+        self.patterns.get_or(pattern, || compiled(pattern, self.model()))
+    }
+
     pub fn imports_of(&self, file: FileId) -> &'m [ImportInfo] {
         self.analysis(file).imports.of(self.facts.model)
     }
@@ -185,7 +194,7 @@ impl<'m> Run<'m> {
     }
 
     pub(crate) fn declares(&self, file: FileId, name: Str) -> bool {
-        self.own_names[file.index()].get_or_init(|| self.names_of(self.analysis(file)).into()).binary_search_by_key(&name.index(), |own| own.index()).is_ok()
+        self.own_names.of(file, || self.names_of(self.analysis(file)).into()).binary_search_by_key(&name.index(), |own| own.index()).is_ok()
     }
 
     pub(crate) fn declared_by(&self, name: Str) -> &[FileId] {

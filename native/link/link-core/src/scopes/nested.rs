@@ -60,7 +60,7 @@ impl NestedScopes {
 impl<'r, 'm> Cx<'r, 'm> {
     /// The tree of the functions of a file, whether one holds another or not.
     pub(super) fn nesting(self, file: FileId) -> &'r NestedScopes {
-        self.caches.scopes.files[file.index()].nesting.get_or_init(|| callable_nesting(self.run, self.run.analysis(file)))
+        self.caches.scopes.nesting.of(file, || callable_nesting(self.run, self.run.analysis(file)))
     }
 
     /// `None` for most files: no function of theirs holds another.
@@ -199,21 +199,18 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a function declares a class of the name in its body. A method of the class itself does not.
     // port: src/core/symbol-linker.ts#classesWithOwners@53126aa8d982
     fn classes_with_owners(self, file: FileId, name: Text) -> bool {
-        let known = self.caches.scopes.class_owners.borrow().get(&(file, name)).copied();
-        if let Some(known) = known {
-            return known;
-        }
         let model = self.run.model();
         let mut named = self.run.analysis(file).classes.of(model).iter().filter(|class| class.name == name);
-        let owned = named.any(|class| {
-            self.nesting(file).nodes.iter().any(|node| {
-                let function = node.function.of(model);
-                let apart = function.line > class.line || class.end_line > function.end_line;
-                let same = function.line == class.line && function.end_line == class.end_line;
-                !apart && !same && !class.methods.ids().any(|method| method == node.function)
+        let owned = || {
+            named.any(|class| {
+                self.nesting(file).nodes.iter().any(|node| {
+                    let function = node.function.of(model);
+                    let apart = function.line > class.line || class.end_line > function.end_line;
+                    let same = function.line == class.line && function.end_line == class.end_line;
+                    !apart && !same && !class.methods.ids().any(|method| method == node.function)
+                })
             })
-        });
-        self.caches.scopes.class_owners.borrow_mut().insert((file, name), owned);
-        owned
+        };
+        self.caches.scopes.class_owners.get_or((file, name), owned)
     }
 }

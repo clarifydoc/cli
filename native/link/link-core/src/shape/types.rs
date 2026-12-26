@@ -2,7 +2,7 @@
 
 use super::{behind, NameShape, CLASS_HEAD, NEW_WORD};
 use crate::{Cx, Link, Res, Site, SymbolDef};
-use js_regex::{dynamic, JsRegex};
+use js_regex::JsRegex;
 use link_api::Text;
 use model::{said, says, trim, CallFactsHas, CallInfo, CallInfoConstruction, CallInfoKind, FileId, LanguagePluginManifestPathCallTypesNeedScope, Str};
 use std::rc::Rc;
@@ -13,14 +13,9 @@ impl<'m> Cx<'_, 'm> {
         Some(rule.of(self.run.model()))
     }
 
-    /// `pathCallTypesNeedScope.typeSegment`, compiled once for a language.
+    /// `pathCallTypesNeedScope.typeSegment`.
     fn type_segment(self, site: Site<'m>) -> Option<Rc<JsRegex>> {
-        let segment = &self.caches.shape.type_segments[self.run.language_of(site.file) as usize];
-        let compile = || {
-            let pattern = self.path_rule(site)?.type_segment?.of(self.run.model());
-            Some(dynamic(self.run.text(pattern.source), self.run.text(pattern.flags)).expect("a pattern of the language's facts"))
-        };
-        segment.get_or_init(compile).clone()
+        Some(self.run.pattern(self.path_rule(site)?.type_segment?))
     }
 
     /// `receiverType` as a path: its segments in the separator of the language.

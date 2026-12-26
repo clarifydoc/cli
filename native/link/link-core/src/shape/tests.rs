@@ -8,7 +8,9 @@ const CLUB: &str = "club.go";
 impl Cx<'_, '_> {
     /// The files of the tests have no language family: none of their families holds a map.
     pub(crate) fn no_family_holds_maps(self) {
-        self.caches.shape.family_has_maps.iter().for_each(|held| held.set(Some(false)).expect("nothing asked yet"));
+        for file in self.run.files() {
+            self.caches.shape.family_has_maps.of(file.file_path, || Some(false));
+        }
     }
 }
 

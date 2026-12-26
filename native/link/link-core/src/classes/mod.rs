@@ -7,7 +7,7 @@ mod twins;
 
 use crate::shape::names_twin;
 use crate::{Cx, Res, Site, SymbolDef, Twins};
-use link_api::{Run, Text};
+use link_api::{PerFile, Run, Text};
 use model::{FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Id, Language};
 use nesting::ClassNesting;
 use std::cell::{OnceCell, RefCell};
@@ -32,9 +32,9 @@ pub(crate) struct Cache {
     /// `memos.nestedClassNames`, in the order of their numbers.
     pub(crate) nested_class_names: OnceCell<crate::name_set::NameSet>,
     /// `memos.classNesting`, by the number of the file.
-    pub(crate) nestings: Box<[OnceCell<ClassNesting>]>,
+    pub(crate) nestings: PerFile<ClassNesting>,
     /// What the twins of a file are, by its number.
-    pub(crate) twins: Box<[OnceCell<Twins>]>,
+    pub(crate) twins: PerFile<Twins>,
     /// Where a name is put together to be looked up, so that no lookup makes a text of its own.
     joined: RefCell<String>,
 }
@@ -43,8 +43,8 @@ impl Cache {
     pub(crate) fn new(run: &Run) -> Self {
         Cache {
             nested_class_names: OnceCell::new(),
-            nestings: run.files().iter().map(|_| OnceCell::new()).collect(),
-            twins: run.files().iter().map(|_| OnceCell::new()).collect(),
+            nestings: PerFile::new(run.files().len()),
+            twins: PerFile::new(run.files().len()),
             joined: RefCell::default(),
         }
     }

@@ -8,9 +8,8 @@ pub(crate) use callable_nesting::NestedScopes;
 
 use crate::groups::Groups;
 use crate::{Cx, Res, Site};
-use link_api::{NumberMap, Run, Text};
+use link_api::{Cached, PerFile, Run, Text};
 use model::{FileId, FunctionInfo, FunctionInfoLocalTypes, Id};
-use std::cell::{OnceCell, RefCell};
 
 /// The function inside a function that a bare call means.
 #[derive(Clone, Copy, Debug)]
@@ -21,29 +20,31 @@ pub struct Nested {
 }
 
 pub(crate) struct Cache {
-    files: Box<[FileCache]>,
+    functions_by_name: PerFile<Groups<Id<FunctionInfo>>>,
+    /// By class and name, the first method of a name.
+    class_methods: PerFile<Box<[Method]>>,
+    /// `memos.nestedScopes`, and the nesting of the files that have no nested scope: who asks for the classes that a function
+    /// declares reads it too.
+    nesting: PerFile<NestedScopes>,
     /// `memos.classOwners`: whether a class of the name has an owner that is a function.
-    pub(crate) class_owners: RefCell<NumberMap<(FileId, Text), bool>>,
+    pub(crate) class_owners: Cached<(FileId, Text), bool>,
     /// `memos.scopedSpans`.
-    pub(crate) scoped_spans: RefCell<NumberMap<Id<FunctionInfo>, bool>>,
+    pub(crate) scoped_spans: Cached<Id<FunctionInfo>, bool>,
 }
 
 /// The class, the name and the function.
 type Method = (Text, Text, Id<FunctionInfo>);
 
-#[derive(Default)]
-struct FileCache {
-    functions_by_name: OnceCell<Groups<Id<FunctionInfo>>>,
-    /// By class and name, the first method of a name.
-    class_methods: OnceCell<Box<[Method]>>,
-    /// `memos.nestedScopes`, and the nesting of the files that have no nested scope: who asks for the classes that a function
-    /// declares reads it too.
-    nesting: OnceCell<NestedScopes>,
-}
-
 impl Cache {
     pub(crate) fn new(run: &Run) -> Self {
-        Cache { files: run.files().iter().map(|_| FileCache::default()).collect(), class_owners: RefCell::default(), scoped_spans: RefCell::default() }
+        let files = run.files().len();
+        Cache {
+            functions_by_name: PerFile::new(files),
+            class_methods: PerFile::new(files),
+            nesting: PerFile::new(files),
+            class_owners: Cached::default(),
+            scoped_spans: Cached::default(),
+        }
     }
 }
 
@@ -55,7 +56,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let functions = self.run.analysis(file).functions;
             functions.ids().map(|id| (id.of(self.run.model()).name.into(), id)).collect()
         };
-        self.caches.scopes.files[file.index()].functions_by_name.get_or_init(|| Groups::new(rows())).of(name)
+        self.caches.scopes.functions_by_name.of(file, || Groups::new(rows())).of(name)
     }
 
     /// The first method of the name that a class of the name writes. A later class of the name adds only names the earlier
@@ -63,7 +64,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#classMethodsNamed@db794c7e995d
     pub(crate) fn class_method_named(self, file: FileId, class: Text, name: Text) -> Option<Id<FunctionInfo>> {
         let model = self.run.model();
-        let methods = self.caches.scopes.files[file.index()].class_methods.get_or_init(|| {
+        let methods = self.caches.scopes.class_methods.of(file, || {
             let classes = self.run.analysis(file).classes.of(model);
             let of_class = |class: &'m model::ClassInfo| class.methods.ids().map(|id| (class.name.into(), id.of(model).name.into(), id));
             let mut methods: Vec<Method> = classes.iter().flat_map(of_class).collect();
@@ -121,7 +122,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if of.local_types.is_none() {
             return false;
         }
-        *self.caches.scopes.scoped_spans.borrow_mut().entry(function).or_insert_with(|| block_locals::states_blocks(self.run.model(), of))
+        self.caches.scopes.scoped_spans.get_or(function, || block_locals::states_blocks(self.run.model(), of))
     }
 }
 

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 impl<'r, 'm> Cx<'r, 'm> {
     /// The twins of a file, made when they are first asked for.
     pub(crate) fn twins(self, file: FileId) -> &'r Twins {
-        self.caches.classes.twins[file.index()].get_or_init(|| Twins::of(self.run, file))
+        self.caches.classes.twins.of(file, || Twins::of(self.run, file))
     }
 
     /// Whether the call writes the name of a class that `file` declares twice and says which one it means. So far it does not:

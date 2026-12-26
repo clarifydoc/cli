@@ -13,12 +13,10 @@ pub use records::Recorded;
 pub(crate) use spelling::{behind, binds_name, is_plain_name, names_twin, HAS_COLONS};
 
 use crate::{Cx, Site};
-use js_regex::JsRegex;
-use link_api::{Run, Text};
-use model::{FunctionInfo, FunctionInfoLocalTypes, Id, Language};
+use link_api::{PerFile, Run, Text};
+use model::{FunctionInfo, FunctionInfoLocalTypes, Id};
 use spelling::*;
-use std::cell::{Cell, OnceCell, RefCell};
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
 
 /// The function that a component's set-up code is.
 pub(crate) const SETUP: &str = "<setup>";
@@ -42,11 +40,9 @@ pub(crate) struct Cache {
     shape_at: RefCell<Vec<Cell<u32>>>,
     shapes: RefCell<Vec<NameShape>>,
     /// `memos.recordHeld`, by file.
-    record_held: Box<[OnceCell<crate::name_set::NameSet>]>,
+    record_held: PerFile<crate::name_set::NameSet>,
     /// By file: whether its language family has a map of functions. `None` for a file of no family.
-    family_has_maps: Box<[OnceCell<Option<bool>>]>,
-    /// `pathCallTypesNeedScope.typeSegment`, by language.
-    type_segments: Box<[OnceCell<Option<Rc<JsRegex>>>]>,
+    family_has_maps: PerFile<Option<bool>>,
 }
 
 impl Cache {
@@ -54,9 +50,8 @@ impl Cache {
         Cache {
             shape_at: RefCell::default(),
             shapes: RefCell::default(),
-            record_held: run.files().iter().map(|_| OnceCell::new()).collect(),
-            family_has_maps: run.files().iter().map(|_| OnceCell::new()).collect(),
-            type_segments: Language::ALL.iter().map(|_| OnceCell::new()).collect(),
+            record_held: PerFile::new(run.files().len()),
+            family_has_maps: PerFile::new(run.files().len()),
         }
     }
 }
