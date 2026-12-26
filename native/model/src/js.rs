@@ -1,0 +1,155 @@
+//! What JavaScript does with text and numbers where Rust's own functions do something else.
+
+use std::cmp::Ordering;
+
+/// A text that need not be there, as a template literal writes it: a key made from the first item of an empty list spells
+/// `undefined`.
+pub fn spelled(text: Option<&str>) -> &str {
+    text.unwrap_or("undefined")
+}
+
+/// `String.prototype.trim`. Rust's `trim` removes U+0085, which JavaScript keeps, and keeps U+FEFF, which it removes.
+pub fn trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
+}
+
+/// The order `<` and `sort()` give two strings: by UTF-16 unit. Rust compares by character, which differs where one past
+/// U+FFFF (two units, from U+D800 on) meets one from U+E000 on.
+// port: src/core/ordinal.ts#byOrdinal@e7f178d4f1de
+pub fn compare(a: &str, b: &str) -> Ordering {
+    match a.bytes().zip(b.bytes()).position(|(x, y)| x != y) {
+        None => a.len().cmp(&b.len()),
+        Some(at) => {
+            // The bytes order characters by number. Two units are written for one that begins with 0xf0 or more, and
+            // they come before the characters from U+E000 on, which begin with 0xee or 0xef.
+            match (a.as_bytes()[at], b.as_bytes()[at]) {
+                (0xf0.., 0xee | 0xef) => Ordering::Less,
+                (0xee | 0xef, 0xf0..) => Ordering::Greater,
+                (x, y) => x.cmp(&y),
+            }
+        }
+    }
+}
+
+/// The number a key spells that an object lists before its other keys: `0` to `4294967294`, written as JavaScript would.
+pub fn array_index(key: &str) -> Option<u32> {
+    let bytes = key.as_bytes();
+    if bytes.is_empty() || bytes.len() > 10 || !bytes.iter().all(u8::is_ascii_digit) || (bytes[0] == b'0' && bytes.len() > 1) {
+        return None;
+    }
+    key.parse().ok().filter(|&index| index != u32::MAX)
+}
+
+/// A finite number as JavaScript writes it: the shortest digits that give it back, with an exponent below 1e-6 and from
+/// 1e21 on. A zero has no sign.
+pub fn number(value: f64) -> String {
+    debug_assert!(value.is_finite());
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    // `d.ddde-7`: the fewest digits, and the power of ten of the first. Where two texts of that length are equally near,
+    // JavaScript takes the even one, as rounding to that many digits does; beside a power of two, that rounding can give
+    // the next number, and is not taken.
+    let shortest = format!("{:e}", value.abs());
+    let digits = shortest.bytes().take_while(|byte| *byte != b'e').filter(u8::is_ascii_digit).count();
+    let rounded = format!("{:.*e}", digits - 1, value.abs());
+    let written = if rounded.parse() == Ok(value.abs()) { rounded } else { shortest };
+    let (digits, exponent) = written.split_once('e').expect("an exponent is always written");
+    let digits = digits.replace('.', "");
+    let exponent: i32 = exponent.parse().expect("the exponent is a number");
+    let count = digits.len() as i32;
+    let body = match exponent {
+        -6..=-1 => format!("0.{}{digits}", "0".repeat((-exponent - 1) as usize)),
+        0..=20 if exponent + 1 >= count => format!("{digits}{}", "0".repeat((exponent + 1 - count) as usize)),
+        0..=20 => format!("{}.{}", &digits[..exponent as usize + 1], &digits[exponent as usize + 1..]),
+        _ => {
+            let (first, rest) = digits.split_at(1);
+            let point = if rest.is_empty() { "" } else { "." };
+            format!("{first}{point}{rest}e{}{}", if exponent < 0 { '-' } else { '+' }, exponent.abs())
+        }
+    };
+    format!("{sign}{body}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_removes_what_javascript_calls_white_space() {
+        let spaces = "\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
+        assert_eq!(trim(&format!("{spaces}Club A{spaces}")), "Club A");
+        // Next line, a zero-width space and a word joiner are none.
+        for kept in ["\u{85}Club\u{85}", "\u{200b}Club", "Club\u{2060}", "\u{180e}Club"] {
+            assert_eq!(trim(kept), kept);
+        }
+        assert_eq!(trim(spaces), "");
+    }
+
+    #[test]
+    fn a_key_from_an_empty_list_spells_undefined() {
+        let key = |goals: &[&str]| format!("{}|3", spelled(goals.first().copied()));
+        assert_eq!((key(&["header", "volley"]), key(&[])), ("header|3".to_string(), "undefined|3".to_string()));
+    }
+
+    #[test]
+    fn strings_compare_by_utf_16_unit() {
+        let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let parts = ["", "a", "b", "é", "ß", "\u{7ff}", "\u{800}", "\u{d7ff}", "\u{e000}", "\u{fb01}", "\u{ffff}", "\u{10000}", "😀", "😁", "\u{10ffff}"];
+        for a in parts {
+            for b in parts {
+                for (x, y) in [(a.to_string(), b.to_string()), (format!("x{a}z"), format!("x{b}")), (format!("{a}😀"), format!("{a}{b}"))] {
+                    assert_eq!(compare(&x, &y), units(&x).cmp(&units(&y)), "{x:?} against {y:?}");
+                }
+            }
+        }
+        assert_eq!(compare("😀", "\u{fb01}"), Ordering::Less);
+        assert_eq!("😀".cmp("\u{fb01}"), Ordering::Greater);
+    }
+
+    #[test]
+    fn a_key_is_a_whole_number_only_as_javascript_writes_it() {
+        assert_eq!(array_index("0"), Some(0));
+        assert_eq!(array_index("4294967294"), Some(u32::MAX - 1));
+        for key in ["", "00", "01", "-1", "+1", "1.0", "1e3", " 1", "4294967295", "42949672940", "١"] {
+            assert_eq!(array_index(key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_written_as_javascript_writes_them() {
+        // What `String(x)` gives in Node.
+        for (value, text) in [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.0, "1"),
+            (-1.5, "-1.5"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (100.0, "100"),
+            (123456.789, "123456.789"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (0.000001, "0.000001"),
+            (0.00000123, "0.00000123"),
+            (0.0000001, "1e-7"),
+            (0.000000123, "1.23e-7"),
+            (1e20, "100000000000000000000"),
+            (123456789012345680000.0, "123456789012345680000"),
+            (1e21, "1e+21"),
+            (1.5e300, "1.5e+300"),
+            (5e-324, "5e-324"),
+            (f64::MAX, "1.7976931348623157e+308"),
+            (9007199254740993.0, "9007199254740992"),
+            (48.0067, "48.0067"),
+            // Halfway between two texts.
+            (1224318199616205.0 / 8.0, "153039774952025.62"),
+            (52103527253905.0 / 32.0, "1628235226684.5312"),
+            (4503599627370495.5, "4503599627370495.5"),
+            // The nearest text of 16 digits is that of the next number down.
+            (2f64.powi(-44), "5.684341886080802e-14"),
+        ] {
+            assert_eq!(number(value), text);
+            assert_eq!(text.parse::<f64>().unwrap(), value);
+        }
+    }
+}

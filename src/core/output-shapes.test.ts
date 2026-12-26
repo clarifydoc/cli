@@ -65,6 +65,12 @@ describe("the shapes of what an analysis writes", async () => {
   });
 });
 
+it("knows what the engine keeps beside its facts from the facts of a file", async () => {
+  const { of, table } = await lib.outputTypes();
+  const history = { format: 1, head: "0a1b2c3", answers: { "docs/club.md": { deletedIn: "4d5e6f7 (2026-01-02)" }, "docs/cup.md": null } };
+  expect(Object.fromEntries(model.misfits(history, of(".doc-history.json"), table))).toEqual({});
+});
+
 describe("readShapes", () => {
   const root = mkdtempSync(join(tmpdir(), "type-shapes-"));
   afterAll(() => rmSync(root, { recursive: true, force: true }));

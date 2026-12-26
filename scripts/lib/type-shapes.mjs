@@ -63,13 +63,16 @@ const OUTPUT_TYPES = {
   "impact-latest.json": { file: "src/core/impact-diff.ts", type: "ImpactDiffResult" },
   "lsp-enhancement.json": { file: "src/core/output-writer.ts", type: "LspEnhancement" },
   "lsp-ground-truth.json": { file: "src/core/output-writer.ts", type: "LspGroundTruth" },
+  ".doc-history.json": { file: "src/core/doc-history.ts", type: "CacheFile" },
   ".loop-shapes.json": { file: "src/core/loop-shape-cache.ts", type: "CacheFile" },
   ".deploy-rejects.json": { file: "src/core/deploy-rejects.ts", type: "CacheFile" },
 };
 const PER_FILE = { file: "src/types/analysis.ts", type: "FileAnalysis" };
 const OUTPUT_ROOTS = [...Object.entries(OUTPUT_TYPES).map(([name, root]) => ({ name, ...root })), { name: "file", ...PER_FILE }];
+/** Whether a JSON file of an output folder, by its path in it, holds the facts of a source file. */
+export const isFactsFile = (path) => !Object.hasOwn(OUTPUT_TYPES, path);
 /** What describes one output file, by its path in the output folder. */
-const outputOf = (all) => (path) => (Object.hasOwn(OUTPUT_TYPES, path) ? all[path] : all.file);
+const outputOf = (all) => (path) => all[isFactsFile(path) ? "file" : path];
 
 /** The types of everything an analysis writes, as `readTypes` gives them; `of` gives the one of an output file. */
 export async function outputTypes(options) {

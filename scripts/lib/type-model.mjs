@@ -6,10 +6,10 @@
  *
  * A type is one of
  *
- *   { kind: "string" | "number" | "boolean" | "null" | "undefined" | "unknown" | "function" }
+ *   { kind: "string" | "number" | "boolean" | "null" | "undefined" | "unknown" | "function" | "regexp" }
  *   { kind: "literal", value }                     "text", 3, true
  *   { kind: "template", text }                     `dispatch:${string}`, as written between the backticks
- *   { kind: "array", items }
+ *   { kind: "array", items, set }                  `set`: a Set, which JSON cannot carry
  *   { kind: "tuple", name, items: [{ type, optional, rest, label }] }
  *   { kind: "dictionary", keys, values, map }      Record, an index signature; `map`: a Map, which JSON cannot carry
  *   { kind: "record", name, at, fields: { [name]: { type, optional, of } } }
@@ -20,8 +20,9 @@
  * A record, a tuple and a union are called after their declaration; one with no name of its own after its owner and field
  * (`Car.doors`). `at` is the place a record is written at, `of` the record and field a field is declared as, which an
  * `Omit` or a `Partial` keeps.
- * `Omit`, `Pick`, `Partial`, `NonNullable`, `A & B` and indexed access are worked out: what they give is a record like
- * any other. Every `unread` type is listed in `unread` with its place, so a caller that needs all of them can fail.
+ * `Omit`, `Pick`, `Partial`, `Required`, `NonNullable`, `A & B` and indexed access are worked out: what they give is a
+ * record like any other. Every `unread` type is listed in `unread` with its place, and so is every syntax error of a
+ * declaration, so a caller that needs all of them can fail.
  *
  * The types are read with tree-sitter's TypeScript grammar (the installed TypeScript has no compiler API) and followed
  * through relative imports.
@@ -50,6 +51,17 @@ export function typescriptParser() {
 const kids = (node) => node?.namedChildren.filter((n) => n.type !== "comment") ?? [];
 const stringOf = (node) => node.text.slice(1, -1);
 const isNothing = (type) => type.kind === "null" || type.kind === "undefined";
+
+/** The name and the `?` of a field called by a modifier (`abstract?: true`), which the grammar takes for an error. */
+const flagOf = (member) => (member.isError ? /^(\w+)(\??):\s*true;?$/.exec(member.text) : null);
+
+/** What the grammar could not read in a declaration, or missed there, but for the fields that are read all the same. */
+function syntaxErrors(node) {
+  if (node.isMissing || node.isError) return [node];
+  if (!node.hasError) return [];
+  const body = node.type === "interface_body" || node.type === "object_type";
+  return node.children.filter((child) => !(body && flagOf(child))).flatMap(syntaxErrors);
+}
 
 /** One type for several alternatives, a union in a union taken apart. */
 function unionOf(types, name) {
@@ -189,23 +201,23 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
     switch (name) {
       case "Array":
       case "ReadonlyArray":
+        return { kind: "array", items: arg(0) };
       case "Set":
       case "ReadonlySet":
-        return { kind: "array", items: arg(0) };
+        return { kind: "array", items: arg(0), set: true };
       case "Record":
       case "Map":
       case "ReadonlyMap":
         return { kind: "dictionary", keys: arg(0), values: arg(1), map: name !== "Record" };
-      case "Required":
       case "Readonly":
-      case "Awaited":
-      case "Promise":
         return arg(0);
-      case "Partial": {
+      case "Partial":
+      case "Required": {
         const of = open(arg(0));
         if (of?.kind === "dictionary") return of;
-        if (of?.kind !== "record") return give(file, node, "Partial of something else than an object");
-        const fields = Object.fromEntries(Object.entries(of.fields).map(([field, declared]) => [field, { ...declared, optional: true }]));
+        if (of?.kind !== "record") return give(file, node, `${name} of something else than an object`);
+        const optional = name === "Partial";
+        const fields = Object.fromEntries(Object.entries(of.fields).map(([field, declared]) => [field, { ...declared, optional }]));
         return { kind: "record", name: hint, at: placeOf(file, node), fields };
       }
       case "NonNullable": {
@@ -230,8 +242,9 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
         return unionOf(of.filter((t) => by.some((b) => b.value === t.value) === (name === "Extract")), hint);
       }
       case "Date":
-      case "RegExp":
         return { kind: "string" };
+      case "RegExp":
+        return { kind: "regexp" };
     }
     const found = find(file, name);
     if (!found) return give(file, node, `type ${name} is not declared in the sources`);
@@ -251,6 +264,12 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
   };
 
   const declared = (file, nodes, bound, name) => {
+    const type = declaredAs(file, nodes, bound, name);
+    for (const broken of nodes.flatMap(syntaxErrors)) give(file, broken, "a syntax error");
+    return type;
+  };
+
+  const declaredAs = (file, nodes, bound, name) => {
     const node = nodes[0];
     if (node.type === "enum_declaration") return give(file, node, "an enum");
     if (node.type === "type_alias_declaration") return read(file, node.childForFieldName("value"), bound, name);
@@ -258,8 +277,6 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
     for (const part of nodes) {
       for (const clause of kids(part)) if (clause.type === "extends_type_clause") for (const base of kids(clause)) parts.push(read(file, base, bound, name));
       parts.push(body(file, part.childForFieldName("body"), bound, name));
-      const broken = kids(part).find((n) => n.type === "ERROR");
-      if (broken) parts.push(give(file, broken, "a type that could not be parsed"));
     }
     return parts.length === 1 ? parts[0] : together(file, node, parts, name);
   };
@@ -277,13 +294,14 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
         fields[field] = { type: annotation ? read(file, kids(annotation)[0], bound, `${name}.${field}`) : give(file, member, "a field with no type"), optional, of: `${name}.${field}` };
       } else if (member.type === "index_signature") {
         values = annotation ? read(file, kids(annotation)[0], bound, name) : give(file, member, "a field with no type");
-      } else if (member.type === "ERROR") {
-        // The grammar cannot read a field called by a modifier (`abstract?: true`).
-        const plain = /^(\w+)(\??):\s*true;?$/.exec(member.text);
-        if (plain) fields[plain[1]] = { type: { kind: "literal", value: true }, optional: plain[2] === "?", of: `${name}.${plain[1]}` };
+      } else if (member.type === "method_signature") {
+        const field = member.childForFieldName("name").text;
+        fields[field] = { type: { kind: "function" }, optional: member.children.some((c) => c.type === "?"), of: `${name}.${field}` };
+      } else {
+        const flag = flagOf(member);
+        if (flag) fields[flag[1]] = { type: { kind: "literal", value: true }, optional: flag[2] === "?", of: `${name}.${flag[1]}` };
         else give(file, member, "a member that could not be parsed");
       }
-      // Methods are not written.
     }
     if (!values) return { kind: "record", name, at: placeOf(file, node), fields };
     if (Object.keys(fields).length > 0) return give(file, node, "fields beside an index signature");
@@ -457,7 +475,7 @@ export function misfits(value, type, table) {
         else out.set(`${dot}${name}`, "a field the type does not state");
       }
       for (const [name, { optional, type }] of Object.entries(form.fields)) {
-        if (!optional && !Object.hasOwn(value, name) && !alternatives(type, table).some((t) => t.kind === "undefined" || t.kind === "unknown")) out.set(`${dot}${name}`, "a required field that is not there");
+        if (!optional && !Object.hasOwn(value, name) && !alternatives(type, table).some((t) => ["undefined", "unknown", "function"].includes(t.kind))) out.set(`${dot}${name}`, "a required field that is not there");
       }
     }
   }

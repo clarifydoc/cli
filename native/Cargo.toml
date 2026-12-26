@@ -1,9 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex"]
+members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output"]
 
 [workspace.dependencies]
 lookup = { path = "lookup" }
+model = { path = "model" }
 reader_core = { path = "reader-core" }
 tree-sitter = "=0.25.10"
 
