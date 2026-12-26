@@ -99,6 +99,23 @@ describe("check-linker-plugin-reads", () => {
     expect(asked.report).toContain(`${LINKER}:2  in  \`resolveImport\``);
   }, 60_000);
 
+  it("follows a parameter typed by the functions of a plugin", () => {
+    const typed = 'import type { CallHooks } from "../types/plugin-facts.js";\ntype KeyHook = NonNullable<CallHooks["overloadTypeKey"]>;\n';
+    for (const source of ["function kickOff(rules: CallHooks | undefined) {\n  if (rules) start();\n}", "const kickOff = (key?: KeyHook) => (key ? start() : 0);"]) expect(check(typed + source).report, source).toContain("  presence  ");
+    expect(check(`${typed}function kickOff(rules: CallHooks) {\n  start(rules.overloadTypeKey!("club"));\n}\nif (rules) start();`).report).toBe("");
+  }, 60_000);
+
+  it("fails where two functions of plugins are compared, or one is a key", () => {
+    const calls = `${DOOR}const callsOf = (file) => pluginFor(at.get(file))?.calls;\n`;
+    for (const source of ["const same = callsOf(a) === callsOf(b);", "const calls = callsOf(a);\nconst known = typed.get(calls);", "typed.set(callsOf(a)!.overloadTypeKey!, 1);", "if (seen.has(callsOf(a))) kickOff();"]) {
+      const run = check(calls + source);
+      expect(run.status, source).toBe(1);
+      expect(run.report, source).toContain("  identity  `");
+    }
+    const run = check(`${calls}const known = typed.get(at.get(a).language) ?? kits.get(callsOf(a)!.overloadTypeKey!("club"));\nkickOff(callsOf(a)!);`);
+    expect(run.report).toBe("");
+  }, 60_000);
+
   it("takes the flag of the table, and a call that answers undefined where there is no function", () => {
     const run = check(`${DOOR}
       if (factsFor(l)?.has.resolveImport && !pluginFor(l)!.resolveImport!(a)) kickOff();

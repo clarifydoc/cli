@@ -2615,9 +2615,9 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /** The functions an anonymous function's body holds (`FunctionInfo.localTo`), by file, name and line: a link onto one is that scope's, no overload's pick. */
   const scopeBound = new Set<string>();
   // Each plugin's reading of a declared type, once per spelling: a call asks for every parameter of every overload.
-  const typeKeys = new Map<(t: string) => string, (t: string) => string>();
-  const oncePerType = (read: (t: string) => string): ((t: string) => string) => {
-    const known = typeKeys.get(read);
+  const typeKeys = new Map<Language, (t: string) => string>();
+  const oncePerType = (language: Language, read: (t: string) => string): ((t: string) => string) => {
+    const known = typeKeys.get(language);
     if (known) return known;
     const keys = new Map<string, string>();
     const once = (t: string): string => {
@@ -2625,7 +2625,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (key === undefined) keys.set(t, (key = read(t)));
       return key;
     };
-    typeKeys.set(read, once);
+    typeKeys.set(language, once);
     return once;
   };
   for (const a of analyses) {
@@ -2636,7 +2636,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     receiverPassed = !callFacts?.receiverNeverPassed;
     resultsApplied = !!callFacts?.resultApplication;
     boxesLast = !!callFacts?.has.valueForm;
-    const typeKey = callFacts?.has.overloadTypeKey ? oncePerType(calls!.overloadTypeKey!) : undefined;
+    const typeKey = callFacts?.has.overloadTypeKey ? oncePerType(a.language, calls!.overloadTypeKey!) : undefined;
     const strict = callFacts?.strictArity;
     const flags = callFacts?.conversionRanks || callFacts?.explicitSpecializations ? { ranked: rankingOf(callFacts), explicit: callFacts.explicitSpecializations } : undefined;
     const labelled = !!factsFor(a.language as Language)?.bindingLabels;
@@ -2959,18 +2959,24 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   const callsOf = (file: string) => pluginFor(analysisAt.get(file)?.language as Language)?.calls;
   /** What that language states about its calls as data. */
   const callFactsOf = (file: string) => loadedFactsFor(analysisAt.get(file)?.language as Language)?.calls;
+  /** The language whose call rules a file follows; undefined where its language has none. */
+  const callsLanguage = (file: string): Language | undefined => {
+    const language = analysisAt.get(file)?.language as Language;
+    return loadedFactsFor(language)?.calls ? language : undefined;
+  };
   /**
-   * Per `calls` hooks: the hierarchy with the language's value supertypes (`calls.valueSupertypes`) and the supertypes of
+   * Per language: the hierarchy with the language's value supertypes (`calls.valueSupertypes`) and the supertypes of
    * the library classes it knows (`calls.libraryAncestors`), where it states them.
    */
-  const languageTyped = new Map<object, TypeHierarchy>();
+  const languageTyped = new Map<Language, TypeHierarchy>();
   const typesWithLanguageHooks = (file: string): TypeHierarchy => {
     const callFacts = callFactsOf(file);
     const values = callFacts?.valueConformances;
     if (!callFacts || (!callFacts.has.valueSupertypes && !callFacts.has.libraryAncestors && !values && !callFacts.undeclaredTypesUnknown)) return typesOf();
-    const calls = callsOf(file)!;
-    let wrapped = languageTyped.get(calls);
+    const { language } = analysisAt.get(file)!;
+    let wrapped = languageTyped.get(language);
     if (!wrapped) {
+      const calls = callsOf(file)!;
       const types = typesOf();
       const conforms = (t: string, k: string): boolean => {
         const value = values && Object.hasOwn(values, k) ? values[k]! : undefined;
@@ -2982,7 +2988,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       wrapped = { ancestors: (t) => types.ancestors(t), buildsFrom: (t, k) => (types.buildsFrom?.(t, k) ?? false) || conforms(t, k) || mayBeAny(t), refusesTemporary: (t, k, of) => types.refusesTemporary?.(t, k, of) ?? false };
       if (callFacts.has.valueSupertypes) wrapped.valueSupertypes = (k) => calls.valueSupertypes!(k);
       if (callFacts.has.libraryAncestors) wrapped.libraryAncestors = (k) => calls.libraryAncestors!(k);
-      languageTyped.set(calls, wrapped);
+      languageTyped.set(language, wrapped);
     }
     return wrapped;
   };
@@ -3253,15 +3259,18 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /** What a call's arguments are, and whether each is a primitive or a box (`calls.valueForm`; none where the calling language does not tell). */
   type ArgumentKinds = { kinds: readonly string[]; forms?: ReadonlyArray<ValueForm | undefined> };
   /** What `argumentsOf` read last: one choice asks for the same call's several times, its filters and then its ranking. */
-  let lastArguments: { site: Site; link: SymbolLink; typeKey: (t: string) => string; ranked: Ranking | undefined; read: ArgumentKinds } | undefined;
-  /** What a call's arguments are, a variable, chain or construction typed as the overload pass types them (`typeKey` folds a declared type to the plugin's key). */
-  const argumentsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): ArgumentKinds => {
-    if (lastArguments?.site === site && lastArguments.link === link && lastArguments.typeKey === typeKey && lastArguments.ranked === ranked) return lastArguments.read;
-    const read = readArguments(site, link, typeKey, ranked);
-    lastArguments = { site, link, typeKey, ranked, read };
+  let lastArguments: { site: Site; link: SymbolLink; language: Language | undefined; ranked: Ranking | undefined; read: ArgumentKinds } | undefined;
+  /**
+   * What a call's arguments are to `o`, an overload with a type key: a variable, chain or construction typed as the overload
+   * pass types them, each declared type folded to the key the language of `o` gives it.
+   */
+  const argumentsOf = (site: Site, link: SymbolLink, o: Overload): ArgumentKinds => {
+    if (lastArguments?.site === site && lastArguments.link === link && lastArguments.ranked === o.ranked && lastArguments.language === callsLanguage(o.file)) return lastArguments.read;
+    const read = readArguments(site, link, o.typeKey!, o.ranked);
+    lastArguments = { site, link, language: callsLanguage(o.file), ranked: o.ranked, read };
     return read;
   };
-  const kindsOf = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): readonly string[] => argumentsOf(site, link, typeKey, ranked).kinds;
+  const kindsOf = (site: Site, link: SymbolLink, o: Overload): readonly string[] => argumentsOf(site, link, o).kinds;
   const readArguments = (site: Site, link: SymbolLink, typeKey: (t: string) => string, ranked: Ranking | undefined): ArgumentKinds => {
     const calls = callsOf(site.file);
     const callFacts = callFactsOf(site.file);
@@ -3316,7 +3325,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /** {@link Taking} of `o` for the call at `site`; null where the languages on its two sides do not order overloads so (`calls.valueForm`). */
   const takingOf = (o: Overload, site: Site, link: SymbolLink): Taking | null => {
     if (!callFactsOf(o.file)?.has.valueForm || !o.typeKey || !site.call.argKinds) return null;
-    const { kinds, forms } = argumentsOf(site, link, o.typeKey, o.ranked);
+    const { kinds, forms } = argumentsOf(site, link, o);
     if (!forms) return null;
     const calls = callsOf(o.file)!;
     const types = typesWithLanguageHooks(o.file);
@@ -3340,7 +3349,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const unsure = new Map<Overload, ReadonlySet<number>>();
     const read = new Map<Overload, Taking>();
     const typeKey = fits[0]!.typeKey;
-    if (!typeKey || !site.call.argKinds || !argumentsOf(site, link, typeKey, fits[0]!.ranked).forms?.some((f) => f)) return { left: fits, unsure };
+    if (!typeKey || !site.call.argKinds || !argumentsOf(site, link, fits[0]!).forms?.some((f) => f)) return { left: fits, unsure };
     for (const o of fits) {
       const taking = takingOf(o, site, link);
       if (!taking) return { left: fits, unsure };
@@ -3378,7 +3387,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!p || !o.typeKey || !p.type) return !!p;
     const written = p.typeAsWritten ?? p.type;
     if (callsOf(o.file)?.pointeeConst?.(written) == null && pointerParts(o.typeKey(written)) === null) return false;
-    return argFit(kindsOf(site, link, o.typeKey, o.ranked)[i] ?? "?", keyIn(o.typeKey, o.file, p.type, o.ranked), typesOf(), o.ranked) > 0;
+    return argFit(kindsOf(site, link, o)[i] ?? "?", keyIn(o.typeKey, o.file, p.type, o.ranked), typesOf(), o.ranked) > 0;
   };
   /**
    * `fits` without the overloads taking the pointee itself where the call passes a pointer to it: a class key drops the pointer
@@ -3392,7 +3401,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const at = site.call.argKinds.flatMap((_, i) => (isPointerVariable(site, i) ? [i] : []));
     if (at.length === 0) return fits;
     const pointeeConst = callsOf(fits[0]!.file)!.pointeeConst!;
-    const kinds = kindsOf(site, link, typeKey, fits[0]!.ranked);
+    const kinds = kindsOf(site, link, fits[0]!);
     const takesPointee = (o: Overload, i: number): boolean => {
       const p = o.params[i];
       if (!p?.type || p.variadic || o.typeParameters?.has(plainParamType(p.type))) return false;
@@ -3533,11 +3542,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     });
   };
   /** Per language (`calls.resultApplication.members`), the project classes declaring such a member, by path and simple name, and the keys of the types an extension declares it on. */
-  const applicable = new Map<readonly string[], { classes: Set<string>; extended: Set<string> }>();
-  const declaringMember = (members: readonly string[]): { classes: Set<string>; extended: Set<string> } => {
-    let declaring = applicable.get(members);
+  const applicable = new Map<Language, { classes: Set<string>; extended: Set<string> }>();
+  const declaringMember = (language: Language, members: readonly string[]): { classes: Set<string>; extended: Set<string> } => {
+    let declaring = applicable.get(language);
     if (!declaring) {
-      applicable.set(members, (declaring = { classes: new Set(), extended: new Set() }));
+      applicable.set(language, (declaring = { classes: new Set(), extended: new Set() }));
       for (const a of analyses) for (const c of a.classes) if (c.methods.some((m) => members.includes(m.name))) {
         declaring.classes.add(c.name).add(c.name.split("::").pop()!);
         if (c.extension) declaring.extended.add(callsOf(a.filePath)?.overloadTypeKey?.(c.name) ?? c.name);
@@ -3560,7 +3569,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const read = (): boolean | undefined => {
       if (!o.result || o.property?.closure) return undefined;
       const key = o.typeKey ? o.typeKey(o.result) : o.result;
-      const declaring = declaringMember(application.members);
+      const declaring = declaringMember(analysisAt.get(o.file)!.language, application.members);
       if (callsOf(o.file)!.resultApplication!.never(o.result, (name) => projectTypeNames().has(name))) return declaring.extended.has(key) || (o.property && declaring.extended.size > 0 ? undefined : false);
       if (o.typeParameters?.has(key)) return o.property || key === o.result.trim() ? undefined : false;
       const up = typesOf().ancestors(key);
@@ -3580,7 +3589,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * nothing over reads the property (Objective-C `[board motto]`).
    */
   const propertyTakesCall = (o: Overload, site: Site): boolean => {
-    if (!site.call.argCount && callsOf(site.file) !== callsOf(o.file)) return true;
+    if (!site.call.argCount && callsLanguage(site.file) !== callsLanguage(o.file)) return true;
     const applies = resultApplies(o);
     if (applies !== undefined) return applies;
     const inOwnBody = site.file === o.file && o.line <= site.fn.line && site.fn.endLine <= o.property!.endLine;
@@ -3598,7 +3607,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!takes || typesOf().ancestors(o.typeKey!(o.result!))) return true;
     if (takes.length !== site.call.argCount) return false;
     const types = typesWithLanguageHooks(o.file);
-    const kinds = kindsOf(site, link, o.typeKey!, o.ranked);
+    const kinds = kindsOf(site, link, o);
     return takes.every((t, i) => argFit(kinds[i] ?? "?", o.typeKey!(t), types, o.ranked) !== 0);
   };
   /** Whether a function is passed where the overload takes a value (`tall { m => m.id }` on `tall(s: String)`). */
@@ -3665,7 +3674,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const bindingOf = calls.parameterBinding!;
     const forwards = calls.forwardedParameter;
     const marks = site.call.argValues;
-    const kinds = marks ? kindsOf(site, link, typeKey, fits[0]!.ranked) : [];
+    const kinds = marks ? kindsOf(site, link, fits[0]!) : [];
     const received = marks ? receiverArguments(site) : null;
     const among = typeof fits[0]!.ranked === "object" ? fits[0]!.ranked.convertsAmong : undefined;
     const onMember = link.targetSymbol.lastIndexOf(".") > 0 && constructorOwner(link.targetSymbol) === null;
@@ -3722,14 +3731,14 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    * may one whose value the text of the call does not tell ({@link mayPassOwnClass}).
    */
   const copiesImplicitly = (list: Overload[], site: Site, link: SymbolLink, maybe = false): boolean => {
-    const { file, typeKey, ranked } = list[0]!;
+    const { file, typeKey } = list[0]!;
     // The link names the class itself, or its constructor.
     const onClass = ctorsOf.has(`${link.targetFile}\u0000${link.targetSymbol}`);
     const owner = onClass ? link.targetSymbol : link.targetSymbol.slice(0, Math.max(link.targetSymbol.lastIndexOf("."), 0));
     if (site.call.argCount !== 1 || !site.call.argKinds || !typeKey || !owner || !callFactsOf(file)?.implicitCopies) return false;
     const headOf = (key: string): string => (pointerParts(key)?.element ?? key).replace(/<.*$/s, "");
     const own = headOf(typeKey(owner));
-    if (!(maybe && mayPassOwnClass(site.call)) && kindsOf(site, link, typeKey, ranked)[0]!.replace(/<.*>$/s, "") !== own) return false;
+    if (!(maybe && mayPassOwnClass(site.call)) && kindsOf(site, link, list[0]!)[0]!.replace(/<.*>$/s, "") !== own) return false;
     return !list.some((o) => {
       const p = o.params[0];
       if (o.min > 1 || o.max < 1) return false;
@@ -3752,7 +3761,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const named = labelsOf(site, list, link);
     let fits = overloadsFitting(list, { count: n, ...named });
     // A copy constructor the reading holds no body of (a defaulted one) is a candidate only for a value of the class.
-    if (fits.some((o) => o.copies)) fits = fits.filter((o) => !o.copies || !!site.call.argKinds && !!o.typeKey && kindsOf(site, link, o.typeKey, o.ranked)[0] === o.typeKey(o.params[0]!.type!));
+    if (fits.some((o) => o.copies)) fits = fits.filter((o) => !o.copies || !!site.call.argKinds && !!o.typeKey && kindsOf(site, link, o)[0] === o.typeKey(o.params[0]!.type!));
     if (classLink && copiesImplicitly(list, site, link, true)) return { classOnly: true, ctorLine: list[0]!.line };
     // A getter whose result takes the list (`def wall: Guard` beside `wall(a, b)`, called `wall { … }`) is the call's where no
     // overload of the count, one the arguments do not misfit and that needs no further list, can be. Not one whose result
@@ -3761,7 +3770,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const handing = handsOnAll.filter((o) => resultTakesArguments(o, site, link));
     if (handing.length > 0) {
       const counted = fits.filter((o) => o.lists !== 0);
-      const kindsFor = (o: Overload): readonly string[] => (o.typeKey ? kindsOf(site, link, o.typeKey, o.ranked) : []);
+      const kindsFor = (o: Overload): readonly string[] => (o.typeKey ? kindsOf(site, link, o) : []);
       const others = counted.filter((o) => !misfitBy(o, kindsFor(o)));
       if (!others.some((o) => (o.lists ?? 1) <= (site.call.argLists ?? 1))) {
         // An argument a kind misfits may still be converted to the parameter (an implicit conversion, an alias, a compound
@@ -3882,13 +3891,13 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       // The one overload of the arity, whose parameters a value argument cannot fill: a library supertype's overload is the call's.
       const only = fits[0]!;
       if (!only.typeKey || !site.call.argKinds || !reachesLibrary(link)) return { line: only.line };
-      const kinds = kindsOf(site, link, only.typeKey, only.ranked);
+      const kinds = kindsOf(site, link, only);
       if (valueMisfit(only, kinds)) return { none: true };
       return unconfirmedBy(only, kinds, site.call.argKinds) ? { line: only.line, unconfirmed: true } : { line: only.line };
     }
     if ((fits.length > 1 || ranksLone) && site!.call.argKinds && fits[0]!.typeKey) {
       const typeKey = fits[0]!.typeKey;
-      const kinds = kindsOf(site!, link, typeKey, fits[0]!.ranked);
+      const kinds = kindsOf(site!, link, fits[0]!);
       const received = receiverArguments(site);
       // A closure argument fits a project interface of one method, never a project class that is no function type (the caller's language says so).
       const closureTyped = !!callFactsOf(site.file)?.closureFitsFunctionalTypes && kinds.some((k) => k.startsWith("->"));
@@ -4448,7 +4457,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
    */
   const refuse = (link: SymbolLink, sites: readonly Site[], { library, noProperty }: { library?: boolean; noProperty?: boolean } = {}): void => {
     const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
-    const fitsKinds = (o: Overload): boolean => !o.typeKey || sites.every((x) => !valueMisfit(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
+    const fitsKinds = (o: Overload): boolean => !o.typeKey || sites.every((x) => !valueMisfit(o, kindsOf(routeSite(x, link), link, o)));
     const own = overloads.get(`${link.targetFile}\u0000${link.targetSymbol}`);
     const properties = own?.filter((o) => o.property);
     const bound = own?.[0]?.labelled && link.strategy !== "value-flow" ? sites.map((x) => labelsOf(x, own, link)) : undefined;
@@ -4643,7 +4652,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const sites = sitesOfLink(link);
     if (sites.length === 0) return o.params.some((_, i) => unknown(i));
     return sites.some((site) => {
-      const kinds = site.call.argKinds && o.typeKey ? kindsOf(site, link, o.typeKey, o.ranked) : undefined;
+      const kinds = site.call.argKinds && o.typeKey ? kindsOf(site, link, o) : undefined;
       for (let i = 0; i < (site.call.argCount ?? 0); i++) if (unknown(i) && (!kinds?.[i] || ofClass(kinds[i]!))) return true;
       return false;
     });
@@ -4832,7 +4841,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const properties = !!hookFacts?.resultApplication && list!.some((o) => o.property);
     const sites = properties || hookFacts?.has.refusesArgument ? sitesOfLink(link) : [];
     // A call read without its arguments (the line-based reading) still hands some over.
-    const unread = properties && sites.length === 0 && callsOf(link.targetFile) === callsOf(link.sourceFile) ? ownCall(link) : undefined;
+    const unread = properties && sites.length === 0 && callsLanguage(link.targetFile) === callsLanguage(link.sourceFile) ? ownCall(link) : undefined;
     const uncounted = !!unread && !unread.read && !unread.handed;
     if (list && (uncounted || (sites.length > 0 && (properties || sites.some((x) => x.call.argKinds?.some(isTypeArgumentKind)))))) {
       const group = list;
@@ -5071,7 +5080,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!keys.some((k) => libraryDeclares.has(k))) continue;
     const sites = sitesOfLink(link);
     const counts = sites.map((x) => (x.call.argCountApproximate ? undefined : x.call.argCount));
-    const confirmed = (o: Overload): boolean => !!o.typeKey && sites.every((x) => confirmedBy(o, kindsOf(routeSite(x, link), link, o.typeKey!, o.ranked)));
+    const confirmed = (o: Overload): boolean => !!o.typeKey && sites.every((x) => confirmedBy(o, kindsOf(routeSite(x, link), link, o)));
     if (counts.length > 0 && counts.every((n) => n !== undefined) && climbToSupertype(link, counts as number[], confirmed)) {
       // The tie it rested on was the subclass's: the supertype's overloads choose afresh.
       delete link.overloadsFit;

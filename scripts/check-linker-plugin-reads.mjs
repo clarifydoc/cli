@@ -11,16 +11,19 @@
 //     which a linker that holds no function can read too. An optional call, `hook?.(…)`, is none: no function and a
 //     function that finds nothing give the same `undefined`.
 //  4. in — the same question as `"hook" in plugin`.
+//  5. identity — a function or a member of a plugin is compared with another (`callsOf(a) === callsOf(b)`), or is the key
+//     of a map or an entry of a set. What it stands for there is its language, so the language is compared.
 //
-// Rules 3 and 4 have no types to go by. They follow what `manifestFor` and `pluginFor` give through members, constants
-// of a block and small functions of the file that return it; and they take a member named like a function of the lists
-// in `src/types/plugin-facts.ts` for one, whatever it is read off. A parameter under another name is not seen.
+// Rules 3 to 5 have no types to go by. They follow what `manifestFor` and `pluginFor` give, and a parameter typed by the
+// functions of a plugin (`CallHooks`), through members, constants of a block and functions of the file that return it; and
+// they take a member named like a function of `MANIFEST_HOOKS`, `LOADED_HOOKS` or `CALL_HOOKS` for one, whatever it is
+// read off. A function handed on as `(t: string) => string` is not seen, nor a parameter only its context types.
 //
 // The files of the linker are `src/core/symbol-linker.ts` and what it imports as values, followed inside `src/core/` and
 // to `src/parsers/language-map.ts`. The types of a plugin are those `src/types/plugin-facts.ts` picks the facts from.
 //
-// The allow-list is scripts/linker-plugin-reads-allow.json, { "<path from the cli root>:<name>": "reason" }. An entry
-// nothing needs any more fails too, so the list only holds what is left.
+// The allow-list is scripts/linker-plugin-reads-allow.json, { "<path from the cli root>:<name>": "reason" }, from rule 3 on
+// with the rule before the name. An entry nothing needs any more fails too, so the list only holds what is left.
 //
 //   node scripts/check-linker-plugin-reads.mjs [root] [allow-list]
 import { existsSync, readFileSync } from "node:fs";
@@ -89,13 +92,13 @@ function importsOf(program, file) {
   return out;
 }
 
-/** The functions of a plugin that the lists of the table name. */
+/** The functions of a plugin that the lists of the table name, without those inside another member (`takes`, `at`), whose names say nothing. */
 const listedHooks = (program) =>
   new Set(
     program
       .descendantsOfType("variable_declarator")
-      .filter((list) => list.childForFieldName("name").text.endsWith("_HOOKS"))
-      .flatMap((list) => list.descendantsOfType("array").flatMap((names) => names.descendantsOfType("string_fragment").map((name) => name.text))),
+      .filter((list) => list.childForFieldName("name").text.endsWith("_HOOKS") && list.descendantsOfType("pair").length === 0)
+      .flatMap((list) => list.descendantsOfType("string_fragment").map((name) => name.text)),
   );
 
 const WRAPPED = new Set(["parenthesized_expression", "as_expression", "satisfies_expression"]);
@@ -107,6 +110,8 @@ const enclosing = (node, types) => {
   while (node && !types.includes(node.type)) node = node.parent;
   return node;
 };
+const EQUALITY = ["===", "!==", "==", "!="];
+const NOTHING = ["undefined", "null"];
 const isField = (parent, field, node) => parent?.childForFieldName(field)?.id === node.id;
 
 /** Whether `node` is asked if it is there. */
@@ -124,11 +129,24 @@ function isTested(node) {
       const operator = parent.childForFieldName("operator").text;
       const isLeft = isField(parent, "left", whole);
       if (["&&", "||", "??"].includes(operator)) return isLeft || isTested(parent);
-      return ["===", "!==", "==", "!="].includes(operator) && ["undefined", "null"].includes(parent.childForFieldName(isLeft ? "right" : "left").text);
+      return EQUALITY.includes(operator) && NOTHING.includes(parent.childForFieldName(isLeft ? "right" : "left").text);
     }
     default:
       return false;
   }
+}
+
+/** Whether `node` is compared with something that is there, or is looked up in a map or a set. */
+function isIdentity(node) {
+  const whole = unwrapped(node);
+  const { parent } = whole;
+  if (parent?.type === "binary_expression") {
+    const other = parent.childForFieldName(isField(parent, "left", whole) ? "right" : "left");
+    return EQUALITY.includes(parent.childForFieldName("operator").text) && !NOTHING.includes(other.text);
+  }
+  if (parent?.type !== "arguments" || parent.namedChild(0).id !== whole.id) return false;
+  const asked = parent.parent.childForFieldName("function");
+  return asked?.type === "member_expression" && ["get", "has", "set", "add", "delete"].includes(asked.childForFieldName("property").text);
 }
 
 /** Whether `node` is what a choice may give: a side of `c ? a : b`, `a && b`, `a || b` or `a ?? b`. */
@@ -138,8 +156,8 @@ function isSideOfChoice(node) {
   return parent?.type === "binary_expression" && ["&&", "||", "??"].includes(parent.childForFieldName("operator").text);
 }
 
-/** The places of a file that ask whether a plugin has a function: `{ rule, name, line }`. */
-function hookTestsOf(program, imports) {
+/** The places of a file that ask whether a plugin has a function, or which one it is: `{ rule, name, line }`. */
+function hookReadsOf(program, imports) {
   const out = new Map();
   const followed = new Set();
   const add = (rule, node, name) => out.set(node.id, { rule, name, line: node.startPosition.row + 1 });
@@ -148,6 +166,7 @@ function hookTestsOf(program, imports) {
     if (followed.has(node.id)) return;
     followed.add(node.id);
     if (name && isTested(node)) return add("presence", node, name);
+    if (name && isIdentity(node)) return add("identity", node, name);
     let whole = unwrapped(node);
     if (whole.parent?.type === "member_expression") return follow(whole.parent, whole.parent.childForFieldName("property").text);
     while (isSideOfChoice(whole)) whole = unwrapped(whole.parent);
@@ -158,11 +177,11 @@ function hookTestsOf(program, imports) {
     }
     if (parent?.type !== "variable_declarator") return;
     const kept = parent.childForFieldName("name");
-    if (kept.type === "identifier") return followUses(parent, kept.text, name);
-    for (const part of kept.namedChildren) followUses(parent, (part.childForFieldName("value") ?? part).text, (part.childForFieldName("key") ?? part).text);
+    const block = enclosing(parent, ["statement_block", "program"]);
+    if (kept.type === "identifier") return followUses(block, parent, kept.text, name);
+    for (const part of kept.namedChildren) followUses(block, parent, (part.childForFieldName("value") ?? part).text, (part.childForFieldName("key") ?? part).text);
   };
-  const followUses = (declared, constant, name) => {
-    const block = enclosing(declared, ["statement_block", "program"]);
+  const followUses = (block, declared, constant, name) => {
     for (const use of block.descendantsOfType("identifier")) if (use.text === constant && use.startIndex >= declared.endIndex) follow(use, name);
   };
   const followCalls = (declared, name) => {
@@ -173,6 +192,13 @@ function hookTestsOf(program, imports) {
   const calls = program.descendantsOfType("call_expression");
   const doors = imports.filter((i) => i.file === TABLE).flatMap((i) => i.names.filter((name) => DOORS.includes(name)));
   for (const call of calls) if (doors.includes(call.childForFieldName("function")?.text)) follow(call);
+  const types = imports.filter((i) => i.file === LISTS).flatMap((i) => i.types.filter((name) => name.endsWith("Hooks")));
+  const isTyped = (node) => node?.descendantsOfType("type_identifier").some((name) => types.includes(name.text));
+  for (const alias of program.descendantsOfType("type_alias_declaration")) if (isTyped(alias.childForFieldName("value"))) types.push(alias.childForFieldName("name").text);
+  for (const parameter of program.descendantsOfType(["required_parameter", "optional_parameter"])) {
+    const name = parameter.childForFieldName("pattern");
+    if (name?.type === "identifier" && isTyped(parameter.childForFieldName("type"))) followUses(parameter.parent.parent, parameter, name.text, name.text);
+  }
   for (const member of program.descendantsOfType("member_expression")) {
     const name = member.childForFieldName("property").text;
     if (hooks.has(name) && !/\.has(?:Loaded)?$/.test(member.childForFieldName("object").text)) follow(member, name);
@@ -194,17 +220,18 @@ if (hooks.size === 0) throw new Error(`${LISTS} lists no function of a plugin`);
 const problems = [];
 const seen = new Set([START]);
 const needed = new Set();
+const FLAGS = "whether a language has it is a flag of its record: `factsFor(l)?.has`, `loadedFactsFor(l)?.hasLoaded`, `….calls.has`";
 const need = (rule, file, line, name, advice) => {
-  const key = `${file}:${name}`;
+  const key = `${file}:${["import", "type"].includes(rule) ? "" : `${rule} `}${name}`;
   needed.add(key);
   if (!allow.allows(key)) problems.push(`${file}:${line}  ${rule}  \`${name}\`\n    ${advice}; allow key: ${JSON.stringify(key)}`);
 };
 for (const file of seen) {
-  const { imports, hookTests } = withTree(sourceOf(file), (program) => {
+  const { imports, hookReads } = withTree(sourceOf(file), (program) => {
     const taken = importsOf(program, file);
-    return { imports: taken, hookTests: hookTestsOf(program, taken) };
+    return { imports: taken, hookReads: hookReadsOf(program, taken) };
   });
-  for (const { rule, name, line } of hookTests) need(rule, file, line, name, `whether a language has it is a flag of its record: \`factsFor(l)?.has\`, \`loadedFactsFor(l)?.hasLoaded\`, \`.calls.has\``);
+  for (const { rule, name, line } of hookReads) need(rule, file, line, name, rule === "identity" ? "compare the languages: a function is the same one only where the language is" : FLAGS);
   for (const { file: target, names, types, line } of imports) {
     if (names.length > 0 && isLinkerFile(target) && existsSync(join(root, target))) seen.add(target);
     if (target === REGISTRY) for (const name of names) need("import", file, line, name, `data and the plugins themselves come from ${TABLE}`);

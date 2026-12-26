@@ -11,8 +11,7 @@
   "src/core/test-file-detector.ts:testSubjectAffixesFor": "asked for a test's subject, never by the linker",
   "src/parsers/language-map.ts:SHEBANG_INTERPRETERS": "asked at discovery for a script without an extension, never by the linker",
   "src/core/typed-receivers.ts:manifestFor": "predeclaredCalls, asked by restoreTypedReceiverCalls for one file before the linker runs",
-  "src/core/route-liveness.ts:keepUncalledRoutes": "asked by dropUncalledRegistrarRoutes, which runs after the linker",
-  "src/core/symbol-linker.ts:typeKey": "the linker's own Overload.typeKey, set where the flag overloadTypeKey is",
-  "src/core/overload-args.ts:libraryAncestors": "the linker's own TypeHierarchy.libraryAncestors, set where the flag of that name is",
-  "src/core/value-flow.ts:isFunctionType": "the linker's own ValueFlowHost.isFunctionType, no function of a plugin"
+  "src/core/route-liveness.ts:presence keepUncalledRoutes": "asked by dropUncalledRegistrarRoutes, which runs after the linker",
+  "src/core/overload-args.ts:presence libraryAncestors": "the linker's own TypeHierarchy.libraryAncestors, set where the flag of that name is",
+  "src/core/value-flow.ts:presence isFunctionType": "the linker's own ValueFlowHost.isFunctionType, no function of a plugin"
 }

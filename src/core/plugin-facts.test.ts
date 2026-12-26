@@ -77,6 +77,20 @@ describe("the plugin facts of the linker", () => {
     expect([manifestFor("swift")!.tupleElementsOf, loadedFactsFor("swift")!.hasLoaded.tupleElementsOf]).toEqual([undefined, true]);
   });
 
+  it("tell two languages apart wherever their functions are two: the linker compares and keys by language", () => {
+    const calling = REGISTERED_LANGUAGES.filter((language) => loadedFactsFor(language)!.calls);
+    expect(calling.length).toBeGreaterThan(20);
+    const reads: Array<(language: Language) => unknown> = [
+      (language) => pluginFor(language)!.calls,
+      (language) => pluginFor(language)!.calls!.overloadTypeKey,
+      (language) => loadedFactsFor(language)!.calls!.resultApplication?.members,
+    ];
+    for (const read of reads) {
+      const stated = calling.map(read).filter((value) => value !== undefined);
+      expect(new Set(stated).size, String(read)).toBe(stated.length);
+    }
+  });
+
   it("survive JSON: no fact is a function, and each comes back as it was", () => {
     const table = JSON.parse(JSON.stringify(pluginFactsTable(REGISTERED_LANGUAGES))) as Record<"manifests" | "loaded", Record<string, Record<string, unknown>>>;
     const calls = (language: string) => table.loaded[language]!.calls as Record<string, unknown> | undefined;
