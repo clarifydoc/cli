@@ -287,7 +287,7 @@ describe("symbol linker properties", () => {
   });
 
   it("nor on the order the per-file loop takes them in: the same links, in the same order", () => {
-    const run = (analyses: FileAnalysis[], subProjects: SubProject[], loopOrder?: number[]) => linkProject({ analyses: structuredClone(analyses), subProjects, loopOrder }).links;
+    const run = (analyses: FileAnalysis[], subProjects: SubProject[], loopOrder?: number[]) => linkProject({ analyses: structuredClone(analyses), subProjects, testDirectories: [], loopOrder }).links;
     fc.assert(
       fc.property(projects, fc.nat(), ({ analyses, subProjects }, seed) => {
         expect(run(analyses, subProjects, shuffle(analyses.map((_, i) => i), seed))).toEqual(run(analyses, subProjects));

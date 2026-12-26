@@ -95,10 +95,10 @@ export function getProjectTestDirectories(): readonly string[] {
   return projectTestDirectories;
 }
 
-/** Runs `pass` with `dirs` as the declared folders and puts back those of before; without `dirs` they stay as they are. */
-export function withProjectTestDirectories<T>(dirs: readonly string[] | undefined, pass: () => T): T {
+/** Runs `pass` with `dirs` as the declared folders and puts back those of before. */
+export function withProjectTestDirectories<T>(dirs: readonly string[], pass: () => T): T {
   const before = projectTestDirectories;
-  projectTestDirectories = dirs ?? before;
+  projectTestDirectories = dirs;
   try {
     return pass();
   } finally {

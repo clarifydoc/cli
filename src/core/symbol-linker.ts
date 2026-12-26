@@ -58,7 +58,7 @@ import { nearerTypeOf } from "../extractors/shared/call-graph.js";
 import { libraryReceiverType, receiverTypeCandidates, receiverTypeName, ownerTypePath } from "../extractors/shared/type-parser.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { ELEMENT_HOP } from "../extractors/shared/collection-element.js";
-import { inFixtureFolder, isTestFile, isTestSupport, withProjectTestDirectories } from "./test-file-detector.js";
+import { getProjectTestDirectories, inFixtureFolder, isTestFile, isTestSupport, withProjectTestDirectories } from "./test-file-detector.js";
 import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, FunctionTypeQuestion, HeldTarget, InvokeVerdict, SeedFact, ValueFlowHost } from "./value-flow.js";
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
@@ -1179,9 +1179,9 @@ export function linkProject(input: LinkerInput, answers?: LinkerAnswers): Linker
   return withProjectTestDirectories(input.testDirectories, () => linkFiles(input, answers));
 }
 
-/** The links of one `linkProject` run, its patches written into `input`. */
+/** The links of one `linkProject` run with the test folders now declared, its patches written into `input`. */
 export function buildSymbolLinks(input: readonly FileAnalysis[], subProjects: readonly SubProject[] = []): SymbolLink[] {
-  const { links, patches } = linkProject({ analyses: input, subProjects });
+  const { links, patches } = linkProject({ analyses: input, subProjects, testDirectories: getProjectTestDirectories() });
   applyPatches(input, patches);
   return links;
 }

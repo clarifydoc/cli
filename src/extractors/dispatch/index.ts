@@ -1,7 +1,7 @@
 import { relationForStrategy, type FileAnalysis, type SymbolLink } from "../../types/analysis.js";
 import { newDispatchRun, type DispatchResolver } from "./base.js";
 import { allPluginMetas } from "../registry.js";
-import { isTestFile } from "../../core/test-file-detector.js";
+import { getProjectTestDirectories, isTestFile } from "../../core/test-file-detector.js";
 import { linkProject } from "../../core/symbol-linker.js";
 import { applyPatches } from "../../core/analysis-patches.js";
 import type { MemberLookup } from "../../core/member-lookup.js";
@@ -31,7 +31,7 @@ export function resolveProjectDispatch(analyses: FileAnalysis[], members?: Membe
 
   const run = newDispatchRun(members ?? (() => {
     const sink: { lookup?: MemberLookup } = {};
-    applyPatches(analyses, linkProject({ analyses }, sink).patches);
+    applyPatches(analyses, linkProject({ analyses, testDirectories: getProjectTestDirectories() }, sink).patches);
     return sink.lookup!;
   }));
   const out: SymbolLink[] = [];
