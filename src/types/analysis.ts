@@ -5727,16 +5727,26 @@ export type SymbolLinkRelation =
   /** A decorator, annotation or attribute applied to a class, method or function, from the decorated one to the definition it names. */
   | "decorates";
 
-/** A function a caller must hand to `owner` before what `owner` calls through its parameter is that function (`SymbolLink.handed`). */
+/**
+ * A function a caller must hand to `owner` before what `owner` calls through its parameter is that function: one row of the
+ * table the symbol linker gives beside its links (`LinkerOutput.needs`), which `SymbolLink.handed` numbers.
+ */
 export interface HandedNeed {
+  /** Its place in the table. */
   id: number;
+  /**
+   * Its number among the needs of its own solve: the data-flow reach tells two needs apart by it, so it takes one for the
+   * other where two solves gave them the same number.
+   */
+  inSolve: number;
   /** The function whose parameter it arrives in: the calling one, or a function around it. */
   owner: { file: string; symbol: string; line: number };
   /**
    * What the calls of `owner` hand it, by place (`handedSite`): the function itself, something else, or a parameter of the
-   * caller, which then has a need of its own. A call that is not listed says nothing.
+   * caller, which then has a need of its own, named by its number (a function that hands its parameter on to itself names
+   * its own). A call that is not listed says nothing.
    */
-  sites: Map<string, "hands" | "other" | HandedNeed>;
+  sites: Record<string, "hands" | "other" | number>;
   /** No call of `owner` is known to hand it, and one of them hands something nobody can say: that `owner` runs it is a guess. */
   unknown?: true;
 }
@@ -5844,10 +5854,10 @@ export interface SymbolLink {
   typeArgs?: Array<string | null>;
   /**
    * With `strategy: "value-flow"`: the source calls the target through a parameter, so it runs it only for the callers
-   * that hand it over. Read by the walks from an effect back to its callers (`core/handed-calls.ts`). In-memory only:
-   * dropped once the reach ran.
+   * that hand it over: the number of the `HandedNeed` that says which do. Read by the walks from an effect back to its
+   * callers (`core/handed-calls.ts`). In-memory only: dropped once the reach ran.
    */
-  handed?: HandedNeed;
+  handed?: number;
   /**
    * The other calls this link stands for: rows of the same caller, callee and call name folded into it. The caller may be
    * several declarations of one name, so a walk that tells them apart (`core/declaration-nodes.ts`) reads which of them

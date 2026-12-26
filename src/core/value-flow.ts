@@ -53,7 +53,7 @@
  * finds one: the receiver typed by `receiverDeclaredType`, the class by `locateClass` from the caller's file, then
  * its bases (`parentClassOf`, three hops).
  */
-import { BLOCK_ARG, type ClassInfo, type DeclarationSpan, type FileAnalysis, type FunctionInfo, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
+import { BLOCK_ARG, type ClassInfo, type DeclarationSpan, type FileAnalysis, type FunctionInfo, type HandedNeed, type PropertyInfo, type SymbolLink, type ValueCell, type ValueFlowFact } from "../types/analysis.js";
 import { overloadsFitting, type FitDef } from "./overload-fit.js";
 import { resolveImportSource } from "./import-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -390,22 +390,23 @@ interface ArgUse { index: number; cell: number; name?: string; elements?: boolea
  * Solve the value flow and return one `value-flow` link per (invoke site, target). A later call of a callee already
  * called in the same function (no row of its own) is bound in a second solve only when the first met one: a cell that
  * outgrows `MAX_TARGETS` with those extra arguments is poisoned and loses every target, so what the plain solve found stays.
+ * `needs` takes what `SymbolLink.handed` numbers, of every solve.
  */
-export function solveValueFlow(host: ValueFlowHost): SymbolLink[] {
+export function solveValueFlow(host: ValueFlowHost, needs: HandedNeed[] = []): SymbolLink[] {
   const twins = host.twins ?? new LineTwins(host.analyses);
-  const { links, again } = solve(host, twins, false);
+  const { links, again } = solve(host, twins, needs, false);
   if (!again) return links;
   const seen = new Map(links.map((l) => [linkKey(l), l]));
   // Who hands a function over is read where every call of a holder is bound: the second solve says it of its links.
   const told = new Set<SymbolLink>();
-  const more = solve(host, twins, true).links.filter((l) => {
+  const more = solve(host, twins, needs, true).links.filter((l) => {
     const known = seen.get(linkKey(l));
     if (known) { known.handed = l.handed; told.add(known); }
     return !known;
   });
   // A link only the plain solve made keeps what that one says, which it left out: the same solve again, asked for it.
   if (told.size < links.length) {
-    solve({ ...host, note: undefined }, twins, false, true).links.forEach((l, i) => { if (l.handed && !told.has(links[i]!)) links[i]!.handed = l.handed; });
+    solve({ ...host, note: undefined }, twins, needs, false, true).links.forEach((l, i) => { if (l.handed !== undefined && !told.has(links[i]!)) links[i]!.handed = l.handed; });
   }
   return more.length > 0 ? [...links, ...more] : links;
 }
@@ -419,9 +420,10 @@ function linkKey(l: SymbolLink): string {
  * `again` (the plain solve only): a second solve with the repeated calls' arguments could add a link. The links then say
  * nothing of who hands their function over (`SymbolLink.handed`, costly to read), as the second solve does, unless `sayHanded`.
  */
-function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean, sayHanded = false): { links: SymbolLink[]; again: boolean } {
+function solve(host: ValueFlowHost, twins: LineTwins, needs: HandedNeed[], withRepeated: boolean, sayHanded = false): { links: SymbolLink[]; again: boolean } {
   const { analyses } = host;
   if (!hasValueFlowFacts(analyses)) return { links: [], again: false };
+  const firstNeed = needs.length;
 
   const ask: CallableQuestions = { isFunctionType: host.isFunctionType ?? NOTHING_CALLABLE.isFunctionType, callableOwner: host.callableOwner ?? NOTHING_CALLABLE.callableOwner, callableFieldNames: host.callableFieldNames };
   const scopes: Scope[] = [];
@@ -1422,7 +1424,6 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean, say
       }
     }
   };
-  let needsMade = 0;
   /**
    * What the callers must hand over for each link, read off the graph as it stands: it says of every call bound by then, so it
    * is asked again when an interface's callers have been. A cell overflowing since keeps the answer it had.
@@ -1444,11 +1445,11 @@ function solve(host: ValueFlowHost, twins: LineTwins, withRepeated: boolean, say
       symbolOf: (owner) => { const s = scopeOfOwner.get(owner)!; return { file: s.file, symbol: s.symbol, line: s.fn?.line ?? 0 }; },
       unread: (site) => unreadSites.has(site),
       everyCall: (owner, sites) => [...((callsOf ??= callsByCallee()).get(owner) ?? [])].every((site) => sites.has(site)),
-    }, () => needsMade++);
+    }, needs, firstNeed);
     out.forEach((link, i) => {
       const { cell, target, holder } = cameFrom[i]!;
       const handed = handedTo(cell, target, holder);
-      if (handed) link.handed = handed;
+      if (handed) link.handed = handed.id;
     });
   };
   emit();

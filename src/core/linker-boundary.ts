@@ -1,4 +1,4 @@
-import type { FileAnalysis, SubProject, SymbolLink } from "../types/analysis.js";
+import type { FileAnalysis, HandedNeed, SubProject, SymbolLink } from "../types/analysis.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 import type { LibraryTypeNames } from "./library-type-names.js";
 import type { MemberLookup } from "./member-lookup.js";
@@ -23,6 +23,8 @@ export interface LinkerInput {
 /** What one run of the symbol linker gives back, all of it data. */
 export interface LinkerOutput {
   links: SymbolLink[];
+  /** Who hands over the functions called through a parameter: what `SymbolLink.handed` numbers. */
+  needs: HandedNeed[];
   /** What the linker found out about records of its input; the caller writes them there (`applyPatches`) for the passes after it. */
   patches: AnalysisPatch[];
   /** Each attribute assignment no method serves, with the class its receiver is typed as (`recordAttributeWrite`), where `wants` names them. */

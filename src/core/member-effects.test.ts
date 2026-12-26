@@ -1531,10 +1531,14 @@ describe("member effects, transitive throws", () => {
   it("what one of several functions a parameter may be throws reaches the caller that names it, never the others (real-repo FP)", () => {
     const link = (source: string, sourceLine: number, target: string, targetLine: number): SymbolLink =>
       ({ sourceFile: "garage.ts", sourceSymbol: source, sourceLine, callName: target, targetFile: "garage.ts", targetSymbol: target, targetLine, confidence: "INFERRED", relation: "calls" });
-    const need = (says?: "hands" | "other"): HandedNeed => ({ id: 0, owner: { file: "garage.ts", symbol: "run", line: 30 }, sites: new Map(says ? [[handedSite("garage.ts", 1, "run"), says]] : []) });
-    const held = (target: string, targetLine: number, says?: "hands" | "other"): SymbolLink => ({ ...link("run", 30, target, targetLine), callName: "task", strategy: "value-flow", handed: need(says) });
+    const needs: HandedNeed[] = [];
+    const held = (target: string, targetLine: number, says?: "hands" | "other"): SymbolLink => {
+      const id = needs.push({ id: needs.length, inSolve: needs.length, owner: { file: "garage.ts", symbol: "run", line: 30 }, sites: says ? { [handedSite("garage.ts", 1, "run")]: says } : {} }) - 1;
+      return { ...link("run", 30, target, targetLine), callName: "task", strategy: "value-flow", handed: id };
+    };
+    /** Each case has a table of its own, so its first need is number 0. */
     const via = (...links: SymbolLink[]): string[] =>
-      addTransitiveThrows([{ type: "CarStolen", function: "check", file: "garage.ts", line: 50 }], [link("open", 1, "run", 30), ...links]).filter((t) => t.transitive).map((t) => `${t.function}:${t.line}`);
+      addTransitiveThrows([{ type: "CarStolen", function: "check", file: "garage.ts", line: 50 }], [link("open", 1, "run", 30), ...links], undefined, undefined, needs.splice(0)).filter((t) => t.transitive).map((t) => `${t.function}:${t.line}`);
     expect(via(held("check", 50))).toEqual(["open:1", "run:30"]);
     expect(via(held("check", 50), held("wash", 60))).toEqual(["run:30"]);
     expect(via(held("check", 50, "hands"), held("wash", 60))).toEqual(["open:1", "run:30"]);

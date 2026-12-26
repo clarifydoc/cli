@@ -1,27 +1,12 @@
 /**
  * The linker reads its input as data: a copy of it through JSON, which splits every object two places share, gives the
- * same answers in the same order, and so does a per-file loop that takes the files in another order.
+ * same answers in the same order, and so does a per-file loop that takes the files in another order. What it gives is data
+ * too.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { analyzeEach } from "./scan-testkit.js";
 import { linkProject } from "./symbol-linker.js";
 import type { FileAnalysis, Language, SubProject } from "../types/analysis.js";
-
-/** `value` as text: Maps and Sets by their entries, an object met again as the number of its first place, so what is shared or runs in a circle shows. */
-function graphText(value: unknown): string {
-  const places = new Map<object, number>();
-  const write = (v: unknown): string => {
-    if (typeof v !== "object" || v === null) return JSON.stringify(v) ?? String(v);
-    const seen = places.get(v);
-    if (seen !== undefined) return `#${seen}`;
-    places.set(v, places.size);
-    if (Array.isArray(v)) return `[${v.map(write).join()}]`;
-    if (v instanceof Map) return `Map{${[...v].map(([k, x]) => `${write(k)}:${write(x)}`).join()}}`;
-    if (v instanceof Set) return `Set{${[...v].map(write).join()}}`;
-    return `{${Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => `${k}:${write(x)}`).join()}}`;
-  };
-  return write(value);
-}
 
 const LANGUAGES: Record<string, Language> = { ts: "typescript", js: "javascript", rb: "ruby", go: "go", cs: "csharp", h: "cpp", cpp: "cpp", rs: "rust" };
 
@@ -136,7 +121,7 @@ function frozen<T>(value: T): T {
   return value;
 }
 
-describe("the linker's input is data", () => {
+describe("the linker's input and output are data", () => {
   let analyses: FileAnalysis[];
   let expected: ReturnType<typeof run>;
   beforeAll(async () => {
@@ -145,10 +130,10 @@ describe("the linker's input is data", () => {
     expected = run(structuredClone(analyses));
   }, 60_000);
 
-  it("holds every shape the two tests below are about", () => {
+  it("holds every shape the tests below are about", () => {
     expect(sharedIn(analyses)).toBeGreaterThan(0);
     expect(sharedIn(isolated(analyses))).toBe(0);
-    expect(expected.links.filter((l) => l.handed).length).toBeGreaterThan(3);
+    expect(expected.links.filter((l) => l.handed !== undefined).length).toBeGreaterThan(3);
     expect(expected.attributeWrites!.map((w) => w.member)).toEqual(["name", "status"]);
     expect(expected.links.some((l) => l.targetFile === "garage/club/v2/club.go" && l.callName === "c.Sell")).toBe(true);
     expect(expected.libraryTypes).toEqual([{ file: "web/roster.ts", names: [["Squad", "declared"]] }]);
@@ -159,17 +144,21 @@ describe("the linker's input is data", () => {
     expect(new Set(expected.links.map((l) => l.sourceFile.split("/")[0]))).toEqual(new Set(["web", "api", "jobs", "garage", "engine", "lawn", "shop"]));
   });
 
+  it("gives nothing a copy through JSON would lose", () => {
+    expect(JSON.parse(JSON.stringify(expected))).toEqual(expected);
+  });
+
   it("is read and never written", () => {
-    expect(graphText(run(frozen(structuredClone(analyses))))).toBe(graphText(expected));
+    expect(JSON.stringify(run(frozen(structuredClone(analyses))))).toBe(JSON.stringify(expected));
   });
 
   it("gives the same answers from a copy that shares nothing", () => {
-    expect(graphText(run(isolated(analyses)))).toBe(graphText(expected));
+    expect(JSON.stringify(run(isolated(analyses)))).toBe(JSON.stringify(expected));
   });
 
   it("gives the same answers in the same order whatever order the per-file loop takes the files in", () => {
     const positions = analyses.map((_, i) => i);
     const orders = [[...positions].reverse(), [...positions.slice(5), ...positions.slice(0, 5)], [...positions].sort((a, b) => ((a * 7) % 17) - ((b * 7) % 17))];
-    for (const order of orders) expect(graphText(run(isolated(analyses), order))).toBe(graphText(expected));
+    for (const order of orders) expect(JSON.stringify(run(isolated(analyses), order))).toBe(JSON.stringify(expected));
   });
 });

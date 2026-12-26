@@ -1,4 +1,4 @@
-import type { ClassInfo, FieldReadRow, FieldWriteRow, FileAnalysis, FunctionInfo, SymbolLink, ThrownTypeRow } from "../types/analysis.js";
+import type { ClassInfo, FieldReadRow, FieldWriteRow, FileAnalysis, FunctionInfo, HandedNeed, SymbolLink, ThrownTypeRow } from "../types/analysis.js";
 import { receiverTypeName } from "../extractors/shared/type-parser.js";
 import { manifestFor } from "../extractors/registry.js";
 import { importResolveContext } from "./import-index.js";
@@ -427,6 +427,7 @@ export function addTransitiveThrows(
   links: readonly SymbolLink[],
   declares: (file: string, symbol: string) => boolean = () => true,
   nodes: DeclarationNodes = ONE_EACH,
+  needs: readonly HandedNeed[] = [],
 ): ThrownTypeRow[] {
   const byFn = new Map<string, ThrownTypeRow[]>();
   for (const t of thrown) {
@@ -461,9 +462,9 @@ export function addTransitiveThrows(
     throwing.push(l);
     const callees = edges.get(from) ?? (edges.set(from, new Map()), edges.get(from)!);
     if (!callees.has(to)) callees.set(to, l.sourceLine);
-    if (l.handed && heldTargets.get(heldCall(l))! > 1) several.add(edgeKey(from, to));
+    if (l.handed !== undefined && heldTargets.get(heldCall(l))! > 1) several.add(edgeKey(from, to));
   }
-  const handed = handedCalls(throwing, nodes);
+  const handed = handedCalls(throwing, needs, nodes);
   /** Whether what `callee` throws reaches `caller` through `middle`, which calls it. */
   const reaches = (caller: string, middle: string, callee: string): boolean => {
     const need = handed.needOf(middle, callee);

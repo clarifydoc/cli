@@ -121,18 +121,24 @@ describe("what the project declares", () => {
 });
 
 describe("a function handed to a helper, where the links come from more than one solve", () => {
-  it("stays with the caller that hands it over", async () => {
-    // `boot` hands `run` more functions than a parameter is followed for: only the solve without its later calls names one.
-    // `both` hands `save` two, which only the solve with the later calls sees.
-    const names = Array.from({ length: 34 }, (_, i) => `train${i}`);
-    const scan = await scanFiles({
-      "package.json": `{ "name": "league", "dependencies": { "pg": "8.0.0" } }`,
-      "src/store.js": `import { Pool } from "pg";
+  // `boot` hands a helper more functions than a parameter is followed for: only the solve without its later calls names one.
+  const names = Array.from({ length: 34 }, (_, i) => `train${i}`);
+  const project = (files: Record<string, string>, trains = "trainings"): ReturnType<typeof scanFiles> => scanFiles({
+    "package.json": `{ "name": "league", "dependencies": { "pg": "8.0.0" } }`,
+    "src/store.js": `import { Pool } from "pg";
 const pool = new Pool();
 ${["Club", "Player", "Bay", "Referee"].map((n) => `export async function write${n}() { await pool.query("INSERT INTO ${n.toLowerCase()}s (name) VALUES ($1)", ["a"]); }`).join("\n")}
-export async function train0() { await pool.query("INSERT INTO trainings (name) VALUES ($1)", ["a"]); }
+export async function train0() { await pool.query("INSERT INTO ${trains} (name) VALUES ($1)", ["a"]); }
 ${names.slice(1).map((n) => `export function ${n}() { return "${n}"; }`).join("\n")}
 `,
+    ...files,
+  });
+  const effectsIn = (scan: Awaited<ReturnType<typeof scanFiles>>) => (symbol: string): string[] =>
+    (scan.summary.symbolReach ?? []).filter((r) => r.symbol === symbol).flatMap((r) => r.effects.map((e) => `${e.resource} ${e.confidence}`)).sort();
+
+  it("stays with the caller that hands it over", async () => {
+    // `both` hands `save` two, which only the solve with the later calls sees.
+    const scan = await project({
       "src/helper.js": `export function run(step) { step(); }
 export function save(job) { job(); }
 `,
@@ -150,11 +156,60 @@ export function playerSave() { save(writePlayer); }
 `,
     });
     try {
-      const effects = (symbol: string): string[] => (scan.summary.symbolReach ?? []).filter((r) => r.symbol === symbol).flatMap((r) => r.effects.map((e) => `${e.resource} ${e.confidence}`)).sort();
+      const effects = effectsIn(scan);
       expect(effects("run").map((e) => e.split(" ")[0])).toEqual(["bays", "trainings"]);
       expect(effects("evening")).toEqual(["bays INFERRED"]);
       expect(effects("both")).toEqual(["clubs INFERRED", "referees INFERRED"]);
       expect(effects("playerSave")).toEqual(["players INFERRED"]);
+    } finally {
+      await scan.done();
+    }
+  }, 60_000);
+
+  it("stays with its caller where the first need of the table is the last solve's", async () => {
+    // Nothing but `run` takes a function, and the solve with its later calls follows none of them: it states no need.
+    const scan = await project({
+      "src/helper.js": "export function run(step) { step(); }\n",
+      "src/match.js": `import { writeBay, ${names.join(", ")} } from "./store";
+import { run } from "./helper";
+export function boot() {
+${names.map((n) => `  run(${n});`).join("\n")}
+}
+export function evening() { run(writeBay); }
+`,
+    });
+    try {
+      const effects = effectsIn(scan);
+      expect(effects("run").map((e) => e.split(" ")[0])).toEqual(["bays", "trainings"]);
+      expect(effects("evening")).toEqual(["bays INFERRED"]);
+    } finally {
+      await scan.done();
+    }
+  }, 60_000);
+
+  it("is told from another need by its number in its own solve", async () => {
+    // What `job` runs is told by the solve with the later calls, what `step` runs by the plain one, and `train0` and `writeClub`
+    // both write clubs. Each is the first need of its solve, so the walk back from clubs takes the one for the other and
+    // leaves out that `evening` writes them too.
+    const scan = await project({
+      "src/helper.js": "export function both(step, job) { step(); job(); }\n",
+      "src/jobs.js": `import { writeClub, train0 } from "./store";
+export const jobs = { write: writeClub, train: train0 };
+`,
+      "src/match.js": `import { ${names.join(", ")} } from "./store";
+import { both } from "./helper";
+import { jobs } from "./jobs";
+export function boot() {
+${names.map((n) => `  both(${n}, jobs.write);`).join("\n")}
+}
+export function rest() { return 1; }
+export function evening() { both(rest, jobs.write); }
+export function noon() { both(jobs.train, rest); }
+`,
+    }, "clubs");
+    try {
+      const effects = effectsIn(scan);
+      expect(["both", "boot", "evening", "noon"].map((s) => `${s}: ${effects(s).join(", ")}`)).toEqual(["both: clubs INFERRED", "boot: clubs INFERRED", "evening: ", "noon: clubs INFERRED"]);
     } finally {
       await scan.done();
     }

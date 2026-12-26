@@ -180,6 +180,8 @@ export interface SymbolReachInput {
   symbolLinks: readonly SymbolLink[];
   /** The declarations of the names a file declares several times: the walk passes through one node for each of them. */
   declarations?: DeclarationNodes;
+  /** What `SymbolLink.handed` numbers (`LinkerOutput.needs`). */
+  needs?: readonly HandedNeed[];
   /** DB + queue effects, direct-attributed (from attributeDataAccessToSymbols). */
   symbolDataAccess: SymbolDataAccess[];
   /** Outbound api-call effects, direct-attributed (from attributeApiCallsToSymbols). */
@@ -302,7 +304,7 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
   const gate = usageGate(links);
   // A function called through a parameter is run for the callers that hand it over (`SymbolLink.handed`): past such a call
   // the walk carries what is still to be handed, and each caller of the function that takes it answers.
-  const held = handedCalls(links, declarations);
+  const held = handedCalls(links, input.needs ?? [], declarations);
   // (kind, resource) → reached node → the node it was reached from.
   const parents = new Map<string, Map<string, string | null>>();
   // (kind, resource) → reached symbol → the node it was first reached as.
@@ -360,7 +362,7 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
     }
     if (own) left.add(own);
     if (left.size > MAX_NEEDS) return { needs: [], unknown: true };
-    return { needs: [...left].sort((a, b) => a.id - b.id), unknown };
+    return { needs: [...left].sort((a, b) => a.inSolve - b.inSolve), unknown };
   };
   const dbAccessByLine = input.dbAccessByLine;
 
@@ -439,7 +441,7 @@ export function computeSymbolReachWithWitness(input: SymbolReachInput): { reach:
     firstNodes.set(`${kind} ${resource}`, first);
     type Hop = { key: string; dist: number; oFile: string; oSym: string; guessed: boolean; state: string; needs?: readonly HandedNeed[]; bound?: true };
     const nodeOf = (key: string, state: string, needs: readonly HandedNeed[] = []): string =>
-      needs.length === 0 ? stateNode(key, state) : stateNode(key, `${state}\u0002${needs.map((n) => n.id).join()}`);
+      needs.length === 0 ? stateNode(key, state) : stateNode(key, `${state}\u0002${needs.map((n) => n.inSolve).join()}`);
     const reached: Hop[] = [];
     const reachedAt = new Map<string, number>();
     // Every node the walk took up, each of a symbol's states: the guessing tier resumes from all of them.

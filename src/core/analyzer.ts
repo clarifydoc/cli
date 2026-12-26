@@ -1463,7 +1463,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const linkerAnswers: LinkerAnswers = {};
-  const { links: linkedRows, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = linkProject({ analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames }, linkerAnswers);
+  const { links: linkedRows, needs: handedNeeds, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = linkProject({ analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames }, linkerAnswers);
   applyPatches(allAnalyses, patches);
   let symbolLinks = dedupSymbolLinks(linkedRows);
   if (projectPassResult.pendingLinks.length > 0) {
@@ -2043,7 +2043,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
       for (const fn of a.functions) effectFunctions.add(`${a.filePath}\0${fn.name}`);
       for (const cls of a.classes) for (const m of cls.methods) effectFunctions.add(`${a.filePath}\0${cls.name}.${m.name}`);
     }
-    memberEffects.thrownTypes = addTransitiveThrows(memberEffects.thrownTypes, symbolLinks, (file, symbol) => effectFunctions.has(`${file}\0${symbol}`), declarations);
+    memberEffects.thrownTypes = addTransitiveThrows(memberEffects.thrownTypes, symbolLinks, (file, symbol) => effectFunctions.has(`${file}\0${symbol}`), declarations, handedNeeds);
   }
 
   // Non-code files the code opens by a literal path.
@@ -2553,6 +2553,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
       symbolLinks: reachLinks,
       symbolDataAccess,
       declarations,
+      needs: handedNeeds,
       routeLinks: routeOwnLinks(allRoutes, reachLinks),
       apiCallAccess: attributeApiCallsToSymbols(allAnalyses, allApiCalls),
       dbAccessByLine,

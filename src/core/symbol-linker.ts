@@ -17,6 +17,7 @@ import {
   type DiBinding,
   type FileAnalysis,
   type FunctionInfo,
+  type HandedNeed,
   type HeldCallSite,
   type MacroInfo,
   type Language,
@@ -913,7 +914,8 @@ function linkFiles(
 
   // Function values followed through locals, parameters, fields, lists and returns to the call that runs them, and through
   // an interface's method to the ones it fans out to.
-  links.push(...valueFlowLinks(links, [fanout, overrides], ctx));
+  const needs: HandedNeed[] = [];
+  links.push(...valueFlowLinks(links, [fanout, overrides], needs, ctx));
   abstractDispatchLinks(links, ctx);
   // One by one: a spread of a wide project's fan-out (400 classes on an interface of 300 methods) overflows the stack.
   for (const l of overrides) links.push(l);
@@ -1169,7 +1171,7 @@ function linkFiles(
   for (const { link, callKey } of repeats) foldInto(deduped[settledRow.get(callKey)!]!, link);
   stateCallColumns(deduped, callsOfRow);
   annotateTypeArguments(deduped, ctx);
-  return { links: deduped, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}), ...(libraryTypes ? { libraryTypes } : {}) };
+  return { links: deduped, needs, patches, ...(ctx.attributeWrites ? { attributeWrites: ctx.attributeWrites } : {}), ...(libraryTypes ? { libraryTypes } : {}) };
 }
 
 /** One run of the linker (`linkFiles`): data in, data out, and the one live answer in `answers`. */
@@ -11558,7 +11560,7 @@ function heldCallLinks(links: readonly SymbolLink[], ctx: LinkContext) {
  * The value-flow pass: the solver in value-flow.ts, fed the facts plugins state, with the linker's own name
  * resolution (no guessing), type lookup and import resolution behind it.
  */
-function valueFlowLinks(links: readonly SymbolLink[], fanout: ReadonlyArray<readonly SymbolLink[]>, ctx: LinkContext): SymbolLink[] {
+function valueFlowLinks(links: readonly SymbolLink[], fanout: ReadonlyArray<readonly SymbolLink[]>, needs: HandedNeed[], ctx: LinkContext): SymbolLink[] {
   if (!ctx.invokeSites) return [];
   const analysisAt = ctx.analysisAt;
   const NAME = /^[\w$]+$/;
@@ -11683,7 +11685,7 @@ function valueFlowLinks(links: readonly SymbolLink[], fanout: ReadonlyArray<read
     },
     ...callableQuestions(ctx),
     isTest: (file) => testFileAt(ctx, file),
-  });
+  }, needs);
 }
 
 interface Declared { file: string; symbol: string; line: number }
