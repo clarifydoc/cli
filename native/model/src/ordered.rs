@@ -2,21 +2,21 @@
 
 use crate::js;
 use lookup::LookupMap;
-use std::hash::Hash;
+use std::hash::{BuildHasher, Hash, RandomState};
 
 /// Rows in the order their keys were first set, and where each key is.
-pub struct Ordered<K, V> {
+pub struct Ordered<K, V, S = RandomState> {
     rows: Vec<(K, V)>,
-    at: LookupMap<K, u32>,
+    at: LookupMap<K, u32, S>,
 }
 
-impl<K, V> Default for Ordered<K, V> {
+impl<K, V, S: Default> Default for Ordered<K, V, S> {
     fn default() -> Self {
-        Ordered { rows: Vec::new(), at: LookupMap::new() }
+        Ordered { rows: Vec::new(), at: LookupMap::default() }
     }
 }
 
-impl<K: Copy + Eq + Hash, V> Ordered<K, V> {
+impl<K: Copy + Eq + Hash, V, S: BuildHasher> Ordered<K, V, S> {
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -29,6 +29,10 @@ impl<K: Copy + Eq + Hash, V> Ordered<K, V> {
         self.at.get(&key).map(|&at| &self.rows[at as usize].1)
     }
 
+    pub fn get_mut(&mut self, key: K) -> Option<&mut V> {
+        self.at.get(&key).map(|&at| &mut self.rows[at as usize].1)
+    }
+
     /// `Map.set`: a key that is there keeps its place and takes the new value.
     pub fn set(&mut self, key: K, value: V) {
         match self.at.get(&key) {
@@ -36,6 +40,16 @@ impl<K: Copy + Eq + Hash, V> Ordered<K, V> {
             None => {
                 self.at.insert(key, u32::try_from(self.rows.len()).expect("a map has fewer rows than 2^32"));
                 self.rows.push((key, value));
+            }
+        }
+    }
+
+    /// `Map.delete` of every row from `first` on whose key is `gone`.
+    pub fn delete_from(&mut self, first: usize, gone: impl Fn(K) -> bool) {
+        for (key, value) in self.rows.split_off(first) {
+            self.at.remove(&key);
+            if !gone(key) {
+                self.set(key, value);
             }
         }
     }
@@ -71,6 +85,16 @@ mod tests {
         assert_eq!(cards.get("yellow"), Some(&3));
         assert_eq!(cards.get("green"), None);
         assert_eq!(cards.len(), 2);
+    }
+
+    #[test]
+    fn a_key_that_is_deleted_leaves_the_others_in_their_order() {
+        let mut cards = map(&[("yellow", 1), ("red", 2), ("green", 3), ("blue", 4)]);
+        cards.delete_from(1, |key| key == "red" || key == "yellow");
+        assert_eq!(cards.rows(), [("yellow", 1), ("green", 3), ("blue", 4)]);
+        assert_eq!((cards.get("red"), cards.get("blue")), (None, Some(&4)));
+        cards.set("red", 5);
+        assert_eq!(cards.rows().last(), Some(&("red", 5)));
     }
 
     #[test]

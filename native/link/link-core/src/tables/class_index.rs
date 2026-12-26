@@ -1,43 +1,32 @@
 use super::twin_classes::{class_key, Twins};
 use crate::{SymbolIndex, TwinKeyed};
-use link_api::{NumberMap, Run, Text};
-use model::{ClassInfo, FileId, Id, Language};
-
-/// `typeDecls` and `sharedSymbols` of `sharedCatalogInputs`.
-#[derive(Default)]
-pub struct SharedCatalog {
-    pub type_decls: Vec<(FileId, Text)>,
-    pub shared_symbols: Vec<(FileId, Text)>,
-}
+use link_api::{NumberTable, Run, Text};
+use model::{ClassInfo, FileAnalysis, FileId, Id, Language};
 
 /// `classFiles`: the files that declare a class of the name, up to 32, in the order of the files.
 #[derive(Default)]
-pub struct ClassFiles {
-    pub(crate) rows: Vec<(Text, Vec<FileId>)>,
-    pub(crate) at: NumberMap<Text, u32>,
-}
+pub struct ClassFiles(pub(crate) NumberTable<Text, Vec<FileId>>);
 
 impl ClassFiles {
     pub fn of(&self, name: Text) -> &[FileId] {
-        self.at.get(&name).map_or(&[], |row| &self.rows[*row as usize].1)
+        self.0.get(name).map_or(&[], Vec::as_slice)
     }
 }
 
-/// What the catalogs of the whole project are built from: the classes of the files that declare types, and the definitions
-/// without those of a file that keeps its own to itself. A design file names the class its code unit declares, and the
-/// classes of a schema are data that no call constructs.
+/// `typeDecls` and `sharedSymbols`, which the catalogs of the whole project are built from: the classes of the files that
+/// declare types, and the names of the index without those of a file that keeps its own to itself. A design file names the
+/// class its code unit declares, and the classes of a schema are data that no call constructs.
 // port: src/core/symbol-linker.ts#sharedCatalogInputs@02fdc7fa5f65
-pub fn shared_catalog_inputs(run: &Run, symbols: &SymbolIndex) -> SharedCatalog {
+pub fn shared_catalog_inputs<'r, 'm>(
+    run: &'r Run<'m>,
+    symbols: &'r SymbolIndex,
+) -> (impl Iterator<Item = (FileId, Text)> + use<'r, 'm>, impl Iterator<Item = (FileId, Text)> + use<'r, 'm>) {
     let model = run.model();
-    let is_local = |file: FileId| run.analysis(file).local_definitions(model).is_some();
-    let declaring = run.files().iter().filter(|file| !is_design_format(run, file.language) && !declares_schema_types(run, file.language));
-    let declaring = declaring.filter(|file| !is_local(file.file_path));
-    let type_decls = declaring.flat_map(|file| file.classes.of(model).iter().map(|class| (file.file_path, class.name.into()))).collect();
-    let names = symbols.definitions.rows.iter().map(|(file, name, _)| (*file, *name));
-    let mut shared_symbols: Vec<(FileId, Text)> = names.filter(|(file, _)| !is_local(*file)).collect();
-    // A Map for each file, in the order of the files, where the index has all rows in one list.
-    shared_symbols.sort_by_key(|(file, _)| file.index());
-    SharedCatalog { type_decls, shared_symbols }
+    let is_shared = move |file: FileId| run.analysis(file).local_definitions(model).is_none();
+    let declares_types = move |file: &&FileAnalysis| !is_design_format(run, file.language) && !declares_schema_types(run, file.language);
+    let declaring = run.files().iter().filter(declares_types).filter(move |file| is_shared(file.file_path));
+    let type_decls = declaring.flat_map(|file| file.classes.of(model).iter().map(|class| (file.file_path, class.name.into())));
+    (type_decls, symbols.definitions.own.rows().iter().map(|(key, _)| *key).filter(move |(file, _)| is_shared(*file)))
 }
 
 // port: src/core/symbol-linker.ts#isDesignFormat@a5089652f756
@@ -61,10 +50,10 @@ pub fn build_class_at(run: &Run) -> TwinKeyed<Id<ClassInfo>> {
         let twins = Twins::of(run, file);
         for place in twins.classes_by_name(run) {
             let class = classes.id(place).expect("a class of the file");
-            at.set(file, class.of(run.model()).name.into(), class);
+            at.own.set((file, class.of(run.model()).name.into()), class);
         }
         for (id, class) in classes.ids().zip(classes.of(run.model())).filter(|(_, class)| twins.has(class.name.into())) {
-            at.twin.insert((file, class_key(run, class)), id);
+            at.twin.set((file, class_key(run, class)), id);
         }
     }
     at
@@ -74,17 +63,13 @@ pub fn build_class_at(run: &Run) -> TwinKeyed<Id<ClassInfo>> {
 const MOST_FILES: usize = 32;
 
 // port: src/core/written-supertypes.ts#filesByClassName@2e786a422bdb
-pub fn files_by_class_name(catalog: &SharedCatalog) -> ClassFiles {
+pub fn files_by_class_name(type_decls: impl Iterator<Item = (FileId, Text)>) -> ClassFiles {
     let mut found = ClassFiles::default();
-    for (file, name) in &catalog.type_decls {
-        let Some(row) = found.at.get(name) else {
-            found.at.insert(*name, u32::try_from(found.rows.len()).expect("fewer classes than 2^32"));
-            found.rows.push((*name, vec![*file]));
-            continue;
-        };
-        let files = &mut found.rows[*row as usize].1;
-        if files.len() < MOST_FILES && files.last() != Some(file) {
-            files.push(*file);
+    for (file, name) in type_decls {
+        match found.0.get_mut(name) {
+            None => found.0.set(name, vec![file]),
+            Some(files) if files.len() < MOST_FILES && files.last() != Some(&file) => files.push(file),
+            Some(_) => {}
         }
     }
     found
@@ -104,8 +89,8 @@ mod tests {
         format!(r#"{{"filePath":"{path}","language":"{language}","classes":[{}]}}"#, classes(names))
     }
 
-    fn named<'a>(run: &'a Run, rows: &[(FileId, Text)]) -> Vec<(&'a str, String)> {
-        rows.iter().map(|(file, name)| (run.path(*file), run.texts.get(*name).to_string())).collect()
+    fn named<'a>(run: &'a Run, rows: impl Iterator<Item = (FileId, Text)>) -> Vec<(&'a str, String)> {
+        rows.map(|(file, name)| (run.path(file), run.texts.get(name).to_string())).collect()
     }
 
     #[test]
@@ -115,17 +100,15 @@ mod tests {
         let files =
             [file("form", "dfm", &["Form"]), own, file("api", "graphql", &["Reply"]), file("table", "prisma", &["Row"]), file("club", "go", &["Club", "Kit"])];
         with_run(&format!("[{}]", files.join(",")), facts, |run| {
-            let mut symbols =
-                SymbolIndex { definitions: TwinKeyed::default(), details: Vec::new(), several: NumberMap::default(), nested_classes: NumberMap::default() };
-            // The second row of `club` came after those of `notes`: a later pass of the index may add one.
-            for (place, name) in [(0, "Form"), (4, "Club"), (1, "Draft"), (3, "Row"), (4, "Kit")] {
+            let mut symbols = SymbolIndex::default();
+            for (place, name) in [(0, "Form"), (1, "Draft"), (3, "Row"), (4, "Club"), (4, "Kit")] {
                 let name = run.texts.keep(name);
-                symbols.definitions.set(run.files()[place].file_path, name, SymbolDef { name, line: 1, flags: 0 });
+                symbols.declare(run.files()[place].file_path, name, SymbolDef { name, line: 1, flags: 0 });
             }
-            let SharedCatalog { type_decls, shared_symbols } = shared_catalog_inputs(run, &symbols);
-            assert_eq!(named(run, &type_decls), [("club", "Club".to_string()), ("club", "Kit".to_string())]);
+            let (type_decls, shared_symbols) = shared_catalog_inputs(run, &symbols);
+            assert_eq!(named(run, type_decls), [("club", "Club".to_string()), ("club", "Kit".to_string())]);
             assert_eq!(
-                named(run, &shared_symbols),
+                named(run, shared_symbols),
                 [("form", "Form"), ("table", "Row"), ("club", "Club"), ("club", "Kit")].map(|(file, name)| (file, name.to_string()))
             );
         });
@@ -142,8 +125,8 @@ mod tests {
             };
             assert_eq!([place(0, "Club"), place(0, "Kit"), place(1, "Kit"), place(1, "Club")], [Some((0, 3)), Some((0, 2)), Some((1, 1)), None]);
             assert_eq!([place(0, "Club@L1"), place(0, "Club@L3"), place(0, "Kit@L2")], [Some((0, 1)), Some((0, 3)), None]);
-            let order: Vec<_> = table.rows.iter().map(|(file, name, _)| (*file, *name)).collect();
-            assert_eq!(named(run, &order), [("club", "Club"), ("club", "Kit"), ("cup", "Kit")].map(|(file, name)| (file, name.to_string())));
+            let order: Vec<_> = table.own.rows().iter().map(|(key, _)| *key).collect();
+            assert_eq!(named(run, order.into_iter()), [("club", "Club"), ("club", "Kit"), ("cup", "Kit")].map(|(file, name)| (file, name.to_string())));
         });
     }
 
@@ -163,14 +146,12 @@ mod tests {
         let mut files = vec![file("a", "go", &["Kit", "Club", "Kit"])];
         files.extend((0..40).map(|n| file(&format!("f{n}"), "go", &["Club"])));
         with_run(&format!("[{}]", files.join(",")), NO_FACTS, |run| {
-            let of_all =
-                |run: &Run| run.files().iter().flat_map(|file| file.classes.of(run.model()).iter().map(|class| (file.file_path, class.name.into()))).collect();
-            let table = files_by_class_name(&SharedCatalog { type_decls: of_all(run), shared_symbols: Vec::new() });
+            let table = files_by_class_name(shared_catalog_inputs(run, &SymbolIndex::default()).0);
             let paths = |name: &str| table.of(run.texts.keep(name)).iter().map(|file| run.path(*file)).collect::<Vec<_>>();
             assert_eq!(paths("Kit"), ["a"]);
             assert_eq!((paths("Club").len(), paths("Club")[0], paths("Club")[31]), (32, "a", "f30"));
             assert!(paths("Badge").is_empty());
-            assert_eq!(table.rows.iter().map(|(name, _)| run.texts.get(*name)).collect::<Vec<_>>(), ["Kit", "Club"]);
+            assert_eq!(table.0.rows().iter().map(|(name, _)| run.texts.get(*name)).collect::<Vec<_>>(), ["Kit", "Club"]);
         });
     }
 }

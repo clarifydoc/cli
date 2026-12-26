@@ -49,9 +49,9 @@ impl DeclaredLeaves {
 /// The names as TypeScript goes through them; one can come again.
 fn each_declared_name(run: &Run, symbols: &SymbolIndex, mut add: impl FnMut(Text)) {
     let model = run.model();
-    for (_, key, def) in &symbols.definitions.rows {
+    for ((_, key), made) in symbols.definitions.own.rows() {
         add(*key);
-        add(def.name);
+        add(symbols.made[*made as usize].0.name);
     }
     let mut asked = [false; Language::ALL.len()];
     for file in run.files() {

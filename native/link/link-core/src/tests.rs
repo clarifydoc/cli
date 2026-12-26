@@ -1,7 +1,7 @@
 //! A run of few small files, for the tests of the parts that only a whole [`Cx`] can be asked about.
 
 use crate::{Caches, Cx, DeclaredLeaves, MapFamilies, Site, SymbolDef, SymbolIndex, Tables, TwinKeyed};
-use link_api::{Hooks, NumberMap, Plugin, Run, RunFacts, Text};
+use link_api::{Hooks, Plugin, Run, RunFacts, Text};
 use link_shared::FilePathMap;
 use model::{CallInfo, FileAnalysis, FileId, Language, Model};
 
@@ -49,7 +49,7 @@ pub(crate) fn with_tables(given: Given, add: impl FnOnce(&Run, &mut Tables), tes
 pub(crate) fn declared(run: &Run) -> Tables {
     let model = run.model();
     let mut tables = Tables {
-        symbols: SymbolIndex { definitions: TwinKeyed::default(), details: Vec::new(), several: NumberMap::default(), nested_classes: NumberMap::default() },
+        symbols: SymbolIndex::default(),
         class_at: TwinKeyed::default(),
         class_files: Default::default(),
         declared_leaves: DeclaredLeaves { bits: Vec::new(), lowered: Default::default() },
@@ -57,13 +57,13 @@ pub(crate) fn declared(run: &Run) -> Tables {
     };
     for file in run.files() {
         for function in file.functions.of(model) {
-            tables.symbols.definitions.set(file.file_path, function.name.into(), definition(function.name.into(), function.line));
+            tables.symbols.declare(file.file_path, function.name.into(), definition(function.name.into(), function.line));
         }
         for (class, id) in file.classes.of(model).iter().zip(file.classes.ids()) {
-            tables.class_at.set(file.file_path, class.name.into(), id);
+            tables.class_at.own.set((file.file_path, class.name.into()), id);
             for method in class.methods.of(model) {
                 let name = run.texts.keep(&format!("{}.{}", run.text(class.name), run.text(method.name)));
-                tables.symbols.definitions.set(file.file_path, name, definition(name, method.line));
+                tables.symbols.declare(file.file_path, name, definition(name, method.line));
             }
         }
     }

@@ -1,9 +1,13 @@
 use lookup::LookupMap;
+use model::Ordered;
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// A map by numbers of the run (files, texts, records), and by pairs of them. They are dense and the run gives them out
 /// itself, so nobody can choose ones that collide. Texts keep the hasher of [`LookupMap`].
 pub type NumberMap<K, V> = LookupMap<K, V, BuildHasherDefault<NumberHasher>>;
+
+/// A [`NumberMap`] that lists its rows in the order their keys came.
+pub type NumberTable<K, V> = Ordered<K, V, BuildHasherDefault<NumberHasher>>;
 
 #[derive(Default)]
 pub struct NumberHasher(u64);

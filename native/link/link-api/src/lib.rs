@@ -17,7 +17,7 @@ mod texts;
 pub use context::{ImportCx, NamedImport};
 pub use hooks::*;
 pub use memo::{Cached, Memo, PerFile};
-pub use numbers::{NumberHasher, NumberMap};
+pub use numbers::{NumberHasher, NumberMap, NumberTable};
 pub use packages::Package;
 pub use run::{no_plugin_facts, Run, RunFacts};
 pub use shared::Shared;

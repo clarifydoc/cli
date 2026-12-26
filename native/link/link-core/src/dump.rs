@@ -4,26 +4,26 @@
 mod symbols;
 
 use crate::tables::Held;
-use crate::{Cx, Tables};
+use crate::Cx;
 use link_api::{Package, Run, Text};
 use model::{ClassInfo, FileId, Id, Key, Kind, PackageEcosystem, Writer};
-use symbols::symbol_lines;
+use symbols::{several_lines, symbol_lines};
 
 /// The table under the name a recording gives it (`classAt.twin`), `None` where there is no such one here.
 // port: src/core/linker-tables.ts#tableLines@232f1b6a75af
 pub fn table_lines(cx: Cx, name: &str) -> Option<String> {
     let Cx { run, tables, .. } = cx;
     Some(match name {
-        "classAt" => tables.class_at.rows.iter().map(|(file, key, class)| class_line(run, *file, *key, *class)).collect(),
-        "classAt.twin" => class_twins(run, tables),
-        "classFiles" => tables.class_files.rows.iter().map(|(name, files)| class_files_line(run, *name, files)).collect(),
+        "classAt" => tables.class_at.own.rows().iter().map(|((file, key), class)| class_line(run, *file, *key, *class)).collect(),
+        "classAt.twin" => tables.class_at.twin.rows().iter().map(|((file, key), class)| class_line(run, *file, *key, *class)).collect(),
+        "classFiles" => tables.class_files.0.rows().iter().map(|(name, files)| class_files_line(run, *name, files)).collect(),
         "filePathMap" => cx.paths.rows().map(|(name, file)| pair(name, |line| line.text(run.path(file)))).collect(),
         "languageOf" => run.files().iter().map(|file| pair(run.path(file.file_path), |line| line.text(file.language.text(run.model())))).collect(),
         "packageRoots" => package_roots(run),
         "symbolIndex" => symbol_lines(run, &tables.symbols, Held::Name),
         "symbolIndex.nestedClasses" => symbol_lines(run, &tables.symbols, Held::NestedClass),
         "symbolIndex.qualified" => symbol_lines(run, &tables.symbols, Held::Path),
-        "symbolIndex.several" => symbol_lines(run, &tables.symbols, Held::Several),
+        "symbolIndex.several" => several_lines(run, &tables.symbols),
         "symbolIndex.twin" => symbol_lines(run, &tables.symbols, Held::Twin),
         _ => return None,
     })
@@ -52,23 +52,6 @@ fn class_line(run: &Run, file: FileId, key: Text, class: Id<ClassInfo>) -> Strin
         line.text(&format!("{}.classes.{place}", file.index()));
         line.close(Kind::Object);
     })
-}
-
-/// The keys of the twins are only looked up, so the classes are gone through in the order in which their keys came.
-fn class_twins(run: &Run, tables: &Tables) -> String {
-    let mut lines = String::new();
-    for file in run.files() {
-        let mut seen: Vec<Text> = Vec::new();
-        for class in file.classes.of(run.model()) {
-            let key = run.texts.find(&format!("{}@L{}", run.text(class.name), class.line)).filter(|key| !seen.contains(key));
-            let twin = key.and_then(|key| Some((key, tables.class_at.twin.get(&(file.file_path, key))?)));
-            if let Some((key, twin)) = twin {
-                seen.push(key);
-                lines.push_str(&class_line(run, file.file_path, key, *twin));
-            }
-        }
-    }
-    lines
 }
 
 fn class_files_line(run: &Run, name: Text, files: &[FileId]) -> String {
@@ -116,7 +99,7 @@ fn package_list<'p, 'm: 'p>(line: &mut Writer, packages: impl Iterator<Item = &'
 mod tests {
     use super::*;
     use crate::tests::{with_tables, Given};
-    use crate::{build_class_at, files_by_class_name, shared_catalog_inputs};
+    use crate::{build_class_at, files_by_class_name, shared_catalog_inputs, Tables};
 
     fn lines(name: &'static str) -> Vec<String> {
         let mut found = Vec::new();
@@ -126,7 +109,7 @@ mod tests {
         ];
         let fill = |run: &Run, tables: &mut Tables| {
             tables.class_at = build_class_at(run);
-            tables.class_files = files_by_class_name(&shared_catalog_inputs(run, &tables.symbols));
+            tables.class_files = files_by_class_name(shared_catalog_inputs(run, &tables.symbols).0);
         };
         with_tables(Given { files: &files, stated: "" }, fill, |cx| {
             found = table_lines(cx, name).expect("a table").lines().map(String::from).collect();

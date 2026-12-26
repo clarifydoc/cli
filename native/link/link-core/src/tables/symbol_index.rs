@@ -9,7 +9,7 @@ use super::Twins;
 use crate::shape::is_plain_name;
 use crate::TwinKeyed;
 use js_regex::js_regex;
-use link_api::{NotAnswered, NumberMap, Run, Text};
+use link_api::{NotAnswered, NumberMap, NumberTable, Run, Text, Texts};
 use lookup::LookupSet;
 use model::{
     said, says, CallFactsHas, ClassInfo, ClassInfoKind, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoGeneric, FunctionInfoTestCaseKind,
@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// What a question reads of a definition (`SymbolDef`). The rest of its fields, which later rules and the comparison
-/// read, are in [`SymbolIndex::details`].
+/// read, are in [`Rest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SymbolDef {
     pub name: Text,
@@ -62,24 +62,17 @@ impl SymbolDef {
     }
 }
 
+/// Every table holds the number of a definition in `made`. Two keys may hold one: what changes it changes it for both.
 #[derive(Default)]
 pub struct SymbolIndex {
-    pub(crate) definitions: TwinKeyed<SymbolDef>,
-    /// Those of the rows of `definitions` first, under the number of the row, then those of the other tables.
-    pub details: Vec<SymbolDetail>,
-    /// The bare names that several declare, so that none is the definition.
-    pub(crate) several: NumberMap<(FileId, Text), ()>,
+    pub(crate) made: Vec<(SymbolDef, Rest)>,
+    pub(crate) definitions: TwinKeyed<u32>,
     /// By path, answered by no `get`.
-    pub(crate) nested_classes: NumberMap<(FileId, Text), SymbolDef>,
-}
-
-/// An entry of the index: the key it stands under and what no question of so far reads.
-#[derive(Clone, Debug)]
-pub struct SymbolDetail {
-    pub held: Held,
-    pub file: FileId,
-    pub key: Text,
-    pub rest: Rest,
+    pub(crate) nested_classes: NumberTable<(FileId, Text), u32>,
+    /// The bare names that several declare, so that none is the definition.
+    pub(crate) several: NumberTable<(FileId, Text), ()>,
+    /// The files that can have twins and paths, whether or not they have one.
+    pub(crate) keyed: Vec<FileId>,
 }
 
 /// The table that holds an entry.
@@ -92,10 +85,6 @@ pub enum Held {
     Path,
     /// [`SymbolIndex::nested_classes`].
     NestedClass,
-    /// [`SymbolIndex::several`]. Nothing is told of it.
-    Several,
-    /// Said of a file that can have twins and paths, whether or not it has one. The key is empty.
-    Keyed,
 }
 
 /// The fields of a definition that are not in [`SymbolDef`]. A text is absent where it is empty, which the TypeScript takes
@@ -146,12 +135,38 @@ pub struct CutAnswers {
 
 impl SymbolIndex {
     pub fn get(&self, file: FileId, name: Text) -> Option<&SymbolDef> {
-        self.definitions.get(file, name)
+        self.definitions.get(file, name).map(|made| &self.made[*made as usize].0)
+    }
+
+    pub(crate) fn table(&self, held: Held) -> &NumberTable<(FileId, Text), u32> {
+        match held {
+            Held::Name => &self.definitions.own,
+            Held::Twin => &self.definitions.twin,
+            Held::Path => &self.definitions.qualified,
+            Held::NestedClass => &self.nested_classes,
+        }
+    }
+
+    fn hold(&mut self, texts: &Texts, held: Held, file: FileId, key: Text, made: u32) {
+        match held {
+            Held::Name => self.definitions.own.set((file, key), made),
+            Held::Twin => self.definitions.twin.set((file, key), made),
+            Held::Path => self.definitions.set_path(texts, file, key, made),
+            Held::NestedClass => self.nested_classes.set((file, key), made),
+        }
+    }
+
+    /// Adds a definition under `key`; its number.
+    pub(crate) fn add(&mut self, texts: &Texts, held: Held, file: FileId, key: Text, made: (SymbolDef, Rest)) -> u32 {
+        let number = u32::try_from(self.made.len()).expect("fewer definitions than 2^32");
+        self.made.push(made);
+        self.hold(texts, held, file, key, number);
+        number
     }
 
     // port: src/core/symbol-linker.ts#severalDeclared@dda70000b14d
     pub fn several_declared(&self, file: FileId, name: Text) -> bool {
-        self.several.get(&(file, name)).is_some()
+        self.several.get((file, name)).is_some()
     }
 }
 
@@ -189,56 +204,19 @@ impl MemberNames {
 
 // port: src/core/symbol-linker.ts#buildSymbolIndex@ec8ba3faf1f5
 pub fn build_symbol_index(run: &Run, cut: &CutAnswers) -> Result<SymbolIndex, NotAnswered> {
-    let mut builder = Builder { run, cut, made: Vec::new(), tables: std::array::from_fn(|_| Table::default()), beside: Vec::new(), callable: BTreeMap::new() };
+    let mut builder = Builder { run, cut, index: SymbolIndex::default(), callable: BTreeMap::new() };
     for file in run.files() {
         builder.add_file(file)?;
     }
-    Ok(builder.finish())
+    Ok(builder.index)
 }
 
 struct Builder<'r, 'm> {
     run: &'r Run<'m>,
     cut: &'r CutAnswers,
-    /// Two keys may hold one definition: what changes it changes it for both.
-    made: Vec<(SymbolDef, Rest)>,
-    /// Those of [`Held::Name`], [`Held::Twin`], [`Held::Path`] and [`Held::NestedClass`].
-    tables: [Table; 4],
-    /// The entries of the other two.
-    beside: Vec<SymbolDetail>,
+    index: SymbolIndex,
     /// By the number of the language: the types whose value a call may run.
     callable: BTreeMap<u32, LookupSet<&'m str>>,
-}
-
-/// The number of a definition by file and key, in the order the keys came.
-#[derive(Default)]
-struct Table {
-    rows: Vec<(FileId, Text, u32)>,
-    at: NumberMap<(FileId, Text), u32>,
-}
-
-impl Table {
-    fn get(&self, file: FileId, key: Text) -> Option<u32> {
-        self.at.get(&(file, key)).map(|row| self.rows[*row as usize].2)
-    }
-
-    fn set(&mut self, file: FileId, key: Text, made: u32) {
-        match self.at.get(&(file, key)) {
-            Some(row) => self.rows[*row as usize].2 = made,
-            None => {
-                self.at.insert((file, key), u32::try_from(self.rows.len()).expect("fewer rows than 2^32"));
-                self.rows.push((file, key, made));
-            }
-        }
-    }
-
-    /// Takes the rows from `first` on away whose keys are no longer in `at`.
-    fn sweep(&mut self, first: usize) {
-        for (file, key, made) in self.rows.split_off(first) {
-            if self.at.remove(&(file, key)).is_some() {
-                self.set(file, key, made);
-            }
-        }
-    }
 }
 
 /// A class whose members are registered.
@@ -269,19 +247,15 @@ fn plain(name: Text, line: u32, end_line: u32) -> (SymbolDef, Rest) {
 
 impl<'m> Builder<'_, 'm> {
     fn def(&self, made: u32) -> SymbolDef {
-        self.made[made as usize].0
+        self.index.made[made as usize].0
     }
 
-    /// `TwinKeyedMap.get`.
     fn find(&self, file: FileId, key: Text) -> Option<u32> {
-        self.tables[..3].iter().find_map(|table| table.get(file, key))
+        self.index.definitions.get(file, key).copied()
     }
 
     fn set(&mut self, held: Held, file: FileId, key: Text, made: (SymbolDef, Rest)) -> u32 {
-        let number = u32::try_from(self.made.len()).expect("fewer definitions than 2^32");
-        self.made.push(made);
-        self.tables[held as usize].set(file, key, number);
-        number
+        self.index.add(&self.run.texts, held, file, key, made)
     }
 
     fn add_file(&mut self, file: &'m FileAnalysis) -> Result<(), NotAnswered> {
@@ -289,13 +263,13 @@ impl<'m> Builder<'_, 'm> {
         let stated = run.facts_for(file.language);
         let classes = file.classes.of(model);
         let members = MemberNames::of(run, file);
-        let first_row = self.tables[Held::Name as usize].rows.len();
+        let first_row = self.index.definitions.own.len();
         // A file that declares a class name twice also holds that name's declarations.
         let twins = Twins::of(run, path);
         // A nested class's qualified path, where the file's lines or its plugin state one.
         let nested = nested_class_paths(run, file, &members);
         if twins.names.is_some() || !nested.is_empty() {
-            self.beside.push(SymbolDetail { held: Held::Keyed, file: path, key: Text::EMPTY, rest: Rest::default() });
+            self.index.keyed.push(path);
         }
 
         // A test case a harness runs is no target of a call, for a language that says so.
@@ -342,7 +316,7 @@ impl<'m> Builder<'_, 'm> {
         }
 
         // The exports fill in what no function or method has.
-        let first_export = self.made.len() as u32;
+        let first_export = self.index.made.len() as u32;
         for export in file.exports.of(model) {
             let name = Text::from(export.name);
             if self.find(path, name).is_none() && !schema_classes.contains(&name) && !case_names.contains(&name) {
@@ -353,10 +327,11 @@ impl<'m> Builder<'_, 'm> {
                 self.set(Held::Name, path, name, (def, rest));
             }
         }
-        let exported = first_export..self.made.len() as u32;
+        let exported = first_export..self.index.made.len() as u32;
 
         if self.settle_bare_names(path, bare_names, classes, &named) {
-            self.tables[Held::Name as usize].sweep(first_row);
+            let SymbolIndex { definitions, several, .. } = &mut self.index;
+            definitions.own.delete_from(first_row, |key| several.get(key).is_some());
         }
 
         // An exported module-level alias (`export const s = attrs`) forwards to another definition, as a re-export does; one
@@ -365,7 +340,7 @@ impl<'m> Builder<'_, 'm> {
             let name = Text::from(alias.name);
             // An alias of the name before this one has made it a re-export already.
             if let Some(own) = self.find(path, name).filter(|own| exported.contains(own)) {
-                let (mut def, rest) = self.made[own as usize].clone();
+                let (mut def, rest) = self.index.made[own as usize].clone();
                 def.flags |= SymbolDef::REEXPORT;
                 self.set(Held::Name, path, name, (def, rest));
             }
@@ -419,7 +394,7 @@ impl<'m> Builder<'_, 'm> {
 
     /// A name that two differently named classes declare has no bare entry: which one a call means is not known. A class
     /// that descends from another declarer overrides its member, and the base's is the one the name means: only unrelated
-    /// declarers make it ambiguous. Whether one was taken away.
+    /// declarers make it ambiguous. Whether there is one such.
     fn settle_bare_names(&mut self, file: FileId, bare_names: BareNames, classes: &[ClassInfo], named: &[u32]) -> bool {
         let BareNames { entries, mut declarers } = bare_names;
         declarers.sort_unstable_by_key(|(method, class)| (method.index(), class.index()));
@@ -441,15 +416,14 @@ impl<'m> Builder<'_, 'm> {
                     let key = self.run.texts.find(&[self.run.texts.get(root), ".", self.run.texts.get(name)].concat());
                     let root = key.and_then(|key| self.find(file, key)).filter(|root| self.def(*root).name != self.def(made).name);
                     if let Some(root) = root {
-                        let (def, rest) = &self.made[root as usize];
+                        let (def, rest) = &self.index.made[root as usize];
                         let entry = plain(def.name, def.line, rest.end_line);
                         self.set(Held::Name, file, name, entry);
                     }
                 }
                 [] => {}
                 _ => {
-                    self.tables[Held::Name as usize].at.remove(&(file, name));
-                    self.beside.push(SymbolDetail { held: Held::Several, file, key: name, rest: Rest::default() });
+                    self.index.several.set((file, name), ());
                     taken = true;
                 }
             }
@@ -463,11 +437,11 @@ impl<'m> Builder<'_, 'm> {
     /// definition that it stored under `key`.
     // port: src/core/symbol-linker.ts#registerMethod@d0cbd3d9c8ac
     fn register_method(&mut self, held: Held, prefix: &str, key: Text, of: Registered, method: &FunctionInfo, name: Text) -> Result<Option<u32>, NotAnswered> {
-        let (run, model, table) = (self.run, self.run.model(), held as usize);
+        let (run, model) = (self.run, self.run.model());
         let explicit = says(method.explicit_interface(model));
         let class_level = method.class_level(model).is_some();
         // What an explicit interface implementation stored first is not an overload of the class's own member.
-        let mut prev = self.tables[table].get(of.file, key).filter(|prev| explicit || !self.def(*prev).has(SymbolDef::EXPLICIT_ONLY));
+        let mut prev = self.index.table(held).get((of.file, key)).copied().filter(|prev| explicit || !self.def(*prev).has(SymbolDef::EXPLICIT_ONLY));
         // A class-level member beside an instance one of its name (a Kotlin companion's `foo` and the class's own): the instance
         // one answers `x.foo()`, the class-level one `X.foo()` (`X.self.foo`), whichever is declared first; the class-level
         // overloads fold under `X.self.foo` among themselves.
@@ -479,8 +453,8 @@ impl<'m> Builder<'_, 'm> {
                 self.register_method(held, &prefix, key, of, method, name)?;
                 return Ok(None);
             }
-            if self.tables[table].get(of.file, key).is_none() {
-                self.tables[table].set(of.file, key, beside);
+            if self.index.table(held).get((of.file, key)).copied().is_none() {
+                self.index.hold(&run.texts, held, of.file, key, beside);
                 prev = None;
             }
         }
@@ -503,7 +477,7 @@ impl<'m> Builder<'_, 'm> {
             // A Rust trait-impl method beside an inherent one of the same name: a concrete receiver reaches the inherent. Of two
             // trait twins the first is kept, and marked: argument types are not told apart.
             if trait_impl {
-                let (def, rest) = &mut self.made[own as usize];
+                let (def, rest) = &mut self.index.made[own as usize];
                 if def.has(SymbolDef::TRAIT_IMPL) {
                     def.flags |= SymbolDef::TRAIT_AMBIGUOUS;
                 }
@@ -513,7 +487,7 @@ impl<'m> Builder<'_, 'm> {
             }
         }
 
-        let before = prev.map(|prev| &self.made[prev as usize]);
+        let before = prev.map(|prev| &self.index.made[prev as usize]);
         // What holds of the definition only when it held of the overloads before it.
         let still = |flag: u16| before.is_none_or(|(def, _)| def.has(flag));
         let private = method.visibility == Some(Some(FunctionInfoVisibility::Private));
@@ -542,7 +516,7 @@ impl<'m> Builder<'_, 'm> {
     // port: src/core/symbol-linker.ts#addOverload@b260e45c7651
     fn add_overload(&mut self, prev: u32, method: &FunctionInfo) -> Rc<RefCell<Vec<Overload>>> {
         let added = Overload::of(self.run, method);
-        let Rest { first, generic, overloads, .. } = &mut self.made[prev as usize].1;
+        let Rest { first, generic, overloads, .. } = &mut self.index.made[prev as usize].1;
         let first = first.unwrap_or(Overload { arity: -1, generic: *generic, returned: None });
         let overloads = overloads.get_or_insert_with(|| Rc::new(RefCell::new(vec![first])));
         overloads.borrow_mut().push(added);
@@ -573,14 +547,14 @@ impl<'m> Builder<'_, 'm> {
     /// method, so a read or call of it lands there.
     // port: src/core/symbol-linker.ts#registerReadAccessors@4fa413361bed
     fn register_read_accessors(&mut self, held: Held, prefix: &str, of: Registered) {
-        let (run, table) = (self.run, held as usize);
+        let run = self.run;
         for property in of.class.properties.of(run.model()) {
             let Some(accessor) = said(property.read_accessor(run.model())).map(Text::from) else { continue };
             let key_of = |name: &str| [prefix, ".", name].concat();
-            let accessor = run.texts.find(&key_of(run.texts.get(accessor))).and_then(|key| self.tables[table].get(of.file, key));
+            let accessor = run.texts.find(&key_of(run.texts.get(accessor))).and_then(|key| self.index.table(held).get((of.file, key)).copied());
             let key = run.texts.keep(&key_of(run.text(property.name)));
-            if let (Some(accessor), None) = (accessor, self.tables[table].get(of.file, key)) {
-                self.tables[table].set(of.file, key, accessor);
+            if let (Some(accessor), None) = (accessor, self.index.table(held).get((of.file, key)).copied()) {
+                self.index.hold(&run.texts, held, of.file, key, accessor);
             }
         }
     }
@@ -589,7 +563,7 @@ impl<'m> Builder<'_, 'm> {
     // port: src/core/symbol-linker.ts#functionDef@0ba978a36eeb
     fn function_def(&self, language: Language, tells_elements: bool, function: &FunctionInfo, prev: Option<u32>) -> Result<(SymbolDef, Rest), NotAnswered> {
         let (run, model) = (self.run, self.run.model());
-        let before = prev.map(|prev| &self.made[prev as usize].1);
+        let before = prev.map(|prev| &self.index.made[prev as usize].1);
         let mut rest = Rest { end_line: function.end_line, ..rest_of(run, before, function) };
         let mut flags = 0;
         if before.is_none() {
@@ -618,40 +592,6 @@ impl<'m> Builder<'_, 'm> {
             }
         }
         Ok(None)
-    }
-
-    fn finish(self) -> SymbolIndex {
-        let Builder { run, made, tables, beside, .. } = self;
-        let mut index = SymbolIndex::default();
-        index.details.reserve_exact(tables.iter().map(|table| table.rows.len()).sum::<usize>() + beside.len());
-        let mut entries = |held: Held, table: &Table| -> Vec<(FileId, Text, SymbolDef)> {
-            let entry = |&(file, key, number): &(FileId, Text, u32)| {
-                let (def, rest) = &made[number as usize];
-                index.details.push(SymbolDetail { held, file, key, rest: rest.clone() });
-                (file, key, *def)
-            };
-            table.rows.iter().map(entry).collect()
-        };
-        let [names, twins, paths, nested] = tables;
-        index.definitions.rows = entries(Held::Name, &names);
-        index.definitions.at = names.at;
-        for (held, table) in [(Held::Twin, twins), (Held::Path, paths), (Held::NestedClass, nested)] {
-            let rows = entries(held, &table);
-            for (file, key, def) in rows {
-                match held {
-                    Held::Path => index.definitions.set_path(&run.texts, file, key, def),
-                    Held::Twin => drop(index.definitions.twin.insert((file, key), def)),
-                    _ => drop(index.nested_classes.insert((file, key), def)),
-                }
-            }
-        }
-        for detail in &beside {
-            if detail.held == Held::Several {
-                index.several.insert((detail.file, detail.key), ());
-            }
-        }
-        index.details.extend(beside);
-        index
     }
 }
 
@@ -843,8 +783,17 @@ fn overload_return(run: &Run, before: Option<&Rest>, returned: Option<Text>) -> 
 /// A run to ask in a test.
 #[cfg(test)]
 pub(crate) mod testing {
-    use link_api::{Hooks, Plugin, Run, RunFacts};
-    use model::{FileAnalysis, Language, List, Model};
+    use super::{Rest, SymbolDef, SymbolIndex};
+    use link_api::{Hooks, Plugin, Run, RunFacts, Text};
+    use model::{FileAnalysis, FileId, Language, List, Model};
+
+    impl SymbolIndex {
+        /// The definition under its name, with nothing beside it.
+        pub(crate) fn declare(&mut self, file: FileId, key: Text, def: SymbolDef) {
+            self.definitions.own.set((file, key), self.made.len() as u32);
+            self.made.push((def, Rest::default()));
+        }
+    }
 
     /// No language states anything.
     pub(crate) const NO_FACTS: [&str; 2] = ["{}", "{}"];
@@ -909,20 +858,12 @@ mod tests {
             (SymbolDef::COMPANION_ONLY, "companion"),
             (SymbolDef::RETURNS_INSTANCE, "instance"),
         ];
-        let table = index.details.iter().filter(|detail| detail.held == held);
-        let row = |detail: &SymbolDetail| {
-            let key = (detail.file, detail.key);
-            let def = match held {
-                Held::Name => index.definitions.rows[*index.definitions.at.get(&key).unwrap() as usize].2,
-                Held::Twin => *index.definitions.twin.get(&key).unwrap(),
-                Held::Path => *index.definitions.qualified.get(&key).unwrap(),
-                Held::NestedClass => *index.nested_classes.get(&key).unwrap(),
-                _ => return run.texts.get(detail.key).to_string(),
-            };
+        let row = |((_, key), made): &((FileId, Text), u32)| {
+            let def = index.made[*made as usize].0;
             let flags = FLAGS.iter().filter(|(flag, _)| def.has(*flag)).map(|(_, name)| format!(" {name}"));
-            format!("{} {}@{}{}", run.texts.get(detail.key), run.texts.get(def.name), def.line, flags.collect::<String>())
+            format!("{} {}@{}{}", run.texts.get(*key), run.texts.get(def.name), def.line, flags.collect::<String>())
         };
-        table.map(row).collect()
+        index.table(held).rows().iter().map(row).collect()
     }
 
     /// What a file's names answer to.
@@ -935,8 +876,8 @@ mod tests {
     #[track_caller]
     fn told<T>(language: &str, file: &str, name: &str, tell: impl FnOnce(&Run, &Rest) -> T) -> T {
         with_index(language, file, |run, index| {
-            let detail = index.details.iter().find(|detail| detail.held == Held::Name && run.texts.get(detail.key) == name);
-            tell(run, &detail.expect("the name is in the index").rest)
+            let made = index.definitions.own.get((run.files()[0].file_path, run.texts.keep(name)));
+            tell(run, &index.made[*made.expect("the name is in the index") as usize].1)
         })
     }
 
@@ -1165,10 +1106,7 @@ mod tests {
         with_index("typescript", &format!(r#""classes":[{classes}]"#), |run, index| {
             let own = |entry: &String| !entry.split(' ').next().is_some_and(|key| key.contains('.') || key.starts_with(|c: char| c.is_uppercase()));
             assert_eq!(entries(run, index, Held::Name).into_iter().filter(own).collect::<Vec<_>>(), wanted);
-            assert_eq!(entries(run, index, Held::Several), several);
-            for name in several {
-                assert!(index.several_declared(run.files()[0].file_path, run.texts.keep(name)));
-            }
+            assert_eq!(index.several.rows().iter().map(|((_, name), ())| run.texts.get(*name)).collect::<Vec<_>>(), several);
         });
     }
 
@@ -1220,14 +1158,14 @@ mod tests {
             assert_eq!(entries(run, index, Held::NestedClass), ["Garage.Table Table@2"]);
             let get = |key: &str| index.get(run.files()[0].file_path, run.texts.keep(key)).map(|def| def.line);
             assert_eq!([get("Table@L2"), get("Garage.Table.rank"), get("Garage.Table"), get("Badge")], [Some(2), Some(3), None, None]);
-            assert_eq!(entries(run, index, Held::Keyed), [""]);
+            assert_eq!(index.keyed, [run.files()[0].file_path]);
         });
         // The path of `@Lock` looks like the key of a twin, and no twin has it.
         with_index("java", &file.replace("Table", "@Lock"), |run, index| {
             assert_eq!(entries(run, index, Held::Path), ["Garage.@Lock.rank @Lock.rank@3"]);
             assert!(index.get(run.files()[0].file_path, run.texts.keep("Garage.@Lock.rank")).is_none());
         });
-        with_index("java", r#""classes":[{"name":"Garage","line":1,"endLine":9}]"#, |run, index| assert!(entries(run, index, Held::Keyed).is_empty()));
+        with_index("java", r#""classes":[{"name":"Garage","line":1,"endLine":9}]"#, |_, index| assert!(index.keyed.is_empty()));
     }
 
     #[test]

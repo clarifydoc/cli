@@ -267,7 +267,7 @@ where
 {
     fn read(r: &mut Reader, store: &mut S) -> Read<Self> {
         r.open(Kind::Object)?;
-        let mut rows = Ordered::default();
+        let mut rows = Ordered::<K, V>::default();
         while r.more(Kind::Object)? {
             let key = r.key()?;
             let key = K::read(&key, store).ok_or_else(|| r.problem(format!("the key {key:?}, which its type does not list")))?;

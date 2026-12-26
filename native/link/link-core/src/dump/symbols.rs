@@ -1,62 +1,52 @@
 //! The symbol index as text: the table and what stands beside it. The keys of a record are in the order of the alphabet.
 
 use super::pair;
-use crate::tables::{Held, Overload, Rest, SymbolDetail};
+use crate::tables::{Held, Overload, Rest};
 use crate::{SymbolDef, SymbolIndex};
-use link_api::{Run, Text};
-use model::{FileId, FunctionInfoGeneric, Id, Kind, Writer};
+use link_api::{NumberTable, Run, Text};
+use model::{FileAnalysis, FileId, FunctionInfoGeneric, Id, Kind, Writer};
 
-/// A line for each file: the entries of `held` in the order in which their keys came.
+/// The entries of `held` by file, in the order in which their keys came: a line for each file that can have one.
 pub(super) fn symbol_lines(run: &Run, symbols: &SymbolIndex, held: Held) -> String {
-    let mut of_file: Vec<Vec<(usize, &SymbolDetail)>> = vec![Vec::new(); run.files().len()];
-    let mut keyed = vec![false; run.files().len()];
-    for (at, detail) in symbols.details.iter().enumerate() {
-        if detail.held == held {
-            of_file[detail.file.index()].push((at, detail));
-        }
-        keyed[detail.file.index()] |= detail.held == Held::Keyed;
-    }
-    let has_line = |file: FileId| match held {
-        Held::Name => true,
-        Held::Several => !of_file[file.index()].is_empty(),
-        _ => keyed[file.index()],
-    };
+    let rows = by_file(run, symbols.table(held));
     let line = |file: FileId| {
-        pair(run.path(file), |line| match held {
-            Held::Several => texts(run, line, of_file[file.index()].iter().map(|(_, detail)| detail.key)),
-            _ => {
-                line.open(Kind::Object);
-                line.key("$map");
+        pair(run.path(file), |line| {
+            line.open(Kind::Object);
+            line.key("$map");
+            line.open(Kind::List);
+            for (key, made) in &rows[file.index()] {
+                line.item();
                 line.open(Kind::List);
-                for (at, detail) in &of_file[file.index()] {
-                    line.item();
-                    line.open(Kind::List);
-                    line.item();
-                    line.text(run.texts.get(detail.key));
-                    line.item();
-                    definition(run, line, held_definition(symbols, *at, detail), &detail.rest);
-                    line.close(Kind::List);
-                }
+                line.item();
+                line.text(run.texts.get(*key));
+                line.item();
+                let (def, rest) = &symbols.made[**made as usize];
+                definition(run, line, def, rest);
                 line.close(Kind::List);
-                line.close(Kind::Object);
             }
+            line.close(Kind::List);
+            line.close(Kind::Object);
         })
     };
-    run.files().iter().map(|file| file.file_path).filter(|file| has_line(*file)).map(line).collect()
+    match held {
+        Held::Name => run.files().iter().map(|file| line(file.file_path)).collect(),
+        _ => symbols.keyed.iter().map(|file| line(*file)).collect(),
+    }
 }
 
-/// What the table itself answers, so that a key it does not find ends the comparison.
-fn held_definition<'s>(symbols: &'s SymbolIndex, at: usize, detail: &SymbolDetail) -> &'s SymbolDef {
-    let key = (detail.file, detail.key);
-    let definitions = &symbols.definitions;
-    let found = match detail.held {
-        Held::Name => definitions.at.get(&key).filter(|row| **row as usize == at).map(|row| &definitions.rows[*row as usize].2),
-        Held::Twin => definitions.twin.get(&key),
-        Held::Path => definitions.qualified.get(&key),
-        Held::NestedClass => symbols.nested_classes.get(&key),
-        Held::Several | Held::Keyed => None,
-    };
-    found.expect("the entry that is told of")
+/// The names that several declare, for each file that has one.
+pub(super) fn several_lines(run: &Run, symbols: &SymbolIndex) -> String {
+    let rows = by_file(run, &symbols.several);
+    let line = |(file, names): (&FileAnalysis, &Vec<(Text, &())>)| pair(run.path(file.file_path), |line| texts(run, line, names.iter().map(|(name, _)| *name)));
+    run.files().iter().zip(&rows).filter(|(_, names)| !names.is_empty()).map(line).collect()
+}
+
+fn by_file<'t, V>(run: &Run, table: &'t NumberTable<(FileId, Text), V>) -> Vec<Vec<(Text, &'t V)>> {
+    let mut of_file: Vec<Vec<(Text, &V)>> = run.files().iter().map(|_| Vec::new()).collect();
+    for ((file, key), value) in table.rows() {
+        of_file[file.index()].push((*key, value));
+    }
+    of_file
 }
 
 fn definition(run: &Run, line: &mut Writer, def: &SymbolDef, rest: &Rest) {
@@ -182,11 +172,11 @@ mod tests {
         r#"{"filePath":"clubs/pitch.go","language":"go","functions":[{"name":"mow","line":1,"endLine":2}],"imports":[],"exports":[],"classes":[]}]"#
     );
 
-    fn lines(held: Held) -> Vec<String> {
+    fn lines(tell: impl FnOnce(&Run, &SymbolIndex) -> String) -> Vec<String> {
         let mut found = Vec::new();
         with_run(FILES, NO_FACTS, |run| {
             let symbols = build_symbol_index(run, &CutAnswers::default()).expect("no type is asked about");
-            found = symbol_lines(run, &symbols, held).lines().map(String::from).collect();
+            found = tell(run, &symbols).lines().map(String::from).collect();
         });
         found
     }
@@ -197,17 +187,20 @@ mod tests {
             r#"["Club",{"endLine":30,"line":1,"name":"Club"}]"#,
             r#"["Club.sign",{"endLine":6,"line":5,"name":"Club.sign","overloads":[{"arity":1,"ret":"Player"},{"arity":0}]}]"#,
         ];
-        assert!(lines(Held::Name)[0].starts_with(&format!(r#"["clubs/Club.java",{{"$map":[{}"#, rows.join(","))));
-        assert_eq!(lines(Held::Name)[1], r#"["clubs/pitch.go",{"$map":[["mow",{"endLine":2,"line":1,"name":"mow","returnType":null}]]}]"#);
+        assert!(lines(|run, symbols| symbol_lines(run, symbols, Held::Name))[0].starts_with(&format!(r#"["clubs/Club.java",{{"$map":[{}"#, rows.join(","))));
+        assert_eq!(
+            lines(|run, symbols| symbol_lines(run, symbols, Held::Name))[1],
+            r#"["clubs/pitch.go",{"$map":[["mow",{"endLine":2,"line":1,"name":"mow","returnType":null}]]}]"#
+        );
     }
 
     #[test]
     fn a_path_is_told_beside_the_names() {
         let kit = r#"["clubs/Club.java",{"$map":[["Club.Kit",{"endLine":20,"line":10,"name":"Kit"}]]}]"#;
-        assert_eq!(lines(Held::NestedClass), [kit]);
+        assert_eq!(lines(|run, symbols| symbol_lines(run, symbols, Held::NestedClass)), [kit]);
         let sign = r#"["Club.Kit.sign",{"endLine":12,"first":{"arity":0},"line":11,"name":"Kit.sign","returnType":null}]"#;
-        assert_eq!(lines(Held::Path), [format!(r#"["clubs/Club.java",{{"$map":[{sign}]}}]"#)]);
-        assert_eq!(lines(Held::Twin), [r#"["clubs/Club.java",{"$map":[]}]"#], "a file with a path may have twins");
-        assert_eq!(lines(Held::Several), [r#"["clubs/Club.java",["sign"]]"#], "the file without such a name has no line");
+        assert_eq!(lines(|run, symbols| symbol_lines(run, symbols, Held::Path)), [format!(r#"["clubs/Club.java",{{"$map":[{sign}]}}]"#)]);
+        assert_eq!(lines(|run, symbols| symbol_lines(run, symbols, Held::Twin)), [r#"["clubs/Club.java",{"$map":[]}]"#], "a file with a path may have twins");
+        assert_eq!(lines(several_lines), [r#"["clubs/Club.java",["sign"]]"#], "the file without such a name has no line");
     }
 }

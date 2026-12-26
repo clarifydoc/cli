@@ -8,13 +8,13 @@ mod symbol_index;
 mod twin_classes;
 mod twin_keyed;
 
-pub use class_index::{build_class_at, files_by_class_name, shared_catalog_inputs, ClassFiles, SharedCatalog};
+pub use class_index::{build_class_at, files_by_class_name, shared_catalog_inputs, ClassFiles};
 pub(crate) use class_nesting::{classes_around, classes_in_order, classes_open_at};
 pub(crate) use keys::{bare_class_name, class_level_key};
 #[cfg(test)]
 pub(crate) use symbol_index::testing;
 pub use symbol_index::{build_symbol_index, CutAnswers, SymbolDef, SymbolIndex};
-pub(crate) use symbol_index::{Held, Overload, Rest, SymbolDetail};
+pub(crate) use symbol_index::{Held, Overload, Rest};
 pub use twin_classes::Twins;
 pub(crate) use twin_classes::{twins_known_by_owner, TwinAsked};
 pub use twin_keyed::TwinKeyed;

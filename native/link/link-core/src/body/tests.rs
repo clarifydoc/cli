@@ -206,7 +206,7 @@ fn an_import_leads_through_what_its_file_hands_on() {
         let add = |run: &Run, tables: &mut Tables| {
             let (file, name) = (run.file(MATCH).unwrap(), run.texts.keep("warm"));
             if row {
-                tables.symbols.definitions.set(file, name, SymbolDef { flags: SymbolDef::REEXPORT, ..definition(name, 1) });
+                tables.symbols.declare(file, name, SymbolDef { flags: SymbolDef::REEXPORT, ..definition(name, 1) });
             }
         };
         ask(asked, add, |cx, link| found = link.map(|link| link.map(|link| (cx.run.path(link.target_file).to_owned(), link.target_line))));
@@ -234,7 +234,7 @@ fn a_definition_that_two_traits_give_is_a_guess() {
         let mut confidence = None;
         let two = |run: &Run, tables: &mut Tables| {
             let (file, name) = (run.file(CLUB).unwrap(), run.texts.keep("warm"));
-            tables.symbols.definitions.set(file, name, SymbolDef { flags, ..definition(name, 11) });
+            tables.symbols.declare(file, name, SymbolDef { flags, ..definition(name, 11) });
         };
         let asked = Asked { stated: NO_RULE, files: &[(CLUB, &holds)], caller: "play", line: 5 };
         ask(asked, two, |_, link| confidence = link.unwrap().unwrap().confidence);

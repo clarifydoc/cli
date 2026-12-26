@@ -278,7 +278,7 @@ fn a_chain_of_barrels_is_followed_five_deep() {
 fn a_re_export_that_leads_nowhere_is_its_own_row() {
     let row = |run: &Run, tables: &mut Tables| {
         let (path, name) = (run.file("half.ts").unwrap(), run.texts.keep("kick"));
-        tables.symbols.definitions.set(path, name, SymbolDef { flags: SymbolDef::REEXPORT, ..definition(name, 4) });
+        tables.symbols.declare(path, name, SymbolDef { flags: SymbolDef::REEXPORT, ..definition(name, 4) });
     };
     let [all, half] = ["half.ts", "lost.ts"].map(|path| exports(&[handed_on("kick", &from(path))]));
     with_tables(r#""has": {"resolveImport": true}"#, &[("all.ts", &all), ("half.ts", &half)], row, |cx| {
@@ -303,7 +303,7 @@ fn an_alias_is_the_function_it_names() {
     let holds = format!(r#"{}, "imports": [{}], "nameAliases": [{}]"#, functions(&["kick", "pass"]), import("b.ts", r#""strike""#, ""), aliases.join(","));
     let value = |run: &Run, tables: &mut Tables| {
         let name = run.texts.keep("points");
-        tables.symbols.definitions.set(run.file("a.ts").unwrap(), name, definition(name, 9));
+        tables.symbols.declare(run.file("a.ts").unwrap(), name, definition(name, 9));
     };
     with_tables(r#""has": {"resolveImport": true}"#, &[("a.ts", &holds), ("b.ts", &functions(&["strike"]))], value, |cx| {
         let aliased = |name: &str| found(cx, cx.aliased_definition(file(cx, "a.ts"), cx.name(name)));

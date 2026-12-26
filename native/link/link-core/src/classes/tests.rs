@@ -1,4 +1,5 @@
 use super::*;
+use crate::tables::{Held, Rest};
 use crate::tests::{definition, with_run, with_tables, Given};
 use crate::Stop;
 use js_regex::js_regex;
@@ -73,7 +74,7 @@ fn a_file_defines_a_name_as_it_is_written() {
 fn a_name_by_the_key_of_a_twin_stops_where_it_is_defined() {
     let twin = |run: &Run, tables: &mut crate::Tables| {
         let (file, key) = (run.file(FILE).unwrap(), run.texts.keep("Table@L12.row"));
-        tables.symbols.definitions.twin.insert((file, key), definition(run.texts.keep("Table.row"), 13));
+        tables.symbols.add(&run.texts, Held::Twin, file, key, (definition(run.texts.keep("Table.row"), 13), Rest::default()));
     };
     with_tables(Given { files: &[(FILE, &holding(&[], &[]))], stated: NO_RULE }, twin, |cx| {
         let of = |name: &str| line_of(cx.symbol_in(cx.file_of(FILE), cx.name(name)));
@@ -320,7 +321,7 @@ fn a_module_that_is_put_before_the_class_stops() {
 fn a_property_that_holds_no_function_stops() {
     let property = |run: &Run, tables: &mut crate::Tables| {
         let name = run.texts.keep("Club.name");
-        tables.symbols.definitions.set(run.file(FILE).unwrap(), name, SymbolDef { name, line: 2, flags: SymbolDef::UNCALLABLE });
+        tables.symbols.declare(run.file(FILE).unwrap(), name, SymbolDef { name, line: 2, flags: SymbolDef::UNCALLABLE });
     };
     with_tables(Given { files: &[(FILE, &holding(&[], &[class("Club", [1, 9], &[], "")]))], stated: NO_RULE }, property, |cx| {
         let file = cx.file_of(FILE);
