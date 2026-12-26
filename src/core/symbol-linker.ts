@@ -308,7 +308,7 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
  * `typePaths`.
  */
 export function linkProject(
-  { analyses: input, subProjects = [], importDirectory, wants = {}, packages, loopOrder }: LinkerInput,
+  { analyses: input, subProjects = [], wants = {}, packages, loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
 ): LinkerOutput {
   // In path order, whatever order the caller holds them in: where two
@@ -316,7 +316,7 @@ export function linkProject(
   const sorted = input.every((a, i) => i === 0 || byOrdinal(input[i - 1]!.filePath, a.filePath) <= 0)
     ? input
     : [...input].sort(byOrdinalKey((a) => a.filePath));
-  const packageDirectory = importDirectory ?? buildImportDirectoryResolver(sorted, subProjects);
+  const packageDirectory = buildImportDirectoryResolver(sorted, subProjects);
   const thirdPartyImport = packages && outsidePackageImports(packages);
   const patches = [...narrowedImportBindings(sorted, packageDirectory), ...namespacedPartPlaces(sorted)];
   const analyses = withPatches(sorted, patches);

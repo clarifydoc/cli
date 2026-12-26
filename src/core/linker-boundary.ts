@@ -1,6 +1,5 @@
 import type { FileAnalysis, SubProject, SymbolLink } from "../types/analysis.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
-import type { ImportDirectoryResolver } from "./import-directories.js";
 import type { LibraryTypeNames } from "./library-type-names.js";
 import type { MemberLookup } from "./member-lookup.js";
 import type { PackageNames } from "./outside-packages.js";
@@ -11,8 +10,6 @@ export interface LinkerInput {
   /** In any order: the linker takes them in path order. It changes none of them. */
   analyses: readonly FileAnalysis[];
   subProjects?: readonly SubProject[];
-  /** The package-import resolver the project shares (built by the linker when absent). */
-  importDirectory?: ImportDirectoryResolver;
   /** What else the output shall hold: nothing is worked out that nobody reads. */
   wants?: { attributeWrites?: boolean; libraryTypes?: boolean };
   /** What tells an import of another package (`outsidePackageImports`); where absent no import is taken for one. */

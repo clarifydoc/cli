@@ -1463,7 +1463,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const linkerAnswers: LinkerAnswers = {};
-  const { links: linkedRows, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = linkProject({ analyses: allAnalyses, subProjects, importDirectory, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames }, linkerAnswers);
+  const { links: linkedRows, patches, attributeWrites: attributeWriteSites = [], libraryTypes } = linkProject({ analyses: allAnalyses, subProjects, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames }, linkerAnswers);
   applyPatches(allAnalyses, patches);
   let symbolLinks = dedupSymbolLinks(linkedRows);
   if (projectPassResult.pendingLinks.length > 0) {
