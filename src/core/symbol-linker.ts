@@ -1851,7 +1851,9 @@ function uncallableProperties(analyses: readonly FileAnalysis[]): (analysis: Fil
       callable ??= callableTypeNames(analyses.filter((a) => a.language === language), loadedFactsFor(language)?.calls?.resultApplication?.members ?? []);
       return isFunctionType!(type) || (type.match(/[\p{L}\p{N}_$]+/gu) ?? []).some((name) => callable!.has(name));
     };
-    const ask = isFunctionType && ((member: FunctionInfo): boolean => member.property === true && !member.heldClosure && !!member.returnType && !holdsFunction(member.returnType));
+    const ask = loadedFactsFor(language)?.calls?.has.isFunctionType
+      ? (member: FunctionInfo): boolean => member.property === true && !member.heldClosure && !!member.returnType && !holdsFunction(member.returnType)
+      : undefined;
     byLanguage.set(language, ask);
     return ask;
   };
@@ -2083,7 +2085,7 @@ function familyAncestors(classes: readonly ClassInfo[]): (cls: string) => Set<st
 /** A free function's symbol entry; `prev` is the entry an earlier declaration of the name left (overloads). */
 function functionDef(analysis: FileAnalysis, fn: FunctionInfo, prev?: SymbolDef): SymbolDef {
   const through = prev ? -1 : passThroughIndex(fn);
-  const element = prev || through >= 0 ? -1 : passElementIndex(fn, pluginFor(analysis.language)?.collectionElementOf);
+  const element = prev || through >= 0 || !factsFor(analysis.language)?.has.collectionElementOf ? -1 : passElementIndex(fn, pluginFor(analysis.language)!.collectionElementOf!);
   return {
     name: fn.name,
     line: fn.line,
@@ -5736,12 +5738,13 @@ function projectTypeHierarchy(analyses: readonly FileAnalysis[]): ProjectTypes {
   for (const a of analyses) {
     const calls = pluginFor(a.language as Language)?.calls;
     const callFacts = loadedFactsFor(a.language as Language)?.calls;
-    const typeKey = callFacts?.convertingConstructors ? calls?.overloadTypeKey : undefined;
+    const converting = callFacts?.convertingConstructors && callFacts.has.overloadTypeKey;
     // The classes of this file already met: `ClassInfo.declaredMembers` is stated for none it declares twice (a branch each).
     const seen = new Set<string>();
     for (const cls of a.classes) {
       if (!isTypePart(cls)) declared.add(cls.name);
-      if (typeKey) {
+      if (converting) {
+        const typeKey = calls!.overloadTypeKey!;
         const leaf = simple(cls.name);
         const into = builds.get(leaf) ?? { keys: new Set(), written: new Set(), open: false, refusing: [], ranked: rankingOf(callFacts), among: callFacts?.convertsAmong ?? [] };
         builds.set(leaf, into);
@@ -5871,9 +5874,9 @@ function addConvertingKeys(cls: ClassInfo, typeKey: (t: string) => string, into:
 
 /** A name's return type once another definition of it (an overload) is seen: kept only when both agree. */
 /** Index of the parameter typed as the function's return type (`c: T` of `identity<T>(c: T): T`), else -1. */
-function passElementIndex(fn: { returnType: string | null; params: Array<{ type: string | null }> }, elementOf: ((t: string) => string | null) | undefined): number {
+function passElementIndex(fn: { returnType: string | null; params: Array<{ type: string | null }> }, elementOf: (t: string) => string | null): number {
   const ret = fn.returnType?.trim();
-  return ret && elementOf && /^[A-Za-z_$][\w$]*$/.test(ret) ? fn.params.findIndex((p) => !!p.type && elementOf(p.type) === ret) : -1;
+  return ret && /^[A-Za-z_$][\w$]*$/.test(ret) ? fn.params.findIndex((p) => !!p.type && elementOf(p.type) === ret) : -1;
 }
 
 function passThroughIndex(fn: { returnType: string | null; params: Array<{ type: string | null }> }): number {
@@ -9947,9 +9950,10 @@ const BOOLEAN_KEY = "boolean";
  * where only a comparison passed for its boolean decides (`CallInfo.conditionArgs`): the one it most likely means.
  */
 function meansSpecialization(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, owner: string, name: string): "yes" | "maybe" | "no" | FunctionInfo {
-  const calls = pluginFor(analysis.language)?.calls;
-  const key = calls?.overloadTypeKey;
-  if (!calls || !loadedFactsFor(analysis.language)?.calls?.explicitSpecializations || !key) return "no";
+  const callFacts = loadedFactsFor(analysis.language)?.calls;
+  if (!callFacts?.explicitSpecializations || !callFacts.has.overloadTypeKey) return "no";
+  const calls = pluginFor(analysis.language)!.calls!;
+  const key = calls.overloadTypeKey!;
   const specialized = functionsNamed(ctx, analysis).get(name)?.filter((f) => f.specializedOn && f.specializedIn);
   if (!specialized?.length) return "no";
   const reach = owner.split("::").flatMap((_, i, path) => classesAbove(ctx, path.slice(0, i + 1).join("::")).classes);
@@ -11647,8 +11651,9 @@ function valueFlowLinks(links: readonly SymbolLink[], fanout: ReadonlyArray<read
     namedByDeclaredType: (file) => factsFor(ctx.languageOf.get(file) as Language)?.namedArgumentsByDeclaredType === true,
     mayBeDefault(file, requirement, body) {
       const language = ctx.languageOf.get(file) as Language;
-      const calls = pluginFor(language)?.calls;
-      return !!loadedFactsFor(language)?.calls?.noOverloads || mayBeDefaultOf(requirement, body, calls?.overloadTypeKey?.bind(calls), !!factsFor(language)?.bindingLabels);
+      const callFacts = loadedFactsFor(language)?.calls;
+      const typeKey = callFacts?.has.overloadTypeKey ? (t: string) => pluginFor(language)!.calls!.overloadTypeKey!(t) : undefined;
+      return !!callFacts?.noOverloads || mayBeDefaultOf(requirement, body, typeKey, !!factsFor(language)?.bindingLabels);
     },
     resolveSeed(file, symbol, name, line, within) {
       const analysis = analysisAt.get(file);
@@ -13632,9 +13637,10 @@ const unboxedKind = (calls: CallHooks, kind: string): string => (calls.valueForm
 
 /** What a bare call passes, its variables typed as the overload pass types them (`pointers`: a pointer's keyed as one). Null where the call states no kinds. */
 function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol: string, call: CallInfo, calls: CallHooks, pointers = false): PassedArguments | null {
-  const typeKey = calls.overloadTypeKey;
-  const callable = call.argKinds?.length && typeKey ? findEnclosingCallable(ctx, analysis, sourceSymbol) : null;
-  if (!callable || !typeKey) return null;
+  const callFacts = loadedFactsFor(analysis.language)?.calls;
+  const callable = call.argKinds?.length && callFacts?.has.overloadTypeKey ? findEnclosingCallable(ctx, analysis, sourceSymbol) : null;
+  if (!callable) return null;
+  const typeKey = calls.overloadTypeKey!;
   const file = analysis.filePath;
   const declared = typeHierarchyOf(ctx);
   const isClass = (t: string): boolean => declared.ancestors(t) !== null;
@@ -13649,8 +13655,8 @@ function passedArguments(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   });
   const types: TypeHierarchy = {
     ...declared,
-    ...(calls.valueSupertypes ? { valueSupertypes: (k: string) => calls.valueSupertypes!(k) } : {}),
-    ...(calls.libraryAncestors ? { libraryAncestors: (k: string) => calls.libraryAncestors!(k) } : {}),
+    ...(callFacts!.has.valueSupertypes ? { valueSupertypes: (k: string) => calls.valueSupertypes!(k) } : {}),
+    ...(callFacts!.has.libraryAncestors ? { libraryAncestors: (k: string) => calls.libraryAncestors!(k) } : {}),
   };
   return { kinds, file, language: analysis.language, calls, types };
 }
@@ -13723,9 +13729,8 @@ function takesCall(ctx: LinkContext, fn: FunctionInfo, file: string, count: numb
  */
 function ownOverUnfitImport(sourceFile: string, sourceSymbol: string, call: CallInfo, analysis: FileAnalysis, ctx: LinkContext, link: SymbolLink | null): SymbolLink | null {
   if (call.kind !== "cross-file" || call.name.includes(".") || link?.targetFile === sourceFile) return link;
-  const calls = pluginFor(analysis.language as Language)?.calls;
   const count = call.argCount;
-  if (!calls || !loadedFactsFor(analysis.language as Language)?.calls?.importsBindOverOwnFunctions || count === undefined || call.argCountApproximate) return link;
+  if (!loadedFactsFor(analysis.language as Language)?.calls?.importsBindOverOwnFunctions || count === undefined || call.argCountApproximate) return link;
   const linkTo = (file: string, symbol: string, line: number, confidence: Confidence, strategy: SymbolLinkStrategy): SymbolLink =>
     ({ ...callLink(sourceFile, sourceSymbol, call, { file, symbol, line }, confidence, strategy), ...(call.column !== undefined ? { sourceColumn: call.column } : {}) });
   const binders = analysis.imports.filter((i) => !i.isNamespace && i.specifiers.includes(call.name));
@@ -13734,7 +13739,7 @@ function ownOverUnfitImport(sourceFile: string, sourceSymbol: string, call: Call
     const { module, exported } = importedFrom(imp, call.name);
     for (const hit of moduleMembers(ctx, analysis, module, sourceFile, exported)) if (hit.file !== sourceFile) imported.set(`${hit.file}\0${hit.def.name}`, { file: hit.file, symbol: hit.def.name });
   }
-  const passed = passedArguments(ctx, analysis, sourceSymbol, call, calls);
+  const passed = passedArguments(ctx, analysis, sourceSymbol, call, pluginFor(analysis.language as Language)!.calls!);
   if (link && !imported.has(`${link.targetFile}\0${link.targetSymbol}`)) {
     // A member the import does not name was reached another way (a receiver, a supertype).
     if (link.targetSymbol.includes(".")) return link;
@@ -19634,9 +19639,9 @@ function ownClassLacks(ctx: LinkContext, sourceFile: string, consumer: string, n
  * nothing misfits.
  */
 function argumentsMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, consumer: string, head: ChainSegment): boolean {
-  const calls = pluginFor(analysis.language as Language)?.calls;
-  const typeKey = calls?.overloadTypeKey;
-  if (!typeKey) return false;
+  if (!loadedFactsFor(analysis.language as Language)?.calls?.has.overloadTypeKey) return false;
+  const calls = pluginFor(analysis.language as Language)!.calls!;
+  const typeKey = calls.overloadTypeKey!;
   const callable = findEnclosingCallable(ctx, analysis, sourceSymbol);
   const written = callable?.calls.filter((c) => c.name === head.name && c.argKinds?.length);
   if (!callable || !written?.length) return false;
@@ -19690,9 +19695,10 @@ function methodNamesOf(ctx: LinkContext, analysis: FileAnalysis): Set<string> {
  * types (`calls.overloadTypeKey`).
  */
 function directCallMisfit(ctx: LinkContext, analysis: FileAnalysis, sourceFile: string, sourceSymbol: string, call: CallInfo, targetFile: string, def: SymbolDef): boolean {
-  const calls = pluginFor(analysis.language as Language)?.calls;
-  const typeKey = calls?.overloadTypeKey;
-  if (!typeKey || !loadedFactsFor(analysis.language as Language)?.calls?.has.misfitCheckedParam || def.name.includes(".") || !call.argKinds?.some((arg) => arg.startsWith("@"))) return false;
+  const callFacts = loadedFactsFor(analysis.language as Language)?.calls;
+  if (!callFacts?.has.overloadTypeKey || !callFacts.has.misfitCheckedParam || def.name.includes(".") || !call.argKinds?.some((arg) => arg.startsWith("@"))) return false;
+  const calls = pluginFor(analysis.language as Language)!.calls!;
+  const typeKey = calls.overloadTypeKey!;
   const target = functionOfDef(ctx, targetFile, def);
   if (!target) return false;
   const params = target.fn.params.filter((p) => !p.isReceiver);
@@ -20098,7 +20104,7 @@ function boundPropertyType(
     const owner = receiver.length === 2 ? bound : walkChain(ctx, bound, receiver.slice(1, -1), false, undefined, analysis.language);
     return owner?.typeFile ? fieldDeclaredType(ctx, owner, last.name)?.type : undefined;
   }
-  const stated = receiver.length === 2 && libraryPropertiesOf(ctx, sourceFile) ? nearerWrittenType(ctx, analysis, sourceFile, sourceSymbol, consumer, call) : null;
+  const stated = receiver.length === 2 && hasLibraryProperties(ctx, sourceFile) ? nearerWrittenType(ctx, analysis, sourceFile, sourceSymbol, consumer, call) : null;
   const library = stated ? libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, receiver.slice(0, 1), stated) : null;
   return library ? libraryPropertyOf(ctx, sourceFile, library, last.name) : undefined;
 }
@@ -20510,7 +20516,7 @@ function chainDeclaredType(
   }
   if (!owner?.typeFile) {
     // A property of a value declared with a library class itself (`screen.view` of a `screen: UIViewController`).
-    const asked = !last.call && depth < MAX_BASE_DEPTH && libraryPropertiesOf(ctx, sourceFile);
+    const asked = !last.call && depth < MAX_BASE_DEPTH && hasLibraryProperties(ctx, sourceFile);
     const library = asked ? libraryReceiverTypeOf(ctx, analysis, sourceFile, sourceSymbol, consumer, prefix) : null;
     const type = library ? libraryPropertyOf(ctx, sourceFile, library, last.name) : undefined;
     return type ? { type, file: sourceFile } : null;
@@ -20718,17 +20724,17 @@ function fieldDeclaredType(
 }
 
 /**
- * The plugin's `libraryPropertyType` for a file a parser read. The patterns state no nearer binding of a name (a closure's
+ * Whether the plugin's `libraryPropertyType` is asked about a file: one a parser read. The patterns state no nearer binding of a name (a closure's
  * parameter `view`), so in a file they read the name stays unknown.
  */
-function libraryPropertiesOf(ctx: LinkContext, file: string) {
+function hasLibraryProperties(ctx: LinkContext, file: string): boolean {
   const read = ctx.analysisAt.get(file)?.frontEnd;
-  return read && !read.fallback ? pluginFor((ctx.languageOf.get(file) ?? "") as Language)?.libraryPropertyType : undefined;
+  return !!read && !read.fallback && !!loadedFactsFor((ctx.languageOf.get(file) ?? "") as Language)?.hasLoaded.libraryPropertyType;
 }
 
 /** The stated type of `name` on the library class `library`; none where the project declares a class of that name, not only extensions of it. */
 function libraryPropertyOf(ctx: LinkContext, file: string, library: string, name: string): string | undefined {
-  const type = libraryPropertiesOf(ctx, file)?.(library, name);
+  const type = hasLibraryProperties(ctx, file) ? pluginFor(ctx.languageOf.get(file) as Language)!.libraryPropertyType!(library, name) : undefined;
   return type && !ctx.classFiles.get(library)?.some((f) => !libraryTypeOnlyExtended(ctx, library, f)) ? type : undefined;
 }
 
@@ -20739,7 +20745,7 @@ function libraryPropertyOf(ctx: LinkContext, file: string, library: string, name
  */
 function libraryFieldType(ctx: LinkContext, point: Pick<InjectionPoint, "typeName" | "typeFile">, name: string): { type: string; file: string } | null {
   const file = point.typeFile;
-  if (!file || !libraryPropertiesOf(ctx, file)) return null;
+  if (!file || !hasLibraryProperties(ctx, file)) return null;
   const memo = (ctx.memos.libraryFieldTypes ??= new Map());
   const key = `${memberKey(file, point.typeName)}\0${name}`;
   let type = memo.get(key);
@@ -22501,8 +22507,9 @@ function packagePathLeaf(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   if (nearFunctions.length > 0) {
     // A class and a function of one name (a factory beside its class): the name does not say which.
     if (nearClasses.length > 0) return null;
-    const calls = pluginFor(analysis.language as Language)?.calls;
-    const passed = calls ? passedArguments(ctx, analysis, sourceSymbol, call, calls) : null;
+    const passed = loadedFactsFor(analysis.language as Language)?.calls
+      ? passedArguments(ctx, analysis, sourceSymbol, call, pluginFor(analysis.language as Language)!.calls!)
+      : null;
     const count = call.argCountApproximate ? undefined : call.argCount;
     const takers = nearFunctions.filter(({ a, fn }) => count === undefined || takesCall(ctx, fn, a.filePath, count, passed));
     const first = takers[0];
@@ -24876,8 +24883,8 @@ function overrideInSight(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
     const own = callerClass(ctx, analysis, sourceSymbol, call.line);
     return !own || superMayReach(ctx, analysis, own, owner);
   }
-  const isFunctionType = pluginFor(analysis.language as Language)?.calls?.isFunctionType;
-  if (!isFunctionType) return false;
+  if (!loadedFactsFor(analysis.language as Language)?.calls?.has.isFunctionType) return false;
+  const isFunctionType = pluginFor(analysis.language as Language)!.calls!.isFunctionType!;
   const named = new RegExp(String.raw`(?<![\w$])${escapeRegex(owner)}(?![\w$])`);
   return (findEnclosingCallable(ctx, analysis, sourceSymbol)?.calls ?? []).some((c) => {
     if (c.line > call.line || !c.trailingClosure) return false;
@@ -26239,8 +26246,7 @@ function anonymousInstances(analyses: readonly FileAnalysis[], ctx: LinkContext)
     const alone = answering.length === 1 && !classes.some((c) => inTest || !testFileAt(ctx, c.classFile));
     const testHasOwn = answering.length < built.size || classes.length > 0;
     for (const { analysis: a, className, members: own } of answering) {
-      const calls = pluginFor(a.language)?.calls;
-      const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
+      const typeKey = loadedFactsFor(a.language)?.calls?.has.overloadTypeKey ? (t: string) => pluginFor(a.language)!.calls!.overloadTypeKey!(t) : undefined;
       for (const m of own) {
         const named = iface.methods.filter((x) => x.name === m.name && !x.localTo);
         const overloaded = named.length > 1 || own.some((x) => x !== m && x.name === m.name);
@@ -26325,11 +26331,11 @@ function fanoutOverloads(
   if (!ifaceFn || !beside) return [target];
   const { cls, name, candidates } = beside;
   const language = ctx.languageOf.get(target.file) as Language;
-  const calls = pluginFor(language)?.calls;
-  const typeKey = calls?.overloadTypeKey ? (t: string) => calls.overloadTypeKey!(t) : undefined;
+  const callFacts = loadedFactsFor(language)?.calls;
+  const typeKey = callFacts?.has.overloadTypeKey ? (t: string) => pluginFor(language)!.calls!.overloadTypeKey!(t) : undefined;
   // The interface's other methods of the name claim the overloads that answer them alone.
   const siblings = ifaceCls?.methods.filter((m) => m !== ifaceFn && m.name === ifaceFn.name) ?? [];
-  if (loadedFactsFor(language)?.calls?.noOverloads) {
+  if (callFacts?.noOverloads) {
     // A target outside these declarations is another class of the name (two of one file).
     const body = candidates.some((m) => m.line === target.line) ? bodyAnswering(ifaceFn, candidates) : undefined;
     return [body ? { ...target, line: body.line, chosen: true } : target];
@@ -26442,12 +26448,12 @@ function landsOnVariadic(ctx: LinkContext, link: SymbolLink): boolean {
  */
 function answersRequirement(ctx: LinkContext, link: SymbolLink): boolean {
   const language = ctx.languageOf.get(link.targetFile) as Language;
-  const calls = pluginFor(language)?.calls;
-  if (loadedFactsFor(language)?.calls?.noOverloads) return true;
+  const callFacts = loadedFactsFor(language)?.calls;
+  if (callFacts?.noOverloads) return true;
   const requirement = memberDeclaredAt(ctx, link.sourceFile, link.sourceSymbol, link.sourceLine);
   const body = memberDeclaredAt(ctx, link.targetFile, link.targetSymbol, link.targetLine);
   if (!requirement || !body) return false;
-  return statesParametersOf(requirement, body, calls?.overloadTypeKey ? (t) => calls.overloadTypeKey!(t) : undefined, !!factsFor(language)?.bindingLabels);
+  return statesParametersOf(requirement, body, callFacts?.has.overloadTypeKey ? (t) => pluginFor(language)!.calls!.overloadTypeKey!(t) : undefined, !!factsFor(language)?.bindingLabels);
 }
 
 /** `countTwinName` of a class of `file`, where the run holds namesakes of other counts (`ArityTwins`). */

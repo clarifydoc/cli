@@ -13,7 +13,7 @@ function check(source: string, { allow = {}, files = {} }: { allow?: Record<stri
     [LINKER]: source,
     "src/extractors/registry.ts": "",
     "src/types/language-plugin.ts": "",
-    "src/types/plugin-facts.ts": 'import type { LanguagePluginManifest } from "./language-plugin.js";',
+    "src/types/plugin-facts.ts": 'import type { LanguagePluginManifest } from "./language-plugin.js";\nexport const MANIFEST_HOOKS = ["resolveImport", "childModules"] as const;\nexport const CALL_HOOKS = ["overloadTypeKey"] as const;',
     ...files,
     "allow.json": JSON.stringify(allow),
   });
@@ -66,6 +66,51 @@ describe("check-linker-plugin-reads", () => {
     }
     expect(check('import type { PackageRoot } from "../types/language-plugin.js";\nimport type { ManifestHooks } from "../types/plugin-facts.js";').report).toBe("");
     expect(check('import type { LanguagePluginManifest } from "../types/language-plugin.js";', { allow: { [`${LINKER}:LanguagePluginManifest`]: "asked after the linker" } }).report).toBe("");
+  }, 60_000);
+
+  const DOOR = 'import { factsFor, pluginFor } from "./plugin-facts.js";\n';
+
+  it("fails where a function of a plugin is asked whether it is there, however that is written", () => {
+    for (const source of [
+      "if (pluginFor(l)?.resolveImport) kickOff();",
+      "const has = !pluginFor(l)!.calls!.overloadTypeKey;",
+      "const has = late && !!pluginFor(l)?.resolveImport;",
+      "const has = pluginFor(l)?.resolveImport !== undefined;",
+      'const has = typeof pluginFor(l)?.resolveImport === "function";',
+      "const key = pluginFor(l)?.calls?.overloadTypeKey ?? ((t) => t);",
+      "const club = pluginFor(l)?.resolveImport ? 1 : 2;",
+      "const has = !pluginFor(l)?.structuralMatch;",
+      // kept in a constant first
+      "const calls = pluginFor(l)?.calls;\nif (!calls) kickOff();",
+      "const calls = pluginFor(l)?.calls;\nconst key = calls?.overloadTypeKey;\nif (key) kickOff();",
+      "const resolve = late ? pluginFor(l)?.resolveImport : undefined;\nif (resolve) kickOff();",
+      "const { resolveImport: resolve } = pluginFor(l)!;\nif (resolve) kickOff();",
+      // out of a function, or handed in under its own name
+      "const callsOf = (file) => pluginFor(at.get(file))?.calls;\nif (callsOf(file)) kickOff();",
+      "function callsOf(file) {\n  return pluginFor(at.get(file))?.calls;\n}\nif (!callsOf(file)?.overloadTypeKey) kickOff();",
+      "const passes = (hooks) => !!hooks.resolveImport;",
+    ]) {
+      const run = check(DOOR + source);
+      expect(run.status, source).toBe(1);
+      expect(run.report, source).toContain("  presence  ");
+      expect(run.report, source).toContain("1 problem(s)");
+    }
+    const asked = check(`${DOOR}const has = "resolveImport" in pluginFor(l)!;`);
+    expect(asked.report).toContain(`${LINKER}:2  in  \`resolveImport\``);
+  }, 60_000);
+
+  it("takes the flag of the table, and a call that answers undefined where there is no function", () => {
+    const run = check(`${DOOR}
+      if (factsFor(l)?.has.resolveImport && !pluginFor(l)!.resolveImport!(a)) kickOff();
+      const to = pluginFor(l)?.resolveImport?.(a, b) ?? pluginFor(l)?.calls?.overloadTypeKey?.(a);
+      const has = !!factsFor(l)?.has.resolveImport;
+      const key = has ? pluginFor(l)!.calls!.overloadTypeKey! : undefined;
+      const calls = has ? pluginFor(l)!.calls! : undefined;
+      if (late && !calls!.overloadTypeKey!(a)) kickOff();
+      if (!pluginFor(l)) kickOff();
+      if (key!(a) === undefined || "clubs" in at) kickOff();
+    `);
+    expect(run.report).toBe("");
   }, 60_000);
 
   it("fails on an allow-list entry nothing needs any more, and on one without a reason", () => {
