@@ -1,6 +1,7 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language, PackageEcosystem } from "../types/analysis.js";
 import type { ImportResolveContext, PackageRoot } from "../types/language-plugin.js";
 import { manifestFor, packageEcosystemsFor, packageKeyOf, packageMatchingFor, pluginFor } from "../extractors/registry.js";
+import { loadedFactsFor } from "./plugin-facts.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { importResolveContext as buildImportResolveContext, isExternalImportSource } from "./import-index.js";
 
@@ -43,7 +44,7 @@ export function closestByDir<T>(items: T[], sourceFile: string, fileOf: (t: T) =
  * of one directory one type; in Python or Java they are different classes.
  */
 export function typesSpanFiles(language: string | undefined): boolean {
-  return !!language && pluginFor(language as Language)?.typesSpanFiles === true;
+  return !!language && loadedFactsFor(language as Language)?.typesSpanFiles === true;
 }
 
 /** Does an import put the imported file's top-level functions in scope (`importsShareScope`)? */

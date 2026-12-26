@@ -12,6 +12,10 @@ export const MANIFEST_FACTS = [
   "caseInsensitiveNames", "caseInsensitiveCallables", "classCallConverts", "constructorCalls", "constructorNames",
   "constructorsBearClassName", "designFormat", "declarationExtensions", "family", "marksEndNames",
   "passedNameIsNoClass", "propertyIsGetter", "bindingLabels", "parenlessMemberReads",
+  // where a name is in scope
+  "typesSpanFiles", "typePartsInDirectory", "packageScope", "directoryNamesShared", "companionPairs",
+  "textualInclude", "lexicalCallScope", "lexicalClassRanges", "overloadedMembers", "enclosingTypesFirst",
+  "moduleLocalsInScope",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */

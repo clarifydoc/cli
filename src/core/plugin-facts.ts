@@ -30,6 +30,17 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   propertyIsGetter: plugin.propertyIsGetter,
   bindingLabels: plugin.bindingLabels,
   parenlessMemberReads: plugin.parenlessMemberReads,
+  typesSpanFiles: plugin.typesSpanFiles,
+  typePartsInDirectory: plugin.typePartsInDirectory,
+  packageScope: plugin.packageScope,
+  directoryNamesShared: plugin.directoryNamesShared,
+  companionPairs: plugin.companionPairs,
+  textualInclude: plugin.textualInclude,
+  lexicalCallScope: plugin.lexicalCallScope,
+  lexicalClassRanges: plugin.lexicalClassRanges,
+  overloadedMembers: plugin.overloadedMembers,
+  enclosingTypesFirst: plugin.enclosingTypesFirst,
+  moduleLocalsInScope: plugin.moduleLocalsInScope,
 });
 
 const FACTS = new Map<Language, ManifestFacts>();

@@ -968,7 +968,7 @@ export function buildSymbolLinks(
       for (const f of a?.functions ?? []) twins ||= declared.size === declared.add(f.name).size;
       // Overloads of a member written apart from its class (`Whistle::Whistle(int)` beside `Whistle::Whistle()`, a part
       // the plugin marks `extension` where class lines are no block) are spelled like functions of the file: each its own.
-      const manifest = a && !twins ? manifestFor(a.language as Language) : undefined;
+      const manifest = a && !twins ? factsFor(a.language as Language) : undefined;
       if (manifest?.overloadedMembers && !manifest.lexicalClassRanges) {
         for (const c of a!.classes) if (c.extension && !twins) for (const m of c.methods) twins ||= declared.size === declared.add(`${c.name}.${m.name}`).size;
       }
@@ -1032,7 +1032,7 @@ export function buildSymbolLinks(
     let entry = overloadCallers.get(link.sourceFile);
     if (entry === undefined) {
       const a = ctx.analysisAt.get(link.sourceFile);
-      const manifest = a ? manifestFor(a.language as Language) : undefined;
+      const manifest = a ? factsFor(a.language as Language) : undefined;
       const callers = a && manifest?.overloadedMembers ? methodOverloads(ctx, a) : undefined;
       entry = a && callers && callers.size > 0 ? { callers, lexical: !!manifest?.lexicalClassRanges, ix: ownerIndex(a) } : null;
       overloadCallers.set(link.sourceFile, entry);
@@ -4728,7 +4728,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       if (inScope) list = list.filter((o) => !o.span || (o.span[0] === reached![0] && o.span[1] === reached![1]));
       else if (reached && !scope) list = list.filter((o) => !o.local || sees(o.local) || byName(o.span!));
       const source = reached && !inScope ? analysisAt.get(link.sourceFile) : undefined;
-      const target = source && manifestFor(source.language as Language)?.enclosingTypesFirst ? analysisAt.get(link.targetFile) : undefined;
+      const target = source && factsFor(source.language as Language)?.enclosingTypesFirst ? analysisAt.get(link.targetFile) : undefined;
       const dot = link.targetSymbol.lastIndexOf(".");
       const twin = target && dot > 0 ? enclosingTwin(source!, link.sourceLine, link.targetSymbol.slice(0, dot), target, (f) => {
         let ix = spanOwnerIndexes.get(f.filePath);
@@ -6553,7 +6553,7 @@ function leafEntryFor(
 
 /** Does `language` write a type and its companion as two same-named declarations of one file (`LanguagePluginManifest.companionPairs`)? */
 function companionPairs(language: string | undefined): boolean {
-  return !!language && pluginFor(language as Language)?.companionPairs === true;
+  return !!language && loadedFactsFor(language as Language)?.companionPairs === true;
 }
 
 /** The line of the innermost class of `classes` whose lines hold `cls` (a nested class's owner), 0 for a top-level one. */
@@ -6612,7 +6612,7 @@ function caseInsensitive(language: string | undefined): boolean {
 
 /** Are a type's parts the files of its own directory only (`typePartsInDirectory`: Go)? */
 function partsInDirectoryOf(language: string | undefined): boolean {
-  return !!language && pluginFor(language as Language)?.typePartsInDirectory === true;
+  return !!language && loadedFactsFor(language as Language)?.typePartsInDirectory === true;
 }
 
 /**
@@ -8279,15 +8279,14 @@ function simpleClassName(analysis: FileAnalysis, written: string): string {
  * reopened) — the plain name stands then.
  */
 function lexicalTwinKey(ctx: LinkContext, analysis: FileAnalysis, line: number, written: string, filePath: string, className: string, side: TwinSide = "class"): string | null {
-  const manifest = manifestFor(analysis.language as Language);
-  const lexical = manifest?.lexicalConstants;
+  const lexical = manifestFor(analysis.language as Language)?.lexicalConstants;
   if (twinsKnownByOwner(analysis.language)) {
     const twin = line && written === className ? twinAsWritten(ctx, analysis.filePath, line, [written], filePath, className, side) : null;
     return twin && classKey(twin);
   }
   const local = line && written === className && filePath === analysis.filePath ? functionTwin(analysis, line, className) : null;
   if (local) return classKey(local);
-  if (!lexical) return manifest?.enclosingTypesFirst ? enclosingTwinKey(ctx, analysis, line, written, filePath, className) : null;
+  if (!lexical) return factsFor(analysis.language as Language)?.enclosingTypesFirst ? enclosingTwinKey(ctx, analysis, line, written, filePath, className) : null;
   if (!line || written.split("::").pop() !== className) return null;
   const target = ctx.analysisAt.get(filePath);
   if (!target || !twinClassNames(target.classes)?.has(className)) return null;
@@ -10747,7 +10746,7 @@ function buildMemberTypes(
         if (ofArity) Object.assign(point, ofArity);
         // A bare type inside an owner that nests a class of that name, in a file declaring the name twice
         // (`enclosingTypesFirst`, C#): the twin the member's class reaches, never the one the file declares last.
-        if (point.typeFile && typeName && point.typeName === typeName && !typeName.includes(".") && manifestFor(a.language)?.enclosingTypesFirst) {
+        if (point.typeFile && typeName && point.typeName === typeName && !typeName.includes(".") && factsFor(a.language)?.enclosingTypesFirst) {
           const target = analysisOf.get(point.typeFile);
           const scope = declaring ?? (importer === a ? cls : importer.classes.find((c) => c.name === cls.name));
           const twin = target && scope ? enclosingTwin(importer, scope.line, typeName, target, (f) => {
@@ -11659,7 +11658,7 @@ function valueFlowLinks(links: readonly SymbolLink[], fanout: ReadonlyArray<read
     },
     sharedModuleFiles(file) {
       const language = ctx.languageOf.get(file);
-      if (!language || !pluginFor(language as Language)?.directoryNamesShared) return [];
+      if (!language || !loadedFactsFor(language as Language)?.directoryNamesShared) return [];
       const slash = file.lastIndexOf("/");
       const self = analysisAt.get(file);
       return packageFilesOf(ctx, slash < 0 ? "" : file.slice(0, slash), file).filter((f) => sameDirectoryPackage(self, analysisAt.get(f)));
@@ -13349,7 +13348,7 @@ function resolveCallAt(
   }
   // No function of this file is what the name means here (`CallInfo.boundOutside`); an import may lead back to its export.
   if (link && call.boundOutside && call.kind !== "cross-file" && link.targetFile === sourceFile && link.targetSymbol === call.name) return null;
-  if (!link || link.targetFile !== sourceFile || !call.line || !pluginFor(analysis.language)?.lexicalCallScope) return link;
+  if (!link || link.targetFile !== sourceFile || !call.line || !loadedFactsFor(analysis.language)?.lexicalCallScope) return link;
   const dot = link.targetSymbol.indexOf(".");
   if (dot <= 0) return link;
   const className = link.targetSymbol.slice(0, dot);
@@ -13980,7 +13979,7 @@ function resolveCallToDefinitionBody(
     return node.fn.column === undefined ? link : { ...link, targetColumn: node.fn.column };
   };
   const nested = bareName && !call.boundOutside ? nestedDefinition(ctx, analysis, sourceSymbol, call) : undefined;
-  if (bareName && pluginFor(analysis.language)?.lexicalCallScope) {
+  if (bareName && loadedFactsFor(analysis.language)?.lexicalCallScope) {
     // Where names are lexical, the caller's own declarations come first — a class or function
     // its body declares —, then its parameters, then what the scopes around it declare.
     const caller = callableHolding(ctx, analysis, sourceSymbol, call);
@@ -15358,7 +15357,7 @@ function resolveCallToDefinitionBody(
         // A receiver declared as the library class a single-type import names (`import org.thirdparty.Club;`) is no
         // project class of that simple name, whatever unique member the project's namesake declares.
         // A module's binding (`const c: Club = pick();` above the function) states its type the same way.
-        const bound = declared ?? (parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) && pluginFor(analysis.language)?.moduleLocalsInScope &&
+        const bound = declared ?? (parts.length === 2 && !call.receiverType && !receiverCutName(analysis, call) && loadedFactsFor(analysis.language)?.moduleLocalsInScope &&
           !shadowedLocally(ctx, analysis, sourceSymbol, head) && !findEnclosingCallable(ctx, analysis, sourceSymbol)?.boundNames?.includes(head)
           ? receiverDeclaredType(ctx, analysis, "<setup>", head) : null);
         const importedLibraryType = !!bound && importedLibraryClassIn(ctx, analysis, bound);
@@ -17264,7 +17263,7 @@ function inScopeMember(
   if (hits.size !== 1) return null;
   const only = [...hits.values()][0]!;
   // Where the package is the scope (Kotlin), a top-level function the caller's own package declares shadows a star import's member.
-  if (!only.named && pluginFor(analysis.language)?.packageScope && ownDirectoryFunction(ctx, analysis, analysis.filePath, name)) return null;
+  if (!only.named && loadedFactsFor(analysis.language)?.packageScope && ownDirectoryFunction(ctx, analysis, analysis.filePath, name)) return null;
   return only;
 }
 
@@ -18071,7 +18070,7 @@ function directoryFunctionUncached(
   let found: { file: string; def: SymbolDef } | null = null;
   // Where the package is the scope (`packageScope`), the files of the caller's declared package in any folder of its
   // sub-project join the folder's own.
-  const candidates = pluginFor(analysis.language)?.packageScope && analysis.packageName
+  const candidates = loadedFactsFor(analysis.language)?.packageScope && analysis.packageName
     ? [...new Set([...(ctx.directoryFiles.get(dir) ?? []), ...samePackageFiles(ctx, analysis)])]
     : ctx.directoryFiles.get(dir) ?? [];
   for (const file of candidates) {
@@ -19799,7 +19798,7 @@ function importedFunctionLink(
 ): SymbolLink | null {
   // A function an include or `require` puts in scope is called bare, as the file's own would be (`internal`):
   // it is imported when the file does not define it.
-  const shared = (importsShareScope(analysis.language) || !!pluginFor(analysis.language as Language)?.directoryNamesShared) && !analysis.functions.some((f) => f.name === name);
+  const shared = (importsShareScope(analysis.language) || !!loadedFactsFor(analysis.language as Language)?.directoryNamesShared) && !analysis.functions.some((f) => f.name === name);
   // A function an import puts in scope by bare name (`ImportInfo.inScope`: Dart, Kotlin) is called as the file's own is.
   const dotAt = sourceSymbol.indexOf(".");
   const ownMember = dotAt > 0 && !sourceSymbol.startsWith("route:") && !!symbolIn(ctx, sourceFile, `${sourceSymbol.slice(0, dotAt)}.${name}`);
@@ -21507,7 +21506,7 @@ function scopedNameUncached(
       return null;
     }
     // A class the caller's own body declares is the type its name states there, before an import or a namesake.
-    const ownClass = typeName && callable && pluginFor(analysis.language)?.lexicalCallScope
+    const ownClass = typeName && callable && loadedFactsFor(analysis.language)?.lexicalCallScope
       ? analysis.classes.find((c) => c.name === typeName && callable.line < c.line && c.endLine <= callable.endLine)
       : undefined;
     const found = ownClass
@@ -21556,7 +21555,7 @@ function scopedNameUncached(
   }
   // A local of a function the callable is declared in (`const api = useUserApi()`
   // in a composable, read by the functions it returns): lexical scope, as for the module's below.
-  if (callable && sourceSymbol !== "<setup>" && depth < 4 && pluginFor(analysis.language)?.moduleLocalsInScope) {
+  if (callable && sourceSymbol !== "<setup>" && depth < 4 && loadedFactsFor(analysis.language)?.moduleLocalsInScope) {
     let outer: FunctionInfo | undefined;
     for (const f of analysis.functions) {
       if (f === callable || f.name.startsWith("<") || f.line > callable.line || f.endLine < callable.endLine || (f.line === callable.line && f.endLine === callable.endLine)) continue;
@@ -21567,7 +21566,7 @@ function scopedNameUncached(
   }
   // A module-scope binding the callable does not shadow with a typed local
   // or a parameter (`const api = useUserApi()` above `function save() { api.x.y() }`).
-  if (sourceSymbol !== "<setup>" && pluginFor(analysis.language)?.moduleLocalsInScope) {
+  if (sourceSymbol !== "<setup>" && loadedFactsFor(analysis.language)?.moduleLocalsInScope) {
     const setup = analysis.functions.find((f) => f.name === "<setup>");
     // The callable (or a function it is written in) rebinds the name: the module's binding is not what it reads.
     const rebound = (f: FunctionInfo) => !!f.boundNames?.includes(name) || f.params.some((p) => nameKey(analysis.language, p.name) === key);
@@ -21580,7 +21579,7 @@ function scopedNameUncached(
   // body did not type — never the field of the same name.
   if (pluginFor(analysis.language)?.explicitSelfMembers) return null;
   return receiverMember(ctx, analysis, sourceFile, callable, name) ?? ownMember(ctx, sourceFile, consumer, name, sourceSymbol.slice(sourceSymbol.indexOf(".") + 1))
-    ?? (pluginFor(analysis.language)?.directoryNamesShared && callable?.boundNames?.includes(name) ? null : moduleBindingPoint(ctx, analysis, sourceFile, consumer, name, callable?.line));
+    ?? (loadedFactsFor(analysis.language)?.directoryNamesShared && callable?.boundNames?.includes(name) ? null : moduleBindingPoint(ctx, analysis, sourceFile, consumer, name, callable?.line));
 }
 
 /**
@@ -21645,7 +21644,7 @@ function moduleBindingPoint(ctx: LinkContext, analysis: FileAnalysis, sourceFile
   own ??= analysis.moduleBindings?.find((b) => nameKey(analysis.language, b.name) === key);
   if (own) return point(analysis, own);
   const held: Array<{ holder: FileAnalysis; binding: ModuleBindingInfo }> = inScopeModuleBindings(ctx, analysis, name);
-  if (pluginFor(analysis.language)?.directoryNamesShared) {
+  if (loadedFactsFor(analysis.language)?.directoryNamesShared) {
     // The binding another file of the directory declares (Go: one package). Two that disagree decide nothing, and a
     // test file's is never read by code that is not a test.
     const dir = analysis.filePath.slice(0, analysis.filePath.lastIndexOf("/") + 1);
@@ -24446,7 +24445,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   // any folder, and before a namesake of another package that happens to sit nearer. A class that a file of the package nests
   // is none of them where a package holds top-level classes only, unless the file imports or inherits it.
   const bareNamed = (f: string): boolean => !source || !nestedNeedsOwner(source.language) || namedBareFrom(ctx, source, f, typeName);
-  if (source?.packageName && manifestFor(source.language as Language)?.packageScope) {
+  if (source?.packageName && factsFor(source.language as Language)?.packageScope) {
     const sourceIsTest = isTestFile(sourceFile, source.language);
     const inPackage = declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
       sameTypeSpace(sourceFile, ctx.languageOf.get(sourceFile) ?? "", f, ctx.languageOf.get(f) ?? "") && reachable(f)
@@ -24456,7 +24455,7 @@ function typeFileForInner(ctx: LinkContext, typeName: string, sourceFile: string
   }
   // Where an import names the package a file declares (Java), a bare type no import names is the class the caller's
   // own package declares: the compiler's rule, and a namesake of another package never.
-  if (source?.packageName && manifestFor(source.language as Language)?.importsDeclaredPackages && !manifestFor(source.language as Language)?.packageScope) {
+  if (source?.packageName && manifestFor(source.language as Language)?.importsDeclaredPackages && !factsFor(source.language as Language)?.packageScope) {
     const here = declaredFirst(nameableClassFiles(ctx, typeName, sourceFile).filter((f) =>
       f !== sourceFile && sameTypeSpace(sourceFile, ctx.languageOf.get(sourceFile) ?? "", f, ctx.languageOf.get(f) ?? "") && reachable(f)
       && ctx.analysisAt.get(f)?.packageName === source.packageName && ctx.analysisAt.get(f)?.projectId === projectId && bareNamed(f)));
@@ -24596,7 +24595,7 @@ function includeClosure(ctx: LinkContext, file: string): Set<string> {
 
 /** Are `language`'s imports textual includes (`textualInclude`: COBOL `COPY`)? */
 function textualInclude(language: string | undefined): boolean {
-  return !!language && manifestFor(language as Language)?.textualInclude === true;
+  return !!language && factsFor(language as Language)?.textualInclude === true;
 }
 
 /**
@@ -26281,7 +26280,7 @@ function overloadsBeside(ctx: LinkContext, target: { file: string; symbol: strin
  */
 function countBinds(ctx: LinkContext, file: string, ifaceFile: string): boolean {
   const language = ctx.languageOf.get(file) as Language;
-  return language === ctx.languageOf.get(ifaceFile) && !!manifestFor(language)?.overloadedMembers && !pluginFor(language)?.calls?.noOverloads;
+  return language === ctx.languageOf.get(ifaceFile) && !!factsFor(language)?.overloadedMembers && !pluginFor(language)?.calls?.noOverloads;
 }
 
 /**

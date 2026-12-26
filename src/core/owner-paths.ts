@@ -19,6 +19,7 @@
  */
 
 import { manifestFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { isHandedOnName } from "../extractors/shared/call-graph.js";
 import type { ClassInfo, FileAnalysis, FunctionInfo, Language, ParamInfo, ProjectAnalysis } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
@@ -120,11 +121,11 @@ const contains = (outer: Node, inner: Node): boolean => {
  * The index of one file. Functions are the names the links spell: the file's `complexities` rows, its functions
  * and its classes' methods as `Class.method`, generated members included (a link may end at a Lombok getter).
  */
-export function ownerIndex(a: FileAnalysis, lexical = !!manifestFor(a.language as Language)?.lexicalClassRanges): OwnerIndex {
+export function ownerIndex(a: FileAnalysis, lexical = !!factsFor(a.language as Language)?.lexicalClassRanges): OwnerIndex {
   const classes = (a.classes ?? []).filter((c) => !c.synthetic && c.line > 0 && c.endLine >= c.line);
   // Where only a name the file declares in two scopes is spelled by its owner (`twinClassesByOwner`): the names written twice.
   const twinNames = !lexical && manifestFor(a.language as Language)?.twinClassesByOwner ? twinClassNames(classes) : null;
-  const overloading = !!manifestFor(a.language as Language)?.overloadedMembers;
+  const overloading = !!factsFor(a.language as Language)?.overloadedMembers;
   const modules: ModuleNode[] = (a.inlineModules ?? []).filter((m) => m.name && m.line > 0 && m.endLine >= m.line).map((m) => ({ ...m }));
   const maybeNestedFns = (a.functions?.length ?? 0) + (a.complexities?.length ?? 0) >= 2;
   // Trait-impl / cfg facts (and duplicate method names they split) need an index even without lexical nesting.
