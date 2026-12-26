@@ -9,7 +9,7 @@
  *   { kind: "string" | "number" | "boolean" | "null" | "undefined" | "unknown" | "function" | "regexp" }
  *   { kind: "literal", value }                     "text", 3, true
  *   { kind: "template", text }                     `dispatch:${string}`, as written between the backticks
- *   { kind: "array", items, set }                  `set`: a Set, which JSON cannot carry
+ *   { kind: "array", items, set, sorted }          `set`: a Set, which JSON cannot carry; `sorted`: a Set in a `Plain`
  *   { kind: "tuple", name, items: [{ type, optional, rest, label }] }
  *   { kind: "dictionary", keys, values, map }      Record, an index signature; `map`: a Map, which JSON cannot carry
  *   { kind: "record", name, at, fields: { [name]: { type, optional, of } } }
@@ -21,8 +21,11 @@
  * (`Car.doors`). `at` is the place a record is written at, `of` the record and field a field is declared as, which an
  * `Omit` or a `Partial` keeps.
  * `Omit`, `Pick`, `Partial`, `Required`, `NonNullable`, `A & B` and indexed access are worked out: what they give is a
- * record like any other. Every `unread` type is listed in `unread` with its place, and so is every syntax error of a
- * declaration, so a caller that needs all of them can fail.
+ * record like any other; a `Pick` reads no more of an interface than the fields it takes. Keys may be the items of a
+ * constant list (`(typeof BENCH)[number]`). `Plain` of `src/types/plugin-facts.ts`, the one conditional type there is,
+ * has a rule of its own (`plain`). What needs itself to be read (`bench: Car["bench"]`) is `unread`. Every `unread` type
+ * is listed in `unread` with its place, and so is every syntax error of a declaration, so a caller that needs all of them
+ * can fail.
  *
  * The types are read with tree-sitter's TypeScript grammar (the installed TypeScript has no compiler API) and followed
  * through relative imports.
@@ -34,19 +37,42 @@ import { typescriptParser } from "./parsers.mjs";
 
 /** The named children that are no comment. */
 const kids = (node) => node?.namedChildren.filter((n) => n.type !== "comment") ?? [];
-const stringOf = (node) => node.text.slice(1, -1);
+/** The source of each tree: a tree is made of a text without its inline imports (`withoutInlineImports`). */
+const SOURCES = new WeakMap();
+/** What stands between the quotes of a text. */
+const stringOf = (node) => SOURCES.get(node.tree).slice(node.startIndex + 1, node.endIndex - 1);
 const isNothing = (type) => type.kind === "null" || type.kind === "undefined";
 
 /** The name and the `?` of a field called by a modifier (`abstract?: true`), which the grammar takes for an error. */
 const flagOf = (member) => (member.isError ? /^(\w+)(\??):\s*true;?$/.exec(member.text) : null);
 
-/** What the grammar could not read in a declaration, or missed there, but for the fields that are read all the same. */
-function syntaxErrors(node) {
+const isBody = (node) => node.type === "interface_body" || node.type === "object_type";
+/** Whether a member of an object is read: of a list of fields these, and the index signature for one that is not declared. */
+const isWanted = (member, only) => {
+  if (!only || member.isError) return true;
+  if (member.type !== "index_signature") return only.includes(fieldName(member));
+  const declared = kids(member.parent).map(fieldName);
+  return only.some((field) => !declared.includes(field));
+};
+/** The field a member declares; undefined for an index signature, whose `name` is that of its key. */
+const fieldName = (member) => {
+  const key = member.type === "index_signature" ? null : member.childForFieldName("name");
+  return key?.type === "string" ? stringOf(key) : key?.text;
+};
+
+/** What the grammar could not read in a declaration, or missed there, but for the fields that are read all the same or not at all. */
+function syntaxErrors(node, only) {
   if (node.isMissing || node.isError) return [node];
   if (!node.hasError) return [];
-  const body = node.type === "interface_body" || node.type === "object_type";
-  return node.children.filter((child) => !(body && flagOf(child))).flatMap(syntaxErrors);
+  if (isBody(node)) return node.children.filter((child) => !flagOf(child) && isWanted(child, only)).flatMap((child) => syntaxErrors(child));
+  return node.children.flatMap((child) => syntaxErrors(child, only));
 }
+
+/** What `Plain` makes of a regular expression. */
+const PATTERN = { kind: "record", name: "Pattern", at: "RegExp", fields: Object.fromEntries(["source", "flags"].map((field) => [field, { type: { kind: "string" }, optional: false, of: `Pattern.${field}` }])) };
+
+/** The value behind `as const` and `satisfies`. */
+const bare = (node) => (node?.type === "as_expression" || node?.type === "satisfies_expression" ? bare(kids(node)[0]) : node);
 
 /** One type for several alternatives, a union in a union taken apart. */
 function unionOf(types, name) {
@@ -54,10 +80,24 @@ function unionOf(types, name) {
   return members.length === 1 ? members[0] : { kind: "union", name, members };
 }
 
-/** The declarations of one source file: its types by name, and where its imported names come from. */
-function declarationsOf(tree) {
-  const types = new Map();
+/**
+ * The text of a source file with a name of the same width for every `import("./car.js").Car`, and where each comes from:
+ * behind one of those, the grammar loses its way at a `[`.
+ */
+function withoutInlineImports(text) {
   const imports = new Map();
+  const plain = text.replace(/\bimport\((["'])([^"']+)\1\)\.(\w+)/g, (written, _, source, name) => {
+    const alias = `$import${imports.size}`;
+    imports.set(alias, { source, name });
+    return alias.padEnd(written.length);
+  });
+  return { plain, imports };
+}
+
+/** The declarations of one source file: its types and its constants by name, and where its imported names come from. */
+function declarationsOf(tree, imports) {
+  const types = new Map();
+  const constants = new Map();
   const reexports = [];
   const add = (node) => {
     const name = node.childForFieldName("name")?.text;
@@ -70,6 +110,7 @@ function declarationsOf(tree) {
   for (const top of kids(tree.rootNode)) {
     const node = top.type === "export_statement" ? top.childForFieldName("declaration") : top;
     if (node?.type === "interface_declaration" || node?.type === "type_alias_declaration" || node?.type === "enum_declaration") add(node);
+    else if (node?.type === "lexical_declaration") for (const constant of kids(node)) constants.set(constant.childForFieldName("name")?.text, constant.childForFieldName("value"));
     else if (top.type === "import_statement" || top.type === "export_statement") {
       const from = top.childForFieldName("source");
       if (!from) continue;
@@ -90,7 +131,7 @@ function declarationsOf(tree) {
       if (top.type === "export_statement" && !named) reexports.push(source);
     }
   }
-  return { types, imports, reexports };
+  return { types, constants, reexports };
 }
 
 /**
@@ -108,8 +149,11 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
   const load = (path) => {
     let file = files.get(path);
     if (!file) {
-      const tree = parser.parse(readFileSync(path, "utf8"));
-      files.set(path, (file = { path, name: posixFrom(root, path), tree, ...declarationsOf(tree) }));
+      const text = readFileSync(path, "utf8");
+      const { plain, imports } = withoutInlineImports(text);
+      const tree = parser.parse(plain);
+      SOURCES.set(tree, text);
+      files.set(path, (file = { path, name: posixFrom(root, path), tree, imports, ...declarationsOf(tree, imports) }));
     }
     return file;
   };
@@ -125,21 +169,21 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
     return [`${base}.ts`, join(base, "index.ts")].find((p) => existsSync(p)) ?? null;
   };
 
-  /** Where a type name is declared: `{ file, nodes }`, or null for a name from outside. */
-  const find = (file, name, seen = new Set()) => {
+  /** Where a name is declared: `{ file, name, nodes }`, a type's declarations or a constant's value, or null for one from outside. */
+  const find = (file, name, among = "types", seen = new Set()) => {
     const key = `${file.path}\0${name}`;
     if (seen.has(key)) return null;
     seen.add(key);
-    const nodes = file.types.get(name);
+    const nodes = file[among].get(name);
     if (nodes) return { file, name, nodes };
     const imported = file.imports.get(name);
     if (imported) {
       const path = target(file, imported.source);
-      return path && imported.name !== "*" ? find(load(path), imported.name, seen) : null;
+      return path && imported.name !== "*" ? find(load(path), imported.name, among, seen) : null;
     }
     for (const source of file.reexports) {
       const path = target(file, source);
-      const found = path && find(load(path), name, seen);
+      const found = path && find(load(path), name, among, seen);
       if (found) return found;
     }
     return null;
@@ -152,7 +196,16 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
     return t ?? null;
   };
 
-  /** The names a key type lists (`"a" | "b"`), or null when it is no list of names. */
+  /** The value `typeof BENCH` or `typeof SQUAD.bench` speaks of. */
+  const constantOf = (file, node) => {
+    if (node.type === "identifier") return bare(find(file, node.text, "constants")?.nodes);
+    const of = node.type === "member_expression" ? constantOf(file, node.childForFieldName("object")) : null;
+    const field = node.childForFieldName("property")?.text;
+    const pair = of?.type === "object" ? kids(of).find((n) => n.type === "pair" && n.childForFieldName("key").text === field) : null;
+    return bare(pair?.childForFieldName("value"));
+  };
+
+  /** The names a key type lists (`"a" | "b"`, `(typeof BENCH)[number]`), or null when it is no list of names. */
   const names = (file, node) => {
     if (node.type === "parenthesized_type") return names(file, kids(node)[0]);
     if (node.type === "literal_type") return kids(node)[0]?.type === "string" ? [stringOf(kids(node)[0])] : null;
@@ -165,7 +218,62 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
       const value = found?.nodes[0].type === "type_alias_declaration" ? found.nodes[0].childForFieldName("value") : null;
       return value ? names(found.file, value) : null;
     }
+    if (node.type === "lookup_type") {
+      const [of, by] = kids(node);
+      const query = of.type === "parenthesized_type" ? kids(of)[0] : of;
+      const list = query.type === "type_query" && by.text === "number" ? constantOf(file, kids(query)[0]) : null;
+      return list?.type === "array" && kids(list).every((n) => n.type === "string") ? kids(list).map(stringOf) : null;
+    }
     return null;
+  };
+
+  /**
+   * What `Plain` makes of a type (`src/types/plugin-facts.ts`): a regular expression becomes its source and flags, a Map
+   * an object, a Set a sorted list, and so in everything a type holds. A named type stays one, `plain:` before its name.
+   * `file` and `node`: where the `Plain` stands.
+   */
+  const plain = (file, node, type) => {
+    const within = (inner) => plain(file, node, inner);
+    const field = ([name, declared]) => [name, { ...declared, type: within(declared.type) }];
+    switch (type.kind) {
+      case "regexp":
+        return PATTERN;
+      case "array":
+        return type.set ? { kind: "array", items: type.items, sorted: true } : { ...type, items: within(type.items) };
+      case "tuple":
+        return { ...type, items: type.items.map((item) => ({ ...item, type: within(item.type) })) };
+      case "dictionary":
+        return { ...type, values: within(type.values), map: false };
+      case "record":
+        return { ...type, fields: Object.fromEntries(Object.entries(type.fields).map(field)) };
+      case "union":
+        return { ...type, members: type.members.map(within) };
+      case "named": {
+        const name = `plain:${type.name}`;
+        if (!(name in table)) {
+          table[name] = null;
+          table[name] = table[type.name] ? within(table[type.name]) : give(file, node, "`Plain` of a type that holds it");
+        }
+        return { kind: "named", name };
+      }
+      default:
+        return type;
+    }
+  };
+
+  /** The interfaces of which some fields are being read, with these fields. */
+  const asked = new Set();
+  /** A type of which no field but those in `list` is asked: only these are read when it is an interface. */
+  const some = (file, node, list, bound, hint) => {
+    const found = node.type === "type_identifier" && !bound.has(node.text) ? find(file, node.text) : null;
+    const wide = found?.nodes[0].type === "interface_declaration" && !found.nodes[0].childForFieldName("type_parameters");
+    if (!wide) return read(file, node, bound, hint);
+    const key = `${found.file.name}#${found.name}: ${list}`;
+    if (asked.has(key)) return give(file, node, `${list.join(", ")} of ${found.name}, asked for by itself`);
+    asked.add(key);
+    const type = declared(found.file, found.nodes, new Map(), found.name, list);
+    asked.delete(key);
+    return type;
   };
 
   /** `A & B`, or the parts of an interface: one record with the fields of all; a later part's field replaces an earlier one's. */
@@ -212,8 +320,8 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
       }
       case "Omit":
       case "Pick": {
-        const of = open(arg(0));
         const list = names(file, args[1]);
+        const of = open(name === "Pick" && list ? some(file, args[0], list, bound, hint) : arg(0));
         if (of?.kind !== "record" || !list) return give(file, node, `${name} of something this reader cannot take apart`);
         const none = list.find((field) => !(field in of.fields));
         if (none !== undefined) return give(file, node, `${name} of a field the type does not have: ${none}`);
@@ -232,55 +340,56 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
         return { kind: "regexp" };
     }
     const found = find(file, name);
-    if (!found) return give(file, node, `type ${name} is not declared in the sources`);
+    if (!found) return give(file, node, `type ${file.imports.get(name)?.name ?? name} is not declared in the sources`);
+    if (found.name === "Plain" && found.nodes[0].childForFieldName("value")?.type === "conditional_type") return plain(file, node, arg(0));
     const params = kids(found.nodes[0].childForFieldName("type_parameters")).filter((n) => n.type === "type_parameter");
     const inner = new Map();
     params.forEach((p, i) => {
       const fallback = kids(p.childForFieldName("value"))[0];
-      const type = args[i] ? arg(i) : fallback ? read(found.file, fallback, new Map(), name) : { kind: "unknown" };
+      const type = args[i] ? arg(i) : fallback ? read(found.file, fallback, new Map(), found.name) : { kind: "unknown" };
       inner.set(p.childForFieldName("name").text, type);
     });
-    const id = `${found.file.name}#${name}${params.length ? `<${JSON.stringify([...inner.values()])}>` : ""}`;
+    const id = `${found.file.name}#${found.name}${params.length ? `<${JSON.stringify([...inner.values()])}>` : ""}`;
     if (!(id in table)) {
       table[id] = null; // a type that holds itself refers to the entry being made
-      table[id] = declared(found.file, found.nodes, inner, name);
+      table[id] = declared(found.file, found.nodes, inner, found.name);
     }
     return { kind: "named", name: id };
   };
 
-  const declared = (file, nodes, bound, name) => {
-    const type = declaredAs(file, nodes, bound, name);
-    for (const broken of nodes.flatMap(syntaxErrors)) give(file, broken, "a syntax error");
+  const declared = (file, nodes, bound, name, only) => {
+    const type = declaredAs(file, nodes, bound, name, only);
+    for (const broken of nodes.flatMap((node) => syntaxErrors(node, only))) give(file, broken, "a syntax error");
     return type;
   };
 
-  const declaredAs = (file, nodes, bound, name) => {
+  const declaredAs = (file, nodes, bound, name, only) => {
     const node = nodes[0];
     if (node.type === "enum_declaration") return give(file, node, "an enum");
     if (node.type === "type_alias_declaration") return read(file, node.childForFieldName("value"), bound, name);
     const parts = [];
     for (const part of nodes) {
-      for (const clause of kids(part)) if (clause.type === "extends_type_clause") for (const base of kids(clause)) parts.push(read(file, base, bound, name));
-      parts.push(body(file, part.childForFieldName("body"), bound, name));
+      for (const clause of kids(part)) if (clause.type === "extends_type_clause") for (const base of kids(clause)) parts.push(only ? some(file, base, only, bound, name) : read(file, base, bound, name));
+      parts.push(body(file, part.childForFieldName("body"), bound, name, only));
     }
     return parts.length === 1 ? parts[0] : together(file, node, parts, name);
   };
 
-  /** `{ a: X; b?: Y }` or `{ [key: string]: Z }`. */
-  const body = (file, node, bound, name) => {
+  /** `{ a: X; b?: Y }` or `{ [key: string]: Z }`; `only`: the fields that are read. */
+  const body = (file, node, bound, name, only) => {
     const fields = Object.create(null);
     let values;
     for (const member of kids(node)) {
+      if (!isWanted(member, only)) continue;
       const annotation = member.childForFieldName("type");
       if (member.type === "property_signature") {
-        const key = member.childForFieldName("name");
-        const field = key.type === "string" ? stringOf(key) : key.text;
+        const field = fieldName(member);
         const optional = member.children.some((c) => c.type === "?");
         fields[field] = { type: annotation ? read(file, kids(annotation)[0], bound, `${name}.${field}`) : give(file, member, "a field with no type"), optional, of: `${name}.${field}` };
       } else if (member.type === "index_signature") {
         values = annotation ? read(file, kids(annotation)[0], bound, name) : give(file, member, "a field with no type");
       } else if (member.type === "method_signature") {
-        const field = member.childForFieldName("name").text;
+        const field = fieldName(member);
         fields[field] = { type: { kind: "function" }, optional: member.children.some((c) => c.type === "?"), of: `${name}.${field}` };
       } else {
         const flag = flagOf(member);
@@ -360,8 +469,10 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
         return reference(file, node, node.childForFieldName("name").text, kids(node.childForFieldName("type_arguments")), bound, hint);
       case "lookup_type": {
         const [of, by] = kids(node);
+        const listed = names(file, node);
+        if (listed) return unionOf(listed.map((value) => ({ kind: "literal", value })), hint);
         const list = names(file, by);
-        const from = open(read(file, of, bound, hint));
+        const from = open(list ? some(file, of, list, bound, hint) : read(file, of, bound, hint));
         const found = (from?.kind === "union" ? from.members.map(open) : [from]).flatMap((t) => {
           if (t?.kind === "array") return [t.items];
           if (t?.kind === "tuple") return t.items.map((item) => item.type);
@@ -369,20 +480,7 @@ export async function readTypes(roots, { root = CLI_ROOT } = {}) {
           if (t?.kind !== "record" || !list) return [];
           return list.filter((n) => n in t.fields).flatMap((n) => (t.fields[n].optional ? [t.fields[n].type, { kind: "undefined" }] : [t.fields[n].type]));
         });
-        if (found.length > 0) return unionOf(found, hint);
-        // A type that refers to a field of itself is still being read: the field is read where it is declared.
-        const home = of.type === "type_identifier" && list ? find(file, of.text) : null;
-        const fields = home?.nodes.flatMap((n) => kids(n.childForFieldName("body"))).filter((n) => n.type === "property_signature" && list.includes(n.childForFieldName("name").text)) ?? [];
-        if (fields.length === 0) return give(file, node, "an indexed access this reader cannot follow");
-        return unionOf(fields.map((n) => read(home.file, kids(n.childForFieldName("type"))[0], new Map(), `${home.name}.${n.childForFieldName("name").text}`)), hint);
-      }
-      case "member_expression": {
-        // `import("./car.js").Car`
-        const call = node.childForFieldName("object");
-        const source = call?.type === "call_expression" ? kids(call.childForFieldName("arguments"))[0] : null;
-        const path = source?.type === "string" ? target(file, stringOf(source)) : null;
-        const name = node.childForFieldName("property").text;
-        return path ? reference(load(path), node, name, [], new Map(), hint) : give(file, node, "a type of a module outside the sources");
+        return found.length > 0 ? unionOf(found, hint) : give(file, node, "an indexed access this reader cannot follow");
       }
       default:
         return give(file, node, `a ${node.type.replaceAll("_", " ")}`);

@@ -1,5 +1,6 @@
 //! The facts of a run in Rust: what each file holds, the sub-projects, the symbol links and what they need handed
-//! over, one record for each type of `src/types/analysis.ts` that they reach.
+//! over, one record for each type of `src/types/analysis.ts` that they reach, and what the language plugins state
+//! ([`PluginFactsTable`]).
 //!
 //! The types stay the source of truth. `scripts/generate-model.mjs` writes `src/generated/` from them and from
 //! `scripts/lib/model-layout.mjs`, which says what a type cannot: which numbers have a fraction, which texts are paths,
@@ -12,7 +13,7 @@
 //! - What the types do not state is an error that names the record and the field, and so is half a character. A required
 //!   field that is not there holds its type's value for nothing (an empty text or list, 0, `false`, `null`), for the
 //!   tests that build part of an object; where the type lists the texts, one or more, none of them says nothing, so there
-//!   it is an error.
+//!   it is an error. In a recording ([`recording`]) it is one always.
 //! - `FunctionInfo::accessor` says which of the two it is, `PropertyInfo::accessor` only that it is one. Where both are
 //!   asked at once, `is_some()` is what TypeScript's test for truth asks.
 //!
@@ -34,6 +35,7 @@ mod macros;
 mod ordered;
 mod rare;
 mod read;
+pub mod recording;
 mod strings;
 mod values;
 mod write;
@@ -42,13 +44,15 @@ mod generated {
     pub mod arenas;
     pub mod enums;
     pub mod file;
+    pub mod linker;
+    pub mod plugins;
     pub mod project;
     mod sizes;
 }
 
-pub use arena::{Arena, Dict, Entry, Id, List, Stored};
+pub use arena::{Arena, Dict, Entry, Id, List, Set, Stored};
 pub use files::{FileId, FileRef, Files};
-pub use generated::{arenas::*, enums::*, file::*, project::*};
+pub use generated::{arenas::*, enums::*, file::*, linker::*, plugins::*, project::*};
 pub use js::{array_index, compare, spelled, trim};
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
 pub use ordered::Ordered;

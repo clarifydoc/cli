@@ -1,6 +1,8 @@
 //! One large array per type of record, and what refers into it: a record by its number, a list by its start and length.
 
+use crate::js::compare;
 use crate::strings::Str;
+use crate::values::Key;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
@@ -134,6 +136,25 @@ impl<T> List<T> {
     pub fn ids(self) -> impl Iterator<Item = Id<T>> {
         (0..self.len).map(move |n| Id::from_number(self.first.number() + n))
     }
+
+    /// The number of the item at a place, if there is one.
+    pub fn id(self, at: u32) -> Option<Id<T>> {
+        (at < self.len).then(|| Id::from_number(self.first.number() + at))
+    }
+}
+
+/// The texts of a JavaScript `Set`, each once, in the order `sort` gives them there.
+pub struct Set<T>(pub List<T>);
+
+impl<T> Set<T> {
+    pub const EMPTY: Set<T> = Set(List::EMPTY);
+
+    pub fn has<S>(self, store: &S, item: T) -> bool
+    where
+        T: Key<S> + Stored<S>,
+    {
+        self.0.of(store).binary_search_by(|one| compare(one.text(store), item.text(store))).is_ok()
+    }
 }
 
 /// An object whose keys are data, in the order JavaScript lists them.
@@ -208,4 +229,5 @@ plain! {
     Id<T> |id| id.number.get();
     List<T> |list| list.parts();
     Dict<V, K> |dict| dict.0.parts();
+    Set<T> |set| set.0.parts();
 }

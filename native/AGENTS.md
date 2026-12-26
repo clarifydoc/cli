@@ -11,7 +11,7 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [go-reader/](go-reader/src/lib.rs), [rust-reader/](rust-reader/src/lib.rs) | one grammar and the walk of its language each, exported with `export_reader!`; built as `go-reader.wasm` and `rust-reader.wasm` |
 | [js-regex/](js-regex/src/lib.rs) | JavaScript's regular expressions; the only code that names the engine behind them |
 | [lookup/](lookup/src/lib.rs) | `LookupMap` and `LookupSet`: hash maps that answer for a key and cannot be listed |
-| [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects and the symbol links; and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand |
+| [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects, the symbol links, what the linker takes and gives, and what the plugins state (`PluginFactsTable`); and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand. [recording.rs](model/src/recording.rs) reads a recorded run of the linker |
 
 A module's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
 modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs).
@@ -33,6 +33,9 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
   differs from V8, are listed in its `src/lib.rs`. Its cases (`js-regex/tests/cases.mjs`) carry V8's own answers, never typed
   ones; `cargo test -p js_regex` runs them.
 - **A helper is written once.** What two readers need goes in `reader-core`.
+- **What only a run knows stays out of every output.** Such a field is in `MEMORY` of
+  [model-layout.mjs](../scripts/lib/model-layout.mjs), and the model refuses it in JSON; `model::recording` alone reads and
+  writes it.
 - **A function that stands for a TypeScript one says so** in a comment above it, with the hash of that function:
   `// port: src/core/car-linker.ts#linkCars@3f2a9c1d77e0` (`node scripts/ported-functions.mjs --hash <file>` prints it).
 - **A lint of Clippy is turned off by `#[expect(clippy::…, reason = "…")]`**, never by `allow`: it says why, and it

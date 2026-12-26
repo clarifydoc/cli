@@ -556,6 +556,21 @@ crate::literals! {
         Hands = Text("hands"),
         Other = Text("other"),
     }
+    LibraryNameReason {
+        Declared = Text("declared"),
+        Imported = Text("imported"),
+        Unseen = Text("unseen"),
+    }
+    LanguagePluginManifestBindingLabelsOwn {
+        Own = Text("own"),
+    }
+    LanguagePluginMetaNestedTypeSeparator {
+        U2e = Text("."),
+        U3aU3a = Text("::"),
+    }
+    CallExtractionHooksClosureFitsFunctionalTypesFunctions {
+        Functions = Text("functions"),
+    }
 }
 
 crate::open_literals! {

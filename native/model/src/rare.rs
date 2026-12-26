@@ -1,6 +1,6 @@
 //! The fields a record seldom has, packed behind it. A record of a wide type keeps four bytes for all of them.
 
-use crate::arena::{Dict, Id, List};
+use crate::arena::{Dict, Id, List, Set};
 use crate::files::{FileId, FileRef};
 use crate::strings::Str;
 use crate::values::{Num, Opaque, True};
@@ -150,6 +150,16 @@ impl<T> Slot for List<T> {
     }
     fn take(words: &[u32]) -> Self {
         List::from_parts([words[0], words[1]])
+    }
+}
+
+impl<T> Slot for Set<T> {
+    const WORDS: usize = 2;
+    fn put(self, words: &mut Vec<u32>) {
+        self.0.put(words);
+    }
+    fn take(words: &[u32]) -> Self {
+        Set(List::take(words))
     }
 }
 

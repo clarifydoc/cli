@@ -140,3 +140,20 @@ fn a_value_within_too_many_others_is_refused() {
     assert_eq!(write(&model, &again), written);
     assert!(read::<_, ScreenComponentInfo>(&mut model, &screen(100)).is_err());
 }
+
+#[test]
+fn what_a_plugin_states_is_asked_by_language() {
+    let mut model = Model::default();
+    let json = r#"{"shared":{"sourceExtension":{"source":"\\.(?:ts|js)$","flags":"i"},"builtinMembers":["push","slice"]},
+        "manifests":{"typescript":{"valuesRenameTypes":true,"defaultImportedClasses":["Club","Player"]},"lua":{}},"loaded":{}}"#;
+    let table: PluginFactsTable = read(&mut model, json).unwrap();
+    let shared = *table.shared.of(&model);
+    assert_eq!(model.strings.get(shared.source_extension.of(&model).source), r"\.(?:ts|js)$");
+    let slice = model.strings.intern("slice");
+    let club = model.strings.intern("Club");
+    assert!(shared.builtin_members.has(&model, slice) && !shared.builtin_members.has(&model, club));
+    let facts = |language: &str| *table.manifests.get(&model, model.strings.find(language).unwrap()).unwrap();
+    assert_eq!((facts("typescript").values_rename_types, facts("lua").values_rename_types), (Some(true), None));
+    assert!(facts("typescript").default_imported_classes.unwrap().has(&model, club));
+    assert_eq!(table.loaded.rows(&model).len(), 0);
+}

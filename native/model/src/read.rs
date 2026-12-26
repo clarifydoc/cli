@@ -57,11 +57,14 @@ pub struct Reader<'a> {
     /// A list or an object was just opened: its first item has no comma before it.
     opened: bool,
     depth: u32,
+    /// The text is of a recorded run (`recording.rs`): it holds the `memory` fields too, and every required field.
+    #[doc(hidden)]
+    pub recorded: bool,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Self {
-        Reader { text, at: 0, opened: false, depth: 0 }
+        Reader { text, at: 0, opened: false, depth: 0, recorded: false }
     }
 
     pub fn problem(&self, what: impl Into<String>) -> Problem {
@@ -186,9 +189,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// What a required field holds that is not there: nothing, where its type has a value that says so.
+    /// What a required field holds that is not there: nothing, where its type has a value that says so. A recording holds
+    /// them all, so what is not there is unknown and not nothing.
     pub fn absent<S, T: Value<S>>(&self, record: &str, field: &str) -> Read<T> {
-        T::missing().ok_or_else(|| self.not_there(record, field))
+        let nothing = if self.recorded { None } else { T::missing() };
+        nothing.ok_or_else(|| self.not_there(record, field))
     }
 
     /// A required field is not there, and nothing can stand for it.

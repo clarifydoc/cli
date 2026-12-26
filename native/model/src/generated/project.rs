@@ -89,16 +89,16 @@ crate::records! { [S: HasModel] S;
             via_usage: List<UsageSite> = "viaUsage",
         }
         memory {
-            handed: Num,
+            handed: Num = "handed",
         }
     }
     SymbolLinkAlsoAt {
         required {
             line: u32 = "line",
-            confidence: Confidence = "confidence",
         }
         optional {
             column: Num = "column",
+            confidence: Confidence = "confidence",
         }
     }
     UsageSite {

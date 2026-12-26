@@ -34,6 +34,9 @@ it("finds the committed Rust types to be what the TypeScript types give (node sc
   expect([...(await staleModelFiles()).keys()]).toEqual([]);
 });
 
+/** `Plain` as `src/types/plugin-facts.ts` declares it, in short: what makes the generator read it is that it is conditional. */
+const PLAIN = "type Plain<T> = T extends RegExp ? { source: string; flags: string } : T extends ReadonlySet<infer Item> ? Item[] : { [Field in keyof T]: Plain<T[Field]> };";
+
 describe("the generated types", () => {
   it("gives each type its form and each record of a list an arena", async () => {
     const { match, enums, arenas, sizes } = await generate(
@@ -75,7 +78,7 @@ type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boole
             seed: Str = "seed",
         }
         memory {
-            substitutes: Num,
+            substitutes: Num = "substitutes",
         }
     }`);
     expect(match).toContain(`    Goal by field {
@@ -113,6 +116,10 @@ type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boole
     ["values that cannot be told apart", "export interface Match { minute: number | 1 | string[] | Goal[] } interface Goal { by: string }", {}, "Match.minute: its values cannot be told apart: number, literal, array, array"],
     ["objects that cannot be told apart", "export interface Match { goal: { by: string } | { by: string; own?: true } }", {}, "Match.goal: its objects cannot be told apart"],
     ["a template that is more than a start", "export interface Match { result: `won:${string}!` }", {}, "Match.result: the template `won:${string}!` is more than a start"],
+    ["a field with the type it has itself", `export interface Match { goals: { by: string; after?: Match["goals"] }[] }`, {}, "match.ts:1: goals of Match, asked for by itself"],
+    ["a Plain of the type it stands in", `export interface Match { goal: Goal } interface Goal { before?: Plain<Goal> } ${PLAIN}`, {}, "match.ts:1: `Plain` of a type that holds it"],
+    ["a sorted list of something else than texts", `export interface Match { facts: Plain<{ goals: Set<number> }> } ${PLAIN}`, {}, "Match.facts.goals: a Set of something else than texts, which has no order"],
+    ["a field to pick that is not there", `const BENCH = ["coach"] as const; export interface Match { bench: Pick<Team, (typeof BENCH)[number]> } interface Team { captain: string }`, {}, "match.ts:1: Pick of a field the type does not have: coach"],
     ["two values with one name", `export interface Match { side: "home-team" | "home_team" }`, {}, "Match.side: two values with one name: HomeTeam"],
     ["two fields with one name", "export interface Match { kickOff: string; kick_off: string }", {}, "Match.kick_off: a second field kick_off"],
     ["a name of the crate", "export interface Match { reader: Reader } interface Reader { name: string }", {}, "Reader: the name Reader is taken, give it one in NAMES"],
@@ -145,6 +152,94 @@ type Goal = { by: string; with: "foot" | "head"; own?: true } | { penalty: boole
             seats: Num = "seats",
         }
     }`);
+  });
+
+  it("reads of an interface only the fields a constant list picks", async () => {
+    writeFileSync(join(root, "bench.ts"), `export const BENCH = ["captain", "minute"] as const;
+export const SQUAD = { stand: ["seats"], coach: [] } as const satisfies Record<string, string[]>;
+`);
+    const { match } = await generate(`import { BENCH, SQUAD } from "./bench.js";
+export interface Match { team: Pick<Team, (typeof BENCH)[number]>; stand: Pick<Team, (typeof SQUAD.stand)[number]> }
+interface Team extends Club { captain: string; coach: Promise<string>; sign(by: import("./staff.js").Coach[]): void }
+interface Club { minute?: number; seats: number; owner: Promise<string> }
+`);
+    expect(match).toContain(`    MatchTeam {
+        required {
+            captain: Str = "captain",
+        }
+        optional {
+            minute: Num = "minute",
+        }
+    }
+    MatchStand {
+        required {
+            seats: u32 = "seats",
+        }
+    }`);
+  });
+
+  it("gives what Plain makes of patterns, Maps and Sets a form, in the types it holds too", async () => {
+    const { match } = await generate(`export interface Match { facts: Plain<Facts> } ${PLAIN}
+interface Facts { shirt: RegExp; names?: ReadonlySet<string>; kits: ReadonlyMap<string, Kit>; self: boolean }
+interface Kit { colours: Set<string>; spare?: Kit }
+`);
+    expect(match).toContain(`    Facts {
+        required {
+            shirt: Id<Pattern> = "shirt",
+            kits: Dict<Kit> = "kits",
+            self_: bool = "self",
+        }
+        optional {
+            names: Set<Str> = "names",
+        }
+    }
+    Pattern {
+        required {
+            source: Str = "source",
+            flags: Str = "flags",
+        }
+    }
+    Kit {
+        required {
+            colours: Set<Str> = "colours",
+        }
+        optional {
+            spare: Id<Kit> = "spare",
+        }
+    }`);
+  });
+
+  it("takes a type for the Plain of the table by its declaration, not by its name", async () => {
+    const { match } = await generate("export interface Match { shirt: Plain; kit: Kit<string> } interface Plain { colour: string } type Kit<T> = { of: T }");
+    expect(match).toContain(`    Plain {
+        required {
+            colour: Str = "colour",
+        }
+    }`);
+  });
+
+  it("finds a field by the index signature of an interface, unless the interface declares it", async () => {
+    const { match } = await generate(`export interface Match { home: Kits["home"]; away: Pick<Shirts, "away"> }
+interface Kits { [side: string]: Kit }
+interface Kit { colour: string }
+interface Shirts { away: number; [away: string]: number }
+`);
+    expect(match).toContain(`            home: Id<Kit> = "home",
+            away: Id<MatchAway> = "away",`);
+    expect(match).toContain(`    MatchAway {
+        required {
+            away: u32 = "away",
+        }
+    }`);
+  });
+
+  it("follows an import written where the type stands, in either quotes, and leaves one in a text alone", async () => {
+    writeFileSync(join(root, "bench.ts"), "export interface Seat { row: number }\nexport const [broken = 1;\n");
+    const { match, enums } = await generate(`export interface Match { bench: import("./bench.js").Seat[]; row: import('./bench.js').Seat["row"]; minute: number; from: 'import("./bench.js").Seat' | "stand" }`);
+    expect(match).toContain(`            bench: List<Seat> = "bench",
+            row: u32 = "row",
+            minute: u32 = "minute",`);
+    expect(enums).toContain(`Text("import(\\"./bench.js\\").Seat")`);
   });
 
   it("names an item of a tuple as its type does", async () => {

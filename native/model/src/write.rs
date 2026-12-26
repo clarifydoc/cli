@@ -10,6 +10,9 @@ pub struct Writer {
     out: String,
     /// An item was written in the list or object that is open: the next one needs a comma.
     after_item: bool,
+    /// The text is of a recorded run (`recording.rs`): it gets the `memory` fields too.
+    #[doc(hidden)]
+    pub recorded: bool,
 }
 
 impl Writer {

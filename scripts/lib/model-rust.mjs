@@ -11,9 +11,11 @@ import { alternatives, readTypes } from "./type-model.mjs";
 const KEYWORDS = new Set(
   "abstract as async await become box break const continue do dyn else enum extern false final fn for gen if impl in let loop macro match mod move mut override priv pub ref return static struct trait true try type typeof union unsafe unsized use virtual where while yield".split(" "),
 );
+/** The keywords `r#` makes no name of. */
+const PATHS = new Set(["crate", "self", "super"]);
 /** The names of `native/model/src` a generated type cannot have. */
 const TAKEN = new Set(
-  "Arena Box Dict Entry FileId FileRef Files ForwardedKey HasArenas HasModel Id Key Kind List Literal Model ModelArenas ModuleMembersKey None Num Ok Opaque Option Ordered Output OutputArenas Problem Rare RareFields RareRow Read Reader ScopedNameKey Slot Some Stored Str String Strings True Value Vec Writer".split(" "),
+  "Arena Box Dict Entry FileId FileRef Files ForwardedKey HasArenas HasModel Id Key Kind List Literal Model ModelArenas ModuleMembersKey None Num Ok Opaque Option Ordered Output OutputArenas Problem Rare RareFields RareRow Read Reader ScopedNameKey Set Slot Some Stored Str String Strings True Value Vec Writer".split(" "),
 );
 /** The kind of JSON value a type is written as, as `Kind` names it. */
 const JSON_KINDS = { string: "Text", template: "Text", texts: "Text", number: "Number", boolean: "Boolean", array: "List", tuple: "List", record: "Object", dictionary: "Object" };
@@ -26,7 +28,7 @@ const quoted = (text) => JSON.stringify(text).replace(/\\u([0-9a-f]{4})/g, "\\u{
 /** A field or an arena in Rust. */
 function snake(name) {
   const snaked = words(name).join("_").toLowerCase();
-  return KEYWORDS.has(snaked) ? `r#${snaked}` : snaked;
+  return PATHS.has(snaked) ? `${snaked}_` : KEYWORDS.has(snaked) ? `r#${snaked}` : snaked;
 }
 
 /** A variant for one of the texts, numbers or booleans of a union. */
@@ -126,6 +128,7 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
         return literals(type.members, name, own, type);
       case "array":
         if (type.set) return fail(path, "a Set, which JSON cannot carry: say so in MEMORY");
+        if (type.sorted) return sorted(type, path);
         return `List<${inArena(rustOf(item(type.items, path), path))}>`;
       case "dictionary": {
         if (type.map) return fail(path, "a Map, which JSON cannot carry: say so in MEMORY");
@@ -149,6 +152,12 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
     if (alternatives(type, table).some((t) => t?.kind === "undefined")) fail(path, "an item that can be undefined, which JSON writes as null: its type must say null");
     return type;
   };
+  /** A Set the types write as a sorted list: of texts, which alone have an order in both languages. */
+  const sorted = (type, path) => {
+    const items = alternatives(type.items, table);
+    if (!items.every((t) => t.kind === "string" || isText(t))) return fail(path, "a Set of something else than texts, which has no order");
+    return `Set<${inArena(rustOf(type.items, path))}>`;
+  };
   const whole = (name, inField) => (inField ? `Id<${inArena(name)}>` : name);
 
   const record = (type, name, path) =>
@@ -164,7 +173,7 @@ export async function modelFiles({ root = CLI_ROOT, layout = defaultLayout } = {
         names.add(own);
         const memory = laidOut("MEMORY", where);
         if (memory) {
-          if (memory === "rust") groups.memory.push(`${own}: ${rustOf(of, where, { inField: true, small: true })},`);
+          if (memory === "rust") groups.memory.push(`${own}: ${rustOf(of, where, { inField: true, small: true })} = ${quoted(field)},`);
           if (!optional && !kinds.includes("function")) fail(where, "a field that is always there is in JSON too");
           continue;
         }

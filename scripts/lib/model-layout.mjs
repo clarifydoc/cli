@@ -25,6 +25,14 @@ export const CRATES = [
           { file: "src/types/analysis.ts", type: "HandedNeed" },
         ],
       },
+      {
+        name: "linker",
+        roots: [
+          { file: "src/core/linker-boundary.ts", type: "LinkerInput" },
+          { file: "src/core/linker-boundary.ts", type: "LinkerOutput" },
+        ],
+      },
+      { name: "plugins", roots: [{ file: "src/types/plugin-facts.ts", type: "PluginFactsTable" }] },
     ],
   },
   {
@@ -96,7 +104,7 @@ export const NUMBERS = {
 /** The texts that are paths of files. The others may be one, but a run holds none that must be. */
 export const FILES = {
   /** Always an analyzed file. */
-  FileId: ["FileAnalysis.filePath", "TypeReference.sourceFile", "HandedNeed.owner.file"],
+  FileId: ["FileAnalysis.filePath", "TypeReference.sourceFile", "HandedNeed.owner.file", "AnalysisPatch.file", "AttributeWriteSite.file", "AttributeWriteSite.typeFile", "LibraryTypeNames.file"],
   /** An analyzed file, or another path. */
   FileRef: [
     // A language server answers for every file of the project, analyzed or not (`node_modules/scoreboard/index.d.ts`).
@@ -118,9 +126,9 @@ export const FILES = {
 /** The fields whose value is data no type describes. It is kept as JSON. */
 export const OPAQUE = ["RouteFact.data"];
 
-/** The fields that are never in JSON. */
+/** The fields that are not in the JSON of an output. */
 export const MEMORY = {
-  /** The Rust record holds it too: a run sets it. */
+  /** The Rust record holds it too: a run sets it. A recording of one has it. */
   rust: ["SymbolLink.handed"],
   /** Only the TypeScript side of a run has it. */
   typescript: ["CallInfo.headIsSubject", "TypeReference.resolvedTargetFile", "DataSourceInfo.getterReads"],

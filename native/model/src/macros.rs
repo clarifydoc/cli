@@ -6,10 +6,12 @@
 /// Objects with a fixed set of fields.
 ///
 /// - `only`: a text the field always holds. It must be there, is written, and takes no room.
-/// - `required`: a field that is always written. When it is not there, it holds what its type has for nothing.
+/// - `required`: a field that is always written. When it is not there, it holds what its type has for nothing; in a
+///   recording that is an error.
 /// - `optional`: `None` when it is not there. A field that can also be `null` is `Some(None)` then.
 /// - `rare(Rare)`: optional too, kept outside the record (`rare.rs`) and read through a function of its name.
-/// - `memory`: never in JSON; `None` in a record that was read.
+/// - `memory`: what only a run knows. `None` in a record that was read, and not written, but where a run is read back or
+///   written down ([`recording`](crate::recording)); in any other JSON it is a field the types do not state.
 #[macro_export]
 macro_rules! records {
     ($bounds:tt $store:ident; $($name:ident $fields:tt)*) => {$( $crate::record! { $bounds $store; $name $fields } )*};
@@ -23,7 +25,7 @@ macro_rules! record {
         $(required { $($r:ident: $rt:ty = $rn:literal,)* })?
         $(optional { $($o:ident: $ot:ty = $on:literal,)* })?
         $(rare($rare:ty) { $($h:ident: $ht:ty = $hn:literal,)* })?
-        $(memory { $($m:ident: $mt:ty,)* })?
+        $(memory { $($m:ident: $mt:ty = $mn:literal,)* })?
     }) => {
         #[derive(Clone, Copy, Debug)]
         pub struct $name {
@@ -31,6 +33,11 @@ macro_rules! record {
             $($(pub $o: Option<$ot>,)*)?
             $(rare: $rare,)?
             $($(pub $m: Option<$mt>,)*)?
+        }
+
+        impl $name {
+            /// Its fields as JSON names them, but for those only a run knows.
+            pub const FIELDS: &'static [&'static str] = &[$($($only,)*)? $($($rn,)*)? $($($on,)*)? $($($hn,)*)?];
         }
 
         const _: () = {
@@ -54,6 +61,7 @@ macro_rules! record {
                     $($(let mut $r = None;)*)?
                     $($(let mut $o = None;)*)?
                     $($(let mut $h = None;)*)?
+                    $($(let mut $m = None;)*)?
                     const ONLY: &[&str] = &[$($($only,)*)?];
                     #[allow(unused_mut)]
                     let mut there = [false; ONLY.len()];
@@ -66,6 +74,7 @@ macro_rules! record {
                             $($($rn => $r = Some(<$rt as $crate::Value<$store>>::read(r, store)?),)*)?
                             $($($on => $o = Some(<$ot as $crate::Value<$store>>::read(r, store)?),)*)?
                             $($($hn => $h = Some(<$ht as $crate::Value<$store>>::read(r, store)?),)*)?
+                            $($($mn if r.recorded => $m = Some(<$mt as $crate::Value<$store>>::read(r, store)?),)*)?
                             _ => return Ok(false),
                         }
                         Ok(true)
@@ -84,7 +93,7 @@ macro_rules! record {
                         },)*)?
                         $($($o,)*)?
                         $(rare: <$rare>::of(row, store),)?
-                        $($($m: None::<$mt>,)*)?
+                        $($($m,)*)?
                     })
                 }
 
@@ -107,6 +116,12 @@ macro_rules! record {
                     $($(
                         if let Some(value) = &self.$h(store) {
                             w.key($hn);
+                            $crate::Value::<$store>::write(value, w, store);
+                        }
+                    )*)?
+                    $($(
+                        if let Some(value) = self.$m.as_ref().filter(|_| w.recorded) {
+                            w.key($mn);
                             $crate::Value::<$store>::write(value, w, store);
                         }
                     )*)?

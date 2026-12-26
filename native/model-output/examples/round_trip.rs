@@ -5,12 +5,12 @@
 //! ```
 //!
 //! Each line of the input is a command and a JSON text: `files` a list of the paths of the analyzed files, `file`,
-//! `summary`, `payload` and `links` what they say, a file's facts under the path they have in the list. Each gives one
-//! line: the JSON written from what was read, or `error: ` and why it was not. `load` reads a file's facts and gives an
-//! empty line as `files` does, `memory` gives the bytes the records take, as the types say and as they were asked from
-//! the allocator.
+//! `summary`, `payload` and `links` what they say, a file's facts under the path they have in the list, `plugins` the
+//! table of the language plugins' facts. Each gives one line: the JSON written from what was read, or `error: ` and why
+//! it was not. `load` reads a file's facts and gives an empty line as `files` does, `memory` gives the bytes the records
+//! take, as the types say and as they were asked from the allocator.
 
-use model::{List, Str, SymbolLink, Value};
+use model::{List, PluginFactsTable, Str, SymbolLink, Value};
 use model_output::{NormalizedProjectAnalysis, Output, ReportPayload};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{BufRead, Write};
@@ -77,6 +77,7 @@ fn main() -> std::io::Result<()> {
                 Ok(_) => String::new(),
                 Err(problem) => format!("error: {problem}"),
             },
+            "plugins" => again::<PluginFactsTable>(&mut output, json),
             "links" => again::<List<SymbolLink>>(&mut output, json),
             "summary" => again::<NormalizedProjectAnalysis>(&mut output, json),
             "payload" => again::<ReportPayload>(&mut output, json),

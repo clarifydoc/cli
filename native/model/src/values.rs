@@ -1,11 +1,13 @@
 //! How each kind of value is read from JSON and written back.
 
-use crate::arena::{Dict, Entry, Id, List, Stored};
+use crate::arena::{Dict, Entry, Id, List, Set, Stored};
+use crate::js::compare;
 use crate::ordered::Ordered;
 use crate::read::{Kind, Read, Reader};
 use crate::strings::Str;
 use crate::write::Writer;
 use crate::HasModel;
+use std::cmp::Ordering;
 use std::hash::Hash;
 use std::num::NonZeroU32;
 
@@ -234,6 +236,28 @@ impl<S, T: Value<S> + Stored<S>> Value<S> for List<T> {
     }
     fn missing() -> Option<Self> {
         Some(List::EMPTY)
+    }
+}
+
+impl<S, T: Value<S> + Key<S> + Stored<S>> Value<S> for Set<T> {
+    fn read(r: &mut Reader, store: &mut S) -> Read<Self> {
+        r.open(Kind::List)?;
+        let mut items: Vec<T> = Vec::new();
+        while r.more(Kind::List)? {
+            let at = r.ahead();
+            let item: T = Value::<S>::read(r, store)?;
+            if items.last().is_some_and(|last| compare(last.text(store), item.text(store)) != Ordering::Less) {
+                return Err(at.problem("a text of a set that does not come after the one before it"));
+            }
+            items.push(item);
+        }
+        Ok(Set(T::arena_mut(store).add(items)))
+    }
+    fn write(&self, w: &mut Writer, store: &S) {
+        self.0.write(w, store);
+    }
+    fn missing() -> Option<Self> {
+        Some(Set::EMPTY)
     }
 }
 

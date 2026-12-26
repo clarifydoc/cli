@@ -1,7 +1,7 @@
 //! Each form of type, on a store of its own beside the one of the crate: what is read, what it is read as, and what is
 //! refused.
 
-use model::{read, write, Dict, Entry, HasArenas, HasModel, Id, List, Model, Num, Opaque, Str, True};
+use model::{read, write, Dict, Entry, HasArenas, HasModel, Id, List, Model, Num, Opaque, Set, Str, True};
 
 #[derive(Default)]
 struct League {
@@ -51,8 +51,9 @@ model::records! { [] League;
             notes: Opaque = "notes",
             seat: Seat = "seat",
             played: Option<f64> = "played",
+            colours: Set<Str> = "colours",
         }
-        memory { seen: u32, }
+        memory { seen: u32 = "seen", }
     }
     Goal { only { "event": "goal", } required { minute: u32 = "minute", } }
     Card { only { "event": "card", } required { player: Str = "player", } }
@@ -102,6 +103,7 @@ fn what_is_read_is_written_back() {
         r#""notes":{"rain":[1.5,null,"\n"]}"#,
         r#""seat":["a","b"]"#,
         r#""played":null"#,
+        r#""colours":["blue","navy","red"]"#,
     ];
     let head = format!(r#"{{"kind":"match","players":[],"best":{player}"#);
     for field in rare {
@@ -129,6 +131,20 @@ fn a_required_field_that_is_not_there_says_nothing() {
     // A union of texts has no value for nothing.
     let error = read::<_, Player>(&mut league, "{}").unwrap_err().to_string();
     assert_eq!(error, "Player.position: a required field that is not there (at byte 2)");
+}
+
+#[test]
+fn a_set_is_asked_what_it_has() {
+    let mut league = League::default();
+    // The order is JavaScript's, by UTF-16 unit: U+1F3C6 is written as two that come before U+FF21.
+    let colours: Set<Str> = read(&mut league, r#"["","Navy","blue","\ud83c\udfc6","\uff21"]"#).unwrap();
+    let has = |league: &mut League, colour: &str| {
+        let colour = league.model.strings.intern(colour);
+        colours.has(league, colour)
+    };
+    let found: Vec<bool> = ["", "Navy", "blue", "\u{1f3c6}", "\u{ff21}", "navy", "red"].map(|colour| has(&mut league, colour)).to_vec();
+    assert_eq!(found, [true, true, true, true, true, false, false]);
+    assert!(!Set::EMPTY.has(&league, Str::EMPTY));
 }
 
 #[test]
@@ -191,5 +207,7 @@ fn what_the_types_do_not_state_is_refused() {
     refused::<Row>(r#"["Rovers",1,2,3,4]"#, "Row: a list with more items than its type has (at byte 16)");
     refused::<Row>(r#"["Rovers",1,2,"3"]"#, "Row.drawnLate: Text where the types say Number (at byte 14)");
     refused::<Cup>(r#"["Cup",1,"2"]"#, "Cup.allRounds: Text where the types say Number (at byte 9)");
+    refused::<Set<Str>>(r#"["red","blue"]"#, "a text of a set that does not come after the one before it (at byte 7)");
+    refused::<Set<Str>>(r#"["red","red"]"#, "a text of a set that does not come after the one before it (at byte 7)");
     refused::<Dict<Num, Half2>>(r#"{"noon":4}"#, r#"the key "noon", which its type does not list (at byte 8)"#);
 }
