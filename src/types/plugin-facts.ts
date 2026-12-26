@@ -23,10 +23,17 @@ export const MANIFEST_FACTS = [
   "importedTypesShadow", "singleTypeImportsShadowPackage", "moduleBindingsFollowImports", "externalModulePrefixes",
   "packageEcosystems", "libraryNamespaces", "defaultImportedClasses", "extensionsNeedImport",
   "libraryPartsNeedInterfaceInScope", "modulesAsReceivers",
+  // nested and same-named types
+  "directoryIndexStems", "submodulesAreMembers", "bareCallsHideReceivers", "nestedClassesAreMembers",
+  "ownerPathNamespaces", "ownerPathTypes", "pathCallTypesNeedScope", "relativeTypeQualifiers", "reopenableClasses",
+  "twinClassesByOwner", "typeParameterCountNamesClass", "valuesRenameTypes", "valuePathsNameNoType",
+  "entryQualifierJoin", "callPathsFromHead", "partsExtendLibraryTypes",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */
-export const LOADED_FACTS = [] as const satisfies readonly (keyof LanguagePluginMeta)[];
+export const LOADED_FACTS = [
+  "nestedClassesShareNothing", "nestedTypePaths", "nestedTypeSeparator", "nestedTypesScopeBare",
+] as const satisfies readonly (keyof LanguagePluginMeta)[];
 
 /** What `factsFor` answers. */
 export type ManifestFacts = Pick<LanguagePluginManifest, (typeof MANIFEST_FACTS)[number]>;

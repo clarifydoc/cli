@@ -18,8 +18,6 @@
   "src/core/definition-pick.ts:packageKeyOf": "a function",
   "src/core/definition-pick.ts:packageMatchingFor": "not in the table yet",
   "src/core/route-liveness.ts:allPluginMetas": "asked by dropUncalledRegistrarRoutes, which runs after the linker",
-  "src/core/arity-twins.ts:manifestFor": "not in the table yet",
-  "src/core/twin-classes.ts:manifestFor": "not in the table yet",
   "src/core/import-index.ts:EXTENSION_TO_LANGUAGE": "not in the table yet",
   "src/core/import-index.ts:PARTIAL_PREFIX_BY_LANGUAGE": "not in the table yet",
   "src/core/import-index.ts:extensionsOfFamily": "not in the table yet",
@@ -35,7 +33,5 @@
   "src/parsers/language-map.ts:SHEBANG_INTERPRETERS": "asked at discovery for a script without an extension, never by the linker",
   "src/core/import-directories.ts:manifestFor": "not in the table yet",
   "src/core/typed-receivers.ts:manifestFor": "not in the table yet",
-  "src/core/typed-receivers.ts:pluginFor": "not in the table yet",
-  "src/core/owner-paths.ts:manifestFor": "not in the table yet",
-  "src/core/class-namespaces.ts:pluginFor": "not in the table yet"
+  "src/core/typed-receivers.ts:pluginFor": "not in the table yet"
 }

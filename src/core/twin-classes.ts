@@ -1,7 +1,7 @@
 import type { ClassInfo, FileAnalysis, FunctionInfo, ImportInfo, Language } from "../types/analysis.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
-import { manifestFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { classEncloses, classHolders, classesAround, classesInOrder, classesOpenAt } from "./class-nesting.js";
 import { importsAtLine, isWildcardImport } from "./import-scope.js";
 import { bareSupertypeName } from "./typed-receivers.js";
@@ -39,7 +39,7 @@ export function twinClassNames(classes: readonly ClassInfo[]): Set<string> | nul
  * (`twinClassesByOwner`), or one that is an attribute of it (`nestedClassesAreMembers`).
  */
 export function twinsKnownByOwner(language: string | undefined): boolean {
-  const manifest = manifestFor(language as Language);
+  const manifest = factsFor(language as Language);
   return !!manifest?.twinClassesByOwner || !!manifest?.nestedClassesAreMembers;
 }
 
@@ -98,7 +98,7 @@ function nestingOf(analysis: FileAnalysis): Nesting {
 
 /** The classes another class of the file holds, each with the innermost one around it, where a nested class is an attribute of its owner (`nestedClassesAreMembers`); none elsewhere. */
 function membersOfClasses(analysis: FileAnalysis): ReadonlyMap<ClassInfo, ClassInfo> {
-  return (nestingOf(analysis).members ??= manifestFor(analysis.language as Language)?.nestedClassesAreMembers ? classesAround(classesInOrder(analysis.classes)) : new Map());
+  return (nestingOf(analysis).members ??= factsFor(analysis.language as Language)?.nestedClassesAreMembers ? classesAround(classesInOrder(analysis.classes)) : new Map());
 }
 
 /** The number of type parameters a class declares. */
@@ -113,7 +113,7 @@ export function typeParameterCount(cls: ClassInfo): number {
  * file may hold.
  */
 function classesNamedByCount(analysis: FileAnalysis, name: string): readonly ClassInfo[] {
-  if (!manifestFor(analysis.language as Language)?.typeParameterCountNamesClass || !twinClassNames(analysis.classes)?.has(name)) return [];
+  if (!factsFor(analysis.language as Language)?.typeParameterCountNamesClass || !twinClassNames(analysis.classes)?.has(name)) return [];
   const named = classesNamed(analysis, name).filter((c) => !c.synthetic);
   if (named.some((c) => c.partial)) return [];
   return named.filter((c) => !named.some((o) => o !== c && typeParameterCount(o) === typeParameterCount(c)));
@@ -265,7 +265,7 @@ function narrowestByLine(classes: readonly ClassInfo[]): ReadonlyMap<number, Cla
 
 /** The narrowest class whose code `line` stands in, where `heldTwinAt` tells it from a namesake: what `this` is there. */
 export function heldTwinAround(analysis: FileAnalysis, line: number): ClassInfo | undefined {
-  if (!holdsFunctionTwins(analysis) && !(twinClassNames(analysis.classes) && (membersOfClasses(analysis).size > 0 || manifestFor(analysis.language as Language)?.typeParameterCountNamesClass))) return undefined;
+  if (!holdsFunctionTwins(analysis) && !(twinClassNames(analysis.classes) && (membersOfClasses(analysis).size > 0 || factsFor(analysis.language as Language)?.typeParameterCountNamesClass))) return undefined;
   const cls = (nestingOf(analysis).around ??= narrowestByLine(analysis.classes.filter((c) => !c.synthetic))).get(line);
   return cls && isHeldTwin(analysis, cls, line) ? cls : undefined;
 }
@@ -334,7 +334,7 @@ function importBlock(from: FileAnalysis, imp: ImportInfo): Block | null {
  * imported one. A class a method declares is none: that method's code names it.
  */
 export function nestedBesideImport(analysis: FileAnalysis | undefined, name: string): analysis is FileAnalysis {
-  if (!analysis || !manifestFor(analysis.language as Language)?.nestedClassesAreMembers || !analysis.imports.some((i) => !i.isType && !i.scope && (i.specifiers.includes(name) || isWildcardImport(i)))) return false;
+  if (!analysis || !factsFor(analysis.language as Language)?.nestedClassesAreMembers || !analysis.imports.some((i) => !i.isType && !i.scope && (i.specifiers.includes(name) || isWildcardImport(i)))) return false;
   const members = membersOfClasses(analysis);
   const { holders } = nestingOf(analysis);
   const named = classesNamed(analysis, name);
@@ -409,7 +409,7 @@ export function namedTwin(
   // A function's own class is that function's in every language that has them.
   if (!twins && from === target && line && written.length === 1 && !twinsKnownByOwner(target.language)) return functionTwin(target, line, name);
   if (!twins || written.length === 0) return null;
-  const members = !!manifestFor(target.language as Language)?.nestedClassesAreMembers;
+  const members = !!factsFor(target.language as Language)?.nestedClassesAreMembers;
   const side = opts.side ?? "class";
   const inherited = opts.inherited ?? inheritedInFile;
   const [head, ...rest] = written as readonly [string, ...string[]];

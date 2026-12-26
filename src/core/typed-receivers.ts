@@ -45,7 +45,7 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
   const classByName = new Map(analysis.classes.map((c) => [c.name, c]));
   // Where a dotted path is always a path of values, a member called through fields of a typed head (`c.Status.String(`)
   // is the field type's method, as one called on the head itself.
-  const valuePaths = !!manifestFor(language)?.valuePathsNameNoType;
+  const valuePaths = !!factsFor(language)?.valuePathsNameNoType;
 
   const membersOf = (cls: ClassInfo): Set<string> => {
     const names = new Set<string>();

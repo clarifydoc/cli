@@ -1,6 +1,6 @@
 import type { ClassInfo, FileAnalysis, Language } from "../types/analysis.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
-import { manifestFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { packageAt } from "./class-evidence.js";
 import { classesOpenAt } from "./class-nesting.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
@@ -90,7 +90,7 @@ export class ArityTwins {
   constructor(analyses: readonly FileAnalysis[], private readonly projectOf: (a: FileAnalysis) => string | undefined = (a) => a.projectId) {
     const named = new Map<string, Array<{ a: FileAnalysis; cls: ClassInfo }>>();
     for (const a of analyses) {
-      if (!manifestFor(a.language as Language)?.typeParameterCountNamesClass) continue;
+      if (!factsFor(a.language as Language)?.typeParameterCountNamesClass) continue;
       for (const cls of a.classes) if (!cls.synthetic) (named.get(cls.name) ?? named.set(cls.name, []).get(cls.name)!).push({ a, cls });
     }
     for (const [name, all] of named) {
@@ -108,7 +108,7 @@ export class ArityTwins {
     }
     if (this.byName.size === 0) return;
     for (const a of analyses) {
-      if (!manifestFor(a.language as Language)?.typeParameterCountNamesClass) continue;
+      if (!factsFor(a.language as Language)?.typeParameterCountNamesClass) continue;
       for (const t of a.typeAliases ?? []) if (this.byName.has(t.name)) this.aliases.set(aliasKey(t.fileScoped ? a.filePath : this.everyFile(a), t.name), t.type);
     }
   }

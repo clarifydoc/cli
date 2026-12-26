@@ -1,5 +1,5 @@
 import type { ClassInfo, FileAnalysis } from "../types/analysis.js";
-import { pluginFor } from "../extractors/registry.js";
+import { loadedFactsFor } from "./plugin-facts.js";
 
 /**
  * Out-of-line definitions written through a namespace their file never opens
@@ -101,7 +101,7 @@ function fileScope(a: FileAnalysis): FileScope {
     if (imp.includeStem) includes.push(imp.source.replace(/^(?:\.{1,2}[\\/])+/, ""));
     else usings.add(imp.source);
   }
-  return { ownStem: fileStem(a.filePath), includes, usings, separator: pluginFor(a.language)?.nestedTypeSeparator ?? "::" };
+  return { ownStem: fileStem(a.filePath), includes, usings, separator: loadedFactsFor(a.language)?.nestedTypeSeparator ?? "::" };
 }
 
 /**
