@@ -14,7 +14,7 @@ function check(source: string, { allow = {}, files = {} }: { allow?: Record<stri
   const all: Record<string, string> = {
     [LINKER]: source,
     "src/extractors/registry.ts": "",
-    "src/types/plugin-facts.ts": 'export const MANIFEST_FACTS = ["companionPairs"] as const;\nexport const LOADED_FACTS = ["nestedTypePaths"] as const;\nexport const CALL_FACTS = ["noOverloads"] as const;',
+    "src/types/plugin-facts.ts": 'export const MANIFEST_FACTS = ["companionPairs"] as const;\nexport const LOADED_FACTS = ["nestedTypePaths"] as const;\nexport const CALL_FACTS = ["noOverloads"] as const;\nexport const MIXED_FACTS = { valueOut: ["index"], resultApplication: ["members"] } as const;',
     ...files,
   };
   for (const [name, text] of Object.entries(all)) {
@@ -71,6 +71,8 @@ describe("check-linker-plugin-reads", () => {
       "const calls = a ? pluginFor(a.language)?.calls : undefined;\nconst f = () => calls?.noOverloads;",
       "const { noOverloads } = pluginFor(a.language)?.calls ?? {};",
       "const callsOf = (file: string) => pluginFor(languageOf(file))?.calls;\ncallsOf(file)?.noOverloads;",
+      "manifestFor(a.language)?.valueOut?.index;",
+      "const applied = pluginFor(a.language)?.calls?.resultApplication;\napplied?.members.length;",
       "let plugin;\nif (a) { plugin = manifestFor(a.language); }\nplugin?.companionPairs;",
     ]) {
       const run = check(DOORS + read, { allow });
@@ -79,6 +81,7 @@ describe("check-linker-plugin-reads", () => {
     }
     for (const read of [
       "manifestFor(a.language)?.resolveImport?.(file);",
+      "manifestFor(a.language)?.valueOut?.takes(hop);",
       "const calls = pluginFor(a.language)?.calls;\ncalls?.overloadTypeKey?.(type);",
       "factsFor(a.language)?.companionPairs;",
       "const calls = pluginFor(a.language)?.calls;\nconst count = (calls: { noOverloads: number }) => calls.noOverloads;",

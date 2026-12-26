@@ -1807,10 +1807,10 @@ function uncallableProperties(analyses: readonly FileAnalysis[]): (analysis: Fil
   const byLanguage = new Map<string, ((member: FunctionInfo) => boolean) | undefined>();
   return ({ language }) => {
     if (byLanguage.has(language)) return byLanguage.get(language);
-    const { isFunctionType, resultApplication } = pluginFor(language)?.calls ?? {};
+    const isFunctionType = pluginFor(language)?.calls?.isFunctionType;
     let callable: Set<string> | undefined;
     const holdsFunction = (type: string): boolean => {
-      callable ??= callableTypeNames(analyses.filter((a) => a.language === language), resultApplication?.members ?? []);
+      callable ??= callableTypeNames(analyses.filter((a) => a.language === language), loadedFactsFor(language)?.calls?.resultApplication?.members ?? []);
       return isFunctionType!(type) || (type.match(/[\p{L}\p{N}_$]+/gu) ?? []).some((name) => callable!.has(name));
     };
     const ask = isFunctionType && ((member: FunctionInfo): boolean => member.property === true && !member.heldClosure && !!member.returnType && !holdsFunction(member.returnType));
@@ -3521,7 +3521,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     const read = (): boolean | undefined => {
       if (!o.result || o.property?.closure) return undefined;
       const key = o.typeKey ? o.typeKey(o.result) : o.result;
-      const declaring = declaringMember(hook.members);
+      const declaring = declaringMember(callFactsOf(o.file)!.resultApplication!.members);
       if (hook.never(o.result, (name) => projectTypeNames().has(name))) return declaring.extended.has(key) || (o.property && declaring.extended.size > 0 ? undefined : false);
       if (o.typeParameters?.has(key)) return o.property || key === o.result.trim() ? undefined : false;
       const up = typesOf().ancestors(key);
@@ -11253,7 +11253,7 @@ export function buildInterfaceImplMap(
       for (const cls of a.classes) for (const e of cls.embeds ?? []) addressed.add(bareSupertypeName(e));
     }
     for (const a of analyses) {
-      const byKind = pluginFor(a.language as Language)?.structuralMatch?.receiverKinds === true;
+      const byKind = loadedFactsFor(a.language as Language)?.structuralMatch?.receiverKinds === true;
       // A type's method set spans its directory only where types span files (Go).
       const scope = typesSpanFiles(a.language) ? a.filePath.slice(0, a.filePath.lastIndexOf("/") + 1) : a.filePath;
       for (const cls of a.classes) {
@@ -20770,7 +20770,7 @@ function receiverChain(callName: string): ChainSegment[] | null {
 function receiverChainOf(callName: string, language: string | undefined): ChainSegment[] | null {
   const chain = receiverChain(callName);
   if (!chain?.some((seg) => seg.index)) return chain;
-  const hook = valueOutOf(language);
+  const hook = factsFor((language ?? "") as Language)?.valueOut;
   if (hook?.index === undefined && !hook?.arrayIndex) return null;
   // Java has no indexer member: the empty name resolves to nothing, so only a hop that takes an array element passes.
   const indexer = hook.index ?? "";

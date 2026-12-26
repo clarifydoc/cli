@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Language } from "../types/analysis.js";
-import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS } from "../types/plugin-facts.js";
+import { CALL_FACTS, LOADED_FACTS, MANIFEST_FACTS, MIXED_FACTS } from "../types/plugin-facts.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/registry.js";
 import { factsFor, loadedFactsFor, pluginFactsTable } from "./plugin-facts.js";
+
+type Members = Record<string, unknown> | undefined;
+
+/** The members holding functions too, of the plugin or the record `of`, with the names of their data. */
+const mixed = (of: { valueOut?: object; structuralMatch?: object; calls?: { resultApplication?: object } }): [string, Members, readonly string[]][] => [
+  ["valueOut", of.valueOut as Members, MIXED_FACTS.valueOut],
+  ["structuralMatch", of.structuralMatch as Members, MIXED_FACTS.structuralMatch],
+  ["resultApplication", of.calls?.resultApplication as Members, MIXED_FACTS.resultApplication],
+];
 
 /** What `Plain` made of `original`, as the original again. */
 function revived(plain: unknown, original: unknown): unknown {
@@ -25,6 +34,13 @@ describe("the plugin facts of the linker", () => {
       for (const name of LOADED_FACTS) expect(loadedFactsFor(language)![name], `${language} ${name}`).toBe(plugin[name]);
       expect(!!loadedFactsFor(language)!.calls, language).toBe(!!plugin.calls);
       for (const name of CALL_FACTS) expect(loadedFactsFor(language)!.calls?.[name], `${language} calls.${name}`).toBe(plugin.calls?.[name]);
+      const facts = mixed(loadedFactsFor(language)!);
+      for (const [i, [name, stated, members]] of mixed(plugin).entries()) {
+        expect(facts[i]![1] && Object.keys(facts[i]![1]!).sort(), `${language} ${name}`).toEqual(stated && [...members].sort());
+        for (const member of members) expect(facts[i]![1]?.[member], `${language} ${name}.${member}`).toBe(stated?.[member]);
+      }
+      expect(factsFor(language)!.valueOut, language).toEqual(loadedFactsFor(language)!.valueOut);
+      expect(factsFor(language)!.structuralMatch, language).toEqual(loadedFactsFor(language)!.structuralMatch);
     }
   });
 
@@ -36,6 +52,9 @@ describe("the plugin facts of the linker", () => {
       for (const name of MANIFEST_FACTS) expect(revived(table.manifests[language]![name], manifest[name]), `${language} ${name}`).toEqual(manifest[name]);
       for (const name of CALL_FACTS) expect(revived(calls(language)?.[name], plugin.calls?.[name]), `${language} calls.${name}`).toEqual(plugin.calls?.[name]);
       for (const name of LOADED_FACTS) expect(revived(table.loaded[language]![name], plugin[name]), `${language} ${name}`).toEqual(plugin[name]);
+      const facts = mixed({ ...table.manifests[language], ...table.loaded[language] });
+      for (const [i, [name, stated, members]] of mixed(plugin).entries())
+        for (const member of members) expect(facts[i]![1]?.[member], `${language} ${name}.${member}`).toEqual(stated?.[member]);
     }
   });
 

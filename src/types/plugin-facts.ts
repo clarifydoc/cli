@@ -1,4 +1,4 @@
-import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta } from "./language-plugin.js";
+import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta, StructuralMatch, ValueOutHook } from "./language-plugin.js";
 
 /**
  * The plugin members the linker reads as plain data: booleans, strings, lists, sets, regular expressions and small
@@ -51,11 +51,27 @@ export const CALL_FACTS = [
   "undeclaredTypesUnknown", "valueConformances",
 ] as const satisfies readonly (keyof CallExtractionHooks)[];
 
+/** The data of a member that holds functions too: two of the manifest and one of `calls`. */
+export const MIXED_FACTS = {
+  valueOut: ["index", "arrayIndex"],
+  structuralMatch: ["receiverKinds"],
+  resultApplication: ["members"],
+} as const satisfies {
+  valueOut: readonly (keyof ValueOutHook)[];
+  structuralMatch: readonly (keyof StructuralMatch)[];
+  resultApplication: readonly (keyof NonNullable<CallExtractionHooks["resultApplication"]>)[];
+};
+
 /** What `factsFor` answers. */
-export type ManifestFacts = Pick<LanguagePluginManifest, (typeof MANIFEST_FACTS)[number]>;
+export type ManifestFacts = Pick<LanguagePluginManifest, (typeof MANIFEST_FACTS)[number]> & {
+  valueOut?: Pick<ValueOutHook, (typeof MIXED_FACTS.valueOut)[number]>;
+  structuralMatch?: Pick<StructuralMatch, (typeof MIXED_FACTS.structuralMatch)[number]>;
+};
 
 /** What a language states about its calls. */
-export type CallFacts = Pick<CallExtractionHooks, (typeof CALL_FACTS)[number]>;
+export type CallFacts = Pick<CallExtractionHooks, (typeof CALL_FACTS)[number]> & {
+  resultApplication?: Pick<NonNullable<CallExtractionHooks["resultApplication"]>, (typeof MIXED_FACTS.resultApplication)[number]>;
+};
 
 /** What `loadedFactsFor` answers. */
 export type LoadedFacts = ManifestFacts & Pick<LanguagePluginMeta, (typeof LOADED_FACTS)[number]> & { calls?: CallFacts };

@@ -31,23 +31,28 @@ const parse = (file) => parser.parse(readFileSync(join(root, file), "utf8"));
 const lineOf = (node) => node.startPosition.row + 1;
 const problems = [];
 
-/** The names of each list in `src/types/plugin-facts.ts`: `MANIFEST_FACTS` → its strings. */
+/** The names of each list in `src/types/plugin-facts.ts`: `MANIFEST_FACTS` → its strings, and one list per member of `MIXED_FACTS`. */
 function factLists() {
   const tree = parse(LISTS);
   const lists = new Map();
+  const add = (name, value) => lists.set(name.text, new Set((value?.descendantsOfType("string_fragment") ?? []).map((s) => s.text)));
   for (const declarator of tree.rootNode.descendantsOfType("variable_declarator")) {
-    const values = declarator.childForFieldName("value")?.descendantsOfType("string_fragment") ?? [];
-    lists.set(declarator.childForFieldName("name").text, new Set(values.map((s) => s.text)));
+    const [name, value] = [declarator.childForFieldName("name"), declarator.childForFieldName("value")];
+    if (name.text === "MIXED_FACTS") for (const pair of value.descendantsOfType("pair")) add(pair.childForFieldName("key"), pair.childForFieldName("value"));
+    else add(name, value);
   }
   tree.delete();
   return lists;
 }
 const lists = factLists();
-/** What each kind of value may not be asked for: the plugin itself, and its `calls`. */
+/** What each kind of value may not be asked for: the plugin itself, and the members of it that hold functions too. */
 const FACTS = {
   plugin: new Set([...(lists.get("MANIFEST_FACTS") ?? []), ...(lists.get("LOADED_FACTS") ?? [])]),
   calls: lists.get("CALL_FACTS") ?? new Set(),
 };
+/** What reading a member gives: `calls` of the plugin, `resultApplication` of the calls. */
+const MIXED = { plugin: ["calls", "valueOut", "structuralMatch"], calls: ["resultApplication"] };
+for (const name of new Set(Object.values(MIXED).flat())) FACTS[name] ??= lists.get(name) ?? new Set();
 
 /** The value imports of a file: `{ file, names, line }`, each name with what the file calls it; `*` is the whole module. */
 function importsOf(file, tree) {
@@ -72,24 +77,26 @@ function importsOf(file, tree) {
 }
 
 /** What a call of a function that looks a plugin up hands on. */
-const handedOn = new Map([["() plugin", "plugin"], ["() calls", "calls"]]);
+const handedOn = new Map(Object.keys(FACTS).map((kind) => [`() ${kind}`, kind]));
 
 const SCOPES = new Set(["program", "statement_block", "arrow_function", "function_declaration", "function_expression", "method_definition", "for_statement", "for_in_statement"]);
 
-/** The reads of a fact off what the functions `doors` return (`manifestFor`, `pluginFor`), or off its `calls`. */
+/** The reads of a fact off what the functions `doors` return (`manifestFor`, `pluginFor`), or off a mixed member of it. */
 function factReads(tree, doors) {
   const found = [];
   const scopes = [];
   const named = (name) => scopes.findLast((s) => s.has(name))?.get(name);
-  /** What an expression holds: `plugin`, `calls`, a function that hands one on or undefined. */
+  /** What an expression holds: a kind of `FACTS`, a function that hands one on or undefined. */
   const held = (node) => {
     switch (node?.type) {
       case "call_expression": {
         const called = node.childForFieldName("function");
         return doors.has(called?.text) ? "plugin" : called?.type === "identifier" ? handedOn.get(named(called.text)) : undefined;
       }
-      case "member_expression":
-        return held(node.childForFieldName("object")) === "plugin" && node.childForFieldName("property").text === "calls" ? "calls" : undefined;
+      case "member_expression": {
+        const member = node.childForFieldName("property").text;
+        return MIXED[held(node.childForFieldName("object"))]?.includes(member) ? member : undefined;
+      }
       case "identifier":
         return named(node.text);
       case "ternary_expression":

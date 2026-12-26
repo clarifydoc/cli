@@ -13,7 +13,7 @@ import { REGISTERED_LANGUAGES, manifestFor, pluginFor } from "../extractors/regi
  */
 
 /** Every listed member named once, so that a forgotten one does not compile. */
-type Stated<T> = { [K in keyof Required<T>]: T[K] | undefined };
+type Stated<T> = { [K in keyof Required<NonNullable<T>>]: NonNullable<T>[K] | undefined };
 
 const callsOf = (calls: CallExtractionHooks): Stated<CallFacts> => ({
   argumentDependentLookup: calls.argumentDependentLookup,
@@ -37,6 +37,7 @@ const callsOf = (calls: CallExtractionHooks): Stated<CallFacts> => ({
   uncountedCallsTie: calls.uncountedCallsTie,
   undeclaredTypesUnknown: calls.undeclaredTypesUnknown,
   valueConformances: calls.valueConformances,
+  resultApplication: calls.resultApplication && ({ members: calls.resultApplication.members } satisfies Stated<CallFacts["resultApplication"]>),
 });
 
 const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
@@ -131,6 +132,8 @@ const recordOf = (plugin: LanguagePluginMeta): Stated<LoadedFacts> => ({
   calls: plugin.calls && callsOf(plugin.calls),
   asyncResultTypes: plugin.asyncResultTypes,
   bindsStructFields: plugin.bindsStructFields,
+  valueOut: plugin.valueOut && ({ index: plugin.valueOut.index, arrayIndex: plugin.valueOut.arrayIndex } satisfies Stated<ManifestFacts["valueOut"]>),
+  structuralMatch: plugin.structuralMatch && ({ receiverKinds: plugin.structuralMatch.receiverKinds } satisfies Stated<ManifestFacts["structuralMatch"]>),
 });
 
 const FACTS = new Map<Language, ManifestFacts>();
@@ -182,10 +185,10 @@ const pick = <T, K extends keyof T>(from: T, names: readonly K[]): Pick<T, K> =>
  */
 export function pluginFactsTable(languages: Iterable<Language>): PluginFactsTable {
   const table: PluginFactsTable = { manifests: {}, loaded: {} };
-  for (const language of REGISTERED_LANGUAGES) table.manifests[language] = plain(pick(factsFor(language)!, MANIFEST_FACTS));
+  for (const language of REGISTERED_LANGUAGES) table.manifests[language] = plain(pick(factsFor(language)!, [...MANIFEST_FACTS, "valueOut", "structuralMatch"]));
   for (const language of languages) {
     const facts = loadedFactsFor(language);
-    if (facts) table.loaded[language] = plain({ ...pick(facts, LOADED_FACTS), ...(facts.calls ? { calls: pick(facts.calls, CALL_FACTS) } : {}) });
+    if (facts) table.loaded[language] = plain({ ...pick(facts, LOADED_FACTS), ...(facts.calls ? { calls: pick(facts.calls, [...CALL_FACTS, "resultApplication"]) } : {}) });
   }
   return table;
 }
