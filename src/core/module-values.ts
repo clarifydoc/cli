@@ -1,7 +1,8 @@
 import type { FileAnalysis } from "../types/analysis.js";
 import type { ClassIndex, ImportIndex, ModuleValueLookup } from "../types/project.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
-import { importsNameDirectories, pluginFor } from "../extractors/registry.js";
+import { pluginFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { buildImportDirectoryResolver } from "./import-directories.js";
 import { isTestFile } from "./test-file-detector.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -239,7 +240,7 @@ export function buildModuleValueLookup(
       return v === undefined ? null : { value: v, file: source };
     }
     // A package import: the import path names a directory, whose files share one scope.
-    if (imp && rest && importsNameDirectories(a.language)) {
+    if (imp && rest && factsFor(a.language)?.importsNameDirectories) {
       const dir = (importDirectory ??= buildImportDirectoryResolver(analyses))(imp.source, fromFile);
       return dir === null ? null : unique(filesIn(dir), rest, a);
     }

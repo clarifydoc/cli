@@ -67,6 +67,7 @@ import {
 } from "./output-writer.js";
 import { acquireAnalysisLock, readLockOwner, AnalysisLockedError } from "./analysis-lock.js";
 import { buildReportPayload, loadReportSummary } from "./report-payload.js";
+import { factsFor, isApiContractLanguage } from "./plugin-facts.js";
 import { analyzeFileOutcome, importRewriteStamp, type FileTask, type FileResult, type SkippedFile } from "./file-analyzer.js";
 import { AnalysisWorkerPool, boundHeapGrowth, type FailedFile } from "./worker-pool.js";
 import { byOrdinal } from "./ordinal.js";
@@ -85,9 +86,6 @@ import {
   importPackageScopeOf,
   pluginFor,
   manifestFor,
-  PARTIAL_PREFIX_BY_LANGUAGE,
-  importsNameDirectories,
-  isApiContractLanguage,
   EXTENSION_TO_LANGUAGE,
 } from "../extractors/registry.js";
 import { libraryImportTest } from "./definition-pick.js";
@@ -4154,7 +4152,7 @@ export function buildComponentGraph(
     strippedPathToFile.set(stripped, a.filePath);
     // A partial is also imported by its plain name: `_buttons.scss` by
     // `@use "buttons"`, `theme/_index.scss` by `@use "theme"`.
-    const partial = PARTIAL_PREFIX_BY_LANGUAGE.get(a.language);
+    const partial = factsFor(a.language)?.partialPrefix;
     if (partial) {
       const slash = stripped.lastIndexOf("/");
       const name = stripped.slice(slash + 1);
@@ -4286,7 +4284,7 @@ export function buildComponentGraph(
       for (const m of cls.methods ?? []) addCallLeaves(m.calls);
     }
     const fileScope = importPackageScopeOf(a.language, packageScope);
-    const dirImports = importsNameDirectories(a.language);
+    const dirImports = factsFor(a.language)?.importsNameDirectories;
     const usedLeaves = dirImports ? new Set([...usedNames].map((n) => n.slice(n.lastIndexOf(".") + 1))) : usedNames;
 
     for (const imp of [...a.imports, ...reexportImports(a)]) {

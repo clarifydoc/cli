@@ -16,7 +16,7 @@ import type {
 import { byOrdinal } from "./ordinal.js";
 import { isTestFile } from "./test-file-detector.js";
 import { resolveImportSource } from "./import-index.js";
-import { isApiContractLanguage } from "../extractors/registry.js";
+import { isApiContractLanguage } from "./plugin-facts.js";
 import { ownerIndex } from "./owner-paths.js";
 import { hasMarker, markersOf } from "./markers.js";
 

@@ -2,7 +2,8 @@ import type { Tree } from "web-tree-sitter";
 import type { ExternalPackage, FileAnalysis, ProjectAnalysis, SubProject } from "../types/analysis.js";
 import { isFlatTree } from "../parsers/flat-tree.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { isApiContractLanguage, manifestFor, pluginFor } from "../extractors/registry.js";
+import { manifestFor, pluginFor } from "../extractors/registry.js";
+import { isApiContractLanguage } from "./plugin-facts.js";
 import { isTestFile } from "./test-file-detector.js";
 
 /**

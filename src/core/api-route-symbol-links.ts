@@ -1,11 +1,11 @@
 import { routeSymbolName } from "./route-symbol.js";
 import { normalizeRoutePath } from "./route-linker.js";
 import { isSpecJoin } from "../types/analysis.js";
-import type { ApiRouteLink, Confidence, FileAnalysis, RouteInfo, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
+import type { ApiRouteLink, Confidence, FileAnalysis, Language, RouteInfo, SymbolDataAccess, SymbolLink } from "../types/analysis.js";
 import { queueHoleKey } from "./data-access-graph.js";
 import { keyOf, weakest } from "./symbol-graph.js";
 import { dedupExactSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
-import { requiresServiceTie } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { handlerMatches, methodAtRoute } from "./route-handler-scope.js";
 import { classHolder } from "./class-nesting.js";
 
@@ -450,7 +450,7 @@ export function synthesizeApiRouteSymbolLinks(
     }
     // A service-tied contract's rpc is served by the class tied to its service — the one its spec join found —
     // never by a function that merely bears the rpc's name; without a join the trace ends on the route's symbol.
-    const tied = requiresServiceTie(fileOf.get(link.target)?.language ?? "");
+    const tied = factsFor(fileOf.get(link.target)?.language as Language)?.handlerByServiceTie;
     if (!tgt && tied) {
       const route = routeRow();
       const join = route && specJoinOf(link.target, routeSymbolName(route));

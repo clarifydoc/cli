@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { FileAnalysis, Language } from "../types/analysis.js";
-import { REGISTERED_LANGUAGES, manifestFor } from "../extractors/registry.js";
+import { REGISTERED_LANGUAGES, isStandardImport, manifestFor, resolveImportByFiles } from "../extractors/registry.js";
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { buildFilePathMap, isExternalPackage, resolveTarget } from "../extractors/shared/link-scoring.js";
 import { extensionFamily, isFragmentExtension } from "../extractors/plugins/shared/path-utils.js";
 import { libraryReceiverType, receiverTypeName } from "../extractors/shared/type-parser.js";
-import { factsFor, loadedFactsFor, sharedFacts } from "./plugin-facts.js";
+import { factsFor, hooksFor, loadedFactsFor, sharedFacts } from "./plugin-facts.js";
 
 /**
  * Shared extractor files answer the linker from what the registry handed them. The table holds the same data for a
@@ -56,6 +56,36 @@ describe("the plugin facts beside what the registry hands to shared extractor fi
       expect((owner && factsFor(owner)?.family) ?? null, extension).toBe(family);
       for (const f of families) expect(isFragmentExtension(f, extension), `${f} ${extension}`).toBe(sharedFacts.fragmentExtensions.get(f)?.has(extension) ?? false);
     }
+  });
+
+  it("rank the files of one name an import leaves the extension out of", () => {
+    const { matchExtensions } = sharedFacts;
+    for (const [i, extension] of matchExtensions.entries()) {
+      const files = [".kickoff", ...matchExtensions.slice(i)].map((e) => `league/club${e}`).reverse();
+      const map = new Map([...files, "league/match.kickoff"].map((path) => [path, path]));
+      expect(resolveTarget("./club", "league/match.kickoff", map), extension).toBe(`league/club${extension}`);
+    }
+    expect(resolveTarget("./club", "league/match.kickoff", new Map([["league/club.kickoff", "league/club.kickoff"]]))).toBeNull();
+  });
+
+  it("say whose rules read an import: those of the language of the file's extension", () => {
+    const sources = ["dart:core", "node:fs", "os", "java.util.List", "./club", "../league/club.js", "league/club", "league.club", "package:league/club.dart", "Club"];
+    const hasFile = (path: string) => /(?:^|\/)club(?:\.\w+)?$/.test(path);
+    let [standard, resolved] = [0, 0];
+    for (const [extension, language] of Object.entries(sharedFacts.languageOfExtension)) {
+      const { has } = factsFor(language)!;
+      // The extension of a path in capitals is the same one.
+      for (const file of [`league/match${extension}`, `league/match${extension.toUpperCase()}`]) for (const source of sources) {
+        const isStandard = !!has.standardImport && hooksFor(language)!.standardImport!(file, source, hasFile);
+        expect(isStandardImport(file, source, hasFile), `${file} ${source}`).toBe(isStandard);
+        const target = has.resolveImportByFiles ? hooksFor(language)!.resolveImportByFiles!(file, source, undefined, hasFile) : undefined;
+        expect(resolveImportByFiles(file, source, undefined, hasFile), `${file} ${source}`).toBe(target);
+        if (isStandard) standard++;
+        if (target) resolved++;
+      }
+    }
+    expect([standard > 0, resolved > 0]).toEqual([true, true]);
+    for (const file of ["bin/match", "league/match.kickoff"]) expect([isStandardImport(file, "os", hasFile), resolveImportByFiles(file, "./club", undefined, hasFile)]).toEqual([false, undefined]);
   });
 
   it("name what an import reaches outside the project", () => {

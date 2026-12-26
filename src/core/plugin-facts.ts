@@ -16,6 +16,7 @@ import {
   manifestFor as registeredManifest,
   pluginFor as registeredPlugin,
 } from "../extractors/registry.js";
+import { MATCH_EXTENSIONS } from "../extractors/shared/link-scoring.js";
 
 /**
  * The linker's door to what the plugins state as data (`src/types/plugin-facts.ts`). `scripts/check-linker-plugin-reads.mjs`
@@ -262,6 +263,11 @@ export function packageEcosystemsOf(language: Language): readonly PackageEcosyst
   return factsFor(language)?.packageEcosystems ?? [];
 }
 
+/** Whether `language` describes an API rather than implementing it (`LanguagePluginManifest.apiContract`). */
+export function isApiContractLanguage(language: string | undefined): boolean {
+  return !!language && !!factsFor(language as Language)?.apiContract;
+}
+
 /**
  * Whether a file of `language` declares its classes as schemas (an API contract's messages, a SQL table, a Prisma model)
  * rather than as types code can construct or call: the linker never resolves a call to one.
@@ -289,6 +295,7 @@ export const sharedFacts: SharedFacts = {
   familyOfExtension: FAMILY_OF_EXTENSION,
   fragmentExtensions: FRAGMENT_EXTENSIONS_OF_FAMILY,
   sourceExtension: STRIP_SOURCE_EXTENSION_RE,
+  matchExtensions: MATCH_EXTENSIONS,
   externalModulePrefixes: ALL_EXTERNAL_MODULE_PREFIXES,
   packageSeparators: PACKAGE_SEPARATORS,
 };

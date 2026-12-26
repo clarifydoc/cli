@@ -175,6 +175,8 @@ export interface SharedFacts {
   fragmentExtensions: ReadonlyMap<string, ReadonlySet<string>>;
   /** The source extension at the end of a path an import may name: not one of a language with `importTarget: false`. */
   sourceExtension: RegExp;
+  /** The extensions an import may leave out, in the order they are tried: a list of its own, not the order the languages are registered in. */
+  matchExtensions: readonly string[];
   /** The first segments of what an import names outside the project, of every language (`externalModulePrefixes`). */
   externalModulePrefixes: readonly string[];
   /** What stands between a package's name and the rest of an import, per ecosystem (`prefixMatch`). */

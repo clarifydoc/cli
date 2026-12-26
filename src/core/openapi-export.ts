@@ -1,5 +1,6 @@
 import type { JsonSchemaNode, ProjectAnalysis, RouteInfo } from "../types/analysis.js";
-import { isApiContractLanguage, EXTENSION_TO_LANGUAGE } from "../extractors/registry.js";
+import { EXTENSION_TO_LANGUAGE } from "../extractors/registry.js";
+import { isApiContractLanguage } from "./plugin-facts.js";
 import { byOrdinal } from "./ordinal.js";
 
 /**

@@ -1,5 +1,6 @@
 import type { DataSourceInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
-import { generatedClientName, isApiContractLanguage } from "../extractors/registry.js";
+import { generatedClientName } from "../extractors/registry.js";
+import { isApiContractLanguage } from "./plugin-facts.js";
 
 type ApiCall = DataSourceInfo & { filePath: string };
 

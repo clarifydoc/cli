@@ -540,7 +540,7 @@ export const PATH_SCOPED_EXTENSIONS: ReadonlyArray<{
 })();
 
 /** Language → the prefix its partials carry (`_` for Sass). See `LanguagePluginManifest.partialPrefix`. */
-export const PARTIAL_PREFIX_BY_LANGUAGE: ReadonlyMap<string, string> = new Map(
+const PARTIAL_PREFIX_BY_LANGUAGE: ReadonlyMap<string, string> = new Map(
   ALL_MANIFESTS.filter((m) => m.partialPrefix).map((m) => [m.language, m.partialPrefix!]),
 );
 
@@ -557,20 +557,6 @@ const DECLARED_PACKAGE_LANGUAGES: ReadonlySet<string> = new Set(
 /** Language → the modules a file declares below itself (`LanguagePluginManifest.childModules`). */
 const CHILD_MODULES_BY_LANGUAGE = new Map(ALL_MANIFESTS.flatMap((m) => (m.childModules ? [[m.language, m.childModules] as const] : [])));
 
-/** Languages that describe an API rather than implement it (see `LanguagePluginManifest.apiContract`). */
-const API_CONTRACT_LANGUAGES: ReadonlySet<string> = new Set(
-  ALL_MANIFESTS.filter((m) => m.apiContract).map((m) => m.language),
-);
-
-/** Languages whose contract rows are served only by a class tied to the service (`LanguagePluginManifest.handlerByServiceTie`). */
-const SERVICE_TIE_LANGUAGES: ReadonlySet<string> = new Set(
-  ALL_MANIFESTS.filter((m) => m.handlerByServiceTie).map((m) => m.language),
-);
-
-export function requiresServiceTie(language: string): boolean {
-  return SERVICE_TIE_LANGUAGES.has(language);
-}
-
 const GENERATED_CLIENT_ROLE: RegExp | null = (() => {
   const words = [...new Set(ALL_MANIFESTS.flatMap((m) => m.generatedClientRoleWords ?? []))];
   return words.length > 0 ? new RegExp(`(?:${words.map(escapeRegex).join("|")})$`) : null;
@@ -584,28 +570,6 @@ const GENERATED_CLIENT_ROLE: RegExp | null = (() => {
 export function generatedClientName(name: string): { hasRole: boolean; stem: string } {
   const bare = GENERATED_CLIENT_ROLE ? name.replace(GENERATED_CLIENT_ROLE, "") : name;
   return { hasRole: bare !== name, stem: bare.replace(/[^A-Za-z0-9]/g, "").toLowerCase() };
-}
-
-export function isApiContractLanguage(language: string): boolean {
-  return API_CONTRACT_LANGUAGES.has(language);
-}
-
-/** Languages whose test cases are no link target (see `LanguagePluginManifest.testCasesAreNoLinkTarget`). */
-const NO_TEST_TARGET_LANGUAGES: ReadonlySet<string> = new Set(
-  ALL_MANIFESTS.filter((m) => m.testCasesAreNoLinkTarget).map((m) => m.language),
-);
-
-export function testCasesAreNoLinkTarget(language: string | undefined): boolean {
-  return !!language && NO_TEST_TARGET_LANGUAGES.has(language);
-}
-
-/** Languages whose imports name package directories (see `LanguagePluginManifest.importsNameDirectories`). */
-const DIRECTORY_IMPORT_LANGUAGES: ReadonlySet<string> = new Set(
-  ALL_MANIFESTS.filter((m) => m.importsNameDirectories).map((m) => m.language),
-);
-
-export function importsNameDirectories(language: string): boolean {
-  return DIRECTORY_IMPORT_LANGUAGES.has(language);
 }
 
 /** Every manifest's migration-file rules (`LanguagePluginManifest.migrationFiles`), whatever language was discovered. */

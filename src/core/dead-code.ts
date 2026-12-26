@@ -1,5 +1,6 @@
 import { vendoredMinoritySet } from "./security-scanner.js";
-import { isApiContractLanguage, LIBRARY_FOLDERS } from "../extractors/registry.js";
+import { LIBRARY_FOLDERS } from "../extractors/registry.js";
+import { isApiContractLanguage } from "./plugin-facts.js";
 import { createEmptyAnalysis, DEAD_CODE_ENTRY_LIMIT } from "../types/analysis.js";
 import type {
   Confidence,

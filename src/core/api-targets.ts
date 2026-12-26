@@ -6,7 +6,8 @@ import { escapeRegex } from "../extractors/plugins/shared/path-utils.js";
 import type { ClassIndex, ClassRef, ImportIndex, ProjectContext } from "../types/project.js";
 import { buildModuleValueLookup } from "./module-values.js";
 import { buildImportDirectoryResolver } from "./import-directories.js";
-import { importsNameDirectories, manifestFor, pluginFor } from "../extractors/registry.js";
+import { manifestFor, pluginFor } from "../extractors/registry.js";
+import { factsFor } from "./plugin-facts.js";
 import { isTestFile } from "./test-file-detector.js";
 import { buildWrapperIndex } from "./wrapper-index.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -367,7 +368,7 @@ export function expandRequestFactories(
         if (found && defs.every((d) => forwarding!.has(d.line))) objectRows = found;
       }
       // `httplib.NewClientRequest(method, url)`: a function of the package directory the import names.
-      if (!objectRows && site.receiver && importsNameDirectories(a.language)) {
+      if (!objectRows && site.receiver && factsFor(a.language)?.importsNameDirectories) {
         const imp = importsAtLine(a, site.line).find((i) => i.specifiers.includes(site.receiver!));
         const dir = imp ? (importDirectory ??= buildImportDirectoryResolver(analyses))(imp.source, a.filePath) : null;
         const hits = dir === null ? [] : [...factories.keys()].filter((k) => k.endsWith(`::${site.callee}`) && dirOf(k.slice(0, k.indexOf("::"))) === dir);
@@ -396,7 +397,7 @@ export function expandRequestFactories(
         if (named.length === 1) rows = factories.get(named[0]!);
       }
       // A bare call in a package-scoped language (Go) never reaches another package.
-      const packageScoped = pluginFor(a.language)?.directoryScope && importsNameDirectories(a.language);
+      const packageScoped = pluginFor(a.language)?.directoryScope && factsFor(a.language)?.importsNameDirectories;
       // A function the caller's own file declares is that one, factory or not: never a namesake elsewhere.
       const declaredHere = !rows && functionsIn(a.filePath).some((f) => f.name === site.callee);
       if (!rows && !source && !chain?.inClass && !packageScoped && !declaredHere) {

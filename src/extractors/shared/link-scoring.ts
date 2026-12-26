@@ -746,7 +746,8 @@ function uniquePathEnding(name: string, filePathMap: Map<string, string>): strin
   });
 }
 
-export const MATCH_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".vue", ".py", ".java", ".kt", ".cs", ".pas", ".go", ".rs", ".rb", ".php", ".swift", ".lua", ".scala", ".pl", ".pm", ".vb", ".bas"];
+/** The extensions an import may leave out, in the order they are tried; `extPriority` ranks the files of one name by it. */
+export const MATCH_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".js", ".jsx", ".vue", ".py", ".java", ".kt", ".cs", ".pas", ".go", ".rs", ".rb", ".php", ".swift", ".lua", ".scala", ".pl", ".pm", ".vb", ".bas"];
 
 /**
  * Lazily-built index per filePathMap: LOWERCASED extension-stripped basename →

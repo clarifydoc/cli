@@ -1,5 +1,5 @@
 import type { FileAnalysis, ArchLayer, Language, LayerViolation, RuleVerdict } from "../types/analysis.js";
-import { isApiContractLanguage } from "../extractors/registry.js";
+import { isApiContractLanguage } from "./plugin-facts.js";
 import { folderRolePrefix, isTestFile } from "./test-file-detector.js";
 import { matchesAnyGlob, type ArchitectureOverrides } from "./project-config.js";
 import { hasMarker } from "./markers.js";
