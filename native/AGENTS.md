@@ -11,6 +11,7 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [go-reader/](go-reader/src/lib.rs), [rust-reader/](rust-reader/src/lib.rs) | one grammar and the walk of its language each, exported with `export_reader!`; built as `go-reader.wasm` and `rust-reader.wasm` |
 | [js-regex/](js-regex/src/lib.rs) | JavaScript's regular expressions; the only code that names the engine behind them |
 | [lookup/](lookup/src/lib.rs) | `LookupMap` and `LookupSet`: hash maps that answer for a key and cannot be listed |
+| [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects and the symbol links; and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand |
 
 A module's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
 modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs).
@@ -46,6 +47,7 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 | [check-rust-source.mjs](../scripts/check-rust-source.mjs) | a language in core, a dependency of core on a language's crate, `regress` as one outside `js-regex/`, state at module level, a lint turned off without a reason (in a manifest too); exceptions with their reason in `scripts/rust-source-allow.json` | in the vitest suite, no cargo |
 | [check-regex-safety.mjs](../scripts/check-regex-safety.mjs) | a pattern that can take exponential or quadratic time, one whose text it cannot read, `regress` named outside `js-regex/` | in the vitest suite, no cargo |
 | [check-plugin-helpers.mjs](../scripts/check-plugin-helpers.mjs) | one function body in the code of two languages, or in a language's and in core, however the signature is written | in the vitest suite, no cargo |
+| [generate-model.mjs](../scripts/generate-model.mjs) `--check` | generated code of the model that is behind the types; without `--check` it writes the code | in the vitest suite, no cargo |
 | [ported-functions.mjs](../scripts/ported-functions.mjs) | a TypeScript function that changed since its Rust one was written, or is gone | by hand |
 | [native-reader.test.ts](../src/extractors/plugins/shared/native-reader.test.ts) | a module that was built from other sources | in the vitest suite, no cargo |
 | [check-native.mjs](../scripts/check-native.mjs) | a committed module that a fresh build does not match | in the workflow, after `build-native.mjs` |

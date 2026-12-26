@@ -1,5 +1,7 @@
 {
   "native/js-regex/src/kept.rs:global:PATTERNS": "compiled patterns by their text: a pattern compiles to the same thing in every run, and only the time differs",
+  "native/model-output/src/generated/enums.rs:language": "generated from the output types, which list the languages",
+  "native/model/src/generated/enums.rs:language": "generated from the output types, which list the languages",
   "native/reader-core/src/abi.rs:global:PARSER": "the parser of the module's one grammar, made once; each text is parsed from its start",
   "native/reader-core/src/abi.rs:global:RESULT": "holds the result where JavaScript reads it, until the next read writes its own",
   "native/reader-core/src/grammar.rs:global:LOADED": "a module holds one grammar, so every call hands over the same one",
