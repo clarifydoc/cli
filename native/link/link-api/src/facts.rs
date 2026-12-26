@@ -1,4 +1,4 @@
-use lookup::LookupMap;
+use lookup::{LookupMap, LookupSet};
 use model::Language;
 
 /// A pattern of a plugin, as JavaScript writes it.
@@ -21,6 +21,8 @@ pub struct PluginFacts {
     pub external_module_prefixes: Vec<String>,
     /// The endings that an import's path is tried with, in the order they are tried in.
     pub match_extensions: Vec<String>,
+    /// The endings, in lower case with their dot, of the languages whose imports name a path that they resolve themselves.
+    pub own_import_rule_extensions: LookupSet<String>,
     /// Finds the ending of a compiled script at the end of a path: the source it was made from has another one.
     pub compiled_extension: Pattern,
     /// Finds an ending that a path behind an alias of the source root (`@/`, `~/`) is written with.
@@ -35,5 +37,4 @@ pub struct LanguageFacts {
     pub partial_prefix: Option<String>,
     pub platform_suffixes: Vec<String>,
     pub imports_declared_packages: bool,
-    pub imports_name_declarations: bool,
 }

@@ -219,10 +219,10 @@ const TEXTS = [
 ];
 
 export const worlds = [
-  { files: site, ask: [["resolveTarget", SITE, FILES], ["isStandardImport", ["src/lib/router.ts", "src/theme/colors.scss"], SITE], ["isExternalPackage", SITE], ["hasOwnImportRules", FILES]] },
+  { files: site, ask: [["resolveTarget", SITE, FILES], ["isStandardImport", ["src/lib/router.ts", "src/theme/colors.scss"], SITE], ["isExternalPackage", SITE], ["ownModuleRules", FILES]] },
   { files: [...site].reverse(), ask: [["resolveTarget", SITE, ["src/pages/Match.tsx", "server/router.js", "src/theme/colors.scss", "tools/referee.ts"]]] },
   { files: league, ask: [["resolveTarget", LEAGUE, FILES], ["resolveTarget", LEAGUE, FILES], ["isExternalPackage", LEAGUE]] },
-  { files: modules, ask: [["resolveTarget", MODULES, modules.map((file) => file.path).filter((path) => !path.endsWith(".py"))], ["hasOwnImportRules", FILES]] },
+  { files: modules, ask: [["resolveTarget", MODULES, modules.map((file) => file.path).filter((path) => !path.endsWith(".py"))], ["ownModuleRules", FILES]] },
   {
     files: written,
     ask: [

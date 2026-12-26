@@ -1,6 +1,6 @@
 //! What the language of an importing file says of its imports, and the packages that no import of the project is.
 
-use crate::language_of_ending;
+use crate::{language_of_ending, paths::ending};
 use link_api::{NotAnswered, Run};
 use lookup::LookupSet;
 use model::FileId;
@@ -8,6 +8,8 @@ use model::FileId;
 /// The prefixes of all plugins by how they match. One that ends with a separator (`java.`, `std::`, `net/`) is the
 /// beginning of a source as written; any other one is a package, which a source names alone or with `.` or `/` after it.
 struct ExternalPrefixes {
+    /// The length of the longest one: no longer beginning of a source, which can be a whole `data:` text, has to be looked up.
+    longest: usize,
     beginnings: LookupSet<String>,
     packages: LookupSet<String>,
 }
@@ -16,10 +18,11 @@ struct ExternalPrefixes {
 // port: src/extractors/shared/link-scoring.ts#isExternalPackage@186a35ab2793
 pub fn is_external_package(source: &str, run: &Run) -> bool {
     let prefixes = run.memo(|| {
-        let mut prefixes = ExternalPrefixes { beginnings: LookupSet::new(), packages: LookupSet::new() };
+        let mut prefixes = ExternalPrefixes { longest: 0, beginnings: LookupSet::new(), packages: LookupSet::new() };
         for prefix in &run.plugins().external_module_prefixes {
             let of_its_kind = if prefix.ends_with(['.', '/', '\\', ':']) { &mut prefixes.beginnings } else { &mut prefixes.packages };
             of_its_kind.insert(prefix.clone());
+            prefixes.longest = prefixes.longest.max(prefix.len());
         }
         prefixes
     });
@@ -27,16 +30,15 @@ pub fn is_external_package(source: &str, run: &Run) -> bool {
     prefixes.packages.contains(source)
         || separated
             .into_iter()
+            .take_while(|(at, _)| *at <= prefixes.longest)
             .any(|(at, by)| prefixes.beginnings.contains(&source[..=at]) || matches!(by, "." | "/") && prefixes.packages.contains(&source[..at]))
 }
 
-/// Whether the language of the importing file resolves its imports itself and they name paths: a dotted import is then
-/// the module at the path it spells, never a file named like its last part.
-// port: src/extractors/registry.ts#hasOwnImportRules@1dff702b05dc
+/// Whether the language of the importing file, by the file's ending, resolves its imports itself and they name paths: a
+/// dotted import is then the module at the path it spells, never a file named like its last part.
+// port: src/extractors/shared/link-scoring.ts#ownModuleRules@7c35450d5339
 pub fn has_own_import_rules(importing: FileId, run: &Run) -> bool {
-    let Some(language) = language_of_ending(run.path(importing), run.plugins()) else { return false };
-    let names_declarations = run.plugins().languages.get(&language).is_some_and(|facts| facts.imports_name_declarations);
-    run.hooks(language).resolve_import.exists() && !names_declarations
+    ending(run.path(importing)).is_some_and(|ending| run.plugins().own_import_rule_extensions.contains(&ending))
 }
 
 /// Whether an import names the standard library of the importing file's language.

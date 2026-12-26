@@ -55,7 +55,6 @@ fn plugin_facts(facts: &Value) -> PluginFacts {
         partial_prefix: facts["partialPrefix"].as_str().map(str::to_string),
         platform_suffixes: texts(&facts["platformSuffixes"]),
         imports_declared_packages: facts["importsDeclaredPackages"] == true,
-        imports_name_declarations: facts["importsNameDeclarations"] == true,
     };
     PluginFacts {
         language_of_extension: map(&facts["languageOfExtension"], |ending, id| (ending.to_string(), named(text(id)))),
@@ -64,6 +63,7 @@ fn plugin_facts(facts: &Value) -> PluginFacts {
         source_extension: pattern("sourceExtension"),
         external_module_prefixes: texts(&facts["externalModulePrefixes"]),
         match_extensions: texts(&facts["matchExtensions"]),
+        own_import_rule_extensions: texts(&facts["ownImportRuleExtensions"]).into_iter().collect(),
         compiled_extension: pattern("compiledExtension"),
         aliased_extension: pattern("aliasedExtension"),
         languages: map(&facts["languages"], |id, facts| (named(id), of_language(facts))),
@@ -99,7 +99,7 @@ impl Asking<'_, '_> {
             ("resolveTarget", [source, from]) => number(self.paths.resolve_target(text(source), self.file(from))?),
             ("isExternalPackage", [source]) => json!(link_shared::is_external_package(text(source), run)),
             ("isStandardImport", [from, source]) => json!(link_shared::is_standard_import(self.file(from), text(source), &has_file, run)?),
-            ("hasOwnImportRules", [from]) => json!(link_shared::has_own_import_rules(self.file(from), run)),
+            ("ownModuleRules", [from]) => json!(link_shared::has_own_import_rules(self.file(from), run)),
 
             ("resolveImport", [from, source, name]) => {
                 let resolve = hooks(from).resolve_import()?.unwrap();

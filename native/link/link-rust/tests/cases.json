@@ -1,5 +1,5 @@
 {
-"facts": {"languageOfExtension":{".rs":"rust"},"familyOfExtension":{"rs":"rust"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(rs)$","flags":"i"},"externalModulePrefixes":["re","log","serde","file"],"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"compiledExtension":{"source":"\\.(?:mjs|cjs|jsx|js)$","flags":""},"aliasedExtension":{"source":"\\.(?:[mc]?[jt]sx?|vue|svelte)$","flags":""},"languages":{"rust":{}}},
+"facts": {"languageOfExtension":{".rs":"rust"},"familyOfExtension":{"rs":"rust"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(rs)$","flags":"i"},"externalModulePrefixes":["re","log","serde","file"],"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[".rs"],"compiledExtension":{"source":"\\.(?:mjs|cjs|jsx|js)$","flags":""},"aliasedExtension":{"source":"\\.(?:[mc]?[jt]sx?|vue|svelte)$","flags":""},"languages":{"rust":{}}},
 "worlds": [
 {
 "files": [

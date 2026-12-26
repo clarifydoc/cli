@@ -73,7 +73,7 @@ pub fn relative_module_path(written: &str) -> Cow<'_, str> {
 }
 
 /// The ending of a path from its last dot on, in lower case. The dot need not be in the last name.
-fn ending(path: &str) -> Option<String> {
+pub(crate) fn ending(path: &str) -> Option<String> {
     path.rfind('.').map(|dot| path[dot..].to_lowercase())
 }
 

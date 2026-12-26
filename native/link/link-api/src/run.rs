@@ -213,6 +213,7 @@ mod tests {
             source_extension: pattern(),
             external_module_prefixes: Vec::new(),
             match_extensions: Vec::new(),
+            own_import_rule_extensions: LookupSet::new(),
             compiled_extension: pattern(),
             aliased_extension: pattern(),
             languages: LookupMap::new(),

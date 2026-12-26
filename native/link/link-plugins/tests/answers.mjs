@@ -109,7 +109,7 @@ function asked(ts, { analyses, packages, ask }) {
     resolveTarget: (source, from) => file(linkScoring.resolveTarget(source, from, map)),
     isExternalPackage: linkScoring.isExternalPackage,
     isStandardImport: (from, source) => registry.isStandardImport(from, source, (path) => known.has(path)),
-    hasOwnImportRules: registry.hasOwnImportRules,
+    ownModuleRules: (from) => ts.facts.sharedFacts.ownImportRuleExtensions.has(from.slice(from.lastIndexOf(".")).toLowerCase()),
 
     resolveImport: (from, source, name) => file(hook(from, "resolveImport")(from, source, name ?? undefined, context)),
     importedItemName: (from, source, name, target) => hook(from, "importedItemName")(from, source, name, target, context),
@@ -184,11 +184,12 @@ function factsFor({ facts, linkScoring }, worlds) {
     sourceExtension: { source: before + written.join("|") + after, flags },
     externalModulePrefixes: sharedFacts.externalModulePrefixes.filter((prefix) => [...texts].some((text) => text.startsWith(prefix))),
     matchExtensions: linkScoring.MATCH_EXTENSIONS,
+    ownImportRuleExtensions: [...sharedFacts.ownImportRuleExtensions].filter((ending) => endings.has(ending)),
     compiledExtension: pattern(COMPILED),
     aliasedExtension: pattern(ALIASED),
     languages: Object.fromEntries([...languages].sort().map((language) => {
-      const { partialPrefix, platformSuffixes, importsDeclaredPackages, importsNameDeclarations } = facts.factsFor(language);
-      return [language, { partialPrefix, platformSuffixes, importsDeclaredPackages, importsNameDeclarations }];
+      const { partialPrefix, platformSuffixes, importsDeclaredPackages } = facts.factsFor(language);
+      return [language, { partialPrefix, platformSuffixes, importsDeclaredPackages }];
     })),
   };
 }
