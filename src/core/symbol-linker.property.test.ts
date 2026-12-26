@@ -266,17 +266,31 @@ describe("symbol linker properties", () => {
     });
   });
 
+  const shuffle = <T>(items: readonly T[], seed: number): T[] => {
+    const shuffled = [...items];
+    for (let i = shuffled.length - 1, r = seed; i > 0; i--) {
+      r = (r * 1103515245 + 12345) % 2147483648;
+      const j = r % (i + 1);
+      [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+    }
+    return shuffled;
+  };
+
   it("the links do not depend on the order the files come in", () => {
     const sig = (links: SymbolLink[]) => links.map((l) => JSON.stringify(l)).sort();
     fc.assert(
       fc.property(projects, fc.nat(), ({ analyses, subProjects }, seed) => {
-        const shuffled = [...analyses];
-        for (let i = shuffled.length - 1, r = seed; i > 0; i--) {
-          r = (r * 1103515245 + 12345) % 2147483648;
-          const j = r % (i + 1);
-          [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
-        }
-        expect(sig(buildSymbolLinks(structuredClone(shuffled), subProjects))).toEqual(sig(buildSymbolLinks(structuredClone(analyses), subProjects)));
+        expect(sig(buildSymbolLinks(structuredClone(shuffle(analyses, seed)), subProjects))).toEqual(sig(buildSymbolLinks(structuredClone(analyses), subProjects)));
+      }),
+      RUNS,
+    );
+  });
+
+  it("nor on the order the per-file loop takes them in: the same links, in the same order", () => {
+    const run = (analyses: FileAnalysis[], subProjects: SubProject[], loopOrder?: number[]) => buildSymbolLinks(structuredClone(analyses), subProjects, undefined, undefined, undefined, undefined, loopOrder);
+    fc.assert(
+      fc.property(projects, fc.nat(), ({ analyses, subProjects }, seed) => {
+        expect(run(analyses, subProjects, shuffle(analyses.map((_, i) => i), seed))).toEqual(run(analyses, subProjects));
       }),
       RUNS,
     );

@@ -185,6 +185,15 @@ export interface LinkerAnswers {
   libraryTypes?: LibraryTypeNames;
 }
 
+/** Puts what the per-file loop added to each of `lists` in path order: `starts` holds, per turn of the loop, the length of each list when the file at `loopOrder[turn]` began. */
+function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly number[]>, loopOrder: readonly number[]): void {
+  const turns = loopOrder.map((position, turn) => ({ position, turn })).sort((a, b) => a.position - b.position);
+  lists.forEach((list, n) => {
+    const placed = turns.flatMap(({ turn }) => list.slice(starts[turn]![n]!, starts[turn + 1]?.[n] ?? list.length));
+    placed.forEach((item, i) => { list[i] = item; });
+  });
+}
+
 /**
  * Build a cross-file symbol link table that maps every resolvable call
  * to the function/method definition it targets.
@@ -314,6 +323,8 @@ export function buildSymbolLinks(
   answers?: LinkerAnswers,
   /** Whether an import names a third-party package a manifest of the repository declares (`declaredPackageImports`). */
   thirdPartyImport?: (source: string, language: Language) => boolean,
+  /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order (`inPathOrder`). */
+  loopOrder?: readonly number[],
 ): SymbolLink[] {
   // In path order, whatever order the caller holds them in: where two
   // candidates tie, which one an index met first must not depend on it.
@@ -461,7 +472,10 @@ export function buildSymbolLinks(
     return twins.length === 1 ? twins[0]!.filePath : null;
   };
 
-  for (const analysis of analyses) {
+  const perFile: unknown[][] = [links, ctx.extraLinks, ...(ctx.attributeWrites ? [ctx.attributeWrites] : [])];
+  const starts: Array<readonly number[]> | null = loopOrder ? [] : null;
+  for (const analysis of loopOrder ? loopOrder.map((i) => analyses[i]!) : analyses) {
+    starts?.push(perFile.map((list) => list.length));
     const sourceFile = analysis.filePath;
     // Spec/contract files (OpenAPI, WSDL, GraphQL, JSight) declare an API
     // surface but no executable code. Their routes join to the implementing
@@ -826,6 +840,8 @@ export function buildSymbolLinks(
       }
     }
   }
+
+  if (loopOrder) inPathOrder(perFile, starts!, loopOrder);
 
   links.push(...ctx.extraLinks);
   links.push(...reactiveTriggerLinks(analyses));
