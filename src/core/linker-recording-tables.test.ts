@@ -64,7 +64,7 @@ it("a class name a file declares twice has the keys of each of the two", async (
 }
 `,
   };
-  const recording = recordRun({ analyses: await analysesOf(files), testDirectories: [] });
+  const recording = recordRun({ analyses: await analysesOf(files), packageKeys: [], testDirectories: [] });
   const inner = (name: string): string[] => table(recording, `symbolIndex.${name}`).flatMap(([, map]) => (map as { $map: Entry[] }).$map.map(([key]) => key));
   expect(table(recording, "classAt").map(([key]) => key)).not.toContainEqual(expect.stringContaining("@L"));
   expect(table(recording, "classAt.twin").map(([key]) => key)).toEqual(["shop/Shop.cs\0Builder@L5", "shop/Shop.cs\0Builder@L9"]);

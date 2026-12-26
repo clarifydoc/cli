@@ -3,7 +3,7 @@ use link_api::{ForeignImport, ImportCx, ImportedFile};
 use model::{FileId, Language};
 
 /// Node's built-in modules, imported by their bare name (`assert`, `fs/promises`) or with `node:` before it: the list of
-/// `src/extractors/plugins/javascript/node-builtins.ts`.
+/// `src/extractors/plugins/javascript/node-builtins.ts`, sorted.
 const NODE_BUILTINS: &[&str] = &[
     "assert",
     "async_hooks",
@@ -53,8 +53,7 @@ const NODE_BUILTINS: &[&str] = &[
 /// Whether an import names a module of Node.
 // port: src/extractors/plugins/javascript/node-builtins.ts#isNodeBuiltinImport@5a4d73cf9fc5
 pub(crate) fn standard_import(_: FileId, source: &str, _: &dyn Fn(&str) -> bool) -> bool {
-    let first = source.split('/').next().unwrap_or("");
-    source.starts_with("node:") || NODE_BUILTINS.contains(&first)
+    source.starts_with("node:") || NODE_BUILTINS.binary_search(&source.split('/').next().unwrap_or("")).is_ok()
 }
 
 /// A module of Node is no file of the project: `import assert from "assert"` never means an `assert.js` that lies there.

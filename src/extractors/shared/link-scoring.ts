@@ -493,7 +493,7 @@ function resolveTargetUncached(importSource: string, importer: Importer, filePat
   // for a source root no config here maps: the one file whose path ends so is the module.
   const bare = /^[@~]\/(.+)$/.exec(importSource);
   if (bare) {
-    const hit = uniqueSuffixMatch(bare[1]!.replace(/\.(?:[mc]?[jt]sx?|vue|svelte)$/, ""), filePathMap);
+    const hit = uniqueSuffixMatch(bare[1]!.replace(ALIASED_EXTENSION, ""), filePathMap);
     return hit ?? null;
   }
 
@@ -749,6 +749,10 @@ function uniquePathEnding(name: string, filePathMap: Map<string, string>): strin
   });
 }
 
+/** The ending an import by an alias of the source root may state (`@/lib/helper.ts`). */
+export const ALIASED_EXTENSION = /\.(?:[mc]?[jt]sx?|vue|svelte)$/;
+/** The ending of a compiled module, which an import names in place of its source's (`./router.js` for `router.ts`). */
+export const COMPILED_EXTENSION = /\.(?:mjs|cjs|jsx|js)$/;
 /** The extensions an import may leave out, in the order they are tried; `extPriority` ranks the files of one name by it. */
 export const MATCH_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".js", ".jsx", ".vue", ".py", ".java", ".kt", ".cs", ".pas", ".go", ".rs", ".rb", ".php", ".swift", ".lua", ".scala", ".pl", ".pm", ".vb", ".bas"];
 
@@ -805,7 +809,7 @@ function tryMatch(candidate: string, filePathMap: Map<string, string>, importer:
   // bridges .js→.ts/.tsx, .mjs→.mts, .cjs→.cts in one step. Restricted to
   // script extensions — stripping `.json`/`.css` could alias a sibling source
   // file that is NOT the import's target.
-  const scriptExt = candidate.match(/\.(?:mjs|cjs|jsx|js)$/);
+  const scriptExt = candidate.match(COMPILED_EXTENSION);
   if (scriptExt) {
     const stripped = filePathMap.get(candidate.slice(0, -scriptExt[0].length));
     if (kin(stripped)) return stripped;

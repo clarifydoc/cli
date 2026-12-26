@@ -44,11 +44,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { allowList } from "./lib/allow-list.mjs";
-import { CLI_ROOT, posixFrom } from "./lib/files.mjs";
+import { CLI_ROOT, isMain, posixFrom } from "./lib/files.mjs";
 import { typescriptParser } from "./lib/parsers.mjs";
 
-const root = process.argv[2] ?? CLI_ROOT;
-const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "linker-plugin-reads-allow.json"));
 const START = "src/core/symbol-linker.ts";
 const REGISTRY = "src/extractors/registry.ts";
 const TABLE = "src/core/plugin-facts.ts";
@@ -75,7 +73,7 @@ function withTree(source, read) {
  * The source of a file without its `x!`, each `!` a space. The grammar takes `a && !x!.hook` for `(a && !x)!.hook`, so a
  * tree of the text as written has the condition around the wrong part.
  */
-function sourceOf(file) {
+function sourceOf(root, file) {
   const source = readFileSync(join(root, file), "utf8");
   const marks = withTree(source, (program) => program.descendantsOfType("non_null_expression").map((node) => node.endIndex - 1));
   let out = "";
@@ -88,7 +86,7 @@ function sourceOf(file) {
 }
 
 /** The imports of a file from files of the package: `{ file, names, types, line }`, the names it takes as values and as types; `*` is the whole module. */
-function importsOf(program, file) {
+function importsOf(root, program, file) {
   const out = [];
   const add = (node, source, names, types) => {
     const path = source?.text.slice(1, -1);
@@ -175,7 +173,7 @@ function isSideOfChoice(node) {
 }
 
 /** The places of a file that rules 3 to 5 and 7 report, `{ rule, name, line }`, and the members it reads off a plugin. */
-function hookReadsOf(program, imports) {
+function hookReadsOf(program, imports, { hooks, listed, holders }) {
   const out = new Map();
   const members = new Set();
   const followed = new Set();
@@ -216,12 +214,11 @@ function hookReadsOf(program, imports) {
     for (const use of block.descendantsOfType("identifier")) if (use.text === constant && use.startIndex >= declared.endIndex) follow(use, name);
   };
   const followCalls = (declared, name) => {
-    const called = declared.childForFieldName("name")?.text;
-    for (const call of calls) if (call.childForFieldName("function")?.text === called) follow(call, name);
+    for (const call of callsTo.get(declared.childForFieldName("name")?.text) ?? []) follow(call, name);
   };
 
-  const calls = program.descendantsOfType("call_expression");
-  for (const call of calls) if (call.childForFieldName("function")?.text === DOOR) follow(call);
+  const callsTo = Map.groupBy(program.descendantsOfType("call_expression"), (call) => call.childForFieldName("function")?.text);
+  for (const call of callsTo.get(DOOR) ?? []) follow(call);
   const types = imports.filter((i) => i.file === LISTS).flatMap((i) => i.types.filter((name) => name.endsWith("Hooks")));
   const isTyped = (node) => node?.descendantsOfType("type_identifier").some((name) => types.includes(name.text));
   for (const alias of program.descendantsOfType("type_alias_declaration")) if (isTyped(alias.childForFieldName("value"))) types.push(alias.childForFieldName("name").text);
@@ -244,16 +241,6 @@ function hookReadsOf(program, imports) {
   return { places: [...out.values()], members };
 }
 
-const { pluginTypes, hooks, listed, holders } = withTree(sourceOf(LISTS), (program) => ({
-  pluginTypes: new Set(importsOf(program, LISTS).filter((i) => i.file === PLUGIN_TYPES).flatMap((i) => i.types)),
-  ...listedHooks(program),
-}));
-if (pluginTypes.size === 0) throw new Error(`${LISTS} takes no type from ${PLUGIN_TYPES}`);
-if (hooks.size === 0) throw new Error(`${LISTS} lists no function of a plugin`);
-const problems = [];
-const seen = new Set([START]);
-const needed = new Set();
-const readOff = new Set();
 const FLAGS = "whether a language has it is a flag of its record: `factsFor(l)?.has`, `loadedFactsFor(l)?.hasLoaded`, `….calls.has`";
 const ADVICE = {
   presence: FLAGS,
@@ -261,31 +248,50 @@ const ADVICE = {
   identity: "compare the languages: a function is the same one only where the language is",
   list: `name it in the \`_HOOKS\` list of ${LISTS} it belongs to`,
 };
-const need = (rule, file, line, name, advice) => {
-  const key = `${file}:${["import", "type"].includes(rule) ? "" : `${rule} `}${name}`;
-  needed.add(key);
-  if (!allow.allows(key)) problems.push(`${file}:${line}  ${rule}  \`${name}\`\n    ${advice}; allow key: ${JSON.stringify(key)}`);
-};
-for (const file of seen) {
-  const { imports, hookReads } = withTree(sourceOf(file), (program) => {
-    const taken = importsOf(program, file);
-    return { imports: taken, hookReads: hookReadsOf(program, taken) };
-  });
-  for (const { rule, name, line } of hookReads.places) need(rule, file, line, name, ADVICE[rule]);
-  for (const name of hookReads.members) readOff.add(name);
-  for (const { file: target, names, types, line } of imports) {
-    if (names.length > 0 && isLinkerFile(target) && existsSync(join(root, target))) seen.add(target);
-    if (target === REGISTRY) for (const name of names) need("import", file, line, name, `data and the plugins themselves come from ${TABLE}`);
-    if (target === TABLE) for (const name of names) if (OTHER_DOORS.includes(name)) need("door", file, line, name, `a plugin comes from \`${DOOR}\` alone`);
-    if (target === PLUGIN_TYPES) for (const name of types) if (name === "*" || pluginTypes.has(name)) need("type", file, line, name, `a plugin is typed by its functions alone (\`ManifestHooks\`, \`PluginHooks\`, \`CallHooks\` of ${LISTS})`);
-  }
-}
-for (const [name, line] of listed) if (!readOff.has(name)) need("list", LISTS, line, name, "no file of the linker reads it: take it off the list");
-for (const [key] of allow.unused()) problems.push(`${key}  allow-list entry nothing needs any more: remove it`);
 
-if (problems.length) {
-  for (const p of problems) console.error(p);
-  console.error(`\nlinker plugin reads: ${problems.length} problem(s)`);
-  process.exit(1);
+/** What is wrong in the linker under `root`, each problem as it is reported, with how many files and named exceptions there are. */
+export function linkerPluginReads(root, allow) {
+  const { pluginTypes, ...lists } = withTree(sourceOf(root, LISTS), (program) => ({
+    pluginTypes: new Set(importsOf(root, program, LISTS).filter((i) => i.file === PLUGIN_TYPES).flatMap((i) => i.types)),
+    ...listedHooks(program),
+  }));
+  if (pluginTypes.size === 0) throw new Error(`${LISTS} takes no type from ${PLUGIN_TYPES}`);
+  if (lists.hooks.size === 0) throw new Error(`${LISTS} lists no function of a plugin`);
+  const problems = [];
+  const seen = new Set([START]);
+  const needed = new Set();
+  const readOff = new Set();
+  const need = (rule, file, line, name, advice) => {
+    const key = `${file}:${["import", "type"].includes(rule) ? "" : `${rule} `}${name}`;
+    needed.add(key);
+    if (!allow.allows(key)) problems.push(`${file}:${line}  ${rule}  \`${name}\`\n    ${advice}; allow key: ${JSON.stringify(key)}`);
+  };
+  for (const file of seen) {
+    const { imports, hookReads } = withTree(sourceOf(root, file), (program) => {
+      const taken = importsOf(root, program, file);
+      return { imports: taken, hookReads: hookReadsOf(program, taken, lists) };
+    });
+    for (const { rule, name, line } of hookReads.places) need(rule, file, line, name, ADVICE[rule]);
+    for (const name of hookReads.members) readOff.add(name);
+    for (const { file: target, names, types, line } of imports) {
+      if (names.length > 0 && isLinkerFile(target) && existsSync(join(root, target))) seen.add(target);
+      if (target === REGISTRY) for (const name of names) need("import", file, line, name, `data and the plugins themselves come from ${TABLE}`);
+      if (target === TABLE) for (const name of names) if (OTHER_DOORS.includes(name)) need("door", file, line, name, `a plugin comes from \`${DOOR}\` alone`);
+      if (target === PLUGIN_TYPES) for (const name of types) if (name === "*" || pluginTypes.has(name)) need("type", file, line, name, `a plugin is typed by its functions alone (\`ManifestHooks\`, \`PluginHooks\`, \`CallHooks\` of ${LISTS})`);
+    }
+  }
+  for (const [name, line] of lists.listed) if (!readOff.has(name)) need("list", LISTS, line, name, "no file of the linker reads it: take it off the list");
+  for (const [key] of allow.unused()) problems.push(`${key}  allow-list entry nothing needs any more: remove it`);
+  return { problems, files: seen.size, exceptions: needed.size };
 }
-console.log(`linker plugin reads: all through the table (${seen.size} files, ${needed.size} named exceptions)`);
+
+if (isMain(import.meta.url)) {
+  const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "linker-plugin-reads-allow.json"));
+  const { problems, files, exceptions } = linkerPluginReads(process.argv[2] ?? CLI_ROOT, allow);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(problem);
+    console.error(`\nlinker plugin reads: ${problems.length} problem(s)`);
+    process.exit(1);
+  }
+  console.log(`linker plugin reads: all through the table (${files} files, ${exceptions} named exceptions)`);
+}

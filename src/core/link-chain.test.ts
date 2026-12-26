@@ -50,7 +50,7 @@ describe("the steps after the linker", () => {
 
   it("join the links of earlier passes and of dispatch, and take out the routes nothing reaches with their links", () => {
     const own = structuredClone(analyses);
-    const result = linkChain({ analyses: own, testDirectories: [], pendingLinks: [PENDING, PENDING] });
+    const result = linkChain({ analyses: own, packageKeys: [], testDirectories: [], pendingLinks: [PENDING, PENDING] });
     const links = result.links.map(said);
     expect(links).toEqual(expect.arrayContaining([said(PENDING), HANDLED, "web/routes.js route:GET /clubs > web/club.js sell"]));
     expect(links.filter((link) => link === said(PENDING))).toHaveLength(1);
@@ -62,19 +62,19 @@ describe("the steps after the linker", () => {
 
   it("take the folders that hold test code from their input, whatever the process has declared", () => {
     const dispatched = (testDirectories: string[]): string[] =>
-      linkChain({ analyses: structuredClone(analyses), testDirectories, pendingLinks: [] }).links.filter((link) => link.strategy?.startsWith("dispatch:")).map(said);
+      linkChain({ analyses: structuredClone(analyses), packageKeys: [], testDirectories, pendingLinks: [] }).links.filter((link) => link.strategy?.startsWith("dispatch:")).map(said);
     expect(dispatched(["handlers"])).toEqual([]);
     withProjectTestDirectories(["handlers"], () => {
       expect(dispatched([])).toEqual([HANDLED]);
       expect(getProjectTestDirectories()).toEqual(["handlers"]);
     });
     // Recorded where the process has declared them too, as in an analysis, and run again where it has not.
-    const recording = readRecording(withProjectTestDirectories(["handlers"], () => recordRun({ analyses, testDirectories: ["handlers"] })));
+    const recording = readRecording(withProjectTestDirectories(["handlers"], () => recordRun({ analyses, packageKeys: [], testDirectories: ["handlers"] })));
     expect([replayOutput(recording), replaySteps(recording)]).toEqual([[], []]);
   });
 
   it("are recorded one by one, and each can be run again on what the one before left", () => {
-    const folder = recordRun({ analyses, testDirectories: [] }, [PENDING]);
+    const folder = recordRun({ analyses, packageKeys: [], testDirectories: [] }, [PENDING]);
     const list = (name: string): string[] => readList<SymbolLink>(folder, name).map(said);
     const [linked, merged, live, last] = [list("links-13-rows"), list("links-14-merged"), list("links-15-live"), list("links-16-dispatch")];
     expect(linked).toContain(OLD_ROUTE);
@@ -116,7 +116,7 @@ end;
 end.
 `,
     });
-    const folder = recordRun({ analyses: twice, testDirectories: [] }, [PENDING, { ...PENDING, sourceLine: 3 }]);
+    const folder = recordRun({ analyses: twice, packageKeys: [], testDirectories: [] }, [PENDING, { ...PENDING, sourceLine: 3 }]);
     const washed = "garage/GarageForm.dfm <component> > garage/GarageForm.pas TGarageForm.WashClick";
     const places = (name: string): Array<[string, number, number[]]> => readList<SymbolLink>(folder, name).map((link) => [said(link), link.sourceLine, (link.alsoAt ?? []).map((at) => at.line)]);
     expect(places("pending-links")).toEqual([[said(PENDING), 1, []], [said(PENDING), 3, []]]);
@@ -131,7 +131,7 @@ end.
     ["links-14-merged", "15-live"],
     ["links-15-live", "16-dispatch"],
   ])("a list of links changed in the recording (%s) shows in the step after it (%s)", (name, next) => {
-    const folder = recordRun({ analyses, testDirectories: [] }, [PENDING]);
+    const folder = recordRun({ analyses, packageKeys: [], testDirectories: [] }, [PENDING]);
     const [first, ...rest] = readList<SymbolLink>(folder, name);
     writeFileSync(join(folder, `${name}.ndjson`), [{ ...first!, targetSymbol: "buy" }, ...rest].map((link) => `${JSON.stringify(link)}\n`).join(""));
     const steps = replaySteps(readRecording(folder)).map((text) => text.split(",")[0]);

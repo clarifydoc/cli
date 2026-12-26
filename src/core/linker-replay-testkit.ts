@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
 import { canonicalText } from "./canonical-json.js";
@@ -35,23 +35,36 @@ export const readJson = <T>(folder: string, name: string): T => parsed(readFileS
 
 /** The lines of an `.ndjson` part, one at a time: a part can be longer than one string can. */
 export function* linesOf(folder: string, name: string): Generator<string> {
-  const bytes = readFileSync(join(folder, `${name}.ndjson`));
-  for (let from = 0; from < bytes.length; ) {
-    const to = bytes.indexOf(10, from);
-    yield bytes.toString("utf8", from, to);
-    from = to + 1;
+  const file = openSync(join(folder, `${name}.ndjson`), "r");
+  try {
+    // The start of a line that is not read to its end yet, in pieces: a piece ends inside a character at times.
+    let held: Buffer[] = [];
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(1 << 20);
+      const bytes = chunk.subarray(0, readSync(file, chunk));
+      if (bytes.length === 0) break;
+      let from = 0;
+      for (let to = bytes.indexOf(10); to >= 0; to = bytes.indexOf(10, from)) {
+        const rest = bytes.subarray(from, to);
+        yield (held.length > 0 ? Buffer.concat([...held, rest]) : rest).toString("utf8");
+        held = [];
+        from = to + 1;
+      }
+      if (from < bytes.length) held.push(bytes.subarray(from));
+    }
+  } finally {
+    closeSync(file);
   }
 }
 
 /** Each line of an `.ndjson` part as what it says. */
 export const readList = <T>(folder: string, name: string): T[] => Array.from(linesOf(folder, name), (line) => parsed<T>(line));
 
-export function readRecording(folder: string): Recording {
+/** What went into a recorded run. */
+export function readInput(folder: string): Pick<Recording, "meta" | "input"> {
   const meta = readJson<RecordingMeta>(folder, "meta");
   const packages = readJson<LinkerInput["packages"] | null>(folder, "packages");
-  const packageKeys = readJson<LinkerInput["packageKeys"] | null>(folder, "package-keys");
   return {
-    folder,
     meta,
     input: {
       analyses: readList<FileAnalysis>(folder, "analyses"),
@@ -59,10 +72,17 @@ export function readRecording(folder: string): Recording {
       testDirectories: meta.testDirectories,
       wants: meta.wants,
       ...(packages ? { packages } : {}),
-      ...(packageKeys ? { packageKeys } : {}),
+      packageKeys: readJson(folder, "package-keys"),
       ...(meta.loopOrder ? { loopOrder: meta.loopOrder } : {}),
       pendingLinks: readList(folder, "pending-links"),
     },
+  };
+}
+
+export function readRecording(folder: string): Recording {
+  return {
+    folder,
+    ...readInput(folder),
     output: { links: readList(folder, "links-13-rows"), ...readJson<Omit<LinkerOutput, "links">>(folder, "output") },
     links: readList(folder, "links-16-dispatch"),
   };

@@ -71,7 +71,7 @@ import { byOrdinal, byOrdinalKey } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { lambdaTargets } from "./lambda-targets.js";
-import { argFit, BRACED_LIST, declaredOfCast, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesDiffer, functionAritiesMatch, isTemporaryKind, isTypeArgumentKind, isValueKey, isValueKind, NUMERIC_KIND, passingOf, pointerParts, possibleOverloads, rankingOf, type Passing, type Ranking, type TypeHierarchy, type ValueForm } from "./overload-args.js";
+import { argFit, BRACED_LIST, declaredOfCast, isDeferredKind, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY, bestOverload, functionAritiesMatch, isTemporaryKind, isTypeArgumentKind, isValueKey, isValueKind, NUMERIC_KIND, passingOf, pointerParts, possibleOverloads, rankingOf, type Passing, type Ranking, type TypeHierarchy, type ValueForm } from "./overload-args.js";
 import { aliasedThrough, bindingRank, bindsBetter, settleValue, type BoundValue } from "./value-binding.js";
 import { foldInto, markOverloadLink, markTwinCaller, normalizedCallName, sameOverload, symbolLinkKey } from "./symbol-dedup.js";
 import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
@@ -83,7 +83,7 @@ import { outsidePackageImports, packageKeysIn, type PackageKeys } from "./outsid
 import type { LinkerAnswers, LinkerInput, LinkerOutput, LinkerRun, LinkerWatch } from "./linker-boundary.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
-import { hasMarker, markersOf } from "./markers.js";
+import { hasMarker } from "./markers.js";
 import { callableNesting, freeFunctionsByName, innermost, nearerScope, spanHolds, type ScopeNode } from "./callable-nesting.js";
 import { handlerInFile, methodAtRoute } from "./route-handler-scope.js";
 import { hasScopedImports, importBinding, importsAtLine, isWildcardImport, listsOriginal, scopedBinders } from "./import-scope.js";
@@ -309,7 +309,7 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
  * `typePaths`.
  */
 function linkFiles(
-  { analyses: input, subProjects = [], wants = {}, packages, packageKeys = [], loopOrder }: LinkerInput,
+  { analyses: input, subProjects = [], wants = {}, packages, packageKeys, loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
   watch?: LinkerWatch,
 ): LinkerOutput {
@@ -1846,13 +1846,13 @@ function uncallableProperties(analyses: readonly FileAnalysis[]): (analysis: Fil
   const byLanguage = new Map<string, ((member: FunctionInfo) => boolean) | undefined>();
   return ({ language }) => {
     if (byLanguage.has(language)) return byLanguage.get(language);
-    const isFunctionType = hooksFor(language)?.calls?.isFunctionType;
+    const callFacts = loadedFactsFor(language)?.calls;
     let callable: Set<string> | undefined;
     const holdsFunction = (type: string): boolean => {
-      callable ??= callableTypeNames(analyses.filter((a) => a.language === language), loadedFactsFor(language)?.calls?.resultApplication?.members ?? []);
-      return isFunctionType!(type) || (type.match(/[\p{L}\p{N}_$]+/gu) ?? []).some((name) => callable!.has(name));
+      callable ??= callableTypeNames(analyses.filter((a) => a.language === language), callFacts?.resultApplication?.members ?? []);
+      return hooksFor(language)!.calls!.isFunctionType!(type) || (type.match(/[\p{L}\p{N}_$]+/gu) ?? []).some((name) => callable!.has(name));
     };
-    const ask = loadedFactsFor(language)?.calls?.has.isFunctionType
+    const ask = callFacts?.has.isFunctionType
       ? (member: FunctionInfo): boolean => member.property === true && !member.heldClosure && !!member.returnType && !holdsFunction(member.returnType)
       : undefined;
     byLanguage.set(language, ask);
@@ -3109,7 +3109,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     if (!callFacts?.has.refusesArgument || !site.call.argKinds?.some(isTypeArgumentKind)) return false;
     const calls = callsOf(o.file)!;
     const named = labelsOf(site, group, link);
-    const params = named.bound && named.positional !== undefined ? filledParams(o, named, callFacts.has.isFunctionType ? calls.isFunctionType : undefined) : null;
+    const params = named.bound && named.positional !== undefined ? filledParams(o, named, calls.isFunctionType) : null;
     if (!params) return false;
     const aliases = projectAliases();
     // A type nested in what holds the call is written by its short name there, whatever an alias of another type is called.
@@ -3260,15 +3260,15 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /** What a call's arguments are, and whether each is a primitive or a box (`calls.valueForm`; none where the calling language does not tell). */
   type ArgumentKinds = { kinds: readonly string[]; forms?: ReadonlyArray<ValueForm | undefined> };
   /** What `argumentsOf` read last: one choice asks for the same call's several times, its filters and then its ranking. */
-  let lastArguments: { site: Site; link: SymbolLink; language: Language | undefined; ranked: Ranking | undefined; read: ArgumentKinds } | undefined;
+  let lastArguments: { site: Site; link: SymbolLink; typeKey: Overload["typeKey"]; ranked: Ranking | undefined; read: ArgumentKinds } | undefined;
   /**
    * What a call's arguments are to `o`, an overload with a type key: a variable, chain or construction typed as the overload
    * pass types them, each declared type folded to the key the language of `o` gives it.
    */
   const argumentsOf = (site: Site, link: SymbolLink, o: Overload): ArgumentKinds => {
-    if (lastArguments?.site === site && lastArguments.link === link && lastArguments.ranked === o.ranked && lastArguments.language === callsLanguage(o.file)) return lastArguments.read;
+    if (lastArguments?.site === site && lastArguments.link === link && lastArguments.ranked === o.ranked && lastArguments.typeKey === o.typeKey) return lastArguments.read;
     const read = readArguments(site, link, o.typeKey!, o.ranked);
-    lastArguments = { site, link, language: callsLanguage(o.file), ranked: o.ranked, read };
+    lastArguments = { site, link, typeKey: o.typeKey, ranked: o.ranked, read };
     return read;
   };
   const kindsOf = (site: Site, link: SymbolLink, o: Overload): readonly string[] => argumentsOf(site, link, o).kinds;
@@ -3794,7 +3794,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
     }
     // Where labels bind, the arguments line up with the parameters they fill, `book(with: url) { }` with
     // `book(with url: URL?, seats: Int = 1, done:)`'s `url` and `done`.
-    const passed = (o: Overload): ParamInfo[] => (binds ? filledParams(o, named, callFactsOf(o.file)?.has.isFunctionType ? callsOf(o.file)!.isFunctionType : undefined) : null) ?? o.params;
+    const passed = (o: Overload): ParamInfo[] => (binds ? filledParams(o, named, callsOf(o.file)?.isFunctionType) : null) ?? o.params;
     // A variadic parameter the last arguments fill is a tail, compared as one; any other is as many parameters as it takes.
     const compared = (o: Overload): { params: ParamInfo[]; variadic: boolean } => {
       const params = passed(o);
@@ -10504,13 +10504,14 @@ function buildMemberTypes(
   // Where an import's path is confined to the importer's own unit (`importConfinement`), a declaration outside it is no answer.
   let resolveCtx: ImportResolveContext | undefined;
   const inConfinement = (source: string, consumerFile: string, file: string, name: string): boolean => {
-    const plugin = hooksFor(languageOfFile.get(consumerFile) as Language);
-    if (!factsFor(languageOfFile.get(consumerFile) as Language)?.has.importConfinement) return true;
+    const language = languageOfFile.get(consumerFile) as Language;
+    if (!factsFor(language)?.has.importConfinement) return true;
+    const plugin = hooksFor(language)!;
     resolveCtx ??= buildImportResolveContext(analyses, new Set(languageOfFile.keys()));
-    const dir = plugin!.importConfinement!(consumerFile, source, resolveCtx);
+    const dir = plugin.importConfinement!(consumerFile, source, resolveCtx);
     if (dir === null || dir === "" || file.startsWith(`${dir}/`)) return true;
     // A module of the unit that re-exports the name from elsewhere (`pub use other::{Garage, …};`) is the language's own answer.
-    return plugin!.resolveImport?.(consumerFile, source, name, resolveCtx) === file;
+    return plugin.resolveImport?.(consumerFile, source, name, resolveCtx) === file;
   };
   // A type the consumer's own import names through a confined path lives inside it, never in a namesake outside.
   const confinedAway = (typeName: string, consumerFile: string, file: string): boolean =>
@@ -13171,15 +13172,16 @@ function includedDeclaration(ctx: LinkContext, part: ClassInfo, partFile: string
  * this one question led to, so a file two imports name is read once and a circle ends.
  */
 function importedDeclaration(ctx: LinkContext, file: string, name: string, reached = new Map<string, PartDeclaration | null>()): PartDeclaration | null {
-  const manifest = hooksFor(ctx.languageOf.get(file) as Language);
+  const language = ctx.languageOf.get(file) as Language;
   const imports = ctx.analysisAt.get(file)?.imports;
-  if (!factsFor(ctx.languageOf.get(file) as Language)?.has.resolveImport || !imports) return null;
+  if (!factsFor(language)?.has.resolveImport || !imports) return null;
+  const manifest = hooksFor(language)!;
   const at = `${file}\0${name}`;
   const known = reached.get(at);
   if (known !== undefined) return known;
   reached.set(at, null);
   const follow = (imp: ImportInfo, exported: string): PartDeclaration | null => {
-    const target = manifest!.resolveImport!(file, imp.source, exported, importResolveContext(ctx));
+    const target = manifest.resolveImport!(file, imp.source, exported, importResolveContext(ctx));
     if (!target || target === file || ctx.filePathMap.get(target) !== target) return null;
     const there = declarationIn(ctx, target, exported);
     return there ? { ...there, stated: true } : importedDeclaration(ctx, target, exported, reached);

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { symlinkSync } from "node:fs";
+import { symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -58,11 +58,13 @@ describe("check-rust-source", () => {
       "club/Cargo.toml": crate("club"),
       "league/Cargo.toml": crate("league", 'club = { path = "../club" }'),
       "league/src/lib.rs": 'pub const ALL: [&str; 2] = ["kotlin", "java"];\n',
-      "allow.json": JSON.stringify({ "native/league/src/lib.rs:language": "the list", "native/league/Cargo.toml:dependency": "the list" }),
+      "allow.json": JSON.stringify({ "native/league/src/lib.rs:language": "the list", "native/league/Cargo.toml:language": "the list" }),
     });
     const run = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
+    writeFileSync(join(dir, "league/Cargo.toml"), crate("league", 'club = { path = "../club" }\ntree-sitter-vue = "1"'));
+    expect(spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" }).stderr).toContain("dependency  tree-sitter-vue");
   }, 60_000);
 
   describe("core names no language", () => {
@@ -126,16 +128,17 @@ describe("check-rust-source", () => {
     it("lets no core crate depend on a language's crate or a grammar", async () => {
       expect(
         await problems({ "league/Cargo.toml": crate("league", 'club = { path = "../club" }\ntree-sitter = "1"\ntree-sitter-language = "1"\ngrammar = { package = "tree-sitter-kotlin", version = "1" }') }),
-      ).toEqual(["native/league/Cargo.toml:1 dependency club", "native/league/Cargo.toml:1 dependency tree-sitter-kotlin"]);
-      expect(await problems({ "league/Cargo.toml": `${crate("league")}\n[target.'cfg(unix)'.dev-dependencies.club]\npath = "../club"\n` })).toEqual(["native/league/Cargo.toml:1 dependency club"]);
+      ).toEqual(["native/league/Cargo.toml:1 language club", "native/league/Cargo.toml:1 dependency tree-sitter-kotlin"]);
+      expect(await problems({ "league/Cargo.toml": `${crate("league")}\n[target.'cfg(unix)'.dev-dependencies.club]\npath = "../club"\n` })).toEqual(["native/league/Cargo.toml:1 language club"]);
       // The workspace says what a name stands for, and a grammar need not be called after one of the languages.
       const shared = `${WORKSPACE}\n[workspace.dependencies]\nreader = { package = "club", path = "club" }\ngrammar = { package = "tree-sitter-vue", version = "1" }\nkeeper = { package = "regress", version = "1" }\n`;
       expect(await problems({ "Cargo.toml": shared, "league/Cargo.toml": crate("league", "reader = { workspace = true }\ngrammar.workspace = true\nkeeper.workspace = true") })).toEqual([
-        "native/league/Cargo.toml:1 dependency club",
-        "native/league/Cargo.toml:1 dependency tree-sitter-vue",
         "native/league/Cargo.toml:1 dependency regress",
+        "native/league/Cargo.toml:1 language club",
+        "native/league/Cargo.toml:1 dependency tree-sitter-vue",
       ]);
       expect(await problems({ "Cargo.toml": shared, "js-regex/Cargo.toml": crate("js_regex", "keeper = { workspace = true }") })).toEqual([]);
+      expect(await problems({ "Cargo.toml": shared, "club/Cargo.toml": crate("club", "keeper = { workspace = true }") })).toEqual(["native/club/Cargo.toml:1 dependency regress"]);
     });
 
     it("lets no language's crate depend on another language's", async () => {
@@ -156,7 +159,7 @@ describe("check-rust-source", () => {
         "referee/old.Cargo.toml": crate("referee", 'club = { path = "../club" }'),
       });
       symlinkSync("manifest.toml", join(dir, "league", "Cargo.toml"));
-      expect((await rustSourceProblems(dir, REGISTRY)).map((p) => `${p.path} ${p.rule} ${p.name}`)).toEqual(["native/league/Cargo.toml dependency club"]);
+      expect((await rustSourceProblems(dir, REGISTRY)).map((p) => `${p.path} ${p.rule} ${p.name}`)).toEqual(["native/league/Cargo.toml language club"]);
     });
 
     it("says which entry of the table names nothing", async () => {

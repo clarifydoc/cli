@@ -1,17 +1,23 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { tempTree } from "./files-testkit.js";
 
-const script = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "check-linker-plugin-reads.mjs");
+const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts");
+const script = join(scripts, "check-linker-plugin-reads.mjs");
+interface Reads {
+  problems: string[];
+}
+const { linkerPluginReads } = (await import(/* @vite-ignore */ pathToFileURL(script).href)) as { linkerPluginReads: (root: string, allow: object) => Reads };
+const { allowList } = (await import(/* @vite-ignore */ pathToFileURL(join(scripts, "lib", "allow-list.mjs")).href)) as { allowList: (path: string) => object };
 const LINKER = "src/core/symbol-linker.ts";
 
 /**
- * Runs the check over a tree holding a linker of `source` and what else `files` names; its exit status and report. The
+ * Runs the check over a tree holding a linker of `source` and what else `files` names; its report, empty where nothing is wrong. The
  * linker reads each function the tree's lists name in a file of its own, so that no list names one nothing reads.
  */
-function check(source: string, { allow = {}, files = {} }: { allow?: Record<string, string>; files?: Record<string, string> } = {}): { status: number | null; report: string } {
+function check(source: string, { allow = {}, files = {} }: { allow?: Record<string, string>; files?: Record<string, string> } = {}): { report: string; count: number } {
   const root = tempTree("linker-plugin-reads-", {
     [LINKER]: `${source}\nimport "./calls.js";`,
     "src/core/calls.ts": 'import { hooksFor } from "./plugin-facts.js";\nhooksFor(l)!.resolveImport!(a);\nhooksFor(l)?.childModules?.(a);\nhooksFor(l)?.calls?.overloadTypeKey?.(a);',
@@ -21,8 +27,8 @@ function check(source: string, { allow = {}, files = {} }: { allow?: Record<stri
     ...files,
     "allow.json": JSON.stringify(allow),
   });
-  const run = spawnSync("node", [script, root, join(root, "allow.json")], { encoding: "utf8" });
-  return { status: run.status, report: run.stderr };
+  const { problems } = linkerPluginReads(root, allowList(join(root, "allow.json")));
+  return { report: problems.join("\n"), count: problems.length };
 }
 
 describe("check-linker-plugin-reads", () => {
@@ -38,11 +44,10 @@ describe("check-linker-plugin-reads", () => {
       'const registry = await import("../extractors/registry.js");',
     ]) {
       const run = check(source);
-      expect(run.status, source).toBe(1);
       expect(run.report, source).toContain(`${LINKER}:1  import`);
     }
-    expect(check('import type { FragmentClaim } from "../extractors/registry.js";\nimport { type FragmentClaim as Claim } from "../extractors/registry.js";').status).toBe(0);
-    expect(check('import { CLUB_LANGUAGES } from "../extractors/registry.js";', { allow: { [`${LINKER}:CLUB_LANGUAGES`]: "asked after the linker" } }).status).toBe(0);
+    expect(check('import type { FragmentClaim } from "../extractors/registry.js";\nimport { type FragmentClaim as Claim } from "../extractors/registry.js";').count).toBe(0);
+    expect(check('import { CLUB_LANGUAGES } from "../extractors/registry.js";', { allow: { [`${LINKER}:CLUB_LANGUAGES`]: "asked after the linker" } }).count).toBe(0);
   }, 60_000);
 
   it("follows what the linker imports inside core, and stops at the table", () => {
@@ -53,9 +58,8 @@ describe("check-linker-plugin-reads", () => {
       "src/core/kits.ts": 'import { CLUB_LANGUAGES } from "../extractors/registry.js";',
     };
     const run = check('import { clubs } from "./clubs.js";\nimport { factsFor } from "./plugin-facts.js";\nimport type { Kit } from "./kits.js";', { files });
-    expect(run.status).toBe(1);
     expect(run.report).toContain("src/core/bays.ts:1  import");
-    expect(run.report).toContain("1 problem(s)");
+    expect(run.count).toBe(1);
   });
 
   it("fails on the type of a whole plugin, which the types of the table's own lookups are not", () => {
@@ -65,7 +69,6 @@ describe("check-linker-plugin-reads", () => {
       'import type * as plugins from "../types/language-plugin.js";',
     ]) {
       const run = check(source);
-      expect(run.status, source).toBe(1);
       expect(run.report, source).toContain(`${LINKER}:1  type`);
     }
     expect(check('import type { PackageRoot } from "../types/language-plugin.js";\nimport type { ManifestHooks } from "../types/plugin-facts.js";').report).toBe("");
@@ -95,9 +98,8 @@ describe("check-linker-plugin-reads", () => {
       "const passes = (hooks) => !!hooks.resolveImport;",
     ]) {
       const run = check(DOOR + source);
-      expect(run.status, source).toBe(1);
       expect(run.report, source).toContain("  presence  ");
-      expect(run.report, source).toContain("1 problem(s)");
+      expect(run.count, source).toBe(1);
     }
     const asked = check(`${DOOR}const has = "resolveImport" in hooksFor(l)!;`);
     expect(asked.report).toContain(`${LINKER}:2  in  \`resolveImport\``);
@@ -113,7 +115,6 @@ describe("check-linker-plugin-reads", () => {
     const calls = `${DOOR}const callsOf = (file) => hooksFor(at.get(file))?.calls;\n`;
     for (const source of ["const same = callsOf(a) === callsOf(b);", "const calls = callsOf(a);\nconst known = typed.get(calls);", "typed.set(callsOf(a)!.overloadTypeKey!, 1);", "if (seen.has(callsOf(a))) kickOff();"]) {
       const run = check(calls + source);
-      expect(run.status, source).toBe(1);
       expect(run.report, source).toContain("  identity  `");
     }
     const run = check(`${calls}const known = typed.get(at.get(a).language) ?? kits.get(callsOf(a)!.overloadTypeKey!("club"));\nkickOff(callsOf(a)!);`);
@@ -123,9 +124,8 @@ describe("check-linker-plugin-reads", () => {
   it("fails on a function no list names, and on a listed one no file of the linker reads", () => {
     for (const source of ["hooksFor(l)!.kickOffAt!(club);", "const calls = hooksFor(l)?.calls;\ncalls?.kickOffAt?.(club);", "const { kickOffAt: at } = hooksFor(l)!;\nat!(club);"]) {
       const run = check(DOOR + source);
-      expect(run.status, source).toBe(1);
       expect(run.report, source).toContain("  list  `kickOffAt`");
-      expect(run.report, source).toContain("1 problem(s)");
+      expect(run.count, source).toBe(1);
     }
     const lists = 'import type { LanguagePluginManifest } from "./language-plugin.js";\nexport const MANIFEST_HOOKS = ["resolveImport", "childModules", "kickOffAt"] as const;\nexport const CALL_HOOKS = ["overloadTypeKey"] as const;\nexport const NESTED_HOOKS = {\n  structuralMatch: ["typeKey"],\n};';
     // The flag of a function is no read of it, and a name inside a member counts off a plugin only.
@@ -133,7 +133,7 @@ describe("check-linker-plugin-reads", () => {
     const run = check(source, { files: { "src/types/plugin-facts.ts": lists } });
     expect(run.report).toContain("src/types/plugin-facts.ts:2  list  `kickOffAt`");
     expect(run.report).toContain("src/types/plugin-facts.ts:5  list  `typeKey`");
-    expect(run.report).toContain("2 problem(s)");
+    expect(run.count).toBe(2);
     const read = check(`${source}hooksFor(l)!.structuralMatch!.typeKey(a);`, { files: { "src/types/plugin-facts.ts": lists }, allow: { "src/types/plugin-facts.ts:list kickOffAt": "called by the registry" } });
     expect(read.report).toBe("");
   }, 60_000);
@@ -158,10 +158,8 @@ describe("check-linker-plugin-reads", () => {
 
   it("fails on an allow-list entry nothing needs any more, and on one without a reason", () => {
     const run = check("export const clubs = 1;", { allow: { [`${LINKER}:manifestFor`]: "functions" } });
-    expect(run.status).toBe(1);
     expect(run.report).toContain("nothing needs");
     const bare = check('import { manifestFor } from "../extractors/registry.js";', { allow: { [`${LINKER}:manifestFor`]: "" } });
-    expect(bare.status).toBe(1);
     expect(bare.report).toContain(`${LINKER}:1  import`);
   });
 });

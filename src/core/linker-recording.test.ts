@@ -96,6 +96,6 @@ it("a scan writes its run of the linker down", async () => {
 it("nothing is written with recording off", () => {
   vi.stubEnv(RECORDING, undefined);
   const watches: unknown[] = [];
-  recorded({ analyses: [], testDirectories: [], pendingLinks: [] }, (watch) => watches.push(watch));
+  recorded({ analyses: [], packageKeys: [], testDirectories: [], pendingLinks: [] }, (watch) => watches.push(watch));
   expect(watches).toEqual([undefined]);
 });

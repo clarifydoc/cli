@@ -106,7 +106,7 @@ describe("what the project declares", () => {
       const toInterface = ["League/MatchService.cs MatchService.Play _notifier.Send -> League/INotifier.cs INotifier.Send"];
       const toMail = ["League/MatchService.cs MatchService.Play _notifier.Send -> League/MailNotifier.cs MailNotifier.Send"];
       const ofMatch = (links: SymbolLink[]): string[] => drawn(links).filter((l) => l.startsWith("League/MatchService.cs"));
-      const sent = (testDirectories: string[]): string[] => ofMatch(linkProject({ analyses, testDirectories }).links);
+      const sent = (testDirectories: string[]): string[] => ofMatch(linkProject({ analyses, packageKeys: [], testDirectories }).links);
       // The folders the input names, whatever is declared, and what is declared stays so.
       setProjectTestDirectories([]);
       expect(sent(["pitchside"])).toEqual(toMail);

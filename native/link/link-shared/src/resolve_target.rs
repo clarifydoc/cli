@@ -121,7 +121,7 @@ impl FilePathMap<'_, '_> {
         (number, *scope, sources[number].key.ends_with(stem.as_str()))
     }
 
-    // port: src/extractors/shared/link-scoring.ts#resolveTargetUncached@1bc98025d1aa
+    // port: src/extractors/shared/link-scoring.ts#resolveTargetUncached@8b75ba4e5ab2
     fn resolve_anew(&self, source: &str, importer: &mut Importer) -> Result<Option<FileId>, NotAnswered> {
         // A path from the importing file.
         if source.starts_with('.') {
@@ -362,7 +362,7 @@ impl FilePathMap<'_, '_> {
     /// The file of a path as an import may write it: with its ending, with the one of the compiled script, without any, as
     /// a folder with an entry file; a path of one name is also looked up among the names of all files. An ending that the
     /// path leaves open is one of the importer's own family.
-    // port: src/extractors/shared/link-scoring.ts#tryMatch@1b83e951f25e
+    // port: src/extractors/shared/link-scoring.ts#tryMatch@f685d32c54d2
     fn try_match(&self, candidate: &str, importer: &Importer) -> Option<FileId> {
         let own = importer.family;
         let answering = |name: &str| {

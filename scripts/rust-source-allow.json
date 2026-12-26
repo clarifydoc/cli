@@ -1,6 +1,6 @@
 {
   "native/js-regex/src/kept.rs:global:PATTERNS": "compiled patterns by their text: a pattern compiles to the same thing in every run, and only the time differs",
-  "native/link/link-plugins/Cargo.toml:dependency": "the list of the languages: it depends on the crate of each",
+  "native/link/link-plugins/Cargo.toml:language": "the list of the languages: it depends on the crate of each",
   "native/link/link-plugins/src/lib.rs:language": "the list of the languages, in the order of the registry",
   "native/link/link-plugins/src/not_ported.rs:language": "what the languages without a crate have in TypeScript",
   "native/model-output/src/generated/enums.rs:language": "generated from the output types, which list the languages",

@@ -10,10 +10,11 @@
  * A question:  [function, ...lists]: it is asked for every combination of one item per list, `FILES` being all files.
  *              The answers come in that order; a file is its number in the world.
  */
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { posix } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "../../../../scripts/lib/files.mjs";
+import { takesTypeScript } from "../../../../scripts/lib/takes-typescript.mjs";
 
 const LINK = new URL("../../", import.meta.url);
 const PLUGINS = fileURLToPath(new URL("plugins.json", import.meta.url));
@@ -21,33 +22,20 @@ const PLUGINS = fileURLToPath(new URL("plugins.json", import.meta.url));
 /** In a question: every file of the world. */
 export const FILES = "every file";
 
-/** The two endings that `link-scoring.ts` finds with a pattern of its own (`tryMatch`, `resolveTargetUncached`). */
-const COMPILED = /\.(?:mjs|cjs|jsx|js)$/;
-const ALIASED = /\.(?:[mc]?[jt]sx?|vue|svelte)$/;
-
-const within = (group, names) => [group, ...names.map((name) => `${group}.${name}`)];
-/** The hooks of `link-api`, by their names in the plugins. */
-const HOOKS = [
-  ...["resolveImport", "resolveImportByFiles", "standardImport", "importedFile", "foreignImportTarget", "childModules", "importBindingNames"],
-  ...["importedItemName", "importConfinement", "packageDirectory", "autoloadedFiles", "seesRestrictedMember", "directoryMemberName"],
-  ...["typeNamedByReceiver", "beanPropertyReads", "collectionElementOf", "tupleElementsOf", "functionTypeParameters", "parameterInjector"],
-  ...["libraryPropertyType", "librarySupertypes", "recordChoice", "grpcServiceOf", "keepUncalledRoutes"],
-  ...within("lexicalConstants", ["pathOf", "nesting"]),
-  ...within("structuralMatch", ["typeKey", "typeNames", "packagePrivate"]),
-  ...within("valueOut", ["takes", "at"]),
-  ...within("calls", [
-    ...["overloadTypeKey", "refusesArgument", "handedArguments", "valueForm", "valueSupertypes", "libraryAncestors", "isFunctionType"],
-    ...["emptyClosurePicks", "resultTypeHint", "bracedListType", "forwardedParameter", "misfitCheckedParam", "parameterBinding"],
-    ...["placeholderType", "pointeeConst", "templateArgumentKind", "knownForeignType", "aliasedValue", "libraryMemberResult"],
-    ...["libraryStaticResult", "superStartClass", ...within("resultApplication", ["never", "takes"])],
-  ]),
-];
 const inRust = (name) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+/** The hooks of `link-api`, by their names in the plugins: those the linker may call, and the functions inside the ones that hold several. */
+const hooksIn = ({ MANIFEST_HOOKS, LOADED_HOOKS, CALL_HOOKS, NESTED_HOOKS }) => {
+  const { resultApplication, ...nested } = NESTED_HOOKS;
+  const within = ([group, names]) => [group, ...names.map((name) => `${group}.${name}`)];
+  const calls = [...CALL_HOOKS, ...within(["resultApplication", resultApplication])];
+  return [...new Set([...MANIFEST_HOOKS, ...LOADED_HOOKS, ...Object.entries(nested).flatMap(within), ...within(["calls", calls])])];
+};
 
 /** The TypeScript modules by the names used here; the suite hands over its own. */
 export const MODULES = {
   registry: "src/extractors/registry.ts",
   facts: "src/core/plugin-facts.ts",
+  lists: "src/types/plugin-facts.ts",
   linkScoring: "src/extractors/shared/link-scoring.ts",
   pathUtils: "src/extractors/plugins/shared/path-utils.ts",
   reachability: "src/extractors/plugins/shared/reachability-kit.ts",
@@ -56,12 +44,13 @@ export const MODULES = {
 };
 
 /** Per language, in the order of the registry, the hooks and rows of its plugin. */
-function plugins({ registry }) {
+function plugins({ registry, lists }) {
+  const named = hooksIn(lists);
   const resolvers = [];
   const numberOf = (resolver) => (resolvers.includes(resolver) ? resolvers.indexOf(resolver) : resolvers.push(resolver) - 1);
   const languages = registry.REGISTERED_LANGUAGES.map((language) => {
     const plugin = registry.pluginFor(language);
-    const hooks = HOOKS.filter((path) => path.split(".").reduce((held, name) => held?.[name], plugin) !== undefined).map(inRust);
+    const hooks = named.filter((path) => path.split(".").reduce((held, name) => held?.[name], plugin) !== undefined).map(inRust);
     const packages = (plugin.packageManagers ?? []).filter((manager) => manager.importKey || manager.packageKey);
     return {
       language,
@@ -166,13 +155,15 @@ function asked(ts, { analyses, packages, ask }) {
 /** Of the data of all plugins, what the texts of the worlds can meet: a new language then changes no answer here. */
 function factsFor({ facts, linkScoring }, worlds) {
   const { sharedFacts } = facts;
-  const texts = new Set((JSON.stringify(worlds).match(/"(?:[^"\\]|\\.)*"/g) ?? []).map((text) => JSON.parse(text)));
-  const endings = new Set([...texts].map((text) => text.slice(text.lastIndexOf(".")).toLowerCase()));
+  const texts = [...new Set((JSON.stringify(worlds).match(/"(?:[^"\\]|\\.)*"/g) ?? []).map((text) => JSON.parse(text)))];
+  const endings = new Set(texts.map((text) => text.slice(text.lastIndexOf(".")).toLowerCase()));
   const met = (record) => Object.fromEntries(Object.entries(record).filter(([ending]) => endings.has(ending.startsWith(".") ? ending : `.${ending}`)));
   const { source, flags } = sharedFacts.sourceExtension;
   const [, before, alternatives, after] = /^(.*\()([^()]*)(\)\$)$/.exec(source);
-  const alone = (ending) => new RegExp(`${before}${ending}${after}`, flags);
-  const written = alternatives.split("|").filter((ending) => [...texts].some((text) => alone(ending).test(text)));
+  const written = alternatives.split("|").filter((ending) => {
+    const alone = new RegExp(`${before}${ending}${after}`, flags);
+    return texts.some((text) => alone.test(text));
+  });
   const families = met(Object.fromEntries(sharedFacts.familyOfExtension));
   const fragments = [...sharedFacts.fragmentExtensions].map(([family, held]) => [family, [...held].filter((ending) => endings.has(ending))]);
   const languages = new Set([...worlds.flatMap((world) => world.analyses.map((analysis) => analysis.language)), ...Object.values(met(sharedFacts.languageOfExtension))]);
@@ -182,11 +173,11 @@ function factsFor({ facts, linkScoring }, worlds) {
     familyOfExtension: families,
     fragmentExtensions: Object.fromEntries(fragments.filter(([, held]) => held.length > 0)),
     sourceExtension: { source: before + written.join("|") + after, flags },
-    externalModulePrefixes: sharedFacts.externalModulePrefixes.filter((prefix) => [...texts].some((text) => text.startsWith(prefix))),
+    externalModulePrefixes: sharedFacts.externalModulePrefixes.filter((prefix) => texts.some((text) => text.startsWith(prefix))),
     matchExtensions: linkScoring.MATCH_EXTENSIONS,
     ownImportRuleExtensions: [...sharedFacts.ownImportRuleExtensions].filter((ending) => endings.has(ending)),
-    compiledExtension: pattern(COMPILED),
-    aliasedExtension: pattern(ALIASED),
+    compiledExtension: pattern(linkScoring.COMPILED_EXTENSION),
+    aliasedExtension: pattern(linkScoring.ALIASED_EXTENSION),
     languages: Object.fromEntries([...languages].sort().map((language) => {
       const { partialPrefix, platformSuffixes, importsDeclaredPackages } = facts.factsFor(language);
       return [language, { partialPrefix, platformSuffixes, importsDeclaredPackages }];
@@ -194,9 +185,15 @@ function factsFor({ facts, linkScoring }, worlds) {
   };
 }
 
+const readWorlds = (ts, worlds) =>
+  worlds.map(({ files, packages = [], ask }) => ({ analyses: files.map((file) => analysisOf(file, ts.facts.sharedFacts)), packages, ask }));
+
+/** The questions of each of `worlds`, with their answers alone. */
+export const questionsOf = (ts, worlds) => readWorlds(ts, worlds).map((world) => asked(ts, world));
+
 /** The questions of `worlds` with their answers, and the data of the plugins that they are answered from. */
 export function answered(ts, worlds) {
-  const read = worlds.map(({ files, packages = [], ask }) => ({ analyses: files.map((file) => analysisOf(file, ts.facts.sharedFacts)), packages, ask }));
+  const read = readWorlds(ts, worlds);
   // The crates get the packages as core lists them.
   const listed = (packages) => [...ts.importDirectories.packageRootsOf(projectsOf(packages))].flatMap(([ecosystem, held]) =>
     held.map(({ name, root, external }) => [ecosystem, name, root, ...(external ? [true] : [])]));
@@ -231,15 +228,6 @@ export async function loadModules() {
   return Object.fromEntries(await Promise.all(loaded));
 }
 
-/** Runs the script `path` again in a Node that takes TypeScript, unless this one does. */
-export function takesTypeScript(path) {
-  if (process.execArgv.includes("--experimental-transform-types")) return true;
-  const register = new URL("../../scripts/lib/ts-register.mjs", LINK).href;
-  const flags = ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", register];
-  execFileSync(process.execPath, [...flags, path, ...process.argv.slice(2)], { stdio: "inherit" });
-  return false;
-}
-
 async function write() {
   for (const { path, written, committed } of await answerFiles(await loadModules())) {
     if (written !== committed) writeFileSync(path, written);
@@ -247,4 +235,4 @@ async function write() {
 }
 
 // Not awaited: the questions import this module, which has to be done by then.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && takesTypeScript(process.argv[1])) void write();
+if (isMain(import.meta.url) && takesTypeScript(import.meta.url)) void write();

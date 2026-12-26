@@ -31,7 +31,7 @@ export function resolveProjectDispatch(analyses: FileAnalysis[], members?: Membe
 
   const run = newDispatchRun(members ?? (() => {
     const sink: { lookup?: MemberLookup } = {};
-    applyPatches(analyses, linkProject({ analyses, testDirectories: getProjectTestDirectories() }, sink).patches);
+    applyPatches(analyses, linkProject({ analyses, packageKeys: [], testDirectories: getProjectTestDirectories() }, sink).patches);
     return sink.lookup!;
   }));
   const out: SymbolLink[] = [];

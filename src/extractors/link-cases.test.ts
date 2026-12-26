@@ -6,6 +6,7 @@ import * as pathUtils from "./plugins/shared/path-utils.js";
 import * as reachability from "./plugins/shared/reachability-kit.js";
 import * as registry from "./registry.js";
 import * as linkScoring from "./shared/link-scoring.js";
+import * as lists from "../types/plugin-facts.js";
 
 const script = new URL("../../native/link/link-plugins/tests/answers.mjs", import.meta.url).href;
 interface AnswerFile {
@@ -21,7 +22,7 @@ interface AnswerFile {
 describe("the answers of the ported functions", () => {
   it("are those of these functions", async () => {
     const { answerFiles } = (await import(/* @vite-ignore */ script)) as { answerFiles: (ts: object) => Promise<AnswerFile[]> };
-    const files = await answerFiles({ registry, facts, linkScoring, pathUtils, reachability, importIndex, importDirectories });
+    const files = await answerFiles({ registry, facts, lists, linkScoring, pathUtils, reachability, importIndex, importDirectories });
     expect(files.length).toBeGreaterThan(3);
     // A file is stale after a change of a plugin's hooks, of a ported function or of its questions: run
     // `node native/link/link-plugins/tests/answers.mjs`, then `node scripts/check-rust.mjs` with what it wrote.

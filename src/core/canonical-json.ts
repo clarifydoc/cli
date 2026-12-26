@@ -361,3 +361,13 @@ export function canonicalText(value: unknown, shape: Shape = UNKNOWN, table: Sha
   };
   return text(value, shape);
 }
+
+/**
+ * Where two values that say the same as canonical JSON do not: undefined for equal ones, else the first difference as
+ * JSON, or "another order" where only the order of a list that has none told them apart.
+ */
+export function firstDifference(a: unknown, b: unknown, { shape, table }: Pick<CompareOptions, "shape" | "table">): string | undefined {
+  if (canonicalText(a, shape, table) === canonicalText(b, shape, table)) return undefined;
+  const [first] = compareJson(a, b, { shape, table }).differences;
+  return first ? JSON.stringify(first) : "another order";
+}

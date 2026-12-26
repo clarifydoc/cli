@@ -8,9 +8,9 @@
  *               registry (src/extractors/registry.ts). An id that is a word of its own (`go`, `batch`, `html`) counts as a
  *               whole text, as a file or folder, in `is_go` and `LANG_GO`, and in or after what means languages
  *               (`enum Language { Go }`, `Language::Go`, `plugins::go`). An ending that is one (`.page`) counts with its
- *               dot, and `.json` is no language's.
- *   dependency  a core crate depends on no crate of a language and on no grammar, and js-regex alone on `regress`; a
- *               language's crate depends on none of another language.
+ *               dot, and `.json` is no language's. A core crate depends on no crate of a language.
+ *   dependency  a core crate depends on no grammar, a language's crate on none of another language, and js-regex alone on
+ *               `regress`.
  *   global      nothing at module level changes while a file is read, so no reading can depend on the one before: no
  *               `static mut`, no `thread_local!`, no `static` that holds a cell, a lock or an atomic, itself or in its
  *               fields, and no `OnceLock` that is `set`, or computed from what the first caller hands over, or handed on
@@ -23,8 +23,8 @@
  *
  * Tests are exempt but for `lint`: what is under `#[cfg(test)]`, a file `tests.rs`, and `tests/`, `benches/`,
  * `examples/`. An exception goes into scripts/rust-source-allow.json as { "<key>": "reason" } with the key a failure
- * prints; `<path>:language` covers a whole file, as one that is generated from the list of the languages, and
- * `<path>:dependency` the manifest of the crate that lists them all.
+ * prints; `<path>:language` covers a whole file: one that is generated from the list of the languages, or the manifest of
+ * the crate that lists them all.
  *
  *   node scripts/check-rust-source.mjs [native folder] [allow-list]
  */
@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { allowList } from "./lib/allow-list.mjs";
 import { CLI_ROOT, isMain, posixFrom } from "./lib/files.mjs";
+import { TYPESCRIPT_FLAGS } from "./lib/takes-typescript.mjs";
 import { languageOf, nativeLanguages, nativeManifests } from "./lib/native-crates.mjs";
 import { boundAt, isBinder } from "./lib/rust-names.mjs";
 import { ahead, HOLE, importing, isTestFile, rustFiles, rustTokens, split } from "./lib/rust-source.mjs";
@@ -278,6 +279,7 @@ export async function rustSourceProblems(folder, { ids, endings, plugins }) {
   const ownerOf = (dependency) => languageOf(crates.find((c) => c.name === dependency)?.folder ?? "", languages);
   for (const crate of crates.filter((c) => c.name !== "")) {
     const owner = languageOf(crate.folder, languages);
+    if (crate.name !== "js_regex" && crate.dependsOn.includes("regress")) report(crate.path, 1, "dependency", "regress", "patterns run through js_regex, where they are checked");
     if (owner !== null) {
       for (const dependency of crate.dependsOn) {
         const other = ownerOf(dependency);
@@ -289,8 +291,8 @@ export async function rustSourceProblems(folder, { ids, endings, plugins }) {
     if (own) report(crate.path, 1, "language", own, `a core crate is called ${crate.name}`);
     for (const dependency of crate.dependsOn) {
       const language = ownerOf(dependency);
-      if (language || /^tree.sitter.(?!language$)/.test(dependency)) report(crate.path, 1, "dependency", dependency, `is ${language ? `${language}'s` : "a grammar"}, and ${crate.name} is a core crate`);
-      if (dependency === "regress" && crate.name !== "js_regex") report(crate.path, 1, "dependency", dependency, "patterns run through js_regex, where they are checked");
+      if (language) report(crate.path, 1, "language", dependency, `is ${language}'s, and ${crate.name} is a core crate`);
+      else if (/^tree.sitter.(?!language$)/.test(dependency)) report(crate.path, 1, "dependency", dependency, `is a grammar, and ${crate.name} is a core crate`);
     }
   }
   for (const file of files) {
@@ -326,8 +328,7 @@ export function registeredLanguages() {
   const code = `
     const registry = await import(${JSON.stringify(pathToFileURL(join(CLI_ROOT, "src", "extractors", "registry.ts")).href)});
     console.log(JSON.stringify({ ids: registry.REGISTERED_LANGUAGES, endings: Object.keys(registry.EXTENSION_TO_LANGUAGE) }));`;
-  const flags = ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", pathToFileURL(join(CLI_ROOT, "scripts", "lib", "ts-register.mjs")).href];
-  const { ids, endings } = JSON.parse(execFileSync(process.execPath, [...flags, "--input-type=module", "-e", code], { encoding: "utf8" }));
+  const { ids, endings } = JSON.parse(execFileSync(process.execPath, [...TYPESCRIPT_FLAGS, "--input-type=module", "-e", code], { encoding: "utf8" }));
   const plugins = readdirSync(join(CLI_ROOT, "src", "extractors", "plugins"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
   return { ids, endings, plugins };
 }
@@ -335,7 +336,7 @@ export function registeredLanguages() {
 if (isMain(import.meta.url)) {
   const folder = process.argv[2] ?? join(CLI_ROOT, "native");
   const allow = allowList(process.argv[3] ?? join(CLI_ROOT, "scripts", "rust-source-allow.json"));
-  const allowed = ({ path, rule, name }) => allow.allows(`${path}:${rule}:${name}`) || (/^(?:language|dependency)$/.test(rule) && allow.allows(`${path}:${rule}`));
+  const allowed = ({ path, rule, name }) => allow.allows(`${path}:${rule}:${name}`) || (rule === "language" && allow.allows(`${path}:language`));
   const found = (await rustSourceProblems(folder, registeredLanguages())).filter((p) => !allowed(p));
   for (const p of found) console.error(`${p.path}:${p.line}  ${p.rule}  ${p.name}: ${p.why}\n    allow key: ${JSON.stringify(`${p.path}:${p.rule}:${p.name}`)}`);
   const stale = allow.unused();

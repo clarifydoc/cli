@@ -128,6 +128,20 @@ const CUP_PATHS = [
   ...["cup", "cup::draw", "club_shop", "old_club_shop", "shop::sell", "league_shop"],
 ];
 
+/** Where one rule alone decides: what the file above the last `super` declares, a sibling that imports its own path, a module written twice. */
+const bay = [
+  { path: "club/src/lib.rs", imports: [["self", "bay"]] },
+  { path: "club/src/bay.rs", imports: [["self", "lift"]] },
+  { path: "club/src/bay/lift.rs", imports: [["self", "motor"]] },
+  { path: "club/src/bay/lift/motor.rs" },
+];
+const doors = [
+  { path: "club/src/lib.rs" },
+  { path: "club/src/doors/gate.rs", imports: [["crate::doors::hinge", "hinge"]] },
+  { path: "club/src/doors/hinge.rs" },
+];
+const twice = [{ path: "club/src/lib.rs" }, { path: "club/src/bay.rs" }, { path: "club/src/bay/mod.rs" }];
+
 export const worlds = [
   {
     files: garage,
@@ -173,4 +187,7 @@ export const worlds = [
       ["importedItemName", ["crates/cup/src/round.rs"], CUP_PATHS, ["seed", "pair"], ["crates/cup/src/draw.rs", "crates/cup/src/round.rs"]],
     ],
   },
+  { files: bay, ask: [["resolveImport", FILES, ["super", "super::super", "super::super::lift"], [null]]] },
+  { files: doors, ask: [["resolveImport", FILES, ["hinge", "hinge::Hinge", "crate::doors::hinge"], [null]]] },
+  { files: twice, ask: [["resolveImport", FILES, ["crate::bay", "bay"], [null]]] },
 ];

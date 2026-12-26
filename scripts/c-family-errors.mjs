@@ -7,16 +7,13 @@
  * only re-parses files the readers really reject, to catch where. `--first` reports the first attempt's error (the
  * conditionals as written) instead of the last. A cause is `parse <token>`, `lexer`, or `full-context budget`.
  */
-import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { SCRIPTS, listFiles, nameOf, option, positional, table } from "./lib/c-family.mjs";
+import { takesTypeScript } from "./lib/takes-typescript.mjs";
 
-if (!process.execArgv.includes("--experimental-transform-types")) {
-  const r = spawnSync(process.execPath, ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", pathToFileURL(join(SCRIPTS, "lib", "ts-register.mjs")).href, ...process.argv.slice(1)], { stdio: "inherit" });
-  process.exit(r.status ?? 1);
-}
+if (!takesTypeScript(import.meta.url)) process.exit();
 
 const src = (p) => import(pathToFileURL(join(SCRIPTS, "..", "src", p)).href);
 const [{ BaseErrorListener, BailErrorStrategy }, { parseWithAntlr, normalizeSource }, { readWithBranches }, { CLexer }, { CParser }, { CPP14Lexer }, { CPP14Parser }, { readC }, { readCpp, blankRawStrings }] = await Promise.all([

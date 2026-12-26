@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -16,6 +17,15 @@ export const TARGET = "wasm32-wasip1";
 
 /** PATH with cargo on it: rustup installs it in ~/.cargo/bin, which a shell profile adds and a spawned node may not have. */
 export const cargoPath = () => [join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "bin"), process.env.PATH].filter(Boolean).join(delimiter);
+
+/** Builds an example of a package of the workspace in `cli`/native and gives the path of the program. */
+export function buildExample(cli, packageName, example) {
+  const native = join(cli, "native");
+  const env = { ...process.env, PATH: cargoPath() };
+  const built = spawnSync("cargo", ["build", "--release", "--quiet", "-p", packageName, "--example", example], { cwd: native, env, stdio: "inherit" });
+  if (built.status !== 0) throw new Error(`the example ${example} of ${packageName} was not built`);
+  return join(native, "target", "release", "examples", example);
+}
 
 /** The Cargo package of module `name`. */
 export const crateName = (name) => name.replaceAll("-", "_");

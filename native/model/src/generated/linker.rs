@@ -7,12 +7,12 @@ crate::records! { [S: HasModel] S;
         required {
             analyses: List<FileAnalysis> = "analyses",
             test_directories: List<Str> = "testDirectories",
+            package_keys: List<PackageKey> = "packageKeys",
         }
         optional {
             sub_projects: List<SubProject> = "subProjects",
             wants: Id<LinkerInputWants> = "wants",
             packages: Id<PackageNames> = "packages",
-            package_keys: List<PackageKey> = "packageKeys",
             loop_order: List<u32> = "loopOrder",
         }
     }
@@ -87,13 +87,13 @@ crate::records! { [S: HasModel] S;
         required {
             analyses: List<FileAnalysis> = "analyses",
             test_directories: List<Str> = "testDirectories",
+            package_keys: List<PackageKey> = "packageKeys",
             pending_links: List<SymbolLink> = "pendingLinks",
         }
         optional {
             sub_projects: List<SubProject> = "subProjects",
             wants: Id<LinkerInputWants> = "wants",
             packages: Id<PackageNames> = "packages",
-            package_keys: List<PackageKey> = "packageKeys",
             loop_order: List<u32> = "loopOrder",
         }
     }

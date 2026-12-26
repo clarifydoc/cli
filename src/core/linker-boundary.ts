@@ -18,7 +18,7 @@ export interface LinkerInput {
   /** What tells an import of another package (`outsidePackageImports`); where absent no import is taken for one. */
   packages?: PackageNames;
   /** The key of each package `subProjects` and `packages` name (`packageKeysOf`): one that is missing where it is asked for ends the run. */
-  packageKeys?: readonly PackageKey[];
+  packageKeys: readonly PackageKey[];
   /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order. */
   loopOrder?: readonly number[];
 }

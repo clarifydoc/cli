@@ -179,6 +179,46 @@
 {"ask":"importConfinement","of":["every file",["crate","crate::draw","crate::draw::pitch","crate::round","crate::table","crate::iron","crate::pack","crate::deep::examples::pack","self::iron","super","super::super","iron","pack","cup","cup::draw","club_shop","old_club_shop","shop::sell","league_shop"]],"answers":[null,"crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src",null,null,null,null,null,null,null,null,null,null,null,null,"crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src",null,null,null,null,null,null,null,null,null,null,null,null,"crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src",null,null,null,null,null,null,null,null,null,null,null,null,"crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src",null,null,null,null,null,null,null,null,null,null,null,null,"crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src","crates/cup/src",null,null,null,null,null,null,null,null,null,null,null,null,"crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table",null,null,null,null,null,null,null,null,null,null,null,null,"crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table","crates/cup/src/table",null,null,null,null,null,null,null,null,null,null,null,null,"home/club_shop/src","home/club_shop/src","home/club_shop/src","home/club_shop/src","home/club_shop/src","home/club_shop/src","home/club_shop/src",null,null,null,null,null,null,null,null,null,null,null,null,"away/club-shop/src","away/club-shop/src","away/club-shop/src","away/club-shop/src","away/club-shop/src","away/club-shop/src","away/club-shop/src",null,null,null,null,null,null,null,null,null,null,null,null,"crates/shop/src","crates/shop/src","crates/shop/src","crates/shop/src","crates/shop/src","crates/shop/src","crates/shop/src",null,null,null,null,null,null,null,null,null,null,null,null,"kit","kit","kit","kit","kit","kit","kit",null,null,null,null,null,null,null,null,null,null,null,null,"kit/tests","kit/tests","kit/tests","kit/tests","kit/tests","kit/tests","kit/tests",null,null,null,null,null,null,null,null,null,null,null,null,"kit/tests","kit/tests","kit/tests","kit/tests","kit/tests","kit/tests","kit/tests",null,null,null,null,null,null,null,null,null,null,null,null,"kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples",null,null,null,null,null,null,null,null,null,null,null,null,"kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples","kit/tests/deep/examples",null,null,null,null,null,null,null,null,null,null,null,null,"kit/benches","kit/benches","kit/benches","kit/benches","kit/benches","kit/benches","kit/benches",null,null,null,null,null,null,null,null,null,null,null,null,"kit/benches","kit/benches","kit/benches","kit/benches","kit/benches","kit/benches","kit/benches",null,null,null,null,null,null,null,null,null,null,null,null,"kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples",null,null,null,null,null,null,null,null,null,null,null,null,"kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples","kit/benches/deep/examples",null,null,null,null,null,null,null,null,null,null,null,null,"kit/examples","kit/examples","kit/examples","kit/examples","kit/examples","kit/examples","kit/examples",null,null,null,null,null,null,null,null,null,null,null,null,"kit/examples","kit/examples","kit/examples","kit/examples","kit/examples","kit/examples","kit/examples",null,null,null,null,null,null,null,null,null,null,null,null,"kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples",null,null,null,null,null,null,null,null,null,null,null,null,"kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples","kit/examples/deep/examples",null,null,null,null,null,null,null,null,null,null,null]},
 {"ask":"importedItemName","of":[["crates/cup/src/round.rs"],["crate","crate::draw","crate::draw::pitch","crate::round","crate::table","crate::iron","crate::pack","crate::deep::examples::pack","self::iron","super","super::super","iron","pack","cup","cup::draw","club_shop","old_club_shop","shop::sell","league_shop"],["seed","pair"],["crates/cup/src/draw.rs","crates/cup/src/round.rs"]],"answers":[null,null,null,null,null,null,null,null,"pitch::seed",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]}
 ]
+},
+{
+"files": [
+{"filePath":"club/src/lib.rs","language":"rust","imports":[{"source":"self","specifiers":["bay"]}],"functions":[],"classes":[]},
+{"filePath":"club/src/bay.rs","language":"rust","imports":[{"source":"self","specifiers":["lift"]}],"functions":[],"classes":[]},
+{"filePath":"club/src/bay/lift.rs","language":"rust","imports":[{"source":"self","specifiers":["motor"]}],"functions":[],"classes":[]},
+{"filePath":"club/src/bay/lift/motor.rs","language":"rust","imports":[],"functions":[],"classes":[]}
+],
+"packages": [
+
+],
+"questions": [
+{"ask":"resolveImport","of":["every file",["super","super::super","super::super::lift"],[null]],"answers":[null,null,null,0,null,null,1,0,0,2,1,2]}
+]
+},
+{
+"files": [
+{"filePath":"club/src/lib.rs","language":"rust","imports":[],"functions":[],"classes":[]},
+{"filePath":"club/src/doors/gate.rs","language":"rust","imports":[{"source":"crate::doors::hinge","specifiers":["hinge"]}],"functions":[],"classes":[]},
+{"filePath":"club/src/doors/hinge.rs","language":"rust","imports":[],"functions":[],"classes":[]}
+],
+"packages": [
+
+],
+"questions": [
+{"ask":"resolveImport","of":["every file",["hinge","hinge::Hinge","crate::doors::hinge"],[null]],"answers":[null,null,2,null,null,2,null,null,2]}
+]
+},
+{
+"files": [
+{"filePath":"club/src/lib.rs","language":"rust","imports":[],"functions":[],"classes":[]},
+{"filePath":"club/src/bay.rs","language":"rust","imports":[],"functions":[],"classes":[]},
+{"filePath":"club/src/bay/mod.rs","language":"rust","imports":[],"functions":[],"classes":[]}
+],
+"packages": [
+
+],
+"questions": [
+{"ask":"resolveImport","of":["every file",["crate::bay","bay"],[null]],"answers":[1,1,1,null,1,null]}
+]
 }
 ]
 }

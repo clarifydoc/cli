@@ -266,4 +266,12 @@ export const worlds = [
       ["pickByPathAffinity", [[], ["a/b", "a/c", "a/b"], ["\u{1f698}/a", "\u{1f697}/b", "x"], ["", "a"]], ["a/c/d", "\u{1f697}/c", "", "x/y"]],
     ],
   },
+  // Small worlds in which one rule alone decides: an entry file that has only its folder's name, a folder with a dot in its
+  // name, files of no family, the second way to write a name in capitals in snake case.
+  { files: [at("Club/index.ts"), at("src/Match.ts")], ask: [["resolveTarget", ["League::Club"], ["src/Match.ts"]]] },
+  { files: [at("src/League.Cup/Rules.cs"), at("src/League.Other/Rules.cs"), at("src/League.Other/Table.cs")], ask: [["resolveTarget", ["League.Cup.Rules"], FILES]] },
+  { files: [at("src/pitch.sql"), at("src/_grass.scss"), at("src/Match.ts")], ask: [["extensionFamily", ["a.sql", "a.scss", "a.ts"]], ["resolveTarget", ["./pitch", "./grass"], ["src/Match.ts"]]] },
+  { files: [at("lib/league/goal_http_client.cs"), at("lib/match.cs")], ask: [["resolveTarget", ["League.GoalHTTPClient"], ["lib/match.cs"]]] },
+  // The two cars share their first half.
+  { files: [at("a.ts")], ask: [["commonPrefixLength", ["a\u{1f697}"], ["a\u{1f698}"]], ["isExternalPackage", ["os", "os::club", "os\\club"]]] },
 ];

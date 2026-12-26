@@ -93,7 +93,7 @@ describe("the links after each step of the linker", () => {
     analyses = await analysesOf(FILES);
   }, 60_000);
 
-  const record = (): string => recordRun({ analyses, testDirectories: [], wants: { attributeWrites: true } });
+  const record = (): string => recordRun({ analyses, packageKeys: [], testDirectories: [], wants: { attributeWrites: true } });
   /** The links of a call after a step, as `line of the call > target file:line`. */
   const linksOf = (folder: string, step: LinkStep, callName: string): string[] =>
     readList<SymbolLink>(folder, `links-${step}`).filter((l) => l.callName === callName && l.relation === "calls").map((l) => `${l.sourceLine} > ${l.targetFile}:${l.targetLine}`);

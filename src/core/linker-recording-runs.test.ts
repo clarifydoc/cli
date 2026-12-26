@@ -61,6 +61,7 @@ describe("the runs of the call resolution", () => {
         "store.ts": "export class Store { load() {} }\nexport function openStore(): Store { return new Store(); }\n",
         "page.ts": 'import { openStore } from "./store";\nexport function show() { const store = openStore(); store.load(); }\n',
       }),
+      packageKeys: [],
       testDirectories: [],
     });
     expect(runsOf(folder).filter((r) => r.symbol === "show").map((r) => [r.at!.split(".").slice(1).join("."), r.link?.targetSymbol])).toEqual([
@@ -95,6 +96,7 @@ describe("the runs of the call resolution", () => {
       analyses: await analysesOf({
         "Hub.cs": "namespace League;\npublic class Match { }\npublic class Outcome { public Outcome() { } }\npublic class Outcome<T> {\n  public Outcome(T won) { }\n  public Outcome(string reason) { }\n}\npublic class Hub {\n  public void Build(Line line) { var built = new Outcome<Match>(line.Next()); }\n}\n",
       }),
+      packageKeys: [],
       testDirectories: [],
     });
     const typing = runsOf(folder).filter((r) => r.resolving);

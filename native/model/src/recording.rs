@@ -256,22 +256,26 @@ impl RecordedState {
 /// The items of a list that no table of the model holds.
 fn items<T: Value<Model>>(model: &mut Model, list: Opaque) -> Read<Vec<T>> {
     let json = model.strings.get(list.0).to_string();
-    let mut r = Reader::new(&json);
-    r.recorded = true;
-    let mut items = Vec::new();
-    r.open(Kind::List)?;
-    while r.more(Kind::List)? {
-        items.push(T::read(&mut r, model)?);
-    }
-    r.end()?;
-    Ok(items)
+    read_with(&json, true, |r| {
+        let mut items = Vec::new();
+        r.open(Kind::List)?;
+        while r.more(Kind::List)? {
+            items.push(T::read(r, model)?);
+        }
+        Ok(items)
+    })
 }
 
 /// A value of a recording, with what only a run knows.
 fn read_run<T: Value<Model>>(model: &mut Model, json: &str) -> Read<T> {
+    read_with(json, true, |r| T::read(r, model))
+}
+
+/// Reads one value and nothing after it. `recorded`: with what only a run knows.
+fn read_with<T>(json: &str, recorded: bool, read: impl FnOnce(&mut Reader) -> Read<T>) -> Read<T> {
     let mut reader = Reader::new(json);
-    reader.recorded = true;
-    let value = T::read(&mut reader, model)?;
+    reader.recorded = recorded;
+    let value = read(&mut reader)?;
     reader.end()?;
     Ok(value)
 }
@@ -286,17 +290,22 @@ pub fn text<T: Value<Model>>(model: &Model, value: &T) -> String {
 
 /// The fields of an object, each with its value as JSON.
 fn fields(json: &str) -> Read<Vec<(String, String)>> {
-    let mut r = Reader::new(json);
-    let mut fields = Vec::new();
-    r.open(Kind::Object)?;
-    while r.more(Kind::Object)? {
-        let key = r.key()?.into_owned();
-        let mut value = Writer::default();
-        r.copy(&mut value)?;
-        fields.push((key, value.finish()));
-    }
-    r.end()?;
-    Ok(fields)
+    read_with(json, false, |r| {
+        let mut fields = Vec::new();
+        r.open(Kind::Object)?;
+        while r.more(Kind::Object)? {
+            let key = r.key()?.into_owned();
+            let mut value = Writer::default();
+            r.copy(&mut value)?;
+            fields.push((key, value.finish()));
+        }
+        Ok(fields)
+    })
+}
+
+/// A text is one value of JSON, whatever it says: what is put together from it holds no field that it did not name.
+fn one_value(json: &str) -> Read<()> {
+    read_with(json, false, |r| r.copy(&mut Writer::default()))
 }
 
 /// An object of fields that are JSON already.
@@ -579,6 +588,7 @@ fn read_input(model: &mut Model, folder: &Path, meta: &RecordingMeta) -> Whole<L
     fields.extend(meta.loop_order.map(|order| ("loopOrder", given(order))));
     for (field, file) in input_files() {
         let json = whole(folder, &file)?;
+        one_value(&json).map_err(|problem| broken(&file, problem))?;
         if json.trim_end() != "null" {
             fields.push((field, json));
         }
@@ -601,15 +611,15 @@ fn read_output(model: &mut Model, folder: &Path) -> Whole<LinkerOutput> {
 
 /// An object of numbers.
 fn counts(json: &str) -> Read<Vec<(String, u32)>> {
-    let mut r = Reader::new(json);
-    let mut counts = Vec::new();
-    r.open(Kind::Object)?;
-    while r.more(Kind::Object)? {
-        let name = r.key()?.into_owned();
-        counts.push((name, r.whole(0, u32::MAX.into())? as u32));
-    }
-    r.end()?;
-    Ok(counts)
+    read_with(json, false, |r| {
+        let mut counts = Vec::new();
+        r.open(Kind::Object)?;
+        while r.more(Kind::Object)? {
+            let name = r.key()?.into_owned();
+            counts.push((name, r.whole(0, u32::MAX.into())? as u32));
+        }
+        Ok(counts)
+    })
 }
 
 fn said(lines: &[(String, u32)], part: &str) -> Option<u32> {
@@ -671,15 +681,21 @@ pub fn copy(model: &mut Model, from: &Path, to: &Path) -> Whole<()> {
     for (part, _) in &recording.lines {
         let file = format!("{part}.ndjson");
         if part == RUNS {
-            let mut runs = Vec::new();
-            recording.runs(model, |model, run| runs.push(text(model, &run)))?;
-            write_lines(to, &file, runs)?;
+            let failed = |error| broken(&file, error);
+            let mut out = BufWriter::new(File::create(to.join(&file)).map_err(failed)?);
+            let mut written = Ok(());
+            recording.runs(model, |model, run| {
+                if written.is_ok() {
+                    written = writeln!(out, "{}", text(model, &run));
+                }
+            })?;
+            written.and_then(|()| out.flush()).map_err(failed)?;
         } else if part != ANALYSES {
             let links = recording.list(model, part)?;
             write_lines(to, &file, links.of(model).iter().map(|link| text(model, link)))?;
         }
         if let Some(calls) = part.strip_prefix(AFTER_STEP).map_or(Ok(None), |step| recording.calls(model, step))? {
-            let calls = calls.iter().map(|call| call.map_or("null".to_string(), |call| format!("\"{call}\""))).collect::<Vec<_>>();
+            let calls = calls.iter().map(|call| call.map_or("null".to_string(), |call| text(model, &call))).collect::<Vec<_>>();
             write_lines(to, &format!("{part}.calls.json"), [format!("[{}]", calls.join(","))])?;
         }
     }

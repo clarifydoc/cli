@@ -42,7 +42,7 @@ describe("packageKeysOf", () => {
     expect(keyOf("pypi", "Garage_Bays")).toBe("garage-bays");
     expect(() => keyOf("pypi", "Club_Stats")).toThrow('no key for the pypi package "Club_Stats"');
     expect(() => keyOf("npm", "Garage_Bays")).toThrow("no key for the npm package");
-    expect(() => linkProject({ analyses: [], testDirectories: [], subProjects: [garage] })).toThrow('no key for the pypi package "Garage_Bays"');
+    expect(() => linkProject({ analyses: [], testDirectories: [], subProjects: [garage], packageKeys: [] })).toThrow('no key for the pypi package "Garage_Bays"');
     expect(linkProject({ analyses: [], testDirectories: [], subProjects: [garage], packageKeys: packageKeysOf([garage]) }).links).toEqual([]);
   });
 });

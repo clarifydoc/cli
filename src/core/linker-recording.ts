@@ -200,7 +200,7 @@ class LinkerRecording implements LinkerWatch {
       this.#list("analyses", input.analyses);
       this.#json("sub-projects", input.subProjects ?? []);
       this.#json("packages", input.packages ?? null);
-      this.#json("package-keys", input.packageKeys ?? null);
+      this.#json("package-keys", input.packageKeys);
       this.#json("plugin-facts", pluginFactsTable(this.#meta.languages));
       this.#list("pending-links", input.pendingLinks);
     });
@@ -361,13 +361,13 @@ export function recorded<T>(input: ChainInput, run: (watch?: LinkerWatch) => T):
   const folder = recordingFolder();
   if (!folder) return run();
   const recording = new LinkerRecording(folder, input);
-  let done = false;
+  let result: T;
   try {
-    const result = run(recording);
-    done = true;
-    return result;
-  } finally {
-    if (done) recording.keep();
-    else recording.drop();
+    result = run(recording);
+  } catch (error) {
+    recording.drop();
+    throw error;
   }
+  recording.keep();
+  return result;
 }
