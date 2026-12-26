@@ -49,6 +49,7 @@ export const readList = <T>(folder: string, name: string): T[] => Array.from(lin
 export function readRecording(folder: string): Recording {
   const meta = readJson<RecordingMeta>(folder, "meta");
   const packages = readJson<LinkerInput["packages"] | null>(folder, "packages");
+  const packageKeys = readJson<LinkerInput["packageKeys"] | null>(folder, "package-keys");
   return {
     folder,
     meta,
@@ -58,6 +59,7 @@ export function readRecording(folder: string): Recording {
       testDirectories: meta.testDirectories,
       wants: meta.wants,
       ...(packages ? { packages } : {}),
+      ...(packageKeys ? { packageKeys } : {}),
       ...(meta.loopOrder ? { loopOrder: meta.loopOrder } : {}),
       pendingLinks: readList(folder, "pending-links"),
     },

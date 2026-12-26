@@ -10,7 +10,8 @@ import {
   deriveFrameworksFromPackages,
   mergeFrameworkDetections,
 } from "./dependency-inventory.js";
-import { declaredPackageImports, packageNamesOf } from "./outside-packages.js";
+import { declaredPackageImports, packageKeysIn, packageNamesOf } from "./outside-packages.js";
+import { packageKeysOf } from "./plugin-facts.js";
 import type {
   ExternalPackage,
   FileAnalysis,
@@ -393,7 +394,8 @@ describe("declaredPackageImports", () => {
       { ...pkg("npm", "@league/kit"), local: "kit" },
       pkg("go", "gorm.io/gorm"),
     ];
-    const declared = declaredPackageImports(packageNamesOf(packages, []).declared);
+    const names = packageNamesOf(packages, []).declared;
+    const declared = declaredPackageImports(names, packageKeysIn(packageKeysOf([], names)));
     expect(declared("track-parser", "typescript")).toBe(true);
     expect(declared("@pitwall/timing/laps", "javascript")).toBe(true);
     expect(declared("@league/kit", "typescript")).toBe(false);

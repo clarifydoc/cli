@@ -1,9 +1,10 @@
 import type { ClassInfo, FileAnalysis, ImportInfo, Language, PackageEcosystem } from "../types/analysis.js";
 import type { ImportResolveContext, PackageRoot } from "../types/language-plugin.js";
-import { packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
+import { packageMatchingFor } from "../extractors/registry.js";
 import { factsFor, hooksFor, loadedFactsFor, packageEcosystemsOf, sharedFacts } from "./plugin-facts.js";
 import { resolveTarget } from "../extractors/shared/link-scoring.js";
 import { importResolveContext as buildImportResolveContext, isExternalImportSource } from "./import-index.js";
+import type { PackageKeys } from "./outside-packages.js";
 
 /*
  * Which file a name means, for every reader that has only the analyses: the nearest of several, and whether an import
@@ -127,6 +128,7 @@ export function libraryImportTest(
   analysisOf: (file: string) => FileAnalysis | undefined,
   filePathMap: Map<string, string>,
   packageRoots: ReadonlyMap<string, readonly PackageRoot[]>,
+  keyOf: PackageKeys,
   thirdParty?: (source: string, language: Language) => boolean,
 ): (source: FileAnalysis, imp: ImportInfo, name: string) => boolean {
   const hasFile = (p: string): boolean => filePathMap.get(p) === p;
@@ -135,7 +137,7 @@ export function libraryImportTest(
   const ownKeys = new Map<PackageEcosystem, string[]>();
   const ownKeysOf = (ecosystem: PackageEcosystem): string[] => {
     let keys = ownKeys.get(ecosystem);
-    if (!keys) ownKeys.set(ecosystem, (keys = (packageRoots.get(ecosystem) ?? []).filter((p) => !p.external).map((p) => packageKeyOf(ecosystem, p.name))));
+    if (!keys) ownKeys.set(ecosystem, (keys = (packageRoots.get(ecosystem) ?? []).filter((p) => !p.external).map((p) => keyOf(ecosystem, p.name))));
     return keys;
   };
   const ownPackage = (source: string, language: Language): boolean => packageEcosystemsOf(language).some((ecosystem) => {

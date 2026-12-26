@@ -63,8 +63,8 @@ import type { CallableOwnerQuestion, CallableQuestions, ClassRef, FieldVerdict, 
 import { LineTwins } from "./line-twins.js";
 import { callSiteKey, hasValueFlowFacts, isFieldVerdict, mergedVerdict, solveValueFlow, valueFlowInvokeSites } from "./value-flow.js";
 import { getLanguageForFile } from "../parsers/language-map.js";
-import { packageKeyOf, packageMatchingFor } from "../extractors/registry.js";
-import { declaresSchemaTypes, factsFor, hooksFor, loadedFactsFor, packageEcosystemsOf, sharedFacts } from "./plugin-facts.js";
+import { packageMatchingFor } from "../extractors/registry.js";
+import { declaresSchemaTypes, factsFor, hooksFor, loadedFactsFor, packageEcosystemsOf, packageKeysOf, sharedFacts } from "./plugin-facts.js";
 import { buildImportDirectoryResolver, narrowedImportBindings, packageRootLookup, packageRootsOf, packagesOfLanguage, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
 import { byOrdinal, byOrdinalKey } from "./ordinal.js";
@@ -79,7 +79,7 @@ import { readAtLine, statesBlocks, visibleLocals } from "./block-locals.js";
 import { buildCollectionTypeIndex, buildTypeAliasIndex, followTypeAlias, followUnionAlias, type AliasDef, type TypeAliasIndex } from "./type-aliases.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches, withPatches } from "./analysis-patches.js";
-import { outsidePackageImports } from "./outside-packages.js";
+import { outsidePackageImports, packageKeysIn, type PackageKeys } from "./outside-packages.js";
 import type { LinkerAnswers, LinkerInput, LinkerOutput, LinkerRun, LinkerWatch } from "./linker-boundary.js";
 import { agreedEntries } from "../extractors/shared/agreed-entries.js";
 import { ownValue } from "../extractors/shared/own-value.js";
@@ -309,7 +309,7 @@ function inPathOrder(lists: readonly unknown[][], starts: ReadonlyArray<readonly
  * `typePaths`.
  */
 function linkFiles(
-  { analyses: input, subProjects = [], wants = {}, packages, loopOrder }: LinkerInput,
+  { analyses: input, subProjects = [], wants = {}, packages, packageKeys = [], loopOrder }: LinkerInput,
   answers?: LinkerAnswers,
   watch?: LinkerWatch,
 ): LinkerOutput {
@@ -319,7 +319,8 @@ function linkFiles(
     ? input
     : [...input].sort(byOrdinalKey((a) => a.filePath));
   const packageDirectory = buildImportDirectoryResolver(sorted, subProjects);
-  const thirdPartyImport = packages && outsidePackageImports(packages);
+  const keyOfPackage = packageKeysIn(packageKeys);
+  const thirdPartyImport = packages && outsidePackageImports(packages, keyOfPackage);
   const patches = [...narrowedImportBindings(sorted, packageDirectory), ...namespacedPartPlaces(sorted)];
   const analyses = withPatches(sorted, patches);
   const symbolIndex = buildSymbolIndex(analyses);
@@ -342,7 +343,7 @@ function linkFiles(
   const ownPackageWords = once(() => new Set([...packageRoots.values()].flat().filter((p) => !p.external).flatMap((p) => packageWords(p.name))));
   const nameScope: NameScope = {
     reach: importReach,
-    libraryImport: libraryImportTest(analyses, (f) => analysisAt.get(f), filePathMap, packageRoots, thirdPartyImport),
+    libraryImport: libraryImportTest(analyses, (f) => analysisAt.get(f), filePathMap, packageRoots, keyOfPackage, thirdPartyImport),
     projectRoot: (projectId) => rootOfProject.get(projectId ?? "") ?? "",
     namespaces: oncePerFile((source) => namespacesInScope(source, [...projectImports(source.projectId), ...importsOfUnbuiltFiles(source.language)])),
     writtenByPath: oncePerFile(namesWrittenByPath),
@@ -385,7 +386,7 @@ function linkFiles(
     dottedClassSuffixIndex: buildDottedClassSuffixIndex(typeDecls),
     projectOf,
     importedFilesCache: new Map(),
-    packageProjects: buildPackageProjectIndex(subProjects),
+    packageProjects: buildPackageProjectIndex(subProjects, keyOfPackage),
     importDirectory: packageDirectory,
     packageRoots,
     nameScope,
@@ -1204,7 +1205,7 @@ export function linkProject(input: LinkerInput, answers?: LinkerAnswers, watch?:
 
 /** The links of one `linkProject` run with the test folders now declared, its patches written into `input`. */
 export function buildSymbolLinks(input: readonly FileAnalysis[], subProjects: readonly SubProject[] = []): SymbolLink[] {
-  const { links, patches } = linkProject({ analyses: input, subProjects, testDirectories: getProjectTestDirectories() });
+  const { links, patches } = linkProject({ analyses: input, subProjects, packageKeys: packageKeysOf(subProjects), testDirectories: getProjectTestDirectories() });
   applyPatches(input, patches);
   return links;
 }
@@ -8125,11 +8126,11 @@ function importsNothing(analysis: FileAnalysis, ctx: LinkContext): boolean {
  * ecosystem's own key form) → its id, so a package import can be followed to
  * the sub-project that is that package.
  */
-function buildPackageProjectIndex(subProjects: readonly SubProject[]): Map<PackageEcosystem, Array<{ key: string; projectId: string }>> {
+function buildPackageProjectIndex(subProjects: readonly SubProject[], keyOf: PackageKeys): Map<PackageEcosystem, Array<{ key: string; projectId: string }>> {
   const index = new Map<PackageEcosystem, Array<{ key: string; projectId: string }>>();
   for (const p of subProjects) {
     if (!p.packageName || !p.packageEcosystem) continue;
-    const key = packageKeyOf(p.packageEcosystem, p.packageName);
+    const key = keyOf(p.packageEcosystem, p.packageName);
     const list = index.get(p.packageEcosystem) ?? [];
     list.push({ key, projectId: p.id });
     index.set(p.packageEcosystem, list);

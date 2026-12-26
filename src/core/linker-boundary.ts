@@ -1,4 +1,5 @@
 import type { CallInfo, FileAnalysis, HandedNeed, RouteInfo, SubProject, SymbolLink } from "../types/analysis.js";
+import type { PackageKey } from "../types/plugin-facts.js";
 import type { AnalysisPatch } from "./analysis-patches.js";
 import type { LibraryTypeNames } from "./library-type-names.js";
 import type { MemberLookup } from "./member-lookup.js";
@@ -16,6 +17,8 @@ export interface LinkerInput {
   testDirectories: readonly string[];
   /** What tells an import of another package (`outsidePackageImports`); where absent no import is taken for one. */
   packages?: PackageNames;
+  /** The key of each package `subProjects` and `packages` name (`packageKeysOf`): one that is missing where it is asked for ends the run. */
+  packageKeys?: readonly PackageKey[];
   /** The order the per-file loop takes the files in, as positions in path order: the links are the same in every order. */
   loopOrder?: readonly number[];
 }

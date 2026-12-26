@@ -181,6 +181,15 @@ export interface SharedFacts {
   externalModulePrefixes: readonly string[];
   /** What stands between a package's name and the rest of an import, per ecosystem (`prefixMatch`). */
   packageSeparators: ReadonlyMap<PackageEcosystem, string>;
+  /** The ecosystems whose imports name a package (`importKey`). */
+  ecosystemsWithImportKey: ReadonlySet<PackageEcosystem>;
+}
+
+/** The name of a package in its ecosystem's own form, by which two spellings of it compare (`packageKeyOf`). */
+export interface PackageKey {
+  ecosystem: PackageEcosystem;
+  name: string;
+  key: string;
 }
 
 /** A fact as JSON holds it: a regular expression as its source and flags, a set as a sorted list, a map as an object. */

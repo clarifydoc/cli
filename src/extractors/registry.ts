@@ -1049,6 +1049,9 @@ export const PACKAGE_SEPARATORS: ReadonlyMap<PackageEcosystem, string> = new Map
   [...PACKAGE_MATCHING].flatMap(([ecosystem, spec]) => (spec.prefixMatch ? [[ecosystem, spec.prefixMatch.separator] as const] : [])),
 );
 
+/** The ecosystems whose imports name a package (`PackageManagerSpec.importKey`). */
+export const ECOSYSTEMS_WITH_IMPORT_KEY: ReadonlySet<PackageEcosystem> = new Set([...PACKAGE_MATCHING].filter(([, spec]) => spec.importKey).map(([ecosystem]) => ecosystem));
+
 /**
  * A package name in its ecosystem's key form — how two manifests naming one
  * package compare (PyPI `Club_Stats` is `club-stats`); lower case where the

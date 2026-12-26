@@ -200,6 +200,7 @@ class LinkerRecording implements LinkerWatch {
       this.#list("analyses", input.analyses);
       this.#json("sub-projects", input.subProjects ?? []);
       this.#json("packages", input.packages ?? null);
+      this.#json("package-keys", input.packageKeys ?? null);
       this.#json("plugin-facts", pluginFactsTable(this.#meta.languages));
       this.#list("pending-links", input.pendingLinks);
     });

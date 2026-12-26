@@ -67,7 +67,7 @@ import {
 } from "./output-writer.js";
 import { acquireAnalysisLock, readLockOwner, AnalysisLockedError } from "./analysis-lock.js";
 import { buildReportPayload, loadReportSummary } from "./report-payload.js";
-import { factsFor, isApiContractLanguage } from "./plugin-facts.js";
+import { factsFor, isApiContractLanguage, packageKeysOf } from "./plugin-facts.js";
 import { analyzeFileOutcome, importRewriteStamp, type FileTask, type FileResult, type SkippedFile } from "./file-analyzer.js";
 import { AnalysisWorkerPool, boundHeapGrowth, type FailedFile } from "./worker-pool.js";
 import { byOrdinal } from "./ordinal.js";
@@ -92,7 +92,7 @@ import { libraryImportTest } from "./definition-pick.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput } from "./linker-boundary.js";
 import { recorded } from "./linker-recording.js";
-import { declaredPackageImports, outsidePackageImports, packageNamesOf } from "./outside-packages.js";
+import { declaredPackageImports, outsidePackageImports, packageKeysIn, packageNamesOf } from "./outside-packages.js";
 import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches } from "./analysis-patches.js";
@@ -1374,10 +1374,12 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   const subProjectRoots = new Map(subProjects.map((p) => [p.id, p.root.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "")]));
   const workspacePackage = (source: string): boolean => namesWorkspacePackage(projectRoot, source);
   const packageNames = packageNamesOf(externalPackages, workspacePackageNames(projectRoot));
-  const thirdPartyImport = declaredPackageImports(packageNames.declared);
-  const otherPackage = outsidePackageImports(packageNames);
+  const packageKeys = packageKeysOf(subProjects, packageNames.declared);
+  const keyOfPackage = packageKeysIn(packageKeys);
+  const thirdPartyImport = declaredPackageImports(packageNames.declared, keyOfPackage);
+  const otherPackage = outsidePackageImports(packageNames, keyOfPackage);
   const outsideImports: OutsideImports = {
-    libraryImport: libraryImportTest(allAnalyses, (f) => analysisByPath.get(f), buildFilePathMap(allAnalyses), packageRootsOf(subProjects), otherPackage),
+    libraryImport: libraryImportTest(allAnalyses, (f) => analysisByPath.get(f), buildFilePathMap(allAnalyses), packageRootsOf(subProjects), keyOfPackage, otherPackage),
     thirdParty: otherPackage,
   };
   const classIndex = buildClassIndex(allAnalyses, importIndex, outsideImports);
@@ -1459,7 +1461,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   // `docker info` against a stopped daemon takes seconds: ask while the linker works, read the answer at the LSP step.
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const { pendingLinks } = projectPassResult;
-  const chainInput: ChainInput = { analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames, pendingLinks };
+  const chainInput: ChainInput = { analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames, packageKeys, pendingLinks };
   const { links, needs: handedNeeds, attributeWrites: attributeWriteSites = [], libraryTypes, droppedRoutes, dispatchLinks } = recorded(chainInput, (watch) => linkChain(chainInput, watch));
   let symbolLinks = links;
   if (pendingLinks.length > 0 && verbose) progress.detail(`  Project-pass links: ${pendingLinks.length}`);

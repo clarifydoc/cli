@@ -6,6 +6,7 @@ import { tempTree } from "./files-testkit.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput, ChainOutput, LinkerInput } from "./linker-boundary.js";
 import { recorded, RECORDINGS } from "./linker-recording.js";
+import { packageKeysOf } from "./plugin-facts.js";
 import { analyzeEach } from "./scan-testkit.js";
 
 /**
@@ -107,11 +108,13 @@ export const analysesOf = (files: Record<string, string>): Promise<FileAnalysis[
 export const leagueAnalyses = async (): Promise<FileAnalysis[]> => (await analysesOf(FILES)).sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
 
 /** What the linker takes for it, with everything asked for that a run can give. */
+const PACKAGES = { declared: [{ ecosystem: "npm", name: "squad-kit" }], workspaceNames: [] } as const;
 export const leagueInput = (analyses: readonly FileAnalysis[]): LinkerInput => ({
   analyses,
   subProjects: [GARAGE],
   testDirectories: [],
-  packages: { declared: [{ ecosystem: "npm", name: "squad-kit" }], workspaceNames: [] },
+  packages: PACKAGES,
+  packageKeys: packageKeysOf([GARAGE], PACKAGES.declared),
   wants: { attributeWrites: true, libraryTypes: true },
 });
 

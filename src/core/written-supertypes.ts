@@ -6,6 +6,7 @@ import { declaredPackageAt, filesByTypePath, packageAt } from "./class-evidence.
 import { libraryImportTest, pickDefinition } from "./definition-pick.js";
 import { isExternalImportSource } from "./import-index.js";
 import { isWildcardImport } from "./import-scope.js";
+import { packageKeysIn } from "./outside-packages.js";
 import { bareSupertypeName, sameTypeSpace } from "./typed-receivers.js";
 
 /**
@@ -122,7 +123,7 @@ export function createWrittenSupertypes(analyses: readonly FileAnalysis[], outsi
   };
   let ownTest: OutsideImports["libraryImport"] | undefined;
   const libraryImport: OutsideImports["libraryImport"] = (source, imp, name) =>
-    (outside?.libraryImport ?? (ownTest ??= libraryImportTest(analyses, (f) => analysisOf.get(f), buildFilePathMap([...analyses]), new Map())))(source, imp, name);
+    (outside?.libraryImport ?? (ownTest ??= libraryImportTest(analyses, (f) => analysisOf.get(f), buildFilePathMap([...analyses]), new Map(), packageKeysIn([]))))(source, imp, name);
   /**
    * Whether what `imp` binds to `name` lies outside the project, where a name reaches a file only through its imports.
    * A well-known prefix alone (`requests`, another language's `context`) is no proof beside a project module of that name.

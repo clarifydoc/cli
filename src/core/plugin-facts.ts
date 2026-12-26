@@ -1,7 +1,8 @@
-import type { Language, PackageEcosystem } from "../types/analysis.js";
+import type { Language, PackageEcosystem, SubProject } from "../types/analysis.js";
 import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta } from "../types/language-plugin.js";
-import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
+import type { CallFacts, LoadedFacts, ManifestFacts, Plain, PackageKey, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
 import {
+  ECOSYSTEMS_WITH_IMPORT_KEY,
   ALL_BUILTIN_MEMBERS,
   ALL_EXTERNAL_MODULE_PREFIXES,
   EXTENSION_TO_LANGUAGE,
@@ -14,6 +15,7 @@ import {
   REGISTERED_LANGUAGES,
   STRIP_SOURCE_EXTENSION_RE,
   manifestFor as registeredManifest,
+  packageKeyOf,
   pluginFor as registeredPlugin,
 } from "../extractors/registry.js";
 import { MATCH_EXTENSIONS } from "../extractors/shared/link-scoring.js";
@@ -285,6 +287,21 @@ export function declaresSchemaTypes(language: string | undefined): boolean {
  */
 export const hooksFor: (language: Language) => PluginHooks | undefined = registeredPlugin;
 
+/**
+ * The key of each package the linker compares by one: what the sub-projects are called and hold, and what the manifests
+ * declare. A plugin's function makes the keys, so they are worked out ahead of a run, each pair of ecosystem and name once.
+ */
+export function packageKeysOf(subProjects: readonly SubProject[], declared: Iterable<{ ecosystem: PackageEcosystem; name: string }> = []): PackageKey[] {
+  const keys = new Map<string, PackageKey>();
+  const add = (ecosystem: PackageEcosystem, name: string) => keys.set(`${ecosystem}\0${name}`, { ecosystem, name, key: packageKeyOf(ecosystem, name) });
+  for (const p of subProjects) {
+    if (p.packageName && p.packageEcosystem) add(p.packageEcosystem, p.packageName);
+    for (const pkg of p.packages ?? []) add(pkg.ecosystem, pkg.name);
+  }
+  for (const pkg of declared) add(pkg.ecosystem, pkg.name);
+  return [...keys.values()];
+}
+
 /** What is one value for all languages. */
 export const sharedFacts: SharedFacts = {
   builtinMembers: ALL_BUILTIN_MEMBERS,
@@ -298,6 +315,7 @@ export const sharedFacts: SharedFacts = {
   matchExtensions: MATCH_EXTENSIONS,
   externalModulePrefixes: ALL_EXTERNAL_MODULE_PREFIXES,
   packageSeparators: PACKAGE_SEPARATORS,
+  ecosystemsWithImportKey: ECOSYSTEMS_WITH_IMPORT_KEY,
 };
 
 /** `value` as JSON holds it (`Plain`). Throws on a function: it is no fact. */
