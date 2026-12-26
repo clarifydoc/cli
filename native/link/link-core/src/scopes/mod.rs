@@ -13,7 +13,7 @@ use model::{FileId, FunctionInfo, FunctionInfoLocalTypes, Id};
 
 /// The function inside a function that a bare call means.
 #[derive(Clone, Copy, Debug)]
-pub struct Nested {
+pub(crate) struct Nested {
     pub function: Id<FunctionInfo>,
     /// The plugin read the scopes itself.
     pub stated: bool,

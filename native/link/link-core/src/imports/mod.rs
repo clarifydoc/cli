@@ -11,14 +11,14 @@ const MAX_REEXPORT_DEPTH: u32 = 5;
 
 /// A definition with the file it stands in (`ForwardedDefinition`).
 #[derive(Clone, Copy, Debug)]
-pub struct Defined<'r> {
+pub(crate) struct Defined<'r> {
     pub file: FileId,
     pub def: &'r SymbolDef,
 }
 
 /// What an importer of a name gets.
 #[derive(Clone, Copy, Debug)]
-pub struct Exported<'r> {
+pub(crate) struct Exported<'r> {
     pub def: Option<&'r SymbolDef>,
     /// The file gives out another symbol of its own under the name.
     pub renamed: bool,
@@ -300,14 +300,14 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Finds none so far: no import names a function by its namespace.
     // port: src/core/symbol-linker.ts#importedNamespacedFunction@60c177992c54
-    pub(crate) fn imported_namespaced_function(self, _: FileId, source: Text, _: Option<FileId>) -> Res<()> {
+    pub(crate) fn imported_namespaced_function(self, source: Text) -> Res<()> {
         never!(self.run.texts.get(source).contains('\\'), 16653);
         Ok(())
     }
 
     /// Finds none so far: no file has an import that puts the members of a module in scope, by itself or as a part.
     // port: src/core/symbol-linker.ts#inScopeMember@73ad3d8f5df3
-    pub(crate) fn in_scope_member(self, site: Site<'m>, _: Text) -> Res<()> {
+    pub(crate) fn in_scope_member(self, site: Site<'m>) -> Res<()> {
         let file = site.file;
         let any = || self.run.imports_of(file).iter().any(|import| import.in_scope.is_some());
         never!(*self.caches.imports.in_scope.of(file, any), 17333);

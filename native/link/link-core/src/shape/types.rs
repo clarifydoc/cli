@@ -4,7 +4,7 @@ use super::{behind, NameShape, CLASS_HEAD, NEW_WORD};
 use crate::{Cx, Link, Res, Site, SymbolDef};
 use js_regex::JsRegex;
 use link_api::Text;
-use model::{said, says, trim, CallFactsHas, CallInfo, CallInfoConstruction, CallInfoKind, FileId, LanguagePluginManifestPathCallTypesNeedScope, Str};
+use model::{said, says, trim, CallFactsHas, CallInfo, CallInfoConstruction, CallInfoKind, LanguagePluginManifestPathCallTypesNeedScope, Str};
 use std::rc::Rc;
 
 impl<'m> Cx<'_, 'm> {
@@ -82,7 +82,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// Whether what the call gives cannot be what the function takes. It is so nowhere so far.
     // port: src/core/symbol-linker.ts#directCallMisfit@c5345e4d3399
-    pub(crate) fn direct_call_misfit(self, site: Site<'m>, _target: FileId, def: &SymbolDef) -> Res<bool> {
+    pub(crate) fn direct_call_misfit(self, site: Site<'m>, def: &SymbolDef) -> Res<bool> {
         let model = self.run.model();
         let facts = self.run.loaded_facts_for(self.run.language_of(site.file));
         let Some(calls) = facts.and_then(|facts| facts.calls) else { return Ok(false) };

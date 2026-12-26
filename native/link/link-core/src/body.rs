@@ -87,7 +87,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let imported_from = said(call.target);
         let bound_elsewhere = || imported_from.is_some_and(|target| self.run.imports_of(file).iter().any(|i| i.source == target && i.in_scope.is_none()));
         if bare_name && cross_file && !bound_elsewhere() {
-            self.in_scope_member(site, name)?;
+            self.in_scope_member(site)?;
         }
 
         let mut target_file = file;
@@ -102,7 +102,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             } else {
                 self.import_path(target, file)?
             };
-            self.imported_namespaced_function(file, target, found)?;
+            self.imported_namespaced_function(target)?;
             let Some(found) = found else { outside!(14188) };
             target_file = found;
         } else {
@@ -132,7 +132,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // `Garage.open` where the class has a member of the instance and one of the class object under the name.
         if let (Some(_), true, Some(head), Some(tail)) = (def, of_two && target_file == file, shape.head, shape.tail) {
             if self.tables.class_at.has(file, head) {
-                def = crate::class_level_key(self.run, head, tail).and_then(|key| symbols.get(file, key)).or(def);
+                def = self.class_level_key(head, tail).and_then(|key| symbols.get(file, key)).or(def);
             }
         }
         if let (false, Some(member), Some(via)) = (is_qualified, call.member, said(call.via(model))) {
@@ -147,7 +147,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             never!(bare_is_function && texts.get(def.name).contains('.'), 14249);
             never!(is_qualified && self.written_from_top(site)?, 14251);
             let counted = call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty());
-            never!(bare_name && counted && self.direct_call_misfit(site, target_file, def)?, 14253);
+            never!(bare_name && counted && self.direct_call_misfit(site, def)?, 14253);
             never!(is_qualified && target_file == file && of_two && self.run.states(analysis.language, |facts| facts.bare_member_receivers), 14255);
         }
         never!(of_two && call.receiver_type.is_some_and(|receiver| self.run.text(receiver).contains('.')), 14260);
@@ -195,14 +195,11 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         if let Some(owner) = owner_class {
-            let beside = def.filter(|def| in_class.is_some() && self.member_class_of(file, def).is_none());
+            let is_member = def.is_some_and(|def| self.member_class_of(file, def).is_some());
+            let beside = def.filter(|_| in_class.is_some() && !is_member);
             let hides = self.run.states(analysis.language, |facts| facts.bare_members_hide_functions);
             never!(beside.is_some() && hides && call.global_scope(model).is_none() && !says(call.namespace_qualified(model)), 14381);
-            let may_be_own = match def {
-                Some(def) => beside.is_some_and(|def| self.member_of_twin(file, def)) || self.member_class_of(file, def).is_some(),
-                None => true,
-            };
-            if may_be_own {
+            if def.is_none() || is_member || beside.is_some_and(|def| self.member_of_twin(file, def)) {
                 if let Some(hit) = self.find_method_in_class(owner, file, name, file, self.caller_side(site)?, false)? {
                     never!(hit.file != file || !self.is_under(hit.symbol, owner), 14401);
                     if def.is_none_or(|def| def.name != hit.symbol || def.line != hit.line) {
@@ -262,7 +259,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         };
         // A bare name in a class can be a member of a base that the files do not show.
         if link.confidence == Some(Confidence::Extracted) && bare_name && !bare_is_function {
-            if let Some(owner) = self.caller_class(site)?.filter(|owner| *owner != Text::EMPTY) {
+            let owner = if owner_class.is_some() { owner_class } else { self.caller_class(site)? };
+            if let Some(owner) = owner.filter(|owner| *owner != Text::EMPTY) {
                 let own = target_file == file && (self.is_under(def.name, owner) || self.member_class_of(target_file, def) == Some(owner));
                 never!(!own && !self.tables.class_at.has(target_file, def.name) && self.unseen_ancestor(owner, file)?, 15668);
             }

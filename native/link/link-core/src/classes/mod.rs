@@ -14,7 +14,7 @@ use std::cell::{OnceCell, RefCell};
 
 /// A method that a class or an ancestor of it declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hit {
+pub(crate) struct Hit {
     pub file: FileId,
     pub symbol: Text,
     pub line: u32,
@@ -22,7 +22,7 @@ pub struct Hit {
 
 /// Which members of a class a call can reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MemberSide {
+pub(crate) enum MemberSide {
     Instance,
     /// A member called on the class object itself.
     Class,
@@ -149,12 +149,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         self.case_insensitive(language) || self.run.states(language, |stated| stated.case_insensitive_callables)
     }
 
-    /// `nameKey(language, a) === nameKey(language, b)`. The lowercase texts are made only for a language that ignores the case
-    /// and two names that differ.
+    /// `nameKey(language, a) === nameKey(language, b)`. Two names of ASCII are compared without their lowercase texts.
     // port: src/core/symbol-linker.ts#nameKey@64a181022244
     pub(crate) fn same_name(self, language: Language, a: Text, b: Text) -> bool {
-        let lower = |name: Text| self.run.texts.get(name).to_lowercase();
-        a == b || (self.case_insensitive(language) && lower(a) == lower(b))
+        let [first, second] = [a, b].map(|name| self.run.texts.get(name));
+        let alike = || if first.is_ascii() && second.is_ascii() { first.eq_ignore_ascii_case(second) } else { first.to_lowercase() == second.to_lowercase() };
+        a == b || (self.case_insensitive(language) && alike())
     }
 }
 

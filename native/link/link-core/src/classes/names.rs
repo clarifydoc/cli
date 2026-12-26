@@ -1,5 +1,6 @@
 //! Names that are put together of two, or cut in two, to be looked up.
 
+use crate::tables::CLASS_LEVEL;
 use crate::Cx;
 use link_api::Text;
 
@@ -25,12 +26,20 @@ impl Cx<'_, '_> {
 
     /// `` `${class}.${member}` ``, where the run has that text.
     pub(super) fn member_name(self, class: Text, member: Text) -> Option<Text> {
-        let texts = &self.run.texts;
+        self.joined([class, member].map(|name| self.run.texts.get(name)), "")
+    }
+
+    /// The key of a member of the class object beside that of an instance member. `None` where nobody has kept such a text: no
+    /// table has it.
+    // port: src/core/symbol-linker.ts#classLevelKey@0e63e95daf5c
+    pub(crate) fn class_level_key(self, owner: Text, name: Text) -> Option<Text> {
+        self.joined([owner, name].map(|name| self.run.texts.get(name)), CLASS_LEVEL)
+    }
+
+    fn joined(self, [owner, name]: [&str; 2], level: &str) -> Option<Text> {
         let mut joined = self.caches.classes.joined.borrow_mut();
         joined.clear();
-        joined.push_str(texts.get(class));
-        joined.push('.');
-        joined.push_str(texts.get(member));
-        texts.find(&joined)
+        [owner, level, ".", name].iter().for_each(|part| joined.push_str(part));
+        self.run.texts.find(&joined)
     }
 }

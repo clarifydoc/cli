@@ -9,7 +9,7 @@ mod types;
 
 pub use declared::{declared_leaf_names, DeclaredLeaves};
 pub use maps::{family_holds_maps, MapFamilies};
-pub use records::Recorded;
+pub(crate) use records::Recorded;
 pub(crate) use spelling::{behind, binds_name, is_plain_name, names_twin, HAS_COLONS};
 
 use crate::{Cx, Site};
@@ -23,7 +23,7 @@ pub(crate) const SETUP: &str = "<setup>";
 
 /// What the text of a name says, made once for each different one (`split`, `slice`, `toLowerCase` and the patterns).
 #[derive(Clone, Copy, Debug)]
-pub struct NameShape {
+pub(crate) struct NameShape {
     /// How many parts the dots make; an empty name has one.
     pub parts: u32,
     /// The parts, where the run has them as texts. No table can hold one that is `None`.

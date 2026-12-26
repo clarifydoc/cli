@@ -342,3 +342,14 @@ fn a_class_with_a_base_stops() {
     assert_eq!([mixed(r#""kind":"include""#), mixed(r#""kind":"extend""#)], [stop(15757), Ok(false)]);
     assert_eq!(mixed(r#""kind":"include","injectedOnly":true"#), Ok(false));
 }
+
+#[test]
+fn a_class_level_key_is_one_that_somebody_kept() {
+    with_file(&[], &[], |cx, _| {
+        let (garage, park) = (cx.name("Garage"), cx.name("park"));
+        assert_eq!(cx.class_level_key(garage, park), None);
+        let kept = cx.name("Garage.self.park");
+        assert_eq!(cx.class_level_key(garage, park), Some(kept));
+        assert_eq!(cx.class_level_key(park, garage), None);
+    });
+}

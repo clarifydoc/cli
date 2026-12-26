@@ -10,7 +10,7 @@ mod twin_keyed;
 
 pub use class_index::{build_class_at, files_by_class_name, shared_catalog_inputs, ClassFiles};
 pub(crate) use class_nesting::{classes_around, classes_in_order, classes_open_at};
-pub(crate) use keys::{bare_class_name, class_level_key};
+pub(crate) use keys::{bare_class_name, CLASS_LEVEL};
 #[cfg(test)]
 pub(crate) use symbol_index::testing;
 pub use symbol_index::{build_symbol_index, CutAnswers, SymbolDef, SymbolIndex};

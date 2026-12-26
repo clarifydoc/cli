@@ -104,7 +104,7 @@ fn a_member_of_another_language_stops() {
         let foreign = |source: &str| cx.foreign_import_member(file(cx, "a.ts"), cx.run.texts.keep(source));
         assert_eq!(foreign("club").unwrap(), ());
         assert_eq!(foreign("league/kickOff").unwrap_err(), at("symbol-linker", 13871));
-        let namespaced = |source: &str| cx.imported_namespaced_function(file(cx, "a.ts"), cx.run.texts.keep(source), None);
+        let namespaced = |source: &str| cx.imported_namespaced_function(cx.run.texts.keep(source));
         assert_eq!(namespaced("club/kick").unwrap(), ());
         assert_eq!(namespaced(r"Club\kick").unwrap_err(), at("symbol-linker", 16653));
     });

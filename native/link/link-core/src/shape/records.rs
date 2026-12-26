@@ -8,7 +8,7 @@ use model::{says, FunctionInfo, FunctionInfoLocalTypes, Id};
 
 /// `null` or `undefined` of `recordCall`: for the first there is no link, for the second the search goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Recorded {
+pub(crate) enum Recorded {
     NoRecord,
     NoLink,
 }

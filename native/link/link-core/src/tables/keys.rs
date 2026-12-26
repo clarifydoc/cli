@@ -1,16 +1,7 @@
 //! The keys of the tables that are spelled and not written in the source.
 
-use link_api::{Run, Text};
-
 /// What the key of a class-level member carries before its name, where an instance member of that name is declared beside it.
-pub(super) const CLASS_LEVEL: &str = ".self";
-
-/// The key of a member of the class object beside that of an instance member. `None` where nobody has kept such a text: no
-/// table has it.
-// port: src/core/symbol-linker.ts#classLevelKey@0e63e95daf5c
-pub(crate) fn class_level_key(run: &Run, owner: Text, name: Text) -> Option<Text> {
-    run.texts.find(&[run.texts.get(owner), CLASS_LEVEL, ".", run.texts.get(name)].concat())
-}
+pub(crate) const CLASS_LEVEL: &str = ".self";
 
 /// A type as written without its arguments and its namespace: `Base<T>`, Python's `Base[T]`, `league.Base`.
 // port: src/core/symbol-linker.ts#bareClassName@fca47ad910e9
@@ -30,19 +21,7 @@ fn before_arguments(written: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::symbol_index::testing::{with_run, NO_FACTS};
     use js_regex::js_regex;
-
-    #[test]
-    fn a_class_level_key_is_one_that_somebody_kept() {
-        with_run("[]", NO_FACTS, |run| {
-            let (garage, park) = (run.texts.keep("Garage"), run.texts.keep("park"));
-            assert_eq!(class_level_key(run, garage, park), None);
-            let kept = run.texts.keep("Garage.self.park");
-            assert_eq!(class_level_key(run, garage, park), Some(kept));
-            assert_eq!(class_level_key(run, park, garage), None);
-        });
-    }
 
     #[test]
     fn a_type_is_bare_without_its_arguments_and_its_namespace() {

@@ -20,12 +20,10 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-pub use classes::{Hit, MemberSide};
+pub(crate) use classes::MemberSide;
 pub use context::{Caches, Cx, Res, Site, Stop};
 pub use dump::table_lines;
-pub use imports::{Defined, Exported};
 pub use link::{Link, LinkForm};
 pub use patches::with_patches;
-pub use scopes::Nested;
-pub use shape::{declared_leaf_names, family_holds_maps, DeclaredLeaves, MapFamilies, NameShape, Recorded};
+pub use shape::{declared_leaf_names, family_holds_maps, DeclaredLeaves, MapFamilies};
 pub use tables::*;

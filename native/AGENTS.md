@@ -60,6 +60,8 @@ list.
   and language. It ends the work that needed the answer, up to where the linker leaves the call unanswered. It never
   becomes `None`, a default or a kept answer: that would say the language has no such rule. `run.hooks(language)` has the
   functions alone and says nothing of a missing one.
+- **What is ported in part keeps the shape of the answer.** A function that so far finds nothing or stops returns `Res<()>`;
+  one that TypeScript answers with yes or no returns `Res<bool>`, so that its caller already reads as it will.
 - **A dispatch resolver has no flag.** All of them are rows of
   [resolvers.rs](link/link-plugins/src/resolvers.rs), ported or not, in the order that the linker runs them in.
 - **The run is given data only**: the model, the files, the sub-projects and the plugin table. It makes its look-ups
