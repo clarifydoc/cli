@@ -16,7 +16,7 @@ import { linkProject } from "./symbol-linker.js";
 const LANGUAGES: Record<string, Language> = { ts: "typescript", js: "javascript", rb: "ruby", go: "go", cs: "csharp", h: "cpp", cpp: "cpp", rs: "rust", java: "java", scala: "scala" };
 
 const FILES: Record<string, string> = {
-  // Function values handed on, one helper handing its parameter to itself, an interface with two classes, a nested function.
+  // Function values handed on, one helper handing its parameter to itself, an interface with two classes and other names for them, a nested function.
   "web/helper.ts": `export function save(job: () => void) { job(); }
 export function wrap(job: () => void) { save(job); }
 export function again(job: () => void, left: number) { if (left > 0) again(job, left - 1); job(); }
@@ -29,6 +29,8 @@ export function sellClub() { return signClub(); }
 export interface Ledger { post(job: () => void): void; }
 export class PaperLedger implements Ledger { post(job: () => void) { job(); } }
 export class QuickLedger implements Ledger { post(job: () => void) { signClub(); job(); } }
+export type Book = PaperLedger;
+export type EitherLedger = PaperLedger | QuickLedger;
 `,
   "web/match.ts": `import { sellClub } from "./club";
 import { again, save, sign, wrap } from "./helper";
@@ -78,7 +80,7 @@ end
 end
 `,
   // An import two names stand for, and a part written with its namespace: the two facts the linker corrects.
-  "garage/club/v2/club.go": "package club\n\ntype Club struct{ Name string }\n\nfunc Sign(name string) *Club { return &Club{Name: name} }\n\nfunc (c *Club) Sell() string { return c.Name }\n",
+  "garage/club/v2/club.go": "package club\n\ntype Club struct{ Name string }\n\ntype Clubs []*Club\n\nfunc Sign(name string) *Club { return &Club{Name: name} }\n\nfunc (c *Club) Sell() string { return c.Name }\n",
   "garage/play/play.go": "package play\n\nimport \"example.com/league/garage/club/v2\"\n\nfunc Play() string {\n\tc := club.Sign(\"Kane\")\n\treturn c.Sell()\n}\n",
   "engine/club.h": "#pragma once\nnamespace Away {\nclass Club {\n public:\n  int points();\n  int total();\n};\n}\n",
   "engine/club.cpp": "#include \"club.h\"\nint Away::Club::points() { return total(); }\nint Away::Club::total() { return 3; }\n",

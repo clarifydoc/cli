@@ -7064,7 +7064,7 @@ interface LinkMemos {
 }
 
 /** Lookup tables built once per linkProject run, shared by every call resolution. */
-interface LinkContext {
+export interface LinkContext {
   filePathMap: Map<string, string>;
   /** The classes told apart by their number of type parameters (`typeParameterCountNamesClass`). */
   arityTwins: ArityTwins;

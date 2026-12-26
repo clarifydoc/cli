@@ -3,7 +3,7 @@ import type { AnalysisPatch } from "./analysis-patches.js";
 import type { LibraryTypeNames } from "./library-type-names.js";
 import type { MemberLookup } from "./member-lookup.js";
 import type { PackageNames } from "./outside-packages.js";
-import type { AnonymousInstances, AttributeWriteSite } from "./symbol-linker.js";
+import type { AnonymousInstances, AttributeWriteSite, LinkContext } from "./symbol-linker.js";
 
 /** What one run of the symbol linker (`linkProject`) reads. */
 export interface LinkerInput {
@@ -93,7 +93,7 @@ export interface LinkerRun {
  */
 export interface LinkerWatch {
   /** The indexes are built, no call is resolved yet. `again` repeats a run of another time from what it says. */
-  ready?(state: LinkerState, again: (run: LinkerRun) => Pick<LinkerRun, "link" | "extra">): void;
+  ready?(context: LinkContext, again: (run: LinkerRun) => Pick<LinkerRun, "link" | "extra">): void;
   /** A run starts. */
   runStarts?(n: number): void;
   /** A run has its answer; one that throws has none. */

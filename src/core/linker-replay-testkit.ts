@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../types/analysis.js";
 import { canonicalText } from "./canonical-json.js";
-import type { LinkerInput, LinkerOutput, LinkerRun, LinkStep } from "./linker-boundary.js";
-import type { Place, RecordedRun, RecordedState, RecordingMeta } from "./linker-recording.js";
+import type { LinkerInput, LinkerOutput, LinkerRun, LinkerWatch, LinkStep } from "./linker-boundary.js";
+import type { RecordedRun, RecordedState, RecordingMeta } from "./linker-recording.js";
+import { placesOf, tableLines, type Place } from "./linker-tables.js";
 import { linkProject, type LoneBody } from "./symbol-linker.js";
 
 /**
@@ -137,24 +138,47 @@ export function replaySteps({ folder, meta, input }: Recording): string[] {
 /** Ends a run of the linker that has shown what it was started for. */
 class Enough extends Error {}
 
-/** Builds the linker's indexes from a recorded input and repeats each recorded run on them. Gives the differences. */
-export function replayRuns({ folder, input }: Recording): string[] {
-  const differences: string[] = [];
+/** Builds the linker's indexes from `input`, hands them over and resolves nothing. */
+function withIndexes(input: LinkerInput, use: NonNullable<LinkerWatch["ready"]>): void {
   try {
     linkProject(input, {}, {
-      ready({ analyses }, again) {
-        const placed = new Placed(input, analyses);
-        for (const line of linesOf(folder, "runs")) {
-          const { at, call = placed.at<CallInfo>(at!), tail, written, extra = 0, link: recorded, ...run } = JSON.parse(line) as RecordedRun;
-          const { link, extra: kept } = again({ ...run, call, reference: !!run.reference, tailHead: tail, receiverWrittenIn: written, unrepeatable: false, extra, link: null } satisfies LinkerRun);
-          const [a, b] = [JSON.stringify({ link, extra: kept }), JSON.stringify({ link: recorded, extra })];
-          if (!sameText(a, b)) differences.push(`run ${run.n}, ${call.name} in ${run.file}: ${a.slice(0, 300)} instead of ${b.slice(0, 300)}`);
-        }
+      ready(context, again) {
+        use(context, again);
         throw new Enough();
       },
     });
   } catch (error) {
     if (!(error instanceof Enough)) throw error;
   }
+}
+
+/** Builds the linker's indexes from a recorded input. Gives where they are not the recorded tables, a line of each table. */
+export function replayTables({ folder, meta, input }: Recording): string[] {
+  const differences: string[] = [];
+  withIndexes(input, (context) => {
+    const recorded = new Set(Object.keys(meta.lines).filter((name) => name.startsWith("tables/")));
+    for (const [table, lines] of tableLines(context, placesOf(input.analyses.map((a) => a.filePath), context.analyses))) {
+      const name = `tables/${table}`;
+      const [now, then] = [[...lines], recorded.delete(name) ? [...linesOf(folder, name)] : []];
+      const at = Array.from({ length: Math.max(now.length, then.length) }).findIndex((_, i) => now[i] !== then[i]);
+      if (at >= 0) differences.push(`${name}, line ${at + 1}: ${now[at]?.slice(0, 300)} instead of ${then[at]?.slice(0, 300)}`);
+    }
+    for (const name of recorded) differences.push(`${name} is not built`);
+  });
+  return differences;
+}
+
+/** Builds the linker's indexes from a recorded input and repeats each recorded run on them. Gives the differences. */
+export function replayRuns({ folder, input }: Recording): string[] {
+  const differences: string[] = [];
+  withIndexes(input, ({ analyses }, again) => {
+    const placed = new Placed(input, analyses);
+    for (const line of linesOf(folder, "runs")) {
+      const { at, call = placed.at<CallInfo>(at!), tail, written, extra = 0, link: recorded, ...run } = JSON.parse(line) as RecordedRun;
+      const { link, extra: kept } = again({ ...run, call, reference: !!run.reference, tailHead: tail, receiverWrittenIn: written, unrepeatable: false, extra, link: null } satisfies LinkerRun);
+      const [a, b] = [JSON.stringify({ link, extra: kept }), JSON.stringify({ link: recorded, extra })];
+      if (!sameText(a, b)) differences.push(`run ${run.n}, ${call.name} in ${run.file}: ${a.slice(0, 300)} instead of ${b.slice(0, 300)}`);
+    }
+  });
   return differences;
 }

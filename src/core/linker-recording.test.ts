@@ -42,7 +42,7 @@ describe("a recorded run of the linker", () => {
     const { meta } = readRecording(recording);
     expect(meta).toMatchObject({ format: 1, engine: EXTRACTOR_VERSION, testDirectories: [], wants: { attributeWrites: true, libraryTypes: true } });
     expect(meta.languages).toEqual(["cpp", "csharp", "go", "javascript", "ruby", "rust", "typescript"]);
-    const parts = readdirSync(recording);
+    const parts = readdirSync(recording, { recursive: true }).map((name) => String(name).replaceAll("\\", "/"));
     expect(parts).toEqual(expect.arrayContaining(["sub-projects.json", "packages.json", "plugin-facts.json", "output.json", "times.json"]));
     const lists = parts.filter((name) => name.endsWith(".ndjson")).map((name) => name.slice(0, -".ndjson".length));
     expect(meta.lines).toEqual(Object.fromEntries(lists.map((name) => [name, [...linesOf(recording, name)].length])));

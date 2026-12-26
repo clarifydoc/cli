@@ -11,6 +11,7 @@
  * - `analyses.ndjson`: `LinkerInput.analyses`, in the order the caller holds them in;
  * - `sub-projects.json`, `packages.json` (null where the input names none), `plugin-facts.json` (`pluginFactsTable` of the
  *   languages of the analyses): the rest of what the linker reads;
+ * - `tables/<name>.ndjson`: the indexes the calls are resolved with (linker-tables.ts);
  * - `runs.ndjson` ({@link RecordedRun}): each call resolved from scratch, in the order of its number, those of steps after
  *   the loop among them;
  * - `links-<step>.ndjson` ({@link LinkStep}): the whole list of links as it stands after the step; `08-fanouts` is not that
@@ -25,18 +26,13 @@ import { createHash, type Hash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { threadId } from "node:worker_threads";
-import type { CallInfo, FileAnalysis, Language, SymbolLink } from "../types/analysis.js";
+import type { CallInfo, Language, SymbolLink } from "../types/analysis.js";
 import type { LinkerInput, LinkerOutput, LinkerRun, LinkerState, LinkerWatch, LinkStep, StepResults } from "./linker-boundary.js";
+import { placesOf, tableLines, type Place } from "./linker-tables.js";
 import { EXTRACTOR_VERSION } from "./manifest.js";
 import { pluginFactsTable } from "./plugin-facts.js";
 import { notRecorded, recordingFolder } from "./seam-recorder.js";
-import type { AttributeWriteSite, LoneBody } from "./symbol-linker.js";
-
-/**
- * Where a record of the input is: `12.functions.3.calls.4` is the fifth call of the fourth function of the file on line
- * 12 of `analyses.ndjson`, all counted from 0. That is the caller's order, not the path order the linker works in.
- */
-export type Place = string;
+import type { AttributeWriteSite, LinkContext, LoneBody } from "./symbol-linker.js";
 
 /** A line of `runs.ndjson`: a {@link LinkerRun} with what is empty left out. */
 export interface RecordedRun {
@@ -105,6 +101,11 @@ export interface RecordingMeta {
 export const RECORDINGS = "linkProject";
 
 const RUNS = "runs.ndjson";
+const TABLES = "tables";
+
+function* jsonLines(values: readonly unknown[]): Generator<string> {
+  for (const value of values) yield JSON.stringify(value);
+}
 
 /** A part being written. */
 class Part {
@@ -163,9 +164,9 @@ class LinkerRecording implements LinkerWatch {
   readonly #open = new Map<string, Part>();
   readonly #times: RecordedTimes = { indexes: 0, loop: 0, whole: 0 };
   readonly #state: RecordedState = { settledTwins: {}, loneBody: [], members: [], overloaded: [] };
-  readonly #lineOf: ReadonlyMap<string, number>;
-  /** The place of each call and each method. */
-  readonly #places = new Map<object, Place>();
+  /** The caller's files, in the order of `analyses.ndjson`. */
+  readonly #files: readonly string[];
+  #places: ReadonlyMap<object, Place> = new Map();
   #runs?: Part;
   /** How many calls had settled a twin when last asked. */
   #settled = 0;
@@ -186,9 +187,9 @@ class LinkerRecording implements LinkerWatch {
       fanouts: 0,
       within: {},
     };
-    this.#lineOf = new Map(input.analyses.map((a, line) => [a.filePath, line]));
+    this.#files = input.analyses.map((a) => a.filePath);
     this.#attempt(() => {
-      mkdirSync(this.#partial, { recursive: true });
+      mkdirSync(join(this.#partial, TABLES), { recursive: true });
       this.#list("analyses", input.analyses);
       this.#json("sub-projects", input.subProjects ?? []);
       this.#json("packages", input.packages ?? null);
@@ -227,34 +228,23 @@ class LinkerRecording implements LinkerWatch {
     this.#end(`${name}.json`);
   }
 
-  #list(name: string, values: readonly unknown[]): void {
+  #lines(name: string, lines: Iterable<string>): void {
     const part = this.#part(`${name}.ndjson`);
-    for (const value of values) part.line(JSON.stringify(value));
+    for (const line of lines) part.line(line);
     this.#end(`${name}.ndjson`);
   }
 
-  ready({ analyses }: LinkerState): void {
-    this.#times.indexes = this.#elapsed();
-    this.#attempt(() => {
-      for (const analysis of analyses) this.#place(analysis, String(this.#lineOf.get(analysis.filePath)));
-      this.#runs = this.#part(RUNS);
-    });
+  #list(name: string, values: readonly unknown[]): void {
+    this.#lines(name, jsonLines(values));
   }
 
-  /** Notes where the calls and methods of a file are. Two places can hold one record: the first names it. */
-  #place(analysis: FileAnalysis, line: string): void {
-    const note = (record: object, at: Place): void => {
-      if (!this.#places.has(record)) this.#places.set(record, at);
-    };
-    const callers = (list: ReadonlyArray<{ calls: readonly CallInfo[] }>, at: Place): void =>
-      list.forEach((caller, i) => {
-        note(caller, `${at}.${i}`);
-        caller.calls.forEach((call, k) => note(call, `${at}.${i}.calls.${k}`));
-      });
-    callers(analysis.functions, `${line}.functions`);
-    analysis.classes.forEach((cls, i) => callers(cls.methods, `${line}.classes.${i}.methods`));
-    callers(analysis.routes, `${line}.routes`);
-    callers(analysis.dataSources, `${line}.dataSources`);
+  ready(context: LinkContext): void {
+    this.#times.indexes = this.#elapsed();
+    this.#attempt(() => {
+      this.#places = placesOf(this.#files, context.analyses);
+      for (const [name, lines] of tableLines(context, this.#places)) this.#lines(`${TABLES}/${name}`, lines);
+      this.#runs = this.#part(RUNS);
+    });
   }
 
   /** The place of a record the linker took from its input. */
