@@ -2,6 +2,7 @@ import type { PackageScope } from "../../../types/analysis.js";
 import type { DeclaredPackage, PackageManagerSpec } from "../../../types/language-plugin.js";
 import { declared, jsonObject } from "../shared/declared-package.js";
 import { composerLockLicenses, withLicenses, parseComposerLock, withLocked } from "../shared/lockfiles.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /** Composer: `composer.json` require / require-dev. */
 function parseComposer(text: string, declaredIn: string): DeclaredPackage[] {
@@ -34,7 +35,7 @@ async function loadComposerAutoload(readAtRoot: (rel: string) => Promise<string 
   const raw = await readAtRoot("vendor/composer/installed.json");
   if (!raw) return map;
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { return map; }
+  try { parsed = parseJson(raw); } catch { return map; }
   // Composer 2 wraps the list in `{ packages: [...] }`; Composer 1 is a bare array.
   const list = Array.isArray(parsed)
     ? parsed

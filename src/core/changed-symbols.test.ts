@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseUnifiedHunks, reverseSymbolReach, symbolsInHunks } from "./changed-symbols.js";
+import { parseUnifiedHunks, reverseSymbolReach, symbolsInHunks, unquoteGitPath } from "./changed-symbols.js";
 import type { SymbolLink } from "../types/analysis.js";
 
 describe("parseUnifiedHunks", () => {
@@ -46,6 +46,14 @@ describe("parseUnifiedHunks headers", () => {
     const hunks = parseUnifiedHunks(diff);
     expect([...hunks]).toEqual([["league.sql", [[2, 3], [9, 9]]]]);
     expect([...hunks.old!]).toEqual([["league.sql", [[2, 3], [9, 9]]], ["gone.sql", [[1, 3]]]]);
+  });
+});
+
+describe("a path git put in quotes", () => {
+  it("keeps every character whole, written as itself or as octal bytes", () => {
+    expect(unquoteGitPath('"cups/🏆\\"final\\".ts"')).toBe('cups/🏆"final".ts');
+    expect(unquoteGitPath('"cups/\\360\\237\\217\\206 é中.ts"')).toBe("cups/🏆 é中.ts");
+    expect(unquoteGitPath('"a\\0b\\1018\\t.ts"')).toBe("a\0bA8\t.ts");
   });
 });
 

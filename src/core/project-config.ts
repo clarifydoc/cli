@@ -5,6 +5,7 @@ import { join } from "path";
 import type { ArchLayer } from "../types/analysis.js";
 import { fnmatch } from "./clarifydoc-ignore.js";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
+import { parseJson } from "./cut-text.js";
 
 /**
  * Project-local ClarifyDoc configuration: `<projectRoot>/.clarifydoc/config.json`.
@@ -155,7 +156,7 @@ export function loadProjectConfig(projectRoot: string): LoadedProjectConfig {
   const warnings: string[] = [];
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(path, "utf-8"));
+    parsed = parseJson(readFileSync(path, "utf-8"));
   } catch (err) {
     return { config: {}, path, warnings: [`${PROJECT_CONFIG_RELATIVE_PATH}: not valid JSON (${(err as Error).message}); using defaults`] };
   }

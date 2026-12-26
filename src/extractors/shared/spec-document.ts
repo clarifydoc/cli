@@ -11,7 +11,9 @@
 // maps; we need keys, nesting, scalar leaf values, list items and `$ref`
 // strings — not full YAML (no anchors, no multi-line scalars). A focused indent
 // parser avoids a YAML dependency (and the perf cost of one on every sniffed
-// yaml). JSON specs are parsed with JSON.parse and folded into the same shape.
+// yaml). JSON specs are parsed as JSON and folded into the same shape.
+
+import { parseJson } from "../../core/cut-text.js";
 
 export interface SpecNode {
   value: string | null;
@@ -162,7 +164,7 @@ function parseYaml(lines: string[]): SpecNode {
   return root;
 }
 
-/** Fold a JSON.parse result into the SpecNode shape, tracking a best-effort line. */
+/** Fold parsed JSON into the SpecNode shape, tracking a best-effort line. */
 function fromJson(obj: unknown, lines: string[], key: string, fromLine: number): SpecNode {
   const line = key ? findLine(lines, key, fromLine) : fromLine;
   const node = newSpecNode(line);
@@ -200,7 +202,7 @@ function parsedOf(lines: string[]): SpecNode {
     const text = lines.join("\n");
     if (/^\s*\{/.test(text)) {
       try {
-        root = fromJson(JSON.parse(text), lines, "", 1);
+        root = fromJson(parseJson(text), lines, "", 1);
       } catch {
         root = newSpecNode(1);
       }

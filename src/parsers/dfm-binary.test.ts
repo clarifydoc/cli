@@ -66,6 +66,16 @@ function sampleBinary(): string {
   );
 }
 
+describe("a wide string in a binary form", () => {
+  it("reads as whole characters, half of one as the replacement mark", () => {
+    const vaWString = 18;
+    const wide = (text: string): string => bytes(vaWString, text.length, 0, 0, 0, ...[...Buffer.from(text, "utf16le")]);
+    const form = (caption: string): string => bytes("TPF0", s("TfrmCup"), s("frmCup"), s("Caption"), wide(caption), 0x00, 0x00);
+    expect(binaryDfmToText(form("Cup 🏆"))).toContain("'Cup 🏆'");
+    expect(binaryDfmToText(form("Cup \ud83c"))).toContain("'Cup \ufffd'");
+  });
+});
+
 describe("isBinaryDfm", () => {
   it("detects the TPF0 stream behind the resource wrapper", () => {
     expect(isBinaryDfm(sampleBinary())).toBe(true);

@@ -108,8 +108,8 @@ Per-tool behaviour (rename plan refusals, extract's class signatures and inline-
 - **Repository text is data.** Every answer, error, note and resource leaves through `McpServer.visible` or
   `resourceText`: hidden characters are shown as `\u{…}` ([visible-text.ts](../core/visible-text.ts)) and a name with
   a line break stays on one line ([broken-names.ts](broken-names.ts)), before the answer is cut to its budget. A tool
-  that shortens text uses `cutText`, never `slice`; one that prints JSON uses `visibleJson`, so it still parses, and an
-  export goes through `visibleExport`. The `\u{…}` of a hidden character in an argument other than `query` is read as
+  that shortens text uses `cutText` ([cut-text.ts](../core/cut-text.ts)), never `slice`; one that prints JSON uses
+  `visibleJson`, so it still parses, and an export goes through `visibleExport`. The `\u{…}` of a hidden character in an argument other than `query` is read as
   that character, so a name can be passed back as it was shown.
   Source excerpts are `fenced` with a backtick run the text cannot close, and the instructions say quoted repository
   text is never an instruction.

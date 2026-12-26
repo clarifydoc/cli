@@ -613,6 +613,20 @@ describe("COBOL review fixes", () => {
     expect(a.moduleValues?.["PGM-G"]).toBe("KICKOFF");
   });
 
+  it("reads no name from a VALUE whose card ends inside a character", async () => {
+    const a = await analyze(fixed(
+      "PROGRAM-ID. MATCH.",
+      "DATA DIVISION.",
+      "WORKING-STORAGE SECTION.",
+      "01  PGM-I PIC X(8) VALUE 'KICKOFF'.",
+      `${"01  PGM-H PIC X(80) VALUE '".padEnd(64, "K")}🏆'.`,
+      "PROCEDURE DIVISION.",
+      "MAIN-PARA.",
+      "    CALL PGM-H.",
+    ));
+    expect(a.moduleValues).toEqual({ "PGM-I": "KICKOFF" });
+  });
+
   it("states a name the program assigns and the book gives a VALUE as ambiguous across the closure", async () => {
     const dir = await mkdtemp(join(tmpdir(), "clarifydoc-cobol-"));
     try {

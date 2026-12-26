@@ -38,6 +38,7 @@ import { sqlVerbAccess } from "../shared/db-access.js";
 import { filterOrigins } from "./arg-origins.js";
 import { DAPR_TOPIC_RE, daprRow } from "../shared/dapr-pubsub.js";
 import { awaitedCall } from "./node-utils.js";
+import { wholeText } from "../../../core/cut-text.js";
 
 /** A resolved api-call URL: the app-relative path plus recovered provenance. */
 interface ResolvedUrl {
@@ -1324,7 +1325,9 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
     };
     const home = scopeOf(value);
     if (home === null || home !== scopeOf(id)) return null;
-    return rebuiltTemplate(value);
+    // Two escapes spell one emoji, also from either side of a nested template: half of one is judged on the finished text.
+    const text = rebuiltTemplate(value);
+    return text === null ? null : wholeText(text);
   }
 
   /** {@link resolveUrlArg} on a value a local holds, guarded against a local built on itself. */

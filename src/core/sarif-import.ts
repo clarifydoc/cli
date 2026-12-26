@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from "path";
 import type { SecurityCategory, SecurityIssue, SecuritySeverity } from "../types/analysis.js";
+import { cutText, parseJson } from "./cut-text.js";
 
 /**
  * Findings other tools wrote as SARIF — Semgrep, CodeQL, gosec, Bandit,
@@ -98,7 +99,7 @@ function flowOf(
     const uri = p?.artifactLocation?.uri;
     const at = uri ? rel(uri, p?.artifactLocation?.uriBaseId) : null;
     if (!at || !knownFiles.has(at)) continue;
-    steps.push({ line: Math.max(1, p?.region?.startLine ?? 1), note: (l.location?.message?.text ?? "").replace(/\s+/g, " ").slice(0, 200), ...(at !== file ? { file: at } : {}) });
+    steps.push({ line: Math.max(1, p?.region?.startLine ?? 1), note: cutText((l.location?.message?.text ?? "").replace(/\s+/g, " "), 200), ...(at !== file ? { file: at } : {}) });
   }
   return steps.length > 1 ? { flow: steps } : {};
 }
@@ -106,7 +107,7 @@ function flowOf(
 export function importSarif(text: string, projectRoot: string, knownFiles: ReadonlySet<string>): SarifImport {
   let log: { runs?: unknown[] };
   try {
-    log = JSON.parse(text);
+    log = parseJson(text) as typeof log;
   } catch (e) {
     throw new Error(`not SARIF (JSON): ${(e as Error).message}`);
   }
@@ -132,10 +133,10 @@ export function importSarif(text: string, projectRoot: string, knownFiles: Reado
       issues.push({
         category: (cwe && CWE_CATEGORY[cwe]) || "external",
         severity: severityOf(r.level ?? rule?.defaultConfiguration?.level, rule?.properties?.["security-severity"] ?? r.properties?.["security-severity"]),
-        message: (r.message?.text ?? rule?.shortDescription?.text ?? ruleId).replace(/\s+/g, " ").slice(0, 500),
+        message: cutText((r.message?.text ?? rule?.shortDescription?.text ?? ruleId).replace(/\s+/g, " "), 500),
         filePath: file,
         line: Math.max(1, loc?.region?.startLine ?? 1),
-        snippet: (loc?.region?.snippet?.text ?? "").trim().slice(0, 200),
+        snippet: cutText((loc?.region?.snippet?.text ?? "").trim(), 200),
         ...(cwe ? { cwe } : {}),
         ...flowOf(r, file, (u, b) => relPath(u, b ? bases[b] : undefined, projectRoot), knownFiles),
         tool,

@@ -1,5 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { DataMutationInfo, Language } from "../../types/analysis.js";
+import { cutText } from "../../core/cut-text.js";
 
 /**
  * Abstract base for language-specific data-mutation extractors.
@@ -48,6 +49,6 @@ export abstract class DataMutationExtractor {
   /** Truncate a string to `maxLen`, appending "..." if exceeded */
   protected truncate(s: string | null, maxLen: number): string | null {
     if (!s) return null;
-    return s.length > maxLen ? s.slice(0, maxLen) + "..." : s;
+    return s.length > maxLen ? cutText(s, maxLen) + "..." : s;
   }
 }

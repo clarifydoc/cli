@@ -1,7 +1,9 @@
 /**
  * JSON with comments and trailing commas — tsconfig, appsettings, launchSettings.
- * Leaf module: static manifests import it, so it may import nothing but types.
+ * Leaf module: static manifests import it, so it may import nothing but types and a file that imports nothing.
  */
+
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Strip JSONC comments and trailing commas, preserving string literals.
@@ -50,7 +52,7 @@ export function stripJsonc(text: string): string {
 /** A JSONC document's top-level object, or null when it does not parse to one. */
 export function parseJsoncObject(text: string): Record<string, unknown> | null {
   try {
-    const v: unknown = JSON.parse(stripJsonc(text.replace(/^﻿/, "")));
+    const v = parseJson(stripJsonc(text.replace(/^﻿/, "")));
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;

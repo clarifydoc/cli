@@ -1,4 +1,5 @@
 import type { ConfigEntry, ConfigSourceSpec, RouteBase } from "../../../types/language-plugin.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Azure Functions HTTP triggers, shared by the C#, JS/TS and Python readers: a function serves
@@ -29,7 +30,7 @@ export const azureHostJson: ConfigSourceSpec = {
   parse(text): ConfigEntry[] {
     let json: unknown;
     try {
-      json = JSON.parse(text);
+      json = parseJson(text);
     } catch {
       return [];
     }

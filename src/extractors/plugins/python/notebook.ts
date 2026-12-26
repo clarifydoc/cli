@@ -1,6 +1,7 @@
 import type { FileAnalysis, FunctionInfo } from "../../../types/analysis.js";
 import type { PreprocessOutcome } from "../../../types/language-plugin.js";
 import { sqlAccessRow, statementAccesses } from "../shared/sql-string-sources.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /** Past this many characters of code (outputs and markdown are dropped first) a notebook is skipped. */
 export const NOTEBOOK_MAX_CODE_CHARS = 2_000_000;
@@ -197,7 +198,7 @@ function markLocal(analysis: FileAnalysis): void {
 export function notebookPython(rawSource: string): PreprocessOutcome | { skip: string } {
   let nb: Notebook;
   try {
-    nb = JSON.parse(rawSource) as Notebook;
+    nb = parseJson(rawSource) as Notebook;
   } catch {
     return { skip: "not valid notebook JSON" };
   }

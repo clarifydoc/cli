@@ -15,6 +15,8 @@
  * (`#ifdef`, `#include`) are blanked. String literals are kept.
  */
 
+import { wholeText } from "../../../core/cut-text.js";
+
 const FIXED_EXTENSIONS = /\.(?:f|for|f77|ftn|fpp)$/i;
 
 /** Fixed form: by extension, unless a statement starts in column 1 with a letter fixed form reads as code nowhere. */
@@ -49,7 +51,7 @@ export function normalizeFortran(lines: readonly string[], fixed: boolean): stri
         } else {
           const col6 = raw[5] ?? " ";
           continuation = col6 !== " " && col6 !== "0" && raw.length > 5;
-          text = raw.slice(6, 72);
+          text = wholeText(raw.slice(6, 72));
         }
       }
       text = stripComment(text);

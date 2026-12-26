@@ -1,4 +1,5 @@
 import type { Readable, Writable } from "stream";
+import { cutText, parseJson } from "../core/cut-text.js";
 
 /**
  * Minimal LSP types — we inline these to avoid requiring vscode-languageserver-protocol
@@ -221,7 +222,7 @@ export class LspClient {
     }, 5000);
 
     if (process.env.CLARIFYDOC_LSP_DEBUG) {
-      console.error(`  [lsp-debug] raw def ${filePath}:${line}:${character} → ${JSON.stringify(result)?.slice(0, 300)}`);
+      console.error(`  [lsp-debug] raw def ${filePath}:${line}:${character} → ${cutText(JSON.stringify(result) ?? "undefined", 300)}`);
     }
     return this.parseLocations(result);
   }
@@ -404,7 +405,7 @@ export class LspClient {
       this.contentLength = -1;
 
       try {
-        const message = JSON.parse(body) as JsonRpcResponse;
+        const message = parseJson(body) as JsonRpcResponse;
         this.onMessage(message);
       } catch {
         // Ignore malformed messages

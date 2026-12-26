@@ -26,6 +26,7 @@ import { NODE_BUILTINS } from "./node-builtins.js";
 import { ownFileUses } from "./own-file-uses.js";
 import { findShebangScripts, SCRIPT_DIRS } from "../shared/shebang-scripts.js";
 import { normalize, dirOf, readText } from "../shared/reachability-kit.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * How the JS/TS toolchain finds files — the model dead-code analysis
@@ -291,7 +292,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
       if (!text) continue;
       let options: Record<string, unknown> = {};
       try {
-        const parsed = (JSON.parse(text) as { compilerOptions?: Record<string, unknown> }).compilerOptions;
+        const parsed = (parseJson(text) as { compilerOptions?: Record<string, unknown> }).compilerOptions;
         if (parsed && typeof parsed === "object") options = parsed;
       } catch {
         continue;
@@ -560,7 +561,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
     const text = await readText(join(ctx.projectRoot, root, "sfdx-project.json"));
     if (!text) continue;
     try {
-      const dirs = (JSON.parse(stripJsonc(text)) as { packageDirectories?: Array<{ path?: string }> } | null)?.packageDirectories;
+      const dirs = (parseJson(stripJsonc(text)) as { packageDirectories?: Array<{ path?: string }> } | null)?.packageDirectories;
       sfdxPackages.set(root, (dirs ?? []).map((d) => (d.path ?? "").replace(/^\.?\/+|(?<!\/)\/+$/g, "")).filter(Boolean));
     } catch { sfdxPackages.set(root, []); }
   }
@@ -763,7 +764,7 @@ async function readJson(path: string): Promise<Record<string, unknown> | null> {
   const text = await readText(path);
   if (text === null) return null;
   try {
-    const v = JSON.parse(stripJsonc(text)) as unknown;
+    const v = parseJson(stripJsonc(text));
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;

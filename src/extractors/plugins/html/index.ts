@@ -3,6 +3,7 @@ import { inlineScriptRequests } from "../shared/inline-script-requests.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
 import { literalPath, handlerOf } from "../shared/element-requests.js";
 import { VOID_TAGS } from "../shared/void-tags.js";
+import { cutText } from "../../../core/cut-text.js";
 
 /**
  * Plain HTML page extraction (regex path) — for vanilla multi-page static sites
@@ -349,7 +350,7 @@ function innerText(markup: string[], line: number, from: number, tag: string): s
   }
   const open = text.indexOf(">");
   const clean = text.slice(open + 1).replace(/<[^>]*>?|\{\{[\s\S]*?\}\}|&nbsp;/g, " ").replace(/\s+/g, " ").trim();
-  return clean ? (clean.length > 60 ? clean.slice(0, 57) + "…" : clean) : undefined;
+  return clean ? (clean.length > 60 ? cutText(clean, 57) + "…" : clean) : undefined;
 }
 
 /** The length of the longest prefix two strings share. */

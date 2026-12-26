@@ -2,6 +2,7 @@ import { routeSymbolName } from "./route-symbol.js";
 import type { FileAnalysis, TestFunctionRow } from "../types/analysis.js";
 import { trimTrailingSlashes } from "../extractors/plugins/shared/path-utils.js";
 import { collectTestFunctions } from "./test-functions.js";
+import { parseJson } from "./cut-text.js";
 
 /**
  * Test coverage, read from the report a test run wrote — lcov, Cobertura
@@ -106,7 +107,7 @@ function parseCoveragePyJson(text: string): { hits: LineHits; tests?: TestRuns }
   const tests: TestRuns = new Map();
   let doc: { files?: Record<string, { executed_lines?: number[]; missing_lines?: number[]; contexts?: Record<string, string[]> }> };
   try {
-    doc = JSON.parse(text);
+    doc = parseJson(text) as typeof doc;
   } catch {
     return { hits };
   }

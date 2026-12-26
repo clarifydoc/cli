@@ -15,6 +15,7 @@
 import { readdir, readFile, stat } from "fs/promises";
 import { isAbsolute, join, normalize, relative, sep } from "path";
 import { gitText } from "./git-safe.js";
+import { cutText } from "./cut-text.js";
 
 export interface ContextDocInput {
   path: string;
@@ -68,7 +69,7 @@ function statusOf(head: string): string | undefined {
   const inline = /^[^\S\r\n\u2028\u2029]*\**status\**\s*:\s*(.+)$/im.exec(head)?.[1];
   const section = /^#{2,3}\s*status\s*\n+\s*([^\n#][^\n]*)/im.exec(head)?.[1];
   const s = (inline ?? section)?.replace(/[*_`]/g, "").trim();
-  return s ? s.slice(0, 80) : undefined;
+  return s ? cutText(s, 80) : undefined;
 }
 
 /**
@@ -87,7 +88,7 @@ export async function findContextDocs(root: string, declared: readonly ContextDo
     let title = name;
     let status: string | undefined;
     if (kind !== "schema") {
-      const head = (await readFile(full, "utf8").catch(() => "")).slice(0, 4000);
+      const head = cutText(await readFile(full, "utf8").catch(() => ""), 4000);
       title = titleOf(head, name);
       if (kind === "decision") status = statusOf(head);
     }
@@ -155,7 +156,7 @@ export function findDecisionMarkers(text: string, file: string): DecisionMarker[
         body += ` ${next[2]}`;
       }
     }
-    out.push({ file, line: i + 1, tag: m[1]!, text: body.slice(0, 200) });
+    out.push({ file, line: i + 1, tag: m[1]!, text: cutText(body, 200) });
   }
   return out;
 }

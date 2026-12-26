@@ -1,4 +1,5 @@
 import type { ProjectCommand, ProjectRootView } from "../../../types/language-plugin.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /** package.json scripts, run through the package manager the lockfile names. */
 export function jsProjectCommands(root: ProjectRootView): ProjectCommand[] {
@@ -6,7 +7,7 @@ export function jsProjectCommands(root: ProjectRootView): ProjectCommand[] {
   if (!text) return [];
   let pkg: { scripts?: Record<string, unknown> };
   try {
-    pkg = JSON.parse(text);
+    pkg = parseJson(text) as typeof pkg;
   } catch {
     return [];
   }

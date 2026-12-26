@@ -1,6 +1,7 @@
 import type { SecurityIssue } from "../../../types/analysis.js";
 import type { SecurityRule } from "../../../types/language-plugin.js";
 import { CREDENTIAL_CONTEXT } from "../shared/security-context.js";
+import { cutText } from "../../../core/cut-text.js";
 
 /** .NET sinks and configuration that weaken an application (see the JVM rules for the stance). */
 /**
@@ -73,6 +74,6 @@ export function csharpSecurityPostScan(lines: string[], filePath: string): Secur
     message: "CORS allows any origin together with credentials: any site can make authenticated requests on a user's behalf.",
     filePath,
     line: i + 1,
-    snippet: lines[i]!.trim().slice(0, 100),
+    snippet: cutText(lines[i]!.trim(), 100),
   }];
 }

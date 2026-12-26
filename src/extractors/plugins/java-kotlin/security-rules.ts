@@ -1,6 +1,7 @@
 import type { SecurityIssue } from "../../../types/analysis.js";
 import type { SecurityRule } from "../../../types/language-plugin.js";
 import { CREDENTIAL_CONTEXT } from "../shared/security-context.js";
+import { cutText } from "../../../core/cut-text.js";
 
 /**
  * JVM sinks and configuration that weaken an application — names, not taint:
@@ -79,6 +80,6 @@ export function jvmSecurityPostScan(lines: string[], filePath: string): Security
     message: `${XML_FACTORY_RE.exec(lines[i]!)![1]} is created without disabling DTDs / external entities (XXE). Set disallow-doctype-decl or FEATURE_SECURE_PROCESSING.`,
     filePath,
     line: i + 1,
-    snippet: lines[i]!.trim().slice(0, 100),
+    snippet: cutText(lines[i]!.trim(), 100),
   }];
 }

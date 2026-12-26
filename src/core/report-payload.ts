@@ -24,6 +24,7 @@ import type {
 } from "../types/analysis.js";
 import { denormalizeProject } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";
+import { parseJson } from "./cut-text.js";
 
 /** A file on the wire: its index in `files`, or the path itself when it is not listed there. */
 export type FileRef = number | string;
@@ -602,7 +603,7 @@ export async function loadReportSummary(dir: string): Promise<ProjectAnalysis> {
   const abs = resolve(dir);
   const raw = await readFile(join(abs, "project-summary.json"), "utf-8");
   // denormalizeProject no-ops on old-format (pre-registry) artifacts.
-  const summary = denormalizeProject(JSON.parse(raw));
+  const summary = denormalizeProject(parseJson(raw));
   // The folders a manifest made test code, for every `isTestFile` over this summary; a summary without the field
   // clears what an earlier load in this process set.
   setProjectTestDirectories(summary.testDirectories ?? []);
@@ -611,7 +612,7 @@ export async function loadReportSummary(dir: string): Promise<ProjectAnalysis> {
   // merge its fields onto the base summary before rendering.
   try {
     const lspRaw = await readFile(join(abs, "lsp-enhancement.json"), "utf-8");
-    const lsp = JSON.parse(lspRaw) as {
+    const lsp = parseJson(lspRaw) as {
       symbolLinks?: unknown[];
       componentGraph?: Record<string, string[]>;
       linkGraph?: unknown[];

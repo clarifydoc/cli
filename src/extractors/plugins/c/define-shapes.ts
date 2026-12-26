@@ -15,6 +15,7 @@ import { dirname, join, normalize, sep } from "path";
 import type { BuildMacros } from "../../../types/language-plugin.js";
 import { conditionalBlocks } from "../shared/preprocessor-branches.js";
 import { codeMask } from "../shared/code-mask.js";
+import { cutText } from "../../../core/cut-text.js";
 
 export type DefineKind = "opens" | "closes" | "cast" | "body" | "paste";
 
@@ -205,11 +206,10 @@ function factsOfHeader(path: string, walk: Walk): DefineFacts {
   walk.reads.add(path);
   let text = "";
   try {
-    text = readFileSync(path, "utf8");
+    text = cutText(readFileSync(path, "utf8"), MAX_HEADER_CHARS);
   } catch {
     return emptyFacts();
   }
-  if (text.length > MAX_HEADER_CHARS) text = text.slice(0, MAX_HEADER_CHARS);
   const facts = defineFacts(text);
   for (const inc of includesIn(text)) {
     const next = (inc.quoted ? headerPath(path, inc.name) : null) ?? firstDir(walk.dirs, inc.name);

@@ -16,6 +16,8 @@
  * Normalizing already-normalized text changes nothing, so a hook handed either form reads the same lines.
  */
 
+import { wholeText } from "../../../core/cut-text.js";
+
 const FREE_DIRECTIVE = /^\s*>>\s*SOURCE\s+(?:FORMAT\s+)?(?:IS\s+)?FREE\b/i;
 const DIRECTIVE = /^\s*(?:>>|\$SET\b|CBL\s|PROCESS\s)/i;
 
@@ -92,7 +94,7 @@ export function normalizeCobol(lines: readonly string[]): string[] {
       const indicator = raw[6]!;
       if (indicator === "*" || indicator === "/" || indicator === "D" || indicator === "d") continue;
       continuation = indicator === "-";
-      text = raw.slice(7, 72);
+      text = wholeText(raw.slice(7, 72));
     }
     if (DIRECTIVE.test(raw)) continue;
     text = stripInlineComment(text);

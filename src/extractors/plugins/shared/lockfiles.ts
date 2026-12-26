@@ -1,4 +1,5 @@
 import type { DeclaredPackage } from "../../../types/language-plugin.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Readers for the lockfiles that sit beside a manifest: the versions the
@@ -34,7 +35,7 @@ export type ParsedLockJson = { value: unknown } | null;
 /** `package-lock.json`'s text parsed once, to hand to `parsePackageLock` and `packageLockLicenses` for each member of a workspace. */
 export function parseLockJson(text: string): ParsedLockJson {
   try {
-    return { value: JSON.parse(text) };
+    return { value: parseJson(text) };
   } catch {
     return null;
   }
@@ -44,7 +45,7 @@ export function parseLockJson(text: string): ParsedLockJson {
 export function packageLockLicenses(text: string, json?: ParsedLockJson): Map<string, string> {
   const out = new Map<string, string>();
   try {
-    const lock = (json ? json.value : JSON.parse(text)) as { packages?: Record<string, { license?: unknown }> };
+    const lock = (json ? json.value : parseJson(text)) as { packages?: Record<string, { license?: unknown }> };
     for (const [path, entry] of Object.entries(lock.packages ?? {})) {
       const m = /^node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(path);
       if (m && typeof entry?.license === "string") out.set(m[1]!.toLowerCase(), entry.license);
@@ -59,7 +60,7 @@ export function packageLockLicenses(text: string, json?: ParsedLockJson): Map<st
 export function composerLockLicenses(text: string): Map<string, string> {
   const out = new Map<string, string>();
   try {
-    const lock = JSON.parse(text) as { packages?: Array<{ name?: unknown; license?: unknown }>; "packages-dev"?: Array<{ name?: unknown; license?: unknown }> };
+    const lock = parseJson(text) as { packages?: Array<{ name?: unknown; license?: unknown }>; "packages-dev"?: Array<{ name?: unknown; license?: unknown }> };
     for (const p of [...(lock.packages ?? []), ...(lock["packages-dev"] ?? [])]) {
       const ls = Array.isArray(p.license) ? p.license.filter((x): x is string => typeof x === "string") : [];
       if (typeof p.name === "string" && ls.length) out.set(p.name.toLowerCase(), ls.length === 1 ? ls[0]! : `(${ls.join(" OR ")})`);
@@ -138,7 +139,7 @@ export function parseComposerLock(text: string): Map<string, string> {
   const out = new Map<string, string>();
   let json: { packages?: Array<{ name?: string; version?: string }>; "packages-dev"?: Array<{ name?: string; version?: string }> };
   try {
-    json = JSON.parse(text);
+    json = parseJson(text) as typeof json;
   } catch {
     return out;
   }
@@ -153,7 +154,7 @@ export function parsePipfileLock(text: string): Map<string, string> {
   const out = new Map<string, string>();
   let json: { default?: Record<string, { version?: string }>; develop?: Record<string, { version?: string }> };
   try {
-    json = JSON.parse(text);
+    json = parseJson(text) as typeof json;
   } catch {
     return out;
   }

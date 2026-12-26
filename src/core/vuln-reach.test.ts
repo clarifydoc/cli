@@ -42,10 +42,10 @@ const byPackage: Record<string, string> = {
 const fakeFetch = (async (url: string, init?: { body?: string }) => {
   if (url.endsWith("/v1/querybatch")) {
     const queries = JSON.parse(init!.body!).queries as Array<{ package: { name: string } }>;
-    return { ok: true, json: async () => ({ results: queries.map((q) => ({ vulns: [{ id: byPackage[q.package.name] }] })) }) };
+    return new Response(JSON.stringify({ results: queries.map((q) => ({ vulns: [{ id: byPackage[q.package.name] }] })) }));
   }
   const id = decodeURIComponent(url.split("/").pop()!);
-  return { ok: true, json: async () => advisories[id] };
+  return new Response(JSON.stringify(advisories[id]));
 }) as unknown as typeof fetch;
 
 const dirs: string[] = [];

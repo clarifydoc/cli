@@ -2,6 +2,7 @@ import type { FileAnalysis } from "../../../types/analysis.js";
 import type { ReachabilityHooks, ReachabilityModel } from "../../../types/language-plugin.js";
 import { splitTopLevelCommas } from "../shared/text-scan.js";
 import { conventionReachability, typeLeaf } from "../shared/reachability-kit.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Dead-code reachability for Apex. Apex has no imports: every class of the organisation is in one namespace and is
@@ -113,7 +114,7 @@ export const apexReachability: ReachabilityHooks = conventionReachability({
     for (const root of kit.roots) {
       const text = await kit.readText(root ? `${root}/sfdx-project.json` : "sfdx-project.json");
       try {
-        const dirs = (JSON.parse(text ?? "null") as { packageDirectories?: Array<{ path?: string }> } | null)?.packageDirectories;
+        const dirs = (parseJson(text ?? "null") as { packageDirectories?: Array<{ path?: string }> } | null)?.packageDirectories;
         const paths = (dirs ?? []).map((d) => (d.path ?? "").replace(/^\.?\/+|(?<!\/)\/+$/g, "")).filter(Boolean);
         if (paths.length > 0) packaged.set(root, paths);
       } catch { /* not JSON: no rule */ }

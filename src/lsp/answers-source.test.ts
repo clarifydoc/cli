@@ -7,7 +7,7 @@ import { updateLsp } from "../core/lsp-updater.js";
 import { analyze } from "../core/analyzer.js";
 import { loadReportSummary } from "../core/report-payload.js";
 import type { DefinitionQuery } from "./lsp-enhancer.js";
-import type { DefinitionAnswerFile } from "./answers-source.js";
+import { readDefinitionAnswers, type DefinitionAnswerFile } from "./answers-source.js";
 
 const fixture = resolve("test-fixtures/sample-backend");
 const analysis = resolve("test-output/sample-backend");
@@ -118,4 +118,16 @@ describe.skipIf(!existsSync(fixture))("layer 2 across an incremental re-analysis
     const lsp = summary.symbolLinks.filter((l) => l.resolvedBy === "lsp").map((l) => `${l.sourceFile}:${l.sourceLine}`);
     expect(lsp).toEqual([`${inOther.file}:${inOther.line}`]);
   }, 120_000);
+});
+
+describe("the servers an answers file names", () => {
+  it("are shortened at a whole character, and half of one in the file is marked", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "clarifydoc-answers-"));
+    try {
+      await writeFile(join(dir, "a.json"), `{"source":"scip","servers":["${"🏆".repeat(60)}","x${"🏆".repeat(60)}","club \\ud83c"],"answers":[]}`);
+      expect((await readDefinitionAnswers(join(dir, "a.json"))).servers).toEqual(["🏆".repeat(40), `x${"🏆".repeat(39)}`, "club \ufffd"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

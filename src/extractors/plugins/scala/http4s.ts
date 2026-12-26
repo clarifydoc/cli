@@ -4,6 +4,7 @@ import { applyRouteMeta, inferredParam } from "../../shared/route-metadata.js";
 import { SCALA_CODE } from "./blocks.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { ROUTER_CALL, joinRoutePrefix, resolveRouterFunctions, type RouterCall } from "../shared/router-functions.js";
+import { cutText } from "../../../core/cut-text.js";
 
 /**
  * http4s routes: a partial function over `Method -> Path`.
@@ -822,7 +823,7 @@ function readRouterMounts(
       // known mounts its tail unplaced.
       const key = keyTemplate(arrow.key.replace(/^`(\w+)`$/, "$1"), constants);
       const prefix = outer ? joinRoutePrefix(outer, key.path) : key.path;
-      const unresolved = outerUnresolved ?? (key.unresolved ? `mount:${arrow.key.replace(/\s+/g, " ").slice(0, 60)}` : undefined);
+      const unresolved = outerUnresolved ?? (key.unresolved ? `mount:${cutText(arrow.key.replace(/\s+/g, " "), 60)}` : undefined);
       for (const callee of mountCallees(arrow.rhs)) emit(pairLine, callee, prefix, unresolved);
       const nested: Array<[number, number]> = [];
       for (const n of arrow.rhs.matchAll(ROUTER_RE)) {

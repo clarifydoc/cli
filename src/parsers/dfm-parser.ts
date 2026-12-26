@@ -14,6 +14,7 @@ import { createEmptyAnalysis } from "../types/analysis.js";
 import { binaryDfmToText, isBinaryDfm } from "./dfm-binary.js";
 import { asDoubleQuotedLiteral, extractSqlStringDataSources } from "../extractors/plugins/shared/sql-string-sources.js";
 import { extractDfmEntities } from "../extractors/plugins/pascal/dfm-entities.js";
+import { wholeText } from "../core/cut-text.js";
 
 /** Map Delphi VCL/FMX component types to interactive element categories */
 const DFM_ELEMENT_MAP: Record<string, InteractiveElementInfo["element"]> = {
@@ -628,12 +629,18 @@ function isPascalStringLiteral(s: string): boolean {
   return saw;
 }
 
-/** A property's value as text: a Pascal string literal decoded, anything else (an identifier, a number) as written. */
+/**
+ * A property's value as text: a Pascal string literal decoded, anything else (an identifier, a number) as written. Delphi
+ * writes an emoji as two codes in a row (`#55356#57286`); a code that spells no character reads as U+FFFD.
+ */
 function stripQuotes(s: string): string {
   if (!isPascalStringLiteral(s)) return s.replace(/^'(.*)'$/, "$1");
-  return s.replace(/'((?:[^']|'')*)'|#\$([0-9a-fA-F]+)|#(\d+)/g, (_m, quoted: string | undefined, hex: string | undefined, dec: string | undefined) =>
-    quoted !== undefined ? quoted.replace(/''/g, "'") : String.fromCodePoint(parseInt(hex ?? dec!, hex ? 16 : 10)),
-  );
+  const text = s.replace(/'((?:[^']|'')*)'|#\$([0-9a-fA-F]+)|#(\d+)/g, (_m, quoted: string | undefined, hex: string | undefined, dec: string | undefined) => {
+    if (quoted !== undefined) return quoted.replace(/''/g, "'");
+    const code = parseInt(hex ?? dec!, hex ? 16 : 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+  });
+  return wholeText(text);
 }
 
 function buildScreenInfo(

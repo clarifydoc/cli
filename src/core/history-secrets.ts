@@ -3,6 +3,7 @@ import { join } from "path";
 import { isPlaceholderSecret, maskSecrets, SECRET_FORMATS } from "./security-scanner.js";
 import { isTestFile } from "./test-file-detector.js";
 import { GIT_SAFE_DIFF, PARTIAL_CLONE_ADVICE, lacksObject, spawnGit } from "./git-safe.js";
+import { cutText } from "./cut-text.js";
 
 /**
  * Credentials in git history: a key committed once is leaked for as long as
@@ -59,7 +60,7 @@ export function secretsInLog(log: string): Array<Omit<HistorySecret, "inTree"> &
       const added = text.slice(1);
       for (const [format, re] of SECRET_FORMATS) {
         const m = re.exec(added);
-        if (m && !isPlaceholderSecret(added)) out.push({ format, commit, date, file, line, snippet: maskSecrets(added.trim()).slice(0, 160), raw: m[0] });
+        if (m && !isPlaceholderSecret(added)) out.push({ format, commit, date, file, line, snippet: cutText(maskSecrets(added.trim()), 160), raw: m[0] });
       }
       line++;
     }

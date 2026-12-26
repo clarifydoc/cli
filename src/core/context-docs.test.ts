@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { findDecisionMarkers, governedFiles, insideRoot } from "./context-docs.js";
+import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { findContextDocs, findDecisionMarkers, governedFiles, insideRoot } from "./context-docs.js";
 
 describe("decision markers", () => {
   it("reads an upper-case tag after a comment leader in any comment syntax", () => {
@@ -74,5 +77,28 @@ describe("inside the root", () => {
     expect(insideRoot("/p", "docs/ARCH.md")).toBe("docs/ARCH.md");
     expect(insideRoot("/p", "./docs/../GLOSSARY.md")).toBe("GLOSSARY.md");
     for (const bad of ["../secret.md", "/etc/passwd", "docs/../../x.md", ""]) expect(insideRoot("/p", bad)).toBeNull();
+  });
+});
+
+describe("text cut at a length", () => {
+  it("ends on a whole character, whichever half the limit falls on", async () => {
+    for (const pad of ["", "x"]) {
+      const [marker] = findDecisionMarkers(`// WHY: ${pad}${"🏆".repeat(150)}`, "cup.ts");
+      expect(marker!.text).toMatch(/^x?(?:🏆)+$/u);
+      expect(marker!.text.length).toBeGreaterThanOrEqual(199);
+      const root = await mkdtemp(join(tmpdir(), "context-docs-"));
+      try {
+        await mkdir(join(root, "docs", "adr"), { recursive: true });
+        await writeFile(join(root, "docs", "adr", "0001-cup.md"), `# Cup\n\nStatus: accepted ${pad}${"🏆".repeat(60)}\n`);
+        // The document is read up to its 4,000th character, which stands inside its title.
+        await writeFile(join(root, "docs", "adr", "0002-final.md"), `${"\n".repeat(3900)}# ${pad}${"🏆".repeat(80)}\n`);
+        const docs = await findContextDocs(root, []);
+        expect(docs.map((d) => d.path)).toEqual(["docs/adr/0001-cup.md", "docs/adr/0002-final.md"]);
+        expect(docs[0]!.status).toMatch(/^accepted x?(?:🏆)+$/u);
+        expect(docs[1]!.title).toMatch(/^x?(?:🏆)+$/u);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
   });
 });

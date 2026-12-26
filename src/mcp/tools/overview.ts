@@ -6,6 +6,7 @@ import { byOrdinal } from "../../core/ordinal.js";
 import { inlineRouteDefinitions } from "../../core/route-symbol.js";
 import { DEFAULT_BASE_PREFIXES } from "../../core/route-linker.js";
 import { visibleName, visibleNames } from "../../core/visible-text.js";
+import { parseJson } from "../../core/cut-text.js";
 import { asksAboutTests, normalize, rankCandidates, type Candidate, type RankedCandidate, type SearchKind } from "../search-rank.js";
 import { BodyIndex, thrownTypes, type BodyHit } from "../body-search.js";
 import { glob } from "../../core/glob.js";
@@ -947,7 +948,7 @@ export function servicesTool(ctx: ToolContext): McpTool {
 async function whatChanged(analysisDir: string, since: number): Promise<string> {
   let impact: Partial<ImpactDiffResult>;
   try {
-    impact = JSON.parse(await readFile(join(analysisDir, "impact-latest.json"), "utf8"));
+    impact = parseJson(await readFile(join(analysisDir, "impact-latest.json"), "utf8")) as typeof impact;
   } catch {
     return "";
   }

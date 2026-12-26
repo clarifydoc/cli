@@ -14,6 +14,7 @@
  */
 
 import { apostropheOpenAfter } from "../shared/text-scan.js";
+import { wholeText } from "../../../core/cut-text.js";
 
 /** One statement taken apart: the name, the operation and the operands field, with the offsets of the field. */
 export interface JclStatement {
@@ -105,7 +106,7 @@ export function normalizeJcl(lines: readonly string[]): string[] {
     quoteOpen = false;
   };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.slice(0, 72);
+    const line = wholeText(lines[i]!.slice(0, 72));
     const data = state.data;
     if (data) {
       if (line.startsWith(data.delim) || (data.slashEnds && line.startsWith("//"))) {
@@ -131,7 +132,7 @@ export function normalizeJcl(lines: readonly string[]): string[] {
       // The continuation line: its operands field joins the statement; a name or comment here is no operand.
       const from = quoteOpen ? 15 : firstOperand(line);
       const end = fieldEnd(line, from, quoteOpen);
-      const piece = line.slice(from, end);
+      const piece = wholeText(line.slice(from, end));
       if (piece !== "" || quoteOpen) {
         parts.push(piece);
         quoteOpen = apostropheOpenAfter(piece, quoteOpen);

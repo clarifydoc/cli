@@ -13,6 +13,7 @@
  */
 import type { ClassInfo, FileAnalysis, FunctionInfo } from "../types/analysis.js";
 import type { DocCommentSpec } from "../types/language-plugin.js";
+import { cutText } from "./cut-text.js";
 
 /** Longest doc kept, in characters. */
 export const MAX_DOC_LENGTH = 200;
@@ -191,8 +192,8 @@ function clean(raw: readonly string[]): string | null {
   if (!/[A-Za-z]{2}/.test(text)) return null;
   const sentence = /^(.{12,}?[.!?])(?=\s|$)/.exec(text)?.[1] ?? text;
   if (sentence.length <= MAX_DOC_LENGTH) return sentence;
-  const cut = sentence.slice(0, MAX_DOC_LENGTH - 1);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), MAX_DOC_LENGTH / 2))}…`;
+  const cut = cutText(sentence, MAX_DOC_LENGTH - 1);
+  return `${cutText(cut, Math.max(cut.lastIndexOf(" "), MAX_DOC_LENGTH / 2))}…`;
 }
 
 /** Rows a decorator spread over lines (`@ApiResponse({` … `})`) may take, read upward from its last line. */

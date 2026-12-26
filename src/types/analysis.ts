@@ -1645,6 +1645,11 @@ export interface CallInfo {
   kind: "cross-file" | "database" | "api-call" | "internal";
   target: string | null;
   line: number;
+  /**
+   * The 0-based column the call starts at, in UTF-16 code units, except in a Go, Rust, C, CUDA, C++ or Lua file its parser
+   * read (`frontEnd` without a `fallback`): that counts characters, so each character outside the basic plane (an emoji)
+   * before the call makes the column one less than the position in the line's text.
+   */
   column?: number;
   confidence?: Confidence;
   /**

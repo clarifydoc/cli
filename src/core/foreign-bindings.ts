@@ -3,6 +3,7 @@ import { join } from "path";
 import { FOREIGN_BINDING_READERS } from "../extractors/registry.js";
 import type { ClassInfo, FileAnalysis, ForeignBindingRule, FunctionInfo, SubProject, SymbolLink } from "../types/analysis.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { cutText } from "./cut-text.js";
 
 /**
  * Calls across a generated language bridge: a module a code generator writes
@@ -43,7 +44,7 @@ export function collectForeignBindingRules(projectRoot: string, subProjects: rea
     if (path.startsWith("..") || path.startsWith("/")) return undefined;
     try {
       const text = readFileSync(join(projectRoot, path), "utf8");
-      return text.length > READ_LIMIT ? text.slice(0, READ_LIMIT) : text;
+      return cutText(text, READ_LIMIT);
     } catch {
       return undefined;
     }

@@ -48,6 +48,7 @@ import { discoverFiles } from "../core/file-discovery.js";
 import { loadReportSummary } from "../core/report-payload.js";
 import { setProjectTestDirectories } from "../core/test-file-detector.js";
 import { classifyFile, extractorStamp, loadManifestRaw, newerAnalysisEngine, type Manifest } from "../core/manifest.js";
+import { parseJson } from "../core/cut-text.js";
 
 /** Routes/api-calls carry the owning file once aggregated project-wide. */
 export type RouteWithFile = RouteInfo & { filePath: string; projectId?: string; requestSchema?: JsonSchemaNode };
@@ -669,7 +670,7 @@ export class AnalysisStore {
     const target = resolve(this.options.analysisDir, `${relativePath}.json`);
     let analysis: FileAnalysis;
     try {
-      analysis = JSON.parse(await readFile(target, "utf-8")) as FileAnalysis;
+      analysis = parseJson(await readFile(target, "utf-8")) as FileAnalysis;
     } catch {
       return null;
     }

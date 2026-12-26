@@ -4,6 +4,7 @@ import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { connect } from "net";
 import { homedir } from "os";
+import { cutText, parseJson } from "../core/cut-text.js";
 
 // Every docker call spawns the binary directly, never through a shell: `docker`
 // is a real executable on every platform, a shell would only concatenate the
@@ -76,7 +77,7 @@ export function resolveDockerEndpoint(ctx: EndpointEnv): DockerEndpoint {
     const raw = readText(`${configDir}/config.json`);
     if (raw) {
       try {
-        const current = (JSON.parse(raw) as { currentContext?: unknown }).currentContext;
+        const current = (parseJson(raw) as { currentContext?: unknown }).currentContext;
         if (typeof current === "string") name = current;
       } catch {
         return { kind: "other" };
@@ -88,7 +89,7 @@ export function resolveDockerEndpoint(ctx: EndpointEnv): DockerEndpoint {
   const metaRaw = readText(`${configDir}/contexts/meta/${createHash("sha256").update(name).digest("hex")}/meta.json`);
   if (!metaRaw) return { kind: "other" };
   try {
-    const host = (JSON.parse(metaRaw) as { Endpoints?: { docker?: { Host?: unknown } } }).Endpoints?.docker?.Host;
+    const host = (parseJson(metaRaw) as { Endpoints?: { docker?: { Host?: unknown } } }).Endpoints?.docker?.Host;
     if (typeof host !== "string" || !host) return { kind: "other" };
     return fromHost(host);
   } catch {
@@ -208,7 +209,7 @@ export async function buildImage(
     proc.on("error", (err) => reject(new Error(`Failed to spawn docker build: ${err.message}`)));
     proc.on("close", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`Docker build failed for ${imageName} (exit ${code})${stderr ? `: ${stderr.slice(0, 500)}` : ""}`));
+      else reject(new Error(`Docker build failed for ${imageName} (exit ${code})${stderr ? `: ${cutText(stderr, 500)}` : ""}`));
     });
   });
 }

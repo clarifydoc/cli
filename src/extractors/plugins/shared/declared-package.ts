@@ -1,5 +1,6 @@
 import type { PackageEcosystem, PackageScope } from "../../../types/analysis.js";
 import type { DeclaredPackage } from "../../../types/language-plugin.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Helpers for the plugins' manifest parsers (`<lang>/package-manifests.ts`).
@@ -20,7 +21,7 @@ export function declared(
 /** A manifest's top-level JSON object, or null when the text does not parse. */
 export function jsonObject(text: string): Record<string, unknown> | null {
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed = parseJson(text);
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;

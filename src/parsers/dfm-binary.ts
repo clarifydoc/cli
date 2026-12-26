@@ -22,6 +22,8 @@
  * first bytes instead of assuming offset 0.
  */
 
+import { wholeText } from "../core/cut-text.js";
+
 /** TValueType, Classes.pas order — stable since Delphi 2 for these members. */
 const Va = {
   Null: 0, List: 1, Int8: 2, Int16: 3, Int32: 4, Extended: 5,
@@ -105,7 +107,7 @@ function utf16le(bytes: Uint8Array): string {
   for (let i = 0; i + 1 < bytes.length; i += 2) {
     out += String.fromCharCode(bytes[i]! | (bytes[i + 1]! << 8));
   }
-  return out;
+  return wholeText(out);
 }
 
 function float64(bytes: Uint8Array): number {

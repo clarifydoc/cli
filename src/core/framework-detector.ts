@@ -7,6 +7,7 @@ import { loadIgnorePatterns, isIgnored, ignoredDirectories } from "./clarifydoc-
 import type { FrameworkDetection } from "../types/analysis.js";
 import type { ProjectInfo } from "../types/plugin.js";
 import { FRAMEWORK_RULES, FRAMEWORK_MARKER_CANDIDATES, PACKAGE_MANAGERS } from "../extractors/registry.js";
+import { parseJson } from "./cut-text.js";
 
 /**
  * Framework detection over project/sub-project manifests. The rules themselves
@@ -42,7 +43,7 @@ export async function gatherProjectInfo(
   let packageJson: Record<string, unknown> | null = null;
   try {
     const raw = await readTextFile(join(root, "package.json"));
-    packageJson = JSON.parse(raw);
+    packageJson = parseJson(raw) as typeof packageJson;
   } catch {
     // No package.json
   }

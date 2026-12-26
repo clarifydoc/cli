@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { createHash } from "crypto";
 import { createServer } from "net";
 import { tmpdir } from "os";
-import { join } from "path";
+import { delimiter, join } from "path";
 import { LSP_CONFIGS, networkOf } from "./lsp-configs.js";
-import { dockerRunArgs, pingDockerSocket, resolveDockerEndpoint, type EndpointEnv } from "./docker-runner.js";
+import { buildImage, dockerRunArgs, pingDockerSocket, resolveDockerEndpoint, type EndpointEnv } from "./docker-runner.js";
 
 function files(map: Record<string, string>, env: Record<string, string> = {}, platform: NodeJS.Platform = "linux"): EndpointEnv {
   return { env, home: "/home/coach", platform, readText: (p) => map[p] };
@@ -88,5 +88,23 @@ describe("networkOf", () => {
     expect(networkOf(car, { CLARIFYDOC_LSP_NETWORK: " Bridge " })).toBe("bridge");
     expect(networkOf(car, { CLARIFYDOC_LSP_NETWORK: "host" })).toBe("none");
     expect(LSP_CONFIGS.filter((c) => networkOf(c, {}) === "bridge").map((c) => c.id)).toEqual(["java", "dotnet"]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a docker build that fails", () => {
+  it("says why, shortened at a whole character", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "docker-build-"));
+    const path = process.env.PATH;
+    try {
+      process.env.PATH = `${dir}${delimiter}${path}`;
+      for (const pad of ["", "x"]) {
+        writeFileSync(join(dir, "docker"), `#!/bin/sh\nprintf '%s' '${pad}${"🏆".repeat(300)}' >&2\nexit 3\n`, { mode: 0o755 });
+        const failed = await buildImage(dir, "garage", false).then(() => "", (err: Error) => err.message);
+        expect(failed).toMatch(/^Docker build failed for garage \(exit 3\): x?(?:🏆)+$/u);
+      }
+    } finally {
+      process.env.PATH = path;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,6 +1,7 @@
 import type { DefinitionAnswerFile } from "./answers-source.js";
 import type { DefinitionQuery } from "./lsp-enhancer.js";
 import { scipPathMapper } from "./scip.js";
+import { parseJson } from "../core/cut-text.js";
 
 /**
  * An LSIF dump (`dump.lsif`, what older CI pipelines and lsif-* indexers
@@ -40,13 +41,13 @@ type Element = { id: number | string; type: "vertex" | "edge"; label: string; [k
 
 function elements(text: string): Element[] {
   const trimmed = text.trimStart();
-  if (trimmed.startsWith("[")) return JSON.parse(trimmed) as Element[];
+  if (trimmed.startsWith("[")) return parseJson(trimmed) as Element[];
   const out: Element[] = [];
   for (const line of text.split("\n")) {
     const t = line.trim();
     if (!t) continue;
     try {
-      out.push(JSON.parse(t) as Element);
+      out.push(parseJson(t) as Element);
     } catch {
       // A torn last line in a dump cut short: the rest still answers.
     }

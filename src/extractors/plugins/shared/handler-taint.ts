@@ -1,5 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityCategory, SecurityIssue, TaintFacts } from "../../../types/analysis.js";
+import { cutText } from "../../../core/cut-text.js";
 
 /**
  * Request input followed through ONE request handler to a dangerous call —
@@ -789,7 +790,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
           message: `Request input${from.line !== line ? ` (from line ${from.line})` : ""} reaches ${sink.what} of ${c.callee}() unsanitized.`,
           filePath,
           line,
-          snippet: node.text.split("\n")[0]!.trim().slice(0, 100),
+          snippet: cutText(node.text.split("\n")[0]!.trim(), 100),
           cwe: sink.cwe,
           ...(flow.length > 1 ? { flow } : {}),
         });

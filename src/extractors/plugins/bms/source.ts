@@ -9,6 +9,7 @@
  */
 
 import { apostropheOpenAfter } from "../shared/text-scan.js";
+import { wholeText } from "../../../core/cut-text.js";
 
 /** The last column of the statement text; column 72 is the continuation indicator. */
 const TEXT_END = 71;
@@ -24,11 +25,11 @@ export function normalizeBms(lines: readonly string[]): string[] {
   let continued = false;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
-    const text = raw.slice(0, TEXT_END);
+    const text = wholeText(raw.slice(0, TEXT_END));
     const more = raw.length > TEXT_END && raw[TEXT_END] !== " ";
     if (continued) {
       // A comment line cannot sit inside a continued statement; it ends the join.
-      const body = text.slice(CONTINUATION_START);
+      const body = wholeText(text.slice(CONTINUATION_START));
       if (quote) {
         pieces.push(body);
       } else {

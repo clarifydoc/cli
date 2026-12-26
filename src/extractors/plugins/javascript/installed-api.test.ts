@@ -34,6 +34,9 @@ beforeAll(async () => {
   await put("node_modules/car-utils/lib/index.js", "exports.speed = function () {};\n");
   await put("node_modules/@types/car-utils/package.json", JSON.stringify({ name: "@types/car-utils", version: "1.0.1", types: "index.d.ts" }));
   await put("node_modules/@types/car-utils/index.d.ts", "export function speed(kmh: number): string;\n");
+  // Signatures longer than an answer quotes.
+  await put("node_modules/horn/package.json", JSON.stringify({ name: "horn", version: "1.0.0", types: "index.d.ts" }));
+  await put("node_modules/horn/index.d.ts", `export declare function hoot(tune: "${"🏆".repeat(120)}"): void;\nexport declare function toots(tune: "${"🏆".repeat(120)}"): void;\n`);
   // Plain CommonJS, nothing typed.
   await put("node_modules/garage-tools/package.json", JSON.stringify({ name: "garage-tools", version: "0.9.0" }));
   await put("node_modules/garage-tools/index.js", "module.exports = { lift, wash };\nexports.park = () => {};\n");
@@ -73,6 +76,12 @@ describe("an installed npm package's API", () => {
     expect(typed.exports.map((e) => e.signature)).toEqual(["export function speed(kmh: number): string"]);
     const cjs = (await npmInstalledApi([root], "garage-tools"))!;
     expect(cjs.exports.map((e) => e.name)).toEqual(["lift", "wash", "park"]);
+  });
+
+  it("shortens a long signature at a whole character, at either alignment", async () => {
+    const api = (await npmInstalledApi([root], "horn"))!;
+    expect(api.exports.map((e) => e.name)).toEqual(["hoot", "toots"]);
+    for (const e of api.exports) expect(e.signature).toMatch(/^export declare function \w+\(tune: "(?:🏆)+…$/u);
   });
 
   it("refuses a name that is not a package name, and says null when it is not installed", async () => {

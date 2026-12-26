@@ -11,6 +11,7 @@ import { jsServiceConfig } from "./service-config.js";
 import { isNodeBuiltinImport, jsImportedFile } from "./node-builtins.js";
 import { apexImportTarget } from "./apex-imports.js";
 import { C_STYLE_DOCS } from "../../shared/doc-comment-specs.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Prototype members of core JS builtins (Array/Set/Map/String/Object/Promise/
@@ -153,7 +154,7 @@ const JS_IMPORTS_BIND_NAMES = { autoImport: /(?:^|\/)(?:nuxt\.config\.[cm]?[jt]s
 export function isTypesOnlyPackage(text: string): boolean {
   let pkg: Record<string, unknown>;
   try {
-    pkg = JSON.parse(text) as Record<string, unknown>;
+    pkg = parseJson(text) as Record<string, unknown>;
   } catch {
     return false;
   }

@@ -22,6 +22,7 @@ import { joinBrokenNames, type BrokenNames } from "./broken-names.js";
 import { sanitizeOutput, takeClampNotes } from "./format.js";
 import type { ToolCallRecord } from "./usage.js";
 import { DEFAULT_ANSWER_TOKENS, bindCursors, fitAnswer, parseCursor, staleCursorNote } from "./paging.js";
+import { cutText } from "../core/cut-text.js";
 
 /** Protocol revisions we can speak, newest first. */
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
@@ -571,7 +572,7 @@ export function sectionBytes(text: string): Record<string, number> {
     const m = !fence ? /^#{1,6}\s+(.+?)\s*$/.exec(line) : null;
     if (m) {
       add(name, chunk.join("\n"));
-      name = m[1]!.slice(0, 60);
+      name = cutText(m[1]!, 60);
       chunk = [line];
     } else chunk.push(line);
   }
@@ -585,7 +586,7 @@ function logCall(tool: string, args: Record<string, unknown>, result: ToolResult
   const short = Object.fromEntries(
     Object.entries(args).map(([k, v]) => {
       const text = typeof v === "string" ? v : JSON.stringify(v);
-      return [k, text && text.length > 200 ? `${text.slice(0, 200)}… (${text.length} chars)` : v];
+      return [k, text && text.length > 200 ? `${cutText(text, 200)}… (${text.length} chars)` : v];
     }),
   );
   const line = { at: new Date().toISOString(), tool, args: short, chars: result.text.length, bytes: Buffer.byteLength(result.text, "utf8"), sections: sectionBytes(result.text), ms, isError: result.isError === true, empty: isEmpty(result.text) };

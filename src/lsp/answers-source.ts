@@ -1,6 +1,7 @@
 import { readFile } from "fs/promises";
 import type { DefinitionClient, DefinitionSource } from "./lsp-enhancer.js";
 import type { DefinitionResult } from "./lsp-client.js";
+import { cutText, parseJson } from "../core/cut-text.js";
 
 /**
  * Definition answers computed outside this process — by an editor that
@@ -37,7 +38,7 @@ const isLine = (n: unknown): n is number => typeof n === "number" && Number.isIn
 
 /** Reads and checks an answers file; malformed rows are dropped, never trusted. */
 export async function readDefinitionAnswers(path: string): Promise<DefinitionAnswerFile> {
-  const raw = JSON.parse(await readFile(path, "utf-8")) as Partial<DefinitionAnswerFile>;
+  const raw = parseJson(await readFile(path, "utf-8")) as Partial<DefinitionAnswerFile>;
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.answers)) throw new Error(`${path}: expected { source, answers: [...] }`);
   const answers: DefinitionAnswer[] = [];
   for (const a of raw.answers) {
@@ -51,7 +52,7 @@ export async function readDefinitionAnswers(path: string): Promise<DefinitionAns
   }
   return {
     source: typeof raw.source === "string" && /^[\w.-]{1,40}$/.test(raw.source) ? raw.source : "external",
-    ...(Array.isArray(raw.servers) ? { servers: raw.servers.filter((s): s is string => typeof s === "string").map((s) => s.slice(0, 80)).slice(0, 50) } : {}),
+    ...(Array.isArray(raw.servers) ? { servers: raw.servers.filter((s): s is string => typeof s === "string").map((s) => cutText(s, 80)).slice(0, 50) } : {}),
     answers,
   };
 }

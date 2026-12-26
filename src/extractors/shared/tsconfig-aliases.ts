@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep, posix } from "path";
 import { workspacePackageDir } from "./workspace-packages.js";
 import { stripJsonc } from "../plugins/shared/jsonc.js";
 import { bundlerConfigsIn, readBundlerAliases } from "./bundler-aliases.js";
+import { parseJson } from "../../core/cut-text.js";
 
 /**
  * tsconfig.json path-alias resolution, ported from graphify-7
@@ -68,9 +69,9 @@ function readTsconfigUnsafe(tsconfigPath: string, seen: Set<string>, configDir: 
   try {
     const raw = readFileSync(tsconfigPath, "utf-8");
     try {
-      parsed = JSON.parse(raw) as RawTsconfig;
+      parsed = parseJson(raw) as RawTsconfig;
     } catch {
-      parsed = JSON.parse(stripJsonc(raw)) as RawTsconfig;
+      parsed = parseJson(stripJsonc(raw)) as RawTsconfig;
     }
   } catch {
     return new Map();
@@ -171,7 +172,7 @@ function extendsTarget(base: string, baseDir: string): string | undefined {
 function isWorkspaceRoot(dir: string): boolean {
   if (["pnpm-workspace.yaml", "lerna.json", "nx.json", "turbo.json"].some((f) => existsSync(join(dir, f)))) return true;
   try {
-    return "workspaces" in (JSON.parse(readFileSync(join(dir, "package.json"), "utf-8")) as object);
+    return "workspaces" in (parseJson(readFileSync(join(dir, "package.json"), "utf-8")) as object);
   } catch {
     return false;
   }
@@ -452,7 +453,7 @@ function packageDepsAt(dir: string): Set<string> | null {
   if (hit === undefined) {
     hit = null;
     try {
-      const pkg = JSON.parse(readFileSync(resolve(dir, "package.json"), "utf-8")) as Record<string, Record<string, string> | undefined>;
+      const pkg = parseJson(readFileSync(resolve(dir, "package.json"), "utf-8")) as Record<string, Record<string, string> | undefined>;
       hit = new Set(["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((k) => Object.keys(pkg[k] ?? {})));
     } catch {
       /* no package.json here */
@@ -503,7 +504,7 @@ export function sourceRootStamp(importerAbs: string, projectRoot: string): strin
       if (hit === undefined) {
         let imports: unknown = null;
         try {
-          imports = (JSON.parse(readFileSync(resolve(dir, "package.json"), "utf-8")) as { imports?: unknown }).imports ?? null;
+          imports = (parseJson(readFileSync(resolve(dir, "package.json"), "utf-8")) as { imports?: unknown }).imports ?? null;
         } catch {
           /* unreadable: the deps above came from the same read, so it was readable then */
         }
@@ -533,7 +534,7 @@ function nearestPackageImports(dir: string): { dir: string; imports: Record<stri
     const pkg = join(current, "package.json");
     if (existsSync(pkg)) {
       try {
-        const parsed = JSON.parse(readFileSync(pkg, "utf-8")) as { imports?: unknown };
+        const parsed = parseJson(readFileSync(pkg, "utf-8")) as { imports?: unknown };
         if (parsed.imports && typeof parsed.imports === "object" && !Array.isArray(parsed.imports)) result = { dir: current, imports: parsed.imports as Record<string, unknown> };
       } catch { /* unreadable package.json: no imports */ }
       break;

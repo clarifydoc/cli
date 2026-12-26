@@ -1,5 +1,6 @@
 import type { ExternalPackage, PackageEcosystem } from "../types/analysis.js";
 import { packageMatchingFor } from "../extractors/registry.js";
+import { parseJson } from "./cut-text.js";
 
 /**
  * Known vulnerabilities of the installed packages, from OSV (osv.dev) — the
@@ -61,7 +62,7 @@ export async function attachOsvAdvisories(packages: ExternalPackage[], opts: Osv
   const post = async (url: string, body: unknown): Promise<unknown> => {
     const res = await doFetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`OSV ${res.status}`);
-    return res.json();
+    return parseJson(await res.text());
   };
   try {
     const ids = new Map<ExternalPackage, string[]>();
@@ -81,7 +82,7 @@ export async function attachOsvAdvisories(packages: ExternalPackage[], opts: Osv
         try {
           const res = await doFetch(`${base}/v1/vulns/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(timeoutMs) });
           if (!res.ok) return;
-          const v = (await res.json()) as { summary?: string; aliases?: string[]; database_specific?: { severity?: string }; affected?: unknown[] };
+          const v = parseJson(await res.text()) as { summary?: string; aliases?: string[]; database_specific?: { severity?: string }; affected?: unknown[] };
           details.set(id, {
             ...(v.summary ? { summary: v.summary } : {}),
             ...(typeof v.database_specific?.severity === "string" ? { severity: v.database_specific.severity.toUpperCase() } : {}),

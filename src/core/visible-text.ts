@@ -7,6 +7,8 @@
  * a printed line, a Markdown cell); the analysis on disk keeps the raw text.
  */
 
+export { cutText } from "./cut-text.js";
+
 /** Subdivision flags are spelled with tag characters. Only the three in general use are a picture; any other run is text. */
 const FLAG = ["gbeng", "gbsct", "gbwls"]
   .map((region) => `\\u{1f3f4}${[...region].map((c) => `\\u{${(0xe0000 + c.charCodeAt(0)).toString(16)}}`).join("")}\\u{e007f}`)
@@ -147,18 +149,4 @@ export function meantName(shown: string): string {
     const c = code <= 0x10ffff ? String.fromCodePoint(code) : "";
     return c === "\n" || c === "\r" || HIDDEN_ONE.test(c) ? c : spelled;
   });
-}
-
-/**
- * The first `max` characters of `text`, never half of a surrogate pair, and without a joiner left hanging after the first
- * part of a joined emoji.
- */
-export function cutText(text: string, max: number): string {
-  if (text.length <= max) return text;
-  let end = Math.max(0, max);
-  const isHigh = (i: number): boolean => i >= 0 && text.charCodeAt(i) >= 0xd800 && text.charCodeAt(i) <= 0xdbff;
-  const next = text.charCodeAt(end);
-  if (isHigh(end - 1) && next >= 0xdc00 && next <= 0xdfff) end--;
-  if (text.charCodeAt(end - 1) === 0x200d) end--;
-  return text.slice(0, end);
 }

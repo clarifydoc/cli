@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync } from "fs";
 import { dirname, join, posix, relative, resolve, sep } from "path";
 import type { ManifestAncestor, ManifestFileContext } from "../../types/language-plugin.js";
 import { clearDirectoryListings, listEntries, rememberListing } from "./dir-listings.js";
+import { parseJson } from "../../core/cut-text.js";
 
 /**
  * Packages of the repository itself, imported by name — a pnpm/npm/yarn
@@ -226,7 +227,7 @@ interface PackageJson {
 
 function readPackage(path: string): PackageJson | null {
   try {
-    const json = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    const json = parseJson(readFileSync(path, "utf8"));
     return json && typeof json === "object" ? (json as PackageJson) : null;
   } catch {
     return null;

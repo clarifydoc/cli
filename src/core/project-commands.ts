@@ -4,6 +4,7 @@ import { PROJECT_COMMAND_READERS, TEST_DIRECTORY_READERS, TEST_SETUP_READERS } f
 import type { FileAnalysis, ProjectAnalysis, SubProject } from "../types/analysis.js";
 import type { ProjectRootView } from "../types/language-plugin.js";
 import { readTextFileSync } from "./read-text-file.js";
+import { cutText } from "./cut-text.js";
 
 /** Characters of a root file a reader may see (a manifest, not a lockfile). */
 const READ_LIMIT = 256 * 1024;
@@ -51,7 +52,7 @@ function projectRootView(dir: string): ProjectRootView | null {
     read: (rel) => {
       try {
         const text = readTextFileSync(join(dir, rel));
-        return text.length > READ_LIMIT ? text.slice(0, READ_LIMIT) : text;
+        return cutText(text, READ_LIMIT);
       } catch {
         return undefined;
       }

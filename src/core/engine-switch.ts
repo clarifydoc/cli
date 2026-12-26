@@ -16,7 +16,7 @@
  */
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
 import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
-import { cutText } from "./visible-text.js";
+import { cutText } from "./cut-text.js";
 
 /**
  * What a unit's data looks like: which of its objects are records, whose keys have no order. An object it does not

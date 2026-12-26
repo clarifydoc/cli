@@ -24,6 +24,7 @@ import { analyzeBlastRadius } from "./blast-radius.js";
 import { denormalizeProject, denormalizeFileAnalysis } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";
 import { visibleName } from "./visible-text.js";
+import { parseJson } from "./cut-text.js";
 
 /** Inputs to `updateLsp`: the analysis to enhance and the LSP run settings. */
 export interface UpdateLspOptions {
@@ -85,7 +86,7 @@ export async function updateLsp(options: UpdateLspOptions): Promise<UpdateLspRes
   // 1. Load the base summary and per-file analyses
   const summaryPath = join(dir, "project-summary.json");
   // denormalizeProject no-ops on old-format artifacts; reconstructs symbolLinks/etc. on new ones.
-  const summary = denormalizeProject(JSON.parse(await readFile(summaryPath, "utf-8")));
+  const summary = denormalizeProject(parseJson(await readFile(summaryPath, "utf-8")));
   setProjectTestDirectories(summary.testDirectories ?? []);
 
   const projectRoot = options.projectRoot ?? summary.projectRoot;
@@ -99,7 +100,7 @@ export async function updateLsp(options: UpdateLspOptions): Promise<UpdateLspRes
     try {
       const raw = await readFile(fileJsonPath, "utf-8");
       // denormalizeFileAnalysis no-ops today (Phase 0 identity); future-proofs Phase 4.
-      perFileAnalyses.push(denormalizeFileAnalysis(JSON.parse(raw)));
+      perFileAnalyses.push(denormalizeFileAnalysis(parseJson(raw)));
     } catch (err) {
       if (verbose) {
         console.warn(`  Skipping ${visibleName(relPath)}: ${visibleName((err as Error).message)}`);

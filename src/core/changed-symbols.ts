@@ -12,6 +12,7 @@ import { manifestFor } from "../extractors/registry.js";
 import { bareSymbol, functionIds, lastPartStart } from "./owner-paths.js";
 import { stateNode, usageGate } from "./symbol-graph.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { parseJson } from "./cut-text.js";
 
 /** New-side line ranges a diff changed, per project-relative file (1-based, inclusive). */
 export type ChangedHunks = Map<string, Array<[number, number]>> & {
@@ -65,7 +66,8 @@ export function unquoteGitPath(text: string): string {
   if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) return text;
   const bytes: number[] = [];
   const named: Record<string, number> = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11 };
-  const body = text.slice(1, -1);
+  // By character: half of an emoji has no bytes of its own.
+  const body = [...text.slice(1, -1)];
   for (let i = 0; i < body.length; i++) {
     const c = body[i]!;
     if (c !== "\\") {
@@ -74,7 +76,7 @@ export function unquoteGitPath(text: string): string {
     }
     const n = body[++i] ?? "";
     if (/[0-7]/.test(n)) {
-      const oct = /^[0-7]{1,3}/.exec(body.slice(i))![0];
+      const oct = /^[0-7]{1,3}/.exec(body.slice(i, i + 3).join(""))![0];
       bytes.push(parseInt(oct, 8) & 0xff);
       i += oct.length - 1;
     } else if (n in named) bytes.push(named[n]!);
@@ -642,7 +644,7 @@ export async function loadFileAnalyses(analysisDir: string, files: readonly stri
   const out = new Map<string, HunkSpans>();
   await Promise.all(files.map(async (f) => {
     try {
-      const a = JSON.parse(await readFile(join(analysisDir, `${f}.json`), "utf8")) as FileAnalysis;
+      const a = parseJson(await readFile(join(analysisDir, `${f}.json`), "utf8")) as FileAnalysis;
       out.set(f, hunkSpans(a));
     } catch {
       // Not analyzed (new since the analysis, or not a source file).
@@ -1117,7 +1119,7 @@ export function analysisReader(analysisDir: string): (file: string) => Promise<F
   return (f) => {
     let p = loaded.get(f);
     if (!p) {
-      p = readFile(join(analysisDir, `${f}.json`), "utf8").then((t) => JSON.parse(t) as FileAnalysis, () => null);
+      p = readFile(join(analysisDir, `${f}.json`), "utf8").then((t) => parseJson(t) as FileAnalysis, () => null);
       loaded.set(f, p);
     }
     return p;

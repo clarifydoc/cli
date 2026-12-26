@@ -1,6 +1,7 @@
 import type { ForeignBindingRule } from "../../../types/analysis.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { uniffiBindings } from "./uniffi-bindings.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Rust libraries other languages call through generated bindings, as the
@@ -175,7 +176,7 @@ function wasmPack(root: string, read: (path: string) => string | undefined, file
   if (!text?.includes("wasm-pack")) return [];
   let scripts: Record<string, unknown> = {};
   try {
-    scripts = (JSON.parse(text) as { scripts?: Record<string, unknown> }).scripts ?? {};
+    scripts = (parseJson(text) as { scripts?: Record<string, unknown> }).scripts ?? {};
   } catch {
     return [];
   }

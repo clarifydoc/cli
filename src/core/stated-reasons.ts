@@ -21,6 +21,7 @@ import type { DocCommentSpec } from "../types/language-plugin.js";
 import { GIT_SAFE_DIFF, gitText } from "./git-safe.js";
 import { LICENCE, onlyBlankOrAttributes } from "./doc-comments.js";
 import { isGeneratedSource } from "./generated-file-detector.js";
+import { cutText, textFrom } from "./cut-text.js";
 
 /** Longest quoted comment or commit paragraph, in characters. */
 const MAX_REASON_LENGTH = 300;
@@ -74,9 +75,10 @@ function excerpt(text: string): string {
   const sentence = Math.max(before.lastIndexOf(". "), before.lastIndexOf("! "), before.lastIndexOf("? "));
   let start = sentence >= 0 ? sentence + 2 : 0;
   if (at - start > MAX_REASON_LENGTH - 60) start = at - 40;
-  const cut = text.slice(start, start + MAX_REASON_LENGTH - 2);
-  const end = cut.length < text.length - start ? cut.slice(0, Math.max(cut.lastIndexOf(" "), MAX_REASON_LENGTH / 2)) : cut;
-  return `${start > 0 ? "…" : ""}${end}${start + end.length < text.length ? "…" : ""}`;
+  const rest = textFrom(text, start);
+  const cut = cutText(rest, MAX_REASON_LENGTH - 2);
+  const end = cut.length < rest.length ? cutText(cut, Math.max(cut.lastIndexOf(" "), MAX_REASON_LENGTH / 2)) : cut;
+  return `${start > 0 ? "…" : ""}${end}${end.length < rest.length ? "…" : ""}`;
 }
 
 const GENERATED = /\b(?:code generated|@generated|auto-?generated|do not edit)\b/i;

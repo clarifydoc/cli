@@ -4,6 +4,7 @@
  * paths left as written — core joins them with the entry's own `directory` and maps them into the project.
  */
 import type { CompileUnit } from "../../../types/language-plugin.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /** A shell command line as its words (quotes and backslash escapes resolved). */
 export function splitCommand(command: string): string[] {
@@ -75,7 +76,7 @@ export function readFlags(words: readonly string[]): Pick<CompileUnit, "quoteDir
 export function parseCompileCommands(text: string): CompileUnit[] {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = parseJson(text);
   } catch {
     return [];
   }

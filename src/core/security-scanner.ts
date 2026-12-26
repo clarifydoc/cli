@@ -4,6 +4,7 @@ import { splitAllLines } from "../extractors/shared/source-lines.js";
 import type { SecurityRule } from "../types/language-plugin.js";
 import { pluginFor, securityRulesFor } from "../extractors/registry.js";
 import { isTestFile } from "./test-file-detector.js";
+import { cutText } from "./cut-text.js";
 
 /**
  * Generic rules that apply to every language. Language-specific rules live
@@ -348,7 +349,7 @@ function snippetOf(line: string, category: SecurityIssue["category"]): string {
     }
     text = text.replace(/(['"`])((?:\\.|(?!\1)[^\\])+)\1/g, (_m, q: string) => `${q}${mask}${q}`);
   }
-  return text.substring(0, 100);
+  return cutText(text, 100);
 }
 
 /**
@@ -577,7 +578,7 @@ export function scanSecurity(
       message: `${todoMatches.length} TODO/FIXME comments found.`,
       filePath,
       line: todoMatches[0] + 1,
-      snippet: originalLines![todoMatches[0]]!.trim().substring(0, 100),
+      snippet: cutText(originalLines![todoMatches[0]]!.trim(), 100),
     });
   }
 

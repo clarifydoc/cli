@@ -171,3 +171,22 @@ describe("commitReasons", () => {
     }
   });
 });
+
+describe("a long reason", () => {
+  const cups = (count: number): string => "🏆".repeat(count);
+  it("starts and ends on a whole character, whichever half a limit falls on", () => {
+    for (const pad of ["", "x"]) {
+      for (const text of [
+        // Cut at the end, with no space to cut at; and with the start moved up to the connective.
+        `Kick off late because ${pad}${cups(200)}`,
+        `${pad}${cups(150)} because ${pad}${cups(200)}`,
+      ]) {
+        const excerpt = reasonParagraph(text)!;
+        expect(excerpt).toMatch(/^(?:Kick off late|…x?(?:🏆)+) because x?(?:🏆)+…$/u);
+        expect(excerpt.length).toBeLessThanOrEqual(300);
+        const [comment] = findReasonComments(`// ${text}\nexport function kickoff() {}\n`, "src/match.ts", C_STYLE_DOCS, [{ name: "kickoff", line: 2, endLine: 2 }]);
+        expect(comment!.text).toBe(excerpt);
+      }
+    }
+  });
+});

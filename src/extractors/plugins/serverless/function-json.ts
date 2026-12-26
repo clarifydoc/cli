@@ -1,5 +1,6 @@
 import type { EntryPointInfo, RouteInfo } from "../../../types/analysis.js";
 import { azureFunctionPath, azureMethods } from "../shared/azure-functions.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /**
  * Azure Functions' v1–v3 model: one folder per function, its `function.json`
@@ -41,7 +42,7 @@ const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? 
 
 export function parseFunctionJson(text: string): FunctionJson | null {
   try {
-    const json = JSON.parse(text) as unknown;
+    const json = parseJson(text);
     return json && typeof json === "object" && Array.isArray((json as FunctionJson).bindings) ? (json as FunctionJson) : null;
   } catch {
     return null;

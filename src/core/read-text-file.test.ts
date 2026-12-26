@@ -22,6 +22,11 @@ describe("decodeText", () => {
     expect(decodeText(utf16be("goal \u{1f945}"))).toBe("goal \u{1f945}");
   });
 
+  it("marks half of a character in a UTF-16 file, at its place", () => {
+    expect(decodeText(utf16le("goal \ud83e of \udd45 the 🥅"))).toBe("goal \ufffd of \ufffd the 🥅");
+    expect(decodeText(utf16be("goal \ud83e"))).toBe("goal \ufffd");
+  });
+
   it("reads a file with no mark as UTF-8 and survives an odd tail", () => {
     expect(decodeText(utf16le("club", false))).toContain("\0");
     expect(decodeText(Buffer.concat([utf16be("club"), Buffer.from([0x00])]))).toBe("club");

@@ -3,6 +3,7 @@ import { listDirectory } from "./dir-listings.js";
 import { dirname, join, resolve } from "path";
 import { splitTopLevel as splitTopLevelWith } from "./split-top-level.js";
 import { escapeRegex } from "../plugins/shared/path-utils.js";
+import { parseJson } from "../../core/cut-text.js";
 
 /**
  * Import aliases a bundler config declares — Vite `resolve.alias`, webpack
@@ -104,7 +105,7 @@ function addSvelteKitAliases(config: string, dir: string, out: Map<string, strin
 /** The major version of `nuxt` the directory's package.json depends on (0 when unknown). */
 function nuxtMajor(dir: string): number {
   try {
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8")) as Record<string, Record<string, string> | undefined>;
+    const pkg = parseJson(readFileSync(join(dir, "package.json"), "utf-8")) as Record<string, Record<string, string> | undefined>;
     const range = pkg.dependencies?.nuxt ?? pkg.devDependencies?.nuxt ?? "";
     const m = /(\d+)/.exec(range);
     return m ? Number(m[1]) : 0;

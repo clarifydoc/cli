@@ -1,4 +1,5 @@
 import type { ProjectCommand, ProjectRootView } from "../../../types/language-plugin.js";
+import { parseJson } from "../../../core/cut-text.js";
 
 /** composer.json scripts, else PHPUnit's runner; Laravel's artisan serve. */
 export function phpProjectCommands(root: ProjectRootView): ProjectCommand[] {
@@ -6,7 +7,7 @@ export function phpProjectCommands(root: ProjectRootView): ProjectCommand[] {
   if (!text) return [];
   let composer: { scripts?: Record<string, unknown> };
   try {
-    composer = JSON.parse(text);
+    composer = parseJson(text) as typeof composer;
   } catch {
     return [];
   }

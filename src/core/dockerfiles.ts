@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { insideRoot } from "./inside-root.js";
 import { join, posix } from "node:path";
 import { readTextFileSync } from "./read-text-file.js";
+import { parseJson } from "./cut-text.js";
 
 /**
  * What a Dockerfile says about the program a container runs.
@@ -48,7 +49,7 @@ export function commandWords(arg: string): string[] {
   const t = arg.trim();
   if (t.startsWith("[")) {
     try {
-      const v = JSON.parse(t) as unknown;
+      const v = parseJson(t);
       if (Array.isArray(v)) return v.map(String);
     } catch {
       /* fall through to the shell form */
@@ -167,7 +168,7 @@ export function entryFileOf(command: string | undefined, context: string, repo: 
   const pm = /^(?:npm|yarn|pnpm)$/.test(words[0] ?? "") ? words.slice(1).filter((w) => w !== "run")[0] : undefined;
   if (pm) {
     try {
-      const pkg = JSON.parse(repo.read(posix.join(context, "package.json")) ?? "{}") as { scripts?: Record<string, string>; main?: string };
+      const pkg = parseJson(repo.read(posix.join(context, "package.json")) ?? "{}") as { scripts?: Record<string, string>; main?: string };
       const script = pkg.scripts?.[pm];
       if (script) return entryFileOf(script, context, repo, depth + 1);
       if (pm === "start" && pkg.main) return firstExisting([pkg.main]);

@@ -4,6 +4,7 @@ import { join } from "path";
 import type { ClassInfo, FileAnalysis, FunctionInfo, ProjectAnalysis } from "../types/analysis.js";
 import { routeIdentityKey } from "./route-linker.js";
 import { bareSymbol, ownerIndex } from "./owner-paths.js";
+import { parseJson } from "./cut-text.js";
 
 /**
  * A lint of our own output: contradictions inside one `ProjectAnalysis` that no
@@ -267,7 +268,7 @@ export async function loadFileAnalyses(dir: string, paths: readonly string[]): P
   const read = await Promise.all(
     paths.map(async (p): Promise<[string, FileAnalysis][]> => {
       try {
-        return [[p, JSON.parse(await readFile(join(dir, `${p}.json`), "utf-8")) as FileAnalysis]];
+        return [[p, parseJson(await readFile(join(dir, `${p}.json`), "utf-8")) as FileAnalysis]];
       } catch {
         // Not written (an incremental run keeps its cache elsewhere): the file-level rules skip it.
         return [];
