@@ -7,17 +7,9 @@ use crate::type_files::paths::{written_head, written_name_of};
 const PATHS: &str = r#""pathCallTypesNeedScope":{"separator":"::","selfTypes":["Self"],"parentModule":"super","ownModule":"self"},
     "directoryIndexStems":["mod"],"has":{"resolveImport":true,"importedFile":true,"seesRestrictedMember":true}"#;
 
-fn class(name: &str) -> String {
-    classes(&[&format!(r#"{{"name":"{name}","line":1,"endLine":2}}"#)])
-}
-
 /// A class that only the files under a directory see.
 fn kept(name: &str, directory: &str) -> String {
     classes(&[&format!(r#"{{"name":"{name}","line":1,"endLine":2,"restrictedTo":"{directory}"}}"#)])
-}
-
-fn uses(rows: &[&str]) -> String {
-    format!(r#""imports":[{}]"#, rows.join(","))
 }
 
 fn aliases(rows: &[&str]) -> String {
@@ -70,9 +62,9 @@ fn a_path_leads_to_the_declaration_of_its_module() {
 #[test]
 fn a_path_through_an_import_leads_where_the_import_does() {
     let store = class("Store");
-    let bound = uses(&[r#"{"source":"crate::parts","specifiers":["gear"]}"#]);
+    let bound = imports(&[r#"{"source":"crate::parts","specifiers":["gear"]}"#]);
     assert_eq!(type_of("gear::Store", &[("user.x", &bound), ("parts/gear.x", &store), ("cup.x", &store)]), "parts/gear.x");
-    let renamed = uses(&[r#"{"source":"crate::parts","specifiers":["g"],"aliases":{"g":"gear"}}"#]);
+    let renamed = imports(&[r#"{"source":"crate::parts","specifiers":["g"],"aliases":{"g":"gear"}}"#]);
     let files = [("user.x", renamed.as_str()), ("parts/gear.x", &store), ("parts/gear/box.x", &store)];
     assert_eq!([type_of("g::Store", &files), type_of("g::box::Store", &files)], ["parts/gear.x", "parts/gear/box.x"]);
     // Two that the path reaches decide nothing: the module of the name and the one that is imported under it.
@@ -106,8 +98,8 @@ fn a_module_that_the_file_writes_out_holds_the_type_itself() {
 #[test]
 fn a_path_that_leads_nowhere_ends_in_the_module_it_names_where_some_are_hidden() {
     let (store, hidden) = (class("Store"), kept("Store", "gear"));
-    let of = |written: &str, imports: &[&str], open: &[&str]| {
-        let user = uses(imports);
+    let of = |written: &str, rows: &[&str], open: &[&str]| {
+        let user = imports(rows);
         let mut files = vec![("user.x", user.as_str()), ("gear/lost.x", hidden.as_str())];
         files.extend(open.iter().map(|path| (*path, store.as_str())));
         type_of(written, &files)
@@ -130,17 +122,17 @@ fn a_path_that_leads_nowhere_ends_in_the_module_it_names_where_some_are_hidden()
 fn a_module_that_hands_on_a_library_s_type_leads_to_none_of_the_project() {
     let hidden = kept("Store", "gear");
     let of = |spare: &str| type_of("spare::Store", &[("user.x", ""), ("gear/lost.x", &hidden), ("spare.x", spare), ("spare/cup.x", &class("Store"))]);
-    assert_eq!(of(&uses(&[r#"{"source":"std","specifiers":["Store"]}"#])), "nothing");
-    assert_eq!(of(&uses(&[r#"{"source":"std","specifiers":["Store"],"aliases":{"Store":"Shop"}}"#])), "nothing");
+    assert_eq!(of(&imports(&[r#"{"source":"std","specifiers":["Store"]}"#])), "nothing");
+    assert_eq!(of(&imports(&[r#"{"source":"std","specifiers":["Store"],"aliases":{"Store":"Shop"}}"#])), "nothing");
     let both = [r#"{"source":"std","specifiers":["Store"]}"#, r#"{"source":"lost","specifiers":["Store"]}"#];
-    assert_eq!([of(&uses(&both)), of("")], ["spare/cup.x"; 2]);
+    assert_eq!([of(&imports(&both)), of("")], ["spare/cup.x"; 2]);
 }
 
 /// The files that `barrel.x` passes the type `Club` on from.
 fn passed(barrel: &str, written: &str, others: &[(&str, &str)]) -> Vec<String> {
     with(PATHS, &[&[("barrel.x", barrel)], others].concat(), |cx| {
         let files = cx.passed_on(cx.file_of("barrel.x"), cx.name("Club"), cx.name(written), "::").unwrap();
-        paths(cx, &files).iter().map(|path| path.to_string()).collect()
+        paths(cx, &files[..]).iter().map(|path| path.to_string()).collect()
     })
 }
 
@@ -150,22 +142,22 @@ fn a_module_passes_on_what_it_imports_and_exports() {
     let clubs = [("club.x", club.as_str()), ("cup.x", &club)];
     assert_eq!(passed("", "Club", &clubs), ["barrel.x"], "itself alone");
     for import in [r#""specifiers":["Club"]"#, r#""specifiers":["*"]"#, r#""isNamespace":true"#] {
-        assert_eq!(passed(&uses(&[&format!(r#"{{"source":"club",{import}}}"#)]), "Club", &clubs), ["barrel.x", "club.x"], "{import}");
+        assert_eq!(passed(&imports(&[&format!(r#"{{"source":"club",{import}}}"#)]), "Club", &clubs), ["barrel.x", "club.x"], "{import}");
     }
-    assert_eq!(passed(&uses(&[r#"{"source":"club","specifiers":["Kit"]}"#]), "Club", &clubs), ["barrel.x"]);
+    assert_eq!(passed(&imports(&[r#"{"source":"club","specifiers":["Kit"]}"#]), "Club", &clubs), ["barrel.x"]);
     let export = r#""exports":[{"name":"Club","kind":"re-export","source":"./club"}]"#;
     assert_eq!(passed(export, "Club", &clubs), ["barrel.x", "club.x"]);
 }
 
 #[test]
 fn a_type_passes_through_three_modules_and_never_round() {
-    let next = |source: &str| uses(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
+    let next = |source: &str| imports(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
     let [one, two, three, four] = ["b", "c", "d", "e"].map(next);
     let chain = [("a.x", one.as_str()), ("b.x", &two), ("c.x", &three), ("d.x", &four), ("e.x", "")];
     assert_eq!(passed(&next("a"), "Club", &chain), ["barrel.x", "a.x", "b.x", "c.x"]);
     assert_eq!(passed(&next("a"), "Club", &[("a.x", &next("barrel"))]), ["barrel.x", "a.x"]);
     // A module that a longer way reached first is walked again from the shorter one, which leads further.
-    let both = uses(&[r#"{"source":"a","specifiers":["Club"]}"#, r#"{"source":"c","specifiers":["Club"]}"#]);
+    let both = imports(&[r#"{"source":"a","specifiers":["Club"]}"#, r#"{"source":"c","specifiers":["Club"]}"#]);
     assert_eq!(passed(&both, "Club", &chain), ["barrel.x", "a.x", "b.x", "c.x", "d.x", "e.x"]);
 }
 
@@ -183,7 +175,7 @@ fn an_alias_of_a_type_passes_on_its_target() {
     let renamed = [("side.x", back.as_str()), ("deep/squad.x", &club)];
     assert_eq!(passed(&alias("Club", "side::Squad"), "Club", &renamed), ["barrel.x", "deep/squad.x"]);
     // The path starts at a module that the file imports.
-    let through = |import: &str, target: &str| fields(&[&uses(&[import]), &alias("Club", target)]);
+    let through = |import: &str, target: &str| fields(&[&imports(&[import]), &alias("Club", target)]);
     let module = r#"{"source":"deep","specifiers":["squad"]}"#;
     let deep = [("deep/squad.x", club.as_str()), ("deep/squad/kit.x", &club)];
     assert_eq!(passed(&through(module, "squad::Club"), "Club", &deep), ["barrel.x", "deep/squad.x"]);
@@ -199,7 +191,7 @@ fn a_type_is_in_scope_where_it_is_declared_imported_or_written_with_its_module()
             cx.path_in_scope(cx.file_of("user.x"), receiver, at(cx, "club.x", "Club")).unwrap()
         })
     };
-    let from = |source: &str| uses(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
+    let from = |source: &str| imports(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
     assert!(!sees("Club", "", ""));
     assert!(sees("Club", &club, "") && sees("Club", &from("club"), "") && sees("Club", &from("barrel"), &from("club")));
     assert!(sees(" crate::club::Club ", "", "") && sees("barrel::Club", "", &from("club")) && !sees("barrel::Club", "", ""));
@@ -216,11 +208,11 @@ fn survives(module: &str, user: &str, others: &[(&str, &str)]) -> bool {
 
 #[test]
 fn the_last_namesake_is_meant_unless_an_import_says_another() {
-    let import = |source: &str| uses(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
+    let import = |source: &str| imports(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
     assert!(survives("squad", "", &[]), "the file says nothing");
     assert!(survives("squad", &import("lost::squad"), &[]) && survives("squad", &import("lost::cup"), &[]));
     assert!(!survives("squad", &import("std"), &[]), "a library's");
-    let renamed = uses(&[r#"{"source":"std","specifiers":["Side"],"aliases":{"Side":"Club"}}"#]);
+    let renamed = imports(&[r#"{"source":"std","specifiers":["Side"],"aliases":{"Side":"Club"}}"#]);
     assert!(!survives("squad", &renamed, &[]));
     // The module that the import ends in is that of another one, which the file can see.
     let (open, hidden) = (class("Club"), kept("Club", "gear"));

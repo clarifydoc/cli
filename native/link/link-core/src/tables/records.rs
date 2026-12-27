@@ -453,21 +453,7 @@ mod tests {
             let [club, key, kit, badge] = ["Club", "Club@L3", "kit", "Badge"].map(|name| run.texts.keep(name));
             let file = run.files()[0].file_path;
             let mut points = Points::default();
-            let point = Point {
-                type_name: club,
-                type_file: None,
-                qualifier: None,
-                written: None,
-                written_in: None,
-                member: kit,
-                consumer: club,
-                container: None,
-                class_side: false,
-                library: false,
-                by_owner: false,
-                choice: false,
-            };
-            let id = points.add(point);
+            let id = points.add(Point::of_type(club, None, kit, club));
             let mut types = MemberTypes::default();
             let members = types.add(NumberTable::default());
             types.set(file, club, members);

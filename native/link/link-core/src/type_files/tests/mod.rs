@@ -10,7 +10,7 @@ mod paths;
 
 use crate::context::Told;
 use crate::tables::TypeRef;
-use crate::tests::{with_shared, Given};
+use crate::tests::{classes, importing, imports, paths, with_shared, Given, BY_PATH};
 use crate::Cx;
 use link_api::{Hooks, ImportedFile, Run, Text};
 use model::{ClassInfo, FileId, Id};
@@ -45,8 +45,8 @@ fn with<T>(stated: &str, files: &[(&str, &str)], ask: impl FnOnce(Cx) -> T) -> T
     with_shared(SHARED, Given { language: "java", hooks: &HOOKS, stated, files, ..Given::default() }, |_, _| (), ask)
 }
 
-fn classes(rows: &[&str]) -> String {
-    format!(r#""classes":[{}]"#, rows.join(","))
+fn class(name: &str) -> String {
+    classes(&[crate::tests::class(name, [1, 2], &[], "")])
 }
 
 /// The class `name` that the file of the path declares.
@@ -64,10 +64,6 @@ fn told(run: &Run, class: Told<TypeRef>) -> String {
         Told::Nothing => "nothing".to_string(),
         Told::Unsaid => "unsaid".to_string(),
     }
-}
-
-fn paths<'m>(cx: Cx<'_, 'm>, files: &[FileId]) -> Vec<&'m str> {
-    files.iter().map(|file| cx.run.path(*file)).collect()
 }
 
 fn lines(cx: Cx, classes: &[Id<ClassInfo>]) -> Vec<u32> {

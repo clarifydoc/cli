@@ -295,10 +295,10 @@ fn package_words(name: &str, mut each: impl FnMut(&str)) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{borrowed, import, imports, paths, texts, type_references};
+    use super::super::tests::{import, texts, type_references};
     use super::*;
     use crate::packages::{OutsidePackages, PackageKeys};
-    use crate::tests::{call, class, fields, function, list, with_run, with_shared, with_tables, Given};
+    use crate::tests::{borrowed, call, class, fields, function, importing, imports, list, paths, with_run, with_shared, with_tables, Given, BY_PATH};
     use crate::Tables;
     use link_api::{Hooks, PackageRules, Run};
 
@@ -316,33 +316,23 @@ mod tests {
         ..Hooks::NONE
     };
 
-    const BY_PATH: &str = r#""has":{"importedFile":true}"#;
-
-    fn given<'a>(stated: &'a str, files: &'a [(&'a str, &'a str)]) -> Given<'a> {
-        Given { language: "typescript", hooks: &HOOKS, stated, files, ..Given::default() }
-    }
-
-    fn by_path(sources: &[&str]) -> String {
-        imports(&sources.iter().map(|source| import(source, &[], "")).collect::<Vec<_>>())
-    }
-
     #[test]
     fn a_file_reaches_what_its_imports_lead_to() {
         let files = [
-            ("a.ts", by_path(&["c.ts", "kit"])),
+            ("a.ts", importing(&["c.ts", "kit"])),
             ("b.ts", String::new()),
-            ("c.ts", by_path(&["b.ts", "a.ts", "b.ts"])),
-            ("build.ts", by_path(&["b.ts", "made.ts"])),
-            ("lost.ts", by_path(&["none.ts"])),
-            ("behind.ts", by_path(&["lost.ts"])),
+            ("c.ts", importing(&["b.ts", "a.ts", "b.ts"])),
+            ("build.ts", importing(&["b.ts", "made.ts"])),
+            ("lost.ts", importing(&["none.ts"])),
+            ("behind.ts", importing(&["lost.ts"])),
         ];
-        with_run(given(BY_PATH, &borrowed(&files)), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, &borrowed(&files)), |cx| {
             let of = |path: &str| cx.import_reach(cx.file_of(path)).unwrap().map(|files| paths(cx, files));
             assert_eq!([of("a.ts"), of("c.ts")], [Some(vec!["a.ts", "b.ts", "c.ts"]), Some(vec!["a.ts", "b.ts", "c.ts"])]);
             assert_eq!(of("b.ts"), Some(vec!["b.ts"]));
             assert_eq!([of("build.ts"), of("lost.ts"), of("behind.ts")], [None, None, None], "one import that is not known leaves the whole answer open");
         });
-        with_run(given("", &borrowed(&files)), |cx| {
+        with_run(Given::of(&HOOKS, "", &borrowed(&files)), |cx| {
             assert_eq!(cx.import_reach(cx.file_of("b.ts")), Ok(None), "the language has no rule for the file of an import");
         });
     }
@@ -353,7 +343,7 @@ mod tests {
         let library = imports(&[import("part.ts", &[], part), import("kit.ts", &[], ""), import("cup.ts", &[], r#""inScope":{"module":"cup"}"#)]);
         let files = [("club.ts", library), ("part.ts", String::new()), ("kit.ts", String::new()), ("cup.ts", String::new())];
         let of = |stated: &str, path: &str| {
-            with_run(given(stated, &borrowed(&files)), |cx| cx.import_reach(cx.file_of(path)).unwrap().map(|files| paths(cx, files).join(" ")))
+            with_run(Given::of(&HOOKS, stated, &borrowed(&files)), |cx| cx.import_reach(cx.file_of(path)).unwrap().map(|files| paths(cx, files).join(" ")))
         };
         let all = Some("club.ts part.ts kit.ts cup.ts".to_string());
         let through_imports = fields(&[BY_PATH, r#""typesOnlyThroughImports":true"#]);
@@ -364,10 +354,10 @@ mod tests {
 
     #[test]
     fn a_file_that_reaches_more_than_four_thousand_has_no_answer() {
-        let files: Vec<(String, String)> = (0..4_002).map(|at| (format!("part{at}.ts"), by_path(&[&format!("part{}.ts", at + 1)]))).collect();
+        let files: Vec<(String, String)> = (0..4_002).map(|at| (format!("part{at}.ts"), importing(&[&format!("part{}.ts", at + 1)]))).collect();
         let mut files: Vec<(&str, &str)> = files.iter().map(|(path, holds)| (path.as_str(), holds.as_str())).collect();
         files[4_001].1 = "";
-        with_run(given(BY_PATH, &files), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, &files), |cx| {
             let sizes = ["part1.ts", "part2.ts"].map(|path| cx.import_reach(cx.file_of(path)).unwrap().map(<[FileId]>::len));
             assert_eq!(sizes, [None, Some(4_000)]);
         });
@@ -389,7 +379,7 @@ mod tests {
         let files = [("a.ts", ""), ("react/Club.ts", "")];
         let ask = |has: &str| {
             let stated = fields(&[has, r#""packageEcosystems":["npm"]"#]);
-            with_shared(SHARED, Given { sub_projects: OWN, ..given(&stated, &files) }, packages, |cx| {
+            with_shared(SHARED, Given { sub_projects: OWN, ..Given::of(&HOOKS, &stated, &files) }, packages, |cx| {
                 ["react", "fmt", "league/table", "own", "own/table", "none", "./react/Club"]
                     .map(|source| cx.binds_library(cx.file_of("a.ts"), cx.name(source), cx.name("Club")).unwrap())
             })
@@ -429,7 +419,12 @@ mod tests {
             ("self.ts", exports(&[from("Club", "react")])),
         ];
         let binds = |has: &str, from: &str, source: &str, name: &str| {
-            with_shared(SHARED, given(has, &borrowed(&files)), |_, _| (), |cx| cx.binds_library(cx.file_of(from), cx.name(source), cx.name(name)).unwrap())
+            with_shared(
+                SHARED,
+                Given::of(&HOOKS, has, &borrowed(&files)),
+                |_, _| (),
+                |cx| cx.binds_library(cx.file_of(from), cx.name(source), cx.name(name)).unwrap(),
+            )
         };
         let hub = |name: &str| binds("", "a.ts", "./hub", name);
         assert_eq!(["Club", "Side"].map(hub), [true, true]);
@@ -443,7 +438,7 @@ mod tests {
     fn a_file_has_the_root_of_its_sub_project() {
         let files = [("a.ts", r#""projectId":"club""#), ("b.ts", r#""projectId":"none""#), ("c.ts", r#""projectId":"root""#)];
         let projects = r#"[{"id":"club","root":"away\\club"},{"id":"root","root":""}]"#;
-        with_run(Given { sub_projects: projects, ..given("", &files) }, |cx| {
+        with_run(Given { sub_projects: projects, ..Given::of(&HOOKS, "", &files) }, |cx| {
             let of = |path: &str| cx.project_root(cx.file_of(path));
             assert_eq!([of("a.ts"), of("b.ts"), of("c.ts")], ["away/club", "", ""]);
         });
@@ -459,7 +454,7 @@ mod tests {
             ("wide.ts", imports(&[import("Shared", &[], r#""projectWide":true"#)])),
         ];
         let build = |run: &Run, tables: &mut Tables| tables.implicit_imports.set(run.texts.keep("app"), [run.texts.keep("System")].into());
-        with_tables(given("", &borrowed(&files)), build, |cx| {
+        with_tables(Given::of(&HOOKS, "", &borrowed(&files)), build, |cx| {
             let of = |path: &str| texts(cx, cx.namespaces_in_scope(cx.file_of(path)));
             let expected = ["Cup", "Cup.Model", "League", "League.Home", "League.Home.Model", "League.Model", "Model", "Shared", "System"];
             assert_eq!(of("a.ts"), expected);
@@ -477,7 +472,7 @@ mod tests {
             &list("classes", &[class("Match", [1, 9], &[method], "")]),
             &list("functions", &[function("main", [10, 12], &list("calls", &[call("top.Level", 11, "")]))]),
         ]);
-        with_run(given("", &[("a.ts", &holds), ("b.ts", "")]), |cx| {
+        with_run(Given::of(&HOOKS, "", &[("a.ts", &holds), ("b.ts", "")]), |cx| {
             let of = |path: &str| texts(cx, cx.names_written_by_path(cx.file_of(path)));
             assert_eq!(of("a.ts"), ["Club", "Final", "Level", "Shop", "Side", "Two", "example", "open"]);
             assert_eq!(of("b.ts"), [""; 0]);
@@ -491,11 +486,11 @@ mod tests {
         let foreign = |run: &Run, tables: &mut Tables| {
             tables.outside_packages = Some(OutsidePackages::of_keys(run, PackageEcosystem::Npm, &["league", "cup-client", "Server-kit"]));
         };
-        with_shared(SHARED, Given { sub_projects: projects, ..given(stated, &[("a.ts", "")]) }, foreign, |cx| {
+        with_shared(SHARED, Given { sub_projects: projects, ..Given::of(&HOOKS, stated, &[("a.ts", "")]) }, foreign, |cx| {
             let of = |path: &str| cx.names_foreign_dependency(cx.file_of("a.ts"), path).unwrap();
             assert_eq!(["league", "league/table", "cup-client", "Server-kit", "league/server", "none"].map(of), [true, true, false, false, false, false]);
         });
-        with_run(given(stated, &[("a.ts", "")]), |cx| {
+        with_run(Given::of(&HOOKS, stated, &[("a.ts", "")]), |cx| {
             assert_eq!(cx.names_foreign_dependency(cx.file_of("a.ts"), "league"), Ok(false), "nobody read the manifests");
         });
     }
@@ -520,7 +515,7 @@ mod tests {
     fn a_class_is_declared_under_the_package_of_its_file() {
         let clubs = list("classes", &[class("Club", [1, 2], &[], ""), class("Kit", [3, 4], &[], "")]);
         let files = [("a.ts", fields(&[r#""packageName":"com.league""#, &clubs])), ("b.ts", clubs.clone()), ("c.ts", fields(&[r#""packageName":"""#, &clubs]))];
-        with_run(given("", &borrowed(&files)), |cx| {
+        with_run(Given::of(&HOOKS, "", &borrowed(&files)), |cx| {
             assert_eq!(texts(cx, cx.declared_paths()), ["com.league.Club", "com.league.Kit"]);
         });
     }

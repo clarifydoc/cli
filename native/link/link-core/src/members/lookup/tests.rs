@@ -1,32 +1,18 @@
 use super::{Making, Writer};
-use crate::tests::{class, fields, list, with_run, with_tables, Given};
+use crate::tests::{class, fields, import, importing, list, with_run, with_tables, Given, BY_PATH, PATH_HOOKS};
 use crate::Tables;
-use link_api::{Hooks, ImportedFile, Lexical, NumberTable, Run};
+use link_api::{Hooks, Lexical, NumberTable, Run};
 use model::FileId;
 
 /// An import names the file of its path. Where the language confines imports, one of `kits/…` stays in that folder, and what the
 /// package itself hands on is the file of the name.
 static HOOKS: Hooks = Hooks {
     resolve_import: Some(|_, _, name, cx| cx.file(&format!("{}.ts", name?))),
-    imported_file: Some(|_, source, cx| cx.file(source).map_or(ImportedFile::Unknown, ImportedFile::At)),
     import_confinement: Some(|_, source, _| source.starts_with("kits/").then(|| "kits".to_string())),
-    ..Hooks::NONE
+    ..PATH_HOOKS
 };
 
-const LOOSE: &str = r#""has":{"importedFile":true}"#;
 const CONFINED: &str = r#""has":{"importedFile":true,"resolveImport":true,"importConfinement":true}"#;
-
-fn given<'a>(stated: &'a str, files: &'a [(&'a str, &'a str)]) -> Given<'a> {
-    Given { language: "typescript", hooks: &HOOKS, stated, files, ..Given::default() }
-}
-
-fn import(source: &str, more: &str) -> String {
-    format!("{{{}}}", fields(&[&format!(r#""source":"{source}""#), more]))
-}
-
-fn imports(sources: &[&str]) -> String {
-    list("imports", &sources.iter().map(|source| import(source, "")).collect::<Vec<_>>())
-}
 
 #[test]
 fn a_renamed_type_has_the_name_of_its_module() {
@@ -34,7 +20,7 @@ fn a_renamed_type_has_the_name_of_its_module() {
         let own = list("imports", own);
         let export = |name: &str| format!(r#""exports":[{{"name":"Kit","kind":"class"}},{{"name":"default","kind":"default"{name}}}]"#);
         let files = [("a.ts", &*own), ("lathe.ts", &*export(r#","sourceName":"Turner""#)), ("plain.ts", &*export(""))];
-        with_run(given(LOOSE, &files), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, &files), |cx| {
             let found = Making::new(cx).unwrap().renamed_type(cx.file_of("a.ts"), cx.name("Motor")).unwrap();
             cx.run.texts.get(found).to_string()
         })
@@ -56,14 +42,14 @@ fn a_renamed_type_has_the_name_of_its_module() {
 #[test]
 fn an_include_closure_goes_from_the_nearest_file_on() {
     let files = [
-        ("a.ts", &*imports(&["c.ts", "b.ts", "none.ts"])),
-        ("b.ts", &*imports(&["a.ts", "d.ts"])),
-        ("c.ts", &*imports(&["e.ts", "b.ts"])),
+        ("a.ts", &*importing(&["c.ts", "b.ts", "none.ts"])),
+        ("b.ts", &*importing(&["a.ts", "d.ts"])),
+        ("c.ts", &*importing(&["e.ts", "b.ts"])),
         ("d.ts", ""),
         ("e.ts", ""),
         ("f.ts", ""),
     ];
-    with_run(given(LOOSE, &files), |cx| {
+    with_run(Given::of(&HOOKS, BY_PATH, &files), |cx| {
         let making = Making::new(cx).unwrap();
         let reached: Vec<&str> = making.closure_of(cx.file_of("a.ts")).unwrap().rows().iter().map(|(file, ())| cx.run.path(*file)).collect();
         assert_eq!(reached, ["a.ts", "c.ts", "b.ts", "e.ts", "d.ts"]);
@@ -78,7 +64,7 @@ fn a_confined_import_leaves_its_folder_only_for_what_that_hands_on() {
     let own = list("imports", &[import("away.ts", r#""specifiers":["Ball"]"#), names]);
     let files = [("a.ts", &*own), ("Kit.ts", ""), ("away.ts", ""), ("kits/Kit.ts", ""), ("kitsch.ts", "")];
     let away = |stated: &str, name: &str, file: &str| {
-        with_run(given(stated, &files), |cx| Making::new(cx).unwrap().confined_away(cx.name(name), cx.file_of("a.ts"), cx.file_of(file)).unwrap())
+        with_run(Given::of(&HOOKS, stated, &files), |cx| Making::new(cx).unwrap().confined_away(cx.name(name), cx.file_of("a.ts"), cx.file_of(file)).unwrap())
     };
     assert!(away(CONFINED, "Kit", "away.ts"));
     assert!(away(CONFINED, "Kit", "kitsch.ts"), "the start of a folder's name is not the folder");
@@ -87,7 +73,7 @@ fn a_confined_import_leaves_its_folder_only_for_what_that_hands_on() {
     assert!(away(CONFINED, "Boot", "away.ts"), "a name in the module of an import that renames it");
     assert!(!away(CONFINED, "Shoe", "away.ts"), "the local name of a type is not what is asked");
     assert!(!away(CONFINED, "Ball", "Kit.ts"), "an import that is not confined leads anywhere");
-    assert!(!away(LOOSE, "Kit", "away.ts"));
+    assert!(!away(BY_PATH, "Kit", "away.ts"));
 }
 
 #[test]
@@ -95,9 +81,9 @@ fn a_class_of_a_namespace_is_found_by_the_end_of_its_path() {
     let valve = |space: &str| list("classes", &[class("Valve", [1, 9], &[], space)]);
     let engine = valve(r#""namespace":"League::Engine""#);
     let local = valve(r#""namespace":"Engine","fileLocal":true"#);
-    let files = [("a.ts", &*imports(&["b.ts"])), ("b.ts", &*engine), ("c.ts", &*valve(r#""namespace":"Club""#)), ("d.ts", &*local), ("e.ts", &*valve(""))];
+    let files = [("a.ts", &*importing(&["b.ts"])), ("b.ts", &*engine), ("c.ts", &*valve(r#""namespace":"Club""#)), ("d.ts", &*local), ("e.ts", &*valve(""))];
     let found = |files: &[(&str, &str)], written: &str| {
-        with_run(given(LOOSE, files), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, files), |cx| {
             Making::new(cx).unwrap().in_namespace(written, cx.file_of("a.ts")).unwrap().map(|class| cx.run.path(class.file).to_string())
         })
     };
@@ -117,8 +103,8 @@ fn a_class_of_a_namespace_is_found_by_the_end_of_its_path() {
 fn a_file_that_keeps_its_names_to_itself_is_not_looked_in() {
     let kit = list("classes", &[class("Kit", [1, 2], &[], "")]);
     let own = fields(&[r#""localDefinitions":true"#, &kit]);
-    let files = [("a.ts", &*imports(&["kit.ts", "own.ts"])), ("kit.ts", &*kit), ("own.ts", &*own)];
-    with_run(given(LOOSE, &files), |cx| {
+    let files = [("a.ts", &*importing(&["kit.ts", "own.ts"])), ("kit.ts", &*kit), ("own.ts", &*own)];
+    with_run(Given::of(&HOOKS, BY_PATH, &files), |cx| {
         let making = Making::new(cx).unwrap();
         let [a, kit, own] = ["a.ts", "kit.ts", "own.ts"].map(|path| cx.file_of(path));
         assert_eq!(making.files_named(cx.name("Kit"), a), [kit]);
@@ -142,23 +128,23 @@ fn an_import_says_which_of_the_namesakes_is_meant() {
     let kit = kit("");
     let imported = |stated: &str, own: &str, others: &[(&str, &str)]| {
         let files: Vec<(&str, &str)> = [("a.ts", own)].into_iter().chain(others.iter().copied()).collect();
-        with_run(given(stated, &files), |cx| {
+        with_run(Given::of(&HOOKS, stated, &files), |cx| {
             let making = Making::new(cx).unwrap();
             path(&making, making.imported(cx.name("Kit"), cx.file_of("a.ts")).unwrap())
         })
     };
     let two = [("b.ts", &*kit), ("c.ts", &*kit)];
     let names = |source: &str| list("imports", &[import("b.ts", ""), import(source, r#""specifiers":["Kit"]"#)]);
-    assert_eq!(imported(LOOSE, &names("c.ts"), &two), "c.ts");
-    assert_eq!(imported(LOOSE, &names("c.ts"), &two[1..]), "", "a name of one file is not asked");
-    assert_eq!(imported(LOOSE, &list("imports", &[import("c.ts", r#""isDefault":true"#)]), &two), "c.ts", "a default import may rename it");
-    assert_eq!(imported(LOOSE, &imports(&["c.ts"]), &two), "", "this import does not name it");
+    assert_eq!(imported(BY_PATH, &names("c.ts"), &two), "c.ts");
+    assert_eq!(imported(BY_PATH, &names("c.ts"), &two[1..]), "", "a name of one file is not asked");
+    assert_eq!(imported(BY_PATH, &list("imports", &[import("c.ts", r#""isDefault":true"#)]), &two), "c.ts", "a default import may rename it");
+    assert_eq!(imported(BY_PATH, &importing(&["c.ts"]), &two), "", "this import does not name it");
     // Where an import opens the whole file, the one that has the type, and else the one further on.
-    assert_eq!(imported(OPEN, &imports(&["none.ts", "c.ts"]), &two), "c.ts");
-    assert_eq!(imported(OPEN, &imports(&["b.ts", "c.ts"]), &two), "");
-    let (one, both) = (imports(&["c.ts"]), imports(&["b.ts", "c.ts"]));
-    assert_eq!(imported(OPEN, &imports(&["way.ts"]), &[two[0], two[1], ("way.ts", &one)]), "c.ts");
-    assert_eq!(imported(OPEN, &imports(&["way.ts"]), &[two[0], two[1], ("way.ts", &both)]), "");
+    assert_eq!(imported(OPEN, &importing(&["none.ts", "c.ts"]), &two), "c.ts");
+    assert_eq!(imported(OPEN, &importing(&["b.ts", "c.ts"]), &two), "");
+    let (one, both) = (importing(&["c.ts"]), importing(&["b.ts", "c.ts"]));
+    assert_eq!(imported(OPEN, &importing(&["way.ts"]), &[two[0], two[1], ("way.ts", &one)]), "c.ts");
+    assert_eq!(imported(OPEN, &importing(&["way.ts"]), &[two[0], two[1], ("way.ts", &both)]), "");
 }
 
 #[test]
@@ -178,7 +164,7 @@ fn a_type_is_of_the_nearest_package_around_its_writer() {
                 tables.declared_references.set(run.texts.keep("one"), stated);
             }
         };
-        with_tables(given(stated, files), add, |cx| {
+        with_tables(Given::of(&HOOKS, stated, files), add, |cx| {
             let making = Making::new(cx).unwrap();
             let writer = Writer { file: cx.file_of(writer.0), line: writer.1 };
             path(&making, making.in_nested_package(cx.name("Kit"), writer).unwrap())
@@ -201,7 +187,7 @@ fn a_file_asks_its_own_class_then_its_imports_then_the_distance() {
     let names = list("imports", &[import("far/c.ts", r#""specifiers":["Kit"]"#)]);
     let found = |own: &str, others: &[(&str, &str)], outside: bool| {
         let files: Vec<(&str, &str)> = [("club/a.ts", own)].into_iter().chain(others.iter().copied()).collect();
-        with_run(given(LOOSE, &files), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, &files), |cx| {
             let making = Making::new(cx).unwrap();
             path(&making, making.file_of(cx.name("Kit"), cx.file_of("club/a.ts"), outside, None, None).unwrap())
         })
@@ -216,7 +202,7 @@ fn a_file_asks_its_own_class_then_its_imports_then_the_distance() {
     assert_eq!(found(&part, &two[..1], false), "club/b.ts", "a part only adds to the type");
     // What another file keeps to itself is that of who includes the file.
     assert_eq!(found("", &[("club/b.ts", &local)], false), "");
-    assert_eq!(found(&imports(&["club/b.ts"]), &[("club/b.ts", &local)], false), "club/b.ts");
+    assert_eq!(found(&importing(&["club/b.ts"]), &[("club/b.ts", &local)], false), "club/b.ts");
 }
 
 #[test]
@@ -226,7 +212,7 @@ fn the_type_of_a_member_is_read_where_the_member_is_declared() {
     let base = |space: &str, more: &str| fields(&[&list("classes", &[class("Base", [3, 9], &[], space)]), more]);
     let found = |heir: &str, base: &str, line: Option<u32>| {
         let files = [("heir/a.ts", heir), ("base/a.ts", base), ("heir/kit.ts", &*home), ("base/kit.ts", &*plain)];
-        with_run(given(LOOSE, &files), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, &files), |cx| {
             let making = Making::new(cx).unwrap();
             path(&making, making.member_type_file(cx.name("Kit"), cx.file_of("heir/a.ts"), cx.file_of("base/a.ts"), line, None).unwrap())
         })
@@ -243,7 +229,7 @@ fn the_type_of_a_member_is_read_where_the_member_is_declared() {
 #[test]
 fn a_file_says_its_types_by_its_package_a_class_or_an_import() {
     let says = |holds: &str| {
-        with_run(given(LOOSE, &[("a.ts", holds), ("b.ts", &kit("")), ("c.ts", &kit(""))]), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, &[("a.ts", holds), ("b.ts", &kit("")), ("c.ts", &kit(""))]), |cx| {
             Making::new(cx).unwrap().says_its_types(cx.name("Kit"), cx.file_of("a.ts"), cx.name("Shirt")).unwrap()
         })
     };
@@ -263,7 +249,7 @@ fn a_class_behind_its_owner_is_the_one_that_the_owner_names() {
     let types = |to: &str| list("classes", &[class("Types", [1, 9], &[], &format!(r#""typeMembers":{{"Player":"{to}"}}"#))]);
     let found = |to: &str, path: &str| {
         let files = [("a.ts", ""), ("home.ts", &*held("Home", "")), ("away.ts", &*held("Away", "")), ("types.ts", &*types(to)), ("kit.ts", &*kit(""))];
-        with_run(given(r#""ownerPathTypes":true"#, &files), |cx| {
+        with_run(Given::of(&HOOKS, r#""ownerPathTypes":true"#, &files), |cx| {
             let (making, a) = (Making::new(cx).unwrap(), cx.file_of("a.ts"));
             let found = making.owned_member_type(path, Some(path), a, a).unwrap();
             found.map_or(String::new(), |found| format!("{}:{}", cx.run.path(found.file), cx.run.texts.get(found.name)))
@@ -280,7 +266,7 @@ fn a_class_behind_its_owner_is_the_one_that_the_owner_names() {
 fn the_base_of_a_class_is_the_one_its_name_finds() {
     let heir = |base: &str, more: &str| fields(&[&list("classes", &[class("Heir", [1, 2], &[], &format!(r#""extends":"{base}""#))]), more]);
     let base = |own: &str| {
-        with_run(given(LOOSE, &[("club/a.ts", own), ("club/kit.ts", &kit("")), ("far/kit.ts", &kit(""))]), |cx| {
+        with_run(Given::of(&HOOKS, BY_PATH, &[("club/a.ts", own), ("club/kit.ts", &kit("")), ("far/kit.ts", &kit(""))]), |cx| {
             let (making, file) = (Making::new(cx).unwrap(), cx.file_of("club/a.ts"));
             let found = making.base_of(making.declared(file, cx.name("Heir")).unwrap(), file).unwrap();
             found.map_or(String::new(), |found| format!("{}:{}", cx.run.path(found.file), cx.run.texts.get(found.name)))
@@ -307,7 +293,7 @@ fn a_bare_name_is_the_class_of_the_scopes_around_it() {
                 open.map(|class| run.texts.get(run.class_name(class)).to_string()).collect()
             }),
         },
-        ..Hooks::NONE
+        ..PATH_HOOKS
     };
     let own = list("classes", &[class("Cup", [1, 9], &[], ""), class("Club", [11, 12], &[], "")]);
     let named = |name: &str, others: &[(&str, &str)], line: u32| {

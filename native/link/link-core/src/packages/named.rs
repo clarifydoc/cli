@@ -266,9 +266,9 @@ impl<'m> Cx<'_, 'm> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{borrowed, import, imports, paths, type_references};
+    use super::super::tests::{import, packaged, type_references};
     use super::*;
-    use crate::tests::{class, fields, list, with_run, with_tables, Given};
+    use crate::tests::{borrowed, class, classes, fields, imports, paths, with_run, with_tables, Given};
     use crate::Tables;
     use link_api::Run;
 
@@ -283,18 +283,8 @@ mod tests {
         Given { language: "scala", stated, files, ..Given::default() }
     }
 
-    fn classes(rows: &[String]) -> String {
-        list("classes", rows)
-    }
-
     fn club(line: u32) -> String {
         class("Club", [line, line], &[], "")
-    }
-
-    /// A file of a package.
-    fn of(package: &str, holds: &[&str]) -> String {
-        let package = format!(r#""packageName":"{package}""#);
-        fields(&[&[package.as_str()], holds].concat())
     }
 
     #[test]
@@ -308,7 +298,7 @@ mod tests {
     #[test]
     fn a_class_is_declared_by_the_path_through_the_classes_around_it() {
         let nested = classes(&[class("Inner", [2, 8], &[], ""), club(4), class("Outer", [1, 9], &[], ""), class("Beside", [10, 12], &[], ""), club(20)]);
-        let files = [("a.scala", of("league", &[&nested])), ("b.scala", nested.clone())];
+        let files = [("a.scala", packaged("league", &[&nested])), ("b.scala", nested.clone())];
         with_run(given("", &borrowed(&files)), |cx| {
             let path = |file: &str, name: &str| cx.declared_path_of(cx.file_of(file), cx.name(name)).map(|path| cx.run.texts.get(path));
             assert_eq!(["Club", "Beside", "None"].map(|name| path("a.scala", name)), [Some("league.Outer.Inner.Club"), Some("league.Beside"), None]);
@@ -353,15 +343,15 @@ mod tests {
 
     #[test]
     fn the_import_of_the_members_of_a_class_leaves_its_name_to_one_in_sight() {
-        let there = || ("cup.scala", of("cup", &[&classes(&[club(1)])]));
-        let mate = || ("mate.scala", of("league", &[&classes(&[club(1)])]));
-        let of_club = |more: &[String]| of("league", &[&imports(&[&[import("cup.Club", &[], GLOB)], more].concat())]);
+        let there = || ("cup.scala", packaged("cup", &[&classes(&[club(1)])]));
+        let mate = || ("mate.scala", packaged("league", &[&classes(&[club(1)])]));
+        let of_club = |more: &[String]| packaged("league", &[&imports(&[&[import("cup.Club", &[], GLOB)], more].concat())]);
         assert!(yields(OF_PACKAGE, &of_club(&[]), &[there(), mate()]), "its package has another one");
         assert!(!yields(OF_PACKAGE, &of_club(&[]), &[there()]), "no other one is in sight");
         assert!(!yields("", &of_club(&[]), &[there(), mate()]), "the language says nothing of its packages");
         let nested = classes(&[class("Outer", [1, 9], &[], ""), club(2)]);
-        assert!(!yields(OF_PACKAGE, &of_club(&[]), &[there(), ("mate.scala", of("league", &[&nested]))]), "a nested one goes by its owner");
-        let away = || ("away.scala", of("away", &[&classes(&[club(1)])]));
+        assert!(!yields(OF_PACKAGE, &of_club(&[]), &[there(), ("mate.scala", packaged("league", &[&nested]))]), "a nested one goes by its owner");
+        let away = || ("away.scala", packaged("away", &[&classes(&[club(1)])]));
         assert!(!yields(OF_PACKAGE, &of_club(&[]), &[there(), away()]));
         assert!(yields(OF_PACKAGE, &of_club(&[import("away", &[], GLOB)]), &[there(), away()]), "a wildcard of its package brings it");
         let bare = imports(&[import("cup.Club", &[], GLOB)]);
@@ -370,14 +360,14 @@ mod tests {
         let own = |more: &str| fields(&[&of_club(&[]), &classes(&[class("Outer", [1, 9], &[], ""), class("Club", [2, 3], &[], more)])]);
         assert!(yields(OF_PACKAGE, &own(""), &[there()]), "the file declares it");
         assert!(!yields(OF_PACKAGE, &own(r#""extension":true"#), &[there()]), "a part of it is none");
-        let same = of("cup", &[&imports(&[import("cup.Club", &[], GLOB)]), &classes(&[club(1)])]);
+        let same = packaged("cup", &[&imports(&[import("cup.Club", &[], GLOB)]), &classes(&[club(1)])]);
         assert!(!yields(OF_PACKAGE, &same, &[mate()]), "the class of the import is the file's own");
     }
 
     #[test]
     fn only_an_import_of_members_leaves_a_name() {
-        let others = [("mate.scala", of("league", &[&classes(&[club(1)])]))];
-        let first = |row: String| yields(OF_PACKAGE, &of("league", &[&imports(&[row])]), &others);
+        let others = [("mate.scala", packaged("league", &[&classes(&[club(1)])]))];
+        let first = |row: String| yields(OF_PACKAGE, &packaged("league", &[&imports(&[row])]), &others);
         assert!(first(import("cup.Club", &["tune"], "")), "a list of other names");
         assert!(!first(import("cup.Club", &["Club"], "")));
         assert!(!first(import("cup.Club", &["Side"], r#""aliases":{"Side":"Club"}"#)));
@@ -390,7 +380,7 @@ mod tests {
 
     #[test]
     fn another_import_of_the_name_goes_before_the_members_of_a_class() {
-        let with = |other: String| yields(OF_PACKAGE, &of("league", &[&imports(&[import("cup.Club", &[], GLOB), other])]), &[]);
+        let with = |other: String| yields(OF_PACKAGE, &packaged("league", &[&imports(&[import("cup.Club", &[], GLOB), other])]), &[]);
         assert!(with(import("away", &["Club"], "")) && with(import("away.Club", &[], "")));
         assert!(!with(import("away.Club", &[], NAMESPACE)), "one of a namespace names no class");
         assert!(!with(import("away.Club", &[], GLOB)), "another one of members");
@@ -399,11 +389,11 @@ mod tests {
 
     #[test]
     fn an_inherited_class_stays_that_of_the_import() {
-        let there = ("cup.scala", of("cup", &[&classes(&[class("Outer", [1, 9], &[], ""), club(2)])]));
-        let mate = ("mate.scala", of("league", &[&classes(&[club(1)])]));
+        let there = ("cup.scala", packaged("cup", &[&classes(&[class("Outer", [1, 9], &[], ""), club(2)])]));
+        let mate = ("mate.scala", packaged("league", &[&classes(&[club(1)])]));
         let with = |base: &str| {
             let holds = [imports(&[import("cup.Outer.Club", &[], GLOB)]), classes(&[class("Match", [1, 5], &[], &format!(r#""extends":"{base}""#))])];
-            yields(OF_PACKAGE, &of("league", &[&holds[0], &holds[1]]), &[(there.0, there.1.clone()), (mate.0, mate.1.clone())])
+            yields(OF_PACKAGE, &packaged("league", &[&holds[0], &holds[1]]), &[(there.0, there.1.clone()), (mate.0, mate.1.clone())])
         };
         assert_eq!([with("Outer"), with("Other")], [false, true]);
     }
@@ -411,14 +401,14 @@ mod tests {
     #[test]
     fn nested_namespaces_say_which_class_is_in_sight() {
         let stated = r#""nestedPackageLookup":true"#;
-        let there = || ("cup.scala", of("Cup", &[&classes(&[club(1)])]));
-        let around = || ("around.scala", of("League", &[&classes(&[club(1)])]));
-        let with = |more: &[String]| of("League.Home", &[&imports(&[&[import("Cup.Club", &[], GLOB)], more].concat())]);
+        let there = || ("cup.scala", packaged("Cup", &[&classes(&[club(1)])]));
+        let around = || ("around.scala", packaged("League", &[&classes(&[club(1)])]));
+        let with = |more: &[String]| packaged("League.Home", &[&imports(&[&[import("Cup.Club", &[], GLOB)], more].concat())]);
         assert!(yields(stated, &with(&[]), &[there(), around()]));
         assert!(!yields(stated, &with(&[]), &[there()]), "none is");
         assert!(!yields(stated, &with(&[import("Cup", &[], NAMESPACE)]), &[there()]), "the one of the import is");
         let nested = classes(&[class("Outer", [1, 9], &[], ""), club(2)]);
-        assert!(!yields(stated, &with(&[]), &[there(), ("around.scala", of("League", &[&nested]))]));
+        assert!(!yields(stated, &with(&[]), &[there(), ("around.scala", packaged("League", &[&nested]))]));
     }
 
     #[test]
@@ -426,18 +416,18 @@ mod tests {
         let uses = fields(&[r#""projectId":"app""#, &imports(&[import("Cup", &[], NAMESPACE), import("Away", &[], "")])]);
         let files = [
             ("a.scala", uses),
-            ("home.scala", of("League.Home", &[])),
-            ("league.scala", of("League", &[])),
+            ("home.scala", packaged("League.Home", &[])),
+            ("league.scala", packaged("League", &[])),
             ("none.scala", String::new()),
-            ("cup.scala", of("Cup", &[])),
-            ("away.scala", of("Away", &[])),
-            ("wide.scala", of("Wide", &[])),
+            ("cup.scala", packaged("Cup", &[])),
+            ("away.scala", packaged("Away", &[])),
+            ("wide.scala", packaged("Wide", &[])),
         ];
         let build = |run: &Run, tables: &mut Tables| tables.implicit_imports.set(run.texts.keep("app"), [run.texts.keep("Wide")].into());
         with_tables(given("", &borrowed(&files)), build, |cx| {
             let level = |names: &[&str], own: &str, wide| {
                 let asked: Vec<FileId> = names.iter().map(|name| cx.file_of(&format!("{name}.scala"))).collect();
-                paths(cx, &cx.nested_package_level(cx.file_of("a.scala"), &asked, |file| cx.package_of(file), wide, own)).join(" ")
+                paths(cx, cx.nested_package_level(cx.file_of("a.scala"), &asked, |file| cx.package_of(file), wide, own)).join(" ")
             };
             let all = ["home", "league", "none", "cup", "away", "wide"];
             let read = |names: &[&str], own: &str| level(names, own, ProjectWide::Read);
@@ -453,7 +443,7 @@ mod tests {
 
     /// Whether `a.scala` of the package `league.home` sees `Club` of the package `league.cup`.
     fn visible(stated: &str, holds: &[&str], written: Option<&str>) -> bool {
-        let files = [("a.scala", of("league.home", holds)), ("cup.scala", of("league.cup", &[&classes(&[club(1)])]))];
+        let files = [("a.scala", packaged("league.home", holds)), ("cup.scala", packaged("league.cup", &[&classes(&[club(1)])]))];
         with_run(given(stated, &borrowed(&files)), |cx| {
             let [file, holder] = ["a.scala", "cup.scala"].map(|path| cx.file_of(path));
             cx.package_visible(file, holder, cx.name("Club"), written.map(|name| cx.name(name)))
@@ -493,9 +483,9 @@ mod tests {
         let nested = classes(&[class("Outer", [1, 9], &[], ""), club(2), class("Kit", [10, 12], &[], "")]);
         let files = [
             ("bare.scala", nested.clone()),
-            ("a.scala", of("league", &[&imports(&[import("cup.Outer", &[], "")])])),
-            ("mate.scala", of("league", &[&nested])),
-            ("cup.scala", of("cup", &[&nested])),
+            ("a.scala", packaged("league", &[&imports(&[import("cup.Outer", &[], "")])])),
+            ("mate.scala", packaged("league", &[&nested])),
+            ("cup.scala", packaged("cup", &[&nested])),
         ];
         with_run(given(OF_PACKAGE, &borrowed(&files)), |cx| {
             let sees = |file: &str, holder: &str, name: &str| cx.package_visible(cx.file_of(file), cx.file_of(holder), cx.name(name), None);

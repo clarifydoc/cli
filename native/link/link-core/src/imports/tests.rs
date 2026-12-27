@@ -1,6 +1,6 @@
 use super::*;
 use crate::languages::imports_share_scope;
-use crate::tests::{function, list, stop, with_run, Given};
+use crate::tests::{borrowed, function, list, stop, with_run, Given};
 use crate::Stop;
 use link_api::{ForeignImport, Hooks};
 
@@ -21,13 +21,9 @@ static HOOKS: Hooks = Hooks {
 
 const ALL: &str = r#""has":{"resolveImport":true,"importedFile":true,"foreignImportTarget":true,"importedItemName":true}"#;
 
-fn given<'a>(stated: &'a str, files: &'a [(&'a str, &'a str)]) -> Given<'a> {
-    Given { language: "typescript", hooks: &HOOKS, stated, files, ..Given::default() }
-}
-
 /// Asks about files in a language that has the functions above.
 fn with(files: &[(&str, &str)], ask: impl FnOnce(Cx)) {
-    with_run(given(ALL, files), ask);
+    with_run(Given::of(&HOOKS, ALL, files), ask);
 }
 
 /// An import with more of its fields.
@@ -55,7 +51,7 @@ fn an_import_path_leads_to_a_file_of_the_run() {
         assert_eq!([path("garage:").unwrap(), path("club:").unwrap()], [None, None], "the general rules are not asked after the language");
     });
     // Two files of one path without the ending: the first has it.
-    with_run(given(ALL, &[("a.ts", ""), ("b.d.ts", ""), ("b.ts", "")]), |cx| {
+    with_run(Given::of(&HOOKS, ALL, &[("a.ts", ""), ("b.d.ts", ""), ("b.ts", "")]), |cx| {
         assert_eq!(cx.import_path(cx.name("b.ts"), cx.file_of("a.ts")).unwrap(), Some(cx.file_of("b.ts")));
     });
 }
@@ -65,7 +61,9 @@ fn an_import_that_names_a_declared_module_is_read_by_its_language_first() {
     let files = [("a.ts", ""), ("b.ts", ""), ("b/c.ts", "")];
     let path = |stated: &str, source: &str| {
         let mut found = None;
-        with_run(given(stated, &files), |cx| found = cx.import_path(cx.name(source), cx.file_of("a.ts")).unwrap().map(|file| cx.run.path(file).to_string()));
+        with_run(Given::of(&HOOKS, stated, &files), |cx| {
+            found = cx.import_path(cx.name(source), cx.file_of("a.ts")).unwrap().map(|file| cx.run.path(file).to_string())
+        });
         found
     };
     let declared = r#""has": {"resolveImport": true}, "importsNameDeclarations": true"#;
@@ -78,7 +76,7 @@ fn an_import_that_names_a_declared_module_is_read_by_its_language_first() {
 fn an_import_leads_to_no_file_outside_the_directory_it_is_confined_to() {
     let stated = r#""has": {"importConfinement": true, "resolveImport": true}"#;
     let files = [("a.ts", ""), ("kits/home.ts", ""), ("kits2/home.ts", ""), ("cup/home.ts", ""), ("cup/kits/away.ts", "")];
-    with_run(given(stated, &files), |cx| {
+    with_run(Given::of(&HOOKS, stated, &files), |cx| {
         let within = |source: &str, file: &str, name: Option<&str>| {
             cx.within_import_confinement(cx.name(source), cx.file_of("a.ts"), cx.file_of(file), name.map(|name| cx.name(name))).unwrap()
         };
@@ -187,14 +185,14 @@ fn the_first_name_of_a_default_import_is_the_default() {
 fn what_a_language_states_decides_over_its_imports() {
     let files = [("a.ts", ""), ("b.ts", "")];
     let path = |cx: Cx, source: &str| cx.import_path(cx.name(source), cx.file_of("a.ts"));
-    with_run(given(r#""has": {"importedFile": true}"#, &files), |cx| {
+    with_run(Given::of(&HOOKS, r#""has": {"importedFile": true}"#, &files), |cx| {
         assert_eq!(path(cx, "./b.ts").unwrap(), Some(cx.file_of("b.ts")), "the general rules have what the language leaves to them");
         cx.member_module_stems(Language::Typescript).unwrap();
         cx.project_static_scopes(Language::Typescript).unwrap();
         assert!(!imports_share_scope(cx.run, Language::Typescript));
     });
     let clubs = [("a.ts", ""), ("b.ts", r#""packageName": "league""#)];
-    with_run(given(r#""has": {}, "nestedPackageLookup": true, "submodulesAreMembers": true, "importsShareScope": true"#, &clubs), |cx| {
+    with_run(Given::of(&HOOKS, r#""has": {}, "nestedPackageLookup": true, "submodulesAreMembers": true, "importsShareScope": true"#, &clubs), |cx| {
         assert_eq!(path(cx, "./b.ts").unwrap(), None, "the import does not spell the package of the file");
         assert_eq!(path(cx, "./none").unwrap(), None);
         assert_eq!(cx.member_module_stems(Language::Typescript), stop(16335));
@@ -230,7 +228,7 @@ fn a_barrel_leads_to_the_file_that_declares_the_name() {
         ("pitch.ts", functions(&["strike"])),
         ("plain.ts", functions(&["kick"])),
     ];
-    with(&files.each_ref().map(|(path, holds)| (*path, holds.as_str())), |cx| {
+    with(&borrowed(&files), |cx| {
         let forwarded = |path: &str, name: &str| found(cx, cx.forwarded_definition(cx.file_of(path), cx.name(name)));
         for _ in 0..2 {
             assert_eq!(forwarded("all.ts", "kick").unwrap(), Some(("pitch.ts", "strike")), "asked again, the kept answer is the same");

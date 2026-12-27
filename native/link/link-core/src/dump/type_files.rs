@@ -1,7 +1,7 @@
 //! Which file a name means: the answers of `crate::type_files`, each asked with what the memo of its name has as its key.
 
 use super::lines::{class_at, files, json, list};
-use super::Asked;
+use super::{or_null, Asked};
 use crate::tables::TypeRef;
 use crate::type_files::Classes;
 use crate::{Cx, Res};
@@ -18,10 +18,8 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
         "hiddenNamesakes" => cx.has_hidden_namesake(name(1), asked.file(0)).map(|hidden| hidden.to_string()),
         "ownerPathType" => {
             let project = asked.text_or_none(1).filter(|project| !project.is_empty()).map(|project| run.texts.keep(project));
-            cx.owner_path_type(asked.text(2), asked.file(0), project, None).map(|owned| match owned {
-                Some(TypeRef { name, file }) => format!("{} in {}", run.texts.get(name), run.path(file)),
-                None => "null".to_string(),
-            })
+            let shown = |TypeRef { name, file }| format!("{} in {}", run.texts.get(name), run.path(file));
+            cx.owner_path_type(asked.text(2), asked.file(0), project, None).map(|owned| or_null(owned, shown))
         }
         "passedOn" => {
             let separator = separator(cx, asked.file(0))?;
@@ -35,10 +33,8 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
         }
         "typeFile" => {
             let written = asked.text_or_none(3).map_or(name(0), |written| run.texts.keep(written));
-            cx.type_file_for(name(0), asked.file(1), name(2), written).map(|file| match file {
-                Some(file) => json(|line| line.text(run.path(file))),
-                None => "null".to_string(),
-            })
+            let shown = |file| json(|line| line.text(run.path(file)));
+            cx.type_file_for(name(0), asked.file(1), name(2), written).map(|file| or_null(file, shown))
         }
         _ => return None,
     })

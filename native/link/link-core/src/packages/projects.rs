@@ -129,7 +129,7 @@ fn wide_imports_of<'m>(run: &Run<'m>, file: &FileAnalysis) -> impl Iterator<Item
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{list, with_run, with_tables, Given};
+    use crate::tests::{borrowed, list, with_run, with_tables, Given};
 
     fn texts<'r>(cx: Cx<'r, '_>, names: &[Text]) -> Vec<&'r str> {
         names.iter().map(|name| cx.run.texts.get(*name)).collect()
@@ -198,7 +198,7 @@ mod tests {
             ("shared/a.cs", of("root", &[using("Shared", wide), using("Bare", "")])),
             ("leagues/a.cs", of("root", &[using("Leagues", wide)])),
         ];
-        let files = files.each_ref().map(|(path, holds)| (*path, holds.as_str()));
+        let files = borrowed(&files);
         let projects = r#"[
             {"id":"league","root":"league","packageName":"League","packageEcosystem":"nuget"},{"id":"cup","root":"cup"},
             {"id":"web","root":"shared","packageName":"web","packageEcosystem":"npm"}

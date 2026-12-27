@@ -57,20 +57,7 @@ mod tests {
         let add = |run: &link_api::Run, tables: &mut crate::Tables| {
             let [club, kit, badge] = ["Club", "Kit", "badge"].map(|name| run.texts.keep(name));
             let file = run.files()[0].file_path;
-            let point = Point {
-                type_name: kit,
-                type_file: None,
-                qualifier: None,
-                written: Some(kit),
-                written_in: Some(file),
-                member: badge,
-                consumer: club,
-                container: Some(false),
-                class_side: false,
-                library: true,
-                by_owner: false,
-                choice: false,
-            };
+            let point = Point { written: Some(kit), written_in: Some(file), container: Some(false), library: true, ..Point::of_type(kit, None, badge, club) };
             let id = tables.points.add(point);
             let mut members = NumberTable::default();
             members.set(badge, id);

@@ -1,27 +1,19 @@
 //! What the tests of this part share.
 
-use crate::tests::list;
+use crate::tests::{fields, list};
 use crate::Cx;
 use link_api::Text;
-use model::FileId;
 
 /// An import that lists these names; `more` is the fields it has beside them.
 pub(super) fn import(source: &str, names: &[&str], more: &str) -> String {
     let names: Vec<String> = names.iter().map(|name| format!(r#""{name}""#)).collect();
-    crate::tests::object(&[&format!(r#""source":"{source}""#), &list("specifiers", &names), more])
+    crate::tests::import(source, &fields(&[&list("specifiers", &names), more]))
 }
 
-pub(super) fn imports(rows: &[String]) -> String {
-    list("imports", rows)
-}
-
-pub(super) fn paths<'m>(cx: Cx<'_, 'm>, files: &[FileId]) -> Vec<&'m str> {
-    files.iter().map(|file| cx.run.path(*file)).collect()
-}
-
-/// The files with what each holds, as [`Given`](crate::tests::Given) takes them.
-pub(super) fn borrowed<'a, const N: usize>(files: &'a [(&'a str, String); N]) -> [(&'a str, &'a str); N] {
-    files.each_ref().map(|(path, holds)| (*path, holds.as_str()))
+/// What a file of a package holds.
+pub(super) fn packaged(package: &str, holds: &[&str]) -> String {
+    let package = format!(r#""packageName":"{package}""#);
+    fields(&[&[package.as_str()], holds].concat())
 }
 
 pub(super) fn texts<'r>(cx: Cx<'r, '_>, names: &[Text]) -> Vec<&'r str> {

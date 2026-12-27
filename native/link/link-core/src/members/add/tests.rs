@@ -1,14 +1,10 @@
 use crate::members::types::{member_types, tests::rows};
-use crate::tests::{class, fields, function, list, with_run, Given};
-use link_api::{Hooks, ImportedFile};
-
-/// An import names the file of its path.
-static HOOKS: Hooks = Hooks { imported_file: Some(|_, source, cx| cx.file(source).map_or(ImportedFile::Unknown, ImportedFile::At)), ..Hooks::NONE };
+use crate::tests::{class, classes, fields, function, import, list, with_run, Given, BY_PATH, PATH_HOOKS};
 
 /// The rows of the table over files of a language that states this.
 fn members(stated: &str, files: &[(&str, &str)]) -> Vec<String> {
-    let stated = fields(&[r#""has":{"importedFile":true}"#, stated]);
-    with_run(Given { language: "typescript", hooks: &HOOKS, stated: &stated, files, ..Given::default() }, rows)
+    let stated = fields(&[BY_PATH, stated]);
+    with_run(Given::of(&PATH_HOOKS, &stated, files), rows)
 }
 
 fn property(name: &str, written: &str, more: &str) -> String {
@@ -22,16 +18,8 @@ fn typed(name: &str, lines: [u32; 2], properties: &[(&str, &str)], more: &str) -
     class(name, lines, &[], &fields(&[&list("properties", &properties), more]))
 }
 
-fn classes(rows: &[String]) -> String {
-    list("classes", rows)
-}
-
 fn bare(name: &str) -> String {
     classes(&[class(name, [1, 9], &[], "")])
-}
-
-fn import(source: &str, more: &str) -> String {
-    format!("{{{}}}", fields(&[&format!(r#""source":"{source}""#), more]))
 }
 
 #[test]

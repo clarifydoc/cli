@@ -4,19 +4,11 @@ use super::callable::FieldCall;
 use super::library::written_names;
 use super::*;
 use crate::tables::{CallSite, FileSet, InvokeVerdict, PackageProject};
-use crate::tests::{call, class, fields, function, list, with_facts, with_run, with_shared, with_tables, Given, NO_FACTS};
+use crate::tests::{borrowed, call, class, fields, function, list, with_facts, with_run, with_shared, with_tables, Given, BY_PATH, NO_FACTS, PATH_HOOKS};
 use crate::{Building, Caches, Cx, Res};
-use link_api::{Hooks, ImportedFile, NumberTable};
+use link_api::NumberTable;
 use model::PackageEcosystem;
 use std::fmt::Write;
-
-/// An import names the file of its path.
-static HOOKS: Hooks = Hooks { imported_file: Some(|_, source, cx| cx.file(source).map_or(ImportedFile::Unknown, ImportedFile::At)), ..Hooks::NONE };
-const BY_PATH: &str = r#""has":{"importedFile":true}"#;
-
-fn given<'a>(stated: &'a str, files: &'a [(&'a str, &'a str)]) -> Given<'a> {
-    Given { language: "typescript", hooks: &HOOKS, stated, files, ..Given::default() }
-}
 
 fn cell(name: &str, member: &str) -> String {
     match member {
@@ -63,7 +55,7 @@ fn sites(cx: Cx) -> Vec<String> {
 }
 
 fn sites_of(stated: &str, files: &[(&str, &str)]) -> Vec<String> {
-    with_run(given(stated, files), sites)
+    with_run(Given::of(&PATH_HOOKS, stated, files), sites)
 }
 
 #[test]
@@ -160,7 +152,7 @@ fn a_field_that_classes_write_in_themselves_leaves_the_fields_of_others() {
         let classes =
             [class("Club", [1, 9], &[sets(writer)], field), class("Fan", [10, 19], std::slice::from_ref(&run), field), class("Away", [20, 29], &[], "")];
         let holds = fields(&[&list("classes", &classes), &list("functions", &[closure])]);
-        with_run(given("", &[("a.ts", &holds)]), |cx| {
+        with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
             let file = cx.file_of("a.ts");
             for receiver in ["x", "this"] {
                 let asked = FieldCall { file, symbol: cx.name("Fan.run"), receiver: cx.name(receiver), member: cx.name("onGoal") };
@@ -197,7 +189,7 @@ fn a_call_through_a_field_that_can_be_called_runs_what_is_held_there() {
     let own = invoke("stated.onGoal", "stated", "onGoal", "").replace(r#""name""#, r#""package":true,"name""#);
     let run = flows("run", &[own, seed("a", "onGoal"), seed("a", "name")], &list("calls", &calls));
     let holds = fields(&[&list("classes", &[class("Club", [1, 9], &[], field)]), &list("functions", &[run])]);
-    with_run(given("", &[("a.ts", &holds)]), |cx| {
+    with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
         let file = cx.file_of("a.ts");
         for (receiver, is_field) in [("x", true), ("bound", true), ("read", true), ("fan", false), ("stated", true)] {
             let asked = FieldCall { file, symbol: cx.name("run"), receiver: cx.name(receiver), member: cx.name("onGoal") };
@@ -218,7 +210,7 @@ fn two_facts_of_a_call_are_one() {
     assert_eq!(one(&[bound.clone(), bound.clone().replace(r#":7"#, r#":3"#)]), ["a.ts run kick=7,3,"]);
     assert_eq!(one(&[plain.clone(), bound.clone()]), ["a.ts run kick=file"]);
     assert_eq!(one(&[bound, invoke("kick", "kick", "", r#","unresolved":true"#)]), ["a.ts run kick=suppress"]);
-    with_run(given("", &[("a.ts", ""), ("b.ts", "")]), |cx| {
+    with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", ""), ("b.ts", "")]), |cx| {
         let of = |path: &str, field: &str| Field { field: cx.name(field), of: TypeRef { name: cx.name("Club"), file: cx.file_of(path) } };
         let merged = |a: &InvokeVerdict, b: &InvokeVerdict| invokes::merged(a.clone(), b.clone());
         let goal = of("a.ts", "onGoal");
@@ -256,7 +248,7 @@ const ALIAS: &str = r#""functionTypeAliases":["Chant"]"#;
 #[test]
 fn a_written_type_names_a_function_type_by_its_last_name() {
     let names = ["Chant", " Chant<Club>? ", "kit.Chant", "Chant[]", "", "chant", "Chant<Club>[]", "Chant??"];
-    assert_eq!(judged(given("", &[("a.ts", ALIAS)]), names), [true, true, true, false, false, false, true, false]);
+    assert_eq!(judged(Given::of(&PATH_HOOKS, "", &[("a.ts", ALIAS)]), names), [true, true, true, false, false, false, true, false]);
 }
 
 #[test]
@@ -264,7 +256,7 @@ fn the_nearest_declaration_says_whether_a_name_is_a_function_type() {
     let club = list("classes", &[class("Chant", [1, 2], &[], "")]);
     let imports = r#""imports":[{"source":"b.ts"}]"#;
     let projects = r#"[{"id":"home"},{"id":"away"},{"id":"cup"}]"#;
-    let is = |files: &[(&str, &str)]| judged(Given { sub_projects: projects, ..given(BY_PATH, files) }, ["Chant"])[0];
+    let is = |files: &[(&str, &str)]| judged(Given { sub_projects: projects, ..Given::of(&PATH_HOOKS, BY_PATH, files) }, ["Chant"])[0];
     let both = fields(&[ALIAS, &club]);
     assert!(!is(&[("a.ts", &both)]), "a class of the name in the same place");
     assert!(!is(&[("a.ts", &club), ("b.ts", ALIAS)]), "its own class");
@@ -285,7 +277,7 @@ fn what_the_build_of_a_sub_project_references_is_in_scope() {
         tables.declared_references.get_mut(run.texts.keep("home")).unwrap().set(run.texts.keep("away"), ());
     };
     let projects = r#"[{"id":"home"},{"id":"away"}]"#;
-    let given = Given { sub_projects: projects, ..given("", &files) };
+    let given = Given { sub_projects: projects, ..Given::of(&PATH_HOOKS, "", &files) };
     assert!(with_tables(given, referenced, |cx| cx.is_function_type(cx.file_of("home/a.ts"), cx.name("Chant")).unwrap()));
 }
 
@@ -293,7 +285,7 @@ fn what_the_build_of_a_sub_project_references_is_in_scope() {
 fn where_headers_declare_only_what_a_file_includes_counts() {
     let stated = format!(r#"{BY_PATH},"importsShareScope":true,"declarationExtensions":[".h"]"#);
     let [to_b, to_c] = ["b.ts", "c.ts"].map(|source| format!(r#""imports":[{{"source":"{source}"}}]"#));
-    let is = |files: &[(&str, &str)]| judged(given(&stated, files), ["Chant"])[0];
+    let is = |files: &[(&str, &str)]| judged(Given::of(&PATH_HOOKS, &stated, files), ["Chant"])[0];
     assert!(is(&[("a.ts", &to_b), ("b.ts", &to_c), ("c.ts", ALIAS)]));
     assert!(!is(&[("a.ts", &to_b), ("b.ts", ""), ("c.ts", ALIAS)]), "one beside it that it does not include");
     assert!(is(&[("a.ts", ALIAS)]));
@@ -376,7 +368,7 @@ fn a_name_in_a_function_has_the_type_of_a_local_a_parameter_or_a_field() {
     let run = function("run", [1, 9], &fields(&[locals, params]));
     let own = typed(&[("ball", "Bench"), ("open", "com.example.Fan"), ("bench", "Bench<Kit>")]);
     let holds = list("classes", &[class("Club", [1, 9], &[run], &own)]);
-    with_run(given("", &[("a.ts", &holds)]), |cx| {
+    with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
         let declared = |symbol: &str, name: &str| {
             let written = cx.receiver_declared_type(cx.file_of("a.ts"), cx.name(symbol), cx.name(name)).unwrap();
             written.unwrap_or_default().into_owned()
@@ -402,7 +394,7 @@ fn a_written_type_has_the_path_that_is_spelled_before_the_name() {
 fn a_qualifier_fits_a_file_by_its_package_or_a_class_of_the_file() {
     let package = r#""packageName":"com.example.league""#;
     let holds = fields(&[package, &list("classes", &[class("Outer", [1, 9], &[], "")])]);
-    with_run(given("", &[("a.ts", &holds), ("b.ts", "")]), |cx| {
+    with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds), ("b.ts", "")]), |cx| {
         let fits = |written: &str| cx.qualifier_fits(written, cx.file_of("a.ts"));
         for written in [
             "Club",
@@ -431,7 +423,7 @@ fn a_base_is_the_one_class_of_its_name_that_is_no_interface() {
         let files: Vec<_> = [("a.ts", near)].into_iter().chain(files.iter().copied()).collect();
         with_shared(
             r#""externalModulePrefixes":["turf"]"#,
-            given(BY_PATH, &files),
+            Given::of(&PATH_HOOKS, BY_PATH, &files),
             |_, _| (),
             |cx| {
                 let found = cx.only_concrete(cx.name("Club"), from_interface, cx.file_of("a.ts")).unwrap();
@@ -464,7 +456,7 @@ fn a_file_may_see_the_types_of_the_packages_around_its_own() {
     let of = |package: &str| fields(&[&format!(r#""packageName":"{package}""#), &list("classes", &[class("Club", [1, 9], &[], "")])]);
     let may = |stated: &str, own: &str, other: &str| {
         let holds = if own.is_empty() { String::new() } else { format!(r#""packageName":"{own}""#) };
-        with_run(given(stated, &[("a.ts", &holds), ("b.ts", &of(other))]), |cx| cx.may_be_enclosing(cx.file_of("a.ts"), cx.name("Club")))
+        with_run(Given::of(&PATH_HOOKS, stated, &[("a.ts", &holds), ("b.ts", &of(other))]), |cx| cx.may_be_enclosing(cx.file_of("a.ts"), cx.name("Club")))
     };
     let relative = r#""importsRelativeToPackage":true"#;
     assert!(may(relative, "league.cup.sub", "league.cup"));
@@ -488,7 +480,7 @@ fn the_field_of_a_call_is_that_of_the_class_or_of_a_near_base() {
     ];
     let within = function("closure", [2, 3], r#""enclosingClass":"Kit""#);
     let holds = fields(&[&list("classes", &classes), &list("functions", &[within, function("plain", [50, 51], "")])]);
-    with_run(given("", &[("a.ts", &holds)]), |cx| {
+    with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
         let file = cx.file_of("a.ts");
         let of = |name: &str| TypeRef { name: cx.name(name), file };
         for (class, base) in [("Club", Some("Kit")), ("Kit", Some("Side")), ("Side", Some("Far")), ("Far", Some("Farther")), ("Farther", None)] {
@@ -514,7 +506,7 @@ fn a_file_says_how_it_knows_that_a_type_is_of_a_library() {
         let near = fields(&[reads, near]);
         with_shared(
             r#""externalModulePrefixes":["turf"]"#,
-            given(&fields(&[BY_PATH, stated]), &[("a.ts", &near), ("b.ts", other)]),
+            Given::of(&PATH_HOOKS, &fields(&[BY_PATH, stated]), &[("a.ts", &near), ("b.ts", other)]),
             |_, _| (),
             |cx| {
                 let found = super::library::library_types(cx).unwrap();
@@ -541,7 +533,7 @@ fn a_file_says_how_it_knows_that_a_type_is_of_a_library() {
 
 /// The base of each class, asked in the first file: `file name`.
 fn bases<const N: usize>(stated: &str, files: &[(&str, &str)], names: [&str; N]) -> [Option<String>; N] {
-    with_run(given(stated, files), |cx| {
+    with_run(Given::of(&PATH_HOOKS, stated, files), |cx| {
         names.map(|name| {
             let class = TypeRef { name: cx.name(name), file: cx.run.files()[0].file_path };
             cx.parent_class_of(class).unwrap().map(|base| format!("{} {}", cx.run.path(base.file), cx.run.texts.get(base.name)))
@@ -566,7 +558,7 @@ fn the_base_of_a_class_is_the_class_that_its_header_means() {
     ];
     let pitch = fields(&[r#""packageName":"league""#, &list("classes", &[class("Pitch", [1, 9], &[], "")])]);
     let files = [("a.ts", list("classes", &own)), ("b.ts", pitch), ("c.ts", list("classes", &[class("Fan", [1, 9], &[], "")]))];
-    let files = files.each_ref().map(|(path, holds)| (*path, holds.as_str()));
+    let files = borrowed(&files);
     let found = bases("", &files, ["Club", "Fan", "Away", "Home", "Lost", "Side", "Blank", "Unknown"]);
     let expected = [Some("a.ts Side"), None, None, Some("b.ts Pitch"), None, None, None, None];
     assert_eq!(found, expected.map(|base| base.map(String::from)), "a class is never its own base, and a qualifier has to fit");
@@ -606,7 +598,7 @@ fn a_base_that_no_rule_finds_is_the_one_class_that_is_no_interface() {
     let (concrete, interface) = (of("class"), of("interface"));
     let own = [extending("Club", [1, 9], "Side", ""), extending("Fans", [10, 19], "Side", r#""kind":"interface""#)];
     let files = [("a.ts", list("classes", &own)), ("b.ts", interface), ("c.ts", concrete)];
-    let files = files.each_ref().map(|(path, holds)| (*path, holds.as_str()));
+    let files = borrowed(&files);
     assert_eq!(bases("", &files, ["Club", "Fans"]), [Some("c.ts Side".to_string()), None]);
 }
 
@@ -621,7 +613,7 @@ fn a_sub_project_that_an_import_names_is_in_scope() {
             tables.package_projects.set(PackageEcosystem::Npm, vec![row]);
         };
         let stated = fields(&[BY_PATH, r#""packageEcosystems":["npm"]"#]);
-        let given = Given { sub_projects: r#"[{"id":"home"},{"id":"away"}]"#, ..given(&stated, &files) };
+        let given = Given { sub_projects: r#"[{"id":"home"},{"id":"away"}]"#, ..Given::of(&PATH_HOOKS, &stated, &files) };
         with_tables(given, packages, |cx| cx.is_function_type(cx.file_of("home/a.ts"), cx.name("Chant")).unwrap())
     };
     let club = list("classes", &[class("Chant", [1, 2], &[], "")]);

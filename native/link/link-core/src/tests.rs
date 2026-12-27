@@ -3,7 +3,7 @@
 
 use crate::tables::{build_symbol_index, Building, Missed, Rest, Twins};
 use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables};
-use link_api::{Hooks, NotAnswered, PerFile, Plugin, Run, RunFacts, Text};
+use link_api::{Hooks, ImportedFile, NotAnswered, PerFile, Plugin, Run, RunFacts, Text};
 use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Language, List, Model, SubProject};
 use std::borrow::Borrow;
 
@@ -44,6 +44,24 @@ impl Default for Given<'_> {
     fn default() -> Self {
         Given { language: "go", hooks: &Hooks::NONE, stated: "", files: &[], sub_projects: "[]" }
     }
+}
+
+impl<'a> Given<'a> {
+    /// Files of a language with these functions, whose manifest states this.
+    pub(crate) fn of(hooks: &'static Hooks, stated: &'a str, files: &'a [(&'a str, &'a str)]) -> Self {
+        Given { language: "typescript", hooks, stated, files, ..Given::default() }
+    }
+}
+
+/// An import names the file of its path, in a language that states [`BY_PATH`].
+pub(crate) const PATH_HOOKS: Hooks =
+    Hooks { imported_file: Some(|_, source, cx| cx.file(source).map_or(ImportedFile::Unknown, ImportedFile::At)), ..Hooks::NONE };
+
+pub(crate) const BY_PATH: &str = r#""has":{"importedFile":true}"#;
+
+/// The files with what each holds, as [`Given`] takes them.
+pub(crate) fn borrowed<'a, const N: usize>(files: &'a [(&'a str, String); N]) -> [(&'a str, &'a str); N] {
+    files.each_ref().map(|(path, holds)| (*path, holds.as_str()))
 }
 
 /// The tables that a test finds made. Another one is what its builder made of the files, or empty where that stopped.
@@ -87,8 +105,25 @@ pub(crate) fn object(groups: &[&str]) -> String {
 }
 
 /// The field of a list.
-pub(crate) fn list<S: Borrow<str>>(field: &str, rows: &[S]) -> String {
-    format!(r#""{field}":[{}]"#, rows.join(","))
+pub(crate) fn list<S: AsRef<str>>(field: &str, rows: &[S]) -> String {
+    format!(r#""{field}":[{}]"#, rows.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(","))
+}
+
+pub(crate) fn classes<S: AsRef<str>>(rows: &[S]) -> String {
+    list("classes", rows)
+}
+
+pub(crate) fn imports<S: AsRef<str>>(rows: &[S]) -> String {
+    list("imports", rows)
+}
+
+/// The imports of a file that names nothing but where they come from.
+pub(crate) fn importing(sources: &[&str]) -> String {
+    imports(&sources.iter().map(|source| import(source, "")).collect::<Vec<_>>())
+}
+
+pub(crate) fn import(source: &str, more: &str) -> String {
+    object(&[&format!(r#""source":"{source}""#), more])
 }
 
 /// A function or a method; `more` is the fields it has beside its name and its lines.
@@ -130,6 +165,10 @@ impl SymbolIndex {
         self.definitions.own.set((file, key), self.made.len() as u32);
         self.made.push((def, Rest::default()));
     }
+}
+
+pub(crate) fn paths<'m>(cx: Cx<'_, 'm>, files: impl IntoIterator<Item: Borrow<FileId>>) -> Vec<&'m str> {
+    files.into_iter().map(|file| cx.run.path(*file.borrow())).collect()
 }
 
 impl<'m> Cx<'_, 'm> {

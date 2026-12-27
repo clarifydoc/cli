@@ -1,8 +1,8 @@
 //! What implements what: the table and the answers of `crate::contracts`.
 
-use super::lines::{at, entry, in_file, list, map, pair, texts, Places, Record};
-use super::{told, Asked};
-use crate::{Cx, Implementation, InterfaceEntry, InterfaceId, InterfaceMethod, MethodSignature, Res};
+use super::lines::{at, entry, in_file, json, list, map, pair, texts, Places, Record};
+use super::{or_null, told, Asked};
+use crate::{Cx, Implementation, InterfaceEntry, InterfaceId, InterfaceMethod, MethodSignature, Res, TypeRef};
 use link_api::{NumberMap, Run, Text};
 use model::Writer;
 
@@ -99,17 +99,15 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
         "arityTwins.has" => Ok(twins.has(name(0)).to_string()),
         "arityTwins.named" => {
             let at = asked.file_or_none(3).map(|from| (from, asked.number_or_none(4)));
-            Ok(match twins.named(cx, name(0), asked.file(1), asked.text_or_none(2), at) {
-                Some(found) => super::lines::json(|line| Record::new(run).file("typeFile", found.file).text("typeName", found.name).write(line)),
-                None => "null".to_string(),
-            })
+            let shown = |found: TypeRef| json(|line| Record::new(run).file("typeFile", found.file).text("typeName", found.name).write(line));
+            Ok(or_null(twins.named(cx, name(0), asked.file(1), asked.text_or_none(2), at), shown))
         }
         "arityTwins.together" => Ok(twins.together(name(0), asked.file(1), asked.file(2)).to_string()),
         "supertypes.fileOf" => {
             let file = asked.file(0);
             let class = asked.number_or_none(1).map(|place| run.analysis(file).classes.id(place).expect("a class of the file"));
             let found = cx.supertype_file(file, class, asked.text(2));
-            found.map(|found| told(found, |file| super::lines::json(|line| line.text(run.path(file)))))
+            found.map(|found| told(found, |file| json(|line| line.text(run.path(file)))))
         }
         _ => return None,
     })

@@ -1,9 +1,9 @@
 //! The class that a name means in the whole project, the calls that invoke a value and the types of libraries: the tables
 //! of `crate::catalogs::class_catalog` and `crate::flow`.
 
-use super::lines::{alone, class_at, files, list, map, pair, texts, Record};
-use super::NO_TABLE;
-use crate::{ByFamily, CallSite, ClassEntry, Cx, FileSet, InvokeVerdict, LibraryTypes, Res};
+use super::lines::{alone, by_family, class_at, files, list, map, pair, texts, Record};
+use super::made;
+use crate::{CallSite, ClassEntry, Cx, FileSet, InvokeVerdict, LibraryTypes, Res};
 use link_api::{Run, Text};
 use model::{FileId, Key, Kind, Writer};
 
@@ -11,20 +11,16 @@ pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
     let Cx { run, tables, .. } = cx;
     Some(match name {
         "classCatalog" => {
-            tables.class_catalog.rows().iter().map(|(name, class)| pair(run.texts.get(*name), |line| class_entries(run, class).write(line))).collect()
+            let entries = |class| by_family(run, class, |entry| class_entry(run, entry));
+            tables.class_catalog.rows().iter().map(|(name, class)| pair(run.texts.get(*name), |line| entries(class).write(line))).collect()
         }
-        "invokeFiles" => match &tables.invoke_sites {
-            Some(sites) => sites.files.rows().iter().map(|(file, ())| alone(|line| line.text(run.path(*file)))).collect(),
-            None => NO_TABLE.to_string(),
-        },
-        "invokeSites" => match &tables.invoke_sites {
-            Some(sites) => sites.sites.rows().iter().map(|(site, held)| pair(&site_key(run, site), |line| verdict(run, line, held))).collect(),
-            None => NO_TABLE.to_string(),
-        },
-        "libraryTypes" => match &tables.library_types {
-            Some(files) => files.iter().map(|of| alone(|line| library_types(run, of).write(line))).collect(),
-            None => NO_TABLE.to_string(),
-        },
+        "invokeFiles" => {
+            made(tables.invoke_sites.as_ref(), |sites| sites.files.rows().iter().map(|(file, ())| alone(|line| line.text(run.path(*file)))).collect())
+        }
+        "invokeSites" => made(tables.invoke_sites.as_ref(), |sites| {
+            sites.sites.rows().iter().map(|(site, held)| pair(&site_key(run, site), |line| verdict(run, line, held))).collect()
+        }),
+        "libraryTypes" => made(tables.library_types.as_ref(), |files| files.iter().map(|of| alone(|line| library_types(run, of).write(line))).collect()),
         _ => return memo(cx, name.strip_prefix("memo.")?),
     })
 }
@@ -77,15 +73,6 @@ fn memo(cx: Cx, name: &str) -> Option<String> {
         }),
         _ => return None,
     })
-}
-
-fn class_entries<'r, 'm>(run: &'r Run<'m>, class: &ByFamily<ClassEntry>) -> Record<'r, 'm> {
-    let families = class.families.iter().map(|(family, entry)| (run.texts.get(*family), entry));
-    let all = class_entry(run, &class.all);
-    match class.families.is_empty() {
-        true => all,
-        false => all.with("byFamily", |line| map(line, families, |line, entry| class_entry(run, entry).write(line))),
-    }
 }
 
 fn class_entry<'r, 'm>(run: &'r Run<'m>, entry: &ClassEntry) -> Record<'r, 'm> {

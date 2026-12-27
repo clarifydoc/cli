@@ -1,5 +1,6 @@
 //! What a line is made of, as `src/core/linker-tables.ts` spells it.
 
+use crate::ByFamily;
 use link_api::{NumberTable, Run, Text};
 use model::{ClassInfo, FileId, FunctionInfo, Id, Kind, List, Model, Value, Writer};
 
@@ -116,12 +117,16 @@ impl<'r, 'm> Record<'r, 'm> {
         self
     }
 
-    pub(super) fn text(self, key: &str, value: impl Into<Option<Text>>) -> Self {
-        let run = self.run;
-        match value.into() {
-            Some(value) => self.with(key, |line| line.text(run.texts.get(value))),
+    fn maybe<T>(self, key: &str, value: Option<T>, write: impl FnOnce(&mut Writer, T)) -> Self {
+        match value {
+            Some(value) => self.with(key, |line| write(line, value)),
             None => self,
         }
+    }
+
+    pub(super) fn text(self, key: &str, value: impl Into<Option<Text>>) -> Self {
+        let run = self.run;
+        self.maybe(key, value.into(), |line, value| line.text(run.texts.get(value)))
     }
 
     pub(super) fn text_or_null(self, key: &str, value: Option<Text>) -> Self {
@@ -133,10 +138,7 @@ impl<'r, 'm> Record<'r, 'm> {
 
     pub(super) fn file(self, key: &str, value: impl Into<Option<FileId>>) -> Self {
         let run = self.run;
-        match value.into() {
-            Some(value) => self.with(key, |line| line.text(run.path(value))),
-            None => self,
-        }
+        self.maybe(key, value.into(), |line, value| line.text(run.path(value)))
     }
 
     pub(super) fn file_or_null(self, key: &str, value: Option<FileId>) -> Self {
@@ -147,18 +149,12 @@ impl<'r, 'm> Record<'r, 'm> {
     }
 
     pub(super) fn number(self, key: &str, value: impl Into<Option<u32>>) -> Self {
-        match value.into() {
-            Some(value) => self.with(key, |line| line.whole(i64::from(value))),
-            None => self,
-        }
+        self.maybe(key, value.into(), |line, value| line.whole(i64::from(value)))
     }
 
     /// Written where it is said, `false` too.
     pub(super) fn said(self, key: &str, value: impl Into<Option<bool>>) -> Self {
-        match value.into() {
-            Some(value) => self.with(key, |line| line.boolean(value)),
-            None => self,
-        }
+        self.maybe(key, value.into(), Writer::boolean)
     }
 
     /// Written only where it is `true`, as the TypeScript sets it.
@@ -175,6 +171,16 @@ impl<'r, 'm> Record<'r, 'm> {
         }
         line.close(Kind::Object);
     }
+}
+
+/// The entry of a name for the whole project, with those of the language families where it has several.
+pub(super) fn by_family<'r, 'm, E>(run: &'r Run<'m>, entry: &ByFamily<E>, record: impl Fn(&E) -> Record<'r, 'm>) -> Record<'r, 'm> {
+    let all = record(&entry.all);
+    if entry.families.is_empty() {
+        return all;
+    }
+    let families = entry.families.iter().map(|(family, entry)| (run.texts.get(*family), entry));
+    all.with("byFamily", |line| map(line, families, |line, entry| record(entry).write(line)))
 }
 
 /// The fields of an object, whose names hold no escapes, each value with its keys in order.

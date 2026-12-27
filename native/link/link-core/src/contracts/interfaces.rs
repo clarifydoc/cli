@@ -521,7 +521,7 @@ impl Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, fields, function, list, with_run, Given};
+    use crate::tests::{borrowed, class, fields, function, list, with_run, Given};
     use link_api::{Hooks, ImportedDirectory, NamedType, Package, StructuralMatch, TypePlace};
     use std::borrow::Cow;
 
@@ -726,7 +726,7 @@ mod tests {
             type_of("Cup", &[], ""),
         ];
         let files = [("cup.py", classes_of(&rows)), ("side", classes_of(&[type_of("Bus", &[takes("rest", 0), takes("play", 1)], "")]))];
-        let files = files.each_ref().map(|(path, holds)| (*path, holds.as_str()));
+        let files = borrowed(&files);
         let made = table_of("python", "", &files);
         assert_eq!(made, ["cup.py Side~: play rest | cup.py Heir 2 | cup.py Club 3 | side Bus 2", "cup.py Empty~:"]);
     }

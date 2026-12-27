@@ -5,17 +5,8 @@ use crate::context::ClassIndex;
 use crate::type_files::inherits::{holds_class, super_names};
 use crate::type_files::namesakes::module_name_of;
 
-const BY_PATH: &str = r#""has":{"importedFile":true}"#;
 /// A package holds top-level classes only.
 const PACKAGES: &str = r#""importsDeclaredPackages":true,"has":{"importedFile":true}"#;
-
-fn class(name: &str) -> String {
-    classes(&[&format!(r#"{{"name":"{name}","line":1,"endLine":2}}"#)])
-}
-
-fn imports(rows: &[&str]) -> String {
-    format!(r#""imports":[{}]"#, rows.join(","))
-}
 
 fn exports(rows: &[&str]) -> String {
     format!(r#""exports":[{}]"#, rows.join(","))
@@ -194,7 +185,7 @@ fn a_restricted_class_is_hidden_outside_its_module() {
     let of = |stated: &str, from: &str| {
         with(stated, &files, |cx| {
             let (name, from) = (cx.name("Kit"), cx.file_of(from));
-            (cx.has_hidden_namesake(name, from).unwrap(), paths(cx, &cx.nameable_class_files(name, from).unwrap()).join(" "))
+            (cx.has_hidden_namesake(name, from).unwrap(), paths(cx, cx.nameable_class_files(name, from).unwrap()).join(" "))
         })
     };
     assert_eq!(of(SCOPED, "home/user.x"), (false, "home/kit.x cup.x".to_string()));

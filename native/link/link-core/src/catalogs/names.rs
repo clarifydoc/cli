@@ -115,7 +115,7 @@ pub(crate) fn dotted_class_suffixes(cx: Cx) -> Res<NumberTable<Text, Vec<NamedIn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, fields, function, list, with_hooks, with_run, Given, NO_FACTS};
+    use crate::tests::{borrowed, class, fields, function, list, with_hooks, with_run, Given, NO_FACTS};
     use crate::{table_lines, Building};
     use link_api::Hooks;
 
@@ -191,12 +191,7 @@ mod tests {
     fn a_name_without_a_class_is_listed_by_its_files() {
         let own = fields(&[&functions(&["mow"]), r#""localDefinitions":true"#]);
         let files = [("a.go", functions(&["mow", "Club.run", "League::Club"])), ("own.go", own), ("b.go", functions(&["kick", "mow"]))];
-        told(
-            &files.each_ref().map(|(path, holds)| (*path, holds.as_str())),
-            "",
-            "classNameIndex",
-            r#"["mow",["a.go","b.go"]] ["League::Club",["a.go"]] ["kick",["b.go"]]"#,
-        );
+        told(&borrowed(&files), "", "classNameIndex", r#"["mow",["a.go","b.go"]] ["League::Club",["a.go"]] ["kick",["b.go"]]"#);
     }
 
     #[test]
@@ -205,7 +200,7 @@ mod tests {
         let club = r#"["Club::Kit",[{"file":"a.cc","name":"League::Club::Kit"}]]"#;
         let kit = r#"["Kit",[{"file":"a.cc","name":"League::Club::Kit"},{"file":"b.cc","name":"Cup::Kit"}]]"#;
         let empty = r#"["",[{"file":"b.cc","name":"Cup::"}]]"#;
-        told(&files.each_ref().map(|(path, holds)| (*path, holds.as_str())), "", "namespaceSuffixIndex", &[club, kit, empty].join(" "));
+        told(&borrowed(&files), "", "namespaceSuffixIndex", &[club, kit, empty].join(" "));
     }
 
     #[test]
@@ -219,6 +214,6 @@ mod tests {
         let garage = r#"{"file":"b.cs","name":"Garage.Sock"}"#;
         let rows = [("Club.Kit.Sock", sock), ("Kit.Sock", sock), ("Sock", &format!("{sock},{garage}")), ("Garage.Sock", garage)];
         let rows = rows.map(|(ending, named)| format!(r#"["{ending}",[{named}]]"#)).join(" ");
-        told(&files.each_ref().map(|(path, holds)| (*path, holds.as_str())), "", "dottedClassSuffixIndex", &rows);
+        told(&borrowed(&files), "", "dottedClassSuffixIndex", &rows);
     }
 }

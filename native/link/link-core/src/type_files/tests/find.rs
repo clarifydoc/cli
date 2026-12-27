@@ -3,19 +3,8 @@
 use super::*;
 use crate::tests::fields;
 
-const PLAIN: &str = r#""has":{"importedFile":true}"#;
-
 fn club(more: &str) -> String {
     classes(&[&format!(r#"{{"name":"Club","line":1,"endLine":9{more}}}"#)])
-}
-
-fn uses(rows: &[&str]) -> String {
-    format!(r#""imports":[{}]"#, rows.join(","))
-}
-
-fn includes(sources: &[&str]) -> String {
-    let rows: Vec<String> = sources.iter().map(|source| format!(r#"{{"source":"{source}"}}"#)).collect();
-    format!(r#""imports":[{}]"#, rows.join(","))
 }
 
 /// The file of `Club` where `user.x` holds this.
@@ -36,17 +25,17 @@ fn a_type_with_members_goes_before_its_forward_declaration() {
     const HEADERS: &str = r#""importsShareScope":true,"declarationExtensions":[".x"],"has":{"importedFile":true}"#;
     let (bare, body) = (club(""), club(r#","properties":[{"name":"size"}]"#));
     let others = [("a.x", bare.as_str()), ("deep/b.x", &body), ("deep/c.x", &bare)];
-    is_at(found(HEADERS, &includes(&["a"]), &others), "a.x");
-    let through = fields(&[&bare, &includes(&["deep/b"])]);
+    is_at(found(HEADERS, &importing(&["a"]), &others), "a.x");
+    let through = fields(&[&bare, &importing(&["deep/b"])]);
     let others = [("a.x", through.as_str()), ("deep/b.x", &body), ("deep/c.x", &bare)];
-    is_at(found(HEADERS, &includes(&["a"]), &others), "deep/b.x");
-    is_at(found(PLAIN, &includes(&["a"]), &others), "a.x");
+    is_at(found(HEADERS, &importing(&["a"]), &others), "deep/b.x");
+    is_at(found(BY_PATH, &importing(&["a"]), &others), "a.x");
     // None was found, for two headers declare it.
-    is_at(found(HEADERS, &includes(&["a", "deep/c"]), &others), "deep/b.x");
+    is_at(found(HEADERS, &importing(&["a", "deep/c"]), &others), "deep/b.x");
     // The one with members is found first, and two such decide nothing.
-    is_at(found(HEADERS, &includes(&["deep/b"]), &others), "deep/b.x");
+    is_at(found(HEADERS, &importing(&["deep/b"]), &others), "deep/b.x");
     let twice = [("a.x", bare.as_str()), ("b.x", &body), ("c.x", &body)];
-    is_at(found(HEADERS, &fields(&[&bare, &includes(&["a", "b", "c"])]), &twice), "user.x");
+    is_at(found(HEADERS, &fields(&[&bare, &importing(&["a", "b", "c"])]), &twice), "user.x");
 }
 
 #[test]
@@ -56,7 +45,7 @@ fn a_type_behind_its_owner_is_the_one_that_the_owner_nests() {
     let others = [("garage.x", owner.as_str()), ("club.x", &club(""))];
     let of = |name: &str, stated: &str| found_as(name, name, stated, "", &others);
     is_at(of("Garage.Club", OWNERS), "garage.x");
-    assert_eq!([of("Vendor.Club", OWNERS), of("Garage.Club", PLAIN)], [None, None]);
+    assert_eq!([of("Vendor.Club", OWNERS), of("Garage.Club", BY_PATH)], [None, None]);
     // Where namespaces may stand before the owners, a type of no owner goes by its last name.
     let spaces = [OWNERS, r#","ownerPathNamespaces":true"#].concat();
     is_at(found_as("Vendor.Lib.Club", "Vendor.Lib.Club", &spaces, "", &others[1..]), "club.x");
@@ -73,14 +62,14 @@ fn the_last_name_of_a_path_stands_for_a_type_that_no_owner_bears_out() {
     };
     const SPACES: &str = r#""ownerPathTypes":true,"ownerPathNamespaces":true,"has":{}"#;
     assert_eq!([leaf("Vendor.Lib.Widget", SPACES), leaf("Garage.Club", SPACES), leaf("Widget", SPACES)], ["Widget", "Garage.Club", "Widget"]);
-    assert_eq!(leaf("Vendor.Lib.Widget", PLAIN), "Vendor.Lib.Widget");
+    assert_eq!(leaf("Vendor.Lib.Widget", BY_PATH), "Vendor.Lib.Widget");
 }
 
 #[test]
 fn an_import_of_a_namespace_has_the_first_word() {
     const EVIDENCE: &str = r#""classNamesByEvidence":{"separator":"\\"},"has":{}"#;
     let spaced = |space: &str| fields(&[&format!(r#""declaredNamespace":"League\\{space}""#), &club("")]);
-    let import = |space: &str| uses(&[&format!(r#"{{"source":"League\\{space}\\Club","specifiers":["Club"],"isType":true}}"#)]);
+    let import = |space: &str| imports(&[&format!(r#"{{"source":"League\\{space}\\Club","specifiers":["Club"],"isType":true}}"#)]);
     let (home, away) = (spaced("Home"), spaced("Away"));
     let others = [("a.x", home.as_str()), ("far/b.x", &away)];
     is_at(found(EVIDENCE, &import("Away"), &others), "far/b.x");
@@ -93,25 +82,25 @@ fn imports_that_are_confined_to_their_unit_name_no_class_outside_it() {
     const CONFINED: &str = r#""has":{"importConfinement":true,"resolveImport":true,"importedFile":true}"#;
     let declared = club("");
     let of = |stated: &str, source: &str, path: &str| {
-        let user = uses(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
+        let user = imports(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
         found(stated, &user, &[(path, &declared)])
     };
     assert_eq!(of(CONFINED, "kits/home", "far/club.x"), None);
-    is_at(of(PLAIN, "kits/home", "far/club.x"), "far/club.x");
+    is_at(of(BY_PATH, "kits/home", "far/club.x"), "far/club.x");
     is_at(of(CONFINED, "kits/home", "kits/home.x"), "kits/home.x");
     is_at(of(CONFINED, "home", "far/club.x"), "far/club.x");
     is_at(found(CONFINED, "", &[("far/club.x", &declared)]), "far/club.x");
-    let renamed = uses(&[r#"{"source":"kits/home","specifiers":["Side"],"aliases":{"Side":"Club"}}"#]);
+    let renamed = imports(&[r#"{"source":"kits/home","specifiers":["Side"],"aliases":{"Side":"Club"}}"#]);
     assert_eq!(found_as("Club", "Side", CONFINED, &renamed, &[("far/club.x", &declared)]), None);
     // One of two imports that may lead out of it is enough.
-    let two = uses(&[r#"{"source":"kits/home","specifiers":["Club"]}"#, r#"{"source":"home","specifiers":["Club"]}"#]);
+    let two = imports(&[r#"{"source":"kits/home","specifiers":["Club"]}"#, r#"{"source":"home","specifiers":["Club"]}"#]);
     is_at(found(CONFINED, &two, &[("far/club.x", &declared)]), "far/club.x");
 }
 
 #[test]
 fn an_imported_class_of_a_library_is_none_of_the_project() {
     const BINDS: &str = r#""importsBindNames":{},"has":{"importedFile":true}"#;
-    let import = |source: &str| uses(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
+    let import = |source: &str| imports(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
     let others = [("far/club.x", club("")), ("home.x", club(""))];
     let others: Vec<(&str, &str)> = others.iter().map(|(path, holds)| (*path, holds.as_str())).collect();
     assert_eq!(found(BINDS, &import("std"), &others), None);
@@ -122,7 +111,7 @@ fn an_imported_class_of_a_library_is_none_of_the_project() {
 fn an_import_that_names_the_type_leads_to_its_file() {
     let declared = club("");
     let others = [("home.x", declared.as_str()), ("away.x", &declared), ("empty.x", ""), ("deep/Club.x", &declared)];
-    let of = |rows: &[&str]| found(PLAIN, &uses(rows), &others);
+    let of = |rows: &[&str]| found(BY_PATH, &imports(rows), &others);
     is_at(of(&[r#"{"source":"away","specifiers":["Club"]}"#]), "away.x");
     is_at(of(&[r#"{"source":"deep/Club","specifiers":["kit"]}"#]), "deep/Club.x");
     is_at(of(&[r#"{"source":"empty","specifiers":["Club"]}"#, r#"{"source":"away","specifiers":["Club"]}"#]), "away.x");
@@ -130,19 +119,19 @@ fn an_import_that_names_the_type_leads_to_its_file() {
     // The one that binds the name comes before one whose path ends in it, and an alias before the name it stands for.
     is_at(of(&[r#"{"source":"deep/Club","specifiers":["kit"]}"#, r#"{"source":"away","specifiers":["Club"]}"#]), "away.x");
     let two = [r#"{"source":"home","specifiers":["Club"]}"#, r#"{"source":"away","specifiers":["Side"],"aliases":{"Side":"Club"}}"#];
-    is_at(found_as("Club", "Side", PLAIN, &uses(&two), &others), "away.x");
-    is_at(found_as("Club", "Club", PLAIN, &uses(&two), &others), "home.x");
+    is_at(found_as("Club", "Side", BY_PATH, &imports(&two), &others), "away.x");
+    is_at(found_as("Club", "Club", BY_PATH, &imports(&two), &others), "home.x");
     let swapped = [r#"{"source":"home","specifiers":["Club"],"aliases":{"Side":"Club"}}"#, r#"{"source":"away","specifiers":["Club"]}"#];
-    is_at(found(PLAIN, &uses(&swapped), &others), "away.x");
+    is_at(found(BY_PATH, &imports(&swapped), &others), "away.x");
 }
 
 #[test]
 fn an_import_of_a_type_that_is_kept_from_the_file_leads_to_none() {
     const KEPT: &str = r#""has":{"importedFile":true,"seesRestrictedMember":true}"#;
     let (kept, open) = (club(r#","restrictedTo":"gear""#), club(""));
-    let user = uses(&[r#"{"source":"home","specifiers":["Club"]}"#]);
+    let user = imports(&[r#"{"source":"home","specifiers":["Club"]}"#]);
     is_at(found(KEPT, &user, &[("home.x", &kept), ("far/club.x", &open)]), "far/club.x");
-    is_at(found(PLAIN, &user, &[("home.x", &kept), ("far/club.x", &open)]), "home.x");
+    is_at(found(BY_PATH, &user, &[("home.x", &kept), ("far/club.x", &open)]), "home.x");
 }
 
 #[test]
@@ -151,11 +140,11 @@ fn an_import_that_spells_another_path_names_a_namesake() {
     let packaged = |package: &str, rows: &[&str]| fields(&[&format!(r#""packageName":"{package}""#), &classes(rows)]);
     let own = r#"{"name":"Club","line":2,"endLine":3}"#;
     let (top, nested) = (packaged("league", &[own]), packaged("league", &[r#"{"name":"Outer","line":1,"endLine":9}"#, own]));
-    let user = fields(&[r#""packageName":"cup""#, &uses(&[r#"{"source":"league.Outer.Club","specifiers":["Club"]}"#])]);
+    let user = fields(&[r#""packageName":"cup""#, &imports(&[r#"{"source":"league.Outer.Club","specifiers":["Club"]}"#])]);
     // The import reaches the file by its name, and that declares `league.Club`.
     let others = [("league.Outer.Club.x", top.as_str()), ("nest.x", &nested)];
     is_at(found(PACKAGES, &user, &others), "nest.x");
-    is_at(found(PLAIN, &user, &others), "league.Outer.Club.x");
+    is_at(found(BY_PATH, &user, &others), "league.Outer.Club.x");
 }
 
 #[test]
@@ -166,7 +155,7 @@ fn a_glob_brings_what_its_module_hands_on() {
     let glob = |source: &str| format!(r#"{{"source":"{source}","glob":true}}"#);
     let of = |stated: &str, sources: &[&str], more: &str| {
         let globs: Vec<String> = sources.iter().map(|source| glob(source)).collect();
-        let user = fields(&[&uses(&globs.iter().map(String::as_str).collect::<Vec<_>>()), more]);
+        let user = fields(&[&imports(&globs.iter().map(String::as_str).collect::<Vec<_>>()), more]);
         found(stated, &user, &others)
     };
     is_at(of(GLOBS, &["home"], r#""exports":[]"#), "home/Club.x");
@@ -180,8 +169,8 @@ fn a_glob_brings_what_its_module_hands_on() {
 fn the_class_of_the_file_itself_is_meant() {
     let declared = club("");
     let others = [("away.x", declared.as_str())];
-    is_at(found(PLAIN, &declared, &others), "user.x");
-    assert_eq!(found(PLAIN, r#""localTypes":["Club"]"#, &others), None, "a function of the file holds it");
+    is_at(found(BY_PATH, &declared, &others), "user.x");
+    assert_eq!(found(BY_PATH, r#""localTypes":["Club"]"#, &others), None, "a function of the file holds it");
     // Not where a type spans files, unless it is private to the file.
     const SPANS: &str = r#""typesSpanFiles":true,"has":{}"#;
     let (small, full) = (club(""), club(r#","methods":[{"name":"play","line":2},{"name":"win","line":3}]"#));
@@ -193,7 +182,7 @@ fn the_class_of_the_file_itself_is_meant() {
 fn a_nested_class_is_not_what_an_import_of_its_name_binds() {
     const NESTS: &str = r#""nestedClassesAreMembers":{},"has":{"importedFile":true}"#;
     let nested = classes(&[r#"{"name":"Garage","line":1,"endLine":9}"#, r#"{"name":"Club","line":2,"endLine":3}"#]);
-    let bound = fields(&[&uses(&[r#"{"source":"lost","specifiers":["Club"]}"#]), &nested]);
+    let bound = fields(&[&imports(&[r#"{"source":"lost","specifiers":["Club"]}"#]), &nested]);
     assert_eq!(found(NESTS, &bound, &[]), None);
     is_at(found(NESTS, &nested, &[]), "user.x");
 }
@@ -229,9 +218,9 @@ fn an_own_declaration_wins_over_parts_elsewhere() {
 fn of_several_namespaces_the_one_that_the_file_can_see_is_meant() {
     let (home, away) = (club(r#","namespace":"home""#), club(r#","namespace":"away""#));
     let others = [("home.x", home.as_str()), ("away.x", &away)];
-    assert_eq!(found(PLAIN, "", &others), None);
-    is_at(found_as("away::Club", "away::Club", PLAIN, "", &others), "away.x");
-    is_at(found(PLAIN, "", &others[..1]), "home.x");
+    assert_eq!(found(BY_PATH, "", &others), None);
+    is_at(found_as("away::Club", "away::Club", BY_PATH, "", &others), "away.x");
+    is_at(found(BY_PATH, "", &others[..1]), "home.x");
 }
 
 #[test]
@@ -239,12 +228,12 @@ fn the_one_import_that_declares_the_type_leads_to_it() {
     let declared = club("");
     let others = [("home.x", declared.as_str()), ("away.x", &declared), ("empty.x", ""), ("far/deep.x", &declared)];
     let exports = r#""exports":[]"#;
-    let of = |sources: &[&str]| found(PLAIN, &fields(&[&includes(sources), exports]), &others);
+    let of = |sources: &[&str]| found(BY_PATH, &fields(&[&importing(sources), exports]), &others);
     is_at(of(&["empty", "far/deep"]), "far/deep.x");
     assert_eq!(of(&["home", "far/deep"]), None);
     // A part of it is no declaration.
     let part = club(r#","extension":true"#);
-    is_at(found(PLAIN, &includes(&["home", "far/deep"]), &[("home.x", &part), ("far/deep.x", &declared)]), "far/deep.x");
+    is_at(found(BY_PATH, &importing(&["home", "far/deep"]), &[("home.x", &part), ("far/deep.x", &declared)]), "far/deep.x");
 }
 
 #[test]
@@ -253,7 +242,7 @@ fn an_import_that_brings_only_the_members_of_the_type_gives_its_name_up() {
     let packaged = |package: &str| fields(&[&format!(r#""packageName":"{package}""#), &club("")]);
     let (home, away) = (packaged("home"), packaged("away"));
     let others = [("home.Club.x", home.as_str()), ("away.Club.x", &away)];
-    let of = |rows: &[&str]| found(PACKAGES, &fields(&[r#""packageName":"cup""#, &uses(rows)]), &others);
+    let of = |rows: &[&str]| found(PACKAGES, &fields(&[r#""packageName":"cup""#, &imports(rows)]), &others);
     let members = r#"{"source":"home.Club","glob":true}"#;
     is_at(of(&[members]), "home.Club.x");
     is_at(of(&[members, r#"{"source":"away.Club","specifiers":["Club"]}"#]), "away.Club.x");
@@ -263,11 +252,11 @@ fn an_import_that_brings_only_the_members_of_the_type_gives_its_name_up() {
 #[test]
 fn an_include_reaches_through_headers() {
     let declared = club("");
-    let mid = includes(&["deep/home"]);
+    let mid = importing(&["deep/home"]);
     let others = [("squad.x", mid.as_str()), ("deep/home.x", &declared), ("away.x", &declared)];
     const SHARES: &str = r#""importsShareScope":true,"has":{"importedFile":true}"#;
-    is_at(found(SHARES, &includes(&["squad"]), &others), "deep/home.x");
-    is_at(found(PLAIN, &includes(&["squad"]), &others), "away.x");
+    is_at(found(SHARES, &importing(&["squad"]), &others), "deep/home.x");
+    is_at(found(BY_PATH, &importing(&["squad"]), &others), "away.x");
 }
 
 /// A file of a package and a sub-project.
@@ -300,7 +289,7 @@ fn a_nested_class_of_the_own_package_is_named_through_its_owner() {
     let nested = classes(&[r#"{"name":"Garage","line":1,"endLine":9}"#, r#"{"name":"Club","line":2,"endLine":3}"#]);
     let (garage, cup) = (placed("league", "app", &nested), placed("cup", "app", &club("")));
     let others = [("garage.x", garage.as_str()), ("far/cup.x", &cup)];
-    let import = uses(&[r#"{"source":"cup","glob":true}"#]);
+    let import = imports(&[r#"{"source":"cup","glob":true}"#]);
     is_at(found(PACKAGES, &placed("league", "app", &import), &others), "far/cup.x");
     let heir = fields(&[&import, &classes(&[r#"{"name":"Heir","line":1,"endLine":9,"extends":"Garage"}"#])]);
     is_at(found(PACKAGES, &placed("league", "app", &heir), &others), "garage.x");
@@ -323,7 +312,7 @@ fn the_closest_of_the_own_sub_project_is_meant() {
     let (app, site) = (of_project("app"), of_project("site"));
     let user = r#""projectId":"app""#;
     let files = [("home/user.x", user), ("home/near.x", site.as_str()), ("home/kit/a.x", &app), ("away/b.x", &app)];
-    with(PLAIN, &files, |cx| assert_eq!(file_for(cx, "Club", "home/user.x"), Some("home/kit/a.x")));
+    with(BY_PATH, &files, |cx| assert_eq!(file_for(cx, "Club", "home/user.x"), Some("home/kit/a.x")));
     // Where none can be reached by a name that no import binds, it is none.
     const BINDS: &str = r#""importsBindNames":{},"has":{}"#;
     let module = |more: &str| fields(&[r#""exports":[{"name":"play","kind":"function","line":1}]"#, more]);
@@ -337,22 +326,22 @@ fn a_type_of_another_sub_project_is_meant_where_it_is_the_only_one() {
     let of_project = |project: &str| fields(&[&format!(r#""projectId":"{project}""#), &club("")]);
     let (site, shop) = (of_project("site"), of_project("shop"));
     let user = |more: &str| fields(&[r#""projectId":"app""#, more]);
-    is_at(found(PLAIN, &user(""), &[("site/a.x", &site)]), "site/a.x");
-    assert_eq!(found(PLAIN, &user(""), &[("site/a.x", &site), ("shop/b.x", &shop)]), None);
+    is_at(found(BY_PATH, &user(""), &[("site/a.x", &site)]), "site/a.x");
+    assert_eq!(found(BY_PATH, &user(""), &[("site/a.x", &site), ("shop/b.x", &shop)]), None);
     // One type that is split across the files of a folder is one.
     let beside = [("site/a.x", site.as_str()), ("site/b.x", &shop)];
     is_at(found(r#""typesSpanFiles":true,"has":{}"#, &user(""), &beside), "site/a.x");
-    assert_eq!(found(PLAIN, &user(""), &beside), None);
+    assert_eq!(found(BY_PATH, &user(""), &beside), None);
     // An import of the namespace that is the folder of one of them.
-    let import = user(&includes(&["League.Clubs"]));
-    is_at(found(PLAIN, &import, &[("League/Clubs/a.x", &site), ("shop/b.x", &shop)]), "League/Clubs/a.x");
+    let import = user(&importing(&["League.Clubs"]));
+    is_at(found(BY_PATH, &import, &[("League/Clubs/a.x", &site), ("shop/b.x", &shop)]), "League/Clubs/a.x");
 }
 
 #[test]
 fn a_class_of_a_package_that_the_file_does_not_import_is_not_meant() {
     const PACKAGES: &str = r#""importsDeclaredPackages":true,"has":{}"#;
     let (cup, league) = (placed("cup", "app", &club("")), placed("league", "app", &club("")));
-    let user = |rows: &[&str]| placed("home", "app", &uses(rows));
+    let user = |rows: &[&str]| placed("home", "app", &imports(rows));
     assert_eq!(found(PACKAGES, &user(&[]), &[("near.x", &cup), ("far/a.x", &league)]), None);
     is_at(found(PACKAGES, &user(&[r#"{"source":"league","glob":true}"#]), &[("near.x", &cup), ("far/a.x", &league)]), "far/a.x");
     // A nested class that an import names by its path goes before the top-level ones.
@@ -383,7 +372,7 @@ fn of_namesakes_with_hidden_ones_the_modules_around_the_file_decide() {
         )
     };
     is_at(of(&[("home.x", &open), ("home/near.x", &open), ("home/next.x", &open)]), "home.x");
-    let import = |source: &str| uses(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
+    let import = |source: &str| imports(&[&format!(r#"{{"source":"{source}","specifiers":["Club"]}}"#)]);
     let (far, near) = (import("far"), import("home/near"));
     is_at(of(&[("home.x", &far), ("far.x", &open), ("home/near.x", &open)]), "far.x");
     is_at(of(&[("home.x", &near), ("far.x", &open), ("home/near.x", &open)]), "home/near.x");

@@ -114,9 +114,18 @@ impl<'a> Asked<'a, '_, '_> {
 fn told<T>(told: Told<T>, json: impl FnOnce(T) -> String) -> String {
     match told {
         Told::Is(found) => json(found),
-        Told::Nothing => "null".to_string(),
+        Told::Nothing => or_null(None, json),
         Told::Unsaid => "undefined".to_string(),
     }
+}
+
+fn or_null<T>(found: Option<T>, json: impl FnOnce(T) -> String) -> String {
+    found.map_or_else(|| "null".to_string(), json)
+}
+
+/// The lines of a table that TypeScript makes for some inputs only.
+fn made<T>(table: Option<T>, lines: impl FnOnce(T) -> String) -> String {
+    table.map_or_else(|| NO_TABLE.to_string(), lines)
 }
 
 #[cfg(test)]

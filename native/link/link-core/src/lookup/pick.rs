@@ -203,11 +203,7 @@ pub(crate) fn written_path(run: &Run, written: Option<&str>, name: &str) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{with_run, Given};
-
-    fn paths<'r>(cx: Cx<'r, '_>, files: &[FileId]) -> Vec<&'r str> {
-        files.iter().map(|file| cx.run.path(*file)).collect()
-    }
+    use crate::tests::{paths, with_run, Given};
 
     #[test]
     fn the_closest_file_has_the_most_directories_in_common() {
@@ -281,7 +277,7 @@ mod tests {
         with_run(Given { files: &files, ..Given::default() }, |cx| {
             let of = |files: &[&str], keep| {
                 let files: Vec<FileId> = files.iter().map(|path| cx.file_of(path)).collect();
-                paths(cx, &cx.declaration_candidates(&cx.tables.class_at, cx.name("Club"), &files, keep))
+                paths(cx, cx.declaration_candidates(&cx.tables.class_at, cx.name("Club"), &files, keep))
             };
             let all = ["a.go", "b.go", "c.go", "d.go"];
             assert_eq!(
@@ -304,7 +300,7 @@ mod tests {
         ];
         with_run(Given { files: &files, language: "php", ..Given::default() }, |cx| {
             let all: Vec<FileId> = cx.run.files().iter().map(|file| file.file_path).collect();
-            let of = |from: &str, path: &str, line| paths(cx, &cx.files_by_type_path(cx.file_of(from), "\\", path, &all, line));
+            let of = |from: &str, path: &str, line| paths(cx, cx.files_by_type_path(cx.file_of(from), "\\", path, &all, line));
             assert_eq!(of("cup.php", "\\League\\Club", 0), ["league.php"]);
             assert_eq!(of("cup.php", "CLUB", 0), ["cup.php", "both.php"], "it says nothing of upper case");
             assert_eq!(of("league.php", "Cup\\Club", 0), ["cup.php", "both.php"]);

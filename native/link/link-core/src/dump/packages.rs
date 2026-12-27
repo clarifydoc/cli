@@ -1,10 +1,10 @@
 //! What an import means: the tables and the answers of `crate::packages`, and the patches.
 
-use super::lines::{alone, list, pair, texts, Record};
-use super::{told, Asked};
+use super::lines::{alone, json, list, pair, texts, Record};
+use super::{or_null, told, Asked};
 use crate::{Cx, Res};
 use link_api::{NumberTable, Patch, Run, Text};
-use model::Key;
+use model::{FileId, Key};
 
 pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
     let Cx { run, tables, .. } = cx;
@@ -44,31 +44,25 @@ fn patched<'r, 'm>(run: &'r Run<'m>, patch: &Patch) -> Record<'r, 'm> {
 pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>> {
     let Cx { run, tables, .. } = cx;
     let directory = &tables.import_directory;
+    let text = |found| json(|line| line.text(run.texts.get(found)));
     Some(match question {
-        "importDirectory" => directory.of(cx, asked.text(0), asked.file(1)).map(|found| text_or_null(run, found)),
-        "importDirectory.certain" => directory.certain(cx, asked.text(0), asked.file(1)).map(|found| told(found, |found| text_or_null(run, Some(found)))),
-        "importDirectory.exact" => directory.exact(cx, asked.text(0), asked.file(1)).map(|found| told(found, |found| text_or_null(run, Some(found)))),
-        "importReach" => cx.import_reach(asked.file(0)).map(|reached| match reached {
-            Some(files) => {
+        "importDirectory" => directory.of(cx, asked.text(0), asked.file(1)).map(|found| or_null(found, text)),
+        "importDirectory.certain" => directory.certain(cx, asked.text(0), asked.file(1)).map(|found| told(found, text)),
+        "importDirectory.exact" => directory.exact(cx, asked.text(0), asked.file(1)).map(|found| told(found, text)),
+        "importReach" => {
+            let places = |files: &[FileId]| {
                 let mut places: Vec<usize> = files.iter().map(|file| file.index()).collect();
                 places.sort_unstable();
-                super::lines::json(|line| list(line, places, |line, place| line.whole(place as i64)))
-            }
-            None => "null".to_string(),
-        }),
+                json(|line| list(line, places, |line, place| line.whole(place as i64)))
+            };
+            cx.import_reach(asked.file(0)).map(|reached| or_null(reached, places))
+        }
         "libraryImport" => {
             let file = asked.file(0);
             let import = &run.analysis(file).imports.of(run.model())[asked.number(1) as usize];
             cx.binds_library(file, import.source.into(), run.texts.keep(asked.text(2))).map(|binds| binds.to_string())
         }
         _ => return None,
-    })
-}
-
-fn text_or_null(run: &Run, text: Option<Text>) -> String {
-    super::lines::json(|line| match text {
-        Some(text) => line.text(run.texts.get(text)),
-        None => line.null(),
     })
 }
 

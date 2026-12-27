@@ -325,7 +325,7 @@ pub(crate) fn owner_qualifier(as_written: Option<&str>, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, fields, function, list, with_run, Given};
+    use crate::tests::{class, classes, fields, function, list, with_run, Given};
 
     /// The class of a name is the one of the file that is seen, and a type that a file writes is the class of that file.
     struct Seen<'r, 'm> {
@@ -355,10 +355,6 @@ mod tests {
         let own: Vec<String> = files.iter().map(|(_, package, more)| fields(&[&format!(r#""packageName":"{package}""#), more])).collect();
         let files: Vec<(&str, &str)> = files.iter().zip(&own).map(|((path, ..), own)| (*path, own.as_str())).collect();
         with_run(Given { stated, files: &files, ..Given::default() }, ask)
-    }
-
-    fn classes(classes: &[String]) -> String {
-        list("classes", classes)
     }
 
     fn head(cx: Cx, written: &str, qualifier: &str) -> (String, Option<(String, bool, bool)>) {

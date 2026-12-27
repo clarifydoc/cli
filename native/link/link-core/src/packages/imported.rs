@@ -326,9 +326,9 @@ impl<'r, 'm> Cx<'r, 'm> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{import, imports, type_references};
+    use super::super::tests::{import, packaged, type_references};
     use super::*;
-    use crate::tests::{class, fields, list, with_shared, Given};
+    use crate::tests::{class, classes, fields, imports, with_shared, Given};
     use link_api::{Hooks, ImportedFile};
 
     /// An import names the file of its path.
@@ -345,17 +345,8 @@ mod tests {
         with_shared(SHARED, Given { language: "scala", hooks: &HOOKS, stated, files, ..Given::default() }, |_, _| (), ask)
     }
 
-    fn classes(rows: &[String]) -> String {
-        list("classes", rows)
-    }
-
     fn club(more: &str) -> String {
         class("Club", [2, 3], &[], more)
-    }
-
-    fn of(package: &str, holds: &[&str]) -> String {
-        let package = format!(r#""packageName":"{package}""#);
-        fields(&[&[package.as_str()], holds].concat())
     }
 
     /// Whether `Club`, which `a.scala` writes as `written`, is a library's.
@@ -488,18 +479,18 @@ mod tests {
     #[test]
     fn a_name_out_of_the_namespaces_of_the_file_is_a_librarys() {
         let stated = r#""nestedPackageLookup":true"#;
-        let there = |package: &str| [("club.scala", of(package, &[&classes(&[club("")])]))];
-        let is = |more: &[&str], package: &str| is_library_class(stated, &of("League.Home", more), "Club", &there(package));
+        let there = |package: &str| [("club.scala", packaged(package, &[&classes(&[club("")])]))];
+        let is = |more: &[&str], package: &str| is_library_class(stated, &packaged("League.Home", more), "Club", &there(package));
         assert!(is(&[], "Cup"));
         assert!(!is(&[], "League") && !is(&[], "League.Home"), "a namespace around the file");
         assert!(!is(&[&imports(&[import("Cup", &[], NAMESPACE)])], "Cup"));
         assert!(!is(&[&imports(&[import("Cup.Club", &[], NAMESPACE)])], "Cup"), "an import that opens the class");
         assert!(!is(&[&imports(&[import("Turf", &["Club"], "")])], "Cup"), "an import binds the name");
         assert!(!is(&[&type_references("a.scala", &["Cup.Club"])], "Cup"), "the file writes it behind a qualifier too");
-        assert!(!is_library_class(stated, &of("League", &[]), "Club", &[("club.scala", classes(&[club("")]))]), "in no namespace");
+        assert!(!is_library_class(stated, &packaged("League", &[]), "Club", &[("club.scala", classes(&[club("")]))]), "in no namespace");
         let nested = classes(&[class("Outer", [1, 9], &[], ""), club("")]);
-        assert!(!is_library_class(stated, &of("League", &[]), "Club", &[("club.scala", of("Cup", &[&nested]))]), "a nested class");
-        assert!(!is_library_class(stated, &of("League", &[]), "Club", &[]));
+        assert!(!is_library_class(stated, &packaged("League", &[]), "Club", &[("club.scala", packaged("Cup", &[&nested]))]), "a nested class");
+        assert!(!is_library_class(stated, &packaged("League", &[]), "Club", &[]));
     }
 
     #[test]
@@ -507,7 +498,7 @@ mod tests {
         let stated = r#""nestedPackageLookup":true"#;
         let alias = |path: &str| import(path, &["Club"], "");
         let is = |rows: &[String], package: &str| {
-            is_library_class(stated, &of("League.Home", &[&imports(rows)]), "Club", &[("club.scala", of(package, &[&classes(&[club("")])]))])
+            is_library_class(stated, &packaged("League.Home", &[&imports(rows)]), "Club", &[("club.scala", packaged(package, &[&classes(&[club("")])]))])
         };
         let opens = import("Cup", &[], NAMESPACE);
         assert!(is(&[alias("Stadium.Club"), opens.clone()], "Cup"));
@@ -519,13 +510,13 @@ mod tests {
 
     #[test]
     fn an_import_of_a_package_that_nobody_declares_takes_from_a_library() {
-        let there = |package: &str| [("club.scala", of(package, &[&classes(&[club("")])]))];
-        let is = |stated: &str, row: String, package: &str| is_library_class(stated, &of("league.home", &[&imports(&[row])]), "Club", &there(package));
+        let there = |package: &str| [("club.scala", packaged(package, &[&classes(&[club("")])]))];
+        let is = |stated: &str, row: String, package: &str| is_library_class(stated, &packaged("league.home", &[&imports(&[row])]), "Club", &there(package));
         let by = |row: String| is(OF_PACKAGE, row, "league.home");
         assert!(by(import("org.stadium.Club", &[], "")) && by(import("org.stadium", &["Club"], "")));
         let members = import("org.stadium.Club", &[], GLOB);
-        let nested = [("club.scala", of("league.home", &[&classes(&[class("Outer", [1, 9], &[], ""), club("")])]))];
-        assert!(is_library_class(OF_PACKAGE, &of("league.home", &[&imports(std::slice::from_ref(&members))]), "Club", &nested));
+        let nested = [("club.scala", packaged("league.home", &[&classes(&[class("Outer", [1, 9], &[], ""), club("")])]))];
+        assert!(is_library_class(OF_PACKAGE, &packaged("league.home", &[&imports(std::slice::from_ref(&members))]), "Club", &nested));
         assert!(!by(members), "it yields to the class of the package");
         assert!(is(r#""singleTypeImportsShadowPackage":true"#, import("org.stadium.Club", &[], ""), "league.home"));
         assert!(!is(r#""importedTypesShadow":true"#, import("org.stadium.Club", &[], ""), "league.home"));
@@ -539,8 +530,8 @@ mod tests {
 
     #[test]
     fn an_import_that_renames_says_whose_class_the_new_name_is() {
-        let renames = of("league.home", &[&imports(&[import("org.stadium", &["Side"], r#""aliases":{"Side":"Club"}"#)])]);
-        let there = [("club.scala", of("league.home", &[&classes(&[club("")])]))];
+        let renames = packaged("league.home", &[&imports(&[import("org.stadium", &["Side"], r#""aliases":{"Side":"Club"}"#)])]);
+        let there = [("club.scala", packaged("league.home", &[&classes(&[club("")])]))];
         assert!(is_library_class(OF_PACKAGE, &renames, "Side", &there));
         assert!(!is_library_class(OF_PACKAGE, &renames, "Club", &there), "`Club` stays that of the package");
         let own = fields(&[&renames, &classes(&[club("")])]);
@@ -549,7 +540,7 @@ mod tests {
 
     #[test]
     fn a_class_that_many_files_declare_is_found_by_its_whole_path() {
-        let many: Vec<(String, String)> = (0..9).map(|at| (format!("club{at}.scala"), of(&format!("league.p{at}"), &[&classes(&[club("")])]))).collect();
+        let many: Vec<(String, String)> = (0..9).map(|at| (format!("club{at}.scala"), packaged(&format!("league.p{at}"), &[&classes(&[club("")])]))).collect();
         let files: Vec<(&str, &str)> = many.iter().map(|(path, holds)| (path.as_str(), holds.as_str())).collect();
         with_files(OF_PACKAGE, &files, |cx| {
             let all = ClassIndex::of(cx);
@@ -567,28 +558,28 @@ mod tests {
     #[test]
     fn a_class_that_the_language_has_in_scope_is_the_librarys() {
         let stated = fields(&[OF_PACKAGE, r#""defaultImportedClasses":["Club"]"#]);
-        let nested = || of("cup", &[&classes(&[class("Outer", [1, 9], &[], ""), club("")])]);
-        let is = |more: &[&str]| is_library_class(&stated, &of("league", more), "Club", &[("club.scala", nested())]);
+        let nested = || packaged("cup", &[&classes(&[class("Outer", [1, 9], &[], ""), club("")])]);
+        let is = |more: &[&str]| is_library_class(&stated, &packaged("league", more), "Club", &[("club.scala", nested())]);
         assert!(is(&[]));
-        assert!(!is_library_class(OF_PACKAGE, &of("league", &[]), "Club", &[("club.scala", nested())]), "the language has no such class");
+        assert!(!is_library_class(OF_PACKAGE, &packaged("league", &[]), "Club", &[("club.scala", nested())]), "the language has no such class");
         assert!(is(&[&imports(&[import("cup.kits", &[], GLOB)])]) && !is(&[&imports(&[import("cup.Outer", &[], GLOB)])]), "a wildcard of a class");
         assert!(!is(&[&imports(&[import("cup.Outer", &[], "")])]) && is(&[&imports(&[import("cup.Outer", &["tune"], "")])]));
         assert!(!is(&[&imports(&[import("cup.Outer", &["Club"], "")])]) && !is(&[&imports(&[import("cup.Outer.Club", &[], "")])]));
         assert!(!is(&[&classes(&[class("Match", [1, 5], &[], r#""extends":"Outer""#)])]), "inherited from the class around it");
-        let top = [("club.scala", of("league", &[&classes(&[club("")])]))];
-        assert!(!is_library_class(&stated, &of("league", &[]), "Club", &top) && !is_library_class(&stated, &of("league", &[]), "Club", &[]));
+        let top = [("club.scala", packaged("league", &[&classes(&[club("")])]))];
+        assert!(!is_library_class(&stated, &packaged("league", &[]), "Club", &top) && !is_library_class(&stated, &packaged("league", &[]), "Club", &[]));
     }
 
     #[test]
     fn a_class_of_a_package_that_the_file_does_not_see_is_a_librarys() {
-        let there = |holds: &str| [("club.scala", of("cup", &[holds]))];
+        let there = |holds: &str| [("club.scala", packaged("cup", &[holds]))];
         let top = classes(&[club("")]);
-        let is = |package: &str, more: &[&str]| is_library_class(OF_PACKAGE, &of(package, more), "Club", &there(&top));
+        let is = |package: &str, more: &[&str]| is_library_class(OF_PACKAGE, &packaged(package, more), "Club", &there(&top));
         assert!(is("league", &[]));
         assert!(!is("cup", &[]) && !is("", &[]), "a file of the package, and one without any");
         assert!(!is("league", &[&imports(&[import("cup", &[], GLOB)])]));
         assert!(!is("league", &[&type_references("a.scala", &["turf.Club"])]), "the file writes it behind a qualifier too");
-        assert!(!is_library_class(r#""singleTypeImportsShadowPackage":true"#, &of("league", &[]), "Club", &there(&top)), "no rule on packages");
-        assert!(!is_library_class(OF_PACKAGE, &of("league", &[]), "Club", &there(&classes(&[class("Outer", [1, 9], &[], ""), club("")]))));
+        assert!(!is_library_class(r#""singleTypeImportsShadowPackage":true"#, &packaged("league", &[]), "Club", &there(&top)), "no rule on packages");
+        assert!(!is_library_class(OF_PACKAGE, &packaged("league", &[]), "Club", &there(&classes(&[class("Outer", [1, 9], &[], ""), club("")]))));
     }
 }

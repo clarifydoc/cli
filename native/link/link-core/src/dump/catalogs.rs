@@ -1,7 +1,7 @@
 //! What stands under a name: the tables and the answers of `crate::catalogs`.
 
-use super::lines::{alone, files, files_by_text, in_file, list, map, pair, texts, Record};
-use super::{symbols, Asked, NO_TABLE};
+use super::lines::{alone, by_family, files, files_by_text, in_file, list, pair, texts, Record};
+use super::{made, symbols, Asked};
 use crate::{AliasDef, AliasIndex, Cx, IndexedBinding, LeafEntry, NamedIn, ProjectClass, Res};
 use link_api::{NumberTable, Run, Text};
 use model::Writer;
@@ -20,13 +20,8 @@ pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
         "dottedClassSuffixIndex" => named_in(run, &tables.dotted_class_suffix_index),
         "extensionMethods" => tables.extension_methods.rows().iter().map(|((file, name), ())| alone(|line| line.text(&in_file(run, *file, *name)))).collect(),
         "leafCatalog" => {
-            let line = |(name, leaf): &(Text, crate::ByFamily<LeafEntry>)| {
-                let families = leaf.families.iter().map(|(family, entry)| (run.texts.get(*family), entry));
-                let by_family = |line: &mut Writer| map(line, families, |line, entry| leaf_entry(cx, entry).write(line));
-                let entry = leaf_entry(cx, &leaf.all);
-                pair(run.texts.get(*name), |line| if leaf.families.is_empty() { entry } else { entry.with("byFamily", by_family) }.write(line))
-            };
-            tables.leaf_catalog.rows().iter().map(line).collect()
+            let entries = |leaf| by_family(run, leaf, |entry| leaf_entry(cx, entry));
+            tables.leaf_catalog.rows().iter().map(|(name, leaf)| pair(run.texts.get(*name), |line| entries(leaf).write(line))).collect()
         }
         "namespaceSuffixIndex" => named_in(run, &tables.namespace_suffix_index),
         "projectOf" => run.files().iter().map(|file| pair(run.path(file.file_path), |line| line.text(run.text(file.project_id)))).collect(),
@@ -51,12 +46,12 @@ fn of_project(run: &Run, (project, name): (Text, Text), class: &ProjectClass) ->
 }
 
 fn aliases<'t>(run: &Run, index: Option<&'t AliasIndex>, rows: impl FnOnce(&'t AliasIndex) -> &'t NumberTable<Text, Vec<AliasDef>>) -> String {
-    let Some(index) = index else { return NO_TABLE.to_string() };
     let def = |def: &AliasDef| {
         let record = Record::new(run).file("file", def.file).flag("fileScoped", def.file_scoped).text("target", def.target);
         record.text("whole", def.whole).text("written", def.written)
     };
-    rows(index).rows().iter().map(|(name, defs)| pair(run.texts.get(*name), |line| list(line, defs, |line, one| def(one).write(line)))).collect()
+    let line = |(name, defs): &(Text, Vec<AliasDef>)| pair(run.texts.get(*name), |line| list(line, defs, |line, one| def(one).write(line)));
+    made(index, |index| rows(index).rows().iter().map(line).collect())
 }
 
 fn named_in(run: &Run, table: &NumberTable<Text, Vec<NamedIn>>) -> String {
@@ -108,7 +103,7 @@ fn twin_ids(cx: Cx, asked: Asked) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{class, fields, function, list, with_run, with_tables, Given};
+    use crate::tests::{borrowed, class, fields, function, list, with_run, with_tables, Given};
     use crate::{answer, table_lines, AliasDef, AliasIndex, ByFamily, IndexedBinding, LeafEntry, NamedIn, ProjectClass, Tables};
     use link_api::Run;
 
@@ -178,7 +173,7 @@ mod tests {
         let club = class("Club", [1, 1], &[placed("run", 20, ""), placed("run", 30, "")], "");
         let functions = [placed("e", 1, r#""valueFlow":[{"kind":"return","from":{"name":"cup"},"line":1}]"#), placed("e", 10, "")];
         let files = [("club.js", fields(&[&list("functions", &functions), &list("classes", &[club])]))];
-        with_run(Given { files: &files.each_ref().map(|(path, holds)| (*path, holds.as_str())), ..Given::default() }, |cx| {
+        with_run(Given { files: &borrowed(&files), ..Given::default() }, |cx| {
             let asked = |question, given: &[Option<&str>]| answer(cx, question, given).unwrap().unwrap();
             assert_eq!(asked("lineTwins", &[]), "true");
             let ids = [["functions.0", "e#1:1"], ["functions.1", "e#1:10"], ["classes.0.methods.0", "Club.run#1:20"], ["classes.0.methods.1", "Club.run#1:30"]];

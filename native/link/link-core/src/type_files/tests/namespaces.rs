@@ -5,8 +5,6 @@ use crate::tests::{fields, with_run};
 use crate::type_files::namespaced::NamespaceScope;
 use link_api::Lexical;
 
-const PLAIN: &str = r#""has":{"importedFile":true}"#;
-
 /// The class `name` of a namespace.
 fn in_space(name: &str, space: &str) -> String {
     classes(&[&row(name, space)])
@@ -16,14 +14,9 @@ fn row(name: &str, space: &str) -> String {
     format!(r#"{{"name":"{name}","line":1,"endLine":2,"namespace":"{space}"}}"#)
 }
 
-fn includes(sources: &[&str]) -> String {
-    let rows: Vec<String> = sources.iter().map(|source| format!(r#"{{"source":"{source}"}}"#)).collect();
-    format!(r#""imports":[{}]"#, rows.join(","))
-}
-
 /// The class that `user.x` means on a line inside the namespaces `chain`, the innermost first, with those of its `using` lines.
 fn seen(written: &str, chain: &[&str], usings: &[&str], files: &[(&str, &str)]) -> String {
-    with(PLAIN, files, |cx| {
+    with(BY_PATH, files, |cx| {
         let texts = |all: &[&str]| all.iter().map(|text| cx.name(text)).collect();
         let scope = || Ok(NamespaceScope { chain: texts(chain), usings: texts(usings) });
         told(cx.run, cx.namespaced_type_ref(written, cx.file_of("user.x"), Some(&scope)).unwrap())
@@ -32,7 +25,7 @@ fn seen(written: &str, chain: &[&str], usings: &[&str], files: &[(&str, &str)]) 
 
 /// The same where nobody knows the line.
 fn anywhere(written: &str, files: &[(&str, &str)]) -> String {
-    with(PLAIN, files, |cx| told(cx.run, cx.namespaced_type_ref(written, cx.file_of("user.x"), None).unwrap()))
+    with(BY_PATH, files, |cx| told(cx.run, cx.namespaced_type_ref(written, cx.file_of("user.x"), None).unwrap()))
 }
 
 #[test]
@@ -61,9 +54,9 @@ fn a_using_line_brings_the_names_of_a_namespace_or_one_class() {
 #[test]
 fn of_several_the_one_that_the_code_includes_is_meant() {
     let (home, away) = (in_space("Club", "home"), in_space("Club", "away"));
-    let of = |includes: &str| anywhere("Club", &[("user.x", includes), ("home.x", &home), ("away.x", &away), ("mid.x", &self::includes(&["away"]))]);
-    assert_eq!([of(&includes(&["home"])), of(&includes(&["mid"]))], ["home.x Club", "away.x Club"]);
-    assert_eq!([of(""), of(&includes(&["home", "mid"]))], ["nothing"; 2]);
+    let of = |includes: &str| anywhere("Club", &[("user.x", includes), ("home.x", &home), ("away.x", &away), ("mid.x", &self::importing(&["away"]))]);
+    assert_eq!([of(&importing(&["home"])), of(&importing(&["mid"]))], ["home.x Club", "away.x Club"]);
+    assert_eq!([of(""), of(&importing(&["home", "mid"]))], ["nothing"; 2]);
     assert_eq!(anywhere("Club", &[("user.x", ""), ("home.x", &home)]), "home.x Club", "the only one");
     // A part that extends a class in place declares none.
     let part = classes(&[r#"{"name":"Club","line":1,"endLine":2,"namespace":"away","extension":true}"#]);
@@ -109,7 +102,7 @@ fn a_file_with_two_classes_of_a_name_has_them_by_their_whole_path() {
     assert_eq!([seen("Club", &["cup"], &[], &files), anywhere("Club", &files)], ["unsaid"; 2], "no namespace of the code explains it");
     // From the namespaces around the code outward.
     let deep = classes(&[&row("league::home::Club", "league::home"), &row("league::away::Club", "league::away")]);
-    let files = [("user.x", includes(&["both"])), ("both.x", both), ("deep.x", deep.clone()), ("deeper.x", deep)];
+    let files = [("user.x", importing(&["both"])), ("both.x", both), ("deep.x", deep.clone()), ("deeper.x", deep)];
     let files: Vec<(&str, &str)> = files.iter().map(|(path, holds)| (*path, holds.as_str())).collect();
     assert_eq!(seen("home::Club", &["league"], &[], &files), "nothing", "two files declare it, and neither is included");
     assert_eq!(seen("home::Club", &["cup"], &[], &files), "both.x home::Club");
@@ -164,7 +157,7 @@ fn no_type_import_of_the_name_says_nothing() {
     assert_eq!(by_import(import, "Club", "Club", &[]), "unsaid", "no class of the project");
     let part = classes(&[r#"{"name":"Club","line":1,"endLine":2,"extension":true}"#]);
     assert_eq!(by_import(import, "Club", "Club", &[("far/a.x", &part)]), "unsaid");
-    with(PLAIN, &[("user.x", &format!(r#""imports":[{import}]"#)), ("far/a.x", &home)], |cx| {
+    with(BY_PATH, &[("user.x", &format!(r#""imports":[{import}]"#)), ("far/a.x", &home)], |cx| {
         let asked = cx.type_file_by_imported_namespace(cx.name("Club"), cx.file_of("user.x"), cx.name("Club")).unwrap();
         assert_eq!(asked, Told::Unsaid, "the language finds no class by its namespace");
     });
@@ -267,7 +260,7 @@ fn the_base_of_a_class_is_never_that_class() {
     let full = classes(&[r#"{"name":"Club","line":1,"endLine":9,"methods":[{"name":"play","line":2},{"name":"win","line":3}]}"#]);
     let several = [("user.rb", user.as_str()), ("b/one.rb", &home), ("c/two.rb", &full), ("d/three.rb", &away)];
     assert_eq!(base("Club", &several, "Cup::Club").unwrap(), "c/two.rb Club");
-    with(PLAIN, &[("user.x", &user), ("home.x", &home)], |cx| {
+    with(BY_PATH, &[("user.x", &user), ("home.x", &home)], |cx| {
         assert_eq!(cx.lexical_base("Club", cx.file_of("user.x"), cx.name("Cup::Club")).unwrap(), None, "no language of it");
     });
 }

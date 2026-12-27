@@ -1,14 +1,13 @@
 use super::parts::Declaration;
 use super::*;
-use crate::tests::{class, fields, function, list, with_run, Given};
-use link_api::{Hooks, ImportedFile};
+use crate::tests::{class, classes, fields, function, imports, list, with_run, Given, PATH_HOOKS};
+use link_api::Hooks;
 use std::slice::from_ref;
 
 /// An import names the file of its path. With a rule for the names it lists, a name has a file of its own beside that.
 static HOOKS: Hooks = Hooks {
     resolve_import: Some(|_, source, name, cx| name.and_then(|name| cx.file(&format!("{source}/{name}.x"))).or_else(|| cx.file(source))),
-    imported_file: Some(|_, source, cx| cx.file(source).map_or(ImportedFile::Unknown, ImportedFile::At)),
-    ..Hooks::NONE
+    ..PATH_HOOKS
 };
 
 fn over<T>(stated: &str, files: &[(&str, String)], test: impl FnOnce(Cx) -> T) -> T {
@@ -16,16 +15,13 @@ fn over<T>(stated: &str, files: &[(&str, String)], test: impl FnOnce(Cx) -> T) -
     with_run(Given { language: "swift", hooks: &HOOKS, stated, files: &files, ..Given::default() }, test)
 }
 
-fn classes(rows: &[String]) -> String {
-    list("classes", rows)
-}
-
 fn part(name: &str, line: u32, more: &str) -> String {
     class(name, [line, line + 1], &[], &fields(&[r#""extension":true"#, more]))
 }
 
+/// The one import of a file.
 fn import(source: &str, more: &str) -> String {
-    list("imports", &[format!(r#"{{"source":"{source}"{}{more}}}"#, if more.is_empty() { "" } else { "," })])
+    imports(&[crate::tests::import(source, more)])
 }
 
 /// The entry for all and those of the families: the file, the line, the constructor with its line, the count and whether parts
