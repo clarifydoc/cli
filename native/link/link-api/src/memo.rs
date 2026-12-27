@@ -61,6 +61,21 @@ impl<T> PerFile<T> {
     pub fn of(&self, file: FileId, make: impl FnOnce() -> T) -> &T {
         self.0[file.index()].get_or_init(make)
     }
+
+    /// The same where making it may fail. An error is not kept.
+    pub fn of_or_try<E>(&self, file: FileId, make: impl FnOnce() -> Result<T, E>) -> Result<&T, E> {
+        once_or_try(&self.0[file.index()], make)
+    }
+}
+
+/// The value of the cell, made when it is first asked for. An error is not kept. Nothing is borrowed while the value is
+/// made; where making it asks for itself, the inner answer stays.
+pub fn once_or_try<T, E>(cell: &OnceCell<T>, make: impl FnOnce() -> Result<T, E>) -> Result<&T, E> {
+    if let Some(known) = cell.get() {
+        return Ok(known);
+    }
+    let made = make()?;
+    Ok(cell.get_or_init(|| made))
 }
 
 #[cfg(test)]
@@ -74,5 +89,13 @@ mod tests {
         assert_eq!((total, goals.get_or(2, || unreachable!()), goals.get_or(1, || unreachable!())), (2, 2, 1));
         assert_eq!(goals.get_or_try(3, || Err("rain")), Err("rain"));
         assert_eq!(goals.get_or_try(3, || Ok::<u32, &str>(3)), Ok(3));
+    }
+
+    #[test]
+    fn a_value_that_could_not_be_made_is_asked_for_again() {
+        let score = OnceCell::new();
+        assert_eq!(once_or_try(&score, || Err("rain")), Err("rain"));
+        assert_eq!(once_or_try(&score, || Ok::<u32, &str>(3)), Ok(&3));
+        assert_eq!(once_or_try(&score, || Err("rain")), Ok(&3));
     }
 }

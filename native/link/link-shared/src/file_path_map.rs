@@ -76,10 +76,9 @@ fn ext_priority(path: &str, run: &Run) -> usize {
 }
 
 impl<'r, 'm> FilePathMap<'r, 'm> {
-    /// Over all files of the run.
-    // port: src/extractors/shared/link-scoring.ts#buildFilePathMap@e7c9397d8b23
-    pub fn new(run: &'r Run<'m>) -> Result<Self, NotAnswered> {
-        let mut map = FilePathMap {
+    /// One that no file answers to, for the steps before it is made.
+    pub fn empty(run: &'r Run<'m>) -> Self {
+        FilePathMap {
             run,
             places: LookupMap::new(),
             answers: Vec::new(),
@@ -91,7 +90,13 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
             declared_members: LookupMap::new(),
             folder_names: OnceCell::new(),
             resolved: RefCell::default(),
-        };
+        }
+    }
+
+    /// Over all files of the run.
+    // port: src/extractors/shared/link-scoring.ts#buildFilePathMap@e7c9397d8b23
+    pub fn new(run: &'r Run<'m>) -> Result<Self, NotAnswered> {
+        let mut map = FilePathMap::empty(run);
         for analysis in run.files() {
             let path = run.path(analysis.file_path);
             map.per_file.push(PerFile { family: extension_family(path, run), lower_stripped: OnceCell::new() });
