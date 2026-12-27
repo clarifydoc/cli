@@ -239,9 +239,9 @@ impl<'m> Cx<'_, 'm> {
         if separator.is_empty() || run.texts.get(name).contains(separator) {
             return Ok(Told::Unsaid);
         }
-        let Some(import) = self.type_import_of(file, name, written)? else { return Ok(Told::Unsaid) };
+        let Some(import) = self.type_import_of(file, name, written) else { return Ok(Told::Unsaid) };
         let same_language: Vec<FileId> = self.nameable_class_files(name, file)?.into_iter().filter(|other| run.language_of(*other) == language).collect();
-        let candidates = self.declaration_candidates(&self.tables.class_at, name, &same_language, Keep::Declared)?;
+        let candidates = self.declaration_candidates(&self.tables.class_at, name, &same_language, Keep::Declared);
         if candidates.is_empty() {
             return Ok(Told::Unsaid);
         }
@@ -251,7 +251,7 @@ impl<'m> Cx<'_, 'm> {
             () if source.starts_with(separator) => Cow::Borrowed(source),
             () => Cow::Owned([separator, source].concat()),
         };
-        let named = self.files_named_by_evidence(file, separator, &full, &candidates)?;
+        let named = self.files_named_by_evidence(file, separator, &full, &candidates);
         // No class there: a package's, where every candidate states another namespace.
         let states = |file: &FileId| {
             let other = run.analysis(*file);
@@ -268,10 +268,10 @@ impl<'m> Cx<'_, 'm> {
     /// The files of `files` that hold the class which the name means from the file, where classes are looked up by namespace. A
     /// class that the file declares itself is always its own.
     // port: src/core/symbol-linker.ts#filesNamedByEvidence@aadee3fea7e7
-    fn files_named_by_evidence(self, file: FileId, separator: &str, written: &str, files: &[FileId]) -> Res<Vec<FileId>> {
-        let named = self.files_by_type_path(file, separator, written, files, 0)?;
+    fn files_named_by_evidence(self, file: FileId, separator: &str, written: &str, files: &[FileId]) -> Vec<FileId> {
+        let named = self.files_by_type_path(file, separator, written, files, 0);
         let is_own = |other: FileId| other == file && !written.contains(separator);
-        Ok(files.iter().copied().filter(|other| is_own(*other) || named.contains(other)).collect())
+        files.iter().copied().filter(|other| is_own(*other) || named.contains(other)).collect()
     }
 
     /// The file that declares the type, as a compiler finds it that looks a name up in the packages around the file: its own
@@ -284,7 +284,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let package = |file: FileId| run.analysis(file).package_name(run.model()).map_or("", |name| run.text(name));
-        let hits = self.nested_package_level(file, files, package, ProjectWide::Read, package(file))?;
+        let hits = self.nested_package_level(file, files, package, ProjectWide::Read, package(file));
         match hits.first() {
             Some(first) if hits.iter().all(|hit| package(*hit) == package(*first)) => self.pick_included(name, &hits, file),
             _ => Ok(None),

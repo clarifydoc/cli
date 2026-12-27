@@ -24,12 +24,12 @@ impl<'r> Cx<'r, '_> {
     /// Whether the file is a test of its package. Where a package is a folder, only the language's own rule for the name says
     /// so: a folder `test` is a package like any.
     // port: src/core/symbol-linker.ts#packageTest@b91523e13acd
-    pub(crate) fn package_test(self, file: FileId) -> Res<bool> {
+    pub(crate) fn package_test(self, file: FileId) -> bool {
         let run = self.run;
         let language = run.language_of(file);
         let own = run.facts_for(language).and_then(|stated| stated.test_file_patterns).filter(|own| !own.is_empty());
         match own.filter(|_| package_scoped(run, language)) {
-            Some(own) => Ok(own.ids().any(|pattern| run.pattern(pattern).test(run.path(file)))),
+            Some(own) => own.ids().any(|pattern| run.pattern(pattern).test(run.path(file))),
             None => self.is_test_file(file),
         }
     }
@@ -73,28 +73,23 @@ impl<'r> Cx<'r, '_> {
     /// The files of the package that is this directory, for a file that names it: those of its family that are no tests, without
     /// the file itself.
     // port: src/core/symbol-linker.ts#packageFilesOf@cd5007b19c2c
-    pub(crate) fn package_files_of(self, dir: Text, from: FileId) -> Res<Vec<FileId>> {
+    pub(crate) fn package_files_of(self, dir: Text, from: FileId) -> Vec<FileId> {
         let family = self.family_name(from);
-        let files = self.caches.visible.package_dir_files.get_or_try((family, dir), || self.production_files(dir, family).map(Rc::new))?;
-        Ok(files.iter().copied().filter(|file| *file != from).collect())
+        let files = self.caches.visible.package_dir_files.get_or((family, dir), || Rc::new(self.production_files(dir, family)));
+        files.iter().copied().filter(|file| *file != from).collect()
     }
 
-    fn production_files(self, dir: Text, family: Option<Text>) -> Res<Vec<FileId>> {
-        let mut found = Vec::new();
-        for file in self.files_in(dir)?.iter().filter(|file| self.family_name(**file) == family) {
-            if !self.package_test(*file)? {
-                found.push(*file);
-            }
-        }
-        Ok(found)
+    fn production_files(self, dir: Text, family: Option<Text>) -> Vec<FileId> {
+        let production = |file: &FileId| self.family_name(*file) == family && !self.package_test(*file);
+        self.files_in(dir).iter().copied().filter(production).collect()
     }
 
     /// The files directly in the directory, which has no `/` at its end.
-    fn files_in(self, dir: Text) -> Res<&'r [FileId]> {
-        let by_directory = self.files_by_directory()?;
+    fn files_in(self, dir: Text) -> &'r [FileId] {
+        let by_directory = self.files_by_directory();
         let dir = self.run.texts.get(dir);
         let slashed = if dir.is_empty() { Some(Text::EMPTY) } else { self.run.texts.find(&format!("{dir}/")) };
-        Ok(slashed.and_then(|dir| by_directory.get(dir)).map_or(&[], Vec::as_slice))
+        slashed.and_then(|dir| by_directory.get(dir)).map_or(&[], Vec::as_slice)
     }
 
     /// The files of every package that the package of the file imports. A value has its type wherever some file of the package
@@ -104,18 +99,18 @@ impl<'r> Cx<'r, '_> {
     pub(super) fn package_imports_of(self, file: FileId) -> Res<Rc<FileSet>> {
         let run = self.run;
         let dir = run.texts.keep(dir_of(run.path(file)));
-        let is_test = self.package_test(file)?;
+        let is_test = self.package_test(file);
         self.caches.visible.package_imports.get_or_try((dir, is_test.then_some(file)), || {
             let family = self.family_name(file);
             let mut found = FileSet::default();
-            for &member in self.files_in(dir)? {
-                if member != file && (self.family_name(member) != family || self.package_test(member)?) {
+            for &member in self.files_in(dir) {
+                if member != file && (self.family_name(member) != family || self.package_test(member)) {
                     continue;
                 }
                 for import in run.imports_of(member) {
                     let target = self.tables.import_directory.of(self, run.text(import.source), member)?;
                     if let Some(target) = target.filter(|target| *target != dir) {
-                        self.package_files_of(target, member)?.into_iter().for_each(|file| found.set(file, ()));
+                        self.package_files_of(target, member).into_iter().for_each(|file| found.set(file, ()));
                     }
                 }
             }
@@ -144,12 +139,12 @@ impl<'r> Cx<'r, '_> {
                 return Ok(seen);
             }
             let family = self.family_name(file);
-            let is_test = self.package_test(file)?;
+            let is_test = self.package_test(file);
             let own: Vec<&str> = run.analysis(file).package_name(run.model()).map_or_else(Vec::new, |name| run.text(name).split('.').collect());
             let around = || (1..=own.len()).rev().map(|length| &own[..length]);
             let mut add = |files: &[FileId]| -> Res<()> {
                 for other in files.iter().filter(|other| **other != file) {
-                    if is_test || !self.package_test(*other)? {
+                    if is_test || !self.package_test(*other) {
                         seen.set(*other, ());
                     }
                 }
@@ -159,7 +154,7 @@ impl<'r> Cx<'r, '_> {
                 add(self.files_of_package(family, &package.join(".")))?;
             }
             let own_imports = run.imports_of(file).iter().map(|import| Text::from(import.source));
-            for source in own_imports.chain(self.project_imports_of(file)?.iter().copied()) {
+            for source in own_imports.chain(self.project_imports_of(file).iter().copied()) {
                 let segments: Vec<&str> = run.texts.get(source).split('.').filter(|segment| !segment.is_empty()).collect();
                 let prefixes = once(&own[..0]).chain(around());
                 if let Some(files) = prefixes.map(|prefix| [prefix, &segments].concat()).find_map(|path| self.package_import_files(family, &path)) {

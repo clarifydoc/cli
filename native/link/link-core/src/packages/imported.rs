@@ -49,18 +49,18 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The type import that binds `written`, which is what the file writes for the type (`use League\Model\Club as Side;`
     /// binds `Side`, never `Club`).
     // port: src/core/symbol-linker.ts#typeImportOf@9084ac1132d3
-    pub(crate) fn type_import_of(self, file: FileId, name: Text, written: Text) -> Res<Option<&'m ImportInfo>> {
+    pub(crate) fn type_import_of(self, file: FileId, name: Text, written: Text) -> Option<&'m ImportInfo> {
         let (run, model) = (self.run, self.run.model());
         let binds = |import: &&ImportInfo| {
             import.is_type && run.specifiers(import).has(written) && self.own_value(import.aliases(model), written).unwrap_or(written) == name
         };
-        Ok(run.imports_of(file).iter().find(binds))
+        run.imports_of(file).iter().find(binds)
     }
 
     /// Whether an import of the file binds the name, as its own or as another name: that import says which class it is.
     // port: src/core/symbol-linker.ts#importBindsType@eebaeb0e816a
-    pub(crate) fn import_binds_type(self, file: FileId, name: Text) -> Res<bool> {
-        Ok(self.run.imports_of(file).iter().any(|import| self.binds(import, name) || self.renames_to(import, name)))
+    pub(crate) fn import_binds_type(self, file: FileId, name: Text) -> bool {
+        self.run.imports_of(file).iter().any(|import| self.binds(import, name) || self.renames_to(import, name))
     }
 
     /// Whether every import of the file that binds the type, under the name `written` in the file, takes it from a library
@@ -90,7 +90,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let heads: Vec<_> = binding.iter().filter_map(|import| path_of(import).first().copied()).collect();
         let of_package: Vec<_> = imports.iter().map(path_of).filter(|path| path.first().is_some_and(|head| heads.contains(head))).collect();
         for holder in files {
-            let root = scope.project_root(self, *holder)?;
+            let root = scope.project_root(self, *holder);
             if self.classes_named(*holder, name).any(|class| class.extension.is_some())
                 || of_package.iter().any(|path| leads_into_file(path, run.path(*holder), root))
             {
@@ -140,23 +140,16 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(true);
         }
         if let Some(evidence) = facts.class_names_by_evidence {
-            return self.is_imported_from_other_namespace(file, name, written, run.text(evidence.of(model).separator), declaring);
+            return Ok(self.is_imported_from_other_namespace(file, name, written, run.text(evidence.of(model).separator), declaring));
         }
         if run.states(language, |facts| facts.nested_package_lookup) {
-            return self.is_out_of_namespaces(file, name, declaring);
+            return Ok(self.is_out_of_namespaces(file, name, declaring));
         }
         if !run.states(language, |facts| facts.imports_declared_packages) && !run.states(language, |facts| facts.single_type_imports_shadow_package) {
             return Ok(false);
         }
-        if local == name && (self.has_no_package_in_sight(file, name, declaring)? || self.is_default_library_class(file, name, classes)?) {
-            return Ok(true);
-        }
-        for import in run.imports_of(file) {
-            if self.takes_from_library(file, import, local, classes)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let not_in_sight = local == name && (self.has_no_package_in_sight(file, name, declaring) || self.is_default_library_class(file, name, classes));
+        Ok(not_in_sight || run.imports_of(file).iter().any(|import| self.takes_from_library(file, import, local, classes)))
     }
 
     /// Whether the import names the class, and by a path on which no file of the project declares one: neither is its package
@@ -164,19 +157,19 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// (`import org.thirdparty.Club`) or as one of the classes it lists, by their names in the file
     /// (`import org.thirdparty.{Match => Game, Club}`: `Game` is the `Match` of the package). A wildcard does where it takes the
     /// members of the type.
-    fn takes_from_library(self, file: FileId, import: &ImportInfo, local: Text, classes: ClassIndex) -> Res<bool> {
+    fn takes_from_library(self, file: FileId, import: &ImportInfo, local: Text, classes: ClassIndex) -> bool {
         let (run, model, source) = (self.run, self.run.model(), self.run.text(import.source));
         let ends_in = |name: Text| before(source, ".", run.texts.get(name)).is_some();
         let glob = import.glob(model).is_some();
-        let of_members = glob && ends_in(local) && !self.star_yields(file, import, local, classes, ProjectWide::Ignored)?;
+        let of_members = glob && ends_in(local) && !self.star_yields(file, import, local, classes, ProjectWide::Ignored);
         if !of_members && (glob || import.is_namespace || import.in_scope.is_some()) {
-            return Ok(false);
+            return false;
         }
         let alias = self.own_value(import.aliases(model), local);
         let (exported, listed) = (alias.unwrap_or(local), run.specifiers(import).has(local));
         let direct = ends_in(exported);
         if !listed && (!direct || alias.is_some()) {
-            return Ok(false);
+            return false;
         }
         let path = if direct { source.to_string() } else { [source, ".", run.texts.get(exported)].concat() };
         let relative = run.states(run.language_of(file), |facts| facts.imports_relative_to_package);
@@ -185,49 +178,49 @@ impl<'r, 'm> Cx<'r, 'm> {
         for path in self.paths_through(file, import, &path, run.imports_of(file)) {
             for root in &roots {
                 // `import Outer.Club` in `package league.home`: an object of that package.
-                if !root.is_empty() && self.is_declared_in(&root[..root.len() - 1], first_part(&path, '.'), classes)? {
-                    return Ok(false);
+                if !root.is_empty() && self.is_declared_in(&root[..root.len() - 1], first_part(&path, '.'), classes) {
+                    return false;
                 }
                 for (dot, _) in path.match_indices('.') {
                     let package = [root, &path[..dot]].concat();
                     // `import league.home.Outer.Club`: a package of the project on the path declares `Outer`. An object that no
                     // class stands for leaves its package only, and a relative path its own part of one.
-                    if self.is_declared_in(&package, first_part(&path[dot + 1..], '.'), classes)? || relative && own_in(&package) {
-                        return Ok(false);
+                    if self.is_declared_in(&package, first_part(&path[dot + 1..], '.'), classes) || relative && own_in(&package) {
+                        return false;
                     }
                 }
                 // A path of one name has an empty package part.
                 if relative && !path.contains('.') && own_in(root) {
-                    return Ok(false);
+                    return false;
                 }
             }
         }
-        Ok(true)
+        true
     }
 
     /// Whether a file of the package declares the class.
-    fn is_declared_in(self, package: &str, name: &str, classes: ClassIndex) -> Res<bool> {
+    fn is_declared_in(self, package: &str, name: &str, classes: ClassIndex) -> bool {
         let texts = &self.run.texts;
         let files = texts.find(name).map_or(&[][..], |name| classes.files.of(name));
         if files.iter().any(|file| self.is_in_package(*file, package)) {
-            return Ok(true);
+            return true;
         }
         if files.len() < MANY_FILES {
-            return Ok(false);
+            return false;
         }
-        let declared = self.tables.name_scope.declared_paths(self)?;
-        Ok(texts.find(&[package, ".", name].concat()).is_some_and(|path| declared.contains(path)))
+        let declared = self.tables.name_scope.declared_paths(self);
+        texts.find(&[package, ".", name].concat()).is_some_and(|path| declared.contains(path))
     }
 
     /// Whether the name is one of the library's classes that the language has in scope without an import, and nothing in the
     /// file reaches a class of the project: no import spells the name, no wildcard is one of a class, which brings those in it,
     /// the project declares nested classes of the name only, and the file inherits from none of their owners.
     // port: src/core/symbol-linker.ts#defaultImportedLibraryClass@9104e542528e
-    fn is_default_library_class(self, file: FileId, name: Text, classes: ClassIndex) -> Res<bool> {
+    fn is_default_library_class(self, file: FileId, name: Text, classes: ClassIndex) -> bool {
         let (run, model) = (self.run, self.run.model());
         let defaults = run.facts_for(run.language_of(file)).and_then(|facts| facts.default_imported_classes);
         if !run.texts.in_model(name).is_some_and(|name| defaults.is_some_and(|defaults| defaults.has(model, name))) {
-            return Ok(false);
+            return false;
         }
         let reaches = |import: &ImportInfo| {
             let source = run.text(import.source);
@@ -238,53 +231,45 @@ impl<'r, 'm> Cx<'r, 'm> {
         };
         let declaring = classes.files.of(name);
         if run.imports_of(file).iter().any(reaches) || declaring.is_empty() || declaring.len() >= MANY_FILES {
-            return Ok(false);
+            return false;
         }
-        for holder in declaring {
-            if self.top_level_class(*holder, name)? {
-                return Ok(false);
-            }
-        }
-        Ok(!declaring.iter().any(|holder| self.inherits_from_owner(file, *holder, name, classes)))
+        !declaring.iter().any(|holder| self.top_level_class(*holder, name) || self.inherits_from_owner(file, *holder, name, classes))
     }
 
     /// Where a class goes by its namespace, whether an import of the file spells a class of the name in a namespace that none of
     /// its declarations states (`use Stadium\HttpClient;` beside `League\Api\HttpClient`). One that states no namespace leaves
     /// it open.
     // port: src/core/symbol-linker.ts#importedFromOtherNamespace@a749d5913f70
-    fn is_imported_from_other_namespace(self, file: FileId, name: Text, written: Text, separator: &str, files: &[FileId]) -> Res<bool> {
+    fn is_imported_from_other_namespace(self, file: FileId, name: Text, written: Text, separator: &str, files: &[FileId]) -> bool {
         let run = self.run;
         let mut declaring = files.iter().filter(|holder| run.language_of(**holder) == run.language_of(file)).peekable();
-        let Some(import) = self.type_import_of(file, name, written)?.filter(|_| declaring.peek().is_some()) else { return Ok(false) };
+        let Some(import) = self.type_import_of(file, name, written).filter(|_| declaring.peek().is_some()) else { return false };
         if declaring.clone().count() >= MANY_FILES {
-            return Ok(false);
+            return false;
         }
         let bare = |path: &str| path.strip_prefix(separator).unwrap_or(path).to_lowercase();
         let path = bare(run.text(import.source));
-        Ok(declaring.all(|holder| {
+        declaring.all(|holder| {
             let of_file = || run.analysis(*holder).declared_namespace.map(Text::from);
             self.classes_named(*holder, name).all(|class| {
                 let namespace = run.texts.get(run.class_namespace(class).or_else(of_file).unwrap_or(Text::EMPTY));
                 !namespace.is_empty() && bare(&[namespace, separator, run.texts.get(name)].concat()) != path && bare(namespace) != path
             })
-        }))
+        })
     }
 
     /// Whether every declaration of the name is a class at the top of its file, which `hidden` says the file cannot see. A
     /// nested class, which goes by its owner, an import that binds the name, and a name that the file writes behind a qualifier
     /// too leave it open.
     // port: src/core/symbol-linker.ts#declaredOnlyOutOfSight@c69ef87f3113
-    fn is_out_of_sight(self, file: FileId, name: Text, files: &[FileId], hidden: impl Fn(FileId) -> Res<bool>) -> Res<bool> {
-        if files.len() >= MANY_FILES || self.import_binds_type(file, name)? {
-            return Ok(false);
+    fn is_out_of_sight(self, file: FileId, name: Text, files: &[FileId], hidden: impl Fn(FileId) -> bool) -> bool {
+        if files.len() >= MANY_FILES || self.import_binds_type(file, name) {
+            return false;
         }
         let declaring = of_type_space(self.run, file, files);
-        for holder in &declaring {
-            if !self.top_level_class(*holder, name)? || !hidden(*holder)? {
-                return Ok(false);
-            }
-        }
-        Ok(!declaring.is_empty() && !self.tables.name_scope.written_by_path(self, file)?.contains(name))
+        !declaring.is_empty()
+            && declaring.iter().all(|holder| self.top_level_class(*holder, name) && hidden(*holder))
+            && !self.tables.name_scope.written_by_path(self, file).contains(name)
     }
 
     /// Whether the file gives a type its own name by its whole path (`using Club = Stadium.Club;`) and no declaration of the
@@ -315,27 +300,27 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// class at the top of a namespace that neither holds the file's own nor is opened by the file or its sub-project
     /// (`using System.Net.Http;` beside `League.Api.HttpClient`). One in no namespace leaves it open.
     // port: src/core/symbol-linker.ts#outOfNamespaceScope@be058c0dce75
-    fn is_out_of_namespaces(self, file: FileId, name: Text, files: &[FileId]) -> Res<bool> {
+    fn is_out_of_namespaces(self, file: FileId, name: Text, files: &[FileId]) -> bool {
         if self.is_alias_of_library_type(file, name, files) {
-            return Ok(true);
+            return true;
         }
         let run = self.run;
         self.is_out_of_sight(file, name, files, |holder| {
-            let visible = self.tables.name_scope.namespaces(self, file)?;
+            let visible = self.tables.name_scope.namespaces(self, file);
             let sees = |path: &str| run.texts.find(path).is_some_and(|path| visible.contains(path));
-            Ok(self.classes_named(holder, name).all(|class| {
+            self.classes_named(holder, name).all(|class| {
                 let namespace = package_at(run, run.analysis(holder), Some(class.line));
                 !namespace.is_empty() && !sees(namespace) && !sees(&[namespace, ".", run.texts.get(name)].concat())
-            }))
+            })
         })
     }
 
     /// Where an import names a declared package, whether every declaration of the name is a class at the top of a package that
     /// the file neither shares nor imports (`import java.net.http.*;` beside an `HttpClient` of another package).
     // port: src/core/symbol-linker.ts#noPackageInSight@b3a7f1c98fb4
-    fn has_no_package_in_sight(self, file: FileId, name: Text, files: &[FileId]) -> Res<bool> {
+    fn has_no_package_in_sight(self, file: FileId, name: Text, files: &[FileId]) -> bool {
         let judged = !self.package_of(file).is_empty() && nested_needs_owner(self.run, self.run.language_of(file));
-        Ok(judged && self.is_out_of_sight(file, name, files, |holder| Ok(!self.package_visible(file, holder, name, None)?))?)
+        judged && self.is_out_of_sight(file, name, files, |holder| !self.package_visible(file, holder, name, None))
     }
 }
 
@@ -414,13 +399,13 @@ mod tests {
         ];
         with_files("", &[("a.scala", &imports(&rows))], |cx| {
             let file = cx.file_of("a.scala");
-            let of = |name: &str, written: &str| cx.type_import_of(file, cx.name(name), cx.name(written)).unwrap().map(|import| cx.run.text(import.source));
+            let of = |name: &str, written: &str| cx.type_import_of(file, cx.name(name), cx.name(written)).map(|import| cx.run.text(import.source));
             assert_eq!([of("Club", "Side"), of("Club", "Club"), of("Side", "Side"), of("Cup", "Cup")], [Some("two"), Some("three"), None, None]);
-            let binds = ["Club", "Side", "Cup"].map(|name| cx.import_binds_type(file, cx.name(name)).unwrap());
+            let binds = ["Club", "Side", "Cup"].map(|name| cx.import_binds_type(file, cx.name(name)));
             assert_eq!(binds, [true, true, false]);
         });
         with_files("", &[("a.scala", &imports(&[import("one", &["Side"], r#""aliases":{"Side":"Club"}"#)]))], |cx| {
-            assert_eq!(cx.import_binds_type(cx.file_of("a.scala"), cx.name("Club")), Ok(true), "as what another name stands for");
+            assert!(cx.import_binds_type(cx.file_of("a.scala"), cx.name("Club")), "as what another name stands for");
         });
     }
 
@@ -568,14 +553,14 @@ mod tests {
         let files: Vec<(&str, &str)> = many.iter().map(|(path, holds)| (path.as_str(), holds.as_str())).collect();
         with_files(OF_PACKAGE, &files, |cx| {
             let all = ClassIndex::of(cx);
-            let declared = |package: &str, name: &str| cx.is_declared_in(package, name, all).unwrap();
+            let declared = |package: &str, name: &str| cx.is_declared_in(package, name, all);
             assert!(declared("league.p0", "Club") && declared("league.p8", "Club"));
             assert!(!declared("league", "Club") && !declared("league.p0", "Kit"));
             // The list of the files that declare a name may lack one.
             let mut some = crate::tables::ClassFiles::default();
             some.0.set(cx.name("Club"), cx.tables.class_files.of(cx.name("Club"))[..8].to_vec());
             let short = ClassIndex { files: &some, at: all.at };
-            assert_eq!(cx.is_declared_in("league.p8", "Club", short), Ok(true));
+            assert!(cx.is_declared_in("league.p8", "Club", short));
         });
     }
 

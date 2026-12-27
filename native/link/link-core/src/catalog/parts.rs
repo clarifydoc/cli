@@ -21,7 +21,7 @@ impl Cx<'_, '_> {
     /// The declaration of the type that the file writes. A part is none.
     // port: src/core/symbol-linker.ts#declarationIn@4344ef7dd198
     pub(crate) fn declaration_in(self, file: FileId, name: Text) -> Res<Option<Declaration>> {
-        let class = self.class_parts_named(file)?.of(name).find(|class| !is_type_part(self.run, class.of(self.run.model())));
+        let class = self.class_parts_named(file).of(name).find(|class| !is_type_part(self.run, class.of(self.run.model())));
         Ok(class.map(|class| Declaration { file, class }))
     }
 

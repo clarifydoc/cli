@@ -59,7 +59,7 @@ impl Cx<'_, '_> {
         let declared = self.class_info(class);
         if let Some(declared) = declared.filter(|declared| self.run.class_name(declared) == parent) {
             // `class Outcome<T> : Outcome` extends the one of its name with another number of type parameters, never itself.
-            let twin = self.arity_twin(class.file, Some(declared.line), Some(written), class.file, parent)?;
+            let twin = self.arity_twin(class.file, Some(declared.line), Some(written), class.file, parent);
             if twin.is_some() {
                 return Ok(twin);
             }

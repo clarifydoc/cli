@@ -207,7 +207,7 @@ fn own_keys_of(cx: Cx, ecosystem: PackageEcosystem) -> Res<Rc<NameSet>> {
 
 impl NameScope {
     /// The directory of the sub-project of a file with `/` between its parts, empty for the root (`projectRoot`).
-    pub fn project_root<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> Res<&'r str> {
+    pub fn project_root<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> &'r str {
         let roots = cx.caches.packages.scope.roots.get_or_init(|| {
             let mut roots: NumberMap<Text, Box<str>> = NumberMap::default();
             for project in cx.run.facts().sub_projects {
@@ -215,13 +215,13 @@ impl NameScope {
             }
             roots
         });
-        Ok(roots.get(&cx.run.analysis(file).project_id.into()).map_or("", |root| root))
+        roots.get(&cx.run.analysis(file).project_id.into()).map_or("", |root| root)
     }
 
     /// The namespaces whose types the file names bare: its own and those around it, and what it or its sub-project imports.
     // port: src/core/symbol-linker.ts#namespacesInScope@482a03ae0fe3
-    pub fn namespaces<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> Res<&'r NameSet> {
-        cx.caches.packages.scope.namespaces.of_or_try(file, || {
+    pub fn namespaces<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> &'r NameSet {
+        cx.caches.packages.scope.namespaces.of(file, || {
             let (run, analysis) = (cx.run, cx.run.analysis(file));
             let mut visible: Vec<Text> = Vec::new();
             for own in own_packages(cx, file) {
@@ -235,18 +235,18 @@ impl NameScope {
                 // `League.Model`.
                 visible.extend(enclosing.iter().map(|around| run.texts.keep(&[run.texts.get(*around), ".", source].concat())));
             }
-            visible.extend(cx.project_imports_of(file)?);
+            visible.extend(cx.project_imports_of(file));
             visible.extend(cx.imports_of_unbuilt_files(analysis.language));
-            Ok(visible.into_iter().collect())
+            visible.into_iter().collect()
         })
     }
 
     /// The names that the file writes through a path, in a declared type or in a call: `example`, `league` and `Club` of
     /// `com.example.league.Club`.
     // port: src/core/symbol-linker.ts#namesWrittenByPath@1c0fd9678bef
-    pub fn written_by_path<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> Res<&'r NameSet> {
+    pub fn written_by_path<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> &'r NameSet {
         let (run, model) = (cx.run, cx.run.model());
-        Ok(cx.caches.packages.scope.written_by_path.of(file, || {
+        cx.caches.packages.scope.written_by_path.of(file, || {
             let analysis = run.analysis(file);
             let mut names = Vec::new();
             let mut add = |path: &str| names.extend(path.split('.').skip(1).map(|name| run.texts.keep(name)));
@@ -263,7 +263,7 @@ impl NameScope {
                 function.local_types.unwrap_or_default().of(model).iter().for_each(|local| add(bare(local.r#type)));
             }
             names.into_iter().collect()
-        }))
+        })
     }
 
     /// Whether an import path of the file names a package that a manifest declares, and that shares no word with the packages
@@ -288,13 +288,13 @@ impl NameScope {
     }
 
     /// Every class by the package of its file and its name (`com.example.league.Club`).
-    pub fn declared_paths<'r>(&self, cx: Cx<'r, '_>) -> Res<&'r NameSet> {
+    pub fn declared_paths<'r>(&self, cx: Cx<'r, '_>) -> &'r NameSet {
         let (run, model) = (cx.run, cx.run.model());
-        Ok(cx.caches.packages.scope.declared_paths.get_or_init(|| {
+        cx.caches.packages.scope.declared_paths.get_or_init(|| {
             let packages = run.files().iter().filter_map(|file| Some((file, run.text(said(file.package_name(model))?))));
             let classes = packages.flat_map(|(file, package)| file.classes.of(model).iter().map(move |class| (package, class)));
             classes.map(|(package, class)| run.texts.keep(&[package, ".", run.texts.get(run.class_name(class))].concat())).collect()
-        }))
+        })
     }
 }
 
@@ -473,7 +473,7 @@ mod tests {
         let files = [("a.ts", r#""projectId":"club""#), ("b.ts", r#""projectId":"none""#), ("c.ts", r#""projectId":"root""#)];
         let projects = r#"[{"id":"club","root":"away\\club"},{"id":"root","root":""}]"#;
         with_run(Given { sub_projects: projects, ..given("", &files) }, |cx| {
-            let of = |path: &str| cx.tables.name_scope.project_root(cx, cx.file_of(path)).unwrap();
+            let of = |path: &str| cx.tables.name_scope.project_root(cx, cx.file_of(path));
             assert_eq!([of("a.ts"), of("b.ts"), of("c.ts")], ["away/club", "", ""]);
         });
     }
@@ -489,7 +489,7 @@ mod tests {
         ];
         let build = |run: &Run, tables: &mut Tables| tables.implicit_imports.set(run.texts.keep("app"), [run.texts.keep("System")].into());
         with_tables(given("", &borrowed(&files)), build, |cx| {
-            let of = |path: &str| texts(cx, cx.tables.name_scope.namespaces(cx, cx.file_of(path)).unwrap());
+            let of = |path: &str| texts(cx, cx.tables.name_scope.namespaces(cx, cx.file_of(path)));
             let expected = ["Cup", "Cup.Model", "League", "League.Home", "League.Home.Model", "League.Model", "Model", "Shared", "System"];
             assert_eq!(of("a.ts"), expected);
             assert_eq!(of("b.ts"), ["Model", "Shared"]);
@@ -507,7 +507,7 @@ mod tests {
             &list("functions", &[function("main", [10, 12], &list("calls", &[call("top.Level", 11, "")]))]),
         ]);
         with_run(given("", &[("a.ts", &holds), ("b.ts", "")]), |cx| {
-            let of = |path: &str| texts(cx, cx.tables.name_scope.written_by_path(cx, cx.file_of(path)).unwrap());
+            let of = |path: &str| texts(cx, cx.tables.name_scope.written_by_path(cx, cx.file_of(path)));
             assert_eq!(of("a.ts"), ["Club", "Final", "Level", "Shop", "Side", "Two", "example", "open"]);
             assert_eq!(of("b.ts"), [""; 0]);
         });
@@ -550,7 +550,7 @@ mod tests {
         let clubs = list("classes", &[class("Club", [1, 2], &[], ""), class("Kit", [3, 4], &[], "")]);
         let files = [("a.ts", fields(&[r#""packageName":"com.league""#, &clubs])), ("b.ts", clubs.clone()), ("c.ts", fields(&[r#""packageName":"""#, &clubs]))];
         with_run(given("", &borrowed(&files)), |cx| {
-            assert_eq!(texts(cx, cx.tables.name_scope.declared_paths(cx).unwrap()), ["com.league.Club", "com.league.Kit"]);
+            assert_eq!(texts(cx, cx.tables.name_scope.declared_paths(cx)), ["com.league.Club", "com.league.Kit"]);
         });
     }
 }

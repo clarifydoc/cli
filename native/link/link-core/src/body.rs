@@ -276,7 +276,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         if found.def.is_some() && !is_qualified && found.file == file {
-            never!(self.only_nested_in(file, name)?, 14329);
+            never!(self.only_nested_in(file, name), 14329);
         }
         Ok(found)
     }

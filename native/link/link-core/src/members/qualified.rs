@@ -47,7 +47,7 @@ impl<'m> Cx<'_, 'm> {
                     return Ok(None);
                 }
                 for file in hits {
-                    if self.top_level_class(file, name)? {
+                    if self.top_level_class(file, name) {
                         return Ok(Some(Told::Is(file)));
                     }
                 }
@@ -116,17 +116,13 @@ impl<'m> Cx<'_, 'm> {
         let Told::Is(folder) = self.tables.import_directory.exact(self, run.text(import.source), consumer)? else { return Ok(None) };
         let folder = if folder == Text::EMPTY { Some(folder) } else { run.texts.find(&[run.texts.get(folder), "/"].concat()) };
         let files = match folder {
-            Some(folder) => self.files_by_directory()?.get(folder).map_or(&[][..], Vec::as_slice),
+            Some(folder) => self.files_by_directory().get(folder).map_or(&[][..], Vec::as_slice),
             None => &[],
         };
         let files: Vec<FileId> = files.iter().copied().filter(|file| *file != consumer && class_at.has(*file, name)).collect();
-        let mut production = Vec::new();
-        for file in &files {
-            // The patterns are those of the language of `consumer`.
-            if !link_shared::is_test_file(run.path(*file), run.language_of(consumer), run) {
-                production.push(*file);
-            }
-        }
+        // The patterns are those of the language of `consumer`.
+        let is_production = |file: &FileId| !link_shared::is_test_file(run.path(*file), run.language_of(consumer), run);
+        let production: Vec<FileId> = files.iter().copied().filter(is_production).collect();
         let found = if production.is_empty() { files } else { production };
         Ok((!found.is_empty()).then_some(found))
     }
@@ -141,16 +137,16 @@ impl<'m> Cx<'_, 'm> {
         name: &str,
         language: Language,
         has_class: impl Fn(&str) -> bool,
-    ) -> Res<bool> {
-        let Some(path) = self.written_type_path(Some(written), name, language)? else { return Ok(false) };
-        let Some((qualifier, _)) = path.rsplit_once("::") else { return Ok(false) };
+    ) -> bool {
+        let Some(path) = self.written_type_path(Some(written), name, language) else { return false };
+        let Some((qualifier, _)) = path.rsplit_once("::") else { return false };
         let lower = |name: &str| name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
         if has_class(&path) || !qualifier.split("::").all(lower) {
-            return Ok(false);
+            return false;
         }
-        let Some(class) = class.filter(|class| class.file_local(self.run.model()).is_some()) else { return Ok(false) };
+        let Some(class) = class.filter(|class| class.file_local(self.run.model()).is_some()) else { return false };
         let space = self.run.class_namespace(class).map(|space| self.run.texts.get(space));
-        Ok(!space.is_some_and(|space| ends_at(space, qualifier, "::")))
+        !space.is_some_and(|space| ends_at(space, qualifier, "::"))
     }
 }
 
@@ -258,9 +254,8 @@ mod tests {
         ];
         with_run(Given { language: "cpp", files: &[("a.cc", &list("classes", &classes))], ..Given::default() }, |cx| {
             let classes = cx.run.files()[0].classes.of(cx.run.model());
-            let asked = |class: usize, written, name| {
-                cx.declared_in_other_namespace(classes.get(class), written, name, Language::Cpp, |name| name == "other::Known").unwrap()
-            };
+            let asked =
+                |class: usize, written, name| cx.declared_in_other_namespace(classes.get(class), written, name, Language::Cpp, |name| name == "other::Known");
             assert!(asked(0, "other::Valve*", "Valve") && asked(1, "other::Pump", "Pump"));
             assert!(!asked(1, "parts::Pump", "Pump") && !asked(1, "car::parts::Pump", "Pump") && asked(1, "s::Pump", "Pump"));
             // Another file may hold it, a class of the path is known, the path is one of classes, and no path is written.

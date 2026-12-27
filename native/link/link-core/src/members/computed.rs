@@ -160,7 +160,7 @@ fn returning_functions(making: &Making) -> Res<Returning> {
     for file in making.files() {
         for function in file.functions.of(run.model()) {
             let written = function.return_type.map(|written| run.text(written));
-            let Some(name) = making.cx.receiver_type_name(written, file.language, false)?.and_then(Text::said) else { continue };
+            let Some(name) = making.cx.receiver_type_name(written, file.language, false).and_then(Text::said) else { continue };
             returning.push(function.name.into(), TypeRef { name, file: file.file_path });
         }
     }

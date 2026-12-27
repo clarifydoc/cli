@@ -104,8 +104,8 @@ impl LineTwins {
     /// The symbol by which a call of the function is known: its name in the file, and with its place where it is a twin.
     /// `None` is the code outside functions.
     // port: src/core/line-twins.ts#LineTwins.idOf@75af2d468dff
-    pub fn id_of(&self, _cx: Cx, symbol: Text, function: Option<Id<FunctionInfo>>) -> Res<Text> {
-        Ok(self.id(function).unwrap_or(symbol))
+    pub fn id_of(&self, symbol: Text, function: Option<Id<FunctionInfo>>) -> Text {
+        self.id(function).unwrap_or(symbol)
     }
 
     fn id(&self, function: Option<Id<FunctionInfo>>) -> Option<Text> {
@@ -113,24 +113,28 @@ impl LineTwins {
     }
 
     // port: src/core/line-twins.ts#LineTwins.isTwin@4a3e6f5f741b
-    pub fn is_twin(&self, function: Option<Id<FunctionInfo>>) -> Res<bool> {
-        Ok(self.id(function).is_some())
+    pub fn is_twin(&self, function: Option<Id<FunctionInfo>>) -> bool {
+        self.id(function).is_some()
     }
 
     /// The ids of the functions that a call on the line of the symbol can stand in: the twin that holds the column, and
     /// without a column, or outside of all, each twin that makes such a call there. The symbol where there is none.
     // port: src/core/line-twins.ts#LineTwins.idsAt@37624bc0409e
-    pub fn ids_at(&self, cx: Cx, file: FileId, symbol: Text, line: u32, column: Option<u32>, call: Text) -> Res<Vec<Text>> {
+    pub fn ids_at(&self, cx: Cx, file: FileId, symbol: Text, line: u32, column: Option<u32>, call: Text) -> Vec<Text> {
         let model = cx.run.model();
-        let Some(twins) = self.groups.get(&(file, symbol)) else { return Ok(vec![symbol]) };
+        let Some(twins) = self.groups.get(&(file, symbol)) else { return vec![symbol] };
         let id = |twin: &Twin| self.id(Some(twin.function)).unwrap_or(symbol);
         if let Some(holder) = column.and_then(|column| holding(twins, (line, column))) {
-            return Ok(vec![id(holder)]);
+            return vec![id(holder)];
         }
         let calls = |twin: &&Twin| twin.function.of(model).calls.of(model).iter().any(|made| made.line == line && made.name == call);
         let around = twins.iter().filter(|twin| twin.start.0 <= line && line <= twin.end.0);
         let callers: Vec<Text> = around.filter(calls).map(id).collect();
-        Ok(if callers.is_empty() { vec![symbol] } else { callers })
+        if callers.is_empty() {
+            vec![symbol]
+        } else {
+            callers
+        }
     }
 }
 
@@ -160,8 +164,8 @@ mod tests {
         let file = &cx.run.files()[0];
         let all = file.functions.ids().chain(file.classes.of(model).iter().flat_map(|class| class.methods.ids()));
         let id = |function| {
-            let id = twins.id_of(cx, function_name(cx, function), Some(function)).unwrap();
-            twins.is_twin(Some(function)).unwrap().then(|| cx.run.texts.get(id))
+            let id = twins.id_of(function_name(cx, function), Some(function));
+            twins.is_twin(Some(function)).then(|| cx.run.texts.get(id))
         };
         all.map(id).collect()
     }
@@ -221,7 +225,7 @@ mod tests {
             let twins = super::line_twins(cx).unwrap();
             let at = |symbol, line, column, call| {
                 let [symbol, call] = [symbol, call].map(|name| cx.run.texts.keep(name));
-                let ids = twins.ids_at(cx, cx.file_of("club.js"), symbol, line, column, call).unwrap();
+                let ids = twins.ids_at(cx, cx.file_of("club.js"), symbol, line, column, call);
                 ids.into_iter().map(|id| cx.run.texts.get(id)).collect::<Vec<_>>()
             };
             // The end is behind the last place of a function, and the start is its first one.

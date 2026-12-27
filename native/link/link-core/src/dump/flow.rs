@@ -44,7 +44,7 @@ fn memo(cx: Cx, name: &str) -> Option<String> {
     let seen = |line: &mut Writer, found: &FileSet| list(line, found.rows(), |line, (file, ())| line.text(run.path(*file)));
     Some(match name {
         "classParts" => each(&|line, file| {
-            let parts = cx.class_parts_named(file)?;
+            let parts = cx.class_parts_named(file);
             let names: Vec<Text> = run.analysis(file).classes.of(run.model()).iter().map(|class| run.class_name(class)).collect();
             let first = names.iter().enumerate().filter(|(n, name)| !names[..*n].contains(name));
             let rows = first.map(|(_, name)| (run.texts.get(*name), parts.of(*name)));
@@ -72,7 +72,7 @@ fn memo(cx: Cx, name: &str) -> Option<String> {
             Ok(())
         }),
         "packageTestMemo" => each(&|line, file| {
-            line.boolean(cx.package_test(file)?);
+            line.boolean(cx.package_test(file));
             Ok(())
         }),
         _ => return None,

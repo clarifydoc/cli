@@ -9,7 +9,7 @@ fn the_number_of_type_arguments_tells_a_twin_and_the_name_alone_says_nothing() {
     let files = [("cup.x", cup.as_str()), ("draw.x", "")];
     let twin = |stated: &str, written: Option<&str>| {
         with(stated, &files, |cx| {
-            let found = cx.arity_twin(cx.file_of("draw.x"), Some(1), written, cx.file_of("cup.x"), cx.name("Outcome")).unwrap();
+            let found = cx.arity_twin(cx.file_of("draw.x"), Some(1), written, cx.file_of("cup.x"), cx.name("Outcome"));
             found.map(|class| shown(cx.run, class))
         })
     };

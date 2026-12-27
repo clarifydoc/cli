@@ -193,7 +193,7 @@ impl<'m> Cx<'_, 'm> {
         if writes(name, file) {
             return Ok(true);
         }
-        let Some(from) = self.import_binding(file, name, |import| !import.is_type)? else { return Ok(false) };
+        let Some(from) = self.import_binding(file, name, |import| !import.is_type) else { return Ok(false) };
         let Some(target) = self.resolve_import_source(file, self.run.text(from.source), None)? else { return Ok(false) };
         Ok(writes(self.own_value(from.aliases(self.run.model()), name).unwrap_or(name), target))
     }
@@ -249,11 +249,11 @@ pub(super) fn merged(held: InvokeVerdict, said: InvokeVerdict) -> InvokeVerdict 
 // port: src/core/value-flow.ts#callSiteKey@7ddf085231a9
 pub(crate) fn invoke_sites(cx: Cx) -> Res<InvokeSites> {
     let twins = cx.tables.line_twins.as_ref().expect("made where a file states how values flow");
-    sites_by(cx, |symbol, function| twins.id_of(cx, symbol, function))
+    sites_by(cx, |symbol, function| twins.id_of(symbol, function))
 }
 
 /// The same, where `id_of` gives the symbol by which the calls of a scope are known.
-pub(super) fn sites_by(cx: Cx, id_of: impl Fn(Text, Option<Id<FunctionInfo>>) -> Res<Text>) -> Res<InvokeSites> {
+pub(super) fn sites_by(cx: Cx, id_of: impl Fn(Text, Option<Id<FunctionInfo>>) -> Text) -> Res<InvokeSites> {
     let (run, model) = (cx.run, cx.run.model());
     let scopes: Vec<(FileId, Vec<Scope>)> = run.files().iter().map(|file| Ok((file.file_path, cx.value_scopes(file)?))).collect::<Res<_>>()?;
     let (writers, pairs) = who_writes(cx, &scopes);
@@ -270,7 +270,7 @@ pub(super) fn sites_by(cx: Cx, id_of: impl Fn(Text, Option<Id<FunctionInfo>>) ->
         for scope in scopes {
             for invoke in scope.invokes.iter().filter(|invoke| invoke.rule != Rule::OfPackage) {
                 let Some(said) = verdict(cx, *file, scope, invoke, [&imported, &module_writes], (&writers, &pairs))? else { continue };
-                let site = CallSite { file: *file, symbol: id_of(scope.symbol, scope.function)?, line: invoke.line, call: invoke.call };
+                let site = CallSite { file: *file, symbol: id_of(scope.symbol, scope.function), line: invoke.line, call: invoke.call };
                 let said = match found.sites.get(site) {
                     Some(held) => merged(held.clone(), said),
                     None => said,

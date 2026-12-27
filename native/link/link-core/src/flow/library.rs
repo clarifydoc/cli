@@ -107,7 +107,7 @@ impl Cx<'_, '_> {
         if declared {
             return Ok(Some(LibraryNameReason::Declared));
         }
-        if !bare || self.import_binds_type(file, written)? {
+        if !bare || self.import_binds_type(file, written) {
             return Ok(Some(LibraryNameReason::Imported));
         }
         Ok((!self.may_be_enclosing(file, written)).then_some(LibraryNameReason::Unseen))

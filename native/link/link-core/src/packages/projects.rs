@@ -71,7 +71,7 @@ impl<'r> Cx<'r, '_> {
     /// declares for all of them (`global using` of C#), then those of the build.
     // port: src/core/symbol-linker.ts#projectImportsOf@cfc867badd9a
     // port: src/core/symbol-linker.ts#projectImportsIn@bbe3c92ce050
-    pub(crate) fn project_imports_of(self, file: FileId) -> Res<&'r [Text]> {
+    pub(crate) fn project_imports_of(self, file: FileId) -> &'r [Text] {
         let by_project = self.caches.packages.wide.by_project.get_or_init(|| {
             let mut imports = project_wide_imports_in(self.run);
             for (project, implicit) in self.tables.implicit_imports.rows() {
@@ -79,7 +79,7 @@ impl<'r> Cx<'r, '_> {
             }
             imports
         });
-        Ok(by_project.get(&self.run.analysis(file).project_id.into()).map_or(&[], Vec::as_slice))
+        by_project.get(&self.run.analysis(file).project_id.into()).map_or(&[], Vec::as_slice)
     }
 
     /// The imports for a whole sub-project in the files that no build of the language holds: the sub-project states no package
@@ -210,7 +210,7 @@ mod tests {
         };
         let given = Given { language: "csharp", stated: r#""packageEcosystems":["nuget"]"#, files: &files, sub_projects: projects, ..Given::default() };
         with_tables(given, build, |cx| {
-            let of = |path: &str| texts(cx, cx.project_imports_of(cx.file_of(path)).unwrap());
+            let of = |path: &str| texts(cx, cx.project_imports_of(cx.file_of(path)));
             assert_eq!(of("league/a.cs"), ["League.Kit", "League.Cup", "System"], "those of the files stand before those of the build");
             assert_eq!([of("cup/a.cs"), of("shared/a.cs")], [vec!["System", "System.Linq"], vec!["Shared", "Leagues"]]);
             assert_eq!(texts(cx, cx.imports_of_unbuilt_files(Language::Csharp)), ["Shared", "Leagues"], "no package of the language lies around them");

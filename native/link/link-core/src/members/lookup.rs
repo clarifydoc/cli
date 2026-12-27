@@ -109,7 +109,7 @@ impl<'r, 'm> Making<'r, 'm> {
     }
 
     /// Those that declare the type, not the ones that only add to it, where there are any.
-    pub(super) fn declared_first(&self, name: Text, files: &[FileId]) -> Res<Vec<FileId>> {
+    pub(super) fn declared_first(&self, name: Text, files: &[FileId]) -> Vec<FileId> {
         self.cx.declaration_candidates(self.classes().at, name, files, Keep::All)
     }
 
@@ -195,8 +195,8 @@ impl<'r, 'm> Making<'r, 'm> {
         let imports = run.imports_of(consumer);
         for import in imports {
             // An import that renames the type (`import { Engine as Motor }`, `import Lathe from`) names its module too.
-            let names = import.is_default || cx.import_names_type(import, name)?;
-            if !names || cx.star_yields(consumer, import, name, self.classes(), ProjectWide::Read)? {
+            let names = import.is_default || cx.import_names_type(import, name);
+            if !names || cx.star_yields(consumer, import, name, self.classes(), ProjectWide::Read) {
                 continue;
             }
             let Some(file) = self.target(import, consumer)?.filter(|file| self.declared(*file, name).is_some()) else { continue };
@@ -255,7 +255,7 @@ impl<'r, 'm> Making<'r, 'm> {
         if !self.looks_in_nested_packages(from.file) {
             return Ok(None);
         }
-        let all = self.declared_first(name, &self.files_named(name, from.file))?;
+        let all = self.declared_first(name, &self.files_named(name, from.file));
         let package_of = |file: FileId| package_at(run, run.analysis(file), self.class(file, name).map(|class| class.line));
         let one_package = |files: &[FileId]| files.windows(2).all(|pair| package_of(pair[0]) == package_of(pair[1]));
         if one_package(&all) {
@@ -269,7 +269,7 @@ impl<'r, 'm> Making<'r, 'm> {
             references.is_none_or(|references| other == project || references.contains(other))
         };
         let files: Vec<FileId> = all.into_iter().filter(reached).collect();
-        let hits = cx.nested_package_level(from.file, &files, package_of, ProjectWide::Read, package_at(run, source, from.line))?;
+        let hits = cx.nested_package_level(from.file, &files, package_of, ProjectWide::Read, package_at(run, source, from.line));
         if hits.is_empty() || !one_package(&hits) {
             return Ok(None);
         }
@@ -333,7 +333,7 @@ impl<'r, 'm> Making<'r, 'm> {
                 seen.push(file);
             }
         }
-        self.closest(name, &self.declared_first(name, &of_type_space(self.run(), consumer, &seen))?, consumer)
+        self.closest(name, &self.declared_first(name, &of_type_space(self.run(), consumer, &seen)), consumer)
     }
 
     /// The file with the type of a member that `importer` declares (the file of a base or of another part) and a class of
@@ -406,7 +406,7 @@ impl<'r, 'm> Making<'r, 'm> {
             !own.is_empty() && ends_at(own, space, "::")
         };
         let files: Vec<FileId> = self.classes().files.of(name).iter().copied().filter(is_there).collect();
-        let mut found = self.declared_first(name, &of_type_space(run, file, &files))?;
+        let mut found = self.declared_first(name, &of_type_space(run, file, &files));
         if found.len() != 1 {
             let seen = self.closure_of(file)?;
             found.retain(|other| seen.contains(*other));
@@ -457,7 +457,7 @@ struct OwnedFrom<'a, 'r, 'm> {
 impl OwnedFrom<'_, '_, '_> {
     fn class_at(&self, path: &str, as_written: Option<&str>) -> Res<Option<TypeRef>> {
         let cx = self.making.cx;
-        let head = cx.owner_head(self.importer, path, &owner_qualifier(as_written, path)?)?;
+        let head = cx.owner_head(self.importer, path, &owner_qualifier(as_written, path))?;
         cx.owner_path(&head.written, self, namespaced_owner_path(cx.run, cx.run.language_of(self.importer)), head.path.as_ref())
     }
 }
@@ -467,8 +467,8 @@ impl OwnerPathEnv for OwnedFrom<'_, '_, '_> {
         self.making.member_type_file(name, self.heir, self.importer, None, None)
     }
 
-    fn files_named(&self, name: Text) -> Res<Vec<FileId>> {
-        Ok(self.making.files_named(name, self.heir))
+    fn files_named(&self, name: Text) -> Vec<FileId> {
+        self.making.files_named(name, self.heir)
     }
 
     fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {

@@ -257,7 +257,7 @@ impl<'r, 'm> Header<'r, 'm> {
             return Ok(Told::Unsaid);
         }
         let line = self.class.map_or(0, |class| class.of(model).line);
-        let named = self.cx.files_by_type_path(self.from.file_path, run.text(separator), path, &files, line)?;
+        let named = self.cx.files_by_type_path(self.from.file_path, run.text(separator), path, &files, line);
         if named.is_empty() {
             return Ok(Told::Nothing);
         }

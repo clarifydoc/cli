@@ -129,7 +129,7 @@ fn where_an_import_names_a_folder_a_file_sees_the_packages_that_its_own_imports(
             assert_eq!(of("club/b.go"), of("club/a.go"), "one for the package");
             assert_eq!(of("club/a_test.go"), ["kit/one.go", "kit/two.go", "web/three.go", "away/five.go"], "a test has its own beside that");
             assert_eq!(of("club/deep/four.go"), [""; 0]);
-            let named = |dir: &str, from: &str| paths(cx, cx.package_files_of(cx.name(dir), cx.file_of(from)).unwrap());
+            let named = |dir: &str, from: &str| paths(cx, cx.package_files_of(cx.name(dir), cx.file_of(from)));
             assert_eq!(named("kit", "club/a.go"), ["kit/one.go", "kit/two.go"]);
             assert_eq!(named("kit", "kit/two.go"), ["kit/one.go"], "a file does not name itself");
             assert_eq!(named("kit", "club/kit.js"), [""; 0], "the files of its own family");
@@ -184,7 +184,7 @@ fn the_build_says_which_of_several_sub_projects_is_meant() {
     with_tables(given("", &files), references, |cx| {
         let left = |project: &str, asked: &[&str]| {
             let asked: Vec<FileId> = asked.iter().map(|path| cx.file_of(path)).collect();
-            paths(cx, cx.declared_reference_files(cx.name(project), &asked).unwrap().iter().copied())
+            paths(cx, cx.declared_reference_files(cx.name(project), &asked).iter().copied())
         };
         assert_eq!(left("app", &["club.ts", "kit.ts", "away.ts"]), ["kit.ts", "away.ts"]);
         assert_eq!(left("app", &["club.ts", "cup.ts"]), ["club.ts", "cup.ts"], "none of them is referenced");
@@ -256,11 +256,11 @@ fn a_class_is_private_where_every_part_of_it_is() {
     ];
     with_run(given("", &[("a.ts", &list("classes", &classes)), ("b.ts", "")]), |cx| {
         let [file, other] = ["a.ts", "b.ts"].map(|path| cx.file_of(path));
-        let lines = |name: &str| cx.class_parts_named(file).unwrap().of(cx.name(name)).map(|class| class.of(cx.run.model()).line).collect::<Vec<_>>();
+        let lines = |name: &str| cx.class_parts_named(file).of(cx.name(name)).map(|class| class.of(cx.run.model()).line).collect::<Vec<_>>();
         assert_eq!([lines("Kit"), lines("Club"), lines("None")], [vec![1, 7], vec![3, 5], vec![]]);
-        let private = |name: &str| cx.private_class_in(file, cx.name(name)).unwrap();
+        let private = |name: &str| cx.private_class_in(file, cx.name(name));
         assert_eq!(["Kit", "Club", "Cup", "None", "Kit@L1"].map(private), [true, false, false, false, false]);
-        let elsewhere = |from| cx.private_class_elsewhere(file, from, cx.name("Kit")).unwrap();
+        let elsewhere = |from| cx.private_class_elsewhere(file, from, cx.name("Kit"));
         assert_eq!([elsewhere(file), elsewhere(other)], [false, true]);
     });
 }
@@ -279,7 +279,7 @@ fn a_name_is_bound_by_the_file_or_by_functions_that_agree() {
     ];
     with_run(given("", &[("a.ts", &list("imports", &rows))]), |cx| {
         let of = |name: &str, accepts: fn(&str) -> bool| {
-            let found = cx.import_binding(cx.file_of("a.ts"), cx.name(name), |import| accepts(cx.run.text(import.source))).unwrap();
+            let found = cx.import_binding(cx.file_of("a.ts"), cx.name(name), |import| accepts(cx.run.text(import.source)));
             found.map(|import| cx.run.text(import.source))
         };
         assert_eq!(["Club", "Kit", "Cup", "None"].map(|name| of(name, |_| true)), [Some("own"), Some("kit"), None, None]);
@@ -357,7 +357,7 @@ fn where_a_package_is_a_folder_its_own_rule_says_what_a_test_is() {
     let own = r#""testFilePatterns":[{"source":"_spec\\.ts$","flags":""}]"#;
     let folders = r#""importsNameDirectories":true,"directoryScope":true"#;
     let files = [("test/club.ts", ""), ("club_spec.ts", ""), ("club.ts", "")];
-    let tests = |stated: &str| with_run(given(stated, &files), |cx| files.map(|(path, _)| cx.package_test(cx.file_of(path)).unwrap()));
+    let tests = |stated: &str| with_run(given(stated, &files), |cx| files.map(|(path, _)| cx.package_test(cx.file_of(path))));
     assert_eq!(tests(&fields(&[own, folders])), [false, true, false], "a folder `test` is a package like any");
     assert!(tests(own)[0] && tests(folders)[0]);
 }
@@ -367,7 +367,7 @@ fn the_import_of_the_members_of_a_type_leaves_its_name_to_a_class_of_the_file() 
     let import = r#""imports":[{"source":"league.Club","specifiers":["score"],"glob":true}]"#;
     let own = fields(&[import, &list("classes", &[class("Club", [1, 9], &[], "")])]);
     with_run(given("", &[("a.ts", &own), ("b.ts", import)]), |cx| {
-        let yields = |path: &str, name: &str| cx.star_yields_in(cx.file_of(path), &cx.run.imports_of(cx.file_of(path))[0], cx.name(name)).unwrap();
+        let yields = |path: &str, name: &str| cx.star_yields_in(cx.file_of(path), &cx.run.imports_of(cx.file_of(path))[0], cx.name(name));
         assert_eq!([yields("a.ts", "Club"), yields("a.ts", "Kit"), yields("b.ts", "Club")], [true, false, false]);
     });
 }

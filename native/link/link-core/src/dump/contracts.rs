@@ -96,15 +96,15 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
     let twins = &tables.arity_twins;
     let name = |at| run.texts.keep(asked.text(at));
     Some(match question {
-        "arityTwins.has" => twins.has(name(0)).map(|has| has.to_string()),
+        "arityTwins.has" => Ok(twins.has(name(0)).to_string()),
         "arityTwins.named" => {
             let at = asked.file_or_none(3).map(|from| (from, asked.number_or_none(4)));
-            twins.named(cx, name(0), asked.file(1), asked.text_or_none(2), at).map(|found| match found {
+            Ok(match twins.named(cx, name(0), asked.file(1), asked.text_or_none(2), at) {
                 Some(found) => super::lines::json(|line| Record::new(run).file("typeFile", found.file).text("typeName", found.name).write(line)),
                 None => "null".to_string(),
             })
         }
-        "arityTwins.together" => twins.together(cx, name(0), asked.file(1), asked.file(2)).map(|together| together.to_string()),
+        "arityTwins.together" => Ok(twins.together(name(0), asked.file(1), asked.file(2)).to_string()),
         "supertypes.fileOf" => {
             let file = asked.file(0);
             let class = asked.number_or_none(1).map(|place| run.analysis(file).classes.id(place).expect("a class of the file"));

@@ -110,8 +110,8 @@ fn owners_of<'r>(cx: Cx<'r, '_>, file: &FileAnalysis) -> &'r OwnerIndex {
 impl ArityTwins {
     /// Whether a file of the run declares the name with two numbers of type parameters in one namespace.
     // port: src/core/arity-twins.ts#ArityTwins.has@acf2c98294a3
-    pub fn has(&self, name: Text) -> Res<bool> {
-        Ok(self.by_name.contains(name))
+    pub fn has(&self, name: Text) -> bool {
+        self.by_name.contains(name)
     }
 
     /// What the name stands for in the file where an alias gives it that name (`using Outcome = League.Outcome<Club>`).
@@ -130,12 +130,12 @@ impl ArityTwins {
     /// It is the one of the written count in the innermost scope around the line that holds one. A bare name that an alias of
     /// the file takes means what the alias states, unless the scope of the line declares the name.
     // port: src/core/arity-twins.ts#ArityTwins.named@c36dcb72a65a
-    pub fn named(&self, cx: Cx, name: Text, file: FileId, written: Option<&str>, at: Option<(FileId, Option<u32>)>) -> Res<Option<TypeRef>> {
+    pub fn named(&self, cx: Cx, name: Text, file: FileId, written: Option<&str>, at: Option<(FileId, Option<u32>)>) -> Option<TypeRef> {
         let (run, model) = (cx.run, cx.run.model());
-        let Some(all) = self.by_name.get(name) else { return Ok(None) };
+        let Some(all) = self.by_name.get(name) else { return None };
         let here = || all.iter().filter(|one| one.file == file);
         let spelled = |written| spelling_of(written, run.texts.get(name));
-        let Some(mut spelling) = written.filter(|_| here().next().is_some()).and_then(spelled) else { return Ok(None) };
+        let Some(mut spelling) = written.filter(|_| here().next().is_some()).and_then(spelled) else { return None };
         let from = at.map(|(from, line)| (run.analysis(from), line));
         let paths = paths_at(cx, name, from);
         if let (Some((from, line)), Spelling { arity: 0, qualifier: "" }) = (from, spelling) {
@@ -144,7 +144,7 @@ impl ArityTwins {
                 let encloses =
                     |namespace: &str| namespace.is_empty() || package.strip_prefix(namespace).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
                 if !here().any(|one| paths.contains(&one.path) && encloses(run.texts.get(one.scope.namespace))) {
-                    let Some(stated) = spelled(run.texts.get(alias)) else { return Ok(None) };
+                    let Some(stated) = spelled(run.texts.get(alias)) else { return None };
                     spelling = stated;
                 }
             }
@@ -158,18 +158,18 @@ impl ArityTwins {
         if !spelling.qualifier.is_empty() {
             let end = format!(".{}.{}", spelling.qualifier, run.texts.get(name));
             let is_at_end = |one: &&Declaration| format!(".{}.{}", run.texts.get(one.scope.namespace), run.texts.get(one.path)).ends_with(&end);
-            return Ok(one(&fitting().filter(is_at_end).collect::<Vec<_>>()));
+            return one(&fitting().filter(is_at_end).collect::<Vec<_>>());
         }
         let at_path = |path: &Text| fitting().filter(|one| one.path == *path).collect::<Vec<_>>();
-        Ok(paths.iter().map(at_path).find(|hits| !hits.is_empty()).and_then(|hits| one(&hits)))
+        paths.iter().map(at_path).find(|hits| !hits.is_empty()).and_then(|hits| one(&hits))
     }
 
     /// Whether the two files each declare the name in one group of twins.
     // port: src/core/arity-twins.ts#ArityTwins.together@26ccc25412fe
-    pub fn together(&self, _cx: Cx, name: Text, file: FileId, other: FileId) -> Res<bool> {
+    pub fn together(&self, name: Text, file: FileId, other: FileId) -> bool {
         let all = self.by_name.get(name).map_or(&[][..], Vec::as_slice);
         let of = |file: FileId| all.iter().filter(move |one| one.file == file);
-        Ok(of(file).any(|one| of(other).any(|there| there.scope == one.scope)))
+        of(file).any(|one| of(other).any(|there| there.scope == one.scope))
     }
 }
 
@@ -325,7 +325,7 @@ mod tests {
 
     fn named(cx: Cx, file: &str, written: &str, from: Option<(&str, Option<u32>)>) -> Option<String> {
         let from = from.map(|(from, line)| (cx.file_of(from), line));
-        let found = cx.tables.arity_twins.named(cx, cx.name("Outcome"), cx.file_of(file), Some(written), from).unwrap()?;
+        let found = cx.tables.arity_twins.named(cx, cx.name("Outcome"), cx.file_of(file), Some(written), from)?;
         Some(format!("{} {}", cx.run.path(found.file), cx.run.texts.get(found.name)))
     }
 
@@ -334,19 +334,17 @@ mod tests {
         with_files(&FILES, |cx| {
             let twins = &cx.tables.arity_twins;
             assert_eq!(
-                ["Outcome", "Kit", "Side", "Table"].map(|name| twins.has(cx.name(name)).unwrap()),
+                ["Outcome", "Kit", "Side", "Table"].map(|name| twins.has(cx.name(name))),
                 [true, false, false, false],
                 "one in each namespace, one in parts"
             );
-            let together = |a: &str, b: &str| twins.together(cx, cx.name("Outcome"), cx.file_of(a), cx.file_of(b)).unwrap();
+            let together = |a: &str, b: &str| twins.together(cx.name("Outcome"), cx.file_of(a), cx.file_of(b));
             assert_eq!(
                 [together("cup.cs", "draw.cs"), together("cup.cs", "cup.cs"), together("cup.cs", "away.cs"), together("draw.cs", "user.cs")],
                 [true, true, false, false]
             );
         });
-        with_run(Given { files: &FILES[..2], ..Given::default() }, |cx| {
-            assert_eq!(cx.tables.arity_twins.has(cx.name("Outcome")), Ok(false), "no language of it")
-        });
+        with_run(Given { files: &FILES[..2], ..Given::default() }, |cx| assert!(!cx.tables.arity_twins.has(cx.name("Outcome")), "no language of it"));
     }
 
     #[test]
@@ -366,7 +364,7 @@ mod tests {
             assert_eq!(named(cx, "cup.cs", "Table.Outcome<A, B>", None).unwrap(), "cup.cs Outcome@L13");
             assert_eq!(named(cx, "cup.cs", "Cup.Outcome<A>", None).unwrap(), "cup.cs Outcome@L5");
             assert_eq!(named(cx, "cup.cs", "Away.Outcome<A>", None), None, "that one is no twin");
-            assert_eq!(cx.tables.arity_twins.named(cx, cx.name("Outcome"), cx.file_of("cup.cs"), None, None), Ok(None));
+            assert_eq!(cx.tables.arity_twins.named(cx, cx.name("Outcome"), cx.file_of("cup.cs"), None, None), None);
         });
     }
 

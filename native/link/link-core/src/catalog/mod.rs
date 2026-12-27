@@ -79,7 +79,7 @@ impl Cx<'_, '_> {
         let name = run.class_name(part.of(run.model()));
         if run.states(run.language_of(file), |stated| stated.parts_extend_library_types) {
             for &declared in declaring {
-                if self.private_class_elsewhere(declared, file, name)? || !self.part_visible(file, declared)? {
+                if self.private_class_elsewhere(declared, file, name) || !self.part_visible(file, declared)? {
                     continue;
                 }
                 if says(run.analysis(declared).package_name(run.model())) || project_of(run, declared) == project_of(run, file) {

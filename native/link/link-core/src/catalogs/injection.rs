@@ -40,7 +40,7 @@ pub(crate) fn bindings(cx: Cx) -> Res<NumberTable<Text, Vec<IndexedBinding>>> {
             continue;
         }
         let path = run.path(file.file_path);
-        let is_test = cx.is_test_file(file.file_path)? || in_fixture_folder(path, Some(file.language), run);
+        let is_test = cx.is_test_file(file.file_path) || in_fixture_folder(path, Some(file.language), run);
         for id in bound.ids() {
             let (binding, indexed) = (id.of(model), IndexedBinding { binding: id, file: file.file_path, is_test });
             if binding.all_interfaces == Some(true) {

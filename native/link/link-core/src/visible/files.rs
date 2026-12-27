@@ -19,15 +19,19 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Those of the files that lie in the one sub-project that the build of this one references, all of them where it references
     /// none of theirs or several.
     // port: src/core/symbol-linker.ts#declaredReferenceFiles@590a4bd08ebd
-    pub(crate) fn declared_reference_files<'a>(self, project: Text, files: &'a [FileId]) -> Res<Cow<'a, [FileId]>> {
+    pub(crate) fn declared_reference_files<'a>(self, project: Text, files: &'a [FileId]) -> Cow<'a, [FileId]> {
         let all = Cow::Borrowed(files);
-        let Some(references) = self.tables.declared_references.get(project) else { return Ok(all) };
+        let Some(references) = self.tables.declared_references.get(project) else { return all };
         let projects = || files.iter().map(|file| project_of(self.run, *file));
         let mut referenced = projects().filter(|project| references.contains(*project));
-        let Some(one) = referenced.next() else { return Ok(all) };
+        let Some(one) = referenced.next() else { return all };
         let alone = referenced.all(|project| project == one);
         // Where all lie in that one there is nothing to choose, and these are all of them.
-        Ok(if alone { files.iter().copied().filter(|file| project_of(self.run, *file) == one).collect() } else { all })
+        if alone {
+            files.iter().copied().filter(|file| project_of(self.run, *file) == one).collect()
+        } else {
+            all
+        }
     }
 
     /// The files that an import leads to: by the rule of the language each name it lists on its own, else by its path. It is

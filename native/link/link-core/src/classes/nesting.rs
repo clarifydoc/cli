@@ -3,7 +3,7 @@
 
 use crate::groups::Groups;
 use crate::tables::{classes_around, classes_in_order, nested_are_members};
-use crate::{name_set::NameSet, Cx, Res};
+use crate::{name_set::NameSet, Cx};
 use link_api::Text;
 use model::FileId;
 
@@ -53,12 +53,12 @@ impl<'r> Cx<'r, '_> {
     /// Whether the file declares classes of the name and each one inside another class, so that no bare name outside their
     /// owners means one.
     // port: src/core/symbol-linker.ts#onlyNestedIn@e6e554186172
-    pub(crate) fn only_nested_in(self, file: FileId, name: Text) -> Res<bool> {
+    pub(crate) fn only_nested_in(self, file: FileId, name: Text) -> bool {
         if !self.nested_are_members(file) || !self.nested_class_names().contains(name) {
-            return Ok(false);
+            return false;
         }
         let ClassNesting { around, named } = self.class_nesting(file);
         let mut named = named.of(name);
-        Ok(named.len() > 0 && named.all(|class| around[class as usize].is_some()))
+        named.len() > 0 && named.all(|class| around[class as usize].is_some())
     }
 }

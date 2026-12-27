@@ -68,7 +68,7 @@ impl<'r> Cx<'r, '_> {
                 continue;
             }
             let own: Vec<TypePathDecl> = declared.iter().filter(|one| Text::from(run.analysis(one.file).project_id) == project).copied().collect();
-            let stated = declaring_parts(self, if own.is_empty() { &declared } else { &own })?;
+            let stated = declaring_parts(self, if own.is_empty() { &declared } else { &own });
             let name = stated[0].name;
             if stated.iter().any(|one| one.name != name) {
                 return Ok(Told::Nothing);
@@ -204,14 +204,18 @@ fn constant_paths<'w>(written: &'w str, nesting: &'w [String]) -> impl Iterator<
 /// The declarations that state something of their class, all of them where none does (`declaringParts`): `class Draw` around
 /// `class Round` in a file of its own opens the class only to nest that one.
 // port: src/core/symbol-linker.ts#declaringParts@b998cf9353ae
-pub(crate) fn declaring_parts(cx: Cx, declared: &[TypePathDecl]) -> Res<Vec<TypePathDecl>> {
+pub(crate) fn declaring_parts(cx: Cx, declared: &[TypePathDecl]) -> Vec<TypePathDecl> {
     let model = cx.run.model();
     let states = |one: &&TypePathDecl| {
         let class = one.class.of(model);
         says(class.extends) || class.mixins(model).is_some_and(|mixins| !mixins.is_empty()) || !class.methods.is_empty() || !class.properties.is_empty()
     };
     let stated: Vec<TypePathDecl> = declared.iter().filter(states).copied().collect();
-    Ok(if stated.is_empty() { declared.to_vec() } else { stated })
+    if stated.is_empty() {
+        declared.to_vec()
+    } else {
+        stated
+    }
 }
 
 #[cfg(test)]
@@ -351,7 +355,7 @@ mod tests {
         with_files(&FILES, |cx| {
             let stated = |path: &str| {
                 let declared = &cx.type_paths().unwrap().get(cx.name(path)).unwrap()[..];
-                declaring_parts(cx, declared).unwrap().len()
+                declaring_parts(cx, declared).len()
             };
             assert_eq!([stated("Cup"), stated("Cup::Side")], [1, 2]);
         });
@@ -359,7 +363,7 @@ mod tests {
             [("a.rb", r#""classes":[{"name":"Draw","line":1}]"#), ("b.rb", r#""classes":[{"name":"Draw","line":1,"properties":[{"name":"rounds"}]}]"#)];
         with_files(&opened, |cx| {
             let declared = &cx.type_paths().unwrap().get(cx.name("Draw")).unwrap()[..];
-            assert_eq!(declaring_parts(cx, declared).unwrap().iter().map(|one| cx.run.path(one.file)).collect::<Vec<_>>(), ["b.rb"]);
+            assert_eq!(declaring_parts(cx, declared).iter().map(|one| cx.run.path(one.file)).collect::<Vec<_>>(), ["b.rb"]);
         });
     }
 }

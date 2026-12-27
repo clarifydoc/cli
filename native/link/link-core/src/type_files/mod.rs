@@ -144,7 +144,7 @@ impl Cx<'_, '_> {
     /// Whether the file takes the name from a package or the standard library: whatever the project declares, it is that one's.
     // port: src/core/symbol-linker.ts#importedExternally@1fa314bcecc4
     pub(crate) fn imported_externally(self, file: FileId, name: Text) -> Res<bool> {
-        let binding = self.import_binding(file, name, |import| self.run.specifiers(import).has(name))?;
+        let binding = self.import_binding(file, name, |import| self.run.specifiers(import).has(name));
         binding.map_or(Ok(false), |import| self.external_import(file, self.run.text(import.source)))
     }
 

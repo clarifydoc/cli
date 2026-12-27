@@ -13,42 +13,37 @@ impl Cx<'_, '_> {
     /// Whether an import of the file reaches the class that `holder` nests: by its path, or by a wildcard of its owner (`import
     /// a.Shop.*`).
     // port: src/core/symbol-linker.ts#importNamesNested@1838bd7547b8
-    pub(super) fn import_names_nested(self, file: FileId, holder: FileId, name: Text) -> Res<bool> {
-        let Some(path) = self.declared_path_of(holder, name)?.and_then(Text::said) else { return Ok(false) };
+    pub(super) fn import_names_nested(self, file: FileId, holder: FileId, name: Text) -> bool {
+        let Some(path) = self.declared_path_of(holder, name).and_then(Text::said) else { return false };
         let (run, model) = (self.run, self.run.model());
         let owner = before(run.texts.get(path), ".", run.texts.get(name));
-        for import in run.imports_of(file) {
-            if import.glob(model).is_some() && Some(run.text(import.source)) == owner {
-                return Ok(true);
-            }
-            if self.spelled_path(import, name)? == Some(path) && !self.star_yields_in(file, import, name)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        run.imports_of(file).iter().any(|import| {
+            import.glob(model).is_some() && Some(run.text(import.source)) == owner
+                || self.spelled_path(import, name) == Some(path) && !self.star_yields_in(file, import, name)
+        })
     }
 
     /// Whether an import that leads to the file by its stem (`import a.Outer.Config` reaching `Config.scala`) spells the path
     /// of another declaration: where a package holds top-level classes only, the file is a namesake, not the class that is
     /// imported.
     // port: src/core/symbol-linker.ts#importSpellsOtherPath@4b2f5e639aef
-    pub(super) fn import_spells_other_path(self, file: FileId, import: &ImportInfo, holder: FileId, name: Text) -> Res<bool> {
+    pub(super) fn import_spells_other_path(self, file: FileId, import: &ImportInfo, holder: FileId, name: Text) -> bool {
         if !nested_needs_owner(self.run, self.run.language_of(file)) {
-            return Ok(false);
+            return false;
         }
-        let spelled = self.spelled_path(import, name)?.and_then(Text::said);
-        let path = self.declared_path_of(holder, name)?.and_then(Text::said);
-        Ok(spelled.is_some() && path.is_some() && spelled != path)
+        let spelled = self.spelled_path(import, name).and_then(Text::said);
+        let path = self.declared_path_of(holder, name).and_then(Text::said);
+        spelled.is_some() && path.is_some() && spelled != path
     }
 
     /// Whether the file can name the class of `holder` bare: anywhere but where a package holds top-level classes only.
     // port: src/core/symbol-linker.ts#bareNameVisible@4eff2f1f6f7c
-    pub(crate) fn bare_name_visible(self, file: FileId, holder: FileId, name: Text, written: Option<Text>) -> Res<bool> {
+    pub(crate) fn bare_name_visible(self, file: FileId, holder: FileId, name: Text, written: Option<Text>) -> bool {
         if !nested_needs_owner(self.run, self.run.language_of(file)) {
-            return Ok(true);
+            return true;
         }
         let key = (file, holder, name, written.unwrap_or(Text::EMPTY));
-        self.caches.type_files.bare_name_visible.get_or_try(key, || self.package_visible(file, holder, name, written))
+        self.caches.type_files.bare_name_visible.get_or(key, || self.package_visible(file, holder, name, written))
     }
 
     /// A file that imports or exports anything is a module: its top-level names are its own.

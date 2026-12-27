@@ -40,7 +40,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(false);
         }
         self.caches.type_files.hidden_namesakes.get_or_try((file, name), || {
-            for other in self.namesake_files(name, file)?.iter() {
+            for other in self.namesake_files(name, file).iter() {
                 if self.hidden_type(*other, name, file)? {
                     return Ok(true);
                 }
@@ -54,7 +54,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#nameableClassFiles@d638683ac10b
     pub(super) fn nameable_class_files(self, name: Text, file: FileId) -> Res<Vec<FileId>> {
         let mut nameable = Vec::new();
-        for other in self.namesake_files(name, file)?.iter() {
+        for other in self.namesake_files(name, file).iter() {
             if self.is_nameable_from(*other, name, file)? {
                 nameable.push(*other);
             }
@@ -65,10 +65,10 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The files that declare the name. The table keeps only the first of them; where a declaration keeps its type from other
     /// files all are read, or those that a file cannot name would crowd out the one it means.
     // port: src/core/symbol-linker.ts#namesakeFiles@8c1081d290e0
-    pub(super) fn namesake_files(self, name: Text, file: FileId) -> Res<Cow<'r, [FileId]>> {
+    pub(super) fn namesake_files(self, name: Text, file: FileId) -> Cow<'r, [FileId]> {
         let files = self.tables.class_files.of(name);
         if files.len() < CLASS_FILES_CAP || !self.restricts_types(file) {
-            return Ok(Cow::Borrowed(files));
+            return Cow::Borrowed(files);
         }
         let all = self.caches.type_files.all_namesakes.get_or(name, || {
             let model = self.run.model();
@@ -85,7 +85,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 files.into()
             }
         });
-        Ok(Cow::Owned(all.to_vec()))
+        Cow::Owned(all.to_vec())
     }
 
     // port: src/core/symbol-linker.ts#isNameableFrom@29b096473b68

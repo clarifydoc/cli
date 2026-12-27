@@ -130,7 +130,7 @@ impl<'m> Typed<'_, '_, 'm> {
         if self.class.extension.is_none() {
             return Ok(());
         }
-        let mut files = making.cx.declaration_candidates(making.classes().at, self.name, &making.files_named(self.name, file), Keep::Declared)?;
+        let mut files = making.cx.declaration_candidates(making.classes().at, self.name, &making.files_named(self.name, file), Keep::Declared);
         files.retain(|other| *other != file && run.analysis(*other).project_id == self.file.project_id);
         let found = if files.len() > 1 { making.closest(self.name, &files, file)? } else { files.first().copied() };
         let Some(at) = found else { return Ok(()) };
@@ -196,7 +196,7 @@ impl<'m> Typed<'_, '_, 'm> {
         // A class and its companion object are one type: what the earlier declaration in the same class has stays, and a name
         // that the two declare otherwise says nothing. Under its own key each has its own members, for a bare name in its body.
         if run.states(file.language, |stated| stated.companion_pairs) && twins.has(name) {
-            let around = (at, name, enclosing_class_line(cx, file.classes, id)?);
+            let around = (at, name, enclosing_class_line(cx, file.classes, id));
             let own = types.add(copy(&members));
             types.set(at, class_key(run, class), own);
             let prior = pairs.get(&around).copied();
@@ -214,7 +214,7 @@ impl<'m> Typed<'_, '_, 'm> {
             pair = Some(around);
         }
         let is_empty = members.is_empty();
-        let held = cx.is_held_twin(at, id, class.line)?;
+        let held = cx.is_held_twin(at, id, class.line);
         let answers = is_named && !is_empty && !(class.extension.is_some() && making.extended_below(at, name).is_some());
         if pair.is_none() && !held && !answers {
             return Ok(());
@@ -243,13 +243,13 @@ fn copy(members: &NumberTable<Text, PointId>) -> NumberTable<Text, PointId> {
 
 /// The line of the innermost of the classes whose lines hold this one, 0 for none. One on the very same lines holds none.
 // port: src/core/symbol-linker.ts#enclosingClassLine@ef32e60d7677
-pub(crate) fn enclosing_class_line(cx: Cx, classes: List<ClassInfo>, class: Id<ClassInfo>) -> Res<u32> {
+pub(crate) fn enclosing_class_line(cx: Cx, classes: List<ClassInfo>, class: Id<ClassInfo>) -> u32 {
     let model = cx.run.model();
     let class = class.of(model);
     let holds = |outer: &&ClassInfo| stands_around(outer, class) && outer.synthetic(model).is_none();
     // Of two as long it is the first one.
     let innermost = classes.of(model).iter().filter(holds).min_by_key(|outer| i64::from(outer.end_line) - i64::from(outer.line));
-    Ok(innermost.map_or(0, |outer| outer.line))
+    innermost.map_or(0, |outer| outer.line)
 }
 
 impl Cx<'_, '_> {
@@ -386,7 +386,7 @@ pub(super) mod tests {
         ];
         with_run(Given { files: &[("club.go", &list("classes", &classes))], ..Given::default() }, |cx| {
             let classes = cx.run.files()[0].classes;
-            let lines: Vec<u32> = classes.ids().map(|class| enclosing_class_line(cx, classes, class).unwrap()).collect();
+            let lines: Vec<u32> = classes.ids().map(|class| enclosing_class_line(cx, classes, class)).collect();
             assert_eq!(lines, [0, 1, 2, 2, 2, 0]);
         });
     }

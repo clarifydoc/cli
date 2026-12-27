@@ -43,7 +43,7 @@ fn flows(name: &str, facts: &[String], more: &str) -> String {
 
 /// Each call that a fact speaks of, and what it says: `file symbol call=…`.
 fn sites(cx: Cx) -> Vec<String> {
-    let found = invokes::sites_by(cx, |symbol, _| Ok(symbol)).unwrap();
+    let found = invokes::sites_by(cx, |symbol, _| symbol).unwrap();
     let (run, model) = (cx.run, cx.run.model());
     let mut of_sites = FileSet::default();
     found.sites.rows().iter().for_each(|(site, _)| of_sites.set(site.file, ()));

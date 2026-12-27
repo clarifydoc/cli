@@ -172,7 +172,7 @@ impl<'m> Cx<'_, 'm> {
     /// Whether the bare name would lead the file to a class that another one nests, which only its owner reaches.
     // port: src/core/symbol-linker.ts#nameReachesNested@417135de505a
     fn name_reaches_nested(self, name: Text, file: FileId) -> Res<bool> {
-        if self.only_nested_in(file, name)? && !self.module_assigns(file, name) {
+        if self.only_nested_in(file, name) && !self.module_assigns(file, name) {
             return Ok(true);
         }
         let Some(at) = self.locate_class(name, file, project_of(self.run, file))? else { return Ok(false) };

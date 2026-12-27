@@ -221,7 +221,7 @@ fn all_namesakes_are_read_where_one_of_them_is_restricted() {
     let names: Vec<String> = (0..count).map(|at| format!("kits/k{at}.x")).collect();
     let of = |stated: &str, last: &str| {
         let files: Vec<(&str, &str)> = names.iter().enumerate().map(|(at, name)| (name.as_str(), if at + 1 == count { last } else { &plain })).collect();
-        with(stated, &files, |cx| cx.namesake_files(cx.name("Kit"), cx.file_of("kits/k0.x")).unwrap().len())
+        with(stated, &files, |cx| cx.namesake_files(cx.name("Kit"), cx.file_of("kits/k0.x")).len())
     };
     assert_eq!([of(scoped, &hidden), of(scoped, &plain), of("", &hidden)], [count, crate::tables::CLASS_FILES_CAP, crate::tables::CLASS_FILES_CAP]);
 }
@@ -283,8 +283,8 @@ fn an_import_reaches_a_nested_class_by_its_path_or_by_a_wildcard_of_its_owner() 
         with(PACKAGES, &[("club.x", &club), ("user.x", &imports(&[import]))], |cx| {
             let (from, holder) = (cx.file_of("user.x"), cx.file_of("club.x"));
             let import = &cx.run.imports_of(from)[0];
-            let other = cx.import_spells_other_path(from, import, holder, cx.name("Kit")).unwrap();
-            (cx.import_names_nested(from, holder, cx.name("Kit")).unwrap(), other)
+            let other = cx.import_spells_other_path(from, import, holder, cx.name("Kit"));
+            (cx.import_names_nested(from, holder, cx.name("Kit")), other)
         })
     };
     assert_eq!(of(r#"{"source":"league.Club.Kit","specifiers":["Kit"]}"#), (true, false));
@@ -298,7 +298,7 @@ fn a_bare_name_sees_the_classes_of_its_package() {
     let club = |package: &str| packaged(package, &[r#"{"name":"Club","line":1,"endLine":2}"#]);
     let of = |stated: &str| {
         with(stated, &[("a.x", r#""packageName":"league""#), ("near.x", &club("league")), ("far.x", &club("cup"))], |cx| {
-            ["near.x", "far.x"].map(|holder| cx.bare_name_visible(cx.file_of("a.x"), cx.file_of(holder), cx.name("Club"), None).unwrap())
+            ["near.x", "far.x"].map(|holder| cx.bare_name_visible(cx.file_of("a.x"), cx.file_of(holder), cx.name("Club"), None))
         })
     };
     assert_eq!([of(PACKAGES), of("")], [[true, false], [true, true]]);

@@ -76,18 +76,18 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
     let twins = tables.line_twins.as_ref();
     Some(match question {
         "lineTwins" => Ok(twins.is_some().to_string()),
-        "lineTwins.ids" => twin_ids(cx, asked),
+        "lineTwins.ids" => Ok(twin_ids(cx, asked)),
         "lineTwins.idsAt" => {
             let [symbol, call] = [1, 4].map(|at| run.texts.keep(asked.text(at)));
             let ids = twins?.ids_at(cx, asked.file(0), symbol, asked.number(2), asked.number_or_none(3), call);
-            ids.map(|ids| super::lines::json(|line| texts(run, line, ids)))
+            Ok(super::lines::json(|line| texts(run, line, ids)))
         }
         _ => return None,
     })
 }
 
 /// The functions of a file and the methods of its classes that are twins, each with its id.
-fn twin_ids(cx: Cx, asked: Asked) -> Res<String> {
+fn twin_ids(cx: Cx, asked: Asked) -> String {
     let Cx { run, tables, .. } = cx;
     let (file, twins) = (run.analysis(asked.file(0)), tables.line_twins.as_ref().expect("a run with line twins"));
     let mut symbols: Vec<(String, Text, _)> = Vec::new();
@@ -100,13 +100,10 @@ fn twin_ids(cx: Cx, asked: Asked) -> Res<String> {
             symbols.push((format!("classes.{n}.methods.{k}"), run.texts.keep(&symbol), method));
         }
     }
-    let mut found = Vec::new();
-    for (place, symbol, function) in symbols {
-        if twins.is_twin(Some(function))? {
-            found.push([run.texts.keep(&place), twins.id_of(cx, symbol, Some(function))?]);
-        }
-    }
-    Ok(super::lines::json(|line| list(line, found, |line, twin| texts(run, line, twin))))
+    let twin =
+        |(place, symbol, function): (String, Text, _)| twins.is_twin(Some(function)).then(|| [run.texts.keep(&place), twins.id_of(symbol, Some(function))]);
+    let found: Vec<_> = symbols.into_iter().filter_map(twin).collect();
+    super::lines::json(|line| list(line, found, |line, twin| texts(run, line, twin)))
 }
 
 #[cfg(test)]

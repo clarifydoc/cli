@@ -231,14 +231,14 @@ impl<'r, 'm> Making<'r, 'm> {
         let (def_file, line) = (self.file_of(def), Some(class.0.info.line));
         // `class Store : IStore<Club>` beside `IStore` and `IStore<T>`: the interface of that number, or none where it is a
         // class that has it.
-        if let Some(of_count) = cx.tables.arity_twins.named(cx, name, def_file, Some(written), Some((file, line)))? {
+        if let Some(of_count) = cx.tables.arity_twins.named(cx, name, def_file, Some(written), Some((file, line))) {
             return Ok(self.out.id_of(of_count.file, of_count.name));
         }
         let target = cx.twins(def_file);
         if !target.in_several_scopes(run, name) {
             return Ok(Some(def));
         }
-        let path = written_path(run, Some(written), bare)?;
+        let path = written_path(run, Some(written), bare);
         let asked = TwinAsked { imports: run.imports_of(file), line, written: &path, name, side: TwinSide::Class, inherited: None, header: Some(class.0.at) };
         let twin = cx.twins(file).named_twin(run, asked, target)?;
         Ok(twin.and_then(|twin| self.out.id_of(def_file, class_key(run, &run.analysis(def_file).classes.of(run.model())[twin as usize]))))

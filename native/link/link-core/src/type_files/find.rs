@@ -134,7 +134,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let mut imports = Imports { giving: Vec::new(), some_yield: false };
         for import in self.run.imports_of(asked.file) {
-            if self.star_yields_in(asked.file, import, asked.name)? {
+            if self.star_yields_in(asked.file, import, asked.name) {
                 imports.some_yield = true;
             } else {
                 imports.giving.push(import);
@@ -174,7 +174,7 @@ impl<'m> Cx<'_, 'm> {
         let (run, model) = (self.run, self.run.model());
         let mut named = Vec::new();
         for import in &imports.giving {
-            if self.import_names_type(import, asked.name)? {
+            if self.import_names_type(import, asked.name) {
                 named.push(*import);
             }
         }
@@ -189,7 +189,7 @@ impl<'m> Cx<'_, 'm> {
         }
         for import in named {
             let Some(file) = self.import_path(import.source.into(), asked.file)?.filter(|file| *file != asked.file) else { continue };
-            if self.is_visible(asked, file)? && !self.import_spells_other_path(asked.file, import, file, asked.name)? {
+            if self.is_visible(asked, file)? && !self.import_spells_other_path(asked.file, import, file, asked.name) {
                 return Ok(Told::Is(file));
             }
         }
@@ -229,10 +229,10 @@ impl<'m> Cx<'_, 'm> {
             let local = run.analysis(file).local_types(model).unwrap_or_default();
             return Ok(if local.of(model).iter().any(|local| *local == name) { Told::Nothing } else { Told::Unsaid });
         }
-        if types_span_files(run, run.language_of(file)) && !self.private_class_in(file, name)? {
+        if types_span_files(run, run.language_of(file)) && !self.private_class_in(file, name) {
             return Ok(Told::Unsaid);
         }
-        Ok(Told::or_nothing((!self.nested_beside_import(file, name)?).then_some(file)))
+        Ok(Told::or_nothing((!self.nested_beside_import(file, name)).then_some(file)))
     }
 
     /// Where the package is a folder and a type spans its files, the file's own part is that type: the part with the most stands
@@ -246,7 +246,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(Told::Unsaid);
         }
         let Some(folder) = run.texts.find(dir_with_slash(run.path(file))) else { return Ok(Told::Unsaid) };
-        let beside = self.files_by_directory()?.get(folder).map_or(&[][..], Vec::as_slice);
+        let beside = self.files_by_directory().get(folder).map_or(&[][..], Vec::as_slice);
         // Parts that only extend a type that is declared elsewhere are not it.
         let is_part = |file: &FileId| self.declaration(*file, name).is_some() && run.language_of(*file) == language;
         let parts: Vec<FileId> = beside.iter().copied().filter(is_part).collect();
@@ -291,7 +291,7 @@ impl<'m> Cx<'_, 'm> {
             if imports.some_yield && !self.gives(asked, imports, *file)? {
                 continue;
             }
-            if packaged && !self.spells_class_of(asked, imports, *file)? {
+            if packaged && !self.spells_class_of(asked, imports, *file) {
                 continue;
             }
             if declaring.replace(*file).is_some() {
@@ -312,14 +312,9 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// Whether one of them spells the path of the class of the file; true for a file without a package.
-    fn spells_class_of(self, asked: Asked, imports: &Imports<'m>, file: FileId) -> Res<bool> {
-        let Some(path) = self.declared_path_of(file, asked.name)?.and_then(Text::said) else { return Ok(true) };
-        for import in &imports.giving {
-            if self.spelled_path(import, asked.name)? == Some(path) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    fn spells_class_of(self, asked: Asked, imports: &Imports<'m>, file: FileId) -> bool {
+        let Some(path) = self.declared_path_of(file, asked.name).and_then(Text::said) else { return true };
+        imports.giving.iter().any(|import| self.spelled_path(import, asked.name) == Some(path))
     }
 
     /// Where an include puts the declarations of a header in scope, the one that it reaches through further includes
@@ -346,7 +341,7 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         // The name means the declaration, not a part that only extends it.
-        self.declaration_candidates(&self.tables.class_at, asked.name, &files, Keep::All)
+        Ok(self.declaration_candidates(&self.tables.class_at, asked.name, &files, Keep::All))
     }
 
     /// Where the package is the scope, and where an import names the package that a file declares, a bare name is the class that
@@ -361,11 +356,11 @@ impl<'m> Cx<'_, 'm> {
         if !says(own) || !(is_scope || run.states(language, |stated| stated.imports_declared_packages)) {
             return Ok(Told::Unsaid);
         }
-        let sees_tests = !is_scope || self.is_test_file(asked.file)?;
+        let sees_tests = !is_scope || self.is_test_file(asked.file);
         let bare_named = |file: FileId| -> Res<bool> { Ok(!nested_needs_owner(run, language) || self.named_bare_from(asked.file, file, asked.name)?) };
         let here = self.in_type_space(asked, |file| {
             let of_package = (is_scope || file != asked.file) && package(file) == own && project_of(run, file) == asked.project;
-            Ok(of_package && (sees_tests || !self.is_test_file(file)?) && bare_named(file)?)
+            Ok(of_package && (sees_tests || !self.is_test_file(file)) && bare_named(file)?)
         })?;
         Ok(Told::or_unsaid(only(here)))
     }
@@ -386,7 +381,7 @@ impl<'m> Cx<'_, 'm> {
         // The list of the sub-project is cut short too: where hidden namesakes may fill it, all its declarations are read.
         let mut listed = own.files.clone();
         if listed.len() >= CLASS_CANDIDATE_CAP && self.has_hidden_namesake(name, file)? {
-            listed = self.namesake_files(name, file)?.iter().copied().filter(|file| project_of(self.run, *file) == project).collect();
+            listed = self.namesake_files(name, file).iter().copied().filter(|file| project_of(self.run, *file) == project).collect();
         }
         let mut reachable = Vec::new();
         for other in listed {
@@ -394,7 +389,7 @@ impl<'m> Cx<'_, 'm> {
                 reachable.push(other);
             }
         }
-        let declared = self.declaration_candidates(&self.tables.class_at, name, &reachable, Keep::All)?;
+        let declared = self.declaration_candidates(&self.tables.class_at, name, &reachable, Keep::All);
         let mut files = self.meant(asked, declared)?;
         if nested_needs_owner(self.run, self.run.language_of(file)) {
             files = self.bare_named_of(asked, imports, files)?;
@@ -426,39 +421,27 @@ impl<'m> Cx<'_, 'm> {
     /// only from inside that declaration or a class that extends it, never from a file that merely sits nearer.
     fn bare_named_of(self, asked: Asked, imports: &Imports<'m>, files: Vec<FileId>) -> Res<Vec<FileId>> {
         let Asked { name, file, written, .. } = asked;
-        let (mut distinct, mut imported, mut open) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut distinct, mut imported) = (Vec::new(), Vec::new());
         for other in files {
             add_once(&mut distinct, other);
         }
         for other in &distinct {
-            if self.import_names_nested(file, *other, name)? {
+            if self.import_names_nested(file, *other, name) {
                 imported.push(*other);
             }
         }
-        for other in distinct {
-            if !imported.is_empty() || !(self.top_level_class(other, name)? || self.extends_enclosing_of(file, other, name)) {
-                continue;
-            }
-            open.push(other);
+        if imported.is_empty() {
+            distinct.retain(|other| self.top_level_class(*other, name) || self.extends_enclosing_of(file, *other, name));
         }
         // A top-level class of a package that the file neither shares nor imports is no class that its bare name means.
-        let mut visible = Vec::new();
-        for other in if imported.is_empty() { open } else { imported } {
-            if self.bare_name_visible(file, other, name, Some(written))? {
-                visible.push(other);
-            }
-        }
+        let mut visible = if imported.is_empty() { distinct } else { imported };
+        visible.retain(|other| self.bare_name_visible(file, *other, name, Some(written)));
         // Nor is the type whose members alone an import brings, where that import yields: it is asked without those imports.
         if !imports.some_yield || visible.len() < 2 {
             return Ok(visible);
         }
-        let mut given = Vec::new();
-        for other in visible {
-            if self.package_visible_through(file, other, name, Some(written), &imports.giving)? {
-                given.push(other);
-            }
-        }
-        Ok(given)
+        visible.retain(|other| self.package_visible_through(file, *other, name, Some(written), &imports.giving));
+        Ok(visible)
     }
 
     /// Of several that are left where others are hidden, the one that a module around the file declares, else the one that such
@@ -493,14 +476,9 @@ impl<'m> Cx<'_, 'm> {
         let Asked { name, file, project, written } = asked;
         let declared = self.in_type_space(asked, |_| Ok(true))?;
         let meant = self.meant(asked, declared)?;
-        let files = self.declared_reference_files(project, &meant)?;
+        let files = self.declared_reference_files(project, &meant);
         // The rules below choose among those that the bare name can mean; none of them where some exist is no class.
-        let mut visible = Vec::new();
-        for other in files.iter() {
-            if self.bare_name_visible(file, *other, name, Some(written))? {
-                visible.push(*other);
-            }
-        }
+        let visible: Vec<FileId> = files.iter().copied().filter(|other| self.bare_name_visible(file, *other, name, Some(written))).collect();
         self.pick_among_files(&visible, name, file)
     }
 

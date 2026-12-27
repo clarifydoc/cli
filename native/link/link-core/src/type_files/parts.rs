@@ -24,11 +24,11 @@ impl Cx<'_, '_> {
         let bare = self.run.texts.find(&plain_symbol(self.run.texts.get(name)));
         let Some(bare) = bare.filter(|bare| self.twins(file).has(*bare)) else { return Ok([primary].into()) };
         let (model, classes) = (self.run.model(), self.run.analysis(file).classes);
-        let owner = enclosing_class_line(self, classes, primary)?;
+        let owner = enclosing_class_line(self, classes, primary);
         let mut found = Vec::new();
         for class in classes.ids() {
             let declared = class.of(model);
-            if self.run.class_name(declared) == bare && declared.synthetic(model).is_none() && enclosing_class_line(self, classes, class)? == owner {
+            if self.run.class_name(declared) == bare && declared.synthetic(model).is_none() && enclosing_class_line(self, classes, class) == owner {
                 found.push(class);
             }
         }
@@ -63,12 +63,12 @@ impl Cx<'_, '_> {
             if files.len() >= CLASS_FILES_CAP {
                 return Ok([class].into());
             }
-            let kept = self.private_class_in(file, name)?;
+            let kept = self.private_class_in(file, name);
             let mut parts = Vec::new();
             for other in files {
                 let near = !kept && run.language_of(*other) == run.language_of(file) && project_of(run, *other) == project_of(run, file);
-                if *other == file || (near && !self.private_class_in(*other, name)?) {
-                    parts.extend(self.class_parts_named(*other)?.of(name));
+                if *other == file || (near && !self.private_class_in(*other, name)) {
+                    parts.extend(self.class_parts_named(*other).of(name));
                 }
             }
             let whole = parts.iter().filter(|part| !is_type_part(run, part.of(model))).count();

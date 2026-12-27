@@ -58,7 +58,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         } else {
             None
         };
-        let named = self.receiver_type_name(written.as_deref(), run.language_of(call.file), false)?;
+        let named = self.receiver_type_name(written.as_deref(), run.language_of(call.file), false);
         let Some(name) = named.and_then(Text::said) else { return Ok(None) };
         let mut at = self.locate_class(name, call.file, project_of(run, call.file))?.map(|file| TypeRef { name, file });
         for hop in 0..=MOST_BASES {
@@ -112,12 +112,12 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// alone in the project is not taken for that of a namesake elsewhere. `None` for a type of the language.
     // port: src/core/symbol-linker.ts#namedDeclaredType@b78a4ec72a7f
     fn named_declared_type(self, written: &str, language: Language) -> Res<Option<Cow<'r, str>>> {
-        let Some(bare) = self.receiver_type_name(Some(written), language, false)? else { return Ok(None) };
+        let Some(bare) = self.receiver_type_name(Some(written), language, false) else { return Ok(None) };
         let bare = self.run.texts.get(bare);
         if bare.is_empty() {
             return Ok(Some(bare.into()));
         }
-        if let Some(path) = self.written_type_path(Some(written), bare, language)? {
+        if let Some(path) = self.written_type_path(Some(written), bare, language) {
             return Ok(Some(path.into()));
         }
         Ok(Some(dotted_path(written, bare).map_or(Cow::Borrowed(bare), |path| path.to_string().into())))

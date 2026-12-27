@@ -12,7 +12,7 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
     let run = cx.run;
     let name = |at: usize| run.texts.keep(asked.text(at));
     Some(match question {
-        "bareNameVisible" => cx.bare_name_visible(asked.file(0), asked.file(1), name(2), Some(name(3))).map(|visible| visible.to_string()),
+        "bareNameVisible" => Ok(cx.bare_name_visible(asked.file(0), asked.file(1), name(2), Some(name(3))).to_string()),
         "companionClasses" => cx.companion_classes(asked.file(0), name(1)).map(|found| classes(run, asked.file(0), &found)),
         "declaresAtFileLevel" => Ok(cx.declares_at_file_level(asked.file(0), name(1)).to_string()),
         "hiddenNamesakes" => cx.has_hidden_namesake(name(1), asked.file(0)).map(|hidden| hidden.to_string()),

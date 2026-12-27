@@ -32,7 +32,7 @@ pub(crate) struct OwnerHead {
 pub(crate) trait OwnerPathEnv {
     /// The file that the name of an owner means from the written place.
     fn file_of(&self, name: Text) -> Res<Option<FileId>>;
-    fn files_named(&self, name: Text) -> Res<Vec<FileId>>;
+    fn files_named(&self, name: Text) -> Vec<FileId>;
     /// The class that a type means that a file writes.
     fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>>;
 }
@@ -170,7 +170,7 @@ impl<'r> Cx<'r, '_> {
                 return Ok(Some(hit));
             }
             // `Demo.League.CupRules` where a file declares `CupRules` in that namespace: no class `League` of another one is asked.
-            if tail.len() == written.len() && space.contains('.') && self.in_namespace(space, leaf, env)? {
+            if tail.len() == written.len() && space.contains('.') && self.in_namespace(space, leaf, env) {
                 return Ok(None);
             }
             tail = tail.split_once('.').map_or("", |(_, rest)| rest);
@@ -179,16 +179,13 @@ impl<'r> Cx<'r, '_> {
     }
 
     /// Whether a file declares the class at the top of the namespace, or of one that ends in it.
-    fn in_namespace(self, space: &str, leaf: &str, env: &dyn OwnerPathEnv) -> Res<bool> {
+    fn in_namespace(self, space: &str, leaf: &str, env: &dyn OwnerPathEnv) -> bool {
         let run = self.run;
         let leaf_name = run.texts.keep(leaf);
-        for file in env.files_named(leaf_name)? {
+        env.files_named(leaf_name).into_iter().any(|file| {
             let package = declared_package_at(run, run.analysis(file), || Classes::of(run, file).first(leaf).map(|class| class.line));
-            if ends_at(package, space, ".") && self.top_level_class(file, leaf_name)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+            ends_at(package, space, ".") && self.top_level_class(file, leaf_name)
+        })
     }
 
     /// `depth` is how many supertypes were taken so far.
@@ -197,13 +194,13 @@ impl<'r> Cx<'r, '_> {
         let segments: Vec<&str> = written.split('.').collect();
         let (owner, leaf) = (segments[0], segments[segments.len() - 1]);
         let (owner_name, leaf_name) = (run.texts.keep(owner), run.texts.keep(leaf));
-        let named = env.files_named(owner_name)?;
+        let named = env.files_named(owner_name);
         // The files of the package that the owner is taken from: by its own name, else by the class it holds on its own line.
         let along = match said {
             Some(said) => {
                 let mut along = self.files_along(&named, owner_name, said);
                 if along.is_empty() {
-                    along = self.files_along(&env.files_named(leaf_name)?, leaf_name, said);
+                    along = self.files_along(&env.files_named(leaf_name), leaf_name, said);
                 }
                 // (An index of the first few files of a name may miss the one that is meant.)
                 let unsure = along.is_empty() && (said.maybe || named.len() >= CLASS_FILES_CAP);
@@ -228,7 +225,7 @@ impl<'r> Cx<'r, '_> {
             // class it holds.
             let files = match along {
                 Some(along) => along,
-                None if named.is_empty() => env.files_named(leaf_name)?,
+                None if named.is_empty() => env.files_named(leaf_name),
                 None => named,
             };
             let holders = files.iter().filter_map(|file| self.nested_class_by_path(*file, written).map(|name| TypeRef { name, file: *file }));
@@ -271,7 +268,7 @@ impl<'r> Cx<'r, '_> {
     }
 
     fn read_scoped_type_name(self, written: &str, language: Language) -> Res<Option<Text>> {
-        let Some(name) = self.receiver_type_name(Some(written), language, true)?.and_then(Text::said) else { return Ok(None) };
+        let Some(name) = self.receiver_type_name(Some(written), language, true).and_then(Text::said) else { return Ok(None) };
         if !written.contains("::") || !self.run.gives(language, ManifestFactsHas::LexicalConstants) {
             return Ok(Some(name));
         }
@@ -284,16 +281,16 @@ impl<'r> Cx<'r, '_> {
     /// The path with `::` that a written type spells for the name (`league::Club` in `const league::Club&`). None where the
     /// path is one of the library of the language.
     // port: src/core/symbol-linker.ts#writtenTypePath@6608398474ce
-    pub(crate) fn written_type_path(self, written: Option<&str>, name: &str, language: Language) -> Res<Option<String>> {
-        let Some(written) = written.filter(|written| written.contains("::")) else { return Ok(None) };
+    pub(crate) fn written_type_path(self, written: Option<&str>, name: &str, language: Language) -> Option<String> {
+        let Some(written) = written.filter(|written| written.contains("::")) else { return None };
         let leaf = name.split("::").last();
         for found in js_regex!(r"(?<![\w:])(?:::\s*)?((?:[A-Za-z_]\w*\s*::\s*)+[A-Za-z_]\w*)", "g").match_all(written) {
             let path: String = found.get(1).unwrap_or_default().chars().filter(|c| !is_space(*c)).collect();
             if path.split("::").last() == leaf && !in_library_namespace(self.run, language, &path) {
-                return Ok(Some(path));
+                return Some(path);
             }
         }
-        Ok(None)
+        None
     }
 }
 
@@ -324,11 +321,11 @@ pub(super) fn in_library_namespace(run: &Run, language: Language, path: &str) ->
 
 /// The names in front of the owner path in a type as it is written (`league` of `league.HomeTable.Entry`), empty for none.
 // port: src/core/symbol-linker.ts#ownerQualifier@511a539d613f
-pub(crate) fn owner_qualifier(as_written: Option<&str>, path: &str) -> Res<String> {
-    let Some(as_written) = as_written.filter(|as_written| !as_written.is_empty() && *as_written != path) else { return Ok(String::new()) };
-    let mut names = path_to(Some(as_written), path)?;
+pub(crate) fn owner_qualifier(as_written: Option<&str>, path: &str) -> String {
+    let Some(as_written) = as_written.filter(|as_written| !as_written.is_empty() && *as_written != path) else { return String::new() };
+    let mut names = path_to(Some(as_written), path);
     names.pop();
-    Ok(names.join("."))
+    names.join(".")
 }
 
 #[cfg(test)]
@@ -345,12 +342,12 @@ mod tests {
 
     impl OwnerPathEnv for Seen<'_, '_> {
         fn file_of(&self, name: Text) -> Res<Option<FileId>> {
-            let files = self.files_named(name)?;
+            let files = self.files_named(name);
             Ok(self.near.filter(|near| files.contains(near)).or(if let [file] = files[..] { Some(file) } else { None }))
         }
-        fn files_named(&self, name: Text) -> Res<Vec<FileId>> {
+        fn files_named(&self, name: Text) -> Vec<FileId> {
             let has = |file: &FileId| Classes::of(self.cx.run, *file).has(self.cx.run.texts.get(name));
-            Ok(self.cx.run.files().iter().map(|file| file.file_path).filter(has).collect())
+            self.cx.run.files().iter().map(|file| file.file_path).filter(has).collect()
         }
         fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {
             Ok(Some(TypeRef { name: self.cx.name(&format!("type {written}")), file }))
@@ -558,14 +555,14 @@ mod tests {
     #[test]
     fn a_written_path_is_given_where_it_ends_in_the_name() {
         with_run(Given { stated: r#""libraryNamespaces":["std"]"#, files: &[("club.go", "")], ..Given::default() }, |cx| {
-            let path = |written: &str, name: &str| cx.written_type_path(Some(written), name, Language::Go).unwrap().unwrap_or_default();
+            let path = |written: &str, name: &str| cx.written_type_path(Some(written), name, Language::Go).unwrap_or_default();
             assert_eq!(path("const league::Club&", "Club"), "league::Club");
             assert_eq!(path("::league :: cup::Club *", "cup::Club"), "league::cup::Club");
             assert_eq!(path("std::map<int, league::Club>", "map"), "");
             assert_eq!(path("std::map<int, league::Club>", "Club"), "league::Club");
             assert_eq!(path("stdx::map", "map"), "stdx::map");
             assert_eq!(path("Club", "Club"), "");
-            assert_eq!(cx.written_type_path(None, "Club", Language::Go), Ok(None));
+            assert_eq!(cx.written_type_path(None, "Club", Language::Go), None);
             assert!(in_library_namespace(cx.run, Language::Go, "std") && !in_library_namespace(cx.run, Language::Php, "std"));
         });
     }
@@ -590,7 +587,7 @@ mod tests {
 
     #[test]
     fn what_stands_in_front_of_an_owner_is_read_off_the_written_type() {
-        let before = |written: Option<&str>| owner_qualifier(written, "Home.Entry").unwrap();
+        let before = |written: Option<&str>| owner_qualifier(written, "Home.Entry");
         assert_eq!([None, Some(""), Some("Home.Entry"), Some("Entry")].map(before), [""; 4]);
         assert_eq!([Some("league.Home.Entry"), Some("league.cup.Home.Entry[]")].map(before), ["league", "league.cup"]);
     }

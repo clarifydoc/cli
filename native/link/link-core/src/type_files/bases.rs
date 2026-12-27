@@ -16,10 +16,10 @@ impl<'m> Cx<'_, 'm> {
     /// The class with the written number of type arguments, where the class of the file has namesakes with others
     /// (`arityTwin`). `line` is in the file `source`, which writes it.
     // port: src/core/symbol-linker.ts#arityTwin@4967ef912f49
-    pub(crate) fn arity_twin(self, source: FileId, line: Option<u32>, written: Option<&str>, file: FileId, class: Text) -> Res<Option<TypeRef>> {
+    pub(crate) fn arity_twin(self, source: FileId, line: Option<u32>, written: Option<&str>, file: FileId, class: Text) -> Option<TypeRef> {
         let twins = &self.tables.arity_twins;
-        if !twins.has(class)? {
-            return Ok(None);
+        if !twins.has(class) {
+            return None;
         }
         twins.named(self, class, file, written, Some((source, line)))
     }
@@ -32,7 +32,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(class.name);
         }
         let (run, model) = (self.run, self.run.model());
-        let written = written_path(run, written, run.texts.get(spelled))?;
+        let written = written_path(run, written, run.texts.get(spelled));
         // The header is a class of the file that writes the name; two classes of two files are never one.
         let header = header.and_then(|header| run.analysis(at.0).classes.place_of(header));
         let Some(twin) = self.twin_as_written(at, &written, class, header)? else { return Ok(class.name) };
@@ -73,7 +73,7 @@ impl<'m> Cx<'_, 'm> {
         spelled: Text,
         header: Option<Id<ClassInfo>>,
     ) -> Res<TypeRef> {
-        if let Some(twin) = self.arity_twin(at.0, at.1, written, class.file, class.name)? {
+        if let Some(twin) = self.arity_twin(at.0, at.1, written, class.file, class.name) {
             return Ok(twin);
         }
         Ok(TypeRef { name: self.twin_name_as_written(at, written, class, spelled, header)?, file: class.file })

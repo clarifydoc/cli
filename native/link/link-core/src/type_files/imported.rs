@@ -75,7 +75,7 @@ impl<'m> Cx<'_, 'm> {
         let mut declaring = None;
         for other in self.tables.class_files.of(name) {
             let stated = self.run.analysis(*other).package_name(self.run.model());
-            if *other == file || stated.is_none_or(|stated| self.run.text(stated) != package) || !self.top_level_class(*other, name)? {
+            if *other == file || stated.is_none_or(|stated| self.run.text(stated) != package) || !self.top_level_class(*other, name) {
                 continue;
             }
             if declaring.replace(*other).is_some() {
@@ -178,7 +178,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(name) = run.texts.find(name) else { return Ok(true) };
         for other in self.tables.class_files.of(name) {
             let stated = run.analysis(*other).package_name(run.model());
-            if stated.is_some_and(|stated| run.text(stated) == package) && self.top_level_class(*other, name)? {
+            if stated.is_some_and(|stated| run.text(stated) == package) && self.top_level_class(*other, name) {
                 return Ok(false);
             }
         }

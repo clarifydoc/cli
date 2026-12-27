@@ -20,8 +20,8 @@ impl OwnerPathEnv for Scope<'_, '_> {
         self.cx.type_file_for(name, self.from, self.project, name)
     }
 
-    fn files_named(&self, name: Text) -> Res<Vec<FileId>> {
-        Ok(of_type_space(self.cx.run, self.from, self.cx.tables.class_files.of(name)))
+    fn files_named(&self, name: Text) -> Vec<FileId> {
+        of_type_space(self.cx.run, self.from, self.cx.tables.class_files.of(name))
     }
 
     fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {
@@ -38,7 +38,7 @@ impl Cx<'_, '_> {
     // port: src/core/symbol-linker.ts#ownerPathType@2abf5a2ca2a0
     pub(crate) fn owner_path_type(self, written: &str, from: FileId, project: Option<Text>, as_written: Option<&str>) -> Res<Option<TypeRef>> {
         let run = self.run;
-        let qualifier = owner_qualifier(as_written, written)?;
+        let qualifier = owner_qualifier(as_written, written);
         let whole = if qualifier.is_empty() { written.to_string() } else { [&qualifier, ".", written].concat() };
         let key = (from, project, run.texts.keep(&whole));
         let caches = &self.caches.type_files;

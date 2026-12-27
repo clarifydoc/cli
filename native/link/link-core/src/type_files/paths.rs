@@ -91,7 +91,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let extends = |file: &FileId| self.class_info(TypeRef { name, file: *file }).is_some_and(|class| class.extension.is_some());
         let nameable: Vec<FileId> = self.nameable_class_files(name, file)?.into_iter().filter(|file| !library || extends(file)).collect();
-        let open = self.declaration_candidates(&self.tables.class_at, name, &nameable, Keep::Declared)?;
+        let open = self.declaration_candidates(&self.tables.class_at, name, &nameable, Keep::Declared);
         // `tempfile::TempDir` is a library's type, of which the project declares parts at most.
         if library {
             return Ok(match open[..] {
@@ -337,7 +337,7 @@ impl<'m> Cx<'_, 'm> {
         if named(class.file) || self.path_in_scope(source, run.texts.get(name), class)? {
             return Ok(true);
         }
-        for other in self.namesake_files(name, source)?.iter().filter(|other| **other != class.file && named(**other)) {
+        for other in self.namesake_files(name, source).iter().filter(|other| **other != class.file && named(**other)) {
             if !self.hidden_type(*other, name, source)? {
                 return Ok(false);
             }

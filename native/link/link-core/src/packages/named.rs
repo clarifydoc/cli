@@ -6,7 +6,7 @@ use crate::languages::{nested_needs_owner, of_type_space};
 use crate::shape::{before, behind, ends_at};
 use crate::tables::stands_around;
 use crate::type_files::inherits::holds_class;
-use crate::{Cx, Res};
+use crate::Cx;
 use js_regex::js_regex;
 use link_api::Text;
 use model::{FileId, ImportInfo};
@@ -43,9 +43,9 @@ impl<'m> Cx<'_, 'm> {
     /// The path that an import names the class of the file by: its package, the classes around it and its name. `None` for a
     /// class that the file does not declare and for a file without a package.
     // port: src/core/symbol-linker.ts#declaredPathOf@109ccfa1d667
-    pub(crate) fn declared_path_of(self, holder: FileId, name: Text) -> Res<Option<Text>> {
+    pub(crate) fn declared_path_of(self, holder: FileId, name: Text) -> Option<Text> {
         let (run, package) = (self.run, self.package_of(holder));
-        let Some(own) = self.first_class(holder, name).filter(|_| !package.is_empty()) else { return Ok(None) };
+        let Some(own) = self.first_class(holder, name).filter(|_| !package.is_empty()) else { return None };
         let mut owners: Vec<_> = run.analysis(holder).classes.of(run.model()).iter().filter(|class| holds_class(class, own)).collect();
         owners.sort_by_key(|class| class.line);
         let mut path = package.to_string();
@@ -53,7 +53,7 @@ impl<'m> Cx<'_, 'm> {
             path.push('.');
             path.push_str(run.texts.get(part));
         }
-        Ok(Some(run.texts.keep(&path)))
+        Some(run.texts.keep(&path))
     }
 
     /// Whether the import, whose path ends in the name, brings what that type holds and never the name: a wildcard, or where
@@ -73,73 +73,60 @@ impl<'m> Cx<'_, 'm> {
     /// at top level, or that the look-up through nested namespaces finds. The class of the import stays where the file sees no
     /// other one, and where a class of the file inherits the name: that hides the one of the package.
     // port: src/core/symbol-linker.ts#starYields@ff78b0dc3367
-    pub(crate) fn star_yields(self, file: FileId, import: &ImportInfo, name: Text, classes: ClassIndex, project_wide: ProjectWide) -> Res<bool> {
+    pub(crate) fn star_yields(self, file: FileId, import: &ImportInfo, name: Text, classes: ClassIndex, project_wide: ProjectWide) -> bool {
         if !self.imports_members_of(file, import, name) {
-            return Ok(false);
+            return false;
         }
         let (run, model, imports) = (self.run, self.run.model(), self.run.imports_of(file));
         let declaring = classes.files.of(name);
-        let mut own = Vec::new();
-        for holder in declaring {
-            if self.declared_path_of(*holder, name)? == Some(import.source.into()) {
-                own.push(*holder);
-            }
-        }
+        let is_own = |holder: &FileId| self.declared_path_of(*holder, name) == Some(import.source.into());
+        let own: Vec<FileId> = declaring.iter().copied().filter(is_own).collect();
         if own.contains(&file) || own.iter().any(|holder| self.inherits_from_owner(file, *holder, name, classes)) {
-            return Ok(false);
+            return false;
         }
         if run.analysis(file).classes.of(model).iter().any(|class| class.extension.is_none() && run.class_name(class) == name) {
-            return Ok(true);
+            return true;
         }
-        for other in imports.iter().filter(|other| !other.is_namespace) {
-            if run.specifiers(other).has(name) || !self.imports_members_of(file, other, name) && self.spelled_path(other, name)?.is_some() {
-                return Ok(true);
-            }
+        let names_it =
+            |other: &ImportInfo| run.specifiers(other).has(name) || !self.imports_members_of(file, other, name) && self.spelled_path(other, name).is_some();
+        if imports.iter().any(|other| !other.is_namespace && names_it(other)) {
+            return true;
         }
         if run.states(run.language_of(file), |facts| facts.nested_package_lookup) {
-            let mut top_level = Vec::new();
-            for holder in of_type_space(run, file, declaring) {
-                if self.top_level_class(holder, name)? {
-                    top_level.push(holder);
-                }
-            }
-            let seen = self.nested_package_level(file, &top_level, |holder| self.package_of(holder), project_wide, self.package_of(file))?;
-            return Ok(!seen.is_empty() && !seen.iter().any(|holder| own.contains(holder)));
+            let mut top_level = of_type_space(run, file, declaring);
+            top_level.retain(|holder| self.top_level_class(*holder, name));
+            let seen = self.nested_package_level(file, &top_level, |holder| self.package_of(holder), project_wide, self.package_of(file));
+            return !seen.is_empty() && !seen.iter().any(|holder| own.contains(holder));
         }
-        for holder in declaring {
-            if !nested_needs_owner(run, run.language_of(*holder)) || own.contains(holder) || !self.top_level_class(*holder, name)? {
-                continue;
-            }
+        let may_hold = |holder: &FileId| nested_needs_owner(run, run.language_of(*holder)) && !own.contains(holder) && self.top_level_class(*holder, name);
+        declaring.iter().filter(|holder| may_hold(holder)).any(|holder| {
             // Two files without a package share the one that has no name.
             let package = self.package_of(*holder);
-            if package == self.package_of(file) || imports.iter().any(|import| import.glob(model).is_some() && run.text(import.source) == package) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+            package == self.package_of(file) || imports.iter().any(|import| import.glob(model).is_some() && run.text(import.source) == package)
+        })
     }
 
     /// The path that the import spells for the name (`import league.Outer.Inner`, `import league.Outer.{Inner}`). `None` where
     /// it gives the name to another one. The path of a wildcard is not the name of a class where it yields
     /// ([`Cx::star_yields`]).
     // port: src/core/symbol-linker.ts#spelledPath@cee17356ab32
-    pub(crate) fn spelled_path(self, import: &ImportInfo, name: Text) -> Res<Option<Text>> {
+    pub(crate) fn spelled_path(self, import: &ImportInfo, name: Text) -> Option<Text> {
         let (source, own) = (self.run.text(import.source), self.run.texts.get(name));
         if self.renames_to(import, name) {
-            return Ok(None);
+            return None;
         }
         if source.rsplit('.').next() == Some(own) {
-            return Ok(Some(import.source.into()));
+            return Some(import.source.into());
         }
-        Ok(self.run.specifiers(import).has(name).then(|| self.run.texts.keep(&[source, ".", own].concat())))
+        self.run.specifiers(import).has(name).then(|| self.run.texts.keep(&[source, ".", own].concat()))
     }
 
     /// Whether the import lists the name, ends in it or gives it to another one. A wildcard that ends in it may still yield
     /// ([`Cx::star_yields`]).
     // port: src/core/symbol-linker.ts#importNamesType@4c3aa955a549
-    pub(crate) fn import_names_type(self, import: &ImportInfo, name: Text) -> Res<bool> {
+    pub(crate) fn import_names_type(self, import: &ImportInfo, name: Text) -> bool {
         let last = self.run.text(import.source).rsplit(['\\', '/', '.', ':']).next();
-        Ok(self.names(import, name) || last == Some(self.run.texts.get(name)))
+        self.names(import, name) || last == Some(self.run.texts.get(name))
     }
 
     /// The files at the first level of the packages around the file that holds any: its own package, each one around that, the
@@ -154,15 +141,15 @@ impl<'m> Cx<'_, 'm> {
         package_of: impl Fn(FileId) -> &'m str,
         project_wide: ProjectWide,
         own: &str,
-    ) -> Res<Vec<FileId>> {
+    ) -> Vec<FileId> {
         for level in packages_around(own).rev().chain([""]) {
             let hits: Vec<FileId> = files.iter().copied().filter(|file| package_of(*file) == level).collect();
             if !hits.is_empty() {
-                return Ok(hits);
+                return hits;
             }
         }
         let of_project = match project_wide {
-            ProjectWide::Read => self.project_imports_of(file)?,
+            ProjectWide::Read => self.project_imports_of(file),
             ProjectWide::Ignored => &[],
         };
         let imports = self.run.imports_of(file);
@@ -170,41 +157,34 @@ impl<'m> Cx<'_, 'm> {
             imports.iter().any(|import| import.is_namespace && self.run.text(import.source) == package)
                 || of_project.iter().any(|source| self.run.texts.get(*source) == package)
         };
-        Ok(files.iter().copied().filter(|file| imported(package_of(*file))).collect())
+        files.iter().copied().filter(|file| imported(package_of(*file))).collect()
     }
 
     /// Whether the file declares a class of the name that no other one encloses: a member of its package.
     // port: src/core/symbol-linker.ts#topLevelClass@3d7e4b9211b3
-    pub(crate) fn top_level_class(self, file: FileId, name: Text) -> Res<bool> {
-        let Some(own) = self.first_class(file, name) else { return Ok(false) };
-        Ok(!self.run.analysis(file).classes.of(self.run.model()).iter().any(|class| stands_around(class, own)))
+    pub(crate) fn top_level_class(self, file: FileId, name: Text) -> bool {
+        let Some(own) = self.first_class(file, name) else { return false };
+        !self.run.analysis(file).classes.of(self.run.model()).iter().any(|class| stands_around(class, own))
     }
 
     /// Where a package holds its top-level classes only, whether the file can name such a class of `holder` bare: it is of the
     /// same package, an import names the package or the class, or goes through a declaration of `holder`, or the file writes
     /// the type through its package. A file without a package and a nested class are not judged. `written` is the name that
     /// the file writes, where it is known: an import that gives the class another name brings it only under that.
-    pub(crate) fn package_visible(self, file: FileId, holder: FileId, name: Text, written: Option<Text>) -> Res<bool> {
+    pub(crate) fn package_visible(self, file: FileId, holder: FileId, name: Text, written: Option<Text>) -> bool {
         self.package_visible_through(file, holder, name, written, self.run.imports_of(file))
     }
 
     /// The same, as if the file had these imports only.
     // port: src/core/symbol-linker.ts#packageVisible@dfa3416382a3
-    pub(crate) fn package_visible_through<I: Borrow<ImportInfo>>(
-        self,
-        file: FileId,
-        holder: FileId,
-        name: Text,
-        written: Option<Text>,
-        imports: &[I],
-    ) -> Res<bool> {
+    pub(crate) fn package_visible_through<I: Borrow<ImportInfo>>(self, file: FileId, holder: FileId, name: Text, written: Option<Text>, imports: &[I]) -> bool {
         let (run, model) = (self.run, self.run.model());
         let (own, package) = (self.package_of(file), self.package_of(holder));
-        if own.is_empty() || own == package || !self.top_level_class(holder, name)? {
-            return Ok(true);
+        if own.is_empty() || own == package || !self.top_level_class(holder, name) {
+            return true;
         }
         if package.is_empty() {
-            return Ok(false);
+            return false;
         }
         let (simple, prefixes) = (run.texts.get(name), Vec::from_iter(enclosing_prefixes(own)));
         for import in imports.iter().map(I::borrow) {
@@ -214,7 +194,7 @@ impl<'m> Cx<'_, 'm> {
                 for full in prefixes.iter().map(|prefix| [prefix, from.as_str()].concat()) {
                     if full == package {
                         if self.lists_name(import, name, written) {
-                            return Ok(true);
+                            return true;
                         }
                         continue;
                     }
@@ -223,14 +203,14 @@ impl<'m> Cx<'_, 'm> {
                     // The class of one owner, whether or not a record of the owner is there: an empty object leaves none.
                     let of_owner = || before(rest, ".", simple).is_some_and(|owner| !owner.contains('.'));
                     if rest == simple || declares() || of_owner() {
-                        return Ok(true);
+                        return true;
                     }
                 }
             }
         }
         let path = [package, ".", simple].concat();
         let written = run.analysis(file).type_references.unwrap_or_default().of(model);
-        Ok(written.iter().any(|reference| run.text(reference.raw_type).split(['?', '<']).next() == Some(&path)))
+        written.iter().any(|reference| run.text(reference.raw_type).split(['?', '<']).next() == Some(&path))
     }
 
     /// Whether an import of a package brings the class of the name: it lists it, or lists no names, the package's own one, or
@@ -325,10 +305,10 @@ mod tests {
         let nested = classes(&[class("Inner", [2, 8], &[], ""), club(4), class("Outer", [1, 9], &[], ""), class("Beside", [10, 12], &[], ""), club(20)]);
         let files = [("a.scala", of("league", &[&nested])), ("b.scala", nested.clone())];
         with_run(given("", &borrowed(&files)), |cx| {
-            let path = |file: &str, name: &str| cx.declared_path_of(cx.file_of(file), cx.name(name)).unwrap().map(|path| cx.run.texts.get(path));
+            let path = |file: &str, name: &str| cx.declared_path_of(cx.file_of(file), cx.name(name)).map(|path| cx.run.texts.get(path));
             assert_eq!(["Club", "Beside", "None"].map(|name| path("a.scala", name)), [Some("league.Outer.Inner.Club"), Some("league.Beside"), None]);
             assert_eq!(path("b.scala", "Club"), None, "a file without a package");
-            let top = |name: &str| cx.top_level_class(cx.file_of("a.scala"), cx.name(name)).unwrap();
+            let top = |name: &str| cx.top_level_class(cx.file_of("a.scala"), cx.name(name));
             assert_eq!(["Outer", "Beside", "Inner", "Club", "None"].map(top), [true, true, false, false, false], "the first of the name says it");
         });
     }
@@ -336,7 +316,7 @@ mod tests {
     #[test]
     fn a_class_on_the_lines_of_another_one_is_at_the_top() {
         let twins = classes(&[class("Outer", [1, 1], &[], ""), club(1)]);
-        with_run(given("", &[("a.scala", &twins)]), |cx| assert_eq!(cx.top_level_class(cx.file_of("a.scala"), cx.name("Club")), Ok(true)));
+        with_run(given("", &[("a.scala", &twins)]), |cx| assert!(cx.top_level_class(cx.file_of("a.scala"), cx.name("Club"))));
     }
 
     #[test]
@@ -350,9 +330,9 @@ mod tests {
         ];
         with_run(given("", &[("a.scala", &imports(&rows))]), |cx| {
             let (name, rows) = (cx.name("Club"), cx.run.imports_of(cx.file_of("a.scala")));
-            let spelled: Vec<_> = rows.iter().map(|import| cx.spelled_path(import, name).unwrap().map(|path| cx.run.texts.get(path))).collect();
+            let spelled: Vec<_> = rows.iter().map(|import| cx.spelled_path(import, name).map(|path| cx.run.texts.get(path))).collect();
             assert_eq!(spelled, [Some("league.Club"), Some("league.Outer.Club"), None, None, None], "one that gives the class another name spells no `Club`");
-            let named: Vec<bool> = rows.iter().map(|import| cx.import_names_type(import, name).unwrap()).collect();
+            let named: Vec<bool> = rows.iter().map(|import| cx.import_names_type(import, name)).collect();
             assert_eq!(named, [true, true, true, true, false]);
         });
     }
@@ -362,7 +342,7 @@ mod tests {
         let files: Vec<(&str, &str)> = [("a.scala", holds)].into_iter().chain(others.iter().map(|(path, holds)| (*path, holds.as_str()))).collect();
         with_run(given(stated, &files), |cx| {
             let file = cx.file_of("a.scala");
-            cx.star_yields(file, &cx.run.imports_of(file)[0], cx.name("Club"), ClassIndex::of(cx), ProjectWide::Read).unwrap()
+            cx.star_yields(file, &cx.run.imports_of(file)[0], cx.name("Club"), ClassIndex::of(cx), ProjectWide::Read)
         })
     }
 
@@ -452,7 +432,7 @@ mod tests {
         with_tables(given("", &borrowed(&files)), build, |cx| {
             let level = |names: &[&str], own: &str, wide| {
                 let asked: Vec<FileId> = names.iter().map(|name| cx.file_of(&format!("{name}.scala"))).collect();
-                paths(cx, &cx.nested_package_level(cx.file_of("a.scala"), &asked, |file| cx.package_of(file), wide, own).unwrap()).join(" ")
+                paths(cx, &cx.nested_package_level(cx.file_of("a.scala"), &asked, |file| cx.package_of(file), wide, own)).join(" ")
             };
             let all = ["home", "league", "none", "cup", "away", "wide"];
             let read = |names: &[&str], own: &str| level(names, own, ProjectWide::Read);
@@ -471,7 +451,7 @@ mod tests {
         let files = [("a.scala", of("league.home", holds)), ("cup.scala", of("league.cup", &[&classes(&[club(1)])]))];
         with_run(given(stated, &borrowed(&files)), |cx| {
             let [file, holder] = ["a.scala", "cup.scala"].map(|path| cx.file_of(path));
-            cx.package_visible(file, holder, cx.name("Club"), written.map(|name| cx.name(name))).unwrap()
+            cx.package_visible(file, holder, cx.name("Club"), written.map(|name| cx.name(name)))
         })
     }
 
@@ -513,16 +493,12 @@ mod tests {
             ("cup.scala", of("cup", &[&nested])),
         ];
         with_run(given(OF_PACKAGE, &borrowed(&files)), |cx| {
-            let sees = |file: &str, holder: &str, name: &str| cx.package_visible(cx.file_of(file), cx.file_of(holder), cx.name(name), None).unwrap();
+            let sees = |file: &str, holder: &str, name: &str| cx.package_visible(cx.file_of(file), cx.file_of(holder), cx.name(name), None);
             assert!(sees("bare.scala", "cup.scala", "Kit") && sees("a.scala", "mate.scala", "Kit") && sees("a.scala", "cup.scala", "Club"));
             assert!(!sees("a.scala", "bare.scala", "Kit"), "no package can name what lies in none");
             assert!(sees("a.scala", "cup.scala", "Kit"), "an import that goes through a declaration of the file");
             let none: &[ImportInfo] = &[];
-            assert_eq!(
-                cx.package_visible_through(cx.file_of("a.scala"), cx.file_of("cup.scala"), cx.name("Kit"), None, none),
-                Ok(false),
-                "without its imports"
-            );
+            assert!(!cx.package_visible_through(cx.file_of("a.scala"), cx.file_of("cup.scala"), cx.name("Kit"), None, none), "without its imports");
         });
     }
 

@@ -185,14 +185,14 @@ fn a_nested_class_is_out_of_reach_where_it_is_a_member() {
     let files: [(&str, &str); 2] = [(FILE, &holding(&[], &classes)), ("match.go", &holding(&[], &other))];
     with_run(Given { files: &files, stated: MEMBERS, ..Given::default() }, |cx| {
         let of = |path: &str, name: &str| cx.only_nested_in(cx.file_of(path), cx.name(name));
-        assert_eq!([of(FILE, "Badge"), of(FILE, "Kit"), of(FILE, "Club"), of(FILE, "Car")], [Ok(true), Ok(false), Ok(false), Ok(false)]);
-        assert_eq!([of("match.go", "Badge"), of("match.go", "Kit")], [Ok(false), Ok(false)], "another file nests it");
+        assert_eq!([of(FILE, "Badge"), of(FILE, "Kit"), of(FILE, "Club"), of(FILE, "Car")], [true, false, false, false]);
+        assert_eq!([of("match.go", "Badge"), of("match.go", "Kit")], [false, false], "another file nests it");
         let nesting = cx.class_nesting(cx.file_of(FILE));
         assert_eq!(nesting.around, [None, None, Some(1), Some(1), Some(1)]);
         let named = |name: &str| nesting.named.of(cx.name(name)).collect::<Vec<_>>();
         assert_eq!([named("Badge"), named("Kit")], [vec![3, 2], vec![4, 0]], "by line, not as the list has them");
     });
-    with_run(Given { files: &files, ..Given::default() }, |cx| assert_eq!(cx.only_nested_in(cx.file_of(FILE), cx.name("Badge")), Ok(false)));
+    with_run(Given { files: &files, ..Given::default() }, |cx| assert!(!cx.only_nested_in(cx.file_of(FILE), cx.name("Badge"))));
 }
 
 /// Two classes `Kit`, one of them in a function around the call on line 5.

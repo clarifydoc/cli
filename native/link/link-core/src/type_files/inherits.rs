@@ -79,8 +79,8 @@ impl<'m> Cx<'_, 'm> {
     /// whose package that look-up judges, an import reaches the nested one, or a class of the file inherits from its owner.
     // port: src/core/symbol-linker.ts#namedBareFrom@f657edd10f2c
     pub(crate) fn named_bare_from(self, file: FileId, holder: FileId, name: Text) -> Res<bool> {
-        Ok(self.top_level_class(holder, name)?
-            || self.import_names_nested(file, holder, name)?
+        Ok(self.top_level_class(holder, name)
+            || self.import_names_nested(file, holder, name)
             || self.inherits_from_owner(file, holder, name, ClassIndex::of(self)))
     }
 }

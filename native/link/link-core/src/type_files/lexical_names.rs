@@ -43,7 +43,7 @@ impl<'r> Cx<'r, '_> {
         let mut files = Vec::new();
         for path in meant {
             let declared: Vec<_> = paths.get(path).into_iter().flatten().filter(|one| one.name == name).copied().collect();
-            for one in declaring_parts(self, &declared)? {
+            for one in declaring_parts(self, &declared) {
                 add_once(&mut files, one.file);
             }
         }

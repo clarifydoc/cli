@@ -168,7 +168,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         point.type_file = match (read.owned, path) {
             (Told::Is(found), _) | (Told::Unsaid, Told::Is(found)) => Some(found.file),
             (Told::Nothing, _) | (Told::Unsaid, Told::Nothing) => None,
-            (Told::Unsaid, Told::Unsaid) if !packaged.is_empty() => making.closest(name, &making.declared_first(name, &packaged)?, file)?,
+            (Told::Unsaid, Told::Unsaid) if !packaged.is_empty() => making.closest(name, &making.declared_first(name, &packaged), file)?,
             // The name is read in the file that writes it: the `Kit` of a base is that of its own package.
             (Told::Unsaid, Told::Unsaid) => {
                 let line = read.within.map(|within| within.line);
@@ -189,8 +189,8 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         let importer = read.importer;
         // `kit: Kit` beside `class Club: class Kit(Kit)`, where an import binds `Kit`: that one, not the one that `Club` nests.
         if point.type_file == Some(importer.file_path)
-            && making.cx.nested_beside_import(importer.file_path, name)?
-            && path_to(read.written, run.texts.get(name))?.len() == 1
+            && making.cx.nested_beside_import(importer.file_path, name)
+            && path_to(read.written, run.texts.get(name)).len() == 1
         {
             point.type_file = None;
         }
@@ -198,7 +198,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         if let (Some(at), Some(written)) = (point.type_file, read.written) {
             let (class, named) = (making.class(at, point.type_name), run.texts.get(point.type_name));
             let has_class = |name: &str| run.texts.find(name).is_some_and(|name| !making.classes().files.of(name).is_empty());
-            if making.cx.declared_in_other_namespace(class, written, named, self.file.language, has_class)? {
+            if making.cx.declared_in_other_namespace(class, written, named, self.file.language, has_class) {
                 point.type_file = making.file_of(point.type_name, file, true, None, None)?.filter(|other| *other != file);
             }
         }
@@ -212,7 +212,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
             if let Some(separator) = separator.filter(|separator| !separator.is_empty()) {
                 let candidates = making.files_named(name, file);
                 if !candidates.is_empty() {
-                    match making.cx.files_by_type_path(importer.file_path, separator, path, &candidates, 0)?[..] {
+                    match making.cx.files_by_type_path(importer.file_path, separator, path, &candidates, 0)[..] {
                         [] => point.type_file = None,
                         [only] => point.type_file = Some(only),
                         _ => {}
@@ -240,7 +240,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         // `Outcome<Club>` beside `class Outcome` and `class Outcome<T>`: the class with the written number of type parameters.
         if let Some(at) = found(point) {
             let written_at = (importer.file_path, Some(declaring.unwrap_or(self.class).line));
-            if let Some(TypeRef { name, file }) = cx.tables.arity_twins.named(cx, name, at, read.written, Some(written_at))? {
+            if let Some(TypeRef { name, file }) = cx.tables.arity_twins.named(cx, name, at, read.written, Some(written_at)) {
                 (point.type_name, point.type_file) = (name, Some(file));
             }
         }
@@ -260,7 +260,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         if let Some(at) = found(point) {
             // Where a nested class is an attribute of its owner, the plugin spells the one that a class body means by its path.
             let by_path = nested_are_members(run, importer.language);
-            let written = written_path(run, read.written, run.texts.get(read.local.unwrap_or(name)))?;
+            let written = written_path(run, read.written, run.texts.get(read.local.unwrap_or(name)));
             let line = read.within.filter(|_| !by_path).map(|within| within.line);
             let asked =
                 TwinAsked { imports: run.imports_of(importer.file_path), line, written: &written, name, side: TwinSide::Class, inherited: None, header: None };

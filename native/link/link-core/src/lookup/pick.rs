@@ -111,7 +111,7 @@ impl<'r> Cx<'r, '_> {
     /// Which of `files` hold the declaration of the type (`declarationCandidates`), and not only a part that adds to it. A
     /// file without the class counts as one.
     // port: src/core/symbol-linker.ts#declarationCandidates@0edafc8bb1d6
-    pub(crate) fn declaration_candidates(self, class_at: &ClassAt, name: Text, files: &[FileId], keep: Keep) -> Res<Vec<FileId>> {
+    pub(crate) fn declaration_candidates(self, class_at: &ClassAt, name: Text, files: &[FileId], keep: Keep) -> Vec<FileId> {
         let model = self.run.model();
         // A record that stands in for a type of another file and holds only methods is a part, but where every file is the
         // fallback it stays one of the candidates.
@@ -125,52 +125,52 @@ impl<'r> Cx<'r, '_> {
             Keep::All if declared.is_empty() => declared = parts,
             _ => {}
         }
-        Ok(declared)
+        declared
     }
 
     /// The files of `files` whose class has the name at the namespace path `path`, read as in the file at the line; 0 where
     /// the line is not known (`filesByTypePath`). None says that no class of the project has that path.
     // port: src/core/class-evidence.ts#filesByTypePath@2312a19bb56f
-    pub(crate) fn files_by_type_path(self, file: FileId, separator: &str, path: &str, files: &[FileId], line: u32) -> Res<Vec<FileId>> {
+    pub(crate) fn files_by_type_path(self, file: FileId, separator: &str, path: &str, files: &[FileId], line: u32) -> Vec<FileId> {
         let run = self.run;
         // One character behind the separator's first, however long it is.
         let simple = path.rfind(separator).map_or(path, |at| path.get(at + 1..).unwrap_or("")).to_lowercase();
         let full = evidence_full_name(run, run.analysis(file), separator, path, line);
         let declares = |file: &FileId| declares_evidence_name(run, run.analysis(*file), separator, &simple, &full);
-        Ok(files.iter().copied().filter(declares).collect())
+        files.iter().copied().filter(declares).collect()
     }
 
     /// Each directory with the `/` at its end and the files directly in it (`filesByDirectory`). Made once.
     // port: src/core/symbol-linker.ts#filesByDirectory@710353253a5a
-    pub(crate) fn files_by_directory(self) -> Res<&'r FilesByText> {
+    pub(crate) fn files_by_directory(self) -> &'r FilesByText {
         let run = self.run;
-        Ok(self.caches.lookup.directories.get_or_init(|| {
+        self.caches.lookup.directories.get_or_init(|| {
             let mut directories = FilesByText::default();
             for file in run.files() {
                 directories.push(run.texts.keep(dir_with_slash(run.path(file.file_path))), file.file_path);
             }
             directories
-        }))
+        })
     }
 
     /// Whether the code on the line means this class and no namesake of its file (`isHeldTwin`). The line of the class
     /// itself where the question names none.
-    pub(crate) fn is_held_twin(self, file: FileId, class: Id<ClassInfo>, line: u32) -> Res<bool> {
+    pub(crate) fn is_held_twin(self, file: FileId, class: Id<ClassInfo>, line: u32) -> bool {
         let place = self.run.analysis(file).classes.place_of(class);
-        Ok(place.is_some_and(|place| self.twins(file).is_held_twin(self.run, place, line)))
+        place.is_some_and(|place| self.twins(file).is_held_twin(self.run, place, line))
     }
 
     /// Whether an import of the file binds the name while its own classes of it are attributes of others
     /// (`nestedBesideImport`).
-    pub(crate) fn nested_beside_import(self, file: FileId, name: Text) -> Res<bool> {
-        Ok(self.twins(file).nested_beside_import(self.run, name))
+    pub(crate) fn nested_beside_import(self, file: FileId, name: Text) -> bool {
+        self.twins(file).nested_beside_import(self.run, name)
     }
 }
 
 /// The names of the path in `written` that ends in `name`, that one alone where nothing in it does (`pathTo`). The first
 /// such place counts, and there the longest path.
 // port: src/core/twin-classes.ts#pathTo@342559bbc703
-pub(crate) fn path_to<'w>(written: Option<&'w str>, name: &'w str) -> Res<Vec<&'w str>> {
+pub(crate) fn path_to<'w>(written: Option<&'w str>, name: &'w str) -> Vec<&'w str> {
     let written = written.unwrap_or("");
     let in_path = |c: char| is_word(c) || c == '.';
     // The path of names, each with its dot, that begins at the place and has `name` behind it.
@@ -192,12 +192,12 @@ pub(crate) fn path_to<'w>(written: Option<&'w str>, name: &'w str) -> Res<Vec<&'
     let path = [0].into_iter().filter(|_| !written.is_empty()).chain(starts).find_map(path_from);
     let mut names: Vec<&str> = path.and_then(|path| path.strip_suffix('.')).map_or_else(Vec::new, |path| path.split('.').collect());
     names.push(name);
-    Ok(names)
+    names
 }
 
 /// The same, as texts of the run.
-pub(crate) fn written_path(run: &Run, written: Option<&str>, name: &str) -> Res<Vec<Text>> {
-    Ok(path_to(written, name)?.into_iter().map(|name| run.texts.keep(name)).collect())
+pub(crate) fn written_path(run: &Run, written: Option<&str>, name: &str) -> Vec<Text> {
+    path_to(written, name).into_iter().map(|name| run.texts.keep(name)).collect()
 }
 
 #[cfg(test)]
@@ -281,7 +281,7 @@ mod tests {
         with_run(Given { files: &files, ..Given::default() }, |cx| {
             let of = |files: &[&str], keep| {
                 let files: Vec<FileId> = files.iter().map(|path| cx.file_of(path)).collect();
-                paths(cx, &cx.declaration_candidates(&cx.tables.class_at, cx.name("Club"), &files, keep).unwrap())
+                paths(cx, &cx.declaration_candidates(&cx.tables.class_at, cx.name("Club"), &files, keep))
             };
             let all = ["a.go", "b.go", "c.go", "d.go"];
             assert_eq!(
@@ -304,7 +304,7 @@ mod tests {
         ];
         with_run(Given { files: &files, language: "php", ..Given::default() }, |cx| {
             let all: Vec<FileId> = cx.run.files().iter().map(|file| file.file_path).collect();
-            let of = |from: &str, path: &str, line| paths(cx, &cx.files_by_type_path(cx.file_of(from), "\\", path, &all, line).unwrap());
+            let of = |from: &str, path: &str, line| paths(cx, &cx.files_by_type_path(cx.file_of(from), "\\", path, &all, line));
             assert_eq!(of("cup.php", "\\League\\Club", 0), ["league.php"]);
             assert_eq!(of("cup.php", "CLUB", 0), ["cup.php", "both.php"], "it says nothing of upper case");
             assert_eq!(of("league.php", "Cup\\Club", 0), ["cup.php", "both.php"]);
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn a_directory_has_its_own_files() {
         with_run(Given { files: &[("a.go", ""), ("cup/a.go", ""), ("cup/b.go", ""), ("cup/deep/c.go", "")], ..Given::default() }, |cx| {
-            let directories = cx.files_by_directory().unwrap();
+            let directories = cx.files_by_directory();
             let rows: Vec<_> = directories.rows().iter().map(|(directory, files)| (cx.run.texts.get(*directory), paths(cx, files))).collect();
             assert_eq!(rows, [("", vec!["a.go"]), ("cup/", vec!["cup/a.go", "cup/b.go"]), ("cup/deep/", vec!["cup/deep/c.go"])]);
         });
@@ -328,17 +328,14 @@ mod tests {
         with_run(Given { files: &[("0.go", CLUB), ("a.go", held)], ..Given::default() }, |cx| {
             let file = cx.file_of("a.go");
             let kits: Vec<_> = cx.run.analysis(file).classes.ids().collect();
-            assert_eq!(
-                [(0, 2), (1, 2), (1, 13), (1, 15)].map(|(kit, line)| cx.is_held_twin(file, kits[kit], line)),
-                [Ok(true), Ok(false), Ok(true), Ok(false)]
-            );
-            assert_eq!(cx.nested_beside_import(file, cx.name("Kit")), Ok(false));
+            assert_eq!([(0, 2), (1, 2), (1, 13), (1, 15)].map(|(kit, line)| cx.is_held_twin(file, kits[kit], line)), [true, false, true, false]);
+            assert!(!cx.nested_beside_import(file, cx.name("Kit")));
         });
     }
 
     #[test]
     fn the_path_of_a_name_stands_before_it() {
-        let path = |written: &'static str, name: &'static str| path_to(Some(written), name).unwrap().join("/");
+        let path = |written: &'static str, name: &'static str| path_to(Some(written), name).join("/");
         assert_eq!(path("List[HomeTable.Entry]", "Entry"), "HomeTable/Entry");
         assert_eq!(path("cup.HomeTable.Entry", "Entry"), "cup/HomeTable/Entry");
         assert_eq!(path("cup.HomeTable.Entry", "HomeTable"), "HomeTable", "a name behind it, so the path is another one's");
@@ -348,6 +345,6 @@ mod tests {
         assert_eq!(path(".Entry", "Entry"), "Entry");
         assert_eq!(path("Kit", "Entry"), "Entry");
         assert_eq!(path("Größe.Entry", "Entry"), "e/Entry", "a word is one of ASCII");
-        assert_eq!(path_to(None, "Entry").unwrap(), ["Entry"]);
+        assert_eq!(path_to(None, "Entry"), ["Entry"]);
     }
 }
