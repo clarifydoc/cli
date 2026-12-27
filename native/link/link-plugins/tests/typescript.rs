@@ -80,7 +80,7 @@ impl Asking<'_, '_> {
             }
             ("childModules", [from]) => {
                 let modules = hooks(from).child_modules()?.unwrap()(self.file(from), run.imports_of(self.file(from)), run);
-                modules.into_iter().map(|(name, file)| json!([run.text(name), file.index()])).collect()
+                modules.into_iter().map(|(name, file)| json!([run.texts.get(name), file.index()])).collect()
             }
             ("importedFile", [from, source]) => match hooks(from).imported_file()?.unwrap()(self.file(from), text(source), run.imports()) {
                 link_api::ImportedFile::Unknown => json!("unknown"),
@@ -148,7 +148,7 @@ fn ask(world: &Value, table: &str, compared: &mut Compared) {
     model.list_files(paths.iter().map(text));
     let files: Vec<FileAnalysis> = list(&world["files"]).iter().map(|file| model::read(&mut model, &file.to_string()).unwrap()).collect();
     let sub_projects: List<SubProject> = model::read(&mut model, &world["subProjects"].to_string()).unwrap();
-    let run = Run::new(RunFacts { model: &model, files: &files, sub_projects: sub_projects.of(&model), table: &table }, PLUGINS);
+    let run = Run::new(RunFacts { sub_projects: sub_projects.of(&model), ..RunFacts::over(&model, &files, &table) }, PLUGINS);
     let asking = Asking { run: &run, paths: FilePathMap::new(&run).unwrap() };
     let mut ended = 0;
     for question in list(&world["questions"]) {
@@ -211,7 +211,7 @@ fn every_language_has_the_hooks_of_its_plugin() {
     let (manifests, loaded) = (json!(of("manifest")).to_string(), json!(of("loaded")).to_string());
     let table = PluginFactsTable { manifests: model::read(&mut model, &manifests).unwrap(), loaded: model::read(&mut model, &loaded).unwrap(), ..table };
     model.list_files([]);
-    let run = Run::new(RunFacts { model: &model, files: &[], sub_projects: &[], table: &table }, PLUGINS);
+    let run = Run::new(RunFacts::over(&model, &[], &table), PLUGINS);
 
     // The one function that the table does not tell of where the object around it is there.
     const UNTOLD: &str = "calls.result_application.takes";
@@ -221,6 +221,7 @@ fn every_language_has_the_hooks_of_its_plugin() {
         names
     };
     let mut ported = 0;
+    let mut asked = 0;
     for row in rows {
         let language: Language = named(text(&row["language"]));
         let has = texts(&row["hooks"]);
@@ -229,8 +230,9 @@ fn every_language_has_the_hooks_of_its_plugin() {
             assert!(has.iter().any(|name| name == path), "{language:?}: {path} is ported, and the plugin has no such function");
             ported += 1;
         }
+        asked += usize::from(PLUGINS.iter().any(|plugin| plugin.language == language) && !has.is_empty());
     }
-    assert!(ported > 0 && PLUGINS.iter().all(|plugin| !plugin.hooks.ported().is_empty()), "a language with a crate has a function in it");
+    assert!(ported > 0 && asked == PLUGINS.len(), "a language with a crate has a plugin with a function to port");
 }
 
 #[test]

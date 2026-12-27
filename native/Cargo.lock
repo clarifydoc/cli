@@ -100,11 +100,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-cpp"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+]
+
+[[package]]
+name = "link-csharp"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+]
+
+[[package]]
 name = "link-dart"
 version = "0.1.0"
 dependencies = [
  "link-api",
  "model",
+]
+
+[[package]]
+name = "link-go"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+]
+
+[[package]]
+name = "link-java-kotlin"
+version = "0.1.0"
+dependencies = [
+ "link-api",
 ]
 
 [[package]]
@@ -118,16 +146,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-php"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+]
+
+[[package]]
 name = "link-plugins"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-cpp",
+ "link-csharp",
  "link-dart",
+ "link-go",
+ "link-java-kotlin",
  "link-javascript",
+ "link-php",
+ "link-python",
+ "link-ruby",
  "link-rust",
+ "link-scala",
  "link-shared",
+ "link-swift",
  "model",
  "serde_json",
+]
+
+[[package]]
+name = "link-python"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+]
+
+[[package]]
+name = "link-ruby"
+version = "0.1.0"
+dependencies = [
+ "link-api",
 ]
 
 [[package]]
@@ -141,6 +199,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-scala"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+]
+
+[[package]]
 name = "link-shared"
 version = "0.1.0"
 dependencies = [
@@ -148,6 +213,13 @@ dependencies = [
  "link-api",
  "lookup",
  "model",
+]
+
+[[package]]
+name = "link-swift"
+version = "0.1.0"
+dependencies = [
+ "link-api",
 ]
 
 [[package]]
