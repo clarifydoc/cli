@@ -11,7 +11,7 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use named::packages_around;
+pub(crate) use named::{enclosing_prefixes, from_import_root, packages_around};
 
 pub use directory::ImportDirectory;
 pub use outside::{OutsidePackages, PackageKeys};

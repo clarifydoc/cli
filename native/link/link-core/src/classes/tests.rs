@@ -1,5 +1,6 @@
 use super::*;
-use crate::tests::{calls, class, definition, function, list, stop, with_run, with_tables, Given};
+use crate::tests::{calls, class, definition, function, list, with_run, with_tables, Given};
+use crate::TwinSide;
 use js_regex::js_regex;
 
 const NO_RULE: &str = "";
@@ -37,66 +38,73 @@ fn a_file_defines_a_name_as_it_is_written() {
         })
     };
     assert_eq!(miss(NO_RULE), Ok(None));
-    assert_eq!(miss(r#""caseInsensitiveCallables":true"#), stop(27343));
-    assert_eq!(miss(r#""caseInsensitiveNames":true"#), stop(27343));
+    assert_eq!(miss(r#""caseInsensitiveCallables":true"#), Ok(Some(3)));
+    assert_eq!(miss(r#""caseInsensitiveNames":true"#), Ok(Some(3)));
 }
 
 #[test]
-fn a_name_by_the_key_of_a_twin_stops_where_it_is_defined() {
+fn a_name_by_the_key_of_a_twin_is_the_member_of_that_one() {
     let table = |line: u32| class("Table", [line, line + 1], &[function("row", [line + 1, line + 1], "")], "");
     with_file(&[], &[table(2), table(12)], |cx, file| {
         let of = |name: &str| line_of(cx.symbol_in(file, cx.name(name)));
-        assert_eq!(of("Table@L12.row"), stop(27341));
+        assert_eq!(of("Table@L12.row"), Ok(Some(13)));
         assert_eq!([of("Table@L14.row"), of("Table.row")], [Ok(None), Ok(Some(13))]);
     });
 }
 
 #[test]
-fn a_function_inside_another_is_no_member() {
-    let functions = [
-        function("train", [1, 9], ""),
-        function("warm", [2, 3], ""),
-        function("cool", [4, 5], ""),
-        function("cool", [20, 21], ""),
-        function("start", [30, 31], r#""iifeLocal":true"#),
-    ];
-    with_file(&functions, &[], |cx, file| {
-        for imported in [false, true] {
-            let of = |name: &str| line_of(cx.member_symbol_in(file, cx.name(name), imported));
-            assert_eq!([of("train"), of("warm")], [Ok(Some(1)), stop(27265)]);
-            assert_eq!(of("cool"), Ok(Some(20)), "the definition is the one at the top");
-            assert_eq!(of("start"), stop(27265));
-            assert_eq!(of("none"), stop(27262));
-        }
-    });
-    with_file(&[function("train", [1, 9], "")], &[], |cx, file| {
-        assert_eq!(line_of(cx.member_symbol_in(file, cx.name("train"), true)), Ok(Some(1)), "a file where nothing nests");
-    });
+fn a_factory_hands_back_the_one_function_it_holds() {
+    let asked = |functions: &[String]| with_file(functions, &[], |cx, file| line_of(cx.factory_member_def(file, cx.name("useMatch"), cx.name("kickoff"))));
+    let factory = |more: &str| function("useMatch", [1, 9], more);
+    let inner = |name: &str, line: u32| function(name, [line, line], "");
+    assert_eq!(asked(&[factory(""), inner("kickoff", 2)]), Ok(Some(2)));
+    assert_eq!(asked(&[factory(""), inner("start", 2)]), Ok(None));
+    assert_eq!(asked(&[factory(""), inner("kickoff", 2), inner("kickoff", 3)]), Ok(None), "two of the name");
+    let under =
+        |field: &str| format!(r#""{field}":[{{"key":"kickoff","kind":"inline","local":"stop"}},{{"key":"kickoff","kind":"function","local":"start"}}]"#);
+    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("start", 2)]), Ok(Some(2)));
+    assert_eq!(asked(&[factory(&under("returnedListed")), inner("start", 2)]), Ok(Some(2)));
+    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("kickoff", 2)]), Ok(None), "the key names another");
+    assert_eq!(asked(&[factory(""), inner("kickoff", 2), function("useMatch", [20, 21], "")]), Ok(None), "two factories");
+    assert_eq!(asked(&[factory(""), function("run", [2, 5], ""), inner("kickoff", 3)]), Ok(None), "a function in between");
+    assert_eq!(asked(&[factory(""), function("kickoff", [20, 21], "")]), Ok(None), "nothing nests");
 }
 
 #[test]
-fn a_factory_hands_back_the_one_function_it_holds() {
-    let asked = |functions: &[String]| with_file(functions, &[], |cx, file| cx.factory_member_def(file, cx.name("useMatch"), cx.name("kickoff")));
-    let factory = |more: &str| function("useMatch", [1, 9], more);
-    let inner = |name: &str, line: u32| function(name, [line, line], "");
-    assert_eq!(asked(&[factory(""), inner("kickoff", 2)]), stop(27287));
-    assert_eq!(asked(&[factory(""), inner("start", 2)]), Ok(()));
-    assert_eq!(asked(&[factory(""), inner("kickoff", 2), inner("kickoff", 3)]), Ok(()), "two of the name");
-    let under =
-        |field: &str| format!(r#""{field}":[{{"key":"kickoff","kind":"inline","local":"stop"}},{{"key":"kickoff","kind":"function","local":"start"}}]"#);
-    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("start", 2)]), stop(27287));
-    assert_eq!(asked(&[factory(&under("returnedListed")), inner("start", 2)]), stop(27287));
-    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("kickoff", 2)]), Ok(()), "the key names another");
-    assert_eq!(asked(&[factory(""), inner("kickoff", 2), function("useMatch", [20, 21], "")]), Ok(()), "two factories");
-    assert_eq!(asked(&[factory(""), function("run", [2, 5], ""), inner("kickoff", 3)]), Ok(()), "a function in between");
-    assert_eq!(asked(&[factory(""), function("kickoff", [20, 21], "")]), Ok(()), "nothing nests");
+fn a_function_that_its_holder_gives_away_is_a_member() {
+    let lap = |more: &str| {
+        let functions = [function("engine", [1, 9], more), function("lap", [2, 3], ""), function("warm", [5, 6], "")];
+        with_file(&functions, &[], |cx, file| [false, true].map(|imported| line_of(cx.member_symbol_in(file, cx.name("lap"), imported))))
+    };
+    let returned = |row: &str| lap(&format!(r#""returnedMembers":[{row}]"#));
+    let (member, local) = ([Ok(Some(2)), Ok(None)], [Ok(None), Ok(None)]);
+    assert_eq!(returned(r#"{"key":"lap","kind":"inline"}"#), member, "but nobody can import it");
+    assert_eq!(returned(r#"{"key":"round","kind":"inline","local":"lap"}"#), local);
+    assert_eq!(returned(r#"{"key":"round","kind":"function","local":"lap"}"#), member);
+    assert_eq!(returned(r#"{"key":"lap","kind":"function"}"#), member);
+    assert_eq!(returned(r#"{"key":"lap","kind":"function","local":"warm"}"#), local);
+    assert_eq!(lap(r#""returnedListed":[{"key":"lap","kind":"inline"}]"#), member);
+    let stored = |from: &str, to: &str| lap(&format!(r#""valueFlow":[{{"kind":"copy","line":7,"from":{{{from}}},"to":{{{to}}}}}]"#));
+    let (own, on_self) = (r#""name":"lap""#, r#""name":"self","member":"lap""#);
+    assert_eq!(stored(own, on_self), member);
+    assert_eq!(stored(own, r#""name":"this","member":"lap""#), member);
+    assert_eq!(stored(own, r#""name":"self","member":"round""#), local);
+    assert_eq!(stored(own, r#""name":"car","member":"lap""#), local);
+    assert_eq!(stored(r#""name":"lap","member":"fast""#, on_self), local);
+    assert_eq!(stored(r#""name":"lap","module":true"#, on_self), local);
 }
 
 #[test]
 fn a_hit_has_the_definition_of_its_line() {
     with_file(&[function("play", [3, 4], "")], &[], |cx, file| {
         let of = |name: &str, line: u32| line_of(cx.definition_of(Hit { file, symbol: cx.name(name), line }));
-        assert_eq!([of("play", 3), of("play", 7), of("none", 3)], [Ok(Some(3)), stop(27359), stop(27359)]);
+        assert_eq!([of("play", 3), of("play", 7), of("none", 3)], [Ok(Some(3)), Ok(Some(3)), Ok(None)]);
+    });
+    let held = |line: u32| class("Club", [line, line + 5], &[function("run", [line + 1, line + 2], "")], "");
+    with_file(&[function("first", [1, 9], ""), function("second", [21, 29], "")], &[held(2), held(22)], |cx, file| {
+        let of = |line: u32| line_of(cx.definition_of(Hit { file, symbol: cx.name("Club.run"), line }));
+        assert_eq!([of(23), of(99)], [Ok(Some(23)); 2]);
+        assert_eq!(of(3), Ok(Some(3)), "the class around the line has the member under its own key");
     });
 }
 
@@ -124,10 +132,12 @@ fn a_caller_stands_in_the_innermost_class_around_the_call() {
 }
 
 #[test]
-fn a_function_that_extends_a_type_stops() {
+fn a_function_that_extends_a_type_stands_in_that_type() {
     let param = |more: &str| format!(r#""params":[{{"name":"club","type":"Club"{more}}}],{}"#, calls("play", 5, ""));
     let of = |span: [u32; 2], more: &str| caller_of(&[function("extra", span, &param(more))], &[], "extra");
-    assert_eq!(of([4, 6], r#","isReceiver":true"#), stop(8928));
+    let beside = caller_of(&[function("extra", [4, 6], &param(r#","isReceiver":true"#))], &[class("Club", [20, 30], &[], "")], "extra");
+    assert_eq!(beside, Ok(Some("Club".to_string())));
+    assert_eq!(of([4, 6], r#","isReceiver":true"#), Ok(None), "a type of another file");
     assert_eq!(of([4, 6], ""), Ok(Some(String::new())));
     assert_eq!(of([6, 7], r#","isReceiver":true"#), Ok(Some(String::new())), "the call stands in another");
 }
@@ -145,12 +155,19 @@ fn a_method_is_of_the_class_that_declares_it_on_its_line() {
 }
 
 #[test]
-fn a_function_that_bears_the_name_of_a_class_stops() {
-    let functions = [function("Club", [1, 2], ""), function("play", [3, 4], "")];
-    with_file(&functions, &[class("Club", [1, 2], &[], "")], |cx, file| {
-        let of = |name: &str| cx.namesake_of_class(file, cx.functions_named(file, cx.name(name)).next().unwrap());
-        assert_eq!([of("Club"), of("play")], [stop(6011), Ok(false)]);
-    });
+fn a_function_beside_a_class_of_its_name_builds_nothing() {
+    let of = |name: &str, function_line: u32, class_line: u32, methods: &[String]| {
+        let functions = [function(name, [function_line, function_line + 1], "")];
+        with_file(&functions, &[class("Club", [class_line, class_line + 6], methods, "")], |cx, file| {
+            cx.namesake_of_class(file, cx.functions_named(file, cx.name(name)).next().unwrap())
+        })
+    };
+    assert_eq!(of("play", 3, 10, &[]), Ok(false), "no class has the name");
+    assert_eq!(of("Club", 3, 10, &[]), Ok(true), "both are declared");
+    assert_eq!(of("Club", 10, 10, &[]), Ok(false), "the function is the class");
+    let built = function("constructor", [12, 13], "");
+    assert_eq!(of("Club", 12, 10, std::slice::from_ref(&built)), Ok(false), "the function is its constructor");
+    assert_eq!(of("Club", 3, 10, &[built]), Ok(true), "the constructor stands elsewhere");
 }
 
 #[test]
@@ -204,17 +221,23 @@ fn with_twins<T>(stated: &str, test: impl FnOnce(Cx) -> T) -> T {
 }
 
 #[test]
-fn a_call_of_a_class_that_is_declared_twice_stops() {
+fn a_bare_name_means_the_twin_that_its_scopes_reach() {
     let of = |stated: &str, line: u32, written: &str, path: &str| {
-        with_twins(stated, |cx| cx.lexical_twin_key(cx.site(FILE, "wash", line), cx.name(written), cx.file_of(path), cx.name("Kit")))
+        with_twins(stated, |cx| {
+            let class = TypeRef { name: cx.name("Kit"), file: cx.file_of(path) };
+            let key = cx.lexical_twin_key((cx.file_of(FILE), line), cx.name(written), class, TwinSide::Class).unwrap();
+            key.map(|key| cx.run.texts.get(key).to_string())
+        })
     };
-    assert_eq!(of(NO_RULE, 5, "Kit", FILE), stop(8344));
-    assert_eq!([of(NO_RULE, 25, "Kit", FILE), of(NO_RULE, 5, "Club.Kit", FILE), of(NO_RULE, 5, "Kit", "kit.go")], [Ok(()), Ok(()), Ok(())]);
-    assert_eq!(of(r#""enclosingTypesFirst":true"#, 25, "Kit", FILE), stop(8346));
-    assert_eq!(of(r#""has":{"lexicalConstants":true}"#, 25, "Kit", FILE), stop(8347));
+    let first = Some("Kit@L2".to_string());
+    assert_eq!(of(NO_RULE, 5, "Kit", FILE), first, "the function around the call has it");
+    assert_eq!(
+        [of(NO_RULE, 25, "Kit", FILE), of(NO_RULE, 5, "Club.Kit", FILE), of(NO_RULE, 5, "Kit", "kit.go"), of(NO_RULE, 0, "Kit", FILE)],
+        [const { None }; 4]
+    );
     let by_owner = r#""twinClassesByOwner":true"#;
-    assert_eq!(of(by_owner, 25, "Kit", FILE), stop(8341));
-    assert_eq!([of(by_owner, 25, "Club.Kit", FILE), of(by_owner, 25, "Kit", "kit.go")], [Ok(()), Ok(())]);
+    assert_eq!(of(by_owner, 5, "Kit", FILE), first);
+    assert_eq!([of(by_owner, 25, "Club.Kit", FILE), of(by_owner, 25, "Kit", "kit.go")], [const { None }; 2]);
 }
 
 #[test]
@@ -240,7 +263,7 @@ fn the_keys_of_twins_go_as_the_pattern_takes_them() {
 fn played(stated: &str, more: &str, name: &str, side: MemberSide, class_level: bool) -> Res<Option<u32>> {
     with_stated(stated, &[], &[class("Club", [1, 9], &[function("play", [3, 4], "")], more)], |cx, file| {
         let (class, method) = name.rsplit_once('.').unwrap();
-        let hit = cx.find_method_in_class(cx.name(class), file, cx.name(method), file, side, class_level)?;
+        let hit = cx.find_method_in_class(cx.name(class), file, cx.name(method), None, side, class_level)?;
         assert!(hit.is_none_or(|hit| (hit.file, cx.run.texts.get(hit.symbol)) == (file, name)));
         Ok(hit.map(|hit| hit.line))
     })
@@ -249,46 +272,121 @@ fn played(stated: &str, more: &str, name: &str, side: MemberSide, class_level: b
 #[test]
 fn a_class_has_the_methods_of_its_body() {
     let of = |stated: &str, more: &str, name: &str| played(stated, more, name, MemberSide::Instance, false);
-    assert_eq!([of(NO_RULE, "", "Club.play"), of(NO_RULE, "", "Club.train"), of(NO_RULE, "", "Garage.play")], [Ok(Some(3)), stop(26889), stop(26889)]);
-    assert_eq!(played(NO_RULE, "", "Club.play", MemberSide::Class, true), stop(26883));
+    assert_eq!([of(NO_RULE, "", "Club.play"), of(NO_RULE, "", "Club.train"), of(NO_RULE, "", "Garage.play")], [Ok(Some(3)), Ok(None), Ok(None)]);
+    assert_eq!(played(NO_RULE, "", "Club.play", MemberSide::Class, true), Ok(None), "the class object has it not");
     let (several, bases) = (r#""multipleInheritance":true"#, r#""implements":["Team","League"]"#);
-    assert_eq!([of(several, bases, "Club.play"), of(several, "", "Club.play"), of(NO_RULE, bases, "Club.play")], [stop(26765), Ok(Some(3)), Ok(Some(3))]);
-    assert_eq!([of(NO_RULE, "", "League::Club.play"), of(NO_RULE, "", "league.Club.play")], [stop(23257), stop(26889)]);
+    assert_eq!([of(several, bases, "Club.play"), of(several, "", "Club.play"), of(NO_RULE, bases, "Club.play")], [Ok(Some(3)); 3]);
+    assert_eq!([of(NO_RULE, "", "League::Club.play"), of(NO_RULE, "", "league.Club.play")], [Ok(None); 2]);
     let paths = r#""ownerPathTypes":true"#;
-    assert_eq!([of(paths, "", "League.Club.play"), of(paths, "", "league.Club.play")], [stop(23254), stop(26889)]);
+    assert_eq!([of(paths, "", "League.Club.play"), of(paths, "", "league.Club.play")], [Ok(None); 2]);
 }
 
-#[test]
-fn a_module_that_is_put_before_the_class_stops() {
-    let mixed = |kinds: &[&str]| {
-        let all: Vec<String> = kinds.iter().map(|kind| format!(r#"{{"name":"Timed","kind":"{kind}"}}"#)).collect();
-        format!(r#""mixins":[{}]"#, all.join(","))
+/// The line of the member `play` of `Club` for an instance and for the class itself.
+fn on_both_sides(stated: &str, functions: &[String], classes: &[String]) -> [Res<Option<u32>>; 2] {
+    let side = |side| {
+        with_stated(stated, functions, classes, |cx, file| {
+            let hit = cx.find_method_in_class(cx.name("Club"), file, cx.name("play"), None, side, side == MemberSide::Class)?;
+            Ok(hit.map(|hit| hit.line))
+        })
     };
-    let of = |kinds: &[&str], side: MemberSide| played(NO_RULE, &mixed(kinds), "Club.play", side, false);
-    assert_eq!(of(&["include", "prepend"], MemberSide::Instance), stop(26863));
-    assert_eq!([of(&["include", "extend"], MemberSide::Instance), of(&["prepend"], MemberSide::Class)], [Ok(Some(3)), Ok(Some(3))]);
+    [side(MemberSide::Instance), side(MemberSide::Class)]
+}
+
+fn play_on(line: u32, more: &str) -> [String; 1] {
+    [function("play", [line, line + 1], more)]
 }
 
 #[test]
-fn a_property_that_holds_no_function_stops() {
-    let property = |run: &Run, tables: &mut crate::Tables| {
-        let name = run.texts.keep("Club.name");
-        tables.symbols.declare(run.file(FILE).unwrap(), name, SymbolDef { name, line: 2, flags: SymbolDef::UNCALLABLE });
+fn modules_come_before_the_class_and_behind_it() {
+    let mixed = |rows: &[&str]| list("mixins", &rows.iter().map(|row| format!("{{{row}}}")).collect::<Vec<_>>());
+    let of = |methods: &[String], rows: &[&str]| {
+        let modules = [class("Timed", [20, 29], &play_on(21, ""), ""), class("Drill", [30, 39], &[function("run", [31, 32], "")], "")];
+        let club = class("Club", [1, 9], methods, &mixed(rows));
+        on_both_sides(NO_RULE, &[], &[&[club][..], &modules].concat())
     };
-    with_tables(Given { files: &[(FILE, &holding(&[], &[class("Club", [1, 9], &[], "")]))], ..Given::default() }, property, |cx| {
-        let file = cx.file_of(FILE);
-        assert_eq!(cx.find_method_in_class(cx.name("Club"), file, cx.name("name"), file, MemberSide::Instance, false), stop(26785));
-    });
+    let own = play_on(3, "");
+    let (include, prepend, extend) = (r#""name":"Timed","kind":"include""#, r#""name":"Timed","kind":"prepend""#, r#""name":"Timed","kind":"extend""#);
+    assert_eq!([of(&own, &[prepend]), of(&own, &[include])], [[Ok(Some(21)), Ok(None)], [Ok(Some(3)), Ok(None)]]);
+    assert_eq!([of(&[], &[include]), of(&[], &[extend])], [[Ok(Some(21)), Ok(None)], [Ok(None), Ok(Some(21))]]);
+    let drill = r#""name":"Drill","kind":"include""#;
+    assert_eq!(of(&[], &[&format!(r#"{drill},"aliases":{{"play":"run"}}"#), include])[0], Ok(Some(21)), "the last written first");
+    assert_eq!(of(&[], &[&format!(r#"{drill},"aliases":{{"play":"run"}}"#)])[0], Ok(Some(31)), "the class has renamed it");
+    assert_eq!(of(&[], &[&format!(r#"{include},"excludes":["play"]"#)])[0], Ok(None), "the class has left it out");
+    assert_eq!(of(&[], &[&format!(r#"{include},"injectedOnly":true"#)])[0], Ok(None), "the module has it for itself");
 }
 
 #[test]
-fn a_class_with_a_base_stops() {
-    let of = |more: &str, name: &str| with_file(&[], &[class("Club", [1, 9], &[], more)], |cx, file| cx.unseen_ancestor(cx.name(name), file));
-    assert_eq!([of("", "Club"), of("", "Match"), of(r#""extends":"league.Team<Kit>""#, "Club")], [Ok(false), stop(15752), stop(15757)]);
-    assert_eq!(of(r#""extends":"<Kit>""#, "Club"), Ok(false), "a base without a name");
-    let mixed = |more: &str| of(&format!(r#""mixins":[{{"name":"Timed",{more}}}]"#), "Club");
-    assert_eq!([mixed(r#""kind":"include""#), mixed(r#""kind":"extend""#)], [stop(15757), Ok(false)]);
-    assert_eq!(mixed(r#""kind":"include","injectedOnly":true"#), Ok(false));
+fn an_included_module_extends_the_class_object() {
+    let club = class("Club", [1, 9], &[], r#""mixins":[{"name":"Timed","kind":"include"}]"#);
+    let timed = |more: &str| class("Timed", [20, 29], &[], more);
+    let methods = class("ClassMethods", [30, 39], &play_on(31, ""), "");
+    let of = |more: &str| on_both_sides(NO_RULE, &[], &[club.clone(), timed(more), methods.clone()]);
+    assert_eq!(of(r#""includerExtends":["Referee","ClassMethods"]"#), [Ok(None), Ok(Some(31))]);
+    assert_eq!(of(""), [Ok(None), Ok(None)]);
+}
+
+#[test]
+fn a_property_that_holds_no_function_is_the_last_answer() {
+    let asked = |base: &str, in_base: u32| {
+        let mark = |run: &Run, tables: &mut crate::Tables| {
+            for (name, line, flags) in [("Club.name", 2, SymbolDef::UNCALLABLE), ("Team.name", 22, in_base as u16)] {
+                let name = run.texts.keep(name);
+                tables.symbols.declare(run.file(FILE).unwrap(), name, SymbolDef::new(name, line, flags));
+            }
+        };
+        let classes = [class("Club", [1, 9], &[], base), class("Team", [20, 29], &[], "")];
+        with_tables(Given { files: &[(FILE, &holding(&[], &classes))], ..Given::default() }, mark, |cx| {
+            let hit = cx.find_method_in_class(cx.name("Club"), cx.file_of(FILE), cx.name("name"), None, MemberSide::Instance, false);
+            hit.map(|hit| hit.map(|hit| hit.line))
+        })
+    };
+    let team = r#""extends":"Team""#;
+    assert_eq!([asked("", 0), asked(team, 0), asked(team, SymbolDef::UNCALLABLE.into())], [Ok(Some(2)), Ok(Some(22)), Ok(Some(2))]);
+}
+
+#[test]
+fn a_walk_goes_up_and_ends_where_classes_extend_each_other() {
+    let of = |base: &str, methods: &[String]| {
+        let classes = [class("Club", [1, 9], &[], r#""extends":"Team""#), class("Team", [20, 29], methods, base)];
+        on_both_sides(NO_RULE, &[], &classes)
+    };
+    assert_eq!(of("", &play_on(21, "")), [Ok(Some(21)), Ok(None)]);
+    assert_eq!(of(r#""extends":"Club""#, &[]), [Ok(None); 2]);
+}
+
+#[test]
+fn a_walk_through_interfaces_asks_the_base_first() {
+    let classes = |base: &[String]| {
+        [
+            class("Club", [1, 9], &[], r#""extends":"Team","implements":["Fans","Playable"]"#),
+            class("Team", [20, 29], base, ""),
+            class("Playable", [30, 39], &play_on(31, ""), r#""kind":"interface""#),
+        ]
+    };
+    let of = |base: &[String], through_implements: bool| {
+        with_file(&[], &classes(base), |cx, file| {
+            let walk = ancestors::MemberWalk { through_implements, ..ancestors::MemberWalk::of(cx.name("play"), None, MemberSide::Instance, false) };
+            let class = TypeRef { name: cx.name("Club"), file };
+            cx.method_along_ancestors(class, walk, &mut ancestors::Seen::default()).map(|hit| hit.map(|hit| hit.line))
+        })
+    };
+    assert_eq!([of(&[], true), of(&play_on(21, ""), true), of(&[], false)], [Ok(Some(31)), Ok(Some(21)), Ok(None)]);
+}
+
+#[test]
+fn a_base_that_the_project_does_not_declare_is_unseen() {
+    let of = |more: &str| {
+        let team = class("Team", [20, 29], &[], r#""extends":"Club""#);
+        let staff = class("Staff", [30, 39], &[], r#""extends":"Payroll""#);
+        with_file(&[], &[class("Club", [1, 9], &[], more), team, staff], |cx, file| cx.unseen_ancestor(cx.name("Club"), file))
+    };
+    assert_eq!([of(""), of(r#""extends":"<Kit>""#)], [Ok(false), Ok(false)], "no base, and one without a name");
+    assert_eq!([of(r#""extends":"league.Side<Kit>""#), of(r#""extends":"Staff""#)], [Ok(true), Ok(true)], "the base, and the base of that");
+    assert_eq!(of(r#""extends":"Team""#), Ok(false), "a class that is its own ancestor");
+    let mixed = |name: &str, more: &str| of(&format!(r#""mixins":[{{"name":"{name}",{more}}}]"#));
+    assert_eq!([mixed("Timed", r#""kind":"include""#), mixed("Team", r#""kind":"include""#)], [Ok(true), Ok(false)]);
+    assert_eq!([mixed("Timed", r#""kind":"extend""#), mixed("Timed", r#""kind":"include","injectedOnly":true"#)], [Ok(false), Ok(false)]);
+    assert_eq!(with_file(&[], &[], |cx, file| cx.unseen_ancestor(cx.name("Match"), file)), Ok(false));
 }
 
 #[test]

@@ -2,9 +2,11 @@
 
 mod arg_kinds;
 mod collection_element;
+mod library_types;
 mod packages;
+mod value_out;
 
-use link_api::{CallHooks, Hooks, PackageRules};
+use link_api::{CallHooks, Hooks, PackageRules, ValueOut};
 use model::PackageEcosystem;
 
 pub static HOOKS: Hooks = Hooks {
@@ -14,5 +16,8 @@ pub static HOOKS: Hooks = Hooks {
     ],
     calls: &CallHooks { is_function_type: Some(arg_kinds::is_function_type), ..CallHooks::NONE },
     collection_element_of: Some(collection_element::collection_element),
+    library_property_type: Some(library_types::library_property_type),
+    library_supertypes: Some(library_types::library_supertypes),
+    value_out: &ValueOut { takes: Some(value_out::takes), ..ValueOut::NONE },
     ..Hooks::NONE
 };

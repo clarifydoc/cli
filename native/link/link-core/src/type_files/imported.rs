@@ -50,7 +50,7 @@ impl<'m> Cx<'_, 'm> {
     /// The import that binds the name under another one than the module's own (`import { Engine as Motor }`, `use
     /// garage::Mechanic as Fixer`), and that name. A default binding names the module's default, whatever the module calls it.
     // port: src/core/symbol-linker.ts#importRename@8463e8b32ec9
-    fn import_rename(self, local: Text, file: FileId) -> Res<Option<(&'m ImportInfo, Text)>> {
+    pub(crate) fn import_rename(self, local: Text, file: FileId) -> Res<Option<(&'m ImportInfo, Text)>> {
         for import in self.run.imports_of(file) {
             if self.guards_name(import, local) && self.import_path(import.source.into(), file)?.is_some() {
                 return Ok(None);
@@ -69,7 +69,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The one file of the package that the import names which declares the class at its top level.
     // port: src/core/symbol-linker.ts#packageClassFile@317d5be72e4b
-    pub(super) fn package_class_file(self, import: &ImportInfo, name: Text, file: FileId) -> Res<Option<FileId>> {
+    pub(crate) fn package_class_file(self, import: &ImportInfo, name: Text, file: FileId) -> Res<Option<FileId>> {
         let source = self.run.text(import.source);
         let package = source.strip_prefix("_root_.").unwrap_or(source);
         let mut declaring = None;
@@ -85,7 +85,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// The class of the name that the file declares, else the one that it hands on.
-    pub(super) fn class_or_forwarded(self, file: FileId, name: Text) -> Res<Option<TypeRef>> {
+    pub(crate) fn class_or_forwarded(self, file: FileId, name: Text) -> Res<Option<TypeRef>> {
         if self.tables.class_at.has(file, name) {
             return Ok(Some(TypeRef { name, file }));
         }
@@ -205,13 +205,13 @@ fn qualifier_of<'w>(written: &'w str, name: &str) -> Option<&'w str> {
 
 /// Whether the name is what an import calls the module that the file is: its own stem, or the directory whose index it is.
 // port: src/core/twin-classes.ts#namesModule@efe4d9751a1d
-fn names_module(path: &str, name: &str) -> bool {
+pub(crate) fn names_module(path: &str, name: &str) -> bool {
     let mut segments = path.rsplit('/');
     segments.next().is_some_and(|file| without_ending(file) == name) || segments.next() == Some(name)
 }
 
 /// `replace(/\.[^.]+$/, "")`
-pub(super) fn without_ending(file: &str) -> &str {
+pub(crate) fn without_ending(file: &str) -> &str {
     match file.rfind('.') {
         Some(dot) if dot + 1 < file.len() => &file[..dot],
         _ => file,

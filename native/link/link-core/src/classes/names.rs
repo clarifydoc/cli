@@ -24,8 +24,15 @@ impl Cx<'_, '_> {
         shape.head.and_then(Text::said).zip(rest)
     }
 
+    /// The class and the member of a definition's name, cut at its last dot. `None` where it has none.
+    pub(crate) fn cut_member(self, name: Text) -> Option<(Text, Text)> {
+        let (texts, written) = (&self.run.texts, self.run.texts.get(name));
+        let (class, member) = written.rsplit_once('.').filter(|(class, _)| !class.is_empty())?;
+        Some((texts.keep(class), texts.keep(member)))
+    }
+
     /// `` `${class}.${member}` ``, where the run has that text.
-    pub(super) fn member_name(self, class: Text, member: Text) -> Option<Text> {
+    pub(crate) fn member_name(self, class: Text, member: Text) -> Option<Text> {
         self.joined([class, member].map(|name| self.run.texts.get(name)), "")
     }
 

@@ -9,17 +9,17 @@ use model::{ClassInfo, FileId};
 
 /// The classes of a file as its rules read them.
 #[derive(Clone, Copy)]
-pub(super) struct Classes<'r, 'm> {
+pub(crate) struct Classes<'r, 'm> {
     run: &'r Run<'m>,
     all: &'m [ClassInfo],
 }
 
 impl<'r, 'm> Classes<'r, 'm> {
-    pub(super) fn of(run: &'r Run<'m>, file: FileId) -> Self {
+    pub(crate) fn of(run: &'r Run<'m>, file: FileId) -> Self {
         Classes { run, all: run.analysis(file).classes.of(run.model()) }
     }
 
-    pub(super) fn at(self, class: u32) -> &'m ClassInfo {
+    pub(crate) fn at(self, class: u32) -> &'m ClassInfo {
         &self.all[class as usize]
     }
 
@@ -55,13 +55,13 @@ impl<'r, 'm> Classes<'r, 'm> {
 
     /// The classes at the path of an owner and the names behind it. The owner is a class that the file writes.
     // port: src/core/symbol-linker.ts#classesAtOwnerPath@54ce317eee1e
-    pub(super) fn at_owner_path<'n>(self, owner: &str, rest: impl IntoIterator<Item = &'n str>) -> Vec<u32> {
+    pub(crate) fn at_owner_path<'n>(self, owner: &str, rest: impl IntoIterator<Item = &'n str>) -> Vec<u32> {
         self.nested_along(self.written_as(owner), rest)
     }
 
     /// Of a class and its companion object the one that the side means. Another set stays as it is.
     // port: src/core/symbol-linker.ts#onSide@94eb23021155
-    pub(super) fn on_side(self, classes: Vec<u32>, side: TwinSide) -> Vec<u32> {
+    pub(crate) fn on_side(self, classes: Vec<u32>, side: TwinSide) -> Vec<u32> {
         let [first, second] = classes[..] else { return classes };
         let meant = |class: u32| self.at(class).companion_object(self.run.model()).is_some() == (side == TwinSide::Object);
         match (meant(first), meant(second)) {
@@ -94,7 +94,7 @@ impl Cx<'_, '_> {
     /// The name, or the key where the file has the name twice, of the class that the path `written` stands for in the file:
     /// the one inside the lines of its owner, or the generated one that states the path. `None` where none or two are at it.
     // port: src/core/symbol-linker.ts#nestedClassByPath@930eea2a50d9
-    pub(super) fn nested_class_by_path(self, file: FileId, written: &str) -> Option<Text> {
+    pub(crate) fn nested_class_by_path(self, file: FileId, written: &str) -> Option<Text> {
         let (head, rest) = written.split_once('.')?;
         let (run, model) = (self.run, self.run.model());
         let classes = Classes::of(run, file);

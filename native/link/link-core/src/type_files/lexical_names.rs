@@ -52,7 +52,7 @@ impl<'r> Cx<'r, '_> {
 
     /// The paths of classes whose last name it is, in the order they are declared.
     // port: src/core/symbol-linker.ts#typePathsEndingIn@0d1e5e0699ab
-    fn paths_ending_in(self, leaf: Text) -> Res<impl Iterator<Item = Text> + 'r> {
+    pub(crate) fn paths_ending_in(self, leaf: Text) -> Res<impl Iterator<Item = Text> + 'r> {
         let texts = &self.run.texts;
         let by_leaf = link_api::once_or_try(&self.caches.type_files.paths_by_leaf, || -> Res<Groups<Text>> {
             let leaf_of = |path: Text| texts.get(path).rsplit("::").next().map(|leaf| (texts.keep(leaf), path));

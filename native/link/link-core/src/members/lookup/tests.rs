@@ -302,7 +302,7 @@ fn a_bare_name_is_the_class_of_the_scopes_around_it() {
         let given = Given { language: "ruby", hooks: &LEXICAL, stated: r#""has":{"lexicalConstants":true}"#, files: &files, ..Given::default() };
         with_run(given, |cx| {
             let making = Making::new(cx).unwrap();
-            let found = making.named_in_scope(cx.name(name), cx.run.analysis(cx.file_of("a.rb")), line).unwrap();
+            let found = cx.constant_ref_in(making.classes(), cx.name(name), cx.run.analysis(cx.file_of("a.rb")), line).unwrap();
             path(&making, found.map(|found| found.file))
         })
     };

@@ -44,6 +44,16 @@ impl<K: Eq + Hash, V: Clone> Cached<K, V> {
         Ok(made)
     }
 
+    /// What is kept, for a question that does not keep every answer it makes. `keep` is then said where the TypeScript
+    /// says `memo.set`.
+    pub fn known(&self, key: &K) -> Option<V> {
+        self.0.borrow().get(key).cloned()
+    }
+
+    pub fn keep(&self, key: K, value: V) {
+        self.0.borrow_mut().insert(key, value);
+    }
+
     pub fn get_or(&self, key: K, make: impl FnOnce() -> V) -> V {
         let Ok(value) = self.get_or_try(key, || Ok::<V, Infallible>(make()));
         value
@@ -89,6 +99,8 @@ mod tests {
         assert_eq!((total, goals.get_or(2, || unreachable!()), goals.get_or(1, || unreachable!())), (2, 2, 1));
         assert_eq!(goals.get_or_try(3, || Err("rain")), Err("rain"));
         assert_eq!(goals.get_or_try(3, || Ok::<u32, &str>(3)), Ok(3));
+        goals.keep(4, 5);
+        assert_eq!([goals.known(&4), goals.known(&5)], [Some(5), None]);
     }
 
     #[test]

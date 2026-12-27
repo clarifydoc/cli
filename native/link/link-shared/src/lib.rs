@@ -12,6 +12,7 @@ mod resolve_target;
 mod split_top_level;
 mod test_files;
 mod type_parser;
+mod value_out;
 pub mod written;
 
 pub use builtin_types::is_builtin_type;
@@ -22,7 +23,8 @@ pub use file_path_map::FilePathMap;
 pub use paths::*;
 pub use split_top_level::{split_top_level, Split, Tail};
 pub use test_files::{in_fixture_folder, is_test_file, is_test_support};
-pub use type_parser::{owner_type_path, receiver_type_candidates, receiver_type_name, Joined};
+pub use type_parser::{library_receiver_type, owner_type_path, receiver_type_candidates, receiver_type_name, Joined};
+pub use value_out::ValueOutTables;
 
 /// The one of the items; `None` for none and for several.
 pub fn only<T>(items: impl IntoIterator<Item = T>) -> Option<T> {

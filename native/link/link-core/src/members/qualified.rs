@@ -2,7 +2,6 @@
 
 use crate::languages::package_scoped;
 use crate::shape::ends_at;
-use crate::tables::ClassAt;
 use crate::type_files::inherits::holds_class;
 use crate::{Cx, Res, Told};
 use link_api::Text;
@@ -10,7 +9,7 @@ use link_shared::written::{first_part, is_word};
 use model::{ClassInfo, FileId, ImportInfo, Language, Str};
 
 /// The files that declare a class of the name, as who asks sees them.
-type FilesOf<'a> = &'a dyn Fn(Text) -> Vec<FileId>;
+type FilesOf<'a> = &'a dyn Fn(Text) -> Res<Vec<FileId>>;
 
 impl<'m> Cx<'_, 'm> {
     /// The one file with the class that a type means which is written through its package or namespace
@@ -20,13 +19,13 @@ impl<'m> Cx<'_, 'm> {
     /// type that is written bare, for a qualifier that may still be a class or an alias, and for a package with several of the
     /// files. `from` is the file that writes the type.
     // port: src/core/symbol-linker.ts#packageQualifiedFile@11389a55d1d2
-    pub(super) fn package_qualified_file(self, written: &str, name: Text, files_of: FilesOf, from: FileId) -> Res<Told<FileId>> {
+    pub(crate) fn package_qualified_file(self, written: &str, name: Text, files_of: FilesOf, from: FileId) -> Res<Told<FileId>> {
         let (run, model) = (self.run, self.run.model());
         if !written.contains('.') {
             return Ok(Told::Unsaid);
         }
         let Some(qualifier) = qualifiers_of(written, run.texts.get(name)).next() else { return Ok(Told::Unsaid) };
-        let files = files_of(name);
+        let files = files_of(name)?;
         let home = files.first().map(|file| run.language_of(*file));
         let at_home = files.iter().filter(|file| Some(run.language_of(**file)) == home).map(|file| (*file, self.package_of_class(*file, name)));
         let packages: Vec<(FileId, &str)> = at_home.filter(|(_, package)| !package.is_empty()).collect();
@@ -66,7 +65,7 @@ impl<'m> Cx<'_, 'm> {
         let mut named = packages.iter().filter(|(_, package)| ends_at(package, qualifier, "."));
         Ok(match (named.next(), named.next()) {
             (Some((file, _)), None) => Told::Is(*file),
-            (None, _) if !self.may_be_nested_or_alias(qualifier, name, files_of, from) => Told::Nothing,
+            (None, _) if !self.may_be_nested_or_alias(qualifier, name, files_of, from)? => Told::Nothing,
             _ => Told::Unsaid,
         })
     }
@@ -74,7 +73,7 @@ impl<'m> Cx<'_, 'm> {
     /// Whether the qualifier may still be a class around the type or an alias of an import, so that the rules of the bare name
     /// hold.
     // port: src/core/symbol-linker.ts#qualifierMayBeNestedOrAlias@7920710dbc05
-    fn may_be_nested_or_alias(self, qualifier: &str, name: Text, files_of: FilesOf, from: FileId) -> bool {
+    pub(crate) fn may_be_nested_or_alias(self, qualifier: &str, name: Text, files_of: FilesOf, from: FileId) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
         let written = [qualifier, ".", run.texts.get(name)].concat();
         let owner = qualifier.rsplit('.').next().unwrap_or_default();
@@ -85,21 +84,24 @@ impl<'m> Cx<'_, 'm> {
                 || outers().any(|outer| classes.iter().any(|class| run.class_name(class) == name && holds_class(outer, class)))
         };
         let asked = [run.texts.find(qualifier), run.texts.find(owner), Some(name)];
-        if asked.into_iter().flatten().any(|name| files_of(name).into_iter().any(nested)) {
-            return true;
+        for name in asked.into_iter().flatten() {
+            if files_of(name)?.into_iter().any(nested) {
+                return Ok(true);
+            }
         }
         let source = run.analysis(from);
         let is_alias = |name: Str| [qualifier, &written].contains(&run.text(name));
-        source.type_aliases(model).is_some_and(|aliases| aliases.of(model).iter().any(|alias| is_alias(alias.name)))
-            || asked[0].is_some_and(|qualifier| run.imports_of(from).iter().any(|import| self.own_value(import.aliases(model), qualifier).is_some()))
+        Ok(source.type_aliases(model).is_some_and(|aliases| aliases.of(model).iter().any(|alias| is_alias(alias.name)))
+            || asked[0].is_some_and(|qualifier| run.imports_of(from).iter().any(|import| self.own_value(import.aliases(model), qualifier).is_some())))
     }
 
     /// The files with a type that is written through the package an import binds (`*squadRepo.Repository`, `[]league.Club`),
     /// where a package is the scope: those of that package, whatever namesake another one has, and never of the package of
     /// `consumer` itself. `None` where the type is written otherwise, where no import binds the qualifier, or where the folder of
     /// the import has no such type: the rules of the bare name decide. Test files only where no other file declares it.
+    /// `declares` says whether a file has the type.
     // port: src/core/symbol-linker.ts#packageQualifiedType@aef0508ffcc6
-    pub(super) fn package_qualified_type(self, consumer: FileId, written: &str, name: Text, class_at: &ClassAt) -> Res<Option<Vec<FileId>>> {
+    pub(crate) fn package_qualified_type(self, consumer: FileId, written: &str, name: Text, declares: impl Fn(FileId) -> bool) -> Res<Option<Vec<FileId>>> {
         let run = self.run;
         if !package_scoped(run, run.language_of(consumer)) || !written.contains('.') {
             return Ok(None);
@@ -109,12 +111,14 @@ impl<'m> Cx<'_, 'm> {
         let binds = |import: &&ImportInfo| !import.is_type && run.specifiers(import).has(qualifier);
         let Some(import) = run.imports_of(consumer).iter().find(binds) else { return Ok(None) };
         let Told::Is(folder) = self.tables.import_directory.exact(self, run.text(import.source), consumer)? else { return Ok(None) };
+        // The table knows the texts of the folders, so it is made before one is looked for.
+        let directories = self.files_by_directory();
         let folder = if folder == Text::EMPTY { Some(folder) } else { run.texts.find(&[run.texts.get(folder), "/"].concat()) };
         let files = match folder {
-            Some(folder) => self.files_by_directory().get(folder).map_or(&[][..], Vec::as_slice),
+            Some(folder) => directories.get(folder).map_or(&[][..], Vec::as_slice),
             None => &[],
         };
-        let files: Vec<FileId> = files.iter().copied().filter(|file| *file != consumer && class_at.has(*file, name)).collect();
+        let files: Vec<FileId> = files.iter().copied().filter(|file| *file != consumer && declares(*file)).collect();
         // The patterns are those of the language of `consumer`.
         let is_production = |file: &FileId| !link_shared::is_test_file(run.path(*file), run.language_of(consumer), run);
         let production: Vec<FileId> = files.iter().copied().filter(is_production).collect();
@@ -125,7 +129,7 @@ impl<'m> Cx<'_, 'm> {
     /// Whether the class that the look-up by name found for a type written with the path of a namespace (`other::Valve`) is one
     /// that its file keeps to itself in another namespace.
     // port: src/core/symbol-linker.ts#declaredInOtherNamespace@862f0a0a45a4
-    pub(super) fn declared_in_other_namespace(
+    pub(crate) fn declared_in_other_namespace(
         self,
         class: Option<&ClassInfo>,
         written: &str,
@@ -147,7 +151,7 @@ impl<'m> Cx<'_, 'm> {
 
 /// The path of names in front of each place that writes `name` whole, from left to right: `(?:^|[^\w.])(path)\.name(?![\w.])`
 /// in the TypeScript, which takes the first. A path ends where the names and dots before it end, so each place has one.
-fn qualifiers_of<'w>(written: &'w str, name: &str) -> impl Iterator<Item = &'w str> {
+pub(crate) fn qualifiers_of<'w>(written: &'w str, name: &str) -> impl Iterator<Item = &'w str> {
     let in_path = |c: char| is_word(c) || c == '.';
     let is_name = |name: &str| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit());
     let tail = [".", name].concat();
@@ -199,9 +203,9 @@ mod tests {
 
     /// The file that the type means, asked over all files with a class of the name.
     fn qualified<'m>(cx: Cx<'_, 'm>, written: &str, name: &str, from: &str) -> Res<Told<&'m str>> {
-        let files_of = |name: Text| -> Vec<FileId> {
+        let files_of = |name: Text| -> Res<Vec<FileId>> {
             let declares = |file: &&model::FileAnalysis| file.classes.of(cx.run.model()).iter().any(|class| cx.run.class_name(class) == name);
-            cx.run.files().iter().filter(declares).map(|file| file.file_path).collect()
+            Ok(cx.run.files().iter().filter(declares).map(|file| file.file_path).collect())
         };
         Ok(match cx.package_qualified_file(written, cx.name(name), &files_of, cx.file_of(from))? {
             Told::Is(file) => Told::Is(cx.run.path(file)),
@@ -234,8 +238,7 @@ mod tests {
     #[test]
     fn a_type_written_behind_an_import_is_of_the_folder_it_names() {
         with_run(Given { files: &[("club.go", "")], ..Given::default() }, |cx| {
-            let at = ClassAt::default();
-            let asked = |written| cx.package_qualified_type(cx.file_of("club.go"), written, cx.name("Lineup"), &at).unwrap();
+            let asked = |written| cx.package_qualified_type(cx.file_of("club.go"), written, cx.name("Lineup"), |_| true).unwrap();
             assert_eq!([asked("squad.Lineup"), asked("Lineup")], [None, None]);
         });
     }

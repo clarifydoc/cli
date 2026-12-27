@@ -19,7 +19,6 @@ pub(crate) enum Keep {
     /// The declaring files, else all of them.
     All,
     /// The declaring files, and the others behind them.
-    #[cfg_attr(not(test), expect(dead_code, reason = "asked by the builders that are not ported"))]
     PartsLast,
 }
 

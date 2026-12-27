@@ -212,7 +212,7 @@ impl<'r> Cx<'r, '_> {
     /// The sub-project whose package the import names, that of the longest name where several fit. A longer path still names the
     /// package where the registry says what stands behind the name.
     // port: src/core/symbol-linker.ts#packageProjectOf@06742d4ca590
-    pub(super) fn package_project_of(self, source: &str, language: Language) -> Res<Option<Text>> {
+    pub(crate) fn package_project_of(self, source: &str, language: Language) -> Res<Option<Text>> {
         let (run, model) = (self.run, self.run.model());
         let mut best = None;
         for ecosystem in run.facts_for(language).and_then(|stated| stated.package_ecosystems).unwrap_or_default().of(model) {

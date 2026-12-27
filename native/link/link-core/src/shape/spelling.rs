@@ -1,8 +1,6 @@
 //! The questions about the text of a name, walked by hand: each stands beside the pattern it takes the place of, and a
 //! test holds the two against each other. They are asked once for each different name, `binds_name` for each parameter.
 
-use crate::Res;
-
 /// `/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[\](?:\.[A-Za-z_$][\w$]*)?)$/`: a member or an element of a map.
 pub(super) const MAP_CALL: u16 = 1;
 /// `/^[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/`: a member further down.
@@ -10,15 +8,13 @@ pub(super) const DEEP_MEMBER_CALL: u16 = 1 << 1;
 /// `/^[A-Za-z_$][\w$]*\[\](?:\.(.+))?$/`: an element of a record.
 pub(super) const RECORD_CALL: u16 = 1 << 2;
 /// The name writes a `<`.
-pub(super) const HAS_ANGLE: u16 = 1 << 3;
+pub(crate) const HAS_ANGLE: u16 = 1 << 3;
 /// The last name of a dotted one is declared nowhere.
 pub(super) const NOTHING_DECLARED: u16 = 1 << 4;
-/// `dotted_leaf` stops at this name.
-pub(super) const LEAF_STOPS: u16 = 1 << 5;
 /// `/^new\s/i`.
-pub(super) const NEW_WORD: u16 = 1 << 6;
+pub(crate) const NEW_WORD: u16 = 1 << 6;
 /// `/^[A-Z]\w*$/` of the first part.
-pub(super) const CLASS_HEAD: u16 = 1 << 7;
+pub(crate) const CLASS_HEAD: u16 = 1 << 7;
 /// The first part writes `::`.
 pub(crate) const HAS_COLONS: u16 = 1 << 8;
 
@@ -96,21 +92,21 @@ pub(super) fn spells_new(text: &str) -> bool {
     text.get(..3).is_some_and(|word| word.eq_ignore_ascii_case("new")) && text[3..].starts_with(model::is_space)
 }
 
-/// The name after the last dot. Its `null` for a name without one is an answer; the brackets of a chain and a last name
-/// that is no plain one are stops.
+/// The plain name after the last dot that stands outside of brackets (`park` of `garage.bay("7.5").park`). `None` where no
+/// dot does, or where what follows it is no plain name.
 // port: src/core/symbol-linker.ts#dottedLeaf@1dbf74bcf719
-pub(super) fn dotted_leaf(name: &str) -> Res<Option<&str>> {
-    let first = name.chars().next().map_or(0, char::len_utf8);
-    for (at, c) in name[first..].char_indices().rev() {
-        never!(matches!(c, ')' | ']' | '}'), 12776);
-        never!(matches!(c, '(' | '[' | '{'), 12777);
-        if c == '.' {
-            let leaf = &name[first + at + 1..];
-            never!(!is_plain_name(leaf), 12780);
-            return Ok(Some(leaf));
+pub(crate) fn dotted_leaf(name: &str) -> Option<&str> {
+    let mut depth = 0_u32;
+    // A dot in the first place counts for none.
+    for (at, byte) in name.bytes().enumerate().skip(1).rev() {
+        match byte {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' => depth = depth.checked_sub(1)?,
+            b'.' if depth == 0 => return Some(&name[at + 1..]).filter(|leaf| is_plain_name(leaf)),
+            _ => {}
         }
     }
-    Ok(None)
+    None
 }
 
 /// Whether the pattern of a destructured parameter (`{ park: go }`) binds the name. TypeScript makes a pattern from each
@@ -135,7 +131,6 @@ pub(crate) fn binds_name(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Stop;
     use js_regex::{escape, js_regex, JsRegex};
 
     /// All texts of up to `most` of the pieces.
@@ -200,12 +195,13 @@ mod tests {
 
     #[test]
     fn the_last_name_stands_behind_the_last_dot() {
-        assert_eq!(dotted_leaf("garage.bay.park"), Ok(Some("park")));
-        assert_eq!(dotted_leaf("bays[].park"), Ok(Some("park")), "brackets before the dot are not looked at");
-        assert_eq!([dotted_leaf("park"), dotted_leaf(".park"), dotted_leaf("")], [Ok(None); 3], "a dot in the first place counts for none");
-        let stop = |line| Err(Stop::Outside(("symbol-linker", line)));
-        assert_eq!(dotted_leaf("garage.bay(1)"), stop(12776));
-        assert_eq!(dotted_leaf("garage.bay("), stop(12777));
-        assert_eq!([dotted_leaf("garage."), dotted_leaf("garage.7"), dotted_leaf("garage.a::b")], [stop(12780); 3]);
+        assert_eq!(dotted_leaf("garage.bay.park"), Some("park"));
+        assert_eq!(dotted_leaf("bays[].park"), Some("park"));
+        assert_eq!(dotted_leaf("garage.bay(club.size)"), None, "the last name is called");
+        assert_eq!(dotted_leaf("garage.bay(club.size).park"), Some("park"), "a dot in brackets counts for none");
+        assert_eq!([dotted_leaf("park"), dotted_leaf(".park"), dotted_leaf("")], [None; 3], "nor does one in the first place");
+        assert_eq!(dotted_leaf("park(club.size)"), None);
+        assert_eq!(dotted_leaf("garage.bay("), None, "a bracket that nothing closes");
+        assert_eq!([dotted_leaf("garage."), dotted_leaf("garage.7"), dotted_leaf("garage.a::b")], [None; 3]);
     }
 }

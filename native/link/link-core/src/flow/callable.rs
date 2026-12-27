@@ -85,16 +85,33 @@ impl<'r, 'm> Cx<'r, 'm> {
         first.or_else(|| self.cut_name(symbol).and_then(|(class, name)| self.class_method_named(file, class, name)))
     }
 
-    /// The type that the file declares for the name in the function: of a local, a parameter or a field of its class.
-    // port: src/core/symbol-linker.ts#receiverDeclaredType@4a6d15a83d7e
+    /// [`Cx::declared_by`] for who asks about no call in particular.
     pub(super) fn receiver_declared_type(self, file: FileId, symbol: Text, head: Text) -> Res<Option<Cow<'r, str>>> {
+        let caller = self.callable_named(file, symbol).map(|callable| (callable, None));
+        self.declared_by((file, symbol), caller, head, false)
+    }
+
+    /// The type that the file declares for the name in the function: of a local, a parameter or a field of its class. Of the
+    /// locals of `caller` those count that the line beside it sees; without a caller the class alone is asked. `chained`: the
+    /// call goes on through what the head has, and a guess at the type of a local then says nothing.
+    // port: src/core/symbol-linker.ts#receiverDeclaredType@4a6d15a83d7e
+    pub(crate) fn declared_by(
+        self,
+        (file, symbol): (FileId, Text),
+        caller: Option<(Id<FunctionInfo>, Option<u32>)>,
+        head: Text,
+        chained: bool,
+    ) -> Res<Option<Cow<'r, str>>> {
         let (run, model) = (self.run, self.run.model());
         let as_declared = |written: Str| self.named_declared_type(run.text(written), run.language_of(file));
-        if let Some(callable) = self.callable_named(file, symbol).map(|callable| callable.of(model)) {
-            if let Some(local) = callable.local_types.unwrap_or_default().of(model).iter().find(|local| local.name == head) {
+        if let Some((caller, line)) = caller {
+            if let Some(local) = self.locals_visible_at(caller, line).find(|local| local.name == head) {
+                if chained && local.soft(model).is_some() {
+                    return Ok(None);
+                }
                 return as_declared(local.type_path(model).unwrap_or(local.r#type));
             }
-            let param = callable.params.of(model).iter().find(|param| param.name == head);
+            let param = caller.of(model).params.of(model).iter().find(|param| param.name == head);
             if let Some((param, written)) = param.and_then(|param| Some((param, param.r#type.filter(|written| model::says(*written))?))) {
                 return as_declared(param.type_path(model).unwrap_or(written));
             }
@@ -111,7 +128,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The class that a declared type names: with the path that is written before it, where one is, so that a name which is
     /// alone in the project is not taken for that of a namesake elsewhere. `None` for a type of the language.
     // port: src/core/symbol-linker.ts#namedDeclaredType@b78a4ec72a7f
-    fn named_declared_type(self, written: &str, language: Language) -> Res<Option<Cow<'r, str>>> {
+    pub(crate) fn named_declared_type(self, written: &str, language: Language) -> Res<Option<Cow<'r, str>>> {
         let Some(bare) = self.receiver_type_name(Some(written), language, false) else { return Ok(None) };
         let bare = self.run.texts.get(bare);
         if bare.is_empty() {

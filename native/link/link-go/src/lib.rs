@@ -4,6 +4,7 @@ mod collection_element;
 mod packages;
 mod structural;
 
+use js_regex::js_regex;
 use link_api::{Hooks, PackageRules, StructuralMatch};
 use link_shared::written::whole_import_key;
 use model::PackageEcosystem;
@@ -19,5 +20,24 @@ pub static HOOKS: Hooks = Hooks {
         type_names: Some(structural::type_names),
         package_private: Some(structural::package_private),
     },
+    directory_member_name: Some(directory_member_name),
     ..Hooks::NONE
 };
+
+/// `save` of one package and `save` of another are two names; only an upper-case one is exported.
+// port: src/extractors/plugins/go/manifest.ts#goManifest.directoryMemberName@3952eac1c31a
+fn directory_member_name(name: &str) -> bool {
+    !js_regex!(r"^\p{Lu}", "u").test(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_does_not_begin_with_a_capital_is_the_directorys_own() {
+        for (name, own) in [("Transfer", false), ("transfer", true), ("\u{c9}quipe", false), ("_Pass", true), ("", true)] {
+            assert_eq!(directory_member_name(name), own, "{name}");
+        }
+    }
+}

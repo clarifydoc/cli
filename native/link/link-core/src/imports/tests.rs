@@ -32,13 +32,20 @@ fn import(source: &str, specifiers: &str, more: &str) -> String {
 }
 
 #[test]
-fn a_line_sees_every_import_of_a_file_whose_functions_import_nothing() {
+fn a_line_sees_the_imports_of_the_file_and_of_the_functions_that_hold_it() {
+    let own = |source: &str, [line, end]: [u32; 2]| import(source, r#""kick""#, &format!(r#", "scope": {{"line": {line}, "endLine": {end}}}"#));
     let plain = list("imports", &[import("b.ts", r#""kick""#, "")]);
-    let scoped = list("imports", &[import("b.ts", r#""kick""#, r#", "scope": {"line": 2, "endLine": 5}"#)]);
+    let scoped = list(
+        "imports",
+        &[own("outer.ts", [2, 9]), import("file.ts", r#""kick""#, ""), own("inner.ts", [4, 6]), own("again.ts", [4, 6]), own("other.ts", [11, 12])],
+    );
     with(&[("a.ts", &plain), ("b.ts", &scoped)], |cx| {
-        assert_eq!(cx.imports_at_line(cx.file_of("a.ts"), Some(3)).unwrap().len(), 1);
-        assert_eq!(cx.imports_at_line(cx.file_of("b.ts"), Some(3)).unwrap_err(), Stop::Outside(("import-scope", 107)));
-        assert_eq!([None, Some(0)].map(|line| cx.imports_at_line(cx.file_of("b.ts"), line).unwrap().len()), [1, 1], "no line asks for no function");
+        let seen = |file: &str, line| cx.imports_at_line(cx.file_of(file), line).iter().map(|import| cx.run.text(import.source)).collect::<Vec<_>>().join(" ");
+        assert_eq!(seen("a.ts", Some(3)), "b.ts");
+        assert_eq!(seen("b.ts", Some(5)), "again.ts inner.ts outer.ts file.ts", "the innermost first, and of one function the last");
+        assert_eq!(seen("b.ts", Some(9)), "outer.ts file.ts");
+        assert_eq!(seen("b.ts", Some(10)), "file.ts");
+        assert_eq!([None, Some(0)].map(|line| seen("b.ts", line)), ["outer.ts file.ts inner.ts again.ts other.ts"; 2], "no line asks for no function");
     });
 }
 
@@ -188,7 +195,6 @@ fn what_a_language_states_decides_over_its_imports() {
     with_run(Given::of(&HOOKS, r#""has": {"importedFile": true}"#, &files), |cx| {
         assert_eq!(path(cx, "./b.ts").unwrap(), Some(cx.file_of("b.ts")), "the general rules have what the language leaves to them");
         cx.member_module_stems(Language::Typescript).unwrap();
-        cx.project_static_scopes(Language::Typescript).unwrap();
         assert!(!imports_share_scope(cx.run, Language::Typescript));
     });
     let clubs = [("a.ts", ""), ("b.ts", r#""packageName": "league""#)];
@@ -196,7 +202,6 @@ fn what_a_language_states_decides_over_its_imports() {
         assert_eq!(path(cx, "./b.ts").unwrap(), None, "the import does not spell the package of the file");
         assert_eq!(path(cx, "./none").unwrap(), None);
         assert_eq!(cx.member_module_stems(Language::Typescript), stop(16335));
-        assert_eq!(cx.project_static_scopes(Language::Typescript), stop(17408));
         assert!(imports_share_scope(cx.run, Language::Typescript));
     });
 }
@@ -216,7 +221,7 @@ fn from(source: &str) -> String {
 }
 
 /// The file and the name of what was found.
-fn found<'r>(cx: Cx<'r, '_>, of: Res<Option<Defined<'r>>>) -> Result<Option<(&'r str, &'r str)>, Stop> {
+fn found<'r>(cx: Cx<'r, '_>, of: Res<Option<Defined>>) -> Result<Option<(&'r str, &'r str)>, Stop> {
     of.map(|found| found.map(|found| (cx.run.path(found.file), cx.run.texts.get(found.def.name))))
 }
 
@@ -245,29 +250,97 @@ fn a_name_without_a_module_is_the_one_the_file_imports() {
     with(&[("a.ts", &clause), ("pitch.ts", &functions(&["kick", "strike"]))], |cx| {
         let forwarded = |name: &str| found(cx, cx.forwarded_definition(cx.file_of("a.ts"), cx.name(name)));
         assert_eq!([forwarded("kick").unwrap(), forwarded("pass").unwrap()], [Some(("pitch.ts", "kick")), Some(("pitch.ts", "strike"))]);
-        assert_eq!(forwarded("shot"), stop(16424));
+        assert_eq!(forwarded("shot").unwrap(), Some(("pitch.ts", "kick")));
     });
 }
 
 #[test]
-fn a_re_export_of_a_kind_that_no_run_met_stops() {
-    let of = |rows: &[String], line: u32| {
-        with(&[("a.ts", &list("exports", rows)), ("b.ts", &functions(&["kick"])), ("c.ts", &functions(&["kick"]))], |cx| {
-            assert_eq!(found(cx, cx.forwarded_definition(cx.file_of("a.ts"), cx.name("kick"))), stop(line));
-        });
-    };
-    of(&[handed_on("*", &from("b.ts"))], 16417);
-    of(&[handed_on("kick", &(from("b.ts") + r#", "sourceName": "*""#))], 16430);
-    of(&[handed_on("kick", &(from("b.ts") + r#", "sourceName": "default""#))], 16504);
-    of(&[handed_on("kick", &(from("b.ts") + r#", "sourceName": "pass""#))], 16507);
-    of(&[handed_on("kick", &from("b.ts")), handed_on("kick", &from("c.ts"))], 16437);
+fn a_clause_that_renames_gives_out_the_declaration_of_the_file() {
+    let clause =
+        functions(&["kick"]) + ", " + &list("exports", &[handed_on("shot", r#", "sourceName": "kick""#), handed_on("lob", r#", "sourceName": "none""#)]);
+    with(&[("a.ts", &clause)], |cx| {
+        let forwarded = |name: &str| found(cx, cx.forwarded_definition(cx.file_of("a.ts"), cx.name(name))).unwrap();
+        assert_eq!([forwarded("shot"), forwarded("lob")], [Some(("a.ts", "kick")), None]);
+    });
 }
 
 #[test]
-fn files_that_hand_a_name_to_each_other_stop() {
-    let to = |path: &str| list("exports", &[handed_on("kick", &from(path))]);
-    with(&[("a.ts", &to("b.ts")), ("b.ts", &to("a.ts"))], |cx| {
-        assert_eq!(found(cx, cx.forwarded_definition(cx.file_of("a.ts"), cx.name("kick"))), stop(16409));
+fn everything_of_a_module_is_handed_on_but_its_default_and_what_it_keeps() {
+    let row = |name: &str, kind: &str| format!(r#"{{"name": "{name}", "kind": "{kind}", "line": 1}}"#);
+    let lists = |rows: &[String]| functions(&["kick", "pass", "rest"]) + ", " + &list("exports", rows);
+    let files = [
+        ("all.ts", list("exports", &[handed_on("*", &from("b.ts"))])),
+        ("open.ts", list("exports", &[handed_on("*", &from("plain.ts"))])),
+        ("own.ts", list("exports", &[handed_on("*", "")])),
+        ("b.ts", lists(&[row("kick", "function"), row("default", "default"), handed_on("pass", &from("c.ts"))])),
+        ("c.ts", functions(&["pass"])),
+        ("plain.ts", functions(&["_rest"])),
+    ];
+    with(&borrowed(&files), |cx| {
+        let forwarded = |path: &str, name: &str| found(cx, cx.forwarded_definition(cx.file_of(path), cx.name(name))).unwrap();
+        assert_eq!([forwarded("all.ts", "kick"), forwarded("all.ts", "rest")], [Some(("b.ts", "kick")), None], "it exports the one and not the other");
+        assert_eq!(forwarded("all.ts", "pass"), Some(("c.ts", "pass")), "what it only hands on it does not have itself");
+        assert_eq!([forwarded("all.ts", "default"), forwarded("own.ts", "kick")], [None; 2]);
+        assert_eq!(forwarded("open.ts", "_rest"), Some(("plain.ts", "_rest")), "a module that states no exports hands all on");
+    });
+}
+
+#[test]
+fn a_name_for_a_whole_module_is_no_definition_of_it() {
+    let rows = [handed_on("cups", &(from("b.ts") + r#", "sourceName": "*""#)), handed_on("leagues", "")];
+    let import = import("b.ts", r#""leagues""#, "").replace(r#""isNamespace": false"#, r#""isNamespace": true"#).replace(r#""line": 1"#, r#""line": 7"#);
+    with(&[("a.ts", &format!(r#""imports": [{import}], {}"#, list("exports", &rows))), ("b.ts", "")], |cx| {
+        let whole = |name: &str| cx.definition_in(cx.file_of("a.ts"), cx.name(name)).unwrap().unwrap();
+        let (cups, leagues) = (whole("cups"), whole("leagues"));
+        assert_eq!([cups, leagues].map(|whole| (whole.file, whole.def.name, whole.namespace)), [(cx.file_of("b.ts"), cx.name("*"), true); 2]);
+        assert_eq!([cups, leagues].map(|whole| (whole.def.line, cx.rest_of(whole.def).end_line)), [(1, 1), (7, 7)]);
+        assert_eq!(whole("cups").def.number, cups.def.number, "it is made once for a line");
+    });
+}
+
+#[test]
+fn a_module_that_exports_a_name_twice_hands_on_the_one_that_both_mean() {
+    let clause = |paths: &[&str]| list("exports", &paths.iter().map(|path| handed_on("kick", &from(path))).collect::<Vec<_>>());
+    let files = [
+        ("two.ts", clause(&["b.ts", "c.ts"])),
+        ("same.ts", clause(&["b.ts", "lost.ts", "again.ts"])),
+        ("again.ts", clause(&["b.ts"])),
+        ("round.ts", clause(&["back.ts"])),
+        ("back.ts", clause(&["round.ts"])),
+        ("b.ts", functions(&["kick"])),
+        ("c.ts", functions(&["kick"])),
+    ];
+    with(&borrowed(&files), |cx| {
+        let forwarded = |path: &str| found(cx, cx.forwarded_definition(cx.file_of(path), cx.name("kick"))).unwrap();
+        assert_eq!([forwarded("two.ts"), forwarded("same.ts")], [None, Some(("b.ts", "kick"))]);
+        assert_eq!(forwarded("round.ts"), Some(("round.ts", "kick")), "two that hand a name to each other end at the first row");
+    });
+}
+
+#[test]
+fn the_default_of_a_module_is_what_its_export_names() {
+    let row = |more: &str| format!(r#"{{"name": "default", "kind": "default", "line": 3{more}}}"#);
+    let names = |name: &str| list("exports", &[row(&format!(r#", "sourceName": "{name}""#))]);
+    let imported = |path: &str, name: &str, how: &str| {
+        list("imports", &[import(path, &format!(r#""{name}""#), "").replace(&format!(r#""{how}": false"#), &format!(r#""{how}": true"#))])
+    };
+    let files = [
+        ("own.ts", functions(&["pump"]) + ", " + &names("pump")),
+        ("through.ts", imported("own.ts", "hose", "isDefault") + ", " + &names("hose")),
+        ("value.ts", list("exports", &[row("")])),
+        ("lost.ts", names("gone")),
+        ("on.ts", list("exports", &[handed_on("default", &from("own.ts"))])),
+        ("none.ts", functions(&["pump"])),
+        ("asks.ts", imported("on.ts", "pump", "isDefault")),
+    ];
+    with(&borrowed(&files), |cx| {
+        let default = |path: &str| found(cx, cx.default_definition(cx.file_of(path))).unwrap();
+        let own = Some(("own.ts", "pump"));
+        assert_eq!([default("own.ts"), default("through.ts"), default("on.ts")], [own; 3]);
+        assert_eq!([default("value.ts"), default("lost.ts")], [Some(("value.ts", "default")), Some(("lost.ts", "default"))], "a value without a name");
+        assert_eq!(default("none.ts"), None);
+        assert_eq!(found(cx, cx.imported_definition(cx.file_of("asks.ts"), cx.name("pump"))).unwrap(), own);
+        assert_eq!(found(cx, cx.definition_in(cx.file_of("own.ts"), cx.name("default"))).unwrap(), own);
     });
 }
 
@@ -280,7 +353,7 @@ fn a_chain_of_barrels_is_followed_five_deep() {
     with(&files, |cx| {
         let forwarded = |path: &str| found(cx, cx.forwarded_definition(cx.file_of(path), cx.name("kick")));
         assert_eq!(forwarded("1.ts").unwrap(), Some(("7.ts", "kick")));
-        assert_eq!(forwarded("0.ts"), stop(16409));
+        assert_eq!(forwarded("0.ts").unwrap(), Some(("6.ts", "kick")), "behind that the last row stands for it");
     });
 }
 
@@ -305,6 +378,7 @@ fn an_alias_is_the_function_it_names() {
         alias("self", "self"),
         alias("gone", "nothing"),
         alias("score", "points"),
+        alias("chip", "hit"),
     ];
     let points = r#"{"name": "points", "kind": "variable", "line": 9}"#;
     let holds =
@@ -316,7 +390,8 @@ fn an_alias_is_the_function_it_names() {
         assert_eq!(aliased("shoot").unwrap(), Some(("b.ts", "strike")), "the target may be imported");
         assert_eq!([aliased("both").unwrap(), aliased("kick").unwrap()], [None; 2]);
         assert_eq!(aliased("score").unwrap(), None, "an alias of a value stays the value's own name");
-        assert_eq!([aliased("self"), aliased("gone")], [stop(16453), stop(16456)]);
+        assert_eq!([aliased("self").unwrap(), aliased("gone").unwrap()], [None; 2]);
+        assert_eq!(aliased("chip").unwrap(), Some(("a.ts", "kick")), "an alias of an alias");
         assert_eq!(found(cx, cx.forwarded_definition(cx.file_of("a.ts"), cx.name("hit"))).unwrap(), Some(("a.ts", "kick")), "it goes before the exports");
     });
 }
@@ -338,18 +413,20 @@ fn a_name_is_the_one_of_the_first_import_that_binds_it() {
         let imported = |name: &str| found(cx, cx.imported_definition(cx.file_of("a.ts"), cx.name(name)));
         assert_eq!(imported("kick").unwrap(), Some(("d.ts", "kick")), "neither the import of a type nor the one of a function");
         assert_eq!(["own", "gone", "never written"].map(|name| imported(name).unwrap()), [None; 3]);
-        assert_eq!([imported("club"), imported("squad")], [stop(16543), stop(16544)]);
+        assert_eq!(imported("club").unwrap(), Some(("b.ts", "*")));
+        assert_eq!(imported("squad").unwrap(), None, "the module exports nothing by default");
     });
 }
 
 #[test]
-fn an_export_that_renames_a_declared_name_stops() {
+fn an_export_can_give_out_another_name_than_the_declared_one() {
     let holds = format!("{}, {}", functions(&["sweep", "pass"]), list("exports", &[handed_on("sweep", r#", "sourceName": "tidy""#)]));
     with(&[("a.ts", &holds)], |cx| {
         let a = cx.file_of("a.ts");
         let exported = |name: &str| cx.exported_symbol(a, cx.name(name), cx.symbol_in(a, cx.name(name)).unwrap());
         assert!(exported("pass").is_ok_and(|exported| exported.def.is_some() && !exported.renamed));
         assert!(exported("tidy").is_ok_and(|exported| exported.def.is_none()));
-        assert_eq!(exported("sweep").map(|_| ()), stop(16473));
+        let renamed = exported("sweep").unwrap();
+        assert!(renamed.renamed && renamed.def.is_none(), "the file declares no `tidy`: the `sweep` it has is not the exported one");
     });
 }

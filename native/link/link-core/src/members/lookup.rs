@@ -367,27 +367,6 @@ impl<'r, 'm> Making<'r, 'm> {
         Ok(run.imports_of(file).iter().any(|import| self.cx.binds(import, local)))
     }
 
-    /// The class that a bare name of several files means in the body at `line`, where constants are looked up by the scopes
-    /// around them (`Removed` in `class Version` is `Version::Removed`). `None` where none is declared there, or where two
-    /// files declare it: the look-up by name decides.
-    // port: src/core/symbol-linker.ts#constantRefIn@48abde887dba
-    pub(super) fn named_in_scope(&self, name: Text, importer: &FileAnalysis, line: u32) -> Res<Option<TypeRef>> {
-        let (cx, run) = (self.cx, self.run());
-        if self.classes().files.of(name).len() < 2 || run.texts.get(name).contains("::") {
-            return Ok(None);
-        }
-        let Some(lexical) = run.ask(importer.language).lexical_constants() else { return Ok(None) };
-        let Some(nesting) = lexical.nesting()? else { return Ok(None) };
-        let nesting = nesting(importer.classes.of(run.model()), line, run);
-        let scopes: Vec<&str> = nesting.iter().map(String::as_str).collect();
-        let Some(found) = cx.constant_from(importer.language, run.texts.get(name), &scopes, &|_| true)? else { return Ok(None) };
-        let found = ["::", run.texts.get(found)].concat();
-        Ok(match cx.lexical_path(&found, importer.file_path, importer.project_id.into(), self.classes().at)? {
-            Told::Is(class) => Some(class),
-            Told::Nothing | Told::Unsaid => None,
-        })
-    }
-
     /// The class of a name that was read as a path of classes, where it is one of a namespace (`LeagueCore::Valve`): that of
     /// the one file that declares the last name in the namespace, or of the one that the includes of `file` reach.
     pub(super) fn in_namespace(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {
@@ -475,7 +454,7 @@ impl OwnerPathEnv for OwnedFrom<'_, '_, '_> {
         if path.contains('.') {
             return OwnedFrom { making, importer: file, heir: file, depth: self.depth + 1 }.class_at(path, Some(written));
         }
-        let declared = match making.cx.package_qualified_file(written, name, &|name| making.files_named(name, file), file)? {
+        let declared = match making.cx.package_qualified_file(written, name, &|name| Ok(making.files_named(name, file)), file)? {
             Told::Is(declared) => Some(declared),
             Told::Nothing | Told::Unsaid => making.member_type_file(name, file, file, None, None)?,
         };

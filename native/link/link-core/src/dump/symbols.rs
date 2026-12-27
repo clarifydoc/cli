@@ -1,7 +1,7 @@
 //! The symbol index as text: the table and what stands beside it. The keys of a record are in the order of the alphabet.
 
 use super::lines::{list, map, pair, texts, Record};
-use crate::tables::{Held, Overload};
+use crate::tables::{Held, Overload, Rest};
 use crate::{SymbolDef, SymbolIndex};
 use link_api::{NumberTable, Run, Text};
 use model::{FileAnalysis, FileId, FunctionInfoGeneric, Id, Writer};
@@ -39,6 +39,11 @@ fn by_file<'t, V>(run: &Run, table: &'t NumberTable<(FileId, Text), V>) -> Vec<V
 /// A definition by its place in the index.
 pub(super) fn definition(run: &Run, line: &mut Writer, symbols: &SymbolIndex, made: u32) {
     let (def, rest) = &symbols.made[made as usize];
+    definition_with(run, line, def, rest);
+}
+
+/// A definition that may be changed for one call, with what leads to its [`Rest`].
+pub(super) fn definition_with(run: &Run, line: &mut Writer, def: &SymbolDef, rest: &Rest) {
     let mut record = Record::new(run).text("name", def.name).number("line", def.line).number("endLine", rest.end_line);
     for (key, flag) in [
         ("classLevel", SymbolDef::CLASS_LEVEL),

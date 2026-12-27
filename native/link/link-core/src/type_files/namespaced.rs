@@ -1,5 +1,6 @@
 //! The class that a name means where classes stand in namespaces (`league::Club`), or in packages that an import names.
 
+use crate::classes::MemberSide;
 use crate::context::{ProjectWide, Told};
 use crate::languages::{of_type_space, same_type_space};
 use crate::lookup::pick::Keep;
@@ -251,7 +252,7 @@ impl<'m> Cx<'_, 'm> {
             () if source.starts_with(separator) => Cow::Borrowed(source),
             () => Cow::Owned([separator, source].concat()),
         };
-        let named = self.files_named_by_evidence(file, separator, &full, &candidates);
+        let named = self.files_named_by_evidence((file, 0), separator, &full, &candidates);
         // No class there: a package's, where every candidate states another namespace.
         let states = |file: &FileId| {
             let other = run.analysis(*file);
@@ -265,29 +266,36 @@ impl<'m> Cx<'_, 'm> {
         })
     }
 
-    /// The files of `files` that hold the class which the name means from the file, where classes are looked up by namespace. A
-    /// class that the file declares itself is always its own.
+    /// The files of `files` that hold the class which the name means from the file, where classes are looked up by namespace, at
+    /// the line or, with 0, at one that is not known. A class that the file declares itself is always its own.
     // port: src/core/symbol-linker.ts#filesNamedByEvidence@aadee3fea7e7
-    fn files_named_by_evidence(self, file: FileId, separator: &str, written: &str, files: &[FileId]) -> Vec<FileId> {
-        let named = self.files_by_type_path(file, separator, written, files, 0);
+    pub(crate) fn files_named_by_evidence(self, (file, line): (FileId, u32), separator: &str, written: &str, files: &[FileId]) -> Vec<FileId> {
+        let named = self.files_by_type_path(file, separator, written, files, line);
         let is_own = |other: FileId| other == file && !written.contains(separator);
         files.iter().copied().filter(|other| is_own(*other) || named.contains(other)).collect()
     }
 
     /// The file that declares the type, as a compiler finds it that looks a name up in the packages around the file: its own
     /// package first, then each around it, then the ones that the file and its project import. The first level that declares the
-    /// name decides. The TypeScript asks it for a member of the class too, which no type look-up does.
+    /// name decides. Of several imported packages it is the one whose class has the member that is called.
     // port: src/core/symbol-linker.ts#nestedPackageFile@36e6f5301f1b
-    pub(super) fn nested_package_file(self, file: FileId, name: Text, files: &[FileId]) -> Res<Option<FileId>> {
+    pub(crate) fn nested_package_file(self, file: FileId, name: Text, files: &[FileId], member: Option<Text>) -> Res<Option<FileId>> {
         let (run, language) = (self.run, self.run.language_of(file));
         if files.len() < 2 || !run.states(language, |stated| stated.nested_package_lookup) {
             return Ok(None);
         }
         let package = |file: FileId| run.analysis(file).package_name(run.model()).map_or("", |name| run.text(name));
         let hits = self.nested_package_level(file, files, package, ProjectWide::Read, package(file));
-        match hits.first() {
-            Some(first) if hits.iter().all(|hit| package(*hit) == package(*first)) => self.pick_included(name, &hits, file),
-            _ => Ok(None),
+        if hits.first().is_some_and(|first| hits.iter().all(|hit| package(*hit) == package(*first))) {
+            return self.pick_included(name, &hits, file);
         }
+        let Some(member) = member.and_then(Text::said) else { return Ok(None) };
+        let mut declaring = Vec::new();
+        for hit in hits {
+            if self.find_method_in_class(name, hit, member, Some(file), MemberSide::Instance, false)?.is_some() {
+                declaring.push(hit);
+            }
+        }
+        Ok(only(declaring))
     }
 }

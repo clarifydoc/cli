@@ -11,6 +11,9 @@ pub type FilesByText = NumberTable<Text, Vec<FileId>>;
 /// A set that is walked in the order its files came. `get(file).is_some()` is `Set.has`.
 pub type FileSet = NumberTable<FileId, ()>;
 
+/// A record of the facts with the file it stands in.
+pub(crate) type InFile<T> = (FileId, Id<T>);
+
 /// A class of a file by its name or, where the file declares the name more than once, by the key of one of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TypeRef {
@@ -19,7 +22,7 @@ pub struct TypeRef {
 }
 
 /// A place that a type is written at and what it resolved to (`InjectionPoint`): a member, a parameter or a dependency.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Point {
     /// Empty for what is injected by its key alone.
     pub type_name: Text,

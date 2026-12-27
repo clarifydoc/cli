@@ -134,7 +134,13 @@ function asked(ts, { analyses, subProjects, ask }) {
     importBindingNames: (language, specifiers, clauses) => registry.manifestFor(language).importBindingNames(specifiers, new Set(clauses)),
     importKey: (ecosystem, source) => registry.packageMatchingFor(ecosystem).importKey(source),
     collectionElementOf: (language, type, use) => registry.manifestFor(language).collectionElementOf(type, use ?? undefined),
+    valueTakes: (language, name, form) => {
+      const taken = registry.manifestFor(language).valueOut.takes({ name, call: form === "call", index: form === "index" });
+      return taken && [taken.wrapper, taken.element];
+    },
     isFunctionType: (language, type) => registry.pluginFor(language).calls.isFunctionType(type),
+    librarySupertypes: (language, type) => registry.pluginFor(language).librarySupertypes(type) ?? null,
+    libraryPropertyType: (language, type, name) => registry.pluginFor(language).libraryPropertyType(type, name) ?? null,
     typeKey: (language, type, result) => registry.manifestFor(language).structuralMatch.typeKey(type, result),
     typeNames: (language, type) => registry.manifestFor(language).structuralMatch.typeNames(type).map(({ name, qualifier }) => [name, qualifier ?? null]),
     packagePrivate: (language, name) => registry.manifestFor(language).structuralMatch.packagePrivate(name),

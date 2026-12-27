@@ -216,7 +216,7 @@ impl<'m> Cx<'_, 'm> {
 /// some, else the file bounds the call.
 // port: src/core/value-flow.ts#mergedVerdict@274fc0c1ed38
 // port: src/core/value-flow.ts#isFieldVerdict@d25309e29d34
-pub(super) fn merged(held: InvokeVerdict, said: InvokeVerdict) -> InvokeVerdict {
+pub(crate) fn merged(held: InvokeVerdict, said: InvokeVerdict) -> InvokeVerdict {
     use InvokeVerdict::{Field, SameFile, Spans, Suppress};
     match (held, said) {
         (Suppress, _) | (_, Suppress) => Suppress,

@@ -371,7 +371,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(Told::Unsaid);
         }
         let candidates = self.in_type_space(asked, |_| Ok(true))?;
-        Ok(Told::or_unsaid(self.nested_package_file(asked.file, asked.name, &candidates)?))
+        Ok(Told::or_unsaid(self.nested_package_file(asked.file, asked.name, &candidates, None)?))
     }
 
     /// The definition in the sub-project, the closest of several.

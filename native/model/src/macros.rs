@@ -31,7 +31,7 @@ macro_rules! record {
         pub struct $name {
             $($(pub $r: $rt,)*)?
             $($(pub $o: Option<$ot>,)*)?
-            $(rare: $rare,)?
+            $(pub(crate) rare: $rare,)?
             $($(pub $m: Option<$mt>,)*)?
         }
 

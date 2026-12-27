@@ -10,8 +10,11 @@ mod flow;
 mod lines;
 mod members;
 mod packages;
+mod questions;
 mod symbols;
 mod type_files;
+
+pub use questions::{question, site, Answer, Arg, Params, Question};
 
 use crate::context::Told;
 use crate::tables::Held;

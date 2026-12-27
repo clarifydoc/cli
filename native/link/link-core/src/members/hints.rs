@@ -16,14 +16,14 @@ pub(super) fn own_member_type(written: &str, is_head: impl Fn(&str) -> bool) -> 
 
 /// The path of the class around the one at `path` (`Club::Kit`: `Club`), empty for one at the top.
 // port: src/core/symbol-linker.ts#ownerOf@4e846fb202f7
-pub(super) fn owner_of(path: &str) -> &str {
+pub(crate) fn owner_of(path: &str) -> &str {
     path.rsplit_once("::").map_or("", |(owner, _)| owner)
 }
 
 /// The type behind its package (`squad.Lineup`) that the last alias on the way to `followed` is written as; `None` where it is
 /// written in another way.
 // port: src/core/symbol-linker.ts#packageWrittenAlias@750205534bc3
-pub(super) fn package_written_alias<'w>(written: &'w str, followed: &str) -> Option<&'w str> {
+pub(crate) fn package_written_alias<'w>(written: &'w str, followed: &str) -> Option<&'w str> {
     let found = js_regex!(r"^\*?([a-z_]\w*\.([A-Za-z_]\w*))(?:\[.*\])?$").exec(written, 0)?;
     let span = found.span(1).filter(|_| found.get(2) == Some(followed))?;
     Some(&written[span])

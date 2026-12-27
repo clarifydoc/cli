@@ -112,7 +112,7 @@ pub(crate) fn span_holds(span: &DeclarationSpan, line: u32, column: Option<u32>)
 /// Of two functions of one name with one holder, whose scopes both hold a call: which is the nearer, `Greater` being `b`. It
 /// is that of the anonymous function that starts later, then that of the later block.
 // port: src/core/callable-nesting.ts#nearerScope@8db0cee21952
-fn nearer_scope(model: &Model, a: &ScopeNode, b: &ScopeNode) -> Ordering {
+pub(super) fn nearer_scope(model: &Model, a: &ScopeNode, b: &ScopeNode) -> Ordering {
     let place = |node: &ScopeNode| {
         let function = node.function.of(model);
         let around = function.local_to(model).map_or((0, 0), |span| (span.of(model).line, span.of(model).column));

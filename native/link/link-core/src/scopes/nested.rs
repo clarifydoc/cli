@@ -1,11 +1,13 @@
 //! What a bare name means where functions and classes are declared inside functions.
 
-use super::callable_nesting::{callable_nesting, innermost, span_holds, Children, NestedScopes, ScopeNode};
+use super::callable_nesting::{callable_nesting, innermost, nearer_scope, span_holds, Children, NestedScopes, ScopeNode};
 use super::Nested;
-use crate::shape::behind;
-use crate::{Cx, Res, Site};
+use crate::shape::{behind, SETUP};
+use crate::{Cx, Res, Site, Told};
 use link_api::Text;
-use model::{CallInfoKind, ClassInfo, DeclarationSpan, FileId, Id, Model, Num};
+use link_shared::written::is_word;
+use model::{CallInfoKind, ClassInfo, Confidence, DeclarationSpan, FileId, FunctionInfo, Id, Model, Num};
+use std::rc::Rc;
 
 impl NestedScopes {
     fn children(&self, model: &Model) -> &Children {
@@ -51,6 +53,14 @@ impl NestedScopes {
         found
     }
 
+    /// Whether a function holds this one by its span. An identical one that is listed before it holds nothing.
+    fn is_held(&self, model: &Model, node: &ScopeNode) -> bool {
+        node.parent.is_some_and(|parent| {
+            let (parent, own) = (self.nodes[parent as usize].function.of(model), node.function.of(model));
+            !(parent.line == own.line && parent.end_line == own.end_line)
+        })
+    }
+
     /// The nodes that hold a node, from the inside out.
     fn holders(&self, node: &ScopeNode) -> impl Iterator<Item = u32> + '_ {
         std::iter::successors(node.parent, |at| self.nodes[*at as usize].parent)
@@ -69,93 +79,122 @@ impl<'r, 'm> Cx<'r, 'm> {
         Some(self.nesting(file)).filter(|nesting| nesting.nests)
     }
 
-    /// The function that the declaration a name is bound to gives the name: the first one written in its span.
+    /// The function that the declaration a name is bound to gives the name: the first one written in its span, unless a function
+    /// in the declaration holds it. None where the name has a value, or a function that is not listed.
     // port: src/core/symbol-linker.ts#declaredFunction@bebd14902cf2
-    fn declared_function(self, file: FileId, name: Text, span: &DeclarationSpan) -> Res<&'r ScopeNode> {
-        let model = self.run.model();
-        let Some(scopes) = self.nested_scopes_of(file) else { outside!(9365) };
+    fn declared_function(self, file: FileId, name: Text, span: &DeclarationSpan) -> Option<&'r ScopeNode> {
+        let (model, scopes) = (self.run.model(), self.nesting(file));
         let place = |node: &ScopeNode| {
             let function = node.function.of(model);
             (function.line, function.column(model).map(Num::get))
         };
-        let written = scopes.by_name.of(name).map(|at| &scopes.nodes[at as usize]).filter(|node| {
+        let is_written = |node: &&ScopeNode| {
             let (line, column) = place(node);
             span_holds(span, line, column)
-        });
+        };
+        let written = scopes.by_name.of(name).map(|at| &scopes.nodes[at as usize]).filter(is_written);
         let first = written.min_by_key(|node| {
             let (line, column) = place(node);
             (line, column.unwrap_or(0))
         });
-        let Some(first) = first else { outside!(9371) };
+        // A member of an anonymous instance that is handed on where it is written.
+        let of_instance = |node: &&ScopeNode| {
+            let function = node.function.of(model);
+            Text::from(function.name) == name && function.local_to(model).is_some()
+        };
+        let first = first.or_else(|| scopes.nodes.iter().filter(of_instance).find(is_written))?;
         let holder = match (first.parent, first.function.of(model).local_to(model)) {
             (Some(parent), _) => Some(place(&scopes.nodes[parent as usize])),
             (None, around) => around.map(|around| (around.of(model).line, Some(around.of(model).column))),
         };
-        never!(holder.is_some_and(|(line, column)| span_holds(span, line, column)), 9373);
-        Ok(first)
+        (!holder.is_some_and(|(line, column)| span_holds(span, line, column))).then_some(first)
     }
 
     /// The function a bare call names where functions stand inside functions: one declared in the caller, else the one of the
     /// innermost scope around the caller. An inner function comes before an import of its name, and the inner function of
-    /// another one is out of reach. `None`: the nesting says nothing about the name. That all of them are out of reach, the
-    /// `null` of the TypeScript, is a stop.
+    /// another one is out of reach, unless there is one alone and the caller is handed it. The nesting says nothing where no
+    /// function of the name stands in one, and that there is none where all of them are out of reach.
     // port: src/core/symbol-linker.ts#nestedDefinition@633a0508a486
-    pub(crate) fn nested_definition(self, site: Site<'m>) -> Res<Option<Nested>> {
+    pub(crate) fn nested_definition(self, site: Site<'m>) -> Res<Told<Nested>> {
         let (model, call) = (self.run.model(), site.call);
-        let (line, column) = (call.line, site.column());
-        if let Some(span) = call.declared_at(model) {
-            let stated = self.declared_function(site.file, site.name, span.of(model))?;
-            return Ok(Some(Nested { function: stated.function, stated: true }));
+        if let Some(stated) = call.declared_at(model).and_then(|span| self.declared_function(site.file, site.name, span.of(model))) {
+            return Ok(Told::Is(Nested { function: stated.function, class: stated.class, confidence: Confidence::Extracted, stated: true }));
         }
-        let found = |node: ScopeNode| Ok(Some(Nested { function: node.function, stated: false }));
-        let Some(scopes) = self.nested_scopes_of(site.file) else { return Ok(None) };
-        let named = scopes.by_name.of(site.name);
-        if named.len() == 0 {
-            return Ok(None);
+        let found = |node: ScopeNode| Ok(Told::Is(Nested { function: node.function, class: node.class, confidence: Confidence::Extracted, stated: false }));
+        let Some(scopes) = self.nested_scopes_of(site.file) else { return Ok(Told::Unsaid) };
+        let named = || scopes.by_name.of(site.name).map(|at| &scopes.nodes[at as usize]);
+        let of_name = named().len();
+        if of_name == 0 {
+            return Ok(Told::Unsaid);
         }
-        let of_name = named.len();
-        let nodes = &scopes.nodes;
-        // A function that another one holds by its span is placed by that. An identical one that is listed before it holds nothing.
-        let held = |node: &ScopeNode| {
-            node.parent.is_some_and(|parent| {
-                let (parent, own) = (nodes[parent as usize].function.of(model), node.function.of(model));
-                !(parent.line == own.line && parent.end_line == own.end_line)
-            })
-        };
-        // One declared in an anonymous function is a name of that function alone.
-        let placed = |node: &ScopeNode| node.function.of(model).local_to(model).is_none_or(|span| span_holds(span.of(model), line, column));
+        let in_reach = |node: &ScopeNode| scopes.is_held(model, node) || placed(model, node, site);
         let in_block = |node: &ScopeNode| {
             node.function.of(model).block_scope(model).is_none_or(|block| {
                 let block = block.of(model);
-                block.line <= line && line <= block.end_line
+                block.line <= site.line && site.line <= block.end_line
             })
         };
-        let candidates: Vec<ScopeNode> = named.map(|at| nodes[at as usize]).filter(|node| in_block(node) && (held(node) || placed(node))).collect();
-        // The rest of this test asks whether they are all of anonymous functions. If not, 9427 ends the question the same way.
-        never!(candidates.is_empty(), 9419);
-        let imported = call.kind == CallInfoKind::CrossFile;
-        let bound = call.bound_locally(model).is_some();
-        if !candidates.iter().any(|node| node.parent.is_some()) {
-            let near = candidates.iter().filter(|node| !imported && !bound && node.function.of(model).local_to(model).is_some());
-            if let Some(near) = near.copied().reduce(|a, b| innermost(model, a, b)) {
-                return found(near);
-            }
-            never!(candidates.len() < of_name, 9427);
-            return Ok(None);
+        let candidates: Vec<ScopeNode> = named().filter(|node| in_block(node) && in_reach(node)).copied().collect();
+        // Those that are out of reach are names of the bodies of anonymous functions: no function of the file is meant.
+        if candidates.is_empty() && !named().any(in_reach) {
+            let is_class = self.run.analysis(site.file).classes.of(model).iter().any(|class| self.run.class_name(class) == site.name);
+            return Ok(if is_class { Told::Unsaid } else { Told::Nothing });
         }
-        // On a line that several share, one holds the call only between its columns.
-        let holds = |node: &ScopeNode| {
-            let function = node.function.of(model);
-            column.is_none_or(|column| {
-                (function.line < line || function.column(model).is_none_or(|from| from.get() <= column))
-                    && (line < function.end_line || function.end_column(model).is_none_or(|to| column < to.get()))
-            })
+        let free = site.kind != CallInfoKind::CrossFile && call.bound_locally(model).is_none();
+        if !candidates.iter().any(|node| node.parent.is_some()) {
+            let innermost_of = |nodes: &mut dyn Iterator<Item = &ScopeNode>| nodes.copied().reduce(|a, b| innermost(model, a, b));
+            let near = innermost_of(&mut candidates.iter().filter(|node| node.function.of(model).local_to(model).is_some()));
+            // Where another one is a block's, the function at the top is what is left.
+            let left = || if candidates.len() < of_name { innermost_of(&mut candidates.iter()) } else { None };
+            return if free { near.or_else(left).map_or(Ok(Told::Unsaid), found) } else { Ok(Told::Unsaid) };
+        }
+        let caller = self.caller_node(site, scopes);
+        let holders: Vec<u32> = caller.map_or_else(Vec::new, |caller| scopes.holders(&scopes.nodes[caller as usize]).collect());
+        let within = |node: &ScopeNode| caller.is_some_and(|caller| scopes.holders(node).any(|at| at == caller));
+        let inside = candidates.iter().copied().filter(|node| within(node) && placed(model, node, site));
+        if let Some(inside) = inside.reduce(|a, b| if a.depth.cmp(&b.depth).then_with(|| nearer_scope(model, &a, &b)).is_gt() { b } else { a }) {
+            return found(inside);
+        }
+        let in_sight = |node: &ScopeNode| node.parent.map_or(free, |parent| holders.contains(&parent));
+        let visible: Vec<ScopeNode> = candidates.iter().copied().filter(|node| placed(model, node, site) && in_sight(node)).collect();
+        if let Some(nearest) = visible.iter().copied().reduce(|a, b| innermost(model, a, b)) {
+            // A call inside one of several is that one's own name. A callback in it that declares the name again is nearer.
+            let own = visible.iter().filter(|node| visible.len() > 1 && spans(model, node, site.line) && holds(model, node, site));
+            let own = own.copied().reduce(|a, b| if b.depth >= a.depth { b } else { a });
+            let is_nearer = |own: &ScopeNode| nearest.function.of(model).local_to(model).is_some() && nearest.depth > own.depth;
+            return found(own.filter(|own| !is_nearer(own)).unwrap_or(nearest));
+        }
+        if site.kind == CallInfoKind::CrossFile {
+            return Ok(Told::Unsaid);
+        }
+        let lines = |node: &ScopeNode| (node.function.of(model).line, node.function.of(model).end_line);
+        let helper = candidates[0];
+        // A script that is listed twice, for the component and its set-up, is one.
+        if candidates.iter().any(|node| lines(node) != lines(&helper)) {
+            return Ok(Told::Nothing);
+        }
+        let is_given = match caller {
+            Some(caller) => self.is_given_helper(site, scopes, helper, [&[caller][..], &holders].concat())?,
+            None => false,
         };
+        let is_given = is_given || is_from_template(self.run.texts.get(site.symbol), call.from_template(model).is_some(), !holders.is_empty());
+        Ok(if is_given {
+            Told::Is(Nested { function: helper.function, class: helper.class, confidence: Confidence::Inferred, stated: false })
+        } else {
+            Told::Nothing
+        })
+    }
+
+    /// The function of the caller's name that holds the call, or where it has none (`useEffect(() => …)`) any that does, the
+    /// innermost of them.
+    fn caller_node(self, site: Site<'m>, scopes: &NestedScopes) -> Option<u32> {
         let (mut caller, mut around): (Option<u32>, Option<u32>) = (None, None);
-        for at in scopes.spanning_nodes(model, line) {
-            let node = &nodes[at as usize];
-            never!(!holds(node), 9440);
-            let deeper = |than: Option<u32>| than.is_none_or(|than| node.depth > nodes[than as usize].depth);
+        for at in scopes.spanning_nodes(self.run.model(), site.line) {
+            let node = &scopes.nodes[at as usize];
+            if !holds(self.run.model(), node, site) {
+                continue;
+            }
+            let deeper = |than: Option<u32>| than.is_none_or(|than| node.depth > scopes.nodes[than as usize].depth);
             if deeper(caller) && self.bears(node, site.symbol) {
                 caller = Some(at);
             }
@@ -163,23 +202,34 @@ impl<'r, 'm> Cx<'r, 'm> {
                 around = Some(at);
             }
         }
-        // No function holds the call: nothing is inside its caller, and nothing around it.
-        let caller = caller.or(around);
-        let within = |node: &ScopeNode| caller.is_some_and(|caller| scopes.holders(node).any(|at| at == caller));
-        let mut inside = candidates.iter().filter(|node| within(node) && placed(node));
-        if let Some(first) = inside.next() {
-            never!(inside.next().is_some(), 9454);
-            return found(*first);
+        caller.or(around)
+    }
+
+    /// Whether the caller has the one inner function of the name although no scope says so: as the value of a variable of its
+    /// own, which a callback beside it hands on, from the function that declares it and that the caller calls, or in a
+    /// parameter of its name. `scopes_around` are the caller and what holds it.
+    fn is_given_helper(self, site: Site<'m>, scopes: &NestedScopes, helper: ScopeNode, scopes_around: Vec<u32>) -> Res<bool> {
+        let model = self.run.model();
+        let function = |at: u32| scopes.nodes[at as usize].function.of(model);
+        let own = helper.function.of(model);
+        if site.call.bound_locally(model).is_some() {
+            let (caller, holders) = (scopes_around[0], &scopes_around[1..]);
+            let is_shared = scopes.holders(&helper).any(|at| at == caller) || helper.parent.is_some_and(|parent| holders.contains(&parent));
+            let hands_on = |of: &FunctionInfo| of.calls.of(model).iter().any(|call| Text::from(call.name) == site.name && call.passed(model).is_some());
+            if is_shared && !placed(model, &helper, site) && (helper.parent.is_some_and(|at| hands_on(function(at))) || hands_on(own)) {
+                return Ok(true);
+            }
         }
-        let around_caller = |at: u32| caller.is_some_and(|caller| scopes.holders(&nodes[caller as usize]).any(|holder| holder == at));
-        let in_sight = |node: &ScopeNode| match node.parent {
-            Some(parent) => around_caller(parent),
-            None => !imported && !bound,
-        };
-        let mut visible = candidates.iter().filter(|node| placed(node) && in_sight(node));
-        let Some(nearest) = visible.next() else { outside!(9471) };
-        never!(visible.next().is_some(), 9461);
-        found(*nearest)
+        let factory = scopes.holders(&helper).last().map_or(own, function).name;
+        if scopes_around.iter().any(|at| function(*at).calls.of(model).iter().any(|call| call.name == factory)) {
+            return Ok(true);
+        }
+        // A function that its declarer only calls is handed to nobody: a parameter of its name has another value.
+        let name = self.run.texts.get(site.name);
+        let is_handed =
+            |at: &u32| function(*at).params.of(model).iter().any(|param| Text::from(param.name) == site.name || writes_name(self.run.text(param.name), name));
+        never!(own.only_called(model).is_none() && scopes_around.iter().any(is_handed), 9499);
+        Ok(false)
     }
 
     /// `node.name === symbol`.
@@ -189,30 +239,94 @@ impl<'r, 'm> Cx<'r, 'm> {
         behind(self.run.texts.get(symbol), self.run.texts.get(class)) == Some(self.run.text(name))
     }
 
-    /// The class of the name that a function declares. None has one that a call reaches so far, so it is "none", or a stop.
+    /// The class that a bare call names where a class can be declared in a function: the one of the innermost function around
+    /// the call, else, for a name that no import binds, the last one at the top of the file. Nothing is said where no function
+    /// declares a class of the name, and there is none where each one is another function's.
     // port: src/core/symbol-linker.ts#localClassDefinition@57814f7c1922
-    pub(crate) fn local_class_definition(self, site: Site<'m>) -> Res<()> {
-        never!(self.classes_with_owners(site.file, site.name), 9583);
-        Ok(())
+    pub(crate) fn local_class_definition(self, site: Site<'m>) -> Res<Told<Id<ClassInfo>>> {
+        let (model, owned) = (self.run.model(), self.classes_with_owners(site.file, site.name));
+        if !owned.iter().any(|(_, owner)| owner.is_some()) {
+            return Ok(Told::Unsaid);
+        }
+        let around = |(class, owner): &Owned| {
+            let owner = owner.filter(|owner| spans(model, owner, site.line))?;
+            Some((owner.depth, class.of(model).line, *class))
+        };
+        // Of two of one function on one line it is the first.
+        let holding = owned.iter().filter_map(around).reduce(|a, b| if (b.0, b.1) > (a.0, a.1) { b } else { a });
+        if let Some((.., class)) = holding {
+            return Ok(Told::Is(class));
+        }
+        if site.kind == CallInfoKind::CrossFile {
+            return Ok(Told::Unsaid);
+        }
+        if let Some((class, _)) = owned.iter().rfind(|(_, owner)| owner.is_none()) {
+            return Ok(Told::Is(*class));
+        }
+        // A function of the name at the top still answers.
+        let at_top = self.symbol_in(site.file, site.name)?.is_some_and(|def| !owned.iter().any(|(class, _)| class.of(model).line == def.line));
+        Ok(if at_top { Told::Unsaid } else { Told::Nothing })
     }
 
-    /// Whether a function declares a class of the name in its body. A method of the class itself does not.
+    /// The classes of the file by the name, each with the innermost function that declares it in its body. A method of the
+    /// class itself does not.
     // port: src/core/symbol-linker.ts#classesWithOwners@53126aa8d982
-    fn classes_with_owners(self, file: FileId, name: Text) -> bool {
-        let model = self.run.model();
-        let classes = self.run.analysis(file).classes;
-        let owned = || classes.ids().any(|class| self.run.class_name(class.of(model)) == name && self.in_function(file, class));
-        self.caches.scopes.class_owners.get_or((file, name), owned)
+    fn classes_with_owners(self, file: FileId, name: Text) -> Rc<[Owned]> {
+        self.caches.scopes.class_owners.get_or((file, name), || {
+            let named = self.run.analysis(file).classes.ids().filter(|class| self.run.class_name(class.of(self.run.model())) == name);
+            let innermost = |a: ScopeNode, b: ScopeNode| if b.depth > a.depth { b } else { a };
+            named.map(|class| (class, self.functions_around(file, class).copied().reduce(innermost))).collect()
+        })
     }
 
-    /// Whether a function holds the class in its body. A method of the class itself does not.
-    pub(crate) fn in_function(self, file: FileId, class: Id<ClassInfo>) -> bool {
+    /// The functions that hold the class in their body.
+    fn functions_around(self, file: FileId, class: Id<ClassInfo>) -> impl Iterator<Item = &'r ScopeNode> {
         let (model, declared) = (self.run.model(), class.of(self.run.model()));
-        self.nesting(file).nodes.iter().any(|node| {
+        self.nesting(file).nodes.iter().filter(move |node| {
             let function = node.function.of(model);
             let apart = function.line > declared.line || declared.end_line > function.end_line;
             let same = function.line == declared.line && function.end_line == declared.end_line;
             !apart && !same && !declared.methods.ids().any(|method| method == node.function)
         })
     }
+
+    /// Whether a function holds the class in its body.
+    pub(crate) fn in_function(self, file: FileId, class: Id<ClassInfo>) -> bool {
+        self.functions_around(file, class).next().is_some()
+    }
+}
+
+/// A class, and the innermost function that declares it.
+pub(crate) type Owned = (Id<ClassInfo>, Option<ScopeNode>);
+
+fn spans(model: &Model, node: &ScopeNode, line: u32) -> bool {
+    let function = node.function.of(model);
+    function.line <= line && line <= function.end_line
+}
+
+/// Whether the function holds the call: on a line that several share, only between its columns.
+fn holds(model: &Model, node: &ScopeNode, site: Site) -> bool {
+    let (function, line) = (node.function.of(model), site.line);
+    site.column().is_none_or(|column| {
+        (function.line < line || function.column(model).is_none_or(|from| from.get() <= column))
+            && (line < function.end_line || function.end_column(model).is_none_or(|to| column < to.get()))
+    })
+}
+
+/// Whether the call can see it: one that is declared in an anonymous function is a name of that function alone.
+fn placed(model: &Model, node: &ScopeNode, site: Site) -> bool {
+    node.function.of(model).local_to(model).is_none_or(|span| span_holds(span.of(model), site.line, site.column()))
+}
+
+/// Whether one of the names in the text, which can be a pattern, is this one: `/[A-Za-z_$][\w$]*/g`.
+fn writes_name(text: &str, name: &str) -> bool {
+    let names = text.split(|c: char| !is_word(c) && c != '$').map(|word| word.trim_start_matches(|c: char| c.is_ascii_digit()));
+    names.into_iter().any(|word| !word.is_empty() && word == name)
+}
+
+/// Whether a template writes the call: it stands in a handler of one (`<Comp@open@660>`), or in the set-up code, where the
+/// plugin marks it. `is_inside` says that another function holds the caller.
+// port: src/core/symbol-linker.ts#callsFromTemplate@e9d89ec01d2c
+fn is_from_template(symbol: &str, marked: bool, is_inside: bool) -> bool {
+    symbol.starts_with('<') && !is_inside && (symbol.contains('@') || (symbol == SETUP && marked))
 }

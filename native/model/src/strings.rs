@@ -16,6 +16,12 @@ impl Str {
     /// The empty text, which every [`Strings`] holds.
     pub const EMPTY: Str = Str(NonZeroU32::MIN);
 
+    /// What follows `dispatch:` in the strategy of a link through a map of functions, and of one that a library runs: a rule
+    /// states them of a run whose facts name neither.
+    pub const OBJECT_MAP: Str = Str(NonZeroU32::MIN.saturating_add(1));
+    pub const LIBRARY_OPTION: Str = Str(NonZeroU32::MIN.saturating_add(2));
+    const FIXED: [(Str, &'static str); 3] = [(Str::EMPTY, ""), (Str::OBJECT_MAP, "object-map"), (Str::LIBRARY_OPTION, "library-option")];
+
     pub(crate) fn number(self) -> u32 {
         self.0.get()
     }
@@ -48,7 +54,9 @@ pub struct Strings {
 impl Default for Strings {
     fn default() -> Self {
         let mut strings = Strings { text: String::new(), ends: vec![0], slots: Slots::default(), hasher: RandomState::new() };
-        assert_eq!(strings.intern(""), Str::EMPTY);
+        for (string, text) in Str::FIXED {
+            assert_eq!(strings.intern(text), string);
+        }
         strings
     }
 }
@@ -175,7 +183,7 @@ mod tests {
         assert_eq!(strings.intern(""), Str::EMPTY);
         assert_eq!(strings.find("Club"), Some(club));
         assert_eq!(strings.find("Clu"), None);
-        assert_eq!(strings.len(), 3);
+        assert_eq!(strings.len(), 2 + Str::FIXED.len());
     }
 
     #[test]
@@ -187,7 +195,7 @@ mod tests {
             assert_eq!(strings.get(*string), text);
             assert_eq!(strings.find(text), Some(*string));
         }
-        assert_eq!(strings.len(), 5001);
+        assert_eq!(strings.len(), 5000 + Str::FIXED.len());
     }
 
     #[test]

@@ -1,5 +1,6 @@
+use crate::Rows;
 use model::{Model, Slots, Str};
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::num::NonZeroU32;
 
 /// A text of a run by its number: those of the model first, under the number they have there, then the ones the run made.
@@ -45,15 +46,12 @@ pub struct Texts<'m> {
     model: &'m Model,
     /// The numbers of `rows`, from 1.
     made: RefCell<Slots>,
-    /// Row n has room for 2^n texts and is made whole, so a text never moves and `get` can lend it.
-    rows: [OnceCell<Row>; 32],
+    rows: Rows<Box<str>>,
 }
-
-type Row = Box<[OnceCell<Box<str>>]>;
 
 impl<'m> Texts<'m> {
     pub(crate) fn new(model: &'m Model) -> Self {
-        Texts { model, made: RefCell::default(), rows: [const { OnceCell::new() }; 32] }
+        Texts { model, made: RefCell::default(), rows: Rows::default() }
     }
 
     pub fn keep(&self, text: &str) -> Text {
@@ -61,7 +59,7 @@ impl<'m> Texts<'m> {
         self.find_hashed(hash, text).unwrap_or_else(|| {
             let mut made = self.made.borrow_mut();
             let number = made.len().checked_add(1).expect("fewer texts than 2^32");
-            self.place(number).get_or_init(|| text.into());
+            self.rows.place(number).get_or_init(|| text.into());
             made.add(hash, number, |known| self.model.strings.hash(self.get(self.made_text(known))));
             self.made_text(number)
         })
@@ -81,7 +79,7 @@ impl<'m> Texts<'m> {
     pub fn get(&self, text: Text) -> &str {
         match self.in_model(text) {
             Some(string) => self.model.strings.get(string),
-            None => self.place((text.index() - self.model.strings.len()) as u32 + 1).get().expect("a number is given with its text"),
+            None => self.rows.place((text.index() - self.model.strings.len()) as u32 + 1).get().expect("a number is given with its text"),
         }
     }
 
@@ -92,12 +90,6 @@ impl<'m> Texts<'m> {
 
     fn made_text(&self, number: u32) -> Text {
         Text::from_index(self.model.strings.len() + number as usize - 1)
-    }
-
-    fn place(&self, number: u32) -> &OnceCell<Box<str>> {
-        let row = number.ilog2();
-        let texts = self.rows[row as usize].get_or_init(|| (0..1usize << row).map(|_| OnceCell::new()).collect());
-        &texts[(number - (1 << row)) as usize]
     }
 }
 

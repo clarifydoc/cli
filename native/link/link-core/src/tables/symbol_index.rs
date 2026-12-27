@@ -25,11 +25,19 @@ use std::rc::Rc;
 pub struct SymbolDef {
     pub name: Text,
     pub line: u32,
+    /// Its place in [`SymbolIndex::made`], which leads to its [`Rest`]. A question that changes a definition for one call gives
+    /// it a number of its own (`Cx::changed_definition`), or this one where the rest stays.
+    pub number: u32,
     pub(crate) flags: u16,
 }
 
 /// One bit for each field that is `true` or absent.
 impl SymbolDef {
+    /// A definition that is in no index yet: [`SymbolIndex::add`] gives it its number.
+    pub(crate) fn new(name: Text, line: u32, flags: u16) -> Self {
+        SymbolDef { name, line, number: u32::MAX, flags }
+    }
+
     pub(crate) const REEXPORT: u16 = 1;
     pub(crate) const TRAIT_AMBIGUOUS: u16 = 1 << 1;
     pub(crate) const UNCALLABLE: u16 = 1 << 2;
@@ -45,6 +53,12 @@ impl SymbolDef {
 
     pub fn has(&self, flag: u16) -> bool {
         self.flags & flag != 0
+    }
+
+    /// Whether a value of the class has the member: it is one of neither the class alone nor its companion object.
+    // port: src/core/symbol-linker.ts#reachesInstance@fc2c00145f6d
+    pub(crate) fn reaches_instance(&self) -> bool {
+        !self.has(Self::CLASS_LEVEL | Self::COMPANION_ONLY)
     }
 
     /// Only a re-export names it here.
@@ -130,6 +144,11 @@ impl SymbolIndex {
         self.definitions.get(file, name).map(|made| &self.made[*made as usize].0)
     }
 
+    /// The definition of that number, which a catalog names it by.
+    pub(crate) fn numbered(&self, number: u32) -> SymbolDef {
+        self.made[number as usize].0
+    }
+
     pub(crate) fn table(&self, held: Held) -> &NumberTable<(FileId, Text), u32> {
         match held {
             Held::Name => &self.definitions.own,
@@ -151,7 +170,7 @@ impl SymbolIndex {
     /// Adds a definition under `key`; its number.
     pub(crate) fn add(&mut self, texts: &Texts, held: Held, file: FileId, key: Text, made: (SymbolDef, Rest)) -> u32 {
         let number = u32::try_from(self.made.len()).expect("fewer definitions than 2^32");
-        self.made.push(made);
+        self.made.push((SymbolDef { number, ..made.0 }, made.1));
         self.hold(texts, held, file, key, number);
         number
     }
@@ -234,7 +253,7 @@ struct BareNames {
 
 /// A definition of which nothing more is told.
 fn plain(name: Text, line: u32, end_line: u32) -> (SymbolDef, Rest) {
-    (SymbolDef { name, line, flags: 0 }, Rest { end_line, ..Rest::default() })
+    (SymbolDef::new(name, line, 0), Rest { end_line, ..Rest::default() })
 }
 
 impl<'r, 'm> Builder<'r, 'm> {
@@ -294,7 +313,7 @@ impl<'r, 'm> Builder<'r, 'm> {
                 continue;
             }
             let prev = self.find(path, name);
-            let made = self.function_def(element_of, function, prev);
+            let made = function_def(run, element_of, function, prev.map(|prev| &self.index.made[prev as usize].1));
             self.set(Held::Name, path, name, made);
         }
 
@@ -519,7 +538,7 @@ impl<'r, 'm> Builder<'r, 'm> {
             None => rest.first = Some(Overload::of(run, method)),
             Some(prev) => rest.overloads = Some(self.add_overload(prev, method)),
         }
-        Some(self.set(held, of.file, key, (SymbolDef { name, line: method.line, flags }, rest)))
+        Some(self.set(held, of.file, key, (SymbolDef::new(name, method.line, flags), rest)))
     }
 
     /// The overloads of the name of `prev` with the method added, in declaration order: the first starts the list.
@@ -564,26 +583,25 @@ impl<'r, 'm> Builder<'r, 'm> {
             }
         }
     }
+}
 
-    /// A free function's definition; `prev` is the one an earlier declaration of the name left (overloads).
-    // port: src/core/symbol-linker.ts#functionDef@0ba978a36eeb
-    fn function_def(&self, element_of: Option<CollectionElementOf>, function: &FunctionInfo, prev: Option<u32>) -> (SymbolDef, Rest) {
-        let (run, model) = (self.run, self.run.model());
-        let before = prev.map(|prev| &self.index.made[prev as usize].1);
-        let mut rest = Rest { end_line: function.end_line, ..rest_of(run, before, function) };
-        let mut flags = 0;
-        if before.is_none() {
-            rest.returns_module = said(function.returns_module(model)).map(Text::from);
-            rest.passes_through = pass_through_index(run, function);
-            if let (None, Some(element_of)) = (rest.passes_through, element_of) {
-                rest.passes_element = pass_element_index(run, function, element_of);
-            }
-            if function.returns_own_class(model).is_some() {
-                flags = SymbolDef::RETURNS_OWN_CLASS;
-            }
+/// The definition of a free function; `before` is that of an earlier declaration of the name (overloads).
+// port: src/core/symbol-linker.ts#functionDef@0ba978a36eeb
+pub(crate) fn function_def(run: &Run, element_of: Option<CollectionElementOf>, function: &FunctionInfo, before: Option<&Rest>) -> (SymbolDef, Rest) {
+    let model = run.model();
+    let mut rest = Rest { end_line: function.end_line, ..rest_of(run, before, function) };
+    let mut flags = 0;
+    if before.is_none() {
+        rest.returns_module = said(function.returns_module(model)).map(Text::from);
+        rest.passes_through = pass_through_index(run, function);
+        if let (None, Some(element_of)) = (rest.passes_through, element_of) {
+            rest.passes_element = pass_element_index(run, function, element_of);
         }
-        (SymbolDef { name: function.name.into(), line: function.line, flags }, rest)
+        if function.returns_own_class(model).is_some() {
+            flags = SymbolDef::RETURNS_OWN_CLASS;
+        }
     }
+    (SymbolDef::new(function.name.into(), function.line, flags), rest)
 }
 
 /// The first parameter whose elements have the type that the function returns (`all: List<T>` of `first<T>(…): T`).
@@ -645,7 +663,7 @@ fn last_name_of(name: &str) -> &str {
 /// Whether a method belongs to the type's companion object (`ClassInfo.companionObject`), so no value of the type reaches it. A
 /// member of an instance the companion builds (Scala's implicit `new Monad[Task] { def flatMap … }`) does serve such a value.
 // port: src/core/symbol-linker.ts#onCompanionObject@bd0307182a1b
-fn on_companion_object(run: &Run, class: &ClassInfo, method: &FunctionInfo) -> bool {
+pub(crate) fn on_companion_object(run: &Run, class: &ClassInfo, method: &FunctionInfo) -> bool {
     class.companion_object(run.model()).is_some() && method.local_to(run.model()).is_none()
 }
 
@@ -1123,5 +1141,13 @@ mod tests {
     fn a_companion_s_member_is_not_reached_from_a_value() {
         let file = r#""classes":[{"name":"Club","line":1,"endLine":9,"companionObject":true,"methods":[{"name":"of","line":2},{"name":"flatMap","line":3,"localTo":{"line":3,"endLine":4,"column":1,"endColumn":2}}]}]"#;
         names("scala", file, &["Club Club@1", "Club.of Club.of@2 companion", "of Club.of@2", "Club.flatMap Club.flatMap@3", "flatMap Club.flatMap@3"]);
+    }
+
+    #[test]
+    fn a_member_of_the_class_alone_reaches_no_instance() {
+        let def = |flags| SymbolDef::new(Text::EMPTY, 1, flags);
+        assert!(def(SymbolDef::PRIVATE_MEMBER).reaches_instance());
+        assert!(!def(SymbolDef::CLASS_LEVEL).reaches_instance());
+        assert!(!def(SymbolDef::COMPANION_ONLY | SymbolDef::TRAIT_IMPL).reaches_instance());
     }
 }

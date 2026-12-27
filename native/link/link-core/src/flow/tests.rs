@@ -4,7 +4,9 @@ use super::callable::FieldCall;
 use super::library::written_names;
 use super::*;
 use crate::tables::{CallSite, FileSet, InvokeVerdict, PackageProject};
-use crate::tests::{borrowed, call, class, fields, function, list, with_facts, with_run, with_shared, with_tables, Given, BY_PATH, NO_FACTS, PATH_HOOKS};
+use crate::tests::{
+    borrowed, call, class, fields, function, import, imports, list, with_facts, with_run, with_shared, with_tables, Given, BY_PATH, NO_FACTS, PATH_HOOKS,
+};
 use crate::{Building, Caches, Cx, Res};
 use link_api::NumberTable;
 use model::PackageEcosystem;
@@ -426,7 +428,7 @@ fn a_base_is_the_one_class_of_its_name_that_is_no_interface() {
             Given::of(&PATH_HOOKS, BY_PATH, &files),
             |_, _| (),
             |cx| {
-                let found = cx.only_concrete(cx.name("Club"), from_interface, cx.file_of("a.ts")).unwrap();
+                let found = cx.only_concrete(cx.name("Club"), from_interface, cx.file_of("a.ts"), false).unwrap();
                 found.map_or(String::new(), |file| cx.run.path(file).to_string())
             },
         )
@@ -618,4 +620,67 @@ fn a_sub_project_that_an_import_names_is_in_scope() {
     };
     let club = list("classes", &[class("Chant", [1, 2], &[], "")]);
     assert_eq!([is("league", ALIAS), is("cup", ALIAS), is("league", &fields(&[ALIAS, &club]))], [true, false, false]);
+}
+
+/// A file where `home` and `away` each hold a `Ground`, with these classes behind them.
+fn two_grounds(more: &[String], beside: &str) -> String {
+    let mut own = vec![class("Ground", [2, 5], &[], ""), extending("Club", [6, 9], "Ground", "")];
+    own.extend([extending("Ground", [21, 25], "Ground", ""), extending("Fan", [26, 29], "Ground<Kit>", "")]);
+    own.extend_from_slice(more);
+    let functions = list("functions", &[function("home", [1, 19], ""), function("away", [20, 39], "")]);
+    fields(&[&functions, &list("classes", &own), beside])
+}
+
+#[test]
+fn a_base_that_several_functions_declare_is_the_one_that_the_heir_sees() {
+    let names = ["Club", "Fan", "Ground@L21"];
+    let found = bases("", &[("a.ts", &two_grounds(&[], ""))], names);
+    assert_eq!(found, [Some("a.ts Ground@L2".to_string()), Some("a.ts Ground@L21".to_string()), None], "a class never extends itself");
+    let of_module = class("Ground", [50, 59], &[], "");
+    let found = bases("", &[("a.ts", &two_grounds(&[of_module, extending("Side", [60, 69], "Ground", "")], ""))], ["Ground@L21", "Side"]);
+    assert_eq!(found, ["a.ts Ground@L50"; 2].map(|base| Some(base.to_string())), "outside every function it is that of the module");
+}
+
+#[test]
+fn two_bases_that_are_as_near_are_none_by_scope() {
+    let own = [class("Ground", [2, 3], &[], ""), class("Ground", [4, 5], &[], ""), extending("Club", [6, 9], "Ground", "")];
+    let functions = |end| list("functions", &[function("home", [1, end], "")]);
+    let of = |end| bases("", &[("a.ts", &fields(&[&functions(end), &list("classes", &own)]))], ["Club"]);
+    assert_eq!([of(19), of(1)], [[Some("a.ts Ground".to_string())], [Some("a.ts Ground".to_string())]], "the name alone says the file");
+}
+
+#[test]
+fn a_base_behind_a_class_of_the_file_is_the_one_that_it_holds() {
+    let outer = [class("Outer", [40, 59], &[], ""), class("Ground", [42, 45], &[], ""), extending("Side", [60, 69], "Outer.Ground", "")];
+    assert_eq!(bases("", &[("a.ts", &two_grounds(&outer, ""))], ["Side"]), [Some("a.ts Ground@L42".to_string())]);
+}
+
+#[test]
+fn a_base_behind_a_module_is_no_class_of_a_function() {
+    let side = [extending("Side", [60, 69], "league.Ground", "")];
+    let ground = list("classes", &[class("Ground", [1, 9], &[], "")]);
+    let held = [class("Ground", [2, 5], &[], ""), class("Ground", [20, 29], &[], "")];
+    let twins = |functions: &[String]| fields(&[&list("functions", functions), &list("classes", &held)]);
+    let of = |source: &str, whole: &str, module: &str| {
+        let from = if source.is_empty() { String::new() } else { imports(&[import(source, &fields(&[r#""specifiers":["league"]"#, whole]))]) };
+        let own = two_grounds(&side, &from);
+        let [found] = bases(BY_PATH, &[("a.ts", &own), ("b.ts", module), ("c.ts", "")], ["Side"]);
+        found
+    };
+    const WHOLE: &str = r#""isNamespace":true"#;
+    let of_module = twins(&[function("home", [1, 9], "")]);
+    let none_of_module = twins(&[function("home", [1, 9], ""), function("away", [19, 39], "")]);
+    let expected = [
+        (of("b.ts", WHOLE, &ground), Some("b.ts Ground"), "the module that the qualifier is bound to"),
+        (of("b.ts", r#""isDefault":true"#, &ground), Some("b.ts Ground"), "bound as the default"),
+        (of("b.ts", WHOLE, &of_module), Some("b.ts Ground@L20"), "its class that no function holds"),
+        (of("b.ts", WHOLE, &none_of_module), None, "functions hold all of them"),
+        (of("kit", WHOLE, &ground), None, "a package"),
+        (of("c.ts", WHOLE, &ground), None, "a module that hands it on"),
+        (of("c.ts", "", &ground), None, "a name of a module"),
+        (of("", "", &ground), Some("b.ts Ground"), "nothing binds the qualifier: the one other file"),
+    ];
+    for (found, base, why) in expected {
+        assert_eq!(found.as_deref(), base, "{why}");
+    }
 }

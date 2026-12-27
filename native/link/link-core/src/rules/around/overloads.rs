@@ -1,0 +1,332 @@
+//! The definitions of one name, and which of them the arguments of a call fit.
+
+use crate::basics::fit::passed_params;
+use crate::basics::links::receiver_namespace;
+use crate::calls::FitDef;
+use crate::groups::Groups;
+use crate::imports::Defined;
+use crate::tables::function_def;
+use crate::{Cx, Fit, Res, SymbolDef};
+use link_api::Text;
+use link_shared::{split_top_level, Split};
+use model::{trim, FileId, FunctionInfo, Id, Model, ParamInfo};
+
+/// What a definition accepts at most, where a parameter takes any number.
+const ANY: u32 = u32::MAX;
+
+impl<'r, 'm> Cx<'r, 'm> {
+    /// The methods of the file that share their symbol (`Club.play`) with another one, by the symbol: overloads, and those of
+    /// a class and its companion.
+    // port: src/core/symbol-linker.ts#methodOverloads@86b9b730ce6c
+    pub(crate) fn method_overloads(self, file: FileId) -> Res<&'r Groups<Id<FunctionInfo>>> {
+        Ok(self.caches.rules.around.method_overloads.of(file, || {
+            let (run, model) = (self.run, self.run.model());
+            let mut symbol = String::new();
+            let mut methods: Vec<(Text, Id<FunctionInfo>)> = Vec::new();
+            for class in run.analysis(file).classes.of(model) {
+                symbol.clear();
+                symbol.push_str(run.texts.get(run.class_name(class)));
+                symbol.push('.');
+                let of_class = symbol.len();
+                for method in class.methods.ids() {
+                    symbol.truncate(of_class);
+                    symbol.push_str(run.text(method.of(model).name));
+                    methods.push((run.texts.keep(&symbol), method));
+                }
+            }
+            methods.sort_by_key(|(symbol, _)| symbol.index());
+            let several = methods.chunk_by(|(a, _), (b, _)| a == b).filter(|of_symbol| of_symbol.len() > 1);
+            Groups::new(several.flatten().copied().collect())
+        }))
+    }
+
+    /// The definition, or where the functions of its name return different types (the one in the index then states none), what
+    /// those say together that take as many arguments as the caller passes: `pick(1)` beside `Club pick(int)` and
+    /// `Garage pick(int, int)` is a `Club`. `args` is the text between the parentheses.
+    // port: src/core/symbol-linker.ts#overloadsTakingCount@70160a93f9d0
+    pub(crate) fn overloads_taking_count(self, file: FileId, symbol: Text, hit: Defined, args: Option<Text>) -> Res<SymbolDef> {
+        let (run, model) = (self.run, self.run.model());
+        let calls = run.loaded_facts_for(run.language_of(file)).and_then(|loaded| loaded.calls);
+        if self.rest_of(hit.def).return_type.is_some() || calls.is_some_and(|calls| calls.of(model).no_overloads == Some(true)) {
+            return Ok(hit.def);
+        }
+        if self.functions_named(hit.file, hit.def.name).len() < 2 {
+            return Ok(hit.def);
+        }
+        let Some(count) = self.written_arg_count(file, symbol, hit.def.name, args)? else { return Ok(hit.def) };
+        let taking = self.caches.rules.around.taking_count.get_or_try((hit.file, hit.def.name, count), || -> Res<_> {
+            let element_of = run.ask(run.language_of(hit.file)).collection_element_of()?;
+            let mut taking = None;
+            for function in self.functions_named(hit.file, hit.def.name).map(|function| function.of(model)) {
+                if accepts_count(model, function, count) {
+                    taking = Some(function_def(run, element_of, function, taking.as_ref().map(|(_, rest)| rest)));
+                }
+            }
+            Ok(taking.map(|(def, rest)| self.changed_definition((def.name, def.line, def.flags), rest)))
+        })?;
+        Ok(taking.unwrap_or(hit.def))
+    }
+
+    /// How many arguments the caller passes to the function that it calls by the name, bare or through a namespace: the count
+    /// that these calls share, or of several the one that the text of the call shows. None where a call has no exact count, or
+    /// where the text shows one that none of them passes.
+    // port: src/core/symbol-linker.ts#writtenArgCount@a6a2829d1303
+    fn written_arg_count(self, file: FileId, symbol: Text, name: Text, args: Option<Text>) -> Res<Option<u32>> {
+        let (run, model) = (self.run, self.run.model());
+        let Some(caller) = self.enclosing_callable(file, symbol)? else { return Ok(None) };
+        let leaf = run.texts.get(name);
+        let mut counts: Vec<u32> = Vec::new();
+        for call in caller.of(model).calls.of(model) {
+            let through_namespace = || receiver_namespace(run.text(call.name), call.receiver_type.map(|of| run.text(of)), leaf).is_some();
+            if Text::from(call.name) != name && !through_namespace() {
+                continue;
+            }
+            match call.arg_count {
+                Some(count) if call.arg_count_approximate.is_none() => counts.push(count.get()),
+                _ => return Ok(None),
+            }
+        }
+        let args = args.map(|args| run.texts.get(args)).filter(|args| !trim(args).is_empty() && !args.contains(['<', '>']));
+        let shown = args.map(|args| split_top_level(args, Split { escapes: "\"'", ..Split::default() }).len() as u32);
+        Ok(match shown {
+            Some(shown) => counts.contains(&shown).then_some(shown),
+            None => counts.first().copied().filter(|first| counts.iter().all(|count| count == first)),
+        })
+    }
+
+    /// The places of the definitions whose parameters accept the call. `picked` are the places that the kinds of the arguments
+    /// left: with one of them that accepts it, only those stay and what has the same parameter types (the twins of one name
+    /// under `#ifdef`). None where nothing fits: who asks then reads the whole group.
+    // port: src/core/overload-fit.ts#overloadsFitting@d4953e44c0c9
+    pub(crate) fn overloads_fitting(self, group: &[FitDef<'m>], fit: &Fit, picked: &[usize]) -> Res<Vec<usize>> {
+        let mut fitting = Vec::new();
+        for (place, def) in group.iter().enumerate() {
+            if self.accepts(def, fit)? {
+                fitting.push(place);
+            }
+        }
+        let picks: Vec<usize> = picked.iter().copied().filter(|place| fitting.contains(place)).collect();
+        if !picks.is_empty() {
+            let typed = |place: usize| group[place].params.iter().all(|param| param.r#type.is_some_and(|written| !self.run.text(written).is_empty()));
+            let types = |place: usize| group[place].params.iter().map(|param| param.r#type);
+            fitting.retain(|own| picks.iter().any(|pick| own == pick || typed(*own) && typed(*pick) && types(*own).eq(types(*pick))));
+        }
+        Ok(fitting)
+    }
+
+    // port: src/core/overload-fit.ts#accepts@7cd6c5af8bcf
+    fn accepts(self, def: &FitDef<'m>, call: &Fit) -> Res<bool> {
+        let model = self.run.model();
+        let (min, max) = match (def.min, def.max) {
+            (Some(min), Some(max)) => (min, max),
+            _ => arity_of(model, def.params.iter().copied(), def.variadic),
+        };
+        if call.count.is_some_and(|count| count < min || count > max) {
+            return Ok(false);
+        }
+        call.labels.as_ref().map_or(Ok(true), |labels| self.labels_fit(def, labels, call))
+    }
+
+    /// Whether the labels of the call name parameters of the definition: in their order where they must stand so, else each
+    /// one anywhere.
+    // port: src/core/overload-fit.ts#labelsFit@9e9bdeffac81
+    fn labels_fit(self, def: &FitDef<'m>, labels: &[Text], call: &Fit) -> Res<bool> {
+        if !call.bound {
+            return Ok(labels.iter().all(|label| def.params.iter().any(|param| label_of(param) == *label)));
+        }
+        if call.positional.is_some() {
+            outside!("overload-fit", 99)
+        }
+        Ok(self.labels_in_order(def, labels, call))
+    }
+
+    /// Whether each label names a later parameter than the one before (`move(by:)` is no call of `move(to:by:)`). A parameter
+    /// that is passed over is one that a call may leave out or fill without a label; behind the last label it is any one that
+    /// a trailing argument fills.
+    // port: src/core/overload-fit.ts#labelsInOrder@64ac44725723
+    fn labels_in_order(self, def: &FitDef<'m>, labels: &[Text], call: &Fit) -> bool {
+        let (run, model) = (self.run, self.run.model());
+        let mut next = 0;
+        for param in def.params.iter().filter(|param| param.phantom(model).is_none() && param.is_receiver(model) != Some(true)) {
+            let label = label_of(param);
+            if labels.get(next) == Some(&label) {
+                next += 1;
+            } else if run.texts.get(label) != "_" && !may_be_left(model, param) && (next < labels.len() || !call.trailing) {
+                return false;
+            }
+        }
+        next == labels.len()
+    }
+}
+
+/// The label that an argument for the parameter is written with.
+fn label_of(param: &ParamInfo) -> Text {
+    param.argument_label.unwrap_or(param.name).into()
+}
+
+/// Whether a call may leave the parameter without an argument.
+// port: src/core/overload-fit.ts#mayBeLeft@a279a47769e4
+fn may_be_left(model: &Model, param: &ParamInfo) -> bool {
+    param.variadic(model) == Some(true) || param.optional(model) == Some(true) || param.default_value.is_some()
+}
+
+/// The fewest and the most arguments that a definition takes. A parameter that no call ever passes counts for neither.
+// port: src/core/overload-fit.ts#arityOf@ab9c6e21838a
+pub(super) fn arity_of<'p>(model: &Model, params: impl Iterator<Item = &'p ParamInfo>, variadic: bool) -> (u32, u32) {
+    let (mut min, mut real, mut rest) = (0, 0, variadic);
+    for param in params {
+        rest |= param.variadic(model) == Some(true);
+        if param.phantom(model).is_none() {
+            real += 1;
+            min += u32::from(!may_be_left(model, param));
+        }
+    }
+    (min, if rest { ANY } else { real })
+}
+
+/// Whether the function takes as many arguments. A receiver and the left operand of an operator are none.
+// port: src/core/symbol-linker.ts#acceptsCount@3d6e65a51ab2
+pub(crate) fn accepts_count(model: &Model, function: &FunctionInfo, count: u32) -> bool {
+    let (min, max) = arity_of(model, passed_params(model, function.params), function.variadic(model) == Some(true));
+    count >= min && count <= max
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{call, class, classes, fields, function, list, with_run, Given};
+
+    fn param(name: &str, more: &str) -> String {
+        format!(r#"{{"name":"{name}","type":null,"defaultValue":null{}{more}}}"#, if more.is_empty() { "" } else { "," })
+    }
+
+    fn typed(name: &str, written: &str) -> String {
+        param(name, &format!(r#""type":"{written}""#))
+    }
+
+    #[test]
+    fn the_methods_that_share_a_symbol_are_overloads() {
+        let method = |name, line| function(name, [line, line], "");
+        let cup = class("Cup", [1, 9], &[method("play", 2), method("rest", 3), method("play", 4)], "");
+        let companion = class("Cup", [10, 19], &[method("rest", 11), method("end", 12)], "");
+        with_run(Given { files: &[("cup.go", &classes(&[cup, companion]))], ..Given::default() }, |cx| {
+            let overloads = cx.method_overloads(cx.file_of("cup.go")).unwrap();
+            let lines = |symbol| overloads.of(cx.name(symbol)).map(|method| method.of(cx.run.model()).line).collect::<Vec<_>>();
+            assert_eq!([lines("Cup.play"), lines("Cup.rest"), lines("Cup.end"), lines("play")], [vec![2, 4], vec![3, 11], vec![], vec![]]);
+            assert_eq!(overloads.by_key().count(), 2);
+        });
+    }
+
+    /// What `pick`, declared as `functions`, returns for the caller `play` that makes these calls, where the text shows `args`.
+    fn picked(calls: &[String], args: Option<&str>) -> (u32, Option<Option<String>>) {
+        let pick = |line, params: &[String], returned: &str| {
+            function("pick", [line, line], &fields(&[&list("params", params), &format!(r#""returnType":"{returned}""#)]))
+        };
+        let (one, two) = (param("a", ""), param("b", ""));
+        let operand = param("left", r#""isOperand":true"#);
+        let functions = [
+            pick(1, &[operand, one.clone()], "Club"),
+            pick(2, &[one.clone(), two.clone()], "Garage"),
+            pick(3, &[one, two, param("c", r#""phantom":true"#)], "Garage"),
+            pick(4, &[param("all", ""), param("more", ""), param("rest", ""), param("others", r#""variadic":true"#)], "Car"),
+            function("play", [10, 19], &list("calls", calls)),
+        ];
+        with_run(Given { files: &[("club.go", &list("functions", &functions))], ..Given::default() }, |cx| {
+            let file = cx.file_of("club.go");
+            let def = *cx.tables.symbols.get(file, cx.name("pick")).unwrap();
+            let ask = || cx.overloads_taking_count(file, cx.name("play"), Defined::of(file, def), args.map(|args| cx.name(args))).unwrap();
+            let found = ask();
+            assert_eq!(ask(), found);
+            (found.line, cx.rest_of(found).return_type.map(|returned| returned.map(|of| cx.run.texts.get(of).to_string())))
+        })
+    }
+
+    #[test]
+    fn the_overloads_that_take_the_count_say_what_is_returned() {
+        let passing = |line, count: u32| call("pick", line, &format!(r#""argCount":{count}"#));
+        let returning = |line, of: &str| (line, Some(Some(of.to_string())));
+        let open = picked(&[], None);
+        assert_eq!(open.1, None);
+        assert_eq!(picked(&[passing(11, 1)], None), returning(1, "Club"));
+        assert_eq!(picked(&[passing(11, 2), call("rest", 12, "")], None), returning(3, "Garage"));
+        assert_eq!(picked(&[passing(11, 9)], None), returning(4, "Car"));
+        // Nothing takes none.
+        assert_eq!(picked(&[passing(11, 0)], None), open);
+        let through = call("util.pick", 11, r#""argCount":1,"receiverType":"league::util""#);
+        assert_eq!(picked(&[through], None), returning(1, "Club"));
+        let approximate = call("pick", 12, r#""argCount":1,"argCountApproximate":true"#);
+        assert_eq!([picked(&[passing(11, 1), approximate], None), picked(&[call("pick", 11, "")], None)], [open.clone(), open.clone()]);
+    }
+
+    #[test]
+    fn the_text_of_the_call_tells_two_counts_apart() {
+        let passing = |line, count: u32| call("pick", line, &format!(r#""argCount":{count}"#));
+        let calls = [passing(11, 1), passing(12, 2)];
+        let line = |args| picked(&calls, args).0;
+        let open = line(None);
+        assert_eq!([line(Some("home")), line(Some(r#"f(1, 2), "a\", b""#)), line(Some("a, b,"))], [1, 3, 3]);
+        assert_eq!([line(Some("a, b, c")), line(Some("a < b")), line(Some("  "))], [open; 3]);
+    }
+
+    /// The places of the definitions with these parameters that fit, by [`Cx::overloads_fitting`].
+    fn fitting(group: &[&[String]], fit: impl Fn(Cx) -> Fit, picked: &[usize]) -> Res<Vec<usize>> {
+        let functions: Vec<String> = (1..).zip(group).map(|(line, params)| function("move", [line, line], &list("params", params))).collect();
+        with_run(Given { files: &[("club.go", &list("functions", &functions))], ..Given::default() }, |cx| {
+            let model = cx.run.model();
+            let of = |function: &'_ FunctionInfo| function.params.of(model).iter().collect();
+            let functions = cx.run.analysis(cx.file_of("club.go")).functions.of(model);
+            let group: Vec<FitDef> = functions.iter().map(|own| FitDef { line: own.line, params: of(own), variadic: false, min: None, max: None }).collect();
+            cx.overloads_fitting(&group, &fit(cx), picked)
+        })
+    }
+
+    fn labelled(cx: Cx, labels: &[&str]) -> Fit {
+        Fit { labels: Some(labels.iter().map(|label| cx.name(label)).collect()), ..Fit::default() }
+    }
+
+    #[test]
+    fn a_definition_fits_by_its_count_and_a_pick_brings_its_twins() {
+        let (whistle, count) = (typed("cb", "Whistle"), typed("n", "int"));
+        let group: [&[String]; 4] =
+            [&[whistle.clone(), count.clone()], &[count.clone(), whistle.clone()], std::slice::from_ref(&whistle), &[whistle.clone(), count]];
+        let counted = |count| move |_: Cx| Fit { count: Some(count), ..Fit::default() };
+        assert_eq!(fitting(&group, counted(1), &[]), Ok(vec![2]));
+        assert_eq!(fitting(&group, counted(2), &[2]), Ok(vec![0, 1, 3]));
+        assert_eq!(fitting(&group, counted(4), &[0]), Ok(vec![]));
+        assert_eq!([fitting(&group, |_| Fit::default(), &[0]), fitting(&group, |_| Fit::default(), &[1, 2])], [Ok(vec![0, 3]), Ok(vec![1, 2])]);
+        // Nothing says that two definitions agree where a type is not written.
+        let untyped: [&[String]; 2] = [&[param("a", "")], &[param("a", "")]];
+        assert_eq!(fitting(&untyped, |_| Fit::default(), &[1]), Ok(vec![1]));
+        let bounds = |cx: Cx| {
+            let def = |min, max| FitDef { line: 1, params: vec![], variadic: false, min, max };
+            let fit = Fit { count: Some(3), ..Fit::default() };
+            cx.overloads_fitting(&[def(Some(1), Some(3)), def(Some(4), Some(9)), def(Some(1), None)], &fit, &[])
+        };
+        assert_eq!(with_run(Given::default(), bounds), Ok(vec![0]));
+    }
+
+    #[test]
+    fn labels_name_parameters_in_any_order_where_they_do_not_bind() {
+        let group: [&[String]; 2] = [&[param("home", ""), param("away", "")], &[param("club", r#""argumentLabel":"away""#)]];
+        assert_eq!(fitting(&group, |cx| labelled(cx, &["away"]), &[]), Ok(vec![0, 1]));
+        assert_eq!(fitting(&group, |cx| labelled(cx, &["away", "home"]), &[]), Ok(vec![0]));
+    }
+
+    #[test]
+    fn labels_that_bind_stand_in_the_order_of_the_parameters() {
+        let label = |name, label, more: &str| param(name, &format!(r#""argumentLabel":"{label}"{more}"#));
+        let days = label("days", "by", r#","defaultValue":"0""#);
+        let group: [&[String]; 4] = [
+            &[label("stadium", "to", ""), days],
+            &[label("days", "by", "")],
+            &[param("self", r#""isReceiver":true"#), param("of", r#""argumentLabel":"_""#)],
+            &[param("row", "")],
+        ];
+        let bound = |labels: &'static [&str], trailing| move |cx: Cx| Fit { bound: true, trailing, ..labelled(cx, labels) };
+        assert_eq!([fitting(&group, bound(&["by"], false), &[]), fitting(&group, bound(&["to"], false), &[])], [Ok(vec![1]), Ok(vec![0])]);
+        assert_eq!(fitting(&group, bound(&["by", "to"], false), &[]), Ok(vec![]));
+        assert_eq!([fitting(&group, bound(&[], false), &[]), fitting(&group, bound(&[], true), &[])], [Ok(vec![2]), Ok(vec![0, 1, 2, 3])]);
+        let known = |cx: Cx| Fit { bound: true, positional: Some(0), ..labelled(cx, &[]) };
+        assert_eq!(fitting(&group, known, &[]), Err(crate::Stop::Outside(("overload-fit", 99))));
+    }
+}

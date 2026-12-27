@@ -176,6 +176,9 @@ pub type SuperStartClass = fn(&str) -> Option<&str>;
 pub type TypeTest = fn(&str) -> bool;
 /// A question about the name of a member.
 pub type NameTest = fn(&str) -> bool;
+/// The decorators of a function, its file, and that of a caller: whether a parameter of the function's name is given what it
+/// returns.
+pub type ParameterInjector = fn(&[&str], &str, &str) -> bool;
 /// A type as written and what is done with a value of it; the type that comes out (`List<Club>`: `Club`).
 pub type CollectionElementOf = for<'t> fn(&'t str, Option<ElementUse>) -> Option<Cow<'t, str>>;
 /// The path of the importing file, the source of its import, packages of the language's registries, and whether a directory
@@ -192,6 +195,11 @@ pub type SeesRestrictedMember = fn(FileId, &str, FileId, ImportCx) -> bool;
 pub type TypeKey = for<'t> fn(Option<&'t str>, TypePlace) -> Option<Cow<'t, str>>;
 /// A type as written; the types it names, in the order in which it names them.
 pub type TypeNames = fn(&str) -> Vec<NamedType>;
+/// The name of a class of a library; the classes above it, the nearest first. Nothing for a class that the language does not
+/// know, which is not one that is known to have none.
+pub type LibrarySupertypes = fn(&str) -> Option<Vec<&'static str>>;
+/// The name of a class of a library and that of a property; the type of the property.
+pub type LibraryPropertyType = fn(&str, &str) -> Option<&'static str>;
 /// The source of an import; the name of the package it names, as packages compare. Nothing where it names none.
 pub type ImportKey = for<'s> fn(&'s str) -> Option<Cow<'s, str>>;
 
@@ -271,10 +279,28 @@ hooks! {
     }
 }
 
+/// A step of a chain, as the rule for what it takes out reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValueHop<'s> {
+    pub name: &'s str,
+    pub call: bool,
+    pub index: bool,
+}
+
+/// What a step may take a value out of: a wrapper of one value, a collection of them, or either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValueTaken {
+    pub wrapper: bool,
+    pub element: bool,
+}
+
+/// What a step takes out by its name alone, before any declared type is read. `None` where it takes nothing out.
+pub type ValueTakes = fn(ValueHop) -> Option<ValueTaken>;
+
 hooks! {
     /// What a member of a library type that holds a value gives out.
     ValueOut at "value_out." {
-        takes: Unwritten = Flag::WithGroup,
+        takes: ValueTakes = Flag::WithGroup,
         at: Unwritten = Flag::WithGroup,
     }
 }
@@ -335,15 +361,15 @@ hooks! {
         autoloaded_files: Unwritten = Flag::Stated(ManifestFactsHas::AutoloadedFiles),
         // names, members and types
         sees_restricted_member: SeesRestrictedMember = Flag::Stated(ManifestFactsHas::SeesRestrictedMember),
-        directory_member_name: Unwritten = Flag::Stated(ManifestFactsHas::DirectoryMemberName),
+        directory_member_name: NameTest = Flag::Stated(ManifestFactsHas::DirectoryMemberName),
         type_named_by_receiver: TypeNamedByReceiver = Flag::Stated(ManifestFactsHas::TypeNamedByReceiver),
         bean_property_reads: Unwritten = Flag::Stated(ManifestFactsHas::BeanPropertyReads),
         collection_element_of: CollectionElementOf = Flag::Stated(ManifestFactsHas::CollectionElementOf),
         tuple_elements_of: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::TupleElementsOf),
         function_type_parameters: Unwritten = Flag::Stated(ManifestFactsHas::FunctionTypeParameters),
-        parameter_injector: Unwritten = Flag::Stated(ManifestFactsHas::ParameterInjector),
-        library_property_type: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::LibraryPropertyType),
-        library_supertypes: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::LibrarySupertypes),
+        parameter_injector: ParameterInjector = Flag::Stated(ManifestFactsHas::ParameterInjector),
+        library_property_type: LibraryPropertyType = Flag::Loaded(LoadedFactsHasLoaded::LibraryPropertyType),
+        library_supertypes: LibrarySupertypes = Flag::Loaded(LoadedFactsHasLoaded::LibrarySupertypes),
         record_choice: RecordChoice = Flag::Loaded(LoadedFactsHasLoaded::RecordChoice),
         // routes and services
         grpc_service_of: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::GrpcServiceOf),

@@ -22,11 +22,12 @@ fn append<V>(rows: &mut NumberTable<Text, Vec<V>>, name: Text, value: V) {
 /// What the questions of this part have found out.
 pub struct Cache {
     tests: PerFile<bool>,
+    test_supports: PerFile<bool>,
 }
 
 impl Cache {
     pub(crate) fn new(run: &Run) -> Self {
-        Cache { tests: PerFile::new(run.files().len()) }
+        Cache { tests: PerFile::new(run.files().len()), test_supports: PerFile::new(run.files().len()) }
     }
 }
 
@@ -36,6 +37,13 @@ impl Cx<'_, '_> {
     pub(crate) fn is_test_file(self, file: FileId) -> bool {
         let run = self.run;
         *self.caches.catalogs.tests.of(file, || link_shared::is_test_file(run.path(file), run.language_of(file), run))
+    }
+
+    /// Whether production code never means what the file declares by its name alone: a test, a double or test data
+    /// (`isTestSupport`). Kept as the answer above is.
+    pub(crate) fn is_test_support(self, file: FileId) -> bool {
+        let run = self.run;
+        *self.caches.catalogs.test_supports.of(file, || link_shared::is_test_support(run.path(file), run.language_of(file), run))
     }
 
     /// The name of the type that a written one gives its receiver, with the path of its owners where `owner_path` says so

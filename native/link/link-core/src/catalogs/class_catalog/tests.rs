@@ -127,7 +127,7 @@ fn declared(stated: &str, files: &[(&str, String)]) -> Option<String> {
         let file = cx.run.files()[0].file_path;
         let part = cx.run.files()[0].classes.ids().next().unwrap();
         let found = cx.declaration_part_names(part, file).unwrap();
-        found.map(|Declaration { file, class }| format!("{}:{}", cx.run.path(file), class.of(cx.run.model()).line))
+        found.map(|Declaration { file, class, .. }| format!("{}:{}", cx.run.path(file), class.of(cx.run.model()).line))
     })
 }
 

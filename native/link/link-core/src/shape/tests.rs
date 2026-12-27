@@ -4,15 +4,6 @@ use crate::Res;
 
 const CLUB: &str = "club.go";
 
-impl Cx<'_, '_> {
-    /// The files of the tests have no language family: none of their families holds a map.
-    pub(crate) fn no_family_holds_maps(self) {
-        for file in self.run.files() {
-            self.caches.shape.family_has_maps.of(file.file_path, || Some(false));
-        }
-    }
-}
-
 fn with_functions<T>(rows: &[String], test: impl FnOnce(Cx) -> T) -> T {
     with_run(Given { files: &[(CLUB, &list("functions", rows))], ..Given::default() }, test)
 }
@@ -55,27 +46,33 @@ fn a_member_that_nothing_declares_ends_the_search() {
     let nothing = |name: &str, more: &str| {
         with_functions(&[function("play", [1, 9], &calls(name, 5, more)), function("warm", [11, 12], "")], |cx| {
             let site = cx.site(CLUB, "play", 5);
-            cx.names_nothing_declared(site.call, cx.shape(site.name))
+            cx.names_nothing_declared(site, cx.shape(site.name))
         })
     };
-    assert_eq!(nothing("engine.cool", ""), Ok(true));
-    assert_eq!(nothing("engine.Warm", ""), Ok(false), "in lower case");
-    assert_eq!(nothing("cool", ""), Ok(false), "no dotted one");
-    assert_eq!(nothing("engine.cool", r#""via":"garage""#), Ok(false));
-    assert_eq!(nothing("engine.cool", r#""via":"""#), Ok(true), "an empty text is false");
-    assert_eq!(nothing("engine.cool", r#""moduleMember":true"#), Ok(false));
-    assert_eq!(nothing("engine.cool<Car>", ""), stop(12839));
+    assert!(nothing("engine.cool", ""));
+    assert!(!nothing("engine.Warm", ""), "in lower case");
+    assert!(!nothing("cool", ""), "no dotted one");
+    assert!(!nothing("engine.cool", r#""via":"garage""#));
+    assert!(nothing("engine.cool", r#""via":"""#), "an empty text is false");
+    assert!(!nothing("engine.cool", r#""moduleMember":true"#));
+    assert!(!nothing("engine.cool<Car>", ""), "the type argument is asked for");
+    assert!(nothing("engine.cool(1).turn", ""), "a chain");
+    assert!(!nothing("engine.cool(1)", ""), "no plain name is last");
 }
 
-/// What `record_call` gives for the call on line 5, or on line 25 of the code of the file itself.
-fn recorded(name: &str, locals: [&str; 2], also: &[String]) -> Res<Recorded> {
+/// What `record_call` gives for the call on line 5 where it answers: the name of the target, or `Some(None)` for "no link".
+fn recorded(name: &str, locals: [&str; 2], also: &[String]) -> Res<Option<Option<String>>> {
     let [own, setup] = locals.map(|locals| format!(r#""localTypes":[{locals}]"#));
     let play = function("play", [3, 9], &[own, calls(name, 5, "")].join(","));
     with_functions(&[&[play, function("<setup>", [1, 1], &setup)], also].concat(), |cx| {
         let site = cx.site(CLUB, "play", 5);
-        cx.record_call(site, cx.shape(site.name))
+        let step = cx.record_call(site, cx.shape(site.name))?;
+        Ok(step.break_value().map(|link| link.map(|link| cx.run.texts.get(link.target_symbol).to_owned())))
     })
 }
+
+/// The call is one on a record, and no entry of it is known.
+const NO_LINK: Res<Option<Option<String>>> = Ok(Some(None));
 
 fn local(name: &str, from: &str) -> String {
     format!(r#"{{"name":"{name}","type":"","from":"{from}"}}"#)
@@ -84,19 +81,19 @@ fn local(name: &str, from: &str) -> String {
 #[test]
 fn a_record_is_that_of_the_innermost_scope_with_a_local_of_the_name() {
     let (garages, other) = (local("garages[]", "openGarage()"), local("garages", "openGarage()"));
-    assert_eq!(recorded("garages[].park", [&garages, ""], &[]), Ok(Recorded::NoLink), "no import brings the factory");
-    assert_eq!(recorded("garages[].park", ["", &garages], &[]), Ok(Recorded::NoLink), "the code of the file holds it");
-    assert_eq!(recorded("garages[].park", [&other, &other], &[]), Ok(Recorded::NoRecord));
-    assert_eq!(recorded("garages.park", [&garages, ""], &[]), Ok(Recorded::NoRecord), "a call on no record");
+    assert_eq!(recorded("garages[].park", [&garages, ""], &[]), NO_LINK, "no import brings the factory");
+    assert_eq!(recorded("garages[].park", ["", &garages], &[]), NO_LINK, "the code of the file holds it");
+    assert_eq!(recorded("garages[].park", [&other, &other], &[]), Ok(None));
+    assert_eq!(recorded("garages.park", [&garages, ""], &[]), Ok(None), "a call on no record");
     let around = function("season", [2, 10], &list("localTypes", &[garages]));
-    assert_eq!(recorded("garages[].park", ["", ""], &[around]), stop(12531));
+    assert_eq!(recorded("garages[].park", ["", ""], &[around]), NO_LINK, "a function around the caller holds it");
 }
 
 #[test]
 fn a_local_can_hold_a_member_of_a_record() {
     let locals = [local("bay", "garages[].bays"), local("garages[]", "openGarage()")].join(",");
-    assert_eq!(recorded("bay.park", [&locals, ""], &[]), Ok(Recorded::NoLink));
+    assert_eq!(recorded("bay.park", [&locals, ""], &[]), NO_LINK);
     assert_eq!(recorded("bay.park\\nagain", [&locals, ""], &[]), stop(12549), "`.` ends at a line end");
     let typed = locals.replacen(r#""type":"""#, r#""type":"Bay""#, 1);
-    assert_eq!(recorded("bay.park", [&typed, ""], &[]), Ok(Recorded::NoRecord), "a local with a type is no record's");
+    assert_eq!(recorded("bay.park", [&typed, ""], &[]), Ok(None), "a local with a type is no record's");
 }

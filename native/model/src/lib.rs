@@ -28,6 +28,7 @@
 //! ```
 
 mod arena;
+mod blank;
 mod files;
 mod js;
 mod keys;

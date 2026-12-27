@@ -6,7 +6,7 @@ mod function_types;
 mod invokes;
 mod library;
 
-pub(crate) use invokes::invoke_sites;
+pub(crate) use invokes::{invoke_sites, merged as merged_verdict};
 pub(crate) use library::library_types;
 
 use crate::name_set::NameSet;

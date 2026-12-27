@@ -5,10 +5,10 @@ use crate::groups::add_once;
 use crate::languages::same_type_space;
 use crate::shape::begins_at;
 use crate::tables::{ClassAt, TypePathDecl, TypeRef};
-use crate::{Cx, Res};
+use crate::{ClassIndex, Cx, Res};
 use link_api::{LexicalPath, NumberMap, NumberTable, PerFile, Run, Text};
 use link_shared::only;
-use model::{said, says, ClassInfo, ClassInfoMixinsKind, FileId, Language};
+use model::{said, says, ClassInfo, ClassInfoMixinsKind, FileAnalysis, FileId, Language};
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Reverse;
 use std::rc::Rc;
@@ -110,7 +110,7 @@ impl<'r> Cx<'r, '_> {
 
     /// The one class of the name that the file declares at the path; `None` where it declares none there or two.
     // port: src/core/symbol-linker.ts#twinAtPath@e078108bf7e7
-    fn twin_at_path(self, declared: &[TypePathDecl], file: FileId, name: Text) -> Option<&'r ClassInfo> {
+    pub(crate) fn twin_at_path(self, declared: &[TypePathDecl], file: FileId, name: Text) -> Option<&'r ClassInfo> {
         let line = only(declared.iter().filter(|one| one.file == file && one.name == name))?.line?;
         let mut classes = self.run.analysis(file).classes.of(self.run.model()).iter();
         classes.find(|class| self.run.class_name(class) == name && class.line == line)
@@ -166,7 +166,12 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#constantFrom@20e2be82dfa2
     pub(crate) fn constant_from(self, language: Language, written: &str, nesting: &[&str], accepts: &dyn Fn(&str) -> bool) -> Res<Option<Text>> {
         let (texts, paths) = (&self.run.texts, self.type_paths()?);
-        let declared = |path: &str| texts.find(path).filter(|found| paths.contains(*found) && accepts(path));
+        self.constant_where(language, written, nesting, &|path| texts.find(path).filter(|found| paths.contains(*found) && accepts(path)))
+    }
+
+    /// The same among the paths that `declared` knows, whatever they are.
+    pub(crate) fn constant_where(self, language: Language, written: &str, nesting: &[&str], declared: &dyn Fn(&str) -> Option<Text>) -> Res<Option<Text>> {
+        let texts = &self.run.texts;
         let Some(top) = written.strip_prefix("::") else {
             if let Some(found) = nesting.iter().find_map(|scope| declared(&within(scope, written))) {
                 return Ok(Some(found));
@@ -181,10 +186,31 @@ impl<'r> Cx<'r, '_> {
         };
         Ok(declared(top))
     }
+
+    /// The class that a bare name of several files means in the body at `line`, where constants are looked up by the scopes
+    /// around them (`Removed` in `class Version` is `Version::Removed`). `None` where none is declared there, or where two
+    /// files declare it: the look-up by name decides.
+    // port: src/core/symbol-linker.ts#constantRefIn@48abde887dba
+    pub(crate) fn constant_ref_in(self, classes: ClassIndex, name: Text, importer: &FileAnalysis, line: u32) -> Res<Option<TypeRef>> {
+        let run = self.run;
+        if classes.files.of(name).len() < 2 || run.texts.get(name).contains("::") {
+            return Ok(None);
+        }
+        let Some(lexical) = run.ask(importer.language).lexical_constants() else { return Ok(None) };
+        let Some(nesting) = lexical.nesting()? else { return Ok(None) };
+        let nesting = nesting(importer.classes.of(run.model()), line, run);
+        let scopes: Vec<&str> = nesting.iter().map(String::as_str).collect();
+        let Some(found) = self.constant_from(importer.language, run.texts.get(name), &scopes, &|_| true)? else { return Ok(None) };
+        let found = ["::", run.texts.get(found)].concat();
+        Ok(match self.lexical_path(&found, importer.file_path, importer.project_id.into(), classes.at)? {
+            Told::Is(class) => Some(class),
+            Told::Nothing | Told::Unsaid => None,
+        })
+    }
 }
 
 /// How the language spells the path of a class, where it looks constants up so.
-fn lexical_path_of(run: &Run, language: Language) -> Res<Option<LexicalPath>> {
+pub(crate) fn lexical_path_of(run: &Run, language: Language) -> Res<Option<LexicalPath>> {
     let lexical = run.ask(language).lexical_constants();
     Ok(lexical.map(|lexical| lexical.path_of()).transpose()?.flatten())
 }

@@ -34,6 +34,8 @@ pub(crate) struct Given<'a> {
     pub hooks: &'static Hooks,
     /// What the manifest of the language states; `has` names the hooks.
     pub stated: &'a str,
+    /// What its loaded plugin adds; `hasLoaded` names the hooks of its extraction.
+    pub loaded: &'a str,
     /// The files in their order, each with the fields it holds.
     pub files: &'a [(&'a str, &'a str)],
     /// The list of the sub-projects.
@@ -42,7 +44,7 @@ pub(crate) struct Given<'a> {
 
 impl Default for Given<'_> {
     fn default() -> Self {
-        Given { language: "go", hooks: &Hooks::NONE, stated: "", files: &[], sub_projects: "[]" }
+        Given { language: "go", hooks: &Hooks::NONE, stated: "", loaded: "", files: &[], sub_projects: "[]" }
     }
 }
 
@@ -82,7 +84,7 @@ pub(crate) fn with_shared<T>(shared: &str, given: Given, add: impl FnOnce(&Run, 
     let file = |(path, holds): &(&str, &str)| object(&[&format!(r#""filePath":"{path}","language":"{}""#, given.language), holds]);
     let files: Vec<String> = given.files.iter().map(file).collect();
     let of_language = |facts: &str| format!(r#"{{"{}":{facts}}}"#, given.language);
-    let facts = [of_language(&object(&[r#""has":{}"#, given.stated])), of_language("{}")];
+    let facts = [of_language(&object(&[r#""has":{}"#, given.stated])), of_language(&object(&[r#""hasLoaded":{}"#, given.loaded]))];
     with_hooks(&format!("[{}]", files.join(",")), [shared, given.sub_projects], [&facts[0], &facts[1]], given.hooks, |run| {
         let mut building = Building::make(run, &mut ());
         let missed: Vec<Missed> = building.missed().into_iter().filter(|missed| ASKED.contains(&missed.step)).collect();
@@ -90,7 +92,6 @@ pub(crate) fn with_shared<T>(shared: &str, given: Given, add: impl FnOnce(&Run, 
         add(run, &mut building.tables);
         building.caches = Caches::new(run);
         let cx = building.cx();
-        cx.no_family_holds_maps();
         test(cx)
     })
 }
@@ -156,7 +157,7 @@ pub(crate) fn symbols_of(run: &Run) -> Result<SymbolIndex, NotAnswered> {
 }
 
 pub(crate) fn definition(name: Text, line: u32) -> SymbolDef {
-    SymbolDef { name, line, flags: 0 }
+    SymbolDef::new(name, line, 0)
 }
 
 impl SymbolIndex {

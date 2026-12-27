@@ -1,10 +1,11 @@
 //! A type that is written behind its owner (`Right.Builder`).
 
+use crate::calls::guards::open;
 use crate::languages::{namespaced_owner_path, of_type_space};
 use crate::members::owner_path::{owner_qualifier, OwnerPathEnv};
 use crate::tables::TypeRef;
 use crate::visible::project_of;
-use crate::{Cx, Res};
+use crate::{Cx, Res, Told};
 use link_api::Text;
 use model::FileId;
 
@@ -25,8 +26,10 @@ impl OwnerPathEnv for Scope<'_, '_> {
     }
 
     fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {
-        never!(self.cx.scoped_type_name(Some(written), self.cx.run.language_of(file))?.is_some(), 21918);
-        Ok(None)
+        let (cx, run) = (self.cx, self.cx.run);
+        let Some(name) = cx.scoped_type_name(Some(written), run.language_of(file))? else { return Ok(None) };
+        let found = cx.type_ref_for(name, file, project_of(run, file), None, Told::Is(run.texts.keep(written)))?;
+        Ok(found.map(|found| found.class))
     }
 }
 
@@ -48,13 +51,13 @@ impl Cx<'_, '_> {
             self.owner_path(&head.written, &env, namespaced_owner_path(run, run.language_of(from)), head.path.as_ref())
         };
         // An alias that leads back to this path (`object Types { type Player = Types.Player }`) finds nothing.
-        caches.owner_paths_open.ask(key, || caches.owner_paths.get_or_try(key, answer)).unwrap_or(Ok(None))
+        let Some(_open) = open(&caches.owner_paths_open, key) else { return Ok(None) };
+        caches.owner_paths.get_or_try(key, answer)
     }
 
     /// The name as the file means it: a type behind namespaces that no class bears out as its owner (`Vendor.Lib.Widget`) by its
     /// leaf, any other name as it is written.
     // port: src/core/symbol-linker.ts#unownedPathLeaf@ab5c1bdec2b5
-    #[cfg_attr(not(test), expect(dead_code, reason = "asked by the types of receivers, which are not ported"))]
     pub(crate) fn unowned_path_leaf(self, name: Text, file: FileId, project: Option<Text>) -> Res<Text> {
         let run = self.run;
         let written = run.texts.get(name);

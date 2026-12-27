@@ -3,7 +3,7 @@
 use crate::written::{is_capitalized, is_word, trim_start};
 use crate::{is_builtin_type, split_top_level, Split};
 use link_api::Run;
-use model::{is_space, trim, Language, LanguagePluginMetaNestedTypeSeparator};
+use model::{is_space, trim, Language, LanguagePluginMetaNestedTypeSeparator, List, Str};
 use std::borrow::Cow;
 
 /// The members of a union that only add absence: `Club | null` still is a `Club`, as is PHP's `Club|false`, whose `false`
@@ -114,6 +114,47 @@ pub fn receiver_type_name<'t>(raw: &'t str, language: Language, keep_owner_path:
     }
     let simple = parts_of(s).filter(|part| !part.is_empty()).last()?;
     named(simple).then_some(Cow::Borrowed(simple))
+}
+
+/// The type that a value declared as `raw` is, for deciding whether it is a library's: references, `dyn` and every wrapper
+/// that the language states come off, down to the innermost argument (`Option<Arc<Club>>` is `Club`). `None` where the text
+/// states no type to decide on: a wrapper without an argument, an operator on types, a type that is computed.
+///
+/// With `members` it is the type whose members a call on the value reaches: a wrapper that does not pass them on is then
+/// the type of the value, which gives `None` (the `as_ref()` of an `Option<Club>` is `Option`'s).
+// port: src/extractors/shared/type-parser.ts#libraryReceiverType@2e27145ccc77
+pub fn library_receiver_type<'t>(raw: &'t str, language: Language, members: bool, run: &Run) -> Option<&'t str> {
+    let loaded = run.loaded_facts_for(language);
+    if loaded.and_then(|loaded| loaded.computed_type_text).is_some_and(|computed| run.pattern(computed).test(raw)) {
+        return None;
+    }
+    let stated = |words: Option<List<Str>>, name: &str| words.unwrap_or_default().of(run.model()).iter().any(|word| run.text(*word) == name);
+    let transparent = |name: &str| stated(loaded.and_then(|loaded| loaded.transparent_type_wrappers), name);
+    let peeled = |name: &str| stated(loaded.and_then(|loaded| loaded.peeled_type_wrappers), name);
+    let operator = |name: &str| stated(loaded.and_then(|loaded| loaded.type_operators), name);
+    let mut s = trim(raw);
+    for _ in 0..12 {
+        let referred = s.strip_prefix('&').filter(|inner| !inner.is_empty()).map(without_lifetime);
+        let inner = referred.map(|inner| without_word(inner, &["mut"]).unwrap_or(inner));
+        if let Some(inner) = inner.or_else(|| without_word(s, &["dyn", "impl", "mut"])) {
+            s = trim(inner);
+            continue;
+        }
+        let generic = match_generic(s);
+        let name = parts_of(generic.as_ref().map_or(s, |generic| generic.name)).last().unwrap_or("");
+        if operator(name) {
+            return None;
+        }
+        let passes_on = transparent(name);
+        if !passes_on && !peeled(name) {
+            break;
+        }
+        if members && !passes_on {
+            return None;
+        }
+        s = generic.and_then(|generic| split_on(generic.body, ',').first().copied())?;
+    }
+    Some(s)
 }
 
 /// What one layer of a written type leaves.
@@ -404,6 +445,26 @@ pub(crate) mod tests {
             all_name(run, Some("chanting"), &["chanting"]);
             let deep = |layers: usize| [&"?".repeat(layers), "Club"].concat();
             assert_eq!([12, 13].map(|layers| name(run, &deep(layers))), [Some("Club".into()), None], "twelve layers at most");
+        });
+    }
+
+    #[test]
+    fn the_type_of_a_library_is_the_innermost_argument_of_what_holds_it() {
+        let stated = r#""transparentTypeWrappers":["Arc"],"peeledTypeWrappers":["Option","Lock"],"typeOperators":["keyof"],"computedTypeText":{"source":"\\(","flags":""}"#;
+        with_loaded(stated, |run| {
+            let read = |written, members| library_receiver_type(written, Language::Java, members, run);
+            for written in ["Club", " &'a mut Club ", "dyn Club", "&dyn Club", "Arc<Club>", "sync::Arc<&mut Club>"] {
+                assert_eq!((read(written, false), read(written, true)), (Some("Club"), Some("Club")), "{written}");
+            }
+            for written in ["Option<Arc<Club>>", "Lock<Club, Fair>"] {
+                assert_eq!((read(written, false), read(written, true)), (Some("Club"), None), "{written}");
+            }
+            for written in ["Arc", "std::sync::Arc", "Option<>", "keyof", "keyof<Club>", "typeof club()"] {
+                assert_eq!((read(written, false), read(written, true)), (None, None), "{written}");
+            }
+            assert_eq!(read("Garage<Club>", true), Some("Garage<Club>"));
+            // A lifetime and nothing behind it, and a word that is a name of its own.
+            assert_eq!((read("&'a", true), read("&mut", true), read("&", true)), (Some("'a"), Some("mut"), Some("&")));
         });
     }
 

@@ -1,25 +1,38 @@
 //! Which file an import names, and what a file gives out under a name.
 
+mod at_line;
 pub(crate) mod bindings;
+mod in_scope;
 
 use crate::groups::Groups;
 use crate::packages::packages_around;
 use crate::shape::{begins_at, behind};
-use crate::{Cx, Res, Site, SymbolDef};
+use crate::tables::Rest;
+use crate::{Cx, Res, SymbolDef};
+pub(crate) use at_line::Imports;
 use link_api::{Cached, ImportedFile, NumberMap, PerFile, Run, Text};
 use link_shared::is_below;
 use link_shared::written::first_part;
 use model::{said, says, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str};
 use std::cell::OnceCell;
+use std::rc::Rc;
 
 /// How many files a re-export is followed through (`src/core/definition-pick.ts`).
 pub(crate) const MAX_REEXPORT_DEPTH: u32 = 5;
 
 /// A definition with the file it stands in (`ForwardedDefinition`).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Defined<'r> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Defined {
     pub file: FileId,
-    pub def: &'r SymbolDef,
+    pub def: SymbolDef,
+    /// A namespace of the module and no definition of the name (`import * as cups`, `export * as cups`).
+    pub namespace: bool,
+}
+
+impl Defined {
+    pub(crate) fn of(file: FileId, def: SymbolDef) -> Self {
+        Defined { file, def, namespace: false }
+    }
 }
 
 /// What an importer of a name gets.
@@ -30,24 +43,25 @@ pub(crate) struct Exported<'r> {
     pub renamed: bool,
 }
 
-/// Where the symbol index has a definition.
-type DefinitionKey = (FileId, Text);
-
 pub(crate) struct Cache {
     /// `memos.importPath`. A miss is an answer too.
     pub(crate) import_path: Cached<(FileId, Text), Option<FileId>>,
     /// In front of the import rule of a language: by file, source and the number of the name after 1, or 0 for the module.
     resolved_import: Cached<(FileId, Text, u32), Option<FileId>>,
-    /// `memos.forwarded`: the place of the definition in the symbol index.
-    pub(crate) forwarded: Cached<(FileId, Text), Option<DefinitionKey>>,
+    /// `memos.forwarded`
+    pub(crate) forwarded: Cached<(FileId, Text), Option<Defined>>,
     /// `ctx.scopeLibraries`: by the file that is a part.
     scope_libraries: OnceCell<NumberMap<FileId, Vec<FileId>>>,
+    /// The definition that stands for a whole module, by the line of the import or the export that says so.
+    whole_modules: Cached<u32, SymbolDef>,
     /// `memos.renamedExports`: by the number of the name, the first row of each.
     renamed_exports: PerFile<Groups<Option<Str>>>,
     /// Whether an import of the file states a scope.
     scoped: PerFile<bool>,
-    /// Whether one puts the members of a module in scope.
-    in_scope: PerFile<bool>,
+    /// `ScopedImports.lists`: by the line, in a file where that is so.
+    at_line: Cached<(FileId, u32), Rc<[u32]>>,
+    /// `memos.projectStatic`: by the sub-project, the language, and whether a test asks.
+    project_static: Cached<(Text, Language, bool), Rc<[Text]>>,
 }
 
 impl Cache {
@@ -58,25 +72,21 @@ impl Cache {
             resolved_import: Cached::default(),
             forwarded: Cached::default(),
             scope_libraries: OnceCell::new(),
+            whole_modules: Cached::default(),
             renamed_exports: PerFile::new(files),
             scoped: PerFile::new(files),
-            in_scope: PerFile::new(files),
+            at_line: Cached::default(),
+            project_static: Cached::default(),
         }
     }
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
-    /// The imports that a line sees, in the order of the file.
-    // port: src/core/import-scope.ts#importsAtLine@e26ecf444c3e
-    pub(crate) fn imports_at_line(self, file: FileId, line: Option<u32>) -> Res<&'m [ImportInfo]> {
-        never!(self.scoped_imports_of(file) && line.is_some_and(|line| line > 0), "import-scope", 107);
-        Ok(self.run.imports_of(file))
-    }
-
     /// Whether a function of the file imports something for itself.
     // port: src/core/import-scope.ts#scopedImportsOf@3ec358dd0f1d
     // port: src/core/import-scope.ts#scopedRows@87d00d4729c3
-    fn scoped_imports_of(self, file: FileId) -> bool {
+    // port: src/core/import-scope.ts#hasScopedImports@6d5f319181c5
+    pub(crate) fn scoped_imports_of(self, file: FileId) -> bool {
         let any = || self.run.imports_of(file).iter().any(|import| import.scope(self.run.model()).is_some());
         *self.caches.imports.scoped.of(file, any)
     }
@@ -194,7 +204,6 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The names of the index file of a package whose modules are members of it. No language of so far has any.
     // port: src/core/symbol-linker.ts#memberModuleStems@deb56e5bf193
-    #[cfg_attr(not(test), expect(dead_code, reason = "asked only by code that is not ported"))]
     pub(crate) fn member_module_stems(self, language: Language) -> Res<()> {
         never!(self.run.states(language, |facts| facts.submodules_are_members), 16335);
         Ok(())
@@ -203,14 +212,16 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#exportedSymbol@4a864826310a
     pub(crate) fn exported_symbol(self, file: FileId, name: Text, def: Option<&'r SymbolDef>) -> Res<Exported<'r>> {
         let declared = def.is_some_and(|def| !def.reexport() && def.name == name);
-        never!(declared && self.renamed_export(file, name).is_some(), 16473);
-        Ok(Exported { def, renamed: false })
+        Ok(match declared.then(|| self.renamed_export(file, name)).flatten() {
+            Some(own) => Exported { def: self.member_symbol_in(file, own, true)?, renamed: true },
+            None => Exported { def, renamed: false },
+        })
     }
 
     /// The symbol that a clause of the file gives out under the name (`export { signPlayer as sp }`), by the first row of the
     /// name: nothing where that one does not rename.
     // port: src/core/symbol-linker.ts#renamedExportsOf@74903620404d
-    fn renamed_export(self, file: FileId, name: Text) -> Option<Text> {
+    pub(crate) fn renamed_export(self, file: FileId, name: Text) -> Option<Text> {
         let rows = || {
             let exports = self.run.analysis(file).exports.of(self.run.model()).iter();
             let own = exports.filter(|export| export.kind == ExportInfoKind::ReExport && !says(export.source));
@@ -222,120 +233,178 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The definition that a name leads to through the re-exports of a file, further files included.
     // port: src/core/symbol-linker.ts#forwardedDefinition@6edd88d17102
-    pub(crate) fn forwarded_definition(self, file: FileId, name: Text) -> Res<Option<Defined<'r>>> {
+    pub(crate) fn forwarded_definition(self, file: FileId, name: Text) -> Res<Option<Defined>> {
         self.forwarded_from(file, name, 0, &mut Vec::new())
     }
 
-    /// Only an answer that began here, with no file seen, hangs on the file and the name alone. It is kept as the place of the
-    /// definition: every one that is found was asked for under its own name.
-    fn forwarded_from(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined<'r>>> {
+    /// Only an answer that began here, with no file seen, hangs on the file and the name alone.
+    fn forwarded_from(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined>> {
         if depth != 0 || !seen.is_empty() {
             return self.forwarded_definition_uncached(file, name, depth, seen);
         }
-        let place = self.caches.imports.forwarded.get_or_try((file, name), || {
-            let found = self.forwarded_definition_uncached(file, name, depth, seen)?;
-            Res::Ok(found.map(|found| (found.file, found.def.name)))
-        })?;
-        let Some((file, name)) = place else { return Ok(None) };
-        Ok(self.symbol_in(file, name)?.map(|def| Defined { file, def }))
+        self.caches.imports.forwarded.get_or_try((file, name), || self.forwarded_definition_uncached(file, name, depth, seen))
     }
 
     // port: src/core/symbol-linker.ts#forwardedDefinitionUncached@4845d8cb3360
-    fn forwarded_definition_uncached(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined<'r>>> {
-        never!(depth > MAX_REEXPORT_DEPTH || seen.contains(&file), 16409);
+    fn forwarded_definition_uncached(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined>> {
+        if depth > MAX_REEXPORT_DEPTH || seen.contains(&file) {
+            return Ok(None);
+        }
         seen.push(file);
         let aliased = self.aliased_from(file, name, depth, seen)?;
         if aliased.is_some() {
             return Ok(aliased);
         }
+        let texts = &self.run.texts;
+        let is_default = texts.get(name) == "default";
         let mut found: Option<Defined> = None;
         for export in self.run.analysis(file).exports.of(self.run.model()) {
-            if export.kind != ExportInfoKind::ReExport {
+            // `export *` never carries the default export of a module.
+            let everything = self.run.text(export.name) == "*";
+            if export.kind != ExportInfoKind::ReExport || export.name != name && !everything || everything && is_default {
                 continue;
             }
-            // `export * from`: what it hands on of a module, and what it leaves out.
-            never!(self.run.text(export.name) == "*", 16417);
-            if export.name != name {
-                continue;
-            }
+            let inner = if everything { name } else { export.source_name.map_or(name, Text::from) };
             let hit = if says(export.source) {
                 let target = self.paths.resolve_target(self.run.text(export.source.unwrap_or(Str::EMPTY)), file)?;
                 let Some(target) = target.filter(|target| *target != file) else { continue };
-                let inner = export.source_name.map_or(name, Text::from);
-                never!(self.run.texts.get(inner) == "*", 16430);
-                self.definition_in(target, inner, depth + 1, seen)?
+                if texts.get(inner) == "*" {
+                    // `export * as paintShop from "./spray"`: the name stands for the whole module.
+                    Some(self.whole_module(target, export.line))
+                } else {
+                    // `export * from` hands on what the other file exports, and no name that it keeps to itself.
+                    let forwards = !everything || self.star_forwards(Some(target), inner)?;
+                    self.definition_from(target, inner, depth + 1, seen, forwards)?
+                }
+            } else if everything {
+                continue;
             } else {
-                // `import { fitPads } from "./pads"; export { fitPads };`: the name is that of the import.
-                never!(says(export.source_name), 16424);
-                self.imported_from(file, export.source_name.map_or(name, Text::from), depth + 1, seen)?
+                // `export { Club as Squad }`: the declaration of the file and not the row that renames it. Else the name is that of
+                // an import: `import { fitPads } from "./pads"; export { fitPads };`.
+                let own = if says(export.source_name) { self.own_declaration(file, inner)? } else { None };
+                match own {
+                    Some(own) => Some(own),
+                    None => self.imported_from(file, inner, depth + 1, seen)?,
+                }
             };
-            if hit.is_some() {
-                never!(found.is_some(), 16437);
-                found = hit;
+            let Some(hit) = hit else { continue };
+            if found.is_some_and(|found| found.file != hit.file || found.def.name != hit.def.name) {
+                return Ok(None);
             }
+            found = Some(hit);
         }
         Ok(found)
+    }
+
+    /// What the file declares under exactly this name, no row of a re-export.
+    fn own_declaration(self, file: FileId, name: Text) -> Res<Option<Defined>> {
+        Ok(self.symbol_in(file, name)?.filter(|own| own.name == name && !own.reexport()).map(|own| Defined::of(file, *own)))
+    }
+
+    /// What stands for a module as a whole, by the line that names it.
+    fn whole_module(self, file: FileId, line: u32) -> Defined {
+        let made = || self.changed_definition((self.run.texts.keep("*"), line, 0), Rest { end_line: line, ..Rest::default() });
+        Defined { file, def: self.caches.imports.whole_modules.get_or(line, made), namespace: true }
     }
 
     /// What a module-level alias names (`s = attributes = attrs`): the definition in its own file, or the one it imports. Two
     /// bindings of the name to different targets decide nothing.
     // port: src/core/symbol-linker.ts#aliasedDefinition@7bf176c16490
-    pub(crate) fn aliased_definition(self, file: FileId, name: Text) -> Res<Option<Defined<'r>>> {
+    pub(crate) fn aliased_definition(self, file: FileId, name: Text) -> Res<Option<Defined>> {
         self.aliased_from(file, name, 0, &mut Vec::new())
     }
 
-    fn aliased_from(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined<'r>>> {
-        never!(depth > MAX_REEXPORT_DEPTH, 16449);
+    fn aliased_from(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined>> {
+        if depth > MAX_REEXPORT_DEPTH {
+            return Ok(None);
+        }
         let aliases = self.run.analysis(file).name_aliases(self.run.model()).unwrap_or_default().of(self.run.model());
         let mut targets = aliases.iter().filter(|alias| alias.name == name).map(|alias| Text::from(alias.target));
         let Some(target) = targets.next() else { return Ok(None) };
-        if targets.any(|other| other != target) {
+        if target == name || targets.any(|other| other != target) {
             return Ok(None);
         }
-        never!(target == name, 16453);
-        let own = self.symbol_in(file, target)?.filter(|own| own.name == target && !own.reexport());
-        let found = match own {
-            Some(def) => Defined { file, def },
-            None => match self.imported_from(file, target, depth + 1, seen)? {
-                Some(imported) => imported,
-                None => outside!(16456),
-            },
-        };
+        let own = self.own_declaration(file, target)?;
+        let mut found = own;
+        if found.is_none() {
+            found = self.imported_from(file, target, depth + 1, seen)?;
+        }
+        if found.is_none() {
+            found = self.aliased_from(file, target, depth + 1, seen)?;
+        }
         // An alias of a value stays the value's own name.
-        Ok(self.callable_at(found.file, found.def.name).then_some(found))
+        Ok(found.filter(|found| found.namespace || self.callable_at(found.file, found.def.name)))
     }
 
     /// The name as the file defines or forwards it: its own definition, else where its re-exports lead, else, when they lead
-    /// nowhere in the project, its own row of a re-export.
+    /// nowhere in the project, its own row of a re-export. `default` is what the module exports by default.
     // port: src/core/symbol-linker.ts#definitionIn@5bb1cad6e63b
-    fn definition_in(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined<'r>>> {
-        never!(self.run.texts.get(name) == "default", 16504);
-        let own = self.symbol_in(file, name)?.filter(|own| own.name == name).map(|def| Defined { file, def });
+    pub(crate) fn definition_in(self, file: FileId, name: Text) -> Res<Option<Defined>> {
+        self.definition_from(file, name, 0, &mut Vec::new(), true)
+    }
+
+    /// `forwards`: whether what the file has under the name itself reaches who asks. Where not, only what it hands on does.
+    fn definition_from(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>, forwards: bool) -> Res<Option<Defined>> {
+        if self.run.texts.get(name) == "default" {
+            return if forwards { self.default_from(file, depth, seen) } else { Ok(None) };
+        }
+        let own = self.symbol_in(file, name)?.filter(|own| forwards && own.name == name).map(|def| Defined::of(file, *def));
         if own.is_some_and(|own| !own.def.reexport()) {
             return Ok(own);
         }
-        let forwarded = self.forwarded_from(file, name, depth, seen)?;
-        never!(forwarded.is_none() && own.is_none(), 16507);
-        Ok(forwarded.or(own))
+        Ok(self.forwarded_from(file, name, depth, seen)?.or(own))
+    }
+
+    /// What the module exports by default: the definition that the export names (`export default inflate`), its own or an
+    /// imported one, or where a re-export leads (`export { default } from "./x"`). Else the row of the export itself, which is a
+    /// value without a name.
+    // port: src/core/symbol-linker.ts#defaultDefinition@9af1a2c9a986
+    pub(crate) fn default_definition(self, file: FileId) -> Res<Option<Defined>> {
+        self.default_from(file, 0, &mut Vec::new())
+    }
+
+    fn default_from(self, file: FileId, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined>> {
+        if depth > MAX_REEXPORT_DEPTH {
+            return Ok(None);
+        }
+        let default = self.run.texts.keep("default");
+        let exports = self.run.analysis(file).exports.of(self.run.model());
+        let Some(row) = exports.iter().find(|export| export.kind == ExportInfoKind::Default) else { return self.forwarded_from(file, default, depth, seen) };
+        if let Some(name) = said(row.source_name).map(Text::from) {
+            let own = self.own_declaration(file, name)?;
+            if own.is_some() {
+                return Ok(own);
+            }
+            let imported = self.imported_from(file, name, depth + 1, seen)?;
+            if imported.is_some() {
+                return Ok(imported);
+            }
+        }
+        Ok(self.symbol_in(file, default)?.map(|row| Defined::of(file, *row)))
     }
 
     /// The definition that a name stands for which the file imports.
     // port: src/core/symbol-linker.ts#importedDefinition@8729d7272ef1
-    pub(crate) fn imported_definition(self, file: FileId, name: Text) -> Res<Option<Defined<'r>>> {
+    pub(crate) fn imported_definition(self, file: FileId, name: Text) -> Res<Option<Defined>> {
         self.imported_from(file, name, 0, &mut Vec::new())
     }
 
-    fn imported_from(self, file: FileId, local: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined<'r>>> {
-        never!(depth > MAX_REEXPORT_DEPTH, 16537);
+    fn imported_from(self, file: FileId, local: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined>> {
+        if depth > MAX_REEXPORT_DEPTH {
+            return Ok(None);
+        }
         let model = self.run.model();
         // What a function of the file imports for itself is no name of the module.
         let binds = |import: &&ImportInfo| !import.is_type && self.run.specifiers(import).has(local) && import.scope(model).is_none();
         let Some(import) = self.run.imports_of(file).iter().find(binds) else { return Ok(None) };
         let target = self.paths.resolve_target(self.run.text(import.source), file)?;
         let Some(target) = target.filter(|target| *target != file) else { return Ok(None) };
-        never!(import.is_namespace, 16543);
-        never!(self.default_binding(import, local), 16544);
-        self.definition_in(target, self.own_value(import.aliases(model), local).unwrap_or(local), depth, seen)
+        if import.is_namespace {
+            return Ok(Some(self.whole_module(target, import.line)));
+        }
+        let name =
+            if self.default_binding(import, local) { self.run.texts.keep("default") } else { self.own_value(import.aliases(model), local).unwrap_or(local) };
+        self.definition_from(target, name, depth, seen, true)
     }
 
     /// Finds none so far: no import names a function by its namespace.
@@ -343,45 +412,6 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn imported_namespaced_function(self, source: Text) -> Res<()> {
         never!(self.run.texts.get(source).contains('\\'), 16653);
         Ok(())
-    }
-
-    /// Finds none so far: no file has an import that puts the members of a module in scope, by itself or as a part.
-    // port: src/core/symbol-linker.ts#inScopeMember@73ad3d8f5df3
-    pub(crate) fn in_scope_member(self, site: Site<'m>) -> Res<()> {
-        let file = site.file;
-        let any = || self.run.imports_of(file).iter().any(|import| import.in_scope.is_some());
-        never!(*self.caches.imports.in_scope.of(file, any), 17333);
-        never!(!self.scope_libraries(file)?.is_empty(), 17336);
-        self.project_static_scopes(self.run.language_of(file))
-    }
-
-    /// The types whose static members every file of a sub-project has in scope.
-    // port: src/core/symbol-linker.ts#projectStaticScopes@333c92edcbc3
-    fn project_static_scopes(self, language: Language) -> Res<()> {
-        never!(self.run.states(language, |facts| facts.nested_package_lookup), 17408);
-        Ok(())
-    }
-
-    /// The files that take the file in as a part of their own scope (a library and its `part`s), in the order of the files.
-    // port: src/core/symbol-linker.ts#scopeLibraries@bdaa0893f7cd
-    fn scope_libraries(self, file: FileId) -> Res<&'r [FileId]> {
-        let libraries = link_api::once_or_try(&self.caches.imports.scope_libraries, || {
-            let mut libraries: NumberMap<FileId, Vec<FileId>> = NumberMap::default();
-            for library in self.run.files() {
-                let from = library.file_path;
-                for in_scope in self.run.imports_of(from).iter().filter_map(|import| import.in_scope) {
-                    let in_scope = in_scope.of(self.run.model());
-                    if in_scope.shared.is_none() {
-                        continue;
-                    }
-                    if let Some(part) = self.import_path(in_scope.module.into(), from)?.filter(|part| *part != from) {
-                        libraries.entry(part).or_default().push(from);
-                    }
-                }
-            }
-            Res::Ok(libraries)
-        })?;
-        Ok(libraries.get(&file).map_or(&[], Vec::as_slice))
     }
 
     /// Whether the name is the default binding of an import (`import pump, { x } from "./tyre"`, `import { default as pump }`).

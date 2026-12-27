@@ -6,6 +6,7 @@ use super::keys::bare_supertype_name;
 use super::twin_classes::{nested_are_members, twins_known_by_owner, written, Block, Holder};
 use super::Twins;
 use crate::imports::bindings::is_wildcard_import;
+use crate::imports::Imports;
 use crate::shape::ends_at;
 use crate::{Res, Told};
 use link_api::{Cached, NumberMap, NumberTable, Run, Text};
@@ -15,10 +16,10 @@ use std::cmp::Reverse;
 use std::rc::Rc;
 
 /// What a line writes where it names one of several classes.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct TwinAsked<'a> {
     /// Those the line sees. Who asks reads them, so that this file needs nothing of the imports.
-    pub imports: &'a [ImportInfo],
+    pub imports: Imports<'a>,
     /// `None` and 0 are one: no line is known.
     pub line: Option<u32>,
     /// The names as the source has them, the last one the class.
@@ -92,7 +93,7 @@ fn block_of(class: &ClassInfo) -> Block {
 /// Whether the name is what an import calls the module that `file` is: its own stem, or the directory it is the index file
 /// of.
 // port: src/core/twin-classes.ts#namesModule@efe4d9751a1d
-fn names_module(file: &str, name: &str) -> bool {
+pub(crate) fn names_module(file: &str, name: &str) -> bool {
     let mut parts = file.rsplit('/');
     let last = parts.next().unwrap_or("");
     let stem = last.rsplit_once('.').filter(|(_, extension)| !extension.is_empty()).map_or(last, |(stem, _)| stem);
@@ -170,6 +171,32 @@ impl Twins {
         (!classes.iter().any(|o| between(block_of(o)))).then_some(holder)
     }
 
+    /// The class called `leaf` (or `Club::Kit`, the `Kit` of a method of `Club`) that the innermost function around the line
+    /// declares in its own body. Of several of one function it is the first.
+    // port: src/core/twin-classes.ts#functionLocalClass@1a5216b64b33
+    pub(crate) fn function_local_class(&self, run: &Run, leaf: Text, line: u32) -> Option<u32> {
+        let (classes, leaf) = (self.classes(run), run.texts.get(leaf));
+        let is_called = |class: &ClassInfo| {
+            let name = run.texts.get(run.class_name(class));
+            name.strip_suffix(leaf).is_some_and(|scope| scope.is_empty() || scope.ends_with("::"))
+        };
+        let around = |holder: &Holder| holder.block.0 <= line && line <= holder.block.1;
+        let holders = &self.nesting(run).holders;
+        let held = (0..).zip(classes).filter(|(c, class)| class.extension.is_none() && holders[*c as usize].as_ref().is_some_and(around) && is_called(class));
+        let direct = held.filter_map(|(c, class)| Some((c, size(self.direct_holder(run, c)?.block), class.line)));
+        direct.min_by_key(|(_, lines, line)| (*lines, *line)).map(|(c, ..)| c)
+    }
+
+    /// The class of the name that code at the line can name: one that no function holds, before one that a function around the
+    /// line holds, which only code of the `same_file` can.
+    // port: src/core/twin-classes.ts#classInReach@598c57e05987
+    pub(crate) fn class_in_reach(&self, run: &Run, name: Text, same_file: bool, line: u32) -> Option<u32> {
+        let (classes, holders) = (self.classes(run), &self.nesting(run).holders);
+        let declared = || self.called(run, name).filter(|class| classes[*class as usize].extension.is_none());
+        let around = |holder: &Holder| same_file && holder.block.0 <= line && line <= holder.block.1;
+        declared().find(|class| holders[*class as usize].is_none()).or_else(|| declared().find(|class| holders[*class as usize].as_ref().is_some_and(around)))
+    }
+
     /// The names around the class, outermost first, and its own: the path the source writes it by. A function on the way
     /// stands as a step that no written path spells, so what it holds is reached from inside it alone.
     // port: src/core/twin-classes.ts#writtenOwnerPath@c53f3c77b23b
@@ -190,6 +217,25 @@ impl Twins {
             }
             path.into()
         })
+    }
+
+    /// The one class `name` that the body of the class `owner` declares, before a companion of the name.
+    // port: src/core/symbol-linker.ts#classNestedIn@a1a858ca0e8d
+    pub(crate) fn nested_in(&self, run: &Run, owner: u32, name: Text) -> Option<u32> {
+        if !twins_known_by_owner(run, run.language_of(self.file)) {
+            return None;
+        }
+        let path = self.written_owner_path(run, owner);
+        let joined = |path: &[Text]| joined(run, path);
+        let path = joined(&[&path[..], &[name]].concat());
+        let (classes, mut first) = (self.classes(run), None);
+        for class in self.called(run, name).filter(|class| written(run, classes, *class) && joined(&self.written_owner_path(run, *class)) == path) {
+            if classes[class as usize].companion_object(run.model()).is_none() {
+                return Some(class);
+            }
+            first = first.or(Some(class));
+        }
+        first
     }
 
     /// The classes called `name` where the file declares them in two scopes or more. A class and its companion alone are one
@@ -230,7 +276,7 @@ impl Twins {
     /// Whether a function that the class declares holds the line below its header: a name written there sees nothing that the
     /// class body binds.
     // port: src/core/twin-classes.ts#insideFunctionOf@2f2aadd0ad82
-    fn inside_function_of(&self, run: &Run, class: u32, line: u32) -> bool {
+    pub(crate) fn inside_function_of(&self, run: &Run, class: u32, line: u32) -> bool {
         let (model, class) = (run.model(), &self.classes(run)[class as usize]);
         let mut functions = class.methods.of(model).iter().chain(run.analysis(self.file).functions.of(model));
         functions.any(|f| f.line >= class.line && f.line < line && line <= f.end_line)
@@ -566,7 +612,8 @@ mod tests {
         let (from, target) = (twins(at.from), twins(target));
         let written: Vec<Text> = written.iter().map(|name| run.texts.keep(name)).collect();
         let name = *written.last().unwrap();
-        let asked = TwinAsked { imports: run.imports_of(from.file), line: at.line, written: &written, name, side: at.side, inherited: None, header: at.header };
+        let asked =
+            TwinAsked { imports: run.imports_of(from.file).into(), line: at.line, written: &written, name, side: at.side, inherited: None, header: at.header };
         from.named_twin(run, asked, &target).unwrap().map(|class| target.classes(run)[class as usize].line)
     }
 
@@ -614,7 +661,15 @@ mod tests {
             let twins = Twins::of(run, run.files()[0].file_path);
             let kit = run.texts.keep("Kit");
             let written = [kit];
-            let asked = |header| TwinAsked { imports: &[], line: Some(2), written: &written, name: kit, side: TwinSide::Class, inherited: None, header };
+            let asked = |header| TwinAsked {
+                imports: [].as_slice().into(),
+                line: Some(2),
+                written: &written,
+                name: kit,
+                side: TwinSide::Class,
+                inherited: None,
+                header,
+            };
             assert_eq!([None, Some(2)].map(|header| twins.named_twin(run, asked(header), &twins)), [Ok(Some(1)); 2]);
         });
     }
@@ -698,8 +753,15 @@ mod tests {
             let twins = Twins::of(run, run.files()[0].file_path);
             let [entry, away] = ["Entry", "AwayTable"].map(|name| run.texts.keep(name));
             let inherited = |_: FileId, class: u32| -> Res<Rc<[Text]>> { Ok(if class == 4 { [away].into() } else { [].into() }) };
-            let asked =
-                TwinAsked { imports: &[], line: Some(22), written: &[entry], name: entry, side: TwinSide::Class, inherited: Some(&inherited), header: None };
+            let asked = TwinAsked {
+                imports: [].as_slice().into(),
+                line: Some(22),
+                written: &[entry],
+                name: entry,
+                side: TwinSide::Class,
+                inherited: Some(&inherited),
+                header: None,
+            };
             assert_eq!(twins.named_twin(run, asked, &twins), Ok(Some(3)));
         });
     }

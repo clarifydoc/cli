@@ -308,7 +308,7 @@ fn holds_value(run: &Run, source: &FileAnalysis, name: &str) -> bool {
 
 /// Whether the path (`std::vector`) is inside a namespace that the library of the language owns (`libraryNamespaces`).
 // port: src/core/symbol-linker.ts#inLibraryNamespace@809472b50bd3
-pub(super) fn in_library_namespace(run: &Run, language: Language, path: &str) -> bool {
+pub(crate) fn in_library_namespace(run: &Run, language: Language, path: &str) -> bool {
     let owned = run.facts_for(language).and_then(|facts| facts.library_namespaces);
     owned.is_some_and(|spaces| spaces.of(run.model()).iter().any(|space| begins_at(path, run.text(*space), "::")))
 }

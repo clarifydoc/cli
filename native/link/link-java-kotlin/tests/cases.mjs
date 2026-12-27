@@ -1,4 +1,4 @@
-import { SHARED_TYPES, USES } from "../../link-plugins/tests/written-types.mjs";
+import { FORMS, SHARED_TYPES, STEPS, USES } from "../../link-plugins/tests/written-types.mjs";
 
 /** Wrappers of one value and of streams, with bounds and packages; near misses of each. */
 const TYPES = [
@@ -6,4 +6,4 @@ const TYPES = [
   ...["Mono<? extends Club>", "Mono<?super Club>", "Mono<? extendsClub>", "Mono<?>", "Mono<out Club>", "Mono<outClub>", "Mono<out\nClub>", "Mono<in Club>", "Mono<List<Club>>", "Mono<Club?>", "Mono<Club, Boot>", "Mono<league.Club>", "Mono<>", "Mono< Club >", "List<? extends Club>", "MutableList<out Club>"],
 ];
 
-export const worlds = [{ files: [{ path: "Kits.java" }, { path: "Kits.kt" }], ask: [["collectionElementOf", ["java", "kotlin"], [...SHARED_TYPES, ...TYPES], USES]] }];
+export const worlds = [{ files: [{ path: "Kits.java" }, { path: "Kits.kt" }], ask: [["valueTakes", ["java", "kotlin"], STEPS, FORMS], ["collectionElementOf", ["java", "kotlin"], [...SHARED_TYPES, ...TYPES], USES]] }];

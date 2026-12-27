@@ -1,8 +1,9 @@
 //! The class that a written base means, and the line of bases above a class.
 
+use crate::calls::guards::open;
 use crate::context::Told;
 use crate::lookup::pick::written_path;
-use crate::tables::{add_supertype_names, bare_class_name, bare_supertype_name, TypeRef};
+use crate::tables::{add_supertype_names, bare_class_name, bare_supertype_name, TwinSide, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res};
 use link_api::{NumberTable, Text};
@@ -27,7 +28,14 @@ impl<'m> Cx<'_, 'm> {
     /// The class of the file by the key of the twin that `written` means, its last name as `spelled` there; the name itself
     /// where the file declares it once or nothing says which.
     // port: src/core/symbol-linker.ts#twinNameAsWritten@25e21c87f5fd
-    fn twin_name_as_written(self, at: (FileId, Option<u32>), written: Option<&str>, class: TypeRef, spelled: Text, header: Option<Id<ClassInfo>>) -> Res<Text> {
+    pub(crate) fn twin_name_as_written(
+        self,
+        at: (FileId, Option<u32>),
+        written: Option<&str>,
+        class: TypeRef,
+        spelled: Text,
+        header: Option<Id<ClassInfo>>,
+    ) -> Res<Text> {
         if !self.twins(class.file).has(class.name) {
             return Ok(class.name);
         }
@@ -35,7 +43,7 @@ impl<'m> Cx<'_, 'm> {
         let written = written_path(run, written, run.texts.get(spelled));
         // The header is a class of the file that writes the name; two classes of two files are never one.
         let header = header.and_then(|header| run.analysis(at.0).classes.place_of(header));
-        let Some(twin) = self.twin_as_written(at, &written, class, header)? else { return Ok(class.name) };
+        let Some(twin) = self.twin_as_written(at, &written, class, TwinSide::Class, header)? else { return Ok(class.name) };
         if class.file == at.0 && header == Some(twin) {
             return Ok(class.name);
         }
@@ -49,16 +57,14 @@ impl<'m> Cx<'_, 'm> {
         let Some(start) = run.analysis(file).classes.id(class) else { return Ok(Rc::from([])) };
         // The names that a class has found so far answer a question inside its own answer in the TypeScript.
         self.caches.type_files.inherited.get_or_try(start, || {
-            let found = self.caches.type_files.inherited_open.ask(start, || {
-                let mut names = NumberTable::default();
-                add_supertype_names(run, &mut names, (file, start.of(model)), |name, by| {
-                    let Some(file) = self.type_file_for(name, by, project_of(run, by), name)? else { return Ok(Vec::new()) };
-                    let class = self.class_of(TypeRef { name, file });
-                    Ok(class.map(|class| (file, class.of(model))).into_iter().collect())
-                })?;
-                Ok(names.rows().iter().map(|(name, ())| *name).collect())
-            });
-            found.unwrap_or_else(|| outside!(8402))
+            let Some(_open) = open(&self.caches.type_files.inherited_open, start) else { outside!(8402) };
+            let mut names = NumberTable::default();
+            add_supertype_names(run, &mut names, (file, start.of(model)), |name, by| {
+                let Some(file) = self.type_file_for(name, by, project_of(run, by), name)? else { return Ok(Vec::new()) };
+                let class = self.class_of(TypeRef { name, file });
+                Ok(class.map(|class| (file, class.of(model))).into_iter().collect())
+            })?;
+            Ok(names.rows().iter().map(|(name, ())| *name).collect())
         })
     }
 
@@ -91,7 +97,7 @@ impl<'m> Cx<'_, 'm> {
     /// The supertype that a class of the file writes through its package or namespace (`extends com.example.league.Club`).
     /// [`Told::Nothing`] is a library's.
     // port: src/core/symbol-linker.ts#writtenSupertype@5a8632499138
-    pub(super) fn written_supertype(self, written: &str, file: FileId, class: Option<Id<ClassInfo>>) -> Res<Told<TypeRef>> {
+    pub(crate) fn written_supertype(self, written: &str, file: FileId, class: Option<Id<ClassInfo>>) -> Res<Told<TypeRef>> {
         let found = match self.supertype_file(file, class, written)? {
             Told::Is(found) => found,
             Told::Nothing => return Ok(Told::Nothing),

@@ -14,6 +14,7 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects, the symbol links, what the linker takes and gives, and what the plugins state (`PluginFactsTable`); and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand. [recording.rs](model/src/recording.rs) reads a recorded run of the linker |
 | [link/link-api/](link/link-api/src/lib.rs) | what a language gives the linker (`Hooks`) and what the linker gives it back (`Run`, `ImportCx`, `Memo`, `Texts`) |
 | [link/link-shared/](link/link-shared/src/lib.rs) | what core and the languages share of the linker: paths, and the resolution of an import by path rules (`FilePathMap`) |
+| [link/link-core/](link/link-core/src/lib.rs) | the linker itself: which definition a call means. Nothing calls it yet: a build of the CLI links with the TypeScript |
 | [link/link-cpp/](link/link-cpp/src/lib.rs), [link/link-csharp/](link/link-csharp/src/lib.rs), [link/link-dart/](link/link-dart/src/lib.rs), [link/link-elixir/](link/link-elixir/src/lib.rs), [link/link-go/](link/link-go/src/lib.rs), [link/link-java-kotlin/](link/link-java-kotlin/src/lib.rs), [link/link-javascript/](link/link-javascript/src/lib.rs), [link/link-php/](link/link-php/src/lib.rs), [link/link-python/](link/link-python/src/lib.rs), [link/link-ruby/](link/link-ruby/src/lib.rs), [link/link-rust/](link/link-rust/src/lib.rs), [link/link-scala/](link/link-scala/src/lib.rs), [link/link-swift/](link/link-swift/src/lib.rs) | the hooks of one plugin folder each |
 | [link/link-import-keys/](link/link-import-keys/src/lib.rs) | the plugin folders that give nothing yet but how an import names a package, a file each; one that gives more gets a crate |
 | [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: the languages with a crate or a file in one, and `RESOLVERS`: the dispatch resolvers of all plugins; its tests compare both with TypeScript |
@@ -51,6 +52,24 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
   a function that changed is read again and confirmed with `--take-lines <file>#<function>`.
 - **A lint of Clippy is turned off by `#[expect(clippy::…, reason = "…")]`**, never by `allow`: it says why, and it
   fails once it is not needed.
+
+## The linker
+
+[link-core](link/link-core/src/lib.rs) is `symbol-linker.ts` and what it asks. How it is laid out:
+
+| Part of `link-core/src/` | Holds |
+| --- | --- |
+| [tables/](link/link-core/src/tables/mod.rs) and the folders beside it | what is made before the first call and the look-ups over it; each folder says in its header what it answers |
+| [rules/](link/link-core/src/rules/mod.rs) | the rules that say what a call means, a folder by what they know of it |
+| [body.rs](link/link-core/src/body.rs), `body/` | `resolveCallToDefinitionBody`: the order in which the rules are asked, a step a file |
+| [calls/](link/link-core/src/calls/mod.rs) | what holds for one call while it is linked, the guards that put it back, and the loop over the files (`frame.rs`) |
+| [dump.rs](link/link-core/src/dump.rs), `dump/` | the tables and the answers as text, for the comparison with the TypeScript only |
+
+- **A question gives `Res<…>`.** A `Stop` means that a line is reached which is not ported, never "no link". It goes up
+  to the call, which is then left without an answer.
+- **A folder keeps its own answers** in its `Cache` (`memo.rs`), and folders ask each other through functions of `Cx` only.
+- **What changes while a call is linked is changed through a guard** of [guards.rs](link/link-core/src/calls/guards.rs).
+- **The key of a kept answer holds all that the answer depends on**, the line of the call too where a rule reads it.
 
 ## The hooks of the linker
 

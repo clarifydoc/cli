@@ -14,3 +14,8 @@ export const SHARED_TYPES = [
   ...["Club[] | null", "null | Club[]", "Club[] | undefined | None", "Club[] | Boot[]", "|", "| Club[]", "None", "Club[] | Null", "Optional[Club | None]"],
   ...["typing.List[Club]", "collections.abc.Iterable[Club]", "collections.deque[Club]", "collections.abc.collections.Set[Club]", "retyping.List[Club]", "typing.Optional[typing.List[typing.Club]]", "list[retyping.Club]", "typing.readonly Club[]"],
 ];
+
+/** Steps of a chain by name: those that take a value out in one of the languages, and names that take nothing out in any. */
+export const STEPS = ["join", "get", "orElseThrow", "block", "await", "value", "Value", "CurrentValue", "first", "last", "randomElement", "popLast", "removeFirst", "removeLast", "[]", "", "toString", "promote"];
+/** How such a step is written. */
+export const FORMS = ["call", "member", "index"];

@@ -1,20 +1,20 @@
 use crate::tables::{ClassAt, ClassFiles, OwnerIndex, Tables, TypeRef};
-use crate::{catalogs, classes, contracts, flow, imports, lookup, members, packages, scopes, shape, type_files, visible};
-use link_api::{NotAnswered, PerFile, Run, Text};
+use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, rules, scopes, shape, type_files, visible};
+use link_api::{NotAnswered, PerFile, Run};
 use link_shared::FilePathMap;
-use model::{CallInfo, ClassInfo, FileId, Id, Num};
+use model::{ClassInfo, Id};
 
 /// Why a question has no answer. It is never "no link": who asked leaves the call to the TypeScript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     /// Code that is not ported starts here: the file of the TypeScript and the line.
-    Outside(Place),
+    Outside(Line),
     /// A function of a language is not ported.
     NotAnswered(NotAnswered),
 }
 
 /// A line of `src/core/`: `("symbol-linker", 14475)`.
-pub type Place = (&'static str, u32);
+pub type Line = (&'static str, u32);
 
 impl From<NotAnswered> for Stop {
     fn from(question: NotAnswered) -> Self {
@@ -141,8 +141,12 @@ impl<'m> Cx<'_, 'm> {
 ///
 /// Each part has its own field, and what it holds is that part's affair.
 pub struct Caches {
+    /// What is known while the calls are linked.
+    pub calls: calls::Calls,
     /// The owner paths of a file. The symbol index asks, the twins of another number of type parameters, and the members.
     pub(crate) owner_indexes: PerFile<OwnerIndex>,
+    pub(crate) rules: rules::Caches,
+    pub(crate) basics: basics::Cache,
     pub(crate) shape: shape::Cache,
     pub(crate) scopes: scopes::Cache,
     pub(crate) classes: classes::Cache,
@@ -160,7 +164,10 @@ pub struct Caches {
 impl Caches {
     pub fn new(run: &Run) -> Self {
         Caches {
+            calls: calls::Calls::default(),
             owner_indexes: PerFile::new(run.files().len()),
+            rules: rules::Caches::new(run),
+            basics: basics::Cache::default(),
             shape: shape::Cache::new(run),
             scopes: scopes::Cache::new(run),
             classes: classes::Cache::new(run),
@@ -174,34 +181,5 @@ impl Caches {
             visible: visible::Cache::new(run),
             flow: flow::Cache::new(run),
         }
-    }
-}
-
-/// One question: what does this call in this function mean? A question inside a question is a changed copy. The TypeScript
-/// keeps the line and the column in `ctx.callAt` and puts them back.
-#[derive(Clone, Copy)]
-pub struct Site<'m> {
-    pub file: FileId,
-    /// The caller, as the facts or the link spell it (`Garage.park`).
-    pub symbol: Text,
-    pub call: &'m CallInfo,
-    /// The name to look for. The call's own, until a rule asks again under another one.
-    pub name: Text,
-    /// The name is read, not called.
-    pub reference: bool,
-}
-
-impl<'m> Site<'m> {
-    pub fn new(file: FileId, symbol: Text, call: &'m CallInfo, reference: bool) -> Self {
-        Site { file, symbol, call, name: call.name.into(), reference }
-    }
-
-    /// The line of the call, for who asks about the caller itself (`ctx.callAt?.symbol === symbol`).
-    pub fn line_in(&self, symbol: Text) -> Option<u32> {
-        (self.symbol == symbol).then_some(self.call.line)
-    }
-
-    pub fn column(&self) -> Option<u32> {
-        self.call.column.map(Num::get)
     }
 }

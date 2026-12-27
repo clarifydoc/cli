@@ -12,6 +12,9 @@ use std::num::NonZeroU32;
 pub struct Rare(Option<NonZeroU32>);
 
 impl Rare {
+    /// A record with no rare field.
+    pub(crate) const NONE: Rare = Rare(None);
+
     /// The place of a row in the store, once it is added there.
     pub fn of<S: HasModel>(row: RareRow, store: &mut S) -> Rare {
         store.model_mut().rare.add(row)

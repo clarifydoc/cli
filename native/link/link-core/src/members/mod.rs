@@ -2,13 +2,17 @@
 
 mod add;
 mod class_path;
-mod computed;
+pub(crate) mod computed;
 mod hints;
 mod index;
 mod lookup;
 pub(crate) mod owner_path;
-mod qualified;
+pub(crate) mod qualified;
 pub(crate) mod types;
+
+pub(crate) use class_path::Classes;
+pub(crate) use computed::SELF_HEADS;
+pub(crate) use hints::{owner_of, package_written_alias};
 
 use link_api::{Cached, Run, Text};
 use model::Language;

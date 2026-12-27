@@ -1,6 +1,7 @@
 //! Classes that are attributes of the class around them.
 
 use super::*;
+use crate::tests::fields;
 
 const NESTS: &str = r#""nestedClassesAreMembers":{},"has":{"importedFile":true}"#;
 
@@ -90,7 +91,11 @@ fn a_name_that_a_class_body_binds_is_that_class() {
     };
     assert_eq!(of("Club.Kit", &[]).unwrap().unwrap(), "club.x Kit");
     assert_eq!(of("Rim", &[r#"{"name":"Rim","line":33,"endLine":34}"#]).unwrap().unwrap(), "club.x Rim", "one beside it");
-    assert_eq!(of("Rim", &[]), crate::tests::stop(21918), "a class at the top is not ported");
+    let heir = r#"{"name":"Heir","line":31,"endLine":49,"boundMembers":[{"name":"Kit","of":"Rim"}],"properties":[{"name":"Kit"}]}"#;
+    let club = fields(&[&classes(&[&CLUB[..], &[heir]].concat()), &importing(&["rim"])]);
+    with(NESTS, &[("club.x", &club), ("rim.x", &class("Rim"))], |cx| {
+        assert_eq!(member(cx, "Heir", "Kit", false).unwrap(), "rim.x Rim", "one that the file means at its top");
+    });
     assert_eq!(of("Badge", &[]).unwrap(), None, "only another class nests it");
     assert_eq!(of("Nobody.Kit", &[]).unwrap(), None);
 }

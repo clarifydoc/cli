@@ -27,6 +27,14 @@ pub(crate) fn type_leaf(written: &str) -> &str {
     model::trim(part.split("::").last().unwrap_or(""))
 }
 
+/// The own name of a supertype as it is written: `Base` of `Base<T>`, `club.Base`, `App\Base` and `Base(metaclass=M)`.
+// port: src/core/symbol-linker.ts#writtenTypeLeaf@f0724ce93b6a
+pub(crate) fn written_type_leaf(written: &str) -> &str {
+    let bare = written.find(['<', '[', '(']).map_or(written, |at| &written[..at]);
+    let part = model::trim(bare).rsplit(['.', '\\']).next().unwrap_or("");
+    part.split("::").last().unwrap_or("")
+}
+
 /// `written.replace(/[<[].*$/, "")`. The point takes no line end and `$` is the end of the text, so what goes begins with a
 /// bracket that has none behind it.
 fn before_arguments(written: &str) -> &str {
@@ -71,6 +79,25 @@ mod tests {
             ("", "", ""),
         ] {
             assert_eq!((bare_supertype_name(written), type_leaf(written)), (supertype, leaf), "{written:?}");
+        }
+    }
+
+    #[test]
+    fn a_supertype_is_called_by_its_last_name() {
+        let written = [
+            ("Base<T>", "Base"),
+            ("club.Base", "Base"),
+            (r"App\Base", "Base"),
+            ("league::club.Base", "Base"),
+            ("league.club::Base", "Base"),
+            (" Base(metaclass=\nleague.M) ", "Base"),
+            ("Base [T.V]", "Base"),
+            ("a:b", "a:b"),
+            ("club.", ""),
+            ("", ""),
+        ];
+        for (written, leaf) in written {
+            assert_eq!(written_type_leaf(written), leaf, "{written:?}");
         }
     }
 

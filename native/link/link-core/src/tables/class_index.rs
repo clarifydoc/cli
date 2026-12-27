@@ -43,7 +43,7 @@ pub(crate) fn declares_types(run: &Run, file: &FileAnalysis) -> bool {
 }
 
 // port: src/core/symbol-linker.ts#isDesignFormat@a5089652f756
-fn is_design_format(run: &Run, language: Language) -> bool {
+pub(crate) fn is_design_format(run: &Run, language: Language) -> bool {
     run.states(language, |stated| stated.design_format)
 }
 
@@ -115,7 +115,7 @@ mod tests {
             let mut symbols = SymbolIndex::default();
             for (place, name) in [(0, "Form"), (1, "Draft"), (3, "Row"), (4, "Club"), (4, "Kit")] {
                 let name = run.texts.keep(name);
-                symbols.declare(run.files()[place].file_path, name, SymbolDef { name, line: 1, flags: 0 });
+                symbols.declare(run.files()[place].file_path, name, SymbolDef::new(name, 1, 0));
             }
             let (type_decls, shared_symbols) = shared_catalog_inputs(run, &symbols);
             assert_eq!(named(run, type_decls), [("club", "Club".to_string()), ("club", "Kit".to_string())]);

@@ -105,6 +105,7 @@ pub fn dir_of(path: &str) -> &str {
 }
 
 /// The name of a file or of a folder without the path to it.
+// port: src/extractors/plugins/rust/module-resolver.ts#lastSegment@fc1cccff3bc4
 pub fn file_name(path: &str) -> &str {
     path.rfind('/').map_or(path, |at| &path[at + 1..])
 }
@@ -124,6 +125,7 @@ pub fn is_below(path: &str, dir: &str) -> bool {
 }
 
 /// The path of what lies in a folder, as both are written; the root is ``.
+// port: src/extractors/plugins/rust/module-resolver.ts#join@07c82c67fb7a
 pub fn join_dir(dir: &str, path: &str) -> String {
     let between = if dir.is_empty() { "" } else { "/" };
     [dir, between, path].concat()

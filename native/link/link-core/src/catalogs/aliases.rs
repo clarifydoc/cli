@@ -2,6 +2,7 @@
 //! the alias stands for.
 
 use super::append;
+use crate::calls::Written;
 use crate::languages::same_type_space;
 use crate::tables::{AliasDef, AliasIndex, AliasTrail};
 use crate::{Cx, Res};
@@ -91,6 +92,19 @@ impl Cx<'_, '_> {
             }
         }
         Ok(name)
+    }
+
+    /// The type that a union of this name states in the file (`type Either = Club | Player`), whose names are read in the file
+    /// that declares it. `None` where the name is no union there, or a class or another alias of the name too.
+    // port: src/core/type-aliases.ts#followUnionAlias@094489177f21
+    pub(crate) fn follow_union_alias(self, index: &AliasIndex, name: Text, file: FileId, is_class: impl Fn(Text, FileId) -> Res<bool>) -> Res<Option<Written>> {
+        let Some(defs) = index.unions.get(name) else { return Ok(None) };
+        let seen = |def: &AliasDef| (!def.file_scoped || def.file == file) && same_type_space(self.run, file, def.file);
+        if index.by_name.get(name).is_some() && defs.iter().any(seen) {
+            return Ok(None);
+        }
+        let union = self.pick_alias(defs, name, file, is_class)?;
+        Ok(union.map(|union| Written { text: union.target, file: union.file }))
     }
 
     /// The alias that the name means in the file: the one that the file declares, else the one that an import of the name

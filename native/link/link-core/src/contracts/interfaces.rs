@@ -241,7 +241,8 @@ impl<'r, 'm> Making<'r, 'm> {
             return Ok(Some(def));
         }
         let path = written_path(run, Some(written), bare);
-        let asked = TwinAsked { imports: run.imports_of(file), line, written: &path, name, side: TwinSide::Class, inherited: None, header: Some(class.at) };
+        let asked =
+            TwinAsked { imports: run.imports_of(file).into(), line, written: &path, name, side: TwinSide::Class, inherited: None, header: Some(class.at) };
         let twin = cx.twins(file).named_twin(run, asked, target)?;
         Ok(twin.and_then(|twin| self.out.id_of(def_file, class_key(run, &run.analysis(def_file).classes.of(run.model())[twin as usize]))))
     }

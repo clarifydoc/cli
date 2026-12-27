@@ -25,6 +25,8 @@ pub(super) struct Nesting {
     /// The function that holds it.
     pub(super) holders: Box<[Option<Holder>]>,
     pub(super) members: Box<[Option<u32>]>,
+    /// Whether a function holds a class that the file declares twice.
+    held_twins: bool,
     /// Whether anything tells a class of the file from its namesake: a function that holds it, a class, or a number.
     tells: bool,
     /// By the place of the name in [`Twins::names`].
@@ -122,11 +124,17 @@ impl Twins {
             let holders: Box<[Option<Holder>]> = class_holders(model, file).into_iter().map(|f| f.map(held)).collect();
             let members = members_of_classes(run, file).into_boxed_slice();
             let named = self.names.iter().flat_map(|names| names.iter()).map(|_| Named::default()).collect();
-            // port: src/core/twin-classes.ts#holdsFunctionTwins@8cbbb85da5cb
             let is_held_twin = |(c, class): (u32, &ClassInfo)| holders[c as usize].is_some() && written(run, classes, c) && self.has(run.class_name(class));
-            let tells = (0..).zip(classes).any(is_held_twin) || counts_name_classes(run, file.language) || members.iter().any(Option::is_some);
-            Nesting { holders, members, tells, named, around: OnceCell::new(), called: OnceCell::new(), written: Written::default() }
+            let held_twins = (0..).zip(classes).any(is_held_twin);
+            let tells = held_twins || counts_name_classes(run, file.language) || members.iter().any(Option::is_some);
+            Nesting { holders, members, held_twins, tells, named, around: OnceCell::new(), called: OnceCell::new(), written: Written::default() }
         })
+    }
+
+    /// Whether a function of the file holds a class whose name the file declares again: what the name means hangs on the line.
+    // port: src/core/twin-classes.ts#holdsFunctionTwins@8cbbb85da5cb
+    pub(crate) fn holds_function_twins(&self, run: &Run) -> bool {
+        self.names.is_some() && self.nesting(run).held_twins
     }
 
     pub(super) fn classes<'m>(&self, run: &Run<'m>) -> &'m [ClassInfo] {
@@ -138,6 +146,16 @@ impl Twins {
     pub(crate) fn called(&self, run: &Run, name: Text) -> impl DoubleEndedIterator<Item = u32> + ExactSizeIterator + '_ {
         let rows = || self.classes(run).iter().enumerate().map(|(c, class)| (run.class_name(class), c as u32)).collect();
         self.nesting(run).called.get_or_init(|| Groups::new(rows())).of(name)
+    }
+
+    /// Whether each class called `name` is one that a function holds whose lines do not have the line of the other file: no
+    /// code there can name it.
+    // port: src/core/twin-classes.ts#heldAwayFrom@4db2632b083c
+    pub(crate) fn held_away_from(&self, run: &Run, name: Text, (file, line): (FileId, u32)) -> bool {
+        let holders = &self.nesting(run).holders;
+        let around = |holder: Holder| file == self.file && holder.block.0 <= line && line <= holder.block.1;
+        let mut named = self.called(run, name);
+        named.len() > 0 && named.all(|class| holders[class as usize].is_some_and(|holder| !around(holder)))
     }
 
     /// The package that the file states.
@@ -242,7 +260,7 @@ impl Twins {
     /// The class called `name` whose own code the line stands in, where the file declares the name twice and a function
     /// holds it, a class does whose attribute it is, or its number of type parameters names it. The narrowest such.
     // port: src/core/twin-classes.ts#heldTwinAt@fb665dae3e5d
-    pub(super) fn held_twin_at(&self, run: &Run, name: Text, line: u32) -> Option<u32> {
+    pub(crate) fn held_twin_at(&self, run: &Run, name: Text, line: u32) -> Option<u32> {
         let Nesting { holders, members, .. } = self.nesting(run);
         let named = self.named(run, name)?;
         let by_line = named.held.get_or_init(|| {
@@ -283,7 +301,7 @@ pub(super) fn written(run: &Run, classes: &[ClassInfo], class: u32) -> bool {
 }
 
 /// Whether the number of type parameters is part of the name of a class.
-fn counts_name_classes(run: &Run, language: Language) -> bool {
+pub(crate) fn counts_name_classes(run: &Run, language: Language) -> bool {
     run.states(language, |stated| stated.type_parameter_count_names_class)
 }
 

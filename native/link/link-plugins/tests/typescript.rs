@@ -3,7 +3,7 @@
 //!
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
-use link_api::{ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Run, RunFacts, TypePlace};
+use link_api::{ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Run, RunFacts, TypePlace, ValueHop};
 use link_plugins::{PLUGINS, RESOLVERS};
 use link_shared::{posix, FilePathMap};
 use model::{FileAnalysis, FileId, Key, Language, List, Model, PackageEcosystem, PluginFactsTable, SubProject};
@@ -139,7 +139,16 @@ impl Asking<'_, '_> {
                 });
                 json!(run.ask(named(text(language))).collection_element_of()?.unwrap()(text(written), used))
             }
+            ("valueTakes", [language, name, form]) => {
+                let hop = ValueHop { name: text(name), call: text(form) == "call", index: text(form) == "index" };
+                let taken = run.ask(named(text(language))).value_out().unwrap().takes()?.unwrap()(hop);
+                taken.map_or(Value::Null, |taken| json!([taken.wrapper, taken.element]))
+            }
             ("isFunctionType", [language, written]) => json!(run.ask(named(text(language))).calls().unwrap().is_function_type()?.unwrap()(text(written))),
+            ("librarySupertypes", [language, class]) => json!(run.ask(named(text(language))).library_supertypes()?.unwrap()(text(class))),
+            ("libraryPropertyType", [language, class, name]) => {
+                json!(run.ask(named(text(language))).library_property_type()?.unwrap()(text(class), text(name)))
+            }
             ("typeKey", [language, written, result]) => {
                 let place = if result.as_bool() == Some(true) { TypePlace::Result } else { TypePlace::Parameter };
                 json!(run.ask(named(text(language))).structural_match().unwrap().type_key()?.unwrap()(written.as_str(), place))

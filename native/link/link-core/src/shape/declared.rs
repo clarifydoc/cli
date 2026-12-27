@@ -1,10 +1,10 @@
 //! Whether anything of the project is declared under the last part of a name.
 
-use super::{dotted_leaf, NameShape, HAS_ANGLE, LEAF_STOPS, NOTHING_DECLARED};
-use crate::{Cx, Res, SymbolIndex};
+use super::{NameShape, HAS_ANGLE, NOTHING_DECLARED};
+use crate::{Cx, Site, SymbolIndex};
 use link_api::{Run, Text};
 use lookup::LookupSet;
-use model::{says, CallInfo, CallInfoKind, FunctionInfo, Language, List, Str};
+use model::{says, CallInfoKind, FunctionInfo, Language, List, Str};
 use std::borrow::Cow;
 
 /// `memos.declaredLeaves`: whether anything of the project is declared under the last part of a name. A bit for each text
@@ -128,24 +128,21 @@ pub fn declared_leaf_names(run: &Run, symbols: &SymbolIndex) -> DeclaredLeaves {
 impl<'m> Cx<'_, 'm> {
     /// Whether the call is a dotted one whose last name is declared nowhere, so that no rule has a definition for it.
     // port: src/core/symbol-linker.ts#namesNothingDeclared@57f4a6d8b225
-    pub(crate) fn names_nothing_declared(self, call: &CallInfo, shape: NameShape) -> Res<bool> {
-        let model = self.run.model();
-        if call.kind != CallInfoKind::Internal || call.module_member.is_some() {
-            return Ok(false);
+    pub(crate) fn names_nothing_declared(self, site: Site<'m>, shape: NameShape) -> bool {
+        let (model, call) = (self.run.model(), site.call);
+        if site.kind != CallInfoKind::Internal || site.module_member {
+            return false;
         }
-        if call.passed(model).is_some() || call.read.is_some() || call.with_subjects(model).is_some() || call.map_member(model).is_some() {
-            return Ok(false);
+        if site.passed(model).is_some() || site.read().is_some() || site.with_subjects(model).is_some() || site.map_member(model).is_some() {
+            return false;
         }
-        if call.syntax(model).is_some() || says(call.fallback_name(model)) || says(call.fallback_trait(model)) || call.alternative(model) == Some(true) {
-            return Ok(false);
+        if site.syntax(model).is_some() || says(site.fallback_name(model)) || says(call.fallback_trait(model)) || call.alternative(model) == Some(true) {
+            return false;
         }
-        if says(call.via(model)) || call.construction(model).is_some() || call.bound_locally(model).is_some() {
-            return Ok(false);
+        if site.via(model).and_then(Text::said).is_some() || call.construction(model).is_some() || call.bound_locally(model).is_some() {
+            return false;
         }
-        never!(shape.is & HAS_ANGLE != 0, 12839);
-        if shape.is & LEAF_STOPS != 0 {
-            dotted_leaf(self.run.text(call.name))?;
-        }
-        Ok(shape.is & NOTHING_DECLARED != 0)
+        // A type argument in the name (`Set<Club>().Add`) names that type, whatever the member is.
+        shape.is & (HAS_ANGLE | NOTHING_DECLARED) == NOTHING_DECLARED
     }
 }

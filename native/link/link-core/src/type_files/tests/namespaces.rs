@@ -171,7 +171,7 @@ fn a_file_finds_a_type_in_the_packages_around_its_own() {
         let own = format!(r#""packageName":"{own}""#);
         with(stated, &[&[("user.x", own.as_str())], files].concat(), |cx| {
             let declaring: Vec<FileId> = files.iter().map(|(path, _)| cx.file_of(path)).collect();
-            cx.nested_package_file(cx.file_of("user.x"), cx.name("Club"), &declaring).unwrap().map(|file| cx.run.path(file).to_string())
+            cx.nested_package_file(cx.file_of("user.x"), cx.name("Club"), &declaring, None).unwrap().map(|file| cx.run.path(file).to_string())
         })
     };
     let (league, home, cup) = (packaged("league"), packaged("league.home"), packaged("cup"));

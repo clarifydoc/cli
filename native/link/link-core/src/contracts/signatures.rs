@@ -11,7 +11,7 @@ use std::rc::Rc;
 /// The names of the type parameters of the class, or as many as it states where the names are not known
 /// (`classTypeParameters`). An empty list of names is one.
 // port: src/core/fanout-overloads.ts#classTypeParameters@a5682021d29e
-fn class_type_parameters(run: &Run, class: &ClassInfo) -> List<Str> {
+pub(crate) fn class_type_parameters(run: &Run, class: &ClassInfo) -> List<Str> {
     let model = run.model();
     class.type_parameter_names(model).or_else(|| class.type_parameters(model)).unwrap_or_default()
 }

@@ -1,5 +1,7 @@
 use super::*;
-use crate::tests::{call, calls, class, function, list, stop, with_run, Given};
+use crate::calls::guards::set;
+use crate::tests::{call, calls, class, fields, function, list, stop, with_run, Given};
+use crate::{CallAt, Told};
 use model::Model;
 
 fn lines(cx: Cx, functions: impl IntoIterator<Item = Id<FunctionInfo>>) -> Vec<u32> {
@@ -31,10 +33,31 @@ fn span(line: u32, column: u32, end_line: u32, end_column: u32) -> String {
     format!(r#"{{"line":{line},"column":{column},"endLine":{end_line},"endColumn":{end_column}}}"#)
 }
 
-fn meant(cx: Cx, caller: &str, line: u32) -> Res<Option<(u32, bool)>> {
-    let nested = cx.nested_definition(cx.site("club.go", caller, line))?;
-    Ok(nested.map(|nested| (nested.function.of(cx.run.model()).line, nested.stated)))
+/// The line of the function, how sure it is, and whether the plugin said it.
+type Meant = Res<Told<(u32, Confidence, bool)>>;
+
+fn meant(cx: Cx, caller: &str, line: u32) -> Meant {
+    Ok(match cx.nested_definition(cx.site("club.go", caller, line))? {
+        Told::Is(nested) => Told::Is((nested.function.of(cx.run.model()).line, nested.confidence, nested.stated)),
+        Told::Nothing => Told::Nothing,
+        Told::Unsaid => Told::Unsaid,
+    })
 }
+
+const fn read(line: u32) -> Meant {
+    Ok(Told::Is((line, Confidence::Extracted, false)))
+}
+
+const fn stated(line: u32) -> Meant {
+    Ok(Told::Is((line, Confidence::Extracted, true)))
+}
+
+const fn handed(line: u32) -> Meant {
+    Ok(Told::Is((line, Confidence::Inferred, false)))
+}
+
+const UNSAID: Meant = Ok(Told::Unsaid);
+const NONE: Meant = Ok(Told::Nothing);
 
 #[test]
 fn the_functions_of_a_name_come_in_the_order_of_the_file() {
@@ -132,33 +155,33 @@ fn a_bare_name_means_the_function_inside_the_caller_or_beside_it() {
     let [inside, beside, outside] = [calls("helper", 5, ""), calls("helper", 9, ""), list("calls", &[call("helper", 31, ""), call("train", 32, "")])];
     let rows = [("train", [1, 20], &inside[..]), ("helper", [2, 3], ""), ("warm", [8, 10], &beside), ("play", [30, 40], &outside), ("helper", [50, 51], "")];
     with_functions(&rows, |cx| {
-        assert_eq!(meant(cx, "train", 5), Ok(Some((2, false))));
-        assert_eq!(meant(cx, "warm", 9), stop(9461), "one beside the caller and one of the file");
-        assert_eq!(meant(cx, "play", 31), Ok(Some((50, false))), "the inner one is another function's");
-        assert_eq!(meant(cx, "play", 32), Ok(None), "no function of that name is inside one");
+        assert_eq!(meant(cx, "train", 5), read(2));
+        assert_eq!(meant(cx, "warm", 9), read(2), "one beside the caller and one of the file");
+        assert_eq!(meant(cx, "play", 31), read(50), "the inner one is another function's");
+        assert_eq!(meant(cx, "play", 32), UNSAID, "no function of that name is inside one");
     });
-    with_functions(&rows[..3], |cx| assert_eq!(meant(cx, "warm", 9), Ok(Some((2, false))), "it stands beside the caller"));
+    with_functions(&rows[..3], |cx| assert_eq!(meant(cx, "warm", 9), read(2), "it stands beside the caller"));
 }
 
 #[test]
 fn the_caller_of_a_method_is_known_by_its_class() {
     let methods = [("play", [10, 30], &calls("helper", 21, "")[..]), ("play", [2, 5], "")];
     with_methods(&[("helper", [12, 13], ""), ("callback", [20, 22], "")], &methods, |cx| {
-        assert_eq!(meant(cx, "Club.play", 21), Ok(Some((12, false))), "inside the caller, though a callback stands between");
-        assert_eq!(meant(cx, "Garage.play", 21), Ok(Some((12, false))), "no caller of the name: around the innermost one that holds the call");
+        assert_eq!(meant(cx, "Club.play", 21), read(12), "inside the caller, though a callback stands between");
+        assert_eq!(meant(cx, "Garage.play", 21), read(12), "no caller of the name: around the innermost one that holds the call");
     });
 }
 
 #[test]
-fn two_functions_of_one_name_in_reach_are_a_stop() {
+fn of_two_functions_of_one_name_the_nearer_is_meant() {
     let call = calls("helper", 9, "");
-    with_functions(&[("train", [1, 20], &call[..]), ("helper", [2, 3], ""), ("helper", [5, 6], "")], |cx| assert_eq!(meant(cx, "train", 9), stop(9454)));
+    with_functions(&[("train", [1, 20], &call[..]), ("helper", [2, 3], ""), ("helper", [5, 6], "")], |cx| assert_eq!(meant(cx, "train", 9), read(2)));
     let deep = calls("helper", 9, "");
     with_functions(&[("train", [1, 20], ""), ("warm", [8, 10], &deep[..]), ("helper", [2, 3], ""), ("helper", [5, 6], "")], |cx| {
-        assert_eq!(meant(cx, "warm", 9), stop(9461))
+        assert_eq!(meant(cx, "warm", 9), read(5))
     });
     with_functions(&[("train", [1, 20], ""), ("helper", [2, 3], ""), ("warm", [30, 31], &call.replace(":9", ":30"))], |cx| {
-        assert_eq!(meant(cx, "warm", 30), stop(9471), "only another function's")
+        assert_eq!(meant(cx, "warm", 30), NONE, "only another function's")
     });
 }
 
@@ -169,11 +192,11 @@ fn a_function_of_an_anonymous_one_is_seen_from_that_one_alone() {
     let named = |line: u32, kind: &str, caller: [u32; 2]| {
         with_functions(&[("helper", [9, 9], &inner), ("helper", [3, 4], &outer), ("train", caller, &more(line, kind))], |cx| meant(cx, "train", line))
     };
-    assert_eq!(named(10, "", [10, 10]), Ok(Some((9, false))), "the later start is the inner scope, wherever it is listed");
-    assert_eq!(named(15, "", [15, 15]), Ok(Some((3, false))));
-    assert_eq!(named(30, "", [30, 30]), stop(9419), "out of both");
-    assert_eq!(named(10, r#""boundLocally":true"#, [10, 10]), Ok(None));
-    assert_eq!(named(10, r#""kind":"cross-file""#, [10, 10]), Ok(None));
+    assert_eq!(named(10, "", [10, 10]), read(9), "the later start is the inner scope, wherever it is listed");
+    assert_eq!(named(15, "", [15, 15]), read(3));
+    assert_eq!(named(30, "", [30, 30]), NONE, "out of both");
+    assert_eq!(named(10, r#""boundLocally":true"#, [10, 10]), UNSAID);
+    assert_eq!(named(10, r#""kind":"cross-file""#, [10, 10]), UNSAID);
 }
 
 #[test]
@@ -182,53 +205,124 @@ fn of_two_functions_of_one_scope_the_later_is_meant() {
     let block = |line: u32| format!(r#"{around},"blockScope":{{"line":{line},"endLine":20}}"#);
     for (rows, expected) in [([&around, &around], 6), ([&block(5), &block(3)], 4), ([&block(3), &block(5)], 6)] {
         let rows = [("helper", [4, 4], &rows[0][..]), ("helper", [6, 6], rows[1]), ("train", [10, 10], &calls("helper", 10, ""))];
-        with_functions(&rows, |cx| assert_eq!(meant(cx, "train", 10), Ok(Some((expected, false)))));
+        with_functions(&rows, |cx| assert_eq!(meant(cx, "train", 10), read(expected)));
     }
 }
 
 #[test]
 fn a_function_of_a_block_is_out_of_reach_outside_it() {
     let block = r#""blockScope":{"line":2,"endLine":6}"#;
-    for (line, expected) in [(5, Ok(Some((3, false)))), (9, stop(9419))] {
+    for (line, expected) in [(5, read(3)), (9, UNSAID)] {
         with_functions(&[("train", [1, 20], &calls("helper", line, "")), ("helper", [3, 4], block)], |cx| assert_eq!(meant(cx, "train", line), expected));
     }
 }
 
 #[test]
 fn a_stated_declaration_is_the_first_function_written_in_its_span() {
-    let stated = |from: [u32; 2]| calls("helper", 30, &format!(r#""declaredAt":{}"#, span(from[0], 0, from[1], 99)));
+    let at = |from: [u32; 2]| calls("helper", 30, &format!(r#""declaredAt":{}"#, span(from[0], 0, from[1], 99)));
     let named = |span: [u32; 2]| {
-        let rows = [("helper", [12, 13], ""), ("helper", [10, 11], ""), ("train", [30, 30], &stated(span)[..]), ("warm", [4, 5], ""), ("helper", [5, 5], "")];
+        let rows = [("helper", [12, 13], ""), ("helper", [10, 11], ""), ("train", [30, 30], &at(span)[..]), ("warm", [4, 5], ""), ("helper", [5, 5], "")];
         with_functions(&rows, |cx| meant(cx, "train", 30))
     };
-    assert_eq!(named([10, 14]), Ok(Some((10, true))), "the earlier one, though it is listed later");
-    assert_eq!(named([5, 5]), Ok(Some((5, true))));
-    assert_eq!(named([4, 5]), stop(9373), "what holds it is in the declaration too");
-    assert_eq!(named([20, 21]), stop(9371));
-    with_functions(&[("helper", [10, 11], ""), ("train", [30, 30], &stated([10, 11]))], |cx| assert_eq!(meant(cx, "train", 30), stop(9365)));
+    assert_eq!(named([10, 14]), stated(10), "the earlier one, though it is listed later");
+    assert_eq!(named([5, 5]), stated(5));
+    assert_eq!(named([4, 5]), read(10), "what holds it is in the declaration too: the scopes tell it");
+    assert_eq!(named([20, 21]), read(10));
+    with_functions(&[("helper", [10, 11], ""), ("train", [30, 30], &at([10, 11]))], |cx| assert_eq!(meant(cx, "train", 30), stated(10)));
 }
 
 #[test]
-fn a_class_that_a_function_declares_is_a_stop_and_no_other_is() {
-    let owned = |rows: &[Row], methods: &[Row]| {
-        with_file(&functions(rows), &[class("Garage", [5, 9], &functions(methods), "")], |cx| {
+fn a_member_of_an_anonymous_instance_is_what_a_declaration_gives_the_name() {
+    let around = format!(r#""localTo":{}"#, span(4, 0, 9, 1));
+    let bound = calls("helper", 30, &format!(r#""declaredAt":{}"#, span(5, 0, 6, 99)));
+    with_methods(&[("train", [30, 30], &bound)], &[("helper", [5, 6], &around)], |cx| assert_eq!(meant(cx, "train", 30), stated(5)));
+}
+
+#[test]
+fn a_call_inside_one_of_several_is_that_ones_own_name() {
+    let own = calls("helper", 12, "");
+    let rows = [("train", [1, 40], ""), ("helper", [10, 14], &own[..]), ("helper", [20, 21], "")];
+    with_functions(&rows, |cx| assert_eq!(meant(cx, "helper", 12), read(10)));
+    let nearer = format!(r#""localTo":{}"#, span(11, 0, 13, 9));
+    let rows = [("train", [1, 40], ""), ("helper", [10, 14], &own[..]), ("warm", [11, 13], ""), ("helper", [11, 11], &nearer)];
+    with_functions(&rows, |cx| assert_eq!(meant(cx, "helper", 12), read(11), "a callback in it that declares the name again"));
+}
+
+#[test]
+fn a_line_that_several_share_is_told_by_its_columns() {
+    let at = |from: u32, to: u32, more: &str| format!(r#""column":{from},"endColumn":{to}{more}"#);
+    let call = |column: u32| format!(",{}", calls("helper", 1, &format!(r#""column":{column}"#)));
+    let (one, two) = (at(0, 40, &call(30)), at(50, 90, ""));
+    let rows = [("train", [1, 1], &one[..]), ("helper", [1, 1], &at(5, 20, "")), ("warm", [1, 1], &two), ("helper", [1, 1], &at(55, 60, ""))];
+    with_functions(&rows, |cx| {
+        let nested = cx.nested_definition(cx.site("club.go", "train", 1)).unwrap();
+        let Told::Is(nested) = nested else { panic!("nothing is found") };
+        assert_eq!(nested.function.of(cx.run.model()).column(cx.run.model()).map(Num::get), Some(5));
+    });
+}
+
+#[test]
+fn the_one_inner_function_reaches_who_calls_its_declarer_or_a_template() {
+    let from = |caller: &str, more: &str, inner: &str, outer: &str| {
+        let rows = [("useClub", [1, 9], outer), ("helper", [2, 3], inner), (caller, [20, 29], more)];
+        with_functions(&rows, |cx| meant(cx, caller, 22))
+    };
+    let two = list("calls", &[call("helper", 22, ""), call("useClub", 21, "")]);
+    let (one, marked) = (calls("helper", 22, ""), calls("helper", 22, r#""fromTemplate":true"#));
+    assert_eq!([from("train", &two, "", ""), from("train", &one, "", "")], [handed(2), NONE]);
+    assert_eq!([from("<Kit@open@20>", &one, "", ""), from("<train>", &marked, "", "")], [handed(2), NONE]);
+    let given = format!(r#"{one},"params":[{{"name":"{{ helper, kit }}"}}]"#);
+    assert_eq!(from("train", &given, "", ""), stop(9499), "who hands it down is not ported");
+    assert_eq!(from("train", &given, r#""onlyCalled":true"#, ""), NONE);
+}
+
+#[test]
+fn a_variable_of_the_callers_own_holds_the_helper_that_a_callback_hands_on() {
+    let around = format!(r#""localTo":{}"#, span(4, 0, 9, 1));
+    let own = |more: &str| list("calls", &[call("helper", 15, r#""boundLocally":true"#), call("helper", 8, more)]);
+    let named = |more: &str| {
+        let (calls, inner) = (own(""), format!("{around},{}", calls("helper", 8, more)));
+        with_functions(&[("train", [1, 20], &calls[..]), ("helper", [5, 6], &inner)], |cx| meant(cx, "train", 15))
+    };
+    assert_eq!([named(r#""passed":"argument""#), named("")], [handed(5), NONE]);
+}
+
+#[test]
+fn a_name_of_an_anonymous_function_alone_leaves_a_class_of_the_name() {
+    let around = format!(r#""localTo":{}"#, span(2, 0, 9, 1));
+    let rows = [("Kit", [3, 4], &around[..]), ("train", [20, 30], &calls("Kit", 22, ""))];
+    with_functions(&rows, |cx| assert_eq!(meant(cx, "train", 22), NONE));
+    with_file(&functions(&rows), &[class("Kit", [40, 50], &[], "")], |cx| assert_eq!(meant(cx, "train", 22), UNSAID));
+}
+
+#[test]
+fn the_class_that_a_function_declares_is_the_name_inside_it() {
+    let at = |classes: &[[u32; 2]], rows: &[Row], kind: &str| {
+        let classes: Vec<_> = classes.iter().map(|lines| class("Garage", *lines, &functions(&[("park", [lines[0] + 1, lines[0] + 2], "")]), "")).collect();
+        let call = calls("Garage", 40, kind);
+        with_file(&functions(&[rows, &[("train", [38, 45], &call)]].concat()), &classes, |cx| {
             let site = cx.site("club.go", "train", 40);
             let first = cx.local_class_definition(site);
             assert_eq!(first, cx.local_class_definition(site), "the second answer comes from the cache");
-            first
+            match first.unwrap() {
+                Told::Is(class) => Ok(class.of(cx.run.model()).line),
+                Told::Nothing => Err("none"),
+                Told::Unsaid => Err("unsaid"),
+            }
         })
     };
-    let call = ("train", [40, 40], &calls("Garage", 40, "")[..]);
-    assert_eq!(owned(&[call], &[("park", [6, 7], "")]), Ok(()));
-    assert_eq!(owned(&[call], &[("park", [4, 20], "")]), Ok(()), "a method of its own");
-    assert_eq!(owned(&[call, ("Garage", [5, 9], "")], &[]), Ok(()), "the class itself, listed as a function");
-    assert_eq!(owned(&[call, ("play", [4, 10], "")], &[]), stop(9583));
-    assert_eq!(owned(&[call, ("play", [5, 10], "")], &[]), stop(9583));
+    assert_eq!(at(&[[5, 9]], &[], ""), Err("unsaid"), "a class of the file and its own method");
+    assert_eq!(at(&[[5, 9]], &[("Garage", [5, 9], "")], ""), Err("unsaid"), "the class itself, listed as a function");
+    let play = ("play", [4, 10], "");
+    assert_eq!(at(&[[5, 9]], &[play], ""), Err("none"), "that of another function");
+    assert_eq!([at(&[[5, 9], [50, 55]], &[play], ""), at(&[[5, 9], [50, 55]], &[play], r#""kind":"cross-file""#)], [Ok(50), Err("unsaid")]);
+    let around = [play, ("warm", [30, 50], "")];
+    assert_eq!([at(&[[32, 34], [5, 9]], &around, ""), at(&[[39, 39], [32, 34]], &around, "")], [Ok(32), Ok(39)], "the innermost around the call");
 }
 
 #[test]
 fn the_function_of_a_caller_is_the_one_of_its_name_or_the_method() {
-    let [train, warm] = [2, 9].map(|line| calls("helper", line, ""));
+    let [train, warm] = [&[2][..], &[9, 40]].map(|lines| list("calls", &lines.iter().map(|line| call("helper", *line, "")).collect::<Vec<_>>()));
     let rows = [("train", [1, 5], &train[..]), ("warm", [6, 7], ""), ("warm", [8, 9], &warm)];
     with_methods(&rows, &[("play", [20, 25], &list("calls", &[call("helper", 21, ""), call("helper", 60, "")]))], |cx| {
         let of = |caller: &str, line: u32, symbol: &str| {
@@ -239,12 +333,37 @@ fn the_function_of_a_caller_is_the_one_of_its_name_or_the_method() {
         assert_eq!(of("Club.play", 21, "Club.play"), Ok(vec![20]));
         assert_eq!(of("train", 2, "Club.play"), Ok(vec![20]), "another one than the caller has no line");
         assert_eq!(of("train", 2, "warm"), Ok(vec![6]), "the first");
-        assert_eq!(of("warm", 9, "warm"), stop(16140));
-        assert_eq!(of("Club.play", 60, "Club.play"), stop(16152));
+        assert_eq!(of("warm", 9, "warm"), Ok(vec![8]), "the one that holds the call");
+        assert_eq!(of("warm", 40, "warm"), Ok(vec![6]), "none holds it");
+        assert_eq!(of("Club.play", 60, "Club.play"), Ok(vec![20]), "one method of the name");
         assert_eq!(of("train", 2, "Club.train"), Ok(vec![]));
         assert_eq!(of("train", 2, ".play"), Ok(vec![]));
         let holding = |caller: &str, line: u32| cx.callable_holding(cx.site("club.go", caller, line)).map(|function| lines(cx, function));
-        assert_eq!([holding("train", 2), holding("warm", 9), holding("<setup>", 2)], [Ok(vec![1]), stop(16049), Ok(vec![])]);
+        assert_eq!([holding("train", 2), holding("warm", 9), holding("<setup>", 2)], [Ok(vec![1]), Ok(vec![8]), Ok(vec![])]);
+    });
+}
+
+#[test]
+fn of_several_functions_of_a_name_the_innermost_around_the_call_is_the_caller() {
+    let at = |column: u32, end: u32| fields(&[&format!(r#""column":{column}"#), &format!(r#""endColumn":{end}"#)]);
+    let [one, other] = [at(0, 20), at(21, 40)];
+    let rows = [("i", [3, 3], &other[..]), ("i", [3, 3], &one), ("i", [1, 2], ""), ("i", [5, 20], ""), ("i", [6, 8], "")];
+    let calls = list("calls", &[r#"{"name":"helper","kind":"internal","line":3,"column":25}"#.to_string()]);
+    with_methods(&[&rows[..], &[("train", [30, 31], &calls)]].concat(), &[("play", [40, 42], ""), ("play", [44, 46], "")], |cx| {
+        let held = |line: u32, column: Option<u32>, symbol: &str| {
+            let symbol = cx.name(symbol);
+            let _at = set(&cx.caches.calls.call_at, Some(CallAt { file: cx.file_of("club.go"), symbol, line, column }));
+            cx.enclosing_callable(cx.file_of("club.go"), symbol)
+                .map(|function| function.map(|function| (function.of(cx.run.model()).line, function.of(cx.run.model()).column(cx.run.model()).map(Num::get))))
+        };
+        assert_eq!(held(3, Some(25), "i"), Ok(Some((3, Some(21)))));
+        assert_eq!(held(3, Some(5), "i"), Ok(Some((3, Some(0)))));
+        assert_eq!(held(3, Some(20), "i"), Ok(Some((3, Some(21)))), "between them no function holds it: the first of the list");
+        assert_eq!(held(3, None, "i"), Ok(Some((3, Some(21)))), "the last that begins there");
+        assert_eq!(held(7, None, "i"), Ok(Some((6, None))));
+        assert_eq!(held(12, None, "i"), Ok(Some((5, None))), "around the one that ended");
+        assert_eq!(held(45, None, "Club.play"), Ok(Some((44, None))), "an overload");
+        assert_eq!(held(43, None, "Club.play"), Ok(Some((40, None))));
     });
 }
 

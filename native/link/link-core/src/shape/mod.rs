@@ -9,13 +9,13 @@ mod types;
 
 pub use declared::{declared_leaf_names, DeclaredLeaves};
 pub use maps::{family_holds_maps, MapFamilies};
-pub(crate) use records::Recorded;
-pub(crate) use spelling::{before, begins_at, behind, binds_name, ends_at, is_plain_name, names_twin, HAS_COLONS};
+pub(crate) use spelling::{before, begins_at, behind, binds_name, dotted_leaf, ends_at, is_plain_name, names_twin, HAS_ANGLE, HAS_COLONS, NEW_WORD};
 
-use crate::{Cx, Site};
+use crate::Cx;
 use link_api::{PerFile, Run, Text};
 use link_shared::written::is_class_like;
-use model::{FunctionInfo, FunctionInfoLocalTypes, Id};
+use model::{FunctionInfo, Id};
+pub(crate) use spelling::CLASS_HEAD;
 use spelling::*;
 use std::cell::{Cell, RefCell};
 
@@ -42,8 +42,8 @@ pub(crate) struct Cache {
     shapes: RefCell<Vec<NameShape>>,
     /// `memos.recordHeld`, by file.
     record_held: PerFile<crate::name_set::NameSet>,
-    /// By file: whether its language family has a map of functions. `None` for a file of no family.
-    family_has_maps: PerFile<Option<bool>>,
+    /// By file: whether its language family has a map of functions.
+    family_has_maps: PerFile<bool>,
 }
 
 impl Cache {
@@ -97,16 +97,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         flag(spells_new(text), NEW_WORD);
         flag(is_class_like(head), CLASS_HEAD);
         flag(head.contains("::"), HAS_COLONS);
-        match dotted_leaf(text) {
-            Ok(leaf) => flag(leaf.is_some_and(|leaf| !self.tables.declared_leaves.has(self.run, leaf)), NOTHING_DECLARED),
-            Err(_) => flag(true, LEAF_STOPS),
-        }
+        flag(dotted_leaf(text).is_some_and(|leaf| !self.tables.declared_leaves.has(self.run, leaf)), NOTHING_DECLARED);
         shape
-    }
-
-    /// The locals of the caller that its line sees: what `findEnclosingCallable` gives in place of all of them.
-    pub(crate) fn caller_locals(self, site: Site<'m>, caller: Id<FunctionInfo>) -> impl Iterator<Item = &'m FunctionInfoLocalTypes> {
-        self.locals_visible_at(caller, site.line_in(site.symbol))
     }
 
     /// Whether a parameter of the function is the name or takes it out of what it is given (`{ park: go }`).

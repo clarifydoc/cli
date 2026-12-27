@@ -13,7 +13,7 @@ use std::rc::Rc;
 const MOST_BARRELS: usize = 3;
 
 /// No more files are taken into the includes of a file (`MAX_INCLUDE_FILES`).
-const MOST_INCLUDES: usize = 4000;
+pub(crate) const MOST_INCLUDES: usize = 4000;
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// Those of the files that lie in the one sub-project that the build of this one references, all of them where it references

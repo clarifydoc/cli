@@ -1,9 +1,13 @@
-use crate::Site;
+use crate::{Site, TypeArguments, Usages};
 use link_api::Text;
 use model::{Confidence, FileId, Num, SymbolLinkRelation, SymbolLinkStrategy};
 
-/// A link as the linker has it (`SymbolLink`): numbers, so that a rule changes a copy. What only few links have comes in a
-/// list beside it with the first rule that states it.
+/// A link as the linker has it (`SymbolLink`): numbers, so that a rule changes a copy. `{ ...link }` of the TypeScript is
+/// `Link { …, ..link }`, which keeps every field that it does not name.
+///
+/// It has each field that is written while the calls of the files are linked. The others are written by the steps after that,
+/// over the whole list: `overloadsFit`, `callColumns`, `resolvedBy`, `decorator`, `ownInstance`, `navigational`, `twin`,
+/// `overload`, `alsoAt` and `handed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Link {
     pub source_file: FileId,
@@ -18,7 +22,20 @@ pub struct Link {
     /// None stays none: the call of an imported name states its own.
     pub confidence: Option<Confidence>,
     pub source_column: Option<Num>,
+    pub target_column: Option<Num>,
+    /// The type that the receiver was read as, and the file that declares it.
+    pub via_type: Option<Text>,
+    pub via_type_file: Option<FileId>,
+    /// The macro whose body makes the call.
+    pub via_macro: Option<Text>,
+    /// The places that chose the entry of a record.
+    pub via_usage: Option<Usages>,
+    /// The types that the class of the target is used with: only a route's handler says them.
+    pub type_args: Option<TypeArguments>,
     pub declared: bool,
+    pub chosen: bool,
+    pub entry: bool,
+    pub jump: bool,
     pub form: LinkForm,
 }
 
@@ -29,7 +46,7 @@ impl Link {
         Self {
             source_file: site.file,
             source_symbol: site.symbol,
-            source_line: site.call.line,
+            source_line: site.line,
             call_name: site.name,
             target_file,
             target_symbol,
@@ -38,7 +55,16 @@ impl Link {
             relation,
             confidence: Some(Confidence::Extracted),
             source_column: None,
+            target_column: None,
+            via_type: None,
+            via_type_file: None,
+            via_macro: None,
+            via_usage: None,
+            type_args: None,
             declared: false,
+            chosen: false,
+            entry: false,
+            jump: false,
             form: LinkForm::General,
         }
     }
@@ -51,4 +77,40 @@ pub enum LinkForm {
     General,
     /// `mkLink`: `confidence`, `strategy`, `relation`, `sourceColumn`, `declared`.
     Made,
+}
+
+/// The relation that follows from the rule that made a link.
+// port: src/types/analysis.ts#relationForStrategy@835e36e14be7
+pub(crate) fn relation_for_strategy(strategy: SymbolLinkStrategy) -> SymbolLinkRelation {
+    match strategy {
+        SymbolLinkStrategy::DispatchOf(_) => SymbolLinkRelation::Dispatch,
+        SymbolLinkStrategy::Constructor => SymbolLinkRelation::Instantiates,
+        // A redirect is a call that went through the interface to find its target: the caller implements nothing.
+        SymbolLinkStrategy::InterfaceFanout => SymbolLinkRelation::Implements,
+        SymbolLinkStrategy::ApiRoute => SymbolLinkRelation::Http,
+        SymbolLinkStrategy::Queue => SymbolLinkRelation::Mq,
+        SymbolLinkStrategy::Reference | SymbolLinkStrategy::LspReference | SymbolLinkStrategy::HeaderPair => SymbolLinkRelation::Reference,
+        _ => SymbolLinkRelation::Calls,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rule_says_what_the_link_is() {
+        let relations = [
+            (SymbolLinkStrategy::Direct, SymbolLinkRelation::Calls),
+            (SymbolLinkStrategy::Constructor, SymbolLinkRelation::Instantiates),
+            (SymbolLinkStrategy::InterfaceFanout, SymbolLinkRelation::Implements),
+            (SymbolLinkStrategy::InterfaceRedirect, SymbolLinkRelation::Calls),
+            (SymbolLinkStrategy::ApiRoute, SymbolLinkRelation::Http),
+            (SymbolLinkStrategy::Queue, SymbolLinkRelation::Mq),
+            (SymbolLinkStrategy::LspReference, SymbolLinkRelation::Reference),
+        ];
+        for (strategy, relation) in relations {
+            assert_eq!(relation_for_strategy(strategy), relation, "{strategy:?}");
+        }
+    }
 }

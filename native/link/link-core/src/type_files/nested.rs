@@ -1,5 +1,6 @@
 //! The class that a path of names means where a nested class is an attribute of its owner.
 
+use crate::calls::guards::open;
 use crate::context::Told;
 use crate::shape::SETUP;
 use crate::tables::{bare_class_name, TypeRef};
@@ -89,7 +90,12 @@ impl<'m> Cx<'_, 'm> {
         match self.class_by_path(path, file, None)? {
             Told::Is(named) => Ok(Some(named).filter(|named| self.class_of(*named).is_some())),
             Told::Nothing => Ok(None),
-            Told::Unsaid => outside!(21918),
+            Told::Unsaid => {
+                let texts = &self.run.texts;
+                let (name, project) = (texts.keep(bare_class_name(path)), self.run.analysis(file).project_id.into());
+                let found = self.type_ref_for(name, file, project, None, Told::Is(texts.keep(path)))?;
+                Ok(found.map(|found| found.class).filter(|class| self.class_of(*class).is_some()))
+            }
         }
     }
 
@@ -127,7 +133,8 @@ impl<'m> Cx<'_, 'm> {
         let caches = &self.caches.type_files;
         let answer = || self.class_by_path_uncached(&path, file, from);
         // A hierarchy that leads back here (`class A(B.Kit)`, `class B(A.Kit)`) finds no class.
-        caches.by_path_open.ask(key, || caches.by_path.get_or_try(key, answer)).unwrap_or(Ok(Told::Nothing))
+        let Some(_open) = open(&caches.by_path_open, key) else { return Ok(Told::Nothing) };
+        caches.by_path.get_or_try(key, answer)
     }
 
     fn class_by_path_uncached(self, path: &[&str], file: FileId, from: Option<Id<ClassInfo>>) -> Res<Told<TypeRef>> {
@@ -168,7 +175,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// Whether the bare name would lead the file to a class that another one nests, which only its owner reaches.
     // port: src/core/symbol-linker.ts#nameReachesNested@417135de505a
-    fn name_reaches_nested(self, name: Text, file: FileId) -> Res<bool> {
+    pub(crate) fn name_reaches_nested(self, name: Text, file: FileId) -> Res<bool> {
         if self.only_nested_in(file, name) && !self.module_assigns(file, name) {
             return Ok(true);
         }

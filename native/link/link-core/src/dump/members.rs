@@ -39,7 +39,7 @@ pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
     })
 }
 
-fn record<'r, 'm>(run: &'r Run<'m>, point: &Point) -> Record<'r, 'm> {
+pub(super) fn record<'r, 'm>(run: &'r Run<'m>, point: &Point) -> Record<'r, 'm> {
     let record = Record::new(run).text("typeName", point.type_name).file_or_null("typeFile", point.type_file).text("qualifier", point.qualifier);
     let record = record.text("written", point.written).file("writtenIn", point.written_in).text("member", point.member).text("consumer", point.consumer);
     let record = record.said("container", point.container).flag("classSide", point.class_side).flag("library", point.library);

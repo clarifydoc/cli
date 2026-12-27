@@ -23,4 +23,9 @@ impl<T: Copy> Groups<T> {
         let to = from + self.0[from..].partition_point(|(own, _)| *own == key);
         self.0[from..to].iter().map(|(_, value)| *value)
     }
+
+    /// Every key with its rows, by the number of the key.
+    pub(crate) fn by_key(&self) -> impl Iterator<Item = (Text, Vec<T>)> + '_ {
+        self.0.chunk_by(|(a, _), (b, _)| a == b).map(|rows| (rows[0].0, rows.iter().map(|(_, value)| *value).collect()))
+    }
 }

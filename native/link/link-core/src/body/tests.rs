@@ -1,8 +1,18 @@
+mod construction;
+mod end;
+mod last_name;
+mod other_file;
+mod own_class;
+mod paths;
+mod scopes;
+mod through_import;
+mod writes;
+
 use super::*;
 use crate::tests::{call, calls, class, definition, fields, function, list, stop, with_run, with_tables, Given};
-use crate::Tables;
+use crate::{LinkForm, Tables};
 use link_api::Run;
-use model::Num;
+use model::{Confidence, Num};
 
 const NO_RULE: &str = "";
 const CLUB: &str = "club.go";
@@ -82,9 +92,9 @@ fn a_bare_call_in_a_class_means_its_own_member() {
     let beside = function("warm", [20, 21], "");
     let own = holding(&[], &[&club], "");
     assert_eq!(answer(NO_RULE, &own, "Club.run", 3), found("Club.warm", 6));
-    assert_eq!(answer(r#""explicitSelfMembers":true"#, &own, "Club.run", 3), stop(14249), "a bare name is a function there");
+    assert_eq!(answer(r#""explicitSelfMembers":true"#, &own, "Club.run", 3), Ok(None), "a bare name is a function there");
     let without = holding(&[], &[&class("Club", [1, 9], &[function("run", [2, 4], &calls("warm", 3, ""))], "")], "");
-    assert_eq!(answer(r#""explicitSelfMembers":true"#, &without, "Club.run", 3), stop(14562), "nothing has the name");
+    assert_eq!(answer(r#""explicitSelfMembers":true"#, &without, "Club.run", 3), Ok(None), "nothing has the name");
     let both = holding(&[&beside], &[&club], "");
     assert_eq!(answer(NO_RULE, &both, "Club.run", 3), found("warm", 20), "a function of the file comes before the member");
     assert_eq!(answer(r#""bareMembersHideFunctions":true"#, &both, "Club.run", 3), stop(14381));
@@ -98,7 +108,7 @@ fn a_member_of_itself_is_one_of_the_class_of_the_caller() {
     };
     assert_eq!(answer(NO_RULE, &with("this.warm"), "Club.run", 3), found("Club.warm", 6));
     assert_eq!(answer(NO_RULE, &with("self.warm"), "Club.run", 3), found("Club.warm", 6));
-    assert_eq!(answer(NO_RULE, &with("captain.warm"), "Club.run", 3), stop(14498));
+    assert_eq!(answer(NO_RULE, &with("captain.warm"), "Club.run", 3), Ok(None), "another object");
     assert_eq!(answer(NO_RULE, &with("this.cool"), "Club.run", 3), Ok(None), "nothing of the run is declared under that name");
 }
 
@@ -121,8 +131,8 @@ fn the_receiver_of_a_call_on_the_base_has_no_link() {
 fn a_call_of_a_route_or_a_table_means_no_definition() {
     let of = |name: &str| answer(NO_RULE, &holding(&[&function("play", [1, 9], &calls(name, 5, r#""kind":"api-call""#))], &[], ""), "play", 5);
     assert_eq!(of("fetch"), Ok(None));
-    assert_eq!(of("league.fetch"), stop(14065));
-    assert_eq!(of("league.table.fetch"), stop(14069));
+    assert_eq!(of("league.fetch"), Ok(None));
+    assert_eq!(of("league.table.fetch"), Ok(None));
 }
 
 #[test]
@@ -140,9 +150,9 @@ fn a_parameter_hides_what_is_imported_under_its_name() {
 }
 
 #[test]
-fn a_name_that_the_imported_file_does_not_have_stops() {
+fn a_name_that_the_imported_file_does_not_have_is_no_link_to_it() {
     let play = holding(&[&function("play", [1, 9], &calls("warm", 5, FROM_MATCH))], &[], "");
-    assert_eq!(answer_of(Given { files: &[(CLUB, &play), (MATCH, "")], ..Given::default() }, "play", 5), stop(27262));
+    assert_eq!(answer_of(Given { files: &[(CLUB, &play), (MATCH, "")], ..Given::default() }, "play", 5), Ok(None));
 }
 
 #[test]
@@ -165,7 +175,7 @@ fn a_member_of_a_module_is_no_member_of_a_class() {
         let other = holding(functions, classes, "");
         answer_of(Given { files: &[(CLUB, &play), (MATCH, &other)], ..Given::default() }, "play", 5)
     };
-    assert_eq!(with(&[&function("warm", [3, 4], "")], &[]), stop(14130), "a dotted name of another file");
+    assert_eq!(with(&[&function("warm", [3, 4], "")], &[]), Ok(None), "the item is looked for under the whole name");
 }
 
 #[test]
@@ -183,10 +193,78 @@ fn a_definition_that_two_traits_give_is_a_guess() {
 }
 
 #[test]
-fn a_class_declared_twice_around_a_call_stops() {
+fn a_call_in_a_class_declared_twice_means_the_member_of_the_one_around_it() {
     let club = |[line, end]: [u32; 2], call: u32| {
         class("Club", [line, end], &[function("run", [line + 1, line + 3], &calls("warm", call, "")), function("warm", [line + 5, line + 6], "")], "")
     };
     let holds = holding(&[], &[&club([1, 9], 3), &club([20, 29], 22)], "");
-    assert_eq!(answer(NO_RULE, &holds, "Club.run", 3), stop(14373));
+    assert_eq!(answer(NO_RULE, &holds, "Club.run", 3), found("Club.warm", 6));
+    assert_eq!(answer(NO_RULE, &holds, "Club.run", 22), found("Club.warm", 25));
+}
+
+/// The target of the one call of `play` in `club.go` on what the factory `useCup` of `match.go` gave, asked of the step alone:
+/// a dotted name of another file stops before it.
+fn from_factory(name: &str, call: &str, factory: &str, more: &str) -> Answer {
+    let play = holding(&[&function("play", [1, 9], &calls(name, 5, &fields(&[FROM_MATCH, call])))], &[], "");
+    let other = fields(&[
+        &holding(
+            &[&function("useCup", [10, 30], factory), &function("draw", [12, 14], ""), &function("draw", [40, 41], ""), &function("seats.open", [15, 16], "")],
+            &[],
+            "",
+        ),
+        more,
+    ]);
+    let lists = [(MATCH, other), ("kit.go", holding(&[], &[&class("Kit", [1, 9], &[function("wear", [2, 3], "")], "")], ""))];
+    let files = [(CLUB, &play[..]), (lists[0].0, &lists[0].1[..]), (lists[1].0, &lists[1].1[..])];
+    with_run(Given { files: &files, ..Given::default() }, |cx| {
+        let site = cx.site(CLUB, "play", 5);
+        let ControlFlow::Continue(asked) = cx.asked(site)? else { panic!("the name asks for a rule of its own") };
+        let found = Found {
+            file: cx.file_of(MATCH),
+            def: None,
+            strategy: SymbolLinkStrategy::Direct,
+            exported: None,
+            renamed_there: false,
+            owner_class: None,
+            other_refused: false,
+            bound_name: None,
+            bound_default: false,
+            lacked: None,
+        };
+        match cx.through_the_factory(site, &asked, found)? {
+            ControlFlow::Break(link) => told(cx, Ok(link)),
+            ControlFlow::Continue(_) => Ok(None),
+        }
+    })
+}
+
+const VIA: &str = r#""via":"useCup""#;
+const RETURNED: &str = r#""returnedMembers":[{"key":"draw","kind":"function"},{"key":"redraw","kind":"function","local":"draw"},{"key":"count","kind":"value"},
+    {"key":"close","kind":"inline"},{"key":"seats","kind":"object"},{"key":"rest","kind":"open"}]"#;
+
+#[test]
+fn a_member_of_what_a_factory_states_is_the_function_inside() {
+    let of = |name: &str, more: &str| from_factory(name, &fields(&[VIA, more]), RETURNED, "");
+    assert_eq!([of("cup.draw", ""), of("cup.redraw", ""), of("cup.seats.open", "")], [found("draw", 12), found("draw", 12), found("seats.open", 15)]);
+    assert_eq!(of("chairs.open", r#""headMember":"seats""#), found("seats.open", 15), "the caller took the object off the result");
+    assert_eq!(of("cup.close", ""), found("useCup", 10), "its calls are those of the factory");
+    assert_eq!([of("cup.count", ""), of("cup.lost", "")], [Ok(None), Ok(None)], "never the factory for a plain value");
+    assert_eq!(of("cup.rest", ""), found("useCup", 10), "the source does not say what it is");
+}
+
+#[test]
+fn a_factory_that_states_nothing_is_the_target_itself() {
+    let of = |name: &str| from_factory(name, VIA, "", "");
+    assert_eq!([of("cup.draw"), of("cup.close"), of("cup.seats.open")], [found("draw", 12), found("useCup", 10), found("useCup", 10)]);
+    assert_eq!(from_factory("cup.close", "", "", ""), Ok(None), "nobody said that a factory made it");
+    let spreads = fields(&[RETURNED, r#""returnedSpreads":["league"]"#]);
+    assert_eq!(from_factory("cup.count", VIA, &spreads, ""), found("useCup", 10), "an object that takes in another one is not whole");
+}
+
+#[test]
+fn what_a_module_exports_as_the_result_of_a_factory_has_its_members() {
+    let exports = |name: &str, kind: &str| format!(r#""exports":[{{"name":"{name}","kind":"{kind}","line":50,"factoryOf":"useCup"}}]"#);
+    let more = r#""member":"draw""#;
+    assert_eq!(from_factory("cup.draw", more, RETURNED, &exports("cup", "variable")), found("draw", 12));
+    assert_eq!(from_factory("cup.draw", more, RETURNED, &exports("league", "variable")), Ok(None), "it exports another name");
 }

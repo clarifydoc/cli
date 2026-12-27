@@ -9,7 +9,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 /// The files that declare a name.
-pub(super) enum Namesakes<'r> {
+pub(crate) enum Namesakes<'r> {
     OfTable(&'r [FileId]),
     /// More than the table keeps.
     All(Rc<[FileId]>),
@@ -71,7 +71,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The files that declare the name and that the file can name: a class inside an anonymous namespace is its own file's
     /// alone, but in a header that is each includer's.
     // port: src/core/symbol-linker.ts#nameableClassFiles@d638683ac10b
-    pub(super) fn nameable_class_files(self, name: Text, file: FileId) -> Res<Vec<FileId>> {
+    pub(crate) fn nameable_class_files(self, name: Text, file: FileId) -> Res<Vec<FileId>> {
         let mut nameable = Vec::new();
         for other in self.namesake_files(name, file).iter() {
             if self.is_nameable_from(*other, name, file)? {
@@ -84,7 +84,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The files that declare the name. The table keeps only the first of them; where a declaration keeps its type from other
     /// files all are read, or those that a file cannot name would crowd out the one it means.
     // port: src/core/symbol-linker.ts#namesakeFiles@8c1081d290e0
-    pub(super) fn namesake_files(self, name: Text, file: FileId) -> Namesakes<'r> {
+    pub(crate) fn namesake_files(self, name: Text, file: FileId) -> Namesakes<'r> {
         let files = self.tables.class_files.of(name);
         if files.len() < CLASS_FILES_CAP || !self.restricts_types(file) {
             return Namesakes::OfTable(files);
@@ -107,7 +107,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     // port: src/core/symbol-linker.ts#isNameableFrom@29b096473b68
-    pub(super) fn is_nameable_from(self, file: FileId, name: Text, from: FileId) -> Res<bool> {
+    pub(crate) fn is_nameable_from(self, file: FileId, name: Text, from: FileId) -> Res<bool> {
         if file == from {
             return Ok(true);
         }

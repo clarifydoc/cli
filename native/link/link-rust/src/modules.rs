@@ -18,6 +18,7 @@ pub(crate) fn resolve_import(importing: FileId, source: &str, specifier: Option<
 }
 
 // port: src/extractors/plugins/rust/module-resolver.ts#resolveRustImport@617e6610d33b
+// port: src/extractors/plugins/rust/module-resolver.ts#moduleDirOf@fc88e8af282c
 fn resolve(importing: FileId, source: &str, specifier: Option<&str>, cx: ImportCx, depth: usize) -> Option<FileId> {
     if source.starts_with('.') {
         return resolve_loaded_file(importing, source, specifier, cx, depth);

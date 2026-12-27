@@ -25,7 +25,7 @@ struct Walk {
 }
 
 impl<'m> Cx<'_, 'm> {
-    pub(super) fn scope_rule(self, file: FileId) -> Option<(&'m Rule, &'m str)> {
+    pub(crate) fn scope_rule(self, file: FileId) -> Option<(&'m Rule, &'m str)> {
         let rule = self.run.facts_for(self.run.language_of(file))?.path_call_types_need_scope?.of(self.run.model());
         Some((rule, self.run.text(rule.separator)))
     }
@@ -148,7 +148,7 @@ impl<'m> Cx<'_, 'm> {
     /// How many inline modules stand around the line, for a type whose path starts at the module above; 0 for any other, and
     /// `None` where the line is not known and the file has such modules.
     // port: src/core/symbol-linker.ts#pathDepth@5be9b0ba0b3b
-    fn path_depth(self, written: &str, file: FileId, line: Option<u32>) -> Option<usize> {
+    pub(crate) fn path_depth(self, written: &str, file: FileId, line: Option<u32>) -> Option<usize> {
         let modules = self.run.analysis(file).inline_modules.unwrap_or_default().of(self.run.model());
         let parent = self.scope_rule(file).and_then(|(rule, separator)| Some(format!("{}{separator}", self.run.text(rule.parent_module?))));
         if modules.is_empty() || !parent.is_some_and(|parent| written.contains(&parent)) {

@@ -63,6 +63,18 @@ pub(crate) fn imports_share_scope(run: &Run, language: Language) -> bool {
     run.states(language, |stated| stated.imports_share_scope)
 }
 
+/// Whether an object and a class of one name in a file are two sides of one type.
+// port: src/core/symbol-linker.ts#companionPairs@6c417c09efed
+pub(crate) fn companion_pairs(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.companion_pairs)
+}
+
+/// Whether an include puts the text of a file where it stands.
+// port: src/core/symbol-linker.ts#textualInclude@36a45a18cd3b
+pub(crate) fn textual_include(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.textual_include)
+}
+
 /// The language family of a file: the one that the language states, else the language. Every file of a run has a language, so
 /// its ending is not asked.
 // port: src/core/symbol-linker.ts#familyOf@f04ade7fdf2d
@@ -96,7 +108,7 @@ mod tests {
     #[test]
     fn a_language_states_how_its_files_make_a_package_and_a_type() {
         let go = r#""typesSpanFiles":true,"typePartsInDirectory":true,"importsNameDirectories":true,"directoryScope":true,"importsNamePackages":true"#;
-        let java = r#""importsDeclaredPackages":true,"importsShareScope":true,"declarationExtensions":[".h"],"ownerPathNamespaces":true,"family":"jvm""#;
+        let java = r#""importsDeclaredPackages":true,"importsShareScope":true,"declarationExtensions":[".h"],"ownerPathNamespaces":true,"family":"jvm","companionPairs":true,"textualInclude":true"#;
         let facts = format!(r#"{{"go":{{"has":{{}},{go}}},"java":{{"has":{{}},{java}}}}}"#);
         with_facts(FILES, [&facts, "{}"], |run| {
             let answers = |ask: fn(&Run, Language) -> bool| [Language::Go, Language::Java, Language::Rust].map(|language| ask(run, language));
@@ -107,6 +119,8 @@ mod tests {
             assert_eq!(answers(namespaced_owner_path), [false, true, false]);
             assert_eq!(answers(imports_share_scope), [false, true, false]);
             assert_eq!(answers(declared_in_headers), [false, true, false]);
+            assert_eq!(answers(companion_pairs), [false, true, false]);
+            assert_eq!(answers(textual_include), [false, true, false]);
             assert_eq!([Language::Go, Language::Java].map(|language| run.texts.get(family_of(run, language))), ["go", "jvm"]);
         });
     }

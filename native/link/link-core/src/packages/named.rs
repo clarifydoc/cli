@@ -17,7 +17,7 @@ const MOST_PATHS: usize = 8;
 
 /// A path from the root of the packages, as Scala writes it (`_root_.league.Club`).
 // port: src/core/symbol-linker.ts#fromImportRoot@efa6e04f5488
-fn from_import_root(path: &str) -> &str {
+pub(crate) fn from_import_root(path: &str) -> &str {
     path.strip_prefix("_root_.").unwrap_or(path)
 }
 
@@ -30,14 +30,20 @@ pub(crate) fn packages_around(package: &str) -> impl DoubleEndedIterator<Item = 
 /// What an import may stand behind where it is read against the package of its file: nothing, and each package around it with
 /// its dot (in `package league.home` an `import cup._` may mean `league.cup`).
 // port: src/core/symbol-linker.ts#enclosingPrefixes@05879fbbaf09
-pub(super) fn enclosing_prefixes(package: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn enclosing_prefixes(package: &str) -> impl Iterator<Item = String> + '_ {
     std::iter::once(String::new()).chain(packages_around(package).map(|package| format!("{package}.")))
 }
 
 impl<'m> Cx<'_, 'm> {
     /// The package that the file states for all of itself, empty for none.
-    pub(super) fn package_of(self, file: FileId) -> &'m str {
+    pub(crate) fn package_of(self, file: FileId) -> &'m str {
         self.run.analysis(file).package_name(self.run.model()).map_or("", |name| self.run.text(name))
+    }
+
+    /// The package of the file or, where it states none, the namespace that it declares; empty for neither.
+    pub(crate) fn package_or_namespace_of(self, file: FileId) -> &'m str {
+        let analysis = self.run.analysis(file);
+        analysis.package_name(self.run.model()).or(analysis.declared_namespace).map_or("", |name| self.run.text(name))
     }
 
     /// The path that an import names the class of the file by: its package, the classes around it and its name. `None` for a

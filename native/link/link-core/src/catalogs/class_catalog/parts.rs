@@ -6,23 +6,24 @@ use crate::{Cx, Res};
 use link_api::{NumberMap, Text};
 use model::{ClassInfo, FileId, Id, ImportInfo};
 
-/// The declaration of a type (`PartDeclaration`). Whether an import that binds the name led to it (`stated`) is asked by
-/// nobody yet.
+/// The declaration of a type (`PartDeclaration`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Declaration {
     pub file: FileId,
     pub class: Id<ClassInfo>,
+    /// Whether every step to it is an import that binds the name or a paired prototype, no guess.
+    pub stated: bool,
 }
 
 /// What each file and name of one question led to. None while the answer is looked for, so a circle ends, and where there is none.
-type Reached = NumberMap<(FileId, Text), Option<Declaration>>;
+pub(crate) type Reached = NumberMap<(FileId, Text), Option<Declaration>>;
 
 impl Cx<'_, '_> {
     /// The declaration of the type that the file writes. A part is none.
     // port: src/core/symbol-linker.ts#declarationIn@4344ef7dd198
     pub(crate) fn declaration_in(self, file: FileId, name: Text) -> Res<Option<Declaration>> {
         let class = self.class_parts_named(file).of(name).find(|class| !is_type_part(self.run, class.of(self.run.model())));
-        Ok(class.map(|class| Declaration { file, class }))
+        Ok(class.map(|class| Declaration { file, class, stated: false }))
     }
 
     /// The declaration that the file of a part names, whoever calls: its own, the one in the header that its definitions pair
@@ -31,10 +32,10 @@ impl Cx<'_, '_> {
     pub(crate) fn declaration_part_names(self, part: Id<ClassInfo>, file: FileId) -> Res<Option<Declaration>> {
         let name = self.run.class_name(part.of(self.run.model()));
         if let Some(near) = self.declaration_in(file, name)? {
-            return Ok(Some(near));
+            return Ok(Some(Declaration { stated: true, ..near }));
         }
         if let Some(header) = self.paired_declaration(part, name)? {
-            return Ok(Some(header));
+            return Ok(Some(Declaration { stated: true, ..header }));
         }
         match imports_share_scope(self.run, self.run.language_of(file)) {
             true => self.included_declaration(part, file),
@@ -79,7 +80,7 @@ impl Cx<'_, '_> {
     /// hand the type on or hold a part of it. The imports that bind the name decide alone, else those of everything. Several
     /// declarations decide nothing, and where none is read there is none, never a namesake.
     // port: src/core/symbol-linker.ts#importedDeclaration@ce22bee3b0e5
-    fn imported_declaration(self, file: FileId, name: Text, reached: &mut Reached) -> Res<Option<Declaration>> {
+    pub(crate) fn imported_declaration(self, file: FileId, name: Text, reached: &mut Reached) -> Res<Option<Declaration>> {
         let run = self.run;
         let model = run.model();
         let language = run.language_of(file);
@@ -103,16 +104,23 @@ impl Cx<'_, '_> {
         let imports = run.imports_of(file);
         let binds = imports.iter().any(|import| run.specifiers(import).has(name));
         let mut read = Vec::new();
+        let mut is_stated = binds;
         for import in imports.iter().filter(|import| if binds { run.specifiers(import).has(name) } else { wildcard(import) }) {
             let exported = if binds { self.own_value(import.aliases(model), name).unwrap_or(name) } else { name };
             let target = self.resolve_import(file, import.source.into(), Some(exported))?;
-            let Some(target) = target.filter(|target| *target != file && self.paths.get(run.path(*target)) == Some(*target)) else { continue };
-            read.extend(match self.declaration_in(target, exported)? {
-                Some(there) => Some(there),
+            let Some(target) = target.filter(|target| *target != file && self.paths.get(run.path(*target)) == Some(*target)) else {
+                is_stated = false;
+                continue;
+            };
+            let found = match self.declaration_in(target, exported)? {
+                Some(there) => Some(Declaration { stated: true, ..there }),
                 None => self.imported_declaration(target, exported, reached)?,
-            });
+            };
+            is_stated &= found.is_some_and(|found| found.stated);
+            read.extend(found);
         }
         let one = read.first().copied().filter(|first| read.iter().all(|found| found.class == first.class));
+        let one = one.map(|one| Declaration { stated: is_stated, ..one });
         reached.insert((file, name), one);
         Ok(one)
     }

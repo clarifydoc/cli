@@ -16,7 +16,7 @@ use std::cell::OnceCell;
 const ROUNDS: usize = 3;
 
 /// The words for the object itself, whatever the language (`SELF_HEADS`).
-const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me"];
+pub(crate) const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me"];
 
 /// A property without a type whose body gives back what a chain leads to.
 struct Computed<'m> {
@@ -93,7 +93,7 @@ fn hand_down(made: &mut Members, base: TypeRef, class: TypeRef) {
     let own = members_of(&mut made.types, class.file, class.name);
     for (name, point) in rows {
         if !made.types.at(own).contains(name) {
-            let point = Point { consumer: class.name, ..made.points.of(point).clone() };
+            let point = Point { consumer: class.name, ..*made.points.of(point) };
             let point = made.points.add(point);
             made.types.at_mut(own).set(name, point);
         }

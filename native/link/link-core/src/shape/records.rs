@@ -1,17 +1,14 @@
 //! The call of a member that a record of call results holds: `garages[].park()`.
 
+use super::maps::{of_this_call, same_target, OBJECT_MAP};
 use super::{record_call_parts, NameShape, RECORD_CALL, SETUP};
-use crate::{name_set::NameSet, Cx, Res, Site};
+use crate::body::Step;
+use crate::{name_set::NameSet, Cx, Link, Res, Site};
 use js_regex::js_regex;
 use link_api::Text;
-use model::{says, FunctionInfo, FunctionInfoLocalTypes, Id};
-
-/// `null` or `undefined` of `recordCall`: for the first there is no link, for the second the search goes on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Recorded {
-    NoRecord,
-    NoLink,
-}
+use model::{says, CallInfoKind, Confidence, FunctionInfo, FunctionInfoLocalTypes, Id, ImportInfo, SymbolLinkRelation, SymbolLinkStrategy};
+use std::cmp::Reverse;
+use std::ops::ControlFlow;
 
 /// Those that hold what a call or a name gave and state no type.
 fn from_a_name(local: &FunctionInfoLocalTypes) -> bool {
@@ -31,88 +28,116 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
-    /// The locals of that name of the innermost scope that has any: the caller, then the code of the file itself.
-    /// The functions around the caller are not asked.
-    fn record_locals(self, site: Site<'m>, caller: Option<Id<FunctionInfo>>, name: Text) -> Res<Vec<&'m FunctionInfoLocalTypes>> {
+    /// The locals of that name of the innermost scope that has any: the caller, the functions around it from the inside out,
+    /// then the code of the file itself. A parameter of that name of one around it ends the search with nothing.
+    fn record_locals(self, site: Site<'m>, caller: Option<Id<FunctionInfo>>, name: Text) -> Vec<&'m FunctionInfoLocalTypes> {
         let model = self.run.model();
-        let named = |local: &&FunctionInfoLocalTypes| local.name == name;
         // A caller that shows only the locals its line sees is a copy, which the scopes then hold beside the function itself.
         let mut is_whole = true;
         if let Some(caller) = caller {
-            let own: Vec<_> = self.caller_locals(site, caller).filter(named).collect();
+            let own: Vec<_> = self.caller_locals(site, caller).filter(|local| local.name == name).collect();
             if !own.is_empty() {
-                return Ok(own);
+                return own;
             }
-            is_whole = site.line_in(site.symbol).is_none() || !self.has_block_locals(caller);
+            is_whole = self.line_within(site, site.symbol).is_none() || !self.has_block_locals(caller);
         }
-        let mut setup = None;
-        for function in self.run.analysis(site.file).functions.ids() {
+        let beside_caller = |function: &&Id<FunctionInfo>| Some(**function) != caller || !is_whole;
+        let is_setup = |function: &&Id<FunctionInfo>| self.run.text(function.of(model).name) == SETUP;
+        let functions: Vec<_> = self.run.analysis(site.file).functions.ids().collect();
+        let around = |function: &&Id<FunctionInfo>| {
             let of = function.of(model);
-            if self.run.text(of.name) == SETUP {
-                setup = setup.or(Some(function));
-            } else if let Some(caller) = caller.filter(|caller| *caller != function || !is_whole) {
-                never!(of.line <= caller.of(model).line && of.end_line >= caller.of(model).end_line, 12531);
+            caller.is_some_and(|caller| of.line <= caller.of(model).line && of.end_line >= caller.of(model).end_line)
+        };
+        let mut scopes: Vec<_> = functions.iter().filter(|function| !is_setup(function) && around(function)).filter(beside_caller).collect();
+        scopes.sort_by_key(|function| Reverse(function.of(model).line));
+        scopes.extend(functions.iter().find(is_setup).filter(beside_caller));
+        for scope in scopes {
+            let scope = scope.of(model);
+            let own: Vec<_> = scope.local_types.into_iter().flat_map(|locals| locals.of(model)).filter(|local| local.name == name).collect();
+            if !own.is_empty() {
+                return own;
+            }
+            if scope.params.of(model).iter().any(|param| param.name == name) {
+                return Vec::new();
             }
         }
-        let Some(setup) = setup.filter(|setup| Some(*setup) != caller || !is_whole) else { return Ok(Vec::new()) };
-        // A parameter of that name ends the search with nothing as well: there is no scope after this one.
-        let locals = setup.of(model).local_types.into_iter().flat_map(|locals| locals.of(model));
-        Ok(locals.filter(named).collect())
+        Vec::new()
     }
 
-    /// `RECORD_ENTRY_CALLS` is not kept: it holds the calls that this makes up, and it makes none.
+    /// `garages[kind].open()`: any entry of the record that the code holds can be meant, so each is asked for as the call on a
+    /// local that the entry's own call filled. The first link is the answer, the others are links beside it. `Continue` where
+    /// the call is not one on a record; `Break(None)` where no entry leads anywhere but by a guess.
     // port: src/core/symbol-linker.ts#recordCall@0ae9e8f77b39
-    pub(crate) fn record_call(self, site: Site<'m>, shape: NameShape) -> Res<Recorded> {
-        let (model, call) = (self.run.model(), site.call);
+    pub(crate) fn record_call(self, site: Site<'m>, shape: NameShape) -> Res<Step<()>> {
+        let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
+        if site.of_record {
+            return Ok(ControlFlow::Continue(()));
+        }
         let head = if shape.parts > 1 { shape.head } else { Some(Text::EMPTY) };
         let in_name = shape.is & RECORD_CALL != 0;
         if !in_name && !head.is_some_and(|head| self.record_held_names(site).contains(head)) {
-            return Ok(Recorded::NoRecord);
+            return Ok(ControlFlow::Continue(()));
         }
         let caller = self.find_enclosing_callable(site, site.symbol)?;
-        let is_param = |name: &str| caller.is_some_and(|caller| caller.of(model).params.of(model).iter().any(|param| self.run.text(param.name) == name));
-        let mut name = self.run.texts.get(site.name).to_owned();
-        let mut indexed = call.index_origin(model).is_some();
-        if !in_name {
-            never!(shape.parts == 1, 12540);
-            let Some(head) = head else { outside!(12545) };
-            let written = self.run.texts.get(head);
-            never!(is_param(written), 12543);
-            let held = self.record_locals(site, caller, head)?;
-            let [local] = held[..] else { outside!(12545) };
-            let from = local.from.map_or("", |from| self.run.text(from));
-            never!(!from_a_name(local) || record_call_parts(from).is_none(), 12545);
+        let is_param = |name: &str| caller.is_some_and(|caller| caller.of(model).params.of(model).iter().any(|param| run.text(param.name) == name));
+        let mut name = texts.get(site.name).to_owned();
+        let mut indexed = site.call.index_origin(model).is_some();
+        if let (false, Some(head)) = (in_name, head) {
+            let written = texts.get(head);
+            if shape.parts == 1 || is_param(written) {
+                return Ok(ControlFlow::Continue(()));
+            }
+            let held = self.record_locals(site, caller, head);
+            let [local] = held[..] else { return Ok(ControlFlow::Continue(())) };
+            let from = local.from.map_or("", |from| run.text(from));
+            if !from_a_name(local) || record_call_parts(from).is_none() {
+                return Ok(ControlFlow::Continue(()));
+            }
             name = [from, &name[written.len()..]].concat();
             indexed |= local.index_origin(model).is_some();
         }
         // A line end in what the call says of the member is the only way that it is no record any more.
         let Some((holder, rest)) = record_call_parts(&name) else { outside!(12549) };
-        if rest.is_none() || is_param(holder) {
-            return Ok(Recorded::NoRecord);
-        }
-        // No local has a name that the run has no text of; the scopes are gone through all the same.
-        let element = self.run.texts.keep(&[holder, "[]"].concat());
-        let entries: Vec<_> = self.record_locals(site, caller, element)?.into_iter().filter(|local| from_a_name(local)).collect();
+        let Some(rest) = rest.filter(|_| !is_param(holder)) else { return Ok(ControlFlow::Continue(())) };
+        let element = texts.keep(&[holder, "[]"].concat());
+        let entries: Vec<_> = self.record_locals(site, caller, element).into_iter().filter(|local| from_a_name(local)).collect();
         if entries.is_empty() {
-            return Ok(Recorded::NoRecord);
+            return Ok(ControlFlow::Continue(()));
         }
-        never!(indexed, 12555);
+        // The plugin says which entries the users of the component pick.
+        never!(indexed && entries.iter().all(|entry| says(entry.key(model))), 12555);
+        let asked_name = texts.keep(&[holder, "[].", rest].concat());
+        let mut found: Vec<Link> = Vec::new();
         for entry in entries {
-            let from = entry.from.map_or("", |from| self.run.text(from));
-            // `/^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(/`
+            let from = entry.from.map_or("", |from| run.text(from));
+            // The callee of a chain of calls: `useClubStore()`, `league.useClubs(slug)`.
             let factory = js_regex!(r"^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(").exec(from, 0);
-            let Some(factory) = factory.as_ref().and_then(|found| found.get(1)) else { outside!(12570) };
-            let Some(head) = self.run.texts.find(factory.split('.').next().unwrap_or(factory)) else { continue };
-            let mut brings = false;
-            for import in self.imports_at_line(site.file, Some(call.line))? {
-                let named = || self.run.specifiers(import).has(head);
-                if !import.is_type && import.executes(model).is_none() && (named() || self.own_value(import.aliases(model), head).is_some()) {
-                    brings = true;
-                    break;
-                }
+            let Some(factory) = factory.as_ref().and_then(|found| found.get(1)) else { continue };
+            let written_head = factory.split('.').next().unwrap_or(factory);
+            // No import binds what the run has no text of.
+            let Some(head) = texts.find(written_head) else { continue };
+            let binds = |import: &&ImportInfo| {
+                let named = || run.specifiers(import).has(head) || self.own_value(import.aliases(model), head).is_some();
+                !import.is_type && import.executes(model).is_none() && named()
+            };
+            let Some(import) = self.imports_at_line(site.file, Some(site.line)).iter().find(binds) else { continue };
+            let entry_call = Site {
+                kind: CallInfoKind::CrossFile,
+                target: Some(import.source.into()),
+                confidence: Some(Confidence::Inferred),
+                given_via: (factory == written_head).then_some(head),
+                of_record: true,
+                ..Site::unwritten(site.file, site.symbol, asked_name, site.line)
+            };
+            let Some(link) = self.resolve_call_to_definition(entry_call)?.filter(|link| !link.is_guess()) else { continue };
+            if found.iter().any(|other| same_target(other, &link)) {
+                continue;
             }
-            never!(brings, 12572);
+            // A factory that stands in for a member it does not name stays one, as on a local.
+            let of_factory = link.strategy == SymbolLinkStrategy::FactoryVia;
+            let (strategy, relation) = if of_factory { (link.strategy, link.relation) } else { (OBJECT_MAP, SymbolLinkRelation::Dispatch) };
+            found.push(Link { strategy, relation, confidence: Some(Confidence::Inferred), ..of_this_call(link, site) });
         }
-        Ok(Recorded::NoLink)
+        Ok(ControlFlow::Break(self.first_of_several(found)))
     }
 }

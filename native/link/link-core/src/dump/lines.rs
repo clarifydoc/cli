@@ -95,7 +95,7 @@ pub(super) fn files_by_text(run: &Run, table: &NumberTable<Text, Vec<FileId>>) -
 
 /// An object while its fields are collected, in any order: they are written in the order of the alphabet. A field without
 /// a value is left out. One that is given twice holds the later value.
-pub(super) struct Record<'r, 'm> {
+pub struct Record<'r, 'm> {
     run: &'r Run<'m>,
     fields: Vec<(String, String)>,
 }
@@ -105,10 +105,14 @@ impl<'r, 'm> Record<'r, 'm> {
         Record { run, fields: Vec::new() }
     }
 
+    /// The fields of an object that is written already.
+    pub(super) fn told(run: &'r Run<'m>, object: &str) -> Self {
+        Record { run, fields: fields(object) }
+    }
+
     /// The fields that a record of the input has.
     pub(super) fn of(run: &'r Run<'m>, record: &impl Value<Model>) -> Self {
-        let text = json(|line| record.write(line, run.model()));
-        Record { run, fields: fields(&text) }
+        Record::told(run, &json(|line| record.write(line, run.model())))
     }
 
     pub(super) fn with(mut self, key: &str, value: impl FnOnce(&mut Writer)) -> Self {

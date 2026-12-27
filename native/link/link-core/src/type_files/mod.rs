@@ -16,6 +16,9 @@ mod paths;
 mod tests;
 mod visible_names;
 
+pub(crate) use imported::{names_module, without_ending};
+
+use crate::calls::InFlight;
 use crate::context::{ClassIndex, Told};
 use crate::groups::Groups;
 use crate::name_set::NameSet;
@@ -23,7 +26,7 @@ use crate::tables::TypeRef;
 use crate::{Cx, Res};
 use link_api::{Cached, PerFile, Run, Text};
 use model::{ClassInfo, FileId, Id, Language};
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 /// Classes of a file, in its order.
@@ -46,7 +49,7 @@ pub struct Cache {
     nested_members: Cached<(TypeRef, Text, bool), Option<TypeRef>>,
     /// `memos.classByPath`
     by_path: Cached<PathKey, Told<TypeRef>>,
-    by_path_open: Open<PathKey>,
+    by_path_open: InFlight<PathKey>,
     /// `memos.fileLevelTypes`
     file_level_types: PerFile<NameSet>,
     /// `memos.hiddenNamesakes`
@@ -57,12 +60,12 @@ pub struct Cache {
     importers_by_name: OnceCell<Groups<(FileId, u32)>>,
     /// `memos.inheritedNames`
     inherited: Cached<Id<ClassInfo>, Rc<[Text]>>,
-    inherited_open: Open<Id<ClassInfo>>,
+    inherited_open: InFlight<Id<ClassInfo>>,
     /// `memos.typeFile`
     type_file: Cached<(Text, FileId, Text, Text), Option<FileId>>,
     /// `memos.ownerPathType`: the path stands behind what qualifies it.
     owner_paths: Cached<OwnerKey, Option<TypeRef>>,
-    owner_paths_open: Open<OwnerKey>,
+    owner_paths_open: InFlight<OwnerKey>,
     /// `memos.bareNameVisible`
     bare_name_visible: Cached<(FileId, FileId, Text, Text), bool>,
     /// `ctx.autoImportProjects`
@@ -90,16 +93,16 @@ impl Cache {
             type_parts: Cached::default(),
             nested_members: Cached::default(),
             by_path: Cached::default(),
-            by_path_open: Open::default(),
+            by_path_open: InFlight::default(),
             file_level_types: PerFile::new(run.files().len()),
             hidden_namesakes: Cached::default(),
             all_namesakes: Cached::default(),
             importers_by_name: OnceCell::new(),
             inherited: Cached::default(),
-            inherited_open: Open::default(),
+            inherited_open: InFlight::default(),
             type_file: Cached::default(),
             owner_paths: Cached::default(),
-            owner_paths_open: Open::default(),
+            owner_paths_open: InFlight::default(),
             bare_name_visible: Cached::default(),
             auto_import_projects: OnceCell::new(),
             namespaced_by_leaf: OnceCell::new(),
@@ -110,28 +113,6 @@ impl Cache {
             path_reaches: Cached::default(),
             passed_on: Cached::default(),
         }
-    }
-}
-
-/// The questions that are being answered. The guard against a circle is never an answer that is kept.
-struct Open<K>(RefCell<Vec<K>>);
-
-impl<K> Default for Open<K> {
-    fn default() -> Self {
-        Open(RefCell::default())
-    }
-}
-
-impl<K: PartialEq> Open<K> {
-    /// The answer, or `None` where the same question is asked inside its own answer.
-    fn ask<T>(&self, key: K, answer: impl FnOnce() -> T) -> Option<T> {
-        if self.0.borrow().contains(&key) {
-            return None;
-        }
-        self.0.borrow_mut().push(key);
-        let answer = answer();
-        self.0.borrow_mut().pop();
-        Some(answer)
     }
 }
 

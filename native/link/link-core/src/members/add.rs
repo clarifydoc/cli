@@ -154,12 +154,13 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         let path = if text.contains("::") {
             making.cx.lexical_path(text, declared_in, self.file.project_id.into(), making.classes().at)?
         } else {
-            let found = read.within.map(|within| making.named_in_scope(name, read.importer, within.line)).transpose()?;
+            let found = read.within.map(|within| making.cx.constant_ref_in(making.classes(), name, read.importer, within.line)).transpose()?;
             Told::or_unsaid(found.flatten())
         };
         let mut packaged = Vec::new();
         if let (Told::Unsaid, Told::Unsaid, Some(written)) = (path, read.owned, read.written) {
-            packaged = making.cx.package_qualified_type(read.importer.file_path, written, name, making.classes().at)?.unwrap_or_default();
+            let declares = |file| making.classes().at.has(file, name);
+            packaged = making.cx.package_qualified_type(read.importer.file_path, written, name, declares)?.unwrap_or_default();
         }
         point.type_name = match (path, read.owned) {
             (Told::Is(found), _) | (_, Told::Is(found)) => found.name,
@@ -223,7 +224,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         // One that is written through its package or namespace (`league.Scout`) is the class declared there. A namespace of a
         // library takes no namesake, but a file that the import of the package gave stays.
         if let Some(written) = read.written {
-            match making.cx.package_qualified_file(written, name, &|name| making.files_named(name, file), importer.file_path)? {
+            match making.cx.package_qualified_file(written, name, &|name| Ok(making.files_named(name, file)), importer.file_path)? {
                 Told::Is(named) => point.type_file = Some(named),
                 Told::Nothing if !packaged => point.type_file = None,
                 _ => {}
@@ -262,8 +263,15 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
             let by_path = nested_are_members(run, importer.language);
             let written = written_path(run, read.written, run.texts.get(read.local.unwrap_or(name)));
             let line = read.within.filter(|_| !by_path).map(|within| within.line);
-            let asked =
-                TwinAsked { imports: run.imports_of(importer.file_path), line, written: &written, name, side: TwinSide::Class, inherited: None, header: None };
+            let asked = TwinAsked {
+                imports: run.imports_of(importer.file_path).into(),
+                line,
+                written: &written,
+                name,
+                side: TwinSide::Class,
+                inherited: None,
+                header: None,
+            };
             if let Some(twin) = cx.twins(importer.file_path).named_twin(run, asked, cx.twins(at))? {
                 point.type_name = key(at, twin);
             }

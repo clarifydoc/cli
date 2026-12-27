@@ -6,7 +6,11 @@
 
 #[macro_use]
 mod context;
+#[cfg_attr(not(test), expect(dead_code, reason = "the rules that ask it are not ported"))]
+mod basics;
 mod body;
+#[cfg_attr(not(test), expect(dead_code, reason = "the rules that ask it are not ported"))]
+mod calls;
 mod catalogs;
 mod classes;
 mod contracts;
@@ -22,6 +26,8 @@ mod members;
 mod name_set;
 mod packages;
 mod patches;
+#[expect(dead_code, reason = "the rules are not ported")]
+mod rules;
 mod scopes;
 mod shape;
 mod tables;
@@ -30,11 +36,15 @@ mod tests;
 mod type_files;
 mod visible;
 
+pub use calls::{link_files, Looped};
+pub use calls::{AttributeWrite, CallAt, CallRef, Calls, ChainSite, Dropped, Made, Place, Site, TwinKey, TypeArguments, Usage, Usages};
+pub use calls::{Entry, Fit, Initializer, Literals, Segment};
 pub use catalogs::LineTwins;
 pub(crate) use classes::MemberSide;
-pub use context::{Caches, ClassIndex, Cx, ProjectWide, Res, Site, Stop, Told};
+pub use context::{Caches, ClassIndex, Cx, ProjectWide, Res, Stop, Told};
 pub use contracts::ArityTwins;
-pub use dump::{answer, table_lines};
+pub use dump::{answer, question, site, table_lines};
+pub use dump::{Answer, Arg, Params, Question};
 pub use link::{Link, LinkForm};
 pub use packages::{ImportDirectory, OutsidePackages, PackageKeys};
 pub use patches::with_patches;
