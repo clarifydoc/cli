@@ -1,4 +1,5 @@
-use crate::{classes, imports, scopes, shape, Tables};
+use crate::tables::{ClassAt, ClassFiles, Tables};
+use crate::{catalog, catalogs, classes, contracts, flow, imports, lookup, members, packages, scopes, shape, type_files, visible};
 use link_api::{NotAnswered, Run, Text};
 use link_shared::FilePathMap;
 use model::{CallInfo, FileId, Num};
@@ -49,6 +50,39 @@ macro_rules! never {
     };
 }
 
+/// `T | null | undefined`, where who asks tells the two apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told<T> {
+    Is(T),
+    /// `null`: it is known that there is none.
+    Nothing,
+    /// `undefined`: the rule has no word on it, another one decides.
+    Unsaid,
+}
+
+/// The classes that a rule looks a name up in. `buildMemberTypes` runs before the tables of them are made and brings an
+/// index of its own: fewer files for a name, and the last class of a name in a file.
+#[derive(Clone, Copy)]
+pub struct ClassIndex<'r> {
+    pub files: &'r ClassFiles,
+    pub at: &'r ClassAt,
+}
+
+impl<'r> ClassIndex<'r> {
+    /// The tables of the run.
+    pub fn of(cx: Cx<'r, '_>) -> Self {
+        ClassIndex { files: &cx.tables.class_files, at: &cx.tables.class_at }
+    }
+}
+
+/// Whether a rule reads the imports that a build file gives every file of its sub-project. One place of `linkFiles` asks
+/// without them (`symbol-linker.ts:23979`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectWide {
+    Read,
+    Ignored,
+}
+
 /// What every function of the linker is given (`ctx`). None of it changes but for the caches, and each of those holds a
 /// function of the facts and the tables: it may be empty at any time.
 #[derive(Clone, Copy)]
@@ -61,16 +95,51 @@ pub struct Cx<'r, 'm> {
 
 /// What the questions of a run have found out so far, by the part that asks. No borrow of a cell may be held over a call
 /// of another ported function.
+///
+/// One value serves the making of the tables and the main loop after it. That is sound because an answer never rests on a
+/// table that changes behind it:
+///
+/// - Every table is made once, by one step of [`Building`](crate::Building), and a step runs only where the tables that it
+///   reads are made. So nothing asks a table that is still empty for want of its builder.
+/// - Three things change after that: the class catalog, which is empty while it is made and `addsToDeclared` asks; the
+///   points, which `typeMembersInScope` and `typeOwnNestedMembers` change; and the sites of invoked values with the ids of
+///   line twins, which are made last. Nothing that the builders ask reads them but those two steps, from the list that they
+///   are given. An answer that rests on one of the three is kept only by a question that the main loop alone asks.
+///
+/// Each part has its own field, and what it holds is that part's affair.
 pub struct Caches {
     pub(crate) shape: shape::Cache,
     pub(crate) scopes: scopes::Cache,
     pub(crate) classes: classes::Cache,
     pub(crate) imports: imports::Cache,
+    pub packages: packages::Cache,
+    pub catalogs: catalogs::Cache,
+    pub contracts: contracts::Cache,
+    pub lookup: lookup::Cache,
+    pub members: members::Cache,
+    pub type_files: type_files::Cache,
+    pub visible: visible::Cache,
+    pub catalog: catalog::Cache,
+    pub flow: flow::Cache,
 }
 
 impl Caches {
     pub fn new(run: &Run) -> Self {
-        Caches { shape: shape::Cache::new(run), scopes: scopes::Cache::new(run), classes: classes::Cache::new(run), imports: imports::Cache::new(run) }
+        Caches {
+            shape: shape::Cache::new(run),
+            scopes: scopes::Cache::new(run),
+            classes: classes::Cache::new(run),
+            imports: imports::Cache::new(run),
+            packages: packages::Cache::new(run),
+            catalogs: catalogs::Cache::new(run),
+            contracts: contracts::Cache::new(run),
+            lookup: lookup::Cache::new(run),
+            members: members::Cache::new(run),
+            type_files: type_files::Cache::new(run),
+            visible: visible::Cache::new(run),
+            catalog: catalog::Cache::new(run),
+            flow: flow::Cache::new(run),
+        }
     }
 }
 

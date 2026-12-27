@@ -9,7 +9,7 @@ use super::Twins;
 use crate::shape::is_plain_name;
 use crate::TwinKeyed;
 use js_regex::js_regex;
-use link_api::{NotAnswered, NumberMap, NumberTable, Run, Text, Texts};
+use link_api::{NotAnswered, NumberMap, NumberTable, Patch, Run, Text, Texts};
 use lookup::LookupSet;
 use model::{
     said, says, CallFactsHas, ClassInfo, ClassInfoKind, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoGeneric, FunctionInfoTestCaseKind,
@@ -131,6 +131,8 @@ impl Overload {
 pub struct CutAnswers {
     pub element_of: NumberMap<(u32, Text), Option<Text>>,
     pub function_type: NumberMap<(u32, Text), bool>,
+    /// The patches, until what finds them is ported. `None`: nobody says, and nothing is made after them.
+    pub patches: Option<Vec<Patch>>,
 }
 
 impl SymbolIndex {

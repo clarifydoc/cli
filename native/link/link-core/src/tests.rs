@@ -1,10 +1,9 @@
 //! A run of few small files, for the tests, and the facts such a file holds. The JSON need not have every field: an absent
 //! list, text or option is an empty one.
 
-use crate::tables::{CutAnswers, Rest};
+use crate::tables::{Building, CutAnswers, Missed, Rest};
 use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables};
 use link_api::{Hooks, Plugin, Run, RunFacts, Text};
-use link_shared::FilePathMap;
 use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Language, List, Model};
 use std::borrow::Borrow;
 
@@ -44,6 +43,9 @@ impl Default for Given<'_> {
     }
 }
 
+/// The tables that a test finds made. Another one is what its builder made of the files, or empty where that stopped.
+const ASKED: [&str; 6] = ["buildSymbolIndex", "buildFilePathMap", "buildClassAt", "filesByClassName", "declaredLeafNames", "familyHoldsMaps"];
+
 /// Asks about the run with the tables it makes.
 pub(crate) fn with_run<T>(given: Given, test: impl FnOnce(Cx) -> T) -> T {
     with_tables(given, |_, _| (), test)
@@ -56,11 +58,13 @@ pub(crate) fn with_tables<T>(given: Given, add: impl FnOnce(&Run, &mut Tables), 
     let of_language = |facts: &str| format!(r#"{{"{}":{facts}}}"#, given.language);
     let facts = [of_language(&object(&[r#""has":{}"#, given.stated])), of_language("{}")];
     with_hooks(&format!("[{}]", files.join(",")), [&facts[0], &facts[1]], given.hooks, |run| {
-        let paths = FilePathMap::new(run).unwrap();
-        let mut tables = Tables::build(run, &CutAnswers::default()).unwrap();
-        add(run, &mut tables);
-        let caches = Caches::new(run);
-        let cx = Cx { run, paths: &paths, tables: &tables, caches: &caches };
+        let no_patches = CutAnswers { patches: Some(Vec::new()), ..CutAnswers::default() };
+        let mut building = Building::make(run, no_patches, &mut ());
+        let missed: Vec<Missed> = building.missed().into_iter().filter(|missed| ASKED.contains(&missed.step)).collect();
+        assert!(missed.is_empty(), "{missed:?}");
+        add(run, &mut building.tables);
+        building.caches = Caches::new(run);
+        let cx = building.cx();
         cx.no_family_holds_maps();
         test(cx)
     })
