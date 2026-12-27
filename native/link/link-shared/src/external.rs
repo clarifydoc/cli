@@ -47,7 +47,7 @@ pub fn has_own_import_rules(importing: FileId, run: &Run) -> bool {
 pub fn is_standard_import(importing: FileId, source: &str, has_file: &dyn Fn(&str) -> bool, run: &Run) -> Result<bool, NotAnswered> {
     let Some(language) = language_of_ending(run.path(importing), run) else { return Ok(false) };
     let rule = run.ask(language).standard_import()?;
-    Ok(rule.is_some_and(|rule| rule(importing, source, has_file)))
+    Ok(rule.is_some_and(|rule| rule(run.path(importing), source, has_file)))
 }
 
 /// Whether an import names a package or the standard library of the importing language: what it binds is no name of the

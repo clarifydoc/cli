@@ -1,4 +1,5 @@
 import { FILES } from "../../link-plugins/tests/answers.mjs";
+import { SHARED_TYPES, USES } from "../../link-plugins/tests/written-types.mjs";
 
 /** A workspace: crates by their package, by their folder and by the end of their name, and a crate in each folder of extra ones. */
 const garage = [
@@ -142,6 +143,54 @@ const doors = [
 ];
 const twice = [{ path: "club/src/lib.rs" }, { path: "club/src/bay.rs" }, { path: "club/src/bay/mod.rs" }];
 
+/** Who sees what a module keeps: modules declared by name, by a path and by a macro, texts taken in, a file in two crates and files in none. */
+const stadium = [
+  { path: "stadium/src/lib.rs", pathReferences: ["mod:gate", "mod:stand", "mod:outer/pitch", "mod:none", "mod:lib", "lib", "mode:gate"] },
+  { path: "stadium/src/gate.rs", pathReferences: ["mod:lock", "path:shared/ticket.rs", "path:../../club/src/kit.rs", "include:gate_text.rs", "path:gate.rs"] },
+  { path: "stadium/src/gate/lock.rs", pathReferences: ["include:../gate_text.rs", "include:lock.rs"] },
+  { path: "stadium/src/gate/key.rs" },
+  { path: "stadium/src/gate_text.rs", pathReferences: ["include:/src/made/seats.rs"] },
+  { path: "stadium/src/made/seats.rs", pathReferences: ["include:/nowhere.rs"] },
+  { path: "stadium/src/shared/ticket.rs", pathReferences: ["mod:stub"] },
+  { path: "stadium/src/shared/stub.rs" },
+  { path: "stadium/src/stand/mod.rs", pathReferences: ["mod:row", "path:./row/../../shared//ticket.rs"] },
+  { path: "stadium/src/stand/row.rs" },
+  { path: "stadium/src/stand/row/seat.rs" },
+  { path: "stadium/src/outer/pitch.rs", pathReferences: ["mod:grass"] },
+  { path: "stadium/src/outer/pitch/grass.rs" },
+  { path: "stadium/src/bin/open.rs", pathReferences: ["mod:helper"] },
+  { path: "stadium/src/bin/helper.rs" },
+  { path: "stadium/tests/visit.rs", pathReferences: ["mod:support", "path:../src/gate.rs"] },
+  { path: "stadium/tests/support/mod.rs" },
+  { path: "club/src/lib.rs", pathReferences: ["mod:kit"] },
+  { path: "club/src/main.rs", pathReferences: ["mod:kit"] },
+  { path: "club/src/kit.rs" },
+  { path: "club/src/kit.txt", language: "rust", pathReferences: ["mod:kit"] },
+  { path: "loose/van.rs", pathReferences: ["mod:door"] },
+  { path: "loose/door.rs" },
+  { path: "loose/deep/mirror.rs" },
+];
+/** At the root: a crate without a folder, and a file that is only an ending. */
+const root = [
+  { path: "lib.rs", pathReferences: ["mod:wing"] },
+  { path: ".rs" },
+  { path: "wing.rs", pathReferences: ["include:/texts/a.rs", "include:../texts/a.rs", "path:../up.rs"] },
+  { path: "wing/tip.rs" },
+  { path: "texts/a.rs" },
+  { path: "mod.rs" },
+];
+const SCOPES = [
+  ...["self", "", "super", "super::super", "self::super", "super::self", "super::super::super::super", "crate", "crate::gate", "crate::gate::lock", "crate::stand", "crate::stand::row"],
+  ...["crate::outer::pitch", "crate::outer", "crate::none", "crate::none::deep", "crate::gate::none", "gate", "stand::row", "super::gate", "super::none", "crate::crate", "crate::super", "::crate::kit", "crate::wing", "kit"],
+];
+/** Collections, references, and what holds a collection; maps and near misses. */
+const TYPES = [
+  ...["Vec<Club>", "&Vec<Club>", "&'a mut Vec<Club>", "&'a Vec<&'a Club>", "&mut &Vec<Club>", "&'aVec<Club>", "& mut Vec<Club>", "&mutVec<Club>", "&' Vec<Club>", "std::vec::Vec<Club>", "std:vec::Vec<Club>", "Vec <Club>", "Vec<league::Club>", "Vec<league::club>", "Vec<u8>", "Vec<>", "Vec< >", "Vec<Club, Pool>", "Vec<Vec<Club>>", "Vec<Option<Club>>"],
+  ...["VecDeque<Club>", "HashSet<Club>", "BTreeSet<Club>", "BinaryHeap<Club>", "LinkedList<Club>", "HashMap<Boot, Club>", "BTreeMap<Boot, &Club>", "IndexMap<Boot, Club, State>", "HashMap<Boot>", "Option<Club>", "Squad<Club>"],
+  ...["[Club]", "&[Club]", "[Club; 11]", "[&'static Club; N]", "[[Club; 2]; 3]", "[Club; { 1; 2 }]", "[Club", "[]", "[; 2]", "&mut [Club]", "[Club];"],
+  ...["Box<[Club]>", "Rc<[Club]>", "Arc<[Club]>", "Box<Vec<Club>>", "Arc<Mutex<Vec<Club>>>", "Arc<RwLock<HashMap<Boot, Club>>>", "Mutex<[Club; 2]>", "RefCell<Vec<Club>>", "Box<Club>", "Box<[Club], Pool>", "Rc<RefCell<Club>>", "Arc<&Vec<Club>>", "Arc<>"],
+];
+
 export const worlds = [
   {
     files: garage,
@@ -190,4 +239,8 @@ export const worlds = [
   { files: bay, ask: [["resolveImport", FILES, ["super", "super::super", "super::super::lift"], [null]]] },
   { files: doors, ask: [["resolveImport", FILES, ["hinge", "hinge::Hinge", "crate::doors::hinge"], [null]]] },
   { files: twice, ask: [["resolveImport", FILES, ["crate::bay", "bay"], [null]]] },
+  { files: stadium, ask: [["seesRestrictedMember", FILES, SCOPES, FILES]] },
+  { files: root, ask: [["seesRestrictedMember", FILES, SCOPES, FILES]] },
+  { files: [{ path: "src/main.rs" }], ask: [["importKey", ["cargo"], ["league_kit::pads::Pad", "League_Kit", "crate::club", "self::club", "super::club", "std::fmt", "core::fmt", "alloc::vec", "Crate::club", "serde", "::serde::de", "", "a_b_c::d_e", "KÜCHE::pan", "serde:de"]]] },
+  { files: [{ path: "src/kits.rs" }], ask: [["collectionElementOf", ["rust"], [...SHARED_TYPES, ...TYPES], USES]] },
 ];

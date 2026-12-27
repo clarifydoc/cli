@@ -15,11 +15,9 @@ mod dump;
 mod flow;
 mod groups;
 mod imports;
-#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
 mod languages;
 mod link;
 mod lookup;
-#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
 mod markers;
 mod members;
 mod name_set;

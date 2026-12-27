@@ -6,7 +6,7 @@
  *   node native/link/link-plugins/tests/answers.mjs     writes them after a change of a plugin, a function or a question
  *
  * A world:     { files: [{ path, language?, project?, package?, pathReferences?, imports?, functions?, classes? }], packages?, subProjects?, ask }
- *              an import is [source, ...names] or the fields of `ImportInfo`; a package is [ecosystem, name, root, external?]
+ *              an import is [source, ...names] or the fields of `ImportInfo`, a class its name or the fields of `ClassInfo`; a package is [ecosystem, name, root, external?]
  *              and stands for a sub-project of its own, `subProjects` for those as they are
  * A question:  [function, ...lists]: it is asked for every combination of one item per list, `FILES` being all files.
  *              The answers come in that order; a file is its number in the world.
@@ -44,7 +44,7 @@ export const MODULES = {
   importDirectories: "src/core/import-directories.ts",
 };
 
-/** Per language, in the order of the registry, the hooks of its plugin and what the plugin table says of them. */
+/** Per language, in the order of the registry, the hooks of its plugin, what the plugin table says of them, and the registries whose packages its imports are keyed for. */
 function plugins({ registry, lists, facts }) {
   const named = hooksIn(lists);
   const resolvers = [];
@@ -55,9 +55,11 @@ function plugins({ registry, lists, facts }) {
     const hooks = named.filter((path) => path.split(".").reduce((held, name) => held?.[name], plugin) !== undefined).map(inRust);
     const { has, valueOut, structuralMatch } = manifests[language];
     const { hasLoaded, calls } = loaded[language];
+    const registries = (plugin.packageManagers ?? []).filter((manager) => manager.importKey).map((manager) => manager.ecosystem);
     return {
       language,
       hooks,
+      registries,
       manifest: { has, valueOut, structuralMatch },
       loaded: { hasLoaded, calls: calls && { has: calls.has, resultApplication: calls.resultApplication } },
       resolvers: (plugin.dispatchResolvers ?? []).map(numberOf),
@@ -78,7 +80,7 @@ function analysisOf(file, sharedFacts) {
     ...(file.pathReferences ? { pathReferences: file.pathReferences } : {}),
     imports: (file.imports ?? []).map((held) => (Array.isArray(held) ? { source: held[0], specifiers: held.slice(1) } : { specifiers: [], ...held })),
     functions: (file.functions ?? []).map(named),
-    classes: (file.classes ?? []).map(named),
+    classes: (file.classes ?? []).map((held) => (typeof held === "string" ? named(held) : held)),
   };
 }
 
@@ -106,22 +108,45 @@ function asked(ts, { analyses, subProjects, ask }) {
     ownModuleRules: (from) => ts.facts.sharedFacts.ownImportRuleExtensions.has(from.slice(from.lastIndexOf(".")).toLowerCase()),
 
     resolveImport: (from, source, name) => file(hook(from, "resolveImport")(from, source, name ?? undefined, context)),
+    resolveImportByFiles: (from, source, name) => {
+      const answer = hook(from, "resolveImportByFiles")(from, source, name ?? undefined, (path) => known.has(path));
+      return answer === undefined ? "unknown" : answer === null ? "outside" : number.get(answer);
+    },
     importedItemName: (from, source, name, target) => hook(from, "importedItemName")(from, source, name, target, context),
     importConfinement: (from, source) => hook(from, "importConfinement")(from, source, context),
     childModules: (from) => {
       const held = analyses[number.get(from)];
       return [...hook(from, "childModules")(from, held.imports, known)].map(([name, module]) => [name, file(module)]);
     },
+    seesRestrictedMember: (declaring, scope, from) => hook(declaring, "seesRestrictedMember")(declaring, scope, from, context),
     importedFile: (from, source) => {
       const packages = importDirectories.packagesOfLanguage(languageOf.get(from), packageRoots);
       const answer = hook(from, "importedFile")(from, source, packages);
       return answer === undefined ? "unknown" : answer === null ? "outside" : (number.get(answer) ?? "not analyzed");
     },
     standardImport: (from, source) => hook(from, "standardImport")(from, source, (path) => known.has(path)),
+    packageDirectory: (from, source) => {
+      const packages = importDirectories.packagesOfLanguage(languageOf.get(from), packageRoots);
+      const directories = new Set(paths.map(reachability.dirOf));
+      const answer = hook(from, "packageDirectory")(from, source, packages, (dir) => directories.has(dir));
+      return answer === undefined ? "unknown" : answer;
+    },
+    importBindingNames: (language, specifiers, clauses) => registry.manifestFor(language).importBindingNames(specifiers, new Set(clauses)),
+    importKey: (ecosystem, source) => registry.packageMatchingFor(ecosystem).importKey(source),
+    collectionElementOf: (language, type, use) => registry.manifestFor(language).collectionElementOf(type, use ?? undefined),
+    isFunctionType: (language, type) => registry.pluginFor(language).calls.isFunctionType(type),
+    typeKey: (language, type, result) => registry.manifestFor(language).structuralMatch.typeKey(type, result),
+    typeNames: (language, type) => registry.manifestFor(language).structuralMatch.typeNames(type).map(({ name, qualifier }) => [name, qualifier ?? null]),
+    packagePrivate: (language, name) => registry.manifestFor(language).structuralMatch.packagePrivate(name),
     foreignImportTarget: (from, source) => {
       const target = hook(from, "foreignImportTarget")(source);
       return target && [target.language, target.type, target.member];
     },
+    constantPaths: (from) => {
+      const { classes } = analyses[number.get(from)];
+      return classes.map((held) => hook(from, "lexicalConstants").pathOf(held, classes));
+    },
+    constantNesting: (from, line) => hook(from, "lexicalConstants").nesting(analyses[number.get(from)].classes, line),
 
     declares: context.declares,
     declaredBy: (name) => context.declaredBy(name).map(file),
@@ -159,7 +184,7 @@ function asked(ts, { analyses, subProjects, ask }) {
 }
 
 /** Of a language's row in the plugin table, what ported functions read. A function that reads more needs it named here. */
-const READ = ["has", "partialPrefix", "platformSuffixes", "importsDeclaredPackages", "valueOut", "structuralMatch"];
+const READ = ["has", "partialPrefix", "platformSuffixes", "importsDeclaredPackages", "packageEcosystems", "valueOut", "structuralMatch"];
 /** Of the part for all languages, what none reads. */
 const NOT_READ = { builtinMembers: [], languageOfNamedFile: {}, pathScopedExtensions: [], extensionsOfFamily: {}, packageSeparators: {}, ecosystemsWithImportKey: [] };
 /** The plugin table with what the worlds can meet of it: a new language, or data that no ported function reads, then changes no file here. */

@@ -1,6 +1,5 @@
 //! Which file an import names, and what a file gives out under a name.
 
-#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables of the packages and of the visible files"))]
 pub(crate) mod bindings;
 
 use crate::groups::Groups;
@@ -10,7 +9,7 @@ use model::{said, says, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str}
 use std::cell::OnceCell;
 
 /// How many files a re-export is followed through (`src/core/definition-pick.ts`).
-const MAX_REEXPORT_DEPTH: u32 = 5;
+pub(crate) const MAX_REEXPORT_DEPTH: u32 = 5;
 
 /// A definition with the file it stands in (`ForwardedDefinition`).
 #[derive(Clone, Copy, Debug)]
@@ -95,39 +94,76 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(rule) = self.run.ask(language).imported_file()? {
             match rule(from, written, self.run.imports()) {
                 ImportedFile::Unknown => {}
-                ImportedFile::Outside => outside!(8094),
-                ImportedFile::NotAnalyzed => outside!(8095),
-                ImportedFile::At(file) => {
-                    never!(self.paths.get(self.run.path(file)) != Some(file), 8095);
-                    return Ok(Some(file));
-                }
+                ImportedFile::Outside | ImportedFile::NotAnalyzed => return Ok(None),
+                ImportedFile::At(file) => return Ok(self.itself(file)),
             }
         }
-        self.own_import_file(from)?;
-        let target = self.paths.resolve_target(written, from)?;
-        if target.is_some() {
-            self.within_import_confinement(from)?;
-            let by_package =
-                self.run.states(language, |facts| facts.nested_package_lookup) || self.run.states(language, |facts| facts.imports_declared_packages);
-            never!(by_package && written.contains('.'), 8109);
+        let own = self.own_import_file(source, from)?;
+        if own.is_some() {
+            return Ok(own);
         }
-        Ok(target)
+        let Some(target) = self.paths.resolve_target(written, from)? else { return Ok(None) };
+        if !self.within_import_confinement(source, from, target, None)? {
+            return Ok(None);
+        }
+        // Where the path spells the declared package, a file found by the name of its type is the one of the import only when it
+        // declares that package.
+        let by_package = self.run.states(language, |facts| facts.nested_package_lookup) || self.run.states(language, |facts| facts.imports_declared_packages);
+        let other = by_package && written.contains('.') && self.imports_other_package(written, target, "");
+        Ok((!other).then_some(target))
     }
 
-    /// The file by the name of the module it declares. No import is one that names such a module so far.
+    /// The file, where its own path leads to it: a file of the same path without the ending may have taken it.
+    pub(crate) fn itself(self, file: FileId) -> Option<FileId> {
+        (self.paths.get(self.run.path(file)) == Some(file)).then_some(file)
+    }
+
+    /// The file that an import means by the name of a module that some file declares. Nothing for a language whose imports
+    /// spell paths: the general rules read those.
     // port: src/core/symbol-linker.ts#ownImportFile@07dca6fb791b
-    fn own_import_file(self, from: FileId) -> Res<()> {
+    fn own_import_file(self, source: Text, from: FileId) -> Res<Option<FileId>> {
         let language = self.run.language_of(from);
         let by_declaration = self.run.facts_for(language).is_some_and(|facts| facts.imports_name_declarations.is_some());
-        never!(by_declaration && self.run.ask(language).resolve_import()?.is_some(), 8065);
-        Ok(())
+        if !by_declaration || self.run.ask(language).resolve_import()?.is_none() {
+            return Ok(None);
+        }
+        Ok(self.resolve_import(from, source, None)?.and_then(|file| self.itself(file)))
     }
 
-    /// Whether a file lies where the path of the import is confined to: it does for a language that confines none.
+    /// Whether the file that was found by the name of an import declares a package that the source does not spell.
+    /// `relative_to` is the package of the importer where the source may also be read from one of the packages around it,
+    /// and empty where not. Read so, it leaves the declared package at a type of the file, never into a package of the same
+    /// name below it.
+    // port: src/core/symbol-linker.ts#importsOtherPackage@6a3a53d9de19
+    fn imports_other_package(self, source: &str, target: FileId, relative_to: &str) -> bool {
+        let analysis = self.run.analysis(target);
+        let declared = self.run.text(analysis.package_name(self.run.model()).unwrap_or(Str::EMPTY));
+        let below = |path: &str| path.strip_prefix(declared).is_some_and(|rest| rest.starts_with('.'));
+        if declared.is_empty() || source == declared || below(source) {
+            return false;
+        }
+        let around = relative_to.match_indices('.').map(|(at, _)| at).chain((!relative_to.is_empty()).then_some(relative_to.len()));
+        !around.into_iter().any(|end| {
+            let path = format!("{}.{source}", &relative_to[..end]);
+            let member = |name: &str| analysis.classes.of(self.run.model()).iter().any(|class| self.run.text(class.name) == name);
+            path == declared || below(&path) && member(path[declared.len() + 1..].split('.').next().unwrap_or(""))
+        })
+    }
+
+    /// Whether a file lies in the directory that the path of the import is confined to: it does where the language confines
+    /// it to none. With a name, also a file outside of it that the language itself finds for the name: a module of the
+    /// directory may hand it on from elsewhere.
     // port: src/core/symbol-linker.ts#withinImportConfinement@be2677332fa0
-    fn within_import_confinement(self, importing: FileId) -> Res<()> {
-        never!(self.run.ask(self.run.language_of(importing)).import_confinement()?.is_some(), 22391);
-        Ok(())
+    pub(crate) fn within_import_confinement(self, source: Text, importing: FileId, file: FileId, name: Option<Text>) -> Res<bool> {
+        let hooks = self.run.ask(self.run.language_of(importing));
+        let Some(rule) = hooks.import_confinement()? else { return Ok(true) };
+        let directory = rule(importing, self.run.texts.get(source), self.run.imports()).unwrap_or_default();
+        let inside = || self.run.path(file).strip_prefix(directory.as_str()).is_some_and(|rest| rest.starts_with('/'));
+        if directory.is_empty() || inside() {
+            return Ok(true);
+        }
+        let Some(name) = name.filter(|name| *name != Text::EMPTY) else { return Ok(false) };
+        Ok(hooks.resolve_import()?.is_some() && self.resolve_import(importing, source, Some(name))? == Some(file))
     }
 
     /// The file that the import rule of the language names, for who has seen that it has one. The same import is asked for

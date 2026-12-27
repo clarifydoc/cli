@@ -144,9 +144,11 @@ macro_rules! hooks {
 
 /// The importing file, the source of its import and the one name asked for; the file the import names.
 pub type ResolveImport = fn(FileId, &str, Option<&str>, ImportCx) -> Option<FileId>;
-/// The importing file and the source of its import, and whether a path is a file an import may name; whether the import
-/// is of the language's standard library.
-pub type StandardImport = fn(FileId, &str, &dyn Fn(&str) -> bool) -> bool;
+/// The same from the paths of the files alone. Only `Unknown` leaves the import to the general rules.
+pub type ResolveImportByFiles = fn(FileId, &str, Option<&str>, ImportCx) -> ImportedFile;
+/// The path of the importing file and the source of its import, and whether a path is a file an import may name; whether
+/// the import is of the language's standard library.
+pub type StandardImport = fn(&str, &str, &dyn Fn(&str) -> bool) -> bool;
 /// The importing file and the source of its import.
 pub type ImportedFileOf = fn(FileId, &str, ImportCx) -> ImportedFile;
 /// The source of an import that names a member of a type another language declares.
@@ -176,12 +178,12 @@ pub type TypeTest = fn(&str) -> bool;
 pub type NameTest = fn(&str) -> bool;
 /// A type as written and what is done with a value of it; the type that comes out (`List<Club>`: `Club`).
 pub type CollectionElementOf = for<'t> fn(&'t str, Option<ElementUse>) -> Option<Cow<'t, str>>;
-/// The importing file, the source of its import, packages of the language's registries, and whether a directory holds
-/// analyzed files; the directory of the package. The first one of the list wins between two that fit alike.
-pub type PackageDirectory = fn(FileId, &str, &[&Package], &dyn Fn(&str) -> bool) -> ImportedDirectory;
-/// The names an import binds, as they are read, and whether a name is the clause of another import of the file; the names
-/// that the importing file writes for them. Nothing where the names stay as they are.
-pub type ImportBindingNames = for<'s> fn(&[&'s str], &dyn Fn(&str) -> bool) -> Option<Vec<Cow<'s, str>>>;
+/// The path of the importing file, the source of its import, packages of the language's registries, and whether a directory
+/// holds analyzed files; the directory of the package. The first one of the list wins between two that fit alike.
+pub type PackageDirectory = fn(&str, &str, &[&Package], &dyn Fn(&str) -> bool) -> ImportedDirectory;
+/// The names that an import may bind, as its path spells them, and the package clauses of the files in the directory that
+/// it names, each once; the names that it binds. Nothing where they stay as they are.
+pub type ImportBindingNames = for<'s> fn(&[&'s str], &[&'s str]) -> Option<Vec<Cow<'s, str>>>;
 /// The file that declares a member, the scope that it is restricted to (`""`: the file's own module) and a file that names
 /// it; whether that file sees it. Yes wherever the files do not settle it.
 pub type SeesRestrictedMember = fn(FileId, &str, FileId, ImportCx) -> bool;
@@ -189,7 +191,7 @@ pub type SeesRestrictedMember = fn(FileId, &str, FileId, ImportCx) -> bool;
 /// cannot be compared.
 pub type TypeKey = for<'t> fn(Option<&'t str>, TypePlace) -> Option<Cow<'t, str>>;
 /// A type as written; the types it names, in the order in which it names them.
-pub type TypeNames = for<'t> fn(&'t str) -> Vec<NamedType<'t>>;
+pub type TypeNames = fn(&str) -> Vec<NamedType>;
 /// The source of an import; the name of the package it names, as packages compare. Nothing where it names none.
 pub type ImportKey = for<'s> fn(&'s str) -> Option<Cow<'s, str>>;
 
@@ -202,17 +204,17 @@ pub enum ElementUse {
 }
 
 /// Where a signature writes a type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TypePlace {
     Parameter,
     Result,
 }
 
 /// A name in a type as written (`cup.Match`: `Match` of `cup`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NamedType<'t> {
-    pub name: &'t str,
-    pub qualifier: Option<&'t str>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedType {
+    pub name: String,
+    pub qualifier: Option<String>,
 }
 
 /// Where the packages of the repository say that a package lies.
@@ -321,7 +323,7 @@ hooks! {
     Hooks at "" {
         // what an import names
         resolve_import: ResolveImport = Flag::Stated(ManifestFactsHas::ResolveImport),
-        resolve_import_by_files: Unwritten = Flag::Stated(ManifestFactsHas::ResolveImportByFiles),
+        resolve_import_by_files: ResolveImportByFiles = Flag::Stated(ManifestFactsHas::ResolveImportByFiles),
         standard_import: StandardImport = Flag::Stated(ManifestFactsHas::StandardImport),
         imported_file: ImportedFileOf = Flag::Stated(ManifestFactsHas::ImportedFile),
         foreign_import_target: ForeignImportTarget = Flag::Stated(ManifestFactsHas::ForeignImportTarget),

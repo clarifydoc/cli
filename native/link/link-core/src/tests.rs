@@ -1,10 +1,10 @@
 //! A run of few small files, for the tests, and the facts such a file holds. The JSON need not have every field: an absent
 //! list, text or option is an empty one.
 
-use crate::tables::{Building, CutAnswers, Missed, Rest};
+use crate::tables::{Building, Missed, Rest};
 use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables};
 use link_api::{Hooks, Plugin, Run, RunFacts, Text};
-use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Language, List, Model};
+use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Language, List, Model, SubProject};
 use std::borrow::Borrow;
 
 /// What the manifests of the languages state and what the loaded plugins add, where no language states anything.
@@ -12,19 +12,20 @@ pub(crate) const NO_FACTS: [&str; 2] = ["{}", "{}"];
 
 /// Asks about a run without its tables. `files` is the list of analyses and `facts` is as [`NO_FACTS`].
 pub(crate) fn with_facts<T>(files: &str, facts: [&str; 2], ask: impl FnOnce(&Run) -> T) -> T {
-    with_hooks(files, facts, &Hooks::NONE, ask)
+    with_hooks(files, ["", "[]"], facts, &Hooks::NONE, ask)
 }
 
-fn with_hooks<T>(files: &str, facts: [&str; 2], hooks: &'static Hooks, ask: impl FnOnce(&Run) -> T) -> T {
+pub(crate) fn with_hooks<T>(files: &str, [shared, sub_projects]: [&str; 2], facts: [&str; 2], hooks: &'static Hooks, ask: impl FnOnce(&Run) -> T) -> T {
     let mut model = Model::default();
-    let mut table = link_api::no_plugin_facts(&mut model);
+    let mut table = link_api::shared_plugin_facts(&mut model, shared);
     table.manifests = model::read(&mut model, facts[0]).unwrap();
     table.loaded = model::read(&mut model, facts[1]).unwrap();
     model.list_files(files.split(r#""filePath":""#).skip(1).map(|rest| rest.split('"').next().unwrap()));
     let files: List<FileAnalysis> = model::read(&mut model, files).unwrap();
     let files = files.of(&model).to_vec();
+    let sub_projects: List<SubProject> = model::read(&mut model, sub_projects).unwrap();
     let plugins: Vec<Plugin> = Language::ALL.iter().map(|language| Plugin { language: *language, hooks }).collect();
-    ask(&Run::new(RunFacts::over(&model, &files, &table), &plugins))
+    ask(&Run::new(RunFacts { sub_projects: sub_projects.of(&model), ..RunFacts::over(&model, &files, &table) }, &plugins))
 }
 
 /// A run in one language.
@@ -35,11 +36,13 @@ pub(crate) struct Given<'a> {
     pub stated: &'a str,
     /// The files in their order, each with the fields it holds.
     pub files: &'a [(&'a str, &'a str)],
+    /// The list of the sub-projects.
+    pub sub_projects: &'a str,
 }
 
 impl Default for Given<'_> {
     fn default() -> Self {
-        Given { language: "go", hooks: &Hooks::NONE, stated: "", files: &[] }
+        Given { language: "go", hooks: &Hooks::NONE, stated: "", files: &[], sub_projects: "[]" }
     }
 }
 
@@ -53,13 +56,17 @@ pub(crate) fn with_run<T>(given: Given, test: impl FnOnce(Cx) -> T) -> T {
 
 /// The same with rows that no file of the test gives.
 pub(crate) fn with_tables<T>(given: Given, add: impl FnOnce(&Run, &mut Tables), test: impl FnOnce(Cx) -> T) -> T {
+    with_shared("", given, add, test)
+}
+
+/// The same with these fields of the facts that are one value for all languages.
+pub(crate) fn with_shared<T>(shared: &str, given: Given, add: impl FnOnce(&Run, &mut Tables), test: impl FnOnce(Cx) -> T) -> T {
     let file = |(path, holds): &(&str, &str)| object(&[&format!(r#""filePath":"{path}","language":"{}""#, given.language), holds]);
     let files: Vec<String> = given.files.iter().map(file).collect();
     let of_language = |facts: &str| format!(r#"{{"{}":{facts}}}"#, given.language);
     let facts = [of_language(&object(&[r#""has":{}"#, given.stated])), of_language("{}")];
-    with_hooks(&format!("[{}]", files.join(",")), [&facts[0], &facts[1]], given.hooks, |run| {
-        let no_patches = CutAnswers { patches: Some(Vec::new()), ..CutAnswers::default() };
-        let mut building = Building::make(run, no_patches, &mut ());
+    with_hooks(&format!("[{}]", files.join(",")), [shared, given.sub_projects], [&facts[0], &facts[1]], given.hooks, |run| {
+        let mut building = Building::make(run, &mut ());
         let missed: Vec<Missed> = building.missed().into_iter().filter(|missed| ASKED.contains(&missed.step)).collect();
         assert!(missed.is_empty(), "{missed:?}");
         add(run, &mut building.tables);
@@ -75,7 +82,7 @@ pub(crate) fn fields(groups: &[&str]) -> String {
     groups.iter().copied().filter(|group| !group.is_empty()).collect::<Vec<_>>().join(",")
 }
 
-fn object(groups: &[&str]) -> String {
+pub(crate) fn object(groups: &[&str]) -> String {
     format!("{{{}}}", fields(groups))
 }
 

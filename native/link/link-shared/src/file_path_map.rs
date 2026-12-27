@@ -94,12 +94,20 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
     }
 
     /// Over all files of the run.
-    // port: src/extractors/shared/link-scoring.ts#buildFilePathMap@e7c9397d8b23
     pub fn new(run: &'r Run<'m>) -> Result<Self, NotAnswered> {
+        FilePathMap::over(run, |_| true)
+    }
+
+    /// Over the files of the run that `is_held` accepts: an import leads to none of the others.
+    // port: src/extractors/shared/link-scoring.ts#buildFilePathMap@e7c9397d8b23
+    pub fn over(run: &'r Run<'m>, is_held: impl Fn(&FileAnalysis) -> bool) -> Result<Self, NotAnswered> {
         let mut map = FilePathMap::empty(run);
         for analysis in run.files() {
             let path = run.path(analysis.file_path);
             map.per_file.push(PerFile { family: extension_family(path, run), lower_stripped: OnceCell::new() });
+            if !is_held(analysis) {
+                continue;
+            }
             map.add_declared_members(analysis);
             if let Some(modules_of) = run.ask(analysis.language).child_modules()? {
                 for (name, module) in modules_of(analysis.file_path, run.imports_of(analysis.file_path), run) {
@@ -108,7 +116,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
             }
             map.add_names(analysis);
         }
-        map.add_platform_names();
+        map.add_platform_names(is_held);
         map.index_stems();
         Ok(map)
     }
@@ -134,10 +142,10 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
 
     /// A file for one platform (`Lineup.ios`) answers to the plain name where no other file does: of several the one
     /// whose suffix its language lists first.
-    fn add_platform_names(&mut self) {
+    fn add_platform_names(&mut self, is_held: impl Fn(&FileAnalysis) -> bool) {
         let mut chosen: LookupMap<&'m str, usize> = LookupMap::new();
         let mut names: Vec<(&'m str, usize, FileId)> = Vec::new();
-        for analysis in self.run.files() {
+        for analysis in self.run.files().iter().filter(|file| is_held(file)) {
             let suffixes = self.run.facts_for(analysis.language).and_then(|facts| facts.platform_suffixes);
             let Some(suffixes) = suffixes.map(|suffixes| suffixes.of(self.run.model())) else { continue };
             let base = strip(self.run.path(analysis.file_path), self.run);

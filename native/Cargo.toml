@@ -8,7 +8,9 @@ link-api = { path = "link/link-api" }
 link-cpp = { path = "link/link-cpp" }
 link-csharp = { path = "link/link-csharp" }
 link-dart = { path = "link/link-dart" }
+link-elixir = { path = "link/link-elixir" }
 link-go = { path = "link/link-go" }
+link-import-keys = { path = "link/link-import-keys" }
 link-java-kotlin = { path = "link/link-java-kotlin" }
 link-javascript = { path = "link/link-javascript" }
 link-php = { path = "link/link-php" }
@@ -27,17 +29,34 @@ tree-sitter = "=0.25.10"
 # folders inside one, that hold its code. Everything else is core and names no language (scripts/check-rust-source.mjs).
 [workspace.metadata.languages]
 cpp = ["link/link-cpp"]
+crystal = ["link/link-import-keys/src/crystal.rs"]
 csharp = ["link/link-csharp"]
 dart = ["link/link-dart"]
+dlang = ["link/link-import-keys/src/dlang.rs"]
+elixir = ["link/link-elixir"]
 go = ["go-reader", "link/link-go"]
+haskell = ["link/link-import-keys/src/haskell.rs"]
+haxe = ["link/link-import-keys/src/haxe.rs"]
 java-kotlin = ["link/link-java-kotlin"]
 javascript = ["link/link-javascript"]
+julia = ["link/link-import-keys/src/julia.rs"]
+lisp = ["link/link-import-keys/src/lisp.rs"]
+lua = ["link/link-import-keys/src/lua.rs"]
+mojo = ["link/link-import-keys/src/mojo.rs"]
+nim = ["link/link-import-keys/src/nim.rs"]
+ocaml = ["link/link-import-keys/src/ocaml.rs"]
+perl = ["link/link-import-keys/src/perl.rs"]
 php = ["link/link-php"]
+powershell = ["link/link-import-keys/src/powershell.rs"]
 python = ["link/link-python"]
+r = ["link/link-import-keys/src/r.rs"]
+raku = ["link/link-import-keys/src/raku.rs"]
 ruby = ["link/link-ruby"]
 rust = ["rust-reader", "link/link-rust"]
 scala = ["link/link-scala"]
 swift = ["link/link-swift"]
+vlang = ["link/link-import-keys/src/vlang.rs"]
+zig = ["link/link-import-keys/src/zig.rs"]
 
 [profile.release]
 opt-level = 3

@@ -1,7 +1,6 @@
 //! The definition a name has in a file, the class a caller stands in, and the members a class has through its ancestors.
 
 mod ancestors;
-#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
 pub(crate) mod declaration;
 mod names;
 mod nesting;
@@ -11,8 +10,9 @@ use crate::shape::names_twin;
 use crate::{Cx, Res, Site, SymbolDef};
 use link_api::{PerFile, Run, Text};
 use model::{FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Id, Language};
-use nesting::ClassNesting;
+pub(crate) use nesting::ClassNesting;
 use std::cell::{OnceCell, RefCell};
+pub(crate) use twins::plain_symbol;
 
 /// A method that a class or an ancestor of it declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +149,16 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#callablesFoldCase@b7c662d2cb0c
     fn callables_fold_case(self, language: Language) -> bool {
         self.case_insensitive(language) || self.run.states(language, |stated| stated.case_insensitive_callables)
+    }
+
+    /// The name as the language compares it: in small letters where case says nothing.
+    // port: src/core/symbol-linker.ts#nameKey@64a181022244
+    pub(crate) fn name_key(self, language: Language, name: Text) -> Text {
+        if self.case_insensitive(language) {
+            self.run.texts.keep(&self.run.texts.get(name).to_lowercase())
+        } else {
+            name
+        }
     }
 
     /// `nameKey(language, a) === nameKey(language, b)`. Two names of ASCII are compared without their lowercase texts.

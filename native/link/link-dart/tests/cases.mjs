@@ -1,4 +1,5 @@
 import { FILES } from "../../link-plugins/tests/answers.mjs";
+import { SHARED_TYPES } from "../../link-plugins/tests/written-types.mjs";
 
 const files = [
   { path: "main.dart" },
@@ -41,4 +42,6 @@ export const worlds = [
     ask: [["importedFile", FILES, SOURCES]],
   },
   { files, ask: [["importedFile", ["apps/league/lib/main.dart"], SOURCES]] },
+  { files: [{ path: "main.dart" }], ask: [["importKey", ["pub"], SOURCES]] },
+  { files: [{ path: "kits.dart" }], ask: [["collectionElementOf", ["dart"], SHARED_TYPES, [null]]] },
 ];

@@ -118,7 +118,7 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
 #[cfg(test)]
 mod tests {
     use crate::tests::{with_tables, Given};
-    use crate::{answer, table_lines, Implementation, InterfaceEntry, InterfaceMethod, MethodPlace, MethodSignature, Stop, TypeRef};
+    use crate::{answer, table_lines, Implementation, InterfaceEntry, InterfaceMethod, MethodPlace, MethodSignature, TypeRef};
     use link_api::NumberTable;
 
     const SIDE: &str = r#""classes":[{"name":"Side","line":1,"methods":[{"name":"play","line":2}]},{"name":"Club","line":5}]"#;
@@ -173,9 +173,9 @@ mod tests {
             |_, _| (),
             |cx| {
                 let twins = answer(cx, "arityTwins.named", &[Some("Side"), Some("side.go"), None, None, None]);
-                assert_eq!(twins, Some(Err(Stop::Outside(("arity-twins", 143)))));
+                assert_eq!(twins, Some(Ok("null".to_string())));
                 let supertype = answer(cx, "supertypes.fileOf", &[Some("side.go"), Some("1"), Some("Side")]);
-                assert_eq!(supertype, Some(Err(Stop::Outside(("written-supertypes", 73)))));
+                assert_eq!(supertype, Some(Ok("undefined".to_string())));
             },
         );
     }

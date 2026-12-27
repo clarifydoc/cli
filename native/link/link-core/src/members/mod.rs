@@ -1,16 +1,27 @@
 //! The typed members of a class, and the types they name through the classes around them.
 
-#[expect(dead_code, reason = "asked by the builders that are not ported")]
+mod add;
+mod class_path;
+mod computed;
+mod hints;
+mod index;
+mod lookup;
 pub(crate) mod owner_path;
+mod qualified;
 pub(crate) mod types;
 
-use link_api::Run;
+use link_api::{Cached, Run, Text};
+use model::Language;
 
 /// What the questions of this part have found out.
-pub struct Cache {}
+pub struct Cache {
+    /// By the text of a declared type and the language it is written in: the name to resolve. The members of a run write few
+    /// types, many times each, and reading one asks several patterns.
+    scoped_names: Cached<(Text, Language), Option<Text>>,
+}
 
 impl Cache {
     pub(crate) fn new(_: &Run) -> Self {
-        Cache {}
+        Cache { scoped_names: Cached::default() }
     }
 }

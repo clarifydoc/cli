@@ -1,6 +1,6 @@
 //! The tables in the order in which `linkFiles` makes them (`symbol-linker.ts`, 325 to 413), step by step.
 
-use super::{build_class_at, build_symbol_index, files_by_class_name, shared_catalog_inputs, CutAnswers, Missed, Tables, Twins};
+use super::{build_class_at, build_symbol_index, files_by_class_name, shared_catalog_inputs, Missed, Tables, Twins};
 use crate::catalog::class_catalog;
 use crate::catalogs::{aliases, classes, injection, line_twins, names};
 use crate::contracts::{arity_twins, interfaces, supertypes};
@@ -80,18 +80,22 @@ const ORDER: &[Step] = &[
         asked: |run| run.facts().package_names.is_some(),
         make: fills!(outside_packages, some outside::outside_packages),
     },
-    // Made for their stops alone, until they give the patches that `CutAnswers` brings for now.
-    step("narrowedImportBindings", &[&["buildImportDirectoryResolver"]], |b| directory::narrowed_import_bindings(b.cx()).map(drop)),
-    step("namespacedPartPlaces", &[], |b| directory::namespaced_part_places(b.cx()).map(drop)),
-    step(PATCHES, &[], |b| {
-        let Some(patches) = &b.cut.patches else { outside!(324) };
-        with_patches(b.run, patches)?;
-        b.tables.patches = patches.clone();
+    step("narrowedImportBindings", &[&["buildImportDirectoryResolver"]], |b| {
+        b.tables.patches = directory::narrowed_import_bindings(b.cx())?;
+        Ok(())
+    }),
+    step("namespacedPartPlaces", &[&["narrowedImportBindings"]], |b| {
+        let places = directory::namespaced_part_places(b.cx())?;
+        b.tables.patches.extend(places);
+        Ok(())
+    }),
+    step(PATCHES, &[&["namespacedPartPlaces"]], |b| {
+        with_patches(b.run, &b.tables.patches);
         Ok(())
     }),
     step("buildSymbolIndex", &[], |b| {
         b.make_twins();
-        b.tables.symbols = build_symbol_index(b.run, &b.tables.twins, &b.cut)?;
+        b.tables.symbols = build_symbol_index(b.run, &b.tables.twins)?;
         Ok(())
     }),
     // No table: each builder that reads the two lists walks them itself.
@@ -162,7 +166,7 @@ const ORDER: &[Step] = &[
     step("buildPackageProjectIndex", &[&["packageKeysIn"]], fills!(package_projects, projects::package_projects)),
     step(
         "buildClassCatalog",
-        &[&["sharedCatalogInputs", "buildFilePathMap", "packageRootsOf", "buildClassAt", "filesByClassName"]],
+        &[&["sharedCatalogInputs", "buildSymbolIndex", "buildFilePathMap", "packageRootsOf", "buildClassAt", "filesByClassName"]],
         fills!(class_catalog, class_catalog),
     ),
     // These two change the points in their place. So the list is taken out of the tables, and put back whatever came of it.
@@ -178,6 +182,11 @@ const ORDER: &[Step] = &[
         b.tables.points = points;
         done
     }),
+    // The TypeScript makes it when a name is first cut into its parts, which the flow of values does before the loop.
+    step("declaredLeafNames", &[&["buildSymbolIndex"]], |b| {
+        b.tables.declared_leaves = declared_leaf_names(b.run, &b.tables.symbols);
+        Ok(())
+    }),
     Step {
         name: "libraryTypeNamesOf",
         reads: &[&["outsidePackageImports"], TYPE_LOOK_UP],
@@ -185,12 +194,13 @@ const ORDER: &[Step] = &[
         make: fills!(library_types, some library_types),
     },
     Step { name: "LineTwins", reads: &[], asked: has_value_flow_facts, make: fills!(line_twins, some line_twins::line_twins) },
-    Step { name: "valueFlowInvokeSites", reads: &[&["LineTwins"], TYPE_LOOK_UP], asked: has_value_flow_facts, make: fills!(invoke_sites, some invoke_sites) },
-    // Two that the TypeScript makes when the loop first asks for them.
-    step("declaredLeafNames", &[&["buildSymbolIndex"]], |b| {
-        b.tables.declared_leaves = declared_leaf_names(b.run, &b.tables.symbols);
-        Ok(())
-    }),
+    Step {
+        name: "valueFlowInvokeSites",
+        reads: &[&["LineTwins", "declaredLeafNames"], TYPE_LOOK_UP],
+        asked: has_value_flow_facts,
+        make: fills!(invoke_sites, some invoke_sites),
+    },
+    // The TypeScript makes it when the loop first asks for it.
     step("familyHoldsMaps", &[], |b| {
         b.tables.map_families = family_holds_maps(b.run);
         Ok(())
@@ -231,7 +241,6 @@ pub struct Building<'r, 'm> {
     paths: FilePathMap<'r, 'm>,
     pub tables: Tables,
     pub caches: Caches,
-    pub cut: CutAnswers,
     /// By the place in the order.
     states: Vec<State>,
 }
@@ -245,12 +254,12 @@ impl<'r, 'm> Building<'r, 'm> {
             ..Tables::default()
         };
         let (paths, caches) = (FilePathMap::empty(run), Caches::new(run));
-        Building { run, paths, tables, caches, cut: CutAnswers::default(), states: vec![State::Unmade; ORDER.len()] }
+        Building { run, paths, tables, caches, states: vec![State::Unmade; ORDER.len()] }
     }
 
     /// Every step.
-    pub fn make(run: &'r Run<'m>, cut: CutAnswers, listen: &mut impl Listen) -> Self {
-        let mut building = Building { cut, ..Building::new(run) };
+    pub fn make(run: &'r Run<'m>, listen: &mut impl Listen) -> Self {
+        let mut building = Building::new(run);
         for (at, step) in ORDER.iter().enumerate() {
             listen.begins(step.name);
             let done = building.step_at(at);
@@ -325,13 +334,13 @@ fn place_of(name: &str) -> usize {
 mod tests {
     use super::*;
     use crate::tests::{with_facts, NO_FACTS};
-    use link_api::Patch;
+    use link_api::NotAnswered;
+    use model::Language;
 
     const CLUB: &str = r#"[{"filePath":"club.go","language":"go","classes":[{"name":"Club","line":1,"endLine":2}]}]"#;
 
-    fn with_patches(patches: Vec<Patch>) -> CutAnswers {
-        CutAnswers { patches: Some(patches), ..CutAnswers::default() }
-    }
+    /// What everything waits for.
+    const FIRST: [&str; 4] = ["buildImportDirectoryResolver", "narrowedImportBindings", "namespacedPartPlaces", PATCHES];
 
     /// The steps that ended this way, with the step each waits for.
     fn missed_by(building: &Building, stop: Stop) -> Vec<(&'static str, Option<&'static str>)> {
@@ -348,37 +357,36 @@ mod tests {
     #[test]
     fn a_step_waits_for_the_one_that_stopped_and_the_others_are_made() {
         with_facts(CLUB, NO_FACTS, |run| {
-            let building = Building::make(run, with_patches(Vec::new()), &mut ());
-            let of_members = Stop::Outside(("symbol-linker", 11060));
-            assert_eq!(missed_by(&building, of_members), [("buildBindingIndex", None)]);
-            let of_directory = missed_by(&building, Stop::Outside(("import-directories", 96)));
-            let through_another = [("buildInjectionMap", Some("buildImportDirectoryResolver")), ("typeOwnNestedMembers", Some("buildImportDirectoryResolver"))];
-            assert_eq!(of_directory[0], ("buildImportDirectoryResolver", None));
-            assert!(through_another.iter().all(|step| of_directory.contains(step)), "{of_directory:?}");
+            let mut building = Building::make(run, &mut ());
+            let missed = building.missed();
+            let stopped = |name, stop| missed.iter().any(|missed| (missed.step, missed.stop, missed.waits_for) == (name, stop, None));
+            assert!(missed.iter().all(|missed| missed.waits_for.is_none_or(|name| stopped(name, missed.stop))), "{missed:?}");
             assert_eq!((building.tables.class_at.own.len(), building.tables.symbols.made.len()), (1, 1));
+            let of_members = Stop::Outside(("a test", 1));
+            building.states[place_of("buildMemberTypes")] = State::Missed(of_members, None);
+            assert_eq!((building.step("buildInjectionMap"), building.step("buildBindingIndex")), (Err(of_members), Ok(())));
+            assert_eq!(missed_by(&building, of_members), [("buildMemberTypes", None), ("buildInjectionMap", Some("buildMemberTypes"))]);
         });
     }
 
+    /// A language whose hook is not ported.
     #[test]
-    fn nothing_is_made_after_patches_that_nobody_gives_or_puts_in() {
-        with_facts(CLUB, NO_FACTS, |run| {
-            let kit = Patch::Class { file: run.files()[0].file_path, class: 0, name: run.texts.keep("Kit"), namespace: run.texts.keep("league") };
-            let given = [(CutAnswers::default(), ("symbol-linker", 324)), (with_patches(vec![kit]), ("analysis-patches", 30))];
-            for (cut, place) in given {
-                let building = Building::make(run, cut, &mut ());
-                let missed = missed_by(&building, Stop::Outside(place));
-                let after = STEPS.iter().skip(place_of(PATCHES) + 1).filter(|name| !["libraryTypeNamesOf", "LineTwins", "valueFlowInvokeSites"].contains(name));
-                assert_eq!(missed[0], (PATCHES, None));
-                assert!(missed[1..].iter().map(|(step, _)| step).eq(after), "{missed:?}");
-                assert!(missed[1..].iter().all(|(_, waits_for)| *waits_for == Some(PATCHES)));
-            }
+    fn nothing_is_made_after_patches_that_nobody_finds() {
+        let files = r#"[{"filePath":"kit/club.go","language":"go","packageClause":"club"}]"#;
+        with_facts(files, [r#"{"go":{"has":{"importBindingNames":true}}}"#, r#"{"go":{}}"#], |run| {
+            let building = Building::make(run, &mut ());
+            let missed = missed_by(&building, Stop::NotAnswered(NotAnswered { hook: "import_binding_names", language: Language::Go }));
+            let after = STEPS.iter().skip(place_of(PATCHES) + 1).filter(|name| !["libraryTypeNamesOf", "LineTwins", "valueFlowInvokeSites"].contains(name));
+            let [narrowed, places, patches, rest @ ..] = &missed[..] else { panic!("{missed:?}") };
+            assert_eq!((narrowed.1, places.1, patches), (None, Some("narrowedImportBindings"), &(PATCHES, Some("narrowedImportBindings"))));
+            assert!(rest.iter().map(|(step, _)| step).eq(after), "{missed:?}");
         });
     }
 
     #[test]
     fn a_table_that_no_file_asks_for_is_made_and_empty() {
         with_facts(CLUB, NO_FACTS, |run| {
-            let mut building = Building::make(run, CutAnswers::default(), &mut ());
+            let mut building = Building::make(run, &mut ());
             assert!(["outsidePackageImports", "libraryTypeNamesOf", "LineTwins"].iter().all(|name| building.step(name) == Ok(())));
             assert!(building.tables.outside_packages.is_none() && building.tables.library_types.is_none() && building.tables.line_twins.is_none());
         });
@@ -398,8 +406,8 @@ mod tests {
         }
         with_facts(CLUB, NO_FACTS, |run| {
             let mut heard = Heard::default();
-            Building::make(run, with_patches(Vec::new()), &mut heard);
-            assert_eq!(heard.0[..2], [("buildImportDirectoryResolver", None), ("buildImportDirectoryResolver", Some(false))]);
+            Building::make(run, &mut heard);
+            assert_eq!(heard.0[..2], [("buildImportDirectoryResolver", None), ("buildImportDirectoryResolver", Some(true))]);
             assert_eq!(heard.0[heard.0.len() - 2..], [("familyHoldsMaps", None), ("familyHoldsMaps", Some(true))]);
             assert_eq!(heard.0.len(), 2 * STEPS.len());
         });
@@ -409,8 +417,7 @@ mod tests {
     fn a_table_that_is_given_is_read_by_the_steps_after_it() {
         with_facts(CLUB, NO_FACTS, |run| {
             let mut building = Building::new(run);
-            building.cut = with_patches(Vec::new());
-            assert_eq!(building.step(PATCHES), Ok(()));
+            assert!(FIRST.iter().all(|name| building.step(name) == Ok(())));
             building.given("buildSymbolIndex");
             assert_eq!([building.step("sharedCatalogInputs"), building.step("filesByClassName")], [Ok(()), Ok(())]);
             assert_eq!(building.tables.class_files.of(run.texts.keep("Club")).len(), 1);
@@ -422,8 +429,7 @@ mod tests {
     fn a_step_does_not_run_before_what_it_reads() {
         with_facts(CLUB, NO_FACTS, |run| {
             let mut building = Building::new(run);
-            building.cut = with_patches(Vec::new());
-            building.step(PATCHES).expect("no patch is given");
+            assert!(FIRST.iter().all(|name| building.step(name) == Ok(())));
             let _ = building.step("sharedCatalogInputs");
         });
     }

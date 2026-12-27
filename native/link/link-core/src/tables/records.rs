@@ -37,6 +37,26 @@ pub struct Point {
     pub choice: bool,
 }
 
+impl Point {
+    /// A member of `consumer` with this type, of which nothing else is said.
+    pub fn of_type(type_name: Text, type_file: Option<FileId>, member: Text, consumer: Text) -> Self {
+        Point {
+            type_name,
+            type_file,
+            qualifier: None,
+            written: None,
+            written_in: None,
+            member,
+            consumer,
+            container: None,
+            class_side: false,
+            library: false,
+            by_owner: false,
+            choice: false,
+        }
+    }
+}
+
 /// The place of a point in [`Points`]. Two tables that hold one number hold one point, as they hold one object in the
 /// TypeScript: what is changed through one of them the other one sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -114,6 +134,11 @@ impl MemberTypes {
     /// `Map.set` of one more key, or of a known one, for these members.
     pub fn set(&mut self, file: FileId, class: Text, members: MembersId) {
         self.rows.set((file, class), members);
+    }
+
+    /// `Map.delete`. The members stay where another key answers by them.
+    pub fn delete(&mut self, file: FileId, class: Text) {
+        self.rows.delete_from(0, |key| key == (file, class));
     }
 
     /// In the order the keys came.
@@ -263,13 +288,15 @@ pub struct InterfaceMethod {
     pub inherited: bool,
 }
 
-/// The types of a method in the form in which they are compared (`structuralMatch.typeKey`).
+/// The types of a method as they are written (`src/core/structural-signatures.ts`), with where that is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MethodSignature {
-    /// `None` for a type that says nothing.
+    /// `None` for a type that is not stated.
     pub params: Vec<Option<Text>>,
     pub result: Option<Text>,
+    /// Its package is that of a bare name, and its imports are what a qualifier names.
     pub file: FileId,
+    /// Those that can be named there: such a name is no type of the package.
     pub type_parameters: Vec<Text>,
 }
 

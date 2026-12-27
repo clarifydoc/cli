@@ -9,7 +9,9 @@ link-api = { workspace = true }
 link-cpp = { workspace = true }
 link-csharp = { workspace = true }
 link-dart = { workspace = true }
+link-elixir = { workspace = true }
 link-go = { workspace = true }
+link-import-keys = { workspace = true }
 link-java-kotlin = { workspace = true }
 link-javascript = { workspace = true }
 link-php = { workspace = true }

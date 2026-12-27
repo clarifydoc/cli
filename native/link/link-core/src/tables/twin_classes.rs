@@ -1,10 +1,11 @@
 //! Classes of one name in one file (`src/core/twin-classes.ts`). A class is its place in the list of the file.
 
 use super::class_nesting::{class_encloses, class_holders, classes_around, classes_in_order, lines};
+use super::written_twin::Written;
+use crate::groups::Groups;
 use crate::name_set::NameSet;
-use crate::Res;
 use link_api::{Run, Text};
-use model::{ClassInfo, FileAnalysis, FileId, ImportInfo, Language};
+use model::{ClassInfo, FileAnalysis, FileId, FunctionInfo, Language};
 use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -20,16 +21,26 @@ pub struct Twins {
 }
 
 /// Where the classes of a file stand, `holders` and `members` by the place of the class.
-struct Nesting {
-    /// The lines of the function that holds it.
-    holders: Box<[Option<Block>]>,
-    members: Box<[Option<u32>]>,
+pub(super) struct Nesting {
+    /// The function that holds it.
+    pub(super) holders: Box<[Option<Holder>]>,
+    pub(super) members: Box<[Option<u32>]>,
     /// Whether anything tells a class of the file from its namesake: a function that holds it, a class, or a number.
     tells: bool,
     /// By the place of the name in [`Twins::names`].
     named: Box<[Named]>,
     /// Whose code each line is, of the classes that the source writes.
     around: OnceCell<ByLine>,
+    /// Every class by its name, in the order of the file.
+    called: OnceCell<Groups<u32>>,
+    pub(super) written: Written,
+}
+
+/// A function around a class. No two functions of the same lines hold classes: the first one has them all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Holder {
+    pub(super) name: Text,
+    pub(super) block: Block,
 }
 
 /// The classes of a name that the file writes twice.
@@ -37,12 +48,14 @@ struct Nesting {
 struct Named {
     /// In the order of the file, generated ones too.
     classes: Vec<u32>,
+    /// What [`Twins::classes_named_by_count`] found.
+    counted: OnceCell<Box<[u32]>>,
     /// Whose code each line is, of those that [`Twins::held_twin_at`] tells apart.
     held: OnceCell<ByLine>,
 }
 
 /// The first line and the last one.
-type Block = (u32, u32);
+pub(super) type Block = (u32, u32);
 
 // port: src/core/twin-classes.ts#twinsKnownByOwner@19eca8cba25e
 pub(crate) fn twins_known_by_owner(run: &Run, language: Language) -> bool {
@@ -62,14 +75,13 @@ fn members_of_classes(run: &Run, file: &FileAnalysis) -> Vec<Option<u32>> {
 
 /// The key of a twin: the name and the line it is declared on.
 // port: src/core/twin-classes.ts#classKey@25ec1d696dc1
-pub(super) fn class_key(run: &Run, class: &ClassInfo) -> Text {
+pub(crate) fn class_key(run: &Run, class: &ClassInfo) -> Text {
     run.texts.keep(&format!("{}@L{}", run.texts.get(run.class_name(class)), class.line))
 }
 
 impl Twins {
     /// The key that a type reference gives the class: its own where the file declares the name twice, else the name.
     // port: src/core/twin-classes.ts#classKeyIn@8597bbc7489c
-    #[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
     pub(crate) fn class_key_in(&self, run: &Run, class: &ClassInfo) -> Text {
         let name = run.class_name(class);
         if self.has(name) {
@@ -98,11 +110,12 @@ impl Twins {
     }
 
     // port: src/core/twin-classes.ts#nestingOf@21da5939dccf
-    fn nesting(&self, run: &Run) -> &Nesting {
+    pub(super) fn nesting(&self, run: &Run) -> &Nesting {
         self.nesting.get_or_init(|| {
             let file = run.analysis(self.file);
             let (model, classes) = (run.model(), file.classes.of(run.model()));
-            let holders: Box<[Option<Block>]> = class_holders(model, file).into_iter().map(|f| f.map(|f| (f.line, f.end_line))).collect();
+            let held = |f: &FunctionInfo| Holder { name: f.name.into(), block: (f.line, f.end_line) };
+            let holders: Box<[Option<Holder>]> = class_holders(model, file).into_iter().map(|f| f.map(held)).collect();
             let members = members_of_classes(run, file).into_boxed_slice();
             let mut named: Vec<Named> = self.names.iter().flat_map(|names| names.iter()).map(|_| Named::default()).collect();
             for (c, class) in classes.iter().enumerate() {
@@ -113,7 +126,7 @@ impl Twins {
             // port: src/core/twin-classes.ts#holdsFunctionTwins@8cbbb85da5cb
             let holds_twins = named.iter().flat_map(|named| &named.classes).any(|c| holders[*c as usize].is_some() && written(run, classes, *c));
             let tells = holds_twins || counts_name_classes(run, file.language) || members.iter().any(Option::is_some);
-            Nesting { holders, members, tells, named: named.into(), around: OnceCell::new() }
+            Nesting { holders, members, tells, named: named.into(), around: OnceCell::new(), called: OnceCell::new(), written: Written::default() }
         })
     }
 
@@ -121,18 +134,43 @@ impl Twins {
         self.names.as_ref()?.place(name)
     }
 
-    /// The classes of the file called `name`, where it writes the name twice.
+    pub(super) fn classes<'m>(&self, run: &Run<'m>) -> &'m [ClassInfo] {
+        run.analysis(self.file).classes.of(run.model())
+    }
+
+    /// The classes of the file called `name`, in its order.
     // port: src/core/twin-classes.ts#classesNamed@f747aeac4acb
+    pub(crate) fn called(&self, run: &Run, name: Text) -> impl DoubleEndedIterator<Item = u32> + ExactSizeIterator + '_ {
+        let rows = || self.classes(run).iter().enumerate().map(|(c, class)| (run.class_name(class), c as u32)).collect();
+        self.nesting(run).called.get_or_init(|| Groups::new(rows())).of(name)
+    }
+
+    /// The package that the file states.
+    pub(super) fn package<'m>(&self, run: &Run<'m>) -> &'m str {
+        run.analysis(self.file).package_name(run.model()).map_or("", |name| run.text(name))
+    }
+
+    /// The same of a name that the file writes twice.
     fn named(&self, run: &Run, name: Text) -> Option<&Named> {
         let place = self.place_of(name)?;
         Some(&self.nesting(run).named[place])
+    }
+
+    /// The classes of the file called `name`, where it writes the name twice and a function holds one of them.
+    pub(crate) fn some_held(&self, run: &Run, name: Text) -> &[u32] {
+        let held = |named: &&Named| named.classes.iter().any(|class| self.nesting(run).holders[*class as usize].is_some());
+        self.named(run, name).filter(held).map_or(&[], |named| &named.classes)
     }
 
     /// The classes called `name` that the number of their type parameters alone tells from every namesake, where that number
     /// is part of a class's name (`typeParameterCountNamesClass`: `Outcome` beside `Outcome<T>`). None of two that share
     /// the number, nor of a class written in parts, whose other parts another file may hold.
     // port: src/core/twin-classes.ts#classesNamedByCount@f610255829b1
-    fn classes_named_by_count(&self, run: &Run, named: &Named) -> Vec<u32> {
+    fn classes_named_by_count<'n>(&self, run: &Run, named: &'n Named) -> &'n [u32] {
+        named.counted.get_or_init(|| self.count_classes(run, named).into())
+    }
+
+    fn count_classes(&self, run: &Run, named: &Named) -> Vec<u32> {
         let (model, file) = (run.model(), run.analysis(self.file));
         let classes = file.classes.of(model);
         let class = |c: u32| &classes[c as usize];
@@ -140,17 +178,31 @@ impl Twins {
         if !counts_name_classes(run, file.language) || named().any(|c| class(c).partial(model).is_some()) {
             return Vec::new();
         }
-        let mut counts: Vec<(usize, u32)> = named().map(|c| (class(c).type_parameters(model).map_or(0, |all| all.len()), c)).collect();
+        let mut counts: Vec<(usize, u32)> = named().map(|c| (type_parameter_count(run, class(c)), c)).collect();
         counts.sort_unstable();
         let mut alone: Vec<u32> = counts.chunk_by(|a, b| a.0 == b.0).filter(|same| same.len() == 1).map(|same| same[0].1).collect();
         alone.sort_unstable();
         alone
     }
 
+    /// The name that the class goes by where its number of type parameters may tell it from its namesakes of the file: its own
+    /// key then, else its name.
+    // port: src/core/twin-classes.ts#countTwinName@7ad6ca02d22c
+    pub(crate) fn count_twin_name(&self, run: &Run, class: u32) -> Text {
+        let own = &self.classes(run)[class as usize];
+        let name = run.class_name(own);
+        let counted = self.named(run, name).is_some_and(|named| self.classes_named_by_count(run, named).binary_search(&class).is_ok());
+        if counted {
+            class_key(run, own)
+        } else {
+            name
+        }
+    }
+
     /// The classes that the file's own names mean from outside a function: of a class that a function holds, or that is an
     /// attribute of its owner, and a namesake at the top of the file, the second alone.
     // port: src/core/twin-classes.ts#classesByName@d613080f961c
-    pub(super) fn classes_by_name(&self, run: &Run) -> &[u32] {
+    pub(crate) fn classes_by_name(&self, run: &Run) -> &[u32] {
         self.by_name.get_or_init(|| self.make_classes_by_name(run))
     }
 
@@ -182,7 +234,7 @@ impl Twins {
         let classes = run.analysis(self.file).classes.of(run.model());
         let mut found: Option<(i64, Option<u32>)> = None;
         for c in named.classes.iter().copied().filter(|c| written(run, classes, *c)) {
-            let Some((start, end)) = self.nesting(run).holders[c as usize] else { continue };
+            let Some(Holder { block: (start, end), .. }) = self.nesting(run).holders[c as usize] else { continue };
             let size = lines(start, end);
             if line < start || line > end || found.is_some_and(|(span, _)| size > span) || (in_header && start == line) {
                 continue;
@@ -195,7 +247,7 @@ impl Twins {
     /// The class called `name` whose own code the line stands in, where the file declares the name twice and a function
     /// holds it, a class does whose attribute it is, or its number of type parameters names it. The narrowest such.
     // port: src/core/twin-classes.ts#heldTwinAt@fb665dae3e5d
-    fn held_twin_at(&self, run: &Run, name: Text, line: u32) -> Option<u32> {
+    pub(super) fn held_twin_at(&self, run: &Run, name: Text, line: u32) -> Option<u32> {
         let Nesting { holders, members, .. } = self.nesting(run);
         let named = self.named(run, name)?;
         let by_line = named.held.get_or_init(|| {
@@ -216,29 +268,6 @@ impl Twins {
         let class = around.at(line)?;
         (self.held_twin_at(run, run.class_name(&classes[class as usize]), line) == Some(class)).then_some(class)
     }
-
-    /// The one of the classes `from.name` of the file of `target` that `from.written` means. `self` are the twins of the file
-    /// that writes it. Stops where the other one declares the name in several scopes.
-    // port: src/core/twin-classes.ts#namedTwin@bb7394af9410
-    pub(crate) fn named_twin(&self, run: &Run, from: TwinAsked, target: &Twins) -> Res<Option<u32>> {
-        let known = twins_known_by_owner(run, run.language_of(target.file));
-        if known {
-            target.twins_of(from.name)?;
-        }
-        match from.line {
-            Some(line) if self.file == target.file && line != 0 && from.written.len() == 1 && !known => Ok(self.function_twin(run, line, from.name, false)),
-            _ => Ok(None),
-        }
-    }
-
-    /// The classes called `name` by the scope each is declared in, for a language that tells them apart by it: `Ok` where
-    /// the file declares the name once. What follows the stop also needs to know whether a type or an object is asked for
-    /// (`side`), which [`TwinAsked`] does not say.
-    // port: src/core/twin-classes.ts#twinsOf@6bbcd2226f2a
-    fn twins_of(&self, name: Text) -> Res<()> {
-        never!(self.has(name), "twin-classes", 276);
-        Ok(())
-    }
 }
 
 /// The names that come more than once.
@@ -248,7 +277,13 @@ pub(super) fn written_twice(names: impl Iterator<Item = Text>) -> NameSet {
     names.chunk_by(|a, b| a == b).filter(|same| same.len() > 1).map(|same| same[0]).collect()
 }
 
-fn written(run: &Run, classes: &[ClassInfo], class: u32) -> bool {
+/// The number of type parameters that a class declares.
+// port: src/core/twin-classes.ts#typeParameterCount@ffa8585b4bde
+pub(crate) fn type_parameter_count(run: &Run, class: &ClassInfo) -> usize {
+    class.type_parameters(run.model()).map_or(0, |all| all.len())
+}
+
+pub(super) fn written(run: &Run, classes: &[ClassInfo], class: u32) -> bool {
     classes[class as usize].synthetic(run.model()).is_none()
 }
 
@@ -316,22 +351,10 @@ impl ByLine {
     }
 }
 
-/// What a line writes where it names one of several classes.
-#[derive(Clone, Copy)]
-pub(crate) struct TwinAsked<'a> {
-    /// Those the line sees. Who asks reads them, so that this file needs nothing of the imports.
-    #[expect(dead_code, reason = "`named_twin` stops before it reads them")]
-    pub imports: &'a [ImportInfo],
-    pub line: Option<u32>,
-    pub written: &'a [Text],
-    pub name: Text,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::with_facts;
-    use crate::Stop;
 
     const FACTS: [&str; 2] = [
         r#"{"scala":{"has":{},"twinClassesByOwner":true},"python":{"has":{},"nestedClassesAreMembers":{}},"csharp":{"has":{},"typeParameterCountNamesClass":true}}"#,
@@ -386,6 +409,26 @@ mod tests {
         let rows = r#"{"name":"Club","line":1,"endLine":9},{"name":"Kit","line":2,"endLine":3},{"name":"Kit","line":11,"endLine":12}"#;
         with_twins("python", "", rows, |run, twins| assert_eq!(twins.classes_by_name(run), [0, 2]));
         with_twins("typescript", "", rows, |run, twins| assert_eq!(twins.classes_by_name(run), [0, 1, 2]));
+    }
+
+    #[test]
+    fn a_class_goes_by_its_own_key_where_its_type_parameters_tell_it() {
+        let rows = r#"{"name":"Table","line":1},{"name":"Table","line":2,"typeParameters":["T"]},{"name":"Kit","line":3},{"name":"Kit","line":4},{"name":"Kit","line":5,"typeParameters":["T"]},{"name":"Club","line":6}"#;
+        let names = |language: &str| {
+            let mut names = Vec::new();
+            with_twins(language, "", rows, |run, twins| names = (0..6).map(|class| run.texts.get(twins.count_twin_name(run, class)).to_string()).collect());
+            names
+        };
+        assert_eq!(names("csharp"), ["Table@L1", "Table@L2", "Kit", "Kit", "Kit@L5", "Club"]);
+        assert_eq!(names("typescript"), ["Table", "Table", "Kit", "Kit", "Kit", "Club"]);
+    }
+
+    #[test]
+    fn a_line_means_the_twin_whose_function_holds_it() {
+        with_twins("typescript", HOLDING, HELD, |run, twins| {
+            let held = |class, line| twins.is_held_twin(run, class, line);
+            assert_eq!([held(0, 5), held(1, 5), held(1, 13), held(2, 35)], [true, false, true, false]);
+        });
     }
 
     #[test]
@@ -479,38 +522,6 @@ mod tests {
         });
         with_twins("csharp", "", &counted.replace("PART", r#","partial":true"#), |run, twins| assert_eq!(twins.held_twin_around(run, 2), None));
         with_twins("typescript", "", &counted.replace("PART", ""), |run, twins| assert_eq!(twins.held_twin_around(run, 2), None));
-    }
-
-    #[test]
-    fn a_written_name_means_the_class_of_the_function_around_it() {
-        let ask = |run: &Run, twins: &Twins, line: Option<u32>, written: &[&str], name: &str| {
-            let written: Vec<Text> = written.iter().map(|part| run.texts.keep(part)).collect();
-            let from = TwinAsked { imports: &[], line, written: &written, name: run.texts.keep(name) };
-            twins.named_twin(run, from, twins)
-        };
-        with_twins("typescript", HOLDING, HELD, |run, twins| {
-            assert_eq!(ask(run, twins, Some(5), &["Club"], "Club"), Ok(Some(0)));
-            assert_eq!(ask(run, twins, Some(5), &["League", "Club"], "Club"), Ok(None));
-            assert_eq!(ask(run, twins, None, &["Club"], "Club"), Ok(None));
-        });
-        with_twins("scala", HOLDING, HELD, |run, twins| {
-            assert_eq!(ask(run, twins, Some(5), &["Club"], "Club"), Err(Stop::Outside(("twin-classes", 276))));
-            assert_eq!(ask(run, twins, Some(15), &["Kit"], "Kit"), Ok(None));
-        });
-    }
-
-    #[test]
-    fn a_name_of_another_file_is_no_class_of_this_one() {
-        let files = format!(
-            r#"[{{"filePath":"club.ts","language":"typescript"}},{{"filePath":"league.ts","language":"typescript","functions":[{HOLDING}],"classes":[{HELD}]}},{{"filePath":"League.scala","language":"scala","classes":[{HELD}]}}]"#
-        );
-        with_facts(&files, FACTS, |run| {
-            let club = run.texts.keep("Club");
-            let from = TwinAsked { imports: &[], line: Some(5), written: &[club], name: club };
-            let [here, league, scala] = [0, 1, 2].map(|file| Twins::of(run, run.files()[file].file_path));
-            assert_eq!(here.named_twin(run, from, &league), Ok(None));
-            assert_eq!(here.named_twin(run, from, &scala), Err(Stop::Outside(("twin-classes", 276))));
-        });
     }
 
     #[test]

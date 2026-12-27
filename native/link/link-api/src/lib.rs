@@ -21,6 +21,6 @@ pub use memo::{once_or_try, Cached, Memo, PerFile};
 pub use numbers::{NumberHasher, NumberMap, NumberTable};
 pub use packages::Package;
 pub use patches::{Patch, Patches, Specifiers};
-pub use run::{no_plugin_facts, Run, RunFacts};
+pub use run::{no_plugin_facts, shared_plugin_facts, Run, RunFacts};
 pub use shared::Shared;
 pub use texts::{Text, Texts};

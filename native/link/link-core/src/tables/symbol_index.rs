@@ -9,11 +9,11 @@ use super::Twins;
 use crate::shape::is_plain_name;
 use crate::TwinKeyed;
 use js_regex::js_regex;
-use link_api::{NotAnswered, NumberMap, NumberTable, Patch, Run, Text, Texts};
+use link_api::{CollectionElementOf, NotAnswered, NumberMap, NumberTable, Run, Text, Texts, TypeTest};
 use lookup::LookupSet;
 use model::{
-    said, says, CallFactsHas, ClassInfo, ClassInfoKind, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoGeneric, FunctionInfoTestCaseKind,
-    FunctionInfoVisibility, Id, Language, ManifestFactsHas, Str,
+    said, says, ClassInfo, ClassInfoKind, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoGeneric, FunctionInfoTestCaseKind,
+    FunctionInfoVisibility, Id, Language, ParamInfo, Str,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -125,16 +125,6 @@ impl Overload {
     }
 }
 
-/// The answers of `collectionElementOf` and `isFunctionType`, which are not ported, as the TypeScript gave them: by the
-/// language and the type as written. A question that is not in it is [`NotAnswered`]. It goes when the two are hooks.
-#[derive(Default)]
-pub struct CutAnswers {
-    pub element_of: NumberMap<(u32, Text), Option<Text>>,
-    pub function_type: NumberMap<(u32, Text), bool>,
-    /// The patches, until what finds them is ported. `None`: nobody says, and nothing is made after them.
-    pub patches: Option<Vec<Patch>>,
-}
-
 impl SymbolIndex {
     pub fn get(&self, file: FileId, name: Text) -> Option<&SymbolDef> {
         self.definitions.get(file, name).map(|made| &self.made[*made as usize].0)
@@ -205,8 +195,8 @@ impl MemberNames {
 }
 
 // port: src/core/symbol-linker.ts#buildSymbolIndex@ec8ba3faf1f5
-pub fn build_symbol_index(run: &Run, twins: &[Twins], cut: &CutAnswers) -> Result<SymbolIndex, NotAnswered> {
-    let mut builder = Builder { run, cut, index: SymbolIndex::default(), callable: BTreeMap::new() };
+pub fn build_symbol_index(run: &Run, twins: &[Twins]) -> Result<SymbolIndex, NotAnswered> {
+    let mut builder = Builder { run, index: SymbolIndex::default(), callable: BTreeMap::new() };
     for (file, twins) in run.files().iter().zip(twins) {
         builder.add_file(file, twins)?;
     }
@@ -215,7 +205,6 @@ pub fn build_symbol_index(run: &Run, twins: &[Twins], cut: &CutAnswers) -> Resul
 
 struct Builder<'r, 'm> {
     run: &'r Run<'m>,
-    cut: &'r CutAnswers,
     index: SymbolIndex,
     /// By the number of the language: the types whose value a call may run.
     callable: BTreeMap<u32, LookupSet<&'r str>>,
@@ -226,8 +215,8 @@ struct Builder<'r, 'm> {
 struct Registered<'m, 'n> {
     file: FileId,
     language: Language,
-    /// Whether the language says which types are a function's.
-    tells_functions: bool,
+    /// Which types are a function's, for a language that says so.
+    is_function_type: Option<TypeTest>,
     class: &'m ClassInfo,
     /// Of each method, `Class.method`: the name of its definition, whatever the key.
     names: &'n [Text],
@@ -262,7 +251,6 @@ impl<'r, 'm> Builder<'r, 'm> {
 
     fn add_file(&mut self, file: &'m FileAnalysis, twins: &Twins) -> Result<(), NotAnswered> {
         let (run, model, path) = (self.run, self.run.model(), file.file_path);
-        let stated = run.facts_for(file.language);
         let classes = file.classes.of(model);
         let members = MemberNames::of(run, file);
         let first_row = self.index.definitions.own.len();
@@ -274,7 +262,7 @@ impl<'r, 'm> Builder<'r, 'm> {
 
         // A test case a harness runs is no target of a call, for a language that says so.
         let cases_are_no_target = run.states(file.language, |stated| stated.test_cases_are_no_link_target);
-        let tells_elements = stated.is_some_and(|stated| stated.has.get(model, ManifestFactsHas::CollectionElementOf).is_some());
+        let element_of = run.ask(file.language).collection_element_of()?;
         let mut case_names: LookupSet<Text> = LookupSet::default();
         for function in file.functions.of(model) {
             let name = Text::from(function.name);
@@ -283,7 +271,7 @@ impl<'r, 'm> Builder<'r, 'm> {
                 continue;
             }
             let prev = self.find(path, name);
-            let made = self.function_def(file.language, tells_elements, function, prev)?;
+            let made = self.function_def(element_of, function, prev);
             self.set(Held::Name, path, name, made);
         }
 
@@ -291,28 +279,27 @@ impl<'r, 'm> Builder<'r, 'm> {
         // constructs: no strategy may land on one.
         let schema = declares_schema_types(run, file.language);
         let schema_classes: LookupSet<Text> = classes.iter().filter(|_| schema).map(|c| run.class_name(c)).collect();
-        let calls = run.loaded_facts_for(file.language).and_then(|loaded| loaded.calls);
-        let tells_functions = calls.is_some_and(|calls| calls.of(model).has.get(model, CallFactsHas::IsFunctionType).is_some());
+        let is_function_type = run.ask(file.language).calls().map_or(Ok(None), |calls| calls.is_function_type())?;
         let registered =
-            |class: usize| Registered { file: path, language: file.language, tells_functions, class: &classes[class], names: members.of_class(class) };
+            |class: usize| Registered { file: path, language: file.language, is_function_type, class: &classes[class], names: members.of_class(class) };
         let mut bare_names = BareNames::default();
         // A function's own class leaves the plain keys to a namesake no function holds: it is reached by its declaration's key.
         let named = if schema { &[] } else { twins.classes_by_name(run) };
         for class in named {
             let class = registered(*class as usize);
-            self.register_class(Held::Name, run.class_name(class.class), class, Some(&mut bare_names))?;
+            self.register_class(Held::Name, run.class_name(class.class), class, Some(&mut bare_names));
         }
 
         // A class the file declares twice (`Garage::Table`, `League::Table`; two nested `Builder`s) is also keyed by its own
         // declaration: a type reference that names one twin lands on that twin's members. The plain `Class.member` keys above
         // keep the last twin's, which is what a reference by name alone reaches. The last twin answers a bare name already.
         for (at, class) in classes.iter().enumerate().filter(|(_, c)| !schema && twins.has(run.class_name(c))) {
-            self.register_class(Held::Twin, class_key(run, class), registered(at), None)?;
+            self.register_class(Held::Twin, class_key(run, class), registered(at), None);
         }
 
         // A nested class (`Garage.Car.Builder`) is also keyed by its qualified path: its members, and the class apart.
         for (at, key) in nested.iter().filter(|_| !schema) {
-            self.register_class(Held::Path, *key, registered(*at), None)?;
+            self.register_class(Held::Path, *key, registered(*at), None);
         }
 
         // The exports fill in what no function or method has.
@@ -349,20 +336,19 @@ impl<'r, 'm> Builder<'r, 'm> {
     }
 
     /// The class under `key` and its members under `key.member`. A path has only the members: the class stands apart.
-    fn register_class(&mut self, held: Held, key: Text, of: Registered<'m, '_>, mut bare_names: Option<&mut BareNames>) -> Result<(), NotAnswered> {
+    fn register_class(&mut self, held: Held, key: Text, of: Registered<'m, '_>, mut bare_names: Option<&mut BareNames>) {
         let (run, class) = (self.run, of.class);
         let own = if held == Held::Path { Held::NestedClass } else { held };
         self.set(own, of.file, key, plain(run.class_name(class), class.line, class.end_line));
         let prefix = run.texts.get(key);
         for (method, name) in class.methods.of(run.model()).iter().zip(of.names) {
             let key = if held == Held::Name { *name } else { run.texts.keep(&[prefix, ".", run.text(method.name)].concat()) };
-            let made = self.register_method(held, prefix, key, of, method, *name)?;
+            let made = self.register_method(held, prefix, key, of, method, *name);
             if let (Some(made), Some(bare_names)) = (made, bare_names.as_deref_mut()) {
                 self.add_bare_name(bare_names, of, method, made);
             }
         }
         self.register_read_accessors(held, prefix, of);
-        Ok(())
     }
 
     /// The method by its bare name, where no function has it yet. A constructor its name does not mark (Dart's
@@ -437,7 +423,7 @@ impl<'r, 'm> Builder<'r, 'm> {
     /// function is what the name means before a property no call takes, and overloads fold their return types. The number of the
     /// definition that it stored under `key`.
     // port: src/core/symbol-linker.ts#registerMethod@d0cbd3d9c8ac
-    fn register_method(&mut self, held: Held, prefix: &str, key: Text, of: Registered, method: &FunctionInfo, name: Text) -> Result<Option<u32>, NotAnswered> {
+    fn register_method(&mut self, held: Held, prefix: &str, key: Text, of: Registered, method: &FunctionInfo, name: Text) -> Option<u32> {
         let (run, model) = (self.run, self.run.model());
         let explicit = says(method.explicit_interface(model));
         let class_level = method.class_level(model).is_some();
@@ -451,8 +437,8 @@ impl<'r, 'm> Builder<'r, 'm> {
             let prefix = [prefix, CLASS_LEVEL].concat();
             let key = run.texts.keep(&[&prefix, ".", run.text(method.name)].concat());
             if class_level {
-                self.register_method(held, &prefix, key, of, method, name)?;
-                return Ok(None);
+                self.register_method(held, &prefix, key, of, method, name);
+                return None;
             }
             if self.index.table(held).get((of.file, key)).copied().is_none() {
                 self.index.hold(&run.texts, held, of.file, key, beside);
@@ -460,10 +446,10 @@ impl<'r, 'm> Builder<'r, 'm> {
             }
         }
         // `let crest: Crest = { … }()` beside `func crest(size:)`: no overload of it, whichever comes first.
-        let no_call = self.uncallable(of, method)?;
+        let no_call = self.uncallable(of, method);
         let callable = |prev: &u32| !self.def(*prev).uncallable();
         if no_call && prev.as_ref().is_some_and(callable) {
-            return Ok(None);
+            return None;
         }
         if !no_call {
             prev = prev.filter(callable);
@@ -473,7 +459,7 @@ impl<'r, 'm> Builder<'r, 'm> {
             // An explicit interface implementation shares its name with the class's own member: the member a class-typed
             // receiver reaches is the latter, whichever line comes first.
             if explicit {
-                return Ok(None);
+                return None;
             }
             // A Rust trait-impl method beside an inherent one of the same name: a concrete receiver reaches the inherent. Of two
             // trait twins the first is kept, and marked: argument types are not told apart.
@@ -484,7 +470,7 @@ impl<'r, 'm> Builder<'r, 'm> {
                 }
                 // A caller outside the module the inherent one is kept to reaches the trait's.
                 rest.restricted_to = None;
-                return Ok(None);
+                return None;
             }
         }
 
@@ -510,7 +496,7 @@ impl<'r, 'm> Builder<'r, 'm> {
             None => rest.first = Some(Overload::of(run, method)),
             Some(prev) => rest.overloads = Some(self.add_overload(prev, method)),
         }
-        Ok(Some(self.set(held, of.file, key, (SymbolDef { name, line: method.line, flags }, rest))))
+        Some(self.set(held, of.file, key, (SymbolDef { name, line: method.line, flags }, rest)))
     }
 
     /// The overloads of the name of `prev` with the method added, in declaration order: the first starts the list.
@@ -528,20 +514,16 @@ impl<'r, 'm> Builder<'r, 'm> {
     /// the name means it; never for a language that does not say which types are. A property of no stated type, or of a type
     /// some file of the language names a function type or gives a member that makes it callable, may hold one.
     // port: src/core/symbol-linker.ts#uncallableProperties@80d2d187d918
-    fn uncallable(&mut self, of: Registered, member: &FunctionInfo) -> Result<bool, NotAnswered> {
+    fn uncallable(&mut self, of: Registered, member: &FunctionInfo) -> bool {
         let (run, model) = (self.run, self.run.model());
-        let Some(written) = said(member.return_type).map(Text::from).filter(|_| of.tells_functions) else { return Ok(false) };
-        if member.property(model).is_none() || member.held_closure(model).is_some() {
-            return Ok(false);
+        let Some((is_function_type, written)) = of.is_function_type.zip(said(member.return_type)) else { return false };
+        let written = run.text(written);
+        if member.property(model).is_none() || member.held_closure(model).is_some() || is_function_type(written) {
+            return false;
         }
-        let language = of.language as u32;
-        let is_function = self.cut.function_type.get(&(language, written)).ok_or(NotAnswered { hook: "calls.is_function_type", language: of.language })?;
-        if *is_function {
-            return Ok(false);
-        }
-        let callable = self.callable.entry(language).or_insert_with(|| callable_type_names(run, of.language));
-        let named = js_regex!(r"[\p{L}\p{N}_$]+", "gu").match_all(run.texts.get(written)).any(|name| callable.contains(name.as_str()));
-        Ok(!named)
+        let callable = self.callable.entry(of.language as u32).or_insert_with(|| callable_type_names(run, of.language));
+        let named = js_regex!(r"[\p{L}\p{N}_$]+", "gu").match_all(written).any(|name| callable.contains(name.as_str()));
+        !named
     }
 
     /// A property read through its accessor method (`property Points read GetPoints`): the property's name answers with that
@@ -562,7 +544,7 @@ impl<'r, 'm> Builder<'r, 'm> {
 
     /// A free function's definition; `prev` is the one an earlier declaration of the name left (overloads).
     // port: src/core/symbol-linker.ts#functionDef@0ba978a36eeb
-    fn function_def(&self, language: Language, tells_elements: bool, function: &FunctionInfo, prev: Option<u32>) -> Result<(SymbolDef, Rest), NotAnswered> {
+    fn function_def(&self, element_of: Option<CollectionElementOf>, function: &FunctionInfo, prev: Option<u32>) -> (SymbolDef, Rest) {
         let (run, model) = (self.run, self.run.model());
         let before = prev.map(|prev| &self.index.made[prev as usize].1);
         let mut rest = Rest { end_line: function.end_line, ..rest_of(run, before, function) };
@@ -570,30 +552,23 @@ impl<'r, 'm> Builder<'r, 'm> {
         if before.is_none() {
             rest.returns_module = said(function.returns_module(model)).map(Text::from);
             rest.passes_through = pass_through_index(run, function);
-            if rest.passes_through.is_none() && tells_elements {
-                rest.passes_element = self.pass_element_index(language, function)?;
+            if let (None, Some(element_of)) = (rest.passes_through, element_of) {
+                rest.passes_element = pass_element_index(run, function, element_of);
             }
             if function.returns_own_class(model).is_some() {
                 flags = SymbolDef::RETURNS_OWN_CLASS;
             }
         }
-        Ok((SymbolDef { name: function.name.into(), line: function.line, flags }, rest))
+        (SymbolDef { name: function.name.into(), line: function.line, flags }, rest)
     }
+}
 
-    /// The first parameter whose elements have the type that the function returns (`all: List<T>` of `first<T>(…): T`).
-    // port: src/core/symbol-linker.ts#passElementIndex@9606e855c5b1
-    fn pass_element_index(&self, language: Language, function: &FunctionInfo) -> Result<Option<u32>, NotAnswered> {
-        let run = self.run;
-        let Some(returned) = named_return(run, function) else { return Ok(None) };
-        for (at, param) in function.params.of(run.model()).iter().enumerate() {
-            let Some(written) = said(param.r#type).map(Text::from) else { continue };
-            let element = self.cut.element_of.get(&(language as u32, written)).ok_or(NotAnswered { hook: "collection_element_of", language })?;
-            if element.is_some_and(|element| run.texts.get(element) == returned) {
-                return Ok(Some(at as u32));
-            }
-        }
-        Ok(None)
-    }
+/// The first parameter whose elements have the type that the function returns (`all: List<T>` of `first<T>(…): T`).
+// port: src/core/symbol-linker.ts#passElementIndex@9606e855c5b1
+fn pass_element_index(run: &Run, function: &FunctionInfo, element_of: CollectionElementOf) -> Option<u32> {
+    let returned = named_return(run, function)?;
+    let hands_out = |param: &ParamInfo| said(param.r#type).is_some_and(|written| element_of(run.text(written), None).as_deref() == Some(returned));
+    function.params.of(run.model()).iter().position(hands_out).map(|at| at as u32)
 }
 
 /// What a function and a method have alike of the fields that are not read: `before` is what an earlier declaration of the
@@ -638,6 +613,7 @@ fn callable_type_names<'r>(run: &'r Run, language: Language) -> LookupSet<&'r st
 }
 
 /// `League::Club` and `league.Club` → `Club`.
+// port: src/core/symbol-linker.ts#lastNameOf@bdb9bd39f770
 fn last_name_of(name: &str) -> &str {
     let last = name.split("::").last().unwrap_or(name);
     last.rsplit(['.', '\\']).next().unwrap_or(last)
@@ -785,28 +761,27 @@ fn overload_return(run: &Run, before: Option<&Rest>, returned: Option<Text>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::with_facts;
+    use crate::tests::{with_facts, with_hooks};
+    use link_api::{CallHooks, Hooks};
+    use std::borrow::Cow;
 
     const FACTS: [&str; 2] = [
         r#"{"typescript":{"has":{}},"java":{"has":{},"lexicalClassRanges":true},"kotlin":{"has":{"collectionElementOf":true}},"protobuf":{"has":{},"apiContract":true},"sql":{"has":{},"schemaFormat":true},"robot":{"has":{},"testCasesAreNoLinkTarget":true}}"#,
         r#"{"swift":{"calls":{"has":{"isFunctionType":true},"resultApplication":{"members":["callAsFunction"]}}},"typescript":{},"java":{},"kotlin":{},"protobuf":{},"sql":{},"robot":{},"rust":{},"pascal":{},"scala":{},"go":{}}"#,
     ];
 
-    /// Asks about the one file of a language. The two cut questions have an answer for the types that the tests write.
+    /// The two questions of types that the languages of [`FACTS`] say they answer.
+    const HOOKS: &Hooks = &Hooks {
+        collection_element_of: Some(|written, _| written.strip_prefix("List<")?.strip_suffix('>').map(Cow::Borrowed)),
+        calls: &CallHooks { is_function_type: Some(|written| written.contains("->")), ..CallHooks::NONE },
+        ..Hooks::NONE
+    };
+
+    /// Asks about the one file of a language.
     #[track_caller]
     fn with_index<T>(language: &str, file: &str, ask: impl FnOnce(&Run, &SymbolIndex) -> T) -> T {
         let files = format!(r#"[{{"filePath":"club","language":"{language}",{file}}}]"#);
-        with_facts(&files, FACTS, |run| {
-            let mut cut = CutAnswers::default();
-            let language = run.files()[0].language as u32;
-            for (written, element) in [("List<T>", Some("T")), ("T", None), ("Kit", None)] {
-                cut.element_of.insert((language, run.texts.keep(written)), element.map(|element| run.texts.keep(element)));
-            }
-            for (written, function) in [("Kit", false), ("League.Handler", false), ("() -> Kit", true)] {
-                cut.function_type.insert((language, run.texts.keep(written)), function);
-            }
-            ask(run, &build_symbol_index(run, &Twins::of_files(run), &cut).unwrap())
-        })
+        with_hooks(&files, ["", "[]"], FACTS, HOOKS, |run| ask(run, &build_symbol_index(run, &Twins::of_files(run)).unwrap()))
     }
 
     /// The entries of a table: the key, and the definition as `name@line` with the fields that say something.
@@ -1007,12 +982,12 @@ mod tests {
     fn a_question_without_an_answer_stops() {
         let files = r#"[{"filePath":"club","language":"swift","classes":[{"name":"Club","methods":[{"name":"crest","property":true,"returnType":"Kit"}]}]}]"#;
         with_facts(files, FACTS, |run| {
-            let asked = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).err().expect("no answer");
+            let asked = build_symbol_index(run, &Twins::of_files(run)).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("calls.is_function_type", Language::Swift));
         });
         let files = r#"[{"filePath":"club","language":"kotlin","functions":[{"name":"first","returnType":"T","params":[{"name":"all","type":"List<T>"}]}]}]"#;
         with_facts(files, FACTS, |run| {
-            let asked = build_symbol_index(run, &Twins::of_files(run), &CutAnswers::default()).err().expect("no answer");
+            let asked = build_symbol_index(run, &Twins::of_files(run)).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("collection_element_of", Language::Kotlin));
         });
     }

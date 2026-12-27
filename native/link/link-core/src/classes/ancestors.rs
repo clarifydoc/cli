@@ -13,7 +13,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether a type is named through its owner (`Right.Builder`) in a language where that is a path of types.
     // port: src/core/symbol-linker.ts#writtenThroughOwner@029f44557a0d
-    fn written_through_owner(self, language: Language, written: &str) -> bool {
+    pub(crate) fn written_through_owner(self, language: Language, written: &str) -> bool {
         written.contains('.') && written.starts_with(|first: char| first.is_ascii_uppercase()) && self.run.states(language, |stated| stated.owner_path_types)
     }
 

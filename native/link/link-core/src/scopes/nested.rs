@@ -5,7 +5,7 @@ use super::Nested;
 use crate::shape::behind;
 use crate::{Cx, Res, Site};
 use link_api::Text;
-use model::{CallInfoKind, DeclarationSpan, FileId, Model, Num};
+use model::{CallInfoKind, ClassInfo, DeclarationSpan, FileId, Id, Model, Num};
 
 impl NestedScopes {
     fn children(&self, model: &Model) -> &Children {
@@ -200,17 +200,19 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#classesWithOwners@53126aa8d982
     fn classes_with_owners(self, file: FileId, name: Text) -> bool {
         let model = self.run.model();
-        let mut named = self.run.analysis(file).classes.of(model).iter().filter(|class| self.run.class_name(class) == name);
-        let owned = || {
-            named.any(|class| {
-                self.nesting(file).nodes.iter().any(|node| {
-                    let function = node.function.of(model);
-                    let apart = function.line > class.line || class.end_line > function.end_line;
-                    let same = function.line == class.line && function.end_line == class.end_line;
-                    !apart && !same && !class.methods.ids().any(|method| method == node.function)
-                })
-            })
-        };
+        let classes = self.run.analysis(file).classes;
+        let owned = || classes.ids().any(|class| self.run.class_name(class.of(model)) == name && self.in_function(file, class));
         self.caches.scopes.class_owners.get_or((file, name), owned)
+    }
+
+    /// Whether a function holds the class in its body. A method of the class itself does not.
+    pub(crate) fn in_function(self, file: FileId, class: Id<ClassInfo>) -> bool {
+        let (model, declared) = (self.run.model(), class.of(self.run.model()));
+        self.nesting(file).nodes.iter().any(|node| {
+            let function = node.function.of(model);
+            let apart = function.line > declared.line || declared.end_line > function.end_line;
+            let same = function.line == declared.line && function.end_line == declared.end_line;
+            !apart && !same && !declared.methods.ids().any(|method| method == node.function)
+        })
     }
 }

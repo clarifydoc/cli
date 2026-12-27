@@ -1,6 +1,5 @@
 use super::*;
 use crate::tests::{calls, class, definition, function, list, stop, with_run, with_tables, Given};
-use crate::Stop;
 use js_regex::js_regex;
 
 const NO_RULE: &str = "";
@@ -214,7 +213,7 @@ fn a_call_of_a_class_that_is_declared_twice_stops() {
     assert_eq!(of(r#""enclosingTypesFirst":true"#, 25, "Kit", FILE), stop(8346));
     assert_eq!(of(r#""has":{"lexicalConstants":true}"#, 25, "Kit", FILE), stop(8347));
     let by_owner = r#""twinClassesByOwner":true"#;
-    assert_eq!(of(by_owner, 25, "Kit", FILE), Err(Stop::Outside(("twin-classes", 276))));
+    assert_eq!(of(by_owner, 25, "Kit", FILE), stop(8341));
     assert_eq!([of(by_owner, 25, "Club.Kit", FILE), of(by_owner, 25, "Kit", "kit.go")], [Ok(()), Ok(())]);
 }
 

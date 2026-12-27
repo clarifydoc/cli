@@ -118,6 +118,14 @@ impl<'m> Run<'m> {
         &self.known_packages().rows
     }
 
+    /// Those of them that a language can import: the packages of its registries, one registry after the other.
+    // port: src/core/import-directories.ts#packagesOfLanguage@283fe16e59af
+    pub fn packages_of(&self, language: Language) -> impl Iterator<Item = &Package<'m>> {
+        let registries = self.facts_for(language).map(|facts| facts.package_ecosystems.unwrap_or_default());
+        let registries = registries.unwrap_or_default().of(self.model());
+        registries.iter().flat_map(|registry| self.packages().iter().filter(move |package| package.ecosystem == *registry))
+    }
+
     fn known_packages(&self) -> &Packages<'m> {
         self.packages.get_or_init(|| Packages::new(self.facts.sub_projects, self.facts.model))
     }
@@ -272,7 +280,14 @@ impl<'m> Run<'m> {
 
 /// The table of the plugins with nothing in it, for tests. No file has a source ending.
 pub fn no_plugin_facts(model: &mut Model) -> PluginFactsTable {
-    model::read(model, &format!(r#"{{"shared":{NO_SHARED_FACTS},"manifests":{{}},"loaded":{{}}}}"#)).unwrap()
+    shared_plugin_facts(model, "")
+}
+
+/// The same with these fields of what is one value for all languages, for tests.
+pub fn shared_plugin_facts(model: &mut Model, shared: &str) -> PluginFactsTable {
+    let none = NO_SHARED_FACTS.strip_suffix('}').expect("an object");
+    let comma = if shared.is_empty() { "" } else { "," };
+    model::read(model, &format!(r#"{{"shared":{none}{comma}{shared}}},"manifests":{{}},"loaded":{{}}}}"#)).unwrap()
 }
 
 const NO_SHARED_FACTS: &str = r#"{"builtinMembers":[],"languageOfExtension":{},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{},"fragmentExtensions":{},"sourceExtension":{"source":"$^","flags":""},"externalModulePrefixes":[],"packageSeparators":{}}"#;

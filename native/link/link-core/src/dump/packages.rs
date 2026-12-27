@@ -59,7 +59,7 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
         "libraryImport" => {
             let file = asked.file(0);
             let import = &run.analysis(file).imports.of(run.model())[asked.number(1) as usize];
-            tables.name_scope.library.binds(cx, file, import, run.texts.keep(asked.text(2))).map(|binds| binds.to_string())
+            tables.name_scope.library.binds(cx, file, import.source.into(), run.texts.keep(asked.text(2))).map(|binds| binds.to_string())
         }
         _ => return None,
     })
@@ -75,7 +75,7 @@ fn text_or_null(run: &Run, text: Option<Text>) -> String {
 #[cfg(test)]
 mod tests {
     use crate::tests::{with_tables, Given};
-    use crate::{answer, table_lines, PackageProject, Stop};
+    use crate::{answer, table_lines, PackageProject};
     use link_api::{NumberTable, Patch};
     use model::PackageEcosystem;
 
@@ -110,14 +110,15 @@ mod tests {
     }
 
     #[test]
-    fn a_question_that_is_not_ported_says_so() {
+    fn a_question_that_nobody_knows_has_no_answer() {
         with_tables(
-            Given { files: &[("club.go", "")], ..Given::default() },
+            Given { files: &[("kits/club.go", "")], ..Given::default() },
             |_, _| (),
             |cx| {
-                let asked = answer(cx, "importDirectory.exact", &[Some("kits"), Some("club.go")]);
-                assert_eq!(asked, Some(Err(Stop::Outside(("import-directories", 96)))));
-                assert_eq!(answer(cx, "importDirectory.best", &[]), None);
+                let asked = |question| answer(cx, question, &[Some("cup/kits"), Some("kits/club.go")]);
+                assert_eq!(asked("importDirectory"), Some(Ok("\"kits\"".to_string())));
+                assert_eq!(asked("importDirectory.exact"), Some(Ok("undefined".to_string())));
+                assert_eq!(asked("importDirectory.best"), None);
             },
         );
     }

@@ -60,6 +60,17 @@ pub enum Told<T> {
     Unsaid,
 }
 
+impl<T> Told<T> {
+    /// The same, or what another rule says where this one has no word on it.
+    pub(crate) fn or(self, other: impl FnOnce() -> Self) -> Self {
+        if let Told::Unsaid = self {
+            other()
+        } else {
+            self
+        }
+    }
+}
+
 /// The classes that a rule looks a name up in. `buildMemberTypes` runs before the tables of them are made and brings an
 /// index of its own: fewer files for a name, and the last class of a name in a file.
 #[derive(Clone, Copy)]

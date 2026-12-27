@@ -15,19 +15,31 @@ impl ClassFiles {
 }
 
 /// `typeDecls` and `sharedSymbols`, which the catalogs of the whole project are built from: the classes of the files that
-/// declare types, and the names of the index without those of a file that keeps its own to itself. A design file names the
-/// class its code unit declares, and the classes of a schema are data that no call constructs.
+/// declare types, and the names of the index without those of a file that keeps its own to itself.
 // port: src/core/symbol-linker.ts#sharedCatalogInputs@02fdc7fa5f65
 pub fn shared_catalog_inputs<'r, 'm>(
     run: &'r Run<'m>,
     symbols: &'r SymbolIndex,
 ) -> (impl Iterator<Item = (FileId, Text)> + use<'r, 'm>, impl Iterator<Item = (FileId, Text)> + use<'r, 'm>) {
-    let model = run.model();
-    let is_shared = move |file: FileId| run.analysis(file).local_definitions(model).is_none();
-    let declares_types = move |file: &&FileAnalysis| !is_design_format(run, file.language) && !declares_schema_types(run, file.language);
-    let declaring = run.files().iter().filter(declares_types).filter(move |file| is_shared(file.file_path));
-    let type_decls = declaring.flat_map(|file| file.classes.of(model).iter().map(|class| (file.file_path, run.class_name(class))));
-    (type_decls, symbols.definitions.own.rows().iter().map(|(key, _)| *key).filter(move |(file, _)| is_shared(*file)))
+    let classes = |file: &'m FileAnalysis| file.classes.of(run.model()).iter().map(|class| (file.file_path, run.class_name(class)));
+    let names = symbols.definitions.own.rows().iter().map(|(key, _)| *key);
+    (type_decls(run).flat_map(classes), names.filter(|(file, _)| is_shared(run, run.analysis(*file))))
+}
+
+/// The files that declare types for the whole project.
+pub(crate) fn type_decls<'r, 'm>(run: &'r Run<'m>) -> impl Iterator<Item = &'m FileAnalysis> + use<'r, 'm> {
+    run.files().iter().filter(|file| declares_types(run, file))
+}
+
+/// Whether another file can mean what the file declares.
+pub(crate) fn is_shared(run: &Run, file: &FileAnalysis) -> bool {
+    file.local_definitions(run.model()).is_none()
+}
+
+/// Whether the classes of the file are types of the project (`typeDecls`). A design file names the class its code unit declares,
+/// and the classes of a schema are data that no call constructs.
+pub(crate) fn declares_types(run: &Run, file: &FileAnalysis) -> bool {
+    !is_design_format(run, file.language) && !declares_schema_types(run, file.language) && is_shared(run, file)
 }
 
 // port: src/core/symbol-linker.ts#isDesignFormat@a5089652f756
@@ -60,7 +72,7 @@ pub fn build_class_at(run: &Run, twins: &[Twins]) -> TwinKeyed<Id<ClassInfo>> {
 }
 
 /// More files than this declare no class that a name could still tell apart (`CLASS_FILES_CAP`).
-const MOST_FILES: usize = 32;
+pub(crate) const MOST_FILES: usize = 32;
 
 // port: src/core/written-supertypes.ts#filesByClassName@2e786a422bdb
 pub fn files_by_class_name(type_decls: impl Iterator<Item = (FileId, Text)>) -> ClassFiles {

@@ -1,7 +1,8 @@
 //! The class or the function that a declaration belongs to, by path (`src/core/owner-paths.ts`).
 
+use super::class_nesting::classes_open_at;
 use super::symbol_index::MemberNames;
-use super::twin_classes::written_twice;
+use super::twin_classes::{written_twice, Twins};
 use crate::name_set::NameSet;
 use crate::shape::behind;
 use link_api::{NumberMap, Run, Text};
@@ -11,7 +12,7 @@ use std::cmp::Reverse;
 
 /// The owner paths of a file. Of the names that the TypeScript answers with one, only a class is asked for so far.
 #[derive(Default)]
-pub(super) struct OwnerIndex {
+pub(crate) struct OwnerIndex {
     /// By the name and the line, for each class that stands in another declaration or whose plugin states a path.
     classes: NumberMap<(Text, u32), Text>,
     /// Whether a name of the file is spelled through its owner at all.
@@ -19,6 +20,10 @@ pub(super) struct OwnerIndex {
 }
 
 impl OwnerIndex {
+    pub fn of(run: &Run, file: &FileAnalysis) -> Self {
+        owner_index(run, file, &MemberNames::of(run, file))
+    }
+
     /// What the links call the class: its path, or its name where nothing holds it.
     pub fn class_symbol(&self, run: &Run, class: &ClassInfo) -> Text {
         let name = run.class_name(class);
@@ -97,6 +102,42 @@ fn contains(outer: &Node, inner: &Node) -> bool {
     outer.line <= inner.line
         && outer.end_line >= inner.end_line
         && (outer.line < inner.line || outer.end_line > inner.end_line || (!outer.is_function() && inner.is_function()))
+}
+
+/// Of the classes called `name` in the file of `target`, which declares several, the one that code on the line of the other
+/// file means by the name alone: the one at the first owner path of the classes that are open there, innermost first, then at
+/// the top of the file. `None` where that path holds none or two. `index_of` keeps the paths of a file.
+// port: src/core/symbol-linker.ts#enclosingTwin@e1d62287e145
+pub(crate) fn enclosing_twin<'i>(
+    run: &Run,
+    (file, line): (&FileAnalysis, u32),
+    name: Text,
+    target: &Twins,
+    index_of: impl Fn(&FileAnalysis) -> &'i OwnerIndex,
+) -> Option<u32> {
+    if line == 0 || !target.has(name) {
+        return None;
+    }
+    let model = run.model();
+    let (here, declaring) = (index_of(file), run.analysis(target.file));
+    let (there, classes) = (index_of(declaring), declaring.classes.of(model));
+    let called = |class: &&ClassInfo| run.class_name(class) == name && class.synthetic(model).is_none();
+    let twins = (0..).zip(classes).filter(|(_, class)| called(class)).map(|(at, class)| (at, there.class_symbol(run, class)));
+    let twins: Vec<(u32, Text)> = twins.collect();
+    let around = file.classes.of(model);
+    let mut open: Vec<&str> =
+        classes_open_at(model, around, line, true).into_iter().map(|class| run.texts.get(here.class_symbol(run, &around[class as usize]))).collect();
+    open.sort_by_key(|path| Reverse(path.matches('.').count()));
+    let name = run.texts.get(name);
+    for scope in open.into_iter().chain([""]) {
+        let is_there =
+            |path: &str| if scope.is_empty() { path == name } else { path.strip_prefix(scope).and_then(|rest| rest.strip_prefix('.')) == Some(name) };
+        let mut hits = twins.iter().filter(|(_, path)| is_there(run.texts.get(*path)));
+        if let Some((hit, _)) = hits.next() {
+            return hits.next().is_none().then_some(*hit);
+        }
+    }
+    None
 }
 
 /// The index of one file. Functions are the names the links spell: the file's `complexities` rows, its functions and its

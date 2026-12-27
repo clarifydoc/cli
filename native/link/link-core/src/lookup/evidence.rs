@@ -28,8 +28,25 @@ pub(crate) fn evidence_full_name(run: &Run, file: &FileAnalysis, separator: &str
     }
 }
 
-fn said(name: Option<Text>) -> Option<Text> {
+pub(super) fn said(name: Option<Text>) -> Option<Text> {
     name.filter(|name| *name != Text::EMPTY)
+}
+
+/// Whether the file declares a class of the simple name, in lower case, whose namespace makes `full` of it
+/// ([`evidence_full_name`]). A file that states no namespace of a class of the name has that of the file.
+// port: src/core/class-evidence.ts#declaresEvidenceName@dcfd92df8fb1
+pub(super) fn declares_evidence_name(run: &Run, file: &FileAnalysis, separator: &str, simple: &str, full: &str) -> bool {
+    let is_full = |namespace: Option<Text>| match said(namespace) {
+        Some(namespace) => [run.texts.get(namespace), separator, simple].concat().to_lowercase() == full,
+        None => simple.to_lowercase() == full,
+    };
+    let classes = file.classes.of(run.model());
+    let several = classes.iter().any(|class| said(run.class_namespace(class)).is_some());
+    let mut named = classes.iter().filter(|class| several && run.texts.get(run.class_name(class)).to_lowercase() == simple).peekable();
+    if named.peek().is_none() {
+        return is_full(file.declared_namespace.map(Text::from));
+    }
+    named.any(|class| is_full(run.class_namespace(class)))
 }
 
 /// The package of the declaration on the line: of the innermost package block that holds it, else of the file. Empty for
@@ -71,6 +88,20 @@ mod tests {
             assert_eq!(name("cup.php", "Kit\\Club", 0), "cup\\kit\\club");
             assert_eq!([4, 13, 20].map(|line| name("two.php", "Club", line)), ["cup\\home\\club", "club", "cup\\club"]);
             assert_eq!(name("none.php", "Club", 0), "club");
+        });
+    }
+
+    #[test]
+    fn a_file_declares_a_name_by_the_namespace_of_its_class_else_by_its_own() {
+        let files = r#"[{"filePath":"one.php","language":"php","declaredNamespace":"Cup","classes":[{"name":"Club"}]},
+            {"filePath":"two.php","language":"php","declaredNamespace":"Cup","classes":[{"name":"Club","namespace":"Home"},{"name":"CLUB"}]},
+            {"filePath":"bare.php","language":"php"}]"#;
+        with_facts(files, NO_FACTS, |run| {
+            let declares = |path: &str, simple: &str, full: &str| declares_evidence_name(run, run.analysis(run.file(path).unwrap()), "\\", simple, full);
+            assert_eq!([declares("one.php", "club", "cup\\club"), declares("one.php", "club", "club")], [true, false]);
+            assert_eq!(["home\\club", "club", "cup\\club"].map(|full| declares("two.php", "club", full)), [true, true, false]);
+            assert!(declares("two.php", "kit", "cup\\kit"), "no class of the name, so the namespace of the file stands");
+            assert!(declares("bare.php", "club", "club"));
         });
     }
 

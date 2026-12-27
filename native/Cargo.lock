@@ -103,7 +103,10 @@ dependencies = [
 name = "link-cpp"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]
@@ -111,10 +114,21 @@ name = "link-csharp"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]
 name = "link-dart"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
+name = "link-elixir"
 version = "0.1.0"
 dependencies = [
  "link-api",
@@ -126,6 +140,17 @@ name = "link-go"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
+name = "link-import-keys"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]
@@ -133,6 +158,8 @@ name = "link-java-kotlin"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]
@@ -141,6 +168,7 @@ version = "0.1.0"
 dependencies = [
  "js_regex",
  "link-api",
+ "link-shared",
  "lookup",
  "model",
 ]
@@ -150,6 +178,8 @@ name = "link-php"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]
@@ -160,7 +190,9 @@ dependencies = [
  "link-cpp",
  "link-csharp",
  "link-dart",
+ "link-elixir",
  "link-go",
+ "link-import-keys",
  "link-java-kotlin",
  "link-javascript",
  "link-php",
@@ -178,7 +210,11 @@ dependencies = [
 name = "link-python"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
+ "link-shared",
+ "lookup",
+ "model",
 ]
 
 [[package]]
@@ -186,6 +222,9 @@ name = "link-ruby"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-shared",
+ "lookup",
+ "model",
 ]
 
 [[package]]
@@ -202,7 +241,10 @@ dependencies = [
 name = "link-scala"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]
@@ -220,6 +262,8 @@ name = "link-swift"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]

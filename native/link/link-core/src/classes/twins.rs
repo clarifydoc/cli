@@ -1,6 +1,6 @@
 //! Which of the classes of one name in one file a call means.
 
-use crate::tables::{twins_known_by_owner, TwinAsked};
+use crate::tables::{twins_known_by_owner, TwinAsked, TwinSide, TypeRef};
 use crate::{Cx, Res, Site, SymbolDef, Twins};
 use link_api::Text;
 use model::{FileId, ManifestFactsHas};
@@ -18,7 +18,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (language, line) = (self.run.language_of(site.file), site.call.line);
         let bare = line != 0 && written == class;
         if twins_known_by_owner(self.run, language) {
-            never!(bare && self.twin_as_written(site.file, line, written, file, class)?.is_some(), 8341);
+            never!(bare && self.twin_as_written((site.file, Some(line)), &[written], TypeRef { name: class, file }, None)?.is_some(), 8341);
             return Ok(());
         }
         never!(bare && file == site.file && self.twins(file).function_twin(self.run, line, class, false).is_some(), 8344);
@@ -29,12 +29,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The class `name` of `target` that `written` means at the line of `source`. What the line imports is read only where
-    /// there are two to choose from. The names a class inherits decide only there too, where [`Twins::named_twin`] stops.
+    /// there are two to choose from, and only there do the names that a class inherits decide.
     // port: src/core/symbol-linker.ts#twinAsWritten@aed6807626e0
-    fn twin_as_written(self, source: FileId, line: u32, written: Text, target: FileId, name: Text) -> Res<Option<u32>> {
-        let target = self.twins(target);
-        let imports = if target.has(name) { self.imports_at_line(source, Some(line))? } else { &[] };
-        let asked = TwinAsked { imports, line: Some(line), written: &[written], name };
+    pub(crate) fn twin_as_written(self, at: (FileId, Option<u32>), written: &[Text], class: TypeRef, header: Option<u32>) -> Res<Option<u32>> {
+        let ((source, line), TypeRef { name, file }) = (at, class);
+        let target = self.twins(file);
+        let imports = if target.has(name) { self.imports_at_line(source, line)? } else { &[] };
+        let inherited = |file, class| self.inherited_names(file, class);
+        let asked = TwinAsked { imports, line, written, name, side: TwinSide::Class, inherited: Some(&inherited), header };
         self.twins(source).named_twin(self.run, asked, target)
     }
 
@@ -55,7 +57,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
 /// A symbol as the links spell it, without the keys of twins: `symbol.replace(/@L\d+(?=\.|$)/g, "")`.
 // port: src/core/symbol-linker.ts#plainSymbol@dc96e47a8ff1
-pub(super) fn plain_symbol(symbol: &str) -> Cow<'_, str> {
+pub(crate) fn plain_symbol(symbol: &str) -> Cow<'_, str> {
     let mut rest = symbol;
     let mut plain = String::new();
     while let Some((before, after)) = rest.split_once("@L") {

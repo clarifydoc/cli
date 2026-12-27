@@ -111,8 +111,8 @@ fn twin_ids(cx: Cx, asked: Asked) -> Res<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{with_tables, Given};
-    use crate::{answer, table_lines, AliasDef, AliasIndex, ByFamily, IndexedBinding, LeafEntry, NamedIn, ProjectClass, Stop, Tables};
+    use crate::tests::{class, fields, function, list, with_run, with_tables, Given};
+    use crate::{answer, table_lines, AliasDef, AliasIndex, ByFamily, IndexedBinding, LeafEntry, NamedIn, ProjectClass, Tables};
     use link_api::Run;
 
     const CLUB: &str = concat!(
@@ -176,18 +176,18 @@ mod tests {
 
     #[test]
     fn line_twins_are_asked_about_where_a_run_has_them() {
-        with_tables(
-            Given { files: &[("club.go", CLUB)], ..Given::default() },
-            |_, tables| tables.line_twins = None,
-            |cx| assert_eq!(answer(cx, "lineTwins", &[]), Some(Ok("false".into()))),
-        );
-        with_tables(
-            Given { files: &[("club.go", CLUB)], ..Given::default() },
-            |_, tables| tables.line_twins = Some(Default::default()),
-            |cx| {
-                assert_eq!(answer(cx, "lineTwins", &[]), Some(Ok("true".into())));
-                assert_eq!(answer(cx, "lineTwins.ids", &[Some("club.go")]), Some(Err(Stop::Outside(("line-twins", 56)))));
-            },
-        );
+        with_run(Given { files: &[("club.go", CLUB)], ..Given::default() }, |cx| assert_eq!(answer(cx, "lineTwins", &[]), Some(Ok("false".into()))));
+        let placed = |name, column, more| function(name, [1, 1], &fields(&[&format!(r#""column":{column},"endColumn":{}"#, column + 5), more]));
+        let club = class("Club", [1, 1], &[placed("run", 20, ""), placed("run", 30, "")], "");
+        let functions = [placed("e", 1, r#""valueFlow":[{"kind":"return","from":{"name":"cup"},"line":1}]"#), placed("e", 10, "")];
+        let files = [("club.js", fields(&[&list("functions", &functions), &list("classes", &[club])]))];
+        with_run(Given { files: &files.each_ref().map(|(path, holds)| (*path, holds.as_str())), ..Given::default() }, |cx| {
+            let asked = |question, given: &[Option<&str>]| answer(cx, question, given).unwrap().unwrap();
+            assert_eq!(asked("lineTwins", &[]), "true");
+            let ids = [["functions.0", "e#1:1"], ["functions.1", "e#1:10"], ["classes.0.methods.0", "Club.run#1:20"], ["classes.0.methods.1", "Club.run#1:30"]];
+            let ids = ids.map(|[place, id]| format!(r#"["{place}","{id}"]"#)).join(",");
+            assert_eq!(asked("lineTwins.ids", &[Some("club.js")]), format!("[{ids}]"));
+            assert_eq!(asked("lineTwins.idsAt", &[Some("club.js"), Some("e"), Some("1"), Some("12"), Some("kick")]), r##"["e#1:10"]"##);
+        });
     }
 }

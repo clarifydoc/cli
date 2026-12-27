@@ -11,6 +11,7 @@ mod lines;
 mod members;
 mod packages;
 mod symbols;
+mod type_files;
 
 use crate::context::Told;
 use crate::tables::Held;
@@ -48,7 +49,10 @@ const PARTS: [fn(Cx, &str) -> Option<String>; 5] = [packages::lines, catalogs::l
 /// The answer to a question that no table shows, as JSON or `undefined`; `None` where there is no such question here.
 pub fn answer(cx: Cx, question: &str, asked: &[Option<&str>]) -> Option<Res<String>> {
     let asked = Asked { run: cx.run, values: asked };
-    packages::answer(cx, question, asked).or_else(|| catalogs::answer(cx, question, asked)).or_else(|| contracts::answer(cx, question, asked))
+    packages::answer(cx, question, asked)
+        .or_else(|| catalogs::answer(cx, question, asked))
+        .or_else(|| contracts::answer(cx, question, asked))
+        .or_else(|| type_files::answer(cx, question, asked))
 }
 
 /// A class is told by its place in the input.

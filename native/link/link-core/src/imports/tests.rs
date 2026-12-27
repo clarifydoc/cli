@@ -5,7 +5,7 @@ use crate::Stop;
 use link_api::{ForeignImport, Hooks};
 
 /// An import names the file of that path, `garage:` a file outside and `club:` a file that is not analyzed. With a name it
-/// is the file of the name.
+/// is the file of the name. The path of an import in `kits/` leads to no file outside of that directory.
 static HOOKS: Hooks = Hooks {
     resolve_import: Some(|_, source, name, cx| cx.file(name.unwrap_or(source))),
     imported_file: Some(|_, source, cx| match source {
@@ -14,6 +14,7 @@ static HOOKS: Hooks = Hooks {
         _ => cx.file(source).map_or(ImportedFile::Unknown, ImportedFile::At),
     }),
     foreign_import_target: Some(|source| source.strip_prefix("league/").map(|member| ForeignImport { language: Language::Java, type_name: "League", member })),
+    import_confinement: Some(|_, source, _| source.contains("kits/").then(|| "kits".to_string())),
     imported_item_name: Some(|_, source, name, _, _| (source == "pitch.ts").then(|| format!("{source}::{name}"))),
     ..Hooks::NONE
 };
@@ -21,7 +22,7 @@ static HOOKS: Hooks = Hooks {
 const ALL: &str = r#""has":{"resolveImport":true,"importedFile":true,"foreignImportTarget":true,"importedItemName":true}"#;
 
 fn given<'a>(stated: &'a str, files: &'a [(&'a str, &'a str)]) -> Given<'a> {
-    Given { language: "typescript", hooks: &HOOKS, stated, files }
+    Given { language: "typescript", hooks: &HOOKS, stated, files, ..Given::default() }
 }
 
 /// Asks about files in a language that has the functions above.
@@ -46,13 +47,60 @@ fn a_line_sees_every_import_of_a_file_whose_functions_import_nothing() {
 }
 
 #[test]
-fn an_import_path_outside_the_run_stops() {
+fn an_import_path_leads_to_a_file_of_the_run() {
     with(&[("a.ts", ""), ("b.ts", "")], |cx| {
         let path = |source: &str| cx.import_path(cx.name(source), cx.file_of("a.ts"));
         assert_eq!(path("b.ts").unwrap(), Some(cx.file_of("b.ts")));
         assert_eq!([path("none.ts").unwrap(), path("none.ts").unwrap()], [None, None], "a miss is kept as one");
-        assert_eq!(path("garage:"), stop(8094));
-        assert_eq!(path("club:"), stop(8095));
+        assert_eq!([path("garage:").unwrap(), path("club:").unwrap()], [None, None], "the general rules are not asked after the language");
+    });
+    // Two files of one path without the ending: the first has it.
+    with_run(given(ALL, &[("a.ts", ""), ("b.d.ts", ""), ("b.ts", "")]), |cx| {
+        assert_eq!(cx.import_path(cx.name("b.ts"), cx.file_of("a.ts")).unwrap(), Some(cx.file_of("b.ts")));
+    });
+}
+
+#[test]
+fn an_import_that_names_a_declared_module_is_read_by_its_language_first() {
+    let files = [("a.ts", ""), ("b.ts", ""), ("b/c.ts", "")];
+    let path = |stated: &str, source: &str| {
+        let mut found = None;
+        with_run(given(stated, &files), |cx| found = cx.import_path(cx.name(source), cx.file_of("a.ts")).unwrap().map(|file| cx.run.path(file).to_string()));
+        found
+    };
+    let declared = r#""has": {"resolveImport": true}, "importsNameDeclarations": true"#;
+    assert_eq!(path(declared, "b.ts").as_deref(), Some("b.ts"));
+    assert_eq!(path(declared, "./b/c.ts").as_deref(), Some("b/c.ts"), "what the language does not know the general rules read");
+    assert_eq!(path(r#""has": {"resolveImport": true}"#, "b.ts"), path(r#""has": {}"#, "b.ts"), "a language that spells paths is not asked");
+}
+
+#[test]
+fn an_import_leads_to_no_file_outside_the_directory_it_is_confined_to() {
+    let stated = r#""has": {"importConfinement": true, "resolveImport": true}"#;
+    let files = [("a.ts", ""), ("kits/home.ts", ""), ("kits2/home.ts", ""), ("cup/home.ts", ""), ("cup/kits/away.ts", "")];
+    with_run(given(stated, &files), |cx| {
+        let within = |source: &str, file: &str, name: Option<&str>| {
+            cx.within_import_confinement(cx.name(source), cx.file_of("a.ts"), cx.file_of(file), name.map(|name| cx.name(name))).unwrap()
+        };
+        assert_eq!([within("kits/home", "kits/home.ts", None), within("home", "cup/home.ts", None)], [true; 2]);
+        assert_eq!([within("kits/home", "kits2/home.ts", None), within("kits/home", "cup/home.ts", Some(""))], [false; 2]);
+        // The name of the hook above is the path of the file it finds.
+        assert_eq!([within("kits/home", "cup/home.ts", Some("cup/home.ts")), within("kits/home", "cup/home.ts", Some("home"))], [true, false]);
+        let path = |source: &str| cx.import_path(cx.name(source), cx.file_of("a.ts")).unwrap();
+        assert_eq!([path("./kits/home.ts"), path("./cup/kits/away.ts")], [Some(cx.file_of("kits/home.ts")), None]);
+    });
+}
+
+#[test]
+fn a_file_that_declares_another_package_than_the_import_spells_is_not_the_one_of_the_import() {
+    let club = r#""packageName": "league.clubs", "classes": [{"name": "Club", "line": 1, "endLine": 2}]"#;
+    with(&[("a.ts", ""), ("club.ts", club), ("plain.ts", "")], |cx| {
+        let other = |source: &str, relative_to: &str| cx.imports_other_package(source, cx.file_of("club.ts"), relative_to);
+        assert_eq!(["league.clubs", "league.clubs.Club", "league.clubs.Kit"].map(|source| other(source, "")), [false; 3]);
+        assert_eq!(["cup.clubs.Club", "league.clubsides.Club", "clubs.Club"].map(|source| other(source, "")), [true; 3]);
+        assert_eq!([other("clubs.Club", "league"), other("clubs", "league.cup"), other("Club", "league.clubs")], [false; 3]);
+        assert_eq!([other("clubs.Kit", "league"), other("clubs.Club", "cup.league")], [true; 2], "only a type of the file ends such a path");
+        assert!(!cx.imports_other_package("cup.Club", cx.file_of("plain.ts"), ""), "a file without a package says nothing");
     });
 }
 
@@ -136,7 +184,7 @@ fn the_first_name_of_a_default_import_is_the_default() {
 }
 
 #[test]
-fn a_fact_of_a_language_that_no_import_met_stops() {
+fn what_a_language_states_decides_over_its_imports() {
     let files = [("a.ts", ""), ("b.ts", "")];
     let path = |cx: Cx, source: &str| cx.import_path(cx.name(source), cx.file_of("a.ts"));
     with_run(given(r#""has": {"importedFile": true}"#, &files), |cx| {
@@ -145,15 +193,13 @@ fn a_fact_of_a_language_that_no_import_met_stops() {
         cx.project_static_scopes(Language::Typescript).unwrap();
         assert!(!imports_share_scope(cx.run, Language::Typescript));
     });
-    with_run(given(r#""has": {}, "nestedPackageLookup": true, "submodulesAreMembers": true, "importsShareScope": true"#, &files), |cx| {
-        assert_eq!(path(cx, "./b.ts"), stop(8109));
+    let clubs = [("a.ts", ""), ("b.ts", r#""packageName": "league""#)];
+    with_run(given(r#""has": {}, "nestedPackageLookup": true, "submodulesAreMembers": true, "importsShareScope": true"#, &clubs), |cx| {
+        assert_eq!(path(cx, "./b.ts").unwrap(), None, "the import does not spell the package of the file");
         assert_eq!(path(cx, "./none").unwrap(), None);
         assert_eq!(cx.member_module_stems(Language::Typescript), stop(16335));
         assert_eq!(cx.project_static_scopes(Language::Typescript), stop(17408));
         assert!(imports_share_scope(cx.run, Language::Typescript));
-    });
-    with_run(given(r#""has": {"resolveImport": true}, "importsNameDeclarations": true"#, &files), |cx| {
-        assert_eq!(path(cx, "./b.ts"), stop(8065));
     });
 }
 

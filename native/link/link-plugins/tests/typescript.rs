@@ -3,10 +3,10 @@
 //!
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
-use link_api::{NotAnswered, Run, RunFacts};
+use link_api::{ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Package, Run, RunFacts, TypePlace};
 use link_plugins::{PLUGINS, RESOLVERS};
 use link_shared::{posix, FilePathMap};
-use model::{FileAnalysis, FileId, Key, Language, List, Model, PluginFactsTable, SubProject};
+use model::{FileAnalysis, FileId, Key, Language, List, Model, PackageEcosystem, PluginFactsTable, SubProject};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,6 +59,12 @@ impl Asking<'_, '_> {
         let run = self.run;
         let number = |file: Option<FileId>| file.map_or(Value::Null, |file| json!(file.index()));
         let has_file = |path: &str| run.file(path).is_some();
+        let imported = |file: ImportedFile| match file {
+            ImportedFile::Unknown => json!("unknown"),
+            ImportedFile::Outside => json!("outside"),
+            ImportedFile::NotAnalyzed => json!("not analyzed"),
+            ImportedFile::At(file) => json!(file.index()),
+        };
         let hooks = |path: &Value| run.ask(self.language_of(path));
         Ok(match (name, of) {
             ("resolveTarget", [source, from]) => number(self.paths.resolve_target(text(source), self.file(from))?),
@@ -69,6 +75,9 @@ impl Asking<'_, '_> {
             ("resolveImport", [from, source, name]) => {
                 let resolve = hooks(from).resolve_import()?.unwrap();
                 number(resolve(self.file(from), text(source), name.as_str(), run.imports()))
+            }
+            ("resolveImportByFiles", [from, source, name]) => {
+                imported(hooks(from).resolve_import_by_files()?.unwrap()(self.file(from), text(source), name.as_str(), run.imports()))
             }
             ("importedItemName", [from, source, name, target]) => {
                 let named = hooks(from).imported_item_name()?.unwrap();
@@ -82,16 +91,65 @@ impl Asking<'_, '_> {
                 let modules = hooks(from).child_modules()?.unwrap()(self.file(from), run.imports_of(self.file(from)), run);
                 modules.into_iter().map(|(name, file)| json!([run.texts.get(name), file.index()])).collect()
             }
-            ("importedFile", [from, source]) => match hooks(from).imported_file()?.unwrap()(self.file(from), text(source), run.imports()) {
-                link_api::ImportedFile::Unknown => json!("unknown"),
-                link_api::ImportedFile::Outside => json!("outside"),
-                link_api::ImportedFile::NotAnalyzed => json!("not analyzed"),
-                link_api::ImportedFile::At(file) => json!(file.index()),
-            },
-            ("standardImport", [from, source]) => json!(hooks(from).standard_import()?.unwrap()(self.file(from), text(source), &has_file)),
+            ("seesRestrictedMember", [declaring, scope, from]) => {
+                let sees = hooks(declaring).sees_restricted_member()?.unwrap();
+                json!(sees(self.file(declaring), text(scope), self.file(from), run.imports()))
+            }
+            ("importedFile", [from, source]) => imported(hooks(from).imported_file()?.unwrap()(self.file(from), text(source), run.imports())),
+            ("standardImport", [from, source]) => json!(hooks(from).standard_import()?.unwrap()(text(from), text(source), &has_file)),
             ("foreignImportTarget", [from, source]) => {
                 let target = hooks(from).foreign_import_target()?.unwrap()(text(source));
                 target.map_or(Value::Null, |target| json!([id(target.language), target.type_name, target.member]))
+            }
+            ("constantPaths", [from]) => {
+                let classes = run.analysis(self.file(from)).classes.of(run.model());
+                let path_of = hooks(from).lexical_constants().unwrap().path_of()?.unwrap();
+                classes.iter().map(|class| path_of(class, classes, run)).collect()
+            }
+            ("constantNesting", [from, line]) => {
+                let nesting = hooks(from).lexical_constants().unwrap().nesting()?.unwrap();
+                json!(nesting(run.analysis(self.file(from)).classes.of(run.model()), line.as_u64().unwrap() as u32, run))
+            }
+
+            ("packageDirectory", [from, source]) => {
+                let packages: Vec<&Package> = run.packages_of(self.language_of(from)).collect();
+                let has_directory = |dir: &str| run.files().iter().any(|file| link_shared::dir_of(run.path(file.file_path)) == dir);
+                match hooks(from).package_directory()?.unwrap()(text(from), text(source), &packages, &has_directory) {
+                    ImportedDirectory::Unknown => json!("unknown"),
+                    ImportedDirectory::Outside => Value::Null,
+                    ImportedDirectory::At(dir) => json!(dir),
+                }
+            }
+            ("importBindingNames", [language, specifiers, clauses]) => {
+                let [specifiers, clauses] = [specifiers, clauses].map(|names| list(names).iter().map(text).collect::<Vec<_>>());
+                json!(run.ask(named(text(language))).import_binding_names()?.unwrap()(&specifiers, &clauses))
+            }
+
+            ("importKey", [ecosystem, source]) => {
+                let ecosystem = named(text(ecosystem));
+                let rules = PLUGINS.iter().flat_map(|plugin| plugin.hooks.packages).find(|rules| rules.ecosystem == ecosystem);
+                json!((rules.unwrap().import_key)(text(source)))
+            }
+            ("collectionElementOf", [language, written, used]) => {
+                let used = used.as_str().map(|used| match used {
+                    "iterated" => ElementUse::Iterated,
+                    "dereferenced" => ElementUse::Dereferenced,
+                    "received" => ElementUse::Received,
+                    _ => panic!("no use of an element is {used}"),
+                });
+                json!(run.ask(named(text(language))).collection_element_of()?.unwrap()(text(written), used))
+            }
+            ("isFunctionType", [language, written]) => json!(run.ask(named(text(language))).calls().unwrap().is_function_type()?.unwrap()(text(written))),
+            ("typeKey", [language, written, result]) => {
+                let place = if result.as_bool() == Some(true) { TypePlace::Result } else { TypePlace::Parameter };
+                json!(run.ask(named(text(language))).structural_match().unwrap().type_key()?.unwrap()(written.as_str(), place))
+            }
+            ("typeNames", [language, written]) => {
+                let names = run.ask(named(text(language))).structural_match().unwrap().type_names()?.unwrap()(text(written));
+                names.iter().map(|named| json!([named.name, named.qualifier])).collect()
+            }
+            ("packagePrivate", [language, name]) => {
+                json!(run.ask(named(text(language))).structural_match().unwrap().package_private()?.unwrap()(text(name)))
             }
 
             ("declares", [from, name]) => json!(run.imports().declares(self.file(from), text(name))),
@@ -222,6 +280,7 @@ fn every_language_has_the_hooks_of_its_plugin() {
     };
     let mut ported = 0;
     let mut asked = 0;
+    let keyed: Vec<PackageEcosystem> = rows.iter().flat_map(|row| texts(&row["registries"])).map(|registry| named(&registry)).collect();
     for row in rows {
         let language: Language = named(text(&row["language"]));
         let has = texts(&row["hooks"]);
@@ -230,7 +289,15 @@ fn every_language_has_the_hooks_of_its_plugin() {
             assert!(has.iter().any(|name| name == path), "{language:?}: {path} is ported, and the plugin has no such function");
             ported += 1;
         }
-        asked += usize::from(PLUGINS.iter().any(|plugin| plugin.language == language) && !has.is_empty());
+        // Several plugins read the imports of one registry, and one of them has the rule for it.
+        let registries = texts(&row["registries"]);
+        let rules = run.hooks(language).packages;
+        assert!(
+            registries.iter().all(|registry| rules.iter().any(|rule| rule.ecosystem == named(registry))),
+            "{language:?}: a rule for each of {registries:?}"
+        );
+        assert!(rules.iter().all(|rule| keyed.contains(&rule.ecosystem)), "{language:?}: a rule that no plugin has");
+        asked += usize::from(PLUGINS.iter().any(|plugin| plugin.language == language) && !(has.is_empty() && registries.is_empty()));
     }
     assert!(ported > 0 && asked == PLUGINS.len(), "a language with a crate has a plugin with a function to port");
 }

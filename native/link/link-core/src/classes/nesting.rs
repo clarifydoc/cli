@@ -18,7 +18,7 @@ pub(crate) struct ClassNesting {
 
 impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#classNesting@2807485a7439
-    pub(super) fn class_nesting(self, file: FileId) -> &'r ClassNesting {
+    pub(crate) fn class_nesting(self, file: FileId) -> &'r ClassNesting {
         self.caches.classes.nestings.of(file, || {
             let model = self.run.model();
             let classes = self.run.analysis(file).classes.of(model);
@@ -30,7 +30,7 @@ impl<'r> Cx<'r, '_> {
 
     /// The names of the classes that some class of their file nests.
     // port: src/core/symbol-linker.ts#nestedClassNames@a445ed724126
-    fn nested_class_names(self) -> &'r NameSet {
+    pub(crate) fn nested_class_names(self) -> &'r NameSet {
         self.caches.classes.nested_class_names.get_or_init(|| {
             let mut names: Vec<Text> = Vec::new();
             for file in self.run.files() {
@@ -45,7 +45,8 @@ impl<'r> Cx<'r, '_> {
         })
     }
 
-    fn nested_are_members(self, file: FileId) -> bool {
+    /// Whether a nested class is an attribute of its owner, by the language of the file.
+    pub(crate) fn nested_are_members(self, file: FileId) -> bool {
         self.run.facts_for(self.run.language_of(file)).is_some_and(|stated| stated.nested_classes_are_members.is_some())
     }
 

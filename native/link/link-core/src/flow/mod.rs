@@ -1,27 +1,55 @@
 //! Calls that invoke a value (`src/core/value-flow.ts`), and the types that files take from libraries.
 
-use crate::tables::{InvokeSites, LibraryTypes};
-use crate::{Cx, Res};
-use link_api::Run;
-use model::FunctionInfo;
+mod bases;
+mod callable;
+mod function_types;
+mod invokes;
+mod library;
 
-/// What the questions of this part have found out.
-pub struct Cache {}
+pub(crate) use invokes::invoke_sites;
+pub(crate) use library::library_types;
+
+use crate::name_set::NameSet;
+use crate::tables::TypeRef;
+use callable::FieldCall;
+use function_types::{FunctionTypes, PackageClasses};
+use link_api::{Cached, Run, Text};
+use model::{FileId, FunctionInfo};
+use std::cell::OnceCell;
+
+/// What the questions of this part have found out. The main loop asks them again, and none of them reads a table that changes
+/// after it is made.
+pub struct Cache {
+    /// `ctx.callableFieldNames`
+    callable_fields: OnceCell<NameSet>,
+    /// `memos.callableOwners`
+    callable_owners: Cached<FieldCall, Option<TypeRef>>,
+    /// `ctx.fnTypeAnswers`
+    function_type_answers: Cached<(FileId, Text), bool>,
+    /// `ctx.fnTypeDecls`
+    function_types: OnceCell<FunctionTypes>,
+    /// `ctx.fnTypePackages`
+    package_classes: OnceCell<PackageClasses>,
+    /// `ctx.parentAt`
+    parents: Cached<TypeRef, Option<TypeRef>>,
+}
 
 impl Cache {
     pub(crate) fn new(_: &Run) -> Self {
-        Cache {}
+        Cache {
+            callable_fields: OnceCell::new(),
+            callable_owners: Cached::default(),
+            function_type_answers: Cached::default(),
+            function_types: OnceCell::new(),
+            package_classes: OnceCell::new(),
+            parents: Cached::default(),
+        }
     }
 }
 
-/// `valueFlowInvokeSites`. The files that have one go into `InvokeSites.files`, in the order of the sites.
-pub(crate) fn invoke_sites(_cx: Cx) -> Res<InvokeSites> {
-    outside!("value-flow", 289)
-}
-
-/// `libraryTypeNamesOf`: a row for each file that has such a type.
-pub(crate) fn library_types(_cx: Cx) -> Res<Vec<LibraryTypes>> {
-    outside!(24412)
+/// `\w`.
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// Whether some file states how values flow. Nothing is made for them where none does.
@@ -37,19 +65,4 @@ pub(crate) fn has_value_flow_facts(run: &Run) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tests::{with_facts, NO_FACTS};
-
-    #[test]
-    fn a_value_flows_in_a_module_a_function_or_a_method() {
-        let states = |holds: &str| {
-            with_facts(&format!(r#"[{{"filePath":"a.go","language":"go"}},{{"filePath":"b.go","language":"go",{holds}}}]"#), NO_FACTS, has_value_flow_facts)
-        };
-        const FLOW: &str = r#"[{"kind":"result","call":"run","line":1,"to":{"name":"kit"}}]"#;
-        assert!(states(&format!(r#""moduleValueFlow":{FLOW}"#)));
-        assert!(states(&format!(r#""functions":[{{"name":"run","valueFlow":{FLOW}}}]"#)));
-        assert!(states(&format!(r#""classes":[{{"name":"Club","methods":[{{"name":"run","valueFlow":{FLOW}}}]}}]"#)));
-        assert!(!states(r#""moduleValueFlow":[],"functions":[{"name":"run","valueFlow":[]}]"#));
-    }
-}
+mod tests;

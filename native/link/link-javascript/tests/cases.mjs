@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { FILES } from "../../link-plugins/tests/answers.mjs";
+import { SHARED_TYPES } from "../../link-plugins/tests/written-types.mjs";
 
 /** Every name in Node's list, of either side: one that only one of them has is asked for as well. */
 const listed = (file, start) => {
@@ -23,4 +24,6 @@ export const worlds = [
     files: [{ path: "src/path.ts" }, { path: "src/club.js" }, { path: "assert.js" }],
     ask: [["importedFile", FILES, SOURCES], ["standardImport", FILES, SOURCES], ["foreignImportTarget", FILES, SOURCES], ["standardImport", ["src/path.ts"], BUILTINS]],
   },
+  { files: [{ path: "src/club.js" }], ask: [["importKey", ["npm"], [...SOURCES, "@league", "@league/", "@league/kit", "@League/Kit/pads", "@/clubs", "@", "~", "~/clubs", "~league", ".", "..", "./club", "/club", "Kit/pads", "kit//pads", "node:fs", "KÜCHE/pan", "kit.js"]]] },
+  { files: [{ path: "kits.js" }, { path: "kits.ts" }], ask: [["collectionElementOf", ["javascript", "typescript"], SHARED_TYPES, [null]]] },
 ];

@@ -1,5 +1,6 @@
 use link_api::{ImportCx, ImportedFile};
 use model::{FileId, PackageEcosystem};
+use std::borrow::Cow;
 
 /// What an import or an export names: `package:league/models/club.dart` the file below `lib/` of the package `league`, which
 /// is a download where no `pubspec.yaml` of the repository has the name, and `dart:` a library of the SDK. Any other path
@@ -45,4 +46,12 @@ fn has_scheme(source: &str) -> bool {
     let Some((scheme, _)) = source.split_once(':') else { return false };
     let is_part = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-');
     scheme.starts_with(|first: char| first.is_ascii_alphabetic()) && scheme.bytes().all(is_part)
+}
+
+/// The package of an import by the key that its name compares under: none of the SDK and none of a path.
+// port: src/extractors/plugins/dart/package-manifests.ts#pubPackageManager.importKey@511202fe50f0
+pub(crate) fn import_key(source: &str) -> Option<Cow<'_, str>> {
+    let path = source.strip_prefix("package:")?;
+    let end = path.bytes().position(|byte| !byte.is_ascii_alphanumeric() && byte != b'_').unwrap_or(path.len());
+    (end > 0).then(|| path[..end].to_ascii_lowercase().into())
 }

@@ -21,7 +21,6 @@ pub(crate) fn bare_supertype_name(written: &str) -> &str {
 
 /// The simple name of a written type without its arguments, its namespace and its package (`league::Table<Club>`).
 // port: src/core/symbol-linker.ts#typeLeaf@11aec4e085de
-#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
 pub(crate) fn type_leaf(written: &str) -> &str {
     let bare = written.find('<').map_or(written, |at| &written[..at]);
     let part = model::trim(bare).rsplit('.').next().unwrap_or("");

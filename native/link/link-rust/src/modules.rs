@@ -184,7 +184,7 @@ fn crate_src_of<'p>(path: &'p str, run: &Run) -> Option<&'p str> {
 struct CrateSources(Box<[OnceCell<Option<usize>>]>);
 
 /// The same for a file of the run, whose folders are gone up once.
-fn crate_src_of_file<'m>(file: FileId, cx: ImportCx<'_, 'm>) -> Option<&'m str> {
+pub(crate) fn crate_src_of_file<'m>(file: FileId, cx: ImportCx<'_, 'm>) -> Option<&'m str> {
     let known = cx.memo(|| CrateSources(cx.files().iter().map(|_| OnceCell::new()).collect()));
     let path = cx.path(file);
     known.0[file.index()].get_or_init(|| crate_src_of(path, &cx).map(str::len)).map(|end| &path[..end])
@@ -261,7 +261,7 @@ fn module_file(dir: &str, path: &[&str], cx: ImportCx, below: &str) -> Option<Fi
 
 /// `a/b.rs` or `a/b/mod.rs` below `dir`.
 // port: src/extractors/plugins/rust/module-resolver.ts#exactModuleFile@08ee97054ccf
-fn exact_module_file(dir: &str, path: &[&str], run: &Run) -> Option<FileId> {
+pub(crate) fn exact_module_file(dir: &str, path: &[&str], run: &Run) -> Option<FileId> {
     let mut module = String::with_capacity(dir.len() + path.iter().map(|name| name.len() + 1).sum::<usize>() + "/mod.rs".len());
     module.push_str(dir);
     for name in path {
@@ -279,10 +279,15 @@ fn exact_module_file(dir: &str, path: &[&str], run: &Run) -> Option<FileId> {
     })
 }
 
-/// The modules that a file declares: `mod x;` below the file, else beside it, where the root of a crate and a file loaded
-/// by `#[path]` hold theirs; `#[path = "…"] mod x;` names the file itself.
-// port: src/extractors/plugins/rust/module-resolver.ts#rustChildModules@5d0696a052a1
+/// The file of the module that a file declares (`mod x;`): below the file, else beside it, where the root of a crate and a
+/// file loaded by `#[path]` hold theirs.
 // port: src/extractors/plugins/rust/module-resolver.ts#childModuleFile@66df6b2ab2f4
+pub(crate) fn child_module_file(declaring: &str, module: &[&str], run: &Run) -> Option<FileId> {
+    exact_module_file(self_dir_of(declaring, run), module, run).or_else(|| exact_module_file(dir_of(declaring), module, run))
+}
+
+/// The modules that a file declares by name (`child_module_file`); `#[path = "…"] mod x;` names the file itself.
+// port: src/extractors/plugins/rust/module-resolver.ts#rustChildModules@5d0696a052a1
 pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run) -> Vec<(Text, FileId)> {
     let path = run.path(importing);
     let beside = dir_of(path);
@@ -295,11 +300,7 @@ pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run
         }
         let loaded = if is_loaded { run.file(&posix::normalize(&join(beside, source))) } else { None };
         for name in run.specifiers(import).iter() {
-            let below = || {
-                let child = [run.texts.get(name)];
-                exact_module_file(self_dir_of(path, run), &child, run).or_else(|| exact_module_file(beside, &child, run))
-            };
-            let module = if is_loaded { loaded } else { below() };
+            let module = if is_loaded { loaded } else { child_module_file(path, &[run.texts.get(name)], run) };
             if let Some(module) = module.filter(|module| *module != importing && modules.iter().all(|(known, _)| *known != name)) {
                 modules.push((name, module));
             }
@@ -325,10 +326,18 @@ fn last_segment(path: &str) -> &str {
     &path[path.rfind('/').map_or(0, |at| at + 1)..]
 }
 
-fn join(dir: &str, path: &str) -> String {
+pub(crate) fn join(dir: &str, path: &str) -> String {
     if dir.is_empty() {
         path.to_string()
     } else {
         [dir, path].join("/")
     }
+}
+
+/// The crate that a path begins with, by the key that its name compares under: a manifest may write `-` for `_`. None for a
+/// path inside of the own crate and for the crates that come with the compiler.
+// port: src/extractors/plugins/rust/package-manifests.ts#cargoPackageManager.importKey@7e0b9bb018fb
+pub(crate) fn import_key(source: &str) -> Option<Cow<'_, str>> {
+    let head = source.split("::").next().unwrap_or(source).to_lowercase();
+    (!["crate", "self", "super", "std", "core", "alloc"].contains(&head.as_str())).then(|| head.replace('_', "-").into())
 }

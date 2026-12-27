@@ -104,6 +104,22 @@ pub fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |at| &path[..at])
 }
 
+/// The path of a folder and one from there, without the steps in it. A step above the root stays there. Core reads a
+/// backslash as a slash, which is done before.
+// port: src/core/import-index.ts#normalizeJoin@0dd3a028cc7e
+// port: src/extractors/plugins/python/module-resolver.ts#normalizeJoin@65344b0c8438
+pub fn normalize_join(dir: &str, path: &str) -> String {
+    let mut parts = Vec::new();
+    for part in dir.split('/').chain(path.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
 /// The folder of a file with the slash behind it; a file at the root is in ``.
 // port: src/core/symbol-linker.ts#dirOf@a5db10c0c420
 pub fn dir_with_slash(path: &str) -> &str {
