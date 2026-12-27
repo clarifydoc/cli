@@ -125,12 +125,9 @@ impl<'m> Cx<'_, 'm> {
         }
         let key = (file, within, self.run.texts.keep(whole));
         let caches = &self.caches.type_files;
-        // A hierarchy that leads back here (`class A(B.Kit)`, `class B(A.Kit)`) finds no class.
-        if caches.by_path_open.asks(&key) {
-            return Ok(Told::Nothing);
-        }
         let answer = || self.class_by_path_uncached(&path, file, from);
-        caches.by_path.get_or_try(key, || caches.by_path_open.ask(key, answer).unwrap_or(Ok(Told::Nothing)))
+        // A hierarchy that leads back here (`class A(B.Kit)`, `class B(A.Kit)`) finds no class.
+        caches.by_path_open.ask(key, || caches.by_path.get_or_try(key, answer)).unwrap_or(Ok(Told::Nothing))
     }
 
     fn class_by_path_uncached(self, path: &[&str], file: FileId, from: Option<Id<ClassInfo>>) -> Res<Told<TypeRef>> {

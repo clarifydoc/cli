@@ -32,6 +32,9 @@ pub(super) fn signature_of(run: &Run, method: &FunctionInfo, class: &ClassInfo, 
 /// Where the types stand that a written type names, in order; `None` for a name of which nothing says so.
 type Owners = Rc<[Option<Text>]>;
 
+/// The language, the file, the type and the type parameters around it.
+type OwnersKey = (Language, FileId, Text, Rc<[Text]>);
+
 /// Compares the signature of an interface's method with that of a type's method of the name: equal wherever both sides state
 /// a type, and what one side does not state decides nothing.
 ///
@@ -43,8 +46,7 @@ pub(super) struct Signatures {
     /// one of its files declares as an alias: it is the type of another package.
     declared: NumberMap<(Text, Text), bool>,
     keys: Cached<(Language, Option<Text>, TypePlace), Option<Text>>,
-    /// By the file, the type and the type parameters around it.
-    owners: Cached<(Language, FileId, Text, Rc<[Text]>), Owners>,
+    owners: Cached<OwnersKey, Owners>,
 }
 
 fn names_types(run: &Run, file: FileId) -> bool {

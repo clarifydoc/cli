@@ -35,12 +35,7 @@ impl<'r, 'm> Classes<'r, 'm> {
 
     /// Whether the file has a class of the name, made up or not.
     pub(super) fn has(self, name: &str) -> bool {
-        self.first(name).is_some()
-    }
-
-    pub(super) fn first(self, name: &str) -> Option<&'m ClassInfo> {
-        let name = self.run.texts.find(name)?;
-        self.all.iter().find(|class| self.run.class_name(class) == name)
+        self.run.texts.find(name).is_some_and(|name| self.all.iter().any(|class| self.run.class_name(class) == name))
     }
 
     /// The classes that each next name stands for inside the lines of the ones before it (`Right`, then `Builder`).

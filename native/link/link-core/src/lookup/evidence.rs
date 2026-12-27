@@ -1,7 +1,8 @@
 //! Classes looked up by their namespace, and the package a declaration belongs to (`src/core/class-evidence.ts`).
 
+use crate::Cx;
 use link_api::{Run, Text};
-use model::FileAnalysis;
+use model::{FileAnalysis, FileId};
 
 /// The full name, in lower case, of the class that `written` means at the line of the file: as it is written behind a
 /// leading separator, else through the import that binds its first part, else in the namespace of the file. In a file with
@@ -64,6 +65,13 @@ pub(crate) fn declared_package_at<'m>(run: &Run<'m>, file: &FileAnalysis, line: 
         return package_at(run, file, line());
     }
     file.package_name(model).or(file.declared_namespace).map_or("", |name| run.text(name))
+}
+
+impl<'m> Cx<'_, 'm> {
+    /// The package or the namespace of the first class of the name in the file, empty for none.
+    pub(crate) fn package_of_class(self, file: FileId, name: Text) -> &'m str {
+        declared_package_at(self.run, self.run.analysis(file), || self.first_class(file, name).map(|class| class.line))
+    }
 }
 
 #[cfg(test)]

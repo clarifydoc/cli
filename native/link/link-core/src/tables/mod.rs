@@ -29,8 +29,8 @@ pub use twin_keyed::TwinKeyed;
 pub(crate) use written_twin::{add_supertype_names, TwinAsked, TwinSide};
 
 use crate::catalogs::LineTwins;
-use crate::contracts::{ArityTwins, WrittenSupertypes};
-use crate::packages::{ImportDirectory, NameScope, OutsidePackages, PackageKeys};
+use crate::contracts::ArityTwins;
+use crate::packages::{ImportDirectory, OutsidePackages, PackageKeys};
 use crate::{DeclaredLeaves, MapFamilies};
 use link_api::{NumberTable, Patch, Text};
 use model::{ClassInfo, FileId, Id, PackageEcosystem};
@@ -56,10 +56,8 @@ pub struct Tables {
     pub implicit_imports: NumberTable<Text, Box<[Text]>>,
     pub root_namespaces: NumberTable<Text, Box<[Text]>>,
     pub type_aliases: Option<AliasIndex>,
-    pub name_scope: NameScope,
     /// For each sub-project the ones it references.
     pub declared_references: NumberTable<Text, NumberTable<Text, ()>>,
-    pub supertypes: WrittenSupertypes,
     pub arity_twins: ArityTwins,
     /// Every point that the three below name.
     pub points: Points,

@@ -131,7 +131,7 @@ impl<'m> Cx<'_, 'm> {
             let mut every = true;
             for import in binding {
                 let original = self.own_value(import.aliases(self.run.model()), name).unwrap_or(name);
-                every = every && self.tables.name_scope.library.binds(self, module, import.source.into(), original)?;
+                every = every && self.binds_library(module, import.source.into(), original)?;
             }
             if every {
                 return Ok(true);
@@ -142,7 +142,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// Whether an import of the source would bind the name to a library's type.
     fn leads_to_library(self, source: &str, name: Text, file: FileId) -> Res<bool> {
-        self.tables.name_scope.library.binds(self, file, self.run.texts.keep(source), name)
+        self.binds_library(file, self.run.texts.keep(source), name)
     }
 
     /// How many inline modules stand around the line, for a type whose path starts at the module above; 0 for any other, and
@@ -327,7 +327,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let mut library = true;
         for import in &binding {
-            library = library && self.tables.name_scope.library.binds(self, source, import.source.into(), name)?;
+            library = library && self.binds_library(source, import.source.into(), name)?;
         }
         if library {
             return Ok(self.class_info(class).is_some_and(|class| class.extension.is_some()));

@@ -48,10 +48,7 @@ impl Cx<'_, '_> {
             self.owner_path(&head.written, &env, namespaced_owner_path(run, run.language_of(from)), head.path.as_ref())
         };
         // An alias that leads back to this path (`object Types { type Player = Types.Player }`) finds nothing.
-        if caches.owner_paths_open.asks(&key) {
-            return Ok(None);
-        }
-        caches.owner_paths.get_or_try(key, || caches.owner_paths_open.ask(key, answer).unwrap_or(Ok(None)))
+        caches.owner_paths_open.ask(key, || caches.owner_paths.get_or_try(key, answer)).unwrap_or(Ok(None))
     }
 
     /// The name as the file means it: a type behind namespaces that no class bears out as its owner (`Vendor.Lib.Widget`) by its

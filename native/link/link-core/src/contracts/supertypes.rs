@@ -1,6 +1,5 @@
 //! The class that a supertype means by the path it is written with (`src/core/written-supertypes.ts`).
 
-use super::Cache;
 use crate::context::Told;
 use crate::groups::add_once;
 use crate::imports::bindings::is_wildcard_import;
@@ -16,14 +15,6 @@ use model::{said, trim, ClassInfo, FileAnalysis, FileId, Id, ImportInfo, Manifes
 use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::rc::Rc;
-
-/// `WrittenSupertypes`. What it is made of is found when it is first asked for and kept in [`Known`].
-#[derive(Default)]
-pub struct WrittenSupertypes {}
-
-pub(crate) fn written_supertypes(_cx: Cx) -> Res<WrittenSupertypes> {
-    Ok(WrittenSupertypes {})
-}
 
 /// The supertype as the text writes it, by the class, or by the file where no class is known.
 type Asked = (FileId, Option<Id<ClassInfo>>, Text);
@@ -103,20 +94,20 @@ fn places_in(cx: Cx, file: &FileAnalysis) -> Places {
     places
 }
 
-impl WrittenSupertypes {
+impl Cx<'_, '_> {
     /// The file of the supertype `written` in the header of a class of the file, or in the file where no class is known
     /// (`fileOf`). [`Told::Nothing`]: no class of the project, whatever class of it shares the last name.
     /// [`Told::Unsaid`]: the path decides nothing and the rules of the bare name stand: it is written bare, through a class
     /// (`Club.Kit`), an alias or a module, or beside a namesake whose file states no package.
     // port: src/core/written-supertypes.ts#createWrittenSupertypes@5b8bd79c007c
-    pub fn file_of(&self, cx: Cx, from: FileId, class: Option<Id<ClassInfo>>, written: &str) -> Res<Told<FileId>> {
-        let model = cx.run.model();
+    pub(crate) fn supertype_file(self, from: FileId, class: Option<Id<ClassInfo>>, written: &str) -> Res<Told<FileId>> {
+        let model = self.run.model();
         if !written.contains('.') && class.is_none_or(|class| class.of(model).supertype_paths(model).is_none()) {
             return Ok(Told::Unsaid);
         }
-        let Cache { supertypes: known, .. } = &cx.caches.contracts;
-        let header = Header { cx, known, from: cx.run.analysis(from), class };
-        known.answers.get_or_try((from, class, cx.run.texts.keep(written)), || header.meant(written))
+        let known = &self.caches.contracts.supertypes;
+        let header = Header { cx: self, known, from: self.run.analysis(from), class };
+        known.answers.get_or_try((from, class, self.run.texts.keep(written)), || header.meant(written))
     }
 }
 
@@ -324,7 +315,7 @@ impl<'r, 'm> Header<'r, 'm> {
             let has_file = |path: &str| cx.run.file(path).is_some();
             return Ok(is_external_import_source(from.file_path, source, &has_file, cx.run)? && !self.imports_class(import, real));
         }
-        if !cx.tables.name_scope.library.binds(cx, from.file_path, import.source.into(), real)? {
+        if !cx.binds_library(from.file_path, import.source.into(), real)? {
             return Ok(false);
         }
         let third_party = cx.tables.outside_packages.as_ref().map_or(Ok(false), |packages| packages.names(cx, source, from.language))?;
@@ -427,7 +418,7 @@ mod tests {
                     let from = cx.file_of(file);
                     let classes = cx.run.analysis(from).classes;
                     let named = classes.ids().find(|id| cx.run.texts.get(cx.run.class_name(id.of(cx.run.model()))) == *class);
-                    let ask = || cx.tables.supertypes.file_of(cx, from, named, written);
+                    let ask = || cx.supertype_file(from, named, written);
                     let found = ask();
                     assert_eq!(ask(), found, "an answer that is kept");
                     match found.unwrap() {

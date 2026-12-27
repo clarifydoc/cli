@@ -42,7 +42,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// Whether the file states this package for all of itself.
-    fn is_in_package(self, file: FileId, package: &str) -> bool {
+    pub(super) fn is_in_package(self, file: FileId, package: &str) -> bool {
         self.run.analysis(file).package_name(self.run.model()).is_some_and(|name| self.run.text(name) == package)
     }
 
@@ -70,7 +70,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// project possible, and so does a copy of the package in the repository.
     // port: src/core/symbol-linker.ts#boundByLibraryImport@e6d187fc5afe
     pub(crate) fn bound_by_library_import(self, file: FileId, name: Text, written: Text, files: &[FileId]) -> Res<bool> {
-        let (run, model, scope, imports) = (self.run, self.run.model(), &self.tables.name_scope, self.run.imports_of(file));
+        let (run, model, imports) = (self.run, self.run.model(), self.run.imports_of(file));
         let lists = |import: &&ImportInfo| run.specifiers(import).has(written) && !self.lists_original(import, written);
         let mut binding: Vec<_> = imports.iter().filter(lists).collect();
         if binding.is_empty() {
@@ -81,7 +81,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         for import in &binding {
             let there = self.own_value(import.aliases(model), written).unwrap_or(written);
-            if !scope.library.binds(self, file, import.source.into(), there)? {
+            if !self.binds_library(file, import.source.into(), there)? {
                 return Ok(false);
             }
         }
@@ -90,7 +90,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let heads: Vec<_> = binding.iter().filter_map(|import| path_of(import).first().copied()).collect();
         let of_package: Vec<_> = imports.iter().map(path_of).filter(|path| path.first().is_some_and(|head| heads.contains(head))).collect();
         for holder in files {
-            let root = scope.project_root(self, *holder);
+            let root = self.project_root(*holder);
             if self.classes_named(*holder, name).any(|class| class.extension.is_some())
                 || of_package.iter().any(|path| leads_into_file(path, run.path(*holder), root))
             {
@@ -131,7 +131,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             if declaring.is_empty() || declaring.len() >= MANY_FILES {
                 return Ok(false);
             }
-            let seen = self.tables.name_scope.reach.of(self, file)?;
+            let seen = self.import_reach(file)?;
             return Ok(seen.is_some_and(|seen| !declaring.iter().any(|file| seen.binary_search_by_key(&file.index(), |seen| seen.index()).is_ok())));
         }
         if (imports_bind_names(run, language) || run.states(language, |facts| facts.imported_types_shadow))
@@ -208,7 +208,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if files.len() < MANY_FILES {
             return false;
         }
-        let declared = self.tables.name_scope.declared_paths(self);
+        let declared = self.declared_paths();
         texts.find(&[package, ".", name].concat()).is_some_and(|path| declared.contains(path))
     }
 
@@ -269,7 +269,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let declaring = of_type_space(self.run, file, files);
         !declaring.is_empty()
             && declaring.iter().all(|holder| self.top_level_class(*holder, name) && hidden(*holder))
-            && !self.tables.name_scope.written_by_path(self, file).contains(name)
+            && !self.names_written_by_path(file).contains(name)
     }
 
     /// Whether the file gives a type its own name by its whole path (`using Club = Stadium.Club;`) and no declaration of the
@@ -306,7 +306,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let run = self.run;
         self.is_out_of_sight(file, name, files, |holder| {
-            let visible = self.tables.name_scope.namespaces(self, file);
+            let visible = self.namespaces_in_scope(file);
             let sees = |path: &str| run.texts.find(path).is_some_and(|path| visible.contains(path));
             self.classes_named(holder, name).all(|class| {
                 let namespace = package_at(run, run.analysis(holder), Some(class.line));

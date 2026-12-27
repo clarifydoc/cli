@@ -15,7 +15,6 @@ pub(crate) use named::packages_around;
 
 pub use directory::ImportDirectory;
 pub use outside::{OutsidePackages, PackageKeys};
-pub use scope::{ImportReach, LibraryImport, NameScope};
 
 use link_api::{Cached, Run, Text};
 use model::FileId;

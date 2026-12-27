@@ -248,7 +248,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         // A bare type in an owner that nests a class of the name, in a file that declares the name twice: the twin that the
         // class of the member reaches, not the one that the file declares last.
         if let Some(at) = found(point).filter(|_| run.states(self.file.language, |stated| stated.enclosing_types_first)) {
-            let namesake = || importer.classes.of(run.model()).iter().find(|class| run.class_name(class) == self.name);
+            let namesake = || cx.first_class(importer.file_path, self.name);
             let scope = read.within.or_else(namesake).filter(|_| !run.texts.get(name).contains('.'));
             let twin = scope.and_then(|scope| enclosing_twin(cx, (importer, scope.line), name, cx.twins(at)));
             if let Some(twin) = twin {

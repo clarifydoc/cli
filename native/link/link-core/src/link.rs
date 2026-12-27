@@ -1,3 +1,4 @@
+use crate::Site;
 use link_api::Text;
 use model::{Confidence, FileId, Num, SymbolLinkRelation, SymbolLinkStrategy};
 
@@ -19,6 +20,28 @@ pub struct Link {
     pub source_column: Option<Num>,
     pub declared: bool,
     pub form: LinkForm,
+}
+
+impl Link {
+    /// The link of a call to the definition it means, of which nothing more is known: sure, and without a place in the line.
+    pub(crate) fn direct(site: Site, target: (FileId, Text, u32), relation: SymbolLinkRelation) -> Self {
+        let (target_file, target_symbol, target_line) = target;
+        Self {
+            source_file: site.file,
+            source_symbol: site.symbol,
+            source_line: site.call.line,
+            call_name: site.name,
+            target_file,
+            target_symbol,
+            target_line,
+            strategy: SymbolLinkStrategy::Direct,
+            relation,
+            confidence: Some(Confidence::Extracted),
+            source_column: None,
+            declared: false,
+            form: LinkForm::General,
+        }
+    }
 }
 
 /// Which literal of the TypeScript made the link. The order of its fields in the output hangs on it.

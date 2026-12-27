@@ -179,8 +179,7 @@ fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) ->
         || !modules.spans.is_empty()
         || functions.len() + complexities.len() >= 2
         || all_classes.iter().flat_map(|c| c.methods.of(model)).chain(functions).any(has_id_facts);
-    let states_path = |c: &ClassInfo| says(c.owner(model)) || says(c.id_path);
-    if !needed && !lexical && twin_names.is_empty() && !classes().any(|(_, c)| states_path(c)) {
+    if !needed && !lexical && twin_names.is_empty() && !classes().any(|(_, c)| states_path(model, c)) {
         return Vec::new();
     }
 
@@ -454,6 +453,11 @@ impl<'r> Owners<'r, '_> {
         let own = id_path.filter(|_| leaf == name).unwrap_or(leaf);
         Some([&path.join("."), ".", own].concat())
     }
+}
+
+/// Whether a plugin states where the class stands, which its lines need not show.
+pub(super) fn states_path(model: &Model, class: &ClassInfo) -> bool {
+    says(class.owner(model)) || says(class.id_path)
 }
 
 /// A class's own name: one a plugin already writes through its owner (`Left::Builder` inside `Left`) keeps only its last part.

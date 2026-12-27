@@ -3,7 +3,7 @@
 use super::class_index::declares_schema_types;
 use super::class_nesting::class_encloses;
 use super::keys::{bare_class_name, CLASS_LEVEL};
-use super::owner_index::{owner_index, OwnerIndex};
+use super::owner_index::{owner_index, states_path, OwnerIndex};
 use super::twin_classes::class_key;
 use super::Twins;
 use crate::shape::is_plain_name;
@@ -246,6 +246,10 @@ impl<'r, 'm> Builder<'r, 'm> {
         self.index.definitions.get(file, key).copied()
     }
 
+    fn held_at(&self, held: Held, file: FileId, key: Text) -> Option<u32> {
+        self.index.table(held).get((file, key)).copied()
+    }
+
     fn set(&mut self, held: Held, file: FileId, key: Text, made: (SymbolDef, Rest)) -> u32 {
         self.index.add(&self.run.texts, held, file, key, made)
     }
@@ -257,8 +261,7 @@ impl<'r, 'm> Builder<'r, 'm> {
     fn nested_class_paths(&self, file: &FileAnalysis, members: &MemberNames) -> Vec<(usize, Text)> {
         let (run, model) = (self.run, self.run.model());
         let classes = file.classes.of(model);
-        let states_path = |c: &ClassInfo| says(c.owner(model)) || says(c.id_path);
-        if classes.is_empty() || (classes.len() == 1 && !states_path(&classes[0])) {
+        if classes.is_empty() || (classes.len() == 1 && !states_path(model, &classes[0])) {
             return Vec::new();
         }
         let index = self.owner_indexes.of(file.file_path, || owner_index(run, file, members));
@@ -448,7 +451,7 @@ impl<'r, 'm> Builder<'r, 'm> {
         let explicit = says(method.explicit_interface(model));
         let class_level = method.class_level(model).is_some();
         // What an explicit interface implementation stored first is not an overload of the class's own member.
-        let mut prev = self.index.table(held).get((of.file, key)).copied().filter(|prev| explicit || !self.def(*prev).has(SymbolDef::EXPLICIT_ONLY));
+        let mut prev = self.held_at(held, of.file, key).filter(|prev| explicit || !self.def(*prev).has(SymbolDef::EXPLICIT_ONLY));
         // A class-level member beside an instance one of its name (a Kotlin companion's `foo` and the class's own): the instance
         // one answers `x.foo()`, the class-level one `X.foo()` (`X.self.foo`), whichever is declared first; the class-level
         // overloads fold under `X.self.foo` among themselves.
@@ -460,7 +463,7 @@ impl<'r, 'm> Builder<'r, 'm> {
                 self.register_method(held, &prefix, key, of, method, name);
                 return None;
             }
-            if self.index.table(held).get((of.file, key)).copied().is_none() {
+            if self.held_at(held, of.file, key).is_none() {
                 self.index.hold(&run.texts, held, of.file, key, beside);
                 prev = None;
             }
@@ -554,9 +557,9 @@ impl<'r, 'm> Builder<'r, 'm> {
         for property in of.class.properties.of(run.model()) {
             let Some(accessor) = said(property.read_accessor(run.model())).map(Text::from) else { continue };
             let key_of = |name: &str| [prefix, ".", name].concat();
-            let accessor = run.texts.find(&key_of(run.texts.get(accessor))).and_then(|key| self.index.table(held).get((of.file, key)).copied());
+            let accessor = run.texts.find(&key_of(run.texts.get(accessor))).and_then(|key| self.held_at(held, of.file, key));
             let key = run.texts.keep(&key_of(run.text(property.name)));
-            if let (Some(accessor), None) = (accessor, self.index.table(held).get((of.file, key)).copied()) {
+            if let (Some(accessor), None) = (accessor, self.held_at(held, of.file, key)) {
                 self.index.hold(&run.texts, held, of.file, key, accessor);
             }
         }

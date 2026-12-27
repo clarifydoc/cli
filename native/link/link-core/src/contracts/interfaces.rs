@@ -32,11 +32,12 @@ pub(crate) fn interfaces(cx: Cx) -> Res<Interfaces> {
 /// A class with its place in its file.
 struct Class<'m> {
     at: u32,
+    id: Id<ClassInfo>,
     info: &'m ClassInfo,
 }
 
 fn classes<'m>(cx: Cx<'_, 'm>, file: &'m FileAnalysis) -> impl Iterator<Item = Class<'m>> {
-    file.classes.of(cx.run.model()).iter().zip(0..).map(|(info, at)| Class { at, info })
+    (0..).zip(file.classes.ids()).zip(file.classes.of(cx.run.model())).map(|((at, id), info)| Class { at, id, info })
 }
 
 fn is_interface(class: &ClassInfo) -> bool {
@@ -75,7 +76,7 @@ impl<'r, 'm> Making<'r, 'm> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         for file in &self.files {
             let path = file.file_path;
-            for (class, id) in classes(cx, file).zip(file.classes.ids()).filter(|(class, _)| is_interface(class.info)) {
+            for class in classes(cx, file).filter(|class| is_interface(class.info)) {
                 let info = class.info;
                 let method = |(method, function): (&'m model::FunctionInfo, Id<model::FunctionInfo>)| InterfaceMethod {
                     name: Text::from(method.name),
@@ -88,7 +89,7 @@ impl<'r, 'm> Making<'r, 'm> {
                 let entry = InterfaceEntry {
                     name: run.class_name(info),
                     file: path,
-                    declaration: Some(id),
+                    declaration: Some(class.id),
                     structural: info.structural(model).unwrap_or(false),
                     methods: info.methods.of(model).iter().zip(info.methods.ids()).map(method).collect(),
                     impls: Vec::new(),
@@ -217,19 +218,19 @@ impl<'r, 'm> Making<'r, 'm> {
 
     /// The interface that a class of the file means by the supertype it writes: the only one, or of those it can name the one
     /// that lies closest. A tie is none rather than the wrong one.
-    fn definition_for(&self, supertype: Text, file: FileId, class: (&Class<'m>, Id<ClassInfo>)) -> Res<Option<InterfaceId>> {
+    fn definition_for(&self, supertype: Text, file: FileId, class: &Class) -> Res<Option<InterfaceId>> {
         let (cx, run) = (self.cx, self.cx.run);
         let written = run.texts.get(supertype);
         let bare = bare_supertype_name(written);
         let name = run.texts.keep(bare);
         // One written through its package or namespace is that one's interface, or a library's, never a namesake.
-        let def = match cx.tables.supertypes.file_of(cx, file, Some(class.1), written)? {
+        let def = match cx.supertype_file(file, Some(class.id), written)? {
             Told::Unsaid => self.definition_named(name, file),
             Told::Nothing => None,
             Told::Is(pinned) => self.named(name).iter().copied().find(|id| self.file_of(*id) == pinned),
         };
         let Some(def) = def else { return Ok(None) };
-        let (def_file, line) = (self.file_of(def), Some(class.0.info.line));
+        let (def_file, line) = (self.file_of(def), Some(class.info.line));
         // `class Store : IStore<Club>` beside `IStore` and `IStore<T>`: the interface of that number, or none where it is a
         // class that has it.
         if let Some(of_count) = cx.tables.arity_twins.named(cx, name, def_file, Some(written), Some((file, line))) {
@@ -240,7 +241,7 @@ impl<'r, 'm> Making<'r, 'm> {
             return Ok(Some(def));
         }
         let path = written_path(run, Some(written), bare);
-        let asked = TwinAsked { imports: run.imports_of(file), line, written: &path, name, side: TwinSide::Class, inherited: None, header: Some(class.0.at) };
+        let asked = TwinAsked { imports: run.imports_of(file), line, written: &path, name, side: TwinSide::Class, inherited: None, header: Some(class.at) };
         let twin = cx.twins(file).named_twin(run, asked, target)?;
         Ok(twin.and_then(|twin| self.out.id_of(def_file, class_key(run, &run.analysis(def_file).classes.of(run.model())[twin as usize]))))
     }
@@ -274,12 +275,12 @@ impl<'r, 'm> Making<'r, 'm> {
         let files = self.files.clone();
         for file in &files {
             let path = file.file_path;
-            for (class, id) in classes(cx, file).zip(file.classes.ids()) {
+            for class in classes(cx, file) {
                 let supertypes = declared_supertypes(run, class.info, file);
                 if is_interface(class.info) {
                     let own = self.out.id_of(path, self.key_of(path, &class));
                     for supertype in supertypes {
-                        let entry = self.definition_for(supertype, path, (&class, id))?;
+                        let entry = self.definition_for(supertype, path, &class)?;
                         if let (Some(entry), Some(own)) = (entry.filter(|_| entry != own), own) {
                             self.out.at_mut(entry).extended_by.push(own);
                         }
@@ -288,7 +289,7 @@ impl<'r, 'm> Making<'r, 'm> {
                 }
                 let mut methods: Option<MethodSetId> = None;
                 for supertype in supertypes {
-                    let Some(entry) = self.definition_for(supertype, path, (&class, id))? else { continue };
+                    let Some(entry) = self.definition_for(supertype, path, &class)? else { continue };
                     let name = run.class_name(class.info);
                     let twins = cx.twins(path);
                     let twin = twins.in_several_scopes(run, name) || twins.is_held_twin(run, class.at, class.info.line);

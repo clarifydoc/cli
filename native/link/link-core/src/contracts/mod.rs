@@ -6,7 +6,6 @@ mod signatures;
 pub(crate) mod supertypes;
 
 pub use arity_twins::ArityTwins;
-pub use supertypes::WrittenSupertypes;
 
 use link_api::Run;
 

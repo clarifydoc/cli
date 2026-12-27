@@ -4,7 +4,6 @@
 use super::class_path::Classes;
 use crate::groups::add_once;
 use crate::languages::nested_needs_owner;
-use crate::lookup::evidence::declared_package_at;
 use crate::lookup::pick::path_to;
 use crate::shape::{begins_at, ends_at};
 use crate::tables::{OwnerPackage, TypeRef, CLASS_FILES_CAP};
@@ -121,9 +120,7 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#filesAlong@cb7d9441b71b
     fn files_along(self, files: &[FileId], name: Text, said: &OwnerPackage) -> Vec<FileId> {
         let run = self.run;
-        let line = |file: &FileAnalysis| file.classes.of(run.model()).iter().find(|class| run.class_name(class) == name).map(|class| class.line);
-        let package = |file: FileId| declared_package_at(run, run.analysis(file), || line(run.analysis(file)));
-        let packages: Vec<(FileId, &str)> = files.iter().map(|file| (*file, package(*file))).collect();
+        let packages: Vec<(FileId, &str)> = files.iter().map(|file| (*file, self.package_of_class(*file, name))).collect();
         let holding = |path: &str| -> Vec<FileId> {
             let leaf = path.rsplit('.').next().unwrap_or_default();
             let around = |package: &str| package.is_empty() || path.strip_prefix(package).is_some_and(|rest| rest.starts_with('.'));
@@ -180,12 +177,9 @@ impl<'r> Cx<'r, '_> {
 
     /// Whether a file declares the class at the top of the namespace, or of one that ends in it.
     fn in_namespace(self, space: &str, leaf: &str, env: &dyn OwnerPathEnv) -> bool {
-        let run = self.run;
-        let leaf_name = run.texts.keep(leaf);
-        env.files_named(leaf_name).into_iter().any(|file| {
-            let package = declared_package_at(run, run.analysis(file), || Classes::of(run, file).first(leaf).map(|class| class.line));
-            ends_at(package, space, ".") && self.top_level_class(file, leaf_name)
-        })
+        let leaf = self.run.texts.keep(leaf);
+        let holds = |file| ends_at(self.package_of_class(file, leaf), space, ".") && self.top_level_class(file, leaf);
+        env.files_named(leaf).into_iter().any(holds)
     }
 
     /// `depth` is how many supertypes were taken so far.
@@ -282,7 +276,7 @@ impl<'r> Cx<'r, '_> {
     /// path is one of the library of the language.
     // port: src/core/symbol-linker.ts#writtenTypePath@6608398474ce
     pub(crate) fn written_type_path(self, written: Option<&str>, name: &str, language: Language) -> Option<String> {
-        let Some(written) = written.filter(|written| written.contains("::")) else { return None };
+        let written = written.filter(|written| written.contains("::"))?;
         let leaf = name.split("::").last();
         for found in js_regex!(r"(?<![\w:])(?:::\s*)?((?:[A-Za-z_]\w*\s*::\s*)+[A-Za-z_]\w*)", "g").match_all(written) {
             let path: String = found.get(1).unwrap_or_default().chars().filter(|c| !is_space(*c)).collect();

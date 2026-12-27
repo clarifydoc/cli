@@ -123,11 +123,6 @@ impl<K> Default for Open<K> {
 }
 
 impl<K: PartialEq> Open<K> {
-    /// Whether the question is being answered.
-    fn asks(&self, key: &K) -> bool {
-        self.0.borrow().contains(key)
-    }
-
     /// The answer, or `None` where the same question is asked inside its own answer.
     fn ask<T>(&self, key: K, answer: impl FnOnce() -> T) -> Option<T> {
         if self.0.borrow().contains(&key) {

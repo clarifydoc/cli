@@ -1,4 +1,5 @@
-//! What a file can name (`NameScope`).
+//! What a file can name. No answer needs a table: each is found when it is first asked for and kept in the
+//! [`Cache`](super::Cache).
 
 use super::outside::{ecosystems_of, imported_key, is_below_one_of};
 use crate::imports::MAX_REEXPORT_DEPTH;
@@ -11,14 +12,6 @@ use lookup::LookupSet;
 use model::{said, ExportInfoKind, FileId, Language, ManifestFactsHas, PackageEcosystem};
 use std::cell::OnceCell;
 use std::rc::Rc;
-
-/// `nameScope`, by the two tables that make it. The other answers need no table: they are found when they are first asked
-/// for and kept in the [`Cache`](super::Cache).
-#[derive(Default)]
-pub struct NameScope {
-    pub reach: ImportReach,
-    pub library: LibraryImport,
-}
 
 /// What the scope of the names was asked.
 pub(super) struct Asked {
@@ -57,21 +50,21 @@ impl Asked {
 /// A file that reaches more has no answer.
 const MAX_REACHED: usize = 4000;
 
-/// What `importReachLookup` gives.
-#[derive(Default)]
-pub struct ImportReach {}
-
-// port: src/core/symbol-linker.ts#importReachLookup@24131414c91f
-pub(crate) fn import_reach(_cx: Cx) -> Res<ImportReach> {
-    Ok(ImportReach {})
-}
-
-impl ImportReach {
+impl<'r> Cx<'r, '_> {
     /// The files that a file reaches through its imports, exports and parts, itself too, by their numbers: all that its code
     /// can name. `None` where that is not known: an import is a path in the project where no analyzed file lies (a build
     /// writes it), the language has no rule for the file of an import, or there are too many.
-    pub fn of<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> Res<Option<&'r [FileId]>> {
-        Ok(cx.caches.packages.scope.reach.of_or_try(file, || reached_from(cx, file))?.as_deref())
+    // port: src/core/symbol-linker.ts#importReachLookup@24131414c91f
+    pub(crate) fn import_reach(self, file: FileId) -> Res<Option<&'r [FileId]>> {
+        Ok(self.caches.packages.scope.reach.of_or_try(file, || reached_from(self, file))?.as_deref())
+    }
+
+    /// Whether what an import of the file from `source` binds to the name comes from outside of the project: from the standard
+    /// library, a well-known package or one that a manifest declares. The packages of the repository and the files that the
+    /// language itself finds are inside. A module of the project that only hands the name on counts as where it has it from.
+    // port: src/core/definition-pick.ts#libraryImportTest@89d691c140be
+    pub(crate) fn binds_library(self, file: FileId, source: Text, name: Text) -> Res<bool> {
+        self.caches.packages.scope.library.get_or_try((file, source, name), || from_library(self, file, source, name, 0))
     }
 }
 
@@ -128,24 +121,6 @@ fn sharers_of<'r>(cx: Cx<'r, '_>) -> Res<&'r NumberMap<FileId, Vec<FileId>>> {
         }
         Ok(sharers)
     })
-}
-
-/// What `libraryImportTest` gives.
-#[derive(Default)]
-pub struct LibraryImport {}
-
-// port: src/core/definition-pick.ts#libraryImportTest@89d691c140be
-pub(crate) fn library_import(_cx: Cx) -> Res<LibraryImport> {
-    Ok(LibraryImport {})
-}
-
-impl LibraryImport {
-    /// Whether what an import of the file from `source` binds to the name comes from outside of the project: from the standard
-    /// library, a well-known package or one that a manifest declares. The packages of the repository and the files that the
-    /// language itself finds are inside. A module of the project that only hands the name on counts as where it has it from.
-    pub fn binds(&self, cx: Cx, file: FileId, source: Text, name: Text) -> Res<bool> {
-        cx.caches.packages.scope.library.get_or_try((file, source, name), || from_library(cx, file, source, name, 0))
-    }
 }
 
 fn from_library(cx: Cx, file: FileId, source: Text, name: Text, depth: u32) -> Res<bool> {
@@ -205,26 +180,27 @@ fn own_keys_of(cx: Cx, ecosystem: PackageEcosystem) -> Res<Rc<NameSet>> {
     })
 }
 
-impl NameScope {
+impl<'r> Cx<'r, '_> {
     /// The directory of the sub-project of a file with `/` between its parts, empty for the root (`projectRoot`).
-    pub fn project_root<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> &'r str {
-        let roots = cx.caches.packages.scope.roots.get_or_init(|| {
+    pub(super) fn project_root(self, file: FileId) -> &'r str {
+        let run = self.run;
+        let roots = self.caches.packages.scope.roots.get_or_init(|| {
             let mut roots: NumberMap<Text, Box<str>> = NumberMap::default();
-            for project in cx.run.facts().sub_projects {
-                roots.insert(project.id.into(), cx.run.text(project.root).replace('\\', "/").into());
+            for project in run.facts().sub_projects {
+                roots.insert(project.id.into(), run.text(project.root).replace('\\', "/").into());
             }
             roots
         });
-        roots.get(&cx.run.analysis(file).project_id.into()).map_or("", |root| root)
+        roots.get(&run.analysis(file).project_id.into()).map_or("", |root| root)
     }
 
     /// The namespaces whose types the file names bare: its own and those around it, and what it or its sub-project imports.
     // port: src/core/symbol-linker.ts#namespacesInScope@482a03ae0fe3
-    pub fn namespaces<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> &'r NameSet {
-        cx.caches.packages.scope.namespaces.of(file, || {
-            let (run, analysis) = (cx.run, cx.run.analysis(file));
+    pub(super) fn namespaces_in_scope(self, file: FileId) -> &'r NameSet {
+        self.caches.packages.scope.namespaces.of(file, || {
+            let (run, analysis) = (self.run, self.run.analysis(file));
             let mut visible: Vec<Text> = Vec::new();
-            for own in own_packages(cx, file) {
+            for own in own_packages(self, file) {
                 visible.extend(packages_around(own).filter(|package| !package.is_empty()).map(|package| run.texts.keep(package)));
             }
             let enclosing = visible.clone();
@@ -235,8 +211,8 @@ impl NameScope {
                 // `League.Model`.
                 visible.extend(enclosing.iter().map(|around| run.texts.keep(&[run.texts.get(*around), ".", source].concat())));
             }
-            visible.extend(cx.project_imports_of(file));
-            visible.extend(cx.imports_of_unbuilt_files(analysis.language));
+            visible.extend(self.project_imports_of(file));
+            visible.extend(self.imports_of_unbuilt_files(analysis.language));
             visible.into_iter().collect()
         })
     }
@@ -244,9 +220,9 @@ impl NameScope {
     /// The names that the file writes through a path, in a declared type or in a call: `example`, `league` and `Club` of
     /// `com.example.league.Club`.
     // port: src/core/symbol-linker.ts#namesWrittenByPath@1c0fd9678bef
-    pub fn written_by_path<'r>(&self, cx: Cx<'r, '_>, file: FileId) -> &'r NameSet {
-        let (run, model) = (cx.run, cx.run.model());
-        cx.caches.packages.scope.written_by_path.of(file, || {
+    pub(super) fn names_written_by_path(self, file: FileId) -> &'r NameSet {
+        let (run, model) = (self.run, self.run.model());
+        self.caches.packages.scope.written_by_path.of(file, || {
             let analysis = run.analysis(file);
             let mut names = Vec::new();
             let mut add = |path: &str| names.extend(path.split('.').skip(1).map(|name| run.texts.keep(name)));
@@ -268,14 +244,14 @@ impl NameScope {
 
     /// Whether an import path of the file names a package that a manifest declares, and that shares no word with the packages
     /// of the repository: `league-js-client` beside a crate `league_server` may be a client that is made from it.
-    pub fn foreign_dependency(&self, cx: Cx, file: FileId, path: &str) -> Res<bool> {
-        let Some(outside) = &cx.tables.outside_packages else { return Ok(false) };
-        if !outside.names(cx, path, cx.run.language_of(file))? {
+    pub(crate) fn names_foreign_dependency(self, file: FileId, path: &str) -> Res<bool> {
+        let Some(outside) = &self.tables.outside_packages else { return Ok(false) };
+        if !outside.names(self, path, self.run.language_of(file))? {
             return Ok(false);
         }
-        let own = cx.caches.packages.scope.own_words.get_or_init(|| {
+        let own = self.caches.packages.scope.own_words.get_or_init(|| {
             let mut words = LookupSet::new();
-            for package in cx.run.packages().iter().filter(|package| !package.external) {
+            for package in self.run.packages().iter().filter(|package| !package.external) {
                 package_words(package.name, |word| {
                     words.insert(word.to_string());
                 });
@@ -288,9 +264,9 @@ impl NameScope {
     }
 
     /// Every class by the package of its file and its name (`com.example.league.Club`).
-    pub fn declared_paths<'r>(&self, cx: Cx<'r, '_>) -> &'r NameSet {
-        let (run, model) = (cx.run, cx.run.model());
-        cx.caches.packages.scope.declared_paths.get_or_init(|| {
+    pub(super) fn declared_paths(self) -> &'r NameSet {
+        let (run, model) = (self.run, self.run.model());
+        self.caches.packages.scope.declared_paths.get_or_init(|| {
             let packages = run.files().iter().filter_map(|file| Some((file, run.text(said(file.package_name(model))?))));
             let classes = packages.flat_map(|(file, package)| file.classes.of(model).iter().map(move |class| (package, class)));
             classes.map(|(package, class)| run.texts.keep(&[package, ".", run.texts.get(run.class_name(class))].concat())).collect()
@@ -361,13 +337,13 @@ mod tests {
             ("behind.ts", by_path(&["lost.ts"])),
         ];
         with_run(given(BY_PATH, &borrowed(&files)), |cx| {
-            let of = |path: &str| ImportReach {}.of(cx, cx.file_of(path)).unwrap().map(|files| paths(cx, files));
+            let of = |path: &str| cx.import_reach(cx.file_of(path)).unwrap().map(|files| paths(cx, files));
             assert_eq!([of("a.ts"), of("c.ts")], [Some(vec!["a.ts", "b.ts", "c.ts"]), Some(vec!["a.ts", "b.ts", "c.ts"])]);
             assert_eq!(of("b.ts"), Some(vec!["b.ts"]));
             assert_eq!([of("build.ts"), of("lost.ts"), of("behind.ts")], [None, None, None], "one import that is not known leaves the whole answer open");
         });
         with_run(given("", &borrowed(&files)), |cx| {
-            assert_eq!(ImportReach {}.of(cx, cx.file_of("b.ts")), Ok(None), "the language has no rule for the file of an import");
+            assert_eq!(cx.import_reach(cx.file_of("b.ts")), Ok(None), "the language has no rule for the file of an import");
         });
     }
 
@@ -377,7 +353,7 @@ mod tests {
         let library = imports(&[import("part.ts", &[], part), import("kit.ts", &[], ""), import("cup.ts", &[], r#""inScope":{"module":"cup"}"#)]);
         let files = [("club.ts", library), ("part.ts", String::new()), ("kit.ts", String::new()), ("cup.ts", String::new())];
         let of = |stated: &str, path: &str| {
-            with_run(given(stated, &borrowed(&files)), |cx| ImportReach {}.of(cx, cx.file_of(path)).unwrap().map(|files| paths(cx, files).join(" ")))
+            with_run(given(stated, &borrowed(&files)), |cx| cx.import_reach(cx.file_of(path)).unwrap().map(|files| paths(cx, files).join(" ")))
         };
         let all = Some("club.ts part.ts kit.ts cup.ts".to_string());
         let through_imports = fields(&[BY_PATH, r#""typesOnlyThroughImports":true"#]);
@@ -392,7 +368,7 @@ mod tests {
         let mut files: Vec<(&str, &str)> = files.iter().map(|(path, holds)| (path.as_str(), holds.as_str())).collect();
         files[4_001].1 = "";
         with_run(given(BY_PATH, &files), |cx| {
-            let sizes = ["part1.ts", "part2.ts"].map(|path| ImportReach {}.of(cx, cx.file_of(path)).unwrap().map(<[FileId]>::len));
+            let sizes = ["part1.ts", "part2.ts"].map(|path| cx.import_reach(cx.file_of(path)).unwrap().map(<[FileId]>::len));
             assert_eq!(sizes, [None, Some(4_000)]);
         });
     }
@@ -415,7 +391,7 @@ mod tests {
             let stated = fields(&[has, r#""packageEcosystems":["npm"]"#]);
             with_shared(SHARED, Given { sub_projects: OWN, ..given(&stated, &files) }, packages, |cx| {
                 ["react", "fmt", "league/table", "own", "own/table", "none", "./react/Club"]
-                    .map(|source| LibraryImport {}.binds(cx, cx.file_of("a.ts"), cx.name(source), cx.name("Club")).unwrap())
+                    .map(|source| cx.binds_library(cx.file_of("a.ts"), cx.name(source), cx.name("Club")).unwrap())
             })
         };
         assert_eq!(ask(r#""has":{"standardImport":true}"#), [true, true, true, false, false, false, false]);
@@ -453,12 +429,7 @@ mod tests {
             ("self.ts", exports(&[from("Club", "react")])),
         ];
         let binds = |has: &str, from: &str, source: &str, name: &str| {
-            with_shared(
-                SHARED,
-                given(has, &borrowed(&files)),
-                |_, _| (),
-                |cx| LibraryImport {}.binds(cx, cx.file_of(from), cx.name(source), cx.name(name)).unwrap(),
-            )
+            with_shared(SHARED, given(has, &borrowed(&files)), |_, _| (), |cx| cx.binds_library(cx.file_of(from), cx.name(source), cx.name(name)).unwrap())
         };
         let hub = |name: &str| binds("", "a.ts", "./hub", name);
         assert_eq!(["Club", "Side"].map(hub), [true, true]);
@@ -473,7 +444,7 @@ mod tests {
         let files = [("a.ts", r#""projectId":"club""#), ("b.ts", r#""projectId":"none""#), ("c.ts", r#""projectId":"root""#)];
         let projects = r#"[{"id":"club","root":"away\\club"},{"id":"root","root":""}]"#;
         with_run(Given { sub_projects: projects, ..given("", &files) }, |cx| {
-            let of = |path: &str| cx.tables.name_scope.project_root(cx, cx.file_of(path));
+            let of = |path: &str| cx.project_root(cx.file_of(path));
             assert_eq!([of("a.ts"), of("b.ts"), of("c.ts")], ["away/club", "", ""]);
         });
     }
@@ -489,7 +460,7 @@ mod tests {
         ];
         let build = |run: &Run, tables: &mut Tables| tables.implicit_imports.set(run.texts.keep("app"), [run.texts.keep("System")].into());
         with_tables(given("", &borrowed(&files)), build, |cx| {
-            let of = |path: &str| texts(cx, cx.tables.name_scope.namespaces(cx, cx.file_of(path)));
+            let of = |path: &str| texts(cx, cx.namespaces_in_scope(cx.file_of(path)));
             let expected = ["Cup", "Cup.Model", "League", "League.Home", "League.Home.Model", "League.Model", "Model", "Shared", "System"];
             assert_eq!(of("a.ts"), expected);
             assert_eq!(of("b.ts"), ["Model", "Shared"]);
@@ -507,7 +478,7 @@ mod tests {
             &list("functions", &[function("main", [10, 12], &list("calls", &[call("top.Level", 11, "")]))]),
         ]);
         with_run(given("", &[("a.ts", &holds), ("b.ts", "")]), |cx| {
-            let of = |path: &str| texts(cx, cx.tables.name_scope.written_by_path(cx, cx.file_of(path)));
+            let of = |path: &str| texts(cx, cx.names_written_by_path(cx.file_of(path)));
             assert_eq!(of("a.ts"), ["Club", "Final", "Level", "Shop", "Side", "Two", "example", "open"]);
             assert_eq!(of("b.ts"), [""; 0]);
         });
@@ -521,11 +492,11 @@ mod tests {
             tables.outside_packages = Some(OutsidePackages::of_keys(run, PackageEcosystem::Npm, &["league", "cup-client", "Server-kit"]));
         };
         with_shared(SHARED, Given { sub_projects: projects, ..given(stated, &[("a.ts", "")]) }, foreign, |cx| {
-            let of = |path: &str| cx.tables.name_scope.foreign_dependency(cx, cx.file_of("a.ts"), path).unwrap();
+            let of = |path: &str| cx.names_foreign_dependency(cx.file_of("a.ts"), path).unwrap();
             assert_eq!(["league", "league/table", "cup-client", "Server-kit", "league/server", "none"].map(of), [true, true, false, false, false, false]);
         });
         with_run(given(stated, &[("a.ts", "")]), |cx| {
-            assert_eq!(cx.tables.name_scope.foreign_dependency(cx, cx.file_of("a.ts"), "league"), Ok(false), "nobody read the manifests");
+            assert_eq!(cx.names_foreign_dependency(cx.file_of("a.ts"), "league"), Ok(false), "nobody read the manifests");
         });
     }
 
@@ -550,7 +521,7 @@ mod tests {
         let clubs = list("classes", &[class("Club", [1, 2], &[], ""), class("Kit", [3, 4], &[], "")]);
         let files = [("a.ts", fields(&[r#""packageName":"com.league""#, &clubs])), ("b.ts", clubs.clone()), ("c.ts", fields(&[r#""packageName":"""#, &clubs]))];
         with_run(given("", &borrowed(&files)), |cx| {
-            assert_eq!(texts(cx, cx.tables.name_scope.declared_paths(cx)), ["com.league.Club", "com.league.Kit"]);
+            assert_eq!(texts(cx, cx.declared_paths()), ["com.league.Club", "com.league.Kit"]);
         });
     }
 }

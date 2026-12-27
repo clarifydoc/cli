@@ -102,7 +102,7 @@ impl Cx<'_, '_> {
         let mut binding = run.imports_of(file).iter().filter(|import| run.specifiers(import).has(head)).peekable();
         let mut declared = binding.peek().is_some();
         for import in binding {
-            declared = declared && self.tables.name_scope.foreign_dependency(self, file, run.text(import.source))?;
+            declared = declared && self.names_foreign_dependency(file, run.text(import.source))?;
         }
         if declared {
             return Ok(Some(LibraryNameReason::Declared));

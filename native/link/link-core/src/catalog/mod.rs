@@ -13,15 +13,6 @@ use link_api::{NumberMap, NumberTable, Run, Text};
 use link_shared::dir_with_slash;
 use model::{says, ClassInfo, FileAnalysis, FileId, FunctionInfo, Id, Language, Str};
 
-/// What the questions of this part have found out.
-pub struct Cache {}
-
-impl Cache {
-    pub(crate) fn new(_: &Run) -> Self {
-        Cache {}
-    }
-}
-
 /// The names of a constructor in the languages that have one of their own for it. `isConstructor` knows more of them.
 const CTOR_NAMES: [&str; 5] = ["constructor", "__init__", "__construct", "New", "new"];
 

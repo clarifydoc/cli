@@ -45,7 +45,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#declaredPathOf@109ccfa1d667
     pub(crate) fn declared_path_of(self, holder: FileId, name: Text) -> Option<Text> {
         let (run, package) = (self.run, self.package_of(holder));
-        let Some(own) = self.first_class(holder, name).filter(|_| !package.is_empty()) else { return None };
+        let own = self.first_class(holder, name).filter(|_| !package.is_empty())?;
         let mut owners: Vec<_> = run.analysis(holder).classes.of(run.model()).iter().filter(|class| holds_class(class, own)).collect();
         owners.sort_by_key(|class| class.line);
         let mut path = package.to_string();
@@ -165,6 +165,11 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn top_level_class(self, file: FileId, name: Text) -> bool {
         let Some(own) = self.first_class(file, name) else { return false };
         !self.run.analysis(file).classes.of(self.run.model()).iter().any(|class| stands_around(class, own))
+    }
+
+    /// Whether the file states this package for all of itself and declares the class at its top level.
+    pub(crate) fn declares_in_package(self, file: FileId, package: &str, name: Text) -> bool {
+        self.is_in_package(file, package) && self.top_level_class(file, name)
     }
 
     /// Where a package holds its top-level classes only, whether the file can name such a class of `holder` bare: it is of the

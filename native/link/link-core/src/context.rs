@@ -1,5 +1,5 @@
 use crate::tables::{ClassAt, ClassFiles, OwnerIndex, Tables, TypeRef};
-use crate::{catalog, catalogs, classes, contracts, flow, imports, lookup, members, packages, scopes, shape, type_files, visible};
+use crate::{catalogs, classes, contracts, flow, imports, lookup, members, packages, scopes, shape, type_files, visible};
 use link_api::{NotAnswered, PerFile, Run, Text};
 use link_shared::FilePathMap;
 use model::{CallInfo, ClassInfo, FileId, Id, Num};
@@ -154,7 +154,6 @@ pub struct Caches {
     pub members: members::Cache,
     pub type_files: type_files::Cache,
     pub visible: visible::Cache,
-    pub catalog: catalog::Cache,
     pub flow: flow::Cache,
 }
 
@@ -173,7 +172,6 @@ impl Caches {
             members: members::Cache::new(run),
             type_files: type_files::Cache::new(run),
             visible: visible::Cache::new(run),
-            catalog: catalog::Cache::new(run),
             flow: flow::Cache::new(run),
         }
     }

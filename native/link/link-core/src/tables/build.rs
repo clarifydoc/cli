@@ -3,10 +3,10 @@
 use super::{build_class_at, build_symbol_index, files_by_class_name, shared_catalog_inputs, Missed, Tables, Twins};
 use crate::catalog::class_catalog;
 use crate::catalogs::{aliases, classes, injection, line_twins, names};
-use crate::contracts::{arity_twins, interfaces, supertypes};
+use crate::contracts::{arity_twins, interfaces};
 use crate::flow::{has_value_flow_facts, invoke_sites, library_types};
 use crate::members::types::member_types;
-use crate::packages::{directory, outside, projects, scope, NameScope};
+use crate::packages::{directory, outside, projects};
 use crate::type_files::changes;
 use crate::{declared_leaf_names, family_holds_maps, with_patches, Caches, Cx, Res, Stop};
 use link_api::Run;
@@ -44,6 +44,12 @@ macro_rules! fills {
             Ok(())
         }
     };
+}
+
+/// A step without a table: what the TypeScript makes there is an answer that whoever asks first finds. The steps that read
+/// it still wait for those that it reads.
+fn no_table(_: &mut Building) -> Res<()> {
+    Ok(())
 }
 
 const PATCHES: &str = "withPatches";
@@ -98,8 +104,8 @@ const ORDER: &[Step] = &[
         b.tables.symbols = build_symbol_index(b.run, &b.tables.twins, &b.caches.owner_indexes)?;
         Ok(())
     }),
-    // No table: each builder that reads the two lists walks them itself.
-    step("sharedCatalogInputs", &[&["buildSymbolIndex"]], |_| Ok(())),
+    // Each builder that reads the two lists walks them itself.
+    step("sharedCatalogInputs", &[&["buildSymbolIndex"]], no_table),
     step("buildFilePathMap", &[], |b| {
         b.paths = FilePathMap::new(b.run)?;
         Ok(())
@@ -109,14 +115,10 @@ const ORDER: &[Step] = &[
         b.run.packages();
         Ok(())
     }),
-    step("importReachLookup", &[&["buildFilePathMap", "packageRootsOf"]], fills!(name_scope.reach, scope::import_reach)),
+    step("importReachLookup", &[&["buildFilePathMap", "packageRootsOf"]], no_table),
     step("declaredReferenceClosure", &[], fills!(declared_references, projects::declared_reference_closure)),
-    step(
-        "libraryImportTest",
-        &[&["packageKeysIn", "outsidePackageImports", "buildFilePathMap", "packageRootsOf"]],
-        fills!(name_scope.library, scope::library_import),
-    ),
-    step("createWrittenSupertypes", &[&["outsidePackageImports", "libraryImportTest"]], fills!(supertypes, supertypes::written_supertypes)),
+    step("libraryImportTest", &[&["packageKeysIn", "outsidePackageImports", "buildFilePathMap", "packageRootsOf"]], no_table),
+    step("createWrittenSupertypes", &[&["outsidePackageImports", "libraryImportTest"]], no_table),
     step("ArityTwins", &[], fills!(arity_twins, arity_twins::arity_twins)),
     step(
         "buildMemberTypes",
@@ -250,7 +252,6 @@ impl<'r, 'm> Building<'r, 'm> {
         let tables = Tables {
             implicit_imports: projects::stated_by_project(run, |project| project.implicit_imports),
             root_namespaces: projects::stated_by_project(run, |project| project.root_namespaces),
-            name_scope: NameScope::default(),
             ..Tables::default()
         };
         let (paths, caches) = (FilePathMap::empty(run), Caches::new(run));
@@ -275,11 +276,12 @@ impl<'r, 'm> Building<'r, 'm> {
 
     fn step_at(&mut self, at: usize) -> Res<()> {
         let step = &ORDER[at];
-        let missed = if (step.asked)(self.run) { self.waits_for(at) } else { None };
-        self.states[at] = match missed {
-            Some((stop, name)) => State::Missed(stop, Some(name)),
-            None if !(step.asked)(self.run) => State::Made,
-            None => (step.make)(self).map_or_else(|stop| State::Missed(stop, None), |()| State::Made),
+        self.states[at] = if !(step.asked)(self.run) {
+            State::Made
+        } else if let Some((stop, name)) = self.waits_for(at) {
+            State::Missed(stop, Some(name))
+        } else {
+            (step.make)(self).map_or_else(|stop| State::Missed(stop, None), |()| State::Made)
         };
         match self.states[at] {
             State::Missed(stop, _) => Err(stop),

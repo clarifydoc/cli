@@ -358,27 +358,16 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The link to the definition, and how sure it is.
     fn link_to(self, site: Site<'m>, asked: &Asked<'m>, target: (FileId, &SymbolDef), owner_class: Option<Text>) -> Res<Link> {
-        let (model, Site { file, call, name, .. }, (target_file, def)) = (self.run.model(), site, target);
+        let (model, Site { file, call, .. }, (target_file, def)) = (self.run.model(), site, target);
         let &Asked { internal, bare_name, .. } = asked;
         if internal && bare_name && target_file == file && !says(call.via(model)) {
             let made = |export: &model::ExportInfo| export.name == def.name && says(export.factory_of);
             never!(asked.analysis.exports.of(model).iter().any(made), 15627);
         }
-        let mut link = Link {
-            source_file: file,
-            source_symbol: site.symbol,
-            source_line: call.line,
-            call_name: name,
-            target_file,
-            target_symbol: def.name,
-            target_line: def.line,
-            strategy: SymbolLinkStrategy::Direct,
-            relation: relation_for_strategy(SymbolLinkStrategy::Direct)?,
-            confidence: if asked.cross_file { call.confidence } else { Some(Confidence::Extracted) },
-            source_column: None,
-            declared: false,
-            form: LinkForm::General,
-        };
+        let mut link = Link::direct(site, (target_file, def.name, def.line), relation_for_strategy(SymbolLinkStrategy::Direct)?);
+        if asked.cross_file {
+            link.confidence = call.confidence;
+        }
         // A bare name in a class can be a member of a base that the files do not show.
         if link.confidence == Some(Confidence::Extracted) && bare_name && !asked.bare_is_function {
             let owner = if owner_class.is_some() { owner_class } else { self.caller_class(site)? };
@@ -399,21 +388,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// `nestedLink`: the link to a function that stands inside another one of the file, before it is known who declares it.
     fn nested_link(self, site: Site<'m>, function: Id<FunctionInfo>) -> Res<Link> {
         let nested = function.of(self.run.model());
-        let link = Link {
-            source_file: site.file,
-            source_symbol: site.symbol,
-            source_line: site.call.line,
-            call_name: site.name,
-            target_file: site.file,
-            target_symbol: nested.name.into(),
-            target_line: nested.line,
-            strategy: SymbolLinkStrategy::Direct,
-            relation: relation_for_strategy(SymbolLinkStrategy::Direct)?,
-            confidence: Some(Confidence::Extracted),
-            source_column: site.call.column,
-            declared: false,
-            form: LinkForm::Made,
-        };
+        let target = (site.file, nested.name.into(), nested.line);
+        let relation = relation_for_strategy(SymbolLinkStrategy::Direct)?;
+        let link = Link { source_column: site.call.column, form: LinkForm::Made, ..Link::direct(site, target, relation) };
         never!(self.namesake_of_class(site.file, function)?, 14036);
         let link = self.construction_link(link, site.call)?;
         never!(names_twin(self.run.texts.get(link.target_symbol)), 14037);

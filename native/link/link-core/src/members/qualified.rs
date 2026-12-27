@@ -1,7 +1,6 @@
 //! Types that are written behind their package, their namespace or an alias (`squad.Lineup`, `League.Scouting.Scout`).
 
 use crate::languages::package_scoped;
-use crate::lookup::evidence::declared_package_at;
 use crate::shape::ends_at;
 use crate::tables::ClassAt;
 use crate::type_files::inherits::holds_class;
@@ -29,11 +28,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(qualifier) = qualifiers_of(written, run.texts.get(name)).next() else { return Ok(Told::Unsaid) };
         let files = files_of(name);
         let home = files.first().map(|file| run.language_of(*file));
-        let package = |file: FileId| {
-            let line = || run.analysis(file).classes.of(model).iter().find(|class| run.class_name(class) == name).map(|class| class.line);
-            declared_package_at(run, run.analysis(file), line)
-        };
-        let at_home = files.iter().filter(|file| Some(run.language_of(**file)) == home).map(|file| (*file, package(*file)));
+        let at_home = files.iter().filter(|file| Some(run.language_of(**file)) == home).map(|file| (*file, self.package_of_class(*file, name)));
         let packages: Vec<(FileId, &str)> = at_home.filter(|(_, package)| !package.is_empty()).collect();
         let source = run.analysis(from);
         // Where types are in nested packages, the head of the qualifier is looked up as the compiler does it: a namespace of the

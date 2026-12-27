@@ -108,7 +108,7 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
         "supertypes.fileOf" => {
             let file = asked.file(0);
             let class = asked.number_or_none(1).map(|place| run.analysis(file).classes.id(place).expect("a class of the file"));
-            let found = tables.supertypes.file_of(cx, file, class, asked.text(2));
+            let found = cx.supertype_file(file, class, asked.text(2));
             found.map(|found| told(found, |file| super::lines::json(|line| line.text(run.path(file)))))
         }
         _ => return None,

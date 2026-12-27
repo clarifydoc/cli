@@ -48,7 +48,7 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
         "importDirectory" => directory.of(cx, asked.text(0), asked.file(1)).map(|found| text_or_null(run, found)),
         "importDirectory.certain" => directory.certain(cx, asked.text(0), asked.file(1)).map(|found| told(found, |found| text_or_null(run, Some(found)))),
         "importDirectory.exact" => directory.exact(cx, asked.text(0), asked.file(1)).map(|found| told(found, |found| text_or_null(run, Some(found)))),
-        "importReach" => tables.name_scope.reach.of(cx, asked.file(0)).map(|reached| match reached {
+        "importReach" => cx.import_reach(asked.file(0)).map(|reached| match reached {
             Some(files) => {
                 let mut places: Vec<usize> = files.iter().map(|file| file.index()).collect();
                 places.sort_unstable();
@@ -59,7 +59,7 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
         "libraryImport" => {
             let file = asked.file(0);
             let import = &run.analysis(file).imports.of(run.model())[asked.number(1) as usize];
-            tables.name_scope.library.binds(cx, file, import.source.into(), run.texts.keep(asked.text(2))).map(|binds| binds.to_string())
+            cx.binds_library(file, import.source.into(), run.texts.keep(asked.text(2))).map(|binds| binds.to_string())
         }
         _ => return None,
     })

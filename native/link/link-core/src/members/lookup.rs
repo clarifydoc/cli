@@ -422,7 +422,7 @@ impl<'r, 'm> Making<'r, 'm> {
     fn find_base(&self, class: Id<ClassInfo>, file: FileId) -> Res<Option<TypeRef>> {
         let run = self.run();
         let Some(extends) = said(class.of(run.model()).extends).map(|extends| run.text(extends)) else { return Ok(None) };
-        let pinned = self.cx.tables.supertypes.file_of(self.cx, file, Some(class), extends)?;
+        let pinned = self.cx.supertype_file(file, Some(class), extends)?;
         let written = run.texts.keep(bare_class_name(extends));
         if written == Text::EMPTY {
             return Ok(None);

@@ -125,10 +125,10 @@ impl ArityTwins {
     // port: src/core/arity-twins.ts#ArityTwins.named@c36dcb72a65a
     pub fn named(&self, cx: Cx, name: Text, file: FileId, written: Option<&str>, at: Option<(FileId, Option<u32>)>) -> Option<TypeRef> {
         let (run, model) = (cx.run, cx.run.model());
-        let Some(all) = self.by_name.get(name) else { return None };
+        let all = self.by_name.get(name)?;
         let here = || all.iter().filter(|one| one.file == file);
         let spelled = |written| spelling_of(written, run.texts.get(name));
-        let Some(mut spelling) = written.filter(|_| here().next().is_some()).and_then(spelled) else { return None };
+        let mut spelling = written.filter(|_| here().next().is_some()).and_then(spelled)?;
         let from = at.map(|(from, line)| (run.analysis(from), line));
         let paths = paths_at(cx, name, from);
         if let (Some((from, line)), Spelling { arity: 0, qualifier: "" }) = (from, spelling) {
@@ -137,8 +137,7 @@ impl ArityTwins {
                 let encloses =
                     |namespace: &str| namespace.is_empty() || package.strip_prefix(namespace).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
                 if !here().any(|one| paths.contains(&one.path) && encloses(run.texts.get(one.scope.namespace))) {
-                    let Some(stated) = spelled(run.texts.get(alias)) else { return None };
-                    spelling = stated;
+                    spelling = spelled(run.texts.get(alias))?;
                 }
             }
         }

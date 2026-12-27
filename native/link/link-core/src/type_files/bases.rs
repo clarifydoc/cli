@@ -92,7 +92,7 @@ impl<'m> Cx<'_, 'm> {
     /// [`Told::Nothing`] is a library's.
     // port: src/core/symbol-linker.ts#writtenSupertype@5a8632499138
     pub(super) fn written_supertype(self, written: &str, file: FileId, class: Option<Id<ClassInfo>>) -> Res<Told<TypeRef>> {
-        let found = match self.tables.supertypes.file_of(self, file, class, written)? {
+        let found = match self.supertype_file(file, class, written)? {
             Told::Is(found) => found,
             Told::Nothing => return Ok(Told::Nothing),
             Told::Unsaid => return Ok(Told::Unsaid),

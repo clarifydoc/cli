@@ -74,8 +74,7 @@ impl<'m> Cx<'_, 'm> {
         let package = source.strip_prefix("_root_.").unwrap_or(source);
         let mut declaring = None;
         for other in self.tables.class_files.of(name) {
-            let stated = self.run.analysis(*other).package_name(self.run.model());
-            if *other == file || stated.is_none_or(|stated| self.run.text(stated) != package) || !self.top_level_class(*other, name) {
+            if *other == file || !self.declares_in_package(*other, package, name) {
                 continue;
             }
             if declaring.replace(*other).is_some() {
@@ -176,13 +175,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some((package, name)) = source.rsplit_once('.').filter(|_| self.imports_declared_packages(language)) else { return Ok(true) };
         let Some(name) = run.texts.find(name) else { return Ok(true) };
-        for other in self.tables.class_files.of(name) {
-            let stated = run.analysis(*other).package_name(run.model());
-            if stated.is_some_and(|stated| run.text(stated) == package) && self.top_level_class(*other, name) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        Ok(!self.tables.class_files.of(name).iter().any(|other| self.declares_in_package(*other, package, name)))
     }
 
     pub(super) fn imports_declared_packages(self, language: Language) -> bool {
