@@ -7,7 +7,7 @@ mod members;
 mod paths;
 mod stray;
 
-use crate::tests::{calls, class, classes, fields, function, list, with_shared, Given};
+use crate::tests::{class, classes, fields, function, playing, with_shared, Given, PATH_HOOKS};
 use crate::{Cx, Link, Res, Site};
 use link_api::{Hooks, Lexical, Text};
 use model::{Confidence, SymbolLinkStrategy};
@@ -30,7 +30,7 @@ fn plain(name: &str) -> String {
 }
 
 fn package(name: &str, holds: &str) -> String {
-    fields(&[&format!(r#""packageName":"{name}""#), holds])
+    fields(&[&crate::tests::package(name), holds])
 }
 
 /// The paths of the files that production code on line 5 of the first file can mean by `Club`, out of all that declare it.
@@ -51,11 +51,6 @@ fn holds(rows: &[String], more: &str) -> String {
     fields(&[&classes(rows), more])
 }
 
-/// A file whose function `play` makes the one call, on line 5.
-fn playing(name: &str, more: &str) -> String {
-    list("functions", &[function("play", [1, 9], &calls(name, 5, more))])
-}
-
 type Rule = for<'r, 'm> fn(Cx<'r, 'm>, Site<'m>, &[Text]) -> Res<Option<Link>>;
 
 /// What the rule gives for the call on line 5 of the first file, in a language of one family.
@@ -72,6 +67,12 @@ fn linked(rule: Rule, (hooks, stated, loaded): (&'static Hooks, &str, &str), cal
             format!("{file} {symbol}:{} {:?} {:?}", link.target_line, link.strategy, link.confidence.expect("the rule says it"))
         },
     )
+}
+
+/// The same for the call of `play` in `a.scala`, beside the other files.
+fn linked_beside(rule: Rule, stated: &str, own: &str, others: &[(&str, &str)]) -> String {
+    let files: Vec<(&str, &str)> = [("a.scala", own)].into_iter().chain(others.iter().copied()).collect();
+    linked(rule, (&PATH_HOOKS, stated, ""), "play", &files)
 }
 
 /// The link, or one to `miss` where the rule says that the path names a type that lacks the member.

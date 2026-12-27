@@ -1,5 +1,6 @@
 //! The member that a call gives a value through, and what a module hands to the class that takes it in.
 
+use crate::basics::names::after_last;
 use crate::classes::{Hit, MemberSide};
 use crate::tables::TypeRef;
 use crate::visible::project_of;
@@ -22,12 +23,11 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#accessorOverride@3e7a37a025eb
     pub(crate) fn accessor_override(self, found: Text, asked: Text, class: TypeRef, near: Option<FileId>) -> Res<Option<Hit>> {
         let texts = &self.run.texts;
-        let accessor = texts.get(found);
-        let accessor = accessor.rsplit_once('.').map_or(accessor, |(_, last)| last);
+        let accessor = after_last(texts.get(found), ".");
         if accessor == texts.get(asked) || accessor.to_lowercase() == texts.get(asked).to_lowercase() {
             return Ok(None);
         }
-        self.find_method_in_class(class.name, class.file, texts.keep(accessor), near, MemberSide::Instance, false)
+        self.instance_member(class, texts.keep(accessor), near)
     }
 
     /// The name that the class has the method of the module under: its own where it renamed it, none where it left it out.

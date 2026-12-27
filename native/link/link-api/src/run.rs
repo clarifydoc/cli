@@ -3,7 +3,7 @@ use crate::packages::{Importable, Package, Packages};
 use crate::shared::compiled;
 use crate::{Asked, Cached, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
 use js_regex::JsRegex;
-use model::{FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable, SharedFacts};
+use model::{CallFacts, FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable, SharedFacts};
 use model::{Id, LinkerInput, LinkerInputWants, ManifestFactsHas, PackageKey, PackageNames, Pattern, Str, SubProject};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
@@ -60,6 +60,8 @@ pub struct Run<'m> {
     declared: OnceCell<NumberMap<Text, Vec<FileId>>>,
     /// The names that a file declares, by number, made when the file is first asked.
     own_names: PerFile<Box<[Text]>>,
+    /// The language family of each file by its ending. `link_shared::family_name` makes and reads it.
+    pub families: PerFile<Option<Text>>,
     patterns: Cached<Id<Pattern>, Rc<JsRegex>>,
     packages: OnceCell<Packages<'m>>,
     /// By the number of a language.
@@ -94,7 +96,8 @@ impl<'m> Run<'m> {
             memo: Memo::default(),
             texts: Texts::new(facts.model),
             declared: OnceCell::new(),
-            own_names: PerFile::new(facts.files.len()),
+            own_names: PerFile::default(),
+            families: PerFile::default(),
             patterns: Cached::default(),
             packages: OnceCell::new(),
             importable: Language::ALL.iter().map(|_| OnceCell::new()).collect(),
@@ -187,6 +190,17 @@ impl<'m> Run<'m> {
         self.facts_of(language).loaded()
     }
 
+    /// Whether the loaded plugin of a language states a flag as `true`: [`Run::states`] for what the manifest does not hold.
+    /// Panics where [`Run::loaded_facts_for`] does.
+    pub fn states_loaded(&self, language: Language, flag: impl FnOnce(&LoadedFacts) -> Option<bool>) -> bool {
+        self.loaded_facts_for(language).and_then(flag) == Some(true)
+    }
+
+    /// What the loaded plugin of a language says of its calls. Panics where [`Run::loaded_facts_for`] does.
+    pub fn call_facts(&self, language: Language) -> Option<&'m CallFacts> {
+        Some(self.loaded_facts_for(language)?.calls?.of(self.facts.model))
+    }
+
     fn facts_of(&self, language: Language) -> Facts<'m> {
         Facts { language, model: self.facts.model, stated: self.stated[language as usize], loaded: self.loaded[language as usize] }
     }
@@ -256,7 +270,7 @@ impl<'m> Run<'m> {
     }
 
     pub(crate) fn declares(&self, file: FileId, name: Text) -> bool {
-        self.own_names.of(file, || self.names_of(self.analysis(file)).into()).binary_search_by_key(&name.index(), |own| own.index()).is_ok()
+        self.own_names.of(self, file, || self.names_of(self.analysis(file)).into()).binary_search_by_key(&name.index(), |own| own.index()).is_ok()
     }
 
     pub(crate) fn declared_by(&self, name: Text) -> &[FileId] {

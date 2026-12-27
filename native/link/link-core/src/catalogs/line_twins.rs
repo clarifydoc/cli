@@ -41,7 +41,7 @@ pub(crate) fn line_twins(cx: Cx) -> Res<LineTwins> {
         for (class, function) in functions.chain(methods) {
             let name = function.of(model).name;
             let Some(twin) = Twin::of(model, function).filter(|_| run.text(name) != SETUP) else { continue };
-            let of_class = |class| run.texts.keep(&format!("{}.{}", run.texts.get(run.class_name(class)), run.text(name)));
+            let of_class = |class| run.texts.member(run.class_name(class), name);
             named.push((class.map_or(name.into(), of_class), twin));
         }
         named.sort_by_key(|(symbol, twin)| (symbol.index(), twin.start));

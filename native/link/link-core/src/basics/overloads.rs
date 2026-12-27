@@ -1,7 +1,7 @@
 //! The definitions of one name, and which of them the arguments of a call fit.
 
-use crate::basics::fit::passed_params;
-use crate::basics::links::receiver_namespace;
+use super::fit::{exact_args, passed_params};
+use super::links::receiver_namespace;
 use crate::calls::FitDef;
 use crate::groups::Groups;
 use crate::imports::Defined;
@@ -19,7 +19,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// a class and its companion.
     // port: src/core/symbol-linker.ts#methodOverloads@86b9b730ce6c
     pub(crate) fn method_overloads(self, file: FileId) -> Res<&'r Groups<Id<FunctionInfo>>> {
-        Ok(self.caches.rules.around.method_overloads.of(file, || {
+        Ok(self.caches.basics.method_overloads.of(self.run, file, || {
             let (run, model) = (self.run, self.run.model());
             let mut symbol = String::new();
             let mut methods: Vec<(Text, Id<FunctionInfo>)> = Vec::new();
@@ -46,15 +46,15 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#overloadsTakingCount@70160a93f9d0
     pub(crate) fn overloads_taking_count(self, file: FileId, symbol: Text, hit: Defined, args: Option<Text>) -> Res<SymbolDef> {
         let (run, model) = (self.run, self.run.model());
-        let calls = run.loaded_facts_for(run.language_of(file)).and_then(|loaded| loaded.calls);
-        if self.rest_of(hit.def).return_type.is_some() || calls.is_some_and(|calls| calls.of(model).no_overloads == Some(true)) {
+        let calls = run.call_facts(run.language_of(file));
+        if self.rest_of(hit.def).return_type.is_some() || calls.is_some_and(|calls| calls.no_overloads == Some(true)) {
             return Ok(hit.def);
         }
         if self.functions_named(hit.file, hit.def.name).len() < 2 {
             return Ok(hit.def);
         }
         let Some(count) = self.written_arg_count(file, symbol, hit.def.name, args)? else { return Ok(hit.def) };
-        let taking = self.caches.rules.around.taking_count.get_or_try((hit.file, hit.def.name, count), || -> Res<_> {
+        let taking = self.caches.basics.taking_count.get_or_try((hit.file, hit.def.name, count), || -> Res<_> {
             let element_of = run.ask(run.language_of(hit.file)).collection_element_of()?;
             let mut taking = None;
             for function in self.functions_named(hit.file, hit.def.name).map(|function| function.of(model)) {
@@ -81,10 +81,8 @@ impl<'r, 'm> Cx<'r, 'm> {
             if Text::from(call.name) != name && !through_namespace() {
                 continue;
             }
-            match call.arg_count {
-                Some(count) if call.arg_count_approximate.is_none() => counts.push(count.get()),
-                _ => return Ok(None),
-            }
+            let Some(count) = exact_args(call) else { return Ok(None) };
+            counts.push(count);
         }
         let args = args.map(|args| run.texts.get(args)).filter(|args| !trim(args).is_empty() && !args.contains(['<', '>']));
         let shown = args.map(|args| split_top_level(args, Split { escapes: "\"'", ..Split::default() }).len() as u32);
@@ -172,7 +170,7 @@ fn may_be_left(model: &Model, param: &ParamInfo) -> bool {
 
 /// The fewest and the most arguments that a definition takes. A parameter that no call ever passes counts for neither.
 // port: src/core/overload-fit.ts#arityOf@ab9c6e21838a
-pub(super) fn arity_of<'p>(model: &Model, params: impl Iterator<Item = &'p ParamInfo>, variadic: bool) -> (u32, u32) {
+pub(crate) fn arity_of<'p>(model: &Model, params: impl Iterator<Item = &'p ParamInfo>, variadic: bool) -> (u32, u32) {
     let (mut min, mut real, mut rest) = (0, 0, variadic);
     for param in params {
         rest |= param.variadic(model) == Some(true);
@@ -194,15 +192,7 @@ pub(crate) fn accepts_count(model: &Model, function: &FunctionInfo, count: u32) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{call, class, classes, fields, function, list, with_run, Given};
-
-    fn param(name: &str, more: &str) -> String {
-        format!(r#"{{"name":"{name}","type":null,"defaultValue":null{}{more}}}"#, if more.is_empty() { "" } else { "," })
-    }
-
-    fn typed(name: &str, written: &str) -> String {
-        param(name, &format!(r#""type":"{written}""#))
-    }
+    use crate::tests::{call, class, classes, fields, function, list, param, typed, with_run, Given};
 
     #[test]
     fn the_methods_that_share_a_symbol_are_overloads() {

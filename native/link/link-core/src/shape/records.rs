@@ -19,7 +19,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The locals of the file that hold a member of a record.
     // port: src/core/symbol-linker.ts#recordHeldNames@1ff41bfffefe
     fn record_held_names(self, site: Site<'m>) -> &'r NameSet {
-        self.caches.shape.record_held.of(site.file, || {
+        self.caches.shape.record_held.of(self.run, site.file, || {
             let (model, file) = (self.run.model(), self.run.analysis(site.file));
             let methods = file.classes.of(model).iter().flat_map(|class| class.methods.of(model));
             let locals = file.functions.of(model).iter().chain(methods).filter_map(|callable| callable.local_types);

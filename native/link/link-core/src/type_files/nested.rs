@@ -1,5 +1,6 @@
 //! The class that a path of names means where a nested class is an attribute of its owner.
 
+use crate::basics::names::{before_brackets, before_last};
 use crate::calls::guards::open;
 use crate::context::Told;
 use crate::shape::SETUP;
@@ -119,8 +120,7 @@ impl<'m> Cx<'_, 'm> {
         if !self.nested_are_members(file) {
             return Ok(Told::Unsaid);
         }
-        let end = written.find(['<', '[', '(']).unwrap_or(written.len());
-        let whole = model::trim(&written[..end]);
+        let whole = model::trim(before_brackets(written));
         let path: Vec<&str> = whole.split('.').collect();
         let imported = self.through_imported_module(&path, whole, file)?;
         if imported != Told::Unsaid {
@@ -157,7 +157,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(leaf) = self.run.texts.find(leaf).filter(|leaf| !module.is_empty() && self.tables.class_at.has(file, *leaf)) else {
             return Ok(Told::Unsaid);
         };
-        let [first, qualifier] = [module[0], &whole[..whole.rfind('.').unwrap_or(0)]].map(|name| self.run.texts.find(name));
+        let [first, qualifier] = [module[0], before_last(whole, ".")].map(|name| self.run.texts.find(name));
         if first.is_some_and(|first| self.tables.class_at.has(file, first) || self.module_assigns(file, first)) {
             return Ok(Told::Unsaid);
         }

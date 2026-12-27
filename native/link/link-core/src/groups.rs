@@ -9,6 +9,16 @@ pub(crate) fn add_once<T: PartialEq>(list: &mut Vec<T>, one: T) {
     }
 }
 
+/// Adds a row in the place of the one with its key, else behind the others: what `Map.set` does. The first of a key stands
+/// where the key came first, and says what came last. Where the first is to stay, look for the key and push.
+pub(crate) fn keep_last<T, K: PartialEq>(list: &mut Vec<T>, one: T, key: impl Fn(&T) -> K) {
+    let wanted = key(&one);
+    match list.iter_mut().find(|known| key(known) == wanted) {
+        Some(known) => *known = one,
+        None => list.push(one),
+    }
+}
+
 /// The rows of a `Map<string, T[]>` of one file: by the number of the key, those of one key in the order they came.
 pub(crate) struct Groups<T>(Box<[(Text, T)]>);
 
@@ -27,5 +37,19 @@ impl<T: Copy> Groups<T> {
     /// Every key with its rows, by the number of the key.
     pub(crate) fn by_key(&self) -> impl Iterator<Item = (Text, Vec<T>)> + '_ {
         self.0.chunk_by(|(a, _), (b, _)| a == b).map(|rows| (rows[0].0, rows.iter().map(|(_, value)| *value).collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_later_row_takes_the_place_of_the_one_with_its_key() {
+        let mut shirts: Vec<(&str, u32)> = Vec::new();
+        for row in [("Club", 7), ("Player", 9), ("Club", 10)] {
+            keep_last(&mut shirts, row, |(name, _)| *name);
+        }
+        assert_eq!(shirts, [("Club", 10), ("Player", 9)]);
     }
 }

@@ -2,10 +2,10 @@
 //! a framework puts into its parameters.
 
 use super::memo::{GlobalKey, Macros};
-use crate::classes::{Hit, MemberSide};
+use crate::classes::Hit;
 use crate::languages::imports_share_scope;
 use crate::tables::InFile;
-use crate::{Cx, Res};
+use crate::{Cx, Res, TypeRef};
 use link_api::{NumberMap, Text};
 use link_shared::only;
 use model::{says, FileId, Id, Language, List, MacroInfo, ProjectGlobal, Str};
@@ -56,7 +56,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !imports_share_scope(run, run.language_of(file)) {
             return Ok(None);
         }
-        let levels = caches.macro_reach.of_or_try(file, || self.included_macros(file))?;
+        let levels = caches.macro_reach.of_or_try(self.run, file, || self.included_macros(file))?;
         let nearest = levels.iter().find_map(|level| level.get(&name));
         Ok(nearest.and_then(|all| only(all.iter().copied())))
     }
@@ -145,12 +145,12 @@ impl<'r, 'm> Cx<'r, 'm> {
             let holds = class.is_some_and(|class| {
                 class.methods.of(model).iter().any(|own| is_asked(own.name)) || class.properties.of(model).iter().any(|own| is_asked(own.name))
             });
-            if holds || (bare && self.find_method_in_class(owner, file, name, None, MemberSide::Instance, false)?.is_some()) {
+            if holds || (bare && self.instance_member(TypeRef { name: owner, file }, name, None)?.is_some()) {
                 return Ok(None);
             }
         }
         let def = self.symbol_in(declaring, global.of(model).symbol.into())?;
-        Ok(def.map(|def| Hit { file: declaring, symbol: def.name, line: def.line }))
+        Ok(def.map(|def| Hit::of(declaring, def)))
     }
 
     /// Of the procedures of a name the one that the file sees, where it sees one.

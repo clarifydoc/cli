@@ -4,7 +4,7 @@
 use super::{Asked, Found, Step};
 use crate::classes::Hit;
 use crate::context::Told;
-use crate::{Cx, Link, MemberSide, Res, Site, SymbolDef};
+use crate::{Cx, Link, Res, Site, SymbolDef, TypeRef};
 use js_regex::js_regex;
 use link_api::Text;
 use model::{Confidence, ExportInfoKind, FileId, ImportInfo, SymbolLinkStrategy};
@@ -18,14 +18,14 @@ impl<'m> Cx<'_, 'm> {
             return Ok(ControlFlow::Continue(found));
         }
         let (texts, symbols) = (&self.run.texts, &self.tables.symbols);
-        let parts = self.dotted_parts(site.name);
+        let parts = asked.parts(self);
         let (head, leaf, file) = (parts[0], parts[parts.len() - 1], found.file);
         let imports = &asked.imports_here;
         // The file was found from the name of the head and not from a binding of the file: a member that the leaf alone finds
         // is evidenced by the first part, while the method is called on the last.
         let binds_head = || imports.iter().any(|import| self.run.specifiers(import).has(head) || self.default_binding(import, head));
         let head_guessed = parts.len() > 2 && !binds_head();
-        let written = || self.class_written(site, asked, &found, &parts);
+        let written = || self.class_written(site, asked, &found, parts);
         let mut lacked = found.lacked;
         let mut suffix = texts.get(site.name);
         for behind in 1..parts.len() {
@@ -70,14 +70,14 @@ impl<'m> Cx<'_, 'm> {
                 None => (file, Some(*def)),
             };
             if is_member {
-                self.names_no_twin(file, &parts)?;
+                self.names_no_twin(file, parts)?;
             }
             return Ok(ControlFlow::Continue(Found { file: file_of, def, strategy: SymbolLinkStrategy::DeepQualified, ..found }));
         }
         // `MonitorsAPI.update(id)`, where the class of the other file has the member from its base.
         let class = if asked.of_two { self.instance_class(site, asked, &found, head)? } else { written()? };
         if let Some(class) = class.and_then(Text::said) {
-            if let Some(inherited) = self.find_method_in_class(class, file, leaf, None, MemberSide::Instance, false)? {
+            if let Some(inherited) = self.instance_member(TypeRef { name: class, file }, leaf, None)? {
                 return Ok(ControlFlow::Break(Some(self.inherited_link(site, inherited, class, file)?)));
             }
         }
@@ -129,8 +129,8 @@ impl<'m> Cx<'_, 'm> {
         let confidence = if site.confidence == Some(Confidence::Ambiguous) { Confidence::Ambiguous } else { Confidence::Inferred };
         let own = self.is_under(member.symbol, class);
         let strategy = if own { SymbolLinkStrategy::ClassName } else { SymbolLinkStrategy::Inheritance };
-        let link = self.make_link(site, (member.file, member.symbol, member.line), confidence, strategy)?;
-        Ok(if own { link } else { Link { via_type: Some(class), via_type_file: Some(file), ..link } })
+        let link = self.make_link(site, member, confidence, strategy)?;
+        Ok(if own { link } else { link.through(TypeRef { name: class, file }) })
     }
 
     /// The member that the call means where it writes the class of the file and the leaf alone found `def`, a member of another

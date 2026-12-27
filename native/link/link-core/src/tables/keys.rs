@@ -1,5 +1,7 @@
 //! The keys of the tables that are spelled and not written in the source, and the bare names of written types.
 
+use crate::basics::names::{after_last, before_brackets, before_generics};
+
 /// What the key of a class-level member carries before its name, where an instance member of that name is declared beside it.
 pub(crate) const CLASS_LEVEL: &str = ".self";
 
@@ -7,14 +9,14 @@ pub(crate) const CLASS_LEVEL: &str = ".self";
 // port: src/core/symbol-linker.ts#bareClassName@fca47ad910e9
 pub(crate) fn bare_class_name(written: &str) -> &str {
     let bare = model::trim(before_arguments(written));
-    bare.rsplit('.').next().unwrap_or(bare)
+    after_last(bare, ".")
 }
 
 /// The simple name of a supertype as written: `Base<T>`, `App.Domain.IRepo`, `\\App\\Repo\\IRepo`, `Mod::Name`, `Base(…)`. An empty
 /// last part is passed over.
 // port: src/core/typed-receivers.ts#bareSupertypeName@40b8ea2153f6
 pub(crate) fn bare_supertype_name(written: &str) -> &str {
-    let bare = written.find(['<', '[', '(']).map_or(written, |at| &written[..at]);
+    let bare = before_brackets(written);
     let parts = model::trim(bare).split(['\\', '.']).flat_map(|part| part.split("::"));
     parts.filter(|part| !part.is_empty()).last().unwrap_or("")
 }
@@ -22,15 +24,14 @@ pub(crate) fn bare_supertype_name(written: &str) -> &str {
 /// The simple name of a written type without its arguments, its namespace and its package (`league::Table<Club>`).
 // port: src/core/symbol-linker.ts#typeLeaf@11aec4e085de
 pub(crate) fn type_leaf(written: &str) -> &str {
-    let bare = written.find('<').map_or(written, |at| &written[..at]);
-    let part = model::trim(bare).rsplit('.').next().unwrap_or("");
+    let part = after_last(model::trim(before_generics(written)), ".");
     model::trim(part.split("::").last().unwrap_or(""))
 }
 
 /// The own name of a supertype as it is written: `Base` of `Base<T>`, `club.Base`, `App\Base` and `Base(metaclass=M)`.
 // port: src/core/symbol-linker.ts#writtenTypeLeaf@f0724ce93b6a
 pub(crate) fn written_type_leaf(written: &str) -> &str {
-    let bare = written.find(['<', '[', '(']).map_or(written, |at| &written[..at]);
+    let bare = before_brackets(written);
     let part = model::trim(bare).rsplit(['.', '\\']).next().unwrap_or("");
     part.split("::").last().unwrap_or("")
 }

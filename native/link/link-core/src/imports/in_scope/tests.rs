@@ -1,8 +1,4 @@
-use crate::tests::{borrowed, class, classes, fields, function, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
-
-fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
-}
+use crate::tests::{borrowed, class, classes, fields, functions, import, imports, with_run, Given, BY_PATH, PATH_HOOKS};
 
 /// An import that puts the members of the module in scope.
 fn within(module: &str, more: &str) -> String {

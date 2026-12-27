@@ -3,12 +3,8 @@
 
 use super::with_a_package;
 use crate::name_set::NameSet;
-use crate::tests::{borrowed, fields, function, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, fields, functions, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
-
-fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
-}
 
 /// `from league.kits import *`.
 fn whole(source: &str) -> String {

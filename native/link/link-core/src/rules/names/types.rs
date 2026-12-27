@@ -27,10 +27,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn type_ref_for(self, type_name: Text, file: FileId, project: Text, scope: ScopeOf, written: Told<Text>) -> Res<Option<ResolvedType>> {
         let run = self.run;
         let name = self.unowned_path_leaf(type_name, file, Some(project))?;
-        let written = match written {
-            Told::Is(written) => Some(written),
-            Told::Nothing | Told::Unsaid => (name != type_name).then_some(type_name),
-        };
+        let written = written.known().or_else(|| (name != type_name).then_some(type_name));
         let written = written.filter(|written| *written != Text::EMPTY);
         let as_written = written.map(|written| run.texts.get(written));
         let found = |class: TypeRef| Ok(Some(ResolvedType { class, by_owner: false }));
@@ -38,7 +35,7 @@ impl<'m> Cx<'_, 'm> {
         if let Some((name, file)) = self.scoped_type_ref(name, file)? {
             return file.map_or(Ok(None), |file| found(TypeRef { name, file }));
         }
-        let line = self.line_asked_in(file);
+        let line = self.caches.calls.line_in(file);
         if let Some(constant) = self.constant_ref_at(name, file, line)? {
             return found(constant);
         }
@@ -77,15 +74,10 @@ impl<'m> Cx<'_, 'm> {
         on_line(answer)
     }
 
-    /// The line of the row that is asked for, where that stands in the file.
-    pub(crate) fn line_asked_in(self, file: FileId) -> Option<u32> {
-        self.caches.calls.call_at.get().filter(|at| at.file == file).map(|at| at.line)
-    }
-
     /// The same class by the key of the twin that the written type means.
     // port: src/core/symbol-linker.ts#ontoWrittenTwinRef@cafca144c523
     fn onto_twin_of_type(self, found: ResolvedType, name: Text, file: FileId, written: Option<&str>) -> Res<ResolvedType> {
-        let class = self.class_as_written((file, self.line_asked_in(file)), written, found.class, name, None)?;
+        let class = self.class_as_written((file, self.caches.calls.line_in(file)), written, found.class, name, None)?;
         Ok(ResolvedType { class, ..found })
     }
 
@@ -112,7 +104,7 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         if let Some(written) = written {
-            match self.path_type_ref(written, name, file, self.line_asked_in(file))? {
+            match self.path_type_ref(written, name, file, self.caches.calls.line_in(file))? {
                 Told::Is(at) => return found(Some(TypeRef { name, file: at })),
                 Told::Nothing => return Ok(None),
                 Told::Unsaid => {}
@@ -213,7 +205,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#scopedTypeRef@c388303efe33
     pub(crate) fn scoped_type_ref(self, type_name: Text, file: FileId) -> Res<Option<(Text, Option<FileId>)>> {
         let (run, model) = (self.run, self.run.model());
-        let Some(line) = self.line_asked_in(file).filter(|_| self.scoped_imports_of(file)) else { return Ok(None) };
+        let Some(line) = self.caches.calls.line_in(file).filter(|_| self.scoped_imports_of(file)) else { return Ok(None) };
         let binders = self.scoped_binders(file, type_name)?;
         if binders.is_empty() {
             return Ok(None);
@@ -260,7 +252,7 @@ impl<'m> Cx<'_, 'm> {
         if leaf.contains("::") || !is_capitalized(leaf) {
             return Ok(None);
         }
-        let bare = run.loaded_facts_for(run.language_of(file)).is_some_and(|facts| facts.nested_types_scope_bare == Some(true));
+        let bare = run.states_loaded(run.language_of(file), |facts| facts.nested_types_scope_bare);
         if bare && !self.nested_type_leaves()?.contains(type_name) {
             return Ok(None);
         }

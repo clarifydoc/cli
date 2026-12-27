@@ -3,6 +3,7 @@
 use crate::calls::{FitDef, TypePart};
 use crate::{Cx, Fit, Res, TypeRef};
 use link_api::Text;
+use link_shared::family_name;
 use model::{FileId, FunctionInfoVisibility, Language};
 
 impl<'m> Cx<'_, 'm> {
@@ -53,7 +54,7 @@ impl<'m> Cx<'_, 'm> {
         if !self.run.states(self.run.language_of(file), |stated| stated.imports_reach_whole_module) {
             return Ok(false);
         }
-        let parts = self.library_type_parts(self.family_of(file), class.name)?;
+        let parts = self.library_type_parts(family_name(self.run, file), class.name)?;
         if self.fewest_params_filled(parts.iter().filter(|part| part.file == class.file), file, method, fit)?.is_none() {
             return Ok(false);
         }
@@ -87,7 +88,7 @@ impl<'m> Cx<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, function, list, with_run, Given};
+    use crate::tests::{class, classes, fields, function, list, param, with_run, Given};
     use link_api::Hooks;
 
     #[test]
@@ -136,11 +137,11 @@ mod tests {
     /// Whether another overload of `Kit.wash` can be nearer than the one that `kit.go` adds, for a call with one argument
     /// without a label.
     fn nearer(stated: &str, positional: Option<u32>, package: &str) -> Res<bool> {
-        let param = |name: &str, more: &str| format!(r#"{{"name":"{name}","type":null,"defaultValue":null,"argumentLabel":"_"{more}}}"#);
+        let unlabelled = |name: &str, more: &str| param(name, &fields(&[r#""argumentLabel":"_""#, more]));
         let wash = |line, params: &[String]| function("wash", [line, line], &list("params", params));
         let part = |methods: &[String]| classes(&[class("Kit", [1, 9], methods, r#""extension":true"#)]);
-        let kit = part(&[wash(2, &[param("a", ""), param("b", r#","optional":true"#)])]);
-        let other = format!(r#""packageName":"{package}",{}"#, part(&[wash(3, &[param("a", "")])]));
+        let kit = part(&[wash(2, &[unlabelled("a", ""), unlabelled("b", r#""optional":true"#)])]);
+        let other = format!(r#""packageName":"{package}",{}"#, part(&[wash(3, &[unlabelled("a", "")])]));
         let files = [("club.go", r#""packageName":"club""#), ("kit.go", kit.as_str()), ("laundry.go", other.as_str())];
         with_run(Given { stated, files: &files, ..Given::default() }, |cx| {
             let fit = Fit { count: None, labels: None, trailing: false, trailing_labels: None, positional, bound: true, exported: false };

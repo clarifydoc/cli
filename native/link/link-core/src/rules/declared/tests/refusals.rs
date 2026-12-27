@@ -131,20 +131,6 @@ fn the_words_that_qualify_a_type_are_no_part_of_its_name() {
 }
 
 #[test]
-fn a_generic_type_is_its_name_and_its_arguments() {
-    let parsed = |written: &str| {
-        League::of([kicks_off("")]).ask(|cx| {
-            let of = |text: Text| cx.run.texts.get(text).to_owned();
-            cx.parse_generic_type(written).unwrap().map(|(name, args)| (of(name), args.into_iter().map(of).collect::<Vec<_>>()))
-        })
-    };
-    let is = |name: &str, args: &[&str]| Some((name.to_owned(), args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()));
-    assert_eq!(parsed(" league.Squad<Player, Map<Car, Kit>>? "), is("Squad", &["Player", "Map<Car, Kit>"]));
-    assert_eq!(parsed("Club"), is("Club", &[]));
-    assert_eq!([parsed("Squad<Player"), parsed("Squad<Player, >"), parsed("[Player]"), parsed("")], [None, None, None, None]);
-}
-
-#[test]
 fn a_field_of_the_name_may_hold_the_class() {
     let held = list("properties", &[named("coach", "league.Player<Car>?", ""), named("captain", "", "")]);
     League::of([caller(["club.kickOff", "", "", &held, ""])]).ask(|cx| {

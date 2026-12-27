@@ -1,10 +1,9 @@
 //! The type that a field of a class is declared with, and what the receiver of an extension is.
 
+use crate::basics::limits::{MAX_BASE_DEPTH, SELF_HEADS};
 use crate::calls::Written;
 use crate::languages::{companion_pairs, types_span_files};
-use crate::members::computed::SELF_HEADS;
 use crate::tables::bare_class_name;
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::type_files::Classes;
 use crate::{Cx, Point, Res, Segment, Told, TypeRef};
 use link_api::Text;
@@ -108,10 +107,8 @@ impl<'m> Cx<'_, 'm> {
     /// those of its receiver come before any class that the file declares.
     // port: src/core/symbol-linker.ts#receiverMember@cbef6e904613
     pub(super) fn receiver_member(self, file: FileId, callable: Option<Id<FunctionInfo>>, name: Text) -> Res<Option<Point>> {
-        let tables = self.tables;
         let Some(this) = self.receiver_point(file, callable)? else { return Ok(None) };
-        let members = this.type_file.and_then(|at| tables.member_types.of(at, this.type_name));
-        let member = self.name_key(self.run.language_of(file), name);
-        Ok(members.and_then(|members| members.get(member)).map(|point| *tables.points.of(*point)))
+        let key = self.name_key(self.run.language_of(file), name);
+        Ok(this.class().and_then(|class| self.member_type_at(class, key)))
     }
 }

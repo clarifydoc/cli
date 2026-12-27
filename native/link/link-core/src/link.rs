@@ -1,3 +1,5 @@
+use crate::classes::Hit;
+use crate::tables::TypeRef;
 use crate::{Site, TypeArguments, Usages};
 use link_api::Text;
 use model::{Confidence, FileId, Num, SymbolLinkRelation, SymbolLinkStrategy};
@@ -41,18 +43,17 @@ pub struct Link {
 
 impl Link {
     /// The link of a call to the definition it means, of which nothing more is known: sure, and without a place in the line.
-    pub(crate) fn direct(site: Site, target: (FileId, Text, u32), relation: SymbolLinkRelation) -> Self {
-        let (target_file, target_symbol, target_line) = target;
+    pub(crate) fn direct(site: Site, target: Hit) -> Self {
         Self {
             source_file: site.file,
             source_symbol: site.symbol,
             source_line: site.line,
             call_name: site.name,
-            target_file,
-            target_symbol,
-            target_line,
+            target_file: target.file,
+            target_symbol: target.symbol,
+            target_line: target.line,
             strategy: SymbolLinkStrategy::Direct,
-            relation,
+            relation: SymbolLinkRelation::Calls,
             confidence: Some(Confidence::Extracted),
             source_column: None,
             target_column: None,
@@ -68,6 +69,17 @@ impl Link {
             form: LinkForm::General,
         }
     }
+
+    /// The link, made by the rule: with the relation that follows from it. The two are written apart only where the TypeScript
+    /// states a relation of its own.
+    pub(crate) fn by(self, strategy: SymbolLinkStrategy) -> Self {
+        Self { strategy, relation: relation_for_strategy(strategy), ..self }
+    }
+
+    /// The link, with the class that the call was made on, where the member is not its own.
+    pub(crate) fn through(self, class: TypeRef) -> Self {
+        Self { via_type: Some(class.name), via_type_file: Some(class.file), ..self }
+    }
 }
 
 /// Which literal of the TypeScript made the link. The order of its fields in the output hangs on it.
@@ -81,7 +93,7 @@ pub enum LinkForm {
 
 /// The relation that follows from the rule that made a link.
 // port: src/types/analysis.ts#relationForStrategy@835e36e14be7
-pub(crate) fn relation_for_strategy(strategy: SymbolLinkStrategy) -> SymbolLinkRelation {
+fn relation_for_strategy(strategy: SymbolLinkStrategy) -> SymbolLinkRelation {
     match strategy {
         SymbolLinkStrategy::DispatchOf(_) => SymbolLinkRelation::Dispatch,
         SymbolLinkStrategy::Constructor => SymbolLinkRelation::Instantiates,

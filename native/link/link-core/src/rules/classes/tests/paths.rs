@@ -1,12 +1,7 @@
-use super::{having, holds, linked, or_miss, package, playing, Rule};
-use crate::tests::{classes, fields, function, import, imports, list, BY_PATH, PATH_HOOKS};
+use super::{having, holds, linked, linked_beside, or_miss, package, playing, Rule};
+use crate::tests::{classes, fields, function, import, imports, list, BY_PATH};
 use link_api::Hooks;
 use model::{Confidence, SymbolLinkStrategy};
-
-fn of(rule: Rule, stated: &str, own: &str, others: &[(&str, &str)]) -> String {
-    let files: Vec<(&str, &str)> = [("a.scala", own)].into_iter().chain(others.iter().copied()).collect();
-    linked(rule, (&PATH_HOOKS, stated, ""), "play", &files)
-}
 
 fn clock(line: u32) -> String {
     classes(&[having("Clock", line, &["tick"], "")])
@@ -20,7 +15,7 @@ fn an_import_of_a_package_names_its_class() {
             "league.time.Clock" => |cx, site, parts| cx.packaged_type_member(site, cx.name("league.time.Clock"), parts),
             _ => |cx, site, parts| cx.packaged_type_member(site, cx.name("leagueClock"), parts),
         };
-        of(rule, r#""importsDeclaredPackages":true"#, &playing(name, ""), &[("b.scala", &clock)])
+        linked_beside(rule, r#""importsDeclaredPackages":true"#, &playing(name, ""), &[("b.scala", &clock)])
     };
     assert_eq!(of("league.time.Clock", "Clock.tick"), "b Clock.tick:21 ImportFile Extracted");
     assert_eq!(of("league.time.Clock", "Clock.stop"), "none");
@@ -31,8 +26,8 @@ fn an_import_of_a_package_names_its_class() {
 fn an_alias_of_a_class_has_its_members() {
     let rule: Rule = |cx, site, parts| cx.aliased_class_member(site, parts[0], parts[1]);
     let aliases = holds(&[having("Clock", 20, &["tick"], "")], r#""typeAliases":[{"name":"Timer","type":"Clock"}]"#);
-    assert_eq!(of(rule, "", &playing("Timer.tick", ""), &[("b.scala", &aliases)]), "b Clock.tick:21 ClassName Inferred");
-    assert_eq!(of(rule, "", &playing("Clock.tick", ""), &[("b.scala", &aliases)]), "none", "it is no alias");
+    assert_eq!(linked_beside(rule, "", &playing("Timer.tick", ""), &[("b.scala", &aliases)]), "b Clock.tick:21 ClassName Inferred");
+    assert_eq!(linked_beside(rule, "", &playing("Clock.tick", ""), &[("b.scala", &aliases)]), "none", "it is no alias");
 }
 
 #[test]
@@ -46,12 +41,12 @@ fn a_class_is_built_bare_where_the_package_or_an_import_has_it() {
     };
     let packages = r#""importsDeclaredPackages":true"#;
     let found = "b Clock:0 Constructor Inferred";
-    assert_eq!(of(rule, packages, &own("home", ""), &[("b.scala", &home)]), found);
-    assert_eq!(of(rule, packages, &own("away", ""), &[("b.scala", &home)]), "none", "of another package");
-    assert_eq!(of(rule, "", &own("home", ""), &[("b.scala", &home)]), "none", "a nested class needs no owner here");
-    assert_eq!(of(rule, packages, &playing("Clock", ""), &[("b.scala", &home)]), "none", "the caller states no package");
+    assert_eq!(linked_beside(rule, packages, &own("home", ""), &[("b.scala", &home)]), found);
+    assert_eq!(linked_beside(rule, packages, &own("away", ""), &[("b.scala", &home)]), "none", "of another package");
+    assert_eq!(linked_beside(rule, "", &own("home", ""), &[("b.scala", &home)]), "none", "a nested class needs no owner here");
+    assert_eq!(linked_beside(rule, packages, &playing("Clock", ""), &[("b.scala", &home)]), "none", "the caller states no package");
     let interface = package("home", &classes(&[having("Clock", 20, &[], r#""kind":"interface""#)]));
-    assert_eq!(of(rule, packages, &own("home", ""), &[("b.scala", &interface)]), "b Clock:1 Constructor Inferred");
+    assert_eq!(linked_beside(rule, packages, &own("home", ""), &[("b.scala", &interface)]), "b Clock:1 Constructor Inferred");
 }
 
 #[test]
@@ -60,14 +55,14 @@ fn a_file_has_the_class_that_its_compiler_makes() {
     let rank = |more: &str| fields(&[&list("functions", &[function("rank", [3, 4], "")]), r#""facadeClass":"ClubsKt""#, more]);
     let (near, far) = (rank(""), rank(r#""projectId":"away""#));
     let own = playing("ClubsKt.rank", "");
-    assert_eq!(of(rule, "", &own, &[("b.scala", &near)]), "b rank:3 ClassName Inferred");
-    assert_eq!(of(rule, "", &own, &[("b.scala", &near), ("c.scala", &near)]), "none", "two parts declare it");
-    assert_eq!(of(rule, "", &own, &[("b.scala", &far), ("c.scala", &near)]), "c rank:3 ClassName Inferred", "the caller's own sub-project first");
-    assert_eq!(of(rule, "", &playing("ClubsKt.lose", ""), &[("b.scala", &near)]), "none");
+    assert_eq!(linked_beside(rule, "", &own, &[("b.scala", &near)]), "b rank:3 ClassName Inferred");
+    assert_eq!(linked_beside(rule, "", &own, &[("b.scala", &near), ("c.scala", &near)]), "none", "two parts declare it");
+    assert_eq!(linked_beside(rule, "", &own, &[("b.scala", &far), ("c.scala", &near)]), "c rank:3 ClassName Inferred", "the caller's own sub-project first");
+    assert_eq!(linked_beside(rule, "", &playing("ClubsKt.lose", ""), &[("b.scala", &near)]), "none");
 
     let holders = r#""classMemberHolders":["INSTANCE"]"#;
     let held = |more: &str| classes(&[having("Clock", 20, &["tick"], more)]);
-    let of = |stated: &str, more: &str, name: &str| of(rule, stated, &playing(name, ""), &[("b.scala", &held(more))]);
+    let of = |stated: &str, more: &str, name: &str| linked_beside(rule, stated, &playing(name, ""), &[("b.scala", &held(more))]);
     let found = "b Clock.tick:21 ClassName Inferred";
     assert_eq!([of(holders, "", "Clock.INSTANCE.tick"), of("", "", "Clock.INSTANCE.tick")], [found, "none"]);
     let named = r#""memberHolder":"Hands""#;
@@ -81,7 +76,7 @@ fn the_namespace_of_the_caller_completes_a_path() {
     let own = |package_of: &str, more: &str| package(package_of, &fields(&[&playing("time.Clock.tick", ""), more]));
     let clock = package("league.time", &clock(20));
     let found = "b Clock.tick:21 ClassName Inferred";
-    let of = |own: &str| of(rule, r#""nestedPackageLookup":true"#, own, &[("b.scala", &clock)]);
+    let of = |own: &str| linked_beside(rule, r#""nestedPackageLookup":true"#, own, &[("b.scala", &clock)]);
     assert_eq!([of(&own("league.cup", "")), of(&own("away", ""))], [found, "none"]);
     assert_eq!(of(&own("away", &imports(&[import("league", r#""isNamespace":true"#)]))), found);
     assert_eq!(of(&own("away", &imports(&[import("league", "")]))), "none");
@@ -93,7 +88,7 @@ fn the_namespace_of_the_caller_completes_a_path() {
 fn a_path_from_the_root_is_certain() {
     let rule: Rule = |cx, site, parts| cx.package_path_member(site, parts);
     let clock = package("league.time", &clock(20));
-    let of = |stated: &str, own: &str| of(rule, stated, own, &[("b.scala", &clock)]);
+    let of = |stated: &str, own: &str| linked_beside(rule, stated, own, &[("b.scala", &clock)]);
     let packages = r#""importsDeclaredPackages":true"#;
     assert_eq!(of(packages, &playing("league.time.Clock.tick", "")), "b Clock.tick:21 DeepQualified Extracted");
     assert_eq!(of(packages, &playing("away.time.Clock.tick", "")), "none");
@@ -105,7 +100,7 @@ fn a_package_holds_functions_and_classes() {
     let takes = |count: usize| format!(r#""params":[{}]"#, vec![r#"{"name":"side"}"#; count].join(","));
     let league = |more: &str| package("league.time", &fields(&[&list("functions", &[function("whistle", [3, 4], &fields(&[&takes(1), more]))]), &clock(20)]));
     let own = |name: &str, more: &str| fields(&[&playing(name, more), r#""packageHeads":["league"]"#]);
-    let of = |own: &str, others: &[(&str, &str)]| of(rule, r#""importsDeclaredPackages":true"#, own, others);
+    let of = |own: &str, others: &[(&str, &str)]| linked_beside(rule, r#""importsDeclaredPackages":true"#, own, others);
     let (one, call) = (league(""), own("league.time.whistle", r#""argCount":1"#));
     assert_eq!(of(&call, &[("b.scala", &one)]), "b whistle:3 DeepQualified Extracted");
     assert_eq!(of(&call, &[("b.scala", &one), ("c.scala", &one)]), "b whistle:3 DeepQualified Ambiguous");

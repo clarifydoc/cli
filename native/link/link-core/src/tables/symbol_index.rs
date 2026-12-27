@@ -283,7 +283,7 @@ impl<'r, 'm> Builder<'r, 'm> {
         if classes.is_empty() || (classes.len() == 1 && !states_path(model, &classes[0])) {
             return Vec::new();
         }
-        let index = self.owner_indexes.of(file.file_path, || owner_index(run, file, members));
+        let index = self.owner_indexes.of(run, file.file_path, || owner_index(run, file, members));
         if !index.nested {
             return Vec::new();
         }
@@ -384,7 +384,7 @@ impl<'r, 'm> Builder<'r, 'm> {
         self.set(own, of.file, key, plain(run.class_name(class), class.line, class.end_line));
         let prefix = run.texts.get(key);
         for (method, name) in class.methods.of(run.model()).iter().zip(of.names) {
-            let key = if held == Held::Name { *name } else { run.texts.keep(&[prefix, ".", run.text(method.name)].concat()) };
+            let key = if held == Held::Name { *name } else { run.texts.member(key, method.name) };
             let made = self.register_method(held, prefix, key, of, method, *name);
             if let (Some(made), Some(bare_names)) = (made, bare_names.as_deref_mut()) {
                 self.add_bare_name(bare_names, of, method, made);
@@ -633,7 +633,7 @@ fn rest_of(run: &Run, before: Option<&Rest>, function: &FunctionInfo) -> Rest {
 // port: src/core/symbol-linker.ts#callableTypeNames@272172cf19b2
 fn callable_type_names<'r>(run: &'r Run, language: Language) -> LookupSet<&'r str> {
     let model = run.model();
-    let application = run.loaded_facts_for(language).and_then(|loaded| loaded.calls).and_then(|calls| calls.of(model).result_application);
+    let application = run.call_facts(language).and_then(|calls| calls.result_application);
     let members = application.map(|application| application.of(model).members).unwrap_or_default().of(model);
     let files = || run.files().iter().filter(|file| file.language == language);
     let aliases = files().filter_map(|file| file.function_type_aliases(model)).flat_map(|aliases| aliases.of(model));

@@ -1,5 +1,6 @@
 //! Which classes around a nested one the classes of a file come from: such a class is named bare there.
 
+use crate::basics::names::{after_last, before_generics};
 use crate::context::ClassIndex;
 use crate::groups::add_once;
 use crate::{Cx, Res};
@@ -23,8 +24,8 @@ pub(crate) fn super_names<'c>(run: &Run, classes: impl Iterator<Item = &'c Class
 fn add_super_names<'c>(run: &Run, classes: impl Iterator<Item = &'c ClassInfo>, names: &mut Vec<Text>) {
     for class in classes {
         for base in class.extends.iter().filter(|base| **base != Text::EMPTY).chain(class.implements.of(run.model())) {
-            let bare = run.text(*base).split('<').next().unwrap_or("");
-            let name = run.texts.keep(bare.rsplit('.').next().unwrap_or(bare));
+            let bare = before_generics(run.text(*base));
+            let name = run.texts.keep(after_last(bare, "."));
             add_once(names, name);
         }
     }

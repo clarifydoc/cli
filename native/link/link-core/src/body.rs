@@ -29,15 +29,22 @@ mod target;
 mod through_import;
 mod writes;
 
+use crate::classes::Hit;
 use crate::imports::Imports;
 use crate::shape::{behind, NameShape};
 use crate::{Cx, Link, MemberSide, Res, Site, SymbolDef};
 use link_api::Text;
-use model::{FileAnalysis, FileId, SymbolLinkStrategy};
+use model::{Confidence, FileAnalysis, FileId, SymbolLinkStrategy};
+use std::cell::OnceCell;
 use std::ops::ControlFlow;
 
 /// A step of the question: it goes on with `T`, or it is answered here. `Break(None)` is "no link".
 pub(crate) type Step<T> = ControlFlow<Option<Link>, T>;
+
+/// The link as the answer; without one the question goes on with `rest`.
+pub(crate) fn answered<T>(link: Option<Link>, rest: T) -> Step<T> {
+    link.map_or(ControlFlow::Continue(rest), |link| ControlFlow::Break(Some(link)))
+}
 
 /// What a call's name says of itself, read once for all the steps.
 pub(crate) struct Asked<'m> {
@@ -56,6 +63,16 @@ pub(crate) struct Asked<'m> {
     pub(crate) imported_from: Option<Text>,
     /// What binds a name at this call: not an import that another function of the file holds.
     pub(crate) imports_here: Imports<'m>,
+    name: Text,
+    /// [`Asked::parts`].
+    parts: OnceCell<Vec<Text>>,
+}
+
+impl Asked<'_> {
+    /// The parts of the call's name, cut when a step first needs them.
+    pub(crate) fn parts(&self, cx: Cx) -> &[Text] {
+        self.parts.get_or_init(|| cx.dotted_parts(self.name))
+    }
 }
 
 /// The definition as far as it is found, and what the steps leave for each other: each takes it from the one before.
@@ -83,6 +100,11 @@ struct Found {
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
+    /// The answer that is the link to the target.
+    fn answer<T>(self, site: Site<'m>, target: impl Into<Hit>, confidence: Confidence, strategy: SymbolLinkStrategy) -> Res<Step<T>> {
+        Ok(ControlFlow::Break(Some(self.make_link(site, target, confidence, strategy)?)))
+    }
+
     /// The definition that a call means.
     ///
     /// The tests are those of the TypeScript in its order, and so are the steps. The name is `site.name`, the text of the

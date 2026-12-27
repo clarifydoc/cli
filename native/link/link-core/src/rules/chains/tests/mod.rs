@@ -1,4 +1,5 @@
-use crate::tests::{calls, class, classes, fields, function, list, with_run, with_shared, Given};
+use crate::basics::callers::class_of_caller;
+use crate::tests::{calls, class, classes, fields, function, list, typed, with_run, with_shared, Given};
 use crate::{Cx, Place, Point, Res, Segment};
 use link_api::{ElementUse, Hooks, Text};
 use std::rc::Rc;
@@ -19,11 +20,6 @@ const ELEMENTS: Hooks = Hooks {
 };
 const COLLECTIONS: &str = r#""has":{"collectionElementOf":true}"#;
 
-/// A field, a parameter or a local with a type.
-fn typed(name: &str, of: &str) -> String {
-    format!(r#"{{"name":"{name}","type":"{of}"}}"#)
-}
-
 /// A local that is given by this text.
 fn given(name: &str, from: &str, more: &str) -> String {
     format!(r#"{{"name":"{name}","type":"","from":"{from}"{more}}}"#)
@@ -43,13 +39,12 @@ fn holds(name: &str, [line, end]: [u32; 2], properties: &[String]) -> String {
 }
 
 fn steps(cx: Cx, chain: &str) -> Rc<[Segment]> {
-    let written = cx.name(&format!("{chain}.x"));
-    cx.receiver_chain_of(written, None).unwrap().expect("a chain")
+    cx.receiver_chain_of(&format!("{chain}.x"), None).unwrap().expect("a chain")
 }
 
 fn place(cx: Cx, path: &str, symbol: &str) -> Place {
     let symbol = cx.name(symbol);
-    Place { file: cx.file_of(path), symbol, consumer: super::consumer_of(cx.run, symbol) }
+    Place { file: cx.file_of(path), symbol, consumer: class_of_caller(cx.run.texts.get(symbol)).map_or(Text::EMPTY, |class| cx.name(class)) }
 }
 
 /// The class of a point with its file, or what else it says.

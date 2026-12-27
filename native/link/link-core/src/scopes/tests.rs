@@ -1,12 +1,8 @@
 use super::*;
 use crate::calls::guards::set;
-use crate::tests::{call, calls, class, fields, function, list, stop, with_run, Given};
+use crate::tests::{call, calls, class, fields, function, lines, list, stop, with_run, Given};
 use crate::{CallAt, Told};
 use model::Model;
-
-fn lines(cx: Cx, functions: impl IntoIterator<Item = Id<FunctionInfo>>) -> Vec<u32> {
-    functions.into_iter().map(|function| function.of(cx.run.model()).line).collect()
-}
 
 /// The name, the span and what else it states.
 type Row<'a> = (&'a str, [u32; 2], &'a str);

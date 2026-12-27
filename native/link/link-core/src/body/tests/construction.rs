@@ -1,6 +1,6 @@
 use super::other_file::step_at;
 use super::*;
-use crate::tests::with_shared;
+use crate::tests::{playing, with_shared};
 
 /// What the step says of the one call on line 5 of the first file, made by `caller`.
 fn step(given: Given, caller: &str) -> Res<String> {
@@ -11,10 +11,6 @@ fn step(given: Given, caller: &str) -> Res<String> {
         Ok(said.replace(".go ", " ").replace(" Constructor Inferred", "").replace(" Constructor Extracted", "!"))
     };
     with_shared(&shared, given, |_, _| (), ask)
-}
-
-fn playing(name: &str, more: &str) -> String {
-    list("functions", &[function("play", [1, 9], &calls(name, 5, more))])
 }
 
 fn made(name: &str, line: u32, constructor: &str, more: &str) -> String {

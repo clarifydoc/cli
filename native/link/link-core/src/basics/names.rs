@@ -7,6 +7,7 @@ use js_regex::js_regex;
 use link_api::{NumberMap, Run, Text};
 use link_shared::file_name;
 use model::{is_space, trim, Language, Str};
+use std::borrow::Cow;
 
 /// The keys that a language's types are compared by where they are values (the keys of `WIDENS_TO`).
 const VALUE_KEYS: [&str; 8] = ["byte", "short", "char", "int", "long", "float", "double", "boolean"];
@@ -23,6 +24,38 @@ pub(crate) fn last_step(path: &str) -> &str {
         }
     }
     &path[start..]
+}
+
+/// Where the last separator of a path begins. One of a single byte is looked for from behind without a searcher.
+fn last_separator(path: &str, separator: &str) -> Option<usize> {
+    match separator.as_bytes() {
+        [byte] => path.bytes().rposition(|at| at == *byte),
+        _ => path.rfind(separator),
+    }
+}
+
+/// What stands behind the last separator of a path, or all of a path without one: `written.split(separator).pop()`. For a
+/// name that `.` and `::` part alike take `last_step`.
+pub(crate) fn after_last<'t>(path: &'t str, separator: &str) -> &'t str {
+    last_separator(path, separator).map_or(path, |at| &path[at + separator.len()..])
+}
+
+/// What stands before the last separator of a path, or nothing for a path without one. `before_last_point` is another rule:
+/// it keeps what TypeScript's `slice` keeps of a symbol without a point.
+pub(crate) fn before_last<'t>(path: &'t str, separator: &str) -> &'t str {
+    last_separator(path, separator).map_or("", |at| &path[..at])
+}
+
+/// A written type up to its first `<`: `league.Table` of `league.Table<Club>`, and `Club[]` as it is. Not trimmed. For a type
+/// whose other brackets end its name too take `before_brackets`.
+pub(crate) fn before_generics(written: &str) -> &str {
+    written.find('<').map_or(written, |at| &written[..at])
+}
+
+/// A written supertype up to its first `<`, `[` or `(`: `Base` of `Base[T]` and of `Base(metaclass=M)`. Not trimmed. It is not
+/// `before_generics`, which leaves the marks of a list or a function type on the name.
+pub(crate) fn before_brackets(written: &str) -> &str {
+    written.find(['<', '[', '(']).map_or(written, |at| &written[..at])
 }
 
 /// `symbol.slice(0, symbol.lastIndexOf("."))`: of a symbol without a point, all but its last character.
@@ -51,7 +84,7 @@ pub(crate) fn outward_names(namespace: Option<&str>, path: &str) -> Vec<String> 
     let mut names = Vec::new();
     while !around.is_empty() {
         names.push([around, "::", path].concat());
-        around = around.rsplit_once("::").map_or("", |(outer, _)| outer);
+        around = before_last(around, "::");
     }
     names.push(path.to_owned());
     names
@@ -59,11 +92,24 @@ pub(crate) fn outward_names(namespace: Option<&str>, path: &str) -> Vec<String> 
 
 /// A step of a receiver without the marks behind it: `team ?` and `team!!` are `team`.
 // port: src/core/symbol-linker.ts#receiverSegment@6753c5031720
-pub(crate) fn receiver_segment(step: &str) -> String {
-    let mut bare: String = step.chars().filter(|c| !is_space(*c)).collect();
-    let end = bare.strip_suffix('?').unwrap_or_else(|| bare.trim_end_matches('!')).len();
-    bare.truncate(end);
-    bare
+pub(crate) fn receiver_segment(step: &str) -> Cow<'_, str> {
+    let bare_length = |step: &str| step.strip_suffix('?').unwrap_or_else(|| step.trim_end_matches('!')).len();
+    match without_spaces(step) {
+        Cow::Borrowed(step) => Cow::Borrowed(&step[..bare_length(step)]),
+        Cow::Owned(mut step) => {
+            step.truncate(bare_length(&step));
+            Cow::Owned(step)
+        }
+    }
+}
+
+/// The text without its spaces; the text itself where it has none.
+pub(crate) fn without_spaces(text: &str) -> Cow<'_, str> {
+    if text.contains(is_space) {
+        Cow::Owned(text.chars().filter(|c| !is_space(*c)).collect())
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// The kind of an argument that says where its type is to be looked up, and no type.
@@ -192,6 +238,21 @@ mod tests {
     fn the_last_step_of_a_path_is_behind_a_dot_or_two_colons() {
         let last = ["league.Club", "league::kit::Shirt", "Club", "a:b", "a:::b", "a:b.c", "a.", ""].map(last_step);
         assert_eq!(last, ["Club", "Shirt", "Club", "a:b", ":b", "c", "", ""]);
+    }
+
+    #[test]
+    fn a_path_is_cut_at_its_last_separator() {
+        let cut = |path: &'static str, separator| (before_last(path, separator), after_last(path, separator));
+        assert_eq!([cut("league.Club.play", "."), cut(".play", "."), cut("Club.", ".")], [("league.Club", "play"), ("", "play"), ("Club", "")]);
+        assert_eq!([cut("league::kit::Shirt", "::"), cut("a:::b", "::")], [("league::kit", "Shirt"), ("a:", "b")]);
+        assert_eq!([cut("Club", "."), cut("Club", "::"), cut("", ".")], [("", "Club"), ("", "Club"), ("", "")]);
+    }
+
+    #[test]
+    fn a_type_is_cut_before_its_arguments_or_before_any_bracket() {
+        let written = ["Table<Club>", "Club[]", "Base(staff)<Club>", "<Club>", "Club", ""];
+        assert_eq!(written.map(before_generics), ["Table", "Club[]", "Base(staff)", "", "Club", ""]);
+        assert_eq!(written.map(before_brackets), ["Table", "Club", "Base", "", "Club", ""]);
     }
 
     #[test]

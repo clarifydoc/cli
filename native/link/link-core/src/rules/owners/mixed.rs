@@ -1,9 +1,11 @@
 //! The members that a class takes from modules and interfaces, and those that a module finds in the classes that take it in.
 
+use crate::basics::callers::class_of_caller;
+use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::classes::declaration::declared_supertypes;
 use crate::classes::{Hit, MemberSide};
+use crate::groups::keep_last;
 use crate::tables::{bare_class_name, SymbolDef, TypeRef};
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::{Cx, Res};
 use link_api::{NumberMap, Text};
 use link_shared::only;
@@ -15,9 +17,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#mixinMember@f413701f47ad
     pub(crate) fn mixin_member(self, file: FileId, symbol: Text, method: Text, side: MemberSide) -> Res<Option<Hit>> {
         let (run, model) = (self.run, self.run.model());
-        let written = run.texts.get(symbol);
-        let Some((class, _)) = written.split_once('.').filter(|(class, _)| !class.is_empty() && !written.starts_with("route:")) else { return Ok(None) };
-        let Some(class) = run.texts.find(class) else { return Ok(None) };
+        let Some(class) = class_of_caller(run.texts.get(symbol)).and_then(|class| run.texts.find(class)) else { return Ok(None) };
         let mut at = TypeRef { name: class, file };
         let (mut found, mut seen): (Vec<Hit>, NumberMap<TypeRef, ()>) = Default::default();
         for depth in 0..MAX_BASE_DEPTH {
@@ -37,7 +37,7 @@ impl<'m> Cx<'_, 'm> {
                 }
                 let Some(module) = self.file_of_supertype(written, at.file, Some(class), None)? else { continue };
                 if let Some(hit) = self.member_of_module(TypeRef { name: run.texts.keep(bare), file: module }, declared, method, side)? {
-                    keep_last(&mut found, hit);
+                    keep_last(&mut found, hit, |known| (known.file, known.symbol));
                 }
             }
             if bare_class_name(base).is_empty() {
@@ -71,7 +71,7 @@ impl<'m> Cx<'_, 'm> {
         let mixin = mixins.find(|mixin: &&ClassInfoMixins| bare_class_name(run.text(mixin.name)) == run.texts.get(module.name));
         let asked = mixin.map_or(method.said(), |mixin| self.mixin_method_name(mixin, method));
         let Some(asked) = asked else { return Ok(None) };
-        let plain = self.find_method_in_class(module.name, module.file, asked, None, MemberSide::Instance, false)?;
+        let plain = self.instance_member(module, asked, None)?;
         if side == MemberSide::Instance || mixin.is_some() {
             return Ok(plain);
         }
@@ -119,17 +119,9 @@ impl<'m> Cx<'_, 'm> {
         let mut found = Vec::new();
         for mixin in for_users(owner) {
             if let Some(hit) = self.injected_in(mixin.name.into(), file, method)? {
-                keep_last(&mut found, hit);
+                keep_last(&mut found, hit, |known| (known.file, known.symbol));
             }
         }
         Ok(only(found))
-    }
-}
-
-/// Adds the member, in the place of one of the same name.
-fn keep_last(found: &mut Vec<Hit>, hit: Hit) {
-    match found.iter_mut().find(|known| (known.file, known.symbol) == (hit.file, hit.symbol)) {
-        Some(known) => *known = hit,
-        None => found.push(hit),
     }
 }

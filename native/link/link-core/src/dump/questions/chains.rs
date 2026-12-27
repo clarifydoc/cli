@@ -2,13 +2,7 @@
 
 use super::super::lines::texts;
 use super::super::symbols::definition_with;
-use super::{Params, Question};
-use crate::Place;
-
-/// The caller of a question that begins with it.
-fn place_of(asked: Params) -> Place {
-    Place { file: asked.file(0), symbol: asked.text(2), consumer: asked.text(3) }
-}
+use super::Question;
 
 pub(super) fn question(name: &str) -> Option<Question> {
     let question: Question = match name {
@@ -17,11 +11,11 @@ pub(super) fn question(name: &str) -> Option<Question> {
             let site = asked.site(0, cx.run.files()[0].file_path, link_api::Text::EMPTY);
             answer.chain(cx.call_receiver(site, asked.language(1))?.as_deref())
         },
-        "receiverChainOf" => |cx, asked, answer| answer.chain(cx.receiver_chain_of(asked.text(0), asked.language_or_none(1))?.as_deref()),
+        "receiverChainOf" => |cx, asked, answer| answer.chain(cx.receiver_chain_of(cx.run.texts.get(asked.text(0)), asked.language_or_none(1))?.as_deref()),
         "chainPoint" => |cx, asked, answer| {
             let mut branches = Vec::new();
             let (depth, awaited, literals) = (asked.number(5), asked.flag(6), asked.literals_or_none(8));
-            let point = cx.chain_point(place_of(asked), asked.chain(4), depth, awaited, Some(&mut branches), literals)?;
+            let point = cx.chain_point(asked.place(0), asked.chain(4), depth, awaited, Some(&mut branches), literals)?;
             answer.point(point.as_ref())?;
             answer.points(asked, 7, &branches)
         },
@@ -31,7 +25,7 @@ pub(super) fn question(name: &str) -> Option<Question> {
             answer.point(point.as_ref())
         },
         "chainDeclaredType" => |cx, asked, answer| {
-            let declared = cx.chain_declared_type(place_of(asked), asked.chain(4), asked.number(5))?;
+            let declared = cx.chain_declared_type(asked.place(0), asked.chain(4), asked.number(5))?;
             let run = cx.run;
             answer.record(declared, |record, declared| {
                 let record = record.text("type", declared.written).file("file", declared.file);

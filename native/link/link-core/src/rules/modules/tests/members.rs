@@ -1,16 +1,12 @@
-use crate::imports::Defined;
-use crate::tests::{borrowed, class, classes, fields, function, list, with_run, Given, BY_PATH, PATH_HOOKS};
-use crate::{Cx, Res};
-use std::rc::Rc;
-
-fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
-}
+use crate::rules::modules::MembersOf;
+use crate::tests::{borrowed, class, classes, fields, function, functions, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::Cx;
 
 /// What `a.kt` finds in the module under the name, a file and a name each.
 fn members<'r>(cx: Cx<'r, '_>, module: &str, name: &str) -> Vec<(&'r str, &'r str)> {
-    let found: Res<Rc<[Defined]>> = cx.module_members(cx.file_of("a.kt"), cx.name(module), cx.name("a.kt"), cx.name(name));
-    found.unwrap().iter().map(|found| (cx.run.path(found.file), cx.run.texts.get(found.def.name))).collect()
+    let file = cx.file_of("a.kt");
+    let found = cx.members_of_module(MembersOf { file, from: file, module: cx.name(module), name: cx.name(name) });
+    found.unwrap().iter().flat_map(|found| found.iter()).map(|found| (cx.run.path(found.file), cx.run.texts.get(found.def.name))).collect()
 }
 
 fn in_kotlin(files: &[(&str, &str)], ask: impl FnOnce(Cx)) {
@@ -61,8 +57,9 @@ fn where_an_import_names_a_directory_each_file_of_it_may_declare_the_name() {
     let stated = r#""importsNameDirectories":true"#;
     with_run(Given { stated, files: &files, ..Given::default() }, |cx| {
         let of = |module: &str, name: &str| {
-            let found = cx.module_members(cx.file_of("a.go"), cx.name(module), cx.name("a.go"), cx.name(name)).unwrap();
-            found.iter().map(|found| cx.run.path(found.file)).collect::<Vec<_>>()
+            let file = cx.file_of("a.go");
+            let found = cx.members_of_module(MembersOf { file, from: file, module: cx.name(module), name: cx.name(name) }).unwrap();
+            found.iter().flat_map(|found| found.iter()).map(|found| cx.run.path(found.file)).collect::<Vec<_>>()
         };
         assert_eq!(of("kits", "wash"), ["kits/a.go", "kits/b.go"], "neither a test nor a directory below");
         assert_eq!([of("kits", "fold"), of("kits", "none"), of("lost", "wash")], [vec!["kits/b.go"], vec![], vec![]]);

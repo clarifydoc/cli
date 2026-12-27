@@ -9,7 +9,7 @@ pub(crate) use callable_nesting::{span_holds, NestedScopes, ScopeNode};
 
 use crate::groups::Groups;
 use crate::{Cx, Res, Site};
-use link_api::{Cached, PerFile, Run, Text};
+use link_api::{Cached, PerFile, Text};
 use model::{Confidence, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, Num};
 use nested::Owned;
 use std::rc::Rc;
@@ -26,6 +26,7 @@ pub(crate) struct Nested {
     pub stated: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     functions_by_name: PerFile<Groups<Id<FunctionInfo>>>,
     /// By class and name, the first method of a name.
@@ -51,20 +52,6 @@ type Place = (u32, Option<u32>);
 /// The class, the name and the function.
 type Method = (Text, Text, Id<FunctionInfo>);
 
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        let files = run.files().len();
-        Cache {
-            functions_by_name: PerFile::new(files),
-            class_methods: PerFile::new(files),
-            nesting: PerFile::new(files),
-            class_owners: Cached::default(),
-            namesakes: Cached::default(),
-            scoped_spans: Cached::default(),
-        }
-    }
-}
-
 impl<'r, 'm> Cx<'r, 'm> {
     /// The functions of a name in the order of the file.
     // port: src/core/symbol-linker.ts#functionsNamed@fb1b48f7c2ca
@@ -73,7 +60,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let functions = self.run.analysis(file).functions;
             functions.ids().map(|id| (id.of(self.run.model()).name.into(), id)).collect()
         };
-        self.caches.scopes.functions_by_name.of(file, || Groups::new(rows())).of(name)
+        self.caches.scopes.functions_by_name.of(self.run, file, || Groups::new(rows())).of(name)
     }
 
     /// The first method of the name that a class of the name writes. A later class of the name adds only names the earlier
@@ -81,7 +68,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#classMethodsNamed@db794c7e995d
     pub(crate) fn class_method_named(self, file: FileId, class: Text, name: Text) -> Option<Id<FunctionInfo>> {
         let model = self.run.model();
-        let methods = self.caches.scopes.class_methods.of(file, || {
+        let methods = self.caches.scopes.class_methods.of(self.run, file, || {
             let classes = self.run.analysis(file).classes.of(model);
             let of_class = |class: &'m model::ClassInfo| class.methods.ids().map(|id| (self.run.class_name(class), id.of(model).name.into(), id));
             let mut methods: Vec<Method> = classes.iter().flat_map(of_class).collect();

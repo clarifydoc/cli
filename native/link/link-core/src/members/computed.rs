@@ -2,6 +2,7 @@
 
 use super::lookup::Making;
 use super::types::Members;
+use crate::basics::limits::SELF_HEADS;
 use crate::classes::declaration::is_constructor;
 use crate::languages::same_type_space;
 use crate::tables::{MemberTypes, Point, Points, TypeRef};
@@ -14,9 +15,6 @@ use std::cell::OnceCell;
 
 /// A chain through other computed members needs a round for each. More are not made.
 const ROUNDS: usize = 3;
-
-/// The words for the object itself, whatever the language (`SELF_HEADS`).
-pub(crate) const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me"];
 
 /// A property without a type whose body gives back what a chain leads to.
 struct Computed<'m> {
@@ -140,8 +138,7 @@ fn end_of(making: &Making, made: &Members, member: &Computed, returning: &OnceCe
 
 /// The class of a member, where its file is known.
 fn typed_with(types: &MemberTypes, points: &Points, class: TypeRef, member: Text) -> Option<TypeRef> {
-    let point = points.of(*types.of(class.file, class.name)?.get(member)?);
-    point.type_file.map(|file| TypeRef { name: point.type_name, file })
+    points.of(*types.of(class.file, class.name)?.get(member)?).class()
 }
 
 /// The class that the one function of the name returns which code of the file can call.

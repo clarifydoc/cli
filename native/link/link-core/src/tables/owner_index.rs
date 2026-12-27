@@ -25,7 +25,7 @@ impl<'r> Cx<'r, '_> {
     /// The owner paths of the file, made when somebody first asks.
     // port: src/core/arity-twins.ts#ArityTwins.ownersOf@338a0e644fdd
     pub(crate) fn owner_index(self, file: &FileAnalysis) -> &'r OwnerIndex {
-        self.caches.owner_indexes.of(file.file_path, || owner_index(self.run, file, &MemberNames::of(self.run, file)))
+        self.caches.owner_indexes.of(self.run, file.file_path, || owner_index(self.run, file, &MemberNames::of(self.run, file)))
     }
 }
 
@@ -370,7 +370,7 @@ impl<'m> Modules<'m> {
     fn symbol(&self, run: &Run, at: usize) -> Text {
         let own = self.spans[at];
         match self.around(own.line, own.end_line, Some(own)) {
-            Some(up) => run.texts.keep(&[run.texts.get(self.symbol(run, up)), ".", run.text(own.name)].concat()),
+            Some(up) => run.texts.member(self.symbol(run, up), own.name),
             None => own.name.into(),
         }
     }

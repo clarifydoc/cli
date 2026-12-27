@@ -1,21 +1,22 @@
-use crate::classes::plain_symbol;
-use crate::link::relation_for_strategy;
+use crate::classes::{plain_symbol, Hit};
 use crate::shape::names_twin;
 use crate::{Cx, Link, LinkForm, Res, Site};
-use link_api::Text;
-use model::{Confidence, FileId, SymbolLinkStrategy};
+use model::{Confidence, SymbolLinkStrategy};
 
 impl<'m> Cx<'_, 'm> {
     /// The link of the call to a definition, as every rule makes it (`callLink`).
     // port: src/core/symbol-linker.ts#callLink@0c2d787decc5
-    pub(crate) fn call_link(self, site: Site<'m>, target: (FileId, Text, u32), confidence: Confidence, strategy: SymbolLinkStrategy) -> Link {
-        Link { confidence: Some(confidence), strategy, form: LinkForm::Made, ..Link::direct(site, target, relation_for_strategy(strategy)) }
+    pub(crate) fn call_link(self, site: Site<'m>, target: impl Into<Hit>, confidence: Confidence, strategy: SymbolLinkStrategy) -> Link {
+        Link { confidence: Some(confidence), form: LinkForm::Made, ..Link::direct(site, target.into()).by(strategy) }
     }
 
     /// `mkLink` of `resolveCallToDefinitionBody`: the same with the call's column, and led on to the constructor where the call
     /// builds the class it names. Where the TypeScript hands `mkLink` to a function, that function is given `site` and asks this.
-    pub(crate) fn make_link(self, site: Site<'m>, target: (FileId, Text, u32), confidence: Confidence, strategy: SymbolLinkStrategy) -> Res<Link> {
-        let link = Link { source_column: site.column, ..self.call_link(site, target, confidence, strategy) };
+    pub(crate) fn make_link(self, site: Site<'m>, target: impl Into<Hit>, confidence: Confidence, strategy: SymbolLinkStrategy) -> Res<Link> {
+        self.finished(site, Link { source_column: site.column, ..self.call_link(site, target, confidence, strategy) })
+    }
+
+    fn finished(self, site: Site<'m>, link: Link) -> Res<Link> {
         // A name that a route refers to is the class, not a construction.
         let made = if site.reference { link } else { self.construction_link(link, site)? };
         // The construction reads the target as the key of its class; the link spells the class, and its line says which of two.

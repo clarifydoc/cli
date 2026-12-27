@@ -6,7 +6,7 @@ use crate::groups::{add_once, Groups};
 use crate::packages::packages_around;
 use crate::{Cx, Res, TypeRef};
 use link_api::{NumberMap, NumberTable, Text};
-use link_shared::extension_family;
+use link_shared::family_name;
 use link_shared::written::{is_capitalized, is_word};
 use model::{says, trim, ClassInfo, FileAnalysis, FileId, Id};
 use std::cmp::Reverse;
@@ -79,7 +79,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let mut member_names = NumberMap::default();
             let mut of_packages: NumberTable<(Text, Text), Vec<&'m FileAnalysis>> = NumberTable::default();
             for file in run.files() {
-                let family = self.family_text(file.file_path);
+                let family = family_name(run, file.file_path).unwrap_or(Text::EMPTY);
                 for class in file.classes.of(model) {
                     member_names.insert((family, run.class_name(class)), ());
                     for property in class.properties.of(model) {
@@ -150,11 +150,6 @@ impl<'r, 'm> Cx<'r, 'm> {
         });
         index.of(class)
     }
-
-    /// The language family of the file as a key, empty where its ending has none.
-    pub(super) fn family_text(self, file: FileId) -> Text {
-        extension_family(self.run.path(file), self.run).map_or(Text::EMPTY, |family| self.run.texts.keep(family))
-    }
 }
 
 /// `/^[a-z_]\w*$/`.
@@ -173,14 +168,10 @@ pub(super) fn completes(package: &str, root: &str, qualifier: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, fields, function, import, imports, list, with_run, Given};
+    use crate::tests::{class, classes, fields, function, import, imports, list, package, with_run, Given};
 
     fn asked<T>(stated: &str, files: &[(&str, &str)], test: impl FnOnce(Cx) -> T) -> T {
         with_run(Given { language: "scala", stated, files, ..Given::default() }, test)
-    }
-
-    fn package(name: &str) -> String {
-        format!(r#""packageName":"{name}""#)
     }
 
     fn names(cx: Cx, path: &str) -> Vec<Text> {
@@ -268,7 +259,7 @@ mod tests {
         let second = fields(&[&package("cup"), &list("functions", &[function("whistle", [7, 8], "")])]);
         asked("", &[("a.scala", &first), ("b.scala", &second), ("c.scala", &classes(&[class("Tram", [1, 1], &[], "")]))], |cx| {
             let index = cx.package_index();
-            let family = cx.family_text(cx.file_of("a.scala"));
+            let family = family_name(cx.run, cx.file_of("a.scala")).unwrap_or(Text::EMPTY);
             assert!(index.packages.get(&(family, Text::EMPTY)).is_none());
             let cup = index.packages.get(&(family, cx.name("cup"))).unwrap();
             assert_eq!(["whistle", "made", "grow"].map(|name| cup.functions.of(cx.name(name)).len()), [2, 0, 0]);

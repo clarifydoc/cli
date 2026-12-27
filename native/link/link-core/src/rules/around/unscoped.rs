@@ -2,8 +2,8 @@
 //! call then leave of it.
 
 use crate::calls::{guards, Dropped};
+use crate::classes::Hit;
 use crate::flow::merged_verdict;
-use crate::link::relation_for_strategy;
 use crate::scopes::span_holds;
 use crate::shape::dotted_leaf;
 use crate::tables::{bare_supertype_name, CallSite};
@@ -168,7 +168,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // The class that is written there, where the index has a later one of its name.
         let mut classes = run.analysis(site.file).classes.of(model).iter();
         if let Some(class) = classes.find(|class| run.class_name(class) == site.name && span_holds(span.of(model), class.line, None)) {
-            let link = if link.strategy == SymbolLinkStrategy::Constructor { Self::by_strategy(link, SymbolLinkStrategy::Direct) } else { link };
+            let link = if link.strategy == SymbolLinkStrategy::Constructor { link.by(SymbolLinkStrategy::Direct) } else { link };
             let on_class = Link { target_symbol: site.name, target_line: class.line, target_column: None, declared: true, ..link };
             return if site.reference { Ok(on_class) } else { self.construction_of(on_class, site, Some(class)) };
         }
@@ -196,7 +196,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let of_trait = |method: &FunctionInfo| method.trait_impl(model).is_some_and(|of| bare_supertype_name(run.text(of)) == wanted);
         let mut methods = class.of(model).methods.of(model).iter();
         let Some(method) = methods.find(|method| run.text(method.name) == leaf && of_trait(method) && !is_caller(method)) else { return Ok(None) };
-        let link = Link::direct(site, (site.file, symbol, method.line), relation_for_strategy(SymbolLinkStrategy::Direct));
+        let link = Link::direct(site, Hit { file: site.file, symbol, line: method.line });
         Ok(Some(Link { confidence: Some(Confidence::Inferred), via_type: Some(owner), via_type_file: Some(site.file), form: LinkForm::Made, ..link }))
     }
 
@@ -241,7 +241,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         if let Some(at) = link.filter(|link| is_built(link) && call.arg_count.is_some()) {
             if self.converts_by_name(language, site.name)? {
-                link = Some(Self::by_strategy(self.on_built_class(at), SymbolLinkStrategy::ClassName));
+                link = Some(self.on_built_class(at).by(SymbolLinkStrategy::ClassName));
             }
         }
         if call.jump(model).is_some() {

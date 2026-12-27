@@ -3,6 +3,7 @@
 use super::Question;
 use crate::calls::{calls_of, NamespaceCall};
 use crate::imports::Defined;
+use crate::rules::modules::MembersOf;
 use model::FileId;
 
 fn parts(found: &[Defined]) -> Vec<(FileId, crate::SymbolDef)> {
@@ -32,9 +33,9 @@ pub(super) fn question(name: &str) -> Option<Question> {
         },
         "exportedClassName" => |cx, asked, answer| answer.text(cx.exported_class_name(asked.file(0), asked.text(1))?),
         "moduleMembers" => |cx, asked, answer| {
-            let from = cx.run.texts.keep(cx.run.path(asked.file(2)));
-            let found = cx.module_members(asked.file(0), asked.text(1), from, asked.text(3))?;
-            answer.definitions_in(&parts(&found))
+            let of = MembersOf { file: asked.file(0), from: asked.file(2), module: asked.text(1), name: asked.text(3) };
+            let found = cx.members_of_module(of)?;
+            answer.definitions_in(&parts(found.as_deref().unwrap_or_default()))
         },
         "passedNameLink" => |cx, asked, answer| {
             let site = asked.site(2, asked.file(0), asked.text(1));

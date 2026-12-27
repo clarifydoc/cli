@@ -1,15 +1,11 @@
 //! A dotted name that walks through modules, and what a module gives under a name.
 
-use crate::tests::{calls, class, classes, fields, function, import, imports, list, stop, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{calls, class, classes, fields, function, functions, import, imports, list, stop, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 use link_api::Hooks;
 
 /// `league.cup` is the file `league/cup.py`, whatever name is asked for in it.
 static HOOKS: Hooks = Hooks { resolve_import: Some(|_, source, _, cx| cx.file(&format!("{}.py", source.replace('.', "/")))), ..Hooks::NONE };
-
-fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
-}
 
 /// The file and the symbol that the call `name` in `play` means behind `import league` with these fields.
 fn walked(name: &str, bound: &str, play: &str, files: &[(&str, &str)], has: &str) -> Option<(String, String)> {

@@ -2,13 +2,12 @@
 //! types that the fields of one name have.
 
 use super::library_types::is_dynamic_type;
-use crate::basics::names::{before_last_point, last_step};
-use crate::tables::bare_supertype_name;
+use crate::basics::names::{after_last, before_generics, before_last_point, last_step};
+use crate::shape::is_plain_name;
 use crate::{Cx, Res, Site};
 use js_regex::js_regex;
 use link_api::{NumberMap, Text};
-use link_shared::written::{is_one_word, is_word};
-use link_shared::{is_builtin_type, library_receiver_type, split_top_level, Split, Tail};
+use link_shared::{is_builtin_type, library_receiver_type};
 use model::{is_space, trim, FileId, FunctionInfo, FunctionInfoLocalTypes, Id};
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -42,8 +41,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let Some(peeled) = library_receiver_type(raw, language, false, run) else { return Ok(None) };
         let bare = without_qualifiers(peeled);
         let leaf = last_step(&bare);
-        let is_name = !leaf.is_empty() && !leaf.starts_with(|c: char| c.is_ascii_digit()) && leaf.chars().all(|c| is_word(c) || c == '$');
-        if !is_name || is_dynamic_type(leaf) || !is_builtin_type(leaf, language, run) {
+        if !is_plain_name(leaf) || is_dynamic_type(leaf) || !is_builtin_type(leaf, language, run) {
             return Ok(None);
         }
         let leaf = run.texts.keep(leaf);
@@ -107,7 +105,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             for field in file.classes.of(model).iter().flat_map(|class| class.properties.of(model)) {
                 let written = field.r#type.map(|written| run.text(written)).filter(|written| !written.is_empty());
                 let peeled = written.and_then(|written| library_receiver_type(written, file.language, false, run));
-                let leaf = peeled.map_or("", |peeled| last_step(trim(peeled.split('<').next().unwrap_or(""))));
+                let leaf = peeled.map_or("", |peeled| last_step(trim(before_generics(peeled))));
                 if !leaf.is_empty() {
                     held.insert((field.name.into(), run.texts.keep(leaf)), ());
                 }
@@ -116,20 +114,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         held
     }
 
-    /// The name of `IRepo<Club, List<int>>` without its namespace, and its arguments. `None` for what is neither a name nor a name
-    /// with arguments.
-    // port: src/core/symbol-linker.ts#parseGenericType@3480e6ee9e3e
-    pub(crate) fn parse_generic_type(self, written: &str) -> Res<Option<(Text, Vec<Text>)>> {
-        let texts = &self.run.texts;
-        Ok(generic_parts(written).map(|(name, args)| (texts.keep(name), args.into_iter().map(|arg| texts.keep(arg)).collect())))
-    }
-
     /// The method that the file declares at the line under the name (`Garage.park`), in any part of the class.
     // port: src/core/symbol-linker.ts#memberDeclaredAt@4f97e6da3526
     pub(crate) fn member_declared_at(self, file: FileId, symbol: Text, line: u32) -> Res<Option<Id<FunctionInfo>>> {
         let (run, model) = (self.run, self.run.model());
         let symbol = run.texts.get(symbol);
-        let name = symbol.rsplit('.').next().unwrap_or(symbol);
+        let name = after_last(symbol, ".");
         let Some(owner) = run.texts.find(before_last_point(symbol)) else { return Ok(None) };
         let is_it = |own: &Id<FunctionInfo>| own.of(model).line == line && run.text(own.of(model).name) == name;
         Ok(self.class_parts_named(file).of(owner).find_map(|class| class.of(model).methods.ids().find(is_it)))
@@ -141,18 +131,4 @@ pub(super) fn without_qualifiers(written: &str) -> String {
     let bare = written.split(['<', '(']).next().unwrap_or("");
     let words = js_regex!(r"\b(?:const|volatile|mutable|static|constexpr|struct|class|typename)\b", "g");
     words.replace(bare, "").chars().filter(|c| !is_space(*c) && !matches!(c, '&' | '*' | '?' | '!')).collect()
-}
-
-fn generic_parts(written: &str) -> Option<(&str, Vec<&str>)> {
-    let written = trim(written);
-    let written = written.strip_suffix('?').unwrap_or(written);
-    let (head, inner) = written.split_once('<').map_or((written, None), |(head, inner)| (head, Some(inner)));
-    let name = bare_supertype_name(head);
-    if !is_one_word(name) {
-        return None;
-    }
-    let Some(inner) = inner else { return Some((name, Vec::new())) };
-    let by = Split { brackets: "<>[]()", quotes: "", trim: true, tail: Tail::Keep, ..Split::default() };
-    let args = split_top_level(inner.strip_suffix('>')?, by);
-    args.iter().all(|arg| !arg.is_empty()).then_some((name, args))
 }

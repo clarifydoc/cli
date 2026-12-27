@@ -2,9 +2,9 @@
 //! list, text or option is an empty one.
 
 use crate::tables::{build_symbol_index, Building, Missed, Rest, Twins};
-use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables};
+use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables, Told, TypeRef};
 use link_api::{Hooks, ImportedFile, NotAnswered, PerFile, Plugin, Run, RunFacts, Text};
-use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Language, List, Model, SubProject};
+use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Id, Language, List, Model, SubProject};
 use std::borrow::Borrow;
 
 /// What the manifests of the languages state and what the loaded plugins add, where no language states anything.
@@ -90,7 +90,7 @@ pub(crate) fn with_shared<T>(shared: &str, given: Given, add: impl FnOnce(&Run, 
         let missed: Vec<Missed> = building.missed().into_iter().filter(|missed| ASKED.contains(&missed.step)).collect();
         assert!(missed.is_empty(), "{missed:?}");
         add(run, &mut building.tables);
-        building.caches = Caches::new(run);
+        building.caches = Caches::default();
         let cx = building.cx();
         test(cx)
     })
@@ -136,6 +136,36 @@ pub(crate) fn class(name: &str, [line, end]: [u32; 2], methods: &[String], more:
     object(&[&format!(r#""name":"{name}","line":{line},"endLine":{end}"#), &list("methods", methods), more])
 }
 
+/// The functions of a file, one on each line.
+pub(crate) fn functions(names: &[&str]) -> String {
+    list("functions", &(1..).zip(names).map(|(line, name)| method(name, line)).collect::<Vec<_>>())
+}
+
+/// A method, or a function, on one line.
+pub(crate) fn method(name: &str, line: u32) -> String {
+    function(name, [line, line], "")
+}
+
+/// A parameter; `more` is the fields it has beside its name.
+pub(crate) fn param(name: &str, more: &str) -> String {
+    object(&[&format!(r#""name":"{name}""#), more])
+}
+
+/// A field, a parameter or a local with a type.
+pub(crate) fn typed(name: &str, of: &str) -> String {
+    param(name, &format!(r#""type":"{of}""#))
+}
+
+/// The field of the package that a file states.
+pub(crate) fn package(name: &str) -> String {
+    format!(r#""packageName":"{name}""#)
+}
+
+/// A file whose function `play` makes the one call, on line 5.
+pub(crate) fn playing(name: &str, more: &str) -> String {
+    list("functions", &[function("play", [1, 9], &calls(name, 5, more))])
+}
+
 /// A call inside the file, unless `more` says of which kind it is: of two fields of one name the last holds.
 pub(crate) fn call(name: &str, line: u32, more: &str) -> String {
     object(&[&format!(r#""name":"{name}","line":{line},"kind":"internal""#), more])
@@ -153,7 +183,7 @@ pub(crate) fn stop<T>(line: u32) -> Res<T> {
 
 /// The index of the symbols alone, with no other table.
 pub(crate) fn symbols_of(run: &Run) -> Result<SymbolIndex, NotAnswered> {
-    build_symbol_index(run, &Twins::of_files(run), &PerFile::new(run.files().len()))
+    build_symbol_index(run, &Twins::of_files(run), &PerFile::default())
 }
 
 pub(crate) fn definition(name: Text, line: u32) -> SymbolDef {
@@ -170,6 +200,28 @@ impl SymbolIndex {
 
 pub(crate) fn paths<'m>(cx: Cx<'_, 'm>, files: impl IntoIterator<Item: Borrow<FileId>>) -> Vec<&'m str> {
     files.into_iter().map(|file| cx.run.path(*file.borrow())).collect()
+}
+
+pub(crate) fn lines(cx: Cx, functions: impl IntoIterator<Item = Id<FunctionInfo>>) -> Vec<u32> {
+    functions.into_iter().map(|function| function.of(cx.run.model()).line).collect()
+}
+
+/// The class `name` that the file of the path declares.
+pub(crate) fn at(cx: Cx, path: &str, name: &str) -> TypeRef {
+    TypeRef { name: cx.name(name), file: cx.file_of(path) }
+}
+
+/// The file of a type and its name.
+pub(crate) fn shown(run: &Run, class: TypeRef) -> String {
+    format!("{} {}", run.path(class.file), run.texts.get(class.name))
+}
+
+pub(crate) fn told(run: &Run, class: Told<TypeRef>) -> String {
+    match class {
+        Told::Is(class) => shown(run, class),
+        Told::Nothing => "nothing".to_string(),
+        Told::Unsaid => "unsaid".to_string(),
+    }
 }
 
 impl<'m> Cx<'_, 'm> {

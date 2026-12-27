@@ -145,7 +145,7 @@ impl<'m> Cx<'_, 'm> {
         if shape.parts > 2 || shape.is & CLASS_HEAD == 0 {
             return Ok(None);
         }
-        if run.loaded_facts_for(language).and_then(|facts| facts.nested_types_scope_bare) != Some(true) {
+        if !run.states_loaded(language, |facts| facts.nested_types_scope_bare) {
             return Ok(None);
         }
         if shape.parts == 2 {
@@ -184,10 +184,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(id) = run.analysis(file).classes.ids().nth(class as usize) else { return Ok(None) };
         let at = self.constructor_of_parts(site.file, id, file, site.call)?;
         let key = self.twins(at.file).class_key_in(run, at.part.of(model));
-        let (symbol, line) = match at.constructor {
-            Some(own) => (run.texts.keep(&[run.texts.get(key), ".", run.text(own.name)].concat()), own.line),
-            None => (key, id.of(model).line),
-        };
-        self.make_link(site, (at.file, symbol, line), confidence, SymbolLinkStrategy::Constructor).map(Some)
+        let target = self.constructor_or_class(TypeRef { name: key, file: at.file }, id.of(model).line, at.constructor);
+        self.make_link(site, target, confidence, SymbolLinkStrategy::Constructor).map(Some)
     }
 }

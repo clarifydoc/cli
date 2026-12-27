@@ -18,18 +18,13 @@ type TypePaths = NumberTable<Text, Vec<TypePathDecl>>;
 /// How many classes and modules one is followed to.
 const MAX_ANCESTOR_PATHS: usize = 200;
 
+#[derive(Default)]
 pub(crate) struct Known {
     paths: OnceCell<TypePaths>,
     /// Of a class whose ancestors are still being read: those that are known by then.
     ancestors: RefCell<NumberMap<Text, Rc<[Text]>>>,
     /// The paths of the classes of a file, the longest first.
     opened: PerFile<Box<[Text]>>,
-}
-
-impl Known {
-    pub(super) fn new(files: usize) -> Self {
-        Known { paths: OnceCell::new(), ancestors: RefCell::default(), opened: PerFile::new(files) }
-    }
 }
 
 impl<'r> Cx<'r, '_> {
@@ -88,7 +83,7 @@ impl<'r> Cx<'r, '_> {
     /// The paths of the classes of the file, those with the most names first and each once.
     pub(crate) fn opened_paths(self, file: FileId) -> Res<&'r [Text]> {
         let run = self.run;
-        let opened = self.caches.lookup.constants.opened.of_or_try(file, || -> Res<Box<[Text]>> {
+        let opened = self.caches.lookup.constants.opened.of_or_try(self.run, file, || -> Res<Box<[Text]>> {
             let file = run.analysis(file);
             let Some(path_of) = lexical_path_of(run, file.language)? else { return Ok(Box::default()) };
             let classes = file.classes.of(run.model());
@@ -202,10 +197,7 @@ impl<'r> Cx<'r, '_> {
         let scopes: Vec<&str> = nesting.iter().map(String::as_str).collect();
         let Some(found) = self.constant_from(importer.language, run.texts.get(name), &scopes, &|_| true)? else { return Ok(None) };
         let found = ["::", run.texts.get(found)].concat();
-        Ok(match self.lexical_path(&found, importer.file_path, importer.project_id.into(), classes.at)? {
-            Told::Is(class) => Some(class),
-            Told::Nothing | Told::Unsaid => None,
-        })
+        Ok(self.lexical_path(&found, importer.file_path, importer.project_id.into(), classes.at)?.known())
     }
 }
 

@@ -5,6 +5,14 @@ use crate::{Cx, Res, SymbolDef};
 use link_api::Text;
 use model::{says, CallInfo, FileId, FunctionInfo, Id};
 
+/// The class that a caller's name (`Garage.park`) begins with. None for a function outside of any, and none for a route, whose
+/// path can have a point. Not for a class inside another one (`League.Club.play`), whose own name is up to the last point:
+/// that is asked of the classes of the file.
+pub(crate) fn class_of_caller(symbol: &str) -> Option<&str> {
+    let (class, _) = symbol.split_once('.')?;
+    (!class.is_empty() && !symbol.starts_with("route:")).then_some(class)
+}
+
 /// A function or a method that bears the name (`routinesAt`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Routine {
@@ -139,7 +147,7 @@ impl<'m> Cx<'_, 'm> {
 mod tests {
     use super::*;
     use crate::calls::guards::set;
-    use crate::tests::{calls, class, definition, function, list, with_run, Given};
+    use crate::tests::{calls, class, definition, function, lines, list, with_run, Given};
     use crate::{CallAt, ChainSite};
 
     const FILE: &str = "club.ts";
@@ -154,8 +162,13 @@ mod tests {
         Some(CallAt { file: cx.file_of(FILE), symbol: cx.name(symbol), line, column: None })
     }
 
-    fn lines(cx: Cx, functions: impl IntoIterator<Item = Id<FunctionInfo>>) -> Vec<u32> {
-        functions.into_iter().map(|function| function.of(cx.run.model()).line).collect()
+    #[test]
+    fn the_class_of_a_caller_is_what_stands_before_the_first_point() {
+        assert_eq!(class_of_caller("Club.play"), Some("Club"));
+        assert_eq!(class_of_caller("League.Club.play"), Some("League"));
+        for alone in ["", "play", ".play", "route:/clubs/list.json"] {
+            assert_eq!(class_of_caller(alone), None, "{alone}");
+        }
     }
 
     #[test]

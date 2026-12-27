@@ -1,4 +1,4 @@
-use crate::NumberMap;
+use crate::{NumberMap, Run};
 use model::FileId;
 use std::any::Any;
 use std::cell::{OnceCell, RefCell};
@@ -60,21 +60,27 @@ impl<K: Eq + Hash, V: Clone> Cached<K, V> {
     }
 }
 
-/// A value for each file of a run, made when it is first asked for.
-pub struct PerFile<T>(Box<[OnceCell<T>]>);
+/// A value for each file of a run, made when it is first asked for. The first question makes the room for all of them.
+pub struct PerFile<T>(OnceCell<Box<[OnceCell<T>]>>);
+
+impl<T> Default for PerFile<T> {
+    fn default() -> Self {
+        PerFile(OnceCell::new())
+    }
+}
 
 impl<T> PerFile<T> {
-    pub fn new(files: usize) -> Self {
-        PerFile((0..files).map(|_| OnceCell::new()).collect())
-    }
-
-    pub fn of(&self, file: FileId, make: impl FnOnce() -> T) -> &T {
-        self.0[file.index()].get_or_init(make)
+    pub fn of(&self, run: &Run, file: FileId, make: impl FnOnce() -> T) -> &T {
+        self.cell(run, file).get_or_init(make)
     }
 
     /// The same where making it may fail. An error is not kept.
-    pub fn of_or_try<E>(&self, file: FileId, make: impl FnOnce() -> Result<T, E>) -> Result<&T, E> {
-        once_or_try(&self.0[file.index()], make)
+    pub fn of_or_try<E>(&self, run: &Run, file: FileId, make: impl FnOnce() -> Result<T, E>) -> Result<&T, E> {
+        once_or_try(self.cell(run, file), make)
+    }
+
+    fn cell(&self, run: &Run, file: FileId) -> &OnceCell<T> {
+        &self.0.get_or_init(|| run.files().iter().map(|_| OnceCell::new()).collect())[file.index()]
     }
 }
 

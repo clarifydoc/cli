@@ -1,11 +1,11 @@
 //! What the project adds to the collections of its own types (`extension on List<Club> { … }`).
-
-use super::library_types::SELF_HEADS;
-use super::memo::{CollectionExtension, Extension};
+use super::memo::CollectionExtension;
+use crate::basics::limits::SELF_HEADS;
+use crate::classes::Hit;
 use crate::languages::same_type_space;
 use crate::{Cx, Link, Place, Res, Segment, Site, TypeRef};
-use link_api::{NumberMap, Text};
-use model::{trim, Confidence, FunctionInfo, Language, ManifestFactsHas, SymbolLinkStrategy};
+use link_api::{once_or_try, NumberMap, Text};
+use model::{trim, Confidence, Language, ManifestFactsHas, SymbolLinkStrategy};
 
 /// The collection's own name: `List` of `List<Club>?`.
 fn collection_name(written: &str) -> &str {
@@ -24,35 +24,22 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The extensions on collections by their name.
     // port: src/core/symbol-linker.ts#buildCollectionExtensionIndex@d172ef456567
     fn collection_extensions(self) -> Res<&'r NumberMap<Text, Vec<CollectionExtension>>> {
-        let known = &self.caches.rules.declared.collection_extensions;
-        if let Some(known) = known.get() {
-            return Ok(known);
-        }
-        let (run, model) = (self.run, self.run.model());
-        let mut index: NumberMap<Text, Vec<CollectionExtension>> = NumberMap::default();
-        for file in run.files().iter().filter(|file| run.gives(file.language, ManifestFactsHas::CollectionElementOf)) {
-            let mut add = |function: &FunctionInfo, class: Option<Text>| -> Res<()> {
-                let Some(receiver) = function.params.of(model).iter().find(|param| param.is_receiver(model) == Some(true)) else { return Ok(()) };
-                let written = receiver.r#type.map(Text::from);
-                let text = written.map(|written| run.texts.get(written));
-                let Some(element) = self.collection_element_name(text, file.language)? else { return Ok(()) };
-                let name = Text::from(function.name);
-                let symbol = class.map_or(name, |class| run.texts.keep(&[run.texts.get(class), ".", run.text(function.name)].concat()));
-                let collection = run.texts.keep(collection_name(text.unwrap_or("")));
-                let extension = Extension { file: file.file_path, symbol, line: function.line, receiver: Text::EMPTY, written, language: file.language };
-                index.entry(name).or_default().push(CollectionExtension { extension, element, collection });
-                Ok(())
-            };
-            for function in file.functions.of(model) {
-                add(function, None)?;
-            }
-            for class in file.classes.of(model) {
-                for method in class.methods.of(model) {
-                    add(method, Some(run.class_name(class)))?;
+        once_or_try(&self.caches.rules.declared.collection_extensions, || {
+            let run = self.run;
+            let mut index: NumberMap<Text, Vec<CollectionExtension>> = NumberMap::default();
+            for file in run.files().iter().filter(|file| run.gives(file.language, ManifestFactsHas::CollectionElementOf)) {
+                for (class, function, receiver) in self.with_a_receiver(file) {
+                    let written = receiver.r#type.map(|written| run.text(written));
+                    let Some(element) = self.collection_element_name(written, file.language)? else { continue };
+                    let name = Text::from(function.name);
+                    let symbol = class.map_or(name, |class| run.texts.member(run.class_name(class), function.name));
+                    let collection = run.texts.keep(collection_name(written.unwrap_or("")));
+                    let hit = Hit { file: file.file_path, symbol, line: function.line };
+                    index.entry(name).or_default().push(CollectionExtension { hit, element, collection });
                 }
             }
-        }
-        Ok(known.get_or_init(|| index))
+            Ok(index)
+        })
     }
 
     /// The one extension on a collection of the element that the receiver is declared to hold: a parameter, a local, or a field
@@ -66,7 +53,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let (run, language) = (self.run, self.run.language_of(place.file));
         let all = self.collection_extensions()?.get(&method).map_or(&[][..], Vec::as_slice);
-        let mut fitting: Vec<&CollectionExtension> = all.iter().filter(|one| same_type_space(run, place.file, one.extension.file)).collect();
+        let mut fitting: Vec<&CollectionExtension> = all.iter().filter(|one| same_type_space(run, place.file, one.hit.file)).collect();
         if fitting.is_empty() {
             return Ok(None);
         }
@@ -84,8 +71,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             fitting.retain(|one| Some(one.collection) == own);
         }
         let [one] = fitting[..] else { return Ok(None) };
-        let Extension { file, symbol, line, .. } = one.extension;
-        self.make_link(site, (file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Injection).map(Some)
+        self.make_link(site, one.hit, Confidence::Inferred, SymbolLinkStrategy::Injection).map(Some)
     }
 
     /// The type of the one local of the name, else of the parameter, else of the field of the caller's class.

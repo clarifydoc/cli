@@ -1,6 +1,7 @@
 //! `typeFileFor`: the file of the class that a name means where a file writes it. The rules are asked one after the other, and
 //! the first one with a word on the name decides.
 
+use crate::basics::names::after_last;
 use crate::context::Told;
 use crate::groups::add_once;
 use crate::languages::{
@@ -79,7 +80,7 @@ impl<'m> Cx<'_, 'm> {
             if owned.is_some() || !namespaced_owner_path(run, language) {
                 return Ok(owned.map(|owned| owned.file));
             }
-            let leaf = run.texts.keep(name.rsplit('.').next().unwrap_or(name));
+            let leaf = run.texts.keep(after_last(name, "."));
             asked = Asked { name: leaf, written: leaf, ..asked };
         }
         match self.type_file_by_imported_namespace(asked.name, asked.file, asked.written)? {

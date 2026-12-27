@@ -4,7 +4,7 @@ use crate::basics::packages::same_directory_package;
 use crate::imports::Defined;
 use crate::{Cx, Res};
 use link_api::{NumberMap, Text};
-use link_shared::{dir_with_slash, extension_family};
+use link_shared::{dir_with_slash, family_name};
 use model::{says, FileId};
 use std::borrow::Cow;
 
@@ -32,11 +32,10 @@ impl<'r> Cx<'r, '_> {
             return Ok(None);
         }
         let package = |file: FileId| run.analysis(file).package_name(model).filter(|package| says(Some(*package)));
-        let family = |file: FileId| extension_family(run.path(file), run);
-        let (own_package, own_family, for_test) = (package(file), family(file), self.is_test_file(file));
+        let (own_package, own_family, for_test) = (package(file), family_name(run, file), self.is_test_file(file));
         let mut found = None;
         for &other in self.files_in_scope_beside(file).iter() {
-            if other == file || family(other) != own_family || (!for_test && self.is_test_file(other)) || !same_directory_package(run, file, other) {
+            if other == file || family_name(run, other) != own_family || (!for_test && self.is_test_file(other)) || !same_directory_package(run, file, other) {
                 continue;
             }
             // A file of another package shares no scope with this one, whatever the directory.

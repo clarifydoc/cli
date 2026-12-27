@@ -4,6 +4,12 @@ use crate::{Cx, Fit, Res};
 use link_api::{Run, Text};
 use model::{CallInfo, FileId, HasModel, Language, List, Num, ParamInfo, Str};
 
+/// How many arguments the call passes, where that is known exactly: not behind a spread. A rule that also asks how well the
+/// file of the declaration was read takes `counted_arguments`.
+pub(crate) fn exact_args(call: &CallInfo) -> Option<u32> {
+    call.arg_count.filter(|_| call.arg_count_approximate.is_none()).map(Num::get)
+}
+
 impl Fit {
     /// What a call states, whose arguments must fill the parameters as they stand: each label the parameter of its name, the
     /// closures behind the parentheses the last ones.
@@ -32,8 +38,7 @@ impl Fit {
     pub(crate) fn of_call(run: &Run, call: &CallInfo) -> Self {
         let bound = Self::bound(run, call);
         let labels = bound.labels.filter(|_| call.arg_labels(run.model()).is_some());
-        let count = call.arg_count.filter(|_| call.arg_count_approximate.is_none()).map(Num::get);
-        Fit { count, labels, bound: false, ..bound }
+        Fit { count: exact_args(call), labels, bound: false, ..bound }
     }
 }
 
@@ -49,7 +54,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#countedArguments@535ab15df0a0
     pub(crate) fn counted_arguments(self, declaring: Option<FileId>, call: &CallInfo) -> Option<u32> {
         let read = self.run.analysis(declaring?).front_end?.of(self.run.model());
-        (read.fallback.is_none() && call.arg_count_approximate.is_none()).then_some(call.arg_count?.get())
+        exact_args(call).filter(|_| read.fallback.is_none())
     }
 
     /// The kind of an argument as the fits compare it: a box that the call names is what it boxes. No language's own rule is

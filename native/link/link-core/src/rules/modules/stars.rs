@@ -1,5 +1,6 @@
 //! What a module gives out that hands on everything of another one (`export * from`).
 
+use crate::groups::keep_last;
 use crate::imports::bindings::is_wildcard_import;
 use crate::imports::Defined;
 use crate::{Cx, Res};
@@ -43,10 +44,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             };
             // A file that two ways lead to counts once.
             if let Some(hit) = hit {
-                match found.iter_mut().find(|known| known.file == hit.file) {
-                    Some(known) => *known = hit,
-                    None => found.push(hit),
-                }
+                keep_last(&mut found, hit, |known| known.file);
             }
         }
         Ok(if let [one] = found[..] { Some(one) } else { None })

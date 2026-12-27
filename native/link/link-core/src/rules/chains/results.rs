@@ -1,21 +1,21 @@
 //! What a call gives: the type that the definition is declared to return, else what its returns state.
 
+use crate::basics::limits::MAX_INITIALIZER_DEPTH;
 use crate::basics::names::awaited_type;
 use crate::calls::{guards, Receiver, ResultOf};
+use crate::languages::same_family;
 use crate::lookup::pick::path_to;
-use crate::shape::is_plain_name;
+use crate::shape::{is_plain_name, SETUP};
 use crate::tables::class_key;
 use crate::visible::packages::project_of;
 use crate::{CallAt, Cx, Literals, Place, Point, Res, Segment, SymbolDef, Told, TypeRef};
 use link_api::Text;
 use link_shared::written::is_capitalized;
-use link_shared::{extension_family, split_top_level, Split};
+use link_shared::{split_top_level, Split};
 use model::{is_space, trim, ExportInfoKind, FileId, FunctionInfoReturnedMembersKind};
 
 /// As many functions are followed at most, each returning what the next one gives.
 const MAX_RESULT_DEPTH: usize = 4;
-/// As many locals are followed at most, each given from the next one.
-const MAX_INITIALIZER_DEPTH: u32 = 3;
 
 /// Whether the return type means the class that the function is called on.
 fn is_self_type(written: &str) -> bool {
@@ -34,22 +34,6 @@ enum Held {
 /// A value of the class, read by `consumer`.
 pub(super) fn value_of(class: TypeRef, consumer: Text) -> Point {
     Point { container: Some(false), ..Point::of_type(class.name, Some(class.file), Text::EMPTY, consumer) }
-}
-
-/// The receiver of a function that is called on nothing.
-pub(super) fn no_receiver(consumer: Text) -> Receiver {
-    Receiver { type_name: Text::EMPTY, type_file: None, consumer, class_side: false }
-}
-
-pub(super) fn receiver_of(point: Point) -> Receiver {
-    Receiver { type_name: point.type_name, type_file: point.type_file, consumer: point.consumer, class_side: point.class_side }
-}
-
-fn told<T>(found: Told<T>) -> Option<T> {
-    match found {
-        Told::Is(found) => Some(found),
-        Told::Nothing | Told::Unsaid => None,
-    }
 }
 
 /// Whether type arguments follow the last `name` of the type as written.
@@ -84,14 +68,14 @@ impl<'m> Cx<'_, 'm> {
             let tasks = run.facts_for(language).and_then(|facts| facts.async_result_types).map_or(&[][..], |types| types.of(run.model()));
             let held = awaited_type(run, text, tasks);
             // A generator over another wrapper binds what that one holds.
-            let binds_element = || run.loaded_facts_for(language).and_then(|facts| facts.calls?.of(run.model()).generator_binds_element) == Some(true);
+            let binds_element = || run.call_facts(language).is_some_and(|calls| calls.generator_binds_element == Some(true));
             if held == text && text.contains(['<', '[']) && binds_element() {
                 outside!(21279);
             }
             text = held;
         }
         if is_self_type(text) {
-            return Ok(receiver.type_file.map(|file| value(TypeRef { name: receiver.type_name, file })));
+            return Ok(receiver.class().map(value));
         }
         let Some(name) = self.receiver_type_name(Some(text), language, false).and_then(Text::said) else { return Ok(None) };
         let line = by.map(|by| by.line);
@@ -151,7 +135,7 @@ impl<'m> Cx<'_, 'm> {
     /// What a call of the definition is declared to give.
     // port: src/core/symbol-linker.ts#declaredResultPoint@87e71a6c1aca
     pub(crate) fn declared_result_point(self, file: FileId, def: Option<SymbolDef>, receiver: Receiver, awaited: bool) -> Res<Option<Point>> {
-        self.returned_point(told(self.instance_return(def)), file, receiver, awaited, def)
+        self.returned_point(self.instance_return(def).known(), file, receiver, awaited, def)
     }
 
     /// What a call of the definition gives, as declared or else as its returns state it.
@@ -180,11 +164,8 @@ impl<'m> Cx<'_, 'm> {
             let text = self.run.texts.get(returned);
             let point = if text == "this" {
                 // A subclass that inherits a fluent method keeps its own type.
-                match receiver.type_file {
-                    Some(file) => {
-                        let class = TypeRef { name: receiver.type_name, file };
-                        Some(Point { class_side: receiver.class_side, ..value_of(class, receiver.consumer) })
-                    }
+                match receiver.class() {
+                    Some(class) => Some(Point { class_side: receiver.class_side, ..value_of(class, receiver.consumer) }),
                     None => self.own_class(file, at.owner).then(|| value_of(TypeRef { name: at.owner, file }, receiver.consumer)),
                 }
             } else {
@@ -219,7 +200,7 @@ impl<'m> Cx<'_, 'm> {
             }
             Held::Local(name) => self.scoped_name(place, name, 1, None)?,
         };
-        Ok(point.and_then(|point| Some(value_of(TypeRef { name: point.type_name, file: point.type_file? }, consumer))))
+        Ok(point.and_then(|point| point.class()).map(|class| value_of(class, consumer)))
     }
 
     /// What the member of an object is that the definition returns. A function among them is none, and an object that takes
@@ -265,7 +246,7 @@ impl<'m> Cx<'_, 'm> {
         let def = self.called_def(hit, method)?;
         if let Some(_unwrap) = unwrap {
             // A function that states no type declares no wrapper.
-            let Some(_written) = told(self.instance_return(def)) else { return Ok(None) };
+            let Some(_written) = self.instance_return(def).known() else { return Ok(None) };
             let Some(out) = self.run.ask(self.run.language_of(type_file)).value_out() else { return Ok(None) };
             let Some(rule) = out.at()? else { return Ok(None) };
             match rule {}
@@ -274,7 +255,7 @@ impl<'m> Cx<'_, 'm> {
         if literals.is_some() && def.is_some_and(|def| self.rest_of(def).generic.is_some() || self.rest_of(def).overloads.is_some()) {
             outside!(20952);
         }
-        let next = self.result_point(hit.file, def, receiver_of(point), awaited)?;
+        let next = self.result_point(hit.file, def, point.into(), awaited)?;
         // A class method that returns its own class gives the class itself, or a query of it.
         let of_class = def.is_some_and(|def| {
             let written = self.rest_of(def).return_type.flatten().map_or("", |written| trim(self.run.texts.get(written)));
@@ -309,7 +290,7 @@ impl<'m> Cx<'_, 'm> {
             None => None,
         };
         let Some(def) = self.or_in_file(linked, file, name)? else { return Ok(None) };
-        self.result_point(file, Some(def), Receiver { type_name: consumer, type_file: None, consumer, class_side: false }, awaited)
+        self.result_point(file, Some(def), Receiver { type_name: consumer, ..Receiver::none(consumer) }, awaited)
     }
 
     /// The definition, else the one that the file has under exactly this name.
@@ -351,7 +332,7 @@ impl<'m> Cx<'_, 'm> {
             installed
         });
         let Some(&[(installer, member)]) = installed.get(&name).map(Vec::as_slice) else { return Ok(None) };
-        if extension_family(run.path(installer), run) != extension_family(run.path(file), run) {
+        if !same_family(run, installer, file) {
             return Ok(None);
         }
         let binding = Text::from(member.of(model).binding);
@@ -365,7 +346,7 @@ impl<'m> Cx<'_, 'm> {
             let exports = run.analysis(holder).exports.of(model);
             exports.iter().find(|export| export.kind == ExportInfoKind::Default)?.source_name.map(Text::from)
         });
-        let place = Place { file: holder, symbol: run.texts.keep("<setup>"), consumer: Text::EMPTY };
+        let place = Place { file: holder, symbol: run.texts.keep(SETUP), consumer: Text::EMPTY };
         self.scoped_name(place, default.unwrap_or(binding), 0, None)
     }
 

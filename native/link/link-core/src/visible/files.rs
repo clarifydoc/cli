@@ -64,7 +64,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The files that the paths of the imports of a file lead to, without itself. Made once for a file.
     // port: src/core/symbol-linker.ts#importedFiles@b12d1a4dd609
     pub(crate) fn imported_files(self, file: FileId) -> Res<&'r [FileId]> {
-        let files = self.caches.visible.imported_files.of_or_try(file, || {
+        let files = self.caches.visible.imported_files.of_or_try(self.run, file, || {
             let mut found = FileSet::default();
             for import in self.run.imports_of(file) {
                 if let Some(target) = self.import_path(import.source.into(), file)?.filter(|target| *target != file) {
@@ -80,7 +80,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// only hand on others. Made once for a file.
     // port: src/core/symbol-linker.ts#importedFilesOf@6c30c6dd646b
     pub(crate) fn imported_files_of(self, file: FileId) -> Res<&'r FileSet> {
-        let files = self.caches.visible.imported_files_of.of_or_try(file, || {
+        let files = self.caches.visible.imported_files_of.of_or_try(self.run, file, || {
             let language = self.run.language_of(file);
             if package_scoped(self.run, language) {
                 return self.package_imports_of(file);
@@ -132,7 +132,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The file and all that it includes, directly or not, in the order they are found. Made once for a file.
     // port: src/core/symbol-linker.ts#includeClosure@4407a88b6501
     pub(crate) fn include_closure(self, file: FileId) -> Res<&'r FileSet> {
-        self.caches.visible.include_closure.of_or_try(file, || {
+        self.caches.visible.include_closure.of_or_try(self.run, file, || {
             let mut seen = FileSet::default();
             seen.set(file, ());
             let mut at = 0;

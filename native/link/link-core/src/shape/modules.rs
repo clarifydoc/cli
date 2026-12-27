@@ -1,6 +1,7 @@
 //! The call on a local that holds a module (`const bay = require(…)`).
 
 use super::{NameShape, SETUP};
+use crate::classes::Hit;
 use crate::{Cx, Link, Res, Site};
 use link_api::Text;
 use link_shared::written::is_name;
@@ -50,7 +51,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(target) = target else { return Ok(None) };
         let def = self.tables.symbols.get(target, leaf).filter(|def| def.name == leaf);
-        def.map(|def| self.make_link(site, (target, def.name, def.line), Confidence::Inferred, SymbolLinkStrategy::ImportFile)).transpose()
+        def.map(|def| self.make_link(site, Hit::of(target, def), Confidence::Inferred, SymbolLinkStrategy::ImportFile)).transpose()
     }
 
     /// The module that a local holds, as it is written, and the file that writes it.

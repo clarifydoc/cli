@@ -1,10 +1,10 @@
 //! What a link that a rule found is led on to: the constructor, the class of the name that is meant, the member that the
 //! caller can reach.
 
+use crate::basics::names::{after_last, before_last};
 use crate::catalogs::class_catalog::own_constructor;
 use crate::classes::declaration::is_type_part;
 use crate::classes::plain_symbol;
-use crate::link::relation_for_strategy;
 use crate::rules::classes::behind_new;
 use crate::tables::{class_key, twins_known_by_owner, TwinSide};
 use crate::{Cx, Link, Res, Site, TypeRef};
@@ -16,10 +16,7 @@ impl<'m> Cx<'_, 'm> {
     /// The link moved, in its file, to this constructor of the class.
     // port: src/core/symbol-linker.ts#onConstructor@e7239dcc30d5
     pub(crate) fn on_constructor(self, link: Link, class: Text, (name, line): (Text, u32)) -> Res<Link> {
-        let texts = &self.run.texts;
-        let target_symbol = texts.keep(&format!("{}.{}", texts.get(class), texts.get(name)));
-        let strategy = SymbolLinkStrategy::Constructor;
-        Ok(Link { target_symbol, target_line: line, strategy, relation: relation_for_strategy(strategy), ..link })
+        Ok(Link { target_symbol: self.run.texts.member(class, name), target_line: line, ..link.by(SymbolLinkStrategy::Constructor) })
     }
 
     /// The class of the name that the innermost function around the line declares in its own body.
@@ -117,8 +114,8 @@ impl<'m> Cx<'_, 'm> {
         let receiver = site.receiver_type.and_then(Text::said);
         // `new league.HomeTable.Entry(…)` that led to the constructor which the class states names the class, not a member
         // through it.
-        let built = member.is_none_or(|member| member == class && name.rsplit('.').next() == Some(texts.get(class)));
-        let before = || name.rsplit_once('.').map_or("", |(before, _)| before);
+        let built = member.is_none_or(|member| member == class && after_last(name, ".") == texts.get(class));
+        let before = || before_last(name, ".");
         let spelled = if built { name } else { site.receiver_type.map_or_else(before, |receiver| texts.get(receiver)) };
         let written: Vec<&str> = spelled.split('[').next().unwrap_or_default().split('.').collect();
         if !written.iter().all(|step| !step.is_empty() && step.chars().all(is_word)) {
@@ -174,7 +171,7 @@ impl<'m> Cx<'_, 'm> {
         } else if site.receiver_type.and_then(Text::said).is_some() {
             None
         } else {
-            Some(head.rsplit_once('.').map_or("", |(before, _)| before))
+            Some(before_last(head, "."))
         };
         let Some(twin) = self.arity_twin(site.file, Some(site.line), spelled, link.target_file, class) else { return Ok(link) };
         let info = self.class_info(twin);
@@ -189,7 +186,7 @@ impl<'m> Cx<'_, 'm> {
         let found = match (constructor, member) {
             (Some(constructor), _) => {
                 let known = of_twin(self.member_name(twin.name, constructor.name.into()));
-                let made = || texts.keep(&[texts.get(class), ".", run.text(constructor.name)].concat());
+                let made = || texts.member(class, constructor.name);
                 Some((known.map_or_else(made, |(name, _)| name), constructor.line))
             }
             (None, Some(member)) if !built => of_twin(self.class_level_key(twin.name, member)).or_else(|| of_twin(self.member_name(twin.name, member))),

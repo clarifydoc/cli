@@ -1,5 +1,6 @@
 //! Which of the classes of one name in one file a call means.
 
+use crate::basics::names::{after_last, before_last};
 use crate::tables::{class_key, enclosing_twin, twins_known_by_owner, TwinAsked, TwinSide, TypeRef};
 use crate::{Cx, Res, SymbolDef, Twins};
 use link_api::Text;
@@ -36,7 +37,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(if by_owner { enclosing_twin(self, (written_here, line), class.name, twins).map(key_of) } else { None });
         }
         let written = run.texts.get(written);
-        if line == 0 || written.rsplit("::").next() != Some(run.texts.get(class.name)) || !twins.has(class.name) {
+        if line == 0 || after_last(written, "::") != run.texts.get(class.name) || !twins.has(class.name) {
             return Ok(None);
         }
         let nesting = self.nesting_at(source, line)?;
@@ -72,7 +73,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if twins.names.is_none() {
             return false;
         }
-        let owner = self.run.texts.get(def.name).rsplit_once('.').map_or("", |(owner, _)| owner);
+        let owner = before_last(self.run.texts.get(def.name), ".");
         let Some(owner) = self.run.texts.find(&plain_symbol(owner)).and_then(Text::said).filter(|owner| twins.has(*owner)) else { return false };
         let mut classes = self.run.analysis(file).classes.of(model).iter().filter(|class| self.run.class_name(class) == owner);
         classes.any(|class| class.methods.of(model).iter().any(|method| method.line == def.line))

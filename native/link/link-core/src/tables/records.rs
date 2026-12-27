@@ -59,6 +59,11 @@ impl Point {
             choice: false,
         }
     }
+
+    /// The class of the type, where the file that declares it is known.
+    pub(crate) fn class(&self) -> Option<TypeRef> {
+        Some(TypeRef { name: self.type_name, file: self.type_file? })
+    }
 }
 
 /// The place of a point in [`Points`]. Two tables that hold one number hold one point, as they hold one object in the

@@ -2,7 +2,7 @@
 
 use super::names::last_step;
 use crate::classes::declaration::is_type_part;
-use crate::classes::plain_symbol;
+use crate::classes::{plain_symbol, Hit};
 use crate::languages::companion_pairs;
 use crate::members::owner_of;
 use crate::tables::{bare_class_name, bare_supertype_name, class_key, InterfaceEntry, TypeRef};
@@ -10,15 +10,9 @@ use crate::type_files::Classes;
 use crate::visible::packages::project_of;
 use crate::{ClassIndex, Cx, Point, Res, SymbolDef, Told};
 use link_api::Text;
-use model::{ClassInfo, ClassInfoKind, FileId, Id, LoadedFactsHasLoaded, Str};
-
-/// A method that a class writes for one of its interfaces (`explicitImplementations`). The link to it is a chosen one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ExplicitImplementation {
-    pub file: FileId,
-    pub symbol: Text,
-    pub line: u32,
-}
+use link_shared::written::is_one_word;
+use link_shared::{split_top_level, Split, Tail};
+use model::{trim, ClassInfo, ClassInfoKind, FileId, Id, LoadedFactsHasLoaded, Str};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a class of the name can be of the type: it implements the interface, or some class of the name states it as a
@@ -92,7 +86,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let held = row.and_then(|at| self.twins(file).held_twin_at(run, consumer, at.line));
         let class = held.map_or(consumer, |held| class_key(run, &run.analysis(file).classes.of(model)[held as usize]));
         let member = self.name_key(run.language_of(file), name);
-        let of_class = |class: Text| tables.member_types.of(file, class).and_then(|members| members.get(member)).map(|point| *tables.points.of(*point));
+        let of_class = |class: Text| self.member_type_at(TypeRef { name: class, file }, member);
         let own = of_class(class);
         if let (Some(method), None, true) = (method, own, companion_pairs(run, run.language_of(file))) {
             let sides = self.companion_classes(file, consumer)?;
@@ -122,7 +116,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let nesting = self.class_nesting(file);
         let classes = run.analysis(file).classes.of(run.model());
-        let line = self.caches.calls.call_at.get().filter(|at| at.file == file).map_or(0, |at| at.line);
+        let line = self.caches.calls.line_in(file).unwrap_or(0);
         let is_open = |class: &u32| (classes[*class as usize].line..=classes[*class as usize].end_line).contains(&line);
         let parts: Vec<u32> = nesting.named.of(scope).collect();
         let open: Vec<u32> = parts.iter().copied().filter(is_open).collect();
@@ -172,17 +166,17 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
-    /// The methods that the class writes for this interface by its name.
+    /// The methods that the class writes for this interface by its name. The link to one is a chosen one.
     // port: src/core/symbol-linker.ts#explicitImplementations@cba67c69ed7a
-    pub(crate) fn explicit_implementations(self, class: TypeRef, interface: &str, method: Text) -> Vec<ExplicitImplementation> {
+    pub(crate) fn explicit_implementations(self, class: TypeRef, interface: &str, method: Text) -> Vec<Hit> {
         let (run, model) = (self.run, self.run.model());
         let bare = plain_symbol(bare_supertype_name(interface));
         let methods = self.class_info(class).map_or(&[][..], |class| class.methods.of(model));
         let of_interface = |written: Option<Str>, name: fn(&str) -> &str| written.is_some_and(|written| name(run.text(written)) == bare);
         let named = methods.iter().filter(|own| own.name == method);
         let own = named.filter(|own| of_interface(own.explicit_interface(model), |name| name) || of_interface(own.trait_impl(model), bare_supertype_name));
-        let symbol = || run.texts.keep(&[run.texts.get(class.name), ".", run.texts.get(method)].concat());
-        own.map(|own| ExplicitImplementation { file: class.file, symbol: symbol(), line: own.line }).collect()
+        let symbol = || run.texts.member(class.name, method);
+        own.map(|own| Hit { file: class.file, symbol: symbol(), line: own.line }).collect()
     }
 
     /// Whether the class only adds to a type that no file of the project declares.
@@ -236,6 +230,28 @@ impl<'r, 'm> Cx<'r, 'm> {
         let adds = |file: &FileId| self.library_type_only_extended(TypeRef { file: *file, name: library });
         Ok(self.tables.class_files.of(library).iter().all(adds).then(|| texts.keep(stated)))
     }
+
+    /// The name of `IRepo<Club, List<int>>` without its namespace, and its arguments. `None` for what is neither a name nor a name
+    /// with arguments.
+    // port: src/core/symbol-linker.ts#parseGenericType@3480e6ee9e3e
+    pub(crate) fn parse_generic_type(self, written: &str) -> Res<Option<(Text, Vec<Text>)>> {
+        let texts = &self.run.texts;
+        Ok(generic_parts(written).map(|(name, args)| (texts.keep(name), args.into_iter().map(|arg| texts.keep(arg)).collect())))
+    }
+}
+
+fn generic_parts(written: &str) -> Option<(&str, Vec<&str>)> {
+    let written = trim(written);
+    let written = written.strip_suffix('?').unwrap_or(written);
+    let (head, inner) = written.split_once('<').map_or((written, None), |(head, inner)| (head, Some(inner)));
+    let name = bare_supertype_name(head);
+    if !is_one_word(name) {
+        return None;
+    }
+    let Some(inner) = inner else { return Some((name, Vec::new())) };
+    let by = Split { brackets: "<>[]()", quotes: "", trim: true, tail: Tail::Keep, ..Split::default() };
+    let args = split_top_level(inner.strip_suffix('>')?, by);
+    args.iter().all(|arg| !arg.is_empty()).then_some((name, args))
 }
 
 #[cfg(test)]
@@ -396,5 +412,19 @@ mod tests {
         assert_eq!(asked(&classes(&[part(11)]), "size").as_deref(), Some("Size"), "both only add to it");
         assert_eq!(asked("", "color"), None);
         assert_eq!(asked(&classes(&[class("Text", [1, 9], &[], "")]), "size"), None, "the project has a class of its own");
+    }
+
+    #[test]
+    fn a_generic_type_is_its_name_and_its_arguments() {
+        let parsed = |written: &str| {
+            with_run(Given::default(), |cx| {
+                let of = |text: Text| cx.run.texts.get(text).to_owned();
+                cx.parse_generic_type(written).unwrap().map(|(name, args)| (of(name), args.into_iter().map(of).collect::<Vec<_>>()))
+            })
+        };
+        let is = |name: &str, args: &[&str]| Some((name.to_owned(), args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()));
+        assert_eq!(parsed(" league.Squad<Player, Map<Car, Kit>>? "), is("Squad", &["Player", "Map<Car, Kit>"]));
+        assert_eq!(parsed("Club"), is("Club", &[]));
+        assert_eq!([parsed("Squad<Player"), parsed("Squad<Player, >"), parsed("[Player]"), parsed("")], [None, None, None, None]);
     }
 }

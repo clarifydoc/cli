@@ -1,6 +1,7 @@
 //! The names of the functions that a file declares, and what a definition of a file is by its name.
 
 use super::memo::FunctionNames;
+use crate::basics::names::after_last;
 use crate::name_set::NameSet;
 use crate::{Cx, Link, Res};
 use link_api::Text;
@@ -23,7 +24,7 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#functionNameIndex@22f8bab9cc92
     pub(crate) fn function_name_index(self, file: FileId) -> Res<&'r FunctionNames> {
         let (run, texts) = (self.run, &self.run.texts);
-        Ok(self.caches.rules.modules.function_names.of(file, || {
+        Ok(self.caches.rules.modules.function_names.of(self.run, file, || {
             let functions = run.analysis(file).functions.of(run.model());
             let names = || functions.iter().map(|function| Text::from(function.name));
             let prefixes = names().flat_map(|name| before_points(texts.get(name)).map(|(before, _)| texts.keep(before)));
@@ -38,7 +39,7 @@ impl<'r> Cx<'r, '_> {
             let mut names: Vec<Text> = Vec::new();
             for file in run.files() {
                 let functions = file.functions.of(model).iter().filter(|function| function.getter(model).is_some());
-                names.extend(functions.map(|function| texts.keep(leaf(run.text(function.name)))));
+                names.extend(functions.map(|function| texts.keep(after_last(run.text(function.name), "."))));
                 let methods = file.classes.of(model).iter().flat_map(|class| class.methods.of(model));
                 names.extend(methods.filter(|method| method.getter(model).is_some()).map(|method| Text::from(method.name)));
             }
@@ -78,9 +79,4 @@ impl<'r> Cx<'r, '_> {
         let lines = self.class_parts_named(link.target_file).of(link.target_symbol);
         lines.into_iter().any(|class| class.of(self.run.model()).line == link.target_line)
     }
-}
-
-/// What stands behind the last point.
-pub(super) fn leaf(name: &str) -> &str {
-    name.rfind('.').map_or(name, |dot| &name[dot + 1..])
 }

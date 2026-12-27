@@ -19,7 +19,7 @@ pub(crate) struct ClassNesting {
 impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#classNesting@2807485a7439
     pub(crate) fn class_nesting(self, file: FileId) -> &'r ClassNesting {
-        self.caches.classes.nestings.of(file, || {
+        self.caches.classes.nestings.of(self.run, file, || {
             let model = self.run.model();
             let classes = self.run.analysis(file).classes.of(model);
             let ordered = classes_in_order(model, classes);

@@ -4,7 +4,7 @@ use crate::classes::Hit;
 use crate::imports::Defined;
 use crate::name_set::NameSet;
 use crate::tables::{InFile, TypeRef};
-use link_api::{Cached, NumberMap, PerFile, Run, Text};
+use link_api::{Cached, NumberMap, PerFile, Text};
 use model::{ClassInfo, FileId, Id, Language, MacroInfo, ProjectGlobal};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -33,6 +33,7 @@ pub(crate) struct SupertypeNames {
     pub rebound: NumberMap<Text, NameSet>,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// `injectedMember`: the classes of a file that others inject.
     pub(super) injecting_classes: OnceCell<NumberMap<FileId, Vec<Id<ClassInfo>>>>,
@@ -56,23 +57,4 @@ pub(crate) struct Cache {
     pub(super) supertype_names: OnceCell<SupertypeNames>,
     /// `embeddedTypeRef`, by the file and the type as the field states it.
     pub(super) embedded_types: Cached<(FileId, Text), Option<TypeRef>>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        let files = run.files().len();
-        Cache {
-            injecting_classes: OnceCell::default(),
-            macro_names: OnceCell::default(),
-            macro_reach: PerFile::new(files),
-            project_globals: OnceCell::default(),
-            root_namespaces: Cached::default(),
-            same_package: OnceCell::default(),
-            classes_in_sight: PerFile::new(files),
-            directory_functions: Cached::default(),
-            includers_members: Cached::default(),
-            supertype_names: OnceCell::default(),
-            embedded_types: Cached::default(),
-        }
-    }
 }

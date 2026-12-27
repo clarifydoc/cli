@@ -1,11 +1,10 @@
 //! Whether the type of a receiver speaks against the member that a guess by its name has picked.
 
-use super::library_types::{MAX_INITIALIZER_DEPTH, MAX_RECEIVER_CHAIN, SELF_HEADS};
+use crate::basics::limits::{MAX_INITIALIZER_DEPTH, MAX_RECEIVER_CHAIN, SELF_HEADS};
 use crate::basics::names::{before_last_point, last_step};
-use crate::calls::{Chain, Initializer};
-use crate::classes::MemberSide;
+use crate::calls::{Chain, Initializer, Place};
 use crate::lookup::constants::lexical_path_of;
-use crate::{Cx, Place, Point, Res, Segment, Site, TypeRef};
+use crate::{Cx, Point, Res, Segment, Site, TypeRef};
 use js_regex::js_regex;
 use link_api::Text;
 use link_shared::written::is_word;
@@ -37,7 +36,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if receiver.len() > MAX_RECEIVER_CHAIN + 1 || head.ctor || head.call {
             return Ok(false);
         }
-        let place = self.place_of(site);
+        let place = Place::of(self.run, site);
         let caller = self.find_enclosing_callable(site, site.symbol)?;
         if !self.binds_head(site, place, caller, &receiver)? {
             return Ok(false);
@@ -238,7 +237,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the member that the class has is the target, and whether it has one.
     fn has_target(self, class: TypeRef, member: Text, near: FileId, target: (FileId, Text)) -> Res<(bool, bool)> {
-        let own = self.member_of(class, member, Some(near), MemberSide::Instance, false)?;
+        let own = self.instance_member(class, member, Some(near))?;
         Ok((own.is_some_and(|own| (own.file, own.symbol) == target), own.is_some()))
     }
 

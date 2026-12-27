@@ -12,7 +12,7 @@ pub use maps::{family_holds_maps, MapFamilies};
 pub(crate) use spelling::{before, begins_at, behind, binds_name, dotted_leaf, ends_at, is_plain_name, names_twin, HAS_ANGLE, HAS_COLONS, NEW_WORD};
 
 use crate::Cx;
-use link_api::{PerFile, Run, Text};
+use link_api::{PerFile, Text};
 use link_shared::written::is_class_like;
 use model::{FunctionInfo, Id};
 pub(crate) use spelling::CLASS_HEAD;
@@ -36,6 +36,7 @@ pub(crate) struct NameShape {
     pub(crate) is: u16,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// By the number of a text: the place of its shape in `shapes` and one, or 0. It grows with the texts.
     shape_at: RefCell<Vec<Cell<u32>>>,
@@ -44,17 +45,6 @@ pub(crate) struct Cache {
     record_held: PerFile<crate::name_set::NameSet>,
     /// By file: whether its language family has a map of functions.
     family_has_maps: PerFile<bool>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        Cache {
-            shape_at: RefCell::default(),
-            shapes: RefCell::default(),
-            record_held: PerFile::new(run.files().len()),
-            family_has_maps: PerFile::new(run.files().len()),
-        }
-    }
 }
 
 impl<'r, 'm> Cx<'r, 'm> {

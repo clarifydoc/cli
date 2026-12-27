@@ -1,6 +1,7 @@
 //! The members that a call reaches because of where the caller stands: in its own class, on its own instance, on the base.
 
 use super::{Asked, Found, Step};
+use crate::basics::callers::class_of_caller;
 use crate::classes::{plain_symbol, Hit};
 use crate::tables::{class_key, classes_open_at, TypeRef};
 use crate::{Cx, Fit, Link, Res, Site, SymbolDef};
@@ -11,9 +12,9 @@ use std::ops::ControlFlow::{Break, Continue};
 
 impl<'m> Cx<'_, 'm> {
     /// The link of a call that a base answers, with the class it was called on.
-    fn link_through_base(self, site: Site<'m>, hit: Hit, class: Text, strategy: SymbolLinkStrategy) -> Res<Option<Link>> {
-        let link = self.make_link(site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, strategy)?;
-        Ok(Some(Link { via_type: Some(class), via_type_file: Some(site.file), ..link }))
+    pub(super) fn link_through_base(self, site: Site<'m>, hit: Hit, class: Text, strategy: SymbolLinkStrategy) -> Res<Option<Link>> {
+        let link = self.make_link(site, hit, Confidence::Inferred, strategy)?;
+        Ok(Some(link.through(TypeRef { name: class, file: site.file })))
     }
 
     /// Whether the member is one of the class itself, in the file of the caller.
@@ -27,7 +28,7 @@ impl<'m> Cx<'_, 'm> {
         let (run, model, language) = (self.run, self.run.model(), asked.analysis.language);
         let other = self.member_class_of(site.file, &member).and_then(|class| self.tables.class_at.get(site.file, class)).map(|class| class.of(model));
         let around = other.is_some_and(|other| other.line <= site.line && site.line <= other.end_line);
-        if around && run.loaded_facts_for(language).and_then(|facts| facts.nested_classes_share_nothing) != Some(true) {
+        if around && !run.states_loaded(language, |facts| facts.nested_classes_share_nothing) {
             return Ok(true);
         }
         never!(run.states(language, |facts| facts.bare_calls_hide_receivers), 14370);
@@ -117,7 +118,7 @@ impl<'m> Cx<'_, 'm> {
     /// The member of the innermost class around that of the caller, where the language lets an inner class see those.
     fn member_of_a_class_around(self, site: Site<'m>, asked: &Asked<'m>, owner: Text) -> Res<Option<Link>> {
         let (run, model) = (self.run, self.run.model());
-        if run.loaded_facts_for(asked.analysis.language).and_then(|facts| facts.nested_classes_share_nothing) == Some(true) {
+        if run.states_loaded(asked.analysis.language, |facts| facts.nested_classes_share_nothing) {
             return Ok(None);
         }
         let classes = asked.analysis.classes.of(model);
@@ -128,7 +129,7 @@ impl<'m> Cx<'_, 'm> {
             }
             if let Some(hit) = self.find_method_in_class(outer, site.file, site.name, None, self.caller_side(site)?, false)? {
                 let strategy = if self.is_own(site, hit, outer) { SymbolLinkStrategy::Direct } else { SymbolLinkStrategy::Inheritance };
-                return self.make_link(site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, strategy).map(Some);
+                return self.make_link(site, hit, Confidence::Inferred, strategy).map(Some);
             }
         }
         Ok(None)
@@ -215,9 +216,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let classes = asked.analysis.classes.of(model);
         let own_twin = self.twins(file).held_twin_around(run, site.line).map(|twin| &classes[twin as usize]);
-        let caller = texts.get(site.symbol);
-        let written = caller.split_once('.').map_or("", |(class, _)| class);
-        let of_caller = || if caller.starts_with("route:") || written.is_empty() { None } else { Some(texts.keep(written)) };
+        let of_caller = || class_of_caller(texts.get(site.symbol)).map(|class| texts.keep(class));
         let consumer = own_twin.map(|twin| run.class_name(twin)).or_else(of_caller);
         let known = consumer.filter(|class| self.tables.class_at.has(file, *class));
         // Where a type has one declaration and blocks of members apart, a block of the caller's file comes first.
@@ -284,8 +283,7 @@ impl<'m> Cx<'_, 'm> {
         // Without a class around the caller, `this` is the object that the functions of the file and of its imports make up.
         if def.is_none() && consumer.is_none() && head == "this" {
             if let Some(hit) = self.in_scope_member(file, leaf, false)? {
-                let target = (hit.found.file, hit.found.def.name, hit.found.def.line);
-                return self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::ImportFile).map(|link| Break(Some(link)));
+                return self.answer(site, hit.found, Confidence::Inferred, SymbolLinkStrategy::ImportFile);
             }
         }
         Ok(Continue(def))

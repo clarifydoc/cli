@@ -1,14 +1,16 @@
 //! What a receiver is: its head as the caller sees it, then each step after that.
 
 use super::declared::{is_self_head, joined};
-use super::results::{no_receiver, value_of};
+use super::results::value_of;
 use super::walk::literals_for;
-use super::{consumer_of, MAX_RECEIVER_CHAIN, MAX_STATED_PATH};
-use crate::calls::{guards, PackageCall};
+use super::MAX_STATED_PATH;
+use crate::basics::limits::MAX_RECEIVER_CHAIN;
+use crate::calls::{PackageCall, Receiver};
 use crate::tables::class_key;
 use crate::visible::packages::project_of;
 use crate::{Cx, Link, Literals, Place, Point, Res, Segment, Site, Told, TypeRef};
 use link_api::Text;
+use link_shared::written::is_capitalized;
 use model::{said, ClassInfoKind, FileId, Str, SymbolLinkRelation};
 
 /// What the head of a receiver is, and how many steps that took.
@@ -24,13 +26,9 @@ struct Asked<'a> {
     literals: Option<&'a Literals>,
 }
 
-fn starts_large(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_uppercase())
-}
-
 /// How many steps from `from` on are names with a capital first letter.
 fn end_of_names(cx: Cx, receiver: &[Segment], from: usize) -> usize {
-    let names = receiver[from..].iter().take_while(|step| !step.call && starts_large(cx.run.texts.get(step.name)));
+    let names = receiver[from..].iter().take_while(|step| !step.call && is_capitalized(cx.run.texts.get(step.name)));
     from + names.count()
 }
 
@@ -42,7 +40,7 @@ impl<'m> Cx<'_, 'm> {
         if receiver.len() < 2 || receiver.len() > MAX_RECEIVER_CHAIN + 1 || self.receiver_cut_name(site) {
             return Ok(None);
         }
-        let place = Place { file: site.file, symbol: site.symbol, consumer: consumer_of(self.run, site.symbol) };
+        let place = Place::of(self.run, site);
         let point = self.chain_point(place, &receiver, 0, false, None, None)?;
         let Some(point) = point.filter(|point| point.type_name != Text::EMPTY) else { return Ok(None) };
         let of_project = match point.type_file {
@@ -60,7 +58,7 @@ impl<'m> Cx<'_, 'm> {
         if site.receiver_cut(model).is_none() || head.call || head.ctor {
             return Ok(false);
         }
-        let consumer = consumer_of(run, site.symbol);
+        let consumer = Place::of(run, site).consumer;
         if consumer == Text::EMPTY {
             return Ok(false);
         }
@@ -120,10 +118,10 @@ impl<'m> Cx<'_, 'm> {
         // The method states what entering its result gives.
         if let Some(after) = after.filter(|after| own.call && after.call && self.has_result_hops()) {
             let owner = match extended {
-                Some(point) => point.type_file.map(|file| TypeRef { name: point.type_name, file }),
+                Some(point) => point.class(),
                 None => own_class,
             };
-            let hit = owner.map(|owner| self.method_on(owner, own.name)).transpose()?.flatten();
+            let hit = owner.map(|owner| self.instance_member(owner, own.name, None)).transpose()?.flatten();
             if let Some(hit) = hit {
                 let def = self.definition_of(hit)?.copied();
                 if let Some(entered) = self.result_hop_point(hit.file, def, after, consumer)? {
@@ -136,8 +134,7 @@ impl<'m> Cx<'_, 'm> {
                 Some(extended) if own.call => self.method_result(extended, own.name, false, None, literals_for(literals, 1))?,
                 Some(extended) => {
                     let key = self.name_key(self.run.language_of(file), own.name);
-                    let class = extended.type_file.map(|file| TypeRef { name: extended.type_name, file });
-                    match class.and_then(|class| self.member_type_at(class, key)) {
+                    match extended.class().and_then(|class| self.member_type_at(class, key)) {
                         Some(member) => Some(member),
                         None => self.reader_result(extended, own.name)?,
                     }
@@ -240,7 +237,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(found);
         }
         let name = texts.get(head.name);
-        let is_class = starts_large(name.strip_prefix("::").unwrap_or(name));
+        let is_class = is_capitalized(name.strip_prefix("::").unwrap_or(name));
         // Only with a call on the path: a call of a class by its path is linked by the class.
         let names = end_of_names(self, receiver, 1);
         if is_class && names > 1 && names < receiver.len() {
@@ -272,7 +269,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// A variable that a namespace declares, by its qualified name (`League::TABLE`).
     fn qualified_variable(self, place: Place, receiver: &[Segment]) -> Res<Option<Head>> {
-        if !starts_large(self.run.texts.get(receiver[0].name)) || !self.has_qualified_bindings() {
+        if !is_capitalized(self.run.texts.get(receiver[0].name)) || !self.has_qualified_bindings() {
             return Ok(None);
         }
         let without_call = receiver.iter().take_while(|step| !step.call).count();
@@ -352,9 +349,8 @@ impl<'m> Cx<'_, 'm> {
         let (run, texts) = (self.run, &self.run.texts);
         let head = receiver[0];
         let Some(called) = receiver.get(taken).filter(|step| step.call) else { return Ok(None) };
-        let name = texts.keep(&[texts.get(head.name), ".", texts.get(called.name)].concat());
-        let calls = &self.caches.calls;
-        let Some(open) = guards::open(&calls.resolving_package_calls, PackageCall { file, symbol, name, in_chain: true }) else { return Ok(None) };
+        let name = texts.member(head.name, called.name);
+        let Some(open) = self.caches.calls.open_call(PackageCall { file, symbol, name, in_chain: true }) else { return Ok(None) };
         let ends_in_head = |source: &str| source.rsplit(['.', '/', '\\', ':']).next() == Some(texts.get(head.name));
         if !run.imports_of(file).iter().any(|import| run.specifiers(import).has(head.name) || ends_in_head(run.text(import.source))) {
             return Ok(None);
@@ -375,7 +371,7 @@ impl<'m> Cx<'_, 'm> {
         if !calls {
             return Ok(None);
         }
-        let point = self.declared_result_point(link.target_file, self.linked_def(&link)?, no_receiver(consumer), false)?;
+        let point = self.declared_result_point(link.target_file, self.linked_def(&link)?, Receiver::none(consumer), false)?;
         Ok(Some((point, taken + 1)))
     }
 

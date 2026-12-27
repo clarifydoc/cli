@@ -1,9 +1,10 @@
 //! Whether a type that is written by its path is the class of a file, and what a value of it can have.
 
 use super::memo::MayHold;
+use crate::basics::limits::MAX_BASE_DEPTH;
+use crate::basics::names::{before_generics, before_last};
 use crate::groups::add_once;
 use crate::tables::type_leaf;
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::{Cx, Res, TypeRef};
 use link_api::Text;
 use model::{says, trim, FileId, Language};
@@ -16,7 +17,7 @@ fn steps(path: &str) -> impl Iterator<Item = &str> {
 /// The classes around a member, as its definition is called: `Garage` of `Garage.park(int)`, empty for none.
 fn owner_path(member: &str) -> &str {
     let bare = member.find(['(', '#']).map_or(member, |at| &member[..at]);
-    bare.rfind('.').map_or("", |dot| &bare[..dot])
+    before_last(bare, ".")
 }
 
 impl Cx<'_, '_> {
@@ -37,7 +38,7 @@ impl Cx<'_, '_> {
     // port: src/core/symbol-linker.ts#writtenPathNames@182e69156291
     fn written_path_names(self, declared: &str, file: FileId, path: &str) -> bool {
         let (run, texts) = (self.run, &self.run.texts);
-        let bare = declared.split('<').next().unwrap_or("");
+        let bare = before_generics(declared);
         let written: Vec<&str> = steps(bare).map(trim).filter(|step| !step.is_empty()).collect();
         let mut owner: Vec<&str> = path.split('.').collect();
         if written.len() > owner.len() {

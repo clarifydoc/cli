@@ -1,8 +1,7 @@
 //! A name that is read without being called, in a language where the read may run what it names.
 
-use super::function_names::leaf;
 use crate::basics::callers::Routine;
-use crate::basics::names::before_last_point;
+use crate::basics::names::{after_last, before_last_point};
 use crate::calls::Dropped;
 use crate::{Cx, Link, Res, Site};
 use model::{says, CallInfoRead, FunctionInfo, SymbolLinkRelation};
@@ -18,7 +17,7 @@ impl<'m> Cx<'_, 'm> {
         let getter = site.read() == Some(CallInfoRead::Getter);
         if getter {
             let getters = self.getter_names();
-            if !texts.find(leaf(name)).is_some_and(|name| getters.contains(name)) {
+            if !texts.find(after_last(name, ".")).is_some_and(|name| getters.contains(name)) {
                 return Ok(None);
             }
         }
@@ -40,7 +39,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // `club.label` of a value means the class's own member, `Club.label` that of the companion object.
         let target = texts.get(link.target_symbol);
-        let head = name.rfind('.').map(|dot| leaf(&name[..dot]));
+        let head = name.rfind('.').map(|dot| after_last(&name[..dot], "."));
         let on_object = head.is_some_and(|head| head == before_last_point(target));
         let on_side = |routine: &Routine| routine.of_companion == on_object;
         let any_side = head.is_none() || !declared.iter().any(on_side);
@@ -56,7 +55,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let link = Link { target_line: run_by_it.map_or(link.target_line, |routine| routine.line), ..link };
         // The accessor of an indexed property has the index as its argument, so what it needs says nothing.
-        let of_property = leaf(name).to_lowercase() != leaf(target).to_lowercase();
+        let of_property = after_last(name, ".").to_lowercase() != after_last(target, ".").to_lowercase();
         Ok(Some(if getter || of_property || run_by_it.is_some() { link } else { Link { relation: SymbolLinkRelation::Passes, ..link } }))
     }
 

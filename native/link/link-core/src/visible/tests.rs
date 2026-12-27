@@ -2,7 +2,7 @@ use super::*;
 use crate::tables::PackageProject;
 use crate::tests::{borrowed, class, fields, function, importing, list, paths, with_run, with_tables, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
-use link_api::{Hooks, ImportedDirectory, NumberTable, Package, PackageRules};
+use link_api::{Hooks, ImportedDirectory, NumberTable, Package, PackageRules, Run};
 use model::PackageEcosystem;
 
 /// An import names the file of its path, or the file of each name it lists where the test says that the language has a rule

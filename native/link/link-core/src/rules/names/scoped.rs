@@ -1,17 +1,15 @@
 //! What a bare name is in the function that reads it: a local, a parameter, a field, a name of the module.
-
-use super::initializer::nobody;
 use super::memo::{ScopedName, ScopedNameKey};
-use super::MAX_INITIALIZER_DEPTH;
+use crate::basics::limits::MAX_INITIALIZER_DEPTH;
 use crate::basics::names::type_head_name;
-use crate::calls::{Taken, Written};
+use crate::calls::{Receiver, Written};
 use crate::classes::declaration::is_constructor;
 use crate::shape::SETUP;
 use crate::tables::TwinSide;
 use crate::visible::project_of;
 use crate::{Cx, Initializer, Place, Point, Res, Told, TypeRef};
 use js_regex::js_regex;
-use link_api::Text;
+use link_api::{ElementUse, Text};
 use link_shared::receiver_type_candidates;
 use model::{said, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, Num, ParamInfo};
 use std::rc::Rc;
@@ -170,9 +168,9 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let file = reader.place.file;
-        let element = self.declared_element_in(self.run.language_of(file), collection, file, received.then_some(Taken::Received))?;
+        let element = self.declared_element_in(self.run.language_of(file), collection, file, received.then_some(ElementUse::Received))?;
         match element {
-            Some(Written { text, file }) => self.returned_point(Some(text), file, nobody(reader.place.consumer), false, None),
+            Some(Written { text, file }) => self.returned_point(Some(text), file, Receiver::none(reader.place.consumer), false, None),
             None => Ok(None),
         }
     }

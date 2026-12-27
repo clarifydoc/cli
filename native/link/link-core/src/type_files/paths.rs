@@ -1,6 +1,7 @@
 //! The type that a path means where paths bind types by the scopes around them (`crate::spare::Store`).
 
 use super::namesakes::{holds, module_name_of};
+use crate::basics::names::{after_last, before_generics};
 use crate::classes::declaration::is_type_part;
 use crate::context::Told;
 use crate::groups::add_once;
@@ -102,7 +103,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // `league::Club` of `league.rs`, or of `league/club.rs`: a module hands on what the files below it declare. A path that
         // leads nowhere the linker can follow says nothing, and the rules of the bare name choose.
-        let modules: Vec<&str> = paths.iter().map(|path| path.rsplit(separator).next().unwrap_or("")).collect();
+        let modules: Vec<&str> = paths.iter().map(|path| after_last(path, separator)).collect();
         let named = open.into_iter().filter(|other| {
             let within = self.run.path(*other).rsplit('/').skip(1).any(|directory| modules.contains(&directory));
             within || modules.contains(&self.module_name(*other, file).unwrap_or(""))
@@ -269,7 +270,7 @@ impl<'m> Cx<'_, 'm> {
                 continue;
             }
             let target = run.text(alias.r#type);
-            let target = model::trim(target.split('<').next().unwrap_or(target));
+            let target = model::trim(before_generics(target));
             let path: Vec<&str> = target.split(separator).collect();
             let [module @ .., leaf] = &path[..] else { continue };
             if module.is_empty() {
@@ -311,7 +312,7 @@ impl<'m> Cx<'_, 'm> {
             // `type Lane = crate::gear::Lane;` keeps the name of the type and says where it is.
             for alias in own {
                 let head = written_head(run.text(alias.r#type));
-                if head.rsplit(separator).next() == Some(run.texts.get(name)) {
+                if after_last(head, separator) == run.texts.get(name) {
                     match self.path_type_ref(head, name, source, Some(alias.line))? {
                         Told::Is(file) if file != class.file => {}
                         Told::Nothing => {}
@@ -332,7 +333,7 @@ impl<'m> Cx<'_, 'm> {
         if library {
             return Ok(self.class_info(class).is_some_and(|class| class.extension.is_some()));
         }
-        let modules: Vec<&str> = binding.iter().map(|import| run.text(import.source).rsplit(separator).next().unwrap_or("")).collect();
+        let modules: Vec<&str> = binding.iter().map(|import| after_last(run.text(import.source), separator)).collect();
         let named = |file: FileId| modules.contains(&self.module_name(file, source).unwrap_or(""));
         if named(class.file) || self.path_in_scope(source, run.texts.get(name), class)? {
             return Ok(true);
@@ -357,7 +358,7 @@ pub(super) fn written_name_of<'w>(written: &'w str, name: &str, separator: &str)
         while let Some(rest) = written[end..].strip_prefix(separator).filter(|rest| rest.starts_with(is_word)) {
             end = word_end(written.len() - rest.len());
         }
-        if written[start..end].rsplit(separator).next() == Some(name) {
+        if after_last(&written[start..end], separator) == name {
             return Some(&written[start..end]);
         }
         from = end;
@@ -369,5 +370,5 @@ pub(super) fn written_name_of<'w>(written: &'w str, name: &str, separator: &str)
 // port: src/core/symbol-linker.ts#writtenHead@c4b42c70429f
 pub(super) fn written_head(written: &str) -> &str {
     let bare = written.trim_start_matches(|c| c == '&' || c == '*' || model::is_space(c));
-    model::trim(bare.split('<').next().unwrap_or(bare))
+    model::trim(before_generics(bare))
 }

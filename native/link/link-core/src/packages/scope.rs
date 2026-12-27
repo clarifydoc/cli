@@ -14,6 +14,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 /// What the scope of the names was asked.
+#[derive(Default)]
 pub(super) struct Asked {
     reach: PerFile<Option<Box<[FileId]>>>,
     /// The files that the imports of a file name. `None` where one of them is not known.
@@ -30,23 +31,6 @@ pub(super) struct Asked {
     declared_paths: OnceCell<NameSet>,
 }
 
-impl Asked {
-    pub(super) fn new(files: usize) -> Self {
-        Asked {
-            reach: PerFile::new(files),
-            targets: PerFile::new(files),
-            sharers: OnceCell::new(),
-            library: Cached::default(),
-            own_keys: Cached::default(),
-            roots: OnceCell::new(),
-            namespaces: PerFile::new(files),
-            written_by_path: PerFile::new(files),
-            own_words: OnceCell::new(),
-            declared_paths: OnceCell::new(),
-        }
-    }
-}
-
 /// A file that reaches more has no answer.
 const MAX_REACHED: usize = 4000;
 
@@ -56,7 +40,7 @@ impl<'r> Cx<'r, '_> {
     /// writes it), the language has no rule for the file of an import, or there are too many.
     // port: src/core/symbol-linker.ts#importReachLookup@24131414c91f
     pub(crate) fn import_reach(self, file: FileId) -> Res<Option<&'r [FileId]>> {
-        Ok(self.caches.packages.scope.reach.of_or_try(file, || reached_from(self, file))?.as_deref())
+        Ok(self.caches.packages.scope.reach.of_or_try(self.run, file, || reached_from(self, file))?.as_deref())
     }
 
     /// Whether what an import of the file from `source` binds to the name comes from outside of the project: from the standard
@@ -78,7 +62,7 @@ fn reached_from(cx: Cx, file: FileId) -> Res<Option<Box<[FileId]>>> {
         if reached.len() > MAX_REACHED {
             return Ok(None);
         }
-        let Some(targets) = cx.caches.packages.scope.targets.of_or_try(at, || targets_of(cx, at))? else { return Ok(None) };
+        let Some(targets) = cx.caches.packages.scope.targets.of_or_try(cx.run, at, || targets_of(cx, at))? else { return Ok(None) };
         left.extend(targets.iter().chain(sharers_of(cx)?.get(&at).into_iter().flatten()));
     }
     reached.sort_unstable_by_key(|file| file.index());
@@ -197,7 +181,7 @@ impl<'r> Cx<'r, '_> {
     /// The namespaces whose types the file names bare: its own and those around it, and what it or its sub-project imports.
     // port: src/core/symbol-linker.ts#namespacesInScope@482a03ae0fe3
     pub(super) fn namespaces_in_scope(self, file: FileId) -> &'r NameSet {
-        self.caches.packages.scope.namespaces.of(file, || {
+        self.caches.packages.scope.namespaces.of(self.run, file, || {
             let (run, analysis) = (self.run, self.run.analysis(file));
             let mut visible: Vec<Text> = Vec::new();
             for own in own_packages(self, file) {
@@ -222,7 +206,7 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#namesWrittenByPath@1c0fd9678bef
     pub(super) fn names_written_by_path(self, file: FileId) -> &'r NameSet {
         let (run, model) = (self.run, self.run.model());
-        self.caches.packages.scope.written_by_path.of(file, || {
+        self.caches.packages.scope.written_by_path.of(self.run, file, || {
             let analysis = run.analysis(file);
             let mut names = Vec::new();
             let mut add = |path: &str| names.extend(path.split('.').skip(1).map(|name| run.texts.keep(name)));

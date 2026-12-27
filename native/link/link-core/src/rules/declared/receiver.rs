@@ -1,12 +1,11 @@
 //! The method that a call by a name with a dot runs, by the type that its receiver is declared with (strategy 2).
-
-use super::library_types::MAX_RECEIVER_CHAIN;
-use crate::basics::names::receiver_segment;
+use crate::basics::limits::MAX_RECEIVER_CHAIN;
+use crate::basics::names::{receiver_segment, without_spaces};
 use crate::calls::guards::{set, set_then_empty};
-use crate::calls::{Chain, ChainSite, Made};
-use crate::{Cx, Fit, Link, Literals, Place, Point, Res, Site};
+use crate::calls::{Chain, ChainSite, Made, Place};
+use crate::{Cx, Fit, Link, Literals, Point, Res, Site};
 use link_api::Text;
-use model::{is_space, Confidence, Language};
+use model::{Confidence, Language};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The method of the declared type of the receiver, which is everything before the last name of the call. Its first step is
@@ -19,7 +18,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#resolveThroughDeclaredType@c0d5d9096436
     pub(crate) fn resolve_through_declared_type(self, site: Site<'m>, parts: &[Text], leaf: Text) -> Res<Option<Link>> {
         let run = self.run;
-        let place = self.place_of(site);
+        let place = Place::of(self.run, site);
         let leaf = self.member_called(run.language_of(site.file), leaf);
         let stated = site.receiver_type.and_then(Text::said);
         let has_qualifier = site.call.receiver_qualifier(run.model()).map(Text::from).and_then(Text::said).is_some();
@@ -35,7 +34,12 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(super) fn member_called(self, language: Language, leaf: Text) -> Text {
         let written = self.run.texts.get(leaf);
         let ends_named = self.run.states(language, |stated| stated.marks_end_names);
-        self.run.texts.keep(&if ends_named { written.chars().filter(|c| !is_space(*c)).collect() } else { receiver_segment(written) })
+        let bare = if ends_named { without_spaces(written) } else { receiver_segment(written) };
+        if bare == written {
+            leaf
+        } else {
+            self.run.texts.keep(&bare)
+        }
     }
 
     /// The method where the steps of the receiver alone say its type.

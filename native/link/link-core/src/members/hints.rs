@@ -1,5 +1,6 @@
 //! What the declaration of a member says of its type before any class is looked up.
 
+use crate::basics::names::{after_last, before_last};
 use crate::classes::declaration::is_constructor;
 use crate::Cx;
 use js_regex::js_regex;
@@ -17,7 +18,7 @@ pub(super) fn own_member_type(written: &str, is_head: impl Fn(&str) -> bool) -> 
 /// The path of the class around the one at `path` (`Club::Kit`: `Club`), empty for one at the top.
 // port: src/core/symbol-linker.ts#ownerOf@4e846fb202f7
 pub(crate) fn owner_of(path: &str) -> &str {
-    path.rsplit_once("::").map_or("", |(owner, _)| owner)
+    before_last(path, "::")
 }
 
 /// The type behind its package (`squad.Lineup`) that the last alias on the way to `followed` is written as; `None` where it is
@@ -83,7 +84,7 @@ impl<'m> Cx<'_, 'm> {
             !import.is_namespace && specifiers.len() == 1 && specifiers.first() == Some(name) && js_regex!(r"^[\w.]+\.[A-Z]\w*$").test(run.text(import.source))
         };
         let import = run.imports_of(file).iter().find(is_alias);
-        import.map_or(name, |import| run.texts.keep(run.text(import.source).rsplit('.').next().unwrap_or_default()))
+        import.map_or(name, |import| run.texts.keep(after_last(run.text(import.source), ".")))
     }
 }
 

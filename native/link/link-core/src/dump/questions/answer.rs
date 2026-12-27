@@ -3,6 +3,7 @@
 //! place (`{"$at":"4.functions.6"}`), an analysis by its path (`{"$file":"club.go"}`).
 
 use super::Params;
+use crate::classes::Hit;
 use crate::dump::lines::{at, json, list, map, texts, Places, Record};
 use crate::dump::{members, symbols};
 use crate::{Cx, Link, Point, Res, Segment, SymbolDef, Told, TypeRef};
@@ -117,8 +118,8 @@ impl<'r, 'm> Answer<'r, 'm> {
     }
 
     /// `{ file, symbol, line }`
-    pub fn place(&mut self, found: Option<(FileId, Text, u32)>) -> Res<()> {
-        self.record(found, |record, (file, symbol, line)| record.file("file", file).text("symbol", symbol).number("line", line))
+    pub(crate) fn place(&mut self, found: Option<Hit>) -> Res<()> {
+        self.record(found, |record, hit| record.file("file", hit.file).text("symbol", hit.symbol).number("line", hit.line))
     }
 
     /// `SymbolDef`
@@ -276,7 +277,7 @@ mod tests {
     #[test]
     fn a_record_is_in_the_order_of_the_alphabet() {
         let place = r#"{"file":"club.go","line":3,"symbol":"sign"}"#;
-        assert_eq!(said(|cx, answer| answer.place(Some((cx.run.files()[0].file_path, cx.run.texts.keep("sign"), 3)))), place);
+        assert_eq!(said(|cx, answer| answer.place(Some((cx.run.files()[0].file_path, cx.run.texts.keep("sign"), 3).into()))), place);
         let of = |cx: Cx| TypeRef { name: cx.run.texts.keep("Kit"), file: cx.run.files()[0].file_path };
         assert_eq!(said(|cx, answer| answer.type_ref(Some(of(cx)))), r#"{"typeFile":"club.go","typeName":"Kit"}"#);
         assert_eq!(said(|_, answer| answer.record(Some(2), |record, depth| record.number("depth", depth))), r#"{"depth":2}"#);

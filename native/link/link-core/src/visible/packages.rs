@@ -5,7 +5,7 @@ use crate::languages::{imports_name_packages, package_scoped};
 use crate::tables::FileSet;
 use crate::{Cx, Res};
 use link_api::{NumberMap, Run, Text};
-use link_shared::{dir_of, extension_family};
+use link_shared::{dir_of, family_name};
 use model::{said, FileId, Language};
 use std::borrow::Cow;
 use std::iter::once;
@@ -25,7 +25,7 @@ impl<'r> Cx<'r, '_> {
     /// so: a folder `test` is a package like any.
     // port: src/core/symbol-linker.ts#packageTest@b91523e13acd
     pub(crate) fn package_test(self, file: FileId) -> bool {
-        *self.caches.visible.package_test.of(file, || {
+        *self.caches.visible.package_test.of(self.run, file, || {
             let run = self.run;
             let language = run.language_of(file);
             let own = run.facts_for(language).and_then(|stated| stated.test_file_patterns).filter(|own| !own.is_empty());
@@ -36,10 +36,6 @@ impl<'r> Cx<'r, '_> {
         })
     }
 
-    fn family_name(self, file: FileId) -> Option<Text> {
-        extension_family(self.run.path(file), self.run).map(|family| self.run.texts.keep(family))
-    }
-
     /// The files of the family that declare the package.
     // port: src/core/symbol-linker.ts#filesOfPackage@0478e3d782a0
     fn files_of_package(self, family: Option<Text>, package: &str) -> &'r [FileId] {
@@ -47,7 +43,7 @@ impl<'r> Cx<'r, '_> {
             let mut found = PackageFiles::default();
             for file in self.run.files().iter().filter(|file| imports_name_packages(self.run, file.language)) {
                 if let Some(package) = said(file.package_name(self.run.model())) {
-                    found.entry((self.family_name(file.file_path), package.into())).or_default().push(file.file_path);
+                    found.entry((family_name(self.run, file.file_path), package.into())).or_default().push(file.file_path);
                 }
             }
             found
@@ -76,13 +72,13 @@ impl<'r> Cx<'r, '_> {
     /// the file itself.
     // port: src/core/symbol-linker.ts#packageFilesOf@cd5007b19c2c
     pub(crate) fn package_files_of(self, dir: Text, from: FileId) -> Vec<FileId> {
-        let family = self.family_name(from);
+        let family = family_name(self.run, from);
         let files = self.caches.visible.package_dir_files.get_or((family, dir), || Rc::new(self.production_files(dir, family)));
         files.iter().copied().filter(|file| *file != from).collect()
     }
 
     fn production_files(self, dir: Text, family: Option<Text>) -> Vec<FileId> {
-        let production = |file: &FileId| self.family_name(*file) == family && !self.package_test(*file);
+        let production = |file: &FileId| family_name(self.run, *file) == family && !self.package_test(*file);
         self.files_in(dir).iter().copied().filter(production).collect()
     }
 
@@ -103,10 +99,10 @@ impl<'r> Cx<'r, '_> {
         let dir = run.texts.keep(dir_of(run.path(file)));
         let is_test = self.package_test(file);
         self.caches.visible.package_imports.get_or_try((dir, is_test.then_some(file)), || {
-            let family = self.family_name(file);
+            let family = family_name(self.run, file);
             let mut found = FileSet::default();
             for &member in self.files_in(dir) {
-                if member != file && (self.family_name(member) != family || self.package_test(member)) {
+                if member != file && (family_name(self.run, member) != family || self.package_test(member)) {
                     continue;
                 }
                 for import in run.imports_of(member) {
@@ -135,12 +131,12 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#packageScopeOf@3af9e219398b
     pub(crate) fn package_scope_of(self, file: FileId) -> Res<&'r FileSet> {
         let run = self.run;
-        self.caches.visible.package_scope.of_or_try(file, || {
+        self.caches.visible.package_scope.of_or_try(self.run, file, || {
             let mut seen = FileSet::default();
             if !imports_name_packages(run, run.language_of(file)) {
                 return Ok(seen);
             }
-            let family = self.family_name(file);
+            let family = family_name(self.run, file);
             let is_test = self.package_test(file);
             let own: Vec<&str> = run.analysis(file).package_name(run.model()).map_or_else(Vec::new, |name| run.text(name).split('.').collect());
             let around = || (1..=own.len()).rev().map(|length| &own[..length]);
@@ -184,7 +180,7 @@ impl<'r> Cx<'r, '_> {
     /// these. Made once for a file.
     // port: src/core/symbol-linker.ts#importedProjectsOf@0f9db7717fd4
     pub(crate) fn imported_projects_of(self, file: FileId) -> Res<&'r [Text]> {
-        let projects = self.caches.visible.imported_projects.of_or_try(file, || {
+        let projects = self.caches.visible.imported_projects.of_or_try(self.run, file, || {
             let mut found = Vec::new();
             if self.tables.package_projects.is_empty() {
                 return Res::Ok(found.into());

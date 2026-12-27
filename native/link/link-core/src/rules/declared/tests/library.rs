@@ -1,6 +1,7 @@
 //! What the project adds to the types of libraries, and which receivers have such a type.
 
 use super::*;
+use crate::calls::Place;
 use crate::tests::{import, imports, stop};
 use link_api::{ElementUse, ImportedDirectory};
 
@@ -91,7 +92,7 @@ fn library_type(method: &str, in_class: &str, stated: Option<&str>) -> Option<St
     League::of([caller(["club.kickOff", "", method, in_class, ""])]).ask(|cx| {
         let site = cx.site(CALLER, "Match.start", 5);
         let receiver = cx.call_receiver(site, cx.run.language_of(site.file)).unwrap().unwrap();
-        let library = cx.library_receiver_type_of(cx.place_of(site), &receiver, stated.map(|stated| cx.name(stated)));
+        let library = cx.library_receiver_type_of(Place::of(cx.run, site), &receiver, stated.map(|stated| cx.name(stated)));
         library.unwrap().map(|library| cx.run.texts.get(library).to_owned())
     })
 }

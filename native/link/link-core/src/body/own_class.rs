@@ -1,12 +1,13 @@
 //! The class of the caller and what it extends: a name without a receiver, `self.` and `super.` (strategy 1).
 
 use super::{Asked, Found, Step};
+use crate::basics::limits::SELF_HEADS;
 use crate::classes::declaration::is_type_part;
-use crate::members::SELF_HEADS;
+use crate::classes::Hit;
 use crate::shape::behind;
 use crate::tables::{class_key, written_type_leaf};
 use crate::visible::project_of;
-use crate::{Cx, Fit, Link, MemberSide, Res, Site, SymbolDef, Told, TypeRef};
+use crate::{Cx, Fit, Link, Res, Site, SymbolDef, Told, TypeRef};
 use link_api::Text;
 use model::{ClassInfo, Confidence, FileId, SymbolLinkStrategy};
 use std::ops::ControlFlow;
@@ -87,15 +88,8 @@ impl<'m> Cx<'_, 'm> {
         // the steps behind.
         if asked.bare_name && found.owner_class.is_some_and(|class| class != Text::EMPTY) {
             if let Some(hit) = self.in_scope_member(file, name, true)? {
-                let def = hit.found.def;
-                if self.member_class_of(hit.found.file, &def).is_some() {
-                    let confidence = if hit.named { Confidence::Extracted } else { Confidence::Inferred };
-                    return Ok(ControlFlow::Break(Some(self.make_link(
-                        site,
-                        (hit.found.file, def.name, def.line),
-                        confidence,
-                        SymbolLinkStrategy::ImportFile,
-                    )?)));
+                if self.member_class_of(hit.found.file, &hit.found.def).is_some() {
+                    return Ok(ControlFlow::Break(Some(self.in_scope_link(site, hit)?)));
                 }
             }
         }
@@ -103,7 +97,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// The link to a member that the call inherits, which the call does not say by name.
-    fn inherited(self, site: Site<'m>, target: (FileId, Text, u32)) -> Res<Link> {
+    fn inherited(self, site: Site<'m>, target: impl Into<Hit>) -> Res<Link> {
         self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Inheritance)
     }
 
@@ -121,7 +115,7 @@ impl<'m> Cx<'_, 'm> {
             let Some(start) = start else { return Ok(ControlFlow::Break(None)) };
             if !start.implements {
                 match self.super_chain_target(start.class, leaf, site.call)? {
-                    Told::Is(hit) => return Ok(ControlFlow::Break(Some(self.inherited(site, (hit.file, hit.symbol, hit.line))?))),
+                    Told::Is(hit) => return Ok(ControlFlow::Break(Some(self.inherited(site, hit)?))),
                     Told::Nothing => return Ok(ControlFlow::Break(None)),
                     Told::Unsaid => {}
                 }
@@ -153,13 +147,13 @@ impl<'m> Cx<'_, 'm> {
             if let Some(def) = self.member_of_base(own, class, base, wanted, &chain, apart)? {
                 // Where the base reads a property through an accessor that the class overrides, it is that override.
                 let target = match self.accessor_override(def.name, leaf, TypeRef { name, file }, None)? {
-                    Some(own) => (own.file, own.symbol, own.line),
-                    None => (base.file, def.name, def.line),
+                    Some(own) => own,
+                    None => Hit::of(base.file, &def),
                 };
                 let link = self.inherited(site, target)?;
                 // `super.park()` is on the base and not on an instance of the class.
                 let on_own = !wanted.on_super && self.is_under(site.symbol, name);
-                let link = if on_own { Link { via_type: Some(name), via_type_file: Some(file), ..link } } else { link };
+                let link = if on_own { link.through(TypeRef { name, file }) } else { link };
                 return Ok(ControlFlow::Break(Some(link)));
             }
             apart = apart || is_part(base);
@@ -195,7 +189,7 @@ impl<'m> Cx<'_, 'm> {
             // The look-up starts at the class, and what that declares is no answer to a call on `super`.
             let is_own = wanted.on_super && owner == Some(run.class_name(class));
             let is_reached = || -> Res<bool> {
-                let reached = self.find_method_in_class(own.name, own.file, leaf, None, MemberSide::Instance, false)?;
+                let reached = self.instance_member(own, leaf, None)?;
                 Ok(reached.is_some_and(|hit| hit.file == base.file && hit.symbol == bare.name))
             };
             if !is_foreign || (!is_own && is_reached()?) {
@@ -221,12 +215,12 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let Some(hit) = self.mixin_member(site.file, site.symbol, leaf, self.caller_side(site)?)? else { return Ok(None) };
-        let link = self.inherited(site, (hit.file, hit.symbol, hit.line))?;
+        let link = self.inherited(site, hit)?;
         let texts = &self.run.texts;
         let own = texts.get(site.symbol).split_once('.').map_or("", |(own, _)| own);
         // It is called on an instance of the caller's class.
         let on_own = behind(texts.get(hit.symbol), own).is_none();
-        Ok(Some(if on_own { Link { via_type: Some(texts.keep(own)), via_type_file: Some(site.file), ..link } } else { link }))
+        Ok(Some(if on_own { link.through(TypeRef { name: texts.keep(own), file: site.file }) } else { link }))
     }
 
     /// The member that a method of a module calls on the object it runs on, where what mixes the module in has it from elsewhere.
@@ -242,6 +236,6 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let hit = self.includers_member(site.file, site.symbol, site.line, leaf)?;
-        hit.map(|hit| self.inherited(site, (hit.file, hit.symbol, hit.line))).transpose()
+        hit.map(|hit| self.inherited(site, hit)).transpose()
     }
 }

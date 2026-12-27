@@ -1,6 +1,7 @@
 //! Whether anything of the project is declared under the last part of a name.
 
 use super::{NameShape, HAS_ANGLE, NOTHING_DECLARED};
+use crate::basics::limits::CTOR_NAMES;
 use crate::{Cx, Site, SymbolIndex};
 use link_api::{Run, Text};
 use lookup::LookupSet;
@@ -15,9 +16,6 @@ pub struct DeclaredLeaves {
     pub(crate) bits: Vec<u64>,
     pub(crate) lowered: LookupSet<Box<str>>,
 }
-
-/// `CTOR_NAMES`.
-const CTOR_NAMES: [&str; 5] = ["constructor", "__init__", "__construct", "New", "new"];
 
 fn lower_case(text: &str) -> Cow<'_, str> {
     if text.is_ascii() && !text.bytes().any(|byte| byte.is_ascii_uppercase()) {

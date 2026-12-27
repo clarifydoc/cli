@@ -7,10 +7,13 @@ use crate::{Cx, Res};
 use link_api::Text;
 use link_shared::written::is_word;
 use link_shared::{is_external_import_source, only};
-use model::{said, ExportInfoKind, FileId, ImportInfo, Language};
+use model::{said, ExportInfoKind, FileId, Id, ImportInfo, Language};
 
 /// A class under the name that its own file declares, and that file where it is found.
 pub(crate) type Imported = (Text, Option<FileId>);
+
+/// The import that renames a class, and the name that the module has for it.
+pub(super) type Rename = (Id<ImportInfo>, Text);
 
 impl<'m> Cx<'_, 'm> {
     /// The class of the name as an import that renames it makes it: the class that the module declares under its own name, in
@@ -51,20 +54,25 @@ impl<'m> Cx<'_, 'm> {
     /// garage::Mechanic as Fixer`), and that name. A default binding names the module's default, whatever the module calls it.
     // port: src/core/symbol-linker.ts#importRename@8463e8b32ec9
     pub(crate) fn import_rename(self, local: Text, file: FileId) -> Res<Option<(&'m ImportInfo, Text)>> {
-        for import in self.run.imports_of(file) {
-            if self.guards_name(import, local) && self.import_path(import.source.into(), file)?.is_some() {
-                return Ok(None);
+        let model = self.run.model();
+        let rename = self.caches.type_files.import_renames.get_or_try((file, local), || -> Res<_> {
+            for id in self.run.analysis(file).imports.ids() {
+                let import = id.of(model);
+                if self.guards_name(import, local) && self.import_path(import.source.into(), file)?.is_some() {
+                    return Ok(None);
+                }
+                let exported = if self.default_binding(import, local) {
+                    self.import_path(import.source.into(), file)?.and_then(|target| self.default_export_name(target))
+                } else {
+                    self.own_value(import.aliases(model), local).and_then(Text::said)
+                };
+                if let Some(exported) = exported.filter(|exported| *exported != local) {
+                    return Ok(Some((id, exported)));
+                }
             }
-            let exported = if self.default_binding(import, local) {
-                self.import_path(import.source.into(), file)?.and_then(|target| self.default_export_name(target))
-            } else {
-                self.own_value(import.aliases(self.run.model()), local).and_then(Text::said)
-            };
-            if let Some(exported) = exported.filter(|exported| *exported != local) {
-                return Ok(Some((import, exported)));
-            }
-        }
-        Ok(None)
+            Ok(None)
+        })?;
+        Ok(rename.map(|(import, exported)| (import.of(model), exported)))
     }
 
     /// The one file of the package that the import names which declares the class at its top level.

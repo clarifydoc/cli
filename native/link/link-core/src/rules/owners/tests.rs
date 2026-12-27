@@ -1,8 +1,8 @@
 use crate::classes::ancestors::Seen;
 use crate::classes::{Hit, MemberSide};
-use crate::tests::{borrowed, class, classes, fields, function, import, imports, list, with_run, Given};
+use crate::tests::{at, borrowed, class, classes, fields, function, import, imports, list, method, with_run, Given};
 use crate::{Cx, Res, Told, TypeRef};
-use link_api::{Hooks, ImportedDirectory, NumberMap};
+use link_api::{Hooks, ImportedDirectory};
 
 mod above;
 mod given;
@@ -25,15 +25,6 @@ fn field(name: &str, of: &str, more: &str) -> String {
 
 fn embeds(types: &[&str]) -> String {
     list("properties", &types.iter().map(|of| field(of.trim_start_matches('*'), of, r#","markers":["embedded"]"#)).collect::<Vec<_>>())
-}
-
-fn method(name: &str, line: u32) -> String {
-    function(name, [line, line], "")
-}
-
-/// The class of the file with its method.
-fn at(cx: Cx, path: &str, name: &str) -> TypeRef {
-    TypeRef { name: cx.name(name), file: cx.file_of(path) }
 }
 
 /// `file symbol line` of a hit.
@@ -141,14 +132,12 @@ fn an_embedded_type_is_what_its_alias_stands_for() {
 fn the_nearest_answer_is_what_the_asker_says() {
     let rows = [class("Club", [1, 2], &[], &embeds(&["Squad", "Staff"])), class("Squad", [3, 5], &[], ""), class("Staff", [6, 9], &[], "")];
     with_run(go(&[("cup/a.go", &classes(&rows))]), |cx| {
-        let of = |seen: &mut NumberMap<TypeRef, ()>, id: fn(&&str) -> bool| {
-            let name = |at: TypeRef| Ok(Told::Is(cx.run.texts.get(at.name)));
-            cx.nearest_embedded(at(cx, "cup/a.go", "Club"), cx.name("Rest"), seen, &name, &id).unwrap()
-        };
-        let mut seen = NumberMap::default();
-        assert_eq!(of(&mut seen, |_| true), Told::Is("Staff"), "of two that are the same the last one");
-        assert_eq!(of(&mut seen, |_| true), Told::Unsaid, "nobody is asked twice");
-        assert_eq!(of(&mut NumberMap::default(), |name| *name == "Squad"), Told::Nothing);
+        let (club, rest) = (at(cx, "cup/a.go", "Club"), cx.name("Rest"));
+        let name = |at: TypeRef| Ok(Told::Is(cx.run.texts.get(at.name)));
+        let of = |id: fn(&&str) -> bool| cx.nearest_embedded(club, rest, &name, &id).unwrap();
+        assert_eq!(of(|_| true), Told::Is("Staff"), "of two that are the same the last one");
+        assert_eq!(of(|name| *name == "Squad"), Told::Nothing);
+        assert_eq!(cx.nearest_promoted(club, rest, &|_| false, &name, &|_| true).unwrap(), Told::Unsaid, "nobody is asked twice");
     });
 }
 

@@ -3,7 +3,7 @@
 use crate::calls::{InScopeBinding, ResolvedType};
 use crate::name_set::NameSet;
 use crate::{Place, Point};
-use link_api::{Cached, PerFile, Run, Text};
+use link_api::{Cached, PerFile, Text};
 use model::FileId;
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -44,6 +44,7 @@ pub(super) struct TypeRefKey {
     pub depth: u32,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// `inScopeModuleBindings`, by the file and the name as the language folds it.
     pub(super) in_scope_bindings: Cached<(FileId, Text), Rc<[InScopeBinding]>>,
@@ -55,16 +56,4 @@ pub(crate) struct Cache {
     pub(super) type_refs: Cached<TypeRefKey, Option<ResolvedType>>,
     /// `namespaceScope`: what the imports that a file sees take the names of.
     pub(super) usings: PerFile<Rc<[Text]>>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        Cache {
-            in_scope_bindings: Cached::default(),
-            exported_bindings: OnceCell::new(),
-            scoped_names: Cached::default(),
-            type_refs: Cached::default(),
-            usings: PerFile::new(run.files().len()),
-        }
-    }
 }

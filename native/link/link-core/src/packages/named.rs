@@ -1,5 +1,6 @@
 //! By which path a class goes, and which files can name it.
 
+use crate::basics::names::after_last;
 use crate::context::{ClassIndex, ProjectWide};
 use crate::groups::add_once;
 use crate::languages::{nested_needs_owner, of_type_space};
@@ -121,7 +122,7 @@ impl<'m> Cx<'_, 'm> {
         if self.renames_to(import, name) {
             return None;
         }
-        if source.rsplit('.').next() == Some(own) {
+        if after_last(source, ".") == own {
             return Some(import.source.into());
         }
         self.run.specifiers(import).has(name).then(|| self.run.texts.keep(&[source, ".", own].concat()))

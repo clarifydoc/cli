@@ -8,21 +8,42 @@ mod twins;
 
 use crate::calls::TwinKey;
 use crate::catalogs::class_catalog::own_constructor;
+use crate::imports::Defined;
 use crate::shape::names_twin;
 use crate::tables::{class_key, counts_name_classes, twins_known_by_owner, TypeRef};
 use crate::{Cx, Res, Site, SymbolDef};
-use link_api::{NumberMap, PerFile, Run, Text};
+use link_api::{NumberMap, PerFile, Text};
 use model::{FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Id, Language};
 pub(crate) use nesting::ClassNesting;
 use std::cell::{OnceCell, RefCell};
 pub(crate) use twins::plain_symbol;
 
-/// A method that a class or an ancestor of it declares.
+/// A definition by its place: a method that a class or an ancestor of it declares, and the target of a link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Hit {
     pub file: FileId,
     pub symbol: Text,
     pub line: u32,
+}
+
+impl Hit {
+    /// The definition of the file, on its own line.
+    pub(crate) fn of(file: FileId, def: &SymbolDef) -> Self {
+        Hit { file, symbol: def.name, line: def.line }
+    }
+}
+
+impl From<Defined> for Hit {
+    fn from(defined: Defined) -> Self {
+        Hit::of(defined.file, &defined.def)
+    }
+}
+
+/// For a target that is put together where it is linked to.
+impl From<(FileId, Text, u32)> for Hit {
+    fn from((file, symbol, line): (FileId, Text, u32)) -> Self {
+        Hit { file, symbol, line }
+    }
 }
 
 /// Which members of a class a call can reach.
@@ -33,6 +54,7 @@ pub(crate) enum MemberSide {
     Class,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// `memos.nestedClassNames`, in the order of their numbers.
     pub(crate) nested_class_names: OnceCell<crate::name_set::NameSet>,
@@ -42,12 +64,6 @@ pub(crate) struct Cache {
     folded_symbols: OnceCell<NumberMap<(FileId, Text), u32>>,
     /// Where a name is put together to be looked up, so that no lookup makes a text of its own.
     joined: RefCell<String>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        Cache { nested_class_names: OnceCell::new(), nestings: PerFile::new(run.files().len()), folded_symbols: OnceCell::new(), joined: RefCell::default() }
-    }
 }
 
 impl<'r, 'm> Cx<'r, 'm> {

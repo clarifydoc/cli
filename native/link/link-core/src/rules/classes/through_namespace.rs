@@ -3,11 +3,11 @@
 
 use crate::basics::links::receiver_namespace;
 use crate::basics::names::outward_names;
+use crate::basics::overloads::accepts_count;
 use crate::calls::NamespaceCall;
 use crate::catalogs::class_catalog::own_constructor;
-use crate::classes::{Hit, MemberSide};
+use crate::classes::Hit;
 use crate::members::owner_path::in_library_namespace;
-use crate::rules::around::accepts_count;
 use crate::type_files::namespaced::NamespaceScope;
 use crate::{Cx, Res, Site, Told, TypeRef};
 use link_api::{NumberMap, Text};
@@ -28,8 +28,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let receiver = site.receiver_type.map(|receiver| texts.get(receiver));
         let Some(path) = receiver_namespace(texts.get(site.name), receiver, name) else { return Ok(None) };
         let around = self.caller_namespace(file, symbol)?;
-        let (count, approximate) = (site.call.arg_count.map(Num::get), site.call.arg_count_approximate.is_some());
-        let aliased = match self.aliased_qualifier(file, NamespaceCall { line: site.line, arg_count: count, approximate }, texts.keep(path), around)? {
+        let aliased = match self.aliased_qualifier(file, NamespaceCall::of(site), texts.keep(path), around)? {
             Told::Nothing => return Ok(None),
             Told::Is((aliased, _)) => Some(texts.get(aliased)),
             Told::Unsaid => None,
@@ -45,10 +44,10 @@ impl<'r, 'm> Cx<'r, 'm> {
             _ => self.reexported_class(file, &outward_names(around.map(|around| texts.get(around)), &written))?,
         };
         let Some((class, info)) = class.and_then(|class| Some((class, self.class_info(class)?))) else { return Ok(None) };
-        let defined = self.find_method_in_class(class.name, class.file, leaf, Some(file), MemberSide::Instance, false)?;
+        let defined = self.instance_member(class, leaf, Some(file))?;
         let own = || {
             let own = own_constructor(run, info, run.language_of(class.file), true)?;
-            Some(Hit { file: class.file, symbol: self.dotted(class.name, own.name.into()), line: own.line })
+            Some(Hit { file: class.file, symbol: self.run.texts.member(class.name, own.name), line: own.line })
         };
         match defined.or_else(own) {
             Some(found) => self.fitting_constructor(class, leaf, found, site.call),
@@ -110,7 +109,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             if file != class.file && file != found.file && !self.include_closure(file)?.contains(class.file) {
                 continue;
             }
-            let member = self.dotted(class.name, leaf);
+            let member = self.run.texts.member(class.name, leaf);
             let symbol = self.symbol_in(file, member)?.map_or(member, |def| def.name);
             let is_part = |part: &&ClassInfo| {
                 run.class_name(part) == class.name && (file == class.file || part.extension.is_some() && run.class_namespace(part) == namespace)
@@ -121,9 +120,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         let unsaid = info.filter(|_| overloads.len() > 1).map_or(found, |info| Hit { file: class.file, symbol: class.name, line: info.line });
-        let copies = || {
-            run.loaded_facts_for(run.language_of(class.file)).and_then(|facts| facts.calls).is_some_and(|calls| calls.of(model).implicit_copies == Some(true))
-        };
+        let copies = || run.call_facts(run.language_of(class.file)).is_some_and(|calls| calls.implicit_copies == Some(true));
         let Some(count) = call.arg_count.map(Num::get).filter(|_| !(self.may_pass_own_class(call) && copies())) else { return Ok(Some(unsaid)) };
         let is_found = |hit: Hit| hit.file == found.file && hit.line == found.line;
         if !overloads.iter().any(|(hit, _)| is_found(*hit)) {

@@ -1,5 +1,6 @@
 //! Whether a name that a file writes as a type stands for a function.
 
+use crate::basics::names::{after_last, before_generics};
 use crate::languages::{declared_in_headers, family_of, imports_name_packages};
 use crate::tables::FileSet;
 use crate::visible::packages::project_of;
@@ -33,8 +34,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn judge_function_type(self, file: FileId, written: &str) -> Res<bool> {
         // `Callback<T>?` and `kit.Callback` name the declaration `Callback`.
         let name = model::trim(written);
-        let name = name.strip_suffix('?').unwrap_or(name).split('<').next().unwrap_or_default();
-        let name = name.rsplit('.').next().unwrap_or_default();
+        let name = before_generics(name.strip_suffix('?').unwrap_or(name));
+        let name = after_last(name, ".");
         if name.is_empty() || !name.chars().all(|c| is_word(c) || c == '$') {
             return Ok(false);
         }

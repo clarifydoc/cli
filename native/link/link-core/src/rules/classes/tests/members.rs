@@ -1,4 +1,4 @@
-use super::{having, holds, linked, or_miss, package, plain, playing, Rule, BY_PATH_OF_NAME};
+use super::{having, holds, linked, linked_beside, or_miss, package, plain, playing, Rule, BY_PATH_OF_NAME};
 use crate::tests::{classes, fields, function, import, importing, imports, list, BY_PATH, PATH_HOOKS};
 use link_api::Hooks;
 
@@ -6,8 +6,7 @@ const MEMBER: Rule = |cx, site, parts| cx.class_name_member(site, parts, false, 
 
 /// What the call of `play` in `a.scala` names among the other files.
 fn of(stated: &str, own: &str, others: &[(&str, &str)]) -> String {
-    let files: Vec<(&str, &str)> = [("a.scala", own)].into_iter().chain(others.iter().copied()).collect();
-    linked(MEMBER, (&PATH_HOOKS, stated, ""), "play", &files)
+    linked_beside(MEMBER, stated, own, others)
 }
 
 fn club(line: u32) -> String {

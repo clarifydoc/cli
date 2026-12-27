@@ -1,5 +1,8 @@
 //! What the first name of a call may mean before it is taken for a class: a value of the caller, a module, a library's class.
 
+use crate::basics::callers::class_of_caller;
+use crate::basics::limits::MAX_BASE_DEPTH;
+use crate::basics::names::{after_last, before_generics};
 use crate::languages::nested_needs_owner;
 use crate::packages::from_import_root;
 use crate::tables::TypeRef;
@@ -8,9 +11,6 @@ use link_api::{NumberMap, Text};
 use link_shared::written::{is_capitalized, is_word};
 use model::{says, FileId, FunctionInfo, Id, ImportInfo, ManifestFactsHas, PropertyInfo, PropertyInfoVisibility, Str};
 use std::iter::once;
-
-/// How far up the bases of a class are followed (`MAX_BASE_DEPTH`).
-const MOST_BASES: usize = 8;
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the name of a call keeps only the last names of a path of values, in a language where such a path never names
@@ -94,7 +94,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let untyped = || self.has_untyped_local(function, name);
         if !run.states(language, |stated| stated.bare_member_receivers) {
             let other = |stated: Option<Str>| {
-                let leaf = states(stated).map_or("", |stated| last_identifier(as_type(stated).split('<').next().unwrap_or_default()));
+                let leaf = states(stated).map_or("", |stated| last_identifier(before_generics(as_type(stated))));
                 !leaf.is_empty() && leaf != run.texts.get(name) && !self.namesake_is_of_type(name, run.texts.keep(leaf))
             };
             return Ok(params(&other) || self.param_typed_through_foreign_path(file, symbol, name)? || locals(&other) || untyped());
@@ -168,7 +168,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         Ok(run.imports_of(file).iter().filter(|import| import.glob(model).is_some()).any(|import| {
             let source = run.text(import.source);
-            let Some(owner) = run.texts.find(source.rsplit('.').next().unwrap_or_default()) else { return false };
+            let Some(owner) = run.texts.find(after_last(source, ".")) else { return false };
             let path = from_import_root(source);
             self.tables.class_files.of(owner).iter().any(|holder| {
                 let has_field = |class: &model::ClassInfo| class.properties.of(model).iter().any(|property| property.name == name);
@@ -186,7 +186,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if self.shadowed_locally(file, symbol, name)? {
             return Ok(true);
         }
-        let owner = run.texts.get(symbol).split_once('.').map(|(owner, _)| owner).filter(|owner| !owner.is_empty() && !owner.starts_with("route:"));
+        let owner = class_of_caller(run.texts.get(symbol));
         let Some(class) = owner.and_then(|owner| self.class_of(TypeRef { name: run.texts.find(owner)?, file })) else { return Ok(false) };
         Ok(class.of(model).properties.of(model).iter().any(|property| property.name == name) || self.inherited_field((file, class), name)?.is_some())
     }
@@ -198,7 +198,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model) = (self.run, self.run.model());
         let (mut near, mut at) = class;
         let mut seen = Vec::new();
-        for _ in 0..MOST_BASES {
+        for _ in 0..MAX_BASE_DEPTH {
             let Some(written) = at.of(model).extends.filter(|base| says(Some(*base))).map(|base| run.text(base)) else { break };
             let Some((base, _)) = self.parse_generic_type(written)? else { return Ok(None) };
             let Some(file) = self.file_of_supertype(written, near, Some(at), Some(base))? else { return Ok(None) };

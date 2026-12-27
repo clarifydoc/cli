@@ -1,10 +1,11 @@
 //! The receiver of a call as its text writes it: cut into steps.
 
-use super::MAX_RECEIVER_CHAIN;
-use crate::basics::names::receiver_segment;
+use super::limits::MAX_RECEIVER_CHAIN;
+use super::names::receiver_segment;
 use crate::calls::Chain;
 use crate::{Cx, Res, Segment, Site};
 use link_api::{Run, Text};
+use link_shared::written::is_word;
 use model::{is_space, Language};
 
 /// The head of `new Report(…).render`: the name, and where the bracket behind it opens.
@@ -18,7 +19,7 @@ fn built_head(call: &str) -> Option<(&str, usize)> {
 
 /// Where the round bracket ends that opens at `open`. No other bracket and no string counts.
 // port: src/core/symbol-linker.ts#closingParen@9bd1be59b63d
-pub(super) fn closing_paren(text: &str, open: usize) -> Option<usize> {
+pub(crate) fn closing_paren(text: &str, open: usize) -> Option<usize> {
     closing(text, open, (b'(', b')'))
 }
 
@@ -75,10 +76,6 @@ fn steps_before_last(call: &str, from: usize) -> Option<Vec<&str>> {
 /// The step of an index. No name is written: [`Cx::receiver_chain_of`] says which member it calls.
 fn index_step(run: &Run, inner: &str) -> Segment {
     Segment { call: true, index: true, args: Some(run.texts.keep(inner)), ..Segment::named(Text::EMPTY) }
-}
-
-fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// Adds the step, and those of the brackets behind it. `None` where it is no name, no call and no index.
@@ -139,9 +136,9 @@ impl<'m> Cx<'_, 'm> {
     /// The steps before the last name of a call's text. One that is an index is there only where a language says what an index
     /// gives, and has the name of the member that it calls. That name is empty where a list has no such member.
     // port: src/core/symbol-linker.ts#receiverChainOf@0e46c1d3116c
-    pub(crate) fn receiver_chain_of(self, call_name: Text, language: Option<Language>) -> Res<Option<Chain>> {
+    pub(crate) fn receiver_chain_of(self, call_name: &str, language: Option<Language>) -> Res<Option<Chain>> {
         let run = self.run;
-        let Some(mut steps) = receiver_chain(run, run.texts.get(call_name)) else { return Ok(None) };
+        let Some(mut steps) = receiver_chain(run, call_name) else { return Ok(None) };
         if steps.iter().any(|step| step.index) {
             let stated = language.and_then(|language| run.facts_for(language)?.value_out).map(|out| out.of(run.model()));
             let Some(out) = stated.filter(|out| out.index.is_some() || out.array_index.is_some()) else { return Ok(None) };
@@ -155,14 +152,16 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#callReceiver@25a5fc6a4f49
     pub(crate) fn call_receiver(self, site: Site<'m>, language: Language) -> Res<Option<Chain>> {
         let texts = &self.run.texts;
-        let name = if self.written_from_top(site)? { texts.keep(&["::", texts.get(site.name)].concat()) } else { site.name };
+        let name = texts.get(site.name);
+        if self.written_from_top(site)? {
+            return self.receiver_chain_of(&["::", name].concat(), Some(language));
+        }
         self.receiver_chain_of(name, Some(language))
     }
 
     /// The steps of a value that is a call or a path itself. `None` for none, and for more than a receiver may have.
-    pub(super) fn chain_of_value(self, value: Text, language: Language) -> Res<Option<Chain>> {
-        let texts = &self.run.texts;
-        let chain = self.receiver_chain_of(texts.keep(&[texts.get(value), ".x"].concat()), Some(language))?;
+    pub(crate) fn chain_of_value(self, value: Text, language: Language) -> Res<Option<Chain>> {
+        let chain = self.receiver_chain_of(&[self.run.texts.get(value), ".x"].concat(), Some(language))?;
         Ok(chain.filter(|chain| (1..=MAX_RECEIVER_CHAIN + 1).contains(&chain.len())))
     }
 }
@@ -248,7 +247,7 @@ mod tests {
         ];
         for (stated, wanted) in stated {
             with_run(Given { stated, ..Given::default() }, |cx| {
-                let of = |call, language| told(cx, cx.receiver_chain_of(cx.name(call), language).unwrap().as_deref());
+                let of = |call, language| told(cx, cx.receiver_chain_of(call, language).unwrap().as_deref());
                 assert_eq!([of("rows[i].wash", Some(Language::Go)), of("rows.wash", Some(Language::Go))], wanted);
                 assert_eq!([of("rows[i].wash", None), of("rows.wash", None)], ["none", "rows"]);
             });

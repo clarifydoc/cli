@@ -1,20 +1,14 @@
 //! Questions about what a name means at a place.
 
-use super::{Params, Question};
+use super::Question;
 use crate::calls::Via;
-use crate::Place;
-
-/// The function that the parameters 1 to 3 name.
-fn place(asked: Params) -> Place {
-    Place { file: asked.file(1), symbol: asked.text(2), consumer: asked.text(3) }
-}
 
 pub(super) fn question(name: &str) -> Option<Question> {
     let question: Question = match name {
         "scopedName" => |cx, asked, answer| {
             let mut branches = Vec::new();
             let wanted = asked.flag_or_none(6).map(|_| &mut branches);
-            let point = cx.scoped_name(place(asked), asked.text(4), asked.number_or_none(5).unwrap_or(0), wanted)?;
+            let point = cx.scoped_name(asked.place(1), asked.text(4), asked.number_or_none(5).unwrap_or(0), wanted)?;
             answer.point(point.as_ref())?;
             answer.points(asked, 6, &branches)
         },
@@ -44,7 +38,7 @@ pub(super) fn question(name: &str) -> Option<Question> {
             answer.bindings(&bindings)
         },
         "initializerPoint" => |cx, asked, answer| {
-            let point = cx.initializer_point(place(asked), asked.initializer(4), asked.number(5))?;
+            let point = cx.initializer_point(asked.place(1), asked.initializer(4), asked.number(5))?;
             answer.point(point.as_ref())
         },
         "fieldDeclaredType" => |cx, asked, answer| {

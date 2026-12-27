@@ -159,12 +159,12 @@ fn a_target_is_the_name_behind_one_package() {
 #[test]
 fn a_declaration_is_read_on_its_own_line() {
     with("", &[("user.x", ""), ("club.x", "")], |cx| {
-        let line = || Ok(cx.line_asked_in(cx.file_of("user.x")));
+        let line = || Ok(cx.caches.calls.line_in(cx.file_of("user.x")));
         let of = |file: &str, line_of: Option<u32>| cx.typed_at_line(cx.file_of(file), line_of, line).unwrap();
         assert_eq!(of("user.x", Some(3)), None, "no row is asked for");
         at_line(cx, "user.x", 7);
         assert_eq!([of("user.x", Some(3)), of("user.x", None), of("user.x", Some(0)), of("club.x", Some(3))], [Some(3), Some(7), Some(7), Some(7)]);
-        assert_eq!((line().unwrap(), cx.line_asked_in(cx.file_of("club.x"))), (Some(7), None), "it is set back");
+        assert_eq!((line().unwrap(), cx.caches.calls.line_in(cx.file_of("club.x"))), (Some(7), None), "it is set back");
     });
 }
 

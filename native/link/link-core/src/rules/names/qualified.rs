@@ -1,5 +1,6 @@
 //! What the package or the path in front of a type says of the class that it means.
 
+use crate::basics::names::after_last;
 use crate::languages::{same_type_space, types_span_files};
 use crate::members::qualified::qualifiers_of;
 use crate::visible::project_of;
@@ -25,7 +26,7 @@ impl<'m> Cx<'_, 'm> {
         // (`leagueprov "example.com/league/prov"`): the folder then goes by the end of the path.
         let binds = types_span_files(run, run.language_of(declared_in)).then(|| run.texts.find(package)).flatten();
         let names_it =
-            |import: &&ImportInfo| last_part(run.text(import.source), '/') == package || binds.is_some_and(|package| run.specifiers(import).has(package));
+            |import: &&ImportInfo| after_last(run.text(import.source), "/") == package || binds.is_some_and(|package| run.specifiers(import).has(package));
         let sources: Vec<&str> = run.imports_of(declared_in).iter().filter(names_it).map(|import| run.text(import.source)).collect();
         if sources.is_empty() {
             return Ok(None);
@@ -33,8 +34,8 @@ impl<'m> Cx<'_, 'm> {
         // Only the family of languages of the declaring file names a package by its folder: the folder of a generated client in
         // another language is none.
         let dir = |file: FileId| dir_of(run.path(file));
-        let is_named = |name: &str| name == package || sources.iter().any(|source| last_part(source, '/') == name);
-        let in_folder = |file: &FileId| is_named(last_part(dir(*file), '/')) && same_type_space(run, declared_in, *file);
+        let is_named = |name: &str| name == package || sources.iter().any(|source| after_last(source, "/") == name);
+        let in_folder = |file: &FileId| is_named(after_last(dir(*file), "/")) && same_type_space(run, declared_in, *file);
         let ends_alike = |file: FileId| {
             let alike = |source: &&str| dir(file).rsplit('/').zip(source.rsplit('/')).take_while(|(dir, source)| dir == source).count();
             sources.iter().map(alike).max().unwrap_or(0)
@@ -58,7 +59,7 @@ impl<'m> Cx<'_, 'm> {
         let (run, model) = (self.run, self.run.model());
         let declared = site.call.receiver_declared(model).and_then(|declared| declared.of(model).path);
         let Some(path) = declared.map(|path| run.text(path)) else { return Ok(false) };
-        let name = run.texts.keep(last_part(path, '.'));
+        let name = run.texts.keep(after_last(path, "."));
         if !by_receiver && self.class_parts_named(file).of(name).next().is_none() {
             return Ok(false);
         }
@@ -77,8 +78,7 @@ impl<'m> Cx<'_, 'm> {
     /// namespace, nor a class around it, nor an alias. `System.IO.File` is not `League.File`.
     // port: src/core/symbol-linker.ts#qualifiedElsewhere@eb9d7f5557a2
     pub(crate) fn qualified_elsewhere(self, file: FileId, written: &str, name: Text, from: FileId) -> Res<bool> {
-        let (target, model) = (self.run.analysis(file), self.run.model());
-        if target.package_name(model).or(target.declared_namespace).is_none_or(|package| self.run.text(package).is_empty()) {
+        if self.package_or_namespace_of(file).is_empty() {
             return Ok(false);
         }
         Ok(self.package_qualified_file(written, name, &|name| self.nameable_class_files(name, from), from)? == Told::Nothing)
@@ -105,9 +105,4 @@ impl<'m> Cx<'_, 'm> {
         }
         Ok(false)
     }
-}
-
-/// The last name of a path.
-fn last_part(path: &str, separator: char) -> &str {
-    path.rsplit(separator).next().unwrap_or(path)
 }

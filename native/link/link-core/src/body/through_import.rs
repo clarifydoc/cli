@@ -1,6 +1,7 @@
 //! A name behind an import that leads to a package or to a file (strategy 6).
 
 use super::{Asked, Found, Step};
+use crate::basics::names::{after_last, before_last};
 use crate::context::Told;
 use crate::imports::Defined;
 use crate::languages::package_scoped;
@@ -24,16 +25,16 @@ impl<'m> Cx<'_, 'm> {
         if !asked.is_qualified {
             return Ok(ControlFlow::Continue(found));
         }
-        let parts = self.dotted_parts(site.name);
+        let parts = asked.parts(self);
         let Some(binding) = self.binding_of(site, asked, parts[0])? else { return Ok(ControlFlow::Continue(found)) };
         let source = self.run.texts.get(binding.source);
         let dir = if package_scoped(self.run, asked.analysis.language) { self.tables.import_directory.exact(self, source, site.file)? } else { Told::Unsaid };
         let answer = match dir {
-            Told::Is(dir) => self.in_the_package(site, asked, dir, &parts)?.map(|hit| (hit, SymbolLinkStrategy::ImportDir)),
+            Told::Is(dir) => self.in_the_package(site, asked, dir, parts)?.map(|hit| (hit, SymbolLinkStrategy::ImportDir)),
             // The standard library, a download.
             Told::Nothing => None,
             Told::Unsaid => match self.import_path(binding.source, site.file)? {
-                Some(file) if file != site.file => return self.in_the_imported_file(site, asked, found, (file, binding), &parts),
+                Some(file) if file != site.file => return self.in_the_imported_file(site, asked, found, (file, binding), parts),
                 Some(_) => None,
                 None => self.in_a_directory_named(source, site.file, parts[parts.len() - 1]).map(|hit| (hit, SymbolLinkStrategy::ImportDir)),
             },
@@ -45,7 +46,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     fn inferred(self, site: Site<'m>, hit: Defined, strategy: SymbolLinkStrategy) -> Res<Link> {
-        self.make_link(site, (hit.file, hit.def.name, hit.def.line), Confidence::Inferred, strategy)
+        self.make_link(site, hit, Confidence::Inferred, strategy)
     }
 
     /// The import that binds the head at the call. An include says what its header is called, as the qualifier of what that
@@ -136,7 +137,7 @@ impl<'m> Cx<'_, 'm> {
             let receiver = site.receiver_type.map(|receiver| texts.get(receiver)).unwrap_or_default();
             if receiver.strip_prefix("::").unwrap_or(receiver).split("::").next() == Some(texts.get(head)) {
                 let owner = self.member_class_of(file, own);
-                let owner = owner.map(|owner| texts.get(owner).rsplit('.').next().unwrap_or(""));
+                let owner = owner.map(|owner| after_last(texts.get(owner), "."));
                 if owner.is_some_and(|owner| owner != texts.get(parts[parts.len() - 2]) && owner != texts.get(leaf)) {
                     def = None;
                 }
@@ -147,7 +148,7 @@ impl<'m> Cx<'_, 'm> {
             // `league::Club(3)` through `league.h` constructs the class that the header declares.
             let built = if is_class && self.has_class_namespaces(asked.analysis.language)? { self.construction_through_namespace(site, leaf)? } else { None };
             if let Some(built) = built {
-                self.make_link(site, (built.file, built.symbol, built.line), Confidence::Inferred, SymbolLinkStrategy::Constructor)?
+                self.make_link(site, built, Confidence::Inferred, SymbolLinkStrategy::Constructor)?
             } else {
                 // A name that the module only passes on is the definition it leads to.
                 let passed_on = if def.reexport() { self.forwarded_definition(file, def.name)? } else { None };
@@ -156,11 +157,11 @@ impl<'m> Cx<'_, 'm> {
             }
         } else {
             // A module that it uses may define the member for its users.
-            let before = texts.get(site.name).rsplit_once('.').map_or("", |(before, _)| before);
+            let before = before_last(texts.get(site.name), ".");
             let Some(injected) = self.injected_member(file, &[binding.source, texts.keep(before), head], leaf)? else {
                 return Ok(ControlFlow::Continue(found));
             };
-            self.make_link(site, (injected.file, injected.symbol, injected.line), Confidence::Inferred, SymbolLinkStrategy::ImportFile)?
+            self.make_link(site, injected, Confidence::Inferred, SymbolLinkStrategy::ImportFile)?
         };
         Ok(ControlFlow::Break(Some(link)))
     }

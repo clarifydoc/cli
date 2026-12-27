@@ -1,10 +1,11 @@
 //! Which file a rule may reach by the name of a thing alone.
 
+use super::names::after_last;
 use crate::languages::family_of;
 use crate::{ByFamily, ClassEntry, Cx, Entry, Res};
 use js_regex::js_regex;
 use link_api::Text;
-use link_shared::{extension_family, in_fixture_folder, language_of_ending, with_slashes};
+use link_shared::{family_name, in_fixture_folder, language_of_ending, with_slashes};
 use model::{FileId, Language};
 
 impl Cx<'_, '_> {
@@ -12,13 +13,13 @@ impl Cx<'_, '_> {
     /// language claims it in. A file can be read in another one, which its first line names.
     // port: src/parsers/language-map.ts#getLanguageForFile@a0ae62145bd8
     pub(crate) fn language_for_file(self, file: FileId) -> Res<Option<Language>> {
-        Ok(*self.caches.rules.around.named_languages.of(file, || self.language_of_name(self.run.path(file))))
+        Ok(*self.caches.basics.named_languages.of(self.run, file, || self.language_of_name(self.run.path(file))))
     }
 
     fn language_of_name(self, path: &str) -> Option<Language> {
         let (run, model) = (self.run, self.run.model());
         let path = with_slashes(path);
-        let base = path.rsplit('/').next().unwrap_or(&path).to_lowercase();
+        let base = after_last(&path, "/").to_lowercase();
         let named = run.shared_facts().language_of_named_file.rows(model).iter().find(|row| run.text(row.key) == base);
         if let Some(row) = named {
             return Some(row.value);
@@ -45,10 +46,10 @@ impl Cx<'_, '_> {
         let [source, target] = [from, file].map(|file| self.language_for_file(file).map(|language| (file, language)));
         let (source, target) = (source?, target?);
         let family = |(file, language): (FileId, Option<Language>)| match language {
-            Some(language) => run.texts.get(family_of(run, language)),
-            None => extension_family(run.path(file), run).unwrap_or_default(),
+            Some(language) => family_of(run, language),
+            None => family_name(run, file).unwrap_or(Text::EMPTY),
         };
-        if family(source).is_empty() || family(source) != family(target) {
+        if family(source) == Text::EMPTY || family(source) != family(target) {
             return Ok(false);
         }
         let holds_test_data = |file: FileId| in_fixture_folder(run.path(file), None, run);
@@ -76,7 +77,7 @@ impl Cx<'_, '_> {
             return Ok(Some(entry.all));
         }
         let language = language.map_or_else(|| self.language_for_file(file), |language| Ok(Some(language)))?;
-        let family = language.map(|language| family_of(run, language)).or_else(|| Some(run.texts.keep(extension_family(run.path(file), run)?)));
+        let family = language.map(|language| family_of(run, language)).or_else(|| family_name(run, file));
         match family.filter(|family| *family != Text::EMPTY) {
             None => Ok(Some(entry.all)),
             Some(family) => Ok(entry.family(family).copied()),
@@ -88,7 +89,7 @@ impl Cx<'_, '_> {
     // port: src/core/symbol-linker.ts#fileNamedAfter@e4a63b8ba818
     pub(crate) fn file_named_after(self, file: FileId, class: Text) -> Res<bool> {
         let run = self.run;
-        Ok(self.caches.rules.around.named_after.get_or((class, file), || is_named(run.path(file), run.texts.get(class))))
+        Ok(self.caches.basics.named_after.get_or((class, file), || is_named(run.path(file), run.texts.get(class))))
     }
 }
 

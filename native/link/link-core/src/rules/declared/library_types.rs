@@ -1,5 +1,7 @@
 //! Receivers whose type is a library's.
 
+use crate::basics::limits::{MAX_INITIALIZER_DEPTH, MAX_RECEIVER_CHAIN};
+use crate::basics::names::{after_last, before_last};
 use crate::calls::{NamespaceCall, Written};
 use crate::languages::package_scoped;
 use crate::tables::bare_class_name;
@@ -10,15 +12,6 @@ use link_api::Text;
 use link_shared::written::{is_name, is_word};
 use link_shared::{is_namespace_path, library_receiver_type};
 use model::{is_space, trim, CallInfoConstruction, Confidence, FileId, FunctionInfo, SymbolLinkStrategy};
-
-/// The steps before a called name that a rule reads. A longer chain is data written as calls.
-pub(crate) const MAX_RECEIVER_CHAIN: usize = 64;
-
-/// How far a local is followed that a call gives its value, and the locals which that call reads.
-pub(super) const MAX_INITIALIZER_DEPTH: u32 = 3;
-
-/// The words for the object itself, whatever the language (`SELF_HEADS`).
-pub(super) const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me"];
 
 /// Declared types that stand for any value: never the type of a library.
 const DYNAMIC_TYPES: [&str; 19] = [
@@ -57,13 +50,6 @@ fn names_word(text: &str, word: &str) -> bool {
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
-    /// Where the names of the call are read: in its caller, and in the class that the name of the caller says.
-    pub(crate) fn place_of(self, site: Site<'m>) -> Place {
-        let owner = self.run.texts.get(site.symbol).split_once('.').map(|(owner, _)| owner);
-        let owner = owner.filter(|owner| !owner.is_empty() && !self.run.texts.get(site.symbol).starts_with("route:"));
-        Place { file: site.file, symbol: site.symbol, consumer: owner.map_or(Text::EMPTY, |owner| self.run.texts.keep(owner)) }
-    }
-
     /// The type of the receiver where the walk over the types of the project found no class (`text: String`, `post.title` over
     /// a field `title: String`): the one that is written on the name (a local, a parameter, a field of the caller's class) or
     /// on the last step of a chain, without what leaves its members alone. `None` for a collection, for a wrapper with members
@@ -83,7 +69,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let Some(peeled) = peeled.filter(|peeled| !peeled.contains(['<', '[', ']'])) else { return Ok(None) };
         let path: String = peeled.chars().filter(|c| !is_space(*c) && !matches!(c, '?' | '!')).collect();
         // A type that is written through its module (`Foundation.Text`) is extended under its own name.
-        let name = path.rsplit('.').next().unwrap_or("");
+        let name = after_last(&path, ".");
         Ok((path.split('.').all(is_name) && !is_dynamic_type(name)).then(|| texts.keep(name)))
     }
 
@@ -118,7 +104,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn library_extension_link(self, site: Site<'m>, library: Option<Text>, name: Text) -> Res<Option<Link>> {
         let Some(library) = library else { return Ok(None) };
         let Some(member) = self.library_type_member(site.file, library, name, Some(&Fit::of_call(self.run, site.call)))? else { return Ok(None) };
-        self.make_link(site, (member.file, member.symbol, member.line), Confidence::Inferred, SymbolLinkStrategy::Injection).map(Some)
+        self.make_link(site, member, Confidence::Inferred, SymbolLinkStrategy::Injection).map(Some)
     }
 
     /// The type of a property that a class has from one of a library (`view` of a class that extends `Screen`). `None` where a
@@ -186,7 +172,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let builds = |function: &FunctionInfo| {
             let is_result = function.return_type.is_some_and(|returned| trim(run.text(returned)) == trim(written));
-            let is_target = |name: &str| name.rsplit('.').next() == Some(target);
+            let is_target = |name: &str| after_last(name, ".") == target;
             is_result
                 && function.calls.of(model).iter().any(|call| call.construction(model) == Some(CallInfoConstruction::Literal) && is_target(run.text(call.name)))
         };
@@ -228,7 +214,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 for local in locals {
                     let from_library = match (run.text(local.r#type), local.from.map(|from| run.text(from)).unwrap_or("")) {
                         ("", "") => false,
-                        ("", from) => match self.receiver_chain_of(run.texts.keep(&[from, ".x"].concat()), Some(language))? {
+                        ("", from) => match self.receiver_chain_of(&[from, ".x"].concat(), Some(language))? {
                             Some(initializer) => self.chain_from_library(place, &initializer, depth + 1, target)?,
                             None => false,
                         },
@@ -263,7 +249,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(false);
         }
         let Some(receiver) = self.call_receiver(site, language)? else { return Ok(false) };
-        self.chain_from_library(self.place_of(site), &receiver, 0, target)
+        self.chain_from_library(Place::of(self.run, site), &receiver, 0, target)
     }
 
     /// Whether the path in front of the name (`kit::Bench`, where an alias of a namespace stands for that one) leads through a
@@ -273,19 +259,17 @@ impl<'r, 'm> Cx<'r, 'm> {
         let texts = &self.run.texts;
         let written = trim(site.receiver_type.map_or("", |written| texts.get(written)));
         let path = written.strip_prefix("::").unwrap_or(written);
-        if !is_namespace_path(path) || path.rsplit("::").next() != Some(texts.get(name)) {
+        if !is_namespace_path(path) || after_last(path, "::") != texts.get(name) {
             return Ok(false);
         }
-        let call =
-            NamespaceCall { line: site.line, arg_count: site.call.arg_count.map(|count| count.get()), approximate: site.call.arg_count_approximate.is_some() };
-        let path = match self.aliased_qualifier(site.file, call, texts.keep(path), self.caller_namespace(site.file, site.symbol)?)? {
+        let path = match self.aliased_qualifier(site.file, NamespaceCall::of(site), texts.keep(path), self.caller_namespace(site.file, site.symbol)?)? {
             Told::Nothing => return Ok(false),
             Told::Is((aliased, _)) => texts.get(aliased),
             Told::Unsaid => path,
         };
-        let qualifier = path.rsplit_once("::").map_or("", |(qualifier, _)| qualifier);
+        let qualifier = before_last(path, "::");
         let known = |name: Option<&str>| name.and_then(|name| texts.find(name));
-        if known(qualifier.rsplit("::").next()).is_some_and(|last| !self.tables.class_files.of(last).is_empty()) {
+        if known(Some(after_last(qualifier, "::"))).is_some_and(|last| !self.tables.class_files.of(last).is_empty()) {
             return Ok(false);
         }
         // A head that a namespace of the project bears is the project's, from wherever it is written.

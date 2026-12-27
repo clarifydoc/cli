@@ -1,9 +1,11 @@
 //! A construction: the class that is built, by the path or the name that the call writes (strategy 5).
 
 use super::{Asked, Found, Step};
+use crate::basics::callers::class_of_caller;
+use crate::basics::names::after_last;
 use crate::catalogs::class_catalog::own_constructor;
 use crate::classes::declaration::is_constructor;
-use crate::classes::{Hit, MemberSide};
+use crate::classes::Hit;
 use crate::languages::{namespaced_owner_path, nested_needs_owner, package_scoped};
 use crate::tables::TwinSide;
 use crate::{Cx, Link, Res, Site, Told, TypeRef};
@@ -46,7 +48,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             if let Break(link) = self.by_its_namespace_path(site)? {
                 return Ok(Break(link));
             }
-        } else if let Some(link) = self.nested_by_its_path(site)? {
+        } else if let Some(link) = self.nested_by_its_path(site, asked)? {
             return Ok(Break(Some(link)));
         }
         let Some(written) = self.written_construction(site, asked) else { return Ok(Continue(found)) };
@@ -94,23 +96,23 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(Continue(()));
         }
         // The definition of the constructor as a call on a member finds it: a header declares it, a body file defines it.
-        if let Some(Hit { file, symbol, line }) = self.find_method_in_class(class.name, class.file, name, Some(site.file), MemberSide::Instance, false)? {
-            return self.make_link(site, (file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor).map(|link| Break(Some(link)));
+        if let Some(Hit { file, symbol, line }) = self.instance_member(class, name, Some(site.file))? {
+            return self.answer(site, (file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor);
         }
         let Some(own) = own_constructor(run, info, run.language_of(class.file), true) else { return Ok(Continue(())) };
-        let target = (class.file, self.dotted(class.name, own.name.into()), own.line);
-        self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(|link| Break(Some(link)))
+        let target = (class.file, self.run.texts.member(class.name, own.name), own.line);
+        self.answer(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor)
     }
 
     /// `new Table::Iterator(3)`, read as `Table.Iterator`: the class that `Table` nests.
-    fn nested_by_its_path(self, site: Site<'m>) -> Res<Option<Link>> {
+    fn nested_by_its_path(self, site: Site<'m>, asked: &Asked<'m>) -> Res<Option<Link>> {
         let (run, model, texts, files) = (self.run, self.run.model(), &self.run.texts, &self.tables.class_files);
         let (language, name) = (run.language_of(site.file), texts.get(site.name));
         let facts = run.loaded_facts_for(language).filter(|facts| facts.nested_type_paths.is_some());
         let Some(facts) = facts.filter(|_| !name.contains('(')) else { return Ok(None) };
         let mut path = self.dealias(texts.keep(&name.replace('.', "::")), site.file, None)?;
         // `Sizes.Badge(…)` in a class that nests `Sizes` is read from there first.
-        if let Some(nested) = self.nested_head_path(site.file, site.symbol, &self.dotted_parts(site.name))? {
+        if let Some(nested) = self.nested_head_path(site.file, site.symbol, asked.parts(self))? {
             if !files.of(nested.path).is_empty() {
                 path = nested.path;
             }
@@ -129,13 +131,13 @@ impl<'r, 'm> Cx<'r, 'm> {
         let Some(class) = self.type_ref_for(path, site.file, project, None, Told::Unsaid)?.map(|found| found.class) else { return Ok(None) };
         let Some(info) = self.class_info(class) else { return Ok(None) };
         let own = info.methods.of(model).iter().find(|method| is_constructor(run, method, info));
-        let target = if let Some(own) = own {
-            (class.file, self.dotted(class.name, own.name.into()), own.line)
+        let defined = if own.is_some() {
+            None
         } else {
-            let leaf = texts.keep(texts.get(path).rsplit("::").next().unwrap_or_default());
-            let defined = self.find_method_in_class(class.name, class.file, leaf, Some(site.file), MemberSide::Instance, false)?;
-            defined.map_or((class.file, class.name, info.line), |hit| (hit.file, hit.symbol, hit.line))
+            let leaf = texts.keep(after_last(texts.get(path), "::"));
+            self.instance_member(class, leaf, Some(site.file))?
         };
+        let target = defined.unwrap_or_else(|| self.constructor_or_class(class, info.line, own));
         self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
     }
 
@@ -163,8 +165,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The link to the constructor of the class, or to the class where it declares none.
     fn built(self, site: Site<'m>, class: TypeRef, info: &ClassInfo, spelled_new: bool, confidence: Confidence) -> Res<Step<()>> {
         let own = own_constructor(self.run, info, self.run.language_of(class.file), spelled_new);
-        let (symbol, line) = own.map_or((class.name, info.line), |own| (self.dotted(class.name, own.name.into()), own.line));
-        self.make_link(site, (class.file, symbol, line), confidence, SymbolLinkStrategy::Constructor).map(|link| Break(Some(link)))
+        self.answer(site, self.constructor_or_class(class, info.line, own), confidence, SymbolLinkStrategy::Constructor)
     }
 
     /// `new Right.Builder()`: the class that `Right` nests, or none, and never a namesake. Where a namespace is written so too
@@ -267,8 +268,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         // `new Lap(…)` inside `LapLog`, which nests `LapLog::Lap`.
-        let symbol = run.texts.get(site.symbol);
-        if let Some((around, _)) = symbol.split_once('.').filter(|(around, _)| !around.is_empty() && !symbol.starts_with("route:")) {
+        if let Some(around) = class_of_caller(run.texts.get(site.symbol)) {
             let nested = self.nested_type_ref(run.texts.keep(around), name, file, false)?.map(|nested| nested.class);
             if let Some((class, info)) = nested.and_then(|class| Some((class, self.class_info(class)?))) {
                 return self.built(site, class, info, written.spelled_new(), Confidence::Inferred);
@@ -289,7 +289,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(Continue(()));
         }
         let (symbol, line) = entry.constructor.filter(|_| !written.is_literal).unwrap_or((name, entry.line));
-        self.make_link(site, (entry.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor).map(|link| Break(Some(link)))
+        self.answer(site, (entry.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor)
     }
 }
 

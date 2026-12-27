@@ -290,7 +290,7 @@ fn a_member_is_that_of_the_class_that_the_scopes_of_the_call_name() {
             |_, _| (),
             |cx, _| {
                 let site = cx.site("club.go", "play", 5);
-                let link = Link::direct(site, (site.file, cx.name(name), line), crate::link::relation_for_strategy(SymbolLinkStrategy::ClassName));
+                let link = Link::direct(site, (site.file, cx.name(name), line).into());
                 cx.of_the_class_in_scope(site, link).unwrap().map(|link| link.target_line)
             },
         )

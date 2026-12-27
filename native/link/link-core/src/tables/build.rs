@@ -254,7 +254,7 @@ impl<'r, 'm> Building<'r, 'm> {
             root_namespaces: projects::stated_by_project(run, |project| project.root_namespaces),
             ..Tables::default()
         };
-        let (paths, caches) = (FilePathMap::empty(run), Caches::new(run));
+        let (paths, caches) = (FilePathMap::empty(run), Caches::default());
         Building { run, paths, tables, caches, states: vec![State::Unmade; ORDER.len()] }
     }
 

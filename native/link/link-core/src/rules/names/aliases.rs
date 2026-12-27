@@ -47,11 +47,7 @@ impl<'m> Cx<'_, 'm> {
     /// the parts of a type stand in its folder. The package is one of the file with the alias, so the class is looked for
     /// from there and not by the bare name. Nothing where the alias leads to none, unsaid where there is no such alias.
     pub(crate) fn aliased_written_type(self, type_name: Text, file: FileId, project: Text, scope: ScopeOf) -> Res<Told<TypeRef>> {
-        Ok(match self.resolved_behind_alias(type_name, file, project, scope)? {
-            Told::Is(found) => Told::Is(found.class),
-            Told::Nothing => Told::Nothing,
-            Told::Unsaid => Told::Unsaid,
-        })
+        Ok(self.resolved_behind_alias(type_name, file, project, scope)?.map(|found| found.class))
     }
 
     /// The same, and whether its owner led to it.
@@ -82,9 +78,6 @@ impl<'m> Cx<'_, 'm> {
         if !path.contains('.') || !path.split('.').all(is_one_word) {
             return Ok(None);
         }
-        Ok(match self.class_by_path(path, file, None)? {
-            Told::Is(class) => Some(class),
-            Told::Nothing | Told::Unsaid => None,
-        })
+        Ok(self.class_by_path(path, file, None)?.known())
     }
 }

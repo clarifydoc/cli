@@ -1,7 +1,7 @@
 use super::super::heads::last_identifier;
 use super::{package, plain, BY_PATH_OF_NAME};
 use crate::tables::TypeRef;
-use crate::tests::{borrowed, calls, class, classes, fields, function, import, importing, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, calls, class, classes, fields, function, import, importing, imports, list, typed, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 use link_api::Hooks;
 
@@ -14,8 +14,8 @@ fn playing(more: &str) -> String {
     list("functions", &[function("play", [1, 9], more)])
 }
 
-fn typed(name: &str, stated: &str) -> String {
-    format!(r#""params":[{{"name":"{name}","type":"{stated}"}}]"#)
+fn taking(name: &str, stated: &str) -> String {
+    list("params", &[typed(name, stated)])
 }
 
 #[test]
@@ -73,16 +73,16 @@ fn hides(stated: &str, more: &str) -> bool {
 #[test]
 fn a_value_of_another_type_hides_the_class_of_its_name() {
     let local = |stated: &str| format!(r#""localTypes":[{{"name":"Club","type":"{stated}"}}]"#);
-    assert_eq!([hides("", ""), hides("", &typed("Club", "Kit")), hides("", &local("Kit"))], [false, true, true]);
-    assert_eq!([hides("", &typed("Club", "Club")), hides("", &local("Club")), hides("", &typed("other", "Kit"))], [false; 3]);
-    assert!(!hides("", &typed("Club", "Team")), "the class is a team");
+    assert_eq!([hides("", ""), hides("", &taking("Club", "Kit")), hides("", &local("Kit"))], [false, true, true]);
+    assert_eq!([hides("", &taking("Club", "Club")), hides("", &local("Club")), hides("", &taking("other", "Kit"))], [false; 3]);
+    assert!(!hides("", &taking("Club", "Team")), "the class is a team");
     assert!(!hides("", r#""params":[{"name":"Club"}]"#), "a parameter without a type says nothing");
     let untyped = r#""untypedLocals":["Club"]"#;
     assert!(hides("", untyped) && !hides("", r#""untypedLocals":["other"]"#));
 
     let bare = r#""bareMemberReceivers":true"#;
-    assert!(hides(bare, r#""params":[{"name":"Club"}]"#) && hides(bare, &typed("Club", "Team")) && hides(bare, &local("Kit")) && hides(bare, untyped));
-    assert!(!hides(bare, &typed("Club", "Club")) && !hides(bare, ""));
+    assert!(hides(bare, r#""params":[{"name":"Club"}]"#) && hides(bare, &taking("Club", "Team")) && hides(bare, &local("Kit")) && hides(bare, untyped));
+    assert!(!hides(bare, &taking("Club", "Club")) && !hides(bare, ""));
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn a_value_of_the_caller_or_of_an_imported_type_is_nearer() {
         let own = fields(&[&playing(more), own]);
         over("", &[("a.scala", &own), ("b.scala", &kit)], |cx| cx.value_named_nearer(cx.file_of("a.scala"), cx.name("play"), cx.name("ball")).unwrap())
     };
-    assert_eq!([of("", ""), of(&typed("ball", "Kit"), ""), of(r#""untypedLocals":["ball"]"#, "")], [false, true, true]);
+    assert_eq!([of("", ""), of(&taking("ball", "Kit"), ""), of(r#""untypedLocals":["ball"]"#, "")], [false, true, true]);
     let glob = |source: &str, more: &str| imports(&[import(source, more)]);
     assert!(of("", &glob("home.cup.Kit", r#""glob":true"#)));
     assert!(!of("", &glob("home.cup.Kit", "")) && !of("", &glob("away.Kit", r#""glob":true"#)));

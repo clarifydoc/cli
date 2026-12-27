@@ -1,8 +1,9 @@
 //! The name as a path: of modules, packages, namespaces, and `Garage.park` for a class that no import names (strategies 3c, 3d
 //! and 4).
 
-use super::{Asked, Found, Step};
-use crate::{Cx, Link, Res, Site};
+use super::{answered, Asked, Found, Step};
+use crate::basics::names::before_last;
+use crate::{Cx, Res, Site};
 use link_api::Text;
 use model::says;
 use std::ops::ControlFlow;
@@ -13,15 +14,15 @@ impl<'m> Cx<'_, 'm> {
         if !asked.is_qualified {
             return Ok(ControlFlow::Continue(found));
         }
-        let (run, parts) = (self.run, self.dotted_parts(site.name));
+        let (run, parts) = (self.run, asked.parts(self));
         // `ClubsKt.rank(…)`, `Referee.INSTANCE.whistle()`: the names that the compiler of another language gives.
-        if let Some(link) = self.compiled_name_member(site, &parts)? {
+        if let Some(link) = self.compiled_name_member(site, parts)? {
             return Ok(ControlFlow::Break(Some(link)));
         }
         // `MyApp.Accounts.User.get(…)`: a module by the name that a file declares. Only one name can stand behind it.
-        if let [module @ .., member] = &parts[..] {
+        if let [module @ .., member] = parts {
             if module.len() >= 2 {
-                let module = run.texts.keep(run.texts.get(site.name).rsplit_once('.').map_or("", |(module, _)| module));
+                let module = run.texts.keep(before_last(run.texts.get(site.name), "."));
                 if let Some(link) = self.declared_module_member(site, module, &[module, *member])? {
                     return Ok(ControlFlow::Break(Some(link)));
                 }
@@ -33,14 +34,14 @@ impl<'m> Cx<'_, 'm> {
         if through_type && self.written_through_foreign_namespace(site, parts[0])? {
             return Ok(ControlFlow::Break(None));
         }
-        if let Some(link) = self.package_path_leaf(site, &parts)? {
+        if let Some(link) = self.package_path_leaf(site, parts)? {
             return Ok(ControlFlow::Break(Some(link)));
         }
         // `Checks.ok()` under `import org.thirdparty.*`: no later guess is its target either.
         if self.names_library_class_head(site, parts[0])? {
             return Ok(ControlFlow::Break(None));
         }
-        self.by_the_class_name(site, &parts).map(|step| step.map_continue(|()| found))
+        self.by_the_class_name(site, parts).map(|step| step.map_continue(|()| found))
     }
 
     /// `Garage.park` for a class anywhere in the project, which no import names (strategy 4). A name that keeps only the last
@@ -68,18 +69,12 @@ impl<'m> Cx<'_, 'm> {
         if parts.len() < 3 || self.shadowed_locally(site.file, site.symbol, head)? {
             return Ok(ControlFlow::Continue(()));
         }
-        let through_namespace = |cx: Self| -> Res<Option<Link>> {
-            let completes = run.states(run.language_of(site.file), |facts| facts.nested_package_lookup);
-            if completes {
-                cx.namespace_head_member(site, parts)
-            } else {
-                Ok(None)
-            }
-        };
-        let link = match through_namespace(self)? {
+        let completes = run.states(run.language_of(site.file), |facts| facts.nested_package_lookup);
+        let through_namespace = if completes { self.namespace_head_member(site, parts)? } else { None };
+        let link = match through_namespace {
             None => self.package_path_member(site, parts)?,
             link => link,
         };
-        Ok(link.map_or(ControlFlow::Continue(()), |link| ControlFlow::Break(Some(link))))
+        Ok(answered(link, ()))
     }
 }

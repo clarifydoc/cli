@@ -1,10 +1,10 @@
 //! What a local is that a call, a member or an element of something makes.
 
-use super::{MAX_INITIALIZER_DEPTH, MAX_RECEIVER_CHAIN};
+use crate::basics::limits::MAX_INITIALIZER_DEPTH;
 use crate::basics::names::awaited_type;
-use crate::calls::{Chain, Receiver, Written};
+use crate::calls::{Receiver, Written};
 use crate::{Cx, Initializer, Place, Point, Res, Segment, TypeRef};
-use link_api::{ElementUse, Run, Text, ValueHop};
+use link_api::{ElementUse, Run, Text};
 use model::{said, trim, FunctionInfoLocalTypes, FunctionInfoLocalTypesIterator, Language};
 
 impl Initializer {
@@ -57,7 +57,7 @@ impl<'m> Cx<'_, 'm> {
         if let Some(iterator) = local.iterator.filter(|_| local.from_index.is_some() || local.element) {
             return self.element_of_iterator(place, from, iterator, local.awaited, depth);
         }
-        let Some(chain) = self.initializer_chain(place, from)? else { return Ok(None) };
+        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file))? else { return Ok(None) };
         if local.from_index.is_some() || local.element {
             return self.element_of_value(place, local, &chain, depth);
         }
@@ -71,17 +71,10 @@ impl<'m> Cx<'_, 'm> {
         }
     }
 
-    /// The steps of the value, as the receiver of a call on it would have them. `None` where there are none or too many.
-    fn initializer_chain(self, place: Place, from: Text) -> Res<Option<Chain>> {
-        let called = self.run.texts.keep(&[self.run.texts.get(from), ".x"].concat());
-        let chain = self.receiver_chain_of(called, Some(self.run.language_of(place.file)))?;
-        Ok(chain.filter(|chain| (1..=MAX_RECEIVER_CHAIN + 1).contains(&chain.len())))
-    }
-
     /// Whether `genericResult` could answer for the value: it is one call, by a bare name or through at most two names, and one
     /// of those is written in the function.
     fn may_be_generic(self, place: Place, from: Text) -> Res<bool> {
-        let Some(chain) = self.initializer_chain(place, from)? else { return Ok(false) };
+        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file))? else { return Ok(false) };
         let [names @ .., last] = &*chain else { return Ok(false) };
         if !last.call || names.len() > 2 || names.iter().any(|step| step.call || step.ctor) {
             return Ok(false);
@@ -97,14 +90,14 @@ impl<'m> Cx<'_, 'm> {
     /// The member that a pattern or a plain read takes off a value (`const { coach } = club`), by its declaration.
     fn awaited_member(self, place: Place, from: Text, awaited: bool, depth: u32) -> Res<Option<Point>> {
         let run = self.run;
-        let Some(chain) = self.initializer_chain(place, from)?.filter(|chain| chain.len() >= 2) else { return Ok(None) };
-        let (head, hop) = (chain[0], chain[chain.len() - 1]);
+        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file))?.filter(|chain| chain.len() >= 2) else { return Ok(None) };
+        let (head, hop) = (chain[0], &chain[chain.len() - 1]);
         // `var kit = options.Value`: the read takes the value out of the wrapper, as the same step of a chain does.
         if !hop.call && self.takes_out_of_wrapper(run.language_of(place.file), hop)? {
             return self.chain_point(place, &chain, depth + 1, false, None, None);
         }
         if let Some(declared) = self.chain_declared_type(place, &chain, depth)? {
-            return self.returned_point(Some(declared.written), declared.file, nobody(place.consumer), awaited, declared.by);
+            return self.returned_point(Some(declared.written), declared.file, Receiver::none(place.consumer), awaited, declared.by);
         }
         // A member of a class that is written by its name (`val table = Table.T`): such a class heads no chain of declared types.
         if chain.len() == 2 && !head.call && !head.ctor && !self.tables.class_files.of(head.name).is_empty() {
@@ -113,17 +106,16 @@ impl<'m> Cx<'_, 'm> {
         Ok(None)
     }
 
-    fn takes_out_of_wrapper(self, language: Language, hop: Segment) -> Res<bool> {
-        let run = self.run;
-        let Some(takes) = run.ask(language).value_out().map(|value_out| value_out.takes()).transpose()?.flatten() else { return Ok(false) };
-        Ok(takes(ValueHop { name: run.texts.get(hop.name), call: hop.call, index: hop.index }).is_some_and(|taken| taken.wrapper))
+    /// Whether the step takes the value out of a wrapper, as `.Value` does.
+    fn takes_out_of_wrapper(self, language: Language, step: &Segment) -> Res<bool> {
+        Ok(self.value_taken(language, step)?.is_some_and(|taken| taken.wrapper))
     }
 
     /// What an iterator stands at (`clubs.begin()`): an element of what it is called on. Where that is no collection the call is
     /// one like any other.
     fn element_of_iterator(self, place: Place, from: Text, iterator: Text, awaited: bool, depth: u32) -> Res<Option<Point>> {
         let run = self.run;
-        let chain = self.initializer_chain(place, from)?.filter(|chain| chain.len() >= 2);
+        let chain = self.chain_of_value(from, self.run.language_of(place.file))?.filter(|chain| chain.len() >= 2);
         let held = match &chain {
             Some(chain) => self.chain_declared_type(place, &chain[..chain.len() - 1], depth)?,
             None => None,
@@ -133,7 +125,7 @@ impl<'m> Cx<'_, 'm> {
             let element_of = run.ask(run.language_of(held.file)).collection_element_of()?;
             let element = element_of.and_then(|element_of| element_of(trim(run.texts.get(held.written)), Some(taken)));
             if let Some(element) = element.filter(|element| !element.is_empty()) {
-                return self.returned_point(Some(run.texts.keep(&element)), held.file, nobody(place.consumer), false, None);
+                return self.returned_point(Some(run.texts.keep(&element)), held.file, Receiver::none(place.consumer), false, None);
             }
         }
         self.initializer_point(place, &Initializer { from: Some(from), awaited, ..Initializer::default() }, depth + 1)
@@ -155,7 +147,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(index) = local.from_index else {
             let held = self.declared_element_in(language, kept, declared.file, None)?;
             return match held.filter(|held| held.text != Text::EMPTY) {
-                Some(Written { text, file }) => self.returned_point(Some(text), file, nobody(place.consumer), false, None),
+                Some(Written { text, file }) => self.returned_point(Some(text), file, Receiver::none(place.consumer), false, None),
                 None => Ok(None),
             };
         };
@@ -166,7 +158,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         // `auto [club, rank] = standing()` over a class of the project: its members in the order they are declared in.
-        let holder = self.returned_point(Some(kept), declared.file, nobody(place.consumer), false, None)?;
+        let holder = self.returned_point(Some(kept), declared.file, Receiver::none(place.consumer), false, None)?;
         let Some((name, file)) = holder.and_then(|holder| Some((holder.type_name, holder.type_file?))) else { return Ok(None) };
         let Some(class) = self.class_info(TypeRef { name, file }).filter(|class| said(class.extends).is_none()) else { return Ok(None) };
         let mut members = class.properties.of(model).iter().filter(|property| !property.is_static);
@@ -175,13 +167,8 @@ impl<'m> Cx<'_, 'm> {
         }
         let field = usize::try_from(index).ok().and_then(|index| members.nth(index)).and_then(|member| said(member.r#type));
         match field {
-            Some(field) => self.returned_point(Some(field.into()), file, nobody(place.consumer), false, None),
+            Some(field) => self.returned_point(Some(field.into()), file, Receiver::none(place.consumer), false, None),
             None => Ok(None),
         }
     }
-}
-
-/// The receiver of a function that is called on nothing that is known.
-pub(super) fn nobody(consumer: Text) -> Receiver {
-    Receiver { type_name: Text::EMPTY, type_file: None, consumer, class_side: false }
 }

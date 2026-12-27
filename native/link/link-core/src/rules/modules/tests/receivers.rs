@@ -2,7 +2,7 @@
 
 use super::with_a_package;
 use crate::calls::calls_of;
-use crate::tests::{borrowed, call, class, classes, fields, function, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, call, class, classes, fields, function, functions, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 use link_api::Text;
 use model::recording::Caller;
@@ -13,10 +13,6 @@ const BY_DIRECTORY: &str = r#""importsNameDirectories":true,"directoryScope":tru
 
 fn with(files: &[(&str, &str)], ask: impl FnOnce(Cx)) {
     with_run(Given::of(&PATH_HOOKS, BY_PATH, files), ask);
-}
-
-fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
 }
 
 fn sorted<'r>(cx: Cx<'r, '_>, names: &[Text]) -> Vec<&'r str> {

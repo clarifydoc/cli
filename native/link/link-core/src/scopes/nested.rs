@@ -70,7 +70,7 @@ impl NestedScopes {
 impl<'r, 'm> Cx<'r, 'm> {
     /// The tree of the functions of a file, whether one holds another or not.
     pub(super) fn nesting(self, file: FileId) -> &'r NestedScopes {
-        self.caches.scopes.nesting.of(file, || callable_nesting(self.run, self.run.analysis(file)))
+        self.caches.scopes.nesting.of(self.run, file, || callable_nesting(self.run, self.run.analysis(file)))
     }
 
     /// `None` for most files: no function of theirs holds another.

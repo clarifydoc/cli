@@ -6,7 +6,7 @@ use crate::languages::{package_scoped, same_type_space};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::{Run, Text};
-use link_shared::dir_with_slash;
+use link_shared::{dir_of, dir_with_slash};
 use model::{says, FileId, Language};
 
 /// The files that declare a type which is written behind its package (`packagedTypeFiles`).
@@ -62,9 +62,9 @@ impl<'r> Cx<'r, '_> {
         let (run, model) = (self.run, self.run.model());
         let (package, name) = qualified.rsplit_once('.').filter(|(package, _)| !package.is_empty())?;
         let type_name = run.texts.keep(name);
-        let folder = ["/", &package.replace('.', "/"), "/"].concat();
+        let folder = package.replace('.', "/");
         let in_package = |holder: FileId| {
-            ["/", dir_with_slash(run.path(holder))].concat().ends_with(&folder)
+            dir_of(run.path(holder)).strip_suffix(&*folder).is_some_and(|before| before.is_empty() || before.ends_with('/'))
                 || run.analysis(holder).package_name(model).is_some_and(|stated| run.text(stated) == package)
         };
         let declaring = self.tables.class_files.of(type_name).iter().copied();

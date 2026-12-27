@@ -1,9 +1,10 @@
 //! What a binding that is nearer than the function's own names says of a receiver.
 
 use crate::body::Asked;
+use crate::calls::Place;
+use crate::shape::is_plain_name;
 use crate::{Cx, Link, Res, Site};
 use link_api::Text;
-use link_shared::written::is_word;
 use model::Language;
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -13,9 +14,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !asked.is_qualified {
             return Ok(None);
         }
-        let parts = self.dotted_parts(site.name);
+        let parts = asked.parts(self);
         let leaf = *parts.last().expect("a name has a part");
-        match self.resolve_through_declared_type(site, &parts, leaf)? {
+        match self.resolve_through_declared_type(site, parts, leaf)? {
             Some(link) => Ok(Some(link)),
             None => self.nearer_extension_link(site, leaf),
         }
@@ -35,7 +36,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(None);
         }
         let Some(stated) = self.nearer_written_type(site, language)?.and_then(Text::said) else { return Ok(None) };
-        let place = self.place_of(site);
+        let place = Place::of(self.run, site);
         let name = self.member_called(language, leaf);
         if let Some(link) = self.collection_extension_link(site, place, &receiver, name, Some(stated))? {
             return Ok(Some(link));
@@ -61,8 +62,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             };
         }
         let name = run.text(from.from);
-        let is_name = !name.starts_with(|first: char| first.is_ascii_digit()) && !name.is_empty() && name.chars().all(|c| is_word(c) || c == '$');
-        if from.awaited.is_some() || from.member.is_some() || from.handed.is_some() || from.iterator.is_some() || !is_name {
+        if from.awaited.is_some() || from.member.is_some() || from.handed.is_some() || from.iterator.is_some() || !is_plain_name(name) {
             return Ok(None);
         }
         outside!(20134)

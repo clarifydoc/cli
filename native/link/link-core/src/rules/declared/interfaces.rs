@@ -1,10 +1,10 @@
 //! The method that a class has from an interface it implements.
 
+use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::classes::Hit;
 use crate::groups::add_once;
 use crate::languages::same_type_space;
 use crate::tables::bare_class_name;
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::{Cx, Res, TypeRef};
 use link_api::Text;
 use link_shared::only;
@@ -106,8 +106,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#interfaceMember@e7d3ac32586a
     fn interface_member(self, interface: TypeRef, method: Text, from: Option<FileId>) -> Res<Option<Hit>> {
         let run = self.run;
-        if let Some(def) = self.member_symbol(interface, method)? {
-            return Ok(Some(Hit { file: interface.file, symbol: def.name, line: def.line }));
+        if let Some(hit) = self.member_hit(interface, method)? {
+            return Ok(Some(hit));
         }
         let Some(name) = self.member_text(interface, method) else { return Ok(None) };
         let named = self.tables.qualified_defs.get(self.name_key(run.language_of(interface.file), name)).map_or(&[][..], Vec::as_slice);
@@ -123,6 +123,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         let Some(part) = only(parts) else { return Ok(None) };
-        Ok(self.member_symbol(part, method)?.map(|def| Hit { file: part.file, symbol: def.name, line: def.line }))
+        self.member_hit(part, method)
     }
 }

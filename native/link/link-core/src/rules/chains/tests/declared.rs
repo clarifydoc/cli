@@ -1,7 +1,7 @@
 //! What a value is declared as.
 
 use super::*;
-use crate::calls::Taken;
+use link_api::ElementUse;
 
 #[test]
 fn a_field_of_the_callers_class_is_declared_as_written() {
@@ -76,7 +76,7 @@ fn a_variable_outside_of_every_function_is_one_of_the_package() {
 
 #[test]
 fn an_element_is_taken_as_the_code_takes_it() {
-    let of = |hooks: &'static Hooks, stated: &str, written: &str, taken: Option<Taken>| {
+    let of = |hooks: &'static Hooks, stated: &str, written: &str, taken: Option<ElementUse>| {
         with_run(Given::of(hooks, stated, &[("a.ts", "")]), |cx| {
             let language = cx.run.language_of(cx.file_of("a.ts"));
             let found = cx.declared_element_in(language, cx.name(written), cx.file_of("a.ts"), taken).unwrap();
@@ -84,13 +84,16 @@ fn an_element_is_taken_as_the_code_takes_it() {
         })
     };
     let kit = Some("Kit".to_string());
-    assert_eq!([of(&ELEMENTS, COLLECTIONS, " List<Kit> ", None), of(&ELEMENTS, COLLECTIONS, "chan Kit", Some(Taken::Received))], [kit.clone(), kit.clone()]);
     assert_eq!(
-        [of(&ELEMENTS, COLLECTIONS, "List<Kit>", Some(Taken::Iterated)), of(&ELEMENTS, COLLECTIONS, "List<Kit>", Some(Taken::Dereferenced))],
+        [of(&ELEMENTS, COLLECTIONS, " List<Kit> ", None), of(&ELEMENTS, COLLECTIONS, "chan Kit", Some(ElementUse::Received))],
+        [kit.clone(), kit.clone()]
+    );
+    assert_eq!(
+        [of(&ELEMENTS, COLLECTIONS, "List<Kit>", Some(ElementUse::Iterated)), of(&ELEMENTS, COLLECTIONS, "List<Kit>", Some(ElementUse::Dereferenced))],
         [kit.clone(), kit]
     );
     assert_eq!(
-        [of(&ELEMENTS, COLLECTIONS, "List<Kit>", Some(Taken::Received)), of(&ELEMENTS, COLLECTIONS, "chan Kit", Some(Taken::Dereferenced))],
+        [of(&ELEMENTS, COLLECTIONS, "List<Kit>", Some(ElementUse::Received)), of(&ELEMENTS, COLLECTIONS, "chan Kit", Some(ElementUse::Dereferenced))],
         [None, None]
     );
     assert_eq!([of(&Hooks::NONE, "", "List<Kit>", None), of(&ELEMENTS, COLLECTIONS, "List<>", None)], [None, None]);
@@ -99,7 +102,7 @@ fn an_element_is_taken_as_the_code_takes_it() {
 #[test]
 fn a_named_type_is_the_collection_that_it_is_declared_as() {
     let alias = list("collectionTypes", &[r#"{"name":"Kits","type":"List<Kit>","line":1}"#]);
-    let of = |written: &str, taken: Option<Taken>| {
+    let of = |written: &str, taken: Option<ElementUse>| {
         with_run(Given::of(&ELEMENTS, COLLECTIONS, &[("a.ts", &alias)]), |cx| {
             let file = cx.file_of("a.ts");
             let found = cx.declared_element_in(cx.run.language_of(file), cx.name(written), file, taken).unwrap();
@@ -107,5 +110,5 @@ fn a_named_type_is_the_collection_that_it_is_declared_as() {
         })
     };
     assert_eq!([of("Kits", None), of("*Kits", None)], [Some("Kit".into()), Some("Kit".into())]);
-    assert_eq!([of("Fans", None), of("cup.Kits", None), of("Kits", Some(Taken::Iterated))], [None, None, None]);
+    assert_eq!([of("Fans", None), of("cup.Kits", None), of("Kits", Some(ElementUse::Iterated))], [None, None, None]);
 }

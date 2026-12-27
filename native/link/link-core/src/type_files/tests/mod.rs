@@ -9,10 +9,9 @@ mod nested;
 mod paths;
 
 use crate::context::Told;
-use crate::tables::TypeRef;
-use crate::tests::{classes, importing, imports, paths, with_shared, Given, BY_PATH};
+use crate::tests::{at, classes, importing, imports, paths, shown, told, with_shared, Given, BY_PATH};
 use crate::Cx;
-use link_api::{Hooks, ImportedFile, Run, Text};
+use link_api::{Hooks, ImportedFile, Text};
 use model::{ClassInfo, FileId, Id};
 
 /// The path in front of the ending that a source leads to: `crate::spare::kit` to `spare/kit`.
@@ -47,23 +46,6 @@ fn with<T>(stated: &str, files: &[(&str, &str)], ask: impl FnOnce(Cx) -> T) -> T
 
 fn class(name: &str) -> String {
     classes(&[crate::tests::class(name, [1, 2], &[], "")])
-}
-
-/// The class `name` that the file of the path declares.
-fn at(cx: Cx, path: &str, name: &str) -> TypeRef {
-    TypeRef { name: cx.name(name), file: cx.file_of(path) }
-}
-
-fn shown(run: &Run, class: TypeRef) -> String {
-    format!("{} {}", run.path(class.file), run.texts.get(class.name))
-}
-
-fn told(run: &Run, class: Told<TypeRef>) -> String {
-    match class {
-        Told::Is(class) => shown(run, class),
-        Told::Nothing => "nothing".to_string(),
-        Told::Unsaid => "unsaid".to_string(),
-    }
 }
 
 fn lines(cx: Cx, classes: &[Id<ClassInfo>]) -> Vec<u32> {

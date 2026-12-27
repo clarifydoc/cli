@@ -63,7 +63,7 @@ impl<'r> Cx<'r, '_> {
 
     /// The paths of the classes that the file opens, and of what these descend from or mix in.
     fn inherited_paths(self, file: FileId) -> Res<&'r NameSet> {
-        self.caches.type_files.inherited_paths.of_or_try(file, || {
+        self.caches.type_files.inherited_paths.of_or_try(self.run, file, || {
             let mut inherited = Vec::new();
             for scope in self.opened_paths(file)? {
                 inherited.extend(self.ancestor_paths_of(self.run.language_of(file), *scope)?.iter().copied());

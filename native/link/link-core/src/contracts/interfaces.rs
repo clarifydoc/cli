@@ -610,7 +610,7 @@ mod tests {
             let shared = r#""familyOfExtension":{"java":"jvm","kt":"jvm"}"#;
             crate::tests::with_hooks(&format!("[{}]", files.join(",")), [shared, "[]"], crate::tests::NO_FACTS, &Hooks::NONE, |run| {
                 let mut building = crate::tables::Building::make(run, &mut ());
-                building.caches = crate::Caches::new(run);
+                building.caches = crate::Caches::default();
                 table(building.cx()).into_iter().filter(|row| row.contains('|')).collect::<Vec<_>>()
             })
         };

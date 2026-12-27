@@ -16,18 +16,13 @@ struct TypeScope {
     part: bool,
 }
 
+#[derive(Default)]
 pub(super) struct Known {
     scopes: PerFile<NumberTable<Text, TypeScope>>,
     /// The files that declare the type which a part of it in the file adds to.
     owners: Cached<(FileId, Text), Rc<[FileId]>>,
     /// By the file, the name of the type and the file that asks.
     hidden: Cached<(FileId, Text, FileId), bool>,
-}
-
-impl Known {
-    pub(super) fn new(files: usize) -> Self {
-        Known { scopes: PerFile::new(files), owners: Cached::default(), hidden: Cached::default() }
-    }
 }
 
 impl<'r> Cx<'r, '_> {
@@ -60,7 +55,7 @@ impl<'r> Cx<'r, '_> {
 
     fn type_scopes(self, file: FileId) -> &'r NumberTable<Text, TypeScope> {
         let run = self.run;
-        self.caches.lookup.restricted.scopes.of(file, || {
+        self.caches.lookup.restricted.scopes.of(self.run, file, || {
             let (model, file) = (run.model(), run.analysis(file));
             let aliases = file.type_aliases(model).unwrap_or_default().of(model);
             let aliased: Vec<&str> = aliases.iter().map(|alias| type_leaf(run.text(alias.r#type))).collect();

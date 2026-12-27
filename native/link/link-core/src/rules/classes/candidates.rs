@@ -1,5 +1,7 @@
 //! The files that declare the class at the head of a call, by what the name is written as and by what the caller can name.
 
+use crate::basics::limits::MAX_BASE_DEPTH;
+use crate::basics::names::{after_last, before_last};
 use crate::classes::declaration::is_type_part;
 use crate::languages::{nested_needs_owner, types_span_files};
 use crate::members::Classes;
@@ -7,12 +9,9 @@ use crate::tables::{NamedIn, TwinSide, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res, Site, Told};
 use link_api::{LexicalPath, Text};
-use link_shared::{common_prefix_length, extension_family};
+use link_shared::{common_prefix_length, family_name};
 use model::{said, says, ClassInfo, FileId, ManifestFactsHas};
 use std::cmp::Reverse;
-
-/// How far up the classes that a class extends are followed by their names.
-const MOST_BASES: usize = 8;
 
 /// The question of [`Cx::class_name_member`](Cx::class_name_member).
 #[derive(Clone, Copy)]
@@ -107,9 +106,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, project) = (self.run, project_of(self.run, file));
         let simple = self.simple_class_name(file, written)?;
         let known = self.tables.class_name_index.get(simple);
-        let method = asked.parts[1..].iter().map(|part| run.texts.get(*part)).collect::<Vec<_>>().join(".");
+        let method = match asked.parts {
+            [_, method] => *method,
+            parts => run.texts.keep(&parts[1..].iter().map(|part| run.texts.get(*part)).collect::<Vec<_>>().join(".")),
+        };
         let mut named = Named {
-            files: known.cloned().unwrap_or_default(),
+            files: Vec::new(),
             class: simple,
             plain: known.is_some(),
             by_path: false,
@@ -117,7 +119,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             imported: false,
             renamed: false,
             nested: Vec::new(),
-            method: run.texts.keep(&method),
+            method,
         };
         if run.texts.get(written).contains("::") {
             match self.lexical_path(run.texts.get(asked.parts[0]), file, project, &self.tables.class_at)? {
@@ -138,6 +140,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         } else if let Some((name, declaring)) = renamed.filter(|(_, file)| !of_namespace(file)) {
             let Some(declaring) = declaring else { return Ok(None) };
             (named.files, named.class, named.imported) = (vec![declaring], name, true);
+        } else if !named.at_path {
+            named.files = known.cloned().unwrap_or_default();
         }
         Ok(Some(named))
     }
@@ -235,9 +239,8 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// A class that is called by its name is one of the caller's own language family. A file of no family stays.
     fn of_family(self, asked: Asked<'_, 'm>, named: &mut Named) -> Res<()> {
-        let family = |file: FileId| extension_family(self.run.path(file), self.run);
-        if let Some(own) = family(asked.site.file) {
-            named.files.retain(|file| family(*file).is_none_or(|other| other == own));
+        if let Some(own) = family_name(self.run, asked.site.file) {
+            named.files.retain(|file| family_name(self.run, *file).is_none_or(|other| other == own));
         }
         Ok(())
     }
@@ -255,8 +258,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if named.files.iter().any(declares) {
             named.files.retain(declares);
         }
-        let package = |file: FileId| run.analysis(file).package_name(run.model()).map_or("", |name| run.text(name));
-        if named.files.iter().any(|file| package(*file) != package(named.files[0])) {
+        if named.files.iter().any(|file| self.package_of(*file) != self.package_of(named.files[0])) {
             named.files = self.nested_package_file(file, simple, &named.files, Some(named.method))?.into_iter().collect();
         }
         Ok(())
@@ -418,7 +420,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if absolute {
             return Ok(kept(&|paths| paths.is_empty()));
         }
-        let owner = |path: &str| path.rsplit_once("::").map_or("", |(owner, _)| owner).to_string();
+        let owner = |path: &str| before_last(path, "::").to_string();
         let unopened = |space: &str| {
             let names_it = |scope: &&str| scope.strip_prefix(space).is_some_and(|rest| rest.starts_with("::"));
             !space.is_empty() && scopes.iter().any(names_it) && !scopes.contains(&space)
@@ -438,11 +440,11 @@ impl<'r, 'm> Cx<'r, 'm> {
         let run = self.run;
         let mut seen: Vec<Text> = Vec::new();
         let mut level: Vec<&str> = classes.filter_map(|class| said(class.extends)).map(|base| run.text(base)).collect();
-        for _ in 0..MOST_BASES {
+        for _ in 0..MAX_BASE_DEPTH {
             let mut next = Vec::new();
             for written in level {
                 // A name that nobody has kept is that of no class.
-                let Some(base) = written.rsplit("::").next().and_then(|last| run.texts.find(last)) else { continue };
+                let Some(base) = run.texts.find(after_last(written, "::")) else { continue };
                 if base == name {
                     return true;
                 }

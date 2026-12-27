@@ -1,7 +1,7 @@
 //! What a language states of its files, its packages and its types, asked by more than one part of the linker.
 
 use link_api::{Run, Text};
-use link_shared::{dir_with_slash, extension_family};
+use link_shared::{dir_with_slash, family_name};
 use model::{FileId, Key, Language};
 
 /// Whether the language splits one type across the files of a folder: only there classes of one name in one folder are one
@@ -87,10 +87,16 @@ pub(crate) fn family_of(run: &Run, language: Language) -> Text {
 /// has none, of one language.
 // port: src/core/typed-receivers.ts#sameTypeSpace@c880359ea408
 pub(crate) fn same_type_space(run: &Run, a: FileId, b: FileId) -> bool {
-    match [a, b].map(|file| extension_family(run.path(file), run).filter(|family| !family.is_empty())) {
+    match [a, b].map(|file| family_name(run, file).and_then(Text::said)) {
         [Some(a), Some(b)] => a == b,
         _ => run.language_of(a) == run.language_of(b),
     }
+}
+
+/// Whether the endings of two files are of one family, or neither is of any. `same_type_space` is another rule: it goes by the
+/// language where an ending has no family. A loop that holds one side reads that side once with `family_name`.
+pub(crate) fn same_family(run: &Run, a: FileId, b: FileId) -> bool {
+    family_name(run, a) == family_name(run, b)
 }
 
 /// Those of the files whose types code of `file` can name.
@@ -130,6 +136,8 @@ mod tests {
         with_facts(FILES, NO_FACTS, |run| {
             let [go, java, bare] = ["kit.go", "kit.java", "kit"].map(|path| run.file(path).unwrap());
             assert!(same_type_space(run, go, bare) && !same_type_space(run, go, java));
+            // No family is stated here, and none is that of none.
+            assert!(same_family(run, go, java));
         });
     }
 }

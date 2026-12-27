@@ -9,9 +9,10 @@ mod scope;
 mod scoped;
 mod types;
 
-use crate::tests::{fields, import, imports, Given, BY_PATH, PATH_HOOKS};
+use crate::basics::callers::class_of_caller;
+use crate::tests::{fields, import, imports, shown, told, Given, BY_PATH, PATH_HOOKS};
 use crate::{Cx, Place, Point, Res, Stop, Told, TypeRef};
-use link_api::{Hooks, ImportedDirectory, Run};
+use link_api::{Hooks, ImportedDirectory};
 
 /// Asks about files of a language that states this and that an import names the file.
 fn with<T>(stated: &str, files: &[(&str, &str)], ask: impl FnOnce(Cx) -> T) -> T {
@@ -46,27 +47,15 @@ fn alias(name: &str, target: &str) -> String {
     format!(r#""typeAliases":[{{"name":"{name}","type":"{target}","line":1}}]"#)
 }
 
-fn shown(run: &Run, class: TypeRef) -> String {
-    format!("{} {}", run.path(class.file), run.texts.get(class.name))
-}
-
-fn told(run: &Run, class: Told<TypeRef>) -> String {
-    match class {
-        Told::Is(class) => shown(run, class),
-        Told::Nothing => "nothing".to_string(),
-        Told::Unsaid => "unsaid".to_string(),
-    }
-}
-
 /// Sets the line of the row that is asked for.
 fn at_line(cx: Cx, path: &str, line: u32) {
     let at = crate::calls::CallAt { file: cx.file_of(path), symbol: cx.name("play"), line, column: None };
     cx.caches.calls.call_at.set(Some(at));
 }
 
-/// The function `symbol` of `user.x`, in the class before its last dot.
+/// The function `symbol` of `user.x`, in the class that it begins with.
 fn place(cx: Cx, symbol: &str) -> Place {
-    let consumer = symbol.rsplit_once('.').map_or("", |(class, _)| class);
+    let consumer = class_of_caller(symbol).unwrap_or("");
     Place { file: cx.file_of("user.x"), symbol: cx.name(symbol), consumer: cx.name(consumer) }
 }
 

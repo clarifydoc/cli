@@ -71,6 +71,23 @@ impl<T> Told<T> {
         found.map_or(Told::Unsaid, Told::Is)
     }
 
+    /// The answer, for a rule that goes on in one way where there is none. Not where `Nothing` ends a rule and `Unsaid` does not.
+    pub(crate) fn known(self) -> Option<T> {
+        match self {
+            Told::Is(found) => Some(found),
+            Told::Nothing | Told::Unsaid => None,
+        }
+    }
+
+    /// The same word on something that is made of the answer.
+    pub(crate) fn map<U>(self, of: impl FnOnce(T) -> U) -> Told<U> {
+        match self {
+            Told::Is(found) => Told::Is(of(found)),
+            Told::Nothing => Told::Nothing,
+            Told::Unsaid => Told::Unsaid,
+        }
+    }
+
     /// The same, or what another rule says where this one has no word on it.
     pub(crate) fn or(self, other: impl FnOnce() -> Self) -> Self {
         if let Told::Unsaid = self {
@@ -140,6 +157,7 @@ impl<'m> Cx<'_, 'm> {
 ///   are given. An answer that rests on one of the three is kept only by a question that the main loop alone asks.
 ///
 /// Each part has its own field, and what it holds is that part's affair.
+#[derive(Default)]
 pub struct Caches {
     /// What is known while the calls are linked.
     pub calls: calls::Calls,
@@ -159,27 +177,4 @@ pub struct Caches {
     pub type_files: type_files::Cache,
     pub visible: visible::Cache,
     pub flow: flow::Cache,
-}
-
-impl Caches {
-    pub fn new(run: &Run) -> Self {
-        Caches {
-            calls: calls::Calls::default(),
-            owner_indexes: PerFile::new(run.files().len()),
-            rules: rules::Caches::new(run),
-            basics: basics::Cache::default(),
-            shape: shape::Cache::new(run),
-            scopes: scopes::Cache::new(run),
-            classes: classes::Cache::new(run),
-            imports: imports::Cache::new(run),
-            packages: packages::Cache::new(run),
-            catalogs: catalogs::Cache::new(run),
-            contracts: contracts::Cache::new(run),
-            lookup: lookup::Cache::new(run),
-            members: members::Cache::new(run),
-            type_files: type_files::Cache::new(run),
-            visible: visible::Cache::new(run),
-            flow: flow::Cache::new(run),
-        }
-    }
 }

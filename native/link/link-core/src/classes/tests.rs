@@ -2,6 +2,7 @@ use super::*;
 use crate::tests::{calls, class, definition, function, list, with_run, with_tables, Given};
 use crate::TwinSide;
 use js_regex::js_regex;
+use link_api::Run;
 
 const NO_RULE: &str = "";
 const FILE: &str = "club.go";

@@ -88,7 +88,7 @@ fn each_language_family_counts_its_own() {
         {"filePath":"c.kt","language":"kotlin","classes":[{"name":"Club","line":3}]}]"#;
     crate::tests::with_facts(files, [r#"{"java":{"has":{},"family":"jvm"},"kotlin":{"has":{},"family":"jvm"}}"#, r#"{"java":{},"kotlin":{}}"#], |run| {
         let mut building = crate::tables::Building::make(run, &mut ());
-        building.caches = crate::Caches::new(run);
+        building.caches = crate::Caches::default();
         assert_eq!(entries(building.cx(), "Club"), ["a.go:1 x3", "go a.go:1 x1", "jvm b.java:2 x2"]);
     });
 }

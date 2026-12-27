@@ -17,7 +17,7 @@ mod values;
 
 pub use frame::{link_files, Looped};
 pub(crate) use given::{
-    BareClass, Chain, DeclaredType, FactoryBinding, FitDef, InScopeBinding, NamespaceCall, NestedType, PathOwner, Receiver, ResolvedType, Taken, TypePart, Via,
+    BareClass, Chain, DeclaredType, FactoryBinding, FitDef, InScopeBinding, NamespaceCall, NestedType, PathOwner, Receiver, ResolvedType, TypePart, Via,
     Written,
 };
 pub use guards::InFlight;
@@ -66,6 +66,19 @@ pub struct Calls {
     pub typing_results: InFlight<ResultOf>,
     /// The bindings whose initializer is being typed: `x = y.make()` beside `y = x.make()`.
     pub resolving_bindings: InFlight<BindingOf>,
+}
+
+impl Calls {
+    /// The line of the row that is asked for, where that stands in the file: a line says nothing of another file's scopes. Not
+    /// for the places where the TypeScript reads the line without a look at the file, nor for those that hold more against it.
+    pub(crate) fn line_in(&self, file: FileId) -> Option<u32> {
+        self.call_at.get().filter(|at| at.file == file).map(|at| at.line)
+    }
+
+    /// Opens the call that is resolved to type a value. `None` where it is asked inside its own answer.
+    pub(crate) fn open_call(&self, call: PackageCall) -> Option<guards::Open<'_, PackageCall>> {
+        guards::open(&self.resolving_package_calls, call)
+    }
 }
 
 /// The row of a call (`LinkContext.callAt`).

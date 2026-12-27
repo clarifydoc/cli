@@ -2,6 +2,7 @@
 //! name.
 
 use super::class_path::Classes;
+use crate::basics::names::{after_last, before_generics, before_last};
 use crate::groups::add_once;
 use crate::languages::nested_needs_owner;
 use crate::lookup::pick::path_to;
@@ -79,7 +80,7 @@ impl<'r> Cx<'r, '_> {
         let path = match bound[..] {
             [import] if packaged && import.in_scope.is_none() && import.scope(model).is_none() => {
                 let full = self.bound_path(import, head);
-                let path = full.rsplit_once('.').map_or("", |(package, _)| package).to_string();
+                let path = before_last(&full, ".").to_string();
                 Some(OwnerPackage { path, source: file, inline: false, maybe: false })
             }
             _ => None,
@@ -106,7 +107,7 @@ impl<'r> Cx<'r, '_> {
     fn bound_path(self, import: &ImportInfo, name: &str) -> String {
         let exported = self.alias_of(import, name).unwrap_or(name);
         let source = self.run.text(import.source);
-        if source.rsplit('.').next() == Some(exported) {
+        if after_last(source, ".") == exported {
             source.to_string()
         } else {
             [source, ".", exported].concat()
@@ -122,7 +123,7 @@ impl<'r> Cx<'r, '_> {
         let run = self.run;
         let packages: Vec<(FileId, &str)> = files.iter().map(|file| (*file, self.package_of_class(*file, name))).collect();
         let holding = |path: &str| -> Vec<FileId> {
-            let leaf = path.rsplit('.').next().unwrap_or_default();
+            let leaf = after_last(path, ".");
             let around = |package: &str| package.is_empty() || path.strip_prefix(package).is_some_and(|rest| rest.starts_with('.'));
             let holds = |file: FileId, package: &str| package == path || (around(package) && Classes::of(run, file).has(leaf));
             packages.iter().filter(|(file, package)| holds(*file, package)).map(|(file, _)| *file).collect()
@@ -266,7 +267,7 @@ impl<'r> Cx<'r, '_> {
         if !written.contains("::") || !self.run.gives(language, ManifestFactsHas::LexicalConstants) {
             return Ok(Some(name));
         }
-        let leaf = self.run.texts.get(name).rsplit(':').next().unwrap_or_default();
+        let leaf = after_last(self.run.texts.get(name), ":");
         let absolute = js_regex!(r"(?<![\w:])(?:::[A-Z]\w*)+(?![\w:])").exec(written, 0);
         let is_the_name = |path: &&str| path.strip_suffix(leaf).is_some_and(|around| around.ends_with("::"));
         Ok(Some(absolute.as_ref().map(|found| found.as_str()).filter(is_the_name).map_or(name, |path| self.run.texts.keep(path))))
@@ -290,8 +291,8 @@ impl<'r> Cx<'r, '_> {
 
 /// The name that a supertype has as an owner: without its arguments and what stands in front of it.
 fn owner_of_base<'m>(run: &Run<'m>, base: Str) -> Option<&'m str> {
-    let base = run.text(base).split('<').next().unwrap_or_default();
-    let name = trim(base.rsplit('.').next().unwrap_or_default());
+    let base = before_generics(run.text(base));
+    let name = trim(after_last(base, "."));
     is_capitalized(name).then_some(name)
 }
 

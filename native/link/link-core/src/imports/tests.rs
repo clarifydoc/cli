@@ -1,6 +1,6 @@
 use super::*;
 use crate::languages::imports_share_scope;
-use crate::tests::{borrowed, function, list, stop, with_run, Given};
+use crate::tests::{borrowed, functions, list, stop, with_run, Given};
 use crate::Stop;
 use link_api::{ForeignImport, Hooks};
 
@@ -204,11 +204,6 @@ fn what_a_language_states_decides_over_its_imports() {
         assert_eq!(cx.member_module_stems(Language::Typescript), stop(16335));
         assert!(imports_share_scope(cx.run, Language::Typescript));
     });
-}
-
-/// Functions of these names, on the lines 1, 2 and so on.
-fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
 }
 
 /// `export { name } from "source"`, with more of its fields.

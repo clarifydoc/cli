@@ -3,14 +3,16 @@
 
 use super::{Asked, Found, Step};
 use crate::basics::links::receiver_namespace;
+use crate::basics::names::after_last;
 use crate::catalogs::class_catalog::own_constructor;
+use crate::classes::Hit;
 use crate::imports::bindings::is_wildcard_import;
 use crate::imports::Defined;
 use crate::languages::{imports_share_scope, textual_include};
-use crate::{Cx, Link, Res, Site};
+use crate::{Cx, Link, Res, Site, TypeRef};
 use js_regex::js_regex;
 use link_api::Text;
-use model::{says, Confidence, FileId, ManifestFactsHas, SymbolLinkStrategy};
+use model::{says, Confidence, ManifestFactsHas, SymbolLinkStrategy};
 use std::ops::ControlFlow;
 
 impl<'m> Cx<'_, 'm> {
@@ -32,7 +34,7 @@ impl<'m> Cx<'_, 'm> {
             }
             if self.run.states(asked.analysis.language, |facts| facts.directory_scope) {
                 if let Some(hit) = self.directory_function(site.file, site.name)? {
-                    return self.answer(site, (hit.file, hit.def.name, hit.def.line), Confidence::Extracted, SymbolLinkStrategy::Direct);
+                    return self.answer(site, hit, Confidence::Extracted, SymbolLinkStrategy::Direct);
                 }
             }
         }
@@ -49,18 +51,11 @@ impl<'m> Cx<'_, 'm> {
         }
         // A macro is what a call falls back on where no function of the name is in scope.
         if !asked.is_qualified {
-            if let Some((file, found)) = self.macro_definition(site.file, site.name)? {
-                let of_file = file == site.file;
-                let confidence = if of_file { Confidence::Extracted } else { Confidence::Inferred };
-                let strategy = if of_file { SymbolLinkStrategy::Direct } else { SymbolLinkStrategy::ImportFile };
-                return self.answer(site, (file, site.name, found.of(self.run.model()).line), confidence, strategy);
+            if let Some(link) = self.macro_called(site)? {
+                return Ok(ControlFlow::Break(Some(link)));
             }
         }
         Ok(ControlFlow::Continue(found))
-    }
-
-    fn answer<T>(self, site: Site<'m>, target: (FileId, Text, u32), confidence: Confidence, strategy: SymbolLinkStrategy) -> Res<Step<T>> {
-        Ok(ControlFlow::Break(Some(self.make_link(site, target, confidence, strategy)?)))
     }
 
     /// A function by the name of its namespace, or a class of one that is constructed. No function of a namespace is looked up
@@ -69,7 +64,7 @@ impl<'m> Cx<'_, 'm> {
         let (texts, language) = (&self.run.texts, asked.analysis.language);
         let name = texts.get(site.name);
         never!(!asked.is_qualified && (says(asked.analysis.declared_namespace) || name.contains('\\')), 15249);
-        let leaf = texts.keep(name.rsplit('.').next().unwrap_or(""));
+        let leaf = texts.keep(after_last(name, "."));
         if self.has_function_namespaces(language) {
             let receiver = site.receiver_type.map(|receiver| texts.get(receiver));
             never!(!asked.is_qualified || receiver_namespace(name, receiver, texts.get(leaf)).is_some(), 15258);
@@ -78,7 +73,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let Some(built) = self.construction_through_namespace(site, leaf)? else { return Ok(None) };
-        self.make_link(site, (built.file, built.symbol, built.line), Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
+        self.make_link(site, built, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
     }
 
     /// The function of the one file that defines the name, among those that put all their names in the scope of the caller: a
@@ -145,21 +140,19 @@ impl<'m> Cx<'_, 'm> {
         if site.call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty()) && self.direct_call_misfit(site, &hit.def)? {
             return Ok(ControlFlow::Break(None));
         }
-        self.answer(site, (hit.file, hit.def.name, hit.def.line), Confidence::Inferred, SymbolLinkStrategy::ImportFile)
+        self.answer(site, hit, Confidence::Inferred, SymbolLinkStrategy::ImportFile)
     }
 
     /// What an import puts in scope by its name: a member of a module or a type, a class, or a class that is constructed.
     fn by_an_import_of_the_name(self, site: Site<'m>) -> Res<Option<Link>> {
         let (run, model, Site { file, name, .. }) = (self.run, self.run.model(), site);
         if let Some(hit) = self.in_scope_member(file, name, false)? {
-            let confidence = if hit.named { Confidence::Extracted } else { Confidence::Inferred };
-            let Defined { file, def, .. } = hit.found;
-            return self.make_link(site, (file, def.name, def.line), confidence, SymbolLinkStrategy::ImportFile).map(Some);
+            return self.in_scope_link(site, hit).map(Some);
         }
         // `Match(3)` under `import a.b.Match`, in a file that imports nothing whole.
         let binders = self.name_binders(file, name)?;
         if let Some(Defined { file, def, .. }) = self.bound_import_class(file, name, &binders)? {
-            return self.make_link(site, (file, def.name, def.line), Confidence::Extracted, SymbolLinkStrategy::ImportFile).map(Some);
+            return self.make_link(site, Hit::of(file, &def), Confidence::Extracted, SymbolLinkStrategy::ImportFile).map(Some);
         }
         let Some(built) = self.bare_constructed_class(file, site.symbol, name)? else { return Ok(None) };
         let class = built.class.of(model);
@@ -167,11 +160,9 @@ impl<'m> Cx<'_, 'm> {
         if built.is_abstract {
             return self.make_link(site, (built.file, name, class.line), Confidence::Inferred, SymbolLinkStrategy::ClassName).map(Some);
         }
-        let (symbol, line) = match own_constructor(run, class, run.language_of(built.file), false) {
-            Some(own) => (run.texts.keep(&[run.texts.get(name), ".", run.text(own.name)].concat()), own.line),
-            None => (name, class.line),
-        };
-        self.make_link(site, (built.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
+        let own = own_constructor(run, class, run.language_of(built.file), false);
+        let target = self.constructor_or_class(TypeRef { name, file: built.file }, class.line, own);
+        self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
     }
 
     /// A procedure that the global scope of the project holds, bare or behind the name of its module.
@@ -185,6 +176,6 @@ impl<'m> Cx<'_, 'm> {
             None => (Some(Text::EMPTY), site.name),
         };
         let Some(hit) = self.project_global_member(site.file, site.symbol, head, leaf, site.line)? else { return Ok(None) };
-        self.make_link(site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, SymbolLinkStrategy::Direct).map(Some)
+        self.make_link(site, hit, Confidence::Inferred, SymbolLinkStrategy::Direct).map(Some)
     }
 }

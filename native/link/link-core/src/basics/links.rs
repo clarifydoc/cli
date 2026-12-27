@@ -42,7 +42,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let class = self.class_info(inner).expect("a nested class is found by its key");
         let language = run.language_of(inner.file);
         if let Some(own) = count.and_then(|_| own_constructor(run, class, language, false)) {
-            let symbol = run.texts.keep(&[run.texts.get(inner.name), ".", run.text(own.name)].concat());
+            let symbol = run.texts.member(inner.name, own.name);
             return self.make_link(site, (inner.file, symbol, own.line), confidence, SymbolLinkStrategy::Constructor);
         }
         self.make_link(site, (inner.file, inner.name, class.line), confidence, strategy)
@@ -74,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The imports that hold for the call that is being linked, where it stands in this file.
     // port: src/core/symbol-linker.ts#importsHere@21c03fbea491
     pub(crate) fn imports_here(self, file: FileId) -> Imports<'m> {
-        self.imports_at_line(file, self.caches.calls.call_at.get().filter(|at| at.file == file).map(|at| at.line))
+        self.imports_at_line(file, self.caches.calls.line_in(file))
     }
 
     /// Whether the name of the call is only what is left of a longer one, in a language that writes a path from its head on.
@@ -101,7 +101,7 @@ mod tests {
 
     fn link_to(cx: Cx, path: &str, symbol: &str, line: u32) -> Link {
         let site = cx.site("a.go", "play", 5);
-        Link::direct(site, (cx.file_of(path), cx.name(symbol), line), model::SymbolLinkRelation::Calls)
+        Link::direct(site, (cx.file_of(path), cx.name(symbol), line).into())
     }
 
     #[test]

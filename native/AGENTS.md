@@ -63,6 +63,7 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 | [rules/](link/link-core/src/rules/mod.rs) | the rules that say what a call means, a folder by what they know of it |
 | [body.rs](link/link-core/src/body.rs), `body/` | `resolveCallToDefinitionBody`: the order in which the rules are asked, a step a file |
 | [calls/](link/link-core/src/calls/mod.rs) | what holds for one call while it is linked, the guards that put it back, and the loop over the files (`frame.rs`) |
+| [basics/](link/link-core/src/basics/mod.rs) | what several folders need of a name, a call, its receiver, a caller, a package or overloads; the limits and names that TypeScript has once stand in `limits.rs`, the cuts of a written path or type in `names.rs`. Look here, in `groups.rs` (lists) and in `languages.rs` before you write a helper |
 | [dump.rs](link/link-core/src/dump.rs), `dump/` | the tables and the answers as text, for the comparison with the TypeScript only |
 
 - **A question gives `Res<…>`.** A `Stop` means that a line is reached which is not ported, never "no link". It goes up

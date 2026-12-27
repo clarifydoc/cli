@@ -1,6 +1,7 @@
 use super::read;
 use crate::tests::{
-    borrowed, class, classes, fields, function, import, importing, imports, list, object, with_run, with_shared, with_tables, Given, BY_PATH, PATH_HOOKS,
+    borrowed, class, classes, fields, function, import, importing, imports, list, object, package, with_run, with_shared, with_tables, Given, BY_PATH,
+    PATH_HOOKS,
 };
 use crate::SymbolDef;
 use link_api::Hooks;
@@ -8,10 +9,6 @@ use std::slice::from_ref;
 
 fn functions(names: &[&str]) -> String {
     list("functions", &names.iter().map(|name| function(name, [3, 5], "")).collect::<Vec<_>>())
-}
-
-fn package(name: &str) -> String {
-    format!(r#""packageName":"{name}""#)
 }
 
 #[test]

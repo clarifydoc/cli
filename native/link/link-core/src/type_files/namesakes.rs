@@ -36,7 +36,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// anywhere in the file.
     // port: src/core/symbol-linker.ts#declaresAtFileLevel@cd7000c434bf
     pub(crate) fn declares_at_file_level(self, file: FileId, name: Text) -> bool {
-        let names = self.caches.type_files.file_level_types.of(file, || {
+        let names = self.caches.type_files.file_level_types.of(self.run, file, || {
             let (run, model, analysis) = (self.run, self.run.model(), self.run.analysis(file));
             let modules = analysis.inline_modules.unwrap_or_default().of(model);
             let open = analysis.classes.of(model).iter().zip(class_holders(model, analysis)).filter(|(class, holder)| {

@@ -1,5 +1,6 @@
 //! The class that a supertype means by the path it is written with (`src/core/written-supertypes.ts`).
 
+use crate::basics::names::{after_last, before_brackets, before_last};
 use crate::context::Told;
 use crate::groups::add_once;
 use crate::imports::bindings::is_wildcard_import;
@@ -20,6 +21,7 @@ use std::rc::Rc;
 type Asked = (FileId, Option<Id<ClassInfo>>, Text);
 
 /// What the supertypes have asked so far.
+#[derive(Default)]
 pub(super) struct Known {
     answers: Cached<Asked, Told<FileId>>,
     /// The files that declare a class of the name, all of them.
@@ -29,19 +31,6 @@ pub(super) struct Known {
     modules: OnceCell<NameSet>,
     places: PerFile<Places>,
     paths: Cached<Text, Rc<Paths>>,
-}
-
-impl Known {
-    pub(super) fn new(files: usize) -> Self {
-        Known {
-            answers: Cached::default(),
-            files: OnceCell::new(),
-            aliases: OnceCell::new(),
-            modules: OnceCell::new(),
-            places: PerFile::new(files),
-            paths: Cached::default(),
-        }
-    }
 }
 
 /// Where the classes of a file are declared, from the first line on.
@@ -274,7 +263,7 @@ impl<'r, 'm> Header<'r, 'm> {
             if !hits.is_empty() {
                 return Some(hits);
             }
-            scope = scope.rfind('.').map_or("", |end| &scope[..end]);
+            scope = before_last(scope, ".");
         }
         None
     }
@@ -345,7 +334,7 @@ impl<'r, 'm> Header<'r, 'm> {
     }
 
     fn places(self, file: FileId) -> &'r Places {
-        self.known.places.of(file, || places_in(self.cx, self.cx.run.analysis(file)))
+        self.known.places.of(self.cx.run, file, || places_in(self.cx, self.cx.run.analysis(file)))
     }
 
     fn files_of(self, name: Text) -> &'r [FileId] {
@@ -396,8 +385,8 @@ impl<'r, 'm> Header<'r, 'm> {
 /// The path of names in a written supertype, two or more, without its arguments and the alias of the global namespace that may
 /// lead it (`global::League.Club`).
 fn path_of(written: &str) -> Option<&str> {
-    let bare = written.find(['<', '[', '(']).map_or(written, |end| &written[..end]);
-    let path = trim(bare.rfind("::").map_or(bare, |at| &bare[at + 2..]));
+    let bare = before_brackets(written);
+    let path = trim(after_last(bare, "::"));
     (path.contains('.') && path.split('.').all(is_name)).then_some(path)
 }
 

@@ -24,7 +24,7 @@ use crate::groups::Groups;
 use crate::name_set::NameSet;
 use crate::tables::TypeRef;
 use crate::{Cx, Res};
-use link_api::{Cached, PerFile, Run, Text};
+use link_api::{Cached, PerFile, Text};
 use model::{ClassInfo, FileId, Id, Language};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -40,6 +40,7 @@ type OwnerKey = (FileId, Option<Text>, Text);
 
 /// What the questions of this part have found out. An answer that a circle cut short is kept only by the question that the
 /// circle came back to.
+#[derive(Default)]
 pub struct Cache {
     /// `memos.companionClasses`
     companions: Cached<TypeRef, Classes>,
@@ -61,6 +62,8 @@ pub struct Cache {
     /// `memos.inheritedNames`
     inherited: Cached<Id<ClassInfo>, Rc<[Text]>>,
     inherited_open: InFlight<Id<ClassInfo>>,
+    /// `import_rename`: by the file and the name there.
+    import_renames: Cached<(FileId, Text), Option<imported::Rename>>,
     /// `memos.typeFile`
     type_file: Cached<(Text, FileId, Text, Text), Option<FileId>>,
     /// `memos.ownerPathType`: the path stands behind what qualifies it.
@@ -84,36 +87,6 @@ pub struct Cache {
     path_reaches: Cached<(FileId, Text), Rc<[FileId]>>,
     /// `memos.passedOn`
     passed_on: Cached<(FileId, Text, Text), Rc<[FileId]>>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        Cache {
-            companions: Cached::default(),
-            type_parts: Cached::default(),
-            nested_members: Cached::default(),
-            by_path: Cached::default(),
-            by_path_open: InFlight::default(),
-            file_level_types: PerFile::new(run.files().len()),
-            hidden_namesakes: Cached::default(),
-            all_namesakes: Cached::default(),
-            importers_by_name: OnceCell::new(),
-            inherited: Cached::default(),
-            inherited_open: InFlight::default(),
-            type_file: Cached::default(),
-            owner_paths: Cached::default(),
-            owner_paths_open: InFlight::default(),
-            bare_name_visible: Cached::default(),
-            auto_import_projects: OnceCell::new(),
-            namespaced_by_leaf: OnceCell::new(),
-            paths_by_leaf: OnceCell::new(),
-            lexical_bases: Cached::default(),
-            inherited_paths: PerFile::new(run.files().len()),
-            inline_namespaces: Cached::default(),
-            path_reaches: Cached::default(),
-            passed_on: Cached::default(),
-        }
-    }
 }
 
 impl Cx<'_, '_> {

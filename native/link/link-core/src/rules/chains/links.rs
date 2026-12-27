@@ -1,14 +1,12 @@
 //! The function that a call reaches, asked to type what the call gives. Typing a value may ask for the very call that gives
 //! it, so each call is open only once.
-
-use super::consumer_of;
-use super::results::no_receiver;
-use super::written::closing_paren;
+use crate::basics::callers::class_of_caller;
 use crate::basics::links::receiver_namespace;
-use crate::calls::{guards, PackageCall};
-use crate::classes::MemberSide;
+use crate::basics::receiver::closing_paren;
+use crate::calls::{PackageCall, Receiver};
 use crate::imports::Defined;
 use crate::languages::imports_share_scope;
+use crate::shape::SETUP;
 use crate::{Cx, Link, Place, Point, Res, Segment, Site, SymbolDef, TypeRef};
 use link_api::Text;
 use model::{CallFactsHas, CallInfo, CallInfoKind, FileId, FunctionInfo, Id, SymbolLinkRelation};
@@ -29,7 +27,7 @@ impl<'m> Cx<'_, 'm> {
     /// What the call links to. `None` where it is asked inside its own answer.
     fn guarded_link(self, site: Site<'m>) -> Res<Option<Link>> {
         let call = PackageCall { file: site.file, symbol: site.symbol, name: site.name, in_chain: false };
-        let Some(_open) = guards::open(&self.caches.calls.resolving_package_calls, call) else { return Ok(None) };
+        let Some(_open) = self.caches.calls.open_call(call) else { return Ok(None) };
         self.resolve_call_to_definition(site)
     }
 
@@ -66,7 +64,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(call) = self.call_in(place.file, place.symbol, name)? else { return Ok(None) };
         let Some(link) = self.written_call_link(place.file, place.symbol, call)? else { return Ok(None) };
         match self.linked_def(&link)? {
-            Some(def) => self.declared_result_point(link.target_file, Some(def), no_receiver(place.consumer), awaited),
+            Some(def) => self.declared_result_point(link.target_file, Some(def), Receiver::none(place.consumer), awaited),
             None => Ok(None),
         }
     }
@@ -103,8 +101,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let on_line = self.calls_on_chain_line(file, symbol, written).find(of_name).map(|call| call.line);
 
-        let calls = &self.caches.calls;
-        let Some(_open) = guards::open(&calls.resolving_package_calls, PackageCall { file, symbol, name, in_chain: false }) else { return Ok(None) };
+        let Some(_open) = self.caches.calls.open_call(PackageCall { file, symbol, name, in_chain: false }) else { return Ok(None) };
         let key = super::memo::LinkedHead { file, symbol, name, line: on_line };
         self.caches.rules.chains.linked_heads.get_or_try(key, || {
             let mut found: Option<SymbolDef> = None;
@@ -124,8 +121,8 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#importedFunctionLink@9a541cfd1dc6
     pub(crate) fn imported_function_link(self, file: FileId, symbol: Text, name: Text) -> Res<Option<Link>> {
         let Some((symbol, call)) = self.call_of_import(file, symbol, name)? else { return Ok(None) };
-        let calls = &self.caches.calls;
-        let Some(_open) = guards::open(&calls.resolving_package_calls, PackageCall { file, symbol, name, in_chain: false }) else { return Ok(None) };
+        // The call may be written with a namespace before the name: what is open is the name that was asked for.
+        let Some(_open) = self.caches.calls.open_call(PackageCall { file, symbol, name, in_chain: false }) else { return Ok(None) };
         let link = self.resolve_call_to_definition(Site::new(file, symbol, call, false))?;
         Ok(link.filter(|link| is_call(link) && link.target_file != file))
     }
@@ -137,7 +134,7 @@ impl<'m> Cx<'_, 'm> {
         // What an include brings in is called as a function of the file is.
         let mut shared = !is_own && (imports_share_scope(run, language) || run.states(language, |facts| facts.directory_names_shared));
         if !shared && !is_own && self.symbol_in(file, name)?.is_none() {
-            let consumer = consumer_of(run, symbol);
+            let consumer = class_of_caller(run.texts.get(symbol)).map_or(Text::EMPTY, |class| run.texts.keep(class));
             if consumer == Text::EMPTY || self.member_symbol(TypeRef { name: consumer, file }, name)?.is_none() {
                 shared = self.in_scope_member(file, name, false)?.is_some();
             }
@@ -167,12 +164,12 @@ impl<'m> Cx<'_, 'm> {
             let node = &scopes.nodes[at as usize];
             if let Some(call) = written(node.function)? {
                 let own = Text::from(node.function.of(model).name);
-                let name = node.class.map_or(own, |class| run.texts.keep(&[run.texts.get(class), ".", run.texts.get(own)].concat()));
+                let name = node.class.map_or(own, |class| run.texts.member(class, own));
                 return Ok(Some((name, call)));
             }
             around = node.parent;
         }
-        let setup = run.texts.keep("<setup>");
+        let setup = run.texts.keep(SETUP);
         let (from, to) = (caller.of(model).line, caller.of(model).end_line);
         let holds = |function: &Id<FunctionInfo>| *function != caller && function.of(model).line <= from && to <= function.of(model).end_line;
         let Some(setup_function) = self.functions_named(file, setup).find(holds) else { return Ok(None) };
@@ -198,33 +195,30 @@ impl<'m> Cx<'_, 'm> {
             Some(def) => Some(self.overloads_taking_count(place.file, place.symbol, Defined::of(link.target_file, def), head.args)?),
             None => None,
         };
-        self.result_point(link.target_file, def, no_receiver(place.consumer), awaited)
+        self.result_point(link.target_file, def, Receiver::none(place.consumer), awaited)
     }
 
     /// What a function gives that the caller's own file has outside of every class. A member of the caller's class comes before
     /// it, and so does a parameter or a local of the name.
     // port: src/core/symbol-linker.ts#sameFileFunctionResult@a74679465773
     pub(super) fn same_file_function_result(self, place: Place, head: Segment, awaited: bool) -> Res<Option<Point>> {
-        let (model, Place { file, symbol, consumer }, name) = (self.run.model(), place, head.name);
+        let (Place { file, symbol, consumer }, name) = (place, head.name);
         let linked = self.linked_head_def(file, symbol, name)?;
         let Some(def) = self.or_in_file(linked, file, name)? else { return Ok(None) };
         if consumer != Text::EMPTY && self.member_symbol(TypeRef { name: consumer, file }, name)?.is_some() {
             return Ok(None);
         }
-        if let Some(caller) = self.enclosing_callable(file, symbol)? {
-            let bound = caller.of(model).params.of(model).iter().any(|param| param.name == name);
-            if bound || self.locals_in_sight(symbol, caller).any(|local| local.name == name) {
-                return Ok(None);
-            }
+        if self.shadowed_locally(file, symbol, name)? {
+            return Ok(None);
         }
         let def = self.overloads_taking_count(file, symbol, Defined::of(file, def), head.args)?;
-        self.result_point(file, Some(def), no_receiver(consumer), awaited)
+        self.result_point(file, Some(def), Receiver::none(consumer), awaited)
     }
 
     /// Whether the caller stands in a class that has no such member, by itself or from a base.
     // port: src/core/symbol-linker.ts#ownClassLacks@1f47d3340c94
     pub(super) fn own_class_lacks(self, file: FileId, consumer: Text, name: Text) -> Res<bool> {
-        Ok(self.own_class(file, consumer) && self.find_method_in_class(consumer, file, name, Some(file), MemberSide::Instance, false)?.is_none())
+        Ok(self.own_class(file, consumer) && self.instance_member(TypeRef { name: consumer, file }, name, Some(file))?.is_none())
     }
 
     /// Whether the arguments of the call cannot be given to the function of the file that has the name. `false` where the
@@ -232,8 +226,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#argumentsMisfit@2ec8fba52f1f
     pub(super) fn arguments_misfit(self, place: Place, head: Segment) -> Res<bool> {
         let (run, model, Place { file, symbol, .. }) = (self.run, self.run.model(), place);
-        let calls = run.loaded_facts_for(run.language_of(file)).and_then(|facts| facts.calls);
-        if calls.is_none_or(|calls| calls.of(model).has.get(model, CallFactsHas::OverloadTypeKey).is_none()) {
+        if run.call_facts(run.language_of(file)).is_none_or(|calls| calls.has.get(model, CallFactsHas::OverloadTypeKey).is_none()) {
             return Ok(false);
         }
         let Some(caller) = self.enclosing_callable(file, symbol)? else { return Ok(false) };

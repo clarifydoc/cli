@@ -16,10 +16,11 @@ pub(crate) use named::{enclosing_prefixes, from_import_root, packages_around};
 pub use directory::ImportDirectory;
 pub use outside::{OutsidePackages, PackageKeys};
 
-use link_api::{Cached, Run, Text};
+use link_api::{Cached, Text};
 use model::FileId;
 
 /// What the questions of this part have found out.
+#[derive(Default)]
 pub struct Cache {
     directory: directory::Asked,
     outside: outside::Asked,
@@ -27,16 +28,4 @@ pub struct Cache {
     scope: scope::Asked,
     /// Whether a name of a file is that of a library's class, by the name it is declared under and the one the file writes.
     library_classes: Cached<(FileId, Text, Text), bool>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        Cache {
-            directory: directory::Asked::default(),
-            outside: outside::Asked::default(),
-            wide: projects::Wide::default(),
-            scope: scope::Asked::new(run.files().len()),
-            library_classes: Cached::default(),
-        }
-    }
 }

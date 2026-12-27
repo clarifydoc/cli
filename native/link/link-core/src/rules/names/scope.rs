@@ -1,5 +1,6 @@
 //! Where the reader of a name stands.
 
+use crate::basics::callers::class_of_caller;
 use crate::languages::imports_share_scope;
 use crate::type_files::namespaced::NamespaceScope;
 use crate::{Cx, Res, TypeRef};
@@ -16,7 +17,7 @@ impl<'m> Cx<'_, 'm> {
         let caller = self.enclosing_callable(file, symbol)?.map(|caller| caller.of(model));
         let of_caller = caller.and_then(|caller| caller.namespace(model).or_else(|| caller.scope_namespace(model)));
         let of_owner = || {
-            let owner = run.texts.get(symbol).split_once('.').map(|(owner, _)| owner).filter(|owner| !owner.is_empty() && !owner.starts_with("route:"));
+            let owner = class_of_caller(run.texts.get(symbol));
             let class = self.class_info(TypeRef { name: run.texts.find(owner?)?, file })?;
             run.class_namespace(class).or_else(|| class.scope_namespace(model).map(Text::from))
         };
@@ -27,7 +28,7 @@ impl<'m> Cx<'_, 'm> {
             chain.push(run.texts.keep(namespace));
             around = namespace.rsplit_once("::").map(|(around, _)| around);
         }
-        let usings = self.caches.rules.names.usings.of_or_try(file, || {
+        let usings = self.caches.rules.names.usings.of_or_try(self.run, file, || {
             let sources = self.visible_imports(file)?.into_iter().map(|import| run.text(import.source));
             let paths = sources.map(|source| source.strip_prefix("::").unwrap_or(source)).filter(|path| path.split("::").all(is_name));
             Res::Ok(paths.map(|path| run.texts.keep(path)).collect())

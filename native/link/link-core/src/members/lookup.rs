@@ -61,7 +61,7 @@ impl<'r, 'm> Making<'r, 'm> {
             cx,
             index: OwnIndex::of(cx),
             paths,
-            closures: PerFile::new(files.len()),
+            closures: PerFile::default(),
             library: Cached::default(),
             found: Cached::default(),
             bases: Cached::default(),
@@ -122,7 +122,7 @@ impl<'r, 'm> Making<'r, 'm> {
 
     /// The files that a file reaches through its includes and theirs, from the nearest on (`closureOf`).
     fn closure_of(&self, file: FileId) -> Res<&FileSet> {
-        self.closures.of_or_try(file, || {
+        self.closures.of_or_try(self.cx.run, file, || {
             let mut seen = FileSet::default();
             seen.set(file, ());
             let mut next = 0;

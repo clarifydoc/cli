@@ -1,17 +1,17 @@
 //! The last name alone, where one definition of the project has it (strategy 7).
 
-use super::{Asked, Found, Step};
+use super::{answered, Asked, Found, Step};
 use crate::basics::names::{last_step, receiver_segment};
-use crate::languages::package_scoped;
+use crate::classes::Hit;
+use crate::languages::{package_scoped, same_family};
 use crate::shape::SETUP;
 use crate::tables::TypeRef;
 use crate::visible::packages::project_of;
 use crate::{Cx, Entry, Fit, Link, Res, Site, SymbolDef};
 use link_api::Text;
-use link_shared::extension_family;
 use link_shared::written::is_word;
 use model::{trim, Confidence, FileId, ManifestFactsHas, SymbolLinkStrategy};
-use std::ops::ControlFlow::{Break, Continue};
+use std::ops::ControlFlow::Continue;
 
 /// The one definition that has the last name of the call.
 #[derive(Clone, Copy)]
@@ -25,9 +25,9 @@ struct Candidate {
 }
 
 /// What the call is made on.
-struct Receiver {
+struct Receiver<'a> {
     /// The parts of the name of the call; the last one is the member.
-    parts: Vec<Text>,
+    parts: &'a [Text],
     head: Text,
     /// The head without the mark that asks whether it is there (`tracker?`).
     bare: Text,
@@ -51,26 +51,26 @@ impl<'m> Cx<'_, 'm> {
         }
         if !asked.is_qualified {
             let link = if asked.bare_name { self.macro_called(site)? } else { None };
-            return Ok(link.map_or(Continue(found), |link| Break(Some(link))));
+            return Ok(answered(link, found));
         }
-        let receiver = self.receiver_of(site);
+        let receiver = self.receiver_of(site, asked);
         let link = match self.only_of_its_name(site, asked, &receiver)? {
             Some(only) => self.link_to_the_only(site, asked, &receiver, only)?,
             None => None,
         };
-        Ok(link.map_or(Continue(found), |link| Break(Some(link))))
+        Ok(answered(link, found))
     }
 
-    fn macro_called(self, site: Site<'m>) -> Res<Option<Link>> {
+    pub(super) fn macro_called(self, site: Site<'m>) -> Res<Option<Link>> {
         let Some((file, called)) = self.macro_definition(site.file, site.name)? else { return Ok(None) };
         let (confidence, strategy) =
             if file == site.file { (Confidence::Extracted, SymbolLinkStrategy::Direct) } else { (Confidence::Inferred, SymbolLinkStrategy::ImportFile) };
         self.make_link(site, (file, site.name, called.of(self.run.model()).line), confidence, strategy).map(Some)
     }
 
-    fn receiver_of(self, site: Site<'m>) -> Receiver {
+    fn receiver_of<'a>(self, site: Site<'m>, asked: &'a Asked<'m>) -> Receiver<'a> {
         let texts = &self.run.texts;
-        let parts = self.dotted_parts(site.name);
+        let parts = asked.parts(self);
         let head = trim(texts.get(parts[0]));
         Receiver {
             head: texts.keep(head),
@@ -145,7 +145,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let strategy = if evidenced { SymbolLinkStrategy::UniqueGlobal } else { SymbolLinkStrategy::UniqueGlobalBlind };
-        self.make_link(site, (only.file, only.def.name, only.def.line), Confidence::Ambiguous, strategy).map(Some)
+        self.make_link(site, Hit::of(only.file, &only.def), Confidence::Ambiguous, strategy).map(Some)
     }
 
     /// The type that the receiver is declared with: what the call or a nearer binding states, what a chain leads to, else what
@@ -209,8 +209,7 @@ impl<'m> Cx<'_, 'm> {
         if receiver.is_capitalized && !shadowed {
             match head {
                 Some(head) => {
-                    let family = |file| extension_family(run.path(file), run);
-                    if receiver.of_two && family(head.file) == family(file) {
+                    if receiver.of_two && same_family(run, head.file, file) {
                         // A call on a class of the project is that class's; where a class is bound by evidence alone, the
                         // one that found none is not found again by its member.
                         let by_evidence = facts.is_some_and(|facts| facts.class_names_by_evidence.is_some());

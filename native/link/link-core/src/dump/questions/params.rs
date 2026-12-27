@@ -1,6 +1,6 @@
 //! What a question is asked with. A parameter keeps the number it has in the TypeScript, without those that are the context.
 
-use crate::{Entry, Fit, Initializer, Literals, Point, Segment, Site, SymbolDef, Told};
+use crate::{Entry, Fit, Initializer, Literals, Place, Point, Segment, Site, SymbolDef, Told};
 use link_api::Text;
 use model::recording::CallerPlace;
 use model::{CallInfo, FileId, Language};
@@ -152,6 +152,11 @@ impl<'m> Params<'_, 'm> {
             Arg::Nothing => Told::Nothing,
             _ => self.text_or_none(at).map_or(Told::Unsaid, Told::Is),
         }
+    }
+
+    /// The caller in the file at `file`; its symbol and its class are the third parameter and the fourth.
+    pub(super) fn place(self, file: usize) -> Place {
+        Place { file: self.file(file), symbol: self.text(2), consumer: self.text(3) }
     }
 
     /// The function whose calls are asked about.

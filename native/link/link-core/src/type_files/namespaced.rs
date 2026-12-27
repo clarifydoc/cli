@@ -1,6 +1,4 @@
 //! The class that a name means where classes stand in namespaces (`league::Club`), or in packages that an import names.
-
-use crate::classes::MemberSide;
 use crate::context::{ProjectWide, Told};
 use crate::languages::{of_type_space, same_type_space};
 use crate::lookup::pick::Keep;
@@ -292,7 +290,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(member) = member.and_then(Text::said) else { return Ok(None) };
         let mut declaring = Vec::new();
         for hit in hits {
-            if self.find_method_in_class(name, hit, member, Some(file), MemberSide::Instance, false)?.is_some() {
+            if self.instance_member(TypeRef { name, file: hit }, member, Some(file))?.is_some() {
                 declaring.push(hit);
             }
         }

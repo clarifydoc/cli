@@ -183,7 +183,7 @@ impl<'r, 'm> Methods<'r, 'm> {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{class, fields, function, list, with_hooks, with_run, Given};
+    use crate::tests::{class, fields, function, list, method, with_hooks, with_run, Given};
     use crate::{Building, Cx};
     use link_api::Hooks;
 
@@ -194,10 +194,6 @@ mod tests {
     fn with_files(files: &[String], facts: &str, ask: impl FnOnce(Cx)) {
         let loaded = r#"{"go":{},"java":{},"kotlin":{}}"#;
         with_hooks(&format!("[{}]", files.join(",")), ["", "[]"], [facts, loaded], &Hooks::NONE, |run| ask(Building::make(run, &mut ()).cx()));
-    }
-
-    fn method(name: &str, line: u32) -> String {
-        function(name, [line, line], "")
     }
 
     /// `name:count`, with the file and the line of the definition, for each family of each name.

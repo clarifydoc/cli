@@ -1,9 +1,9 @@
 //! What builds an object, and which class it is of.
 
-use crate::basics::names::last_step;
+use crate::basics::fit::exact_args;
+use crate::basics::names::{after_last, before_generics, last_step};
 use crate::catalogs::class_catalog::own_constructor;
 use crate::classes::plain_symbol;
-use crate::link::relation_for_strategy;
 use crate::{Cx, Link, Res, Site, TypeRef};
 use link_api::Text;
 use model::{is_space, CallInfoConstruction, ClassInfo, Language, Str, SymbolLinkStrategy};
@@ -37,20 +37,18 @@ impl<'m> Cx<'_, 'm> {
         let written = run.texts.get(site.name);
         let spelled_new = behind_new(written);
         let is_literal = call.construction(run.model()) == Some(CallInfoConstruction::Literal);
-        let counted = call.arg_count.is_some() && call.arg_count_approximate.is_none();
-        if !is_literal && !counted && spelled_new.is_none() {
+        if !is_literal && exact_args(call).is_none() && spelled_new.is_none() {
             return Ok(link);
         }
         let Some(class) = class else { return Ok(link) };
         let target = plain_symbol(run.texts.get(link.target_symbol));
         let class_leaf = leaf_of(&target, false);
         if is_literal {
-            let strategy = SymbolLinkStrategy::Constructor;
             let is_built = leaf_of(written, false) == class_leaf;
-            return Ok(if is_built { Link { strategy, relation: relation_for_strategy(strategy), ..link } } else { link });
+            return Ok(if is_built { link.by(SymbolLinkStrategy::Constructor) } else { link });
         }
         let name = spelled_new.unwrap_or(written);
-        let leaf = leaf_of(name.split('<').next().unwrap_or_default(), true);
+        let leaf = leaf_of(before_generics(name), true);
         if leaf.is_empty() || leaf != class_leaf {
             return Ok(link);
         }
@@ -70,7 +68,7 @@ pub(crate) fn behind_new(name: &str) -> Option<&str> {
 fn leaf_of(path: &str, or_backslash: bool) -> &str {
     let leaf = last_step(path);
     if or_backslash {
-        leaf.rsplit('\\').next().unwrap_or_default()
+        after_last(leaf, "\\")
     } else {
         leaf
     }

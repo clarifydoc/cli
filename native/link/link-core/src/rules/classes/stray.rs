@@ -11,7 +11,7 @@ use crate::visible::project_of;
 use crate::{Cx, FileSet, Res};
 use js_regex::js_regex;
 use link_api::Text;
-use link_shared::{dir_of, is_test_file, is_test_support};
+use link_shared::{dir_of, is_test_file};
 use model::{ClassInfo, FileId, Language, ManifestFacts};
 use std::rc::Rc;
 
@@ -45,16 +45,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#withoutStrayTests@85a850049c0c
     pub(crate) fn without_stray_tests(self, file: FileId, line: u32, written: Text, class: Text, mut files: Vec<FileId>) -> Res<Vec<FileId>> {
         let language = self.run.language_of(file);
-        if !files.iter().any(|one| self.package_test(*one)) || is_test_support(self.run.path(file), language, self.run) {
+        if !files.iter().any(|one| self.package_test(*one)) || self.is_test_support(file) {
             return Ok(files);
         }
-        let mut meant = Vec::new();
+        let (mut meant, mut stray) = (Vec::new(), Vec::new());
         for test in files.iter().copied().filter(|one| self.package_test(*one)) {
-            if self.points_at_test(file, line, written, class, test)? {
-                meant.push(test);
-            }
+            let place = if self.points_at_test(file, line, written, class, test)? { &mut meant } else { &mut stray };
+            place.push(test);
         }
-        let mut stray: Vec<FileId> = files.iter().copied().filter(|one| self.package_test(*one) && !meant.contains(one)).collect();
         if !meant.is_empty() && types_span_files(self.run, language) {
             let mut left = Vec::new();
             for part in stray {
@@ -173,7 +171,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The files that a file loads by way of a test that it imports, whose imports count too, and theirs.
     // port: src/core/symbol-linker.ts#loadsThroughTests@13212d1543e6
     fn loads_through_tests(self, file: FileId) -> Res<&'r FileSet> {
-        self.caches.rules.classes.loads_through_tests.of_or_try(file, || {
+        self.caches.rules.classes.loads_through_tests.of_or_try(self.run, file, || {
             let mut files = FileSet::default();
             let imported = self.imported_files_of(file)?.rows().iter().filter(|(test, ())| self.package_test(*test));
             imported.for_each(|(test, ())| files.set(*test, ()));

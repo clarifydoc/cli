@@ -1,26 +1,21 @@
 //! What a module holds under a name, as an import that names the module sees it.
 
-use super::memo::MembersOf;
-use crate::classes::MemberSide;
+use super::memo::{MembersOf, ModulePlaces};
 use crate::imports::Defined;
-use crate::languages::same_type_space;
-use crate::{Cx, Res, SymbolDef};
-use link_api::Text;
-use link_shared::extension_family;
+use crate::languages::of_type_space;
+use crate::{Cx, Res, SymbolDef, TypeRef};
+use link_api::{once_or_try, Text};
+use link_shared::{family_name, only};
 use model::{ClassInfo, FileId};
 use std::rc::Rc;
 
 impl<'r, 'm> Cx<'r, 'm> {
-    /// The definitions of the name among the members of the module, as an import in `from` names it.
-    pub(crate) fn module_members(self, file: FileId, module: Text, from: Text, name: Text) -> Res<Rc<[Defined]>> {
-        let from = self.run.file(self.run.texts.get(from)).expect("an import stands in a file of the run");
-        self.members_of_module(MembersOf { file, from, module, name })
-    }
-
-    /// The same with the importing file as one.
+    /// The definitions of the name among the members of the module, as an import in `from` names it. `None` for none: nearly every
+    /// name that is asked has none, and that answer takes no memory of its own.
     // port: src/core/symbol-linker.ts#moduleMembers@8876652731dc
-    pub(crate) fn members_of_module(self, asked: MembersOf) -> Res<Rc<[Defined]>> {
-        self.caches.rules.modules.module_members.get_or_try(asked, || self.module_members_uncached(asked).map(Rc::from))
+    pub(crate) fn members_of_module(self, asked: MembersOf) -> Res<Option<Rc<[Defined]>>> {
+        let made = || self.module_members_uncached(asked).map(|found| (!found.is_empty()).then(|| found.into()));
+        self.caches.rules.modules.module_members.get_or_try(asked, made)
     }
 
     /// The file that the module names: a function at its top, or a member of the type that the module is. Else the type of
@@ -28,53 +23,55 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#moduleMembersUncached@dce396bb2c93
     fn module_members_uncached(self, asked: MembersOf) -> Res<Vec<Defined>> {
         let MembersOf { file, from, module, name } = asked;
-        let (run, texts) = (self.run, &self.run.texts);
+        let (run, written) = (self.run, self.run.texts.get(module));
+        let places = self.caches.rules.modules.module_places.get_or((file, from, module), Rc::default);
         // Where an import names a directory, the directory is what it loads.
         if run.states(run.language_of(file), |facts| facts.imports_name_directories) {
-            return self.members_in_directory(asked);
+            return self.members_in_directory(asked, &places);
         }
-        let written = texts.get(module);
-        let type_name = texts.keep(written.rsplit(['.', '/', '\\', ':']).next().unwrap_or(written));
-        if let Some(named) = self.import_path(module, from)? {
+        let type_name = *places.type_name.get_or_init(|| run.texts.keep(written.rsplit(['.', '/', '\\', ':']).next().unwrap_or(written)));
+        if let Some(named) = *once_or_try(&places.named, || self.import_path(module, from))? {
             let hit = self.member_of_file(named, [module, type_name], name)?;
             if let Some(hit) = hit {
                 return Ok(vec![hit]);
             }
         }
         // A module that is declared under this name, or a type of the package that the name gives.
-        let holders = self.tables.class_files.of(module);
-        never!(!holders.is_empty() && run.language_of(from) != run.language_of(file), 17758);
-        let declared: Vec<FileId> = holders.iter().copied().filter(|holder| same_type_space(run, from, *holder)).collect();
-        let typed = if declared.is_empty() { self.packaged_type_files(file, written).map(|of| (of.type_name, of.files)) } else { Some((module, declared)) };
-        if let Some((class, [holder])) = typed.as_ref().map(|(class, files)| (*class, &files[..])) {
-            if let Some(member) = self.member_of_class(class, *holder, name)? {
+        let typed = once_or_try(&places.typed, || {
+            let holders = self.tables.class_files.of(module);
+            never!(!holders.is_empty() && run.language_of(from) != run.language_of(file), 17758);
+            let declared = of_type_space(run, from, holders);
+            let typed = if declared.is_empty() { self.packaged_type_files(file, written).map(|of| (of.type_name, of.files)) } else { Some((module, declared)) };
+            Ok(typed.and_then(|(name, files)| Some(TypeRef { name, file: only(files)? })))
+        })?;
+        if let Some(class) = *typed {
+            if let Some(member) = self.member_of_class(class, name)? {
                 return Ok(vec![member]);
             }
         }
         // A type nested in another one (`import static a.Club.Status.active`), in the one file that declares the outer type.
-        let outer = written.rfind('.').filter(|dot| *dot > 0).and_then(|dot| self.packaged_type_files(file, &written[..dot]));
-        if let Some(&[outer]) = outer.as_ref().map(|outer| &outer.files[..]) {
-            if self.tables.class_at.has(outer, type_name) {
-                if let Some(member) = self.member_of_class(type_name, outer, name)? {
-                    return Ok(vec![member]);
-                }
-                // A class directly in the nested type (`import a.Fixtures.Attr._`: the `Match` of `Attr`).
-                let nested = self.symbol_in(outer, name)?.filter(|def| def.name == name && self.tables.class_at.has(outer, name));
-                if let Some(nested) = nested.filter(|def| self.declared_directly_in(outer, type_name, def)) {
-                    return Ok(vec![Defined::of(outer, *nested)]);
-                }
+        let outer = places.outer.get_or_init(|| {
+            let outer = written.rfind('.').filter(|dot| *dot > 0).and_then(|dot| self.packaged_type_files(file, &written[..dot]))?;
+            only(outer.files).filter(|outer| self.tables.class_at.has(*outer, type_name))
+        });
+        if let Some(outer) = *outer {
+            if let Some(member) = self.member_of_class(TypeRef { name: type_name, file: outer }, name)? {
+                return Ok(vec![member]);
+            }
+            // A class directly in the nested type (`import a.Fixtures.Attr._`: the `Match` of `Attr`).
+            let nested = self.symbol_in(outer, name)?.filter(|def| def.name == name && self.tables.class_at.has(outer, name));
+            if let Some(nested) = nested.filter(|def| self.declared_directly_in(outer, type_name, def)) {
+                return Ok(vec![Defined::of(outer, *nested)]);
             }
         }
-        self.members_in_directory(asked)
+        self.members_in_directory(asked, &places)
     }
 
     /// The member of the file that an import names: one of the module or of the type that the file holds, else what stands at
     /// its top, else what the file hands on of another one.
     fn member_of_file(self, file: FileId, types: [Text; 2], name: Text) -> Res<Option<Defined>> {
-        let texts = &self.run.texts;
         for owner in types {
-            let member = texts.keep(&[texts.get(owner), ".", texts.get(name)].concat());
-            if let Some(def) = self.symbol_in(file, member)? {
+            if let Some(def) = self.member_symbol(TypeRef { name: owner, file }, name)? {
                 return Ok(Some(Defined::of(file, *def)));
             }
         }
@@ -84,27 +81,31 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(self.definition_in(file, name)?.filter(|forwarded| !forwarded.namespace && forwarded.file != file))
     }
 
-    fn member_of_class(self, class: Text, file: FileId, name: Text) -> Res<Option<Defined>> {
-        let Some(hit) = self.find_method_in_class(class, file, name, None, MemberSide::Instance, false)? else { return Ok(None) };
+    fn member_of_class(self, class: TypeRef, name: Text) -> Res<Option<Defined>> {
+        let Some(hit) = self.instance_member(class, name, None)? else { return Ok(None) };
         Ok(self.definition_of(hit)?.map(|def| Defined::of(hit.file, *def)))
     }
 
     /// What the files of the directory that the module names declare, one for a file.
-    fn members_in_directory(self, MembersOf { from, module, name, .. }: MembersOf) -> Res<Vec<Defined>> {
+    fn members_in_directory(self, MembersOf { from, module, name, .. }: MembersOf, places: &ModulePlaces) -> Res<Vec<Defined>> {
+        let mut found = Vec::new();
+        for file in once_or_try(&places.directory, || self.directory_of_module(module, from))? {
+            found.extend(self.symbol_in(*file, name)?.filter(|def| def.name == name).map(|def| Defined::of(*file, *def)));
+        }
+        Ok(found)
+    }
+
+    /// The files of that directory that can declare it for `from`: those of its family that are no tests.
+    fn directory_of_module(self, module: Text, from: FileId) -> Res<Box<[FileId]>> {
         let run = self.run;
         let directory = self.tables.import_directory.of(self, run.texts.get(module), from)?;
-        let Some(directory) = directory.and_then(Text::said) else { return Ok(Vec::new()) };
-        let family = |file| extension_family(run.path(file), run);
-        let own = family(from);
+        let Some(directory) = directory.and_then(Text::said) else { return Ok(Box::default()) };
+        let own = family_name(run, from);
         // The table keeps the texts of the folders, so it has to be there before one is looked for.
         let by_directory = self.files_by_directory();
         let folder = run.texts.find(&[run.texts.get(directory), "/"].concat());
         let files = folder.and_then(|folder| by_directory.get(folder)).map_or(&[][..], Vec::as_slice);
-        let mut found = Vec::new();
-        for file in files.iter().copied().filter(|file| family(*file) == own && !self.is_test_file(*file)) {
-            found.extend(self.symbol_in(file, name)?.filter(|def| def.name == name).map(|def| Defined::of(file, *def)));
-        }
-        Ok(found)
+        Ok(files.iter().copied().filter(|file| family_name(run, *file) == own && !self.is_test_file(*file)).collect())
     }
 
     /// Whether the class that the file declares there is a member of its module of this name, or no such module is there to

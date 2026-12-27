@@ -1,7 +1,9 @@
 //! The function that a bare call means where the import of its name binds one that does not take the call.
 
-use super::overloads::arity_of;
+use crate::basics::fit::exact_args;
+use crate::basics::overloads::arity_of;
 use crate::imports::Defined;
+use crate::rules::modules::MembersOf;
 use crate::{Cx, Link, Res, Site, TypeRef};
 use link_api::Text;
 use model::{CallFactsHas, CallInfoKind, Confidence, FileId, FunctionInfo, FunctionInfoVisibility, Id, ImportInfo, SymbolLinkStrategy};
@@ -15,22 +17,21 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// says so. Of several files that declare the imported name, the one that takes the call is meant.
     // port: src/core/symbol-linker.ts#ownOverUnfitImport@c81302f8e0ca
     pub(super) fn own_over_unfit_import(self, site: Site<'m>, link: Option<Link>) -> Res<Option<Link>> {
-        let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
+        let (run, texts) = (self.run, &self.run.texts);
         let file = site.file;
         if site.kind != CallInfoKind::CrossFile || texts.get(site.name).contains('.') || link.is_some_and(|link| link.target_file == file) {
             return Ok(link);
         }
-        let calls = run.loaded_facts_for(run.language_of(file)).and_then(|loaded| loaded.calls);
-        if !calls.is_some_and(|calls| calls.of(model).imports_bind_over_own_functions == Some(true)) {
+        if !run.call_facts(run.language_of(file)).is_some_and(|calls| calls.imports_bind_over_own_functions == Some(true)) {
             return Ok(link);
         }
-        let Some(count) = site.call.arg_count.filter(|_| site.call.arg_count_approximate.is_none()).map(model::Num::get) else { return Ok(link) };
+        let Some(count) = exact_args(site.call) else { return Ok(link) };
         let binders = || run.imports_of(file).iter().filter(|import| !import.is_namespace && run.specifiers(import).has(site.name));
         let mut imported: Vec<Spelled> = Vec::new();
-        let from = texts.keep(run.path(file));
         for import in binders() {
             let (module, exported) = self.import_of_member(import, site.name);
-            for hit in self.module_members(file, module, from, exported)?.iter() {
+            let found = self.members_of_module(MembersOf { file, from: file, module, name: exported })?;
+            for hit in found.as_deref().unwrap_or_default() {
                 let spelled = (hit.file, hit.def.name);
                 if hit.file != file && !imported.contains(&spelled) {
                     imported.push(spelled);
@@ -70,7 +71,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             _ => return Ok(link),
         }
         let class = self.caller_class(site)?.and_then(Text::said);
-        let member = class.map_or(Ok(None), |class| self.find_method_in_class(class, file, site.name, Some(file), crate::MemberSide::Instance, false))?;
+        let member = class.map_or(Ok(None), |class| self.instance_member(TypeRef { name: class, file }, site.name, Some(file)))?;
         if let Some(member) = member {
             if let Some(line) = self.taker(site, (member.file, member.symbol), count)? {
                 let strategy = if member.file == file { SymbolLinkStrategy::Direct } else { SymbolLinkStrategy::Inheritance };
@@ -150,8 +151,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#passedArguments@b4b302dc705d
     fn passed_kinds(self, site: Site<'m>) -> Res<Option<Vec<bool>>> {
         let (run, model, call) = (self.run, self.run.model(), site.call);
-        let calls = run.loaded_facts_for(run.language_of(site.file)).and_then(|loaded| loaded.calls);
-        let reads = calls.is_some_and(|calls| calls.of(model).has.get(model, CallFactsHas::OverloadTypeKey).is_some());
+        let reads = run.call_facts(run.language_of(site.file)).is_some_and(|calls| calls.has.get(model, CallFactsHas::OverloadTypeKey).is_some());
         let Some(kinds) = call.arg_kinds(model).map(|kinds| kinds.of(model)).filter(|kinds| reads && !kinds.is_empty()) else { return Ok(None) };
         let Some(caller) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(None) };
         let in_extension = caller.of(model).params.of(model).iter().any(|param| param.is_receiver(model) == Some(true));
@@ -181,13 +181,11 @@ impl<'r, 'm> Cx<'r, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{calls, class, classes, definition, fields, function, import, imports, list, stop, with_run, with_tables, Given, BY_PATH, PATH_HOOKS};
+    use crate::tests::{
+        calls, class, classes, definition, fields, function, import, imports, list, param, stop, with_run, with_tables, Given, BY_PATH, PATH_HOOKS,
+    };
 
     const BINDS_FIRST: &str = r#""calls":{"has":{"overloadTypeKey":true},"importsBindOverOwnFunctions":true}"#;
-
-    fn param(more: &str) -> String {
-        format!(r#"{{"name":"a","type":null,"defaultValue":null{more}}}"#)
-    }
 
     fn draw(line: u32, params: &[String], more: &str) -> String {
         function("draw", [line, line], &fields(&[&list("params", params), more]))
@@ -213,8 +211,8 @@ mod tests {
 
     #[test]
     fn an_import_that_does_not_take_the_call_leaves_it_to_the_own_function() {
-        let one = |line| draw(line, &[param("")], "");
-        let two = |line| draw(line, &[param(""), param("")], "");
+        let one = |line| draw(line, &[param("a", "")], "");
+        let two = |line| draw(line, &[param("a", ""), param("a", "")], "");
         let cup = list("functions", &[one(1), two(2)]);
         let kept = at("cup.go", 1, SymbolLinkStrategy::ImportFile);
         assert_eq!(meant(r#""argCount":1"#, &[one(11)], &cup), kept);
@@ -225,17 +223,17 @@ mod tests {
         assert_eq!(meant(r#""argCount":2,"argCountApproximate":true"#, &[two(11)], &single), kept);
         assert_eq!(meant(r#""argCount":2"#, &[two(11)], &classes(&[class("draw", [1, 9], &[], "")])), kept);
         // Another file's private function takes no call.
-        let private = list("functions", &[draw(1, &[param("")], r#""visibility":"private""#)]);
+        let private = list("functions", &[draw(1, &[param("a", "")], r#""visibility":"private""#)]);
         assert_eq!(meant(r#""argCount":1"#, &[one(11)], &private), at("club.go", 11, SymbolLinkStrategy::Direct));
     }
 
     #[test]
     fn the_kind_of_an_argument_decides_only_beside_the_type_of_a_parameter() {
-        let typed = || list("functions", &[draw(1, &[param(r#","type":"Ball""#)], "")]);
+        let typed = || list("functions", &[draw(1, &[param("a", r#""type":"Ball""#)], "")]);
         let kinds = |kinds: &str, more: &str| format!(r#""argCount":1,"argKinds":[{kinds}]{more}"#);
         let kept = at("cup.go", 1, SymbolLinkStrategy::ImportFile);
         assert_eq!(meant(&kinds(r#""string""#, ""), &[], &typed()), stop(13733));
-        assert_eq!(meant(&kinds(r#""string""#, ""), &[], &list("functions", &[draw(1, &[param("")], "")])), kept);
+        assert_eq!(meant(&kinds(r#""string""#, ""), &[], &list("functions", &[draw(1, &[param("a", "")], "")])), kept);
         assert_eq!(meant(&kinds(r#""?""#, ""), &[], &typed()), kept);
         assert_eq!(meant(&kinds(r#""string""#, r#","unsureArgs":[0]"#), &[], &typed()), kept);
         // More kinds than arguments say nothing of either.

@@ -16,12 +16,11 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// or from an interface it implements. An interface with several implementations keeps its own method.
     // port: src/core/symbol-linker.ts#linkThroughPoint@1cca1c862a7c
     pub(crate) fn link_through_point(self, site: Site<'m>, point: Point, method: Text, fit: Option<&Fit>) -> Res<Option<Link>> {
-        let Some(type_file) = point.type_file else { return self.link_through_outside_type(site, point, method, fit) };
-        let class = TypeRef { name: point.type_name, file: type_file };
-        let link = |hit: Hit, strategy| self.make_link(site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, strategy);
+        let Some(class) = point.class() else { return self.link_through_outside_type(site, point, method, fit) };
+        let link = |hit: Hit, strategy| self.make_link(site, hit, Confidence::Inferred, strategy);
         let on_type = |hit| link(hit, SymbolLinkStrategy::Injection);
         // Where the member is not the type's own, the link says on which type it was called.
-        let through_type = |hit| on_type(hit).map(|link| Link { via_type: Some(class.name), via_type_file: Some(class.file), ..link });
+        let through_type = |hit| on_type(hit).map(|link| link.through(class));
         let own_or_through = |hit: Hit| if self.is_member_of(hit.symbol, class.name) { on_type(hit) } else { through_type(hit) };
 
         // A query of a class answers its class-level methods first.
@@ -55,7 +54,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         // A type that is defined over an interface declares no method of its own: the call runs that of the interface.
         if let Some(over) = self.interface_at(class.file, class.name).and_then(|interface| interface.over) {
-            if let Some(hit) = self.member_of(over, method, None, MemberSide::Instance, false)? {
+            if let Some(hit) = self.instance_member(over, method, None)? {
                 return on_type(hit).map(Some);
             }
         }
@@ -83,7 +82,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The same for a type that the project does not declare: what a container binds to its name, or what the project adds to
     /// it.
     fn link_through_outside_type(self, site: Site<'m>, point: Point, method: Text, fit: Option<&Fit>) -> Res<Option<Link>> {
-        let link = |hit: Hit, strategy| self.make_link(site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, strategy).map(Some);
+        let link = |hit: Hit, strategy| self.make_link(site, hit, Confidence::Inferred, strategy).map(Some);
         if let Some(bound) = self.bound_implementation(site.file, &point)? {
             if let Some(hit) = self.implemented_for(bound, point.type_name, method)? {
                 return link(hit, SymbolLinkStrategy::DiBinding);
@@ -126,7 +125,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn implemented_for(self, class: TypeRef, interface: Text, method: Text) -> Res<Option<Hit>> {
         match self.explicit_implementation(class, interface, method) {
             Some(hit) => Ok(Some(hit)),
-            None => self.member_of(class, method, None, MemberSide::Instance, false),
+            None => self.instance_member(class, method, None),
         }
     }
 
@@ -136,7 +135,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if class.file == link.target_file || class.file == link.source_file {
             return Ok(link);
         }
-        let declared = self.member_of(class, method, None, MemberSide::Instance, false)?;
+        let declared = self.instance_member(class, method, None)?;
         if let Some(declared) = declared.filter(|declared| declared.file != link.target_file) {
             let link = Link {
                 target_file: declared.file,

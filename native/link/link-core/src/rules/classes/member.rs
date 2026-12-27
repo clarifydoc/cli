@@ -1,8 +1,9 @@
 //! `Club.table`: the member of the class that the head of a call names.
 
 use super::candidates::{Asked, Named};
+use crate::basics::names::after_last;
 use crate::classes::declaration::is_constructor;
-use crate::classes::MemberSide;
+use crate::classes::{Hit, MemberSide};
 use crate::imports::Imports;
 use crate::lookup::constants::lexical_path_of;
 use crate::lookup::pick::Keep;
@@ -15,6 +16,9 @@ use model::{said, ClassInfo, Confidence, FileId, Id, SymbolLinkStrategy};
 
 /// How far up the bases of a facade the holders of its token are looked for.
 const MOST_FACADE_BASES: usize = 4;
+
+/// The key of a member of the class level and that of any other. A key that no table has is `None`.
+type MemberKeys = [Option<Text>; 2];
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The class of the file that a path of three names or more writes right before its member (`kits.Warmup.plan`): one that
@@ -58,8 +62,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(link) = self.nested_construction_of(asked, &named, &eligible)? {
             return Ok(Some(link));
         }
+        let keys = self.member_keys(named.class, named.method);
         for file in &eligible {
-            if let Some((def, confidence)) = self.declared_member(asked, &named, *file, &eligible)? {
+            if let Some((def, confidence)) = self.declared_member(asked, &named, keys, (*file, &eligible))? {
                 return self.make_link(site, (*file, def.name, def.line), confidence, SymbolLinkStrategy::ClassName).map(Some);
             }
         }
@@ -102,16 +107,24 @@ impl<'r, 'm> Cx<'r, 'm> {
         self.lexical_twin_key((asked.site.file, asked.site.line), asked.parts[0], TypeRef { name: named.class, file }, side)
     }
 
-    /// The member that the class has in the file, and how sure it is.
-    fn declared_member(self, asked: Asked<'_, 'm>, named: &Named, file: FileId, eligible: &[FileId]) -> Res<Option<(SymbolDef, Confidence)>> {
-        let symbols = &self.tables.symbols;
-        // A call on the class itself reaches the method of its class level where the language tells them apart.
-        let of_class = |class: Text| {
-            let on_class = self.class_level_key(class, named.method).and_then(|key| symbols.get(file, key));
-            on_class.or_else(|| self.member_name(class, named.method).and_then(|key| symbols.get(file, key))).copied()
-        };
+    /// What a table can have the member of the class under. A call on the class itself reaches the method of its class level
+    /// first, where the language tells them apart.
+    fn member_keys(self, class: Text, method: Text) -> MemberKeys {
+        [self.class_level_key(class, method), self.member_name(class, method)]
+    }
+
+    /// The member that the class has in the file, one of those that are eligible, and how sure it is. `keys`: those of the class
+    /// that is named.
+    fn declared_member(
+        self,
+        asked: Asked<'_, 'm>,
+        named: &Named,
+        keys: MemberKeys,
+        (file, eligible): (FileId, &[FileId]),
+    ) -> Res<Option<(SymbolDef, Confidence)>> {
+        let under = |keys: MemberKeys| keys.into_iter().flatten().find_map(|key| self.tables.symbols.get(file, key)).copied();
         let twin = self.twin_of_head(asked, named, file, TwinSide::Object)?;
-        let mut def = of_class(twin.unwrap_or(named.class));
+        let mut def = under(twin.map_or(keys, |twin| self.member_keys(twin, named.method)));
         if def.is_none() {
             def = match twin {
                 Some(twin) => self.nested_in_twin(TypeRef { name: twin, file }, named.method),
@@ -122,20 +135,20 @@ impl<'r, 'm> Cx<'r, 'm> {
             // The plain key keeps the members of the last of two nested namesakes.
             if !def.is_some_and(|def| lines.hold(def.line)) {
                 let twin = self.run.texts.keep(&format!("{}@L{}", self.run.texts.get(named.class), lines.line));
-                def = of_class(twin).or(def).filter(|def| lines.hold(def.line));
+                def = under(self.member_keys(twin, named.method)).or(def).filter(|def| lines.hold(def.line));
             }
         }
         // A module that several files declare: the nearest, and where two are as near, a guess that says so.
-        Ok(def.map(|def| (def, if self.is_tied(asked, named, file, eligible) { Confidence::Ambiguous } else { Confidence::Inferred })))
+        Ok(def.map(|def| (def, if self.is_tied(asked, keys, file, eligible) { Confidence::Ambiguous } else { Confidence::Inferred })))
     }
 
-    fn is_tied(self, asked: Asked<'_, 'm>, named: &Named, file: FileId, eligible: &[FileId]) -> bool {
+    fn is_tied(self, asked: Asked<'_, 'm>, [_, member]: MemberKeys, file: FileId, eligible: &[FileId]) -> bool {
         let (run, near) = (self.run, asked.site.file);
         if eligible.len() < 2 || !run.states(run.language_of(near), |stated| stated.modules_as_receivers) {
             return false;
         }
         let shared = |file: FileId| common_prefix_length(run.path(file), run.path(near));
-        let Some(member) = self.member_name(named.class, named.method) else { return false };
+        let Some(member) = member else { return false };
         eligible.iter().any(|other| *other != file && shared(*other) == shared(file) && self.tables.symbols.get(*other, member).is_some())
     }
 
@@ -179,8 +192,8 @@ impl<'r, 'm> Cx<'r, 'm> {
                 // The part of the class that a test adds is no more this caller's here than among the candidates.
                 let strays = own && named.by_name_alone(asked);
                 if !strays || !self.without_stray_tests(near, asked.site.line, asked.written, class, vec![hit.file])?.is_empty() {
-                    let link = self.make_link(asked.site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, SymbolLinkStrategy::Inheritance)?;
-                    return Ok(Some(if own { link } else { Link { via_type: Some(class), via_type_file: Some(file), ..link } }));
+                    let link = self.make_link(asked.site, hit, Confidence::Inferred, SymbolLinkStrategy::Inheritance)?;
+                    return Ok(Some(if own { link } else { link.through(TypeRef { name: class, file }) }));
                 }
             }
             None => {
@@ -191,7 +204,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let first = eligible.iter().copied().find(has_class);
         let Some(added) = self.extension_method_for(near, class, first, method, false)? else { return Ok(None) };
-        self.make_link(asked.site, (added.file, added.symbol, added.line), Confidence::Inferred, SymbolLinkStrategy::ClassName).map(Some)
+        self.make_link(asked.site, added, Confidence::Inferred, SymbolLinkStrategy::ClassName).map(Some)
     }
 
     /// `Club.new`: the constructor, or the class where it writes none.
@@ -211,18 +224,18 @@ impl<'r, 'm> Cx<'r, 'm> {
             let Some(id) = self.tables.class_at.get(file, key).filter(|_| !is_design_format(run, run.language_of(file))) else { continue };
             let declared = id.of(run.model());
             let stated = constructor_of(self, declared);
-            let link = |target| self.make_link(asked.site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some);
+            let link = |target: Hit| self.make_link(asked.site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some);
             if stated.is_none() {
                 if let Some(opened) = self.reopened_declarations(file, *id)? {
                     let Some((name, line)) = opened.into_iter().find_map(|class| constructor_of(self, class)) else { continue };
-                    return link((file, run.texts.keep(&[run.texts.get(class), ".", run.texts.get(name)].concat()), line));
+                    return link(Hit { file, symbol: run.texts.member(class, name), line });
                 }
             }
             let def = match stated {
                 Some((name, _)) => self.member_symbol(TypeRef { name: key, file }, name)?,
                 None => None,
             };
-            return link(def.map_or((file, class, declared.line), |def| (file, def.name, def.line)));
+            return link(def.map_or(Hit { file, symbol: class, line: declared.line }, |def| Hit::of(file, def)));
         }
         Ok(None)
     }
@@ -299,7 +312,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         for _ in 0..MOST_FACADE_BASES {
             let Some(written) = up else { break };
             let written = run.text(written);
-            let name = run.texts.keep(written.rsplit('\\').next().unwrap_or(written));
+            let name = run.texts.keep(after_last(written, "\\"));
             holders.push(name);
             up = declared(name).find_map(|class| said(class.extends));
         }

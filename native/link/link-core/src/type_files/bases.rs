@@ -1,5 +1,6 @@
 //! The class that a written base means, and the line of bases above a class.
 
+use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::calls::guards::open;
 use crate::context::Told;
 use crate::lookup::pick::written_path;
@@ -9,9 +10,6 @@ use crate::{Cx, Res};
 use link_api::{NumberTable, Text};
 use model::{says, ClassInfo, FileId, Id};
 use std::rc::Rc;
-
-/// The longest line of bases that is followed.
-pub(crate) const MAX_BASE_DEPTH: usize = 8;
 
 impl<'m> Cx<'_, 'm> {
     /// The class with the written number of type arguments, where the class of the file has namesakes with others

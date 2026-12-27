@@ -1,14 +1,14 @@
 //! What a file binds outside of every function, and what such a name is.
 
-use super::MAX_INITIALIZER_DEPTH;
+use crate::basics::limits::{MAX_INITIALIZER_DEPTH, SELF_HEADS};
 use crate::basics::packages::same_directory_package;
 use crate::calls::guards::open;
 use crate::calls::{BindingOf, FactoryBinding, InScopeBinding};
+use crate::groups::keep_last;
 use crate::imports::MAX_REEXPORT_DEPTH;
 use crate::languages::imports_share_scope;
-use crate::members::computed::SELF_HEADS;
 use crate::name_set::NameSet;
-use crate::shape::SETUP;
+use crate::shape::{is_plain_name, SETUP};
 use crate::tables::nested_are_members;
 use crate::{Cx, Initializer, Place, Point, Res, Told};
 use link_api::Text;
@@ -55,7 +55,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn local_factory_binding(self, file: FileId, symbol: Text, name: Text) -> Res<Option<FactoryBinding>> {
         let (run, model) = (self.run, self.run.model());
         let names = self.function_name_index(file)?;
-        if !is_binding_name(run.texts.get(name)) || !names.prefixes.contains(name) || names.names.contains(name) {
+        if !is_plain_name(run.texts.get(name)) || !names.prefixes.contains(name) || names.names.contains(name) {
             return Ok(None);
         }
         let functions = run.analysis(file).functions.of(model);
@@ -64,7 +64,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             [first(run.texts.get(symbol)), first(SETUP)].into_iter().flatten().filter_map(|function| function.local_types).flat_map(|locals| locals.of(model));
         let mut made = locals.filter(|local| Text::from(local.name) == name && said(local.r#type).is_none()).filter_map(|local| local.from.and_then(said));
         let (Some(from), None) = (made.next(), made.next()) else { return Ok(None) };
-        let Some((factory, _)) = run.text(from).split_once('(').filter(|(factory, _)| is_binding_name(factory)) else { return Ok(None) };
+        let Some((factory, _)) = run.text(from).split_once('(').filter(|(factory, _)| is_plain_name(factory)) else { return Ok(None) };
         let factory = run.texts.keep(factory);
         Ok(self.import_of_factory(file, factory).map(|source| FactoryBinding { factory, source }))
     }
@@ -92,18 +92,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         let of_self = SELF_HEADS.contains(&run.texts.get(steps[0]));
         if !of_self && !self.held_by_value(file, symbol, steps[0])? {
             let class = self.class_by_path(path, file, None)?;
-            return Ok(match class {
-                Told::Is(class) => Told::Is(Point::of_type(class.name, Some(class.file), Text::EMPTY, consumer)),
-                Told::Nothing => Told::Nothing,
-                Told::Unsaid => Told::Unsaid,
-            });
+            return Ok(class.map(|class| Point::of_type(class.name, Some(class.file), Text::EMPTY, consumer)));
         }
         let from = Some(run.texts.keep(&[path, "()"].concat()));
         let point = self.initializer_point(place, &Initializer { from, ..Initializer::default() }, depth)?;
         if point.is_some() || depth >= MAX_INITIALIZER_DEPTH {
             return Ok(Told::or_nothing(point));
         }
-        let known = match self.receiver_chain_of(written, Some(language))? {
+        let known = match self.receiver_chain_of(run.texts.get(written), Some(language))? {
             None => true,
             Some(owner) if owner.len() == 1 && of_self => self.tables.class_at.has(file, consumer),
             Some(owner) => self.chain_point(place, &owner, depth + 1, false, None, None)?.is_some_and(|owner| owner.type_file.is_some()),
@@ -207,12 +203,6 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 }
 
-/// `/^[A-Za-z_$][\w$]*$/`
-fn is_binding_name(text: &str) -> bool {
-    let rest = text.strip_prefix(|first: char| first.is_ascii_alphabetic() || first == '_' || first == '$');
-    rest.is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'))
-}
-
 /// The files that are gone through for the bindings of one name.
 struct Walk<'r, 'm> {
     cx: Cx<'r, 'm>,
@@ -238,10 +228,7 @@ impl Walk<'_, '_> {
             let bindings = analysis.module_bindings(model).unwrap_or_default();
             let is_it = |own: &model::ModuleBindingInfo| (own.exported || !exported_only) && cx.name_key(analysis.language, own.name.into()) == self.key;
             if let Some((binding, _)) = bindings.ids().zip(bindings.of(model)).find(|(_, own)| is_it(own)) {
-                match self.found.iter_mut().find(|known| known.holder == file) {
-                    Some(known) => known.binding = binding,
-                    None => self.found.push(InScopeBinding { holder: file, binding }),
-                }
+                keep_last(&mut self.found, InScopeBinding { holder: file, binding }, |known| known.holder);
             }
         }
         for scope in run.imports_of(file).iter().filter_map(|import| import.in_scope) {

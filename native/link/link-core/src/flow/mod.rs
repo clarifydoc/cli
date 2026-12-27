@@ -19,6 +19,7 @@ use std::cell::OnceCell;
 
 /// What the questions of this part have found out. The main loop asks them again, and none of them reads a table that changes
 /// after it is made.
+#[derive(Default)]
 pub struct Cache {
     /// `ctx.callableFieldNames`
     callable_fields: OnceCell<NameSet>,
@@ -32,19 +33,6 @@ pub struct Cache {
     package_classes: OnceCell<PackageClasses>,
     /// `ctx.parentAt`
     parents: Cached<TypeRef, Option<TypeRef>>,
-}
-
-impl Cache {
-    pub(crate) fn new(_: &Run) -> Self {
-        Cache {
-            callable_fields: OnceCell::new(),
-            callable_owners: Cached::default(),
-            function_type_answers: Cached::default(),
-            function_types: OnceCell::new(),
-            package_classes: OnceCell::new(),
-            parents: Cached::default(),
-        }
-    }
 }
 
 /// Whether some file states how values flow. Nothing is made for them where none does.

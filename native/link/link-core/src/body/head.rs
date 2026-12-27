@@ -3,13 +3,14 @@
 
 use super::own_class::is_super;
 use super::{Asked, Step};
-use crate::classes::plain_symbol;
-use crate::link::relation_for_strategy;
+use crate::basics::names::after_last;
+use crate::classes::{plain_symbol, Hit};
 use crate::scopes::Nested;
 use crate::{Cx, Dropped, Link, LinkForm, Res, Site, Told};
 use js_regex::js_regex;
 use link_api::Text;
 use model::{CallInfoKind, CallInfoOwnExport, ClassInfo, Confidence, FileId, FunctionInfo, Id, ManifestFactsHas, SymbolLinkRelation, SymbolLinkStrategy};
+use std::cell::OnceCell;
 use std::ops::ControlFlow;
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -57,6 +58,8 @@ impl<'r, 'm> Cx<'r, 'm> {
             bare_is_function: bare_name && self.run.states(analysis.language, |facts| facts.explicit_self_members),
             imported_from: site.target.and_then(Text::said),
             imports_here: self.imports_at_line(file, Some(site.line)),
+            name,
+            parts: OnceCell::new(),
         }))
     }
 
@@ -113,7 +116,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !self.tables.class_name_index.get(self.simple_class_name(site.file, head)?).is_some() || self.names_library_class_head(site, head)? {
             return Ok(None);
         }
-        let parts = self.scoped_head(site, &self.dotted_parts(site.name))?;
+        let parts = self.scoped_head(site, asked.parts(self))?;
         self.class_name_member(site, &parts, false, None, None, site.receiver_cut(self.run.model()).is_some())
     }
 
@@ -167,7 +170,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let lexical_constants = run.gives(run.language_of(site.file), ManifestFactsHas::LexicalConstants);
         never!(site.receiver_type.and_then(Text::said).is_some() && lexical_constants, 13990);
         let link = self.resolve_call_to_definition(site.without(Dropped::SYNTAX))?;
-        let member = name.rsplit('.').next().unwrap_or(name);
+        let member = after_last(name, ".");
         if let Some(link) = link.filter(|link| !link.is_guess()) {
             never!(lexical_constants && js_regex!(r"^[A-Za-z_]\w*[?!]?$").test(member), 13992);
             return Ok(Some(link));
@@ -193,7 +196,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let nested = if bare_name && call.bound_outside(model).is_none() { self.nested_definition(site)? } else { Told::Unsaid };
         let out_of_reach = matches!(nested, Told::Nothing);
-        let nested = if let Told::Is(nested) = nested { Some(nested) } else { None };
+        let nested = nested.known();
         if bare_name && self.run.states(asked.analysis.language, |facts| facts.lexical_call_scope) {
             // What the caller's own body declares comes first, then what it was given, then what the scopes around it declare.
             let caller = self.callable_holding(site)?;
@@ -222,7 +225,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 }
                 let Some(hit) = self.injected_function(file, name)? else { return Ok(ControlFlow::Break(None)) };
                 let confidence = if hit.file == file { Confidence::Extracted } else { Confidence::Inferred };
-                let link = self.make_link(site, (hit.file, hit.symbol, hit.line), confidence, SymbolLinkStrategy::Direct)?;
+                let link = self.make_link(site, hit, confidence, SymbolLinkStrategy::Direct)?;
                 return Ok(ControlFlow::Break(Some(link)));
             }
             match local {
@@ -245,9 +248,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let bound_elsewhere = || asked.imported_from.is_some_and(|target| self.run.imports_of(file).iter().any(|i| i.source == target && i.in_scope.is_none()));
         if bare_name && cross_file && !bound_elsewhere() {
             if let Some(hit) = self.in_scope_member(file, name, false)? {
-                let confidence = if hit.named { Confidence::Extracted } else { Confidence::Inferred };
-                let target = (hit.found.file, hit.found.def.name, hit.found.def.line);
-                return Ok(ControlFlow::Break(Some(self.make_link(site, target, confidence, SymbolLinkStrategy::ImportFile)?)));
+                return Ok(ControlFlow::Break(Some(self.in_scope_link(site, hit)?)));
             }
         }
         Ok(ControlFlow::Continue(out_of_reach))
@@ -257,9 +258,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn nested_link(self, site: Site<'m>, Nested { function, class, confidence, .. }: Nested) -> Res<Link> {
         let (texts, nested) = (&self.run.texts, function.of(self.run.model()));
         let name = Text::from(nested.name);
-        let name = class.map_or(name, |class| texts.keep(&[texts.get(class), ".", texts.get(name)].concat()));
-        let relation = relation_for_strategy(SymbolLinkStrategy::Direct);
-        let link = Link { source_column: site.column, form: LinkForm::Made, ..Link::direct(site, (site.file, name, nested.line), relation) };
+        let name = class.map_or(name, |class| texts.member(class, name));
+        let link = Link { source_column: site.column, form: LinkForm::Made, ..Link::direct(site, Hit { file: site.file, symbol: name, line: nested.line }) };
         let link = if self.namesake_of_class(site.file, function)? { link } else { self.construction_link(link, site)? };
         let (target_symbol, target_column) = (texts.keep(&plain_symbol(texts.get(link.target_symbol))), nested.column(self.run.model()));
         Ok(Link { target_symbol, target_column, confidence: Some(confidence), ..link })

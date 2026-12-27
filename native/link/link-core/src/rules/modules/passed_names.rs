@@ -2,6 +2,7 @@
 
 use crate::calls::Dropped;
 use crate::classes::Hit;
+use crate::shape::is_plain_name;
 use crate::{Cx, Link, Res, Site};
 use link_api::Text;
 use model::{CallInfo, CallInfoKind, CallInfoPassed, Confidence, FileId, FunctionInfo, Model, SymbolLinkRelation, SymbolLinkStrategy};
@@ -39,7 +40,7 @@ impl<'m> Cx<'_, 'm> {
             let returned = factory.and_then(|factory| returned_as(model, factory.of(model), member));
             let Some(returned) = returned else {
                 let spread = self.spread_member(link.target_file, link.target_symbol, member, depth + 1)?;
-                let link = |hit: Hit| self.call_link(site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, SymbolLinkStrategy::FactoryVia);
+                let link = |hit: Hit| self.call_link(site, hit, Confidence::Inferred, SymbolLinkStrategy::FactoryVia);
                 return Ok(spread.map(link).map(passes));
             };
             let inner = self.resolve_passed_name(Site::new(link.target_file, link.target_symbol, returned, false), depth + 1)?;
@@ -136,6 +137,5 @@ pub(super) fn returned_as<'m>(model: &'m Model, function: &'m FunctionInfo, key:
 /// The name in a call by a plain one and without arguments: `useClubs()`.
 pub(super) fn called_by_name(written: &str) -> Option<&str> {
     let name = written.strip_suffix("()")?;
-    let of_name = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$');
-    (name.bytes().all(of_name) && name.bytes().next().is_some_and(|first| !first.is_ascii_digit())).then_some(name)
+    is_plain_name(name).then_some(name)
 }

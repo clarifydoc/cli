@@ -1,6 +1,6 @@
 //! A name that is read without being called.
 
-use crate::tests::{calls, class, classes, fields, function, list, with_run, Given};
+use crate::tests::{calls, class, classes, fields, function, list, param, with_run, Given};
 use crate::Link;
 use model::SymbolLinkRelation;
 
@@ -31,8 +31,8 @@ fn read(name: &str, flag: &str, functions: &[String], held: &[String]) -> Option
     })
 }
 
-fn param(more: &str) -> String {
-    format!(r#""params":[{{"name":"ball"{more}}}]"#)
+fn with_ball(more: &str) -> String {
+    list("params", &[param("ball", more)])
 }
 
 #[test]
@@ -41,16 +41,16 @@ fn a_read_runs_what_returns_something_and_needs_no_argument() {
     let of = |more: &str| read("kickOff", READ, &[function("kickOff", [11, 12], more)], &[]).map(|(relation, ..)| relation);
     assert_eq!(of(returns), Some(SymbolLinkRelation::Calls));
     assert_eq!(of(""), Some(SymbolLinkRelation::Passes), "it returns nothing: the name hands it on");
-    assert_eq!(of(&fields(&[returns, &param("")])), Some(SymbolLinkRelation::Passes), "it needs an argument");
-    for more in [r#","defaultValue":"1""#, r#","optional":true"#, r#","variadic":true"#, r#","isReceiver":true"#] {
-        assert_eq!(of(&fields(&[returns, &param(more)])), Some(SymbolLinkRelation::Calls), "{more}");
+    assert_eq!(of(&fields(&[returns, &with_ball("")])), Some(SymbolLinkRelation::Passes), "it needs an argument");
+    for more in [r#""defaultValue":"1""#, r#""optional":true"#, r#""variadic":true"#, r#""isReceiver":true"#] {
+        assert_eq!(of(&fields(&[returns, &with_ball(more)])), Some(SymbolLinkRelation::Calls), "{more}");
     }
 }
 
 #[test]
 fn of_overloads_the_read_runs_the_one_that_needs_no_argument() {
     let returns = r#""returnType":"Int""#;
-    let both = [function("kickOff", [11, 12], &fields(&[returns, &param("")])), function("kickOff", [14, 15], returns)];
+    let both = [function("kickOff", [11, 12], &fields(&[returns, &with_ball("")])), function("kickOff", [14, 15], returns)];
     assert_eq!(read("kickOff", READ, &both, &[]), Some((SymbolLinkRelation::Calls, "kickOff".to_owned(), 14)));
 }
 
@@ -65,7 +65,7 @@ fn the_name_of_an_accessor_is_a_read_only_where_a_member_is_one() {
 
 #[test]
 fn a_property_runs_its_accessor_by_another_name_whatever_that_needs() {
-    let club = class("Club", [30, 49], &[function("GetRow", [31, 32], &param(""))], "");
+    let club = class("Club", [30, 49], &[function("GetRow", [31, 32], &with_ball(""))], "");
     let play = list("functions", &[function("Club.play", [1, 9], &calls("GetRow", 5, READ))]);
     let of = |holds: &str| {
         with_run(Given { files: &[("a.go", holds)], ..Given::default() }, |cx| {

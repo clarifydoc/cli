@@ -4,8 +4,8 @@ use super::declared_modules::Reexports;
 use crate::groups::Groups;
 use crate::imports::Defined;
 use crate::name_set::NameSet;
-use crate::tables::InFile;
-use link_api::{Cached, NumberMap, PerFile, Run, Text};
+use crate::tables::{InFile, TypeRef};
+use link_api::{Cached, NumberMap, PerFile, Text};
 use model::{CallInfo, FileId, Id, Language, NamespaceAliasInfo};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -20,6 +20,22 @@ pub(crate) struct MembersOf {
     pub from: FileId,
     pub module: Text,
     pub name: Text,
+}
+
+/// What a module leads to for the files that ask it, whatever name they look for there. Each part is found when a name first gets
+/// so far: a later part may not be ported where an earlier one answers.
+#[derive(Default)]
+pub(super) struct ModulePlaces {
+    /// The last part of its path.
+    pub type_name: OnceCell<Text>,
+    /// The file that it names.
+    pub named: OnceCell<Option<FileId>>,
+    /// The class that it is, in the one file that declares it.
+    pub typed: OnceCell<Option<TypeRef>>,
+    /// The one file of the class around it that declares it there.
+    pub outer: OnceCell<Option<FileId>>,
+    /// The files of the directory that it names.
+    pub directory: OnceCell<Box<[FileId]>>,
 }
 
 /// The key of `declaredMayHold`: `owner` is the class of the member, not the member.
@@ -45,6 +61,7 @@ pub(super) struct NamespacedFunctions {
     pub of_file: NumberMap<(FileId, Text), Vec<Defined>>,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// `crateProjectsOf`.
     pub(super) crate_projects: PerFile<NameSet>,
@@ -64,8 +81,10 @@ pub(crate) struct Cache {
     pub(super) module_dirs: OnceCell<NumberMap<Text, Text>>,
     /// `moduleReexports`.
     pub(super) reexported_modules: OnceCell<Reexports>,
+    /// `moduleMembersUncached`: by the file that asks, the one whose import it is, and the module.
+    pub(super) module_places: Cached<(FileId, FileId, Text), Rc<ModulePlaces>>,
     /// `moduleMembers`.
-    pub(super) module_members: Cached<MembersOf, Rc<[Defined]>>,
+    pub(super) module_members: Cached<MembersOf, Option<Rc<[Defined]>>>,
     /// `namesModuleFile`, by the sub-project and the language.
     pub(super) module_stems: Cached<(Text, Language), Rc<NameSet>>,
     /// `aliasedQualifier`: whether any file declares an alias of a namespace.
@@ -83,30 +102,4 @@ pub(crate) struct Cache {
     pub(super) namespaced_functions: OnceCell<NamespacedFunctions>,
     /// `callsWritten`, by the first call of the list and the name.
     pub(super) calls_written: Cached<(Id<CallInfo>, Text), Calls>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        let files = run.files().len();
-        Cache {
-            crate_projects: PerFile::new(files),
-            getter_names: OnceCell::default(),
-            callable_names: OnceCell::default(),
-            imported_stems: PerFile::new(files),
-            project_stems: Cached::default(),
-            declared_may_hold: Cached::default(),
-            included_aliases: PerFile::new(files),
-            module_dirs: OnceCell::default(),
-            reexported_modules: OnceCell::default(),
-            module_members: Cached::default(),
-            module_stems: Cached::default(),
-            namespace_aliases_seen: OnceCell::default(),
-            alias_targets: Cached::default(),
-            known_namespaces: Cached::default(),
-            project_namespace_names: Cached::default(),
-            function_names: PerFile::new(files),
-            namespaced_functions: OnceCell::default(),
-            calls_written: Cached::default(),
-        }
-    }
 }

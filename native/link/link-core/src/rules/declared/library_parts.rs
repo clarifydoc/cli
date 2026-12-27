@@ -8,14 +8,10 @@ use crate::languages::same_type_space;
 use crate::tables::bare_supertype_name;
 use crate::{Cx, Fit, Res, TypeRef};
 use link_api::{NumberMap, Text};
-use link_shared::extension_family;
+use link_shared::family_name;
 use model::{ClassInfo, FileId, FunctionInfo, FunctionInfoVisibility, Id, Str};
 
 impl<'r, 'm> Cx<'r, 'm> {
-    pub(in crate::rules) fn family_of(self, file: FileId) -> Option<Text> {
-        extension_family(self.run.path(file), self.run).map(|family| self.run.texts.keep(family))
-    }
-
     /// The parts that the project adds to a type which no file of the family declares. A part that implements a supertype of a
     /// library with type arguments (Rust `impl PartialEq<Car> for i32`) stands beside the implementations of the library: it
     /// keeps those of its members alone that a supertype of the project declares.
@@ -30,7 +26,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut declared: NumberMap<OfFamily, Vec<&'m ClassInfo>> = NumberMap::default();
         let mut parts = Vec::new();
         for file in run.files().iter().filter(|file| !file.classes.is_empty()) {
-            let family = self.family_of(file.file_path);
+            let family = family_name(self.run, file.file_path);
             for (id, class) in file.classes.ids().zip(file.classes.of(model)) {
                 let key = (family, run.class_name(class));
                 if !is_type_part(run, class) {
@@ -65,7 +61,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the file adds to a type of the name that is a library's.
     // port: src/core/symbol-linker.ts#libraryTypePart@dca45fd7ef10
     pub(crate) fn library_type_part(self, class: TypeRef) -> Res<bool> {
-        let parts = self.library_type_parts(self.family_of(class.file), class.name)?;
+        let parts = self.library_type_parts(family_name(self.run, class.file), class.name)?;
         Ok(parts.iter().any(|part| part.file == class.file))
     }
 
@@ -78,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if type_name == Text::EMPTY || method == Text::EMPTY {
             return Ok(None);
         }
-        let family = self.family_of(from);
+        let family = family_name(self.run, from);
         let mut above = None;
         let mut level = type_name;
         loop {
@@ -129,7 +125,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 continue;
             }
             if hits.iter().all(|hit| hit.file != part.file) {
-                let symbol = run.texts.keep(&[run.texts.get(type_name), ".", run.texts.get(method)].concat());
+                let symbol = run.texts.member(type_name, method);
                 hits.push(Hit { file: part.file, symbol, line: own.line });
             }
         }

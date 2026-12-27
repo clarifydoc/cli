@@ -17,5 +17,4 @@ mod stated;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use library_types::MAX_RECEIVER_CHAIN;
 pub(crate) use memo::Cache;

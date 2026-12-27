@@ -4,14 +4,14 @@
 use crate::calls::Written;
 use crate::classes::ancestors::{is_new, MemberWalk, Seen};
 use crate::classes::{Hit, MemberSide};
-use crate::languages::package_scoped;
-use crate::markers::has_marker;
+use crate::languages::{package_scoped, same_family};
 use crate::tables::{bare_supertype_name, AliasDef, AliasIndex, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res, Told};
 use link_api::{NumberMap, Text};
-use link_shared::{dir_of, dir_with_slash, extension_family, receiver_type_name};
-use model::{ClassInfoKind, FileId, PropertyInfo};
+use link_shared::written::is_name;
+use link_shared::{dir_of, dir_with_slash, receiver_type_name};
+use model::{ClassInfoKind, FileId};
 use std::cell::RefCell;
 
 /// How many aliases of a type are followed (`MAX_BINDING_HOPS`).
@@ -22,22 +22,22 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// once however they embed one another. `declared` answers for one type without what that embeds: [`Told::Nothing`] where it
     /// has the name and no one answer, [`Told::Unsaid`] where it has not. The first level that has the name decides. One answer
     /// is it; several with different `id`s, a [`Told::Nothing`] or a field of the name without an answer are [`Told::Nothing`],
-    /// as a field of the class itself is. `seen` are the types that are not asked again, and takes those asked here.
-    pub(crate) fn nearest_embedded<T: Clone, K: PartialEq>(
+    /// as a field of the class itself is.
+    pub(crate) fn nearest_embedded<T, K: PartialEq>(
         self,
         class: TypeRef,
         name: Text,
-        seen: &mut NumberMap<TypeRef, ()>,
         declared: &dyn Fn(TypeRef) -> Res<Told<T>>,
         id: &dyn Fn(&T) -> K,
     ) -> Res<Told<T>> {
-        let seen = RefCell::new(seen);
+        let seen = RefCell::new(NumberMap::default());
         self.nearest_promoted(class, name, &|at| seen.borrow_mut().insert(at, ()).is_none(), declared, id)
     }
 
-    /// The same, where `is_new` counts a type to those that are not asked again and says whether it was none of them.
+    /// The same for who has asked other types before: `is_new` counts a type to those that are not asked again and says whether
+    /// it was none of them.
     // port: src/core/symbol-linker.ts#nearestEmbedded@6194411229f7
-    fn nearest_promoted<T, K: PartialEq>(
+    pub(super) fn nearest_promoted<T, K: PartialEq>(
         self,
         class: TypeRef,
         name: Text,
@@ -45,7 +45,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         declared: &dyn Fn(TypeRef) -> Res<Told<T>>,
         id: &dyn Fn(&T) -> K,
     ) -> Res<Told<T>> {
-        if self.embeds_of(class).next().is_none() {
+        if self.embedded_props_of(class)?.is_empty() {
             return Ok(Told::Unsaid);
         }
         let (run, language) = (self.run, self.run.language_of(class.file));
@@ -64,8 +64,8 @@ impl<'r, 'm> Cx<'r, 'm> {
             // Whether the level has the name in a way that leaves no one answer.
             let mut hidden = false;
             for at in level {
-                for field in self.embeds_of(at) {
-                    let Some(embedded) = self.embedded_type_ref(field.r#type.map(Text::from), at.file)? else { continue };
+                for field in self.embedded_props_of(at)?.iter() {
+                    let Some(embedded) = self.embedded_type_ref(field.of(run.model()).r#type.map(Text::from), at.file)? else { continue };
                     if !is_new(embedded) {
                         continue;
                     }
@@ -93,25 +93,19 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(Told::Unsaid)
     }
 
-    /// The fields of a class whose members are the class's own too.
-    fn embeds_of(self, class: TypeRef) -> impl Iterator<Item = &'m PropertyInfo> + use<'r, 'm> {
-        let fields = self.class_info(class).map_or(&[][..], |class| class.properties.of(self.run.model()));
-        fields.iter().filter(move |field| has_marker(self.run, *field, "embedded"))
-    }
-
     /// The type of a field that the class gets from a struct it embeds. [`Told::Nothing`] where the nearest level declares it as
     /// different types, [`Told::Unsaid`] where no embedded type declares it.
     // port: src/core/symbol-linker.ts#promotedFieldType@b61c8f497e51
     pub(crate) fn promoted_field_type(self, class: TypeRef, name: Text) -> Res<Told<Written>> {
         let declared = |at: TypeRef| self.field_declared_type((at.name, Some(at.file)), name, false).map(Told::or_unsaid);
-        self.nearest_embedded(class, name, &mut NumberMap::default(), &declared, &|hit| (hit.file, hit.text))
+        self.nearest_embedded(class, name, &declared, &|hit| (hit.file, hit.text))
     }
 
     /// The method of the nearest level of embedded types, as `s.Find()` on a struct that embeds a `PlayerRepo` runs that of the
     /// embedded value. A type whose files define it more than once (`save_linux.go`, `save_windows.go`) has it and no one answer.
     // port: src/core/symbol-linker.ts#promotedMethod@372a675b308a
     pub(crate) fn promoted_method(self, class: TypeRef, method: Text, seen: &mut Seen) -> Res<Told<Hit>> {
-        if self.embeds_of(class).next().is_none() {
+        if self.embedded_props_of(class)?.is_empty() {
             return Ok(Told::Unsaid);
         }
         if self.defined_beside(class, method) {
@@ -120,7 +114,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let seen = RefCell::new(seen);
         let declared = |at: TypeRef| {
             if let Some(def) = self.member_symbol(at, method)? {
-                return Ok(Told::Is(Hit { file: at.file, symbol: def.name, line: def.line }));
+                return Ok(Told::Is(Hit::of(at.file, def)));
             }
             let beside = self.method_beside_class(at, method, None)?;
             if beside.is_some() || self.defined_beside(at, method) {
@@ -230,7 +224,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn declared_in_package<'i>(self, index: &'i AliasIndex, name: &str, file: FileId) -> Res<Option<&'i AliasDef>> {
         let run = self.run;
         let (qualifier, leaf) = name.split_once('.').map_or((None, name), |(qualifier, leaf)| (Some(qualifier), leaf));
-        if !is_word(leaf) || !qualifier.is_none_or(is_word) {
+        if !is_name(leaf) || !qualifier.is_none_or(is_name) {
             return Ok(None);
         }
         let named = run.texts.find(leaf).and_then(|leaf| index.by_name.get(leaf));
@@ -241,12 +235,11 @@ impl<'r, 'm> Cx<'r, 'm> {
             if !own.is_empty() {
                 return Ok(one_target(own));
             }
-            let (path, is_test) = (run.path(file), self.package_test(file));
+            let (dir, is_test) = (dir_of(run.path(file)), self.package_test(file));
             // A test sees the other tests of its package, but none of another package clause of the directory.
             let beside = |def: &&AliasDef| {
-                let other = run.path(def.file);
-                dir_of(other) == dir_of(path)
-                    && extension_family(other, run) == extension_family(path, run)
+                dir_of(run.path(def.file)) == dir
+                    && same_family(run, def.file, file)
                     && (is_test || !self.package_test(def.file))
                     && crate::basics::packages::same_directory_package(run, file, def.file)
             };
@@ -280,9 +273,4 @@ impl<'r, 'm> Cx<'r, 'm> {
 fn one_target(defs: Vec<&AliasDef>) -> Option<&AliasDef> {
     let first = *defs.first()?;
     defs.iter().all(|def| def.target == first.target).then_some(first)
-}
-
-/// `/^[A-Za-z_]\w*$/`.
-fn is_word(name: &str) -> bool {
-    !name.starts_with(|first: char| first.is_ascii_digit()) && !name.is_empty() && name.bytes().all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
 }

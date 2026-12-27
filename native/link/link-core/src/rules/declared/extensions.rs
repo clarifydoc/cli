@@ -1,17 +1,17 @@
 //! The methods that are declared for a type they do not stand in (C# `static … M(this Club club)`, Kotlin `fun Club.m()`).
 
 use super::memo::Extension;
+use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::classes::declaration::declared_supertypes;
 use crate::classes::Hit;
 use crate::groups::add_once;
 use crate::languages::same_type_space;
 use crate::tables::bare_supertype_name;
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::visible::packages::project_of;
 use crate::{Cx, Res, Told, TypeRef};
 use link_api::{NumberMap, Text};
 use link_shared::only;
-use model::FileId;
+use model::{ClassInfo, FileAnalysis, FileId, FunctionInfo, ParamInfo};
 
 /// A type and what it is by its supertypes, the nearest first.
 struct Reached {
@@ -22,22 +22,31 @@ struct Reached {
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
+    /// What the file declares for a type it does not stand in, each with the parameter that is its receiver: the functions, then
+    /// the methods with their class.
+    pub(super) fn with_a_receiver(self, file: &'m FileAnalysis) -> impl Iterator<Item = (Option<&'m ClassInfo>, &'m FunctionInfo, &'m ParamInfo)> {
+        let model = self.run.model();
+        let bare = file.functions.of(model).iter().map(|function| (None, function));
+        let of_class = |class: &'m ClassInfo| class.methods.of(model).iter().map(move |method| (Some(class), method));
+        bare.chain(file.classes.of(model).iter().flat_map(of_class)).filter_map(|(class, function)| {
+            let receiver = function.params.of(model).iter().find(|param| param.is_receiver(model) == Some(true))?;
+            Some((class, function, receiver))
+        })
+    }
+
     /// The extensions of the run by their name.
     // port: src/core/symbol-linker.ts#buildExtensionIndex@6a078c17e4a8
     fn extensions(self, method: Text) -> &'r [Extension] {
-        let (run, model) = (self.run, self.run.model());
+        let run = self.run;
         let index = self.caches.rules.declared.extensions.get_or_init(|| {
             let mut index: NumberMap<Text, Vec<Extension>> = NumberMap::default();
             for file in run.files() {
-                let bare = file.functions.of(model).iter().map(|function| (None, function));
-                let of_class = |class: &'m model::ClassInfo| class.methods.of(model).iter().map(move |method| (Some(class), method));
-                for (class, function) in bare.chain(file.classes.of(model).iter().flat_map(of_class)) {
-                    let Some(receiver) = function.params.of(model).iter().find(|param| param.is_receiver(model) == Some(true)) else { continue };
+                for (class, function, receiver) in self.with_a_receiver(file) {
                     let Some(bare) = self.receiver_type_name(receiver.r#type.map(|written| run.text(written)), file.language, false) else { continue };
                     let name = Text::from(function.name);
-                    let symbol = class.map_or(name, |class| run.texts.keep(&[run.texts.get(run.class_name(class)), ".", run.text(function.name)].concat()));
-                    let (file, written) = (file, receiver.r#type.map(Text::from));
-                    let extension = Extension { file: file.file_path, symbol, line: function.line, receiver: bare, written, language: file.language };
+                    let symbol = class.map_or(name, |class| run.texts.member(run.class_name(class), function.name));
+                    let written = receiver.r#type.map(Text::from);
+                    let extension = Extension { file: file.file_path, symbol, line: function.line, receiver: bare, written };
                     index.entry(name).or_default().push(extension);
                 }
             }
@@ -135,7 +144,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(true);
         }
         // What stands in no namespace is in scope everywhere.
-        never!(self.run.analysis(extension.file).package_name(self.run.model()).is_some_and(|name| !self.run.text(name).is_empty()), 25872);
+        never!(!self.package_of(extension.file).is_empty(), 25872);
         Ok(true)
     }
 

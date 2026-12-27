@@ -1,23 +1,17 @@
 //! The steps of a receiver after its head, each read off the type that the one before it gives.
 
-use super::results::no_receiver;
 use crate::calls::{Receiver, Written};
 use crate::classes::plain_symbol;
-use crate::classes::{Hit, MemberSide};
 use crate::contracts::class_type_parameters;
 use crate::markers::has_marker;
 use crate::{Cx, Literals, Place, Point, Res, Segment, SymbolDef, TypeRef};
 use js_regex::js_regex;
-use link_api::{NumberMap, Text, ValueHop, ValueTaken};
+use link_api::{Text, ValueHop, ValueTaken};
 use model::{said, says, trim, FileId, FunctionInfoLocalTypes, Id, Language, PropertyInfo};
 use std::rc::Rc;
 
 /// The step that a plugin writes where a value is one of a collection (`clubs.@element()`).
 const ELEMENT_STEP: &str = "@element";
-
-fn class_at(point: Point) -> Option<TypeRef> {
-    Some(TypeRef { name: point.type_name, file: point.type_file? })
-}
 
 /// The literals where the call that they are written on is the step.
 // port: src/core/symbol-linker.ts#literalsFor@71b7121520d2
@@ -57,14 +51,9 @@ fn bound_parameter(written: &str, names: &[&str], args: &[Text]) -> Option<Text>
 }
 
 impl<'m> Cx<'_, 'm> {
-    /// The member of the class, by itself or from a base: the first of the name on an instance of it.
-    pub(super) fn method_on(self, class: TypeRef, name: Text) -> Res<Option<Hit>> {
-        self.find_method_in_class(class.name, class.file, name, None, MemberSide::Instance, false)
-    }
-
     /// What the step takes out of a declared type by its name, before a type is read.
     // port: src/core/symbol-linker.ts#valueOutOf@5945bb545c73
-    fn value_taken(self, language: Language, step: &Segment) -> Res<Option<ValueTaken>> {
+    pub(in crate::rules) fn value_taken(self, language: Language, step: &Segment) -> Res<Option<ValueTaken>> {
         let Some(out) = self.run.ask(language).value_out() else { return Ok(None) };
         let hop = ValueHop { name: self.run.texts.get(step.name), call: step.call, index: step.index };
         Ok(out.takes()?.and_then(|takes| takes(hop)))
@@ -87,7 +76,7 @@ impl<'m> Cx<'_, 'm> {
     ) -> Res<Option<Point>> {
         let (mut at, mut point) = (0, start);
         while let Some(step) = rest.get(at) {
-            let Some((now, class)) = point.and_then(|point| Some((point, class_at(point)?))) else { return Ok(None) };
+            let Some((now, class)) = point.and_then(|point| Some((point, point.class()?))) else { return Ok(None) };
             let after = rest.get(at + 1);
             if let Some(after) = after {
                 if self.is_element_step(after) {
@@ -135,7 +124,7 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         if step.call && after.call && self.has_result_hops() {
-            if let Some(hit) = self.method_on(class, step.name)? {
+            if let Some(hit) = self.instance_member(class, step.name, None)? {
                 let def = self.definition_of(hit)?.copied();
                 return self.result_hop_point(hit.file, def, after, now.consumer);
             }
@@ -179,18 +168,13 @@ impl<'m> Cx<'_, 'm> {
         self.member_type_at(class, key)
     }
 
-    pub(super) fn member_type_at(self, class: TypeRef, key: Text) -> Option<Point> {
-        let point = self.tables.member_types.of(class.file, class.name)?.get(key)?;
-        Some(*self.tables.points.of(*point))
-    }
-
     /// What the function states for the call `hop` on its result: a generator of a context gives what `with` binds.
     // port: src/core/symbol-linker.ts#resultHopPoint@90ced32407b3
     pub(super) fn result_hop_point(self, file: FileId, def: Option<SymbolDef>, hop: &Segment, consumer: Text) -> Res<Option<Point>> {
         let Some(def) = def.filter(|_| hop.call) else { return Ok(None) };
         let Some(own) = self.function_of_def(file, def)? else { return Ok(None) };
         let written = self.own_value(own.function.of(self.run.model()).result_hops(self.run.model()), hop.name);
-        self.returned_point(written, file, no_receiver(consumer), false, None)
+        self.returned_point(written, file, Receiver::none(consumer), false, None)
     }
 
     /// Whether any function or method of the run states what a call on its result gives.
@@ -223,7 +207,7 @@ impl<'m> Cx<'_, 'm> {
         let (Some(own), None) = (taking.next(), taking.next()) else { return Ok(None) };
         let step_name = run.texts.get(step.name);
         let declared = if step.call {
-            let Some(hit) = self.method_on(class, step.name)?.filter(|hit| hit.file == class.file) else { return Ok(None) };
+            let Some(hit) = self.instance_member(class, step.name, None)?.filter(|hit| hit.file == class.file) else { return Ok(None) };
             if plain_symbol(run.texts.get(hit.symbol)).strip_prefix(&*name).and_then(|rest| rest.strip_prefix('.')) != Some(step_name) {
                 return Ok(None);
             }
@@ -241,7 +225,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(declared) = declared.map(|declared| run.texts.get(declared)) else { return Ok(None) };
         let names: Vec<&str> = class_type_parameters(run, own).of(model).iter().map(|name| run.text(*name)).collect();
         let bound = bound_parameter(declared.strip_suffix('?').unwrap_or(declared), &names, &args);
-        let receiver = Receiver { type_name: class.name, type_file: Some(class.file), consumer: now.consumer, class_side: false };
+        let receiver = Receiver::of(class, now.consumer);
         self.returned_point(bound, written_in, receiver, awaited, None)
     }
 
@@ -321,7 +305,7 @@ impl<'m> Cx<'_, 'm> {
         if !self.is_element_step(hop) {
             return self.unwrapped(declared, hop);
         }
-        let point = self.element_point(declared, no_receiver(consumer))?;
+        let point = self.element_point(declared, Receiver::none(consumer))?;
         let texts = &self.run.texts;
         let is_named = |point: &Point| {
             self.named_element(hop, declared.file).is_none_or(|named| named.is_some_and(|named| texts.get(named) == plain_symbol(texts.get(point.type_name))))
@@ -347,7 +331,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#elementHop@fbd226fa589e
     fn element_step(self, now: Point, class: TypeRef, step: &Segment, hop: &Segment) -> Res<Option<Point>> {
         let Some(declared) = self.type_of_member(class, step)? else { return Ok(None) };
-        let receiver = Receiver { type_name: class.name, type_file: Some(class.file), consumer: now.consumer, class_side: false };
+        let receiver = Receiver::of(class, now.consumer);
         let point = self.element_point(declared, receiver)?;
         Ok(point.filter(|point| self.named_element(hop, declared.file).is_none_or(|named| named == Some(point.type_name))))
     }
@@ -368,17 +352,13 @@ impl<'m> Cx<'_, 'm> {
     fn promoted_member_point(self, class: TypeRef, name: Text) -> Res<Option<Point>> {
         let key = self.name_key(self.run.language_of(class.file), name);
         let declared = |at: TypeRef| Ok(crate::Told::or_unsaid(self.member_type_at(at, key)));
-        let found = self.nearest_embedded(class, name, &mut NumberMap::default(), &declared, &|hit: &Point| (hit.type_file, hit.type_name))?;
-        Ok(match found {
-            crate::Told::Is(point) => Some(point),
-            crate::Told::Nothing | crate::Told::Unsaid => None,
-        })
+        Ok(self.nearest_embedded(class, name, &declared, &|hit: &Point| (hit.type_file, hit.type_name))?.known())
     }
 
     /// Whether a read of the member runs a method without parameters that is one of the class.
     // port: src/core/symbol-linker.ts#runsGetter@b6ae151e0d2c
     pub(crate) fn runs_getter(self, class: TypeRef, name: Text) -> Res<bool> {
-        let Some(hit) = self.method_on(class, name)? else { return Ok(false) };
+        let Some(hit) = self.instance_member(class, name, None)? else { return Ok(false) };
         let model = self.run.model();
         Ok(self.routines_at(hit.file, hit.symbol).iter().any(|routine| routine.function.of(model).getter(model).is_some()))
     }

@@ -1,7 +1,7 @@
 //! What the head of a dotted name can stand for: a module, a package, something the project does not have.
 
 use super::memo::Calls;
-use crate::basics::names::file_stem;
+use crate::basics::names::{before_last, file_stem};
 use crate::languages::package_scoped;
 use crate::name_set::NameSet;
 use crate::type_files::without_ending;
@@ -22,7 +22,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if package_scoped(run, run.language_of(file)) {
             let Some(import) = run.imports_of(file).iter().find(|import| run.specifiers(import).has(head)) else { return Ok(false) };
             let dir = self.tables.import_directory.of(self, run.text(import.source), file)?;
-            let around = run.path(target).rsplit_once('/').map_or("", |(dir, _)| dir);
+            let around = before_last(run.path(target), "/");
             return Ok(dir.is_some_and(|dir| texts.get(dir) == around));
         }
         let spelled = texts.get(head);
@@ -105,7 +105,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#importedStemsOf@c115b223a89a
     pub(crate) fn imported_stems_of(self, file: FileId) -> Res<&'r NameSet> {
         let run = self.run;
-        self.caches.rules.modules.imported_stems.of_or_try(file, || {
+        self.caches.rules.modules.imported_stems.of_or_try(self.run, file, || {
             let mut stems: Vec<Text> = Vec::new();
             // The import of a package names a directory and never a file.
             if !package_scoped(run, run.language_of(file)) {

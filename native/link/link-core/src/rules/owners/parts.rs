@@ -2,7 +2,7 @@
 //! class, blocks that add to it.
 
 use crate::classes::declaration::{is_type_part, namespace_holds, namespace_text};
-use crate::classes::{Hit, MemberSide};
+use crate::classes::Hit;
 use crate::languages::{imports_share_scope, parts_in_directory_of, types_span_files};
 use crate::lookup::constants::lexical_path_of;
 use crate::lookup::evidence::package_at;
@@ -11,7 +11,7 @@ use crate::tables::{class_key, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res};
 use link_api::{LexicalPath, Text};
-use link_shared::{dir_with_slash, extension_family};
+use link_shared::{dir_with_slash, family_name};
 use model::{says, ClassInfo, FileId, Language};
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -50,7 +50,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let holds_field = declared.is_some_and(|declared| declared.properties.of(model).iter().any(|field| Text::from(field.name) == method));
         let dir_of = |file: FileId| dir_with_slash(run.path(file));
         let (dir, project) = (dir_of(class.file), project_of(run, class.file));
-        let family = extension_family(run.path(class.file), run);
+        let family = family_name(run, class.file);
         let namespace = namespace_text(run, declared);
         let nested_packages = run.states(language, |stated| stated.nested_package_lookup);
         let package_of = |file| package_at(run, run.analysis(file), self.class_info(TypeRef { name: class.name, file }).map(|class| class.line));
@@ -61,7 +61,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             && run.states(language, |stated| stated.member_blocks.map(|_| true));
         let is_part = |file: &FileId| {
             let file = *file;
-            if file == class.file || extension_family(run.path(file), run) != family {
+            if file == class.file || family_name(run, file) != family {
                 return false;
             }
             if own_path.as_ref().is_some_and(|(path_of, path)| !self.declares_at_path(*path_of, TypeRef { name, file }, method, path)) {
@@ -113,7 +113,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let Some(hit) = hit else { return Ok(None) };
         let twin = own_path.and_then(|(path_of, path)| self.twin_declaring_at(path_of, TypeRef { name, file: hit }, method, &path));
         let def = self.member_symbol(TypeRef { name: twin.unwrap_or(name), file: hit }, method)?;
-        Ok(def.map(|def| Hit { file: hit, symbol: def.name, line: def.line }))
+        Ok(def.map(|def| Hit::of(hit, def)))
     }
 
     /// Of the parts those whose includes reach the declaration of the class. Where none of several does, a part goes that only
@@ -201,7 +201,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !self.class_info(near).is_some_and(|part| is_type_part(run, part)) {
             return Ok(None);
         }
-        let hit = self.find_method_in_class(near.name, near.file, method, Some(file), MemberSide::Instance, false)?;
+        let hit = self.instance_member(near, method, Some(file))?;
         Ok(hit.filter(|hit| project_of(run, hit.file) == project))
     }
 

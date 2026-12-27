@@ -1,5 +1,6 @@
 //! The class that a class extends, for who looks a member up along the bases.
 
+use crate::basics::names::{before_brackets, before_generics};
 use crate::context::Told;
 use crate::languages::same_type_space;
 use crate::shape::{begins_at, ends_at};
@@ -15,9 +16,9 @@ impl Cx<'_, '_> {
     /// qualifier is that package, the end of it, one inside it or a class of the file. A module alias is not judged.
     // port: src/core/symbol-linker.ts#qualifierFits@5ec916163050
     pub(crate) fn qualifier_fits(self, written: &str, file: FileId) -> bool {
-        let path = model::trim(written.split('<').next().unwrap_or_default()).replace("::", ".");
+        let path = model::trim(before_generics(written)).replace("::", ".");
         let Some((qualifier, _)) = path.rsplit_once('.') else { return true };
-        let package = self.run.analysis(file).package_name(self.run.model()).map_or("", |package| self.run.text(package));
+        let package = self.package_of(file);
         let first = || qualifier.split('.').next().and_then(|first| self.run.texts.find(first));
         package.is_empty()
             || ends_at(package, qualifier, ".")
@@ -88,7 +89,7 @@ impl Cx<'_, '_> {
     fn base_of_twins(self, class: TypeRef, written: &str, parent: Text, found: Option<TypeRef>) -> Res<Option<TypeRef>> {
         let (run, file, twins) = (self.run, class.file, self.twins(class.file));
         let Some(id) = self.class_of(class) else { return Ok(found) };
-        let bare = written.find(['<', '[', '(']).map_or(written, |at| &written[..at]);
+        let bare = before_brackets(written);
         let (qualifier, first) = qualifier_of(model::trim(bare));
         let head = first.and_then(|first| run.texts.find(first));
         let owner = qualifier.map(|owner| run.texts.keep(owner));

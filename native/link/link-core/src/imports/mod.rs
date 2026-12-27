@@ -10,7 +10,7 @@ use crate::shape::{begins_at, behind};
 use crate::tables::Rest;
 use crate::{Cx, Res, SymbolDef};
 pub(crate) use at_line::Imports;
-use link_api::{Cached, ImportedFile, NumberMap, PerFile, Run, Text};
+use link_api::{Cached, ImportedFile, NumberMap, PerFile, Text};
 use link_shared::is_below;
 use link_shared::written::first_part;
 use model::{said, says, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str};
@@ -43,6 +43,7 @@ pub(crate) struct Exported<'r> {
     pub renamed: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// `memos.importPath`. A miss is an answer too.
     pub(crate) import_path: Cached<(FileId, Text), Option<FileId>>,
@@ -52,6 +53,8 @@ pub(crate) struct Cache {
     pub(crate) forwarded: Cached<(FileId, Text), Option<Defined>>,
     /// `ctx.scopeLibraries`: by the file that is a part.
     scope_libraries: OnceCell<NumberMap<FileId, Vec<FileId>>>,
+    /// The modules whose members the file has in scope.
+    scopes: PerFile<Box<[in_scope::Scope]>>,
     /// The definition that stands for a whole module, by the line of the import or the export that says so.
     whole_modules: Cached<u32, SymbolDef>,
     /// `memos.renamedExports`: by the number of the name, the first row of each.
@@ -64,23 +67,6 @@ pub(crate) struct Cache {
     project_static: Cached<(Text, Language, bool), Rc<[Text]>>,
 }
 
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        let files = run.files().len();
-        Cache {
-            import_path: Cached::default(),
-            resolved_import: Cached::default(),
-            forwarded: Cached::default(),
-            scope_libraries: OnceCell::new(),
-            whole_modules: Cached::default(),
-            renamed_exports: PerFile::new(files),
-            scoped: PerFile::new(files),
-            at_line: Cached::default(),
-            project_static: Cached::default(),
-        }
-    }
-}
-
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a function of the file imports something for itself.
     // port: src/core/import-scope.ts#scopedImportsOf@3ec358dd0f1d
@@ -88,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/import-scope.ts#hasScopedImports@6d5f319181c5
     pub(crate) fn scoped_imports_of(self, file: FileId) -> bool {
         let any = || self.run.imports_of(file).iter().any(|import| import.scope(self.run.model()).is_some());
-        *self.caches.imports.scoped.of(file, any)
+        *self.caches.imports.scoped.of(self.run, file, any)
     }
 
     /// The value of a key that the analyzed source chose. The facts hold no other keys than the written ones.
@@ -150,12 +136,11 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// name below it.
     // port: src/core/symbol-linker.ts#importsOtherPackage@6a3a53d9de19
     fn imports_other_package(self, source: &str, target: FileId, relative_to: &str) -> bool {
-        let analysis = self.run.analysis(target);
-        let declared = self.run.text(analysis.package_name(self.run.model()).unwrap_or(Str::EMPTY));
+        let declared = self.package_of(target);
         if declared.is_empty() || begins_at(source, declared, ".") {
             return false;
         }
-        let member = |name: &str| analysis.classes.of(self.run.model()).iter().any(|class| self.run.text(class.name) == name);
+        let member = |name: &str| self.run.analysis(target).classes.of(self.run.model()).iter().any(|class| self.run.text(class.name) == name);
         !packages_around(relative_to).any(|package| {
             let path = format!("{package}.{source}");
             path == declared || behind(&path, declared).is_some_and(|rest| member(first_part(rest, '.')))
@@ -227,7 +212,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let own = exports.filter(|export| export.kind == ExportInfoKind::ReExport && !says(export.source));
             Groups::new(own.map(|export| (export.name.into(), export.source_name)).collect())
         };
-        let first = self.caches.imports.renamed_exports.of(file, rows).of(name).next()?;
+        let first = self.caches.imports.renamed_exports.of(self.run, file, rows).of(name).next()?;
         said(first).map(Text::from)
     }
 

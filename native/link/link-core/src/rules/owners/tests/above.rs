@@ -2,18 +2,14 @@ use super::{at, read};
 use crate::calls::guards::set;
 use crate::calls::ChainSite;
 use crate::classes::Hit;
-use crate::tests::{call, class, classes, fields, function, list, with_run, Given};
+use crate::tests::{call, class, classes, fields, function, list, param, with_run, Given};
 use crate::Told;
 
 const OWN_LABELS: &str = r#""bindingLabels":"own""#;
 const LABELS: &str = r#""bindingLabels":true"#;
 
-fn param(name: &str) -> String {
-    format!(r#"{{"name":"{name}","type":null,"defaultValue":null}}"#)
-}
-
 fn taking(name: &str, line: u32, params: &[&str], more: &str) -> String {
-    function(name, [line, line], &fields(&[&list("params", &params.iter().map(|name| param(name)).collect::<Vec<_>>()), more]))
+    function(name, [line, line], &fields(&[&list("params", &params.iter().map(|name| param(name, "")).collect::<Vec<_>>()), more]))
 }
 
 /// The line and the type of what a step `kit` on line 40 gives, with the calls of the caller. The class holds `kit` as a

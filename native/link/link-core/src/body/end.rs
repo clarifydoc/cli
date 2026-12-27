@@ -1,7 +1,8 @@
 //! The last rule, which reads the type arguments of the call, and the link itself.
 
 use super::{Asked, Found};
-use crate::link::relation_for_strategy;
+use crate::basics::names::after_last;
+use crate::classes::Hit;
 use crate::shape::HAS_ANGLE;
 use crate::{Cx, Link, Res, Site, SymbolDef};
 use js_regex::js_regex;
@@ -25,8 +26,7 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         let Some(def) = found.def else { return Ok(None) };
-        let relation = relation_for_strategy(found.strategy);
-        let mut link = Link { strategy: found.strategy, ..Link::direct(site, (target_file, def.name, def.line), relation) };
+        let mut link = Link::direct(site, Hit::of(target_file, &def)).by(found.strategy);
         if asked.cross_file {
             link.confidence = site.confidence;
         }
@@ -58,7 +58,7 @@ impl<'m> Cx<'_, 'm> {
         let texts = &self.run.texts;
         let argument = js_regex!(r"<\s*([A-Za-z_][\w.]*)").first_group(texts.get(site.name));
         let Some(argument) = argument else { return Ok(None) };
-        let name = argument.rsplit('.').next().unwrap_or(argument);
+        let name = after_last(argument, ".");
         let Some(name) = texts.find(name) else { return Ok(None) };
         let Some(entry) = self.class_entry_for(self.tables.class_catalog.get(name), site.file, None)? else { return Ok(None) };
         // A bare one that an import of the file takes from a library is that library's.

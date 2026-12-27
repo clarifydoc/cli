@@ -3,6 +3,7 @@
 use super::hints::{own_member_type, package_written_alias};
 use super::lookup::Making;
 use super::types::Members;
+use crate::basics::names::after_last;
 use crate::languages::{namespaced_owner_path, parts_in_directory_of};
 use crate::lookup::pick::{path_to, written_path};
 use crate::tables::{class_key, declares_types, enclosing_twin, nested_are_members, AliasTrail, Point, TwinAsked, TwinSide, TypeRef};
@@ -120,7 +121,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         }
         let within = declaring.or((importer.file_path == file).then_some(self.class));
         // `Crew* crew_;` in `Garage`, whose `Garage::Crew` another file declares: the nested class.
-        let bare = || run.loaded_facts_for(language).and_then(|facts| facts.nested_types_scope_bare) == Some(true);
+        let bare = || run.states_loaded(language, |facts| facts.nested_types_scope_bare);
         let nested = |name| cx.nested_member_type(self.name, name, declared_in, |name| making.files_named(name, file), bare()).unwrap_or(name);
         name = name.map(nested).and_then(Text::said);
         if name.is_none() && !says(member.qualifier) {
@@ -134,7 +135,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
                 Some(found) => owned = Told::Is(found),
                 // A path of a namespace that no class bears out (`Example.League.Club`) is read by its last name.
                 None if namespaced_owner_path(run, language) => {
-                    name = path.rsplit('.').next().and_then(|leaf| run.texts.keep(leaf).said());
+                    name = run.texts.keep(after_last(path, ".")).said();
                 }
                 None => owned = Told::Nothing,
             }

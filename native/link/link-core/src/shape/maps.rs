@@ -1,11 +1,11 @@
 //! The call of a function that a map holds: `handlers.goal()`, `handlers[]()`.
 
 use super::{behind, record_call_parts, NameShape, DEEP_MEMBER_CALL, MAP_CALL, RECORD_CALL, SETUP};
-use crate::body::Step;
+use crate::body::{answered, Step};
 use crate::calls::{guards::open, Made, MapCall};
 use crate::{groups::add_once, name_set::NameSet, Cx, Link, Res, Site};
 use link_api::{Run, Text};
-use link_shared::extension_family;
+use link_shared::family_name;
 use model::{says, CallInfo, CallInfoPassed, Confidence, FileAnalysis, List, Str, SymbolLinkRelation, SymbolLinkStrategy};
 use std::ops::ControlFlow;
 
@@ -46,8 +46,7 @@ pub fn family_holds_maps(run: &Run) -> MapFamilies {
     let holders: Vec<NameSet> = run.files().iter().map(|file| map_holders_of(run, file)).collect();
     let mut families = Vec::new();
     for (file, _) in run.files().iter().zip(&holders).filter(|(_, holders)| !holders.is_empty()) {
-        let family = extension_family(run.path(file.file_path), run).map(|family| run.texts.keep(family));
-        add_once(&mut families, family);
+        add_once(&mut families, family_name(run, file.file_path));
     }
     MapFamilies { holders, families }
 }
@@ -56,12 +55,11 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether some file of the caller's language family holds a map of functions.
     // port: src/core/symbol-linker.ts#familyHoldsMaps@2389874a3842
     fn family_holds_maps(self, site: Site<'m>) -> bool {
-        let held = self.caches.shape.family_has_maps.of(site.file, || {
+        let held = self.caches.shape.family_has_maps.of(self.run, site.file, || {
             let families = &self.tables.map_families.families;
             // A file of no family can take a map from each.
-            let Some(family) = extension_family(self.run.path(site.file), self.run) else { return !families.is_empty() };
-            // A family that no text of the run spells is none of the list.
-            self.run.texts.find(family).is_some_and(|family| families.contains(&Some(family)))
+            let family = family_name(self.run, site.file);
+            families.contains(&family) || (family.is_none() && !families.is_empty())
         });
         *held
     }
@@ -142,7 +140,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 for method in class.methods.of(model) {
                     let mut entries = self.entries_held(method.calls, wanted, deep).peekable();
                     if entries.peek().is_some() {
-                        let scope = texts.keep(&[texts.get(self.run.class_name(class)), ".", self.run.text(method.name)].concat());
+                        let scope = texts.member(self.run.class_name(class), method.name);
                         scoped.extend(entries.map(|entry| (scope, entry)));
                     }
                 }
@@ -208,7 +206,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         for entry in self.entries_held(top.calls, wanted, false) {
             self.add_entry(&mut found, site, Site::new(exported.file, top.name.into(), entry, false), keyed)?;
         }
-        Ok(self.first_of_several(found).map_or(ControlFlow::Continue(()), |link| ControlFlow::Break(Some(link))))
+        Ok(answered(self.first_of_several(found), ()))
     }
 }
 

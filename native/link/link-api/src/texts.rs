@@ -65,6 +65,12 @@ impl<'m> Texts<'m> {
         })
     }
 
+    /// The symbol of a member as the facts write it (`Garage.park`). It is kept: who only looks a member up in a table asks
+    /// for a text that is already there.
+    pub fn member(&self, owner: Text, name: impl Into<Text>) -> Text {
+        self.keep(&[self.get(owner), ".", self.get(name.into())].concat())
+    }
+
     /// A text that somebody has kept or a fact holds. No table can have another one, so `None` is an answer.
     pub fn find(&self, text: &str) -> Option<Text> {
         self.find_hashed(self.model.strings.hash(text), text)
@@ -105,6 +111,7 @@ mod tests {
         assert_eq!(texts.keep("Garage"), Text::from(known));
         let first = texts.keep("Garage.park");
         let lent = texts.get(first);
+        assert_eq!(texts.member(texts.keep("Garage"), texts.keep("park")), first);
         let more: Vec<Text> = (0..1000).map(|n| texts.keep(&format!("Garage.bay{n}"))).collect();
         assert_eq!((lent, texts.keep("Garage.park")), ("Garage.park", first));
         assert!(more.iter().enumerate().all(|(n, text)| texts.get(*text) == format!("Garage.bay{n}")));

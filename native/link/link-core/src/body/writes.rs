@@ -1,9 +1,8 @@
 //! What `club.status = …` writes where no method `status=` takes it: a member of the receiver's class, which no source has to
 //! declare (a column of its table).
 
-use crate::calls::AttributeWrite;
-use crate::members::SELF_HEADS;
-use crate::rules::declared::MAX_RECEIVER_CHAIN;
+use crate::basics::limits::{MAX_RECEIVER_CHAIN, SELF_HEADS};
+use crate::calls::{AttributeWrite, Place};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res, Site};
 use link_api::Text;
@@ -25,7 +24,7 @@ impl<'m> Cx<'_, 'm> {
         if receiver.len() > MAX_RECEIVER_CHAIN + 1 || self.receiver_cut_name(site) {
             return Ok(());
         }
-        let place = self.place_of(site);
+        let place = Place::of(self.run, site);
         let on_itself = receiver.len() == 1 && !head.call && SELF_HEADS.contains(&run.texts.get(head.name)) && place.consumer != Text::EMPTY;
         let (name, file) = if on_itself {
             (place.consumer, self.type_file_for(place.consumer, site.file, project_of(run, site.file), place.consumer)?)

@@ -1,6 +1,6 @@
 use super::other_file::{playing, said, step, step_at};
 use super::*;
-use crate::tests::{import, imports, BY_PATH, PATH_HOOKS};
+use crate::tests::{functions, import, imports, BY_PATH, PATH_HOOKS};
 use link_api::Hooks;
 
 type Change = fn(Cx, &mut Found);
@@ -8,10 +8,6 @@ const AS_IT_IS: Change = |_, _| {};
 
 fn scopes(given: Given, change: Change) -> Res<String> {
     with_run(given, |cx| step(cx, |cx, site, asked, found| cx.in_the_scopes(site, asked, found), change))
-}
-
-fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
 }
 
 /// What `name` is in the scopes of `cup/a.ts`, which has these imports, beside the other files.

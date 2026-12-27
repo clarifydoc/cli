@@ -61,7 +61,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let [file] = parts[..] else { return Ok(None) };
         let member = texts.keep(&format!("{leaf}.{}", texts.get(method)));
-        Ok(self.symbol_in(file, member)?.map(|def| Hit { file, symbol: def.name, line: def.line }))
+        Ok(self.symbol_in(file, member)?.map(|def| Hit::of(file, def)))
     }
 }
 

@@ -1,7 +1,7 @@
 //! The bases of a class and the parts of a type.
 
 use super::*;
-use crate::type_files::bases::MAX_BASE_DEPTH;
+use crate::basics::limits::MAX_BASE_DEPTH;
 
 #[test]
 fn the_number_of_type_arguments_tells_a_twin_and_the_name_alone_says_nothing() {

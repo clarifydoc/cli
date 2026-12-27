@@ -6,7 +6,7 @@ use crate::groups::Groups;
 use crate::name_set::NameSet;
 use crate::tables::InFile;
 use crate::FileSet;
-use link_api::{Cached, NumberMap, PerFile, Run, Text};
+use link_api::{Cached, NumberMap, PerFile, Text};
 use model::{ClassInfo, FileId, FunctionInfo, Language};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -27,6 +27,7 @@ pub(super) struct PackageIndex {
     pub member_names: NumberMap<(Text, Text), ()>,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// `facadeMember`: the files of the class that a facade stands for.
     pub(super) facade_files: OnceCell<NumberMap<Text, Vec<FileId>>>,
@@ -48,22 +49,4 @@ pub(crate) struct Cache {
     pub(super) packaged_classes: OnceCell<Groups<FileId>>,
     /// `reexportedNames`.
     pub(super) reexports: OnceCell<Reexports>,
-}
-
-impl Cache {
-    pub(crate) fn new(run: &Run) -> Self {
-        let files = run.files().len();
-        Cache {
-            facade_files: OnceCell::default(),
-            loads_through_tests: PerFile::new(files),
-            production_namespaces: Cached::default(),
-            written_includes: Cached::default(),
-            package_segments: OnceCell::default(),
-            nested_type_leaves: OnceCell::default(),
-            package_index: OnceCell::default(),
-            namespace_head: Cached::default(),
-            packaged_classes: OnceCell::default(),
-            reexports: OnceCell::default(),
-        }
-    }
 }

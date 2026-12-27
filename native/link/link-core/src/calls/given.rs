@@ -2,9 +2,10 @@
 //! made a value. Each is a value of numbers, so that who asks holds no borrow while it asks on.
 
 use super::Segment;
-use crate::{SymbolDef, TypeRef};
+use crate::tables::Point;
+use crate::{Site, SymbolDef, TypeRef};
 use link_api::Text;
-use model::{ClassInfo, FileId, FunctionInfo, Id, ModuleBindingInfo, ParamInfo};
+use model::{ClassInfo, FileId, FunctionInfo, Id, ModuleBindingInfo, Num, ParamInfo};
 use std::rc::Rc;
 
 /// The steps of a receiver. Shared, because who holds a chain asks for parts of it again and again.
@@ -38,12 +39,27 @@ pub(crate) struct Receiver {
     pub class_side: bool,
 }
 
-/// How a value takes the element out of the declared one (`as` of `declaredElementIn`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Taken {
-    Iterated,
-    Dereferenced,
-    Received,
+impl Receiver {
+    /// For a function that is called on nothing, or on a value that nothing is known of.
+    pub(crate) fn none(consumer: Text) -> Self {
+        Receiver { type_name: Text::EMPTY, type_file: None, consumer, class_side: false }
+    }
+
+    /// A value of the class.
+    pub(crate) fn of(class: TypeRef, consumer: Text) -> Self {
+        Receiver { type_name: class.name, type_file: Some(class.file), consumer, class_side: false }
+    }
+
+    /// Its class, where the file that declares it is known.
+    pub(crate) fn class(self) -> Option<TypeRef> {
+        Some(TypeRef { name: self.type_name, file: self.type_file? })
+    }
+}
+
+impl From<Point> for Receiver {
+    fn from(point: Point) -> Self {
+        Receiver { type_name: point.type_name, type_file: point.type_file, consumer: point.consumer, class_side: point.class_side }
+    }
 }
 
 /// The class that a type means (`typeRefFor`). It was found through the namespace around the reader where `by_owner` says so.
@@ -75,6 +91,13 @@ pub(crate) struct NamespaceCall {
     pub line: u32,
     pub arg_count: Option<u32>,
     pub approximate: bool,
+}
+
+impl NamespaceCall {
+    pub(crate) fn of(site: Site) -> Self {
+        let Site { line, call, .. } = site;
+        NamespaceCall { line, arg_count: call.arg_count.map(Num::get), approximate: call.arg_count_approximate.is_some() }
+    }
 }
 
 /// What an alias stood for on the way to its type (`via` of `dealias`), for who has to read the text itself.

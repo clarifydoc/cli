@@ -1,6 +1,7 @@
 //! `initializer.rs`
 
 use super::*;
+use crate::basics::limits::MAX_INITIALIZER_DEPTH;
 use crate::tests::{call, class, function, list};
 use crate::Initializer;
 use link_api::{ElementUse, ValueOut, ValueTaken};
@@ -59,7 +60,7 @@ fn a_call_gives_what_it_is_declared_to_give() {
     assert_eq!([of("draw()", ""), of("side.coach()", ""), of("draw().coach()", "")], ["league.x Club", "league.x Coach", "league.x Coach"]);
     assert_eq!([of("side.kit", ""), of("lost()", ""), of("", ""), initialized("", "", 0)], ["nothing"; 4], "a plain read is no call");
     assert_eq!(of("draw()", r#""destructured":true"#), "nothing");
-    assert_eq!(initialized("", r#""from":"draw()""#, super::super::MAX_INITIALIZER_DEPTH), "nothing");
+    assert_eq!(initialized("", r#""from":"draw()""#, MAX_INITIALIZER_DEPTH), "nothing");
 }
 
 #[test]

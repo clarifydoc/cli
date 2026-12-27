@@ -1,6 +1,6 @@
 //! Namespaces that have a second name, and the names of the namespaces of the project.
 
-use crate::basics::names::outward_names;
+use crate::basics::names::{after_last, outward_names};
 use crate::calls::NamespaceCall;
 use crate::groups::Groups;
 use crate::languages::imports_share_scope;
@@ -79,7 +79,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn included_aliases(self, file: FileId) -> Res<&'r Groups<InFile<NamespaceAliasInfo>>> {
         let (run, model) = (self.run, self.run.model());
         let language = run.language_of(file);
-        self.caches.rules.modules.included_aliases.of_or_try(file, || {
+        self.caches.rules.modules.included_aliases.of_or_try(self.run, file, || {
             let mut rows = Vec::new();
             if imports_share_scope(run, language) {
                 for (holder, ()) in self.include_closure(file)?.rows() {
@@ -145,7 +145,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let run = self.run;
         let made = || {
             let known = self.known_namespaces(language);
-            let last = known.iter().map(|path| run.texts.get(*path)).map(|path| path.rsplit(':').next().unwrap_or(path));
+            let last = known.iter().map(|path| run.texts.get(*path)).map(|path| after_last(path, ":"));
             let bodies = files_of(run, language).flat_map(|file| file.namespace_bodies(run.model()).unwrap_or_default().of(run.model()));
             Rc::new(last.chain(bodies.flat_map(|path| segments(run.text(*path)))).map(|name| run.texts.keep(name)).collect())
         };

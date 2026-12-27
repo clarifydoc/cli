@@ -18,7 +18,7 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#importedCrateProjectsOf@c0b9ee0abcd1
     pub(crate) fn imported_crate_projects_of(self, file: FileId) -> Res<&'r NameSet> {
         let run = self.run;
-        self.caches.rules.modules.crate_projects.of_or_try(file, || {
+        self.caches.rules.modules.crate_projects.of_or_try(self.run, file, || {
             let mut projects: Vec<Text> = Vec::new();
             for import in run.imports_of(file) {
                 let source = run.text(import.source);

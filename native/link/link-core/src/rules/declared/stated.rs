@@ -1,7 +1,5 @@
 //! A receiver whose type stands beside the call: written there, read from a check around it, or taken from another file.
-
-use crate::classes::MemberSide;
-use crate::link::relation_for_strategy;
+use crate::basics::names::before_generics;
 use crate::members::owner_path::owner_qualifier;
 use crate::tables::TwinSide;
 use crate::visible::packages::project_of;
@@ -46,7 +44,7 @@ impl<'m> Cx<'_, 'm> {
             };
             let Some(file) = file else { return Ok(None) };
             let class = TypeRef { name: self.declared_type_name(file, name)?, file };
-            if self.member_of(class, leaf, None, MemberSide::Instance, false)?.is_some() {
+            if self.instance_member(class, leaf, None)?.is_some() {
                 hits.push(class);
             }
         }
@@ -84,10 +82,7 @@ impl<'m> Cx<'_, 'm> {
         let link = self.link_through_point(site, point, leaf, Some(&fit))?;
         // The path of a type names a class, it injects nothing.
         Ok(link.map(|link| match link.strategy {
-            SymbolLinkStrategy::Injection if name != Text::EMPTY && self.calls_by_path(site) => {
-                let strategy = SymbolLinkStrategy::ClassName;
-                Link { strategy, relation: relation_for_strategy(strategy), ..link }
-            }
+            SymbolLinkStrategy::Injection if name != Text::EMPTY && self.calls_by_path(site) => link.by(SymbolLinkStrategy::ClassName),
             _ => link,
         }))
     }
@@ -229,7 +224,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#nearerTypeInScope@9e4896866afd
     fn nearer_type_in_scope(self, file: FileId, stated: &str, class: TypeRef) -> Res<bool> {
         let behind_marks = stated.trim_start_matches(|c| matches!(c, '&' | '*') || is_space(c));
-        let written = trim(behind_marks.split('<').next().unwrap_or(""));
+        let written = trim(before_generics(behind_marks));
         match self.scope_rule(file) {
             Some((_, separator)) if written.contains(separator) => self.path_call_in_scope(file, Some(self.run.texts.keep(written)), class),
             _ => Ok(true),

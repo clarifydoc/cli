@@ -1,5 +1,6 @@
 //! Types that are written behind their package, their namespace or an alias (`squad.Lineup`, `League.Scouting.Scout`).
 
+use crate::basics::names::{after_last, before_last};
 use crate::languages::package_scoped;
 use crate::shape::ends_at;
 use crate::type_files::inherits::holds_class;
@@ -52,7 +53,7 @@ impl<'m> Cx<'_, 'm> {
                 if let Some(said) = in_package(&[around, ".", qualifier].concat())? {
                     return Ok(said);
                 }
-                around = around.rsplit_once('.').map_or("", |(around, _)| around);
+                around = before_last(around, ".");
             }
             let head = first_part(qualifier, '.');
             let alias = source.type_aliases(model).iter().flat_map(|aliases| aliases.of(model)).find(|alias| run.text(alias.name) == head);
@@ -76,7 +77,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn may_be_nested_or_alias(self, qualifier: &str, name: Text, files_of: FilesOf, from: FileId) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
         let written = [qualifier, ".", run.texts.get(name)].concat();
-        let owner = qualifier.rsplit('.').next().unwrap_or_default();
+        let owner = after_last(qualifier, ".");
         let nested = |file: FileId| {
             let classes = run.analysis(file).classes.of(model);
             let outers = || classes.iter().filter(|class| run.texts.get(run.class_name(class)) == owner);

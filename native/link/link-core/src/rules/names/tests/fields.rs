@@ -74,7 +74,7 @@ fn an_extension_reads_the_members_of_what_it_extends() {
 fn the_steps_of_a_receiver_are_written_with_points() {
     with("", &[("user.x", "")], |cx| {
         let path = |written: &str| {
-            let chain = cx.receiver_chain_of(cx.name(written), None).unwrap().unwrap();
+            let chain = cx.receiver_chain_of(written, None).unwrap().unwrap();
             cx.run.texts.get(cx.dotted_path(&chain).unwrap()).to_string()
         };
         assert_eq!([path("league.club.keeper.save"), path("league.club().save")], ["league.club.keeper", "league.club"]);

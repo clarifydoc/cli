@@ -1,13 +1,15 @@
 //! The imports that put the members of a module in scope: a bare name then means one of them.
 
 use super::Defined;
+use crate::groups::{add_once, keep_last};
 use crate::languages::nested_needs_owner;
 use crate::rules::modules::MembersOf;
 use crate::type_files::inherits::holds_class;
 use crate::visible::project_of;
-use crate::{Cx, Res};
+use crate::{Cx, Link, Res, Site};
 use link_api::{once_or_try, NumberMap, NumberTable, Text};
-use model::{is_space, Dict, FileId, ImportInfo, ImportInfoInScope, List, Str};
+use model::{is_space, Confidence, Dict, FileId, ImportInfo, ImportInfoInScope, List, Str, SymbolLinkStrategy};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -23,7 +25,7 @@ pub(crate) struct InScope {
 
 /// A module whose members are in scope, and the file whose import says so.
 #[derive(Clone, Copy)]
-struct Scope {
+pub(super) struct Scope {
     module: Text,
     from: FileId,
     names: Option<List<Str>>,
@@ -40,36 +42,16 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn in_scope_member(self, file: FileId, name: Text, own_file: bool) -> Res<Option<InScope>> {
         let (run, model) = (self.run, self.run.model());
         let language = run.language_of(file);
-        let scope_of = |import: &ImportInfo, in_scope: &ImportInfoInScope, from: FileId| Scope {
-            module: in_scope.module.into(),
-            from,
-            names: in_scope.names,
-            except: in_scope.except,
-            transitive: in_scope.transitive.is_some(),
-            aliases: import.aliases(model).filter(|_| from == file),
-        };
-        let scopes_of = |from: FileId| {
-            let imports = run.imports_of(from).iter();
-            imports.filter_map(move |import| import.in_scope.map(|in_scope| scope_of(import, in_scope.of(model), from)))
-        };
-        let mut scopes: Vec<Scope> = scopes_of(file).collect();
         let mut hits: Vec<InScope> = Vec::new();
         // A later hit on the same definition says whether that one is named.
-        let add = |hits: &mut Vec<InScope>, hit: InScope| {
-            let same = |known: &&mut InScope| (known.found.file, known.found.def.name) == (hit.found.file, hit.found.def.name);
-            match hits.iter_mut().find(same) {
-                Some(known) => *known = hit,
-                None => hits.push(hit),
-            }
-        };
-        for library in self.scope_libraries(file)? {
+        let add = |hits: &mut Vec<InScope>, hit: InScope| keep_last(hits, hit, |known| (known.found.file, known.found.def.name));
+        let libraries = self.scope_libraries(file)?;
+        for library in libraries {
             if let Some(def) = self.symbol_in(*library, name)?.filter(|def| def.name == name) {
                 add(&mut hits, InScope { found: Defined::of(*library, *def), named: false });
             }
-            scopes.extend(scopes_of(*library));
         }
-        let of_project = self.project_static_scopes(file);
-        scopes.extend(of_project.iter().map(|module| Scope { module: *module, from: file, names: None, except: None, transitive: false, aliases: None }));
+        let scopes = self.scopes_of_file(file, libraries);
         if scopes.is_empty() {
             return Ok(None);
         }
@@ -77,13 +59,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         let binders = self.name_binders(file, name)?;
         // The module's own imports of the kind are in scope too, each file once.
         let mut followed = vec![file];
-        let mut next = 0;
-        while let Some(&scope) = scopes.get(next) {
-            next += 1;
+        let (mut own, mut further) = (scopes.iter().copied(), VecDeque::new());
+        while let Some(scope) = own.next().or_else(|| further.pop_front()) {
             if scope.transitive {
                 if let Some(module) = self.import_path(scope.module, scope.from)?.filter(|module| !followed.contains(module)) {
                     followed.push(module);
-                    scopes.extend(scopes_of(module).filter(|scope| scope.transitive).map(|scope| Scope { aliases: None, ..scope }));
+                    further.extend(self.scopes_in(module).filter(|scope| scope.transitive).map(|scope| Scope { aliases: None, ..scope }));
                 }
             }
             // The member that an import gives another name to (`import league.util.formatScore as fmt`) is called by its own.
@@ -93,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             if unlisted || lists(scope.except) {
                 continue;
             }
-            for hit in self.members_of_module(MembersOf { file, from: scope.from, module: scope.module, name: exported })?.iter() {
+            for hit in self.members_of_module(MembersOf { file, from: scope.from, module: scope.module, name: exported })?.as_deref().unwrap_or_default() {
                 let is_module = || nested_needs_owner(run, language) && self.is_module_type(scope.module, hit);
                 if scope.names.is_none() && is_module() {
                     continue;
@@ -110,6 +91,37 @@ impl<'r, 'm> Cx<'r, 'm> {
         // Where the package is the scope, a function at the top of the own package goes before what a module brings as a whole.
         let hidden = !only.named && run.states(language, |facts| facts.package_scope) && self.own_directory_function(file, name)?;
         Ok(if hidden { None } else { Some(only) })
+    }
+
+    /// The link to what [`in_scope_member`](Self::in_scope_member) found: sure where the import lists the name.
+    pub(crate) fn in_scope_link(self, site: Site<'m>, hit: InScope) -> Res<Link> {
+        let confidence = if hit.named { Confidence::Extracted } else { Confidence::Inferred };
+        self.make_link(site, hit.found, confidence, SymbolLinkStrategy::ImportFile)
+    }
+
+    /// The modules that the imports of the file put in scope.
+    fn scopes_in(self, from: FileId) -> impl Iterator<Item = Scope> + use<'m> {
+        let model = self.run.model();
+        let scope_of = move |import: &ImportInfo, in_scope: &ImportInfoInScope| Scope {
+            module: in_scope.module.into(),
+            from,
+            names: in_scope.names,
+            except: in_scope.except,
+            transitive: in_scope.transitive.is_some(),
+            aliases: import.aliases(model),
+        };
+        self.run.imports_of(from).iter().filter_map(move |import| Some(scope_of(import, import.in_scope?.of(model))))
+    }
+
+    /// The modules that the file has in scope: by its own imports, by those of `libraries`, which take it in, and by the build.
+    /// The other names that an import gives are only those of its own file.
+    fn scopes_of_file(self, file: FileId, libraries: &[FileId]) -> &'r [Scope] {
+        self.caches.imports.scopes.of(self.run, file, || {
+            let of_libraries = libraries.iter().flat_map(|library| self.scopes_in(*library)).map(|scope| Scope { aliases: None, ..scope });
+            let of_project = self.project_static_scopes(file);
+            let of_project = of_project.iter().map(|module| Scope { module: *module, from: file, names: None, except: None, transitive: false, aliases: None });
+            self.scopes_in(file).chain(of_libraries).chain(of_project).collect()
+        })
     }
 
     /// The imports that bind the name itself at the call, and not as a member of a module or as the module.
@@ -189,7 +201,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             for module in stated.get(project).into_iter().flat_map(|modules| modules.iter()) {
                 let wanted = bare(run.texts.get(*module));
                 let is_class = together().any(|of| {
-                    let package = of.package_name(model).map_or("", |package| run.text(package));
+                    let package = self.package_of(of.file_path);
                     let mut names = of.classes.of(model).iter().map(|class| run.texts.get(run.class_name(class)));
                     names.any(|name| if package.is_empty() { bare(name) == wanted } else { bare(&[package, ".", name].concat()) == wanted })
                 });
@@ -197,9 +209,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
             let mut once: Vec<Text> = Vec::with_capacity(scopes.len());
             for module in scopes {
-                if !once.contains(&module) {
-                    once.push(module);
-                }
+                add_once(&mut once, module);
             }
             once.into()
         })

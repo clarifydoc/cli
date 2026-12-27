@@ -1,7 +1,6 @@
 //! Modules that a build file or a class declares by a name, and what a file sees of them.
 
-use crate::basics::names::receiver_segment;
-use crate::classes::MemberSide;
+use crate::basics::names::{before_generics, receiver_segment};
 use crate::languages::same_type_space;
 use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::project_of;
@@ -47,8 +46,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         let &[file] = files else { return Ok(None) };
         let texts = &self.run.texts;
         let member = texts.keep(&receiver_segment(texts.get(member)));
-        let Some(hit) = self.find_method_in_class(class, file, member, None, MemberSide::Instance, false)? else { return Ok(None) };
-        self.make_link(site, (hit.file, hit.symbol, hit.line), Confidence::Extracted, SymbolLinkStrategy::ImportFile).map(Some)
+        let Some(hit) = self.instance_member(TypeRef { name: class, file }, member, None)? else { return Ok(None) };
+        self.make_link(site, hit, Confidence::Extracted, SymbolLinkStrategy::ImportFile).map(Some)
     }
 
     /// The module that a build file declares for the folder of the file or for the nearest one around it.
@@ -94,7 +93,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#modulesAliasedAround@e22ec14a523f
     fn modules_aliased_around(self, file: FileId, name: Text) -> Res<Vec<Text>> {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
-        let line = self.caches.calls.call_at.get().filter(|at| at.file == file).map_or(0, |at| at.line);
+        let line = self.caches.calls.line_in(file).unwrap_or(0);
         let mut types: Vec<TypeRef> = Vec::new();
         for class in run.analysis(file).classes.of(model).iter().filter(|class| class.line <= line && line <= class.end_line) {
             types.extend(self.scope_chain(run.class_name(class), file)?);
@@ -106,7 +105,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             next += 1;
             for part in self.parts_at(at)?.iter().map(|part| part.of(model)) {
                 let alias = self.own_value(part.member_type_aliases(model), name).map_or("", |alias| texts.get(alias));
-                let mut path = alias.split('<').next().unwrap_or("").split('.');
+                let mut path = before_generics(alias).split('.');
                 if let (Some(module), Some(of_type), None) = (path.next(), path.next(), path.next()) {
                     if trim(of_type) == texts.get(name) {
                         modules.push(texts.keep(trim(module)));

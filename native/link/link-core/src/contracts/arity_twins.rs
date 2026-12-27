@@ -174,7 +174,7 @@ fn paths_at(cx: Cx, name: Text, from: Option<(&FileAnalysis, Option<u32>)>) -> V
         around.extend(classes_open_at(model, classes, line, true).into_iter().map(|class| cx.owner_index(from).class_symbol(run, &classes[class as usize])));
         around.sort_by_key(|path| Reverse(run.texts.get(*path).matches('.').count()));
     }
-    let within = |scope: Text| run.texts.keep(&format!("{}.{}", run.texts.get(scope), run.texts.get(name)));
+    let within = |scope: Text| run.texts.member(scope, name);
     around.into_iter().map(within).chain([name]).collect()
 }
 

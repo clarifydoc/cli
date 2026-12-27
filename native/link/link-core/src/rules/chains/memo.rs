@@ -24,6 +24,7 @@ pub(super) struct PathScope {
     pub class: TypeRef,
 }
 
+#[derive(Default)]
 pub(crate) struct Cache {
     /// `chainPoint`: whether any file binds a name of a namespace (`League::TABLE`).
     pub(super) has_qualified_bindings: OnceCell<bool>,
@@ -37,17 +38,4 @@ pub(crate) struct Cache {
     pub(super) linked_heads: Cached<LinkedHead, Option<SymbolDef>>,
     /// `pathCallInScope`.
     pub(super) path_scopes: Cached<PathScope, bool>,
-}
-
-impl Cache {
-    pub(crate) fn new() -> Self {
-        Cache {
-            has_qualified_bindings: OnceCell::default(),
-            has_result_hops: OnceCell::default(),
-            embedded_props: Cached::default(),
-            global_members: OnceCell::default(),
-            linked_heads: Cached::default(),
-            path_scopes: Cached::default(),
-        }
-    }
 }

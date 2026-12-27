@@ -1,20 +1,19 @@
 //! What a call builds where its link rests on a part that only adds to a type (`extension Club { … }`, an `impl` block): the
 //! type itself, or a constructor that one of its parts adds.
 
-use crate::basics::fit::passed_params;
+use crate::basics::fit::{exact_args, passed_params};
+use crate::basics::names::before_generics;
 use crate::calls::FitDef;
 use crate::catalogs::class_catalog::own_constructor;
 use crate::catalogs::class_catalog::parts::{Declaration, Reached};
 use crate::classes::declaration::{is_constructor, is_type_part};
 use crate::classes::plain_symbol;
 use crate::languages::same_type_space;
-use crate::link::relation_for_strategy;
 use crate::rules::classes::behind_new;
 use crate::visible::packages::project_of;
 use crate::{Cx, Fit, Link, Res, Site};
 use link_api::Text;
-use model::LanguagePluginManifestBindingLabels as BindingLabels;
-use model::{CallInfoConstruction, ClassInfo, Confidence, FileId, FunctionInfo, FunctionInfoVisibility, Id, Num, SymbolLinkStrategy};
+use model::{CallInfoConstruction, ClassInfo, Confidence, FileId, FunctionInfo, FunctionInfoVisibility, Id, SymbolLinkStrategy};
 use std::rc::Rc;
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -43,8 +42,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let guessed = elsewhere && !declared.stated && rest.confidence == Some(Confidence::Extracted);
         let mut moved = Link { target_file: declared.file, target_symbol: run.class_name(class), target_line: class.line, ..rest };
         if elsewhere && !reference {
-            moved.strategy = SymbolLinkStrategy::Constructor;
-            moved.relation = relation_for_strategy(moved.strategy);
+            moved = moved.by(SymbolLinkStrategy::Constructor);
         }
         if guessed {
             moved.confidence = Some(Confidence::Inferred);
@@ -72,12 +70,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         self.construction_of(moved, site, Some(class)).map(Some)
-    }
-
-    /// Whether the labels of the arguments say in the file which parameter each one is for.
-    fn labels_bind(self, file: FileId) -> bool {
-        let stated = self.run.facts_for(self.run.language_of(file)).and_then(|facts| facts.binding_labels);
-        !matches!(stated, None | Some(BindingLabels::Boolean(false)))
     }
 
     /// The definition as one that a call is held against.
@@ -127,7 +119,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn declaration_added_to(self, site: Site<'m>, part: Id<ClassInfo>, part_file: FileId) -> Res<Option<Declaration>> {
         let run = self.run;
         let name = run.texts.get(site.name);
-        let path = behind_new(name).unwrap_or(name).split('<').next().unwrap_or_default();
+        let path = before_generics(behind_new(name).unwrap_or(name));
         let steps = |path: &'r str| path.split("::").flat_map(|step| step.split('.')).collect::<Vec<_>>();
         let path = steps(path);
         let holder = path.len().checked_sub(2).map(|at| path[at]).filter(|holder| !holder.is_empty());
@@ -203,8 +195,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if site.call.arg_count.is_none() || !self.labels_bind(file) {
             return Ok(None);
         }
-        let count = site.call.arg_count.filter(|_| site.call.arg_count_approximate.is_none()).map(Num::get);
-        let fit = Fit { count, ..Fit::bound(run, site.call) };
+        let fit = Fit { count: exact_args(site.call), ..Fit::bound(run, site.call) };
         let resting = |target_file: FileId, (of, line): (Text, u32)| {
             let certain = target_file == file || link.confidence != Some(Confidence::Extracted);
             let confidence = if certain { link.confidence } else { Some(Confidence::Inferred) };

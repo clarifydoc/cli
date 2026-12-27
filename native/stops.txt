@@ -1,4 +1,6 @@
 # Where the stops of the Rust sources stand in the TypeScript. Written by `node scripts/ported-functions.mjs --fix-lines`.
+link/link-core/src/basics/overloads.rs overload-fit 99 labelsFit@9e9bdeffac81+21
+link/link-core/src/basics/targets.rs symbol-linker 6746 isSafeHeuristicTarget@36790b53adc3+127
 link/link-core/src/body/around_class.rs symbol-linker 14370 resolveCallToDefinitionBody@1c40e0018e15+4806
 link/link-core/src/body/around_class.rs symbol-linker 14381 resolveCallToDefinitionBody@1c40e0018e15+4926
 link/link-core/src/body/around_class.rs symbol-linker 14422 resolveCallToDefinitionBody@1c40e0018e15+5614
@@ -38,8 +40,6 @@ link/link-core/src/imports/mod.rs symbol-linker 16335 memberModuleStems@deb56e5b
 link/link-core/src/imports/mod.rs symbol-linker 16653 importedNamespacedFunction@60c177992c54+53
 link/link-core/src/members/owner_path.rs symbol-linker 23068 ownerHead@c8fe6d4d142a+289
 link/link-core/src/packages/outside.rs outside-packages 31 packageKeysIn@dfdc1b05cfc6+75
-link/link-core/src/rules/around/overloads.rs overload-fit 99 labelsFit@9e9bdeffac81+21
-link/link-core/src/rules/around/targets.rs symbol-linker 6746 isSafeHeuristicTarget@36790b53adc3+127
 link/link-core/src/rules/around/unfit_import.rs symbol-linker 13733 takesCall@e6f5f4d90da6+125
 link/link-core/src/rules/around/unfit_import.rs symbol-linker 13800 ownOverLibraryImport@92a71055eb70+123
 link/link-core/src/rules/around/unscoped.rs symbol-linker 13354 pinnedToDeclaration@3e6677ace466+209

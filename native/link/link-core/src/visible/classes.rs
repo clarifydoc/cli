@@ -16,7 +16,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let names = classes.of(self.run.model()).iter().map(|class| self.run.class_name(class));
             Groups::new(names.zip(classes.ids()).collect())
         };
-        self.caches.visible.class_parts.of(file, named)
+        self.caches.visible.class_parts.of(self.run, file, named)
     }
 
     /// Whether every class that the file declares by the name is private to it.

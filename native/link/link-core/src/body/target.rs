@@ -1,7 +1,9 @@
 //! The file that the call is looked for in, and which of the definitions it has under the name the call can mean.
 
 use super::{Asked, Found, Step};
+use crate::basics::names::after_last;
 use crate::catalogs::class_catalog::own_constructor;
+use crate::classes::Hit;
 use crate::languages::namespaced_owner_path;
 use crate::lookup::pick::path_to;
 use crate::shape::{HAS_COLONS, NEW_WORD};
@@ -27,7 +29,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let texts = &self.run.texts;
         let name = texts.get(site.name);
         let first = || texts.keep(name.split('.').next().unwrap_or(""));
-        (asked.shape.head.unwrap_or_else(first), asked.shape.tail.unwrap_or_else(|| texts.keep(name.rsplit('.').next().unwrap_or(""))))
+        (asked.shape.head.unwrap_or_else(first), asked.shape.tail.unwrap_or_else(|| texts.keep(after_last(name, "."))))
     }
 
     /// The link to the class of that name, to its constructor where it has one of its own. `None` where the file has no such
@@ -36,13 +38,10 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model) = (self.run, self.run.model());
         let Some(class) = self.tables.class_at.get(file, name) else { return Ok(None) };
         let class = class.of(model);
-        let class_name = run.class_name(class);
         let spelled_new = self.shape(site.name).is & NEW_WORD != 0;
-        let (symbol, line) = match own_constructor(run, class, run.language_of(file), spelled_new) {
-            Some(own) => (run.texts.keep(&[run.texts.get(class_name), ".", run.text(own.name)].concat()), own.line),
-            None => (class_name, class.line),
-        };
-        self.make_link(site, (file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
+        let own = own_constructor(run, class, run.language_of(file), spelled_new);
+        let target = self.constructor_or_class(TypeRef { name: run.class_name(class), file }, class.line, own);
+        self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
     }
 
     /// The file that is looked in: the one the import of the call names, else the caller's. An import that names a module or
@@ -77,14 +76,14 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(Break(Some(link)));
             }
         }
-        let parts = if is_qualified { self.dotted_parts(site.name) } else { vec![site.name] };
+        let parts = asked.parts(self);
         // `league._table.rows()`: the dotted name walks down the modules of the package.
         if parts.len() >= 3 && !by_path {
-            if let Some(hit) = self.dotted_module_member(site, &parts, found)? {
+            if let Some(hit) = self.dotted_module_member(site, parts, found)? {
                 if let Some(link) = self.class_constructed(site, hit.file, hit.def.name)? {
                     return Ok(Break(Some(link)));
                 }
-                let target = (hit.file, hit.def.name, hit.def.line);
+                let target = hit;
                 return Ok(Break(Some(self.make_link(site, target, Confidence::Extracted, SymbolLinkStrategy::Direct)?)));
             }
         }
@@ -92,7 +91,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(Continue(found));
         }
         let nested_lookup = run.states(analysis.language, |facts| facts.nested_package_lookup);
-        let hit = self.member_of_an_import_without_file(site, asked, target, &parts, nested_lookup)?;
+        let hit = self.member_of_an_import_without_file(site, asked, target, parts, nested_lookup)?;
         // A qualified name goes on as one that no import answers.
         Ok(if hit.is_some() || !nested_lookup || !is_qualified { Break(hit) } else { Continue(file) })
     }
@@ -124,9 +123,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         if found == file || Some(found) == entry {
             return Ok(None);
         }
-        let link = |file, def: SymbolDef| self.make_link(site, (file, def.name, def.line), Confidence::Inferred, SymbolLinkStrategy::ImportFile).map(Some);
+        let link = |hit: Hit| self.make_link(site, hit, Confidence::Inferred, SymbolLinkStrategy::ImportFile).map(Some);
         if let Some(def) = self.tables.symbols.get(found, leaf) {
-            return if def.name == leaf { link(found, *def) } else { Ok(None) };
+            return if def.name == leaf { link(Hit::of(found, def)) } else { Ok(None) };
         }
         // A module that stands for another one hands its members on.
         let hands_all_on = |export: &model::ExportInfo| export.kind == ExportInfoKind::ReExport && run.text(export.name) == "*";
@@ -134,7 +133,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(None);
         }
         let forwarded = self.forwarded_definition(found, leaf)?.filter(|forwarded| !forwarded.namespace && forwarded.def.name == leaf);
-        forwarded.map_or(Ok(None), |forwarded| link(forwarded.file, forwarded.def))
+        forwarded.map_or(Ok(None), |forwarded| link(forwarded.into()))
     }
 
     /// What a call reaches whose import names no file: a module or a type by its declared name.
@@ -359,8 +358,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// What the twin lacks is a member of its own ancestors: the plain name has that of the other one.
     fn inherited_by_the_twin(self, site: Site<'m>, (key, name): (Text, Text), leaf: Text) -> Res<Option<Link>> {
         let Some(hit) = self.find_method_in_class(key, site.file, leaf, Some(site.file), MemberSide::Class, false)? else { return Ok(None) };
-        let link = self.make_link(site, (hit.file, hit.symbol, hit.line), Confidence::Inferred, SymbolLinkStrategy::Inheritance)?;
-        Ok(Some(Link { via_type: Some(name), via_type_file: Some(site.file), ..link }))
+        self.link_through_base(site, hit, name, SymbolLinkStrategy::Inheritance)
     }
 
     /// Of several functions of the name some of which stand inside another one: the innermost that the call sees. `None` where

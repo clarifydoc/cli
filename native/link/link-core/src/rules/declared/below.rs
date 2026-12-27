@@ -1,8 +1,8 @@
 //! The classes below a class, and the methods that they give instead of its own.
 
+use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::classes::Hit;
 use crate::tables::{bare_class_name, Implementation, InterfaceEntry};
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::{Cx, Res, TypeRef};
 use link_api::{once_or_try, NumberMap, Text};
 use model::{ClassInfo, ClassInfoKind, FileId, Id};
@@ -13,12 +13,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         let run = self.run;
         self.member_name(class.name, method).or_else(|| {
             let folds = self.callables_fold_case(run.language_of(class.file));
-            folds.then(|| run.texts.keep(&[run.texts.get(class.name), ".", run.texts.get(method)].concat()))
+            folds.then(|| run.texts.member(class.name, method))
         })
     }
 
-    fn member_hit(self, class: TypeRef, method: Text) -> Res<Option<Hit>> {
-        Ok(self.member_symbol(class, method)?.map(|def| Hit { file: class.file, symbol: def.name, line: def.line }))
+    pub(super) fn member_hit(self, class: TypeRef, method: Text) -> Res<Option<Hit>> {
+        Ok(self.member_symbol(class, method)?.map(|def| Hit::of(class.file, def)))
     }
 
     /// The name of the class by which it is told from its namesakes with other numbers of type parameters, where there are any
@@ -172,7 +172,6 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The method that the class writes for this interface by its name.
     // port: src/core/symbol-linker.ts#explicitImplementation@842419730243
     pub(super) fn explicit_implementation(self, class: TypeRef, interface: Text, method: Text) -> Option<Hit> {
-        let written = self.explicit_implementations(class, self.run.texts.get(interface), method);
-        written.first().map(|one| Hit { file: one.file, symbol: one.symbol, line: one.line })
+        self.explicit_implementations(class, self.run.texts.get(interface), method).first().copied()
     }
 }

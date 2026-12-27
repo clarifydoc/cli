@@ -1,7 +1,7 @@
 //! Helpers over paths and names that core and the languages share (`plugins/shared/path-utils.ts`).
 
 use js_regex::js_regex;
-use link_api::Run;
+use link_api::{Run, Text};
 use model::{FileId, Language};
 use std::borrow::Cow;
 
@@ -81,6 +81,11 @@ pub(crate) fn ending(path: &str) -> Option<String> {
 // port: src/extractors/plugins/shared/path-utils.ts#extensionFamily@4418707d1cad
 pub fn extension_family<'m>(path: &str, run: &Run<'m>) -> Option<&'m str> {
     run.shared().family_of_ending(&ending(path)?)
+}
+
+/// The same of a file of the run, made once for each.
+pub fn family_name(run: &Run, file: FileId) -> Option<Text> {
+    *run.families.of(run, file, || extension_family(run.path(file), run).map(|family| run.texts.keep(family)))
 }
 
 /// The language of a file by its ending alone. A rule that has the importing file's path and not its facts asks this.

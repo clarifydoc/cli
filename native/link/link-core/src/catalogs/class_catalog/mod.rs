@@ -4,17 +4,16 @@ pub(crate) mod parts;
 #[cfg(test)]
 mod tests;
 
+use crate::basics::limits::CTOR_NAMES;
 use crate::classes::declaration::is_type_part;
+use crate::classes::Hit;
 use crate::languages::{family_of, types_span_files};
 use crate::tables::{shared_catalog_inputs, ByFamily, ClassEntry};
 use crate::visible::packages::project_of;
-use crate::{Cx, Res};
+use crate::{Cx, Res, TypeRef};
 use link_api::{NumberMap, NumberTable, Run, Text};
 use link_shared::dir_with_slash;
 use model::{says, ClassInfo, FileAnalysis, FileId, FunctionInfo, Id, Language, Str};
-
-/// The names of a constructor in the languages that have one of their own for it. `isConstructor` knows more of them.
-const CTOR_NAMES: [&str; 5] = ["constructor", "__init__", "__construct", "New", "new"];
 
 /// The constructor that the class itself declares: by one of the shared names, by the name of the class or its last part, or
 /// by one that the language adds. Never that of a base: a class without one is made as itself. `spelled_new` is false for a
@@ -30,6 +29,15 @@ pub(crate) fn own_constructor<'m>(run: &Run<'m>, class: &ClassInfo, language: La
         let shared = CTOR_NAMES.contains(&own) && (spelled_new || !matches!(own, "new" | "New"));
         shared || Text::from(method.name) == name || Some(own) == leaf || extra.contains(&method.name)
     })
+}
+
+impl Cx<'_, '_> {
+    /// What the construction of a class reaches: the constructor `own`, else the class itself. The caller says which of its
+    /// methods that is, mostly by `own_constructor`. Not for a rule that answers otherwise where the class has none.
+    pub(crate) fn constructor_or_class(self, class: TypeRef, line: u32, own: Option<&FunctionInfo>) -> Hit {
+        let (symbol, line) = own.map_or((class.name, line), |own| (self.run.texts.member(class.name, own.name), own.line));
+        Hit { file: class.file, symbol, line }
+    }
 }
 
 /// The files that declare each type of which some file holds a part, by the family and the name of the type.
@@ -108,8 +116,7 @@ pub(crate) fn class_catalog(cx: Cx) -> Res<NumberTable<Text, ByFamily<ClassEntry
             let id = file.classes.id(*place).expect("a class of the file");
             let class = id.of(model);
             let name = run.class_name(class);
-            let constructor = own_constructor(run, class, file.language, true)
-                .map(|method| (run.texts.keep(&format!("{}.{}", run.texts.get(name), run.text(method.name))), method.line));
+            let constructor = own_constructor(run, class, file.language, true).map(|method| (run.texts.member(name, method.name), method.line));
             let part = spanned.map(|dir| (dir, family, name));
             if part.is_some_and(|part| parts_seen.contains_key(&part)) {
                 let known = catalog.get_mut(name).filter(|_| constructor.is_some());

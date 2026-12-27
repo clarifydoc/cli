@@ -1,7 +1,8 @@
 //! What a call runs where a class declares its name more than once, and what `super` runs.
 
+use crate::basics::names::after_last;
 use crate::calls::FitDef;
-use crate::classes::{Hit, MemberSide};
+use crate::classes::Hit;
 use crate::tables::function_def;
 use crate::{Cx, Fit, Res, SymbolDef, Told, TypeRef};
 use link_api::Text;
@@ -23,6 +24,11 @@ impl<'m> Cx<'_, 'm> {
 
     fn binding_labels(self, language: Language) -> Option<BindingLabels> {
         self.run.facts_for(language)?.binding_labels
+    }
+
+    /// Whether the labels of the arguments say in the file which parameter each one is for.
+    pub(in crate::rules) fn labels_bind(self, file: FileId) -> bool {
+        !matches!(self.binding_labels(self.run.language_of(file)), None | Some(BindingLabels::Boolean(false)))
     }
 
     /// Whether the labels of the call name the parameters of a definition of the file. Where a language binds them in its own
@@ -56,7 +62,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let written = self.enclosing_callable(site.file, site.symbol)?.map_or(&[][..], |caller| caller.of(model).calls.of(model));
         let asked = run.texts.get(method);
-        let is_called = |call: &&CallInfo| run.text(call.name).rsplit('.').next() == Some(asked);
+        let is_called = |call: &&CallInfo| after_last(run.text(call.name), ".") == asked;
         let mut calls: Vec<&CallInfo> = self.calls_on_chain_line(site.file, site.symbol, written).filter(is_called).collect();
         if calls.is_empty() {
             calls = written.iter().filter(is_called).collect();
@@ -91,12 +97,12 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn super_chain_target(self, from: TypeRef, leaf: Text, call: &CallInfo) -> Res<Told<Hit>> {
         let (run, model) = (self.run, self.run.model());
         // Such a call, read with its arguments, states no label by writing none.
-        let binds_here = call.arg_count.is_some() && !matches!(self.binding_labels(run.language_of(from.file)), None | Some(BindingLabels::Boolean(false)));
+        let binds_here = call.arg_count.is_some() && self.labels_bind(from.file);
         let mut above = self.parent_class_of(from)?;
         let mut seen: Vec<TypeRef> = Vec::new();
         while let Some(class) = above.filter(|class| !seen.contains(class)) {
             seen.push(class);
-            let Some(hit) = self.find_method_in_class(class.name, class.file, leaf, None, MemberSide::Instance, false)? else { return Ok(Told::Unsaid) };
+            let Some(hit) = self.instance_member(class, leaf, None)? else { return Ok(Told::Unsaid) };
             let group = self.overloads_declared(hit);
             let binds = binds_here && self.labels_bind_over(from.file, hit.file, call);
             if group.len() < 2 && !(binds && group.first().is_some_and(|only| !only.params.is_empty())) {

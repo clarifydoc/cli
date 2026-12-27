@@ -1,10 +1,11 @@
 //! Whether a file shows a class, and whether a name is spelled like one.
 
+use crate::basics::limits::MAX_BASE_DEPTH;
+use crate::basics::names::{after_last, before_generics};
 use crate::classes::plain_symbol;
 use crate::languages::nested_needs_owner;
 use crate::name_set::NameSet;
 use crate::tables::{bare_class_name, TypeRef};
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::type_files::inherits::holds_class;
 use crate::{Cx, Point, Res};
 use js_regex::js_regex;
@@ -28,7 +29,7 @@ impl<'r> Cx<'r, '_> {
         let Some(class) = self.class_info(TypeRef { name: type_name, file }) else { return Ok(true) };
         let around = run.analysis(file).classes.of(model).iter().filter(|outer| holds_class(outer, class));
         let Some(owner) = around.min_by_key(|outer| Reverse(outer.line)) else { return Ok(true) };
-        let line = self.caches.calls.call_at.get().filter(|at| at.file == file).map(|at| at.line);
+        let line = self.caches.calls.line_in(file);
         Ok(line.is_none_or(|line| owner.line <= line && line <= owner.end_line))
     }
 
@@ -51,10 +52,9 @@ impl<'r> Cx<'r, '_> {
     /// receiver has to end with the class's last word.
     // port: src/core/symbol-linker.ts#classInSight@2374ac2f0241
     pub(crate) fn class_in_sight(self, file: FileId, path: Text, target: FileId, receiver: Text) -> Res<bool> {
-        let (run, model) = (self.run, self.run.model());
+        let (run, package) = (self.run, self.package_of(file));
         let path = run.texts.get(path);
-        let package = |file| run.analysis(file).package_name(model).map(|name| run.text(name)).filter(|name| !name.is_empty());
-        let beside = self.same_directory(target, file)? || package(file).is_some_and(|own| package(target) == Some(own));
+        let beside = self.same_directory(target, file)? || (!package.is_empty() && package == self.package_of(target));
         if beside && class_words(run.texts.get(receiver)).last() == class_words(last_segment(path)).last() {
             return Ok(true);
         }
@@ -65,7 +65,7 @@ impl<'r> Cx<'r, '_> {
     /// The names of the classes that the file shows.
     fn classes_in_sight(self, file: FileId) -> &'r NameSet {
         let (run, model) = (self.run, self.run.model());
-        self.caches.rules.owners.classes_in_sight.of(file, || {
+        self.caches.rules.owners.classes_in_sight.of(self.run, file, || {
             let analysis = run.analysis(file);
             let classes = analysis.classes.of(model);
             let mut names: Vec<Text> = classes.iter().map(|class| run.texts.keep(last_segment(run.texts.get(run.class_name(class))))).collect();
@@ -83,7 +83,7 @@ impl<'r> Cx<'r, '_> {
             let methods = classes.iter().flat_map(|class| class.methods.of(model));
             for call in analysis.functions.of(model).iter().chain(methods).flat_map(|function| function.calls.of(model)) {
                 let called = before_generics(run.text(call.name));
-                let leaf = called.rsplit('.').next().unwrap_or(called);
+                let leaf = after_last(called, ".");
                 if leaf.starts_with(|first: char| first.is_ascii_uppercase()) {
                     names.push(run.texts.keep(leaf));
                 }
@@ -172,10 +172,6 @@ pub(super) fn segments(path: &str) -> impl Iterator<Item = &str> {
 
 fn last_segment(path: &str) -> &str {
     path.rsplit(SEPARATORS).next().unwrap_or("")
-}
-
-fn before_generics(written: &str) -> &str {
-    written.split('<').next().unwrap_or("")
 }
 
 /// The name of the type that a property holds, without its arguments and what marks it optional or a list.

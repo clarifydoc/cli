@@ -2,11 +2,12 @@
 
 use super::declaration::namespace_text;
 use super::{Hit, MemberSide};
+use crate::basics::limits::MAX_BASE_DEPTH;
+use crate::basics::names::after_last;
 use crate::context::Told;
 use crate::languages::{imports_share_scope, namespaced_owner_path, types_span_files};
 use crate::shape::ends_at;
 use crate::tables::{bare_class_name, TypeRef};
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::visible::project_of;
 use crate::{Cx, Res, SymbolDef};
 use link_api::{NumberTable, Text};
@@ -70,7 +71,7 @@ impl<'m> Cx<'_, 'm> {
         if self.written_through_owner(language, text) {
             return Ok(match self.owner_path_type(text, file, None, None)? {
                 Some(found) => found.name,
-                None if namespaced_owner_path(run, language) => texts.keep(text.rsplit('.').next().unwrap_or(text)),
+                None if namespaced_owner_path(run, language) => texts.keep(after_last(text, ".")),
                 None => written,
             });
         }
@@ -97,6 +98,13 @@ impl<'m> Cx<'_, 'm> {
         Ok(found.unwrap_or(written))
     }
 
+    /// The member that a name means on an instance of the class: its own, else that of a base. `near` is the file that asks,
+    /// where that decides between classes of one name. A call on the class itself, or one whose side is still to be found,
+    /// asks `find_method_in_class`.
+    pub(crate) fn instance_member(self, class: TypeRef, name: Text, near: Option<FileId>) -> Res<Option<Hit>> {
+        self.find_method_in_class(class.name, class.file, name, near, MemberSide::Instance, false)
+    }
+
     /// The method that a call on an instance of the class, or on the class itself, runs. Of several bases the order of the
     /// language decides. A property that no call means is the answer only where nothing else bears the name.
     // port: src/core/symbol-linker.ts#findMethodInClass@3da5c4565623
@@ -115,7 +123,7 @@ impl<'m> Cx<'_, 'm> {
             if let Some(order) = self.method_resolution_order(class, &mut Vec::new())? {
                 for class in order {
                     if let Some(def) = self.member_symbol(class, method)? {
-                        return Ok(Some(Hit { file: class.file, symbol: def.name, line: def.line }));
+                        return Ok(Some(Hit::of(class.file, def)));
                     }
                 }
                 return Ok(None);
@@ -189,7 +197,7 @@ impl<'m> Cx<'_, 'm> {
             if !unusable {
                 // The accessor of a property of a base (`Count` → `GetCount`) runs as the class at the start overrides it.
                 let accessor = below.map_or(Ok(None), |below| self.accessor_override(def.name, asked.method, below, asked.near))?;
-                return Ok(Told::Is(accessor.unwrap_or(Hit { file: class.file, symbol: def.name, line: def.line })));
+                return Ok(Told::Is(accessor.unwrap_or(Hit::of(class.file, def))));
             }
         }
         if !(asked.class_level && asked.side == MemberSide::Class) {
@@ -275,10 +283,7 @@ impl<'m> Cx<'_, 'm> {
     /// no candidate where the name alone leaves it open.
     fn next_ancestor(self, class: TypeRef) -> Res<Option<TypeRef>> {
         let texts = &self.run.texts;
-        let stated = match self.stated_base(class.name, class.file)? {
-            Told::Is(stated) => Some(texts.get(stated)),
-            Told::Nothing | Told::Unsaid => None,
-        };
+        let stated = self.stated_base(class.name, class.file)?.known().map(|stated| texts.get(stated));
         let written = match stated {
             Some(stated) => bare_class_name(stated),
             None => self.base_of_split_type(class)?.map_or("", |base| bare_class_name(texts.get(base))),

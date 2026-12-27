@@ -1,6 +1,7 @@
 //! A member of what a factory made, which the call states (strategy 3b).
 
-use super::{Asked, Found, Step};
+use super::{answered, Asked, Found, Step};
+use crate::classes::Hit;
 use crate::{Cx, Fit, Res, Site, SymbolDef};
 use link_api::Text;
 use link_shared::only;
@@ -46,7 +47,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(ControlFlow::Continue(found));
         }
         let model = self.run.model();
-        let parts = self.dotted_parts(site.name);
+        let parts = asked.parts(self);
         // What a module exports as the result of a factory is the result of that, by whatever name the caller binds it.
         let given = site.via(model);
         let exported_via = match given.and_then(Text::said) {
@@ -54,13 +55,13 @@ impl<'m> Cx<'_, 'm> {
             _ => None,
         };
         let Some(via) = given.or(exported_via).and_then(Text::said) else { return Ok(ControlFlow::Continue(found)) };
-        let Some(factory) = self.stated_factory_of(found.file, via)? else { return self.through_unstated_factory(site, asked, found, via, &parts) };
+        let Some(factory) = self.stated_factory_of(found.file, via)? else { return self.through_unstated_factory(site, asked, found, via, parts) };
         let head_member = site.call.head_member(model).map(Text::from);
         let bare = found.exported.unwrap_or(site.name);
-        let member = self.stated_factory_member(factory, if asked.is_qualified { Named::Path { parts: &parts, head_member } } else { Named::Bare(bare) });
+        let member = self.stated_factory_member(factory, if asked.is_qualified { Named::Path { parts, head_member } } else { Named::Bare(bare) });
         let link = |target: (Text, u32), strategy| self.make_link(site, (factory.file, target.0, target.1), Confidence::Inferred, strategy);
         match member {
-            Member::Open => self.through_unstated_factory(site, asked, found, via, &parts),
+            Member::Open => self.through_unstated_factory(site, asked, found, via, parts),
             // A member of what the module exports, written in the literal that the factory returns, is a function of its own
             // (`ClubApi.closeClub`) and never the factory, which holds the code of the other members too.
             Member::InPlace if exported_via.is_some() => {
@@ -85,7 +86,7 @@ impl<'m> Cx<'_, 'm> {
                 let Some(point) = point else { return Ok(ControlFlow::Continue(found)) };
                 let leaf = *parts.last().expect("a name has a part");
                 let link = self.link_through_point(site, point, leaf, Some(&Fit::of_call(self.run, site.call)))?;
-                Ok(link.map_or(ControlFlow::Continue(found), |link| ControlFlow::Break(Some(link))))
+                Ok(answered(link, found))
             }
             Member::Unknown => Ok(ControlFlow::Continue(found)),
         }
@@ -103,22 +104,22 @@ impl<'m> Cx<'_, 'm> {
         let forwarded = if of_file.is_none_or(|def| def.reexport()) { self.forwarded_definition(found.file, via)? } else { None };
         let factory = forwarded.map(|forwarded| (forwarded.file, forwarded.def)).or(of_file.map(|def| (found.file, def)));
         let Some((file, def)) = factory else { return Ok(ControlFlow::Continue(found)) };
-        let link = |file, name, line, strategy| Ok(ControlFlow::Break(Some(self.make_link(site, (file, name, line), Confidence::Inferred, strategy)?)));
+        let link = |target: Hit, strategy| Ok(ControlFlow::Break(Some(self.make_link(site, target, Confidence::Inferred, strategy)?)));
         let member = if !asked.is_qualified { Some(found.exported.unwrap_or(site.name)) } else { (parts.len() == 2).then_some(leaf) };
         if let Some(member) = member.and_then(Text::said) {
             // The factory often returns a function inside itself.
             if let Some(inner) = self.function_inside(file, def, member) {
-                return link(file, inner.name.into(), inner.line, SymbolLinkStrategy::Direct);
+                return link(Hit { file, symbol: inner.name.into(), line: inner.line }, SymbolLinkStrategy::Direct);
             }
             if let Some(spread) = self.spread_member(file, def.name, member, 0)? {
-                return link(spread.file, spread.symbol, spread.line, SymbolLinkStrategy::Direct);
+                return link(spread, SymbolLinkStrategy::Direct);
             }
         }
         // A construction is no factory: the member is one that the class lacks, and the call means nothing.
         if self.tables.class_at.has(file, def.name) {
             return Ok(ControlFlow::Continue(found));
         }
-        link(file, def.name, def.line, SymbolLinkStrategy::FactoryVia)
+        link(Hit::of(file, &def), SymbolLinkStrategy::FactoryVia)
     }
 
     /// The factory of the name, or the one that the file hands on by it, where its source states all that it returns.
@@ -165,7 +166,7 @@ impl<'m> Cx<'_, 'm> {
                 (FunctionInfoReturnedMembersKind::Inline | FunctionInfoReturnedMembersKind::Outer, None) => Member::InPlace,
                 (FunctionInfoReturnedMembersKind::Object, Some(method)) => {
                     let texts = &self.run.texts;
-                    Member::Function(texts.keep(&[texts.get(local), ".", texts.get(method)].concat()))
+                    Member::Function(texts.member(local, method))
                 }
                 _ => Member::Unknown,
             }

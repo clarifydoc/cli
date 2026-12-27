@@ -301,7 +301,7 @@ fn headers_share_their_names_with_every_language_of_headers_and_others_do_not() 
         let files = format!(r#"[{{"filePath":"a.cpp","language":"cpp","projectId":"cup"}},{{"filePath":"b.c","language":"c","projectId":"cup",{ALIAS}}}]"#);
         with_facts(&files, [&facts, r#"{"c":{},"cpp":{}}"#], |run| {
             let mut building = Building::make(run, &mut ());
-            building.caches = Caches::new(run);
+            building.caches = Caches::default();
             let types = building.cx().function_types();
             [Some(model::Language::C), None].map(|pool| types.get(&(pool, run.texts.keep("Chant"))).is_some())
         })

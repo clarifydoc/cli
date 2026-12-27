@@ -1,9 +1,9 @@
 //! What a link that a rule found leads to, as the last tests of a call read it.
 
 use super::memo::AccessorLines;
+use crate::basics::names::before_last;
 use crate::classes::declaration::is_type_part;
 use crate::classes::plain_symbol;
-use crate::link::relation_for_strategy;
 use crate::scopes::span_holds;
 use crate::{Cx, Link, Res, Site, TypeRef};
 use js_regex::js_regex;
@@ -84,14 +84,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         if self.tables.class_at.has(file, link.target_symbol) {
             return link;
         }
-        let owner = texts.get(link.target_symbol).rsplit_once('.').map_or(Text::EMPTY, |(owner, _)| texts.keep(owner));
+        let owner = texts.keep(before_last(texts.get(link.target_symbol), "."));
         let class = self.class_info(TypeRef { file, name: owner });
         class.map_or(link, |class| Link { target_symbol: owner, target_line: class.line, ..link })
-    }
-
-    /// The link, made by this rule.
-    pub(super) fn by_strategy(link: Link, strategy: SymbolLinkStrategy) -> Link {
-        Link { strategy, relation: relation_for_strategy(strategy), ..link }
     }
 
     /// The line of the link's target, or that of its twin where the target is a property with one accessor that reads and one
@@ -104,7 +99,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !run.states(run.language_of(file), |stated| stated.accessor_twins_by_access) {
             return line;
         }
-        let twins = self.caches.rules.around.accessor_twins.of(file, || self.accessor_twins(file));
+        let twins = self.caches.rules.around.accessor_twins.of(self.run, file, || self.accessor_twins(file));
         let Some(twins) = twins.get(&link.target_symbol).filter(|twins| twins.lines.contains(&line)) else { return line };
         let twin = match site.call.written(model) {
             None => twins.get,
@@ -134,7 +129,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         for class in analysis.classes.of(model) {
             for method in class.methods.of(model) {
-                let symbol = || run.texts.keep(&[run.texts.get(run.class_name(class)), ".", run.text(method.name)].concat());
+                let symbol = || run.texts.member(run.class_name(class), method.name);
                 note(&symbol, method);
             }
         }
@@ -214,7 +209,7 @@ mod tests {
         over("", "", |cx, link| {
             let named = ["Kit.wash", "Kit.wash(a.b)", "Kit.Kit", "wash", "wash(a.b)", "league.Kit.Kit"].map(|symbol| cx.names_method(&link(symbol, 1)));
             assert_eq!(named, [true, true, false, false, false, false]);
-            assert!(!cx.names_method(&Cx::by_strategy(link("Kit.init", 1), SymbolLinkStrategy::Constructor)));
+            assert!(!cx.names_method(&link("Kit.init", 1).by(SymbolLinkStrategy::Constructor)));
         });
     }
 
@@ -242,7 +237,7 @@ mod tests {
                 [on("Kit.init", 2), on("Kit", 1), on("Bus.init", 2), on("init", 2)],
                 [same("Kit", 1), same("Kit", 1), same("Bus.init", 2), same("init", 2)]
             );
-            let built = Cx::by_strategy(link("Kit", 1), SymbolLinkStrategy::Constructor);
+            let built = link("Kit", 1).by(SymbolLinkStrategy::Constructor);
             assert_eq!((built.strategy, built.relation), (SymbolLinkStrategy::Constructor, SymbolLinkRelation::Instantiates));
         });
     }

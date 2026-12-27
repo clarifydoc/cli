@@ -1,10 +1,9 @@
 //! The type that a value is declared with, as it is written: the project may have no class of the name.
 
 use super::MAX_STATED_PATH;
-use crate::calls::{DeclaredType, Taken, Written};
+use crate::basics::limits::{MAX_BASE_DEPTH, SELF_HEADS};
+use crate::calls::{DeclaredType, Written};
 use crate::languages::{package_scoped, types_span_files};
-use crate::members::SELF_HEADS;
-use crate::type_files::bases::MAX_BASE_DEPTH;
 use crate::{Cx, Place, Res, Segment, SymbolDef, TypeRef};
 use js_regex::js_regex;
 use link_api::{ElementUse, Text};
@@ -86,10 +85,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             [head] if !head.call && is_self_head(self, head.name) => match own_class {
                 Some(class) => Some(class),
                 // In an extension function `this` is what it extends.
-                None if consumer == Text::EMPTY => {
-                    let point = self.receiver_point(file, self.enclosing_callable(file, symbol)?)?;
-                    point.and_then(|point| Some(TypeRef { name: point.type_name, file: point.type_file? }))
-                }
+                None if consumer == Text::EMPTY => self.receiver_point(file, self.enclosing_callable(file, symbol)?)?.and_then(|point| point.class()),
                 None => None,
             },
             _ => {
@@ -101,7 +97,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                     }
                 }
                 let point = self.chain_point(place, before, depth + 1, false, None, None)?;
-                let owner = point.and_then(|point| Some(TypeRef { name: point.type_name, file: point.type_file? }));
+                let owner = point.and_then(|point| point.class());
                 if owner.is_none() && last.call && before.len() == 1 && !before[0].call && types_span_files(run, language) {
                     return self.package_function_type(place, before[0].name, last.name);
                 }
@@ -155,7 +151,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The type of what a function of an imported package gives (`squad.Roster()`), as the file of that package writes it.
     fn package_function_type(self, place: Place, package: Text, name: Text) -> Res<Option<DeclaredType>> {
         let texts = &self.run.texts;
-        let whole = texts.keep(&[texts.get(package), ".", texts.get(name)].concat());
+        let whole = texts.member(package, name);
         let Some(link) = self.qualified_function_link(place.file, place.symbol, whole)? else { return Ok(None) };
         let def = self.linked_def(&link)?.filter(|def| def.name == name);
         Ok(def.and_then(|def| Some(self.declared_result(def, self.written_result(def)?, link.target_file))))
@@ -198,23 +194,18 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The type of an element of a value with the declared type, and the file that writes it: as the language writes a
     /// collection, else as the collection that the name is declared as. `taken` says how the element is taken out.
     // port: src/core/symbol-linker.ts#declaredElementIn@49c61991948b
-    pub(crate) fn declared_element_in(self, language: Language, declared: Text, file: FileId, taken: Option<Taken>) -> Res<Option<Written>> {
+    pub(crate) fn declared_element_in(self, language: Language, declared: Text, file: FileId, taken: Option<ElementUse>) -> Res<Option<Written>> {
         let run = self.run;
         let Some(element_of) = run.ask(language).collection_element_of()? else { return Ok(None) };
-        let as_taken = taken.map(|taken| match taken {
-            Taken::Iterated => ElementUse::Iterated,
-            Taken::Dereferenced => ElementUse::Dereferenced,
-            Taken::Received => ElementUse::Received,
-        });
         let element = |written: &str, file| {
-            let element = element_of(written, as_taken).filter(|element| !element.is_empty());
+            let element = element_of(written, taken).filter(|element| !element.is_empty());
             element.map(|element| Written { text: run.texts.keep(&element), file })
         };
         let written = trim(run.texts.get(declared));
         if let Some(own) = element(written, file) {
             return Ok(Some(own));
         }
-        if matches!(taken, Some(Taken::Iterated | Taken::Dereferenced)) {
+        if matches!(taken, Some(ElementUse::Iterated | ElementUse::Dereferenced)) {
             return Ok(None);
         }
         let collection = self.collection_declaration(language, written, file)?;
