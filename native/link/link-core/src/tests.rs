@@ -1,9 +1,9 @@
 //! A run of few small files, for the tests, and the facts such a file holds. The JSON need not have every field: an absent
 //! list, text or option is an empty one.
 
-use crate::tables::{Building, Missed, Rest};
+use crate::tables::{build_symbol_index, Building, Missed, Rest, Twins};
 use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables};
-use link_api::{Hooks, Plugin, Run, RunFacts, Text};
+use link_api::{Hooks, NotAnswered, PerFile, Plugin, Run, RunFacts, Text};
 use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Language, List, Model, SubProject};
 use std::borrow::Borrow;
 
@@ -113,6 +113,11 @@ pub(crate) fn calls(name: &str, line: u32, more: &str) -> String {
 /// What a question of the linker gives that ends on this line of the TypeScript.
 pub(crate) fn stop<T>(line: u32) -> Res<T> {
     Err(Stop::Outside(("symbol-linker", line)))
+}
+
+/// The index of the symbols alone, with no other table.
+pub(crate) fn symbols_of(run: &Run) -> Result<SymbolIndex, NotAnswered> {
+    build_symbol_index(run, &Twins::of_files(run), &PerFile::new(run.files().len()))
 }
 
 pub(crate) fn definition(name: Text, line: u32) -> SymbolDef {

@@ -5,7 +5,26 @@ use crate::tables::{class_holders, TypeRef, CLASS_FILES_CAP};
 use crate::{Cx, Res};
 use link_api::Text;
 use model::{says, FileId, ImportInfo, InlineModuleSpan, ManifestFactsHas};
-use std::borrow::Cow;
+use std::ops::Deref;
+use std::rc::Rc;
+
+/// The files that declare a name.
+pub(super) enum Namesakes<'r> {
+    OfTable(&'r [FileId]),
+    /// More than the table keeps.
+    All(Rc<[FileId]>),
+}
+
+impl Deref for Namesakes<'_> {
+    type Target = [FileId];
+
+    fn deref(&self) -> &[FileId] {
+        match self {
+            Namesakes::OfTable(files) => files,
+            Namesakes::All(files) => files,
+        }
+    }
+}
 
 /// A type that is restricted to a module, an inline module, or lines of either: whether the first holds the second.
 pub(super) fn holds(module: &InlineModuleSpan, line: u32, end_line: u32) -> bool {
@@ -65,12 +84,12 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The files that declare the name. The table keeps only the first of them; where a declaration keeps its type from other
     /// files all are read, or those that a file cannot name would crowd out the one it means.
     // port: src/core/symbol-linker.ts#namesakeFiles@8c1081d290e0
-    pub(super) fn namesake_files(self, name: Text, file: FileId) -> Cow<'r, [FileId]> {
+    pub(super) fn namesake_files(self, name: Text, file: FileId) -> Namesakes<'r> {
         let files = self.tables.class_files.of(name);
         if files.len() < CLASS_FILES_CAP || !self.restricts_types(file) {
-            return Cow::Borrowed(files);
+            return Namesakes::OfTable(files);
         }
-        let all = self.caches.type_files.all_namesakes.get_or(name, || {
+        Namesakes::All(self.caches.type_files.all_namesakes.get_or(name, || {
             let model = self.run.model();
             let imports = self.run.imports();
             let declared = imports.declared_by(self.run.texts.get(name)).iter().copied();
@@ -84,8 +103,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             } else {
                 files.into()
             }
-        });
-        Cow::Owned(all.to_vec())
+        }))
     }
 
     // port: src/core/symbol-linker.ts#isNameableFrom@29b096473b68

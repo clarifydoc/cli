@@ -3,6 +3,7 @@
 use crate::Stop;
 use link_api::{NumberTable, Text};
 use model::{ClassInfo, DeclarationSpan, DiBinding, FileId, FunctionInfo, Id, LibraryNameReason};
+use std::rc::Rc;
 
 /// Files by a text (`Map<string, string[]>`).
 pub type FilesByText = NumberTable<Text, Vec<FileId>>;
@@ -282,7 +283,7 @@ pub struct InterfaceMethod {
     pub name: Text,
     pub line: u32,
     pub arity: Option<u32>,
-    pub signature: Option<MethodSignature>,
+    pub signature: Option<Rc<MethodSignature>>,
     pub function: Id<FunctionInfo>,
     /// It comes from an interface that this one extends.
     pub inherited: bool,
@@ -297,7 +298,7 @@ pub struct MethodSignature {
     /// Its package is that of a bare name, and its imports are what a qualifier names.
     pub file: FileId,
     /// Those that can be named there: such a name is no type of the package.
-    pub type_parameters: Vec<Text>,
+    pub type_parameters: Rc<[Text]>,
 }
 
 /// A class that implements an interface.

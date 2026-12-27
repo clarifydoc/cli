@@ -84,7 +84,7 @@ fn a_file_that_only_imports_hands_on_what_it_loads() {
 
 #[test]
 fn where_an_import_names_a_folder_a_file_sees_the_packages_that_its_own_imports() {
-    fn directory(_: &str, source: &str, _: &[&Package], _: &dyn Fn(&str) -> bool) -> ImportedDirectory {
+    fn directory(_: &str, source: &str, _: &[Package], _: &dyn Fn(&str) -> bool) -> ImportedDirectory {
         match source.strip_prefix("cup/") {
             Some(dir) => ImportedDirectory::At(dir.to_string()),
             None => ImportedDirectory::Outside,

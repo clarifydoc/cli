@@ -21,8 +21,8 @@ pub(crate) use owner_index::{enclosing_twin, OwnerIndex};
 pub use records::*;
 #[cfg(test)]
 pub(crate) use symbol_index::Rest;
-pub use symbol_index::{build_symbol_index, SymbolDef, SymbolIndex};
-pub(crate) use symbol_index::{Held, Overload};
+pub(crate) use symbol_index::{build_symbol_index, Held, Overload};
+pub use symbol_index::{SymbolDef, SymbolIndex};
 pub use twin_classes::Twins;
 pub(crate) use twin_classes::{class_key, nested_are_members, twins_known_by_owner, type_parameter_count};
 pub use twin_keyed::TwinKeyed;

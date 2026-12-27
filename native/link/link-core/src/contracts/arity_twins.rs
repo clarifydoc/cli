@@ -2,9 +2,8 @@
 //!
 //! C# names a class by its name and that number: `Outcome` beside `Outcome<T>`, in one file or in two.
 
-use super::Cache;
 use crate::lookup::evidence::package_at;
-use crate::tables::{class_key, classes_open_at, type_parameter_count, OwnerIndex, TypeRef};
+use crate::tables::{class_key, classes_open_at, type_parameter_count, TypeRef};
 use crate::{Cx, Res};
 use link_api::{NumberMap, NumberTable, Text};
 use link_shared::{split_top_level, Split, Tail};
@@ -68,7 +67,7 @@ pub(crate) fn arity_twins(cx: Cx) -> Res<ArityTwins> {
             let class = id.of(model);
             let namespace = run.texts.keep(package_at(run, file, Some(class.line)));
             let scope = Scope { language: file.language, project: file.project_id.into(), namespace };
-            let path = owners_of(cx, file).class_symbol(run, class);
+            let path = cx.owner_index(file).class_symbol(run, class);
             let declared = Declaration { class: id, file: file.file_path, arity: arity(id), scope, path };
             match scopes.iter_mut().find(|(known, _)| *known == scope) {
                 Some((_, declarations)) => declarations.push(declared),
@@ -99,12 +98,6 @@ pub(crate) fn arity_twins(cx: Cx) -> Res<ArityTwins> {
         }
     }
     Ok(twins)
-}
-
-// port: src/core/arity-twins.ts#ArityTwins.ownersOf@338a0e644fdd
-fn owners_of<'r>(cx: Cx<'r, '_>, file: &FileAnalysis) -> &'r OwnerIndex {
-    let Cache { owners, .. } = &cx.caches.contracts;
-    owners.of(file.file_path, || OwnerIndex::of(cx.run, file))
 }
 
 impl ArityTwins {
@@ -179,7 +172,7 @@ fn paths_at(cx: Cx, name: Text, from: Option<(&FileAnalysis, Option<u32>)>) -> V
     let mut around: Vec<Text> = Vec::new();
     if let Some((from, Some(line @ 1..))) = from {
         let classes = from.classes.of(model);
-        around.extend(classes_open_at(model, classes, line, true).into_iter().map(|class| owners_of(cx, from).class_symbol(run, &classes[class as usize])));
+        around.extend(classes_open_at(model, classes, line, true).into_iter().map(|class| cx.owner_index(from).class_symbol(run, &classes[class as usize])));
         around.sort_by_key(|path| Reverse(run.texts.get(*path).matches('.').count()));
     }
     let within = |scope: Text| run.texts.keep(&format!("{}.{}", run.texts.get(scope), run.texts.get(name)));

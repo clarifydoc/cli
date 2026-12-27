@@ -1,5 +1,5 @@
 use crate::hooks::Facts;
-use crate::packages::{Package, Packages};
+use crate::packages::{Importable, Package, Packages};
 use crate::shared::compiled;
 use crate::{Asked, Cached, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
 use js_regex::JsRegex;
@@ -62,6 +62,8 @@ pub struct Run<'m> {
     own_names: PerFile<Box<[Text]>>,
     patterns: Cached<Id<Pattern>, Rc<JsRegex>>,
     packages: OnceCell<Packages<'m>>,
+    /// By the number of a language.
+    importable: Box<[OnceCell<Importable<'m>>]>,
     not_answered: NotAnsweredCounts,
     pub(crate) patches: OnceCell<Patches>,
 }
@@ -95,6 +97,7 @@ impl<'m> Run<'m> {
             own_names: PerFile::new(facts.files.len()),
             patterns: Cached::default(),
             packages: OnceCell::new(),
+            importable: Language::ALL.iter().map(|_| OnceCell::new()).collect(),
             not_answered: NotAnsweredCounts::default(),
             patches: OnceCell::new(),
         }
@@ -120,10 +123,15 @@ impl<'m> Run<'m> {
 
     /// Those of them that a language can import: the packages of its registries, one registry after the other.
     // port: src/core/import-directories.ts#packagesOfLanguage@283fe16e59af
-    pub fn packages_of(&self, language: Language) -> impl Iterator<Item = &Package<'m>> {
-        let registries = self.facts_for(language).map(|facts| facts.package_ecosystems.unwrap_or_default());
-        let registries = registries.unwrap_or_default().of(self.model());
-        registries.iter().flat_map(|registry| self.packages().iter().filter(move |package| package.ecosystem == *registry))
+    pub fn packages_of(&self, language: Language) -> &Importable<'m> {
+        self.importable[language as usize].get_or_init(|| {
+            let registries = self.facts_for(language).map(|facts| facts.package_ecosystems.unwrap_or_default());
+            let registries = registries.unwrap_or_default().of(self.model());
+            let packages = registries.iter().flat_map(|registry| self.packages().iter().filter(move |package| package.ecosystem == *registry));
+            let in_order: Box<[Package]> = packages.cloned().collect();
+            let last_first = in_order.iter().rev().cloned().collect();
+            Importable { in_order, last_first }
+        })
     }
 
     fn known_packages(&self) -> &Packages<'m> {

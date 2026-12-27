@@ -136,13 +136,13 @@ mod tests {
             let first = tables.interfaces.set(file, side, empty(side));
             let over = Some(TypeRef { name: side, file });
             let second = tables.interfaces.set(file, home, InterfaceEntry { over, extended_by: vec![first], ..empty(home) });
-            let signature = MethodSignature { params: vec![Some(int), None], result: None, file, type_parameters: vec![] };
+            let signature = MethodSignature { params: vec![Some(int), None], result: None, file, type_parameters: [].into() };
             let declaration = classes.id(0);
             let function = declaration.unwrap().of(run.model()).methods.id(0).unwrap();
             *tables.interfaces.at_mut(first) = InterfaceEntry {
                 declaration,
                 structural: true,
-                methods: vec![InterfaceMethod { name: play, line: 2, arity: Some(2), signature: Some(signature), function, inherited: false }],
+                methods: vec![InterfaceMethod { name: play, line: 2, arity: Some(2), signature: Some(signature.into()), function, inherited: false }],
                 impls: vec![Implementation { class: club, twin_key: None, file, methods }],
                 extended_by: vec![second],
                 ..empty(side)

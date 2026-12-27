@@ -177,7 +177,7 @@ impl<'r, 'm> Methods<'r, 'm> {
         let Some(name) = run.texts.find(class).filter(|name| twins.has(*name)) else { return 0 };
         let classes = run.analysis(self.file).classes.of(model);
         let has_method = |class: &&ClassInfo| class.partial(model).is_none() && class.methods.of(model).iter().any(|of_class| of_class.name == method);
-        twins.some_held(run, name).iter().map(|place| &classes[*place as usize]).filter(has_method).count().saturating_sub(1)
+        twins.some_held(run, name).map(|place| &classes[place as usize]).filter(has_method).count().saturating_sub(1)
     }
 }
 

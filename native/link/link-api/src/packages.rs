@@ -3,12 +3,20 @@ use model::{said, Model, PackageEcosystem, Str, SubProject};
 use std::borrow::Cow;
 
 /// A package that a sub-project declares or requires (`PackageRoot`, with the registry it is one of).
+#[derive(Clone)]
 pub struct Package<'m> {
     pub ecosystem: PackageEcosystem,
     pub name: &'m str,
     pub root: Cow<'m, str>,
     /// Required from outside, so its root is that of who requires it.
     pub external: bool,
+}
+
+/// The packages that a language can import. A rule takes the first of two that fit alike, so who must know whether the answer
+/// hangs on their order asks it with both lists.
+pub struct Importable<'m> {
+    pub in_order: Box<[Package<'m>]>,
+    pub last_first: Box<[Package<'m>]>,
 }
 
 /// The packages of a run's sub-projects.

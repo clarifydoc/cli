@@ -23,7 +23,7 @@ pub(crate) fn import_binding_names<'c>(_: &[&'c str], clauses: &[&'c str]) -> Op
 /// module of the repository has the path, it is the standard library or a download, and so is a module that a `go.mod`
 /// requires from below the path of a module here. Where no module is known, nobody can say.
 // port: src/extractors/plugins/go/package-directory.ts#goPackageDirectory@5ff4342d5002
-pub(crate) fn package_directory(importing: &str, source: &str, packages: &[&Package], has_directory: &dyn Fn(&str) -> bool) -> ImportedDirectory {
+pub(crate) fn package_directory(importing: &str, source: &str, packages: &[Package], has_directory: &dyn Fn(&str) -> bool) -> ImportedDirectory {
     if packages.is_empty() {
         return ImportedDirectory::Unknown;
     }

@@ -197,7 +197,7 @@ impl<'m> Typed<'_, '_, 'm> {
         // that the two declare otherwise says nothing. Under its own key each has its own members, for a bare name in its body.
         if run.states(file.language, |stated| stated.companion_pairs) && twins.has(name) {
             let around = (at, name, enclosing_class_line(cx, file.classes, id));
-            let own = types.add(copy(&members));
+            let own = types.add(members.clone());
             types.set(at, class_key(run, class), own);
             let prior = pairs.get(&around).copied();
             for (member, point) in prior.map_or(&[][..], |prior| types.at(prior).rows()) {
@@ -231,14 +231,6 @@ impl<'m> Typed<'_, '_, 'm> {
         }
         Ok(())
     }
-}
-
-fn copy(members: &NumberTable<Text, PointId>) -> NumberTable<Text, PointId> {
-    let mut copy = NumberTable::default();
-    for (name, point) in members.rows() {
-        copy.set(*name, *point);
-    }
-    copy
 }
 
 /// The line of the innermost of the classes whose lines hold this one, 0 for none. One on the very same lines holds none.

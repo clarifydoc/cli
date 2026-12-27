@@ -99,8 +99,8 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return as_declared(param.type_path(model).unwrap_or(written));
             }
         }
-        let Some(class) = self.class_of_symbol(symbol) else { return Ok(None) };
-        let class = run.analysis(file).classes.of(model).iter().find(|of| run.texts.get(run.class_name(of)) == class);
+        let Some(class) = self.class_of_symbol(symbol).and_then(|class| run.texts.find(class)) else { return Ok(None) };
+        let class = run.analysis(file).classes.of(model).iter().find(|of| run.class_name(of) == class);
         let field = class.and_then(|class| class.properties.of(model).iter().find(|field| field.name == head));
         match field.and_then(|field| field.r#type).filter(|written| model::says(*written)) {
             Some(written) => as_declared(written),

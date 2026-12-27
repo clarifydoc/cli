@@ -95,7 +95,7 @@ const ORDER: &[Step] = &[
     }),
     step("buildSymbolIndex", &[], |b| {
         b.make_twins();
-        b.tables.symbols = build_symbol_index(b.run, &b.tables.twins)?;
+        b.tables.symbols = build_symbol_index(b.run, &b.tables.twins, &b.caches.owner_indexes)?;
         Ok(())
     }),
     // No table: each builder that reads the two lists walks them itself.

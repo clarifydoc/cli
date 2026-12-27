@@ -5,6 +5,7 @@ use super::symbol_index::MemberNames;
 use super::twin_classes::{written_twice, Twins};
 use crate::name_set::NameSet;
 use crate::shape::behind;
+use crate::Cx;
 use link_api::{NumberMap, Run, Text};
 use link_shared::is_handed_on_name;
 use link_shared::written::is_word;
@@ -20,11 +21,15 @@ pub(crate) struct OwnerIndex {
     pub nested: bool,
 }
 
-impl OwnerIndex {
-    pub fn of(run: &Run, file: &FileAnalysis) -> Self {
-        owner_index(run, file, &MemberNames::of(run, file))
+impl<'r> Cx<'r, '_> {
+    /// The owner paths of the file, made when somebody first asks.
+    // port: src/core/arity-twins.ts#ArityTwins.ownersOf@338a0e644fdd
+    pub(crate) fn owner_index(self, file: &FileAnalysis) -> &'r OwnerIndex {
+        self.caches.owner_indexes.of(file.file_path, || owner_index(self.run, file, &MemberNames::of(self.run, file)))
     }
+}
 
+impl OwnerIndex {
     /// What the links call the class: its path, or its name where nothing holds it.
     pub fn class_symbol(&self, run: &Run, class: &ClassInfo) -> Text {
         let name = run.class_name(class);
@@ -107,21 +112,15 @@ fn contains(outer: &Node, inner: &Node) -> bool {
 
 /// Of the classes called `name` in the file of `target`, which declares several, the one that code on the line of the other
 /// file means by the name alone: the one at the first owner path of the classes that are open there, innermost first, then at
-/// the top of the file. `None` where that path holds none or two. `index_of` keeps the paths of a file.
+/// the top of the file. `None` where that path holds none or two.
 // port: src/core/symbol-linker.ts#enclosingTwin@e1d62287e145
-pub(crate) fn enclosing_twin<'i>(
-    run: &Run,
-    (file, line): (&FileAnalysis, u32),
-    name: Text,
-    target: &Twins,
-    index_of: impl Fn(&FileAnalysis) -> &'i OwnerIndex,
-) -> Option<u32> {
+pub(crate) fn enclosing_twin(cx: Cx, (file, line): (&FileAnalysis, u32), name: Text, target: &Twins) -> Option<u32> {
     if line == 0 || !target.has(name) {
         return None;
     }
-    let model = run.model();
-    let (here, declaring) = (index_of(file), run.analysis(target.file));
-    let (there, classes) = (index_of(declaring), declaring.classes.of(model));
+    let (run, model) = (cx.run, cx.run.model());
+    let (here, declaring) = (cx.owner_index(file), run.analysis(target.file));
+    let (there, classes) = (cx.owner_index(declaring), declaring.classes.of(model));
     let called = |class: &&ClassInfo| run.class_name(class) == name && class.synthetic(model).is_none();
     let twins = (0..).zip(classes).filter(|(_, class)| called(class)).map(|(at, class)| (at, there.class_symbol(run, class)));
     let twins: Vec<(u32, Text)> = twins.collect();

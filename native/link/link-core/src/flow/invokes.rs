@@ -258,7 +258,7 @@ pub(super) fn sites_by(cx: Cx, id_of: impl Fn(Text, Option<Id<FunctionInfo>>) ->
     let scopes: Vec<(FileId, Vec<Scope>)> = run.files().iter().map(|file| Ok((file.file_path, cx.value_scopes(file)?))).collect::<Res<_>>()?;
     let (writers, pairs) = who_writes(cx, &scopes);
     let mut found = InvokeSites::default();
-    for (file, scopes) in &scopes {
+    for (file, scopes) in scopes.iter().filter(|(_, scopes)| scopes.iter().any(|scope| !scope.invokes.is_empty())) {
         let imported = cx.imported_values(*file);
         let of_module = |scope: &Scope, cell: &ValueCell| {
             cell.module(model) == Some(true) || scope.function.is_none_or(|function| run.text(function.of(model).name) == SETUP)

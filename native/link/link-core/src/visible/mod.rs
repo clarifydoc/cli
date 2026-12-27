@@ -33,6 +33,8 @@ pub struct Cache {
     package_imports: Cached<(Text, Option<FileId>), Rc<FileSet>>,
     /// `ctx.packageScopeCache`
     package_scope: PerFile<FileSet>,
+    /// `ctx.packageTestMemo`
+    package_test: PerFile<bool>,
 }
 
 impl Cache {
@@ -48,6 +50,7 @@ impl Cache {
             package_dir_files: Cached::default(),
             package_imports: Cached::default(),
             package_scope: PerFile::new(files),
+            package_test: PerFile::new(files),
         }
     }
 }

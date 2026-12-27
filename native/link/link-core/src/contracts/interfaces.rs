@@ -14,6 +14,7 @@ use link_api::{NumberMap, NumberTable, Text};
 use link_shared::{dir_with_slash, only};
 use model::{said, ClassInfo, ClassInfoKind, FileAnalysis, FileId, Id, List, Str};
 use std::mem::take;
+use std::rc::Rc;
 
 /// Every interface, with the classes that implement it and the interfaces that extend it.
 // port: src/core/symbol-linker.ts#buildInterfaceImplMap@8232a2b1ff23
@@ -80,7 +81,7 @@ impl<'r, 'm> Making<'r, 'm> {
                     name: Text::from(method.name),
                     line: method.line,
                     arity: Some(method.params.len() as u32),
-                    signature: Some(signature_of(run, method, info, path)),
+                    signature: Some(Rc::new(signature_of(run, method, info, path))),
                     function,
                     inherited: false,
                 };
@@ -432,7 +433,7 @@ impl<'r, 'm> Making<'r, 'm> {
                     if held || shape.methods.contains(Text::from(method.name)) {
                         continue;
                     }
-                    let signature = Some(signature_of(run, method, info, path));
+                    let signature = Some(Rc::new(signature_of(run, method, info, path)));
                     shape.methods.set(Text::from(method.name), ShapeMethod { line: method.line, arity: Some(method.params.len() as u32), signature });
                 }
                 let embedded = embedded(cx, info);
@@ -503,7 +504,7 @@ struct Shape {
 struct ShapeMethod {
     line: u32,
     arity: Option<u32>,
-    signature: Option<MethodSignature>,
+    signature: Option<Rc<MethodSignature>>,
 }
 
 impl Shape {
@@ -789,7 +790,7 @@ mod tests {
         name.starts_with(char::is_lowercase)
     }
 
-    fn directory(_: &str, source: &str, _: &[&Package], known: &dyn Fn(&str) -> bool) -> ImportedDirectory {
+    fn directory(_: &str, source: &str, _: &[Package], known: &dyn Fn(&str) -> bool) -> ImportedDirectory {
         if known(source) {
             ImportedDirectory::At(source.to_string())
         } else {

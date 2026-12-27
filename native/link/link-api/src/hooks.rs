@@ -180,7 +180,7 @@ pub type NameTest = fn(&str) -> bool;
 pub type CollectionElementOf = for<'t> fn(&'t str, Option<ElementUse>) -> Option<Cow<'t, str>>;
 /// The path of the importing file, the source of its import, packages of the language's registries, and whether a directory
 /// holds analyzed files; the directory of the package. The first one of the list wins between two that fit alike.
-pub type PackageDirectory = fn(&str, &str, &[&Package], &dyn Fn(&str) -> bool) -> ImportedDirectory;
+pub type PackageDirectory = fn(&str, &str, &[Package], &dyn Fn(&str) -> bool) -> ImportedDirectory;
 /// The names that an import may bind, as its path spells them, and the package clauses of the files in the directory that
 /// it names, each once; the names that it binds. Nothing where they stay as they are.
 pub type ImportBindingNames = for<'s> fn(&[&'s str], &[&'s str]) -> Option<Vec<Cow<'s, str>>>;

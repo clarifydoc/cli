@@ -3,7 +3,7 @@
 //!
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
-use link_api::{ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Package, Run, RunFacts, TypePlace};
+use link_api::{ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Run, RunFacts, TypePlace};
 use link_plugins::{PLUGINS, RESOLVERS};
 use link_shared::{posix, FilePathMap};
 use model::{FileAnalysis, FileId, Key, Language, List, Model, PackageEcosystem, PluginFactsTable, SubProject};
@@ -112,9 +112,9 @@ impl Asking<'_, '_> {
             }
 
             ("packageDirectory", [from, source]) => {
-                let packages: Vec<&Package> = run.packages_of(self.language_of(from)).collect();
+                let packages = &run.packages_of(self.language_of(from)).in_order;
                 let has_directory = |dir: &str| run.files().iter().any(|file| link_shared::dir_of(run.path(file.file_path)) == dir);
-                match hooks(from).package_directory()?.unwrap()(text(from), text(source), &packages, &has_directory) {
+                match hooks(from).package_directory()?.unwrap()(text(from), text(source), packages, &has_directory) {
                     ImportedDirectory::Unknown => json!("unknown"),
                     ImportedDirectory::Outside => Value::Null,
                     ImportedDirectory::At(dir) => json!(dir),

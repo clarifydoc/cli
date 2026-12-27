@@ -11,22 +11,22 @@ use crate::tables::{Points, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
-use model::{ClassInfo, FileAnalysis, InlineModuleSpan};
+use model::{ClassInfo, FileAnalysis, InlineModuleSpan, LanguagePluginManifestPathCallTypesNeedScope as Rule};
 
 /// Where paths bind types by scope (`pathCallTypesNeedScope`), a field's type is the declaration that its path reaches
 /// (`inner: spare::Store`), and a bare name the file's own, never a namesake's.
 // port: src/core/symbol-linker.ts#typeMembersInScope@faf50f3bcd29
 pub(crate) fn type_members_in_scope(cx: Cx, points: &mut Points) -> Res<()> {
     for analysis in cx.run.files() {
-        let Some((_, separator)) = cx.scope_rule(analysis.file_path) else { continue };
+        let Some(scope_rule) = cx.scope_rule(analysis.file_path) else { continue };
         for class in analysis.classes.of(cx.run.model()) {
-            type_fields_in_scope(cx, points, analysis, class, separator)?;
+            type_fields_in_scope(cx, points, analysis, class, scope_rule)?;
         }
     }
     Ok(())
 }
 
-fn type_fields_in_scope(cx: Cx, points: &mut Points, analysis: &FileAnalysis, class: &ClassInfo, separator: &str) -> Res<()> {
+fn type_fields_in_scope(cx: Cx, points: &mut Points, analysis: &FileAnalysis, class: &ClassInfo, scope_rule: (&Rule, &str)) -> Res<()> {
     let (run, model, file) = (cx.run, cx.run.model(), analysis.file_path);
     let Some(members) = cx.tables.member_types.of(file, run.class_name(class)) else { return Ok(()) };
     let modules = analysis.inline_modules.unwrap_or_default().of(model).iter();
@@ -38,14 +38,14 @@ fn type_fields_in_scope(cx: Cx, points: &mut Points, analysis: &FileAnalysis, cl
         if name == Text::EMPTY || written.is_empty() {
             continue;
         }
-        let bare = written_name_of(written, run.texts.get(name), separator) == Some(run.texts.get(name));
+        let bare = written_name_of(written, run.texts.get(name), scope_rule.1) == Some(run.texts.get(name));
         if !bare {
             match cx.path_type_ref(written, name, file, Some(class.line))? {
                 Told::Is(declared) => point.type_file = Some(declared),
                 Told::Nothing => point.type_file = None,
                 Told::Unsaid => {}
             }
-        } else if !imported_within(cx, analysis, &within, name) && cx.declares_at_file_level(file, name) {
+        } else if !imported_within(cx, analysis, scope_rule, &within, name) && cx.declares_at_file_level(file, name) {
             point.type_file = Some(file);
         } else if let Some(declared) = point.type_file {
             if !cx.survivor_in_scope(file, TypeRef { name, file: declared })? {
@@ -61,8 +61,10 @@ fn type_fields_in_scope(cx: Cx, points: &mut Points, analysis: &FileAnalysis, cl
 
 /// Whether an inline module around the type imports the name, and not just the file's own (`use super::Kit;`): that is what
 /// a bare name means in it.
-fn imported_within(cx: Cx, analysis: &FileAnalysis, within: &[&InlineModuleSpan], name: Text) -> bool {
-    let Some((rule, separator)) = cx.scope_rule(analysis.file_path).filter(|_| !within.is_empty()) else { return false };
+fn imported_within(cx: Cx, analysis: &FileAnalysis, (rule, separator): (&Rule, &str), within: &[&InlineModuleSpan], name: Text) -> bool {
+    if within.is_empty() {
+        return false;
+    }
     let (run, parent) = (cx.run, rule.parent_module.map(|parent| cx.run.text(parent)));
     run.imports_of(analysis.file_path).iter().any(|import| {
         if !cx.binds(import, name) || !within.iter().any(|module| holds(module, import.line, import.line)) {

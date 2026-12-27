@@ -25,13 +25,15 @@ impl<'r> Cx<'r, '_> {
     /// so: a folder `test` is a package like any.
     // port: src/core/symbol-linker.ts#packageTest@b91523e13acd
     pub(crate) fn package_test(self, file: FileId) -> bool {
-        let run = self.run;
-        let language = run.language_of(file);
-        let own = run.facts_for(language).and_then(|stated| stated.test_file_patterns).filter(|own| !own.is_empty());
-        match own.filter(|_| package_scoped(run, language)) {
-            Some(own) => own.ids().any(|pattern| run.pattern(pattern).test(run.path(file))),
-            None => self.is_test_file(file),
-        }
+        *self.caches.visible.package_test.of(file, || {
+            let run = self.run;
+            let language = run.language_of(file);
+            let own = run.facts_for(language).and_then(|stated| stated.test_file_patterns).filter(|own| !own.is_empty());
+            match own.filter(|_| package_scoped(run, language)) {
+                Some(own) => own.ids().any(|pattern| run.pattern(pattern).test(run.path(file))),
+                None => self.is_test_file(file),
+            }
+        })
     }
 
     fn family_name(self, file: FileId) -> Option<Text> {

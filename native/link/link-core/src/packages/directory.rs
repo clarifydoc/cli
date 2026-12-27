@@ -92,7 +92,7 @@ impl ImportDirectory {
             return Ok(Told::Unsaid);
         }
         let asked = &cx.caches.packages.directory.exact;
-        asked.get_or_try((from, run.texts.keep(source)), || self.by_packages(run, source, from, run.packages_of(run.language_of(from)).collect()))
+        asked.get_or_try((from, run.texts.keep(source)), || self.by_packages(run, source, from, &run.packages_of(run.language_of(from)).in_order))
     }
 
     /// `.certain`: the same, where it does not hang on which of two packages of one name comes first.
@@ -101,20 +101,17 @@ impl ImportDirectory {
         let Told::Is(dir) = told else { return Ok(told) };
         let run = cx.run;
         cx.caches.packages.directory.certain.get_or_try((from, run.texts.keep(source)), || {
-            // The rule takes the first of the list between two that fit alike.
-            let mut last_first: Vec<&Package> = run.packages_of(run.language_of(from)).collect();
-            last_first.reverse();
-            let other = self.by_packages(run, source, from, last_first)?;
+            let other = self.by_packages(run, source, from, &run.packages_of(run.language_of(from)).last_first)?;
             Ok(if other == Told::Is(dir) { told } else { Told::Unsaid })
         })
     }
 
     /// A package of the repository whose directory holds no analyzed file (a build writes it) is not foreign: the last names
     /// may still find what it is written from.
-    fn by_packages(&self, run: &Run, source: &str, from: FileId, packages: Vec<&Package>) -> Res<Told<Text>> {
+    fn by_packages(&self, run: &Run, source: &str, from: FileId, packages: &[Package]) -> Res<Told<Text>> {
         let known = |dir: &str| run.texts.find(dir).filter(|dir| self.first_file.contains_key(dir));
         let Some(rule) = run.ask(run.language_of(from)).package_directory()? else { return Ok(Told::Unsaid) };
-        Ok(match rule(run.path(from), source, &packages, &|dir| known(dir).is_some()) {
+        Ok(match rule(run.path(from), source, packages, &|dir| known(dir).is_some()) {
             ImportedDirectory::Unknown => Told::Unsaid,
             ImportedDirectory::Outside => Told::Nothing,
             ImportedDirectory::At(dir) => Told::or_unsaid(known(&dir)),
@@ -349,7 +346,7 @@ mod tests {
     }
 
     /// A package lies at the root of the first one listed with the name.
-    fn first_named(_: &str, source: &str, packages: &[&Package], _: &dyn Fn(&str) -> bool) -> ImportedDirectory {
+    fn first_named(_: &str, source: &str, packages: &[Package], _: &dyn Fn(&str) -> bool) -> ImportedDirectory {
         match packages.iter().find(|package| package.name == source) {
             Some(package) => ImportedDirectory::At(package.root.to_string()),
             None if source == "fmt" => ImportedDirectory::Outside,

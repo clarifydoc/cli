@@ -9,7 +9,7 @@ use crate::lookup::evidence::package_at;
 use crate::lookup::pick::Keep;
 use crate::markers::has_marker;
 use crate::shape::ends_at;
-use crate::tables::{bare_class_name, declares_types, type_decls, FileSet, OwnerIndex, TypeRef};
+use crate::tables::{bare_class_name, declares_types, type_decls, FileSet, TypeRef};
 use crate::{ClassIndex, Cx, ProjectWide, Res, Told};
 use link_api::{Cached, PerFile, Run, Text};
 use link_shared::{is_below, only, FilePathMap};
@@ -49,7 +49,6 @@ pub(super) struct Making<'r, 'm> {
     library: Cached<(FileId, Text, Text), bool>,
     /// What [`Making::file_of`] answered: members name few types, many times each.
     found: Cached<Asked, Option<FileId>>,
-    owner_indexes: PerFile<OwnerIndex>,
     bases: Cached<(FileId, Id<ClassInfo>), Option<TypeRef>>,
 }
 
@@ -65,7 +64,6 @@ impl<'r, 'm> Making<'r, 'm> {
             closures: PerFile::new(files.len()),
             library: Cached::default(),
             found: Cached::default(),
-            owner_indexes: PerFile::new(files.len()),
             bases: Cached::default(),
         })
     }
@@ -111,10 +109,6 @@ impl<'r, 'm> Making<'r, 'm> {
     /// Those that declare the type, not the ones that only add to it, where there are any.
     pub(super) fn declared_first(&self, name: Text, files: &[FileId]) -> Vec<FileId> {
         self.cx.declaration_candidates(self.classes().at, name, files, Keep::All)
-    }
-
-    pub(super) fn owner_index(&self, file: FileId) -> &OwnerIndex {
-        self.owner_indexes.of(file, || OwnerIndex::of(self.run(), self.run().analysis(file)))
     }
 
     /// The closest of the files that declare the name to `near`.

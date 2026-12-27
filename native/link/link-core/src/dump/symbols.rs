@@ -84,8 +84,7 @@ fn generic<'r, 'm>(run: &'r Run<'m>, record: Record<'r, 'm>, generic: Option<Id<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{with_facts, NO_FACTS};
-    use crate::{build_symbol_index, Twins};
+    use crate::tests::{symbols_of, with_facts, NO_FACTS};
 
     const FILES: &str = concat!(
         r#"[{"filePath":"clubs/Club.java","language":"java","classes":["#,
@@ -98,7 +97,7 @@ mod tests {
 
     fn lines(tell: impl FnOnce(&Run, &SymbolIndex) -> String) -> Vec<String> {
         with_facts(FILES, NO_FACTS, |run| {
-            let symbols = build_symbol_index(run, &Twins::of_files(run)).expect("no type is asked about");
+            let symbols = symbols_of(run).expect("no type is asked about");
             tell(run, &symbols).lines().map(String::from).collect()
         })
     }

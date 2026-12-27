@@ -96,7 +96,7 @@ impl<'r> Cx<'r, '_> {
                 if wide.peek().is_none() {
                     continue;
                 }
-                let own = || run.packages_of(file.language).filter(|package| !package.external).map(|package| &*package.root).collect();
+                let own = || run.packages_of(file.language).in_order.iter().filter(|package| !package.external).map(|package| &*package.root).collect();
                 let roots = roots.entry(file.language).or_insert_with(own);
                 let path = run.path(file.file_path);
                 let below = |root: &&str| root.is_empty() || is_below(path, root);

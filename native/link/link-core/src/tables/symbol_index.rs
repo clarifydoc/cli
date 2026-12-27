@@ -3,13 +3,13 @@
 use super::class_index::declares_schema_types;
 use super::class_nesting::class_encloses;
 use super::keys::{bare_class_name, CLASS_LEVEL};
-use super::owner_index::owner_index;
+use super::owner_index::{owner_index, OwnerIndex};
 use super::twin_classes::class_key;
 use super::Twins;
 use crate::shape::is_plain_name;
 use crate::TwinKeyed;
 use js_regex::js_regex;
-use link_api::{CollectionElementOf, NotAnswered, NumberMap, NumberTable, Run, Text, Texts, TypeTest};
+use link_api::{CollectionElementOf, NotAnswered, NumberMap, NumberTable, PerFile, Run, Text, Texts, TypeTest};
 use lookup::LookupSet;
 use model::{
     said, says, ClassInfo, ClassInfoKind, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoGeneric, FunctionInfoTestCaseKind,
@@ -195,8 +195,8 @@ impl MemberNames {
 }
 
 // port: src/core/symbol-linker.ts#buildSymbolIndex@ec8ba3faf1f5
-pub fn build_symbol_index(run: &Run, twins: &[Twins]) -> Result<SymbolIndex, NotAnswered> {
-    let mut builder = Builder { run, index: SymbolIndex::default(), callable: BTreeMap::new() };
+pub(crate) fn build_symbol_index(run: &Run, twins: &[Twins], owner_indexes: &PerFile<OwnerIndex>) -> Result<SymbolIndex, NotAnswered> {
+    let mut builder = Builder { run, owner_indexes, index: SymbolIndex::default(), callable: BTreeMap::new() };
     for (file, twins) in run.files().iter().zip(twins) {
         builder.add_file(file, twins)?;
     }
@@ -205,6 +205,7 @@ pub fn build_symbol_index(run: &Run, twins: &[Twins]) -> Result<SymbolIndex, Not
 
 struct Builder<'r, 'm> {
     run: &'r Run<'m>,
+    owner_indexes: &'r PerFile<OwnerIndex>,
     index: SymbolIndex,
     /// By the number of the language: the types whose value a call may run.
     callable: BTreeMap<u32, LookupSet<&'r str>>,
@@ -249,13 +250,32 @@ impl<'r, 'm> Builder<'r, 'm> {
         self.index.add(&self.run.texts, held, file, key, made)
     }
 
+    /// The classes of the file that are nested (inside another class, a function, or a namespace or module a plugin states),
+    /// by their place, each with its qualified path (`Garage.Car.Builder`). A top-level class has no path of its own: its name
+    /// is its key.
+    // port: src/core/symbol-linker.ts#nestedClassPaths@2e4fcf129c6f
+    fn nested_class_paths(&self, file: &FileAnalysis, members: &MemberNames) -> Vec<(usize, Text)> {
+        let (run, model) = (self.run, self.run.model());
+        let classes = file.classes.of(model);
+        let states_path = |c: &ClassInfo| says(c.owner(model)) || says(c.id_path);
+        if classes.is_empty() || (classes.len() == 1 && !states_path(&classes[0])) {
+            return Vec::new();
+        }
+        let index = self.owner_indexes.of(file.file_path, || owner_index(run, file, members));
+        if !index.nested {
+            return Vec::new();
+        }
+        let paths = classes.iter().enumerate().filter(|(_, c)| c.synthetic(model).is_none()).map(|(at, c)| (at, index.class_symbol(run, c)));
+        paths.filter(|(at, path)| *path != run.class_name(&classes[*at])).collect()
+    }
+
     fn add_file(&mut self, file: &'m FileAnalysis, twins: &Twins) -> Result<(), NotAnswered> {
         let (run, model, path) = (self.run, self.run.model(), file.file_path);
         let classes = file.classes.of(model);
         let members = MemberNames::of(run, file);
         let first_row = self.index.definitions.own.len();
         // A nested class's qualified path, where the file's lines or its plugin state one.
-        let nested = nested_class_paths(run, file, &members);
+        let nested = self.nested_class_paths(file, &members);
         if twins.names.is_some() || !nested.is_empty() {
             self.index.keyed.push(path);
         }
@@ -626,25 +646,6 @@ fn on_companion_object(run: &Run, class: &ClassInfo, method: &FunctionInfo) -> b
     class.companion_object(run.model()).is_some() && method.local_to(run.model()).is_none()
 }
 
-/// The classes of the file that are nested (inside another class, a function, or a namespace or module a plugin states), by
-/// their place, each with its qualified path (`Garage.Car.Builder`). A top-level class has no path of its own: its name is its
-/// key.
-// port: src/core/symbol-linker.ts#nestedClassPaths@2e4fcf129c6f
-fn nested_class_paths(run: &Run, file: &FileAnalysis, members: &MemberNames) -> Vec<(usize, Text)> {
-    let model = run.model();
-    let classes = file.classes.of(model);
-    let states_path = |c: &ClassInfo| says(c.owner(model)) || says(c.id_path);
-    if classes.is_empty() || (classes.len() == 1 && !states_path(&classes[0])) {
-        return Vec::new();
-    }
-    let index = owner_index(run, file, members);
-    if !index.nested {
-        return Vec::new();
-    }
-    let paths = classes.iter().enumerate().filter(|(_, c)| c.synthetic(model).is_none()).map(|(at, c)| (at, index.class_symbol(run, c)));
-    paths.filter(|(at, path)| *path != run.class_name(&classes[*at])).collect()
-}
-
 /// For the classes of one file, every class a class descends from (through `extends`, and `implements` of an interface the file
 /// declares), whatever the order the classes are declared in.
 struct Family<'c> {
@@ -761,7 +762,7 @@ fn overload_return(run: &Run, before: Option<&Rest>, returned: Option<Text>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{with_facts, with_hooks};
+    use crate::tests::{symbols_of, with_facts, with_hooks};
     use link_api::{CallHooks, Hooks};
     use std::borrow::Cow;
 
@@ -781,7 +782,7 @@ mod tests {
     #[track_caller]
     fn with_index<T>(language: &str, file: &str, ask: impl FnOnce(&Run, &SymbolIndex) -> T) -> T {
         let files = format!(r#"[{{"filePath":"club","language":"{language}",{file}}}]"#);
-        with_hooks(&files, ["", "[]"], FACTS, HOOKS, |run| ask(run, &build_symbol_index(run, &Twins::of_files(run)).unwrap()))
+        with_hooks(&files, ["", "[]"], FACTS, HOOKS, |run| ask(run, &symbols_of(run).unwrap()))
     }
 
     /// The entries of a table: the key, and the definition as `name@line` with the fields that say something.
@@ -982,12 +983,12 @@ mod tests {
     fn a_question_without_an_answer_stops() {
         let files = r#"[{"filePath":"club","language":"swift","classes":[{"name":"Club","methods":[{"name":"crest","property":true,"returnType":"Kit"}]}]}]"#;
         with_facts(files, FACTS, |run| {
-            let asked = build_symbol_index(run, &Twins::of_files(run)).err().expect("no answer");
+            let asked = symbols_of(run).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("calls.is_function_type", Language::Swift));
         });
         let files = r#"[{"filePath":"club","language":"kotlin","functions":[{"name":"first","returnType":"T","params":[{"name":"all","type":"List<T>"}]}]}]"#;
         with_facts(files, FACTS, |run| {
-            let asked = build_symbol_index(run, &Twins::of_files(run)).err().expect("no answer");
+            let asked = symbols_of(run).err().expect("no answer");
             assert_eq!((asked.hook, asked.language), ("collection_element_of", Language::Kotlin));
         });
     }

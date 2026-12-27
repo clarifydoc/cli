@@ -44,7 +44,7 @@ pub(super) struct Signatures {
     declared: NumberMap<(Text, Text), bool>,
     keys: Cached<(Language, Option<Text>, TypePlace), Option<Text>>,
     /// By the file, the type and the type parameters around it.
-    owners: Cached<(Language, FileId, Text, Vec<Text>), Owners>,
+    owners: Cached<(Language, FileId, Text, Rc<[Text]>), Owners>,
 }
 
 fn names_types(run: &Run, file: FileId) -> bool {

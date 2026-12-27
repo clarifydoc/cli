@@ -1,6 +1,6 @@
-use crate::tables::{ClassAt, ClassFiles, Tables, TypeRef};
+use crate::tables::{ClassAt, ClassFiles, OwnerIndex, Tables, TypeRef};
 use crate::{catalog, catalogs, classes, contracts, flow, imports, lookup, members, packages, scopes, shape, type_files, visible};
-use link_api::{NotAnswered, Run, Text};
+use link_api::{NotAnswered, PerFile, Run, Text};
 use link_shared::FilePathMap;
 use model::{CallInfo, ClassInfo, FileId, Id, Num};
 
@@ -141,6 +141,8 @@ impl<'m> Cx<'_, 'm> {
 ///
 /// Each part has its own field, and what it holds is that part's affair.
 pub struct Caches {
+    /// The owner paths of a file. The symbol index asks, the twins of another number of type parameters, and the members.
+    pub(crate) owner_indexes: PerFile<OwnerIndex>,
     pub(crate) shape: shape::Cache,
     pub(crate) scopes: scopes::Cache,
     pub(crate) classes: classes::Cache,
@@ -159,6 +161,7 @@ pub struct Caches {
 impl Caches {
     pub fn new(run: &Run) -> Self {
         Caches {
+            owner_indexes: PerFile::new(run.files().len()),
             shape: shape::Cache::new(run),
             scopes: scopes::Cache::new(run),
             classes: classes::Cache::new(run),

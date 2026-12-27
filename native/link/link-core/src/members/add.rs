@@ -250,7 +250,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         if let Some(at) = found(point).filter(|_| run.states(self.file.language, |stated| stated.enclosing_types_first)) {
             let namesake = || importer.classes.of(run.model()).iter().find(|class| run.class_name(class) == self.name);
             let scope = read.within.or_else(namesake).filter(|_| !run.texts.get(name).contains('.'));
-            let twin = scope.and_then(|scope| enclosing_twin(run, (importer, scope.line), name, cx.twins(at), |file| making.owner_index(file.file_path)));
+            let twin = scope.and_then(|scope| enclosing_twin(cx, (importer, scope.line), name, cx.twins(at)));
             if let Some(twin) = twin {
                 point.type_name = key(at, twin);
             }
