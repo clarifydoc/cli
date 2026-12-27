@@ -67,6 +67,18 @@ pub(super) fn class_key(run: &Run, class: &ClassInfo) -> Text {
 }
 
 impl Twins {
+    /// The key that a type reference gives the class: its own where the file declares the name twice, else the name.
+    // port: src/core/twin-classes.ts#classKeyIn@8597bbc7489c
+    #[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
+    pub(crate) fn class_key_in(&self, run: &Run, class: &ClassInfo) -> Text {
+        let name = run.class_name(class);
+        if self.has(name) {
+            class_key(run, class)
+        } else {
+            name
+        }
+    }
+
     /// Those of each file, by its number.
     pub fn of_files(run: &Run) -> Box<[Self]> {
         run.files().iter().map(|file| Twins::of(run, file.file_path)).collect()
@@ -338,6 +350,8 @@ mod tests {
         with_twins("typescript", "", rows, |run, twins| {
             let names: Vec<_> = twins.names.as_ref().unwrap().iter().map(|name| run.texts.get(*name)).collect();
             assert_eq!(names.len(), 2, "{names:?}");
+            let keys = run.files()[0].classes.of(run.model()).iter().map(|class| run.texts.get(twins.class_key_in(run, class))).collect::<Vec<_>>();
+            assert_eq!(keys, ["Kit@L1", "Club@L2", "Club@L3", "Kit@L4", "Club@L5", "Badge", "Badge"]);
             assert!(twins.has(run.texts.keep("Kit")) && twins.has(run.texts.keep("Club")) && !twins.has(run.texts.keep("Badge")));
         });
         with_twins("typescript", "", r#"{"name":"Kit"},{"name":"Club"}"#, |_, twins| assert!(twins.names.is_none()));

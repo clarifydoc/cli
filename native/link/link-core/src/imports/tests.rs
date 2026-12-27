@@ -1,4 +1,5 @@
 use super::*;
+use crate::languages::imports_share_scope;
 use crate::tests::{function, list, stop, with_run, Given};
 use crate::Stop;
 use link_api::{ForeignImport, Hooks};

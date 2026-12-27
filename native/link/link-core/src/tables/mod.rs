@@ -2,7 +2,7 @@
 
 mod class_index;
 mod class_nesting;
-mod keys;
+pub(crate) mod keys;
 mod owner_index;
 mod symbol_index;
 mod twin_classes;
@@ -10,7 +10,7 @@ mod twin_keyed;
 
 pub use class_index::{build_class_at, files_by_class_name, shared_catalog_inputs, ClassFiles};
 pub(crate) use class_nesting::{classes_around, classes_in_order, classes_open_at};
-pub(crate) use keys::{bare_class_name, CLASS_LEVEL};
+pub(crate) use keys::{bare_class_name, bare_supertype_name, CLASS_LEVEL};
 pub use symbol_index::{build_symbol_index, CutAnswers, SymbolDef, SymbolIndex};
 pub(crate) use symbol_index::{Held, Overload, Rest};
 pub use twin_classes::Twins;

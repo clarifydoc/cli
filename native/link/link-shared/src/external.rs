@@ -49,3 +49,46 @@ pub fn is_standard_import(importing: FileId, source: &str, has_file: &dyn Fn(&st
     let rule = run.ask(language).standard_import()?;
     Ok(rule.is_some_and(|rule| rule(importing, source, has_file)))
 }
+
+/// Whether an import names a package or the standard library of the importing language: what it binds is no name of the
+/// project.
+// port: src/core/import-index.ts#isExternalImportSource@beee2806fdc1
+pub fn is_external_import_source(importing: FileId, source: &str, has_file: &dyn Fn(&str) -> bool, run: &Run) -> Result<bool, NotAnswered> {
+    Ok(is_external_package(source, run) || is_standard_import(importing, source, has_file, run)?)
+}
+
+/// Whether an import names one of the packages, or a path inside of one. A package with a scope has its first two parts as
+/// its name (`@league/kit`).
+// port: src/extractors/shared/workspace-packages.ts#namesPackageOf@24ad6d87f27a
+pub fn names_package_of(names: impl Fn(&str) -> bool, source: &str) -> bool {
+    let parts = 1 + usize::from(source.starts_with('@'));
+    let end = source.match_indices('/').nth(parts - 1).map_or(source.len(), |(at, _)| at);
+    !source.starts_with(['.', '/']) && names(&source[..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use link_api::{no_plugin_facts, RunFacts};
+    use model::{FileAnalysis, Model};
+
+    #[test]
+    fn a_source_names_a_package_by_its_first_parts() {
+        let names = |source: &str| names_package_of(|name| ["@league/kit", "cup"].contains(&name), source);
+        assert_eq!(["@league/kit", "@league/kit/standings", "cup/table", "cup"].map(names), [true; 4]);
+        assert_eq!(["@league", "@league/kits", "./cup", "/cup", "cups", ""].map(names), [false; 6]);
+    }
+
+    #[test]
+    fn what_a_package_or_the_standard_library_gives_is_external() {
+        let mut model = Model::default();
+        let table = no_plugin_facts(&mut model);
+        let prefixes = model::read(&mut model, r#"["pydantic"]"#).unwrap();
+        table.shared.of_mut(&mut model).external_module_prefixes = prefixes;
+        model.list_files(["kit.py"]);
+        let file: FileAnalysis = model::read(&mut model, r#"{"filePath":"kit.py","language":"python"}"#).unwrap();
+        let run = Run::new(RunFacts::over(&model, std::slice::from_ref(&file), &table), &[]);
+        let external = |source| is_external_import_source(file.file_path, source, &|_| false, &run);
+        assert_eq!(["pydantic.fields", "league"].map(external), [Ok(true), Ok(false)]);
+    }
+}

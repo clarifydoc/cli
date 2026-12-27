@@ -1,5 +1,8 @@
 //! Which file an import names, and what a file gives out under a name.
 
+#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables of the packages and of the visible files"))]
+pub(crate) mod bindings;
+
 use crate::groups::Groups;
 use crate::{Cx, Res, Site, SymbolDef};
 use link_api::{Cached, ImportedFile, NumberMap, PerFile, Run, Text};
@@ -355,13 +358,6 @@ impl<'r, 'm> Cx<'r, 'm> {
         import.is_default && self.run.specifiers(import).first() == Some(local)
             || self.own_value(import.aliases(model), local).is_some_and(|name| self.run.texts.get(name) == "default")
     }
-}
-
-/// Whether an import puts what the imported file declares at its top level in scope.
-// port: src/core/definition-pick.ts#importsShareScope@578cf1d3f940
-#[cfg_attr(not(test), expect(dead_code, reason = "asked only by code that is not ported"))]
-pub(crate) fn imports_share_scope(run: &Run, language: Language) -> bool {
-    run.states(language, |facts| facts.imports_share_scope)
 }
 
 #[cfg(test)]

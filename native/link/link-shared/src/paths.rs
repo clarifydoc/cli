@@ -99,8 +99,15 @@ pub fn is_fragment_extension(family: Option<&str>, ending: &str, run: &Run) -> b
 
 /// The folder of a file; a file at the root is in ``.
 // port: src/extractors/plugins/shared/reachability-kit.ts#dirOf@3485786bc865
+// port: src/core/structural-signatures.ts#dirOf@746d4b538010
 pub fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |at| &path[..at])
+}
+
+/// The folder of a file with the slash behind it; a file at the root is in ``.
+// port: src/core/symbol-linker.ts#dirOf@a5db10c0c420
+pub fn dir_with_slash(path: &str) -> &str {
+    path.rfind('/').map_or("", |at| &path[..=at])
 }
 
 /// The folders of a file's path from its own up to the root, the root as `` (`a/b/c` → `a/b`, `a`, ``).

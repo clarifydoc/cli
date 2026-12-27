@@ -11,7 +11,13 @@ mod classes;
 mod dump;
 mod groups;
 mod imports;
+#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
+mod languages;
 mod link;
+#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
+mod lookup;
+#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
+mod markers;
 mod name_set;
 mod patches;
 mod scopes;

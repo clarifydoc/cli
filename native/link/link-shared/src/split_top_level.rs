@@ -1,0 +1,98 @@
+//! A list as written, cut where no bracket is open and no string is being read (`src/extractors/shared/split-top-level.ts`).
+
+/// What becomes of the last piece where it is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tail {
+    /// It stays, so `""` gives one piece.
+    Keep,
+    /// It goes where it is white space only.
+    Blank,
+}
+
+/// How a caller writes its list. Every character named here is ASCII. Of the options of the TypeScript the ones that no
+/// ported function sets are not here: `anyOf`, `clamp`, `lineComment`, `stopAtCloser`, the tail `empty` and a separator of
+/// more than one character.
+#[derive(Clone, Copy, Debug)]
+pub struct Split<'o> {
+    pub separator: char,
+    /// Pairs of an opening and a closing bracket: `()[]{}`.
+    pub brackets: &'o str,
+    /// What opens a string, whose text counts for nothing.
+    pub quotes: &'o str,
+    /// The quotes inside which a backslash passes over the next character.
+    pub escapes: &'o str,
+    /// Trims every piece.
+    pub trim: bool,
+    pub tail: Tail,
+    /// Drops every blank piece, not only the last.
+    pub drop_blank: bool,
+}
+
+/// What the TypeScript takes where a caller says nothing.
+impl Default for Split<'_> {
+    fn default() -> Self {
+        Split { separator: ',', brackets: "()[]{}", quotes: "\"'`", escapes: "", trim: false, tail: Tail::Blank, drop_blank: false }
+    }
+}
+
+/// The pieces of the text between the separators where no bracket is open. A closing bracket that nothing opened counts too:
+/// after it nothing is cut until one more is open. A string that nothing closes goes on to the end.
+// port: src/extractors/shared/split-top-level.ts#splitTopLevel@497b34274a70
+pub fn split_top_level<'t>(text: &'t str, by: Split) -> Vec<&'t str> {
+    let (mut pieces, mut start, mut depth) = (Vec::new(), 0, 0i32);
+    let mut quote = None;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if let Some(open) = quote {
+            if c == '\\' && by.escapes.contains(open) {
+                chars.next();
+            } else if c == open {
+                quote = None;
+            }
+        } else if by.quotes.contains(c) {
+            quote = Some(c);
+        } else if let Some(bracket) = by.brackets.find(c) {
+            depth += if bracket % 2 == 0 { 1 } else { -1 };
+        } else if depth == 0 && c == by.separator {
+            pieces.push(&text[start..at]);
+            start = at + c.len_utf8();
+        }
+    }
+    pieces.push(&text[start..]);
+    let blank = |piece: &str| model::trim(piece).is_empty();
+    if by.tail == Tail::Blank && pieces.last().is_some_and(|last| blank(last)) {
+        pieces.pop();
+    }
+    pieces.retain(|piece| !(by.drop_blank && blank(piece)));
+    if by.trim {
+        pieces.iter_mut().for_each(|piece| *piece = model::trim(piece));
+    }
+    pieces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_is_cut_outside_of_brackets_and_strings() {
+        let plain = Split::default();
+        let cut = |text| split_top_level(text, plain);
+        assert_eq!(cut(r#"a, f(b, c), "d,e", [1, 2]"#), ["a", " f(b, c)", r#" "d,e""#, " [1, 2]"]);
+        assert_eq!(cut(r#"a, "b, c"#), ["a", r#" "b, c"#]);
+        assert_eq!(cut("a), b, (c, d"), ["a), b, (c", " d"]);
+        assert_eq!(cut(""), [""; 0]);
+        assert_eq!(cut("a, ,b, "), ["a", " ", "b"]);
+    }
+
+    #[test]
+    fn a_caller_says_what_counts_and_what_stays() {
+        let types = Split { brackets: "<>()[]", quotes: "", tail: Tail::Keep, ..Split::default() };
+        assert_eq!(split_top_level("Map<K, V>, 'a, b", types), ["Map<K, V>", " 'a", " b"]);
+        assert_eq!(split_top_level("", types), [""]);
+        assert_eq!(split_top_level("a, , b, ", Split { trim: true, drop_blank: true, ..types }), ["a", "b"]);
+        assert_eq!(split_top_level(" a , ", Split { trim: true, ..types }), ["a", ""]);
+        assert_eq!(split_top_level(r"'it\'s, é' | b", Split { separator: '|', escapes: "'", trim: true, ..Split::default() }), [r"'it\'s, é'", "b"]);
+        assert_eq!(split_top_level(r"'it\', b", Split::default()), [r"'it\'", " b"]);
+    }
+}

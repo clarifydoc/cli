@@ -1,6 +1,8 @@
 //! The definition a name has in a file, the class a caller stands in, and the members a class has through its ancestors.
 
 mod ancestors;
+#[cfg_attr(not(test), expect(dead_code, reason = "asked by the tables that are not ported"))]
+pub(crate) mod declaration;
 mod names;
 mod nesting;
 mod twins;

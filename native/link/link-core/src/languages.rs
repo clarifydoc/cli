@@ -1,0 +1,101 @@
+//! What a language states of its files, its packages and its types, asked by more than one part of the linker.
+
+use link_api::{Run, Text};
+use link_shared::extension_family;
+use model::{FileId, Key, Language};
+
+/// Whether the language splits one type across the files of a folder: only there classes of one name in one folder are one
+/// type.
+// port: src/core/definition-pick.ts#typesSpanFiles@f948cf063691
+pub(crate) fn types_span_files(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.types_span_files)
+}
+
+/// Whether the parts of a type stand in the files of its own folder only.
+// port: src/core/symbol-linker.ts#partsInDirectoryOf@26f91e77fd74
+pub(crate) fn parts_in_directory_of(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.type_parts_in_directory)
+}
+
+/// Whether the package of the language is its folder and its imports name folders: an import then loads every file of one.
+// port: src/core/symbol-linker.ts#packageScoped@3a294e93d7d6
+pub(crate) fn package_scoped(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.imports_name_directories) && run.states(language, |stated| stated.directory_scope)
+}
+
+/// Whether the top-level classes alone make the package of the language: a nested class is named bare inside its owner only.
+// port: src/core/symbol-linker.ts#nestedNeedsOwner@dd01b0857f90
+pub(crate) fn nested_needs_owner(run: &Run, language: Language) -> bool {
+    let of_package = run.states(language, |stated| stated.imports_declared_packages) || run.states(language, |stated| stated.imports_name_packages);
+    of_package && !types_span_files(run, language)
+}
+
+/// Whether capitalized namespaces may stand before the owners in the path of a nested type.
+// port: src/core/symbol-linker.ts#namespacedOwnerPath@8f2d939bc1a6
+pub(crate) fn namespaced_owner_path(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.owner_path_namespaces)
+}
+
+/// Whether the language declares in headers beside the bodies: a class may then be written without a body.
+// port: src/core/symbol-linker.ts#declaredInHeaders@ba5dda5b5244
+pub(crate) fn declared_in_headers(run: &Run, language: Language) -> bool {
+    imports_share_scope(run, language) && run.facts_for(language).is_some_and(|stated| stated.declaration_extensions.is_some())
+}
+
+/// Whether an import puts the top-level functions of the imported file in scope.
+// port: src/core/definition-pick.ts#importsShareScope@578cf1d3f940
+pub(crate) fn imports_share_scope(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.imports_share_scope)
+}
+
+/// The language family of a file: the one that the language states, else the language. Every file of a run has a language, so
+/// its ending is not asked.
+// port: src/core/symbol-linker.ts#familyOf@f04ade7fdf2d
+pub(crate) fn family_of(run: &Run, language: Language) -> Text {
+    let stated = run.facts_for(language).and_then(|stated| stated.family);
+    stated.map_or_else(|| run.texts.keep(language.text(run.model())), Text::from)
+}
+
+/// Whether code of one file can name a type of the other one: they are of one family by their endings, or where a format
+/// has none, of one language.
+// port: src/core/typed-receivers.ts#sameTypeSpace@c880359ea408
+pub(crate) fn same_type_space(run: &Run, a: FileId, b: FileId) -> bool {
+    match [a, b].map(|file| extension_family(run.path(file), run).filter(|family| !family.is_empty())) {
+        [Some(a), Some(b)] => a == b,
+        _ => run.language_of(a) == run.language_of(b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{with_facts, NO_FACTS};
+
+    const FILES: &str = r#"[{"filePath":"kit.go","language":"go"},{"filePath":"kit.java","language":"java"},{"filePath":"kit","language":"go"}]"#;
+
+    #[test]
+    fn a_language_states_how_its_files_make_a_package_and_a_type() {
+        let go = r#""typesSpanFiles":true,"typePartsInDirectory":true,"importsNameDirectories":true,"directoryScope":true,"importsNamePackages":true"#;
+        let java = r#""importsDeclaredPackages":true,"importsShareScope":true,"declarationExtensions":[".h"],"ownerPathNamespaces":true,"family":"jvm""#;
+        let facts = format!(r#"{{"go":{{"has":{{}},{go}}},"java":{{"has":{{}},{java}}}}}"#);
+        with_facts(FILES, [&facts, "{}"], |run| {
+            let answers = |ask: fn(&Run, Language) -> bool| [Language::Go, Language::Java, Language::Rust].map(|language| ask(run, language));
+            assert_eq!(answers(types_span_files), [true, false, false]);
+            assert_eq!(answers(parts_in_directory_of), [true, false, false]);
+            assert_eq!(answers(package_scoped), [true, false, false]);
+            assert_eq!(answers(nested_needs_owner), [false, true, false]);
+            assert_eq!(answers(namespaced_owner_path), [false, true, false]);
+            assert_eq!(answers(imports_share_scope), [false, true, false]);
+            assert_eq!(answers(declared_in_headers), [false, true, false]);
+            assert_eq!([Language::Go, Language::Java].map(|language| run.texts.get(family_of(run, language))), ["go", "jvm"]);
+        });
+    }
+
+    #[test]
+    fn a_file_without_a_family_is_compared_by_its_language() {
+        with_facts(FILES, NO_FACTS, |run| {
+            let [go, java, bare] = ["kit.go", "kit.java", "kit"].map(|path| run.file(path).unwrap());
+            assert!(same_type_space(run, go, bare) && !same_type_space(run, go, java));
+        });
+    }
+}

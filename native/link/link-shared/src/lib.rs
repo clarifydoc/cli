@@ -7,8 +7,10 @@ mod file_path_map;
 mod paths;
 pub mod posix;
 mod resolve_target;
+mod split_top_level;
 
 pub use call_graph::is_handed_on_name;
-pub use external::{has_own_import_rules, is_external_package, is_standard_import};
+pub use external::{has_own_import_rules, is_external_import_source, is_external_package, is_standard_import, names_package_of};
 pub use file_path_map::FilePathMap;
 pub use paths::*;
+pub use split_top_level::{split_top_level, Split, Tail};
