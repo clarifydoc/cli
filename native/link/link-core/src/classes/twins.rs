@@ -48,7 +48,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let owner = self.run.texts.get(def.name).rsplit_once('.').map_or("", |(owner, _)| owner);
         let Some(owner) = self.run.texts.find(&plain_symbol(owner)).filter(|owner| *owner != Text::EMPTY && twins.has(*owner)) else { return false };
-        let mut classes = self.run.analysis(file).classes.of(model).iter().filter(|class| class.name == owner);
+        let mut classes = self.run.analysis(file).classes.of(model).iter().filter(|class| self.run.class_name(class) == owner);
         classes.any(|class| class.methods.of(model).iter().any(|method| method.line == def.line))
     }
 }

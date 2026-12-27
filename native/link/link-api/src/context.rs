@@ -1,11 +1,11 @@
-use crate::Run;
-use model::{FileId, ImportInfo, PackageEcosystem, Str};
+use crate::{Run, Text};
+use model::{FileId, ImportInfo, PackageEcosystem};
 
 /// What binds a name in a file: the source of the import, and what that module calls it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NamedImport<'m> {
-    pub source: &'m str,
-    pub name: &'m str,
+pub struct NamedImport<'r> {
+    pub source: &'r str,
+    pub name: &'r str,
 }
 
 /// What a language asks while it resolves an import (`ImportResolveContext`): the run, and four questions about what
@@ -48,19 +48,20 @@ impl<'r, 'm> ImportCx<'r, 'm> {
         let run = self.run;
         let everything = self.find("*");
         let all = move |import: &&ImportInfo| {
-            let names = import.specifiers.of(run.model());
-            names.is_empty() && import.include_stem.is_none() || everything.is_some_and(|name| names.contains(&name))
+            let names = run.specifiers(import);
+            names.is_empty() && import.include_stem.is_none() || everything.is_some_and(|name| names.has(name))
         };
         run.imports_of(file).iter().filter(all).map(|import| run.text(import.source))
     }
 
     /// The first import that binds the name to a value.
-    pub fn named_import_of(self, file: FileId, name: &str) -> Option<NamedImport<'m>> {
+    pub fn named_import_of(self, file: FileId, name: &str) -> Option<NamedImport<'r>> {
         let (run, name) = (self.run, self.find(name)?);
-        let binds = |import: &&ImportInfo| !import.is_type && (import.specifiers.of(run.model()).contains(&name) || import.include_stem == Some(name));
+        let binds = |import: &&ImportInfo| !import.is_type && (run.specifiers(import).has(name) || import.include_stem.is_some_and(|stem| stem == name));
         let import = run.imports_of(file).iter().find(binds)?;
-        let there = import.aliases(run.model()).and_then(|aliases| aliases.get(run.model(), name)).copied();
-        Some(NamedImport { source: run.text(import.source), name: run.text(there.unwrap_or(name)) })
+        let own = |aliases: model::Dict<model::Str>| aliases.get(run.model(), run.texts.in_model(name)?).copied();
+        let there = import.aliases(run.model()).and_then(own);
+        Some(NamedImport { source: run.text(import.source), name: there.map_or(run.texts.get(name), |there| run.text(there)) })
     }
 
     /// The paths that a file writes as texts of its code.
@@ -93,7 +94,7 @@ impl<'r, 'm> ImportCx<'r, 'm> {
     }
 
     /// A text that no fact holds is in no list of names.
-    fn find(self, text: &str) -> Option<Str> {
-        self.run.model().strings.find(text)
+    fn find(self, text: &str) -> Option<Text> {
+        self.run.texts.find(text)
     }
 }

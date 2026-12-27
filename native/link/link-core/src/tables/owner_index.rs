@@ -20,8 +20,9 @@ pub(super) struct OwnerIndex {
 
 impl OwnerIndex {
     /// What the links call the class: its path, or its name where nothing holds it.
-    pub fn class_symbol(&self, class: &ClassInfo) -> Text {
-        self.classes.get(&(class.name.into(), class.line)).copied().unwrap_or(class.name.into())
+    pub fn class_symbol(&self, run: &Run, class: &ClassInfo) -> Text {
+        let name = run.class_name(class);
+        self.classes.get(&(name, class.line)).copied().unwrap_or(name)
     }
 }
 
@@ -126,7 +127,7 @@ fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) ->
     let classes = || all_classes.iter().enumerate().filter(|(_, c)| has_block(c));
     // Where only a name the file declares in two scopes is spelled by its owner: the names written twice.
     let by_owner = !lexical && run.states(file.language, |stated| stated.twin_classes_by_owner);
-    let twin_names = if by_owner { written_twice(classes().map(|(_, c)| c.name.into())) } else { NameSet::from_iter([]) };
+    let twin_names = if by_owner { written_twice(classes().map(|(_, c)| run.class_name(c))) } else { NameSet::from_iter([]) };
     let modules = Modules::of(run, file);
     let functions = file.functions.of(model);
     let complexities = file.complexities.unwrap_or_default().of(model);
@@ -152,7 +153,7 @@ fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) ->
         }
     }
     for (_, c) in classes() {
-        let name = c.name.into();
+        let name = run.class_name(c);
         nodes.list.push(Node {
             class: Some(c),
             name,
@@ -783,7 +784,7 @@ mod tests {
         with_facts(files, FACTS, |run| {
             let index = |at: usize| owner_index(run, &run.files()[at], &MemberNames::of(run, &run.files()[at]));
             let classes = run.files()[0].classes.of(run.model());
-            let spelled: Vec<&str> = classes.iter().map(|class| run.texts.get(index(0).class_symbol(class))).collect();
+            let spelled: Vec<&str> = classes.iter().map(|class| run.texts.get(index(0).class_symbol(run, class))).collect();
             assert_eq!(spelled, ["Club", "Club.Kit", "Bag"]);
             assert_eq!([index(0).nested, index(1).nested], [true, false]);
         });

@@ -272,7 +272,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             if found.def.is_none() && self.several_there(name, asked, found) && asked.internal && found.file == file && hide_receivers() {
                 let caller = self.find_enclosing_callable(site, site.symbol)?;
                 let suite = caller.and_then(|caller| caller.of(model).test_case).map(|case| case.of(model).path).unwrap_or_default().of(model);
-                never!(analysis.classes.of(model).iter().any(|class| suite.contains(&class.name)), 14323);
+                never!(analysis.classes.of(model).iter().any(|class| suite.iter().any(|name| *name == self.run.class_name(class))), 14323);
             }
         }
         if found.def.is_some() && !is_qualified && found.file == file {
@@ -295,7 +295,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // The empty name does not count where the class is tested by itself.
         let in_class = owner_class.filter(|owner| *owner != Text::EMPTY);
         if let Some(owner) = in_class {
-            let twins = || analysis.classes.of(model).iter().filter(|class| class.name == owner);
+            let twins = || analysis.classes.of(model).iter().filter(|class| self.run.class_name(class) == owner);
             if twins().nth(1).is_some() && !twins().all(|class| class.partial(model).is_some()) {
                 never!(twins().any(|class| class.line <= call.line && call.line <= class.end_line), 14373);
             }

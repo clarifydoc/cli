@@ -56,6 +56,8 @@ fn each_declared_name(run: &Run, symbols: &SymbolIndex, mut add: impl FnMut(Text
     }
     let mut asked = [false; Language::ALL.len()];
     for file in run.files() {
+        file.imports.of(model).iter().for_each(|import| run.specifiers(import).iter().for_each(&mut add));
+        file.classes.of(model).iter().for_each(|class| add(run.class_name(class)));
         let mut add = |name: Str| add(name.into());
         let functions = |functions: List<FunctionInfo>, add: &mut dyn FnMut(Str)| {
             for function in functions.of(model) {
@@ -76,7 +78,6 @@ fn each_declared_name(run: &Run, symbols: &SymbolIndex, mut add: impl FnMut(Text
         }
         file.exports.of(model).iter().for_each(|export| add(export.name));
         for import in file.imports.of(model) {
-            import.specifiers.of(model).iter().for_each(|specifier| add(*specifier));
             for alias in import.aliases(model).unwrap_or_default().rows(model) {
                 add(alias.key);
                 add(alias.value);
@@ -84,7 +85,6 @@ fn each_declared_name(run: &Run, symbols: &SymbolIndex, mut add: impl FnMut(Text
         }
         file.module_bindings(model).unwrap_or_default().of(model).iter().for_each(|binding| add(binding.name));
         for class in file.classes.of(model) {
-            add(class.name);
             functions(class.methods, &mut add);
             class.properties.of(model).iter().for_each(|property| add(property.name));
             class.events(model).unwrap_or_default().of(model).iter().for_each(|event| add(*event));

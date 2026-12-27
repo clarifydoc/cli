@@ -183,7 +183,7 @@ impl MemberNames {
         let mut spelled = String::new();
         for class in file.classes.of(run.model()) {
             spelled.clear();
-            spelled.push_str(run.text(class.name));
+            spelled.push_str(run.texts.get(run.class_name(class)));
             spelled.push('.');
             let owner = spelled.len();
             for method in class.methods.of(run.model()) {
@@ -216,7 +216,7 @@ struct Builder<'r, 'm> {
     cut: &'r CutAnswers,
     index: SymbolIndex,
     /// By the number of the language: the types whose value a call may run.
-    callable: BTreeMap<u32, LookupSet<&'m str>>,
+    callable: BTreeMap<u32, LookupSet<&'r str>>,
 }
 
 /// A class whose members are registered.
@@ -245,7 +245,7 @@ fn plain(name: Text, line: u32, end_line: u32) -> (SymbolDef, Rest) {
     (SymbolDef { name, line, flags: 0 }, Rest { end_line, ..Rest::default() })
 }
 
-impl<'m> Builder<'_, 'm> {
+impl<'r, 'm> Builder<'r, 'm> {
     fn def(&self, made: u32) -> SymbolDef {
         self.index.made[made as usize].0
     }
@@ -288,7 +288,7 @@ impl<'m> Builder<'_, 'm> {
         // A schema's classes (an API contract's messages, a SQL table, a Prisma model) are data shapes no call runs or
         // constructs: no strategy may land on one.
         let schema = declares_schema_types(run, file.language);
-        let schema_classes: LookupSet<Text> = classes.iter().filter(|_| schema).map(|c| c.name.into()).collect();
+        let schema_classes: LookupSet<Text> = classes.iter().filter(|_| schema).map(|c| run.class_name(c)).collect();
         let calls = run.loaded_facts_for(file.language).and_then(|loaded| loaded.calls);
         let tells_functions = calls.is_some_and(|calls| calls.of(model).has.get(model, CallFactsHas::IsFunctionType).is_some());
         let registered =
@@ -298,13 +298,13 @@ impl<'m> Builder<'_, 'm> {
         let named = if schema { &[] } else { twins.classes_by_name(run) };
         for class in named {
             let class = registered(*class as usize);
-            self.register_class(Held::Name, class.class.name.into(), class, Some(&mut bare_names))?;
+            self.register_class(Held::Name, run.class_name(class.class), class, Some(&mut bare_names))?;
         }
 
         // A class the file declares twice (`Garage::Table`, `League::Table`; two nested `Builder`s) is also keyed by its own
         // declaration: a type reference that names one twin lands on that twin's members. The plain `Class.member` keys above
         // keep the last twin's, which is what a reference by name alone reaches. The last twin answers a bare name already.
-        for (at, class) in classes.iter().enumerate().filter(|(_, c)| !schema && twins.has(c.name.into())) {
+        for (at, class) in classes.iter().enumerate().filter(|(_, c)| !schema && twins.has(run.class_name(c))) {
             self.register_class(Held::Twin, class_key(run, class), registered(at), None)?;
         }
 
@@ -350,7 +350,7 @@ impl<'m> Builder<'_, 'm> {
     fn register_class(&mut self, held: Held, key: Text, of: Registered<'m, '_>, mut bare_names: Option<&mut BareNames>) -> Result<(), NotAnswered> {
         let (run, class) = (self.run, of.class);
         let own = if held == Held::Path { Held::NestedClass } else { held };
-        self.set(own, of.file, key, plain(class.name.into(), class.line, class.end_line));
+        self.set(own, of.file, key, plain(run.class_name(class), class.line, class.end_line));
         let prefix = run.texts.get(key);
         for (method, name) in class.methods.of(run.model()).iter().zip(of.names) {
             let key = if held == Held::Name { *name } else { run.texts.keep(&[prefix, ".", run.text(method.name)].concat()) };
@@ -372,7 +372,7 @@ impl<'m> Builder<'_, 'm> {
             return;
         }
         let name = Text::from(method.name);
-        bare_names.declarers.push((name, of.class.name.into()));
+        bare_names.declarers.push((name, self.run.class_name(of.class)));
         let def = self.def(made);
         let explicit = says(method.explicit_interface(model));
         let bare = self.find(of.file, name).map(|bare| self.def(bare));
@@ -407,7 +407,8 @@ impl<'m> Builder<'_, 'm> {
             }
             let family = family.get_or_insert_with(|| Family::of(self.run, classes, named));
             let owns = |class: Text| owners.iter().any(|(_, owner)| *owner == class);
-            let unrelated: Vec<Text> = owners.iter().map(|(_, owner)| *owner).filter(|owner| !family.ancestors(*owner).iter().any(|up| owns(*up))).collect();
+            let unrelated: Vec<Text> =
+                owners.iter().map(|(_, owner)| *owner).filter(|owner| !family.ancestors(self.run, *owner).iter().any(|up| owns(*up))).collect();
             match unrelated[..] {
                 // One family: the entry is the root's member, even where a subclass was declared first.
                 [root] => {
@@ -612,7 +613,7 @@ fn rest_of(run: &Run, before: Option<&Rest>, function: &FunctionInfo) -> Rest {
 /// The simple names of the types whose value a call may run: aliases of a function type, and the classes that declare a member
 /// that makes them callable (`calls.resultApplication`) or have it from a supertype.
 // port: src/core/symbol-linker.ts#callableTypeNames@272172cf19b2
-fn callable_type_names<'m>(run: &Run<'m>, language: Language) -> LookupSet<&'m str> {
+fn callable_type_names<'r>(run: &'r Run, language: Language) -> LookupSet<&'r str> {
     let model = run.model();
     let application = run.loaded_facts_for(language).and_then(|loaded| loaded.calls).and_then(|calls| calls.of(model).result_application);
     let members = application.map(|application| application.of(model).members).unwrap_or_default().of(model);
@@ -620,14 +621,14 @@ fn callable_type_names<'m>(run: &Run<'m>, language: Language) -> LookupSet<&'m s
     let aliases = files().filter_map(|file| file.function_type_aliases(model)).flat_map(|aliases| aliases.of(model));
     let mut names: LookupSet<&str> = aliases.map(|alias| run.text(*alias)).collect();
     let classes = || files().flat_map(|file| file.classes.of(model));
-    let own_name = |class: &ClassInfo| last_name_of(run.text(class.name));
+    let own_name = |class: &ClassInfo| last_name_of(run.texts.get(run.class_name(class)));
     let mut found: LookupSet<&str> = classes().filter(|c| c.methods.of(model).iter().any(|m| members.contains(&m.name))).map(own_name).collect();
     while !found.is_empty() {
         for name in classes().map(own_name).filter(|name| found.contains(name)) {
             names.insert(name);
         }
         let bases =
-            |c: &'m ClassInfo| std::iter::once(c.extends.map_or("", |base| run.text(base))).chain(c.implements.of(model).iter().map(|base| run.text(*base)));
+            |c: &'r ClassInfo| std::iter::once(c.extends.map_or("", |base| run.text(base))).chain(c.implements.of(model).iter().map(|base| run.text(*base)));
         let below = classes().filter(|c| !names.contains(own_name(c)) && bases(c).any(|base| found.contains(last_name_of(base))));
         found = below.map(own_name).collect();
     }
@@ -662,8 +663,8 @@ fn nested_class_paths(run: &Run, file: &FileAnalysis, members: &MemberNames) -> 
     if !index.nested {
         return Vec::new();
     }
-    let paths = classes.iter().enumerate().filter(|(_, c)| c.synthetic(model).is_none()).map(|(at, c)| (at, index.class_symbol(c)));
-    paths.filter(|(at, path)| *path != Text::from(classes[*at].name)).collect()
+    let paths = classes.iter().enumerate().filter(|(_, c)| c.synthetic(model).is_none()).map(|(at, c)| (at, index.class_symbol(run, c)));
+    paths.filter(|(at, path)| *path != run.class_name(&classes[*at])).collect()
 }
 
 /// For the classes of one file, every class a class descends from (through `extends`, and `implements` of an interface the file
@@ -684,12 +685,12 @@ impl<'c> Family<'c> {
         let class = |at: &u32| &classes[*at as usize];
         let is_interface = |at: &u32| class(at).kind == Some(ClassInfoKind::Interface);
         let bare = |written: Str| run.texts.keep(bare_class_name(run.text(written)));
-        let interfaces: LookupSet<Text> = named.iter().filter(|at| is_interface(at)).map(|at| class(at).name.into()).collect();
+        let interfaces: LookupSet<Text> = named.iter().filter(|at| is_interface(at)).map(|at| run.class_name(class(at))).collect();
         let mut family = Family { classes, named, by_name: NumberMap::default(), parents: NumberMap::default(), asked: NumberMap::default() };
         for at in named {
             let c = class(at);
-            family.by_name.entry(c.name.into()).or_insert(*at);
-            let parents = family.parents.entry(c.name.into()).or_default();
+            family.by_name.entry(run.class_name(c)).or_insert(*at);
+            let parents = family.parents.entry(run.class_name(c)).or_default();
             parents.extend(said(c.extends).map(bare));
             parents.extend(c.implements.of(model).iter().map(|written| bare(*written)).filter(|name| interfaces.contains(name)));
         }
@@ -697,17 +698,17 @@ impl<'c> Family<'c> {
         // (Go's implicit interfaces): the interface is one more ancestor.
         let mut methods: NumberMap<u32, LookupSet<Str>> = NumberMap::default();
         for interface in named.iter().filter(|at| is_interface(at) && !class(at).methods.is_empty()) {
-            for at in named.iter().filter(|at| !is_interface(at) && class(at).name != class(interface).name) {
+            for at in named.iter().filter(|at| !is_interface(at) && run.class_name(class(at)) != run.class_name(class(interface))) {
                 let has = methods.entry(*at).or_insert_with(|| class(at).methods.of(model).iter().map(|m| m.name).collect());
                 if class(interface).methods.of(model).iter().all(|m| has.contains(&m.name)) {
-                    family.parents.entry(class(at).name.into()).or_default().push(class(interface).name.into());
+                    family.parents.entry(run.class_name(class(at))).or_default().push(run.class_name(class(interface)));
                 }
             }
         }
         family
     }
 
-    fn ancestors(&mut self, class: Text) -> &[Text] {
+    fn ancestors(&mut self, run: &Run, class: Text) -> &[Text] {
         let Family { classes, named, by_name, parents, asked } = self;
         asked.entry(class).or_insert_with(|| {
             let mut up: Vec<Text> = Vec::new();
@@ -718,7 +719,7 @@ impl<'c> Family<'c> {
                 // A class nested in another stands under it: the owner's member is the one the name means from outside.
                 if let Some(own) = by_name.get(&next) {
                     let around = named.iter().filter(|outer| class_encloses(classes, **outer, *own));
-                    open.extend(around.map(|outer| Text::from(classes[*outer as usize].name)));
+                    open.extend(around.map(|outer| run.class_name(&classes[*outer as usize])));
                 }
                 match std::iter::from_fn(|| open.pop()).find(|found| *found != class && !up.contains(found)) {
                     Some(found) => next = found,

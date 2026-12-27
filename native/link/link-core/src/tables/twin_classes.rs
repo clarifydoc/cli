@@ -63,7 +63,7 @@ fn members_of_classes(run: &Run, file: &FileAnalysis) -> Vec<Option<u32>> {
 /// The key of a twin: the name and the line it is declared on.
 // port: src/core/twin-classes.ts#classKey@25ec1d696dc1
 pub(super) fn class_key(run: &Run, class: &ClassInfo) -> Text {
-    run.texts.keep(&format!("{}@L{}", run.text(class.name), class.line))
+    run.texts.keep(&format!("{}@L{}", run.texts.get(run.class_name(class)), class.line))
 }
 
 impl Twins {
@@ -76,7 +76,7 @@ impl Twins {
     pub(crate) fn of(run: &Run, file: FileId) -> Self {
         let model = run.model();
         let classes = run.analysis(file).classes.of(model);
-        let written = classes.iter().filter(|c| c.synthetic(model).is_none()).map(|c| Text::from(c.name));
+        let written = classes.iter().filter(|c| c.synthetic(model).is_none()).map(|c| run.class_name(c));
         let names = (classes.len() > 1).then(|| written_twice(written)).filter(|names| !names.is_empty());
         Twins { file, names, nesting: OnceCell::new(), by_name: OnceCell::new() }
     }
@@ -94,7 +94,7 @@ impl Twins {
             let members = members_of_classes(run, file).into_boxed_slice();
             let mut named: Vec<Named> = self.names.iter().flat_map(|names| names.iter()).map(|_| Named::default()).collect();
             for (c, class) in classes.iter().enumerate() {
-                if let Some(at) = self.place_of(class.name.into()) {
+                if let Some(at) = self.place_of(run.class_name(class)) {
                     named[at].classes.push(c as u32);
                 }
             }
@@ -155,7 +155,7 @@ impl Twins {
             return all.collect();
         }
         let written = |c: u32| written(run, classes, c);
-        let name = |c: u32| Text::from(classes[c as usize].name);
+        let name = |c: u32| run.class_name(&classes[c as usize]);
         let at_top = |c: u32| written(c) && self.has(name(c)) && !held(c) && !all.clone().any(|o| written(o) && class_encloses(classes, o, c));
         let open: NameSet = all.clone().filter(|c| at_top(*c)).map(name).collect();
         all.clone().filter(|c| !(open.contains(name(*c)) && (held(*c) || members[*c as usize].is_some()))).collect()
@@ -202,7 +202,7 @@ impl Twins {
         let classes = run.analysis(self.file).classes.of(run.model());
         let around = nesting.around.get_or_init(|| ByLine::of(run, classes, (0..classes.len() as u32).filter(|c| written(run, classes, *c))));
         let class = around.at(line)?;
-        (self.held_twin_at(run, classes[class as usize].name.into(), line) == Some(class)).then_some(class)
+        (self.held_twin_at(run, run.class_name(&classes[class as usize]), line) == Some(class)).then_some(class)
     }
 
     /// The one of the classes `from.name` of the file of `target` that `from.written` means. `self` are the twins of the file

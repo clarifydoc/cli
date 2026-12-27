@@ -78,6 +78,14 @@ impl<T> Id<T> {
         self.number.get() as usize - 1
     }
 
+    /// The number of a record of the store, which panics for a record that lies elsewhere.
+    pub fn of_record<S>(store: &S, record: &T) -> Self
+    where
+        T: Stored<S>,
+    {
+        Id::numbered(T::arena(store).0.element_offset(record).expect("a record of the store") + 1)
+    }
+
     pub(crate) fn number(self) -> u32 {
         self.number.get()
     }

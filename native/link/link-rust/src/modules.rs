@@ -1,7 +1,7 @@
-use link_api::{ImportCx, Run};
+use link_api::{ImportCx, Run, Text};
 use link_shared::{dir_of, posix};
 use lookup::LookupMap;
-use model::{FileId, ImportInfo, PackageEcosystem, Str};
+use model::{FileId, ImportInfo, PackageEcosystem};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
@@ -283,10 +283,10 @@ fn exact_module_file(dir: &str, path: &[&str], run: &Run) -> Option<FileId> {
 /// by `#[path]` hold theirs; `#[path = "…"] mod x;` names the file itself.
 // port: src/extractors/plugins/rust/module-resolver.ts#rustChildModules@5d0696a052a1
 // port: src/extractors/plugins/rust/module-resolver.ts#childModuleFile@66df6b2ab2f4
-pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run) -> Vec<(Str, FileId)> {
+pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run) -> Vec<(Text, FileId)> {
     let path = run.path(importing);
     let beside = dir_of(path);
-    let mut modules: Vec<(Str, FileId)> = Vec::new();
+    let mut modules: Vec<(Text, FileId)> = Vec::new();
     for import in imports {
         let source = run.text(import.source);
         let is_loaded = source.starts_with("./") || source.starts_with("../");
@@ -294,9 +294,9 @@ pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run
             continue;
         }
         let loaded = if is_loaded { run.file(&posix::normalize(&join(beside, source))) } else { None };
-        for &name in import.specifiers.of(run.model()) {
+        for name in run.specifiers(import).iter() {
             let below = || {
-                let child = [run.text(name)];
+                let child = [run.texts.get(name)];
                 exact_module_file(self_dir_of(path, run), &child, run).or_else(|| exact_module_file(beside, &child, run))
             };
             let module = if is_loaded { loaded } else { below() };

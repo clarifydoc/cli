@@ -1,7 +1,7 @@
 use crate::run::NotAnsweredCounts;
-use crate::{ImportCx, Run};
+use crate::{ImportCx, Package, Run, Text};
 use model::{CallFacts, CallFactsHas, CallInfoIndexOrigin, ClassInfo, FileId, ImportInfo, Language, LoadedFacts, LoadedFactsHasLoaded};
-use model::{ManifestFacts, ManifestFactsHas, Model, PackageEcosystem, Str};
+use model::{ManifestFacts, ManifestFactsHas, Model, PackageEcosystem};
 use std::borrow::Cow;
 
 /// The form of a hook that nobody has written down yet. It has no value, so no language has a function for it here. Who
@@ -152,7 +152,7 @@ pub type ImportedFileOf = fn(FileId, &str, ImportCx) -> ImportedFile;
 /// The source of an import that names a member of a type another language declares.
 pub type ForeignImportTarget = for<'s> fn(&'s str) -> Option<ForeignImport<'s>>;
 /// A file and its imports; the modules it declares below itself, each name once.
-pub type ChildModules = fn(FileId, &[ImportInfo], &Run) -> Vec<(Str, FileId)>;
+pub type ChildModules = fn(FileId, &[ImportInfo], &Run) -> Vec<(Text, FileId)>;
 /// The importing file, the source of its import, a name and the file the source names; what the file calls the name.
 pub type ImportedItemName = fn(FileId, &str, &str, FileId, ImportCx) -> Option<String>;
 /// The importing file and the source of its import; the directory that holds everything the import can name.
@@ -163,15 +163,68 @@ pub type TypeNamedByReceiver = fn(&str) -> Option<String>;
 /// place in the list, each with the places that pick it. Nothing where every key stays possible.
 pub type RecordChoice = fn(FileId, &CallInfoIndexOrigin, &[&str], &Run) -> Option<Vec<(usize, Vec<Site>)>>;
 /// A class and all classes of its file; the path it is declared at.
-pub type LexicalPath = fn(&ClassInfo, &[ClassInfo], &Model) -> String;
+pub type LexicalPath = fn(&ClassInfo, &[ClassInfo], &Run) -> String;
 /// The classes of a file and a line of it; the paths open there, innermost first.
-pub type LexicalNesting = fn(&[ClassInfo], u32, &Model) -> Vec<String>;
+pub type LexicalNesting = fn(&[ClassInfo], u32, &Run) -> Vec<String>;
 /// A declared type; the spelling in which overloads compare it.
 pub type OverloadTypeKey = fn(&str) -> Cow<'_, str>;
 /// The head of a chain of members (`super(Club, self)`); the class whose bases answer it.
 pub type SuperStartClass = fn(&str) -> Option<&str>;
 /// A question about a type as written, or about the key of one.
 pub type TypeTest = fn(&str) -> bool;
+/// A question about the name of a member.
+pub type NameTest = fn(&str) -> bool;
+/// A type as written and what is done with a value of it; the type that comes out (`List<Club>`: `Club`).
+pub type CollectionElementOf = for<'t> fn(&'t str, Option<ElementUse>) -> Option<Cow<'t, str>>;
+/// The importing file, the source of its import, packages of the language's registries, and whether a directory holds
+/// analyzed files; the directory of the package. The first one of the list wins between two that fit alike.
+pub type PackageDirectory = fn(FileId, &str, &[&Package], &dyn Fn(&str) -> bool) -> ImportedDirectory;
+/// The names an import binds, as they are read, and whether a name is the clause of another import of the file; the names
+/// that the importing file writes for them. Nothing where the names stay as they are.
+pub type ImportBindingNames = for<'s> fn(&[&'s str], &dyn Fn(&str) -> bool) -> Option<Vec<Cow<'s, str>>>;
+/// The file that declares a member, the scope that it is restricted to (`""`: the file's own module) and a file that names
+/// it; whether that file sees it. Yes wherever the files do not settle it.
+pub type SeesRestrictedMember = fn(FileId, &str, FileId, ImportCx) -> bool;
+/// The type of a parameter or a result, and which of the two; the key by which signatures compare it. Nothing where it
+/// cannot be compared.
+pub type TypeKey = for<'t> fn(Option<&'t str>, TypePlace) -> Option<Cow<'t, str>>;
+/// A type as written; the types it names, in the order in which it names them.
+pub type TypeNames = for<'t> fn(&'t str) -> Vec<NamedType<'t>>;
+/// The source of an import; the name of the package it names, as packages compare. Nothing where it names none.
+pub type ImportKey = for<'s> fn(&'s str) -> Option<Cow<'s, str>>;
+
+/// What is done with a value whose type holds others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElementUse {
+    Iterated,
+    Dereferenced,
+    Received,
+}
+
+/// Where a signature writes a type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypePlace {
+    Parameter,
+    Result,
+}
+
+/// A name in a type as written (`cup.Match`: `Match` of `cup`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NamedType<'t> {
+    pub name: &'t str,
+    pub qualifier: Option<&'t str>,
+}
+
+/// Where the packages of the repository say that a package lies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportedDirectory {
+    /// The packages cannot say.
+    Unknown,
+    /// No package of this repository.
+    Outside,
+    /// From the root of the analysis, which is `""`.
+    At(String),
+}
 
 /// What a language says an import names, from the text of the import and the packages alone. Only `Unknown` leaves the
 /// import to the general rules; the other three settle it.
@@ -210,9 +263,9 @@ hooks! {
 hooks! {
     /// How a type satisfies an interface that no class names.
     StructuralMatch at "structural_match." {
-        type_key: Unwritten = Flag::WithGroup,
-        type_names: Unwritten = Flag::NamesTypes,
-        package_private: Unwritten = Flag::WithGroup,
+        type_key: TypeKey = Flag::WithGroup,
+        type_names: TypeNames = Flag::NamesTypes,
+        package_private: NameTest = Flag::WithGroup,
     }
 }
 
@@ -242,7 +295,7 @@ hooks! {
         value_form: Unwritten = Flag::OfCalls(CallFactsHas::ValueForm),
         value_supertypes: Unwritten = Flag::OfCalls(CallFactsHas::ValueSupertypes),
         library_ancestors: Unwritten = Flag::OfCalls(CallFactsHas::LibraryAncestors),
-        is_function_type: Unwritten = Flag::OfCalls(CallFactsHas::IsFunctionType),
+        is_function_type: TypeTest = Flag::OfCalls(CallFactsHas::IsFunctionType),
         empty_closure_picks: Unwritten = Flag::OfCalls(CallFactsHas::EmptyClosurePicks),
         result_type_hint: Unwritten = Flag::OfCalls(CallFactsHas::ResultTypeHint),
         braced_list_type: Unwritten = Flag::OfCalls(CallFactsHas::BracedListType),
@@ -273,17 +326,17 @@ hooks! {
         imported_file: ImportedFileOf = Flag::Stated(ManifestFactsHas::ImportedFile),
         foreign_import_target: ForeignImportTarget = Flag::Stated(ManifestFactsHas::ForeignImportTarget),
         child_modules: ChildModules = Flag::Stated(ManifestFactsHas::ChildModules),
-        import_binding_names: Unwritten = Flag::Stated(ManifestFactsHas::ImportBindingNames),
+        import_binding_names: ImportBindingNames = Flag::Stated(ManifestFactsHas::ImportBindingNames),
         imported_item_name: ImportedItemName = Flag::Stated(ManifestFactsHas::ImportedItemName),
         import_confinement: ImportConfinement = Flag::Stated(ManifestFactsHas::ImportConfinement),
-        package_directory: Unwritten = Flag::Stated(ManifestFactsHas::PackageDirectory),
+        package_directory: PackageDirectory = Flag::Stated(ManifestFactsHas::PackageDirectory),
         autoloaded_files: Unwritten = Flag::Stated(ManifestFactsHas::AutoloadedFiles),
         // names, members and types
-        sees_restricted_member: Unwritten = Flag::Stated(ManifestFactsHas::SeesRestrictedMember),
+        sees_restricted_member: SeesRestrictedMember = Flag::Stated(ManifestFactsHas::SeesRestrictedMember),
         directory_member_name: Unwritten = Flag::Stated(ManifestFactsHas::DirectoryMemberName),
         type_named_by_receiver: TypeNamedByReceiver = Flag::Stated(ManifestFactsHas::TypeNamedByReceiver),
         bean_property_reads: Unwritten = Flag::Stated(ManifestFactsHas::BeanPropertyReads),
-        collection_element_of: Unwritten = Flag::Stated(ManifestFactsHas::CollectionElementOf),
+        collection_element_of: CollectionElementOf = Flag::Stated(ManifestFactsHas::CollectionElementOf),
         tuple_elements_of: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::TupleElementsOf),
         function_type_parameters: Unwritten = Flag::Stated(ManifestFactsHas::FunctionTypeParameters),
         parameter_injector: Unwritten = Flag::Stated(ManifestFactsHas::ParameterInjector),
@@ -308,7 +361,7 @@ hooks! {
 #[derive(Clone, Copy)]
 pub struct PackageRules {
     pub ecosystem: PackageEcosystem,
-    pub import_key: Unwritten,
+    pub import_key: ImportKey,
 }
 
 /// A rule that links a message to its handler (`DispatchResolver`).

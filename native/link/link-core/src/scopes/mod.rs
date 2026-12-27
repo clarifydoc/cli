@@ -66,7 +66,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let model = self.run.model();
         let methods = self.caches.scopes.class_methods.of(file, || {
             let classes = self.run.analysis(file).classes.of(model);
-            let of_class = |class: &'m model::ClassInfo| class.methods.ids().map(|id| (class.name.into(), id.of(model).name.into(), id));
+            let of_class = |class: &'m model::ClassInfo| class.methods.ids().map(|id| (self.run.class_name(class), id.of(model).name.into(), id));
             let mut methods: Vec<Method> = classes.iter().flat_map(of_class).collect();
             methods.sort_by_key(key_of);
             methods.dedup_by_key(|method| key_of(method));

@@ -25,7 +25,7 @@ fn with_hooks<T>(files: &str, facts: [&str; 2], hooks: &'static Hooks, ask: impl
     let files: List<FileAnalysis> = model::read(&mut model, files).unwrap();
     let files = files.of(&model).to_vec();
     let plugins: Vec<Plugin> = Language::ALL.iter().map(|language| Plugin { language: *language, hooks }).collect();
-    ask(&Run::new(RunFacts { model: &model, files: &files, sub_projects: &[], table: &table }, &plugins))
+    ask(&Run::new(RunFacts::over(&model, &files, &table), &plugins))
 }
 
 /// A run in one language.

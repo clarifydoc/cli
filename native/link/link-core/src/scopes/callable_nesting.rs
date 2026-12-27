@@ -52,7 +52,7 @@ pub(super) fn callable_nesting(run: &Run, analysis: &FileAnalysis) -> NestedScop
     let mut nodes: Vec<ScopeNode> = analysis.functions.ids().filter(|id| placed(*id)).map(|id| node(id, None)).collect();
     let by_name = Groups::new((0..).zip(&nodes).map(|(at, node)| (node.function.of(model).name.into(), at)).collect());
     for class in analysis.classes.of(model) {
-        nodes.extend(class.methods.ids().filter(|id| placed(*id)).map(|id| node(id, Some(class.name.into()))));
+        nodes.extend(class.methods.ids().filter(|id| placed(*id)).map(|id| node(id, Some(run.class_name(class)))));
     }
     let spans: Vec<Span> = nodes.iter().map(|node| Span::of(model, node.function)).collect();
     let mut order: Vec<u32> = (0..nodes.len() as u32).collect();

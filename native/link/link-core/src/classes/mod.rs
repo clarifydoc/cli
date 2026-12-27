@@ -113,7 +113,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             never!(function.is_some_and(|function| function.params.of(model).iter().any(|param| param.is_receiver(model) == Some(true))), 8928);
         }
         let classes = self.run.analysis(site.file).classes.of(model);
-        let innermost = crate::tables::classes_open_at(model, classes, line, false).first().map(|class| classes[*class as usize].name.into());
+        let innermost = crate::tables::classes_open_at(model, classes, line, false).first().map(|class| self.run.class_name(&classes[*class as usize]));
         Ok(Some(innermost.unwrap_or(Text::EMPTY)))
     }
 
@@ -123,7 +123,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let model = self.run.model();
         let classes = self.owners_of(def.name).filter_map(|class| self.tables.class_at.get(file, class));
         let of_class = |class: &&model::ClassInfo| class.methods.of(model).iter().any(|method| method.line == def.line);
-        classes.map(|class| class.of(model)).find(of_class).map(|class| class.name.into())
+        classes.map(|class| class.of(model)).find(of_class).map(|class| self.run.class_name(class))
     }
 
     /// Whether a function bears the name of a class of its file. The one constructor that would tell them apart is not ported.

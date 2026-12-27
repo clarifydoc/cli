@@ -287,9 +287,9 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     fn imported_from(self, file: FileId, local: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined<'r>>> {
         never!(depth > MAX_REEXPORT_DEPTH, 16537);
-        let (model, Some(written)) = (self.run.model(), self.run.texts.in_model(local)) else { return Ok(None) };
+        let model = self.run.model();
         // What a function of the file imports for itself is no name of the module.
-        let binds = |import: &&ImportInfo| !import.is_type && import.specifiers.of(model).contains(&written) && import.scope(model).is_none();
+        let binds = |import: &&ImportInfo| !import.is_type && self.run.specifiers(import).has(local) && import.scope(model).is_none();
         let Some(import) = self.run.imports_of(file).iter().find(binds) else { return Ok(None) };
         let target = self.paths.resolve_target(self.run.text(import.source), file)?;
         let Some(target) = target.filter(|target| *target != file) else { return Ok(None) };
@@ -352,7 +352,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#defaultBinding@2d17ca002325
     pub(crate) fn default_binding(self, import: &ImportInfo, local: Text) -> bool {
         let model = self.run.model();
-        import.is_default && import.specifiers.of(model).first().is_some_and(|first| Text::from(*first) == local)
+        import.is_default && self.run.specifiers(import).first() == Some(local)
             || self.own_value(import.aliases(model), local).is_some_and(|name| self.run.texts.get(name) == "default")
     }
 }

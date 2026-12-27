@@ -25,9 +25,9 @@ pub struct FilePathMap<'r, 'm> {
     /// By the number of a file.
     per_file: Vec<PerFile<'m>>,
     /// The modules that a file declares below itself, by name.
-    child_modules: LookupMap<(FileId, &'m str), FileId>,
+    child_modules: LookupMap<(FileId, &'r str), FileId>,
     /// By family, package and name: the file that declares the type or the function; `None` where several do.
-    declared_members: LookupMap<(&'m str, &'m str, &'m str), Option<FileId>>,
+    declared_members: LookupMap<(&'m str, &'m str, &'r str), Option<FileId>>,
     folder_names: OnceCell<LookupSet<&'m str>>,
     pub(crate) resolved: RefCell<crate::resolve_target::Resolved<'m>>,
 }
@@ -98,7 +98,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
             map.add_declared_members(analysis);
             if let Some(modules_of) = run.ask(analysis.language).child_modules()? {
                 for (name, module) in modules_of(analysis.file_path, run.imports_of(analysis.file_path), run) {
-                    map.child_modules.insert((analysis.file_path, run.text(name)), module);
+                    map.child_modules.insert((analysis.file_path, run.texts.get(name)), module);
                 }
             }
             map.add_names(analysis);
@@ -158,7 +158,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         }
         let file = analysis.file_path;
         let family = self.family(file).unwrap_or("");
-        let classes = analysis.classes.of(model).iter().map(|class| run.text(class.name)).map(|name| name.split('.').next().unwrap_or(name));
+        let classes = analysis.classes.of(model).iter().map(|class| run.texts.get(run.class_name(class))).map(|name| name.split('.').next().unwrap_or(name));
         let functions = analysis.functions.of(model).iter().map(|function| run.text(function.name));
         for name in classes.chain(functions.filter(|name| !name.contains('.') && !name.starts_with('<'))) {
             let declaring = self.declared_members.entry((family, package, name)).or_insert(Some(file));

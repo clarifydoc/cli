@@ -26,7 +26,7 @@ pub fn shared_catalog_inputs<'r, 'm>(
     let is_shared = move |file: FileId| run.analysis(file).local_definitions(model).is_none();
     let declares_types = move |file: &&FileAnalysis| !is_design_format(run, file.language) && !declares_schema_types(run, file.language);
     let declaring = run.files().iter().filter(declares_types).filter(move |file| is_shared(file.file_path));
-    let type_decls = declaring.flat_map(|file| file.classes.of(model).iter().map(|class| (file.file_path, class.name.into())));
+    let type_decls = declaring.flat_map(|file| file.classes.of(model).iter().map(|class| (file.file_path, run.class_name(class))));
     (type_decls, symbols.definitions.own.rows().iter().map(|(key, _)| *key).filter(move |(file, _)| is_shared(*file)))
 }
 
@@ -50,9 +50,9 @@ pub fn build_class_at(run: &Run, twins: &[Twins]) -> TwinKeyed<Id<ClassInfo>> {
         let (file, classes) = (analysis.file_path, analysis.classes);
         for place in twins.classes_by_name(run) {
             let class = classes.id(*place).expect("a class of the file");
-            at.own.set((file, class.of(run.model()).name.into()), class);
+            at.own.set((file, run.class_name(class.of(run.model()))), class);
         }
-        for (id, class) in classes.ids().zip(classes.of(run.model())).filter(|(_, class)| twins.has(class.name.into())) {
+        for (id, class) in classes.ids().zip(classes.of(run.model())).filter(|(_, class)| twins.has(run.class_name(class))) {
             at.twin.set((file, class_key(run, class)), id);
         }
     }

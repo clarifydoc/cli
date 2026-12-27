@@ -105,7 +105,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let Some(head) = self.run.texts.find(factory.split('.').next().unwrap_or(factory)) else { continue };
             let mut brings = false;
             for import in self.imports_at_line(site.file, Some(call.line))? {
-                let named = || import.specifiers.of(model).iter().any(|specifier| Text::from(*specifier) == head);
+                let named = || self.run.specifiers(import).has(head);
                 if !import.is_type && import.executes(model).is_none() && (named() || self.own_value(import.aliases(model), head).is_some()) {
                     brings = true;
                     break;

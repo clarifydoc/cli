@@ -200,7 +200,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#classesWithOwners@53126aa8d982
     fn classes_with_owners(self, file: FileId, name: Text) -> bool {
         let model = self.run.model();
-        let mut named = self.run.analysis(file).classes.of(model).iter().filter(|class| class.name == name);
+        let mut named = self.run.analysis(file).classes.of(model).iter().filter(|class| self.run.class_name(class) == name);
         let owned = || {
             named.any(|class| {
                 self.nesting(file).nodes.iter().any(|node| {

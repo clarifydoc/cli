@@ -24,7 +24,7 @@ impl<'r> Cx<'r, '_> {
             let classes = self.run.analysis(file).classes.of(model);
             let ordered = classes_in_order(model, classes);
             let around = classes_around(classes, &ordered);
-            ClassNesting { around, named: Groups::new(ordered.iter().map(|class| (classes[*class as usize].name.into(), *class)).collect()) }
+            ClassNesting { around, named: Groups::new(ordered.iter().map(|class| (self.run.class_name(&classes[*class as usize]), *class)).collect()) }
         })
     }
 
@@ -39,7 +39,7 @@ impl<'r> Cx<'r, '_> {
                     continue;
                 }
                 let around = &self.class_nesting(file.file_path).around;
-                names.extend(classes.iter().zip(around).filter(|(_, around)| around.is_some()).map(|(class, _)| Text::from(class.name)));
+                names.extend(classes.iter().zip(around).filter(|(_, around)| around.is_some()).map(|(class, _)| self.run.class_name(class)));
             }
             names.into_iter().collect()
         })

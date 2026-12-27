@@ -1,11 +1,10 @@
 use crate::hooks::Facts;
 use crate::packages::{Package, Packages};
 use crate::shared::compiled;
-use crate::{Asked, Cached, Hooks, ImportCx, Memo, NotAnswered, PerFile, Plugin, Shared, Texts};
+use crate::{Asked, Cached, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
 use js_regex::JsRegex;
-use lookup::LookupMap;
 use model::{FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable, SharedFacts};
-use model::{Id, Pattern, Str, SubProject};
+use model::{Id, LinkerInput, LinkerInputWants, PackageKey, PackageNames, Pattern, Str, SubProject};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -18,6 +17,32 @@ pub struct RunFacts<'m> {
     pub sub_projects: &'m [SubProject],
     /// What the plugins state as data (`src/core/plugin-facts.ts`).
     pub table: &'m PluginFactsTable,
+    /// The packages that the manifests declare, and how each compares. `None` where nobody read the manifests.
+    pub package_names: Option<&'m PackageNames>,
+    pub package_keys: &'m [PackageKey],
+    /// The directories that hold tests, whatever their files are called.
+    pub test_directories: &'m [Str],
+    /// What to give out besides the links.
+    pub wants: Option<&'m LinkerInputWants>,
+}
+
+impl<'m> RunFacts<'m> {
+    /// The input of the linker with what the plugins state.
+    pub fn of(model: &'m Model, input: &LinkerInput, table: &'m PluginFactsTable) -> Self {
+        RunFacts {
+            sub_projects: input.sub_projects.unwrap_or_default().of(model),
+            package_names: input.packages.map(|packages| packages.of(model)),
+            package_keys: input.package_keys.of(model),
+            test_directories: input.test_directories.of(model),
+            wants: input.wants.map(|wants| wants.of(model)),
+            ..RunFacts::over(model, input.analyses.of(model), table)
+        }
+    }
+
+    /// The files with nothing beside them.
+    pub fn over(model: &'m Model, files: &'m [FileAnalysis], table: &'m PluginFactsTable) -> Self {
+        RunFacts { model, files, sub_projects: &[], table, package_names: None, package_keys: &[], test_directories: &[], wants: None }
+    }
 }
 
 /// The facts of a run, and what is built over them when somebody first asks for it. Functions get it by shared reference:
@@ -32,12 +57,13 @@ pub struct Run<'m> {
     memo: Memo,
     /// The texts that the run makes itself.
     pub texts: Texts<'m>,
-    declared: OnceCell<LookupMap<Str, Vec<FileId>>>,
+    declared: OnceCell<NumberMap<Text, Vec<FileId>>>,
     /// The names that a file declares, by number, made when the file is first asked.
-    own_names: PerFile<Box<[Str]>>,
+    own_names: PerFile<Box<[Text]>>,
     patterns: Cached<Id<Pattern>, Rc<JsRegex>>,
     packages: OnceCell<Packages<'m>>,
     not_answered: NotAnsweredCounts,
+    pub(crate) patches: OnceCell<Patches>,
 }
 
 impl<'m> Run<'m> {
@@ -70,7 +96,13 @@ impl<'m> Run<'m> {
             patterns: Cached::default(),
             packages: OnceCell::new(),
             not_answered: NotAnsweredCounts::default(),
+            patches: OnceCell::new(),
         }
+    }
+
+    /// What the run is given.
+    pub fn facts(&self) -> &RunFacts<'m> {
+        &self.facts
     }
 
     pub fn model(&self) -> &'m Model {
@@ -143,6 +175,15 @@ impl<'m> Run<'m> {
         Asked { facts: self.facts_of(language), group: self.hooks(language), counts: &self.not_answered }
     }
 
+    /// How an import names a package of a registry, for an importer of the language; `None` where no import does.
+    pub fn import_key(&self, language: Language, ecosystem: PackageEcosystem) -> Result<Option<ImportKey>, NotAnswered> {
+        if !self.shared_facts().ecosystems_with_import_key.has(self.model(), ecosystem) {
+            return Ok(None);
+        }
+        let ported = self.hooks.iter().flat_map(|hooks| hooks.packages).find(|rules| rules.ecosystem == ecosystem);
+        ported.map(|rules| Some(rules.import_key)).ok_or_else(|| self.not_answered.add(NotAnswered { hook: "packages.import_key", language }))
+    }
+
     /// The questions that no Rust function answered, each with how often it was asked, in the order of the first.
     pub fn not_answered(&self) -> Vec<(NotAnswered, u32)> {
         self.not_answered.0.borrow().clone()
@@ -193,14 +234,14 @@ impl<'m> Run<'m> {
         ImportCx::new(self, false)
     }
 
-    pub(crate) fn declares(&self, file: FileId, name: Str) -> bool {
+    pub(crate) fn declares(&self, file: FileId, name: Text) -> bool {
         self.own_names.of(file, || self.names_of(self.analysis(file)).into()).binary_search_by_key(&name.index(), |own| own.index()).is_ok()
     }
 
-    pub(crate) fn declared_by(&self, name: Str) -> &[FileId] {
+    pub(crate) fn declared_by(&self, name: Text) -> &[FileId] {
         self.declared
             .get_or_init(|| {
-                let mut by_name: LookupMap<Str, Vec<FileId>> = LookupMap::new();
+                let mut by_name: NumberMap<Text, Vec<FileId>> = NumberMap::default();
                 let mut in_path_order: Vec<&FileAnalysis> = self.facts.files.iter().collect();
                 in_path_order.sort_by(|a, b| model::compare(self.path(a.file_path), self.path(b.file_path)));
                 for file in in_path_order {
@@ -214,10 +255,15 @@ impl<'m> Run<'m> {
             .map_or(&[], Vec::as_slice)
     }
 
-    fn names_of(&self, file: &FileAnalysis) -> Vec<Str> {
+    fn names_of(&self, file: &FileAnalysis) -> Vec<Text> {
         let model = self.facts.model;
-        let mut names: Vec<Str> =
-            file.functions.of(model).iter().map(|function| function.name).chain(file.classes.of(model).iter().map(|class| class.name)).collect();
+        let mut names: Vec<Text> = file
+            .functions
+            .of(model)
+            .iter()
+            .map(|function| function.name.into())
+            .chain(file.classes.of(model).iter().map(|class| self.class_name(class)))
+            .collect();
         names.sort_unstable_by_key(|name| name.index());
         names.dedup();
         names
@@ -249,7 +295,7 @@ impl NotAnsweredCounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CallHooks, ResultApplication};
+    use crate::{CallHooks, PackageRules, ResultApplication};
     use model::List;
 
     static HOOKS: Hooks = Hooks {
@@ -264,7 +310,7 @@ mod tests {
         let table = model::read(&mut model, &format!(r#"{{"shared":{NO_SHARED_FACTS},"manifests":{manifests},"loaded":{loaded}}}"#)).unwrap();
         let sub_projects: List<SubProject> = model::read(&mut model, r#"[{"root":"web","packageName":"club","packageEcosystem":"npm"}]"#).unwrap();
         model.list_files([]);
-        let facts = RunFacts { model: &model, files: &[], sub_projects: sub_projects.of(&model), table: &table };
+        let facts = RunFacts { sub_projects: sub_projects.of(&model), ..RunFacts::over(&model, &[], &table) };
         of(&Run::new(facts, &[Plugin { language: Language::Go, hooks: &HOOKS }]))
     }
 
@@ -319,6 +365,38 @@ mod tests {
     #[should_panic(expected = "no file is in Rust")]
     fn a_plugin_that_is_not_loaded_is_not_asked_what_only_loading_tells() {
         with_table(r#"{"rust":{"has":{}}}"#, "{}", |run| run.loaded_facts_for(Language::Rust).is_some());
+    }
+
+    #[test]
+    fn a_registry_answers_how_an_import_names_its_packages() {
+        static KEYS: Hooks = Hooks {
+            packages: &[PackageRules { ecosystem: PackageEcosystem::Npm, import_key: |source| source.split('/').next().map(Into::into) }],
+            ..Hooks::NONE
+        };
+        let mut model = Model::default();
+        let shared = NO_SHARED_FACTS.replace(r#""packageSeparators":{}"#, r#""packageSeparators":{},"ecosystemsWithImportKey":["npm","pypi"]"#);
+        let table = model::read(&mut model, &format!(r#"{{"shared":{shared},"manifests":{{}},"loaded":{{}}}}"#)).unwrap();
+        let run = Run::new(RunFacts::over(&model, &[], &table), &[Plugin { language: Language::Dart, hooks: &KEYS }]);
+        let key = |ecosystem| run.import_key(Language::Go, ecosystem);
+        assert_eq!(key(PackageEcosystem::Npm).unwrap().unwrap()("club/kit").as_deref(), Some("club"));
+        assert_eq!(key(PackageEcosystem::Pypi).unwrap_err(), NotAnswered { hook: "packages.import_key", language: Language::Go });
+        assert!(key(PackageEcosystem::Maven).unwrap().is_none(), "no import names a package of the registry");
+    }
+
+    #[test]
+    fn the_input_of_the_linker_is_read_whole() {
+        let mut model = Model::default();
+        let table = no_plugin_facts(&mut model);
+        let input: LinkerInput = model::read(
+            &mut model,
+            r#"{"analyses":[],"testDirectories":["cup/checks"],"packageKeys":[{"ecosystem":"npm","name":"Club","key":"club"}],
+                "subProjects":[{"root":"web"}],"wants":{"libraryTypes":true},"packages":{"declared":[{"name":"Club","ecosystem":"npm"}],"workspaceNames":["kit"]}}"#,
+        )
+        .unwrap();
+        let facts = RunFacts::of(&model, &input, &table);
+        assert_eq!([facts.sub_projects.len(), facts.package_keys.len(), facts.test_directories.len()], [1, 1, 1]);
+        assert_eq!(facts.package_names.map(|names| names.declared.len()), Some(1));
+        assert_eq!(facts.wants.and_then(|wants| wants.library_types), Some(true));
     }
 
     #[test]
