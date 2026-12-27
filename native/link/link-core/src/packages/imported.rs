@@ -3,10 +3,13 @@
 use super::named::enclosing_prefixes;
 use super::scope::own_packages;
 use crate::context::{ClassIndex, ProjectWide};
-use crate::languages::{nested_needs_owner, same_type_space};
+use crate::languages::{imports_bind_names, nested_needs_owner, of_type_space};
 use crate::lookup::evidence::package_at;
+use crate::shape::{before, begins_at, behind, ends_at};
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::is_below;
+use link_shared::written::{first_part, is_capitalized, is_one_word};
 use model::{ClassInfo, FileId, ImportInfo};
 
 /// From how many files on the list of the files that declare a name may lack the one that is meant.
@@ -27,16 +30,14 @@ fn leads_into_file(path: &[&str], file: &str, project_root: &str) -> bool {
         return false;
     }
     let spelled = path.join("/");
-    let stem =
-        file.rsplit_once('.').filter(|(_, ending)| !ending.is_empty() && ending.chars().all(link_shared::written::is_word)).map_or(file, |(stem, _)| stem);
-    let ends = |whole: &str| whole.strip_suffix(spelled.as_str()).is_some_and(|before| before.is_empty() || before.ends_with('/'));
-    let below = |dir: &str, path: &str| path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'));
+    let stem = file.rsplit_once('.').filter(|(_, ending)| is_one_word(ending)).map_or(file, |(stem, _)| stem);
     let in_project = if project_root.is_empty() { Some(file) } else { file.strip_prefix(project_root).and_then(|rest| rest.strip_prefix('/')) };
-    path.len() > 1 && ends(stem) || in_project.is_some_and(|file| below(&spelled, file))
+    path.len() > 1 && ends_at(stem, &spelled, "/") || in_project.is_some_and(|file| is_below(file, &spelled))
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
-    fn classes_named(self, file: FileId, name: Text) -> impl Iterator<Item = &'m ClassInfo> + use<'r, 'm> {
+    /// The classes of the name that the file declares.
+    pub(crate) fn classes_named(self, file: FileId, name: Text) -> impl Iterator<Item = &'m ClassInfo> + use<'r, 'm> {
         self.run.analysis(file).classes.of(self.run.model()).iter().filter(move |class| self.run.class_name(class) == name)
     }
 
@@ -133,7 +134,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let seen = self.tables.name_scope.reach.of(self, file)?;
             return Ok(seen.is_some_and(|seen| !declaring.iter().any(|file| seen.binary_search_by_key(&file.index(), |seen| seen.index()).is_ok())));
         }
-        if (facts.imports_bind_names.is_some() || run.states(language, |facts| facts.imported_types_shadow))
+        if (imports_bind_names(run, language) || run.states(language, |facts| facts.imported_types_shadow))
             && self.bound_by_library_import(file, name, written, declaring)?
         {
             return Ok(true);
@@ -165,7 +166,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// members of the type.
     fn takes_from_library(self, file: FileId, import: &ImportInfo, local: Text, classes: ClassIndex) -> Res<bool> {
         let (run, model, source) = (self.run, self.run.model(), self.run.text(import.source));
-        let ends_in = |name: Text| source.strip_suffix(run.texts.get(name)).is_some_and(|before| before.ends_with('.'));
+        let ends_in = |name: Text| before(source, ".", run.texts.get(name)).is_some();
         let glob = import.glob(model).is_some();
         let of_members = glob && ends_in(local) && !self.star_yields(file, import, local, classes, ProjectWide::Ignored)?;
         if !of_members && (glob || import.is_namespace || import.in_scope.is_some()) {
@@ -182,17 +183,16 @@ impl<'r, 'm> Cx<'r, 'm> {
         let roots = Vec::from_iter(enclosing_prefixes(if relative { self.package_of(file) } else { "" }));
         let own_in = |package: &str| classes.files.of(exported).iter().any(|file| self.is_in_package(*file, package));
         for path in self.paths_through(file, import, &path, run.imports_of(file)) {
-            let dots = || path.match_indices('.').map(|(at, _)| at);
             for root in &roots {
                 // `import Outer.Club` in `package league.home`: an object of that package.
-                if !root.is_empty() && self.is_declared_in(&root[..root.len() - 1], first_part(&path), classes)? {
+                if !root.is_empty() && self.is_declared_in(&root[..root.len() - 1], first_part(&path, '.'), classes)? {
                     return Ok(false);
                 }
-                for dot in dots() {
+                for (dot, _) in path.match_indices('.') {
                     let package = [root, &path[..dot]].concat();
                     // `import league.home.Outer.Club`: a package of the project on the path declares `Outer`. An object that no
                     // class stands for leaves its package only, and a relative path its own part of one.
-                    if self.is_declared_in(&package, first_part(&path[dot + 1..]), classes)? || relative && own_in(&package) {
+                    if self.is_declared_in(&package, first_part(&path[dot + 1..], '.'), classes)? || relative && own_in(&package) {
                         return Ok(false);
                     }
                 }
@@ -231,8 +231,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let reaches = |import: &ImportInfo| {
             let source = run.text(import.source);
-            let ends = || source.strip_suffix(run.texts.get(name)).is_some_and(|before| before.ends_with('.'));
-            let of_class = || source.rsplit('.').next().is_some_and(|last| last.starts_with(|first: char| first.is_ascii_uppercase()));
+            let ends = || before(source, ".", run.texts.get(name)).is_some();
+            let of_class = || source.rsplit('.').next().is_some_and(is_capitalized);
             let opens = import.glob(model).is_some() || import.is_namespace || run.specifiers(import).is_empty();
             self.binds(import, name) || ends() || opens && of_class()
         };
@@ -270,11 +270,6 @@ impl<'r, 'm> Cx<'r, 'm> {
         }))
     }
 
-    /// The files whose classes the file may mean by a name.
-    fn of_type_space(self, file: FileId, files: &[FileId]) -> Vec<FileId> {
-        files.iter().copied().filter(|holder| same_type_space(self.run, file, *holder)).collect()
-    }
-
     /// Whether every declaration of the name is a class at the top of its file, which `hidden` says the file cannot see. A
     /// nested class, which goes by its owner, an import that binds the name, and a name that the file writes behind a qualifier
     /// too leave it open.
@@ -283,7 +278,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if files.len() >= MANY_FILES || self.import_binds_type(file, name)? {
             return Ok(false);
         }
-        let declaring = self.of_type_space(file, files);
+        let declaring = of_type_space(self.run, file, files);
         for holder in &declaring {
             if !self.top_level_class(*holder, name)? || !hidden(*holder)? {
                 return Ok(false);
@@ -301,18 +296,17 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, simple) = (self.run, self.run.texts.get(name));
         let aliases = |import: &&ImportInfo| !import.is_namespace && import.in_scope.is_none() && run.specifiers(import).has(name);
         let paths: Vec<&str> = run.imports_of(file).iter().filter(aliases).map(|import| run.text(import.source)).collect();
-        let whole = |path: &&str| path.strip_suffix(simple).is_some_and(|before| before.ends_with('.'));
+        let whole = |path: &&str| before(path, ".", simple).is_some();
         if paths.is_empty() || !paths.iter().all(whole) || files.len() >= MANY_FILES {
             return false;
         }
-        let is_at_or_below = |path: &str, package: &str| path.strip_prefix(package).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
         let may_be_meant = |namespace: &str| {
             let declared = [".", namespace, ".", simple].concat();
             // The path may be written from a namespace around the file, and may go through an outer class.
-            let on_path = |path: &&str| path.strip_prefix(namespace).is_some_and(|rest| rest.starts_with('.')) || declared.ends_with(&[".", path].concat());
-            namespace.is_empty() || own_packages(self, file).any(|own| is_at_or_below(own, namespace)) || paths.iter().any(on_path)
+            let on_path = |path: &&str| behind(path, namespace).is_some() || declared.ends_with(&[".", path].concat());
+            namespace.is_empty() || own_packages(self, file).any(|own| begins_at(own, namespace, ".")) || paths.iter().any(on_path)
         };
-        let declaring = self.of_type_space(file, files);
+        let declaring = of_type_space(run, file, files);
         let outside = |holder: &FileId| self.classes_named(*holder, name).all(|class| !may_be_meant(package_at(run, run.analysis(*holder), Some(class.line))));
         !declaring.is_empty() && declaring.iter().all(outside)
     }
@@ -343,10 +337,6 @@ impl<'r, 'm> Cx<'r, 'm> {
         let judged = !self.package_of(file).is_empty() && nested_needs_owner(self.run, self.run.language_of(file));
         Ok(judged && self.is_out_of_sight(file, name, files, |holder| Ok(!self.package_visible(file, holder, name, None)?))?)
     }
-}
-
-fn first_part(path: &str) -> &str {
-    path.split('.').next().unwrap_or(path)
 }
 
 #[cfg(test)]

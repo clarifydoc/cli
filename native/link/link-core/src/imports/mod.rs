@@ -3,8 +3,12 @@
 pub(crate) mod bindings;
 
 use crate::groups::Groups;
+use crate::packages::packages_around;
+use crate::shape::{begins_at, behind};
 use crate::{Cx, Res, Site, SymbolDef};
 use link_api::{Cached, ImportedFile, NumberMap, PerFile, Run, Text};
+use link_shared::is_below;
+use link_shared::written::first_part;
 use model::{said, says, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str};
 use std::cell::OnceCell;
 
@@ -138,15 +142,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn imports_other_package(self, source: &str, target: FileId, relative_to: &str) -> bool {
         let analysis = self.run.analysis(target);
         let declared = self.run.text(analysis.package_name(self.run.model()).unwrap_or(Str::EMPTY));
-        let below = |path: &str| path.strip_prefix(declared).is_some_and(|rest| rest.starts_with('.'));
-        if declared.is_empty() || source == declared || below(source) {
+        if declared.is_empty() || begins_at(source, declared, ".") {
             return false;
         }
-        let around = relative_to.match_indices('.').map(|(at, _)| at).chain((!relative_to.is_empty()).then_some(relative_to.len()));
-        !around.into_iter().any(|end| {
-            let path = format!("{}.{source}", &relative_to[..end]);
-            let member = |name: &str| analysis.classes.of(self.run.model()).iter().any(|class| self.run.text(class.name) == name);
-            path == declared || below(&path) && member(path[declared.len() + 1..].split('.').next().unwrap_or(""))
+        let member = |name: &str| analysis.classes.of(self.run.model()).iter().any(|class| self.run.text(class.name) == name);
+        !packages_around(relative_to).any(|package| {
+            let path = format!("{package}.{source}");
+            path == declared || behind(&path, declared).is_some_and(|rest| member(first_part(rest, '.')))
         })
     }
 
@@ -158,11 +160,10 @@ impl<'r, 'm> Cx<'r, 'm> {
         let hooks = self.run.ask(self.run.language_of(importing));
         let Some(rule) = hooks.import_confinement()? else { return Ok(true) };
         let directory = rule(importing, self.run.texts.get(source), self.run.imports()).unwrap_or_default();
-        let inside = || self.run.path(file).strip_prefix(directory.as_str()).is_some_and(|rest| rest.starts_with('/'));
-        if directory.is_empty() || inside() {
+        if directory.is_empty() || is_below(self.run.path(file), &directory) {
             return Ok(true);
         }
-        let Some(name) = name.filter(|name| *name != Text::EMPTY) else { return Ok(false) };
+        let Some(name) = name.and_then(Text::said) else { return Ok(false) };
         Ok(hooks.resolve_import()?.is_some() && self.resolve_import(importing, source, Some(name))? == Some(file))
     }
 
@@ -364,26 +365,22 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The files that take the file in as a part of their own scope (a library and its `part`s), in the order of the files.
     // port: src/core/symbol-linker.ts#scopeLibraries@bdaa0893f7cd
     fn scope_libraries(self, file: FileId) -> Res<&'r [FileId]> {
-        let kept = &self.caches.imports.scope_libraries;
-        let libraries = match kept.get() {
-            Some(libraries) => libraries,
-            None => {
-                let mut libraries: NumberMap<FileId, Vec<FileId>> = NumberMap::default();
-                for library in self.run.files() {
-                    let from = library.file_path;
-                    for in_scope in self.run.imports_of(from).iter().filter_map(|import| import.in_scope) {
-                        let in_scope = in_scope.of(self.run.model());
-                        if in_scope.shared.is_none() {
-                            continue;
-                        }
-                        if let Some(part) = self.import_path(in_scope.module.into(), from)?.filter(|part| *part != from) {
-                            libraries.entry(part).or_default().push(from);
-                        }
+        let libraries = link_api::once_or_try(&self.caches.imports.scope_libraries, || {
+            let mut libraries: NumberMap<FileId, Vec<FileId>> = NumberMap::default();
+            for library in self.run.files() {
+                let from = library.file_path;
+                for in_scope in self.run.imports_of(from).iter().filter_map(|import| import.in_scope) {
+                    let in_scope = in_scope.of(self.run.model());
+                    if in_scope.shared.is_none() {
+                        continue;
+                    }
+                    if let Some(part) = self.import_path(in_scope.module.into(), from)?.filter(|part| *part != from) {
+                        libraries.entry(part).or_default().push(from);
                     }
                 }
-                kept.get_or_init(|| libraries)
             }
-        };
+            Res::Ok(libraries)
+        })?;
         Ok(libraries.get(&file).map_or(&[], Vec::as_slice))
     }
 

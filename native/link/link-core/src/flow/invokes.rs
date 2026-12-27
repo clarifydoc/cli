@@ -1,14 +1,12 @@
 //! The calls that invoke a value, and how far a name may say where they go.
 
 use super::callable::FieldCall;
-use super::is_word;
+use crate::shape::SETUP;
 use crate::tables::{CallSite, InvokeSites, InvokeVerdict, TypeRef};
 use crate::{Cx, Res};
 use link_api::{NumberMap, NumberTable, Text};
+use link_shared::written::is_one_word;
 use model::{ClassInfo, DeclarationSpan, FileAnalysis, FileId, FunctionInfo, Id, List, ValueCell, ValueFlowFact};
-
-/// The code outside functions, as the facts call it.
-const SETUP: &str = "<setup>";
 
 /// A function, a method or the code outside functions, with those of its facts that count here: what it writes into a cell,
 /// and what it invokes.
@@ -129,7 +127,7 @@ impl<'m> Cx<'_, 'm> {
             let Some((receiver, member)) = run.text(call.name).split_once('.') else { continue };
             // `x.kick.call()` runs it too.
             let member = member.strip_suffix(".call").unwrap_or(member);
-            if receiver.is_empty() || !receiver.chars().all(is_word) {
+            if !is_one_word(receiver) {
                 continue;
             }
             let Some(member) = run.texts.find(member).filter(|member| fields.contains(*member) && !run.texts.get(*member).contains('.')) else { continue };
@@ -332,12 +330,12 @@ fn verdict(
             return Ok(declared());
         }
         let is_param = || scope.function.is_some_and(|function| function.of(run.model()).params.of(run.model()).iter().any(|param| param.name == name));
-        let is_written = || scope.writes.iter().any(|cell| cell.member.is_none() && cell.name == name) || module_writes.get(name).is_some();
+        let is_written = || scope.writes.iter().any(|cell| cell.member.is_none() && cell.name == name) || module_writes.contains(name);
         return Ok(Some(if is_param() || is_written() { InvokeVerdict::Suppress } else { declared().unwrap_or(InvokeVerdict::SameFile) }));
     };
     // `kit.Bench.label()` through an imported name is a path that the name tiers resolve.
     let head = run.texts.get(name).split_once('.').map_or("", |(head, _)| head);
-    if !head.is_empty() && run.texts.find(head).is_some_and(|head| imported.get(head).is_some()) {
+    if !head.is_empty() && run.texts.find(head).is_some_and(|head| imported.contains(head)) {
         return Ok(None);
     }
     if invoke.rule == Rule::OfModule {

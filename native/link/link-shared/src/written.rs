@@ -14,6 +14,26 @@ pub fn is_name(text: &str) -> bool {
     text.starts_with(|first: char| !first.is_ascii_digit()) && text.chars().all(is_word)
 }
 
+/// `/^\w+$/`.
+pub fn is_one_word(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(is_word)
+}
+
+/// `/^[A-Z]/`.
+pub fn is_capitalized(text: &str) -> bool {
+    text.starts_with(|first: char| first.is_ascii_uppercase())
+}
+
+/// `/^[A-Z]\w*$/`.
+pub fn is_class_like(text: &str) -> bool {
+    is_capitalized(text) && text.chars().all(is_word)
+}
+
+/// What stands before the first separator, or all of it.
+pub fn first_part(text: &str, separator: char) -> &str {
+    text.split(separator).next().unwrap_or(text)
+}
+
 /// `/^[A-Za-z_][\w.]*$/`: names with dots anywhere behind the first letter.
 pub fn is_dotted_name(text: &str) -> bool {
     text.starts_with(|first: char| first != '.' && !first.is_ascii_digit()) && text.chars().all(|c| is_word(c) || c == '.')
@@ -61,6 +81,13 @@ mod tests {
         assert!(!is_name("") && !is_name("2Club") && !is_name("cup.Club") && !is_name("Clüb"));
         assert!(is_dotted_name("cup.Club") && is_dotted_name("cup..") && is_dotted_name("Club"));
         assert!(!is_dotted_name("") && !is_dotted_name(".Club") && !is_dotted_name("2.Club") && !is_dotted_name("cup/Club"));
+        assert!(is_one_word("2Club") && !is_one_word("") && !is_one_word("cup.Club") && !is_one_word("Clüb"));
+        assert!(is_class_like("MatchReport_2") && !is_class_like("") && !is_class_like("club") && !is_class_like("Clüb") && !is_class_like("Élan"));
+    }
+
+    #[test]
+    fn a_path_begins_with_its_first_part() {
+        assert_eq!([first_part("league.Club", '.'), first_part("league", '.'), first_part(".Club", '.')], ["league", "league", ""]);
     }
 
     #[test]

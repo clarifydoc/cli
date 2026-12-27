@@ -1,9 +1,10 @@
 //! What a bare name and a base mean where constants are looked up lexically.
 
 use crate::context::Told;
-use crate::groups::Groups;
+use crate::groups::{add_once, Groups};
 use crate::lookup::constants::declaring_parts;
 use crate::name_set::NameSet;
+use crate::shape::before;
 use crate::tables::TypeRef;
 use crate::visible::project_of;
 use crate::{Cx, Res};
@@ -19,12 +20,12 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#lexicalNameFiles@0a26c992b2eb
     pub(super) fn lexical_name_files(self, name: Text, file: FileId) -> Res<Option<Vec<FileId>>> {
         let (run, texts) = (self.run, &self.run.texts);
-        let looks_up = run.facts_for(run.language_of(file)).is_some_and(|facts| facts.has.get(run.model(), ManifestFactsHas::LexicalConstants).is_some());
+        let looks_up = run.gives(run.language_of(file), ManifestFactsHas::LexicalConstants);
         if !looks_up || texts.get(name).contains("::") || self.tables.class_files.of(name).len() < 2 {
             return Ok(None);
         }
         let paths = self.type_paths()?;
-        let scope_of = |path: Text| texts.get(path).strip_suffix(texts.get(name))?.strip_suffix("::").filter(|scope| !scope.is_empty());
+        let scope_of = |path: Text| before(texts.get(path), "::", texts.get(name)).filter(|scope| !scope.is_empty());
         let nesting: Vec<&str> = self.paths_ending_in(name)?.filter_map(scope_of).collect();
         let opened = self.opened_paths(file)?;
         let is_opened = |scope: &&str| opened.iter().any(|path| texts.get(*path) == *scope);
@@ -43,9 +44,7 @@ impl<'r> Cx<'r, '_> {
         for path in meant {
             let declared: Vec<_> = paths.get(path).into_iter().flatten().filter(|one| one.name == name).copied().collect();
             for one in declaring_parts(self, &declared)? {
-                if !files.contains(&one.file) {
-                    files.push(one.file);
-                }
+                add_once(&mut files, one.file);
             }
         }
         Ok(Some(files).filter(|files| !files.is_empty()))
@@ -96,7 +95,7 @@ impl<'r> Cx<'r, '_> {
         let (Some(nesting), Some(path_of)) = (lexical.nesting()?, lexical.path_of()?) else { return Ok(None) };
         let (class, classes) = (class.of(run.model()), run.analysis(file).classes.of(run.model()));
         let path = self.superclass_path(language, written, &nesting(classes, class.line, run), &path_of(class, classes, run))?;
-        Ok(path.filter(|path| *path != Text::EMPTY))
+        Ok(path.and_then(Text::said))
     }
 
     /// The class at the path, in the file that declares the most of it, where several open it and none is nearer. The first of

@@ -1,11 +1,11 @@
 //! Whether a name that a file writes as a type stands for a function.
 
-use super::is_word;
-use crate::languages::{declared_in_headers, family_of};
+use crate::languages::{declared_in_headers, family_of, imports_name_packages};
 use crate::tables::FileSet;
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::{NumberMap, Text};
+use link_shared::written::is_word;
 use model::{FileAnalysis, FileId, ImportInfo, Language, LanguagePluginManifestPlatformFunctionTypes as Platform};
 
 /// The files that declare a name as another name of a function type, and those that declare a class of it.
@@ -51,7 +51,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let [alias, class] = [&declared.aliases, &declared.classes].map(|files| files.iter().any(|file| in_scope(*file)));
             (alias || class).then_some(alias && !class)
         };
-        let among = |files: &FileSet| answer(&|file| files.get(file).is_some());
+        let among = |files: &FileSet| answer(&|file| files.contains(file));
         if let Some(own) = answer(&|other| other == file) {
             return Ok(own);
         }
@@ -62,11 +62,11 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(imported) = among(self.imported_files_of(file)?) {
             return Ok(imported);
         }
-        if run.states(language, |stated| stated.imports_name_packages) && run.states(language, |stated| stated.directory_scope) {
+        if imports_name_packages(run, language) && run.states(language, |stated| stated.directory_scope) {
             // Its own package is the affair of the sub-project.
             let seen = self.package_scope_of(file)?;
             let package = |file: FileId| run.analysis(file).package_name(run.model());
-            if let Some(packaged) = answer(&|other| seen.get(other).is_some() && package(other) != package(file)) {
+            if let Some(packaged) = answer(&|other| seen.contains(other) && package(other) != package(file)) {
                 return Ok(packaged);
             }
         }
@@ -80,7 +80,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         // What the build of the sub-project references is in scope without an import.
         let references = self.tables.declared_references.get(project);
-        Ok(references.and_then(|references| answer(&|other| references.get(project_of(run, other)).is_some())).unwrap_or(false))
+        Ok(references.and_then(|references| answer(&|other| references.contains(project_of(run, other)))).unwrap_or(false))
     }
 
     // port: src/core/symbol-linker.ts#fnTypeKey@eb4ebe517955
@@ -129,8 +129,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         let names_it = |import: &&ImportInfo| {
             !import.is_namespace
                 && import.executes(model).is_none()
-                && run.specifiers(import).iter().any(|listed| listed == name)
-                && self.own_value(import.aliases(model), name).is_none_or(|alias| alias == Text::EMPTY)
+                && run.specifiers(import).has(name)
+                && self.own_value(import.aliases(model), name).and_then(Text::said).is_none()
                 && run.text(import.source).ends_with(&dotted)
         };
         if let Some(import) = imports.iter().find(names_it) {

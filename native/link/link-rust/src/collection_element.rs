@@ -1,5 +1,5 @@
 use link_api::ElementUse;
-use link_shared::written::{after_word, is_name, is_word, split_type_args, trim_start, type_arguments};
+use link_shared::written::{after_word, is_capitalized, is_name, is_word, split_type_args, trim_start, type_arguments};
 use model::trim;
 use std::borrow::Cow;
 
@@ -19,7 +19,7 @@ fn dereferenced(written: &str) -> &str {
 // port: src/extractors/plugins/rust/collection-element.ts#classOf@912678c263ba
 fn class_of(written: &str) -> Option<&str> {
     let t = dereferenced(written);
-    (t.split("::").all(is_name) && t.rsplit("::").next()?.starts_with(|first: char| first.is_ascii_uppercase())).then_some(t)
+    (t.split("::").all(is_name) && is_capitalized(t.rsplit("::").next()?)).then_some(t)
 }
 
 fn element_of(written: &str, dereferences: bool) -> Option<&str> {

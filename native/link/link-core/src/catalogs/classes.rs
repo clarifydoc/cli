@@ -1,7 +1,8 @@
 //! The class or the definition that a name means in a whole sub-project or in the whole project.
 
+use crate::groups::add_once;
 use crate::languages::{family_of, types_span_files};
-use crate::tables::{bare_class_name, is_shared, type_decls, ByFamily, LeafEntry, ProjectClass, CLASS_LEVEL};
+use crate::tables::{bare_class_name, is_shared, type_decls, ByFamily, LeafEntry, ProjectClass, TypeRef, CLASS_LEVEL};
 use crate::{Cx, Res};
 use link_api::{NumberMap, NumberTable, Text};
 use link_shared::dir_of;
@@ -125,10 +126,7 @@ impl<'r, 'm> Methods<'r, 'm> {
         let of_name = &self.rows[self.rows.partition_point(|(method, _)| method.index() < name.index())..];
         let mut roots: Vec<&str> = Vec::new();
         for (_, class) in of_name.iter().take_while(|(method, _)| *method == name) {
-            let root = self.root_of(class, written);
-            if !roots.contains(&root) {
-                roots.push(root);
-            }
+            add_once(&mut roots, self.root_of(class, written));
         }
         let of_root = || roots.first().and_then(|root| self.member(root, written));
         let name_of = |def: u32| tables.symbols.made[def as usize].0.name;
@@ -148,7 +146,7 @@ impl<'r, 'm> Methods<'r, 'm> {
     }
 
     fn class(&self, name: Text) -> Option<&ClassInfo> {
-        self.cx.tables.class_at.get(self.file, name).map(|class| class.of(self.cx.run.model()))
+        self.cx.class_info(TypeRef { name, file: self.file })
     }
 
     /// The topmost class up the bases, as far as the file has them, that declares the method: there an overridden one is

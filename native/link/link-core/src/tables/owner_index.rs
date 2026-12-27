@@ -7,6 +7,7 @@ use crate::name_set::NameSet;
 use crate::shape::behind;
 use link_api::{NumberMap, Run, Text};
 use link_shared::is_handed_on_name;
+use link_shared::written::is_word;
 use model::{said, says, ClassInfo, FileAnalysis, FunctionInfo, InlineModuleSpan, Model, ParamInfo};
 use std::cmp::Reverse;
 
@@ -497,11 +498,6 @@ fn classes_in_several_scopes(run: &Run, nodes: &[Node], around: &[Option<u32>], 
         }
     }
     several
-}
-
-/// What `\w` takes.
-fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// A parameter list as the id writes it: each type as the source writes it, whitespace dropped, no names, an untyped

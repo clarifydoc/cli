@@ -36,6 +36,21 @@ pub(crate) fn behind<'t>(name: &'t str, owner: &str) -> Option<&'t str> {
     name.strip_prefix(owner)?.strip_prefix('.')
 }
 
+/// Whether the path is `tail` or ends in it behind a separator.
+pub(crate) fn ends_at(path: &str, tail: &str, separator: &str) -> bool {
+    path.strip_suffix(tail).is_some_and(|before| before.is_empty() || before.ends_with(separator))
+}
+
+/// Whether the path is `head` or goes on from it with a separator.
+pub(crate) fn begins_at(path: &str, head: &str, separator: &str) -> bool {
+    path.strip_prefix(head).is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
+}
+
+/// What stands before the last name of a path that has a separator there.
+pub(crate) fn before<'p>(path: &'p str, separator: &str, leaf: &str) -> Option<&'p str> {
+    path.strip_suffix(leaf)?.strip_suffix(separator)
+}
+
 /// `name.includes("@L")`. Asked of every name that is found, so the usual answer looks for one character.
 pub(crate) fn names_twin(name: &str) -> bool {
     name.contains('@') && name.contains("@L")
@@ -79,11 +94,6 @@ pub(super) fn call_forms(text: &str) -> u16 {
 /// `/^new\s/i`.
 pub(super) fn spells_new(text: &str) -> bool {
     text.get(..3).is_some_and(|word| word.eq_ignore_ascii_case("new")) && text[3..].starts_with(model::is_space)
-}
-
-/// `/^[A-Z]\w*$/`.
-pub(super) fn is_class_like(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_uppercase()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// The name after the last dot. Its `null` for a name without one is an answer; the brackets of a chain and a last name
@@ -165,13 +175,12 @@ mod tests {
     }
 
     #[test]
-    fn the_walks_over_a_head_find_what_the_patterns_find() {
-        let (new, class) = (js_regex!(r"^new\s", "i"), js_regex!(r"^[A-Z]\w*$"));
-        for text in texts(&["new", "NeW", "N", "e", "w", " ", "\u{feff}", "\u{85}", "\u{a0}", "_7", "é", "::"], 4) {
+    fn the_word_new_is_what_the_pattern_finds() {
+        let new = js_regex!(r"^new\s", "i");
+        for text in texts(&["new", "NeW", "N", "e", "w", " ", "\u{feff}", "\u{85}", "\u{a0}", "é"], 4) {
             assert_eq!(spells_new(&text), new.test(&*text), "{text:?}");
-            assert_eq!(is_class_like(&text), class.test(&*text), "{text:?}");
         }
-        assert!(spells_new("New Car") && !spells_new("newCar") && is_class_like("Car_7") && !is_class_like("car"));
+        assert!(spells_new("New Car") && !spells_new("newCar"));
     }
 
     #[test]

@@ -2,11 +2,15 @@
 
 use model::{ClassInfo, FileAnalysis, FunctionInfo, Model};
 
-/// Whether `outer` is declared around `inner`: another class, whose lines hold those of `inner` and are not the same.
+/// Whether the lines of `outer` hold those of `inner` and are not the same.
+pub(crate) fn stands_around(outer: &ClassInfo, inner: &ClassInfo) -> bool {
+    outer.line <= inner.line && inner.end_line <= outer.end_line && (outer.line < inner.line || inner.end_line < outer.end_line)
+}
+
+/// Whether `outer` is declared around `inner`.
 // port: src/core/class-nesting.ts#classEncloses@ada77bef829b
 pub(crate) fn class_encloses(classes: &[ClassInfo], outer: u32, inner: u32) -> bool {
-    let (o, i) = (&classes[outer as usize], &classes[inner as usize]);
-    outer != inner && o.line <= i.line && i.end_line <= o.end_line && (o.line < i.line || i.end_line < o.end_line)
+    stands_around(&classes[outer as usize], &classes[inner as usize])
 }
 
 /// The written classes from the outside in: by line, a longer one first where two start on it.

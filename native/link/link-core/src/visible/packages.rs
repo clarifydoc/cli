@@ -1,12 +1,12 @@
 //! What a file sees by the name of a package: the files that declare it, and the sub-project that is it.
 
 use crate::context::Told;
-use crate::languages::package_scoped;
+use crate::languages::{imports_name_packages, package_scoped};
 use crate::tables::FileSet;
 use crate::{Cx, Res};
 use link_api::{NumberMap, Run, Text};
 use link_shared::{dir_of, extension_family};
-use model::{FileId, ImportInfo, Language};
+use model::{said, FileId, Language};
 use std::borrow::Cow;
 use std::iter::once;
 use std::rc::Rc;
@@ -18,11 +18,6 @@ pub(super) type PackageFiles = NumberMap<(Option<Text>, Text), Vec<FileId>>;
 /// The sub-project of the file.
 pub(crate) fn project_of(run: &Run, file: FileId) -> Text {
     run.analysis(file).project_id.into()
-}
-
-/// Whether the imports of the language name packages, and a file says which one it is in.
-fn imports_name_packages(run: &Run, language: Language) -> bool {
-    run.states(language, |stated| stated.imports_name_packages)
 }
 
 impl<'r> Cx<'r, '_> {
@@ -49,7 +44,7 @@ impl<'r> Cx<'r, '_> {
         let by_package = self.caches.visible.package_files.get_or_init(|| {
             let mut found = PackageFiles::default();
             for file in self.run.files().iter().filter(|file| imports_name_packages(self.run, file.language)) {
-                if let Some(package) = file.package_name(self.run.model()).filter(|name| !self.run.text(*name).is_empty()) {
+                if let Some(package) = said(file.package_name(self.run.model())) {
                     found.entry((self.family_name(file.file_path), package.into())).or_default().push(file.file_path);
                 }
             }
@@ -131,10 +126,9 @@ impl<'r> Cx<'r, '_> {
     /// Whether the name is that of a package which the file imports and which the repository does not hold. Only the rule of the
     /// language for its packages says so: that the last names of a path find no directory proves nothing.
     // port: src/core/symbol-linker.ts#headNamesForeignPackage@bdfb1d775680
-    pub(crate) fn head_names_foreign_package(self, file: FileId, head: &str) -> Res<bool> {
+    pub(crate) fn head_names_foreign_package(self, file: FileId, head: Text) -> Res<bool> {
         let run = self.run;
-        let binds = |import: &&ImportInfo| run.specifiers(import).iter().any(|name| run.texts.get(name) == head);
-        let Some(import) = run.imports_of(file).iter().find(binds) else { return Ok(false) };
+        let Some(import) = run.imports_of(file).iter().find(|import| run.specifiers(import).has(head)) else { return Ok(false) };
         Ok(self.tables.import_directory.exact(self, run.text(import.source), file)? == Told::Nothing)
     }
 
@@ -185,8 +179,8 @@ impl<'r> Cx<'r, '_> {
             return Ok(true);
         }
         let package = |file| self.run.analysis(file).package_name(model);
-        let holder = package(part).filter(|package| !self.run.text(*package).is_empty());
-        Ok(holder.is_none() || holder == package(file) || self.package_scope_of(file)?.get(part).is_some())
+        let holder = said(package(part));
+        Ok(holder.is_none() || holder == package(file) || self.package_scope_of(file)?.contains(part))
     }
 
     /// The other sub-projects that a file imports by the name of their package. An import that leads to a file is none of

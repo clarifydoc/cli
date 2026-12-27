@@ -1,9 +1,9 @@
 //! What a file can name (`NameScope`).
 
-use super::directory::has;
 use super::outside::{ecosystems_of, imported_key, is_below_one_of};
 use crate::imports::MAX_REEXPORT_DEPTH;
 use crate::name_set::NameSet;
+use crate::packages::packages_around;
 use crate::{Cx, Res};
 use link_api::{once_or_try, Cached, ImportedFile, NumberMap, PerFile, Text};
 use link_shared::is_external_import_source;
@@ -167,7 +167,7 @@ fn from_library(cx: Cx, file: FileId, source: Text, name: Text, depth: u32) -> R
 /// declares it.
 fn hands_on(cx: Cx, file: FileId, source: Text, name: Text, depth: u32) -> Res<bool> {
     let (run, model) = (cx.run, cx.run.model());
-    if has(run, run.language_of(file), ManifestFactsHas::ResolveImport) {
+    if run.gives(run.language_of(file), ManifestFactsHas::ResolveImport) {
         return Ok(false);
     }
     let Some(target) = cx.paths.resolve_target(run.texts.get(source), file)?.filter(|target| *target != file) else { return Ok(false) };
@@ -225,8 +225,7 @@ impl NameScope {
             let (run, analysis) = (cx.run, cx.run.analysis(file));
             let mut visible: Vec<Text> = Vec::new();
             for own in own_packages(cx, file) {
-                let ends = own.match_indices('.').map(|(at, _)| at).chain([own.len()]);
-                visible.extend(ends.filter(|end| *end > 0).map(|end| run.texts.keep(&own[..end])));
+                visible.extend(packages_around(own).filter(|package| !package.is_empty()).map(|package| run.texts.keep(package)));
             }
             let enclosing = visible.clone();
             for import in run.imports_of(file) {

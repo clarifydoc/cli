@@ -2,6 +2,7 @@
 
 use crate::js;
 use lookup::LookupMap;
+use std::collections::hash_map::Entry;
 use std::hash::{BuildHasher, Hash, RandomState};
 
 /// Rows in the order their keys were first set, and where each key is.
@@ -16,6 +17,16 @@ impl<K, V, S: Default> Default for Ordered<K, V, S> {
     }
 }
 
+impl<K: Copy + Eq + Hash, V: Clone, S: BuildHasher + Default> Clone for Ordered<K, V, S> {
+    fn clone(&self) -> Self {
+        let mut at = LookupMap::default();
+        for (place, (key, _)) in self.rows.iter().enumerate() {
+            at.insert(*key, place as u32);
+        }
+        Ordered { rows: self.rows.clone(), at }
+    }
+}
+
 impl<K: Copy + Eq + Hash, V, S: BuildHasher> Ordered<K, V, S> {
     pub fn len(&self) -> usize {
         self.rows.len()
@@ -23,6 +34,10 @@ impl<K: Copy + Eq + Hash, V, S: BuildHasher> Ordered<K, V, S> {
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    pub fn contains(&self, key: K) -> bool {
+        self.at.contains_key(&key)
     }
 
     pub fn get(&self, key: K) -> Option<&V> {
@@ -35,13 +50,26 @@ impl<K: Copy + Eq + Hash, V, S: BuildHasher> Ordered<K, V, S> {
 
     /// `Map.set`: a key that is there keeps its place and takes the new value.
     pub fn set(&mut self, key: K, value: V) {
-        match self.at.get(&key) {
-            Some(&at) => self.rows[at as usize].1 = value,
-            None => {
-                self.at.insert(key, u32::try_from(self.rows.len()).expect("a map has fewer rows than 2^32"));
+        match self.at.entry(key) {
+            Entry::Occupied(at) => self.rows[*at.get() as usize].1 = value,
+            Entry::Vacant(at) => {
+                at.insert(place_after(&self.rows));
                 self.rows.push((key, value));
             }
         }
+    }
+
+    /// The value of the key, which is `make()` from now on where there was none.
+    pub fn get_or_set(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
+        let at = match self.at.entry(key) {
+            Entry::Occupied(at) => *at.get(),
+            Entry::Vacant(at) => {
+                let place = place_after(&self.rows);
+                self.rows.push((key, make()));
+                *at.insert(place)
+            }
+        };
+        &mut self.rows[at as usize].1
     }
 
     /// `Map.delete` of every row from `first` on whose key is `gone`.
@@ -68,6 +96,17 @@ impl<K: Copy + Eq + Hash, V, S: BuildHasher> Ordered<K, V, S> {
     }
 }
 
+impl<K: Copy + Eq + Hash, V, S: BuildHasher> Ordered<K, Vec<V>, S> {
+    /// One more value behind a key.
+    pub fn push(&mut self, key: K, value: V) {
+        self.get_or_set(key, Vec::new).push(value);
+    }
+}
+
+fn place_after<T>(rows: &[T]) -> u32 {
+    u32::try_from(rows.len()).expect("a map has fewer rows than 2^32")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +124,28 @@ mod tests {
         assert_eq!(cards.get("yellow"), Some(&3));
         assert_eq!(cards.get("green"), None);
         assert_eq!(cards.len(), 2);
+    }
+
+    #[test]
+    fn a_missing_key_is_made_and_a_group_grows() {
+        let mut cards = map(&[("yellow", 1)]);
+        assert_eq!(*cards.get_or_set("yellow", || unreachable!("the key is there")), 1);
+        *cards.get_or_set("red", || 2) += 5;
+        assert_eq!(cards.rows(), [("yellow", 1), ("red", 7)]);
+        assert!(cards.contains("red") && !cards.contains("green"));
+        let mut shown: Ordered<&str, Vec<u32>> = Ordered::default();
+        [("red", 9), ("yellow", 4), ("red", 7)].into_iter().for_each(|(card, shirt)| shown.push(card, shirt));
+        assert_eq!(shown.rows(), [("red", vec![9, 7]), ("yellow", vec![4])]);
+    }
+
+    #[test]
+    fn a_copy_finds_its_own_rows() {
+        let cards = map(&[("yellow", 1), ("red", 2)]);
+        let mut copy = cards.clone();
+        copy.set("red", 3);
+        copy.set("green", 4);
+        assert_eq!(copy.rows(), [("yellow", 1), ("red", 3), ("green", 4)]);
+        assert_eq!((cards.get("red"), cards.get("green")), (Some(&2), None));
     }
 
     #[test]

@@ -59,7 +59,12 @@ pub(super) type Block = (u32, u32);
 
 // port: src/core/twin-classes.ts#twinsKnownByOwner@19eca8cba25e
 pub(crate) fn twins_known_by_owner(run: &Run, language: Language) -> bool {
-    run.states(language, |stated| stated.twin_classes_by_owner) || run.facts_for(language).is_some_and(|stated| stated.nested_classes_are_members.is_some())
+    run.states(language, |stated| stated.twin_classes_by_owner) || nested_are_members(run, language)
+}
+
+/// Whether a nested class is an attribute of its owner.
+pub(crate) fn nested_are_members(run: &Run, language: Language) -> bool {
+    run.facts_for(language).is_some_and(|stated| stated.nested_classes_are_members.is_some())
 }
 
 /// For each class that another one of the file holds the innermost around it, where a nested class is an attribute of its
@@ -67,9 +72,10 @@ pub(crate) fn twins_known_by_owner(run: &Run, language: Language) -> bool {
 // port: src/core/twin-classes.ts#membersOfClasses@d3e3b84e5dec
 fn members_of_classes(run: &Run, file: &FileAnalysis) -> Vec<Option<u32>> {
     let classes = file.classes.of(run.model());
-    match run.facts_for(file.language).and_then(|stated| stated.nested_classes_are_members) {
-        Some(_) => classes_around(classes, &classes_in_order(run.model(), classes)),
-        None => vec![None; classes.len()],
+    if nested_are_members(run, file.language) {
+        classes_around(classes, &classes_in_order(run.model(), classes))
+    } else {
+        vec![None; classes.len()]
     }
 }
 

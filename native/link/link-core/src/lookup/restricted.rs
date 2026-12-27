@@ -1,6 +1,5 @@
 //! Which types a file keeps to a part of the modules (`hiddenTypeLookup` of `src/core/symbol-linker.ts`).
 
-use super::evidence::said;
 use crate::tables::type_leaf;
 use crate::{Cx, Res};
 use link_api::{Cached, NumberTable, PerFile, Text};
@@ -40,7 +39,7 @@ impl<'r> Cx<'r, '_> {
     pub(crate) fn hidden_type(self, file: FileId, name: Text, from: FileId) -> Res<bool> {
         let run = self.run;
         let language = run.language_of(file);
-        let restricts = || run.facts_for(language).is_some_and(|stated| stated.has.get(run.model(), ManifestFactsHas::SeesRestrictedMember).is_some());
+        let restricts = || run.gives(language, ManifestFactsHas::SeesRestrictedMember);
         if file == from || language != run.language_of(from) || !restricts() {
             return Ok(false);
         }
@@ -68,15 +67,15 @@ impl<'r> Cx<'r, '_> {
             let mut scopes: NumberTable<Text, TypeScope> = NumberTable::default();
             for class in file.classes.of(model) {
                 let (name, extension) = (run.class_name(class), class.extension.is_some());
-                let known = scopes.get(name);
-                if known.is_some() && extension {
+                if extension && scopes.contains(name) {
                     continue;
                 }
-                if known.is_none_or(|known| known.part) {
-                    scopes.set(name, TypeScope { kept: Vec::new(), open: false, part: extension });
+                let fresh = || TypeScope { kept: Vec::new(), open: false, part: extension };
+                let scope = scopes.get_or_set(name, fresh);
+                if scope.part && !extension {
+                    *scope = fresh();
                 }
-                let scope = scopes.get_mut(name).expect("just set");
-                match said(class.restricted_to.map(Text::from)).filter(|_| !aliased.contains(&run.texts.get(name))) {
+                match class.restricted_to.map(Text::from).and_then(Text::said).filter(|_| !aliased.contains(&run.texts.get(name))) {
                     Some(module) => scope.kept.push(module),
                     None => scope.open = true,
                 }

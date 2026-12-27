@@ -2,6 +2,7 @@
 //! line do not say which of them holds a call, so what is known by them needs the function itself. Only functions that state
 //! their columns are told apart.
 
+use crate::shape::SETUP;
 use crate::{Cx, Res};
 use link_api::{NumberMap, Text};
 use model::{FileId, FunctionInfo, Id, Model, Num};
@@ -39,7 +40,7 @@ pub(crate) fn line_twins(cx: Cx) -> Res<LineTwins> {
         let methods = file.classes.of(model).iter().flat_map(|class| class.methods.ids().map(move |method| (Some(class), method)));
         for (class, function) in functions.chain(methods) {
             let name = function.of(model).name;
-            let Some(twin) = Twin::of(model, function).filter(|_| run.text(name) != "<setup>") else { continue };
+            let Some(twin) = Twin::of(model, function).filter(|_| run.text(name) != SETUP) else { continue };
             let of_class = |class| run.texts.keep(&format!("{}.{}", run.texts.get(run.class_name(class)), run.text(name)));
             named.push((class.map_or(name.into(), of_class), twin));
         }

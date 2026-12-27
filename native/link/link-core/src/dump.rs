@@ -16,7 +16,7 @@ mod type_files;
 use crate::context::Told;
 use crate::tables::Held;
 use crate::{Cx, Res};
-use lines::{at, files_by_text, in_file, list, pair, Record};
+use lines::{class_at, files_by_text, in_file, list, pair, Record};
 use link_api::{Package, Run, Text};
 use model::{ClassInfo, FileId, Id, Key, PackageEcosystem};
 use symbols::{several_lines, symbol_lines};
@@ -57,8 +57,7 @@ pub fn answer(cx: Cx, question: &str, asked: &[Option<&str>]) -> Option<Res<Stri
 
 /// A class is told by its place in the input.
 fn class_line(run: &Run, file: FileId, key: Text, class: Id<ClassInfo>) -> String {
-    let place = run.analysis(file).classes.ids().position(|one| one == class).expect("a class of the file");
-    pair(&in_file(run, file, key), |line| at(line, &format!("{}.classes.{place}", file.index())))
+    pair(&in_file(run, file, key), |line| class_at(run, line, file, class))
 }
 
 /// The packages by registry, each registry where its first package came.

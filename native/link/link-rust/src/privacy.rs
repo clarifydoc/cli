@@ -4,9 +4,9 @@
 //! `pub(super)`, `pub(crate)` and `pub(in path)` widen the module. The inline modules of a file are read as the whole file,
 //! so the answer may be yes too often and is never no for a caller that the compiler accepts.
 
-use crate::modules::{child_module_file, crate_src_of_file, exact_module_file, join};
+use crate::modules::{child_module_file, crate_src_of_file, exact_module_file};
 use link_api::{ImportCx, Run};
-use link_shared::{ancestor_dirs, dir_of};
+use link_shared::{ancestor_dirs, dir_of, file_name, join_dir};
 use model::FileId;
 use std::cell::OnceCell;
 
@@ -121,10 +121,10 @@ fn followed(mut files: Vec<FileId>, next: impl Fn(FileId) -> Vec<FileId>) -> Vec
 /// crate there, else below what is above `a/b`. The root of a crate has none.
 // port: src/extractors/plugins/rust/module-privacy.ts#parentByDirectory@b8a4c3b2bd8c
 fn parent_by_directory(path: &str, run: &Run) -> Option<FileId> {
-    if matches!(path.rsplit('/').next(), Some("lib.rs" | "main.rs")) {
+    if matches!(file_name(path), "lib.rs" | "main.rs") {
         return None;
     }
-    let modules = |dir: &str| [[dir, ".rs"].concat(), join(dir, "mod.rs"), join(dir, "lib.rs"), join(dir, "main.rs")];
+    let modules = |dir: &str| [[dir, ".rs"].concat(), join_dir(dir, "mod.rs"), join_dir(dir, "lib.rs"), join_dir(dir, "main.rs")];
     ancestor_dirs(path).flat_map(modules).filter(|module| module != path).find_map(|module| run.file(&module))
 }
 

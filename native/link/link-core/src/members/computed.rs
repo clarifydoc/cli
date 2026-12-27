@@ -7,6 +7,8 @@ use crate::languages::same_type_space;
 use crate::tables::{MemberTypes, Point, Points, TypeRef};
 use crate::Res;
 use link_api::{NumberTable, Text};
+use link_shared::only;
+use link_shared::written::is_one_word;
 use model::{ClassInfo, FileAnalysis, FileId, Str};
 use std::cell::OnceCell;
 
@@ -48,7 +50,7 @@ pub(super) fn add_computed(making: &Making, made: &mut Members) -> Res<()> {
         for member in &computed {
             let (file, class) = (member.file.file_path, run.class_name(member.class));
             let name = cx.name_key(member.file.language, member.name.into());
-            if made.types.of(file, class).is_some_and(|members| members.get(name).is_some()) {
+            if made.types.of(file, class).is_some_and(|members| members.contains(name)) {
                 continue;
             }
             let Some(found) = end_of(making, made, member, &returning)? else { continue };
@@ -72,7 +74,7 @@ pub(super) fn add_computed(making: &Making, made: &mut Members) -> Res<()> {
             let mut next = making.base_of(id, file.file_path)?;
             while let Some(base) = next.filter(|base| !seen.contains(base)) {
                 seen.push(base);
-                if computed_at.get((base.file, base.name)).is_some() {
+                if computed_at.contains((base.file, base.name)) {
                     hand_down(made, base, class);
                 }
                 next = match making.declared(base.file, base.name) {
@@ -90,7 +92,7 @@ fn hand_down(made: &mut Members, base: TypeRef, class: TypeRef) {
     let rows = made.types.of(base.file, base.name).map_or_else(Vec::new, |members| members.rows().to_vec());
     let own = members_of(&mut made.types, class.file, class.name);
     for (name, point) in rows {
-        if made.types.at(own).get(name).is_none() {
+        if !made.types.at(own).contains(name) {
             let point = Point { consumer: class.name, ..made.points.of(point).clone() };
             let point = made.points.add(point);
             made.types.at_mut(own).set(name, point);
@@ -113,8 +115,7 @@ fn end_of(making: &Making, made: &Members, member: &Computed, returning: &OnceCe
     let (file, class) = (member.file.file_path, run.class_name(member.class));
     let mut steps = member.chain.split('.');
     let head = steps.next().unwrap_or_default();
-    let is_word = |name: &&str| !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
-    let mut at = if let Some(function) = head.strip_suffix("()").filter(is_word) {
+    let mut at = if let Some(function) = head.strip_suffix("()").filter(|name| is_one_word(name)) {
         returned_class(making, function, file, returning)?
     } else if SELF_HEADS.contains(&head) {
         Some(TypeRef { name: class, file })
@@ -148,8 +149,7 @@ fn returned_class(making: &Making, function: &str, near: FileId, returning: &Onc
     let run = making.run();
     let returning = link_api::once_or_try(returning, || returning_functions(making))?;
     let Some(known) = run.texts.find(function).and_then(|function| returning.get(function)) else { return Ok(None) };
-    let mut seen = known.iter().filter(|returned| same_type_space(run, near, returned.file));
-    let (Some(returned), None) = (seen.next(), seen.next()) else { return Ok(None) };
+    let Some(returned) = only(known.iter().filter(|returned| same_type_space(run, near, returned.file))) else { return Ok(None) };
     let file = making.file_of(returned.name, returned.file, false, None, None)?;
     Ok(file.map(|file| TypeRef { file, ..*returned }))
 }
@@ -160,12 +160,8 @@ fn returning_functions(making: &Making) -> Res<Returning> {
     for file in making.files() {
         for function in file.functions.of(run.model()) {
             let written = function.return_type.map(|written| run.text(written));
-            let Some(name) = making.cx.receiver_type_name(written, file.language, false)?.filter(|name| *name != Text::EMPTY) else { continue };
-            let returned = TypeRef { name, file: file.file_path };
-            match returning.get_mut(function.name.into()) {
-                Some(known) => known.push(returned),
-                None => returning.set(function.name.into(), vec![returned]),
-            }
+            let Some(name) = making.cx.receiver_type_name(written, file.language, false)?.and_then(Text::said) else { continue };
+            returning.push(function.name.into(), TypeRef { name, file: file.file_path });
         }
     }
     Ok(returning)

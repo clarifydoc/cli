@@ -2,24 +2,21 @@
 
 use super::index::OwnIndex;
 use super::owner_path::{owner_qualifier, OwnerPathEnv};
+use crate::classes::declaration::{may_hold, namespace_text};
 use crate::imports::MAX_REEXPORT_DEPTH;
-use crate::languages::{imports_share_scope, namespaced_owner_path, same_type_space, types_span_files};
+use crate::languages::{imports_share_scope, namespaced_owner_path, of_type_space, types_span_files};
 use crate::lookup::evidence::package_at;
 use crate::lookup::pick::Keep;
 use crate::markers::has_marker;
-use crate::tables::{bare_class_name, declares_types, FileSet, OwnerIndex, TypeRef};
+use crate::shape::ends_at;
+use crate::tables::{bare_class_name, declares_types, type_decls, FileSet, OwnerIndex, TypeRef};
 use crate::{ClassIndex, Cx, ProjectWide, Res, Told};
 use link_api::{Cached, PerFile, Run, Text};
-use link_shared::FilePathMap;
-use model::{ClassInfo, ExportInfoKind, FileAnalysis, FileId, Id, ImportInfo, ManifestFactsHas};
+use link_shared::{is_below, only, FilePathMap};
+use model::{said, says, ClassInfo, FileAnalysis, FileId, Id, ImportInfo, ManifestFactsHas};
 
 /// An include closure is not walked further from here. (The TypeScript asks before it takes the next file.)
 const CLOSURE_LIMIT: usize = 4000;
-
-/// The files that `buildMemberTypes` is given.
-pub(super) fn type_files<'r, 'm>(run: &'r Run<'m>) -> impl Iterator<Item = &'m FileAnalysis> + use<'r, 'm> {
-    run.files().iter().filter(|file| declares_types(run, file))
-}
 
 /// The place that writes a type, where that is not the file of who asks: the member of a base is read from the file of that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,7 +73,7 @@ impl<'r, 'm> Making<'r, 'm> {
     /// The files whose classes are types: a design file names the class that its code unit declares, and the classes of a
     /// schema are data. The others have no members and lead to none.
     pub(super) fn files(&self) -> impl Iterator<Item = &'m FileAnalysis> + use<'r, 'm> {
-        type_files(self.run())
+        type_decls(self.run())
     }
 
     pub(super) fn run(&self) -> &'r Run<'m> {
@@ -97,7 +94,7 @@ impl<'r, 'm> Making<'r, 'm> {
         self.classes().at.own.get((file, name)).copied()
     }
 
-    fn class(&self, file: FileId, name: Text) -> Option<&'m ClassInfo> {
+    pub(super) fn class(&self, file: FileId, name: Text) -> Option<&'m ClassInfo> {
         self.declared(file, name).map(|class| class.of(self.run().model()))
     }
 
@@ -108,11 +105,7 @@ impl<'r, 'm> Making<'r, 'm> {
     /// The files with a class of the name that code of `consumer` can name at all: a Java field typed `Club` never means the
     /// `Club` of a TypeScript file (`inSpace`).
     pub(super) fn files_named(&self, name: Text, consumer: FileId) -> Vec<FileId> {
-        self.in_space(self.classes().files.of(name), consumer)
-    }
-
-    pub(super) fn in_space(&self, files: &[FileId], consumer: FileId) -> Vec<FileId> {
-        files.iter().copied().filter(|file| same_type_space(self.run(), consumer, *file)).collect()
+        of_type_space(self.run(), consumer, self.classes().files.of(name))
     }
 
     /// Those that declare the type, not the ones that only add to it, where there are any.
@@ -130,7 +123,7 @@ impl<'r, 'm> Making<'r, 'm> {
     }
 
     pub(super) fn includes(&self, file: FileId, other: FileId) -> Res<bool> {
-        Ok(self.closure_of(file)?.get(other).is_some())
+        Ok(self.closure_of(file)?.contains(other))
     }
 
     /// The files that a file reaches through its includes and theirs, from the nearest on (`closureOf`).
@@ -143,7 +136,7 @@ impl<'r, 'm> Making<'r, 'm> {
                 let (at, ()) = seen.rows()[next];
                 next += 1;
                 for import in self.run().imports_of(at) {
-                    if let Some(target) = self.target(import, at)?.filter(|target| seen.get(*target).is_none()) {
+                    if let Some(target) = self.target(import, at)?.filter(|target| !seen.contains(*target)) {
                         seen.set(target, ());
                     }
                 }
@@ -157,8 +150,7 @@ impl<'r, 'm> Making<'r, 'm> {
     }
 
     fn confines_imports(&self, file: FileId) -> bool {
-        let stated = self.run().facts_for(self.run().language_of(file));
-        stated.is_some_and(|stated| stated.has.get(self.run().model(), ManifestFactsHas::ImportConfinement).is_some())
+        self.run().gives(self.run().language_of(file), ManifestFactsHas::ImportConfinement)
     }
 
     /// Whether the path of an import of `consumer` may lead to the file: where the language confines it to the unit of the
@@ -172,7 +164,7 @@ impl<'r, 'm> Making<'r, 'm> {
         let (hooks, imports) = (run.ask(run.language_of(consumer)), run.imports_without_packages());
         let Some(confinement) = hooks.import_confinement()? else { return Ok(true) };
         let folder = confinement(consumer, source, imports).unwrap_or_default();
-        if folder.is_empty() || run.path(file).strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/')) {
+        if folder.is_empty() || is_below(run.path(file), &folder) {
             return Ok(true);
         }
         let Some(resolve) = hooks.resolve_import()? else { return Ok(false) };
@@ -186,9 +178,7 @@ impl<'r, 'm> Making<'r, 'm> {
         }
         let run = self.run();
         for import in run.imports_of(consumer) {
-            let renames = || import.aliases(run.model()).is_some_and(|aliases| aliases.rows(run.model()).iter().any(|alias| alias.value == name));
-            let names = run.specifiers(import).has(name) || renames();
-            if names && !self.in_confinement(run.text(import.source), consumer, file, name)? {
+            if self.cx.names(import, name) && !self.in_confinement(run.text(import.source), consumer, file, name)? {
                 return Ok(true);
             }
         }
@@ -228,29 +218,24 @@ impl<'r, 'm> Making<'r, 'm> {
         }
         match direct.rows() {
             [(file, ())] => Ok(Some(*file)),
-            [] => {
-                let mut reached = self.closure_of(consumer)?.rows().iter().map(|(file, ())| *file).filter(declares);
-                Ok(reached.next().filter(|_| reached.next().is_none()))
-            }
+            [] => Ok(only(self.closure_of(consumer)?.rows().iter().map(|(file, ())| *file).filter(declares))),
             _ => Ok(None),
         }
     }
 
     /// The module's own name for a type that an import renames, the name itself where none does (`renamedType`).
     pub(super) fn renamed_type(&self, file: FileId, name: Text) -> Res<Text> {
-        let (cx, run) = (self.cx, self.run());
-        let model = run.model();
-        for import in run.imports_of(file) {
+        let cx = self.cx;
+        for import in self.run().imports_of(file) {
             if cx.guards_name(import, name) && self.target(import, file)?.is_some() {
                 break;
             }
             let exported = if cx.default_binding(import, name) {
-                let exports = self.target(import, file)?.map_or(&[][..], |target| run.analysis(target).exports.of(model));
-                exports.iter().find(|export| export.kind == ExportInfoKind::Default).and_then(|export| export.source_name).map(Text::from)
+                self.target(import, file)?.and_then(|target| cx.default_export_name(target))
             } else {
-                cx.own_value(import.aliases(model), name)
+                cx.own_value(import.aliases(self.run().model()), name)
             };
-            if let Some(exported) = exported.filter(|exported| *exported != Text::EMPTY) {
+            if let Some(exported) = exported.and_then(Text::said) {
                 return Ok(exported);
             }
         }
@@ -281,7 +266,7 @@ impl<'r, 'm> Making<'r, 'm> {
         let references = cx.tables.declared_references.get(project);
         let reached = |file: &FileId| {
             let other = Text::from(run.analysis(*file).project_id);
-            references.is_none_or(|references| other == project || references.get(other).is_some())
+            references.is_none_or(|references| other == project || references.contains(other))
         };
         let files: Vec<FileId> = all.into_iter().filter(reached).collect();
         let hits = cx.nested_package_level(from.file, &files, package_of, ProjectWide::Read, package_at(run, source, from.line))?;
@@ -348,7 +333,7 @@ impl<'r, 'm> Making<'r, 'm> {
                 seen.push(file);
             }
         }
-        self.closest(name, &self.declared_first(name, &self.in_space(&seen, consumer))?, consumer)
+        self.closest(name, &self.declared_first(name, &of_type_space(self.run(), consumer, &seen))?, consumer)
     }
 
     /// The file with the type of a member that `importer` declares (the file of a base or of another part) and a class of
@@ -364,12 +349,8 @@ impl<'r, 'm> Making<'r, 'm> {
         }
         // A class of a namespace that is not one around the member's class is no answer to a bare name.
         let around = line.and_then(|line| run.analysis(importer).classes.of(run.model()).iter().find(|class| class.line == line));
-        let space_of = |class: Option<&ClassInfo>| run.texts.get(class.and_then(|class| run.class_namespace(class)).unwrap_or(Text::EMPTY));
-        let around = space_of(around);
-        let reachable = |file: &FileId| {
-            let space = space_of(self.class(*file, name));
-            space.is_empty() || around.is_empty() || around.strip_prefix(space).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
-        };
+        let around = namespace_text(run, around);
+        let reachable = |file: &FileId| may_hold(namespace_text(run, self.class(*file, name)), around);
         if let Some(included) = self.imported(name, heir)?.filter(reachable) {
             return Ok(Some(included));
         }
@@ -384,14 +365,12 @@ impl<'r, 'm> Making<'r, 'm> {
     fn says_its_types(&self, name: Text, file: FileId, local: Text) -> Res<bool> {
         let (run, model) = (self.run(), self.run().model());
         let source = run.analysis(file);
-        let states = |name: Option<model::Str>| name.is_some_and(|name| !run.text(name).is_empty());
         let packaged =
-            states(source.package_name(model)) || states(source.declared_namespace) || source.package_blocks(model).is_some_and(|blocks| !blocks.is_empty());
+            says(source.package_name(model)) || says(source.declared_namespace) || source.package_blocks(model).is_some_and(|blocks| !blocks.is_empty());
         if packaged || self.declared(file, name).is_some() || self.imported(name, file)?.is_some() {
             return Ok(true);
         }
-        let binds = |import: &ImportInfo| run.specifiers(import).has(local) || self.cx.own_value(import.aliases(model), local).is_some();
-        Ok(run.imports_of(file).iter().any(binds))
+        Ok(run.imports_of(file).iter().any(|import| self.cx.binds(import, local)))
     }
 
     /// The class that a bare name of several files means in the body at `line`, where constants are looked up by the scopes
@@ -423,20 +402,16 @@ impl<'r, 'm> Making<'r, 'm> {
         let Some(name) = run.texts.find(leaf) else { return Ok(None) };
         let is_there = |file: &FileId| {
             let class = self.class(*file, name).filter(|class| class.file_local(run.model()).is_none());
-            let around = class
-                .and_then(|class| run.class_namespace(class))
-                .map(|own| run.texts.get(own))
-                .filter(|own| !own.is_empty())
-                .and_then(|own| own.strip_suffix(space));
-            around.is_some_and(|around| around.is_empty() || around.ends_with("::"))
+            let own = namespace_text(run, class);
+            !own.is_empty() && ends_at(own, space, "::")
         };
         let files: Vec<FileId> = self.classes().files.of(name).iter().copied().filter(is_there).collect();
-        let mut found = self.declared_first(name, &self.in_space(&files, file))?;
+        let mut found = self.declared_first(name, &of_type_space(run, file, &files))?;
         if found.len() != 1 {
             let seen = self.closure_of(file)?;
-            found.retain(|other| seen.get(*other).is_some());
+            found.retain(|other| seen.contains(*other));
         }
-        Ok(if let [file] = found[..] { Some(TypeRef { name, file }) } else { None })
+        Ok(only(found).map(|file| TypeRef { name, file }))
     }
 
     /// The class that a member's type means which is written through its owner (`HomeTable.Entry`) (`ownedMemberType`).
@@ -452,7 +427,7 @@ impl<'r, 'm> Making<'r, 'm> {
 
     fn find_base(&self, class: Id<ClassInfo>, file: FileId) -> Res<Option<TypeRef>> {
         let run = self.run();
-        let Some(extends) = class.of(run.model()).extends.map(|extends| run.text(extends)).filter(|extends| !extends.is_empty()) else { return Ok(None) };
+        let Some(extends) = said(class.of(run.model()).extends).map(|extends| run.text(extends)) else { return Ok(None) };
         let pinned = self.cx.tables.supertypes.file_of(self.cx, file, Some(class), extends)?;
         let written = run.texts.keep(bare_class_name(extends));
         if written == Text::EMPTY {

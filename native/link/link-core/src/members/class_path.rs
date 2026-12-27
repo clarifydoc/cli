@@ -1,16 +1,11 @@
 //! The classes of one file by the names of the classes around them (`Right.Builder`). A class is its place in the list of
 //! the file.
 
+use crate::tables::{stands_around, TwinSide};
 use crate::Cx;
 use link_api::{Run, Text};
+use link_shared::only;
 use model::{ClassInfo, FileId};
-
-/// The side of a class that a place asks for: a value of the type, or the type's name (`TwinSide`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Side {
-    Class,
-    Object,
-}
 
 /// The classes of a file as its rules read them.
 #[derive(Clone, Copy)]
@@ -54,13 +49,8 @@ impl<'r, 'm> Classes<'r, 'm> {
         let mut current = owners;
         for name in names {
             let Some(name) = self.run.texts.find(name) else { return Vec::new() };
-            // The same lines are no lines inside, so a class is never held by itself.
-            let inside = |class: &ClassInfo, outer: &ClassInfo| {
-                let holds = outer.line <= class.line && class.end_line <= outer.end_line;
-                holds && (outer.line < class.line || class.end_line < outer.end_line)
-            };
             let outer = current;
-            current = self.picked(|class| self.run.class_name(class) == name && outer.iter().any(|outer| inside(class, self.at(*outer))));
+            current = self.picked(|class| self.run.class_name(class) == name && outer.iter().any(|outer| stands_around(self.at(*outer), class)));
             if current.is_empty() {
                 break;
             }
@@ -76,9 +66,9 @@ impl<'r, 'm> Classes<'r, 'm> {
 
     /// Of a class and its companion object the one that the side means. Another set stays as it is.
     // port: src/core/symbol-linker.ts#onSide@94eb23021155
-    pub(super) fn on_side(self, classes: Vec<u32>, side: Side) -> Vec<u32> {
+    pub(super) fn on_side(self, classes: Vec<u32>, side: TwinSide) -> Vec<u32> {
         let [first, second] = classes[..] else { return classes };
-        let meant = |class: u32| self.at(class).companion_object(self.run.model()).is_some() == (side == Side::Object);
+        let meant = |class: u32| self.at(class).companion_object(self.run.model()).is_some() == (side == TwinSide::Object);
         match (meant(first), meant(second)) {
             (true, false) => vec![first],
             (false, true) => vec![second],
@@ -121,8 +111,7 @@ impl Cx<'_, '_> {
         }
         let in_lines = classes.at_owner_path(head, rest.split('.'));
         let found = if in_lines.is_empty() { classes.picked(|class| classes.stated_at(class, written)) } else { in_lines };
-        let owners = classes.on_side(found, Side::Class);
-        let [class] = owners[..] else { return None };
+        let class = only(classes.on_side(found, TwinSide::Class))?;
         Some(self.twins(file).class_key_in(run, classes.at(class)))
     }
 }
@@ -167,9 +156,9 @@ mod tests {
         assert_eq!(found(&classes, &["Home.Entry"]), ["Entry@L4"]);
         with_run(Given { files: &[("kit.go", &list("classes", &classes))], ..Given::default() }, |cx| {
             let classes = Classes::of(cx.run, cx.file_of("kit.go"));
-            assert_eq!(classes.on_side(vec![1, 2], Side::Object), [1]);
-            assert_eq!(classes.on_side(vec![0, 2], Side::Object), [0, 2]);
-            assert_eq!(classes.on_side(vec![1], Side::Class), [1]);
+            assert_eq!(classes.on_side(vec![1, 2], TwinSide::Object), [1]);
+            assert_eq!(classes.on_side(vec![0, 2], TwinSide::Object), [0, 2]);
+            assert_eq!(classes.on_side(vec![1], TwinSide::Class), [1]);
         });
     }
 

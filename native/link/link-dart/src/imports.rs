@@ -1,4 +1,5 @@
 use link_api::{ImportCx, ImportedFile};
+use link_shared::written::is_one_word;
 use model::{FileId, PackageEcosystem};
 use std::borrow::Cow;
 
@@ -37,8 +38,7 @@ fn analyzed(path: &str, cx: ImportCx) -> ImportedFile {
 /// The package and the path of `package:league/club.dart`. A path has no line break, as `.` of a pattern matches none.
 fn package_path(source: &str) -> Option<(&str, &str)> {
     let (package, path) = source.strip_prefix("package:")?.split_once('/')?;
-    let is_name = !package.is_empty() && package.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-    (is_name && !path.is_empty() && !path.contains(model::LINE_ENDS)).then_some((package, path))
+    (is_one_word(package) && !path.is_empty() && !path.contains(model::LINE_ENDS)).then_some((package, path))
 }
 
 /// Whether a text begins as a URI with a scheme does (`https:`, `asset:`).

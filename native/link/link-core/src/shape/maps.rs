@@ -1,7 +1,7 @@
 //! The call of a function that a map holds: `handlers.goal()`, `handlers[]()`.
 
 use super::{record_call_parts, NameShape, DEEP_MEMBER_CALL, MAP_CALL, RECORD_CALL, SETUP};
-use crate::{name_set::NameSet, Cx, Res, Site};
+use crate::{groups::add_once, name_set::NameSet, Cx, Res, Site};
 use link_api::{Run, Text};
 use link_shared::extension_family;
 use model::{says, CallInfo, CallInfoPassed, FileAnalysis, List};
@@ -44,9 +44,7 @@ pub fn family_holds_maps(run: &Run) -> MapFamilies {
     let mut families = Vec::new();
     for (file, _) in run.files().iter().zip(&holders).filter(|(_, holders)| !holders.is_empty()) {
         let family = extension_family(run.path(file.file_path), run).map(|family| run.texts.keep(family));
-        if !families.contains(&family) {
-            families.push(family);
-        }
+        add_once(&mut families, family);
     }
     MapFamilies { holders, families }
 }

@@ -2,15 +2,14 @@
 
 use super::add::{Member, Origin, Typed};
 use super::computed::add_computed;
-use super::lookup::{type_files, Making};
+use super::lookup::Making;
 use crate::classes::declaration::is_constructor;
-use crate::languages::types_span_files;
+use crate::languages::shared_folder;
 use crate::lookup::pick::Keep;
 use crate::markers::has_marker;
-use crate::tables::{class_key, MemberTypes, MembersId, OwnNested, PointId, Points, TypeRef};
+use crate::tables::{class_key, stands_around, type_decls, MemberTypes, MembersId, OwnNested, PointId, Points, TypeRef};
 use crate::{Cx, Res};
 use link_api::{NumberMap, NumberTable, Run, Text};
-use link_shared::dir_with_slash;
 use model::{ClassInfo, FileId, Id, ImportInfo, List, PropertyInfo, Str};
 
 /// What `buildMemberTypes` makes: the points of the run, who holds them, and the members whose type is a class of their own
@@ -37,7 +36,7 @@ pub(crate) fn member_types(cx: Cx) -> Res<Members> {
     let mut pairs: NumberMap<(FileId, Text, u32), MembersId> = NumberMap::default();
     for file in making.files() {
         let at = file.file_path;
-        let folder = types_span_files(run, file.language).then(|| run.texts.keep(dir_with_slash(run.path(at))));
+        let folder = shared_folder(run, at);
         let mut named = cx.twins(at).classes_by_name(run).iter().copied().peekable();
         for (place, id) in (0..).zip(file.classes.ids()) {
             let is_named = named.next_if_eq(&place).is_some();
@@ -58,14 +57,10 @@ pub(crate) fn member_types(cx: Cx) -> Res<Members> {
 
 fn parts_of(run: &Run) -> Parts {
     let mut parts = Parts::default();
-    for file in type_files(run).filter(|file| types_span_files(run, file.language)) {
-        let folder = run.texts.keep(dir_with_slash(run.path(file.file_path)));
+    for file in type_decls(run) {
+        let Some(folder) = shared_folder(run, file.file_path) else { continue };
         for class in file.classes.ids() {
-            let key = (folder, run.class_name(class.of(run.model())));
-            match parts.get_mut(key) {
-                Some(known) => known.push((file.file_path, class)),
-                None => parts.set(key, vec![(file.file_path, class)]),
-            }
+            parts.push((folder, run.class_name(class.of(run.model()))), (file.file_path, class));
         }
     }
     parts
@@ -251,10 +246,7 @@ fn copy(members: &NumberTable<Text, PointId>) -> NumberTable<Text, PointId> {
 pub(crate) fn enclosing_class_line(cx: Cx, classes: List<ClassInfo>, class: Id<ClassInfo>) -> Res<u32> {
     let model = cx.run.model();
     let class = class.of(model);
-    let holds = |outer: &&ClassInfo| {
-        let around = outer.line <= class.line && class.end_line <= outer.end_line;
-        around && (outer.line < class.line || class.end_line < outer.end_line) && outer.synthetic(model).is_none()
-    };
+    let holds = |outer: &&ClassInfo| stands_around(outer, class) && outer.synthetic(model).is_none();
     // Of two as long it is the first one.
     let innermost = classes.of(model).iter().filter(holds).min_by_key(|outer| i64::from(outer.end_line) - i64::from(outer.line));
     Ok(innermost.map_or(0, |outer| outer.line))

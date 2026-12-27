@@ -1,7 +1,7 @@
 //! The class that a written base means, and the line of bases above a class.
 
 use crate::context::Told;
-use crate::lookup::pick::path_to;
+use crate::lookup::pick::written_path;
 use crate::tables::{add_supertype_names, bare_class_name, bare_supertype_name, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res};
@@ -32,20 +32,14 @@ impl<'m> Cx<'_, 'm> {
             return Ok(class.name);
         }
         let (run, model) = (self.run, self.run.model());
-        let written: Vec<Text> = path_to(written, run.texts.get(spelled))?.into_iter().map(|name| run.texts.keep(name)).collect();
+        let written = written_path(run, written, run.texts.get(spelled))?;
         // The header is a class of the file that writes the name; two classes of two files are never one.
-        let header = header.and_then(|header| self.place_among(at.0, header));
+        let header = header.and_then(|header| run.analysis(at.0).classes.place_of(header));
         let Some(twin) = self.twin_as_written(at, &written, class, header)? else { return Ok(class.name) };
         if class.file == at.0 && header == Some(twin) {
             return Ok(class.name);
         }
         Ok(self.twins(class.file).class_key_in(run, &run.analysis(class.file).classes.of(model)[twin as usize]))
-    }
-
-    /// The place of the class among those of the file.
-    fn place_among(self, file: FileId, class: Id<ClassInfo>) -> Option<u32> {
-        let classes = self.run.analysis(file).classes;
-        classes.ids().position(|other| other == class).map(|at| at as u32)
     }
 
     /// The names that a class inherits, through the whole project: each base in the file that declares it, once per class.

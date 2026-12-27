@@ -15,10 +15,7 @@ use model::{FileId, Language};
 /// One more row behind a name.
 // port: src/core/type-aliases.ts#appendTo@1240c6efe8b3
 fn append<V>(rows: &mut NumberTable<Text, Vec<V>>, name: Text, value: V) {
-    match rows.get_mut(name) {
-        Some(values) => values.push(value),
-        None => rows.set(name, vec![value]),
-    }
+    rows.push(name, value);
 }
 
 /// What the questions of this part have found out.

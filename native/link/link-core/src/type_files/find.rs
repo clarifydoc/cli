@@ -2,15 +2,18 @@
 //! the first one with a word on the name decides.
 
 use crate::context::Told;
+use crate::groups::add_once;
 use crate::languages::{
     declared_in_headers, imports_share_scope, namespaced_owner_path, nested_needs_owner, package_scoped, parts_in_directory_of, same_type_space,
     types_span_files,
 };
 use crate::lookup::pick::Keep;
+use crate::shape::ends_at;
 use crate::tables::TypeRef;
 use crate::visible::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::{dir_with_slash, only};
 use model::{says, ClassInfo, FileId, ImportInfo, ManifestFactsHas};
 
 /// How many files of a class the list of a sub-project names (`CLASS_CANDIDATE_CAP`).
@@ -29,29 +32,6 @@ struct Asked {
 struct Imports<'m> {
     giving: Vec<&'m ImportInfo>,
     some_yield: bool,
-}
-
-/// The answer of a rule that has the last word.
-fn settled(file: Option<FileId>) -> Told<FileId> {
-    file.map_or(Told::Nothing, Told::Is)
-}
-
-/// The answer of a rule that leaves the name to the others where it finds nothing.
-fn if_found(file: Option<FileId>) -> Told<FileId> {
-    file.map_or(Told::Unsaid, Told::Is)
-}
-
-fn only(files: &[FileId]) -> Option<FileId> {
-    if let [one] = files {
-        Some(*one)
-    } else {
-        None
-    }
-}
-
-/// The folder of a path with the `/` at its end; empty for a file at the root.
-fn folder(path: &str) -> &str {
-    path.rfind('/').map_or("", |at| &path[..=at])
 }
 
 impl<'m> Cx<'_, 'm> {
@@ -86,7 +66,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The class of the file where it declares it and does not only add to it.
     fn declaration(self, file: FileId, name: Text) -> Option<&'m ClassInfo> {
-        self.class_of(TypeRef { name, file }).map(|class| class.of(self.run.model())).filter(|class| class.extension.is_none())
+        self.class_info(TypeRef { name, file }).filter(|class| class.extension.is_none())
     }
 
     // port: src/core/symbol-linker.ts#typeFileForUncached@ff1b3ad85d7a
@@ -123,12 +103,11 @@ impl<'m> Cx<'_, 'm> {
     /// class that was found is outside it.
     fn confined_elsewhere(self, asked: Asked, found: FileId) -> Res<bool> {
         let Asked { name, file, .. } = asked;
-        let (run, model) = (self.run, self.run.model());
-        if !self.has(file, ManifestFactsHas::ImportConfinement) {
+        let run = self.run;
+        if !run.gives(run.language_of(file), ManifestFactsHas::ImportConfinement) {
             return Ok(false);
         }
-        let renames = |import: &ImportInfo| import.aliases(model).unwrap_or_default().rows(model).iter().any(|alias| alias.value == name);
-        let mut binding = run.imports_of(file).iter().filter(|import| run.specifiers(import).has(name) || renames(import)).peekable();
+        let mut binding = run.imports_of(file).iter().filter(|import| self.names(import, name)).peekable();
         if binding.peek().is_none() {
             return Ok(false);
         }
@@ -138,10 +117,6 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         Ok(true)
-    }
-
-    fn has(self, file: FileId, stated: ManifestFactsHas) -> bool {
-        self.run.facts_for(self.run.language_of(file)).is_some_and(|facts| facts.has.get(self.run.model(), stated).is_some())
     }
 
     // port: src/core/symbol-linker.ts#typeFileForInner@3fd43ef55e25
@@ -206,8 +181,8 @@ impl<'m> Cx<'_, 'm> {
         // Of two imports of namesakes the one that binds the name as it is written comes first. One whose path merely ends in
         // the name (`import { lap } from "./Club"`) binds nothing by it.
         let binds = |import: &&ImportInfo| {
-            let renamed = || import.aliases(model).unwrap_or_default().rows(model).iter().any(|alias| alias.value == asked.written);
-            self.own_value(import.aliases(model), asked.written).is_some() || (run.specifiers(import).has(asked.written) && !renamed())
+            let lists = || run.specifiers(import).has(asked.written) && !self.renames_to(import, asked.written);
+            self.own_value(import.aliases(model), asked.written).is_some() || lists()
         };
         if named.len() > 1 {
             named.sort_by_key(|import| !binds(import));
@@ -224,7 +199,8 @@ impl<'m> Cx<'_, 'm> {
     /// A glob (`use crate::garage::*`) brings what its module hands on: the import rule of the language follows it to the file
     /// that declares the type. The file's own declaration comes first, and globs that reach two declarations settle nothing.
     fn reached_by_glob(self, asked: Asked, _: &Imports<'m>) -> Res<Told<FileId>> {
-        if !self.has(asked.file, ManifestFactsHas::ResolveImport) || self.declaration(asked.file, asked.name).is_some() {
+        let resolves = self.run.gives(self.run.language_of(asked.file), ManifestFactsHas::ResolveImport);
+        if !resolves || self.declaration(asked.file, asked.name).is_some() {
             return Ok(Told::Unsaid);
         }
         let mut reached: Option<FileId> = None;
@@ -239,7 +215,7 @@ impl<'m> Cx<'_, 'm> {
                 reached = Some(file);
             }
         }
-        Ok(if_found(reached))
+        Ok(Told::or_unsaid(reached))
     }
 
     /// The file's own class is what the name means there: three test modules that each declare a helper of one name have three
@@ -256,7 +232,7 @@ impl<'m> Cx<'_, 'm> {
         if types_span_files(run, run.language_of(file)) && !self.private_class_in(file, name)? {
             return Ok(Told::Unsaid);
         }
-        Ok(settled((!self.nested_beside_import(file, name)?).then_some(file)))
+        Ok(Told::or_nothing((!self.nested_beside_import(file, name)?).then_some(file)))
     }
 
     /// Where the package is a folder and a type spans its files, the file's own part is that type: the part with the most stands
@@ -269,12 +245,12 @@ impl<'m> Cx<'_, 'm> {
         if !takes_part || !types_span_files(run, language) || !package_scoped(run, language) {
             return Ok(Told::Unsaid);
         }
-        let Some(folder) = run.texts.find(folder(run.path(file))) else { return Ok(Told::Unsaid) };
+        let Some(folder) = run.texts.find(dir_with_slash(run.path(file))) else { return Ok(Told::Unsaid) };
         let beside = self.files_by_directory()?.get(folder).map_or(&[][..], Vec::as_slice);
         // Parts that only extend a type that is declared elsewhere are not it.
         let is_part = |file: &FileId| self.declaration(*file, name).is_some() && run.language_of(*file) == language;
         let parts: Vec<FileId> = beside.iter().copied().filter(is_part).collect();
-        Ok(if_found(if parts.is_empty() { None } else { self.pick_included(name, &parts, file)? }))
+        Ok(Told::or_unsaid(if parts.is_empty() { None } else { self.pick_included(name, &parts, file)? }))
     }
 
     /// Where a type spans files by its declaration and the bodies that are defined apart, the file's own declaration is the
@@ -294,10 +270,7 @@ impl<'m> Cx<'_, 'm> {
     fn declared_in_namespace(self, asked: Asked, _: &Imports<'m>) -> Res<Told<FileId>> {
         let name = self.run.texts.get(asked.name);
         Ok(match self.namespaced_type_ref(name, asked.file, None)? {
-            Told::Is(class) => {
-                let ends = || name.strip_suffix(self.run.texts.get(class.name)).is_some_and(|before| before.ends_with("::"));
-                settled((class.name == asked.name || ends()).then_some(class.file))
-            }
+            Told::Is(class) => Told::or_nothing(ends_at(name, self.run.texts.get(class.name), "::").then_some(class.file)),
             Told::Nothing => Told::Nothing,
             Told::Unsaid => Told::Unsaid,
         })
@@ -325,7 +298,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Told::Unsaid);
             }
         }
-        Ok(if_found(declaring))
+        Ok(Told::or_unsaid(declaring))
     }
 
     /// Whether one of the imports that may bring the name leads to the file.
@@ -340,7 +313,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// Whether one of them spells the path of the class of the file; true for a file without a package.
     fn spells_class_of(self, asked: Asked, imports: &Imports<'m>, file: FileId) -> Res<bool> {
-        let Some(path) = self.declared_path_of(file, asked.name)?.filter(|path| *path != Text::EMPTY) else { return Ok(true) };
+        let Some(path) = self.declared_path_of(file, asked.name)?.and_then(Text::said) else { return Ok(true) };
         for import in &imports.giving {
             if self.spelled_path(import, asked.name)? == Some(path) {
                 return Ok(true);
@@ -359,8 +332,8 @@ impl<'m> Cx<'_, 'm> {
         let mut declared = self.nameable_class_files(name, file)?;
         declared.retain(|file| self.declaration(*file, name).is_some());
         let seen = self.include_closure(file)?;
-        let reached: Vec<FileId> = declared.iter().copied().filter(|other| *other != file && seen.get(*other).is_some()).collect();
-        Ok(if_found(only(&reached).filter(|_| declared.len() > 1)))
+        let reached = only(declared.iter().copied().filter(|other| *other != file && seen.contains(*other)));
+        Ok(Told::or_unsaid(reached.filter(|_| declared.len() > 1)))
     }
 
     /// The files that may declare the type and that the file can reach, in its type space. A module reaches the class of another
@@ -394,7 +367,7 @@ impl<'m> Cx<'_, 'm> {
             let of_package = (is_scope || file != asked.file) && package(file) == own && project_of(run, file) == asked.project;
             Ok(of_package && (sees_tests || !self.is_test_file(file)?) && bare_named(file)?)
         })?;
-        Ok(if_found(only(&here)))
+        Ok(Told::or_unsaid(only(here)))
     }
 
     /// A language whose types live in nested packages finds the one that its compiler would.
@@ -403,7 +376,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(Told::Unsaid);
         }
         let candidates = self.in_type_space(asked, |_| Ok(true))?;
-        Ok(if_found(self.nested_package_file(asked.file, asked.name, &candidates)?))
+        Ok(Told::or_unsaid(self.nested_package_file(asked.file, asked.name, &candidates)?))
     }
 
     /// The definition in the sub-project, the closest of several.
@@ -431,7 +404,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Told::Is(around));
             }
         }
-        Ok(if_found(match files[..] {
+        Ok(Told::or_unsaid(match files[..] {
             [] => None,
             [one] => Some(one),
             _ => self.pick_included(name, &files, file)?,
@@ -455,9 +428,7 @@ impl<'m> Cx<'_, 'm> {
         let Asked { name, file, written, .. } = asked;
         let (mut distinct, mut imported, mut open) = (Vec::new(), Vec::new(), Vec::new());
         for other in files {
-            if !distinct.contains(&other) {
-                distinct.push(other);
-            }
+            add_once(&mut distinct, other);
         }
         for other in &distinct {
             if self.import_names_nested(file, *other, name)? {
@@ -498,12 +469,10 @@ impl<'m> Cx<'_, 'm> {
         let encloses = |file: &FileId| sees(*file, "", asked.file, run.imports());
         let mut around: Vec<FileId> = Vec::new();
         for file in files.iter().filter(|file| encloses(file)) {
-            if !around.contains(file) {
-                around.push(*file);
-            }
+            add_once(&mut around, *file);
         }
         if !around.is_empty() {
-            return Ok(only(&around));
+            return Ok(only(around));
         }
         let mut given = None;
         for (from, import) in self.importers_of_name(asked.name).filter(|(from, _)| *from != asked.file && encloses(from)) {
@@ -540,19 +509,18 @@ impl<'m> Cx<'_, 'm> {
         if files.len() < 2 {
             return Ok(files.first().copied());
         }
-        let folder_of = |file: FileId| folder(self.run.path(file));
+        let folder_of = |file: FileId| dir_with_slash(self.run.path(file));
         if files.iter().all(|file| folder_of(*file) == folder_of(files[0])) {
             return self.pick_definition(name, files, file, &self.tables.class_at, None);
         }
         // A namespace import (`using League.Clubs.Interfaces;`) names the folder that a definition sits in, where folders mirror
         // namespaces.
-        let named: Vec<FileId> = files.iter().copied().filter(|other| self.imports_directory_of(file, *other)).collect();
-        Ok(only(&named))
+        Ok(only(files.iter().copied().filter(|other| self.imports_directory_of(file, *other))))
     }
 
     /// The closest of the files, where what the file includes comes first.
     pub(super) fn pick_included(self, name: Text, files: &[FileId], file: FileId) -> Res<Option<FileId>> {
-        let includes = |other: FileId| Ok(self.include_closure(file)?.get(other).is_some());
+        let includes = |other: FileId| Ok(self.include_closure(file)?.contains(other));
         self.pick_definition(name, files, file, &self.tables.class_at, Some(&includes))
     }
 }

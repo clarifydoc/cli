@@ -1,6 +1,6 @@
 //! A type that is written behind its owner (`Right.Builder`).
 
-use crate::languages::{namespaced_owner_path, same_type_space};
+use crate::languages::{namespaced_owner_path, of_type_space};
 use crate::members::owner_path::{owner_qualifier, OwnerPathEnv};
 use crate::tables::TypeRef;
 use crate::visible::project_of;
@@ -21,8 +21,7 @@ impl OwnerPathEnv for Scope<'_, '_> {
     }
 
     fn files_named(&self, name: Text) -> Res<Vec<FileId>> {
-        let files = self.cx.tables.class_files.of(name).iter().copied();
-        Ok(files.filter(|file| same_type_space(self.cx.run, self.from, *file)).collect())
+        Ok(of_type_space(self.cx.run, self.from, self.cx.tables.class_files.of(name)))
     }
 
     fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {

@@ -15,7 +15,7 @@ pub use build::{Building, Listen, STEPS};
 pub(crate) use class_index::MOST_FILES as CLASS_FILES_CAP;
 pub use class_index::{build_class_at, files_by_class_name, shared_catalog_inputs, ClassFiles};
 pub(crate) use class_index::{declares_types, is_shared, type_decls};
-pub(crate) use class_nesting::{class_holders, classes_around, classes_in_order, classes_open_at};
+pub(crate) use class_nesting::{class_holders, classes_around, classes_in_order, classes_open_at, stands_around};
 pub(crate) use keys::{bare_class_name, bare_supertype_name, type_leaf, CLASS_LEVEL};
 pub(crate) use owner_index::{enclosing_twin, OwnerIndex};
 pub use records::*;
@@ -24,7 +24,7 @@ pub(crate) use symbol_index::Rest;
 pub use symbol_index::{build_symbol_index, SymbolDef, SymbolIndex};
 pub(crate) use symbol_index::{Held, Overload};
 pub use twin_classes::Twins;
-pub(crate) use twin_classes::{class_key, twins_known_by_owner, type_parameter_count};
+pub(crate) use twin_classes::{class_key, nested_are_members, twins_known_by_owner, type_parameter_count};
 pub use twin_keyed::TwinKeyed;
 pub(crate) use written_twin::{add_supertype_names, TwinAsked, TwinSide};
 

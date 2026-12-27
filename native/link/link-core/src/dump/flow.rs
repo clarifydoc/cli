@@ -1,7 +1,7 @@
 //! The class that a name means in the whole project, the calls that invoke a value and the types of libraries: the tables
 //! of `crate::catalog` and `crate::flow`.
 
-use super::lines::{alone, at, files, list, map, pair, texts, Record};
+use super::lines::{alone, class_at, files, list, map, pair, texts, Record};
 use super::NO_TABLE;
 use crate::{ByFamily, CallSite, ClassEntry, Cx, FileSet, InvokeVerdict, LibraryTypes, Res};
 use link_api::{Run, Text};
@@ -44,14 +44,11 @@ fn memo(cx: Cx, name: &str) -> Option<String> {
     let seen = |line: &mut Writer, found: &FileSet| list(line, found.rows(), |line, (file, ())| line.text(run.path(*file)));
     Some(match name {
         "classParts" => each(&|line, file| {
-            let (parts, classes) = (cx.class_parts_named(file)?, run.analysis(file).classes);
-            let names: Vec<Text> = classes.of(run.model()).iter().map(|class| run.class_name(class)).collect();
-            let place = |class| classes.ids().position(|one| one == class).expect("a class of the file");
+            let parts = cx.class_parts_named(file)?;
+            let names: Vec<Text> = run.analysis(file).classes.of(run.model()).iter().map(|class| run.class_name(class)).collect();
             let first = names.iter().enumerate().filter(|(n, name)| !names[..*n].contains(name));
             let rows = first.map(|(_, name)| (run.texts.get(*name), parts.of(*name)));
-            map(line, rows, |line, parts| {
-                list(line, parts, |line, class| at(line, &format!("{}.classes.{}", file.index(), place(class))));
-            });
+            map(line, rows, |line, parts| list(line, parts, |line, class| class_at(run, line, file, class)));
             Ok(())
         }),
         "importedFiles" => each(&|line, file| {

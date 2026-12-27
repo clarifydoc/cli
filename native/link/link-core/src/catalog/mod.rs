@@ -11,7 +11,7 @@ use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::{NumberMap, NumberTable, Run, Text};
 use link_shared::dir_with_slash;
-use model::{ClassInfo, FileAnalysis, FileId, FunctionInfo, Id, Language, Str};
+use model::{says, ClassInfo, FileAnalysis, FileId, FunctionInfo, Id, Language, Str};
 
 /// What the questions of this part have found out.
 pub struct Cache {}
@@ -82,8 +82,7 @@ impl Cx<'_, '_> {
                 if self.private_class_elsewhere(declared, file, name)? || !self.part_visible(file, declared)? {
                     continue;
                 }
-                let package = run.analysis(declared).package_name(run.model()).is_some_and(|package| !run.text(package).is_empty());
-                if package || project_of(run, declared) == project_of(run, file) {
+                if says(run.analysis(declared).package_name(run.model())) || project_of(run, declared) == project_of(run, file) {
                     return Ok(true);
                 }
             }

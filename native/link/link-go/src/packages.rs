@@ -1,4 +1,5 @@
 use link_api::{ImportedDirectory, Package};
+use link_shared::is_below;
 use std::borrow::Cow;
 
 // port: src/extractors/plugins/go/package-directory.ts#join@1f60e63fb703
@@ -39,7 +40,7 @@ pub(crate) fn package_directory(importing: &str, source: &str, packages: &[&Pack
         Some((package, rest)) => return ImportedDirectory::At(join(&package.root, rest.strip_prefix('/').unwrap_or(rest))),
         None => {}
     }
-    let holds = |root: &str| root.is_empty() || importing.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'));
+    let holds = |root: &str| root.is_empty() || is_below(importing, root);
     let vendored = |root: &str| join(root, &format!("vendor/{source}"));
     let own = packages.iter().map(|package| package.root.as_ref()).filter(|root| holds(root)).max_by_key(|root| root.len());
     own.map(vendored).filter(|dir| has_directory(dir)).map_or(ImportedDirectory::Outside, ImportedDirectory::At)

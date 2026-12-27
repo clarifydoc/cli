@@ -4,11 +4,11 @@ use super::hints::{own_member_type, package_written_alias};
 use super::lookup::Making;
 use super::types::Members;
 use crate::languages::{namespaced_owner_path, parts_in_directory_of};
-use crate::lookup::pick::path_to;
-use crate::tables::{class_key, declares_types, enclosing_twin, AliasTrail, Point, TwinAsked, TwinSide, TypeRef};
+use crate::lookup::pick::{path_to, written_path};
+use crate::tables::{class_key, declares_types, enclosing_twin, nested_are_members, AliasTrail, Point, TwinAsked, TwinSide, TypeRef};
 use crate::{Res, Told};
 use link_api::{NumberTable, Run, Text};
-use model::{ClassInfo, FileAnalysis, FileId, Str};
+use model::{said, says, ClassInfo, FileAnalysis, FileId, Str};
 
 /// A member that a declaration gives the class.
 #[derive(Clone, Copy)]
@@ -65,21 +65,17 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         self.making.run()
     }
 
-    fn declared(&self, file: FileId, name: Text) -> Option<&'m ClassInfo> {
-        self.making.declared(file, name).map(|class| class.of(self.run().model()))
-    }
-
     /// The local `add` of `buildMemberTypes`.
     pub(super) fn add(&mut self, made: &mut Members, member: Member<'m>) -> Res<()> {
         let (cx, run) = (self.making.cx, self.run());
         let name = cx.name_key(self.file.language, member.name.into());
-        if !member.overwrites && self.members.get(name).is_some() {
+        if !member.overwrites && self.members.contains(name) {
             return Ok(());
         }
         let Some(read) = self.read(&member)? else { return Ok(()) };
         let (mut point, packaged) = self.class_of(&read, member.from.declared_in)?;
         point.member = member.name.into();
-        point.qualifier = member.qualifier.map(Text::from).filter(|key| *key != Text::EMPTY);
+        point.qualifier = said(member.qualifier).map(Text::from);
         if let Some(name) = read.name {
             self.correct(&mut point, name, &read, member.type_path, packaged)?;
             self.choose_twin(&mut point, name, &read, member.from.declaring)?;
@@ -126,8 +122,8 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         // `Crew* crew_;` in `Garage`, whose `Garage::Crew` another file declares: the nested class.
         let bare = || run.loaded_facts_for(language).and_then(|facts| facts.nested_types_scope_bare) == Some(true);
         let nested = |name| cx.nested_member_type(self.name, name, declared_in, |name| making.files_named(name, file), bare()).unwrap_or(name);
-        name = name.map(nested).filter(|name| *name != Text::EMPTY);
-        if name.is_none() && member.qualifier.is_none_or(|key| run.text(key).is_empty()) {
+        name = name.map(nested).and_then(Text::said);
+        if name.is_none() && !says(member.qualifier) {
             return Ok(None);
         }
         // `Right.Builder`: the class that is nested in the file of `Right`, or none, never a namesake of another file.
@@ -138,7 +134,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
                 Some(found) => owned = Told::Is(found),
                 // A path of a namespace that no class bears out (`Example.League.Club`) is read by its last name.
                 None if namespaced_owner_path(run, language) => {
-                    name = path.rsplit('.').next().map(|leaf| run.texts.keep(leaf)).filter(|leaf| *leaf != Text::EMPTY);
+                    name = path.rsplit('.').next().and_then(|leaf| run.texts.keep(leaf).said());
                 }
                 None => owned = Told::Nothing,
             }
@@ -159,7 +155,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
             making.cx.lexical_path(text, declared_in, self.file.project_id.into(), making.classes().at)?
         } else {
             let found = read.within.map(|within| making.named_in_scope(name, read.importer, within.line)).transpose()?;
-            found.flatten().map_or(Told::Unsaid, Told::Is)
+            Told::or_unsaid(found.flatten())
         };
         let mut packaged = Vec::new();
         if let (Told::Unsaid, Told::Unsaid, Some(written)) = (path, read.owned, read.written) {
@@ -200,7 +196,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         }
         // `other::Valve` beside a `Valve` that the file keeps in an anonymous namespace: not that class.
         if let (Some(at), Some(written)) = (point.type_file, read.written) {
-            let (class, named) = (self.declared(at, point.type_name), run.texts.get(point.type_name));
+            let (class, named) = (making.class(at, point.type_name), run.texts.get(point.type_name));
             let has_class = |name: &str| run.texts.find(name).is_some_and(|name| !making.classes().files.of(name).is_empty());
             if making.cx.declared_in_other_namespace(class, written, named, self.file.language, has_class)? {
                 point.type_file = making.file_of(point.type_name, file, true, None, None)?.filter(|other| *other != file);
@@ -211,7 +207,7 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         }
         // A type that is written through the path of a namespace is the class declared in exactly that one.
         let evidence = || run.facts_for(importer.language).and_then(|stated| stated.class_names_by_evidence);
-        if let Some(path) = type_path.map(|path| run.text(path)).filter(|path| !path.is_empty()) {
+        if let Some(path) = said(type_path).map(|path| run.text(path)) {
             let separator = evidence().map(|evidence| run.text(evidence.of(run.model()).separator));
             if let Some(separator) = separator.filter(|separator| !separator.is_empty()) {
                 let candidates = making.files_named(name, file);
@@ -263,9 +259,8 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         // declares.
         if let Some(at) = found(point) {
             // Where a nested class is an attribute of its owner, the plugin spells the one that a class body means by its path.
-            let by_path = run.facts_for(importer.language).is_some_and(|stated| stated.nested_classes_are_members.is_some());
-            let local = run.texts.get(read.local.unwrap_or(name));
-            let written: Vec<Text> = path_to(read.written, local)?.into_iter().map(|name| run.texts.keep(name)).collect();
+            let by_path = nested_are_members(run, importer.language);
+            let written = written_path(run, read.written, run.texts.get(read.local.unwrap_or(name)))?;
             let line = read.within.filter(|_| !by_path).map(|within| within.line);
             let asked =
                 TwinAsked { imports: run.imports_of(importer.file_path), line, written: &written, name, side: TwinSide::Class, inherited: None, header: None };

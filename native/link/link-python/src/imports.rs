@@ -1,7 +1,7 @@
 use crate::standard_library::standard_import;
 use js_regex::js_regex;
 use link_api::{ImportCx, ImportedFile};
-use link_shared::{ancestor_dirs, dir_of, normalize_join, relative_module_path};
+use link_shared::{ancestor_dirs, dir_of, join_dir, normalize_join, relative_module_path};
 use lookup::LookupMap;
 use model::FileId;
 
@@ -61,7 +61,7 @@ fn resolve_module(importing: FileId, source: &str, specifier: Option<&str>, cx: 
     }
     let module = source.replace('.', "/");
     ancestor_dirs(cx.path(importing)).find_map(|root| {
-        let base = if root.is_empty() { module.clone() } else { format!("{root}/{module}") };
+        let base = join_dir(root, &module);
         let mut found = files_of(&base, specifier).filter_map(|path| cx.file(&path));
         found.find(|file| *file != importing)
     })

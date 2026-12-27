@@ -4,7 +4,7 @@ use super::append;
 use crate::tables::{is_shared, shared_catalog_inputs, type_decls, FilesByText, NamedIn};
 use crate::{Cx, Res};
 use link_api::{NumberTable, Text};
-use link_shared::{dir_of, is_builtin_type};
+use link_shared::{dir_of, file_name, is_builtin_type};
 use model::{FileId, FunctionInfo};
 
 /// The functions that extend a type, by file and symbol: those with a receiver among their parameters, and the methods that
@@ -55,8 +55,7 @@ pub(crate) fn dir_tails(cx: Cx) -> Res<FilesByText> {
     let mut found = FilesByText::default();
     for file in run.files().iter().filter(|file| is_shared(run, file)).map(|file| file.file_path) {
         if run.path(file).contains('/') {
-            let folder = dir_of(run.path(file));
-            append(&mut found, run.texts.keep(folder.rsplit('/').next().unwrap_or(folder)), file);
+            append(&mut found, run.texts.keep(file_name(dir_of(run.path(file)))), file);
         }
     }
     Ok(found)

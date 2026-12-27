@@ -3,6 +3,7 @@
 use crate::tables::PackageProject;
 use crate::{Cx, Res};
 use link_api::{NumberMap, NumberTable, Run, Text};
+use link_shared::is_below;
 use model::{said, FileAnalysis, FileId, Language, List, PackageEcosystem, Str, SubProject};
 use std::cell::OnceCell;
 
@@ -34,7 +35,7 @@ pub(crate) fn declared_reference_closure(cx: Cx) -> Res<NumberTable<Text, Number
     for (id, references) in direct.rows() {
         let (mut seen, mut left) = (NumberTable::default(), references.clone());
         while let Some(next) = left.pop() {
-            if next != *id && seen.get(next).is_none() {
+            if next != *id && !seen.contains(next) {
                 seen.set(next, ());
                 left.extend(direct.get(next).into_iter().flatten());
             }
@@ -53,10 +54,7 @@ pub(crate) fn package_projects(cx: Cx) -> Res<NumberTable<PackageEcosystem, Vec<
     for project in cx.run.facts().sub_projects {
         let (Some(name), Some(ecosystem)) = (said(project.package_name), project.package_ecosystem) else { continue };
         let row = PackageProject { key: cx.tables.package_keys.of(cx, ecosystem, cx.run.text(name))?, project: project.id.into() };
-        match index.get_mut(ecosystem) {
-            Some(projects) => projects.push(row),
-            None => index.set(ecosystem, vec![row]),
-        }
+        index.push(ecosystem, row);
     }
     Ok(index)
 }
@@ -101,7 +99,7 @@ impl<'r> Cx<'r, '_> {
                 let own = || run.packages_of(file.language).filter(|package| !package.external).map(|package| &*package.root).collect();
                 let roots = roots.entry(file.language).or_insert_with(own);
                 let path = run.path(file.file_path);
-                let below = |root: &&str| root.is_empty() || path.strip_prefix(*root).is_some_and(|rest| rest.starts_with('/'));
+                let below = |root: &&str| root.is_empty() || is_below(path, root);
                 if !roots.iter().any(below) {
                     unbuilt.entry(file.language).or_default().extend(wide);
                 }

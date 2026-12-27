@@ -4,7 +4,7 @@ use crate::shared::compiled;
 use crate::{Asked, Cached, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
 use js_regex::JsRegex;
 use model::{FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable, SharedFacts};
-use model::{Id, LinkerInput, LinkerInputWants, PackageKey, PackageNames, Pattern, Str, SubProject};
+use model::{Id, LinkerInput, LinkerInputWants, ManifestFactsHas, PackageKey, PackageNames, Pattern, Str, SubProject};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -165,6 +165,11 @@ impl<'m> Run<'m> {
     /// Whether the manifest of a language states a flag as `true`.
     pub fn states(&self, language: Language, flag: impl FnOnce(&ManifestFacts) -> Option<bool>) -> bool {
         self.facts_for(language).and_then(flag) == Some(true)
+    }
+
+    /// Whether the plugin of a language gives a hook, ported or not. Who wants its answer asks it ([`Run::ask`]).
+    pub fn gives(&self, language: Language, hook: ManifestFactsHas) -> bool {
+        self.facts_for(language).is_some_and(|stated| stated.has.get(self.facts.model, hook).is_some())
     }
 
     /// What only the loaded plugin adds. Asked of a language that has a plugin and no file here, it panics: that plugin is

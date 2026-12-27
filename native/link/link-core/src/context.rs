@@ -1,8 +1,8 @@
-use crate::tables::{ClassAt, ClassFiles, Tables};
+use crate::tables::{ClassAt, ClassFiles, Tables, TypeRef};
 use crate::{catalog, catalogs, classes, contracts, flow, imports, lookup, members, packages, scopes, shape, type_files, visible};
 use link_api::{NotAnswered, Run, Text};
 use link_shared::FilePathMap;
-use model::{CallInfo, FileId, Num};
+use model::{CallInfo, ClassInfo, FileId, Id, Num};
 
 /// Why a question has no answer. It is never "no link": who asked leaves the call to the TypeScript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +61,16 @@ pub enum Told<T> {
 }
 
 impl<T> Told<T> {
+    /// The answer of a rule that knows of all there are.
+    pub(crate) fn or_nothing(found: Option<T>) -> Self {
+        found.map_or(Told::Nothing, Told::Is)
+    }
+
+    /// The answer of a rule that leaves what it does not find to another one.
+    pub(crate) fn or_unsaid(found: Option<T>) -> Self {
+        found.map_or(Told::Unsaid, Told::Is)
+    }
+
     /// The same, or what another rule says where this one has no word on it.
     pub(crate) fn or(self, other: impl FnOnce() -> Self) -> Self {
         if let Told::Unsaid = self {
@@ -102,6 +112,18 @@ pub struct Cx<'r, 'm> {
     pub paths: &'r FilePathMap<'r, 'm>,
     pub tables: &'r Tables,
     pub caches: &'r Caches,
+}
+
+impl<'m> Cx<'_, 'm> {
+    /// The class that the file means by the name.
+    pub(crate) fn class_of(self, class: TypeRef) -> Option<Id<ClassInfo>> {
+        self.tables.class_at.get(class.file, class.name).copied()
+    }
+
+    /// Its record.
+    pub(crate) fn class_info(self, class: TypeRef) -> Option<&'m ClassInfo> {
+        self.class_of(class).map(|class| class.of(self.run.model()))
+    }
 }
 
 /// What the questions of a run have found out so far, by the part that asks. No borrow of a cell may be held over a call

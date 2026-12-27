@@ -17,8 +17,3 @@ pub mod r;
 pub mod raku;
 pub mod vlang;
 pub mod zig;
-
-/// What stands before the first separator, or all of it.
-fn first_part(source: &str, separator: char) -> &str {
-    source.split(separator).next().unwrap_or(source)
-}

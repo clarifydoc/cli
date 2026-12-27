@@ -1,4 +1,4 @@
-use link_shared::ancestor_dirs;
+use link_shared::{ancestor_dirs, join_dir};
 
 /// The top-level modules of the standard library, those of older versions too: old code still imports them. Sorted.
 #[rustfmt::skip]
@@ -32,7 +32,7 @@ pub(crate) fn standard_import(importing: &str, source: &str, has_file: &dyn Fn(&
         return false;
     }
     let taken = |dir: &str| {
-        let below = |rest: &str| if dir.is_empty() { has_file(rest) } else { has_file(&format!("{dir}/{rest}")) };
+        let below = |rest: &str| has_file(&join_dir(dir, rest));
         (dir.is_empty() || !below("__init__.py")) && (below(&format!("{top}.py")) || below(&format!("{top}/__init__.py")))
     };
     !ancestor_dirs(importing).any(taken)

@@ -1,6 +1,13 @@
-//! The rows of a list by a text of each.
+//! Lists: their rows by a text of each, and what they hold already.
 
 use link_api::Text;
+
+/// Adds what the list does not hold yet.
+pub(crate) fn add_once<T: PartialEq>(list: &mut Vec<T>, one: T) {
+    if !list.contains(&one) {
+        list.push(one);
+    }
+}
 
 /// The rows of a `Map<string, T[]>` of one file: by the number of the key, those of one key in the order they came.
 pub(crate) struct Groups<T>(Box<[(Text, T)]>);

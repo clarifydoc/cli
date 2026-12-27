@@ -1,4 +1,6 @@
 use link_api::ImportCx;
+use link_shared::shared_directories;
+use link_shared::written::is_class_like;
 use model::FileId;
 
 /// The file that declares the module of an `alias`, `import`, `use` or `require`, by its whole name: a module is tied to no
@@ -9,7 +11,7 @@ use model::FileId;
 /// that the project does not declare (`Ecto.Query`).
 // port: src/extractors/plugins/elixir/module-imports.ts#resolveElixirModule@0a3436901f9c
 pub(crate) fn resolve_import(importing: FileId, source: &str, _specifier: Option<&str>, cx: ImportCx) -> Option<FileId> {
-    if !source.split('.').all(is_module_part) {
+    if !source.split('.').all(is_class_like) {
         return None;
     }
     let whole = cx.declared_by(source);
@@ -22,11 +24,6 @@ pub(crate) fn resolve_import(importing: FileId, source: &str, _specifier: Option
         let both: Vec<FileId> = cx.declared_by(&source[..dot]).iter().copied().filter(|file| cx.declares(*file, inner)).collect();
         (!both.is_empty()).then(|| closest(both.into_iter(), importing, cx))
     })?
-}
-
-/// `Clubs`, `MatchReport2`: a capital of ASCII, then letters, digits and `_`.
-fn is_module_part(part: &str) -> bool {
-    part.starts_with(|first: char| first.is_ascii_uppercase()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 /// The Elixir file, not the importer itself, that shares the most directories with the importer; `None` where two share as
@@ -48,12 +45,4 @@ fn closest(files: impl Iterator<Item = FileId>, importing: FileId, cx: ImportCx)
         }
     }
     best
-}
-
-/// How many directories the two paths begin with alike.
-// port: src/extractors/plugins/elixir/module-imports.ts#sharedDirectories@d230d1ce8dbe
-fn shared_directories(a: &str, b: &str) -> usize {
-    let directories = |path: &str| path.matches('/').count();
-    let both = a.split('/').zip(b.split('/')).take(directories(a).min(directories(b)));
-    both.take_while(|(a, b)| a == b).count()
 }

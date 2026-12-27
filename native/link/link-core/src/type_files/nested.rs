@@ -1,6 +1,7 @@
 //! The class that a path of names means where a nested class is an attribute of its owner.
 
 use crate::context::Told;
+use crate::shape::SETUP;
 use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res};
@@ -59,14 +60,14 @@ impl<'m> Cx<'_, 'm> {
     fn inside(self, file: FileId, owner: Id<ClassInfo>, name: Text) -> Vec<&'m ClassInfo> {
         let nesting = self.class_nesting(file);
         let classes = self.run.analysis(file).classes;
-        let place = Some(self.place_in(file, owner));
+        let place = classes.place_of(owner);
         nesting.named.of(name).filter(|class| nesting.around[*class as usize] == place).map(|class| &classes.of(self.run.model())[class as usize]).collect()
     }
 
-    /// The place of a class in the list of its file.
-    fn place_in(self, file: FileId, class: Id<ClassInfo>) -> u32 {
-        let first = self.run.analysis(file).classes.id(0).expect("the file has the class");
-        (class.index() - first.index()) as u32
+    /// The place of the class that stands around one of the file, if one does.
+    fn class_around(self, file: FileId, class: Id<ClassInfo>) -> Option<u32> {
+        let place = self.run.analysis(file).classes.place_of(class)?;
+        self.class_nesting(file).around[place as usize]
     }
 
     /// The one class of the list, by the key that its file gives it.
@@ -99,10 +100,9 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#classByPath@c92df4cbfca7
     pub(crate) fn class_by_path(self, written: &str, file: FileId, within: Option<Text>) -> Res<Told<TypeRef>> {
         let from = within.and_then(|name| self.class_of(TypeRef { name, file }));
-        let stated = self.run.facts_for(self.run.language_of(file));
-        if stated.is_some_and(|stated| stated.has.get(self.run.model(), ManifestFactsHas::LexicalConstants).is_some()) {
+        if self.run.gives(self.run.language_of(file), ManifestFactsHas::LexicalConstants) {
             let base = within.map(|within| self.lexical_base(written, file, within)).transpose()?.flatten();
-            return Ok(base.map_or(Told::Unsaid, Told::Is));
+            return Ok(Told::or_unsaid(base));
         }
         if within.is_some() {
             let pinned = self.written_supertype(written, file, from)?;
@@ -177,7 +177,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(at) = self.locate_class(name, file, project_of(self.run, file))? else { return Ok(false) };
         let class = self.class_of(TypeRef { name, file: at });
-        Ok(class.is_some_and(|class| self.class_nesting(at).around[self.place_in(at, class) as usize].is_some()))
+        Ok(class.is_some_and(|class| self.class_around(at, class).is_some()))
     }
 
     /// The first name as the file reads it, then each next one as a class that the one before nests, or that a module holds.
@@ -196,7 +196,7 @@ impl<'m> Cx<'_, 'm> {
 
     fn class_at_name(self, name: Text, file: FileId, within: Option<Id<ClassInfo>>) -> Res<Option<TypeRef>> {
         let (model, analysis) = (self.run.model(), self.run.analysis(file));
-        let around = |class: Id<ClassInfo>| self.class_nesting(file).around[self.place_in(file, class) as usize];
+        let around = |class: Id<ClassInfo>| self.class_around(file, class);
         // The classes that no function holds: those beside `within` in the body of its owner, above it, then the file's own.
         let free = |class: &Id<ClassInfo>| self.run.class_name(class.of(model)) == name && !self.in_function(file, *class) && Some(*class) != within;
         let free: Vec<Id<ClassInfo>> = analysis.classes.ids().filter(free).collect();
@@ -233,7 +233,7 @@ impl<'m> Cx<'_, 'm> {
             imports.any(|import| !import.is_type && import.scope(model).is_none() && self.run.specifiers(import).has(name))
         };
         let typed = || {
-            let setup = analysis.functions.of(model).iter().find(|function| self.run.text(function.name) == "<setup>");
+            let setup = analysis.functions.of(model).iter().find(|function| self.run.text(function.name) == SETUP);
             setup.is_some_and(|setup| setup.local_types.unwrap_or_default().of(model).iter().any(|local| local.name == name))
         };
         assigned() || (in_block() && !imported()) || typed()

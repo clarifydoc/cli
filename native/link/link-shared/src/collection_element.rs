@@ -2,8 +2,9 @@
 //! languages whose types look like these share it; a loop's variable, or what an iterator holds, is typed by it.
 
 use crate::written::{after_word, is_dotted_name, trim_start};
-use crate::{split_top_level, Split, Tail};
+use crate::{only, split_top_level, Split, Tail};
 use js_regex::js_regex;
+use link_api::ElementUse;
 use model::{is_space, trim};
 use std::borrow::Cow;
 
@@ -62,7 +63,7 @@ const SEQUENCES: [&str; 49] = [
 
 /// `.` of a JavaScript pattern stops at these.
 fn one_line(text: &str) -> bool {
-    !text.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+    !text.contains(model::LINE_ENDS)
 }
 
 /// The arguments of a type where no bracket is open, each trimmed; the last one is there even where it is empty.
@@ -74,8 +75,7 @@ fn top_level_args(body: &str) -> Vec<&str> {
 /// The one member of a union that is not a word for nothing (`Club[] | None`). Nothing where there are more: no element
 /// is read from a union of two types.
 fn only_member(written: &str) -> Option<&str> {
-    let mut members = written.split('|').map(trim).filter(|member| !matches!(*member, "" | "None" | "null" | "undefined"));
-    members.next().filter(|_| members.next().is_none())
+    only(written.split('|').map(trim).filter(|member| !matches!(*member, "" | "None" | "null" | "undefined")))
 }
 
 /// The element as the type states it, before it is known to be one plain name.
@@ -132,6 +132,11 @@ pub fn collection_element_text(written: &str) -> Option<Cow<'_, str>> {
     }
     let unqualified = js_regex!(r"\b(?:typing|collections(?:\.abc)?)\.", "g").replace(written, "");
     element_of(&unqualified).map(|element| Cow::Owned(element.to_string()))
+}
+
+/// The hook of a language whose types are written as [`collection_element_text`] knows them.
+pub fn collection_element<'t>(written: &'t str, _: Option<ElementUse>) -> Option<Cow<'t, str>> {
+    collection_element_text(written)
 }
 
 #[cfg(test)]

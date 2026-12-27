@@ -1,11 +1,12 @@
 //! The names by which files write types that a library declares and the project too.
 
-use crate::languages::package_scoped;
+use crate::languages::{imports_bind_names, package_scoped};
 use crate::name_set::NameSet;
+use crate::shape::behind;
 use crate::tables::LibraryTypes;
 use crate::{Cx, Res};
 use link_api::{NumberTable, Text};
-use model::{ExportInfoKind, FileId, Language, LibraryNameReason};
+use model::{said, ExportInfoKind, FileId, LibraryNameReason};
 
 /// Whether the path that a type is written with can hold the character.
 fn in_path(byte: u8) -> bool {
@@ -44,20 +45,15 @@ pub(super) fn written_names<'w>(written: &'w str, name: &'w str) -> Vec<&'w str>
 }
 
 impl Cx<'_, '_> {
-    /// Whether an import of the language binds the names that it lists.
-    fn binds_names(self, language: Language) -> bool {
-        self.run.facts_for(language).is_some_and(|stated| stated.imports_bind_names.is_some())
-    }
-
     /// Whether a qualifier that a type is written behind (`clubs.Club`) is what an import takes from a library. Where it may be
     /// a package path or the class around the type, it is not judged.
     // port: src/core/symbol-linker.ts#qualifierIsLibrary@c538f2728c95
     fn qualifier_is_library(self, file: FileId, qualifier: Text, name: Text) -> Res<bool> {
         let language = self.run.language_of(file);
         if package_scoped(self.run, language) {
-            return self.head_names_foreign_package(file, self.run.texts.get(qualifier));
+            return self.head_names_foreign_package(file, qualifier);
         }
-        Ok(self.binds_names(language) && self.type_taken_from_library(file, name, qualifier)?)
+        Ok(imports_bind_names(self.run, language) && self.type_taken_from_library(file, name, qualifier)?)
     }
 
     /// Whether the imports that bind `written` take the type from a library. A file that only extends the type in place (an
@@ -66,7 +62,7 @@ impl Cx<'_, '_> {
     fn type_taken_from_library(self, file: FileId, name: Text, written: Text) -> Res<bool> {
         let run = self.run;
         let language = run.language_of(file);
-        if !self.binds_names(language) && !run.states(language, |stated| stated.imported_types_shadow) {
+        if !imports_bind_names(run, language) && !run.states(language, |stated| stated.imported_types_shadow) {
             return Ok(false);
         }
         let declares =
@@ -85,9 +81,9 @@ impl Cx<'_, '_> {
         if !run.states(run.language_of(file), |stated| stated.imports_relative_to_package) {
             return false;
         }
-        let package = |file: FileId| run.analysis(file).package_name(model).map(|package| run.text(package)).filter(|package| !package.is_empty());
+        let package = |file: FileId| said(run.analysis(file).package_name(model)).map(|package| run.text(package));
         let Some(own) = package(file) else { return false };
-        let around = |package: &str| own.strip_prefix(package).is_some_and(|rest| rest.starts_with('.'));
+        let around = |package: &str| behind(own, package).is_some();
         self.tables.class_files.of(name).iter().any(|file| package(*file).is_some_and(around))
     }
 
@@ -103,7 +99,7 @@ impl Cx<'_, '_> {
         if !of_library {
             return Ok(None);
         }
-        let mut binding = run.imports_of(file).iter().filter(|import| run.specifiers(import).iter().any(|listed| listed == head)).peekable();
+        let mut binding = run.imports_of(file).iter().filter(|import| run.specifiers(import).has(head)).peekable();
         let mut declared = binding.peek().is_some();
         for import in binding {
             declared = declared && self.tables.name_scope.foreign_dependency(self, file, run.text(import.source))?;
@@ -125,7 +121,7 @@ pub(crate) fn library_types(cx: Cx) -> Res<Vec<LibraryTypes>> {
     let is_type = |kind| matches!(kind, ExportInfoKind::Interface | ExportInfoKind::Type | ExportInfoKind::Enum);
     let exports = run.files().iter().flat_map(|file| file.exports.of(model));
     let exported: NameSet = exports.filter(|export| is_type(export.kind)).map(|export| export.name.into()).collect();
-    let is_declared = |name: Text| cx.tables.class_files.0.get(name).is_some() || exported.contains(name);
+    let is_declared = |name: Text| cx.tables.class_files.0.contains(name) || exported.contains(name);
     let mut found = Vec::new();
     for file in run.files() {
         let mut asked = NumberTable::default();
@@ -133,7 +129,7 @@ pub(crate) fn library_types(cx: Cx) -> Res<Vec<LibraryTypes>> {
         for reference in file.type_references.unwrap_or_default().of(model).iter().filter(|reference| is_declared(reference.type_name.into())) {
             for written in written_names(run.text(reference.raw_type), run.text(reference.type_name)) {
                 let written = run.texts.keep(written);
-                if asked.get(written).is_none() {
+                if !asked.contains(written) {
                     asked.set(written, ());
                     names.extend(cx.library_reason(file.file_path, written, reference.type_name.into())?.map(|reason| (written, reason)));
                 }

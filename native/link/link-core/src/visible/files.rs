@@ -23,7 +23,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let all = Cow::Borrowed(files);
         let Some(references) = self.tables.declared_references.get(project) else { return Ok(all) };
         let projects = || files.iter().map(|file| project_of(self.run, *file));
-        let mut referenced = projects().filter(|project| references.get(*project).is_some());
+        let mut referenced = projects().filter(|project| references.contains(*project));
         let Some(one) = referenced.next() else { return Ok(all) };
         let alone = referenced.all(|project| project == one);
         // Where all lie in that one there is nothing to choose, and these are all of them.
@@ -119,7 +119,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the file imports the other one by its path, by its package or by the package of its sub-project.
     // port: src/core/symbol-linker.ts#importsFile@b5df1ed013b8
     pub(crate) fn imports_file(self, file: FileId, other: FileId) -> Res<bool> {
-        if self.imported_files_of(file)?.get(other).is_some() || self.package_scope_of(file)?.get(other).is_some() {
+        if self.imported_files_of(file)?.contains(other) || self.package_scope_of(file)?.contains(other) {
             return Ok(true);
         }
         Ok(self.imported_projects_of(file)?.contains(&project_of(self.run, other)))

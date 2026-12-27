@@ -3,13 +3,12 @@
 use super::{NameShape, SETUP};
 use crate::{Cx, Res, Site};
 use link_api::Text;
+use link_shared::written::is_name;
 use model::{said, says, ManifestFactsHas};
 
 /// `/^([A-Za-z_]\w*)\(\)$/`: the callee of a call without arguments.
 fn plain_callee(from: &str) -> Option<&str> {
-    let callee = from.strip_suffix("()")?;
-    let is_name = !callee.starts_with(|c: char| c.is_ascii_digit()) && callee.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    (is_name && !callee.is_empty()).then_some(callee)
+    from.strip_suffix("()").filter(|callee| is_name(callee))
 }
 
 impl<'m> Cx<'_, 'm> {
@@ -23,7 +22,6 @@ impl<'m> Cx<'_, 'm> {
         if self.run.texts.get(site.symbol) == SETUP {
             return Ok(());
         }
-        let facts = self.run.facts_for(language);
         // What the languages that tell apart upper and lower case have no text of, no local is named.
         let head = match shape.head {
             Some(head) => head,
@@ -35,7 +33,7 @@ impl<'m> Cx<'_, 'm> {
         if callable.of(model).params.of(model).iter().any(|param| is_head(param.name.into())) {
             return Ok(());
         }
-        if facts.is_none_or(|facts| facts.has.get(model, ManifestFactsHas::ResolveImport).is_none()) {
+        if !self.run.gives(language, ManifestFactsHas::ResolveImport) {
             return Ok(());
         }
         let typed = says(local.r#type);

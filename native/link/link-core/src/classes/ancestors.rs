@@ -1,20 +1,17 @@
 //! The method a class has by its own body. The way up to its bases is not ported.
 
 use super::{Hit, MemberSide};
-use crate::tables::bare_class_name;
+use crate::tables::{bare_class_name, TypeRef};
 use crate::{Cx, Res};
 use link_api::Text;
-use model::{ClassInfo, ClassInfoMixinsKind, FileId, Language};
+use link_shared::written::is_capitalized;
+use model::{ClassInfoMixinsKind, FileId, Language};
 
 impl<'r, 'm> Cx<'r, 'm> {
-    fn class_named(self, file: FileId, name: Text) -> Option<&'m ClassInfo> {
-        self.tables.class_at.get(file, name).map(|class| class.of(self.run.model()))
-    }
-
     /// Whether a type is named through its owner (`Right.Builder`) in a language where that is a path of types.
     // port: src/core/symbol-linker.ts#writtenThroughOwner@029f44557a0d
     pub(crate) fn written_through_owner(self, language: Language, written: &str) -> bool {
-        written.contains('.') && written.starts_with(|first: char| first.is_ascii_uppercase()) && self.run.states(language, |stated| stated.owner_path_types)
+        written.contains('.') && is_capitalized(written) && self.run.states(language, |stated| stated.owner_path_types)
     }
 
     /// The name the file declares the class under that the path `written` leads to. It is the written one, or a stop.
@@ -30,7 +27,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// class is written in parts, its own part is meant, which is not ported. `class_level`: only the members of the class object count.
     // port: src/core/symbol-linker.ts#findMethodInClass@3da5c4565623
     pub(crate) fn find_method_in_class(self, class: Text, file: FileId, method: Text, _near: FileId, side: MemberSide, class_level: bool) -> Res<Option<Hit>> {
-        let bases = self.class_named(file, class).is_some_and(|class| !class.implements.is_empty());
+        let bases = self.class_info(TypeRef { name: class, file }).is_some_and(|class| !class.implements.is_empty());
         let several = |language| self.run.states(language, |stated| stated.multiple_inheritance);
         never!(bases && several(self.run.language_of(file)), 26765);
         let hit = self.method_along_ancestors(class, file, method, side, class_level)?;
@@ -53,7 +50,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let model = self.run.model();
         let name = self.declared_type_name(file, class)?;
         if side == MemberSide::Instance {
-            let mixins = self.class_named(file, name).and_then(|class| class.mixins(model)).unwrap_or_default().of(model);
+            let mixins = self.class_info(TypeRef { name, file }).and_then(|class| class.mixins(model)).unwrap_or_default().of(model);
             never!(mixins.iter().any(|mixin| mixin.kind == ClassInfoMixinsKind::Prepend), 26863);
         }
         let own = match self.member_name(name, method) {
@@ -70,7 +67,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#unseenAncestor@8c1204f54f5a
     pub(crate) fn unseen_ancestor(self, class: Text, file: FileId) -> Res<bool> {
         let model = self.run.model();
-        let Some(class) = self.class_named(file, class) else { outside!(15752) };
+        let Some(class) = self.class_info(TypeRef { name: class, file }) else { outside!(15752) };
         let mixins = class.mixins(model).unwrap_or_default().of(model);
         let mixed = mixins.iter().filter(|mixin| mixin.kind != ClassInfoMixinsKind::Extend && mixin.injected_only.is_none());
         let mut supertypes = class.extends.into_iter().chain(mixed.map(|mixin| mixin.name));

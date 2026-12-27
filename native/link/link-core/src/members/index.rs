@@ -1,12 +1,11 @@
 //! The classes by their name as `buildMemberTypes` looks them up. The tables of the run are made after it, and hold other
 //! rows: see [`ClassIndex`].
 
-use super::lookup::type_files;
-use crate::languages::types_span_files;
-use crate::tables::{ClassAt, ClassFiles};
+use crate::groups::add_once;
+use crate::languages::shared_folder;
+use crate::tables::{type_decls, ClassAt, ClassFiles};
 use crate::{ClassIndex, Cx};
 use link_api::{NumberMap, Text};
-use link_shared::dir_with_slash;
 use model::{ClassInfo, FileId, Id};
 
 /// How many files of a name are kept (`CLASS_CANDIDATE_CAP`). Of a type that spans files each folder has one all the same,
@@ -31,9 +30,9 @@ impl OwnIndex {
         let mut index = OwnIndex::default();
         // The file that is kept for a name and a folder.
         let mut kept: NumberMap<(Text, Text), FileId> = NumberMap::default();
-        for analysis in type_files(run) {
+        for analysis in type_decls(run) {
             let file = analysis.file_path;
-            let folder = types_span_files(run, analysis.language).then(|| run.texts.keep(dir_with_slash(run.path(file))));
+            let folder = shared_folder(run, file);
             for place in cx.twins(file).classes_by_name(run) {
                 let id = analysis.classes.id(*place).expect("a class of the file");
                 let class = id.of(model);
@@ -53,9 +52,7 @@ impl OwnIndex {
         let model = cx.run.model();
         let Some(files) = self.files.0.get_mut(name).filter(|files| (MOST_FILES..MOST_FOLDERS).contains(&files.len())) else { return };
         if *kept == file {
-            if !files.contains(&file) {
-                files.push(file);
-            }
+            add_once(files, file);
             return;
         }
         // A file that only attaches methods to the type gives its place to one that declares it.

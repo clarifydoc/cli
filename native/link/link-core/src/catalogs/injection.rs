@@ -2,6 +2,7 @@
 
 use super::append;
 use crate::classes::declaration::declared_supertypes;
+use crate::groups::add_once;
 use crate::languages::same_type_space;
 use crate::tables::{bare_supertype_name, IndexedBinding, InjectionMap};
 use crate::{Cx, Res};
@@ -111,9 +112,7 @@ impl<'m> Interfaces<'_, '_, 'm> {
                 let itself = self.in_space(base).any(|(_, class)| is_interface(class)).then_some(base);
                 let inherited = if self.seen.len() < MOST_NAMES { self.of(base) } else { Vec::new() };
                 for interface in itself.into_iter().chain(inherited) {
-                    if !found.contains(&interface) {
-                        found.push(interface);
-                    }
+                    add_once(&mut found, interface);
                 }
             }
         }

@@ -3,7 +3,7 @@
 //! `/` and `\` both separate folders here. The patterns of the TypeScript that name folders are read off the names between
 //! the separators.
 
-use crate::language_of_ending;
+use crate::{is_below, language_of_ending, with_slashes};
 use link_api::Run;
 use model::Language;
 use std::borrow::Cow;
@@ -56,14 +56,6 @@ fn is_fixture_folder(before: &str, name: &str) -> bool {
     matches!(name, "__fixtures__" | "__mocks__" | "testdata") || name == "fixtures" && matches!(before, "test" | "tests")
 }
 
-fn with_slashes(path: &str) -> Cow<'_, str> {
-    if path.contains('\\') {
-        Cow::Owned(path.replace('\\', "/"))
-    } else {
-        Cow::Borrowed(path)
-    }
-}
-
 /// The part of the path that holds folders of the repository: up to the end of the first root of packages or of routes that
 /// the language states, and all of it where there is none. A folder below such a root is a part of a package or of an
 /// address, whatever its name. The ending says the language where who asks does not.
@@ -99,7 +91,7 @@ fn in_project_test_directory(path: &str, run: &Run) -> bool {
         return false;
     }
     let path = with_slashes(path);
-    folders.iter().any(|folder| path.strip_prefix(run.text(*folder)).is_some_and(|rest| rest.starts_with('/')))
+    folders.iter().any(|folder| is_below(&path, run.text(*folder)))
 }
 
 /// Whether the path is that of a test: a unit test, one that puts parts together or one that drives a browser.

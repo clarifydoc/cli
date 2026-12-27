@@ -2,9 +2,10 @@
 //! which are found before the first table (`src/core/class-namespaces.ts` has the other half of them).
 
 use crate::context::Told;
+use crate::groups::add_once;
 use crate::{Cx, Res};
 use link_api::{Cached, ImportedDirectory, NumberMap, Package, Patch, Run, Text};
-use link_shared::dir_of;
+use link_shared::{dir_of, file_name, only};
 use model::{said, says, ClassInfo, FileAnalysis, FileId, ImportInfo, Key, Language, ManifestFactsHas};
 
 /// `packageDirectory`: what `buildImportDirectoryResolver` gives. It is asked with the source of an import, or a path the
@@ -39,14 +40,10 @@ pub(crate) fn build(cx: Cx) -> Res<ImportDirectory> {
         }
         directories.first_file.insert(dir, file.file_path);
         if !path.is_empty() {
-            directories.by_name.entry(texts.keep(last_name(path))).or_default().push(dir);
+            directories.by_name.entry(texts.keep(file_name(path))).or_default().push(dir);
         }
     }
     Ok(directories)
-}
-
-fn last_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or_default()
 }
 
 /// A directory whose last names are those of the import.
@@ -85,14 +82,13 @@ impl ImportDirectory {
             return Some(one.dir);
         }
         let project_of = |dir: Text| self.first_file.get(&dir).map(|file| Text::from(run.analysis(*file).project_id));
-        let mut own = fitting.iter().filter(|one| project_of(one.dir) == Some(project));
-        own.next().filter(|_| own.next().is_none()).map(|one| one.dir)
+        only(fitting.iter().filter(|one| project_of(one.dir) == Some(project))).map(|one| one.dir)
     }
 
     /// `.exact`: what the packages of the language say.
     pub fn exact(&self, cx: Cx, source: &str, from: FileId) -> Res<Told<Text>> {
         let run = cx.run;
-        if !has(run, run.language_of(from), ManifestFactsHas::PackageDirectory) {
+        if !run.gives(run.language_of(from), ManifestFactsHas::PackageDirectory) {
             return Ok(Told::Unsaid);
         }
         let asked = &cx.caches.packages.directory.exact;
@@ -121,7 +117,7 @@ impl ImportDirectory {
         Ok(match rule(run.path(from), source, &packages, &|dir| known(dir).is_some()) {
             ImportedDirectory::Unknown => Told::Unsaid,
             ImportedDirectory::Outside => Told::Nothing,
-            ImportedDirectory::At(dir) => known(&dir).map_or(Told::Unsaid, Told::Is),
+            ImportedDirectory::At(dir) => Told::or_unsaid(known(&dir)),
         })
     }
 }
@@ -130,10 +126,6 @@ fn agreeing(run: &Run, dir: Text, names: &[&str]) -> Agreeing {
     let path = run.texts.get(dir);
     let agree = path.rsplit('/').zip(names.iter().rev()).take_while(|(own, name)| own == *name).count();
     Agreeing { dir, names: agree, anchored: agree >= 2 || agree == path.split('/').count() }
-}
-
-pub(super) fn has(run: &Run, language: Language, hook: ManifestFactsHas) -> bool {
-    run.facts_for(language).is_some_and(|facts| facts.has.get(run.model(), hook).is_some())
 }
 
 /// `narrowedImportBindings`: the first half of the patches. An import that may bind several names, as its path spells them,
@@ -147,18 +139,13 @@ pub(crate) fn narrowed_import_bindings(cx: Cx) -> Res<Vec<Patch>> {
     for (file, clause) in stated {
         none = false;
         let (known, clause) = (clauses.entry(run.texts.keep(dir_of(run.path(file.file_path)))).or_default(), run.text(clause));
-        if !known.contains(&clause) {
-            known.push(clause);
-        }
+        add_once(known, clause);
     }
     if none {
         return Ok(Vec::new());
     }
     let mut narrowed = Vec::new();
     for file in run.files() {
-        if !has(run, file.language, ManifestFactsHas::ImportBindingNames) {
-            continue;
-        }
         let Some(narrow) = run.ask(file.language).import_binding_names()? else { continue };
         for (place, import) in file.imports.of(run.model()).iter().enumerate() {
             if import.specifiers.len() < 2 || import.in_scope.is_some() {
@@ -202,9 +189,7 @@ pub(crate) fn namespaced_part_places(cx: Cx) -> Res<Vec<Patch>> {
     for file in run.files() {
         for class in classes(file).iter().filter(|class| class.extension.is_none()) {
             let (known, namespace) = (declared.entry((file.language, class.name.into())).or_default(), of_class(class));
-            if !known.namespaces.contains(&namespace) {
-                known.namespaces.push(namespace);
-            }
+            add_once(&mut known.namespaces, namespace);
             if namespace != none {
                 known.declarers.push((file.file_path, namespace));
             }
@@ -245,7 +230,7 @@ fn namespace_placement<'d>(run: &Run, class: &ClassInfo, declared: impl Fn(&str)
         let (written, name) = (&path[..at], &path[at + between.len()..]);
         let namespaces = &declared(name)?.namespaces;
         // Inside a namespace the path goes on from it (`namespace League { void Away::Club::play() {} }`), or from the top.
-        let within = class.namespace.map(|own| run.text(own)).filter(|own| !own.is_empty()).map(|own| [own, between, written].concat());
+        let within = said(class.namespace).map(|own| [run.text(own), between, written].concat());
         let candidates = within.as_deref().into_iter().chain([written]).filter(|namespace| !namespace.is_empty());
         let found = candidates.filter_map(|namespace| run.texts.find(namespace)).find(|namespace| namespaces.contains(namespace))?;
         Some((run.texts.keep(name), found))
@@ -255,7 +240,7 @@ fn namespace_placement<'d>(run: &Run, class: &ClassInfo, declared: impl Fn(&str)
 /// The name of a file without its directory and its ending. A name that begins with its only point has no ending.
 // port: src/core/class-namespaces.ts#fileStem@9462d320021e
 fn file_stem(path: &str) -> &str {
-    let name = last_name(path);
+    let name = file_name(path);
     name.rfind('.').filter(|point| *point > 0).map_or(name, |point| &name[..point])
 }
 

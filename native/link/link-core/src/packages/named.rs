@@ -1,7 +1,10 @@
 //! By which path a class goes, and which files can name it.
 
 use crate::context::{ClassIndex, ProjectWide};
-use crate::languages::{nested_needs_owner, same_type_space};
+use crate::groups::add_once;
+use crate::languages::{nested_needs_owner, of_type_space};
+use crate::shape::{before, behind, ends_at};
+use crate::tables::stands_around;
 use crate::type_files::inherits::holds_class;
 use crate::{Cx, Res};
 use js_regex::js_regex;
@@ -18,24 +21,23 @@ fn from_import_root(path: &str) -> &str {
     path.strip_prefix("_root_.").unwrap_or(path)
 }
 
+/// The packages around one and then itself, the outermost first (`league`, `league.home`). None for the empty name.
+pub(crate) fn packages_around(package: &str) -> impl DoubleEndedIterator<Item = &str> {
+    let ends = package.match_indices('.').map(|(at, _)| at).chain((!package.is_empty()).then_some(package.len()));
+    ends.map(|end| &package[..end])
+}
+
 /// What an import may stand behind where it is read against the package of its file: nothing, and each package around it with
 /// its dot (in `package league.home` an `import cup._` may mean `league.cup`).
 // port: src/core/symbol-linker.ts#enclosingPrefixes@05879fbbaf09
 pub(super) fn enclosing_prefixes(package: &str) -> impl Iterator<Item = String> + '_ {
-    let ends = package.match_indices('.').map(|(at, _)| at).chain((!package.is_empty()).then_some(package.len()));
-    std::iter::once(String::new()).chain(ends.map(|end| format!("{}.", &package[..end])))
+    std::iter::once(String::new()).chain(packages_around(package).map(|package| format!("{package}.")))
 }
 
 impl<'m> Cx<'_, 'm> {
     /// The package that the file states for all of itself, empty for none.
     pub(super) fn package_of(self, file: FileId) -> &'m str {
         self.run.analysis(file).package_name(self.run.model()).map_or("", |name| self.run.text(name))
-    }
-
-    /// Whether the import gives the name to something, whatever that is called where it is declared.
-    pub(super) fn renames_to(self, import: &ImportInfo, name: Text) -> bool {
-        let model = self.run.model();
-        import.aliases(model).unwrap_or_default().rows(model).iter().any(|alias| Text::from(alias.value) == name)
     }
 
     /// The path that an import names the class of the file by: its package, the classes around it and its name. `None` for a
@@ -62,8 +64,7 @@ impl<'m> Cx<'_, 'm> {
         if !before.is_some_and(|before| before.ends_with(['\\', '/', '.', ':'])) {
             return false;
         }
-        let names = self.run.specifiers(import);
-        let others = || !names.is_empty() && !names.has(name) && !self.renames_to(import, name);
+        let others = || !self.run.specifiers(import).is_empty() && !self.names(import, name);
         import.glob(self.run.model()).is_some() || others() && nested_needs_owner(self.run, self.run.language_of(file))
     }
 
@@ -97,9 +98,9 @@ impl<'m> Cx<'_, 'm> {
         }
         if run.states(run.language_of(file), |facts| facts.nested_package_lookup) {
             let mut top_level = Vec::new();
-            for holder in declaring {
-                if same_type_space(run, file, *holder) && self.top_level_class(*holder, name)? {
-                    top_level.push(*holder);
+            for holder in of_type_space(run, file, declaring) {
+                if self.top_level_class(holder, name)? {
+                    top_level.push(holder);
                 }
             }
             let seen = self.nested_package_level(file, &top_level, |holder| self.package_of(holder), project_wide, self.package_of(file))?;
@@ -138,7 +139,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#importNamesType@4c3aa955a549
     pub(crate) fn import_names_type(self, import: &ImportInfo, name: Text) -> Res<bool> {
         let last = self.run.text(import.source).rsplit(['\\', '/', '.', ':']).next();
-        Ok(self.run.specifiers(import).has(name) || last == Some(self.run.texts.get(name)) || self.renames_to(import, name))
+        Ok(self.names(import, name) || last == Some(self.run.texts.get(name)))
     }
 
     /// The files at the first level of the packages around the file that holds any: its own package, each one around that, the
@@ -154,9 +155,7 @@ impl<'m> Cx<'_, 'm> {
         project_wide: ProjectWide,
         own: &str,
     ) -> Res<Vec<FileId>> {
-        let around = own.rmatch_indices('.').map(|(at, _)| at);
-        let levels = (!own.is_empty()).then_some(own.len()).into_iter().chain(around).map(|end| &own[..end]).chain([""]);
-        for level in levels {
+        for level in packages_around(own).rev().chain([""]) {
             let hits: Vec<FileId> = files.iter().copied().filter(|file| package_of(*file) == level).collect();
             if !hits.is_empty() {
                 return Ok(hits);
@@ -178,8 +177,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#topLevelClass@3d7e4b9211b3
     pub(crate) fn top_level_class(self, file: FileId, name: Text) -> Res<bool> {
         let Some(own) = self.first_class(file, name) else { return Ok(false) };
-        let holds = |class: &model::ClassInfo| holds_class(class, own) && (class.line < own.line || own.end_line < class.end_line);
-        Ok(!self.run.analysis(file).classes.of(self.run.model()).iter().any(holds))
+        Ok(!self.run.analysis(file).classes.of(self.run.model()).iter().any(|class| stands_around(class, own)))
     }
 
     /// Where a package holds its top-level classes only, whether the file can name such a class of `holder` bare: it is of the
@@ -208,7 +206,6 @@ impl<'m> Cx<'_, 'm> {
         if package.is_empty() {
             return Ok(false);
         }
-        let below = |full: &'_ str| full.strip_prefix(package).and_then(|rest| rest.strip_prefix('.')).map(str::to_string);
         let (simple, prefixes) = (run.texts.get(name), Vec::from_iter(enclosing_prefixes(own)));
         for import in imports.iter().map(I::borrow) {
             let source = run.text(import.source);
@@ -221,10 +218,10 @@ impl<'m> Cx<'_, 'm> {
                         }
                         continue;
                     }
-                    let Some(rest) = below(&full) else { continue };
+                    let Some(rest) = behind(&full, package) else { continue };
                     let declares = || run.analysis(holder).classes.of(model).iter().any(|class| run.texts.get(run.class_name(class)) == rest);
                     // The class of one owner, whether or not a record of the owner is there: an empty object leaves none.
-                    let of_owner = || rest.strip_suffix(simple).and_then(|rest| rest.strip_suffix('.')).is_some_and(|owner| !owner.contains('.'));
+                    let of_owner = || before(rest, ".", simple).is_some_and(|owner| !owner.contains('.'));
                     if rest == simple || declares() || of_owner() {
                         return Ok(true);
                     }
@@ -274,11 +271,8 @@ impl<'m> Cx<'_, 'm> {
                 }
                 let from = from_import_root(run.text(other.source));
                 let exported = run.texts.get(self.own_value(other.aliases(run.model()), head).unwrap_or(head));
-                let ends = from.strip_suffix(exported).is_some_and(|before| before.is_empty() || before.ends_with('.'));
-                let read = if ends { [from, &rest].concat() } else { [from, ".", exported, &rest].concat() };
-                if !paths.contains(&read) {
-                    paths.push(read);
-                }
+                let read = if ends_at(from, exported, ".") { [from, &rest].concat() } else { [from, ".", exported, &rest].concat() };
+                add_once(&mut paths, read);
             }
         }
         paths

@@ -103,7 +103,7 @@ impl<'m> Cx<'_, 'm> {
         if !counted && self.shape(link.call_name).is & NEW_WORD == 0 {
             return Ok(link);
         }
-        never!(self.tables.class_at.get(link.target_file, link.target_symbol).is_some(), 5980);
+        never!(self.tables.class_at.has(link.target_file, link.target_symbol), 5980);
         Ok(link)
     }
 

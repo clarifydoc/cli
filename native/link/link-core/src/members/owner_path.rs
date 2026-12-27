@@ -2,13 +2,17 @@
 //! name.
 
 use super::class_path::Classes;
+use crate::groups::add_once;
 use crate::languages::nested_needs_owner;
 use crate::lookup::evidence::declared_package_at;
 use crate::lookup::pick::path_to;
+use crate::shape::{begins_at, ends_at};
 use crate::tables::{OwnerPackage, TypeRef, CLASS_FILES_CAP};
 use crate::{Cx, Res};
 use js_regex::js_regex;
 use link_api::{Run, Text};
+use link_shared::only;
+use link_shared::written::is_capitalized;
 use model::{is_space, trim, FileAnalysis, FileId, FunctionInfo, ImportInfo, Language, ManifestFactsHas, Str};
 
 /// How many supertypes an owner path is followed through.
@@ -66,7 +70,7 @@ impl<'r> Cx<'r, '_> {
         let bound = self.binding(imports, head);
         let exported = bound.iter().filter_map(|import| self.alias_of(import, head)).find(|name| js_regex!(r"^[A-Z]\w*$").test(*name));
         // `Shop.Entry` beside `import league.Shop as LeagueShop`: that import does not bind `Shop`, the file's own package may.
-        let renamed_away = || imports.iter().any(|import| self.gives_as_alias(import, head));
+        let renamed_away = || run.texts.find(head).is_some_and(|head| imports.iter().any(|import| self.renames_to(import, head)));
         let package = source.package_name(model).map_or("", |package| run.text(package));
         if packaged && bound.is_empty() && !package.is_empty() && renamed_away() {
             let path = OwnerPackage { path: package.to_string(), source: file, inline: false, maybe: true };
@@ -89,7 +93,7 @@ impl<'r> Cx<'r, '_> {
     fn binding<'i>(self, imports: &'i [ImportInfo], name: &str) -> Vec<&'i ImportInfo> {
         let (run, model) = (self.run, self.run.model());
         let Some(text) = run.texts.find(name) else { return Vec::new() };
-        let lists = |import: &ImportInfo| run.specifiers(import).has(text) && !self.gives_as_alias(import, name);
+        let lists = |import: &ImportInfo| run.specifiers(import).has(text) && !self.renames_to(import, text);
         imports.iter().filter(|import| import.glob(model).is_none() && (self.alias_of(import, name).is_some() || lists(import))).collect()
     }
 
@@ -97,12 +101,6 @@ impl<'r> Cx<'r, '_> {
     fn alias_of(self, import: &ImportInfo, name: &str) -> Option<&'r str> {
         let name = self.run.texts.find(name)?;
         self.own_value(import.aliases(self.run.model()), name).map(|exported| self.run.texts.get(exported))
-    }
-
-    /// Whether the import gives the exported `name` another one.
-    fn gives_as_alias(self, import: &ImportInfo, name: &str) -> bool {
-        let model = self.run.model();
-        import.aliases(model).is_some_and(|aliases| aliases.rows(model).iter().any(|alias| self.run.text(alias.value) == name))
     }
 
     /// The full path that the import binds the name to.
@@ -186,8 +184,7 @@ impl<'r> Cx<'r, '_> {
         let leaf_name = run.texts.keep(leaf);
         for file in env.files_named(leaf_name)? {
             let package = declared_package_at(run, run.analysis(file), || Classes::of(run, file).first(leaf).map(|class| class.line));
-            let named = package.strip_suffix(space).is_some_and(|around| around.is_empty() || around.ends_with('.'));
-            if named && self.top_level_class(file, leaf_name)? {
+            if ends_at(package, space, ".") && self.top_level_class(file, leaf_name)? {
                 return Ok(true);
             }
         }
@@ -220,7 +217,7 @@ impl<'r> Cx<'r, '_> {
         let seen = env.file_of(owner_name)?;
         let owner_file = match along.as_deref() {
             None | Some([]) => seen,
-            Some(along) => seen.filter(|seen| along.contains(seen)).or(if let [file] = along { Some(*file) } else { None }),
+            Some(along) => seen.filter(|seen| along.contains(seen)).or_else(|| only(along.iter().copied())),
         };
         let Some(owner_file) = owner_file else {
             // An owner that an import takes from where no file of the project declares it is a library's.
@@ -235,7 +232,7 @@ impl<'r> Cx<'r, '_> {
                 None => named,
             };
             let holders = files.iter().filter_map(|file| self.nested_class_by_path(*file, written).map(|name| TypeRef { name, file: *file }));
-            return Ok(the_one(holders));
+            return Ok(only(holders));
         };
         if let Some(name) = self.nested_class_by_path(owner_file, written) {
             return Ok(Some(TypeRef { name, file: owner_file }));
@@ -246,7 +243,7 @@ impl<'r> Cx<'r, '_> {
         let (model, classes) = (run.model(), Classes::of(run, owner_file));
         let between = segments[1..].split_last().map_or(&[][..], |(_, between)| between);
         let holders = classes.at_owner_path(owner, between.iter().copied());
-        let alias = |class: &u32| self.own_value(classes.at(*class).type_members(model), leaf_name).filter(|alias| *alias != Text::EMPTY);
+        let alias = |class: &u32| self.own_value(classes.at(*class).type_members(model), leaf_name).and_then(Text::said);
         if let Some(alias) = holders.iter().find_map(alias) {
             return env.type_of(run.texts.get(alias), owner_file);
         }
@@ -258,12 +255,10 @@ impl<'r> Cx<'r, '_> {
             let Some(base) = owner_of_base(run, *base) else { continue };
             let path = [&[base], &segments[1..]].concat().join(".");
             if let Some(hit) = self.path_of_owner(&path, env, depth + 1, None)? {
-                if !hits.contains(&hit) {
-                    hits.push(hit);
-                }
+                add_once(&mut hits, hit);
             }
         }
-        Ok(the_one(hits.into_iter()))
+        Ok(only(hits))
     }
 
     /// The name of a declared type for a place that resolves it: with the path of the owners and, where constants are looked
@@ -276,9 +271,8 @@ impl<'r> Cx<'r, '_> {
     }
 
     fn read_scoped_type_name(self, written: &str, language: Language) -> Res<Option<Text>> {
-        let Some(name) = self.receiver_type_name(Some(written), language, true)?.filter(|name| *name != Text::EMPTY) else { return Ok(None) };
-        let lexical = || self.run.facts_for(language).is_some_and(|facts| facts.has.get(self.run.model(), ManifestFactsHas::LexicalConstants).is_some());
-        if !written.contains("::") || !lexical() {
+        let Some(name) = self.receiver_type_name(Some(written), language, true)?.and_then(Text::said) else { return Ok(None) };
+        if !written.contains("::") || !self.run.gives(language, ManifestFactsHas::LexicalConstants) {
             return Ok(Some(name));
         }
         let leaf = self.run.texts.get(name).rsplit(':').next().unwrap_or_default();
@@ -303,16 +297,11 @@ impl<'r> Cx<'r, '_> {
     }
 }
 
-/// The one of them, `None` for none and for several.
-fn the_one(mut of: impl Iterator<Item = TypeRef>) -> Option<TypeRef> {
-    of.next().filter(|_| of.next().is_none())
-}
-
 /// The name that a supertype has as an owner: without its arguments and what stands in front of it.
 fn owner_of_base<'m>(run: &Run<'m>, base: Str) -> Option<&'m str> {
     let base = run.text(base).split('<').next().unwrap_or_default();
     let name = trim(base.rsplit('.').next().unwrap_or_default());
-    name.starts_with(|c: char| c.is_ascii_uppercase()).then_some(name)
+    is_capitalized(name).then_some(name)
 }
 
 /// Whether the file binds the name to a value: a parameter or a field.
@@ -330,8 +319,7 @@ fn holds_value(run: &Run, source: &FileAnalysis, name: &str) -> bool {
 // port: src/core/symbol-linker.ts#inLibraryNamespace@809472b50bd3
 pub(super) fn in_library_namespace(run: &Run, language: Language, path: &str) -> bool {
     let owned = run.facts_for(language).and_then(|facts| facts.library_namespaces);
-    let holds = |space: &str| path.strip_prefix(space).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"));
-    owned.is_some_and(|spaces| spaces.of(run.model()).iter().any(|space| holds(run.text(*space))))
+    owned.is_some_and(|spaces| spaces.of(run.model()).iter().any(|space| begins_at(path, run.text(*space), "::")))
 }
 
 /// The names in front of the owner path in a type as it is written (`league` of `league.HomeTable.Entry`), empty for none.

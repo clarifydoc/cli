@@ -1,5 +1,5 @@
 use link_api::{ImportCx, Run, Text};
-use link_shared::{dir_of, posix};
+use link_shared::{dir_of, file_name, join_dir, posix};
 use lookup::LookupMap;
 use model::{FileId, ImportInfo, PackageEcosystem};
 use std::borrow::Cow;
@@ -45,9 +45,9 @@ fn resolve(importing: FileId, source: &str, specifier: Option<&str>, cx: ImportC
     let mut rest = if is_child { &segments[..] } else { &segments[1..] };
     // Each `super` is one module, so one folder, up.
     if head == "super" {
-        (below, dir) = (last_segment(dir), dir_of(dir));
+        (below, dir) = (file_name(dir), dir_of(dir));
         while let Some((&"super", further)) = rest.split_first() {
-            (below, dir, rest) = (last_segment(dir), dir_of(dir), further);
+            (below, dir, rest) = (file_name(dir), dir_of(dir), further);
         }
     }
     finish_module_path(dir, rest, specifier, cx, depth, below)
@@ -167,11 +167,11 @@ pub(crate) fn import_confinement(importing: FileId, source: &str, cx: ImportCx) 
 fn crate_src_of<'p>(path: &'p str, run: &Run) -> Option<&'p str> {
     let (mut dir, mut target) = (dir_of(path), None);
     loop {
-        if target.is_none() && TARGET_DIRS.contains(&last_segment(dir)) {
+        if target.is_none() && TARGET_DIRS.contains(&file_name(dir)) {
             target = Some(dir);
         }
         if holds_crate_root(dir, run) {
-            return target.filter(|_| last_segment(dir) != "src").or(Some(dir));
+            return target.filter(|_| file_name(dir) != "src").or(Some(dir));
         }
         if dir.is_empty() {
             return target;
@@ -191,15 +191,15 @@ pub(crate) fn crate_src_of_file<'m>(file: FileId, cx: ImportCx<'_, 'm>) -> Optio
 }
 
 fn holds_crate_root(dir: &str, run: &Run) -> bool {
-    ["lib.rs", "main.rs"].iter().any(|root| run.file(&join(dir, root)).is_some())
+    ["lib.rs", "main.rs"].iter().any(|root| run.file(&join_dir(dir, root)).is_some())
 }
 
 /// The folder of a file's child modules: `a/b.rs` has them in `a/b`, `a/mod.rs` and the root of a crate in `a`.
 // port: src/extractors/plugins/rust/module-resolver.ts#selfDirOf@3a0f08897274
 fn self_dir_of<'p>(path: &'p str, run: &Run) -> &'p str {
     let (dir, module) = (dir_of(path), path.strip_suffix(".rs").unwrap_or(path));
-    let is_target_root = TARGET_DIRS.contains(&last_segment(dir)) && crate_src_of(path, run) == Some(dir);
-    if is_target_root || matches!(last_segment(module), "mod" | "lib" | "main") {
+    let is_target_root = TARGET_DIRS.contains(&file_name(dir)) && crate_src_of(path, run) == Some(dir);
+    if is_target_root || matches!(file_name(module), "mod" | "lib" | "main") {
         dir
     } else {
         module
@@ -214,7 +214,7 @@ struct Crates(LookupMap<String, Option<String>>);
 fn workspace_crate(name: &str, cx: ImportCx) -> Option<String> {
     // The crate whose manifest names it so: `league_clubs` is the package `league-clubs`, whatever its folder is called.
     for package in [name, &name.replace('_', "-")] {
-        let src = cx.package_root(PackageEcosystem::Cargo, package).map(|root| join(root, "src"));
+        let src = cx.package_root(PackageEcosystem::Cargo, package).map(|root| join_dir(root, "src"));
         if let Some(src) = src.filter(|src| holds_crate_root(src, &cx)) {
             return Some(src);
         }
@@ -225,7 +225,7 @@ fn workspace_crate(name: &str, cx: ImportCx) -> Option<String> {
             let root = cx.path(analysis.file_path).strip_suffix("/src/lib.rs");
             // TypeScript finds no crate below a folder with a line break in its name.
             let Some(root) = root.filter(|root| !dir_of(root).contains(model::LINE_ENDS)) else { continue };
-            crates.entry(last_segment(root).replace('-', "_")).and_modify(|known| *known = None).or_insert(Some(join(root, "src")));
+            crates.entry(file_name(root).replace('-', "_")).and_modify(|known| *known = None).or_insert(Some(join_dir(root, "src")));
         }
         Crates(crates)
     });
@@ -246,7 +246,7 @@ fn module_file(dir: &str, path: &[&str], cx: ImportCx, below: &str) -> Option<Fi
     if let Some(module) = (1..=path.len()).rev().find_map(|length| exact_module_file(dir, &path[..length], &cx)) {
         return Some(module);
     }
-    if let Some(root) = ["lib.rs", "mod.rs", "main.rs"].iter().find_map(|root| cx.file(&join(dir, root))) {
+    if let Some(root) = ["lib.rs", "mod.rs", "main.rs"].iter().find_map(|root| cx.file(&join_dir(dir, root))) {
         return Some(root);
     }
     let beside = cx.file(&[dir, ".rs"].concat()).filter(|_| !dir.is_empty())?;
@@ -254,7 +254,7 @@ fn module_file(dir: &str, path: &[&str], cx: ImportCx, below: &str) -> Option<Fi
         return Some(beside);
     }
     let declared = cx.named_import_of(beside, below)?.source;
-    let loaded = format!("./{}/{below}", last_segment(dir));
+    let loaded = format!("./{}/{below}", file_name(dir));
     let is_declared = declared == "self" || declared.strip_prefix(loaded.as_str()).is_some_and(|rest| matches!(rest, ".rs" | "/mod.rs"));
     is_declared.then_some(beside)
 }
@@ -298,7 +298,7 @@ pub(crate) fn child_modules(importing: FileId, imports: &[ImportInfo], run: &Run
         if !is_loaded && source != "self" {
             continue;
         }
-        let loaded = if is_loaded { run.file(&posix::normalize(&join(beside, source))) } else { None };
+        let loaded = if is_loaded { run.file(&posix::normalize(&join_dir(beside, source))) } else { None };
         for name in run.specifiers(import).iter() {
             let module = if is_loaded { loaded } else { child_module_file(path, &[run.texts.get(name)], run) };
             if let Some(module) = module.filter(|module| *module != importing && modules.iter().all(|(known, _)| *known != name)) {
@@ -320,18 +320,6 @@ fn colons(path: &str) -> Cow<'_, str> {
 
 fn segments_of(path: &str) -> Vec<&str> {
     path.split("::").filter(|segment| !segment.is_empty() && *segment != "*").collect()
-}
-
-fn last_segment(path: &str) -> &str {
-    &path[path.rfind('/').map_or(0, |at| at + 1)..]
-}
-
-pub(crate) fn join(dir: &str, path: &str) -> String {
-    if dir.is_empty() {
-        path.to_string()
-    } else {
-        [dir, path].join("/")
-    }
 }
 
 /// The crate that a path begins with, by the key that its name compares under: a manifest may write `-` for `_`. None for a

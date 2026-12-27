@@ -1,6 +1,7 @@
 //! Which classes around a nested one the classes of a file come from: such a class is named bare there.
 
 use crate::context::ClassIndex;
+use crate::groups::add_once;
 use crate::{Cx, Res};
 use link_api::{Run, Text};
 use model::{ClassInfo, FileId};
@@ -24,9 +25,7 @@ fn add_super_names<'c>(run: &Run, classes: impl Iterator<Item = &'c ClassInfo>, 
         for base in class.extends.iter().filter(|base| **base != Text::EMPTY).chain(class.implements.of(run.model())) {
             let bare = run.text(*base).split('<').next().unwrap_or("");
             let name = run.texts.keep(bare.rsplit('.').next().unwrap_or(bare));
-            if !names.contains(&name) {
-                names.push(name);
-            }
+            add_once(names, name);
         }
     }
 }
@@ -34,7 +33,7 @@ fn add_super_names<'c>(run: &Run, classes: impl Iterator<Item = &'c ClassInfo>, 
 impl<'m> Cx<'_, 'm> {
     /// The first class of the name that the file declares.
     pub(crate) fn first_class(self, file: FileId, name: Text) -> Option<&'m ClassInfo> {
-        self.run.analysis(file).classes.of(self.run.model()).iter().find(|class| self.run.class_name(class) == name)
+        self.classes_named(file, name).next()
     }
 
     /// The names of the classes that hold the first class of the name.

@@ -60,6 +60,12 @@ pub(super) fn at(line: &mut Writer, place: &str) {
     line.close(Kind::Object);
 }
 
+/// A class of the file, by its place in the input.
+pub(super) fn class_at(run: &Run, line: &mut Writer, file: FileId, class: Id<ClassInfo>) {
+    let place = run.analysis(file).classes.place_of(class).expect("a class of the file");
+    at(line, &format!("{}.classes.{place}", file.index()));
+}
+
 /// `{"$entry": …}`: an entry of the table within another one, by the first key that it stands under.
 pub(super) fn entry(line: &mut Writer, key: &str) {
     line.open(Kind::Object);

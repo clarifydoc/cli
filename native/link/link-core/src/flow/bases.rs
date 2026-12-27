@@ -2,17 +2,15 @@
 
 use crate::context::Told;
 use crate::languages::same_type_space;
+use crate::shape::{begins_at, ends_at};
 use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
-use model::{ClassInfo, ClassInfoKind, FileId, Id};
+use link_shared::only;
+use model::{ClassInfoKind, FileId};
 
 impl Cx<'_, '_> {
-    fn class_at(self, class: TypeRef) -> Option<Id<ClassInfo>> {
-        self.tables.class_at.get(class.file, class.name).copied()
-    }
-
     /// Whether a base that is written behind a qualifier can be the class of the file. Where the file states its package, the
     /// qualifier is that package, the end of it, one inside it or a class of the file. A module alias is not judged.
     // port: src/core/symbol-linker.ts#qualifierFits@5ec916163050
@@ -20,13 +18,11 @@ impl Cx<'_, '_> {
         let path = model::trim(written.split('<').next().unwrap_or_default()).replace("::", ".");
         let Some((qualifier, _)) = path.rsplit_once('.') else { return true };
         let package = self.run.analysis(file).package_name(self.run.model()).map_or("", |package| self.run.text(package));
-        if package.is_empty() || package == qualifier {
-            return true;
-        }
-        let first = qualifier.split('.').next().and_then(|first| self.run.texts.find(first));
-        package.strip_suffix(qualifier).is_some_and(|rest| rest.ends_with('.'))
-            || qualifier.strip_prefix(package).is_some_and(|rest| rest.starts_with('.'))
-            || first.is_some_and(|first| self.tables.class_at.has(file, first))
+        let first = || qualifier.split('.').next().and_then(|first| self.run.texts.find(first));
+        package.is_empty()
+            || ends_at(package, qualifier, ".")
+            || begins_at(qualifier, package, ".")
+            || first().is_some_and(|first| self.tables.class_at.has(file, first))
     }
 
     /// The one file near `near` that declares the name as anything but an interface. The base of an interface may be an
@@ -36,10 +32,9 @@ impl Cx<'_, '_> {
         if from_interface || self.imported_externally(near, name)? {
             return Ok(None);
         }
-        let is_interface = |file| self.class_at(TypeRef { name, file }).is_some_and(|class| class.of(self.run.model()).kind == Some(ClassInfoKind::Interface));
+        let is_interface = |file| self.class_info(TypeRef { name, file }).is_some_and(|class| class.kind == Some(ClassInfoKind::Interface));
         let files = self.tables.class_files.of(name).iter().copied();
-        let mut concrete = files.filter(|file| !is_interface(*file) && same_type_space(self.run, near, *file));
-        Ok(concrete.next().filter(|_| concrete.next().is_none()))
+        Ok(only(files.filter(|file| !is_interface(*file) && same_type_space(self.run, near, *file))))
     }
 
     /// The class that the class extends, found as any type is that its file names: by the import, in the sub-project, then the
@@ -61,7 +56,7 @@ impl Cx<'_, '_> {
             Told::Unsaid => {}
         }
         let parent = self.run.texts.keep(bare_class_name(written));
-        let declared = self.class_at(class).map(|class| class.of(self.run.model()));
+        let declared = self.class_info(class);
         if let Some(declared) = declared.filter(|declared| self.run.class_name(declared) == parent) {
             // `class Outcome<T> : Outcome` extends the one of its name with another number of type parameters, never itself.
             let twin = self.arity_twin(class.file, Some(declared.line), Some(written), class.file, parent)?;

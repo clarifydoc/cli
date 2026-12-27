@@ -4,6 +4,7 @@
 //! here. So nothing that these two ask may read a point from the tables, and what they ask must not keep an answer that
 //! rests on one.
 
+use super::namesakes::holds;
 use super::paths::written_name_of;
 use crate::context::Told;
 use crate::tables::{Points, TypeRef};
@@ -29,7 +30,7 @@ fn type_fields_in_scope(cx: Cx, points: &mut Points, analysis: &FileAnalysis, cl
     let (run, model, file) = (cx.run, cx.run.model(), analysis.file_path);
     let Some(members) = cx.tables.member_types.of(file, run.class_name(class)) else { return Ok(()) };
     let modules = analysis.inline_modules.unwrap_or_default().of(model).iter();
-    let within: Vec<&InlineModuleSpan> = modules.filter(|module| class.line >= module.line && class.end_line <= module.end_line).collect();
+    let within: Vec<&InlineModuleSpan> = modules.filter(|module| holds(module, class.line, class.end_line)).collect();
     for property in class.properties.of(model) {
         let Some(point) = members.get(cx.name_key(analysis.language, property.name.into())).map(|point| points.of_mut(*point)) else { continue };
         let (name, Some(written)) = (point.type_name, property.r#type) else { continue };
@@ -64,7 +65,7 @@ fn imported_within(cx: Cx, analysis: &FileAnalysis, within: &[&InlineModuleSpan]
     let Some((rule, separator)) = cx.scope_rule(analysis.file_path).filter(|_| !within.is_empty()) else { return false };
     let (run, parent) = (cx.run, rule.parent_module.map(|parent| cx.run.text(parent)));
     run.imports_of(analysis.file_path).iter().any(|import| {
-        if !cx.binds(import, name) || !within.iter().any(|module| import.line >= module.line && import.line <= module.end_line) {
+        if !cx.binds(import, name) || !within.iter().any(|module| holds(module, import.line, import.line)) {
             return false;
         }
         let mut path: Vec<&str> = run.text(import.source).split(separator).collect();

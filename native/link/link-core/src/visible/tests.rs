@@ -136,7 +136,7 @@ fn where_an_import_names_a_folder_a_file_sees_the_packages_that_its_own_imports(
             assert_eq!(named("none", "club/a.go"), [""; 0]);
             let projects = |path: &str| cx.imported_projects_of(cx.file_of(path)).unwrap().iter().map(|project| cx.run.texts.get(*project)).collect::<Vec<_>>();
             assert_eq!(projects("club/a.go"), ["league"], "an import that names a folder names no sub-project");
-            let foreign = ["kit", "fmt", "league", "web"].map(|name| cx.head_names_foreign_package(cx.file_of("club/a.go"), name).unwrap());
+            let foreign = ["kit", "fmt", "league", "web"].map(|name| cx.head_names_foreign_package(cx.file_of("club/a.go"), cx.name(name)).unwrap());
             assert_eq!(foreign, [false, true, true, false]);
         },
     );

@@ -3,10 +3,14 @@
 use super::namesakes::{holds, module_name_of};
 use crate::classes::declaration::is_type_part;
 use crate::context::Told;
+use crate::groups::add_once;
+use crate::imports::bindings::takes_all;
 use crate::lookup::pick::Keep;
 use crate::tables::TypeRef;
 use crate::{Cx, Res};
 use link_api::{NumberMap, Text};
+use link_shared::only;
+use link_shared::written::is_word;
 use model::{FileId, ImportInfo, LanguagePluginManifestPathCallTypesNeedScope as Rule};
 use std::rc::Rc;
 
@@ -33,7 +37,6 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn path_type_ref(self, written: &str, name: Text, file: FileId, line: Option<u32>) -> Res<Told<FileId>> {
         let Some((rule, separator)) = self.scope_rule(file).filter(|(_, separator)| written.contains(separator)) else { return Ok(Told::Unsaid) };
         let (run, model, analysis) = (self.run, self.run.model(), self.run.analysis(file));
-        let or_unsaid = |file: Option<FileId>| file.map_or(Told::Unsaid, Told::Is);
         // The first name of the type in the text decides: `Result<Store, spare::Store>` hands back the bare one.
         let Some(receiver) = written_name_of(written, run.texts.get(name), separator) else { return Ok(Told::Unsaid) };
         let segments: Vec<&str> = receiver.split(separator).collect();
@@ -44,7 +47,7 @@ impl<'m> Cx<'_, 'm> {
         if up >= segments.len() || segments[..up].iter().any(|segment| !is_parent(segment)) {
             return Ok(Told::Unsaid);
         }
-        let own = || or_unsaid(self.declares_at_file_level(file, name).then_some(file));
+        let own = || Told::or_unsaid(self.declares_at_file_level(file, name).then_some(file));
         if up > 0 && segments.len() == up + 1 {
             return Ok(own());
         }
@@ -60,11 +63,11 @@ impl<'m> Cx<'_, 'm> {
         if parts.peek().is_some() {
             let classes = || analysis.classes.of(model).iter().filter(|class| run.class_name(class) == name);
             let inside = parts.any(|module| classes().any(|class| holds(module, class.line, class.end_line)));
-            return Ok(or_unsaid(inside.then_some(file)));
+            return Ok(Told::or_unsaid(inside.then_some(file)));
         }
         let reached = self.path_reaches(file, segments, name, separator)?;
         if !reached.is_empty() || is_own(&head) {
-            return Ok(if reached.len() == 1 { Told::Is(reached[0]) } else { Told::Unsaid });
+            return Ok(Told::or_unsaid(only(reached.iter().copied())));
         }
         if self.declares_at_file_level(file, name) {
             return Ok(Told::Nothing);
@@ -86,7 +89,7 @@ impl<'m> Cx<'_, 'm> {
         for path in paths {
             library = library && self.hands_library_type(path, name, file)?;
         }
-        let extends = |file: &FileId| self.class_of(TypeRef { name, file: *file }).is_some_and(|class| class.of(self.run.model()).extension.is_some());
+        let extends = |file: &FileId| self.class_info(TypeRef { name, file: *file }).is_some_and(|class| class.extension.is_some());
         let nameable: Vec<FileId> = self.nameable_class_files(name, file)?.into_iter().filter(|file| !library || extends(file)).collect();
         let open = self.declaration_candidates(&self.tables.class_at, name, &nameable, Keep::Declared)?;
         // `tempfile::TempDir` is a library's type, of which the project declares parts at most.
@@ -100,15 +103,11 @@ impl<'m> Cx<'_, 'm> {
         // `league::Club` of `league.rs`, or of `league/club.rs`: a module hands on what the files below it declare. A path that
         // leads nowhere the linker can follow says nothing, and the rules of the bare name choose.
         let modules: Vec<&str> = paths.iter().map(|path| path.rsplit(separator).next().unwrap_or("")).collect();
-        let mut named = open.iter().filter(|other| {
-            let path = self.run.path(**other);
-            let within = path.rsplit('/').skip(1).any(|directory| modules.contains(&directory));
-            within || modules.contains(&self.module_name(**other, file).unwrap_or(""))
+        let named = open.into_iter().filter(|other| {
+            let within = self.run.path(*other).rsplit('/').skip(1).any(|directory| modules.contains(&directory));
+            within || modules.contains(&self.module_name(*other, file).unwrap_or(""))
         });
-        Ok(match (named.next(), named.next()) {
-            (Some(one), None) => Told::Is(*one),
-            _ => Told::Unsaid,
-        })
+        Ok(Told::or_unsaid(only(named)))
     }
 
     /// The name of the module that the file is, by the rule of the language of the file that asks.
@@ -180,10 +179,9 @@ impl<'m> Cx<'_, 'm> {
         self.caches.type_files.path_reaches.get_or_try(key, || {
             let mut reached = Vec::new();
             self.follow_path(file, segments, name, separator, &mut |other| {
-                let class = self.class_of(TypeRef { name, file: other });
-                let declares = class.is_some_and(|class| !is_type_part(self.run, class.of(self.run.model())));
-                if declares && self.run.language_of(other) == self.run.language_of(file) && !reached.contains(&other) {
-                    reached.push(other);
+                let declares = self.class_info(TypeRef { name, file: other }).is_some_and(|class| !is_type_part(self.run, class));
+                if declares && self.run.language_of(other) == self.run.language_of(file) {
+                    add_once(&mut reached, other);
                 }
                 false
             })?;
@@ -253,9 +251,7 @@ impl<'m> Cx<'_, 'm> {
         if name == own {
             let forwarded = self.forwarded_class(at, own)?.map(|class| class.file);
             for file in std::iter::once(at).chain(forwarded) {
-                if !walk.files.contains(&file) {
-                    walk.files.push(file);
-                }
+                add_once(&mut walk.files, file);
             }
         }
         if depth >= MAX_HANDS {
@@ -291,11 +287,7 @@ impl<'m> Cx<'_, 'm> {
                 onward(files, leaf)?;
             }
         }
-        let hands_on = |import: &&ImportInfo| {
-            let listed = run.specifiers(import);
-            listed.has(name) || import.is_namespace || run.texts.find("*").is_some_and(|every| listed.has(every))
-        };
-        for import in imports.iter().filter(hands_on) {
+        for import in imports.iter().filter(|import| run.specifiers(import).has(name) || takes_all(run, import)) {
             onward(self.files_of(import, at)?, name)?;
         }
         Ok(())
@@ -329,11 +321,7 @@ impl<'m> Cx<'_, 'm> {
             }
             return Ok(false);
         }
-        let binds = |import: &&ImportInfo| {
-            let renames = || import.aliases(model).unwrap_or_default().rows(model).iter().any(|alias| alias.value == name);
-            run.specifiers(import).has(name) || renames()
-        };
-        let binding: Vec<&ImportInfo> = run.imports_of(source).iter().filter(binds).collect();
+        let binding: Vec<&ImportInfo> = run.imports_of(source).iter().filter(|import| self.names(import, name)).collect();
         if binding.is_empty() {
             return Ok(true);
         }
@@ -342,7 +330,7 @@ impl<'m> Cx<'_, 'm> {
             library = library && self.tables.name_scope.library.binds(self, source, import.source.into(), name)?;
         }
         if library {
-            return Ok(self.class_of(class).is_some_and(|class| class.of(model).extension.is_some()));
+            return Ok(self.class_info(class).is_some_and(|class| class.extension.is_some()));
         }
         let modules: Vec<&str> = binding.iter().map(|import| run.text(import.source).rsplit(separator).next().unwrap_or("")).collect();
         let named = |file: FileId| modules.contains(&self.module_name(file, source).unwrap_or(""));
@@ -362,7 +350,6 @@ impl<'m> Cx<'_, 'm> {
 /// `Result<spare::Store, Store>`): the matches of `\w+(?:<separator>\w+)*` whose last word is the name.
 // port: src/core/symbol-linker.ts#writtenNameOf@1982e596fc76
 pub(super) fn written_name_of<'w>(written: &'w str, name: &str, separator: &str) -> Option<&'w str> {
-    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let word_end = |from: usize| written[from..].find(|c| !is_word(c)).map_or(written.len(), |at| from + at);
     let mut from = 0;
     while let Some(start) = written[from..].find(is_word).map(|at| from + at) {

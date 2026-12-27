@@ -6,4 +6,5 @@ publish = false
 
 [dependencies]
 link-api = { workspace = true }
+link-shared = { workspace = true }
 model = { workspace = true }

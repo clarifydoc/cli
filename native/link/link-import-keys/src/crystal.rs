@@ -1,6 +1,5 @@
-use crate::first_part;
 use link_api::{Hooks, PackageRules};
-use link_shared::written::is_word;
+use link_shared::written::{first_part, is_word};
 use model::PackageEcosystem;
 use std::borrow::Cow;
 

@@ -132,6 +132,7 @@ name = "link-elixir"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-shared",
  "model",
 ]
 

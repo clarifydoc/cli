@@ -1,7 +1,7 @@
 //! What a language states of its files, its packages and its types, asked by more than one part of the linker.
 
 use link_api::{Run, Text};
-use link_shared::extension_family;
+use link_shared::{dir_with_slash, extension_family};
 use model::{FileId, Key, Language};
 
 /// Whether the language splits one type across the files of a folder: only there classes of one name in one folder are one
@@ -9,6 +9,21 @@ use model::{FileId, Key, Language};
 // port: src/core/definition-pick.ts#typesSpanFiles@f948cf063691
 pub(crate) fn types_span_files(run: &Run, language: Language) -> bool {
     run.states(language, |stated| stated.types_span_files)
+}
+
+/// The folder whose files write the types of the file together, where the language splits a type so.
+pub(crate) fn shared_folder(run: &Run, file: FileId) -> Option<Text> {
+    types_span_files(run, run.language_of(file)).then(|| run.texts.keep(dir_with_slash(run.path(file))))
+}
+
+/// Whether an import binds the names that the file then writes.
+pub(crate) fn imports_bind_names(run: &Run, language: Language) -> bool {
+    run.facts_for(language).is_some_and(|stated| stated.imports_bind_names.is_some())
+}
+
+/// Whether an import names a package and not the file or the name that is taken from it.
+pub(crate) fn imports_name_packages(run: &Run, language: Language) -> bool {
+    run.states(language, |stated| stated.imports_name_packages)
 }
 
 /// Whether the parts of a type stand in the files of its own folder only.
@@ -26,7 +41,7 @@ pub(crate) fn package_scoped(run: &Run, language: Language) -> bool {
 /// Whether the top-level classes alone make the package of the language: a nested class is named bare inside its owner only.
 // port: src/core/symbol-linker.ts#nestedNeedsOwner@dd01b0857f90
 pub(crate) fn nested_needs_owner(run: &Run, language: Language) -> bool {
-    let of_package = run.states(language, |stated| stated.imports_declared_packages) || run.states(language, |stated| stated.imports_name_packages);
+    let of_package = run.states(language, |stated| stated.imports_declared_packages) || imports_name_packages(run, language);
     of_package && !types_span_files(run, language)
 }
 
@@ -64,6 +79,11 @@ pub(crate) fn same_type_space(run: &Run, a: FileId, b: FileId) -> bool {
         [Some(a), Some(b)] => a == b,
         _ => run.language_of(a) == run.language_of(b),
     }
+}
+
+/// Those of the files whose types code of `file` can name.
+pub(crate) fn of_type_space(run: &Run, file: FileId, files: &[FileId]) -> Vec<FileId> {
+    files.iter().copied().filter(|holder| same_type_space(run, file, *holder)).collect()
 }
 
 #[cfg(test)]

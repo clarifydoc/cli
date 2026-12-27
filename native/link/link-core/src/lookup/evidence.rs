@@ -19,29 +19,25 @@ pub(crate) fn evidence_full_name(run: &Run, file: &FileAnalysis, separator: &str
         return rest.map_or_else(|| source.to_lowercase(), |rest| [source, separator, rest].concat().to_lowercase());
     }
     let classes = file.classes.of(model);
-    let several = classes.iter().any(|class| said(run.class_namespace(class)).is_some());
+    let several = classes.iter().any(|class| run.class_namespace(class).and_then(Text::said).is_some());
     let around = classes.iter().filter(|_| several).find(|class| class.line <= line && line <= class.end_line);
     let namespace = around.map_or(file.declared_namespace.map(Text::from), |class| run.class_namespace(class));
-    match said(namespace) {
+    match namespace.and_then(Text::said) {
         Some(namespace) => [run.texts.get(namespace), separator, written].concat().to_lowercase(),
         None => written.to_lowercase(),
     }
-}
-
-pub(super) fn said(name: Option<Text>) -> Option<Text> {
-    name.filter(|name| *name != Text::EMPTY)
 }
 
 /// Whether the file declares a class of the simple name, in lower case, whose namespace makes `full` of it
 /// ([`evidence_full_name`]). A file that states no namespace of a class of the name has that of the file.
 // port: src/core/class-evidence.ts#declaresEvidenceName@dcfd92df8fb1
 pub(super) fn declares_evidence_name(run: &Run, file: &FileAnalysis, separator: &str, simple: &str, full: &str) -> bool {
-    let is_full = |namespace: Option<Text>| match said(namespace) {
+    let is_full = |namespace: Option<Text>| match namespace.and_then(Text::said) {
         Some(namespace) => [run.texts.get(namespace), separator, simple].concat().to_lowercase() == full,
         None => simple.to_lowercase() == full,
     };
     let classes = file.classes.of(run.model());
-    let several = classes.iter().any(|class| said(run.class_namespace(class)).is_some());
+    let several = classes.iter().any(|class| run.class_namespace(class).and_then(Text::said).is_some());
     let mut named = classes.iter().filter(|class| several && run.texts.get(run.class_name(class)).to_lowercase() == simple).peekable();
     if named.peek().is_none() {
         return is_full(file.declared_namespace.map(Text::from));

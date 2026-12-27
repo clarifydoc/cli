@@ -2,14 +2,16 @@
 
 use super::Cache;
 use crate::context::Told;
+use crate::groups::add_once;
 use crate::imports::bindings::is_wildcard_import;
-use crate::languages::same_type_space;
+use crate::languages::{imports_bind_names, same_type_space};
 use crate::lookup::evidence::{declared_package_at, package_at};
 use crate::name_set::NameSet;
 use crate::tables::bare_supertype_name;
 use crate::{Cx, Res};
 use link_api::{Cached, NumberTable, PerFile, Text};
 use link_shared::is_external_import_source;
+use link_shared::written::{is_name, is_word};
 use model::{said, trim, ClassInfo, FileAnalysis, FileId, Id, ImportInfo, ManifestFacts};
 use std::cell::OnceCell;
 use std::cmp::Reverse;
@@ -96,10 +98,7 @@ fn places_in(cx: Cx, file: &FileAnalysis) -> Places {
         };
         places.of_class[at] = path;
         let place = Place { class: ids[at], path, nested: !holders.is_empty() };
-        match places.by_name.get_mut(name) {
-            Some(known) => known.push(place),
-            None => places.by_name.set(name, vec![place]),
-        }
+        places.by_name.push(name, place);
     }
     places
 }
@@ -160,7 +159,7 @@ impl<'r, 'm> Header<'r, 'm> {
             let source = run.text(import.source);
             let mut hits = self.declared_at(&paths, &format!("{source}{between}"), false);
             for file in self.declared_at(&paths, &format!("{source}.{}{between}", run.texts.get(*real)), false) {
-                add(&mut hits, file);
+                add_once(&mut hits, file);
             }
             if !hits.is_empty() {
                 return self.pick(leaf, &hits);
@@ -178,7 +177,7 @@ impl<'r, 'm> Header<'r, 'm> {
         if bindings.is_empty() {
             let mut wide: Vec<Text> = Vec::new();
             for import in from.imports.of(model).iter().filter(|import| is_wildcard_import(run, import)) {
-                add(&mut wide, import.source.into());
+                add_once(&mut wide, import.source.into());
             }
             let found = wide.iter().map(|source| self.declared_at(&paths, &format!("{}.{qualifier}", run.texts.get(*source)), true));
             let mut found = found.filter(|hits| !hits.is_empty());
@@ -186,17 +185,11 @@ impl<'r, 'm> Header<'r, 'm> {
                 return self.pick(leaf, &hits);
             }
         }
-        self.beside_the_project(&paths, (head, qualifier), &bindings, facts)
+        self.beside_the_project(&paths, (head, qualifier), &bindings)
     }
 
     /// Where no class of the project stands at the path: whether that shows that none is meant.
-    fn beside_the_project(
-        self,
-        paths: &Paths,
-        (head, qualifier): (Text, &str),
-        bindings: &[(&ImportInfo, Text)],
-        facts: Option<&ManifestFacts>,
-    ) -> Res<Told<FileId>> {
+    fn beside_the_project(self, paths: &Paths, (head, qualifier): (Text, &str), bindings: &[(&ImportInfo, Text)]) -> Res<Told<FileId>> {
         let run = self.cx.run;
         let in_space = paths.rows().iter().filter(|(_, at)| at.iter().any(|(file, _)| self.in_space(*file)));
         let spaced: Vec<&str> = in_space.map(|(path, _)| run.texts.get(*path)).collect();
@@ -207,7 +200,7 @@ impl<'r, 'm> Header<'r, 'm> {
         // class that is imported.
         let mut outside = !bindings.is_empty();
         for (import, real) in bindings {
-            outside = outside && self.leads_outside(import, *real, facts)?;
+            outside = outside && self.leads_outside(import, *real)?;
         }
         if outside {
             return Ok(Told::Nothing);
@@ -231,7 +224,7 @@ impl<'r, 'm> Header<'r, 'm> {
             let end = format!(".{qualifier}");
             let mut relative: Vec<FileId> = Vec::new();
             for path in spaced.iter().filter(|path| path.ends_with(&end)) {
-                self.declared_at(paths, path, false).into_iter().for_each(|file| add(&mut relative, file));
+                self.declared_at(paths, path, false).into_iter().for_each(|file| add_once(&mut relative, file));
             }
             match relative[..] {
                 [] => {}
@@ -278,8 +271,8 @@ impl<'r, 'm> Header<'r, 'm> {
     fn around(self, paths: &Paths, qualifier: &str, nested_lookup: bool) -> Option<Vec<FileId>> {
         let Header { cx, from, .. } = self;
         let own = package_at(cx.run, from, self.class.map(|class| class.of(cx.run.model()).line));
-        let place = self.class.and_then(|class| from.classes.ids().position(|other| other == class));
-        let heir = place.map_or("", |place| cx.run.texts.get(self.places(from.file_path).of_class[place]));
+        let place = self.class.and_then(|class| from.classes.place_of(class));
+        let heir = place.map_or("", |place| cx.run.texts.get(self.places(from.file_path).of_class[place as usize]));
         let mut scope = if heir.is_empty() { own } else { heir };
         let units = |text: &str| text.encode_utf16().count();
         while !scope.is_empty() {
@@ -308,7 +301,7 @@ impl<'r, 'm> Header<'r, 'm> {
         let is_part = |file: &FileId| declared(*file).is_some_and(|class| class.of(model).partial(model).is_some());
         let picked = self.cx.pick_declared(pool, self.from.file_path, &declared, None)?;
         let first_part = || pool.first().copied().filter(|_| pool.iter().all(is_part));
-        Ok(picked.or_else(first_part).map_or(Told::Nothing, Told::Is))
+        Ok(Told::or_nothing(picked.or_else(first_part)))
     }
 
     /// The files whose class of the name stands at the path; `nested_only` leaves those in which another class holds it.
@@ -316,7 +309,7 @@ impl<'r, 'm> Header<'r, 'm> {
         let at = self.cx.run.texts.find(path).and_then(|path| paths.get(path));
         let mut files = Vec::new();
         for (file, _) in at.into_iter().flatten().filter(|(file, nested)| (*nested || !nested_only) && self.in_space(*file)) {
-            add(&mut files, *file);
+            add_once(&mut files, *file);
         }
         files
     }
@@ -324,10 +317,10 @@ impl<'r, 'm> Header<'r, 'm> {
     /// Whether what the import binds lies outside of the project. Where a name reaches a file through its imports alone, a
     /// well-known prefix (`requests`, the `context` of another language) is no proof beside a module of the project that has
     /// that name.
-    fn leads_outside(self, import: &ImportInfo, real: Text, facts: Option<&ManifestFacts>) -> Res<bool> {
+    fn leads_outside(self, import: &ImportInfo, real: Text) -> Res<bool> {
         let Header { cx, from, .. } = self;
         let source = cx.run.text(import.source);
-        if facts.is_none_or(|facts| facts.imports_bind_names.is_none()) {
+        if !imports_bind_names(cx.run, from.language) {
             let has_file = |path: &str| cx.run.file(path).is_some();
             return Ok(is_external_import_source(from.file_path, source, &has_file, cx.run)? && !self.imports_class(import, real));
         }
@@ -370,14 +363,9 @@ impl<'r, 'm> Header<'r, 'm> {
             let mut files: NumberTable<Text, Vec<FileId>> = NumberTable::default();
             for file in run.files() {
                 for class in file.classes.of(run.model()) {
-                    let name = run.class_name(class);
-                    match files.get_mut(name) {
-                        Some(known) => {
-                            if known.last() != Some(&file.file_path) {
-                                known.push(file.file_path);
-                            }
-                        }
-                        None => files.set(name, vec![file.file_path]),
+                    let known = files.get_or_set(run.class_name(class), Vec::new);
+                    if known.last() != Some(&file.file_path) {
+                        known.push(file.file_path);
                     }
                 }
             }
@@ -391,10 +379,7 @@ impl<'r, 'm> Header<'r, 'm> {
             let mut paths = Paths::default();
             for file in self.files_of(name) {
                 for Place { path, nested, .. } in self.places(*file).by_name.get(name).into_iter().flatten() {
-                    match paths.get_mut(*path) {
-                        Some(at) => at.push((*file, *nested)),
-                        None => paths.set(*path, vec![(*file, *nested)]),
-                    }
+                    paths.push(*path, (*file, *nested));
                 }
             }
             Rc::new(paths)
@@ -417,23 +402,11 @@ impl<'r, 'm> Header<'r, 'm> {
     }
 }
 
-/// Adds what the list does not hold yet.
-fn add<T: PartialEq>(list: &mut Vec<T>, one: T) {
-    if !list.contains(&one) {
-        list.push(one);
-    }
-}
-
-fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /// The path of names in a written supertype, two or more, without its arguments and the alias of the global namespace that may
 /// lead it (`global::League.Club`).
 fn path_of(written: &str) -> Option<&str> {
     let bare = written.find(['<', '[', '(']).map_or(written, |end| &written[..end]);
     let path = trim(bare.rfind("::").map_or(bare, |at| &bare[at + 2..]));
-    let is_name = |part: &str| part.starts_with(|c: char| is_word(c) && !c.is_ascii_digit()) && part.chars().all(is_word);
     (path.contains('.') && path.split('.').all(is_name)).then_some(path)
 }
 

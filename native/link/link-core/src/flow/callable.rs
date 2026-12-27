@@ -1,11 +1,11 @@
 //! The fields that hold a function, and the class that declares the one a call goes through.
 
-use super::is_word;
 use crate::name_set::NameSet;
 use crate::tables::TypeRef;
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::written::is_one_word;
 use model::{FileId, FunctionInfo, Id, Language, Str};
 use std::borrow::Cow;
 
@@ -53,17 +53,17 @@ impl<'r, 'm> Cx<'r, 'm> {
                     .and_then(|callable| callable.of(model).enclosing_class(model))
                     .map(|class| run.text(class).into()),
             }
-        } else if !receiver.is_empty() && receiver.chars().all(is_word) {
+        } else if is_one_word(receiver) {
             self.receiver_declared_type(call.file, call.symbol, call.receiver)?
         } else {
             None
         };
         let named = self.receiver_type_name(written.as_deref(), run.language_of(call.file), false)?;
-        let Some(name) = named.filter(|name| *name != Text::EMPTY) else { return Ok(None) };
+        let Some(name) = named.and_then(Text::said) else { return Ok(None) };
         let mut at = self.locate_class(name, call.file, project_of(run, call.file))?.map(|file| TypeRef { name, file });
         for hop in 0..=MOST_BASES {
             let Some(class) = at else { break };
-            let declared = self.tables.class_at.get(class.file, class.name).map(|class| class.of(model));
+            let declared = self.class_info(class);
             let is_field =
                 |class: &model::ClassInfo| class.properties.of(model).iter().any(|field| field.name == call.member && field.callable(model).is_some());
             if declared.is_some_and(is_field) {

@@ -141,10 +141,6 @@ impl<K: PartialEq> Open<K> {
 }
 
 impl Cx<'_, '_> {
-    pub(crate) fn class_of(self, class: TypeRef) -> Option<Id<ClassInfo>> {
-        self.tables.class_at.get(class.file, class.name).copied()
-    }
-
     /// Whether the file takes the name from a package or the standard library: whatever the project declares, it is that one's.
     // port: src/core/symbol-linker.ts#importedExternally@1fa314bcecc4
     pub(crate) fn imported_externally(self, file: FileId, name: Text) -> Res<bool> {

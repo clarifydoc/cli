@@ -104,6 +104,39 @@ pub fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |at| &path[..at])
 }
 
+/// The name of a file or of a folder without the path to it.
+pub fn file_name(path: &str) -> &str {
+    path.rfind('/').map_or(path, |at| &path[at + 1..])
+}
+
+/// The path with `/` between its parts.
+pub fn with_slashes(path: &str) -> Cow<'_, str> {
+    if path.contains('\\') {
+        Cow::Owned(path.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(path)
+    }
+}
+
+/// Whether the path lies in the folder or in one below it. All lies below the root, which this does not know as ``.
+pub fn is_below(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The path of what lies in a folder, as both are written; the root is ``.
+pub fn join_dir(dir: &str, path: &str) -> String {
+    let between = if dir.is_empty() { "" } else { "/" };
+    [dir, between, path].concat()
+}
+
+/// How many folders the two paths begin with alike.
+// port: src/extractors/plugins/elixir/module-imports.ts#sharedDirectories@d230d1ce8dbe
+pub fn shared_directories(a: &str, b: &str) -> usize {
+    let directories = |path: &str| path.matches('/').count();
+    let both = a.split('/').zip(b.split('/')).take(directories(a).min(directories(b)));
+    both.take_while(|(a, b)| a == b).count()
+}
+
 /// The path of a folder and one from there, without the steps in it. A step above the root stays there. Core reads a
 /// backslash as a slash, which is done before.
 // port: src/core/import-index.ts#normalizeJoin@0dd3a028cc7e
@@ -164,7 +197,7 @@ pub fn pick_by_path_affinity<'p, T: Copy>(candidates: &[T], path_of: impl Fn(T) 
 /// the asking file.
 // port: src/extractors/plugins/shared/path-utils.ts#resolveViewBySuffix@364e07de453d
 pub fn resolve_view_by_suffix(view: &str, candidates: &[FileId], from: FileId, run: &Run) -> Option<FileId> {
-    let slashed = view.replace('\\', "/");
+    let slashed = with_slashes(view);
     let wanted = slashed.trim_start_matches('/');
     let whole = js_regex!(r"\.\w+$").test(wanted);
     let ends_so = |path: &str| {
@@ -172,6 +205,6 @@ pub fn resolve_view_by_suffix(view: &str, candidates: &[FileId], from: FileId, r
         let mut rests = starts.filter_map(|at| path[at..].strip_prefix(wanted));
         rests.any(|rest| if whole { rest.is_empty() } else { js_regex!(r"^(?:\.\w+)+$").test(rest) })
     };
-    let found: Vec<FileId> = candidates.iter().copied().filter(|file| ends_so(&run.path(*file).replace('\\', "/"))).collect();
+    let found: Vec<FileId> = candidates.iter().copied().filter(|file| ends_so(&with_slashes(run.path(*file)))).collect();
     pick_by_path_affinity(&found, |file| run.path(file), run.path(from))
 }

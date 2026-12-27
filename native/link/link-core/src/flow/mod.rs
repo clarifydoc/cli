@@ -47,11 +47,6 @@ impl Cache {
     }
 }
 
-/// `\w`.
-fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /// Whether some file states how values flow. Nothing is made for them where none does.
 // port: src/core/value-flow.ts#hasValueFlowFacts@bade91862f7e
 pub(crate) fn has_value_flow_facts(run: &Run) -> bool {

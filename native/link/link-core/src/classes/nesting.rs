@@ -2,7 +2,7 @@
 //! owners.
 
 use crate::groups::Groups;
-use crate::tables::{classes_around, classes_in_order};
+use crate::tables::{classes_around, classes_in_order, nested_are_members};
 use crate::{name_set::NameSet, Cx, Res};
 use link_api::Text;
 use model::FileId;
@@ -47,7 +47,7 @@ impl<'r> Cx<'r, '_> {
 
     /// Whether a nested class is an attribute of its owner, by the language of the file.
     pub(crate) fn nested_are_members(self, file: FileId) -> bool {
-        self.run.facts_for(self.run.language_of(file)).is_some_and(|stated| stated.nested_classes_are_members.is_some())
+        nested_are_members(self.run, self.run.language_of(file))
     }
 
     /// Whether the file declares classes of the name and each one inside another class, so that no bare name outside their

@@ -30,8 +30,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the types of the language can be restricted to a module.
     fn restricts_types(self, file: FileId) -> bool {
-        let stated = self.run.facts_for(self.run.language_of(file));
-        stated.is_some_and(|stated| stated.has.get(self.run.model(), ManifestFactsHas::SeesRestrictedMember).is_some())
+        self.run.gives(self.run.language_of(file), ManifestFactsHas::SeesRestrictedMember)
     }
 
     /// Whether some declaration of the name is kept from the file.
@@ -94,9 +93,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         if file == from {
             return Ok(true);
         }
-        let model = self.run.model();
-        let local = self.class_of(TypeRef { name, file }).is_some_and(|class| class.of(model).file_local(model).is_some());
-        if local && self.include_closure(from)?.get(file).is_none() {
+        let local = self.class_info(TypeRef { name, file }).is_some_and(|class| class.file_local(self.run.model()).is_some());
+        if local && !self.include_closure(from)?.contains(file) {
             return Ok(false);
         }
         Ok(!self.hidden_type(file, name, from)?)

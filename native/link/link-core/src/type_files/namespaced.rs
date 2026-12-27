@@ -1,12 +1,14 @@
 //! The class that a name means where classes stand in namespaces (`league::Club`), or in packages that an import names.
 
 use crate::context::{ProjectWide, Told};
-use crate::languages::same_type_space;
+use crate::languages::{of_type_space, same_type_space};
 use crate::lookup::pick::Keep;
 use crate::name_set::NameSet;
+use crate::shape::before;
 use crate::tables::TypeRef;
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::only;
 use model::{said, FileId, Language};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -64,8 +66,8 @@ impl<'m> Cx<'_, 'm> {
             let inside = |path: &str| if from == Text::EMPTY { path.to_string() } else { [run.texts.get(from), "::", path].concat() };
             let (Some(name), Some(namespace)) = (run.texts.find(&inside(path)), run.texts.find(&inside(qualifier))) else { continue };
             let stands = |other: &FileId| {
-                let class = self.class_of(TypeRef { name, file: *other });
-                same_type_space(run, file, *other) && class.is_some_and(|class| run.class_namespace(class.of(run.model())) == Some(namespace))
+                let class = self.class_info(TypeRef { name, file: *other });
+                same_type_space(run, file, *other) && class.is_some_and(|class| run.class_namespace(class) == Some(namespace))
             };
             let named: Vec<FileId> = self.tables.class_files.of(name).iter().copied().filter(stands).collect();
             let one = match named[..] {
@@ -73,7 +75,7 @@ impl<'m> Cx<'_, 'm> {
                 [one] => Some(one),
                 _ => self.only_included(&named, file)?,
             };
-            return Ok(one.map_or(Told::Nothing, |file| Told::Is(TypeRef { name, file })));
+            return Ok(Told::or_nothing(one.map(|file| TypeRef { name, file })));
         }
         Ok(Told::Unsaid)
     }
@@ -86,7 +88,7 @@ impl<'m> Cx<'_, 'm> {
         if by_last_name {
             let run = self.run;
             let own = |decl: &Decl| {
-                let path = run.texts.get(decl.class.name).strip_suffix(run.texts.get(name)).and_then(|path| path.strip_suffix("::"));
+                let path = before(run.texts.get(decl.class.name), "::", run.texts.get(name));
                 decl.namespace != Text::EMPTY && path == Some(run.texts.get(decl.namespace))
             };
             decls = self.namespaced_by_leaf(name).iter().flat_map(|name| self.declared_in_spaces(*name, file)).filter(own).collect();
@@ -168,27 +170,21 @@ impl<'m> Cx<'_, 'm> {
             return Ok(Told::Is(pool[0].class));
         }
         let seen = self.include_closure(file)?;
-        let mut reached = pool.iter().filter(|decl| seen.get(decl.class.file).is_some());
-        Ok(match (reached.next(), reached.next()) {
-            (Some(one), None) => Told::Is(one.class),
-            _ => Told::Nothing,
-        })
+        Ok(Told::or_nothing(only(pool.iter().map(|decl| decl.class).filter(|class| seen.contains(class.file)))))
     }
 
     /// The one of the files that the file includes.
     pub(super) fn only_included(self, files: &[FileId], file: FileId) -> Res<Option<FileId>> {
         let seen = self.include_closure(file)?;
-        let mut reached = files.iter().copied().filter(|other| seen.get(*other).is_some());
-        Ok(reached.next().filter(|_| reached.next().is_none()))
+        Ok(only(files.iter().copied().filter(|other| seen.contains(*other))))
     }
 
     /// The declarations of the name in the type space of the file.
     fn declared_in_spaces(self, name: Text, file: FileId) -> Vec<Decl> {
-        let (run, model) = (self.run, self.run.model());
-        let files = self.tables.class_files.of(name).iter().filter(|other| same_type_space(run, file, **other));
-        let decls = files.filter_map(|file| {
-            let class = TypeRef { name, file: *file };
-            let declared = self.class_of(class)?.of(model);
+        let run = self.run;
+        let decls = of_type_space(run, file, self.tables.class_files.of(name)).into_iter().filter_map(|file| {
+            let class = TypeRef { name, file };
+            let declared = self.class_info(class)?;
             declared.extension.is_none().then(|| Decl { class, namespace: run.class_namespace(declared).unwrap_or(Text::EMPTY) })
         });
         decls.collect()

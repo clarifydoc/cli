@@ -1,10 +1,12 @@
 //! The class that an import makes of a name: one it renames, one of a module it binds, one that a barrel hands on.
 
 use crate::imports::MAX_REEXPORT_DEPTH;
+use crate::languages::imports_bind_names;
 use crate::tables::TypeRef;
 use crate::{Cx, Res};
 use link_api::Text;
-use link_shared::is_external_import_source;
+use link_shared::written::is_word;
+use link_shared::{is_external_import_source, only};
 use model::{said, ExportInfoKind, FileId, ImportInfo, Language};
 
 /// A class under the name that its own file declares, and that file where it is found.
@@ -26,8 +28,7 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         // An import that names its module by a path and leads to no file of the project is a package's.
-        let names_paths = self.run.facts_for(self.run.language_of(file)).is_some_and(|stated| stated.imports_bind_names.is_some());
-        if target.is_none() && names_paths {
+        if target.is_none() && imports_bind_names(self.run, self.run.language_of(file)) {
             return Ok(Some((exported, None)));
         }
         // An import in braces names a package and lists the class: the one that the package declares goes before a namesake.
@@ -38,8 +39,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let found = self.type_file_for(exported, file, project, name)?;
         // A class that the container registers is no export of the module that an import names.
-        let registered =
-            |file| self.class_of(TypeRef { name: exported, file }).is_some_and(|class| class.of(self.run.model()).registered(self.run.model()).is_some());
+        let registered = |file| self.class_info(TypeRef { name: exported, file }).is_some_and(|class| class.registered(self.run.model()).is_some());
         let found = match found.filter(|found| !registered(*found)) {
             Some(found) if self.within_import_confinement(import.source.into(), file, found, None)? => Some(found),
             _ => None,
@@ -51,18 +51,14 @@ impl<'m> Cx<'_, 'm> {
     /// garage::Mechanic as Fixer`), and that name. A default binding names the module's default, whatever the module calls it.
     // port: src/core/symbol-linker.ts#importRename@8463e8b32ec9
     fn import_rename(self, local: Text, file: FileId) -> Res<Option<(&'m ImportInfo, Text)>> {
-        let model = self.run.model();
         for import in self.run.imports_of(file) {
             if self.guards_name(import, local) && self.import_path(import.source.into(), file)?.is_some() {
                 return Ok(None);
             }
             let exported = if self.default_binding(import, local) {
-                self.import_path(import.source.into(), file)?.and_then(|target| {
-                    let exports = self.run.analysis(target).exports.of(model);
-                    exports.iter().find(|export| export.kind == ExportInfoKind::Default).and_then(|export| said(export.source_name)).map(Text::from)
-                })
+                self.import_path(import.source.into(), file)?.and_then(|target| self.default_export_name(target))
             } else {
-                self.own_value(import.aliases(model), local).filter(|exported| *exported != Text::EMPTY)
+                self.own_value(import.aliases(self.run.model()), local).and_then(Text::said)
             };
             if let Some(exported) = exported.filter(|exported| *exported != local) {
                 return Ok(Some((import, exported)));
@@ -167,7 +163,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // `cup.draw.Draw` after `from league import cup`: the module inside the package is not ported.
         never!(found.is_empty() && own_rules && qualifier.contains('.') && stated.is_some_and(|stated| stated.submodules_are_members == Some(true)), 16290);
-        Ok(if found.len() == 1 { Some(found[0]) } else { None })
+        Ok(only(found))
     }
 
     /// Whether the source of an import is outside the project. Where imports name packages that files declare, one with a dot is
@@ -197,7 +193,7 @@ impl<'m> Cx<'_, 'm> {
 /// What stands before `.name` in the written type, where nothing longer begins or ends there:
 /// `(?:^|[^\w.])([A-Za-z_][\w.]*)\.name(?![\w.])`.
 fn qualifier_of<'w>(written: &'w str, name: &str) -> Option<&'w str> {
-    let in_path = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+    let in_path = |c: char| is_word(c) || c == '.';
     let mut from = 0;
     while let Some(start) = written[from..].find(in_path).map(|at| from + at) {
         let end = written[start..].find(|c| !in_path(c)).map_or(written.len(), |at| start + at);

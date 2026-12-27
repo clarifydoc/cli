@@ -11,6 +11,8 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use named::packages_around;
+
 pub use directory::ImportDirectory;
 pub use outside::{OutsidePackages, PackageKeys};
 pub use scope::{ImportReach, LibraryImport, NameScope};

@@ -18,6 +18,11 @@ impl Text {
     pub const fn index(self) -> usize {
         self.0.get() as usize - 1
     }
+
+    /// The text where it says something, as [`model::said`] gives one of the facts.
+    pub fn said(self) -> Option<Text> {
+        (self != Text::EMPTY).then_some(self)
+    }
 }
 
 impl From<Str> for Text {

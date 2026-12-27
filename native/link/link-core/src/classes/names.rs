@@ -9,7 +9,7 @@ impl Cx<'_, '_> {
     /// stands before the first one. One that is empty or that the run has not as a text bears no class.
     pub(crate) fn owners_of(self, name: Text) -> impl Iterator<Item = Text> {
         let shape = self.shape(name);
-        let first = shape.head.filter(|head| shape.parts > 2 && *head != Text::EMPTY);
+        let first = shape.head.and_then(Text::said).filter(|_| shape.parts > 2);
         shape.owner.into_iter().chain(first)
     }
 
@@ -21,7 +21,7 @@ impl Cx<'_, '_> {
             2 => shape.tail,
             _ => self.run.texts.get(name).split_once('.').and_then(|(_, rest)| self.run.texts.find(rest)),
         };
-        shape.head.filter(|head| *head != Text::EMPTY).zip(rest)
+        shape.head.and_then(Text::said).zip(rest)
     }
 
     /// `` `${class}.${member}` ``, where the run has that text.

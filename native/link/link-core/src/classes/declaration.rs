@@ -1,5 +1,6 @@
 //! What the declaration of a class says of itself, without a table.
 
+use crate::shape::begins_at;
 use crate::tables::bare_supertype_name;
 use link_api::{Run, Text};
 use model::{said, ClassInfo, FileAnalysis, FunctionInfo, Num};
@@ -39,8 +40,18 @@ pub(crate) fn declared_supertypes(run: &Run, class: &ClassInfo, file: &FileAnaly
 /// facts do not have excludes nothing.
 // port: src/core/symbol-linker.ts#namespaceHolds@40865dff23fe
 pub(crate) fn namespace_holds(run: &Run, part: &ClassInfo, class: &ClassInfo) -> bool {
-    let [part, class] = [part, class].map(|of| run.class_namespace(of).map_or("", |name| run.texts.get(name)));
-    part.is_empty() || class.is_empty() || class == part || class.strip_prefix(part).is_some_and(|inner| inner.starts_with("::"))
+    let [part, class] = [part, class].map(|of| namespace_text(run, Some(of)));
+    may_hold(part, class)
+}
+
+/// The namespace of the class, empty where the facts say none.
+pub(crate) fn namespace_text<'r>(run: &'r Run, class: Option<&ClassInfo>) -> &'r str {
+    class.and_then(|class| run.class_namespace(class)).map_or("", |name| run.texts.get(name))
+}
+
+/// Whether the one namespace is the other or around it, where both are known.
+pub(crate) fn may_hold(outer: &str, inner: &str) -> bool {
+    outer.is_empty() || inner.is_empty() || begins_at(inner, outer, "::")
 }
 
 #[cfg(test)]

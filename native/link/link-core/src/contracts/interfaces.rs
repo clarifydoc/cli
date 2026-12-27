@@ -4,21 +4,21 @@ use super::signatures::{signature_of, Signatures};
 use crate::classes::declaration::declared_supertypes;
 use crate::context::Told;
 use crate::languages::{same_type_space, types_span_files};
-use crate::lookup::pick::{closest_by_dir, path_to};
+use crate::lookup::pick::{closest_by_dir, written_path};
 use crate::name_set::NameSet;
-use crate::tables::{bare_supertype_name, class_key, declares_types};
+use crate::tables::{bare_supertype_name, class_key, type_decls};
 use crate::tables::{Implementation, InterfaceEntry, InterfaceId, InterfaceMethod, Interfaces, MethodPlace, MethodSet, MethodSetId};
 use crate::tables::{MethodSignature, TwinAsked, TwinSide, TypeRef};
 use crate::{Cx, Res};
 use link_api::{NumberMap, NumberTable, Text};
-use link_shared::dir_with_slash;
-use model::{ClassInfo, ClassInfoKind, FileAnalysis, FileId, Id, List, Str};
+use link_shared::{dir_with_slash, only};
+use model::{said, ClassInfo, ClassInfoKind, FileAnalysis, FileId, Id, List, Str};
 use std::mem::take;
 
 /// Every interface, with the classes that implement it and the interfaces that extend it.
 // port: src/core/symbol-linker.ts#buildInterfaceImplMap@8232a2b1ff23
 pub(crate) fn interfaces(cx: Cx) -> Res<Interfaces> {
-    let files = cx.run.files().iter().filter(|file| declares_types(cx.run, file)).collect();
+    let files = type_decls(cx.run).collect();
     let mut making = Making { cx, files, out: Interfaces::default(), by_name: NumberMap::default() };
     making.declare();
     making.give_embedded();
@@ -155,10 +155,7 @@ impl<'r, 'm> Making<'r, 'm> {
         around.push(entry);
         let file = self.file_of(entry);
         for name in names {
-            let mut defs = self.seen_by(file, *name).filter(|def| *def != entry);
-            let one = defs.next().filter(|_| defs.next().is_none());
-            drop(defs);
-            let one = one.filter(|def| self.out.at(*def).structural);
+            let one = only(self.seen_by(file, *name).filter(|def| *def != entry)).filter(|def| self.out.at(*def).structural);
             let Some(def) = one.filter(|def| self.flatten(*def, embeds, done, around)) else {
                 self.out.at_mut(entry).structural = false;
                 around.pop();
@@ -187,8 +184,7 @@ impl<'r, 'm> Making<'r, 'm> {
             for file in &files {
                 let path = file.file_path;
                 for Class { info, .. } in classes(cx, file) {
-                    let over = info.defined_over(model).filter(|over| *over != Str::EMPTY);
-                    let Some(over) = over.filter(|_| info.kind == Some(ClassInfoKind::Type)) else { continue };
+                    let Some(over) = said(info.defined_over(model)).filter(|_| info.kind == Some(ClassInfoKind::Type)) else { continue };
                     let name = run.class_name(info);
                     if self.out.id_of(path, name).is_some() {
                         continue;
@@ -242,7 +238,7 @@ impl<'r, 'm> Making<'r, 'm> {
         if !target.in_several_scopes(run, name) {
             return Ok(Some(def));
         }
-        let path: Vec<Text> = path_to(Some(written), bare)?.into_iter().map(|part| run.texts.keep(part)).collect();
+        let path = written_path(run, Some(written), bare)?;
         let asked = TwinAsked { imports: run.imports_of(file), line, written: &path, name, side: TwinSide::Class, inherited: None, header: Some(class.0.at) };
         let twin = cx.twins(file).named_twin(run, asked, target)?;
         Ok(twin.and_then(|twin| self.out.id_of(def_file, class_key(run, &run.analysis(def_file).classes.of(run.model())[twin as usize]))))
@@ -430,13 +426,10 @@ impl<'r, 'm> Making<'r, 'm> {
             for Class { info, .. } in classes(cx, file).filter(|class| !is_interface(class.info)) {
                 let name = run.class_name(info);
                 let key = (scope, name);
-                if shapes.get(key).is_none() {
-                    shapes.set(key, Shape { name, file: path, methods: NumberTable::default() });
-                }
-                let Some(shape) = shapes.get_mut(key) else { continue };
+                let shape = shapes.get_or_set(key, || Shape { name, file: path, methods: NumberTable::default() });
                 for method in info.methods.of(model) {
                     let held = by_kind && method.pointer_receiver(model).is_some() && !addressed.contains(name);
-                    if held || shape.methods.get(Text::from(method.name)).is_some() {
+                    if held || shape.methods.contains(Text::from(method.name)) {
                         continue;
                     }
                     let signature = Some(signature_of(run, method, info, path));
@@ -457,7 +450,7 @@ impl<'r, 'm> Making<'r, 'm> {
             for (key, (file, embedded)) in embeds.rows() {
                 for name in *embedded {
                     for (name, method) in self.promoted((shapes.rows(), &by_name), *key, *file, Text::from(*name)) {
-                        if let Some(shape) = shapes.get_mut(*key).filter(|shape| shape.methods.get(name).is_none()) {
+                        if let Some(shape) = shapes.get_mut(*key).filter(|shape| !shape.methods.contains(name)) {
                             shape.methods.set(name, method);
                         }
                     }
@@ -471,17 +464,13 @@ impl<'r, 'm> Making<'r, 'm> {
     /// else of the one other type of it.
     fn promoted(&self, (shapes, by_name): (&[(ShapeKey, Shape)], &Places), key: ShapeKey, file: FileId, name: Text) -> Vec<(Text, ShapeMethod)> {
         let run = self.cx.run;
-        let mut interfaces = self.seen_by(file, name);
-        if let Some(one) = interfaces.next().filter(|_| interfaces.next().is_none()) {
+        if let Some(one) = only(self.seen_by(file, name)) {
             let method = |method: &InterfaceMethod| ShapeMethod { line: method.line, arity: method.arity, signature: method.signature.clone() };
             return self.out.at(one).methods.iter().map(|own| (own.name, method(own))).collect();
         }
         let named = by_name.get(&name).into_iter().flatten().map(|at| &shapes[*at]);
         let others = named.filter(|(other, shape)| *other != key && same_type_space(run, file, shape.file));
-        match others.collect::<Vec<_>>()[..] {
-            [(_, one)] => one.methods.rows().to_vec(),
-            _ => Vec::new(),
-        }
+        only(others).map_or_else(Vec::new, |(_, one)| one.methods.rows().to_vec())
     }
 }
 

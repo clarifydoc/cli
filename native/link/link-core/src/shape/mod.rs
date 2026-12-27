@@ -10,10 +10,11 @@ mod types;
 pub use declared::{declared_leaf_names, DeclaredLeaves};
 pub use maps::{family_holds_maps, MapFamilies};
 pub(crate) use records::Recorded;
-pub(crate) use spelling::{behind, binds_name, is_plain_name, names_twin, HAS_COLONS};
+pub(crate) use spelling::{before, begins_at, behind, binds_name, ends_at, is_plain_name, names_twin, HAS_COLONS};
 
 use crate::{Cx, Site};
 use link_api::{PerFile, Run, Text};
+use link_shared::written::is_class_like;
 use model::{FunctionInfo, FunctionInfoLocalTypes, Id};
 use spelling::*;
 use std::cell::{Cell, RefCell};

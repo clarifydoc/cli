@@ -2,9 +2,12 @@
 
 use crate::languages::package_scoped;
 use crate::lookup::evidence::declared_package_at;
+use crate::shape::ends_at;
 use crate::tables::ClassAt;
+use crate::type_files::inherits::holds_class;
 use crate::{Cx, Res, Told};
 use link_api::Text;
+use link_shared::written::{first_part, is_word};
 use model::{ClassInfo, FileId, ImportInfo, Language, Str};
 
 /// The files that declare a class of the name, as who asks sees them.
@@ -57,7 +60,7 @@ impl<'m> Cx<'_, 'm> {
                 }
                 around = around.rsplit_once('.').map_or("", |(around, _)| around);
             }
-            let head = qualifier.split('.').next().unwrap_or_default();
+            let head = first_part(qualifier, '.');
             let alias = source.type_aliases(model).iter().flat_map(|aliases| aliases.of(model)).find(|alias| run.text(alias.name) == head);
             if let Some(alias) = alias {
                 if let Some(said) = in_package(&[run.text(alias.r#type), &qualifier[head.len()..]].concat())? {
@@ -65,8 +68,7 @@ impl<'m> Cx<'_, 'm> {
                 }
             }
         }
-        let ends = |package: &str| package.strip_suffix(qualifier).is_some_and(|around| around.is_empty() || around.ends_with('.'));
-        let mut named = packages.iter().filter(|(_, package)| ends(package));
+        let mut named = packages.iter().filter(|(_, package)| ends_at(package, qualifier, "."));
         Ok(match (named.next(), named.next()) {
             (Some((file, _)), None) => Told::Is(*file),
             (None, _) if !self.may_be_nested_or_alias(qualifier, name, files_of, from) => Told::Nothing,
@@ -82,11 +84,10 @@ impl<'m> Cx<'_, 'm> {
         let written = [qualifier, ".", run.texts.get(name)].concat();
         let owner = qualifier.rsplit('.').next().unwrap_or_default();
         let nested = |file: FileId| {
-            let around = |class: &ClassInfo, outer: &ClassInfo| !std::ptr::eq(outer, class) && outer.line <= class.line && class.end_line <= outer.end_line;
             let classes = run.analysis(file).classes.of(model);
             let outers = || classes.iter().filter(|class| run.texts.get(run.class_name(class)) == owner);
             self.nested_class_by_path(file, &written).is_some()
-                || outers().any(|outer| classes.iter().any(|class| run.class_name(class) == name && around(class, outer)))
+                || outers().any(|outer| classes.iter().any(|class| run.class_name(class) == name && holds_class(outer, class)))
         };
         let asked = [run.texts.find(qualifier), run.texts.find(owner), Some(name)];
         if asked.into_iter().flatten().any(|name| files_of(name).into_iter().any(nested)) {
@@ -149,15 +150,14 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(class) = class.filter(|class| class.file_local(self.run.model()).is_some()) else { return Ok(false) };
         let space = self.run.class_namespace(class).map(|space| self.run.texts.get(space));
-        let ends = |space: &str| space.strip_suffix(qualifier).is_some_and(|around| around.is_empty() || around.ends_with("::"));
-        Ok(!space.is_some_and(ends))
+        Ok(!space.is_some_and(|space| ends_at(space, qualifier, "::")))
     }
 }
 
 /// The path of names in front of each place that writes `name` whole, from left to right: `(?:^|[^\w.])(path)\.name(?![\w.])`
 /// in the TypeScript, which takes the first. A path ends where the names and dots before it end, so each place has one.
 fn qualifiers_of<'w>(written: &'w str, name: &str) -> impl Iterator<Item = &'w str> {
-    let in_path = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+    let in_path = |c: char| is_word(c) || c == '.';
     let is_name = |name: &str| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit());
     let tail = [".", name].concat();
     let mut from = 0;

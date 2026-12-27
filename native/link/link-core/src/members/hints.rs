@@ -4,14 +4,14 @@ use crate::classes::declaration::is_constructor;
 use crate::Cx;
 use js_regex::js_regex;
 use link_api::Text;
+use link_shared::written::{is_capitalized, is_one_word};
 use model::{ClassInfo, FileId, FunctionInfo, Str};
 
 /// The member that a type names of the object itself (`self.Kit`: `Kit`), read off one of the words that the object has.
 // port: src/core/symbol-linker.ts#ownMemberType@7338cd5ec8aa
 pub(super) fn own_member_type(written: &str, is_head: impl Fn(&str) -> bool) -> Option<&str> {
     let (head, name) = written.split_once('.')?;
-    let is_name = !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
-    (is_name && is_head(head)).then_some(name)
+    (is_one_word(name) && is_head(head)).then_some(name)
 }
 
 /// The path of the class around the one at `path` (`Club::Kit`: `Club`), empty for one at the top.
@@ -37,7 +37,7 @@ impl<'m> Cx<'_, 'm> {
     pub(super) fn nested_member_type(self, owner: Text, name: Text, file: FileId, declaring: impl Fn(Text) -> Vec<FileId>, bare: bool) -> Option<Text> {
         let texts = &self.run.texts;
         let written = texts.get(name);
-        if written.contains("::") || !written.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if written.contains("::") || !is_capitalized(written) {
             return None;
         }
         let mut scope = texts.get(owner);
@@ -90,7 +90,7 @@ impl<'m> Cx<'_, 'm> {
 /// The parameter that a text consists of (`${matches}`).
 fn hole(text: &str) -> Option<&str> {
     let name = text.strip_prefix("${")?.strip_suffix('}')?;
-    (!name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then_some(name)
+    is_one_word(name).then_some(name)
 }
 
 #[cfg(test)]

@@ -2,12 +2,17 @@
 
 use crate::Cx;
 use link_api::{Run, Text};
-use model::ImportInfo;
+use model::{said, ExportInfoKind, FileId, ImportInfo};
 
 /// Whether the import binds every exported name and spells none (`from m import *`).
 // port: src/core/import-scope.ts#isWildcardImport@67f86aa6b0a0
 pub(crate) fn is_wildcard_import(run: &Run, import: &ImportInfo) -> bool {
     import.is_namespace && run.specifiers(import).is_empty()
+}
+
+/// Whether the import takes everything there is, whatever it lists beside that.
+pub(crate) fn takes_all(run: &Run, import: &ImportInfo) -> bool {
+    import.is_namespace || run.texts.find("*").is_some_and(|all| run.specifiers(import).has(all))
 }
 
 impl Cx<'_, '_> {
@@ -20,10 +25,24 @@ impl Cx<'_, '_> {
     /// Whether the import lists the name only as what it renames (`from model import Club as Side`): it binds the alias.
     // port: src/core/import-scope.ts#listsOriginal@17f009fe6ac9
     pub(crate) fn lists_original(self, import: &ImportInfo, name: Text) -> bool {
+        self.run.specifiers(import).has(name) && self.own_value(import.aliases(self.run.model()), name).is_none() && self.renames_to(import, name)
+    }
+
+    /// Whether the import gives another name to what is called so where it is declared.
+    pub(crate) fn renames_to(self, import: &ImportInfo, name: Text) -> bool {
         let model = self.run.model();
-        let Some(aliases) = import.aliases(model) else { return false };
-        let renamed = || aliases.rows(model).iter().any(|row| name == Text::from(row.value));
-        self.run.specifiers(import).has(name) && self.own_value(Some(aliases), name).is_none() && renamed()
+        import.aliases(model).unwrap_or_default().rows(model).iter().any(|alias| Text::from(alias.value) == name)
+    }
+
+    /// Whether the import spells the name, in its list or as what it gives another name to.
+    pub(crate) fn names(self, import: &ImportInfo, name: Text) -> bool {
+        self.run.specifiers(import).has(name) || self.renames_to(import, name)
+    }
+
+    /// The name that a file gives what it exports as its default.
+    pub(crate) fn default_export_name(self, file: FileId) -> Option<Text> {
+        let exports = self.run.analysis(file).exports.of(self.run.model());
+        exports.iter().find(|export| export.kind == ExportInfoKind::Default).and_then(|export| said(export.source_name)).map(Text::from)
     }
 }
 

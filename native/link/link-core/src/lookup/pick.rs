@@ -4,9 +4,10 @@ use crate::languages::{imports_share_scope, types_span_files};
 use crate::lookup::evidence::{declares_evidence_name, evidence_full_name};
 use crate::tables::{ClassAt, FilesByText};
 use crate::{Cx, Res};
-use link_api::Text;
-use link_shared::dir_with_slash;
-use model::{ClassInfo, FileId, Id};
+use link_api::{Run, Text};
+use link_shared::written::is_word;
+use link_shared::{dir_with_slash, only, shared_directories};
+use model::{says, ClassInfo, FileId, Id};
 use std::cell::OnceCell;
 use std::cmp::{Ordering, Reverse};
 
@@ -25,13 +26,6 @@ pub(crate) enum Keep {
 /// Each directory with its files.
 pub(super) type Directories = OnceCell<FilesByText>;
 
-/// How many directories the two paths have in common, from the first one on.
-fn shared_directories(a: &str, b: &str) -> usize {
-    let directories = |path: &'_ str| path.rfind('/').map_or(0, |end| path[..end].split('/').count());
-    let both = a.split('/').zip(b.split('/')).take(directories(a).min(directories(b)));
-    both.take_while(|(a, b)| a == b).count()
-}
-
 /// The one of the items whose file has the most directories in common with `near`; `None` for two that have as many.
 // port: src/core/definition-pick.ts#closestByDir@91c78ef5f528
 pub(crate) fn closest_by_dir<'i, 'p, T>(items: &'i [T], near: &str, path_of: impl Fn(&'i T) -> &'p str) -> Option<&'i T> {
@@ -40,8 +34,7 @@ pub(crate) fn closest_by_dir<'i, 'p, T>(items: &'i [T], near: &str, path_of: imp
     }
     let shared: Vec<usize> = items.iter().map(|item| shared_directories(path_of(item), near)).collect();
     let most = shared.iter().max()?;
-    let mut closest = items.iter().zip(&shared).filter(|(_, count)| *count == most);
-    closest.next().filter(|_| closest.next().is_none()).map(|(item, _)| item)
+    only(items.iter().zip(&shared).filter(|(_, count)| *count == most).map(|(item, _)| item))
 }
 
 impl<'r> Cx<'r, '_> {
@@ -107,14 +100,11 @@ impl<'r> Cx<'r, '_> {
                     reached.push(file);
                 }
             }
-            return Ok(Some(reached).filter(|reached| reached.len() == 1).map(|reached| reached[0]));
+            return Ok(only(reached));
         }
-        let says = |file: FileId| {
-            class(file)
-                .map_or((false, 0, 0), |class| (class.extends.is_some_and(|base| !run.text(base).is_empty()), class.properties.len(), class.methods.len()))
-        };
+        let stated = |file: FileId| class(file).map_or((false, 0, 0), |class| (says(class.extends), class.properties.len(), class.methods.len()));
         let by_rank =
-            |a: &FileId, b: &FileId| -> Ordering { Reverse(says(*a)).cmp(&Reverse(says(*b))).then_with(|| model::compare(run.path(*a), run.path(*b))) };
+            |a: &FileId, b: &FileId| -> Ordering { Reverse(stated(*a)).cmp(&Reverse(stated(*b))).then_with(|| model::compare(run.path(*a), run.path(*b))) };
         Ok(best.iter().copied().min_by(by_rank))
     }
 
@@ -157,11 +147,7 @@ impl<'r> Cx<'r, '_> {
         Ok(self.caches.lookup.directories.get_or_init(|| {
             let mut directories = FilesByText::default();
             for file in run.files() {
-                let directory = run.texts.keep(dir_with_slash(run.path(file.file_path)));
-                match directories.get_mut(directory) {
-                    Some(files) => files.push(file.file_path),
-                    None => directories.set(directory, vec![file.file_path]),
-                }
+                directories.push(run.texts.keep(dir_with_slash(run.path(file.file_path))), file.file_path);
             }
             directories
         }))
@@ -170,8 +156,8 @@ impl<'r> Cx<'r, '_> {
     /// Whether the code on the line means this class and no namesake of its file (`isHeldTwin`). The line of the class
     /// itself where the question names none.
     pub(crate) fn is_held_twin(self, file: FileId, class: Id<ClassInfo>, line: u32) -> Res<bool> {
-        let first = self.run.analysis(file).classes.id(0).map_or(0, Id::index);
-        Ok(self.twins(file).is_held_twin(self.run, (class.index() - first) as u32, line))
+        let place = self.run.analysis(file).classes.place_of(class);
+        Ok(place.is_some_and(|place| self.twins(file).is_held_twin(self.run, place, line)))
     }
 
     /// Whether an import of the file binds the name while its own classes of it are attributes of others
@@ -186,7 +172,6 @@ impl<'r> Cx<'r, '_> {
 // port: src/core/twin-classes.ts#pathTo@342559bbc703
 pub(crate) fn path_to<'w>(written: Option<&'w str>, name: &'w str) -> Res<Vec<&'w str>> {
     let written = written.unwrap_or("");
-    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let in_path = |c: char| is_word(c) || c == '.';
     // The path of names, each with its dot, that begins at the place and has `name` behind it.
     let path_from = |start: usize| {
@@ -208,6 +193,11 @@ pub(crate) fn path_to<'w>(written: Option<&'w str>, name: &'w str) -> Res<Vec<&'
     let mut names: Vec<&str> = path.and_then(|path| path.strip_suffix('.')).map_or_else(Vec::new, |path| path.split('.').collect());
     names.push(name);
     Ok(names)
+}
+
+/// The same, as texts of the run.
+pub(crate) fn written_path(run: &Run, written: Option<&str>, name: &str) -> Res<Vec<Text>> {
+    Ok(path_to(written, name)?.into_iter().map(|name| run.texts.keep(name)).collect())
 }
 
 #[cfg(test)]

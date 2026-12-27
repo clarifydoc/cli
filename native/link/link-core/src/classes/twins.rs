@@ -22,8 +22,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(());
         }
         never!(bare && file == site.file && self.twins(file).function_twin(self.run, line, class, false).is_some(), 8344);
-        let stated = self.run.facts_for(language);
-        never!(stated.is_some_and(|stated| stated.has.get(self.run.model(), ManifestFactsHas::LexicalConstants).is_some()), 8347);
+        never!(self.run.gives(language, ManifestFactsHas::LexicalConstants), 8347);
         never!(self.run.states(language, |stated| stated.enclosing_types_first), 8346);
         Ok(())
     }
@@ -49,7 +48,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return false;
         }
         let owner = self.run.texts.get(def.name).rsplit_once('.').map_or("", |(owner, _)| owner);
-        let Some(owner) = self.run.texts.find(&plain_symbol(owner)).filter(|owner| *owner != Text::EMPTY && twins.has(*owner)) else { return false };
+        let Some(owner) = self.run.texts.find(&plain_symbol(owner)).and_then(Text::said).filter(|owner| twins.has(*owner)) else { return false };
         let mut classes = self.run.analysis(file).classes.of(model).iter().filter(|class| self.run.class_name(class) == owner);
         classes.any(|class| class.methods.of(model).iter().any(|method| method.line == def.line))
     }

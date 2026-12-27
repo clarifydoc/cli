@@ -1,11 +1,14 @@
 //! Classes and modules by the full path of their constant, where a language looks constants up in the scopes around them.
 
 use crate::context::Told;
+use crate::groups::add_once;
 use crate::languages::same_type_space;
+use crate::shape::begins_at;
 use crate::tables::{ClassAt, TypePathDecl, TypeRef};
 use crate::{Cx, Res};
 use link_api::{LexicalPath, NumberMap, NumberTable, PerFile, Run, Text};
-use model::{ClassInfo, ClassInfoMixinsKind, FileId, Language};
+use link_shared::only;
+use model::{said, says, ClassInfo, ClassInfoMixinsKind, FileId, Language};
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Reverse;
 use std::rc::Rc;
@@ -41,11 +44,7 @@ impl<'r> Cx<'r, '_> {
                 let classes = file.classes.of(run.model());
                 for (id, class) in file.classes.ids().zip(classes) {
                     let path = run.texts.keep(&path_of(class, classes, run));
-                    let declared = TypePathDecl { file: file.file_path, name: run.class_name(class), line: Some(class.line), class: id };
-                    match paths.get_mut(path) {
-                        Some(list) => list.push(declared),
-                        None => paths.set(path, vec![declared]),
-                    }
+                    paths.push(path, TypePathDecl { file: file.file_path, name: run.class_name(class), line: Some(class.line), class: id });
                 }
             }
             Ok(paths)
@@ -76,9 +75,7 @@ impl<'r> Cx<'r, '_> {
             }
             let mut files: Vec<FileId> = Vec::new();
             for one in &stated {
-                if !files.contains(&one.file) {
-                    files.push(one.file);
-                }
+                add_once(&mut files, one.file);
             }
             let Some(picked) = self.pick_definition(name, &files, file, class_at, None)? else { return Ok(Told::Nothing) };
             // Where the file declares the name twice it is the one at this path, unless both are.
@@ -114,8 +111,7 @@ impl<'r> Cx<'r, '_> {
     /// The one class of the name that the file declares at the path; `None` where it declares none there or two.
     // port: src/core/symbol-linker.ts#twinAtPath@e078108bf7e7
     fn twin_at_path(self, declared: &[TypePathDecl], file: FileId, name: Text) -> Option<&'r ClassInfo> {
-        let mut here = declared.iter().filter(|one| one.file == file && one.name == name);
-        let line = here.next().filter(|_| here.next().is_none())?.line?;
+        let line = only(declared.iter().filter(|one| one.file == file && one.name == name))?.line?;
         let mut classes = self.run.analysis(file).classes.of(self.run.model()).iter();
         classes.find(|class| self.run.class_name(class) == name && class.line == line)
     }
@@ -132,7 +128,7 @@ impl<'r> Cx<'r, '_> {
         let lexical = run.ask(language).lexical_constants();
         let Some(nesting_at) = lexical.map(|lexical| lexical.nesting()).transpose()?.flatten() else { return Ok([path].into()) };
         let paths = self.type_paths()?;
-        let is_path = |path: &str| run.texts.find(path).filter(|path| paths.get(*path).is_some());
+        let is_path = |path: &str| run.texts.find(path).filter(|path| paths.contains(*path));
         let mut seen = vec![path];
         let mut next = 0;
         known.borrow_mut().insert(path, [path].into());
@@ -141,8 +137,8 @@ impl<'r> Cx<'r, '_> {
             for declared in paths.get(at).into_iter().flatten() {
                 let class = declared.class.of(run.model());
                 let nesting = nesting_at(run.analysis(declared.file).classes.of(run.model()), class.line, run);
-                let base = class.extends.map(|base| run.text(base)).filter(|base| !base.is_empty());
-                let base = base.map(|base| self.superclass_path(language, base, &nesting, run.texts.get(at))).transpose()?.flatten();
+                let base = said(class.extends).map(|base| self.superclass_path(language, run.text(base), &nesting, run.texts.get(at)));
+                let base = base.transpose()?.flatten();
                 let mixed = class.mixins(run.model()).unwrap_or_default().of(run.model()).iter().filter(|mixin| mixin.kind != ClassInfoMixinsKind::Extend);
                 let mixed = mixed.filter_map(|mixin| constant_paths(run.text(mixin.name), &nesting).find_map(|path| is_path(&path)));
                 for found in base.into_iter().chain(mixed) {
@@ -160,7 +156,7 @@ impl<'r> Cx<'r, '_> {
     /// Scope < Scope` in `PlayerPolicy < BasePolicy` extends `BasePolicy::Scope`).
     // port: src/core/symbol-linker.ts#superclassPath@c0c480a24756
     pub(crate) fn superclass_path(self, language: Language, written: &str, nesting: &[String], at: &str) -> Res<Option<Text>> {
-        let outside = |path: &str| path.strip_prefix(at).is_none_or(|behind| !behind.is_empty() && !behind.starts_with("::"));
+        let outside = |path: &str| !begins_at(path, at, "::");
         let around: Vec<&str> = nesting.iter().map(String::as_str).filter(|path| outside(path)).collect();
         self.constant_from(language, model::trim(written), &around, &outside)
     }
@@ -170,7 +166,7 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#constantFrom@20e2be82dfa2
     pub(crate) fn constant_from(self, language: Language, written: &str, nesting: &[&str], accepts: &dyn Fn(&str) -> bool) -> Res<Option<Text>> {
         let (texts, paths) = (&self.run.texts, self.type_paths()?);
-        let declared = |path: &str| texts.find(path).filter(|found| paths.get(*found).is_some() && accepts(path));
+        let declared = |path: &str| texts.find(path).filter(|found| paths.contains(*found) && accepts(path));
         let Some(top) = written.strip_prefix("::") else {
             if let Some(found) = nesting.iter().find_map(|scope| declared(&within(scope, written))) {
                 return Ok(Some(found));
@@ -209,11 +205,10 @@ fn constant_paths<'w>(written: &'w str, nesting: &'w [String]) -> impl Iterator<
 /// `class Round` in a file of its own opens the class only to nest that one.
 // port: src/core/symbol-linker.ts#declaringParts@b998cf9353ae
 pub(crate) fn declaring_parts(cx: Cx, declared: &[TypePathDecl]) -> Res<Vec<TypePathDecl>> {
-    let (run, model) = (cx.run, cx.run.model());
+    let model = cx.run.model();
     let states = |one: &&TypePathDecl| {
         let class = one.class.of(model);
-        let extends = class.extends.is_some_and(|base| !run.text(base).is_empty());
-        extends || class.mixins(model).is_some_and(|mixins| !mixins.is_empty()) || !class.methods.is_empty() || !class.properties.is_empty()
+        says(class.extends) || class.mixins(model).is_some_and(|mixins| !mixins.is_empty()) || !class.methods.is_empty() || !class.properties.is_empty()
     };
     let stated: Vec<TypePathDecl> = declared.iter().filter(states).copied().collect();
     Ok(if stated.is_empty() { declared.to_vec() } else { stated })

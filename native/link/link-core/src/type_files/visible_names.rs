@@ -1,9 +1,12 @@
 //! Whether a file can name a class of another one as it writes it: by its imports, its package and its module.
 
-use crate::languages::nested_needs_owner;
+use crate::imports::bindings::takes_all;
+use crate::languages::{imports_bind_names, nested_needs_owner};
+use crate::shape::{before, ends_at};
 use crate::{Cx, Res};
 use js_regex::js_regex;
 use link_api::Text;
+use link_shared::is_below;
 use model::{FileId, ImportInfo};
 
 impl Cx<'_, '_> {
@@ -11,9 +14,9 @@ impl Cx<'_, '_> {
     /// a.Shop.*`).
     // port: src/core/symbol-linker.ts#importNamesNested@1838bd7547b8
     pub(super) fn import_names_nested(self, file: FileId, holder: FileId, name: Text) -> Res<bool> {
-        let Some(path) = self.declared_path_of(holder, name)?.filter(|path| *path != Text::EMPTY) else { return Ok(false) };
+        let Some(path) = self.declared_path_of(holder, name)?.and_then(Text::said) else { return Ok(false) };
         let (run, model) = (self.run, self.run.model());
-        let owner = run.texts.get(path).strip_suffix(run.texts.get(name)).and_then(|owner| owner.strip_suffix('.'));
+        let owner = before(run.texts.get(path), ".", run.texts.get(name));
         for import in run.imports_of(file) {
             if import.glob(model).is_some() && Some(run.text(import.source)) == owner {
                 return Ok(true);
@@ -33,9 +36,8 @@ impl Cx<'_, '_> {
         if !nested_needs_owner(self.run, self.run.language_of(file)) {
             return Ok(false);
         }
-        let said = |path: &Text| *path != Text::EMPTY;
-        let spelled = self.spelled_path(import, name)?.filter(said);
-        let path = self.declared_path_of(holder, name)?.filter(said);
+        let spelled = self.spelled_path(import, name)?.and_then(Text::said);
+        let path = self.declared_path_of(holder, name)?.and_then(Text::said);
         Ok(spelled.is_some() && path.is_some() && spelled != path)
     }
 
@@ -62,23 +64,22 @@ impl Cx<'_, '_> {
     /// into the project and a sub-project that imports by itself all keep the look-up.
     // port: src/core/symbol-linker.ts#unboundAcrossModules@d460dc91328c
     pub(crate) fn unbound_across_modules(self, file: FileId, name: Text, target: FileId) -> Res<bool> {
-        let (run, model) = (self.run, self.run.model());
-        if target == file || run.facts_for(run.language_of(file)).is_none_or(|stated| stated.imports_bind_names.is_none()) || !self.is_module_file(file) {
+        let run = self.run;
+        if target == file || !imports_bind_names(run, run.language_of(file)) || !self.is_module_file(file) {
             return Ok(false);
         }
         let path = run.path(target);
         if !self.is_module_file(target) || js_regex!(r"\.d\.[cm]?ts$").test(path) {
             return Ok(false);
         }
+        let every = run.texts.find("*");
         for import in run.imports_of(file) {
-            let (source, listed) = (run.text(import.source), run.specifiers(import));
+            let source = run.text(import.source);
             // Bound by its import, and to the project only where the import is not a package's or the standard library's.
-            let renames = || import.aliases(model).unwrap_or_default().rows(model).iter().any(|alias| alias.value == name);
-            if listed.has(name) || renames() {
+            if self.names(import, name) {
                 return self.external_import(file, source);
             }
-            let every = run.texts.find("*");
-            let wildcard = import.is_namespace || every.is_some_and(|every| listed.has(every));
+            let wildcard = takes_all(run, import);
             let reaches = |module: &str| -> Res<bool> {
                 let Some(reached) = self.paths.resolve_target(module, file)? else { return Ok(false) };
                 if reached == target || (wildcard && module == source) {
@@ -87,7 +88,7 @@ impl Cx<'_, '_> {
                 // A package: the entry file of a directory that is named as the module, with the class in it.
                 let (directory, _) = run.path(reached).rsplit_once('/').unwrap_or((cut_last(run.path(reached)), ""));
                 let named = directory.rsplit('/').next() == module.rsplit(['.', '/']).next();
-                Ok(named && path.strip_prefix(directory).is_some_and(|rest| rest.starts_with('/')))
+                Ok(named && is_below(path, directory))
             };
             if reaches(source)? {
                 return Ok(false);
@@ -95,7 +96,7 @@ impl Cx<'_, '_> {
             // Each name that the import gives may be a module of its own (`from league.pkgs import i18n`).
             let between = if source.contains('/') { "/" } else { "." };
             let between = if source.ends_with(between) { "" } else { between };
-            for name in listed.iter().filter(|name| Some(*name) != every) {
+            for name in run.specifiers(import).iter().filter(|name| Some(*name) != every) {
                 if reaches(&[source, between, run.texts.get(name)].concat())? {
                     return Ok(false);
                 }
@@ -126,7 +127,7 @@ impl Cx<'_, '_> {
         self.run.imports_of(file).iter().any(|import| {
             let namespace = js_regex!(r"[\\/:]+", "g").replace(self.run.text(import.source), ".");
             let namespace = namespace.trim_matches('.');
-            namespace.contains('.') && directory.strip_suffix(namespace).is_some_and(|before| before.is_empty() || before.ends_with('.'))
+            namespace.contains('.') && ends_at(&directory, namespace, ".")
         })
     }
 }

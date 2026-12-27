@@ -1,6 +1,6 @@
 //! The class that a written type names (`src/extractors/shared/type-parser.ts`).
 
-use crate::written::{is_word, trim_start};
+use crate::written::{is_capitalized, is_word, trim_start};
 use crate::{is_builtin_type, split_top_level, Split};
 use link_api::Run;
 use model::{is_space, trim, Language, LanguagePluginMetaNestedTypeSeparator};
@@ -20,10 +20,6 @@ fn is_name(text: &str, dollar: bool) -> bool {
 
 fn is_absent(name: &str) -> bool {
     ABSENT_TYPES.contains(&name)
-}
-
-fn is_capitalized(name: &str) -> bool {
-    name.starts_with(|first: char| first.is_ascii_uppercase())
 }
 
 /// Two or more capitalized names at the end of a path: the folders of the packages before them are written small. `None`

@@ -1,5 +1,5 @@
 use link_api::ElementUse;
-use link_shared::written::{is_dotted_name, type_arguments};
+use link_shared::written::{is_capitalized, is_dotted_name, type_arguments};
 use model::trim;
 use std::borrow::Cow;
 
@@ -12,6 +12,6 @@ pub(crate) fn collection_element<'t>(written: &'t str, _: Option<ElementUse>) ->
         Some(rest) => rest.strip_suffix(']')?,
         None => type_arguments(t).filter(|(name, _)| matches!(*name, "Array" | "Set" | "ContiguousArray" | "ArraySlice"))?.1,
     };
-    let named = |element: &&str| is_dotted_name(element) && element.starts_with(|first: char| first.is_ascii_uppercase());
+    let named = |element: &&str| is_dotted_name(element) && is_capitalized(element);
     Some(trim(element)).filter(named).map(Cow::Borrowed)
 }

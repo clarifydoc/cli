@@ -3,9 +3,10 @@
 
 use super::class_nesting::{classes_open_at, lines};
 use super::keys::bare_supertype_name;
-use super::twin_classes::{twins_known_by_owner, written, Block, Holder};
+use super::twin_classes::{nested_are_members, twins_known_by_owner, written, Block, Holder};
 use super::Twins;
 use crate::imports::bindings::is_wildcard_import;
+use crate::shape::ends_at;
 use crate::{Res, Told};
 use link_api::{Cached, NumberMap, NumberTable, Run, Text};
 use lookup::LookupMap;
@@ -119,7 +120,7 @@ pub(crate) fn add_supertype_names<'m, T: Copy>(
         next += 1;
         for base in class.extends.iter().chain(class.implements.of(run.model())) {
             let name = run.texts.keep(bare_supertype_name(run.text(*base)));
-            if name == Text::EMPTY || names.get(name).is_some() {
+            if name == Text::EMPTY || names.contains(name) {
                 continue;
             }
             names.set(name, ());
@@ -151,7 +152,7 @@ impl Twins {
         let file = run.analysis(self.file);
         let may_bind = |import: &ImportInfo| run.specifiers(import).has(name) || is_wildcard_import(run, import);
         let binds = |import: &ImportInfo| !import.is_type && import.scope(run.model()).is_none() && may_bind(import);
-        if run.facts_for(file.language).and_then(|stated| stated.nested_classes_are_members).is_none() || !run.imports_of(self.file).iter().any(binds) {
+        if !nested_are_members(run, file.language) || !run.imports_of(self.file).iter().any(binds) {
             return false;
         }
         let nesting = self.nesting(run);
@@ -262,7 +263,7 @@ impl Twins {
             return Ok(near.and_then(|line| self.function_twin(run, line, from.name, false)));
         };
         let [head, rest @ ..] = from.written else { return Ok(None) };
-        let members = run.facts_for(run.language_of(target.file)).is_some_and(|stated| stated.nested_classes_are_members.is_some());
+        let members = nested_are_members(run, run.language_of(target.file));
         let at_line = |block: Block| line.is_none_or(|line| holds(block, (line, line)));
         let imports = from.imports.iter().map(|import| (import, self.import_block(run, import.line)));
         let imports = imports.filter(|(_, block)| block.is_none_or(|block| at_line(block.block))).collect();
@@ -385,8 +386,8 @@ impl<'q, 'm> Question<'q, 'm> {
             if heir.is_none() {
                 heir = self.inherited(twins, first)?.iter().copied().find(nests_or_binds);
             }
-            if let Some(heir) = heir.filter(|heir| *heir != Text::EMPTY) {
-                return Ok(told(self.scopes.by_owner.get(&heir).and_then(|classes| self.sided(classes))));
+            if let Some(heir) = heir.and_then(Text::said) {
+                return Ok(Told::or_nothing(self.scopes.by_owner.get(&heir).and_then(|classes| self.sided(classes))));
             }
         }
         Ok(Told::Unsaid)
@@ -448,8 +449,7 @@ impl<'q, 'm> Question<'q, 'm> {
             let file = self.run.path(self.target.file);
             return spelling.module == Some(cut) || (cut > spelling.module.unwrap_or(0) && names_module(file, spelling.path[cut - 1]));
         }
-        let before = spelling.path[..cut].join(".");
-        self.target.package(self.run).strip_suffix(&before).is_some_and(|above| above.is_empty() || above.ends_with('.'))
+        ends_at(self.target.package(self.run), &spelling.path[..cut].join("."), ".")
     }
 
     /// What the imports say of the name.
@@ -457,7 +457,7 @@ impl<'q, 'm> Question<'q, 'm> {
         let run = self.run;
         let bound: Vec<Spelling> = imports.clone().filter_map(|import| self.bound_by(import)).collect();
         if !bound.is_empty() {
-            return told(self.spelled(&bound).and_then(|classes| self.sided(classes)));
+            return Told::or_nothing(self.spelled(&bound).and_then(|classes| self.sided(classes)));
         }
         let wild = imports.filter_map(|import| {
             let module = match import.in_scope {
@@ -473,7 +473,7 @@ impl<'q, 'm> Question<'q, 'm> {
         match self.spelled(&wild.collect::<Vec<_>>()) {
             None => Told::Nothing,
             Some([]) => Told::Unsaid,
-            Some(classes) => told(self.sided(classes)),
+            Some(classes) => Told::or_nothing(self.sided(classes)),
         }
     }
 
@@ -505,7 +505,7 @@ impl<'q, 'm> Question<'q, 'm> {
         let Some(first) = hits.first() else { return Ok(Told::Unsaid) };
         let path = |c: u32| joined(self.run, &self.target.written_owner_path(self.run, c));
         let one = path(*first);
-        Ok(told(hits.iter().all(|c| path(*c) == one).then(|| self.sided(&hits)).flatten()))
+        Ok(Told::or_nothing(hits.iter().all(|c| path(*c) == one).then(|| self.sided(&hits)).flatten()))
     }
 
     /// What the functions around the line and the imports in them say, of those inside `scope` (`None`: the file).
@@ -516,7 +516,7 @@ impl<'q, 'm> Question<'q, 'm> {
         let near = || self.scopes.held.iter().copied().filter(|(_, holder)| holds_line(*holder) && within(*holder));
         if let Some((_, nearest)) = narrowest(near()) {
             let hits: Vec<u32> = near().filter(|(_, holder)| *holder == nearest).map(|(class, _)| class).collect();
-            return told(self.sided(&hits));
+            return Told::or_nothing(self.sided(&hits));
         }
         let bound = |block: ImportBlock| (scope.is_none() || block.class != scope) && within(block.block);
         self.through_imports(self.imports.iter().filter(|(_, block)| block.is_some_and(bound)).map(|(import, _)| *import))
@@ -527,7 +527,7 @@ impl<'q, 'm> Question<'q, 'm> {
         let texts = &self.run.texts;
         let key = || path.iter().chain(self.from.written).map(|name| texts.get(*name)).collect::<Vec<_>>().join(".");
         let hits = self.own.then(|| self.scopes.by_path.get(&key())).flatten();
-        hits.map_or(Told::Unsaid, |hits| told(self.sided(hits)))
+        hits.map_or(Told::Unsaid, |hits| Told::or_nothing(self.sided(hits)))
     }
 
     /// What is declared beside the class in the owners that a plugin states of it on its own line, which no line range shows.
@@ -537,10 +537,6 @@ impl<'q, 'm> Question<'q, 'm> {
         let owners = owner.map_or(0, |owner| self.run.text(owner).split('.').count());
         (1..=owners).fold(Told::Unsaid, |said, n| said.or(|| self.nested_at(&path[..path.len() - n])))
     }
-}
-
-fn told(class: Option<u32>) -> Told<u32> {
-    class.map_or(Told::Nothing, Told::Is)
 }
 
 #[cfg(test)]

@@ -62,7 +62,7 @@ impl Cx<'_, '_> {
         let name = self.run.class_name(part);
         let mut included = Vec::new();
         for other in self.tables.class_files.of(name).iter().filter(|other| **other != file) {
-            if self.include_closure(file)?.get(*other).is_some() {
+            if self.include_closure(file)?.contains(*other) {
                 included.extend(self.declaration_in(*other, name)?.filter(|found| namespace_holds(self.run, part, found.class.of(model))));
             }
         }

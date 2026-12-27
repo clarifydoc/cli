@@ -1,5 +1,5 @@
 use link_api::ImportCx;
-use link_shared::ancestor_dirs;
+use link_shared::{ancestor_dirs, file_name, only};
 use lookup::LookupMap;
 use model::FileId;
 use std::rc::Rc;
@@ -32,9 +32,7 @@ pub(crate) fn resolve_import(importing: FileId, source: &str, _specifier: Option
     }
     let ends = |file: &FileId| *file != importing && cx.path(*file).strip_suffix(path.as_str()).is_some_and(|dir| dir.ends_with('/'));
     let by_name = files_by_name(cx);
-    let mut hits = by_name.0.get(file_name(&path)).into_iter().flatten().copied().filter(ends);
-    let first = hits.next()?;
-    hits.next().is_none().then_some(first)
+    only(by_name.0.get(file_name(&path)).into_iter().flatten().copied().filter(ends))
 }
 
 /// The path that `../support/kit.rb` names from the directory of a file; `None` where it leaves the project.
@@ -49,10 +47,6 @@ fn from_parent(importing: &str, path: &str) -> Option<String> {
     }
     dirs.push(rest);
     Some(dirs.join("/"))
-}
-
-fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The files by the last part of their path: a `require` that no directory answers (`rails_helper` in every spec) would

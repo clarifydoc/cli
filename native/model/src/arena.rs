@@ -154,6 +154,11 @@ impl<T> List<T> {
     pub fn id(self, at: u32) -> Option<Id<T>> {
         (at < self.len).then(|| Id::from_number(self.first.number() + at))
     }
+
+    /// The place of an item, the other way round: `None` for a record of another list.
+    pub fn place_of(self, id: Id<T>) -> Option<u32> {
+        id.number().checked_sub(self.first.number()).filter(|at| *at < self.len)
+    }
 }
 
 /// The texts of a JavaScript `Set`, each once, in the order `sort` gives them there.

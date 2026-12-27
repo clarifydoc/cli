@@ -54,10 +54,7 @@ pub(crate) fn arity_twins(cx: Cx) -> Res<ArityTwins> {
     let mut named: NumberTable<Text, Vec<(&FileAnalysis, Id<ClassInfo>)>> = NumberTable::default();
     for file in counted() {
         for (id, class) in file.classes.ids().zip(file.classes.of(model)).filter(|(_, class)| class.synthetic(model).is_none()) {
-            match named.get_mut(run.class_name(class)) {
-                Some(classes) => classes.push((file, id)),
-                None => named.set(run.class_name(class), vec![(file, id)]),
-            }
+            named.push(run.class_name(class), (file, id));
         }
     }
     let mut twins = ArityTwins::default();
@@ -91,7 +88,7 @@ pub(crate) fn arity_twins(cx: Cx) -> Res<ArityTwins> {
     for file in counted() {
         for alias in file.type_aliases(model).unwrap_or_default().of(model) {
             let name = Text::from(alias.name);
-            if twins.by_name.get(name).is_none() {
+            if !twins.by_name.contains(name) {
                 continue;
             }
             if alias.file_scoped == Some(true) {
@@ -114,7 +111,7 @@ impl ArityTwins {
     /// Whether a file of the run declares the name with two numbers of type parameters in one namespace.
     // port: src/core/arity-twins.ts#ArityTwins.has@acf2c98294a3
     pub fn has(&self, name: Text) -> Res<bool> {
-        Ok(self.by_name.get(name).is_some())
+        Ok(self.by_name.contains(name))
     }
 
     /// What the name stands for in the file where an alias gives it that name (`using Outcome = League.Outcome<Club>`).

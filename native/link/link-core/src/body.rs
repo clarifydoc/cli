@@ -168,7 +168,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The file that is looked in: the one the import of the call names, else the caller's.
     fn target_file(self, site: Site<'m>, asked: &Asked<'m>) -> Res<FileId> {
-        let (model, Site { file, call, name, .. }) = (self.run.model(), site);
+        let Site { file, call, name, .. } = site;
         let Some(target) = asked.imported_from.filter(|_| asked.cross_file) else {
             never!(!asked.internal, 14204);
             return Ok(file);
@@ -176,7 +176,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         never!(asked.is_qualified, 14130);
         let target = Text::from(target);
         self.foreign_import_member(file, target)?;
-        let own_resolver = self.run.facts_for(asked.analysis.language).is_some_and(|facts| facts.has.get(model, ManifestFactsHas::ResolveImport).is_some());
+        let own_resolver = self.run.gives(asked.analysis.language, ManifestFactsHas::ResolveImport);
         let found = if own_resolver {
             let member = if call.module_member.is_some() { call.member.map(Text::from) } else { Some(name) };
             self.resolve_import(file, target, member)?
@@ -194,7 +194,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let &Asked { shape, is_qualified, cross_file, .. } = asked;
         // Every file that is analyzed has symbols, so the look for a file without any is not made.
         let symbols = &self.tables.symbols;
-        let renamed = |import: &ImportInfo| self.own_value(import.aliases(model), name).filter(|own| *own != Text::EMPTY);
+        let renamed = |import: &ImportInfo| self.own_value(import.aliases(model), name).and_then(Text::said);
         let exported = if !is_qualified && cross_file { asked.imports_here.iter().find_map(renamed).or(call.member.map(Text::from)) } else { None };
         let asked_name = exported.unwrap_or(name);
         let imported = target_file != file && call.member.is_none();
@@ -224,7 +224,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         if let Some(target) = asked.imported_from.filter(|_| asked.bare_name && cross_file && call.module_member.is_none()) {
-            never!(self.imported_item_name_in(file, target.into(), asked_name, target_file)?.is_some_and(|item| item != Text::EMPTY), 14246);
+            never!(self.imported_item_name_in(file, target.into(), asked_name, target_file)?.and_then(Text::said).is_some(), 14246);
         }
         Ok(Found { file: target_file, def, asked: asked_name, renamed_there })
     }
@@ -293,7 +293,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let &Asked { analysis, internal, .. } = asked;
         let owner_class = if asked.bare_name && !asked.bare_is_function && internal && found.file == file { self.caller_class(site)? } else { None };
         // The empty name does not count where the class is tested by itself.
-        let in_class = owner_class.filter(|owner| *owner != Text::EMPTY);
+        let in_class = owner_class.and_then(Text::said);
         if let Some(owner) = in_class {
             let twins = || analysis.classes.of(model).iter().filter(|class| self.run.class_name(class) == owner);
             if twins().nth(1).is_some() && !twins().all(|class| class.partial(model).is_some()) {
@@ -329,7 +329,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         never!(asked.imports_here.iter().any(|i| i.source == target && self.default_binding(i, site.name)), 14454);
         if found.def.is_none_or(SymbolDef::reexport) {
             if let Some(forwarded) = self.forwarded_definition(found.file, found.asked)? {
-                never!(self.tables.class_at.get(forwarded.file, forwarded.def.name).is_some(), 14473);
+                never!(self.tables.class_at.has(forwarded.file, forwarded.def.name), 14473);
                 (found.file, found.def) = (forwarded.file, Some(forwarded.def));
             }
         }
@@ -382,7 +382,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // A bare name in a class can be a member of a base that the files do not show.
         if link.confidence == Some(Confidence::Extracted) && bare_name && !asked.bare_is_function {
             let owner = if owner_class.is_some() { owner_class } else { self.caller_class(site)? };
-            if let Some(owner) = owner.filter(|owner| *owner != Text::EMPTY) {
+            if let Some(owner) = owner.and_then(Text::said) {
                 let own = target_file == file && (self.is_under(def.name, owner) || self.member_class_of(target_file, def) == Some(owner));
                 never!(!own && !self.tables.class_at.has(target_file, def.name) && self.unseen_ancestor(owner, file)?, 15668);
             }
