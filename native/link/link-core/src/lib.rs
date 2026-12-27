@@ -37,7 +37,7 @@ pub use catalogs::LineTwins;
 pub(crate) use classes::MemberSide;
 pub use context::{Caches, ClassIndex, Cx, ProjectWide, Res, Site, Stop, Told};
 pub use contracts::{ArityTwins, WrittenSupertypes};
-pub use dump::table_lines;
+pub use dump::{answer, table_lines};
 pub use link::{Link, LinkForm};
 pub use packages::{ImportDirectory, ImportReach, LibraryImport, NameScope, OutsidePackages, PackageKeys};
 pub use patches::with_patches;

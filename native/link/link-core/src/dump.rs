@@ -1,13 +1,27 @@
 //! The tables as text, line for line as `src/core/linker-tables.ts` writes them: for the comparison with the TypeScript,
 //! never for a run.
+//!
+//! Each part of the linker tells its own tables and answers its own questions, in a file here: `lines` and `answer` of a
+//! part give `None` for a name that is not theirs. A memo is the table `memo.<name>` of the part that holds it.
 
+mod catalogs;
+mod contracts;
+mod flow;
+mod lines;
+mod members;
+mod packages;
 mod symbols;
 
+use crate::context::Told;
 use crate::tables::Held;
-use crate::Cx;
+use crate::{Cx, Res};
+use lines::{at, files_by_text, in_file, list, pair, Record};
 use link_api::{Package, Run, Text};
-use model::{ClassInfo, FileId, Id, Key, Kind, PackageEcosystem, Writer};
+use model::{ClassInfo, FileId, Id, Key, PackageEcosystem};
 use symbols::{several_lines, symbol_lines};
+
+/// The lines of a table that TypeScript has not for this input, which is no table without rows.
+const NO_TABLE: &str = "null";
 
 /// The table under the name a recording gives it (`classAt.twin`), `None` where there is no such one here.
 // port: src/core/linker-tables.ts#tableLines@232f1b6a75af
@@ -16,7 +30,7 @@ pub fn table_lines(cx: Cx, name: &str) -> Option<String> {
     Some(match name {
         "classAt" => tables.class_at.own.rows().iter().map(|((file, key), class)| class_line(run, *file, *key, *class)).collect(),
         "classAt.twin" => tables.class_at.twin.rows().iter().map(|((file, key), class)| class_line(run, *file, *key, *class)).collect(),
-        "classFiles" => tables.class_files.0.rows().iter().map(|(name, files)| class_files_line(run, *name, files)).collect(),
+        "classFiles" => files_by_text(run, &tables.class_files.0),
         "filePathMap" => cx.paths.rows().map(|(name, file)| pair(name, |line| line.text(run.path(file)))).collect(),
         "languageOf" => run.files().iter().map(|file| pair(run.path(file.file_path), |line| line.text(file.language.text(run.model())))).collect(),
         "packageRoots" => package_roots(run),
@@ -25,44 +39,22 @@ pub fn table_lines(cx: Cx, name: &str) -> Option<String> {
         "symbolIndex.qualified" => symbol_lines(run, &tables.symbols, Held::Path),
         "symbolIndex.several" => several_lines(run, &tables.symbols),
         "symbolIndex.twin" => symbol_lines(run, &tables.symbols, Held::Twin),
-        _ => return None,
+        _ => return PARTS.iter().find_map(|lines| lines(cx, name)),
     })
 }
 
-/// A line of a Map: the key and what `value` writes.
-fn pair(key: &str, value: impl FnOnce(&mut Writer)) -> String {
-    let mut line = Writer::default();
-    line.open(Kind::List);
-    line.item();
-    line.text(key);
-    line.item();
-    value(&mut line);
-    line.close(Kind::List);
-    let mut line = line.finish();
-    line.push('\n');
-    line
+const PARTS: [fn(Cx, &str) -> Option<String>; 5] = [packages::lines, catalogs::lines, contracts::lines, members::lines, flow::lines];
+
+/// The answer to a question that no table shows, as JSON or `undefined`; `None` where there is no such question here.
+pub fn answer(cx: Cx, question: &str, asked: &[Option<&str>]) -> Option<Res<String>> {
+    let asked = Asked { run: cx.run, values: asked };
+    packages::answer(cx, question, asked).or_else(|| catalogs::answer(cx, question, asked)).or_else(|| contracts::answer(cx, question, asked))
 }
 
 /// A class is told by its place in the input.
 fn class_line(run: &Run, file: FileId, key: Text, class: Id<ClassInfo>) -> String {
     let place = run.analysis(file).classes.ids().position(|one| one == class).expect("a class of the file");
-    pair(&format!("{}\0{}", run.path(file), run.texts.get(key)), |line| {
-        line.open(Kind::Object);
-        line.key("$at");
-        line.text(&format!("{}.classes.{place}", file.index()));
-        line.close(Kind::Object);
-    })
-}
-
-fn class_files_line(run: &Run, name: Text, files: &[FileId]) -> String {
-    pair(run.texts.get(name), |line| {
-        line.open(Kind::List);
-        for file in files {
-            line.item();
-            line.text(run.path(*file));
-        }
-        line.close(Kind::List);
-    })
+    pair(&in_file(run, file, key), |line| at(line, &format!("{}.classes.{place}", file.index())))
 }
 
 /// The packages by registry, each registry where its first package came.
@@ -74,25 +66,54 @@ fn package_roots(run: &Run) -> String {
         }
     }
     let of = |registry| run.packages().iter().filter(move |package| package.ecosystem == registry);
-    registries.into_iter().map(|registry| pair(registry.text(run.model()), |line| package_list(line, of(registry)))).collect()
+    let record = |package: &Package| {
+        let record = Record::new(run).flag("external", package.external);
+        record.with("name", |line| line.text(package.name)).with("root", |line| line.text(&package.root))
+    };
+    let line = |registry: PackageEcosystem| pair(registry.text(run.model()), |line| list(line, of(registry), |line, package| record(package).write(line)));
+    registries.into_iter().map(line).collect()
 }
 
-fn package_list<'p, 'm: 'p>(line: &mut Writer, packages: impl Iterator<Item = &'p Package<'m>>) {
-    line.open(Kind::List);
-    for package in packages {
-        line.item();
-        line.open(Kind::Object);
-        if package.external {
-            line.key("external");
-            line.boolean(true);
-        }
-        line.key("name");
-        line.text(package.name);
-        line.key("root");
-        line.text(&package.root);
-        line.close(Kind::Object);
+/// What a question is asked about: paths and names are texts, numbers are written in digits, `None` is no value.
+#[derive(Clone, Copy)]
+struct Asked<'a, 'r, 'm> {
+    run: &'r Run<'m>,
+    values: &'a [Option<&'a str>],
+}
+
+impl<'a> Asked<'a, '_, '_> {
+    fn text_or_none(self, at: usize) -> Option<&'a str> {
+        self.values.get(at).copied().flatten()
     }
-    line.close(Kind::List);
+
+    fn text(self, at: usize) -> &'a str {
+        self.text_or_none(at).expect("the question names a text")
+    }
+
+    fn file_or_none(self, at: usize) -> Option<FileId> {
+        self.text_or_none(at).map(|path| self.run.file(path).expect("the question names a file of the run"))
+    }
+
+    fn file(self, at: usize) -> FileId {
+        self.file_or_none(at).expect("the question names a file")
+    }
+
+    fn number_or_none(self, at: usize) -> Option<u32> {
+        self.text_or_none(at).map(|digits| digits.parse().expect("the question names a number"))
+    }
+
+    fn number(self, at: usize) -> u32 {
+        self.number_or_none(at).expect("the question names a number")
+    }
+}
+
+/// `null` for what is known to be nothing and `undefined` where nothing is said.
+fn told<T>(told: Told<T>, json: impl FnOnce(T) -> String) -> String {
+    match told {
+        Told::Is(found) => json(found),
+        Told::Nothing => "null".to_string(),
+        Told::Unsaid => "undefined".to_string(),
+    }
 }
 
 #[cfg(test)]

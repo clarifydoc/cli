@@ -1,31 +1,18 @@
 //! The symbol index as text: the table and what stands beside it. The keys of a record are in the order of the alphabet.
 
-use super::pair;
-use crate::tables::{Held, Overload, Rest};
+use super::lines::{list, map, pair, texts, Record};
+use crate::tables::{Held, Overload};
 use crate::{SymbolDef, SymbolIndex};
 use link_api::{NumberTable, Run, Text};
-use model::{FileAnalysis, FileId, FunctionInfoGeneric, Id, Kind, Writer};
+use model::{FileAnalysis, FileId, FunctionInfoGeneric, Id, Writer};
 
 /// The entries of `held` by file, in the order in which their keys came: a line for each file that can have one.
 pub(super) fn symbol_lines(run: &Run, symbols: &SymbolIndex, held: Held) -> String {
     let rows = by_file(run, symbols.table(held));
     let line = |file: FileId| {
         pair(run.path(file), |line| {
-            line.open(Kind::Object);
-            line.key("$map");
-            line.open(Kind::List);
-            for (key, made) in &rows[file.index()] {
-                line.item();
-                line.open(Kind::List);
-                line.item();
-                line.text(run.texts.get(*key));
-                line.item();
-                let (def, rest) = &symbols.made[**made as usize];
-                definition(run, line, def, rest);
-                line.close(Kind::List);
-            }
-            line.close(Kind::List);
-            line.close(Kind::Object);
+            let rows = rows[file.index()].iter().map(|(key, made)| (run.texts.get(*key), **made));
+            map(line, rows, |line, made| definition(run, line, symbols, made));
         })
     };
     match held {
@@ -49,112 +36,49 @@ fn by_file<'t, V>(run: &Run, table: &'t NumberTable<(FileId, Text), V>) -> Vec<V
     of_file
 }
 
-fn definition(run: &Run, line: &mut Writer, def: &SymbolDef, rest: &Rest) {
-    line.open(Kind::Object);
-    flag(line, "classLevel", def.has(SymbolDef::CLASS_LEVEL));
-    flag(line, "companionOnly", def.has(SymbolDef::COMPANION_ONLY));
-    text(run, line, "declaredReturn", rest.declared_return);
-    number(line, "endLine", Some(rest.end_line));
-    flag(line, "explicitOnly", def.has(SymbolDef::EXPLICIT_ONLY));
+/// A definition by its place in the index.
+pub(super) fn definition(run: &Run, line: &mut Writer, symbols: &SymbolIndex, made: u32) {
+    let (def, rest) = &symbols.made[made as usize];
+    let mut record = Record::new(run).text("name", def.name).number("line", def.line).number("endLine", rest.end_line);
+    for (key, flag) in [
+        ("classLevel", SymbolDef::CLASS_LEVEL),
+        ("companionOnly", SymbolDef::COMPANION_ONLY),
+        ("explicitOnly", SymbolDef::EXPLICIT_ONLY),
+        ("overridesBase", SymbolDef::OVERRIDES_BASE),
+        ("privateMember", SymbolDef::PRIVATE_MEMBER),
+        ("returnsInstance", SymbolDef::RETURNS_INSTANCE),
+        ("returnsOwnClass", SymbolDef::RETURNS_OWN_CLASS),
+        ("traitImpl", SymbolDef::TRAIT_IMPL),
+    ] {
+        record = record.flag(key, def.has(flag));
+    }
+    record = record.flag("reexport", def.reexport()).flag("traitAmbiguous", def.trait_ambiguous()).flag("uncallable", def.uncallable());
+    record = record.text("declaredReturn", rest.declared_return).text("restrictedTo", rest.restricted_to).text("returnsModule", rest.returns_module);
+    record = record.number("passesElement", rest.passes_element).number("passesThrough", rest.passes_through);
+    record = generic(run, record, rest.generic);
     if let Some(first) = &rest.first {
-        line.key("first");
-        overload(run, line, first);
+        record = record.with("first", |line| overload(run, first).write(line));
     }
-    generic(run, line, rest.generic);
-    number(line, "line", Some(def.line));
-    text(run, line, "name", Some(def.name));
     if let Some(overloads) = &rest.overloads {
-        line.key("overloads");
-        line.open(Kind::List);
-        for one in overloads.borrow().iter() {
-            line.item();
-            overload(run, line, one);
-        }
-        line.close(Kind::List);
+        record = record.with("overloads", |line| list(line, overloads.borrow().iter(), |line, one| overload(run, one).write(line)));
     }
-    flag(line, "overridesBase", def.has(SymbolDef::OVERRIDES_BASE));
-    number(line, "passesElement", rest.passes_element);
-    number(line, "passesThrough", rest.passes_through);
-    flag(line, "privateMember", def.has(SymbolDef::PRIVATE_MEMBER));
-    flag(line, "reexport", def.reexport());
-    text(run, line, "restrictedTo", rest.restricted_to);
-    match rest.return_type {
-        Some(None) => {
-            line.key("returnType");
-            line.null();
-        }
-        said => text(run, line, "returnType", said.flatten()),
+    if let Some(returned) = rest.return_type {
+        record = record.text_or_null("returnType", returned);
     }
-    flag(line, "returnsInstance", def.has(SymbolDef::RETURNS_INSTANCE));
-    text(run, line, "returnsModule", rest.returns_module);
-    flag(line, "returnsOwnClass", def.has(SymbolDef::RETURNS_OWN_CLASS));
-    flag(line, "traitAmbiguous", def.trait_ambiguous());
-    flag(line, "traitImpl", def.has(SymbolDef::TRAIT_IMPL));
     if !rest.type_parameter_names.is_empty() {
-        line.key("typeParameterNames");
-        texts(run, line, rest.type_parameter_names.iter().copied());
+        record = record.with("typeParameterNames", |line| texts(run, line, rest.type_parameter_names.iter().copied()));
     }
-    flag(line, "uncallable", def.uncallable());
-    line.close(Kind::Object);
+    record.write(line);
 }
 
-fn overload(run: &Run, line: &mut Writer, overload: &Overload) {
-    line.open(Kind::Object);
-    line.key("arity");
-    line.whole(i64::from(overload.arity));
-    generic(run, line, overload.generic);
-    text(run, line, "ret", overload.returned);
-    line.close(Kind::Object);
+fn overload<'r, 'm>(run: &'r Run<'m>, overload: &Overload) -> Record<'r, 'm> {
+    generic(run, Record::new(run).with("arity", |line| line.whole(i64::from(overload.arity))).text("ret", overload.returned), overload.generic)
 }
 
-fn generic(run: &Run, line: &mut Writer, generic: Option<Id<FunctionInfoGeneric>>) {
-    let Some(generic) = generic.map(|generic| generic.of(run.model())) else { return };
-    line.key("generic");
-    line.open(Kind::Object);
-    line.key("params");
-    line.open(Kind::List);
-    for param in generic.params.of(run.model()) {
-        line.item();
-        match param {
-            Some(param) => line.text(run.text(*param)),
-            None => line.null(),
-        }
-    }
-    line.close(Kind::List);
-    line.key("typeParams");
-    texts(run, line, generic.type_params.of(run.model()).iter().map(|name| Text::from(*name)));
-    line.close(Kind::Object);
-}
-
-/// Written only where it is `true`, as the TypeScript sets it.
-fn flag(line: &mut Writer, key: &str, value: bool) {
-    if value {
-        line.key(key);
-        line.boolean(true);
-    }
-}
-
-fn text(run: &Run, line: &mut Writer, key: &str, value: Option<Text>) {
-    if let Some(value) = value {
-        line.key(key);
-        line.text(run.texts.get(value));
-    }
-}
-
-fn number(line: &mut Writer, key: &str, value: Option<u32>) {
-    if let Some(value) = value {
-        line.key(key);
-        line.whole(i64::from(value));
-    }
-}
-
-fn texts(run: &Run, line: &mut Writer, names: impl Iterator<Item = Text>) {
-    line.open(Kind::List);
-    for name in names {
-        line.item();
-        line.text(run.texts.get(name));
-    }
-    line.close(Kind::List);
+fn generic<'r, 'm>(run: &'r Run<'m>, record: Record<'r, 'm>, generic: Option<Id<FunctionInfoGeneric>>) -> Record<'r, 'm> {
+    let Some(generic) = generic else { return record };
+    let sorted = Record::of(run, generic.of(run.model()));
+    record.with("generic", |line| sorted.write(line))
 }
 
 #[cfg(test)]
