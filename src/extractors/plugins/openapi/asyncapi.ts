@@ -1,6 +1,7 @@
 import type { ClassInfo, DataSourceInfo, EntityRelation } from "../../../types/analysis.js";
 import { extractOpenApiEntities, extractOpenApiRelations, refName, schemaClass } from "./index.js";
 import { parseSpecDocument, type SpecNode } from "../../shared/spec-document.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * AsyncAPI documents (`asyncapi: 2.x | 3.x`, YAML or JSON) — the contract of a
@@ -54,7 +55,7 @@ const BROKER_BY_PROTOCOL: Record<string, string> = {
 
 export function brokerOfProtocol(protocol: string | null | undefined): string | undefined {
   const p = protocol?.trim().toLowerCase();
-  return p ? (BROKER_BY_PROTOCOL[p] ?? p) : undefined;
+  return p ? (ownValue(BROKER_BY_PROTOCOL, p) ?? p) : undefined;
 }
 
 /** A `#/a/b~1c` pointer into the document. */

@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { ValueCell, ValueFlowFact } from "../../../types/analysis.js";
 import { MAX_CLOSURE_NAMES, liveValueFlow, markReferenceStores, markStores, paramNodesOf } from "../shared/value-flow-live.js";
 import { phpCallHooks } from "./call-hooks.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * PHP value-flow facts (see `ValueFlowFact`): a function value kept in a local, a property or a list element,
@@ -488,7 +489,7 @@ class Reader {
     const name = phpCallHooks.resolveCallName?.(n);
     if (!name || firstClassCallable(n)) return;
     const bare = name.replace(/^\\/, "");
-    const callbackAt = Object.hasOwn(CALLBACK_FUNCTIONS, bare) ? CALLBACK_FUNCTIONS[bare]! : -1;
+    const callbackAt = ownValue(CALLBACK_FUNCTIONS, bare) ?? -1;
     if (callbackAt >= 0) {
       const arg = argsOf(n)[callbackAt];
       const value = arg ? argValue(arg) : null;

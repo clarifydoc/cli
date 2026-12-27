@@ -3,6 +3,7 @@ import { insideRoot } from "./inside-root.js";
 import { join, posix } from "node:path";
 import { readTextFileSync } from "./read-text-file.js";
 import { parseJson } from "./cut-text.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * What a Dockerfile says about the program a container runs.
@@ -169,7 +170,7 @@ export function entryFileOf(command: string | undefined, context: string, repo: 
   if (pm) {
     try {
       const pkg = parseJson(repo.read(posix.join(context, "package.json")) ?? "{}") as { scripts?: Record<string, string>; main?: string };
-      const script = pkg.scripts?.[pm];
+      const script = ownValue(pkg.scripts, pm);
       if (script) return entryFileOf(script, context, repo, depth + 1);
       if (pm === "start" && pkg.main) return firstExisting([pkg.main]);
     } catch {

@@ -1,5 +1,6 @@
 import type { RouteInfo } from "../../../types/analysis.js";
 import { lineAt } from "../shared/text-scan.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * SwiftUI navigation: the views a view opens, as frontend routes named by
@@ -24,7 +25,7 @@ const NOT_VIEWS = new Set(["Text", "Label", "Image", "Button", "HStack", "VStack
 /** The text from `open` to its matching close bracket (exclusive), or null. */
 function balanced(text: string, open: number): string | null {
   const pairs: Record<string, string> = { "(": ")", "{": "}" };
-  const close = pairs[text[open]!];
+  const close = ownValue(pairs, text[open]!);
   if (!close) return null;
   let depth = 0;
   for (let i = open; i < text.length; i++) {

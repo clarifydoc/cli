@@ -22,6 +22,7 @@ import { collectClassGuardFacts, inheritedClassGuards } from "../../shared/class
 import { collectInheritedRouteFacts, inheritedControllerRoutes } from "../../shared/inherited-routes.js";
 import { CONSTANT_REF } from "./path-helpers.js";
 import { joinRootedPath } from "../../../shared/route-paths.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * NestJS decorator routing.
@@ -314,7 +315,7 @@ function paramOf(param: Node, fullPath: string): RouteParamInfo | null {
   if (!dec) return inferredParam(name, type, fullPath, null);
   const d = decoratorCall(dec);
   if (!d) return { name, type, binding: null };
-  const binding = PARAM_BINDINGS[d.name];
+  const binding = ownValue(PARAM_BINDINGS, d.name);
   if (!binding) return { name, type, binding: null };
   // Framework-injected objects are always an inference from the reader's
   // point of view: nothing about the request binds there.
@@ -775,7 +776,7 @@ export function visitNestjsRoute(node: Node, routes: RouteInfo[], facts?: RouteF
     if (c?.name === "HttpCode") {
       const arg = c.call.childForFieldName("arguments")?.namedChildren[0];
       if (arg && /^\d{3}$/.test(arg.text)) status = Number(arg.text);
-      else if (arg && /HttpStatus\.(\w+)/.test(arg.text)) status = HTTP_STATUS[/HttpStatus\.(\w+)/.exec(arg.text)![1]!] ?? status;
+      else if (arg && /HttpStatus\.(\w+)/.test(arg.text)) status = ownValue(HTTP_STATUS, /HttpStatus\.(\w+)/.exec(arg.text)![1]!) ?? status;
     }
   }
   const returnType = method?.childForFieldName("return_type")?.text?.replace(/^:\s*/, "").trim();

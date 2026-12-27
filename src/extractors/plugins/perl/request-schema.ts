@@ -1,5 +1,6 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How Moose/Moo attribute types (`isa => 'Str'`, `'ArrayRef[Item]'`,
@@ -55,7 +56,7 @@ export const perlRequestSchema: RequestSchemaHooks = {
     }
     if (p.name === "ArrayRef") return { kind: "array", element: "Any" };
     if (p.name === "HashRef") return { kind: "map", value: "Any" };
-    const scalar = SCALARS[p.name];
+    const scalar = ownValue(SCALARS, p.name);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (ANY_TYPES.has(p.name)) return { kind: "any" };
     // A class name (`User`, `My::App::Item`) — the full package name, which is how the class is keyed.

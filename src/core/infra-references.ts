@@ -14,6 +14,7 @@ import { makeNames } from "./make-references.js";
 import { ansibleNames, folderOf, yamlScalar, isPlaybook, isRoleTaskFile, isYamlPath, roleRootOf } from "./ansible-references.js";
 import { ShellCwd, commandRunPaths, shellSegments } from "./script-commands.js";
 import { FLAG_RE, composeStartPaths, copyOperands, dockerInstructions, dockerfileReads, mappedPaths, stageCopies, stageIndex, type ComposeStart, type ContainerCopy, type DockerfileReads } from "./docker-references.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * The files a Dockerfile and a compose file name, as file → file edges of one kind (`FileReference`).
@@ -470,12 +471,12 @@ export function kustomizationNames(text: string): RawReference[] {
     if (indent === 0 && !dash) {
       section = key ? key[1] : undefined;
       sub = undefined;
-      const list = key && KUSTOMIZE_LISTS[key[1]!];
+      const list = key && ownValue(KUSTOMIZE_LISTS, key[1]!);
       if (list && key![2] !== undefined) for (const p of yamlItems(key![2])) out.push({ construct: list, path: p, line: i + 1 });
       continue;
     }
     if (section === undefined) continue;
-    const list = KUSTOMIZE_LISTS[section];
+    const list = ownValue(KUSTOMIZE_LISTS, section);
     if (list) {
       if (dash && !key) for (const p of yamlItems(content)) out.push({ construct: list, path: p, line: i + 1 });
     } else if (KUSTOMIZE_PATH_KEYS.has(section)) {
@@ -542,7 +543,7 @@ const GLOB_CHARS = /[*?[]/;
  */
 export async function infraReferences(input: InfraReferenceInput): Promise<Record<string, FileReference[]>> {
   const known = new Set(input.files);
-  const out: Record<string, FileReference[]> = {};
+  const out: Record<string, FileReference[]> = Object.create(null);
   const seen = new Map<string, Set<string>>();
   const unresolvedCount = new Map<string, number>();
   const add = (from: string, ref: FileReference): void => {
@@ -875,7 +876,7 @@ async function ansibleResolve(roots: readonly string[], c: AnsibleCtx): Promise<
         continue;
       }
       const bases = ref.construct === "include" ? [here, origin] : [...(roleRoot !== undefined ? [roleRoot] : []), here, origin];
-      const subs = ref.construct === "include" ? [""] : (SRC_FOLDERS[ref.module ?? ""] ?? ["files", ""]);
+      const subs = ref.construct === "include" ? [""] : (ownValue(SRC_FOLDERS, ref.module ?? "") ?? ["files", ""]);
       let escaped: string | undefined;
       let hit: string | undefined;
       search: for (const base of new Set(bases)) {
@@ -912,7 +913,7 @@ export function withReferenceEdges(componentGraph: Record<string, string[]>, ref
   const edges = referenceEdges(refs);
   if (Object.keys(edges).length === 0) return componentGraph;
   const out: Record<string, string[]> = { ...componentGraph };
-  for (const [from, targets] of Object.entries(edges)) out[from] = [...new Set([...(out[from] ?? []), ...targets])];
+  for (const [from, targets] of Object.entries(edges)) out[from] = [...new Set([...(ownValue(out, from) ?? []), ...targets])];
   return out;
 }
 

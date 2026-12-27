@@ -11,6 +11,7 @@ import { brokerOfTemplate } from "../../shared/message-brokers.js";
 import { kotlinNameAndType } from "./functions-classes.js";
 import { HTTP_VERBS_LOWER } from "../../shared/http-verbs.js";
 import { codeText } from "../../shared/node-helpers.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Java / Kotlin data-source extractor — surfaces jOOQ, Spring Data / JPA,
@@ -1614,7 +1615,7 @@ export class JavaKotlinDataSourceExtractor extends DataSourceExtractor {
       if (init) walk(init);
       if (reset) segments.splice(0, segments.length - set);
     } else if (!base) return null;
-    const verb = CXF_VERB[call.method] ?? /^"(\w+)"$/.exec(call.firstArg?.text ?? "")?.[1]?.toUpperCase();
+    const verb = ownValue(CXF_VERB, call.method) ?? /^"(\w+)"$/.exec(call.firstArg?.text ?? "")?.[1]?.toUpperCase();
     if (!verb) return null;
     const render = (n: Node): string => urlExpression(n, node, 0) ?? "${" + n.text.replace(/\s+/g, " ") + "}";
     const baseNode = base as Node | null;

@@ -10,6 +10,7 @@
  * path's spread and the findings on it.
  */
 import type { DataFlowPath, FlowCriticality, RouteInfo, SecurityIssue } from "../types/analysis.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Points per signal; a level's floor. A write alone is `medium`; a write many
@@ -131,4 +132,4 @@ export function rankDataFlows(
 }
 
 /** Reason ids → a comma-separated readable list (unknown ids pass through). */
-export const describeFlowReasons = (ids: readonly string[]): string => ids.map((r) => FLOW_REASON_LABELS[r] ?? r).join(", ");
+export const describeFlowReasons = (ids: readonly string[]): string => ids.map((r) => ownValue(FLOW_REASON_LABELS, r) ?? r).join(", ");

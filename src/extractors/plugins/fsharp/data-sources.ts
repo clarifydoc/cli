@@ -3,6 +3,7 @@ import { DataSourceExtractor } from "../../data-sources/base.js";
 import type { DataSourceInfo, Language } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { calleeName, flattenApplication, stringValue } from "./syntax.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const HTTP_METHODS: Record<string, string> = {
   GetAsync: "GET", GetStringAsync: "GET", GetFromJsonAsync: "GET", GetByteArrayAsync: "GET", GetStreamAsync: "GET",
@@ -31,7 +32,7 @@ export class FSharpDataSourceExtractor extends DataSourceExtractor {
     if (node.type === "application_expression") {
       const { head, args } = flattenApplication(node);
       const name = calleeName(head);
-      const method = name ? HTTP_METHODS[name.split(".").pop()!] : undefined;
+      const method = name ? ownValue(HTTP_METHODS, name.split(".").pop()!) : undefined;
       if (!method) return;
       const first = args[0]?.type === "paren_expression" ? args[0].namedChildren[0] : args[0];
       const urlNode = first?.type === "tuple_expression" ? first.namedChildren[0] : first;

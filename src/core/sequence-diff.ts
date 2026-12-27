@@ -139,7 +139,7 @@ export function flowLock(summary: ProjectAnalysis, anchorOf: (r: ProjectAnalysis
   for (const r of summary.routeMap ?? []) {
     if (r.kind !== "api" || !r.filePath) continue;
     const key = `${(r.httpMethod ?? "ANY").toUpperCase()} ${r.path}`;
-    if (key in flows) continue;
+    if (Object.hasOwn(flows, key)) continue;
     const anchor = anchorOf(r);
     if (anchor) flows[key] = sequenceTree(summary, { file: r.filePath, symbol: anchor }, opts, rows);
   }

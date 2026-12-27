@@ -1,5 +1,6 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How the protobuf field types `index.ts` writes (`int64`, `Order[]` for a
@@ -33,7 +34,7 @@ export const protobufRequestSchema: RequestSchemaHooks = {
     if (t.endsWith("[]")) return { kind: "array", element: t.slice(0, -2) };
     const map = /^map<\s*[\w.]+\s*,\s*([\w.]+)\s*>$/.exec(t);
     if (map) return { kind: "map", value: map[1]! };
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (ANY_TYPES.has(t)) return { kind: "any" };
     // A qualified name (`acme.v1.Order`) resolves by its message name.

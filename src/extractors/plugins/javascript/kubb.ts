@@ -71,7 +71,7 @@ export function extractKubbConfigs(tree: Tree, sourceText: string, filePath: str
         const plugins = pairs.get("plugins");
         for (const p of plugins?.type === "array" ? plugins.namedChildren : []) {
           if (p?.type !== "call_expression") continue;
-          const known = OUTPUT_PLUGINS[p.childForFieldName("function")?.text ?? ""];
+          const known = ownValue(OUTPUT_PLUGINS, p.childForFieldName("function")?.text ?? "");
           if (!known) continue;
           const options = p.childForFieldName("arguments")?.namedChildren[0];
           const dir = (options?.type === "object" ? pathOf(pairsOf(options).get("output")) : null) ?? known.dir;

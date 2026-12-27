@@ -1,6 +1,7 @@
 import type { ParamInfo, PropertyInfo, RouteParamInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How Swift types and properties look on the wire under `Codable` (Vapor's
@@ -85,7 +86,7 @@ export const swiftRequestSchema: RequestSchemaHooks = {
     if (g.args.length === 1 && (name === "Array" || name === "Set")) return { kind: "array", element: g.args[0]! };
     if (g.args.length === 2 && name === "Dictionary") return { kind: "map", value: g.args[1]! };
     if (g.args.length === 0) {
-      const scalar = SCALARS[name];
+      const scalar = ownValue(SCALARS, name);
       if (scalar) return { kind: "scalar", schema: { ...scalar } };
       if (ANY_TYPES.has(name)) return { kind: "any" };
     }

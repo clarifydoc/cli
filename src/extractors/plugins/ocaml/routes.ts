@@ -4,6 +4,7 @@ import type { RouteExtractor } from "../../routes/base.js";
 import { extractCalls } from "../../shared/call-graph.js";
 import { positionalArgs, stringValue, valuePath } from "./syntax.js";
 import { joinTrimmedPath } from "../../shared/route-paths.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** A path held in a module constant (`Paths.clubs`) — the project pass fills `${…}` from `moduleValues`. */
 function pathRef(node: Node | null | undefined): string | null {
@@ -25,7 +26,7 @@ function routeVerb(fn: string | null): { verb: string | null; scope: boolean } |
   if (!fn) return null;
   const m = /^(?:(?:Dream|App|Opium\.App|Router|Opium\.Router)\.)?(get|post|put|patch|delete|head|options|any|all|scope)$/.exec(fn);
   if (!m) return null;
-  return m[1] === "scope" ? { verb: null, scope: true } : { verb: VERBS[m[1]!] ?? null, scope: false };
+  return m[1] === "scope" ? { verb: null, scope: true } : { verb: ownValue(VERBS, m[1]!) ?? null, scope: false };
 }
 
 /**

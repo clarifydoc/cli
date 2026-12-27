@@ -385,7 +385,7 @@ function dialogClosers(
     if (!cls) break;
     const verbs = new Set<string>();
     for (const p of cls.properties ?? []) {
-      const ref = ACTIVE_DIALOG_REFS[(p.type ?? "").replace(/<.*$/s, "").trim()];
+      const ref = ownValue(ACTIVE_DIALOG_REFS, (p.type ?? "").replace(/<.*$/s, "").trim());
       const verb = ref?.[result];
       if (verb) verbs.add(`this.${p.name}.${verb}`);
     }
@@ -1059,7 +1059,7 @@ export class JsLoopItemCallbackResolver implements DispatchResolver {
           if (!s.callbacks) continue;
           const read = new RegExp(`(?<![\\w$.])${escapeRegex(s.name)}\\??\\.([A-Za-z_$][\\w$]*)`, "g");
           for (const m of el.handler!.matchAll(read)) {
-            for (const fn of s.callbacks[m[1]!] ?? []) {
+            for (const fn of ownValue(s.callbacks, m[1]!) ?? []) {
               // A callback written in place is named up to its line (`<items[].run@`): each of them.
               const found = fn.endsWith("@") ? spans.filter((sp) => sp.symbol.startsWith(fn)) : [spans.find((sp) => sp.symbol === fn || sp.symbol.endsWith(`.${fn}`))].filter((sp): sp is SymbolSpan => !!sp);
               for (const span of found) {

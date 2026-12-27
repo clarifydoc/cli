@@ -1,5 +1,6 @@
 import type { ClassInfo, FunctionInfo, RouteInfo } from "../../../types/analysis.js";
 import { extractCallsFromBody, splitBracketedArgs, type CallPattern } from "../shared/regex-base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * vibe.d routes, two ways:
@@ -66,7 +67,7 @@ function routerRoutes(lines: string[], callPatterns: CallPattern[]): RouteInfo[]
       const open = m.index! + m[0].length;
       const args = splitBracketedArgs(callArguments(lines, i, open));
       const verb = m[2]!;
-      let method = VERBS[verb] ?? null;
+      let method = ownValue(VERBS, verb) ?? null;
       if (verb === "match") {
         method = /HTTPMethod\.(\w+)/.exec(args.shift() ?? "")?.[1] ?? null;
       }

@@ -1,6 +1,7 @@
 import type { ClassInfo, PropertyInfo, RouteInfo, RouteParamInfo } from "../../../types/analysis.js";
 import { applyRouteMeta, pathParamNames } from "../../shared/route-metadata.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * JSight API-description files (https://jsight.io) — a line-oriented spec
@@ -112,7 +113,7 @@ function parseAnnotation(comment: string): { type: string | null; optional: bool
   let type: string | null = null;
   if (typeM) {
     const raw = typeM[1]!;
-    type = raw.startsWith("@") ? raw.slice(1) : (ANNOTATION_TYPES[raw] ?? null);
+    type = raw.startsWith("@") ? raw.slice(1) : (ownValue(ANNOTATION_TYPES, raw) ?? null);
     if (raw === "array") type = "any[]";
   }
   return { type, optional };

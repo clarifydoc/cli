@@ -10,6 +10,7 @@ import { astroFrontmatter } from "../../../parsers/astro-sfc.js";
 import { projectCalleeIn, sendsRequest } from "./markup-calls.js";
 import { templateScopes } from "./template-scopes.js";
 import { encodeTargets, templateTargets } from "./template-targets.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * The expressions a Vue or Svelte template evaluates when it renders — `{{ label(club) }}`,
@@ -105,7 +106,7 @@ function vueTemplateWrites(t: string): Span[] {
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 /** One pass, so a decoded `&` never starts another entity (`&amp;lt;` is `&lt;`, not `<`). */
-const decodeEntities = (s: string) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ENTITIES[e]!);
+const decodeEntities = (s: string) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ownValue(ENTITIES, e)!);
 
 const blankOf = (m: string) => m.replace(/[^\n\r]/g, " ");
 

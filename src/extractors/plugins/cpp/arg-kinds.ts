@@ -8,6 +8,7 @@
  */
 import type { ParamInfo, ValueBinding } from "../../../types/analysis.js";
 import type { AliasedValue } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const KEYS: Readonly<Record<string, string>> = {
   int32_t: "int", uint32_t: "uint", wchar_t: "int", char16_t: "int", char32_t: "int",
@@ -90,7 +91,7 @@ export function cppOverloadTypeKey(type: string): string {
   t = bare.replace(/[&*]+/g, " ").replace(/\s+/g, " ").trim();
   t = t.replace(/^(?:::)?(?:std::)/, "").replace(/^.*::/, "");
   if (args) return `${t}${args}`;
-  const key = arithmeticKey(t.split(" ")) ?? KEYS[t];
+  const key = arithmeticKey(t.split(" ")) ?? ownValue(KEYS, t);
   // A pointer to a plain `char` is a C string, which a string literal is; a pointer to `void` takes any pointer.
   if (stars === 1 && key === "char") return "string";
   if (stars === 1 && key === "object") return "object";

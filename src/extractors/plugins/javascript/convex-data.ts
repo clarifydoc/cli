@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import { stripQuotes } from "../../shared/node-helpers.js";
 import { CONVEX_PREFIX } from "./routes/convex.js";
 import { escapeRegex } from "../shared/path-utils.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * The Convex side of the data-source extractor (the caller gates on the file
@@ -72,7 +73,7 @@ export function convexDbAccess(call: Node): { op: string; table: string | null; 
   } else if (first && op !== "query" && op !== "insert") {
     table = idTable(call, first);
   }
-  return { op, table, access: DB_OPS[op]!, chain: `ctx.db.${op}` };
+  return { op, table, access: ownValue(DB_OPS, op)!, chain: `ctx.db.${op}` };
 }
 
 /** The exported function (`export const x = mutation({ … })`) a node is inside. */

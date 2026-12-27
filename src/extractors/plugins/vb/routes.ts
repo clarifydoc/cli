@@ -2,6 +2,7 @@ import type { ClassInfo, FunctionInfo, RouteInfo, RouteParamBinding, RouteParamI
 import { applyRouteMeta, boundParam, inferredParam, splitList, type GuardAttr } from "../../shared/route-metadata.js";
 import { attributeLinesAbove, splitBracketedArgs, type RegexLangSpec } from "../shared/regex-base.js";
 import { isSimpleType, readVbType, splitVbAttributes, UNBOUND_TYPES, vbAttributeName, vbNamedArgs, vbPositionalArg } from "./request-schema.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * ASP.NET attribute routing in VB.NET — the same attribute layer the C#
@@ -166,7 +167,7 @@ function parameterBindings(lines: string[], method: FunctionInfo, path: string):
     if (p.type && UNBOUND_TYPES.has(p.type.toLowerCase())) continue;
     let explicit: RouteParamBinding | null = null;
     for (const attr of p.attrs) {
-      const b = BINDING_ATTRIBUTES[vbAttributeName(attr)];
+      const b = ownValue(BINDING_ATTRIBUTES, vbAttributeName(attr));
       if (b) {
         explicit = b;
         break;
@@ -236,7 +237,7 @@ export function extractVbRoutes(lines: string[], classes: ClassInfo[], spec: Reg
       for (const attr of attrs) {
         const name = vbAttributeName(attr);
         if (name === "Route") routeAttr ??= routeTemplate(attr) ?? "";
-        else if (VERB_ATTRIBUTES[name]) verbs.push({ verb: VERB_ATTRIBUTES[name]!, template: routeTemplate(attr) });
+        else if (ownValue(VERB_ATTRIBUTES, name)) verbs.push({ verb: ownValue(VERB_ATTRIBUTES, name)!, template: routeTemplate(attr) });
         else if (name === "MapToApiVersion") {
           const v = vbPositionalArg(attr);
           if (v !== null) mapTo.push(v);
@@ -278,7 +279,7 @@ export function extractVbRoutes(lines: string[], classes: ClassInfo[], spec: Reg
     const basePath = classRoute !== null ? "/" + classRoute.replace(/^\/+/, "") : "/" + resource;
     for (const method of cls.methods) {
       if (!method.isExported || method.name.startsWith("_") || method.name === "New") continue;
-      const action = ACTION_MAP[method.name];
+      const action = ownValue(ACTION_MAP, method.name);
       if (!action) continue;
       const path = basePath + action.suffix;
       const route: RouteInfo = {

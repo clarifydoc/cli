@@ -1,6 +1,7 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
 import { bindPhpParam } from "./request-access.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How PHP types and properties look on the wire — Symfony's Serializer
@@ -101,7 +102,7 @@ export const phpRequestSchema: RequestSchemaHooks = {
     const name = simpleName(generic ? generic[1]! : t);
     if (ARRAY_TYPES.has(name)) return { kind: "array", element: elementOf(t) };
     if (!generic) {
-      const scalar = SCALARS[name];
+      const scalar = ownValue(SCALARS, name);
       if (scalar) return { kind: "scalar", schema: { ...scalar } };
       if (ANY_TYPES.has(name) || t.includes("|")) return { kind: "any" };
     }

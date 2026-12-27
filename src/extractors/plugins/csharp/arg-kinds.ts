@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { CallInfo, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import { shortCodeText } from "../../shared/node-helpers.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * What each argument of a C# call is, as its own expression says
@@ -59,7 +60,7 @@ export function csharpOverloadTypeKey(type: string): string {
   if (base === "Predicate" && args.length === 1) return "->1:value";
   const array = /(\[,*\])+$/.exec(base)?.[0] ?? "";
   const name = base.replace(/(\[,*\])+$/, "");
-  return (VALUE_KEYS[name] ?? name) + array;
+  return (ownValue(VALUE_KEYS, name) ?? name) + array;
 }
 
 /** C#'s own say on `null` (`calls.refusesArgument`): it fills a value type only where the type is written nullable (`int?`). Undefined for any other argument or type. */

@@ -8,6 +8,7 @@ import type {
   ReachabilityModel,
 } from "../../../types/language-plugin.js";
 import { findShebangScripts, readHead, SCRIPT_DIRS } from "./shebang-scripts.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Builds a dead-code reachability model from a declarative spec — for the
@@ -190,7 +191,7 @@ async function loadConventionModel(ctx: ReachabilityLoadContext, spec: Conventio
     entryReason(analysis, relPath, frameworks, readSource) {
       for (const [re, reason] of spec.entryFiles ?? []) if (re.test(relPath)) return reason;
       for (const fw of frameworks) {
-        for (const [re, reason] of spec.frameworkEntries?.[fw] ?? []) if (re.test(relPath)) return reason;
+        for (const [re, reason] of ownValue(spec.frameworkEntries, fw) ?? []) if (re.test(relPath)) return reason;
       }
       if (spec.mainFunctions) {
         const methods = analysis.classes.flatMap((c) => c.methods);
@@ -210,7 +211,7 @@ async function loadConventionModel(ctx: ReachabilityLoadContext, spec: Conventio
     passiveReason(analysis, relPath, frameworks, readSource) {
       for (const [re, reason] of spec.passiveFiles ?? []) if (re.test(relPath)) return reason;
       for (const fw of frameworks) {
-        for (const [re, reason] of spec.frameworkPassive?.[fw] ?? []) if (re.test(relPath)) return reason;
+        for (const [re, reason] of ownValue(spec.frameworkPassive, fw) ?? []) if (re.test(relPath)) return reason;
       }
       if (spec.routesAreEntries && analysis.routes.length > 0) return "declares routes (discovered by the framework)";
       const methods = analysis.classes.flatMap((c) => c.methods);

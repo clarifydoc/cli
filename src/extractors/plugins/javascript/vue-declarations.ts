@@ -5,6 +5,8 @@
  * names as written; absent (`undefined`) where the component declares nothing, so "declares no
  * emits" is never confused with "declares an empty list".
  */
+import { ownValue } from "../../shared/own-value.js";
+
 export interface VueDeclarations {
   props?: string[];
   emits?: string[];
@@ -31,7 +33,7 @@ function closeOf(s: string, open: number): number {
       continue;
     }
     if (c === ">" && s[i - 1] === "=") continue;
-    if (OPEN.includes(c)) stack.push(CLOSE[c]!);
+    if (OPEN.includes(c)) stack.push(ownValue(CLOSE, c)!);
     else if (c === stack[stack.length - 1]) {
       stack.pop();
       if (stack.length === 0) return i + 1;
@@ -56,7 +58,7 @@ function topLevel(body: string): string[] {
       if (/[\w$]/.test(body[i - 1] ?? "")) stack.push(">");
     } else if (c === ">") {
       if (body[i - 1] !== "=" && stack[stack.length - 1] === ">") stack.pop();
-    } else if ("([{".includes(c)) stack.push(CLOSE[c]!);
+    } else if ("([{".includes(c)) stack.push(ownValue(CLOSE, c)!);
     else if (c === stack[stack.length - 1]) stack.pop();
     else if (stack.length === 0 && (c === "," || c === ";" || c === "\n")) {
       out.push(body.slice(start, i));

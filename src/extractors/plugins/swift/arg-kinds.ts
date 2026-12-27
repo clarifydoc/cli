@@ -93,7 +93,7 @@ export function swiftOverloadTypeKey(type: string): string {
   const wrapped = /^(?:Swift\.)?(Array|Optional)\s*<(.*)>$/s.exec(t);
   if (wrapped) return wrapped[1] === "Array" ? `${swiftOverloadTypeKey(wrapped[2]!)}[]` : swiftOverloadTypeKey(wrapped[2]!);
   const name = t.replace(/<.*$/s, "").split(".").pop()!.trim();
-  return Object.hasOwn(VALUE_KEYS, name) ? VALUE_KEYS[name]! : name || "?";
+  return ownValue(VALUE_KEYS, name) ?? (name || "?");
 }
 
 /** What `X.Type` or `X.Protocol` is the metatype of; null for another type. */
@@ -363,7 +363,7 @@ export function splitMetatype(passed: readonly { label?: string; value?: TSNode 
 /** One argument's kind, or `?`. A call's result and an operator say nothing here. */
 export function argKind(value: TSNode | undefined): string {
   if (!value) return "?";
-  const literal = LITERALS[value.type];
+  const literal = ownValue(LITERALS, value.type);
   if (literal) return literal;
   switch (value.type) {
     case "simple_identifier": return /^[a-z_]\w*$/.test(value.text) ? `@${value.text}` : "?";
@@ -372,7 +372,7 @@ export function argKind(value: TSNode | undefined): string {
       const sign = value.child(0)?.text;
       if (sign === "!") return "boolean";
       if (sign === "&") return operand?.type === "simple_identifier" ? argKind(operand) : "?";
-      return (sign === "-" || sign === "+") && operand && /^(?:integer|real)_literal$/.test(operand.type) ? LITERALS[operand.type]! : "?";
+      return (sign === "-" || sign === "+") && operand && /^(?:integer|real)_literal$/.test(operand.type) ? ownValue(LITERALS, operand.type)! : "?";
     }
     case "postfix_expression": return value.child(1)?.type === "bang" && /^(?:simple_identifier|navigation_expression)$/.test(value.namedChild(0)?.type ?? "") ? argKind(value.namedChild(0)!) : "?";
     case "navigation_expression": return metatypeArgument(value) ?? memberChain(value);

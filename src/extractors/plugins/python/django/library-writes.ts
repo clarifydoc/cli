@@ -93,7 +93,7 @@ function allauthAccountView(a: FileAnalysis, handler: string, projectFiles: Read
   // `include("allauth.urls")` expansion: handler is `allauth.account.views.login`.
   if (handler.startsWith(`${ALLAUTH_VIEWS_MODULE}.`)) {
     const view = handler.slice(ALLAUTH_VIEWS_MODULE.length + 1);
-    return view.includes(".") ? null : (ALLAUTH_ACCOUNT_VIEWS[view] ?? null);
+    return view.includes(".") ? null : (ownValue(ALLAUTH_ACCOUNT_VIEWS, view) ?? null);
   }
   const [head, ...rest] = handler.split(".");
   if (!head || rest.length > 1) return null;
@@ -104,7 +104,7 @@ function allauthAccountView(a: FileAnalysis, handler: string, projectFiles: Read
   const module = rest.length === 1 ? `${imp.source}.${exported}` : imp.source;
   const view = rest.length === 1 ? rest[0]! : exported;
   if (module !== ALLAUTH_VIEWS_MODULE) return null;
-  return ALLAUTH_ACCOUNT_VIEWS[view] ?? null;
+  return ownValue(ALLAUTH_ACCOUNT_VIEWS, view) ?? null;
 }
 
 export const allauthLibraryAccess: RouteResolver = {
@@ -263,11 +263,11 @@ export const drfLibraryWrites: RouteResolver = {
         if (!external.some((b) => DRF_GENERIC_VIEW.test(b))) continue;
         /** The library saves for `action` when every step down to the save is its own (a project one handing on with `super()` still is); `from`: where the action's lookup starts. */
         const write = (action: string, entry: readonly string[] = [], from = 0): void => {
-          const steps = [...entry, ...(action === "partial_update" ? ["update"] : []), PERFORM[action === "partial_update" ? "update" : action]!];
+          const steps = [...entry, ...(action === "partial_update" ? ["update"] : []), ownValue(PERFORM, action === "partial_update" ? "update" : action)!];
           if (!libraryRuns(chain, action, from) || !steps.every((step) => libraryRuns(chain, step))) return;
           const entity = modelOf(chain)?.split(".").pop();
           if (!entity) return;
-          const step = SAVE_STEP[action];
+          const step = ownValue(SAVE_STEP, action);
           // (A project `get_serializer` may build another serializer than the `serializer_class`.)
           const serializer = step && !declaredAlong(chain, "get_serializer") ? index.viewSerializer(chain) : null;
           if (step && serializer && writesElsewhere(index, serializer, step, entity)) return;
@@ -276,10 +276,10 @@ export const drfLibraryWrites: RouteResolver = {
             line: r.line, handler: `route:${r.httpMethod} ${r.path}`, calls: [],
           });
         };
-        if (dot < 0 && WRITE_VERBS.has(method)) write(VERB_ACTION[method]!, [served]);
+        if (dot < 0 && WRITE_VERBS.has(method)) write(ownValue(VERB_ACTION, method)!, [served]);
         else if (dot >= 0 && r.owner && WRITE_ACTIONS.has(served)) write(served);
         // The view's own verb handing on to the library's: `def post(self, request): return super().post(request)`.
-        else if (dot >= 0 && WRITE_VERBS.has(method) && served === method.toLowerCase() && verbAction(external, served)) write(VERB_ACTION[method]!, [served]);
+        else if (dot >= 0 && WRITE_VERBS.has(method) && served === method.toLowerCase() && verbAction(external, served)) write(ownValue(VERB_ACTION, method)!, [served]);
         for (const c of actionsCalled(index, chain, external, served)) if (WRITE_ACTIONS.has(c.action)) write(c.action, [], c.from);
       }
     }

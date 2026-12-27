@@ -27,6 +27,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { CallInfo, FunctionPropBinding } from "../../../types/analysis.js";
 import { keyText } from "./node-utils.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Option callbacks a library object runs when one of its methods is called — knowledge of the library, kept as
@@ -226,7 +227,7 @@ export function statedCallbacks(built: LibraryObjectCall): Array<{ option: strin
   const memberMethods = (wanted: (option: string) => boolean): string[] =>
     Object.entries(library.members ?? {}).flatMap(([path, byOption]) => Object.entries(byOption).filter(([option]) => wanted(option)).flatMap(([, methods]) => methods.map((m) => `${path}.${m}`)));
   for (const s of stated) {
-    const own = library.runs[s.option];
+    const own = ownValue(library.runs, s.option);
     if (own) out.push({ ...s, methods: [...own, ...memberMethods((option) => option === s.option)] });
     else if (library.fallback?.option === s.option) {
       // What runs the fallback: its own methods, and every setter whose own option is not written.

@@ -79,7 +79,7 @@ export function unquoteGitPath(text: string): string {
       const oct = /^[0-7]{1,3}/.exec(body.slice(i, i + 3).join(""))![0];
       bytes.push(parseInt(oct, 8) & 0xff);
       i += oct.length - 1;
-    } else if (n in named) bytes.push(named[n]!);
+    } else if (Object.hasOwn(named, n)) bytes.push(ownValue(named, n)!);
     else bytes.push(...Buffer.from(n, "utf8"));
   }
   return Buffer.from(bytes).toString("utf8");
@@ -1214,7 +1214,7 @@ export async function starForwarders(
     if (!stars.length) continue;
     const targets = new Set<string>();
     for (const e of stars) {
-      const resolved = ownValue(summary.starReexports?.[f], e.source!);
+      const resolved = ownValue(ownValue(summary.starReexports, f), e.source!);
       if (resolved) targets.add(resolved);
       else if (old) stale = true;
     }

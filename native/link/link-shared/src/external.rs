@@ -43,7 +43,7 @@ pub fn has_own_import_rules(importing: FileId, run: &Run) -> bool {
 }
 
 /// Whether an import names the standard library of the importing file's language.
-// port: src/extractors/registry.ts#isStandardImport@4a50d5509a96
+// port: src/extractors/registry.ts#isStandardImport@a4baded402dc
 pub fn is_standard_import(importing: FileId, source: &str, has_file: &dyn Fn(&str) -> bool, run: &Run) -> Result<bool, NotAnswered> {
     let Some(language) = language_of_ending(run.path(importing), run) else { return Ok(false) };
     let rule = run.ask(language).standard_import()?;

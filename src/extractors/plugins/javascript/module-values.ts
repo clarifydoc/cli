@@ -107,7 +107,7 @@ export function extractModuleValues(tree: Tree, sourceText: string): Record<stri
     out[key] = value;
   }
   for (const [key, value] of raw) {
-    if (key in out) continue;
+    if (Object.hasOwn(out, key)) continue;
     const resolved = resolve(value, 0);
     // An endpoint table: URL-shaped values, API versions (`'v1'`) that URLs splice in, and route paths a member
     // names — `''` too, an index route's (`dashboard: { path: '' }` under `/app`).

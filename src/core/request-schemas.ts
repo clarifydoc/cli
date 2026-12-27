@@ -402,7 +402,7 @@ class SchemaBuilder {
 
     this.inProgress.add(ref.cls.name);
     try {
-      const properties: Record<string, JsonSchemaNode> = {};
+      const properties: Record<string, JsonSchemaNode> = Object.create(null);
       const required: string[] = [];
       // Derived class first so its property wins over a same-named base one;
       // the output order is base-first, which is how the class reads.
@@ -426,7 +426,7 @@ class SchemaBuilder {
         }
       }
       const node: JsonSchemaNode = { type: "object", properties: ordered };
-      if (required.length > 0) node.required = required.filter((r) => r in ordered);
+      if (required.length > 0) node.required = required.filter((r) => Object.hasOwn(ordered, r));
       if (node.required?.length === 0) delete node.required;
       return node;
     } finally {

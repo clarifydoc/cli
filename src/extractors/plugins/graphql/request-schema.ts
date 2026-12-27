@@ -1,5 +1,6 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How GraphQL type texts (kept as written by `index.ts`: `[Order!]!`,
@@ -44,7 +45,7 @@ export const graphqlRequestSchema: RequestSchemaHooks = {
   describeType(type): TypeShape {
     const t = type.trim();
     if (t.startsWith("[") && t.endsWith("]")) return { kind: "array", element: t.slice(1, -1).trim() };
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (ANY_TYPES.has(t)) return { kind: "any" };
     return { kind: "object", name: t };

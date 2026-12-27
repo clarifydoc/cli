@@ -4,6 +4,8 @@
  * an exception). The type key drops the namespace, so a name libraries commonly declare with another base is left out
  * (`AuthenticationException`: a mail client's derives from `Exception`). Leaf data (the call hooks import it).
  */
+import { ownValue } from "../../shared/own-value.js";
+
 const BASE: Readonly<Record<string, string>> = {
   SystemException: "Exception",
   ApplicationException: "Exception",
@@ -65,7 +67,7 @@ const BASE: Readonly<Record<string, string>> = {
 const ANCESTORS: ReadonlyMap<string, readonly string[]> = new Map(
   ["Exception", ...Object.keys(BASE)].map((name): [string, readonly string[]] => {
     const out: string[] = [];
-    for (let t: string | undefined = BASE[name]; t; t = Object.hasOwn(BASE, t) ? BASE[t] : undefined) out.push(t);
+    for (let t: string | undefined = ownValue(BASE, name); t; t = ownValue(BASE, t)) out.push(t);
     out.push("ISerializable");
     return [name, Object.freeze(out)];
   }),

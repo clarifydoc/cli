@@ -244,7 +244,7 @@ function inheritedGemActions(
       } else if (ref.filePath === a.filePath) continue;
       const end = chainEnd(ref, byName, qualified);
       const rule = INHERITED_CRUD_BASES.find((b) => b.base.test(end.cls.extends ?? ""));
-      const access = rule?.actions[m![2]!];
+      const access = ownValue(rule?.actions, m![2]!);
       if (!rule || !access) continue;
       const chain = chainOf(ref, byName, qualified);
       if (chain.some((c) => c.cls.methods.some((f) => rule.overrides.includes(f.name)))) continue;

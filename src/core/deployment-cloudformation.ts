@@ -9,6 +9,7 @@ import { insideRoot } from "./inside-root.js";
 import type { RawService } from "./deployment.js";
 import type { TerraformDeployment } from "./deployment-terraform.js";
 import { readCandidates, type DeployRejects } from "./deploy-rejects.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Deployment evidence from CloudFormation and SAM templates (YAML or JSON), the
@@ -247,7 +248,7 @@ function readTemplate(
       for (const policy of props?.children.get("Policies")?.items ?? []) pending.push({ from: id, refs: cfnRefs(policy), via: "policy", how: "policy" });
       continue;
     }
-    const infra = INFRA[type];
+    const infra = ownValue(INFRA, type);
     if (!infra) continue;
     const family = infra.family(props);
     // A name with Serverless variables (`${self:custom.tableName}`) is read from the descriptor that states them.
@@ -278,7 +279,7 @@ function readTemplate(
     if (!from || !FUNCTIONS.has(typeOf.get(e.from) ?? "")) continue;
     for (const ref of e.refs) {
       const t = typeOf.get(ref);
-      const infra = t ? INFRA[t] : undefined;
+      const infra = t ? ownValue(INFRA, t) : undefined;
       const to = nameOf.get(ref);
       if (!infra || !to) continue;
       const key = `${from}|${to}|${e.via}`;

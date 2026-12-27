@@ -1,5 +1,6 @@
 import type { ClassInfo, DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Groovy data access:
@@ -139,7 +140,7 @@ function httpCalls(lines: string[]): DataSourceInfo[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     for (const m of line.matchAll(/\.(\w+)\s*\(\s*["']([^"']+)["']/g)) {
-      const method = REST_TEMPLATE[m[1]!];
+      const method = ownValue(REST_TEMPLATE, m[1]!);
       if (method && /restTemplate|template|rest/i.test(line.slice(0, m.index))) push(method, m[2]!, i + 1, m.index!);
     }
     for (const m of line.matchAll(/\.exchange\s*\(\s*["']([^"']+)["']\s*,\s*HttpMethod\.(\w+)/g)) push(m[2]!.toUpperCase(), m[1]!, i + 1, m.index!);

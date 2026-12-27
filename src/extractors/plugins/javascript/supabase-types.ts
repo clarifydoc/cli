@@ -7,6 +7,8 @@
  * members the columns and each `Relationships` entry a foreign key to `referencedRelation`.
  */
 
+import { ownValue } from "../../shared/own-value.js";
+
 export interface SupabaseTable {
   name: string;
   /** 1-based line of the table's key. */
@@ -30,7 +32,7 @@ function matchClose(text: string, open: number): number {
     else if (ch === "{" || ch === "[" || ch === "(") depth++;
     else if (ch === "}" || ch === "]" || ch === ")") {
       depth--;
-      if (depth === 0) return pairs[text[open]!] === ch ? i : -1;
+      if (depth === 0) return ownValue(pairs, text[open]!) === ch ? i : -1;
     }
   }
   return -1;

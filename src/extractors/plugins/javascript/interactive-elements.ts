@@ -4,6 +4,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { FunctionPropBinding, InteractiveElementInfo, Language, SlotFunction } from "../../../types/analysis.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import { matchingBracket } from "../shared/text-scan.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** HTML tags that map to interactive element types */
 export const INTERACTIVE_TAGS: Record<string, InteractiveElementInfo["element"]> = {
@@ -189,7 +190,7 @@ const NATIVE_TAGS: Record<string, InteractiveElementInfo["element"]> = {
 
 /** Map a JSX tag name to an interactive element type */
 function resolveElementType(tagName: string): InteractiveElementInfo["element"] {
-  return NATIVE_TAGS[tagName] ?? INTERACTIVE_TAGS[tagName.toLowerCase()] ?? (/^[A-Z]/.test(tagName) ? "custom" : "button");
+  return ownValue(NATIVE_TAGS, tagName) ?? ownValue(INTERACTIVE_TAGS, tagName.toLowerCase()) ?? (/^[A-Z]/.test(tagName) ? "custom" : "button");
 }
 
 /**
@@ -388,7 +389,7 @@ export function literalCallbacksOf(source: string, script: string, depth = 0): R
   const open = starts[0]!.index! + starts[0]![0].length - 1;
   const body = balanced(script, open);
   if (body === null) return undefined;
-  const out: Record<string, string[]> = {};
+  const out: Record<string, string[]> = Object.create(null);
   for (const element of splitLiteralItems(body)) {
     const obj = element.trim();
     // `[...baseActions, { run: purge }]`: the kit takes on the callbacks of the literal array spread into it (the name is another single declaration).
@@ -429,7 +430,7 @@ export function literalCallbacksOf(source: string, script: string, depth = 0): R
 export function inlineCallbacksOf(source: string): Record<string, string[]> | undefined {
   const text = source.trim();
   if (!text.startsWith("[") || !text.endsWith("]")) return undefined;
-  const out: Record<string, string[]> = {};
+  const out: Record<string, string[]> = Object.create(null);
   for (const element of splitLiteralItems(text.slice(1, -1))) {
     const obj = element.trim();
     if (!obj.startsWith("{") || !obj.endsWith("}")) continue;
@@ -561,7 +562,7 @@ const INLINE_FUNCTION = /^(?:async\s+)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|^(?:
 
 function resolveVueElementType(tagName: string): InteractiveElementInfo["element"] {
   const lower = tagName.toLowerCase();
-  if (INTERACTIVE_TAGS[lower]) return INTERACTIVE_TAGS[lower]!;
+  if (ownValue(INTERACTIVE_TAGS, lower)) return ownValue(INTERACTIVE_TAGS, lower)!;
   // `<component :is="…">` renders a component, whichever one `:is` names.
   if (tagName === "component") return "custom";
   // PascalCase, kebab-case, or camelCase (dtpBtn) tags are components. The

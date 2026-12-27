@@ -2,6 +2,7 @@ import type { ApiRouteLink, JsonSchemaNode, ProjectAnalysis, RouteInfo } from ".
 import { failingImportCycles } from "./health-scorer.js";
 import { isTestFile } from "./test-file-detector.js";
 import { mdCode, mdText } from "./markdown-escape.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * What changed in the API surface between two analyses of a project — a base
@@ -67,7 +68,7 @@ type Summary = Pick<ProjectAnalysis, "routeMap"> & Partial<Pick<ProjectAnalysis,
 /** The import cycles of an analysis, each a sorted file list. */
 function cyclesOf(s: Summary): string[][] {
   if (!s.componentGraph) return [];
-  const isTest = (f: string) => s.fileLayerMap?.[f] === "test" || isTestFile(f);
+  const isTest = (f: string) => ownValue(s.fileLayerMap, f) === "test" || isTestFile(f);
   const graph: Record<string, string[]> = {};
   for (const [from, tos] of Object.entries(s.componentGraph)) if (!isTest(from)) graph[from] = tos.filter((t) => !isTest(t));
   return failingImportCycles(graph, s).map((c) => [...c].sort());

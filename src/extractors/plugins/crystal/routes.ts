@@ -3,6 +3,7 @@ import { dedentLine, extractCallsFromBody, findEndLine } from "../shared/regex-b
 import { CRYSTAL_CALL_PATTERNS, extractCrystalLocalTypes } from "./calls.js";
 import { singularize, underscore } from "../shared/inflection.js";
 import { joinTrimmedPath as joinPath } from "../../shared/route-paths.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const VERBS = "get|post|put|patch|delete|options|head";
 
@@ -63,7 +64,7 @@ function enclosing(classes: ClassInfo[], line: number): ClassInfo | undefined {
  */
 function luckyInferred(className: string, nested: boolean): { method: string; path: string } | null {
   const parts = className.split("::");
-  const action = LUCKY_ACTIONS[parts.pop()!];
+  const action = ownValue(LUCKY_ACTIONS, parts.pop()!);
   const resource = parts.pop();
   if (!action || !resource) return null;
   const res = underscore(resource);

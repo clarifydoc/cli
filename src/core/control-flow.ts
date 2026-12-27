@@ -15,6 +15,7 @@ import {
 } from "../extractors/shared/control-flow-defaults.js";
 import { cutText } from "./cut-text.js";
 import { branchesAt, findBodyNode, makeEndRowMemo } from "./complexity-analyzer.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Build a control-flow graph for one function body.
@@ -395,7 +396,7 @@ class Builder {
    */
   private jump(n: FlowNode, incoming: Pending[]): Pending[] {
     const keyword = n.children[0]?.type ?? "";
-    switch (this.spec.jumpRoles?.[keyword]) {
+    switch (ownValue(this.spec.jumpRoles, keyword)) {
       case "return":
         return this.jumpOut(n, incoming, "RETURN", this.exitId, undefined);
       case "throw":

@@ -5,6 +5,7 @@ import { findChildByType } from "../../../shared/node-helpers.js";
 import { applyRouteMeta, boundParam, inferredParam, pathParamNames, type GuardAttr } from "../../../shared/route-metadata.js";
 import { extractPhpRequestAccess, isServiceType, requestReceivers } from "../request-access.js";
 import { joinRootedPath } from "../../../shared/route-paths.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * Symfony PHP-8 attribute routing:
@@ -214,7 +215,7 @@ function routeParams(method: Node, path: string, body: Node | null): RouteParamI
   for (const p of params) {
     let bound: RouteParamInfo | null = null;
     for (const attr of p.attrs) {
-      const binding = BINDING_ATTRIBUTES[attributeName(attr) ?? ""];
+      const binding = ownValue(BINDING_ATTRIBUTES, attributeName(attr) ?? "");
       if (!binding) continue;
       const wire = namedArgString(attr, "name") ?? positionalString(attr) ?? p.name;
       bound = boundParam(wire || p.name, p.type, binding);

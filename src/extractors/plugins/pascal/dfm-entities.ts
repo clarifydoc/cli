@@ -2,6 +2,7 @@ import type { ClassInfo, DataSourceInfo, EntityRelation, FileAnalysis, FunctionI
 import { EntityExtractor, SYNTHETIC_ENTITY, type EntityExtractContext, type EntityExtractResult } from "../../entities/base.js";
 import { companionStem } from "./companion.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Data-model extraction for Delphi forms and data modules.
@@ -112,11 +113,11 @@ function fieldTypeOf(componentType: string): string | null {
   const t = componentType.toLowerCase();
   if (!t.startsWith("t") || !t.endsWith("field")) return null;
   const rest = t.slice(1);
-  const direct = FIELD_TYPES[rest];
+  const direct = ownValue(FIELD_TYPES, rest);
   if (direct) return direct;
   for (const prefix of FIELD_VENDOR_PREFIXES) {
     if (rest.startsWith(prefix)) {
-      const stripped = FIELD_TYPES[rest.slice(prefix.length)];
+      const stripped = ownValue(FIELD_TYPES, rest.slice(prefix.length));
       if (stripped) return stripped;
     }
   }

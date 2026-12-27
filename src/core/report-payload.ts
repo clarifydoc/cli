@@ -28,6 +28,7 @@ import type {
 import { denormalizeProject } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";
 import { parseJson } from "./cut-text.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** A file on the wire: its index in `files`, or the path itself when it is not listed there. */
 export type FileRef = number | string;
@@ -366,8 +367,8 @@ function encodeSymbolLink(l: SymbolLink, ref: (p: string) => FileRef, sym: (v: s
   const meta =
     (SYMBOL_LINK_RELATIONS.indexOf(l.relation ?? "") + 1) * 100000 +
     strategyCode(l.strategy) * 1000 +
-    (RESOLVED_ENUM[l.resolvedBy ?? ""] ?? 0) * 100 +
-    (CONF_ENUM[l.confidence ?? ""] ?? 0) * 10 +
+    (ownValue(RESOLVED_ENUM, l.resolvedBy ?? "") ?? 0) * 100 +
+    (ownValue(CONF_ENUM, l.confidence ?? "") ?? 0) * 10 +
     (l.navigational ? 1 : 0);
   const row: PayloadSymbolLink = [
     ref(l.sourceFile), sym(l.sourceSymbol), l.sourceLine, sym(l.callName),
@@ -384,7 +385,7 @@ function encodeSymbolLink(l: SymbolLink, ref: (p: string) => FileRef, sym: (v: s
 
 /** linkGraph wire row. */
 function encodeLink(l: LinkInfo, ref: (p: string) => FileRef, sym: (v: string) => WireString): PayloadLink {
-  const conf = CONF_ENUM[l.confidence ?? ""] ?? 0;
+  const conf = ownValue(CONF_ENUM, l.confidence ?? "") ?? 0;
   const row: PayloadLink = [
     ref(l.source), ref(l.target), l.proximity, sym(l.reason),
     (l.calls ?? []).map(sym),
@@ -770,7 +771,7 @@ function paramFeedsByRoute(rows: readonly any[] | undefined): Map<string, ParamF
     const feeds = out.get(key) ?? out.set(key, {}).get(key)!;
     const o = row.origin;
     if (o.kind === "unknown") {
-      (feeds.paramUntraced ??= {})[row.route.param] = (feeds.paramUntraced[row.route.param] ?? 0) + 1;
+      (feeds.paramUntraced ??= {})[row.route.param] = (ownValue(feeds.paramUntraced, row.route.param) ?? 0) + 1;
       continue;
     }
     const list = (feeds.paramFeeds ??= []);

@@ -8,6 +8,7 @@ import { guardsOn, routeParamsOf } from "./meta-annotations.js";
 import { isPredicateCall, methodRefHandler, predicateParts, staticRoutes } from "./functional-routes.js";
 import { customEndpointPrefix, customEndpointUnresolvedPrefix } from "./halo.js";
 import { HTTP_VERBS } from "../../../shared/http-verbs.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /** Spring Boot mapping annotations */
 const SPRING_MAPPING_ANNOTATIONS: Record<string, string | null> = {
@@ -279,7 +280,7 @@ function springResponses(method: Node): RouteResponseInfo[] | undefined {
   for (const ann of annotations) {
     if (!isAnnotationNode(ann) || annotationSimpleName(ann) !== "ResponseStatus") continue;
     const name = /HttpStatus\.(\w+)/.exec(ann.text)?.[1];
-    status = name ? HTTP_STATUS[name] ?? null : null;
+    status = name ? ownValue(HTTP_STATUS, name) ?? null : null;
   }
   return type || status !== null ? [{ status, ...(type ? { type } : {}) }] : undefined;
 }
@@ -574,7 +575,7 @@ function parseSpringAnnotation(
   const annotationName = annotationSimpleName(node);
   if (!annotationName) return [];
 
-  const httpMethod = SPRING_MAPPING_ANNOTATIONS[annotationName];
+  const httpMethod = ownValue(SPRING_MAPPING_ANNOTATIONS, annotationName);
   if (httpMethod === undefined) return [];
 
   const args = annotationArgsNode(node);

@@ -5,6 +5,7 @@ import { declaratorDimensions } from "./declarator-dimensions.js";
 import { shortCodeText } from "../../shared/node-helpers.js";
 import { boundedType } from "../shared/type-parameter-bounds.js";
 import { extentAt, openAt, type ElementFacts, type Extent, type TypeTest } from "./element-types.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * What each argument of a Java or Kotlin call is, as its own expression says
@@ -59,7 +60,7 @@ function simpleType(type: string): string {
 export function javaOverloadTypeKey(type: string): string {
   if (/^->/.test(type)) return type;
   const name = simpleType(type);
-  return VALUE_KEYS[name] ?? jdkFunctionalKey(name) ?? name;
+  return ownValue(VALUE_KEYS, name) ?? jdkFunctionalKey(name) ?? name;
 }
 
 /** Java's boxes, by simple name. */
@@ -212,7 +213,7 @@ const PROMOTION_ORDER: readonly string[] = ["int", "long", "float", "double"];
 function javaArithmeticKind(left: string, right: string, shift: boolean): string {
   // An operand is unboxed first.
   const rank = (kind: string): number => {
-    const k = JAVA_BOXES.has(kind) ? VALUE_KEYS[kind]! : kind;
+    const k = JAVA_BOXES.has(kind) ? ownValue(VALUE_KEYS, kind)! : kind;
     return k === "byte" || k === "short" || k === "char" ? 0 : PROMOTION_ORDER.indexOf(k);
   };
   // A shift is its left operand's promoted type.

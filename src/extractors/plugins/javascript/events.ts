@@ -259,7 +259,7 @@ function declarationText(script: string, name: string): string {
  * that emits by data emits only these for that tag — never another tag's, nor an unrelated array in the file.
  */
 export function tagEventLiterals(template: string, script: string): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
+  const out: Record<string, string[]> = Object.create(null);
   if (!/(?:^|\s)(?::|v-bind)/.test(template)) return out;
   const tagRegex = /<([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)\/?\s*>/g;
   for (let m = tagRegex.exec(template); m; m = tagRegex.exec(template)) {

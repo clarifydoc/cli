@@ -2,6 +2,7 @@ import type { JsonSchemaNode, ProjectAnalysis, RouteInfo } from "../types/analys
 import { EXTENSION_TO_LANGUAGE } from "../extractors/registry.js";
 import { isApiContractLanguage } from "./plugin-facts.js";
 import { byOrdinal } from "./ordinal.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * The route map as an OpenAPI 3.1 document: every API route the code
@@ -27,7 +28,7 @@ export function paramSchema(type: string | null | undefined): Record<string, unk
     Guid: { type: "string", format: "uuid" }, UUID: { type: "string", format: "uuid" },
     DateTime: { type: "string", format: "date-time" }, Date: { type: "string", format: "date-time" },
   };
-  return scalar[t] ?? { "x-type": type };
+  return ownValue(scalar, t) ?? { "x-type": type };
 }
 
 /**
@@ -37,7 +38,7 @@ export function paramSchema(type: string | null | undefined): Record<string, unk
  * says so.
  */
 function responsesOf(r: RouteInfo & { responseSchema?: JsonSchemaNode }): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(null);
   let bodyPlaced = false;
   for (const res of r.responses ?? []) {
     const code = res.status === null ? "default" : String(res.status);
@@ -67,10 +68,10 @@ export function routeOperation(route: RouteInfo & { requestSchema?: JsonSchemaNo
     : undefined;
   const inOf: Record<string, string> = { route: "path", query: "query", header: "header" };
   const parameters = (route.params ?? [])
-    .filter((p) => p.binding && inOf[p.binding])
+    .filter((p) => p.binding && ownValue(inOf, p.binding))
     .map((p) => ({
       name: p.name,
-      in: inOf[p.binding!],
+      in: ownValue(inOf, p.binding!),
       required: p.binding === "route" ? true : undefined,
       schema: paramSchema(p.type),
       ...(p.inferred ? { "x-inferred": true } : {}),
@@ -129,14 +130,14 @@ export function openApiPath(path: string): { path: string; params: string[] } | 
 
 export function buildOpenApi(summary: ProjectAnalysis, opts: { title?: string; version?: string } = {}): Record<string, unknown> {
   const projectNames = new Map((summary.subProjects ?? []).map((p) => [p.id, p.name]));
-  const paths: Record<string, Record<string, unknown>> = {};
+  const paths: Record<string, Record<string, unknown>> = Object.create(null);
   const schemes = new Set<string>();
   const tags = new Set<string>();
   let skipped = 0;
   const routes = [...((summary.routeMap ?? []) as Route[])].sort((a, b) => byOrdinal(a.path, b.path) || byOrdinal(a.httpMethod ?? "", b.httpMethod ?? ""));
   for (const r of routes) {
     if (r.kind !== "api" || r.mount) continue;
-    const language = EXTENSION_TO_LANGUAGE[r.filePath.slice(r.filePath.lastIndexOf(".")).toLowerCase()];
+    const language = ownValue(EXTENSION_TO_LANGUAGE, r.filePath.slice(r.filePath.lastIndexOf(".")).toLowerCase());
     if ((language && isApiContractLanguage(language)) || r.filePath.startsWith("@spec/")) continue;
     const method = (r.httpMethod ?? "").toLowerCase();
     const p = openApiPath(r.path);

@@ -1,6 +1,7 @@
 import type { FileAnalysis, RouteFact } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
 import { parseHcl, type HclBlock } from "../../shared/hcl.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Terraform files as facts for the module-level route pass (`routes.ts`):
@@ -42,7 +43,7 @@ export function collectTerraformFacts(text: string, facts: RouteFact[] | undefin
   for (const b of parseHcl(text)) {
     if (b.type !== "resource" && b.type !== "data") continue;
     const type = (b.type === "data" ? "data." : "") + (b.labels[0] ?? "");
-    const keep = READ[type];
+    const keep = ownValue(READ, type);
     if (!keep || !b.labels[1]) continue;
     const attrs: Record<string, string> = {};
     for (const k of keep) {

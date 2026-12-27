@@ -1,6 +1,7 @@
 import type { DataSourceInfo, FileAnalysis } from "../types/analysis.js";
 import type { ImportIndex } from "./import-index.js";
 import { isTestFile } from "./test-file-detector.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** The class of a class-qualified client (`ApiService` of `ApiService.dio`), or null for a plain variable's. */
 const ownerOf = (client: string): string | null => (client.indexOf(".") > 0 ? client.slice(0, client.indexOf(".")) : null);
@@ -112,15 +113,16 @@ export function applyHttpClientBases(
   const qualified = qualifiedClientFiles(analyses);
   const rebased = rebasedClients(analyses);
   const baseFor = (file: string, client: string): string | null => {
-    const own = bases.get(file)?.[client];
+    const own = ownValue(bases.get(file), client);
     if (own !== undefined) return rebased(file, client) ? null : own;
     const declaring = qualified(file, client);
-    if (declaring) return rebased(declaring, client) ? null : bases.get(declaring)?.[client] ?? null;
+    if (declaring) return rebased(declaring, client) ? null : ownValue(bases.get(declaring), client) ?? null;
     const from = importIndex.localFor(file, client);
     if (!from) return null;
     const theirs = bases.get(from);
     if (!theirs) return null;
-    if (theirs[client] !== undefined) return theirs[client]!;
+    const same = ownValue(theirs, client);
+    if (same !== undefined) return same;
     // Imported under another name (a default export bound as `api`): the
     // source file's one client is the one it exports.
     const only = Object.values(theirs);

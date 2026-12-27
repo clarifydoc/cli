@@ -4,6 +4,7 @@
  * The line-based readers of several plugins (container registrations, typed locals) share these.
  */
 import { blankStringLiterals } from "./regex-base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** A line with string contents and the trailing `//` comment blanked, same length. */
 export function codeOf(line: string): string {
@@ -15,11 +16,11 @@ export function codeOf(line: string): string {
 /** Index just past the bracket that closes the one at `open`, or -1. */
 export function closeOf(code: string, open: number): number {
   const pairs: Record<string, string> = { "(": ")", "{": "}", "[": "]" };
-  if (!pairs[code[open]!]) return -1;
+  if (!ownValue(pairs, code[open]!)) return -1;
   const stack: string[] = [];
   for (let i = open; i < code.length; i++) {
     const c = code[i]!;
-    if (c === "(" || c === "{" || c === "[") stack.push(pairs[c]!);
+    if (c === "(" || c === "{" || c === "[") stack.push(ownValue(pairs, c)!);
     else if (c === ")" || c === "}" || c === "]") {
       if (stack.pop() !== c) return -1;
       if (stack.length === 0) return i + 1;

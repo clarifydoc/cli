@@ -579,7 +579,7 @@ function addRange(range: PendingRange, units: readonly Unit[], byName: ReadonlyM
  * and an `88` condition name is no item.
  */
 function valueStrings(toks: readonly Tok[]): { values: Record<string, string>; assigned: Set<string>; ambiguous: Set<string> } {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   const assigned = new Set<string>();
   const ambiguous = new Set<string>();
   let start = true;

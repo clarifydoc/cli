@@ -39,6 +39,7 @@ import { filterOrigins } from "./arg-origins.js";
 import { DAPR_TOPIC_RE, daprRow } from "../shared/dapr-pubsub.js";
 import { awaitedCall } from "./node-utils.js";
 import { wholeText } from "../../../core/cut-text.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** A resolved api-call URL: the app-relative path plus recovered provenance. */
 interface ResolvedUrl {
@@ -57,7 +58,7 @@ const SIMPLE_ESCAPES: Record<string, string> = { n: "\n", r: "\r", t: "\t", b: "
 function decodeEscape(raw: string): string | null {
   const body = raw.slice(1);
   if (body === "\n" || body === "\r\n") return ""; // a line continuation
-  if (body in SIMPLE_ESCAPES) return SIMPLE_ESCAPES[body]!;
+  if (Object.hasOwn(SIMPLE_ESCAPES, body)) return ownValue(SIMPLE_ESCAPES, body)!;
   const hex = /^(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]{1,6})\})$/.exec(body);
   if (hex) {
     const code = parseInt((hex[1] ?? hex[2] ?? hex[3])!, 16);

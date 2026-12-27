@@ -18,6 +18,8 @@
  * functions, structs and calls. One-line strings stay (routes, URLs and SQL are read from them); a quote in a comment
  * or a character literal (`'"'`) opens nothing; a lifetime `'a` is code (lexicon.ts).
  */
+import { ownValue } from "../../shared/own-value.js";
+
 export function blankRustCodeStrings(source: string): string {
   if (!source.includes('"') && !source.includes("quote")) return source;
   const blank = (s: string): string => s.replace(/[^\r\n]/g, " ");
@@ -106,7 +108,7 @@ function literal(text: string, openLen: number, closeLen: number, blank: (s: str
 /** Offset just past the delimiter closing the one at `open` (strings, char literals and comments skipped), or -1. */
 function delimitedEnd(source: string, open: number): number {
   const pairs: Record<string, string> = { "{": "}", "(": ")", "[": "]" };
-  const stack: string[] = [pairs[source[open]!]!];
+  const stack: string[] = [ownValue(pairs, source[open]!)!];
   let i = open + 1;
   while (i < source.length && stack.length > 0) {
     const ch = source[i]!;
@@ -123,7 +125,7 @@ function delimitedEnd(source: string, open: number): number {
       const lit = /^'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/.exec(source.slice(i, i + 12));
       i += lit ? lit[0].length : 1;
     } else {
-      if (pairs[ch]) stack.push(pairs[ch]!);
+      if (ownValue(pairs, ch)) stack.push(ownValue(pairs, ch)!);
       else if (ch === stack[stack.length - 1]) stack.pop();
       i++;
     }

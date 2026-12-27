@@ -384,7 +384,7 @@ function evaluate(e: ShapeExpr | null | undefined, scope: Scope, ctx: FactoryCon
       const key = `${scope.depth}\0${e.ref}`;
       if (resolving.has(key)) return [];
       resolving.add(key);
-      const out = evaluate(scope.locals[e.ref], scope, ctx, resolving);
+      const out = evaluate(ownValue(scope.locals, e.ref), scope, ctx, resolving);
       resolving.delete(key);
       return out;
     }

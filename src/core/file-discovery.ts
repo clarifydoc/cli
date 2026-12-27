@@ -69,6 +69,7 @@ const PASSWORD_FLOW = /\b(?:reset|forgot|forgotten|change|update|recover|recover
 
 
 import { DEFAULT_IGNORE, buildOutput } from "./build-output.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * The default ignores that skip a directory by a build-output name — which,
@@ -456,7 +457,7 @@ function shebangHeadLanguage(head: string): Language | null {
 function pathScopedAdmitted(root: string, relativePath: string, language: Language, cache: Map<string, string>): boolean {
   const lastDot = relativePath.lastIndexOf(".");
   const ext = lastDot < 0 ? "" : relativePath.slice(lastDot).toLowerCase();
-  if (EXTENSION_TO_LANGUAGE[ext]) return true;
+  if (ownValue(EXTENSION_TO_LANGUAGE, ext)) return true;
   const rules = PATH_SCOPED_EXTENSIONS.filter(
     (r) => r.language === language && r.extension === ext && relativePath.split("/").slice(0, -1).includes(r.under),
   );

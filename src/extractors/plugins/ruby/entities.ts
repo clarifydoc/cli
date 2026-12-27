@@ -605,7 +605,7 @@ export class RubyEntityExtractor extends EntityExtractor {
     const lower = word.toLowerCase();
 
     // Irregular plurals (whole-word match).
-    const irregular = RubyEntityExtractor.IRREGULAR_PLURALS[lower];
+    const irregular = ownValue(RubyEntityExtractor.IRREGULAR_PLURALS, lower);
     if (irregular) {
       // Preserve snake-case prefix if any (rare, but e.g. `team_people`).
       return { singular: this.replaceTrailingWord(word, irregular), reliable: true };

@@ -4,6 +4,7 @@ import type { ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
 import { collectCallNames } from "../../../routes/base.js";
 import { stripQuotes } from "../../../shared/node-helpers.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * tRPC procedures as the HTTP routes they are served at. A router
@@ -52,7 +53,7 @@ function procedureOf(value: Node): { verb: string; handler: Node | null; handler
   const fn = value.childForFieldName("function");
   if (fn?.type !== "member_expression") return null;
   const verb = fn.childForFieldName("property")?.text ?? "";
-  if (!(verb in PROCEDURE_VERBS)) return null;
+  if (!Object.hasOwn(PROCEDURE_VERBS, verb)) return null;
   let root: Node | null = fn.childForFieldName("object");
   let input: string | null = null;
   let inlineInput = false;
@@ -95,7 +96,7 @@ function collectRouter(obj: Node, owner: string, prefix: string, routes: RouteIn
       const input = proc.input ?? (proc.inlineInput ? `${owner}.${prefix}${key}.input` : null);
       routes.push({
         path: `${TRPC_PREFIX}${prefix}${key}`,
-        httpMethod: PROCEDURE_VERBS[proc.verb]!,
+        httpMethod: ownValue(PROCEDURE_VERBS, proc.verb)!,
         kind: "api",
         handler: proc.handlerRef,
         calls: proc.handler ? collectCallNames(proc.handler) : [],

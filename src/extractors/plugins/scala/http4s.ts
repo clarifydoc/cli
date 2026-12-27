@@ -5,6 +5,7 @@ import { SCALA_CODE } from "./blocks.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { ROUTER_CALL, joinRoutePrefix, resolveRouterFunctions, type RouterCall } from "../shared/router-functions.js";
 import { cutText } from "../../../core/cut-text.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * http4s routes: a partial function over `Method -> Path`.
@@ -203,7 +204,7 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
       segments.push(value ?? variable(m[1]!, null));
     }
     else if ((m = /^(\w+)\s*@\s*_\*$/.exec(tok))) segments.push(variable(m[1]!, null));
-    else if ((m = /^[\w.]+\s*\(\s*(\w+)\s*(?::[^)]*)?\)$/.exec(tok))) segments.push(variable(m[1]!, PATH_VARS[/^\w+/.exec(tok)![0]] ?? null));
+    else if ((m = /^[\w.]+\s*\(\s*(\w+)\s*(?::[^)]*)?\)$/.exec(tok))) segments.push(variable(m[1]!, ownValue(PATH_VARS, /^\w+/.exec(tok)![0]) ?? null));
     else if ((m = /^(\w+)\s*~\s*(?:"[^"]*"|\w+)$/.exec(tok))) segments.push(variable(m[1]!, null));
     else if (/^[A-Za-z_]\w*$/.test(tok) && !/^[A-Z]/.test(tok)) segments.push(variable(tok, null));
     else if (tok === "_") segments.push(variable("param", null));

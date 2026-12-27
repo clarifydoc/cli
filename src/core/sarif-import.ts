@@ -1,6 +1,7 @@
 import { isAbsolute, relative, resolve } from "path";
 import type { SecurityCategory, SecurityIssue, SecuritySeverity } from "../types/analysis.js";
 import { cutText, parseJson } from "./cut-text.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Findings other tools wrote as SARIF — Semgrep, CodeQL, gosec, Bandit,
@@ -124,21 +125,21 @@ export function importSarif(text: string, projectRoot: string, knownFiles: Reado
       const loc = r.locations?.[0]?.physicalLocation;
       const uri = loc?.artifactLocation?.uri;
       if (!uri) continue;
-      const file = relPath(uri, loc?.artifactLocation?.uriBaseId ? bases[loc.artifactLocation.uriBaseId] : undefined, projectRoot);
+      const file = relPath(uri, loc?.artifactLocation?.uriBaseId ? ownValue(bases, loc.artifactLocation.uriBaseId) : undefined, projectRoot);
       if (!file || !knownFiles.has(file)) continue;
       matched++;
       const ruleId = r.ruleId ?? r.rule?.id ?? "rule";
       const rule = rules.get(ruleId);
       const cwe = cweOf(rule?.properties?.cwe, rule?.properties?.tags, r.properties?.cwe, ruleId);
       issues.push({
-        category: (cwe && CWE_CATEGORY[cwe]) || "external",
+        category: (cwe && ownValue(CWE_CATEGORY, cwe)) || "external",
         severity: severityOf(r.level ?? rule?.defaultConfiguration?.level, rule?.properties?.["security-severity"] ?? r.properties?.["security-severity"]),
         message: cutText((r.message?.text ?? rule?.shortDescription?.text ?? ruleId).replace(/\s+/g, " "), 500),
         filePath: file,
         line: Math.max(1, loc?.region?.startLine ?? 1),
         snippet: cutText((loc?.region?.snippet?.text ?? "").trim(), 200),
         ...(cwe ? { cwe } : {}),
-        ...flowOf(r, file, (u, b) => relPath(u, b ? bases[b] : undefined, projectRoot), knownFiles),
+        ...flowOf(r, file, (u, b) => relPath(u, b ? ownValue(bases, b) : undefined, projectRoot), knownFiles),
         tool,
         ruleId,
       });

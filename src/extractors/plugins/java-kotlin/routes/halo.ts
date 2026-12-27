@@ -60,7 +60,7 @@ function storeAccesses(a: FileAnalysis, cls: string, routes: RouteInfo[]): void 
   for (const r of routes) {
     const handler = `route:${r.httpMethod} ${r.path}`;
     if (a.dataSources.some((d) => d.handler === handler)) continue;
-    const verb = r.httpMethod === "GET" && !r.path.endsWith("/{name}") ? "list" : CRUD_VERBS[r.httpMethod!]!;
+    const verb = r.httpMethod === "GET" && !r.path.endsWith("/{name}") ? "list" : ownValue(CRUD_VERBS, r.httpMethod!)!;
     a.dataSources.push({
       kind: "database", name: `extension: ${verb}`, target: null, entity: cls,
       access: r.httpMethod === "GET" ? "read" : "write", line: r.line, handler, calls: [],

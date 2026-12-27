@@ -9,6 +9,7 @@ import { extractCalls } from "../../shared/call-graph.js";
 import { callArgs, calleeName, declValue, isPub, memberName, stringValue } from "./syntax.js";
 import { initFields } from "./syntax.js";
 import { joinTrimmedPath } from "../../shared/route-paths.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const VERBS: Record<string, string> = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", delete: "DELETE", head: "HEAD", options: "OPTIONS" };
 
@@ -61,7 +62,7 @@ export const zigRouteExtractor: RouteExtractor = {
       const base = view[1] === "root" ? "/" : `/${view[1]!.replace(/\/root$/, "")}`;
       for (const fn of tree.rootNode.namedChildren.filter((c) => c.type === "function_declaration")) {
         const name = fn.childForFieldName("name")?.text ?? "";
-        const action = JETZIG_ACTIONS[name];
+        const action = ownValue(JETZIG_ACTIONS, name);
         if (!action || !isPub(fn)) continue;
         const suffix = name === "new" ? "/new" : name === "edit" ? "/:id/edit" : action[1] ? "/:id" : "";
         push(fn, action[0], suffix ? joinPath(base, suffix) : base, name);
@@ -100,7 +101,7 @@ export const zigRouteExtractor: RouteExtractor = {
       const path = stringValue(args[0]);
       if (path === null || !path.startsWith("/")) continue;
       const object = callee.childForFieldName("object");
-      const verb = VERBS[member] ?? (member === "all" ? null : undefined);
+      const verb = ownValue(VERBS, member) ?? (member === "all" ? null : undefined);
       // http.zig's `router.get(path, action, .{…})` always passes its route
       // config; a two-argument `map.put("/x", handler)` is a hash map insert.
       const routerCall = !object || args.length >= 3 || (object.type === "identifier" && (/router/i.test(object.text) || groups.has(object.text)));
@@ -132,7 +133,7 @@ export const zigRouteExtractor: RouteExtractor = {
       if (path === null || !path.startsWith("/")) continue;
       const name = decl.namedChildren[0]!.text;
       for (const fn of value.namedChildren.filter((c) => c.type === "function_declaration")) {
-        const method = VERBS[fn.childForFieldName("name")?.text ?? ""];
+        const method = ownValue(VERBS, fn.childForFieldName("name")?.text ?? "");
         if (method) push(fn, method, path, `${name}.${fn.childForFieldName("name")!.text}`);
       }
     }

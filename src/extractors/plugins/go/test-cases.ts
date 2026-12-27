@@ -1,4 +1,5 @@
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * The functions `go test` runs, stated on a test file's functions (`FunctionInfo.testCase`): a top-level
@@ -56,7 +57,7 @@ export function markGoTests(lines: readonly string[], fns: FunctionInfo[]): Func
       fn.testCase = { title: fn.name, path: [], kind: "hook", scope: "folder" };
     } else if (prefix === "Example") {
       if (/^\(\s*\)/.test(rest) && lines.slice(fn.line, Math.max(fn.endLine, fn.line)).some((l) => EXAMPLE_OUTPUT.test(l))) fn.testCase = { title: fn.name, path: [], kind: "case" };
-    } else if (TESTING_PARAM.exec(rest)?.[1] === PARAM_TYPE[prefix]) {
+    } else if (TESTING_PARAM.exec(rest)?.[1] === ownValue(PARAM_TYPE, prefix)) {
       fn.testCase = { title: fn.name, path: [], kind: "case" };
     }
   }

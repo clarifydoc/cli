@@ -1,5 +1,6 @@
 import type { ParamInfo, PropertyInfo, RouteParamBinding } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How Go types and struct fields look on the wire under `encoding/json` (what
@@ -116,7 +117,7 @@ export const goRequestSchema: RequestSchemaHooks = {
       return { kind: "map", value };
     }
     if (ANY_TYPES.has(t)) return { kind: "any" };
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     return { kind: "object", name: t };
   },

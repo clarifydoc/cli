@@ -4,6 +4,7 @@ import { ROUTER_CALL, type RouterCall } from "../shared/router-functions.js";
 import { extractGoImports } from "./imports.js";
 import { isAuthGuard } from "../../shared/route-metadata.js";
 import { HTTP_VERBS } from "../../shared/http-verbs.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Go server routes across the ecosystem's router families:
@@ -1021,7 +1022,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
           if (v.index! < end) continue;
           const { args: vargs } = parseArgs(text, v.index! + v[0].length - 1);
           const { handler, guards } = splitHandler(vargs);
-          const method = v[1] === "Any" ? null : HTTP_VERBS_TITLE[v[1]!]!;
+          const method = v[1] === "Any" ? null : ownValue(HTTP_VERBS_TITLE, v[1]!)!;
           push(joinPrefix(prefixOf(recv), path), method, handler, lineNo, inheritedOf(recv), [...comboGuards, ...guards], recv);
         }
         passLine(i);
@@ -1094,7 +1095,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
       // A request, which the data-source extractor reads.
     } else if (verb) {
       const recv = receiver(verb[1]!);
-      const method = caps ? caps[2]! : HTTP_VERBS_TITLE[title![2]!]!;
+      const method = caps ? caps[2]! : ownValue(HTTP_VERBS_TITLE, title![2]!)!;
       const args = callArgs(i, verb.index! + verb[0].length - 1);
       const path = literal(args[0]);
       // Title-case verbs must carry an absolute path — `s.Get("key")` is not a route — except inside

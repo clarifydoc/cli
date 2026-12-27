@@ -3,6 +3,7 @@ import type { RouteInfo } from "../../../../types/analysis.js";
 import { stripQuotes } from "../../../shared/node-helpers.js";
 import { extractCalls } from "../../../shared/call-graph.js";
 import { graphqlFieldRoute, type RootType } from "../../shared/graphql-code-first.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * Code-first GraphQL schemas in JS/TS, as the root fields they serve
@@ -91,8 +92,8 @@ function decoratedResolvers(classBody: Node, className: string, routes: RouteInf
     for (const d of decorators) {
       const call = d.namedChildren[0]?.type === "call_expression" ? d.namedChildren[0] : null;
       const name = call ? calleeOf(call)?.name : d.namedChildren[0]?.text;
-      if (name && ROOT_DECORATORS[name]) {
-        root = ROOT_DECORATORS[name]!;
+      if (name && ownValue(ROOT_DECORATORS, name)) {
+        root = ownValue(ROOT_DECORATORS, name)!;
         const opts = call ? args(call).find((a) => a.type === "object") : undefined;
         for (const p of opts?.namedChildren ?? []) if (p.type === "pair" && keyName(p.childForFieldName("key")) === "name" && p.childForFieldName("value")?.type === "string") fieldName = stripQuotes(p.childForFieldName("value")!.text);
       } else if (name === "UseGuards" || name === "Authorized" || name === "Roles") {
@@ -157,7 +158,7 @@ export function extractGraphqlCodeFirst(root: Node, sourceText: string, routes: 
     if (n.type === "call_expression") {
       const callee = calleeOf(n);
       const a = args(n);
-      if (pothos && callee?.recv && POTHOS[callee.name]) {
+      if (pothos && callee?.recv && ownValue(POTHOS, callee.name)) {
         // `builder.queryField("me", …)`, `builder.queryFields((t) => ({ … }))`, `builder.queryType({ fields: (t) => ({ … }) })`.
         if (a[0]?.type === "string") routes.push(graphqlFieldRoute(stripQuotes(a[0].text), null, n.startPosition.row + 1, { calls: a[1] ? deepCalls(a[1]) : [] }));
         else {
@@ -168,7 +169,7 @@ export function extractGraphqlCodeFirst(root: Node, sourceText: string, routes: 
         }
         return;
       }
-      if (nexus && !callee?.recv && (NEXUS[callee?.name ?? ""] || callee?.name === "extendType")) {
+      if (nexus && !callee?.recv && (ownValue(NEXUS, callee?.name ?? "") || callee?.name === "extendType")) {
         if ((callee!.name === "queryField" || callee!.name === "mutationField" || callee!.name === "subscriptionField") && a[0]?.type === "string") {
           routes.push(graphqlFieldRoute(stripQuotes(a[0].text), null, n.startPosition.row + 1, { calls: a[1] ? deepCalls(a[1]) : [] }));
           return;

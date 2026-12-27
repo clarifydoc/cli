@@ -1,6 +1,7 @@
 import type { DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { vSqlLines } from "./source.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * V data access:
@@ -79,7 +80,7 @@ function httpCalls(lines: string[]): DataSourceInfo[] {
   lines.forEach((line, i) => {
     if (/^\s*\/\//.test(line)) return;
     for (const m of line.matchAll(/\bhttp\.(\w+)\s*\(\s*(['"])([^'"]+)\2/g)) {
-      const method = HTTP_VERB[m[1]!];
+      const method = ownValue(HTTP_VERB, m[1]!);
       if (method) push(method, m[3]!, i + 1, m.index!);
     }
     for (const m of line.matchAll(/\bhttp\.fetch\s*\(([^)]*)/g)) {

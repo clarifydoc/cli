@@ -15,6 +15,7 @@ import { binaryDfmToText, isBinaryDfm } from "./dfm-binary.js";
 import { asDoubleQuotedLiteral, extractSqlStringDataSources } from "../extractors/plugins/shared/sql-string-sources.js";
 import { extractDfmEntities } from "../extractors/plugins/pascal/dfm-entities.js";
 import { wholeText } from "../core/cut-text.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** Map Delphi VCL/FMX component types to interactive element categories */
 const DFM_ELEMENT_MAP: Record<string, InteractiveElementInfo["element"]> = {
@@ -39,7 +40,7 @@ function resolveDfmElementType(
   isRoot: boolean,
 ): InteractiveElementInfo["element"] {
   if (isRoot) return "form";
-  return DFM_ELEMENT_MAP[componentType.toLowerCase()] ?? "custom";
+  return ownValue(DFM_ELEMENT_MAP, componentType.toLowerCase()) ?? "custom";
 }
 
 /** Map Delphi VCL/FMX component types to screen component categories */
@@ -682,7 +683,7 @@ function buildScreenInfo(
     return {
       name: obj.name,
       componentType: obj.type,
-      category: DFM_CATEGORY_MAP[obj.type.toLowerCase()] ?? "display",
+      category: ownValue(DFM_CATEGORY_MAP, obj.type.toLowerCase()) ?? "display",
       caption,
       position: hasPosition ? { left, top, width, height } : null,
       align: pv.get("Align") ?? null,
@@ -731,7 +732,7 @@ function webActionRoute(item: { line: number; props: Map<string, string> }, root
   const path = /^'([^']*)'$/.exec(item.props.get("PathInfo") ?? "")?.[1];
   const action = item.props.get("OnAction");
   if (path === undefined || !action || !/^\w+$/.test(action)) return;
-  const method = WEB_METHOD_TYPES[(item.props.get("MethodType") ?? "").toLowerCase()] ?? null;
+  const method = ownValue(WEB_METHOD_TYPES, (item.props.get("MethodType") ?? "").toLowerCase()) ?? null;
   analysis.routes.push({
     path: path.startsWith("/") ? path : `/${path}`,
     httpMethod: method,

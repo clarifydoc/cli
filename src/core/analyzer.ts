@@ -913,7 +913,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
       : "No frameworks detected",
   );
 
-  const fileProjects: Record<string, string> = {};
+  const fileProjects: Record<string, string> = Object.create(null);
   for (const f of files) {
     fileProjects[f.relativePath] = assignProjectId(f.relativePath, subProjects);
   }
@@ -1063,7 +1063,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
       });
     }
   }
-  const newManifestEntries: Record<string, ManifestEntry> = {};
+  const newManifestEntries: Record<string, ManifestEntry> = Object.create(null);
   const newSkipped: Record<string, ManifestEntry> = {};
   /** Generated files left unread for their size, with what their heads import (dead-code analysis follows it). */
   const skippedGenerated: Array<{ filePath: string; projectId: string; language: Language; imports: string[] }> = [];
@@ -1794,7 +1794,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   };
   const usesGraph: Record<string, string[]> = {};
   for (const a of allAnalyses) {
-    const imported = importsOnly[a.filePath] ?? [];
+    const imported = ownValue(importsOnly, a.filePath) ?? [];
     if (imported.length === 0 && (!screenFiles.has(a.filePath) || (a.subComponents.length === 0 && !a.templateTree?.length))) continue;
     if (!screenFiles.has(a.filePath)) {
       usesGraph[a.filePath] = imported;
@@ -2958,7 +2958,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   let removedSinceLastRun: string[] | undefined;
   if (options.incremental && prevManifest) {
     removedSinceLastRun = Object.keys(prevManifest.entries).filter(
-      (k) => !(k in newManifestEntries),
+      (k) => !Object.hasOwn(newManifestEntries, k),
     );
     const impact = computeImpactDiff(summary, changedSinceLastRun, {
       removedFiles: removedSinceLastRun,
@@ -3102,7 +3102,7 @@ function withoutComments(source: string): string {
   const opener = /\/\*|<!--|@\*/g;
   for (let m = opener.exec(source); m; m = opener.exec(source)) {
     if (m[0] === "/*" && /[\w"'`*./-]/.test(source[m.index - 1] ?? "") && heldAt(m.index)) continue;
-    const closer = closers[m[0]];
+    const closer = ownValue(closers, m[0]);
     if (!closer) continue;
     closer.lastIndex = opener.lastIndex;
     if (!closer.test(source)) {
@@ -3908,7 +3908,7 @@ function buildScreen(
   }
 
   // Add HTML interactive elements (buttons, inputs, forms, links)
-  const elementCounts: Record<string, number> = {};
+  const elementCounts: Record<string, number> = Object.create(null);
   analysis.interactiveElements.forEach((el, idx) => {
     if (usedInteractiveIndices.has(idx)) return;
 
@@ -3918,7 +3918,7 @@ function buildScreen(
     components.push({
       name,
       componentType: el.element,
-      category: WEB_ELEMENT_CATEGORY[el.element] ?? "display",
+      category: ownValue(WEB_ELEMENT_CATEGORY, el.element) ?? "display",
       caption: el.caption ?? null,
       position: null,
       align: null,
@@ -4010,7 +4010,7 @@ function treeToComponents(
       // "datepickerDec") so the tree reads usefully, falling back to the tag.
       name: n.element ? (firstHandler ?? n.name) : n.name,
       componentType: n.element ?? importSource ?? n.name,
-      category: n.element ? WEB_ELEMENT_CATEGORY[n.element] ?? "display" : "custom",
+      category: n.element ? ownValue(WEB_ELEMENT_CATEGORY, n.element) ?? "display" : "custom",
       caption: null,
       position: null,
       align: null,
@@ -4679,7 +4679,7 @@ function resolveExternalSpecs(projectRoot: string, given: readonly string[]): Ar
   for (const p of [...given.map((g) => pathResolve(g)), ...fromConfig.map((c) => pathResolve(projectRoot, c))]) {
     if (seen.has(p) || !existsSync(p)) continue;
     seen.add(p);
-    const language = EXTENSION_TO_LANGUAGE[extname(p).toLowerCase()];
+    const language = ownValue(EXTENSION_TO_LANGUAGE, extname(p).toLowerCase());
     if (!language) continue;
     let name = basename(p);
     for (let n = 2; out.some((o) => o.relativePath === `@spec/${name}`); n++) name = `${n}-${basename(p)}`;

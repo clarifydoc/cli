@@ -13,6 +13,7 @@ import {
 import { applyRouteMeta, type GuardAttr } from "../../../shared/route-metadata.js";
 import { guardsOn, routeParamsOf } from "./meta-annotations.js";
 import { HTTP_VERBS } from "../../../shared/http-verbs.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * JAX-RS (Jersey / RESTEasy / Quarkus) and Micronaut inbound routes.
@@ -89,7 +90,7 @@ function consumedTypes(decl: Node): string[] | null {
     if (m[1]) for (const t of m[1].split(",")) types.add(t.trim().toLowerCase());
     else if (m[2] && !/^value$/.test(m[2])) {
       const name = m[2].slice(m[2].lastIndexOf(".") + 1).replace(/_TYPE$/, "");
-      if (/^[A-Z][A-Z0-9_]*$/.test(name)) types.add(MEDIA_TYPES[name] ?? name);
+      if (/^[A-Z][A-Z0-9_]*$/.test(name)) types.add(ownValue(MEDIA_TYPES, name) ?? name);
     }
   }
   return types.size > 0 ? [...types].sort() : null;

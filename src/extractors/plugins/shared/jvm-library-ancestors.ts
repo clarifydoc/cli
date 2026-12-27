@@ -8,6 +8,8 @@
  * an HTTP client's, a token library's and a directory client's namesakes extend `RuntimeException` or `Exception`).
  * Leaf data (the plugins' call hooks import it).
  */
+import { ownValue } from "../../shared/own-value.js";
+
 const SUPERCLASS: Readonly<Record<string, string>> = {
   Exception: "Throwable",
   Error: "Throwable",
@@ -145,9 +147,9 @@ const INTERFACES: Readonly<Record<string, readonly string[]>> = {
 const ANCESTORS: ReadonlyMap<string, readonly string[]> = new Map(
   ["Throwable", ...Object.keys(SUPERCLASS)].map((name): [string, readonly string[]] => {
     const out: string[] = [];
-    for (let t: string | undefined = name; t; t = Object.hasOwn(SUPERCLASS, t) ? SUPERCLASS[t] : undefined) {
+    for (let t: string | undefined = name; t; t = ownValue(SUPERCLASS, t)) {
       if (t !== name) out.push(t);
-      for (const i of INTERFACES[t] ?? []) if (!out.includes(i)) out.push(i);
+      for (const i of ownValue(INTERFACES, t) ?? []) if (!out.includes(i)) out.push(i);
     }
     return [name, Object.freeze(out)];
   }),

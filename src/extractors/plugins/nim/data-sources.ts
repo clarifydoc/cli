@@ -1,6 +1,7 @@
 import type { DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { nimSqlLines } from "./source.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * HTTP calls a Nim program makes:
@@ -25,7 +26,7 @@ export function extractNimDataSources(lines: string[]): DataSourceInfo[] {
   lines.forEach((line, i) => {
     if (/^\s*#/.test(line)) return;
     for (const m of line.matchAll(/\.(getContent|postContent|putContent|patchContent|deleteContent|downloadFile)\s*\(\s*("[^"]*"(?:\s*&\s*[^,)]+)*)/g)) {
-      push(CONTENT_VERB[m[1]!]!, urlOf(m[2]!), i + 1, m.index!);
+      push(ownValue(CONTENT_VERB, m[1]!)!, urlOf(m[2]!), i + 1, m.index!);
     }
     for (const m of line.matchAll(/\.request\s*\(\s*(?:url\s*=\s*)?("[^"]*"(?:\s*&\s*[^,)]+)*)([^)]*)/g)) {
       push(/\bHttp(Get|Post|Put|Patch|Delete|Head|Options)\b/.exec(m[2]!)?.[1]?.toUpperCase() ?? "GET", urlOf(m[1]!), i + 1, m.index!);

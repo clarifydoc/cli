@@ -19,6 +19,7 @@ import { byOrdinal } from "./ordinal.js";
 import { isTestFile } from "./test-file-detector.js";
 import { functionIds } from "./owner-paths.js";
 import { descendants, inheritanceIndex } from "./overrides.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /** Every test function of the analysis, by file, in source order. Files without one are left out. */
 export function collectTestFunctions(analyses: readonly FileAnalysis[]): Record<string, TestFunctionRow[]> {
@@ -82,7 +83,7 @@ export interface TestCodeIndex {
 export function testCodeIndex(summary: Pick<ProjectAnalysis, "fileLayerMap" | "testFunctions">): TestCodeIndex {
   const bySymbol = new Map<string, TestFunctionRow>();
   for (const [file, rows] of Object.entries(summary.testFunctions ?? {})) for (const r of rows) bySymbol.set(`${file}\0${r.symbol}`, r);
-  const testFile = (f: string) => summary.fileLayerMap?.[f] === "test" || isTestFile(f);
+  const testFile = (f: string) => ownValue(summary.fileLayerMap, f) === "test" || isTestFile(f);
   return {
     isTestFile: testFile,
     isTest: (file, symbol) => testFile(file) || bySymbol.has(`${file}\0${symbol}`),
@@ -393,8 +394,8 @@ export function testVerdictContext(summary: VerdictSummary): TestVerdictContext 
         }
       }
       // A namesake in another sub-project is no match: its specs name their own project's type.
-      const project = summary.fileProjects?.[path];
-      return described.get(typeName)?.find((d) => summary.fileProjects?.[d.test] === project);
+      const project = ownValue(summary.fileProjects, path);
+      return described.get(typeName)?.find((d) => ownValue(summary.fileProjects, d.test) === project);
     },
     testImportersOf(path) {
       if (!importers) {
@@ -427,7 +428,7 @@ export function testVerdictContext(summary: VerdictSummary): TestVerdictContext 
           if (!testCode.isTestFile(row.file)) continue;
           const test = { file: row.file, line: row.line, ...(row.symbol ? { symbol: row.symbol } : {}) };
           for (const page of [...(row.screens ?? []), ...(row.entry ? [row.entry] : [])]) {
-            for (const f of [page, ...(summary.pageParts?.[page] ?? [])]) if (!navigated.has(f)) navigated.set(f, { test, path: row.path, page });
+            for (const f of [page, ...(ownValue(summary.pageParts, page) ?? [])]) if (!navigated.has(f)) navigated.set(f, { test, path: row.path, page });
           }
         }
       }
@@ -451,9 +452,9 @@ export function fileTestVerdict(
   file: (Pick<FileAnalysis, "functions" | "classes"> & Partial<Pick<FileAnalysis, "excludedFromDefaultBuild">>) | null | undefined,
   ctx: TestVerdictContext = testVerdictContext(summary),
 ): FileTestVerdict {
-  const declared = summary.testFunctions?.[path] ?? [];
+  const declared = ownValue(summary.testFunctions, path) ?? [];
   if (ctx.testCode.isTestFile(path)) {
-    return { state: "test_file", basis: [], testFileBy: summary.fileLayerMap?.[path] === "test" ? "layer" : "path", declared, importers: [], functions: [], reach: new Map() };
+    return { state: "test_file", basis: [], testFileBy: ownValue(summary.fileLayerMap, path) === "test" ? "layer" : "path", declared, importers: [], functions: [], reach: new Map() };
   }
   const basis: TestVerdictBasis[] = [];
   // A file the default build leaves out is compiled into no test run: no importer, no reach counts.
@@ -645,7 +646,7 @@ export function attachTestReach(
     let hit = memo.get(path);
     if (hit) return hit;
     const file = byFile.get(path);
-    const declared = new Set((summary.testFunctions?.[path] ?? []).map((d) => d.symbol));
+    const declared = new Set((ownValue(summary.testFunctions, path) ?? []).map((d) => d.symbol));
     const targets =
       !file || file.excludedFromDefaultBuild || testCode.isTestFile(path)
         ? []

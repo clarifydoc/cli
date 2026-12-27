@@ -4,6 +4,7 @@ import { publicProperty } from "../shared/member-names.js";
 import { fkRelation, replaySchema } from "../shared/schema-replay.js";
 import { extractSqlClasses } from "../sql/index.js";
 import { schemaOpsOf } from "../sql/entities.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Liquibase XML changelogs: the schema a Java service's database has.
@@ -181,7 +182,7 @@ function sqlBlocks(lines: string[]): Array<{ lines: string[]; line: number }> {
     const line = uncommented.slice(0, m.index! + m[0].indexOf(">") + 1).split("\n").length;
     const text = m[1]!
       .replace(/<!\[CDATA\[|\]\]>/g, (c) => " ".repeat(c.length))
-      .replace(/&(lt|gt|amp|quot|apos);/g, (_, e: string) => XML_ENTITIES[e]!);
+      .replace(/&(lt|gt|amp|quot|apos);/g, (_, e: string) => ownValue(XML_ENTITIES, e)!);
     out.push({ lines: text.split("\n"), line });
   }
   return out;

@@ -155,7 +155,7 @@ export function pagePartsOf(input: {
     return [...parts].sort(byOrdinal);
   };
 
-  const out: Record<string, string[]> = {};
+  const out: Record<string, string[]> = Object.create(null);
   for (const row of rows) {
     if (!row.screens) continue;
     const entry = entryOf(row.screens);

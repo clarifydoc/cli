@@ -25,6 +25,8 @@
  * that declares no route or screen — code nothing reaches by structure.
  */
 
+import { ownValue } from "../extractors/shared/own-value.js";
+
 export interface CommunityName {
   name: string;
   slug: string;
@@ -76,14 +78,14 @@ export function nameCommunities(
 ): Record<string, CommunityName> {
   const projectById = new Map((ctx.projects ?? []).map((p) => [p.id, p]));
   const multiProject = (ctx.projects ?? []).filter((p) => p.id !== "root").length >= 2;
-  const out: Record<string, CommunityName> = {};
+  const out: Record<string, CommunityName> = Object.create(null);
   const used = new Map<string, number>();
   for (const [id, files] of Object.entries(communities)) {
     if (files.length === 0) continue;
     // The sub-project most files belong to, and its root to name folders from.
     const tally = new Map<string, number>();
     for (const f of files) {
-      const p = ctx.fileProjects?.[f] ?? "root";
+      const p = ownValue(ctx.fileProjects, f) ?? "root";
       tally.set(p, (tally.get(p) ?? 0) + 1);
     }
     const [projectId] = [...tally].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]!;
@@ -152,7 +154,7 @@ export function nameCommunities(
 
   // The level above: each group named by the same rules over all of its files.
   if (ctx.groups && Object.keys(ctx.groups).length) {
-    const groupFiles: Record<string, string[]> = {};
+    const groupFiles: Record<string, string[]> = Object.create(null);
     for (const [id, g] of Object.entries(ctx.groups)) (groupFiles[g] ??= []).push(...(communities[id] ?? []));
     const groupNames = nameCommunities(groupFiles, { ...ctx, groups: undefined, links: undefined, anchors: undefined });
     for (const [id, g] of Object.entries(ctx.groups)) {

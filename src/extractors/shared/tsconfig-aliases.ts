@@ -575,7 +575,7 @@ export function applyPackageImports(source: string, importerAbs: string, project
   const scope = nearestPackageImports(dirname(importerAbs));
   if (!scope) return source;
   let target: string | null = null;
-  if (source in scope.imports) target = importTarget(scope.imports[source]);
+  if (Object.hasOwn(scope.imports, source)) target = importTarget(scope.imports[source]);
   else {
     let best = -1;
     for (const [key, value] of Object.entries(scope.imports)) {

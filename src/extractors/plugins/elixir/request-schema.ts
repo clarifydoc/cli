@@ -1,5 +1,6 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How Ecto field types serialize under Jason/Poison — the only typed shape an
@@ -44,7 +45,7 @@ export const elixirRequestSchema: RequestSchemaHooks = {
     const arr = t.match(/^\{\s*:array\s*,\s*(.+)\}$/);
     if (arr) return { kind: "array", element: arr[1]!.trim() };
     if (t === ":map" || t === ":any" || t === "map" || /^\{\s*:map\s*,/.test(t)) return { kind: "any" };
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (t.startsWith(":")) return { kind: "scalar", schema: { type: "string" } };
     // A module name (`MyApp.Accounts.Address`) — the last segment names the schema module.

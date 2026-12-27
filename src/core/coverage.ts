@@ -5,6 +5,7 @@ import { getLanguageForFile } from "../parsers/language-map.js";
 import { manifestFor, pluginFor } from "../extractors/registry.js";
 import { isApiContractLanguage } from "./plugin-facts.js";
 import { isTestFile } from "./test-file-detector.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * How much of the code the map stands on was actually read. A clean answer
@@ -132,7 +133,7 @@ export function assessCoverage(input: {
   // frontend router — the inventory files both as frameworks) with no route
   // there, or a frontend framework with no screen.
   const routesIn = new Set(input.routeMap.map((r) => r.projectId ?? ""));
-  const screensIn = new Set(input.screens.map((s) => input.fileProjects[s.filePath] ?? ""));
+  const screensIn = new Set(input.screens.map((s) => ownValue(input.fileProjects, s.filePath) ?? ""));
   const want = new Map<string, { routes: Set<string>; screens: Set<string>; ecosystems: Set<string> }>();
   const rootOf = new Map(input.subProjects.map((sp) => [sp.id, sp.root === "." ? "" : sp.root.replace(/(?<!\/)\/+$/, "")]));
   /** `inner` is a sub-project nested under `outer`'s root (a workspace member under the workspace). */
@@ -159,7 +160,7 @@ export function assessCoverage(input: {
   const handlersIn = (project: string, ecosystems: ReadonlySet<string>) => {
     const found: string[] = [];
     for (const a of input.analyses) {
-      if ((input.fileProjects[a.filePath] ?? "") !== project || isTestFile(a.filePath, a.language)) continue;
+      if ((ownValue(input.fileProjects, a.filePath) ?? "") !== project || isTestFile(a.filePath, a.language)) continue;
       // Only code that could use the framework: a Python function is no unrouted axum handler.
       const imports = manifestFor(a.language)?.packageEcosystems;
       if (imports && ![...ecosystems].some((e) => imports.includes(e as never))) continue;

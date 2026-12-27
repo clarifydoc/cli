@@ -1,4 +1,5 @@
 import type { ClassInfo, DataSourceInfo } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * HTTP calls a component makes through an injected `HttpClient`:
@@ -39,7 +40,7 @@ export function extractBlazorDataSources(lines: string[], _classes: ClassInfo[])
   const out: DataSourceInfo[] = [];
   for (let i = 0; i < lines.length; i++) {
     for (const m of lines[i]!.matchAll(CALL_RE)) {
-      const verb = VERBS[m[2]!];
+      const verb = ownValue(VERBS, m[2]!);
       if (!verb || !clients.has(m[1]!)) continue;
       let target = m[3]!;
       if (!/^(?:https?:\/\/|\/?[\w{][\w{}\-./]*)(?:\?.*)?$/.test(target)) continue;

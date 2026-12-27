@@ -5,6 +5,7 @@ import type { DataSourceInfo, Language } from "../../../types/analysis.js";
 import { DataSourceExtractor } from "../../data-sources/base.js";
 import { phpWhereFields } from "./arg-origins.js";
 import { codeText } from "../../shared/node-helpers.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * A CodeIgniter Query Builder receiver, including fluent chains: `$this->db`
@@ -280,7 +281,7 @@ export class PhpDataSourceExtractor extends DataSourceExtractor {
 
       // Procedural database extensions: `mysqli_query($link, "SELECT …")`, `pg_query($conn, $sql)`,
       // `sqlsrv_query($conn, …)` — a row per table the statement names, or one with no table.
-      const sqlAt = PROCEDURAL_SQL_ARG[fnName.toLowerCase()];
+      const sqlAt = ownValue(PROCEDURAL_SQL_ARG, fnName.toLowerCase());
       if (sqlAt !== undefined) {
         const args = node.childForFieldName("arguments")?.children.filter((c) => c.type === "argument").length ?? 0;
         // `pg_query($sql)` / `pg_query_params($sql, $params)`: the connection is optional.

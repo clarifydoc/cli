@@ -4,6 +4,7 @@
  * block it sits in (`vbStatementBlocks`).
  */
 import { matchingParen } from "../shared/text-scan.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * `line` with every string literal's contents and any `'` comment replaced by
@@ -372,7 +373,7 @@ export function vbStatementBlocks(lines: readonly string[]): Array<StatementBloc
         const word = (closes[1] ?? closes[2] ?? closes[3])!.toLowerCase();
         // `Next row, column` ends two loops.
         const times = word === "next" ? part.split(",").length : 1;
-        for (let t = 0; t < times; t++) close(CLOSED_BY[word] ?? word, i);
+        for (let t = 0; t < times; t++) close(ownValue(CLOSED_BY, word) ?? word, i);
         continue;
       }
       const arm = BLOCK_ARMS.find(([word]) => word.test(part))?.[1];

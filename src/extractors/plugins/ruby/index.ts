@@ -60,6 +60,7 @@ import { extractRubyModuleValueFlow, extractRubyValueFlow } from "./value-flow.j
 import { addRubySyntaxCalls } from "./syntax-calls.js";
 import { addTypedReads, typedMembers, variablesNamedIn, withoutMust } from "./typed-reads.js";
 import { hasRebindableCall, markRebound, rebindingsOf, typedNames, type Rebinding } from "./rebindings.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** The helper name of a `resources … as: :teams` route: `teams`, `team`, `new_team`, `edit_team`. */
 /**
@@ -884,7 +885,7 @@ const CURRENT_ASSIGN_RE = /(?<![\w.@$])Current\.([a-z_]\w*)\s*(?:\|\|)?=(?![=~>]
 
 /** `@x = a.b(…)` / `@x ||= A.b.c(…)` inside a class's methods → `{ x: "a.b(…)" }`, several chains one per line. */
 function ivarAssignedChains(lines: string[], cls: ClassInfo): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   for (const m of cls.methods) {
     // A body written on the `def` line (`def model = @model ||= @club`) is read as well as the lines below it.
     for (const [i, text] of bodyLines(lines, m)) {
@@ -914,7 +915,7 @@ function ivarAssignedChains(lines: string[], cls: ClassInfo): Record<string, str
 /** Naive Rails inflector, the other way: `duties` → `duty`, `children` → `child`, `statuses` → `status`. */
 function railsSingularize(token: string): string {
   const irregular: Record<string, string> = { children: "child", people: "person", men: "man", women: "woman" };
-  if (irregular[token]) return irregular[token]!;
+  if (ownValue(irregular, token)) return ownValue(irregular, token)!;
   if (/ies$/.test(token)) return token.replace(/ies$/, "y");
   if (/(ss|x|z|ch|sh)es$/.test(token)) return token.replace(/es$/, "");
   if (/s$/.test(token) && !/ss$/.test(token)) return token.slice(0, -1);
@@ -1289,7 +1290,7 @@ export function extractRubyHttpCalls(lines: string[]): DataSourceInfo[] {
       push(m[1]!.toLowerCase(), firstArgUrl(line, m.index! + m[0]!.length), i + 1, m.index!);
     }
     for (const m of line.matchAll(NET_HTTP_METHOD_RE)) {
-      push(NET_HTTP_METHOD_MAP[m[1]!]!, firstArgUrl(line, m.index! + m[0]!.length), i + 1, m.index!);
+      push(ownValue(NET_HTTP_METHOD_MAP, m[1]!)!, firstArgUrl(line, m.index! + m[0]!.length), i + 1, m.index!);
     }
     if (connectionCall) {
       for (const m of line.matchAll(connectionCall)) {
@@ -1970,7 +1971,7 @@ export const rubySpec: RegexLangSpec = {
         if (method.name.endsWith("?") || method.name.endsWith("!")) continue;
         if (method.name.startsWith("_")) continue;
 
-        const action = RAILS_ACTION_MAP[method.name];
+        const action = ownValue(RAILS_ACTION_MAP, method.name);
         const route: RouteInfo = action
           ? {
               path: basePath + action.suffix,

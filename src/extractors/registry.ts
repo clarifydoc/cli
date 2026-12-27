@@ -142,6 +142,7 @@ import { vManifest } from "./plugins/vlang/manifest.js";
 import { fortranManifest } from "./plugins/fortran/manifest.js";
 import { apexManifest } from "./plugins/apex/manifest.js";
 import { sfmarkupManifest } from "./plugins/sfmarkup/manifest.js";
+import { ownValue } from "./shared/own-value.js";
 
 /** All plugin manifests, in registration order (order is observable — keep stable). */
 const ALL_MANIFESTS: readonly LanguagePluginManifest[] = [
@@ -687,7 +688,7 @@ export const EXTENSION_TO_LANGUAGE: Readonly<Record<string, Language>> = Object.
  * above, so a plugin that takes one over removes it. What the "code no plugin reads" warning counts.
  */
 export const UNCLAIMED_CODE_EXTENSIONS: ReadonlyMap<string, string> = new Map(
-  Object.entries(KNOWN_CODE_EXTENSIONS).filter(([ext]) => !(ext in EXTENSION_TO_LANGUAGE)),
+  Object.entries(KNOWN_CODE_EXTENSIONS).filter(([ext]) => !Object.hasOwn(EXTENSION_TO_LANGUAGE, ext)),
 );
 
 /**
@@ -806,7 +807,7 @@ export const OWN_IMPORT_RULE_EXTENSIONS: ReadonlySet<string> = new Set(
  */
 export function isStandardImport(importingFile: string, source: string, hasFile: (path: string) => boolean): boolean {
   const dot = importingFile.lastIndexOf(".");
-  const language = dot >= 0 ? EXTENSION_TO_LANGUAGE[importingFile.slice(dot).toLowerCase()] : undefined;
+  const language = dot >= 0 ? ownValue(EXTENSION_TO_LANGUAGE, importingFile.slice(dot).toLowerCase()) : undefined;
   const rule = language ? manifestFor(language)?.standardImport : undefined;
   return !!rule && rule(importingFile, source, hasFile);
 }
@@ -818,7 +819,7 @@ export function isStandardImport(importingFile: string, source: string, hasFile:
  */
 export function resolveImportByFiles(importingFile: string, source: string, specifier: string | undefined, hasFile: (path: string) => boolean): string | null | undefined {
   const dot = importingFile.lastIndexOf(".");
-  const language = dot >= 0 ? EXTENSION_TO_LANGUAGE[importingFile.slice(dot).toLowerCase()] : undefined;
+  const language = dot >= 0 ? ownValue(EXTENSION_TO_LANGUAGE, importingFile.slice(dot).toLowerCase()) : undefined;
   return language ? manifestFor(language)?.resolveImportByFiles?.(importingFile, source, specifier, hasFile) : undefined;
 }
 

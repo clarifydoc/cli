@@ -4,6 +4,7 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
 import { codeOf } from "../shared/code-lines.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { appliedType, argumentChain, generatorBinding } from "./value-chains.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * What a Scala call passes (`CallInfo.argCount` / `argKinds` / `argLists`) and how a declared type folds to the key the overload
@@ -47,7 +48,7 @@ export function scalaOverloadTypeKey(type: string): string {
   const fn = functionKey(written);
   if (fn) return fn;
   const name = written.replace(/\*$/, "").replace(/\[.*$/s, "").trim().split(".").pop()!;
-  return VALUE_KEYS[name] ?? name;
+  return ownValue(VALUE_KEYS, name) ?? name;
 }
 
 /** The standard library's types no argument list can be handed to: none has an `apply` of its own (a `String` has, `"late"(0)`). */

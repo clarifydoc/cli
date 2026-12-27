@@ -4,6 +4,7 @@ import type { RegexLangSpec } from "../shared/regex-base.js";
 import { literalPath, handlerOf } from "../shared/element-requests.js";
 import { VOID_TAGS } from "../shared/void-tags.js";
 import { shortened } from "../../../core/cut-text.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Plain HTML page extraction (regex path) — for vanilla multi-page static sites
@@ -448,7 +449,7 @@ export function extractHtmlInteractiveElements(lines: string[], opts: { requests
         else scopes.push({ tag, depth: 0, name: scoped });
       } else if (!closed && top?.tag === tag) top.depth++;
       const inline = inlineHandler(attrs);
-      const control = FORM_CONTROL[tag];
+      const control = ownValue(FORM_CONTROL, tag);
       const id = attr(attrs, "id");
       const type = (attr(attrs, "type") ?? (tag === "button" ? "submit" : "text")).toLowerCase();
       const text = tag === "a" || tag === "button" ? innerText(markup, i, m.index!, tag)
@@ -499,7 +500,7 @@ export function extractHtmlInteractiveElements(lines: string[], opts: { requests
         }
         add({
           element: control,
-          event: inline?.event ?? NATIVE_EVENT[tag] ?? "click",
+          event: inline?.event ?? ownValue(NATIVE_EVENT, tag) ?? "click",
           handler: inline?.handler ?? id,
           line: ln,
           ...caption,
@@ -507,7 +508,7 @@ export function extractHtmlInteractiveElements(lines: string[], opts: { requests
       } else if (inline) {
         // A non-control element (a/span/div/li…) carrying an inline handler.
         add({
-          element: ELEMENT_FOR_TAG[tag] ?? "custom",
+          element: ownValue(ELEMENT_FOR_TAG, tag) ?? "custom",
           event: inline.event,
           handler: inline.handler,
           line: ln,

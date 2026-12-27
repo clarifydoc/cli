@@ -149,7 +149,7 @@ function extractPackageValues(lines: string[]): Record<string, string> {
     if (literals.size === 1 && !other) defaults.set(fn[1]!, [...literals][0]!);
   }
 
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   const clash = new Set<string>();
   const put = (name: string, expr: string): void => {
     let value = "";
@@ -168,7 +168,7 @@ function extractPackageValues(lines: string[]): Record<string, string> {
     }
     // Another package's name alone (`sarama.V3_0_0_0`) is not known to be a string.
     if (!KEEP.test(value) || /^\$\{\w+\.\w+\}$/.test(value)) return;
-    if (name in out && out[name] !== value) clash.add(name);
+    if (Object.hasOwn(out, name) && out[name] !== value) clash.add(name);
     out[name] = value;
   };
 

@@ -6,6 +6,7 @@ import { hclPath, hclRefs, hclString, parseHcl, registryModuleKey, type HclBlock
 import type { DeployedServiceKind } from "../types/analysis.js";
 import type { RawService } from "./deployment.js";
 import { readCandidates, type DeployRejects } from "./deploy-rejects.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Deployment evidence from Terraform: what an AWS module runs and attaches.
@@ -95,7 +96,7 @@ export async function collectTerraform(projectRoot: string, ignore: readonly str
       } else if (block.type === "module" && block.labels[0]) {
         const source = hclString(block.attrs.get("source"));
         const registry = source && !/^\.\.?\//.test(source) ? registryModuleKey(source) : undefined;
-        if (registry && REGISTRY_MODULES[registry]) scope.registry.set(block.labels[0], { key: registry, block, file: rel });
+        if (registry && ownValue(REGISTRY_MODULES, registry)) scope.registry.set(block.labels[0], { key: registry, block, file: rel });
         else if (source && /^\.\.?\//.test(source)) scope.calls.set(block.labels[0], { source: posix.normalize(posix.join(dir, source)).replace(/\/$/, "").replace(/^\.$/, ""), args: block.attrs });
       }
     }
@@ -154,7 +155,7 @@ export async function collectTerraform(projectRoot: string, ignore: readonly str
         for (const m of (vars ?? "").matchAll(/^[^\S\r\n\u2028\u2029]*([A-Za-z_][\w]*)\s*=\s*(.+?)\s*$/gm)) pending.push({ dir, from: `${type}.${label}`, expr: m[2]!, via: m[1]!, how: "env" });
         continue;
       }
-      const infra = INFRA[type];
+      const infra = ownValue(INFRA, type);
       if (!infra) {
         if (type === "aws_lambda_event_source_mapping") {
           const fn = hclRefs(block.attrs.get("function_name")).find((r) => r.type === "aws_lambda_function");
@@ -170,7 +171,7 @@ export async function collectTerraform(projectRoot: string, ignore: readonly str
       files.add(file);
     }
     for (const [label, call] of scopes.get(dir)?.registry ?? []) {
-      const spec = REGISTRY_MODULES[call.key]!;
+      const spec = ownValue(REGISTRY_MODULES, call.key)!;
       const arg = (n: string) => hclString(call.block.attrs.get(n)) ?? undefined;
       const name = named(spec.names.map(arg).find((v) => v) ?? label, spec.family(call.block));
       if (spec.kind === "app") {
@@ -201,7 +202,7 @@ export async function collectTerraform(projectRoot: string, ignore: readonly str
     const from = nameOfAll.get(`${e.dir}|${e.from}`);
     if (!from) continue;
     const refs = resolveRefs(scopes, e.dir, e.expr, 0);
-    for (const r of e.how === "event" ? refs.filter((x) => x.type === "module" || INFRA[x.type]).slice(0, 1) : refs) {
+    for (const r of e.how === "event" ? refs.filter((x) => x.type === "module" || ownValue(INFRA, x.type)).slice(0, 1) : refs) {
       if (r.type === "module") {
         const kind = kindOf.get(`${r.dir}|module.${r.name}`);
         const to = nameOfAll.get(`${r.dir}|module.${r.name}`);
@@ -209,7 +210,7 @@ export async function collectTerraform(projectRoot: string, ignore: readonly str
         out.edges.push({ from, to, kind: kind === "queue" ? "bus" : kind === "app" ? "http" : "db", via: e.via });
         continue;
       }
-      const infra = INFRA[r.type];
+      const infra = ownValue(INFRA, r.type);
       const lambda = r.type === "aws_lambda_function" || r.type === "aws_lambda_function_url";
       if (e.how === "event" && !infra) continue;
       if (!infra && !lambda) continue;

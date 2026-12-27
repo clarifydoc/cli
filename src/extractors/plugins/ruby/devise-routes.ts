@@ -4,6 +4,7 @@ import type { RouteResolver } from "../../route-resolvers/base.js";
 import { applyRouteMeta, type GuardAttr } from "../../shared/route-metadata.js";
 import { singularize } from "../shared/inflection.js";
 import { rubyLexicalConstants } from "./autoload.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Devise's routes. `devise_for :players` draws, under `/players`, the routes of
@@ -315,7 +316,7 @@ export const railsDeviseRoutes: RouteResolver = {
         const model = deviseOf(className);
         if (!model) continue;
         const wanted = (list: readonly string[]) => new Set(list.map((s) => singularize(s)));
-        let groups = GROUP_ORDER.filter((g) => model.modules.some((m) => MODULE_GROUPS[m] === g));
+        let groups = GROUP_ORDER.filter((g) => model.modules.some((m) => ownValue(MODULE_GROUPS, m) === g));
         if (o.only) groups = groups.filter((g) => wanted(o.only!).has(singularize(g)));
         else if (o.skip === "all") groups = [];
         else groups = groups.filter((g) => !wanted(o.skip as string[]).has(singularize(g)));
@@ -329,7 +330,7 @@ export const railsDeviseRoutes: RouteResolver = {
         const providers = model.providers ?? config?.providers ?? [];
         const module = o.module ? o.module.split("/").map(camelize) : d.modules;
         for (const group of groups) {
-          const own = o.controllers[group];
+          const own = ownValue(o.controllers, group);
           const controller = own ? controllerClass(own) : module.length > 0 ? `${module.join("::")}::${camelize(group)}Controller` : `Devise::${camelize(group)}Controller`;
           const omniauthBase = (config?.omniauthPathPrefix ?? `${base}/auth`).replace(/(?<!\/)\/+$/, "");
           for (const row of groupRows(group, base, singular, names, signOutVia, providers, omniauthBase)) {

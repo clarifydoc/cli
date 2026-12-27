@@ -20,6 +20,7 @@ import { thriftHandlerFacts } from "../shared/thrift-handlers.js";
 import { grpcRegisterFacts } from "../shared/grpc-register.js";
 import { PY_GRAPHQL_GATE, extractPythonGraphqlRoutes } from "./graphql.js";
 import { PY_ROUTER_CLASS, PY_ROUTER_CTOR, PY_VIEW_CLASS, type PyRouterClassFact, type PyRouterCtorFact, type PyViewClassFact } from "./fastapi-guards.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Python: `@app.get("/path")` (FastAPI, Flask ≥2), `@bp.route("/path", methods=[…])`
@@ -751,7 +752,7 @@ function markerName(node: Node | null): string | null {
   if (node?.type !== "call") return null;
   const fn = node.childForFieldName("function");
   const name = fn?.type === "identifier" ? fn.text : fn?.type === "attribute" ? fn.childForFieldName("attribute")?.text : null;
-  return name && name in MARKER_BINDINGS ? name : null;
+  return name && Object.hasOwn(MARKER_BINDINGS, name) ? name : null;
 }
 
 /**
@@ -795,7 +796,7 @@ function signatureParams(fnDef: Node, path: string): { params: RouteParamInfo[];
 
     const mk = markerName(marker);
     if (mk) {
-      params.push(boundParam(name, type, MARKER_BINDINGS[mk]!));
+      params.push(boundParam(name, type, ownValue(MARKER_BINDINGS, mk)!));
       if (mk === "Depends" || mk === "Security") {
         const guard = dependencyGuard(marker!);
         if (guard && (mk === "Security" || isAuthDependency(marker!))) guards.push(guard);

@@ -39,7 +39,7 @@ export function subjectFlows(tree: Tree, sourceText: string, functions: Readonly
   const out: SubjectFlows = {};
   const classes = tree.rootNode.descendantsOfType(["class_declaration", "class", "abstract_class_declaration"]).filter((c): c is Node => !!c);
   const subjects = new Set<string>();
-  const types: Record<string, Record<string, string>> = {};
+  const types: Record<string, Record<string, string>> = Object.create(null);
   for (const cls of classes) {
     const name = nameOfClass(cls);
     if (!name) continue;

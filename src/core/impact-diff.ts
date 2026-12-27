@@ -30,6 +30,7 @@ import { isTestFile } from "./test-file-detector.js";
 import { ratedChangeRisk } from "./blast-radius.js";
 import { mdCode, mdText } from "./markdown-escape.js";
 import { hubFollow, testCodeIndex, testFilterPath } from "./test-functions.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Diff-scoped impact: project a set of CHANGED FILES onto the cross-tier
@@ -357,8 +358,8 @@ export function computeImpactDiff(
     if (risk === "dangerous" && !dangerous) dangerous = file;
     if (risk === "moderate" && !moderate) moderate = file;
     if (b.verdict && b.verdict.category !== "unknown") {
-      const rank = VERDICT_RANK[b.verdict.level] ?? 0;
-      if (!topVerdict || rank > (VERDICT_RANK[topVerdict.verdict.level] ?? 0)) {
+      const rank = ownValue(VERDICT_RANK, b.verdict.level) ?? 0;
+      if (!topVerdict || rank > (ownValue(VERDICT_RANK, topVerdict.verdict.level) ?? 0)) {
         topVerdict = { file, verdict: b.verdict };
       }
     }
@@ -387,7 +388,7 @@ export function computeImpactDiff(
   const tests = [...new Set([...changedSet, ...dependents, ...reached])]
     // The summary's layer map is language-aware; the bare check stays as the
     // fallback for summaries written before it was.
-    .filter((f) => summary.fileLayerMap?.[f] === "test" || isTestFile(f))
+    .filter((f) => ownValue(summary.fileLayerMap, f) === "test" || isTestFile(f))
     .sort();
 
   // ── Sample chains: reverse-import BFS from changed files to a screen/route file ──
@@ -702,7 +703,7 @@ function narrowDependents(
     if (!hunked || moduleOnly.has(file)) continue;
     const targets: MemberTarget[] = symbols.changed.filter((s) => s.file === file).map((s) => ({ file, symbol: s.symbol }));
     const types = classChanges.filter((c) => c.file === file);
-    const readers = symbols.boundReaders?.[file];
+    const readers = ownValue(symbols.boundReaders, file);
     // A class-level hunk with no comparison behind it cannot be judged by member.
     if ((symbols.moduleLevel.includes(file) && !types.length && !importOnly.has(file)) || (!targets.length && !types.length && !importOnly.has(file) && !readers)) continue;
     // A type whose members compare equal changed in a way the comparison does not see (a default, a comment): not judged.
@@ -1250,7 +1251,7 @@ function testCommandsFor(summary: ProjectAnalysis, tests: readonly TestTarget[])
     });
     const suites = summary.testSuites?.[target.file];
     const t: TestTarget = { ...target, ...(cases.length ? { cases } : {}), ...(suites ? { suites } : {}) };
-    const language = EXTENSION_TO_LANGUAGE[t.file.slice(t.file.lastIndexOf(".")).toLowerCase()];
+    const language = ownValue(EXTENSION_TO_LANGUAGE, t.file.slice(t.file.lastIndexOf(".")).toLowerCase());
     if (!language) continue;
     (byLanguage.get(language) ?? byLanguage.set(language, []).get(language)!).push(t);
   }

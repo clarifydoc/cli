@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { RouteFact } from "../../../../types/analysis.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * ASP.NET conventional routing — the route table a startup file registers,
@@ -64,7 +65,7 @@ function registration(call: Node): CsConventionalPattern | null {
   if (name === "MapDefaultControllerRoute" || name === "UseMvcWithDefaultRoute") {
     return { pattern: DEFAULT_PATTERN, optional: [] };
   }
-  const spec = REGISTRATIONS[name];
+  const spec = ownValue(REGISTRATIONS, name);
   if (!spec) return null;
   const args = (call.childForFieldName("arguments")?.namedChildren ?? []).filter((a) => a.type === "argument");
   const positional: Node[] = [];

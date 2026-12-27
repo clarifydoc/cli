@@ -1,5 +1,6 @@
 import type { RouteInfo, ClassInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const PHP_ACTION_MAP: Record<string, { method: string; suffix: string }> = {
   index:   { method: "GET",    suffix: "" },
@@ -131,7 +132,7 @@ export const phpSpec: RegexLangSpec = {
         if (method.name === "__construct" || method.name.startsWith("_")) continue;
         if (!method.isExported) continue;
 
-        const action = PHP_ACTION_MAP[method.name];
+        const action = ownValue(PHP_ACTION_MAP, method.name);
         if (action) {
           routes.push({
             path: basePath + action.suffix,

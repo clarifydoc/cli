@@ -20,6 +20,7 @@ import type { ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
 import { collectCallNames } from "../../../routes/base.js";
 import { stripQuotes } from "../../../shared/node-helpers.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * Convex functions as the routes they are called at. A module in the functions
@@ -102,7 +103,7 @@ export function convexModulePath(filePath: string, sourceText: string): string |
 export function convexCustomBuilders(sourceText: string): Map<string, Builder> {
   const out = new Map<string, Builder>();
   for (const m of sourceText.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*custom(Query|Mutation|Action)\s*\(\s*(internal)?/g)) {
-    const base = BUILDERS[m[2]!.toLowerCase()]!;
+    const base = ownValue(BUILDERS, m[2]!.toLowerCase())!;
     out.set(m[1]!, { ...base, internal: base.internal || !!m[3] });
   }
   return out;
@@ -118,7 +119,7 @@ export function convexExportedBuilders(sourceText: string): Array<{ name: string
   if (!/["']convex-helpers\/server\/customFunctions(?:\.js)?["']/.test(sourceText)) return [];
   const out: Array<{ name: string; method: string; internal: boolean }> = [];
   for (const m of sourceText.matchAll(/\bexport\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*custom(Query|Mutation|Action)\s*\(\s*(internal)?/g)) {
-    const base = BUILDERS[m[2]!.toLowerCase()]!;
+    const base = ownValue(BUILDERS, m[2]!.toLowerCase())!;
     out.push({ name: m[1]!, method: base.method, internal: base.internal || !!m[3] });
   }
   return out;
@@ -175,7 +176,7 @@ export function visitConvexFunction(node: Node, routes: RouteInfo[], modulePath:
   if (name?.type !== "identifier" || value?.type !== "call_expression") return;
   const callee = value.childForFieldName("function");
   if (callee?.type !== "identifier") return;
-  const builder = BUILDERS[callee.text] ?? custom.get(callee.text);
+  const builder = ownValue(BUILDERS, callee.text) ?? custom.get(callee.text);
   const h = handlerOf(value);
   if (!builder) {
     // A builder another module of the project exports: the resolver places the route once it knows what that module defines.
@@ -195,7 +196,7 @@ export function visitConvexFunction(node: Node, routes: RouteInfo[], modulePath:
     kind: "api",
     handler: h.ref ?? name.text,
     calls: h.node ? collectCallNames(h.node) : [],
-    middleware: BUILDERS[callee.text] ? [] : [callee.text],
+    middleware: ownValue(BUILDERS, callee.text) ? [] : [callee.text],
     line: node.startPosition.row + 1,
     ...(builder.internal ? { internal: true as const } : {}),
   });

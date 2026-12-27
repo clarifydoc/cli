@@ -1,6 +1,7 @@
 import type { DeployedResourceFact, DeployedServiceKind } from "../../../types/analysis.js";
 import { blankStringAwareComments, lineIndex, matchingBracket } from "../shared/text-scan.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * A .NET Aspire AppHost (`DistributedApplication.CreateBuilder(args)`) as an
@@ -72,7 +73,7 @@ export function extractAspireResources(sourceText: string): DeployedResourceFact
     const links = chainLinks(stmt.slice(head[0].length - 1));
     let current = vars.get(head[2]!) ?? null; // `api.WithReference(db)` continues `api`
     for (const link of links) {
-      const builder = BUILDERS[link.method];
+      const builder = ownValue(BUILDERS, link.method);
       const name = unquote(link.args[0]);
       if (builder && name) {
         const fact: DeployedResourceFact = { name, kind: builder.kind, line, ...(builder.family ? { family: builder.family } : {}) };

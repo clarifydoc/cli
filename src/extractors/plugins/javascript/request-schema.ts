@@ -1,6 +1,7 @@
 import type { ParamInfo, PropertyInfo, RouteInfo, RouteParamBinding } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How TypeScript types and class properties look on the wire — NestJS DTOs
@@ -108,7 +109,7 @@ function describeType(type: string): TypeShape {
   if (g.args.length === 1 && TRANSPARENT_GENERICS.has(g.name)) return describeType(g.args[0]!);
   if (g.args.length === 2 && MAP_GENERICS.has(g.name)) return { kind: "map", value: g.args[1]! };
   if (g.args.length === 0) {
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
   }
   return { kind: "object", name: t };

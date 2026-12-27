@@ -3,6 +3,7 @@ import type { RouteInfo } from "../../../../types/analysis.js";
 import { extractCalls } from "../../../shared/call-graph.js";
 import { annotationName, annotationNodes, annotationValues } from "../di-annotations.js";
 import { graphqlFieldRoute } from "../../shared/graphql-code-first.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * GraphQL controllers on the JVM, as the root fields they serve
@@ -35,7 +36,7 @@ function rootField(anns: readonly Node[], method: string): { field: string; guar
   const guards: string[] = [];
   for (const ann of anns) {
     const name = annotationName(ann) ?? "";
-    if (ROOT_MAPPINGS[name]) {
+    if (ownValue(ROOT_MAPPINGS, name)) {
       field = (annotationValues(ann, name.startsWith("Dgs") ? ["field", "value"] : ["name", "value"], !name.startsWith("Dgs")) ?? annotationValues(ann, ["field", "name", "value"]))?.[0] ?? method;
     } else if (name === "SchemaMapping" || name === "BatchMapping" || name === "DgsData") {
       const parent = annotationValues(ann, name === "DgsData" ? ["parentType"] : ["typeName"], false)?.[0];

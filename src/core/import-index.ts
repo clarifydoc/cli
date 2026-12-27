@@ -512,7 +512,7 @@ export function buildImportIndex(analyses: FileAnalysis[], subProjects?: readonl
  * file → source as written → project file. A source that names no project file is left out.
  */
 export function starReexportTargets(analyses: readonly FileAnalysis[], index: ImportIndex): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {};
+  const out: Record<string, Record<string, string>> = Object.create(null);
   for (const a of analyses) {
     for (const e of a.exports ?? []) {
       if (e.name !== "*" || !e.source) continue;
@@ -604,7 +604,7 @@ export function resolveImportSource(
   // Any other extension of the importer's own family: CoffeeScript's
   // `require './routes/orders'` names `orders.coffee`. A family whose
   // partials carry a prefix (Sass `_buttons.scss`) is tried with it too.
-  const language = sharedFacts.languageOfExtension[norm.slice(norm.lastIndexOf(".")).toLowerCase()];
+  const language = ownValue(sharedFacts.languageOfExtension, norm.slice(norm.lastIndexOf(".")).toLowerCase());
   const partial = language && factsFor(language)?.partialPrefix;
   const slash = joined.lastIndexOf("/");
   for (const ext of sharedFacts.extensionsOfFamily.get(extensionFamily(norm) ?? "") ?? []) {

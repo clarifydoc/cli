@@ -1,4 +1,5 @@
 import type { FollowingText } from "../shared/regex-base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Reads one Groovy argument list from the text after its `(`: over lines, past comments, strings of every form (`'…'`, `"…"` with
@@ -113,7 +114,7 @@ function bracketEnd(text: string, from: number, close: string, budget: Budget, o
       i = end;
     } else if (ch === "<") i = typeArgumentsEnd(text, i);
     else {
-      if (CLOSER[ch]) due.push(CLOSER[ch]!);
+      if (ownValue(CLOSER, ch)) due.push(ownValue(CLOSER, ch)!);
       else if (ch === ")" || ch === "]" || ch === "}") {
         if (due.pop() !== ch) return UNREADABLE;
         if (due.length === 0) return i + 1;

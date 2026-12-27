@@ -1,5 +1,6 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How the Thrift field types `index.ts` writes (`i64`, `Player[]` for a list
@@ -24,7 +25,7 @@ export const thriftRequestSchema: RequestSchemaHooks = {
     if (t.endsWith("[]")) return { kind: "array", element: t.slice(0, -2) };
     const map = /^map<[^,]+,(.+)>$/.exec(t);
     if (map) return { kind: "map", value: map[1]! };
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     // A qualified name (`shared.Player`) resolves by its struct name.
     return { kind: "object", name: t.split(".").pop()! };

@@ -1,4 +1,5 @@
 import { extractGoImports } from "./imports.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * The first result of a library's generic functions that is one of their written type arguments, by import path:
@@ -18,7 +19,7 @@ export function libraryGenericResults(lines: readonly string[]): ReadonlyMap<str
   const out = new Map<string, number>();
   if (!lines.some((l) => l.includes("github.com/samber/"))) return out;
   for (const imp of extractGoImports(lines as string[])) {
-    const known = LIBRARY_GENERIC_RESULTS[imp.source];
+    const known = ownValue(LIBRARY_GENERIC_RESULTS, imp.source);
     if (!known) continue;
     for (const name of imp.specifiers) for (const [fn, at] of Object.entries(known)) out.set(`${name}.${fn}`, at);
   }

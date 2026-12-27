@@ -1,4 +1,5 @@
 import type { ClassInfo, FunctionInfo, RouteInfo } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Groovy routes, three ways:
@@ -220,9 +221,9 @@ function annotationRoutes(lines: string[], cls: ClassInfo): RouteInfo[] {
   const routes: RouteInfo[] = [];
   for (const fn of cls.methods) {
     for (const ann of annotationsOf(fn.decorators, lines[fn.line - 1] ?? "").map(parseAnnotation)) {
-      if (!(ann.name in METHOD_ANNOTATIONS)) continue;
+      if (!Object.hasOwn(METHOD_ANNOTATIONS, ann.name)) continue;
       // `@RequestMapping` states its method (or none: every method) in `method = RequestMethod.X`.
-      const method = METHOD_ANNOTATIONS[ann.name] ?? /RequestMethod\.(\w+)/.exec(ann.args ?? "")?.[1]?.toUpperCase() ?? null;
+      const method = ownValue(METHOD_ANNOTATIONS, ann.name) ?? /RequestMethod\.(\w+)/.exec(ann.args ?? "")?.[1]?.toUpperCase() ?? null;
       for (const prefix of prefixes) {
         for (const path of annotationPaths(ann.args)) {
           const joined = ("/" + [prefix, path].map((p) => p.replace(/^\/+|(?<!\/)\/+$/g, "")).filter(Boolean).join("/"));

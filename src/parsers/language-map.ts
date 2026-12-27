@@ -1,6 +1,7 @@
 import type { Language } from "../types/analysis.js";
 import { sharedFacts } from "../core/plugin-facts.js";
 import { SHEBANG_INTERPRETERS } from "../extractors/registry.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Map file extensions to Language — aggregated from every plugin's meta
@@ -22,7 +23,7 @@ export function getLanguageForFile(filePath: string): Language | null {
   const lastDot = posix.lastIndexOf(".");
   if (lastDot < 0) return null;
   const ext = posix.slice(lastDot).toLowerCase();
-  const global = EXTENSION_TO_LANGUAGE[ext];
+  const global = ownValue(EXTENSION_TO_LANGUAGE, ext);
   if (global) return global;
   // Path-scoped: `.md` under `pages/`, never a root README.
   for (const rule of sharedFacts.pathScopedExtensions) {

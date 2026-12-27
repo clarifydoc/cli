@@ -11,6 +11,7 @@ import { readFile, stat } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import type { InstalledPackageApi } from "../../../types/language-plugin.js";
 import { parseJson, shortened } from "../../../core/cut-text.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const NAME = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
 const MAX_FILES = 25;
@@ -148,7 +149,7 @@ async function readDeclarations(entry: string, out: Export[], seen: Set<string>,
     }
     const d = DECL.exec(t);
     if (d) {
-      out.push({ name: /^export\s+(?:declare\s+)?default\b/.test(t) ? "default" : d[2]!, kind: KIND[d[1]!] ?? d[1]!, signature: signatureAt(lines, i), file: entry, line: i + 1 });
+      out.push({ name: /^export\s+(?:declare\s+)?default\b/.test(t) ? "default" : d[2]!, kind: ownValue(KIND, d[1]!) ?? d[1]!, signature: signatureAt(lines, i), file: entry, line: i + 1 });
       continue;
     }
     if (/^export\s+default\b/.test(t)) {
@@ -186,14 +187,14 @@ async function readDeclarations(entry: string, out: Export[], seen: Set<string>,
       if (!m || m[2] !== name || m[1] === "interface" || m[1] === "type") continue;
       found = true;
       if (m[1] !== "namespace") {
-        out.push({ name, kind: `${KIND[m[1]!] ?? m[1]!} (export =)`, signature: signatureAt(lines, i), file: entry, line: i + 1 });
+        out.push({ name, kind: `${ownValue(KIND, m[1]!) ?? m[1]!} (export =)`, signature: signatureAt(lines, i), file: entry, line: i + 1 });
         continue;
       }
       // The namespace's own members: what `import x = require()` reaches as `x.member`.
       for (let j = i + 1; j < lines.length && depthAt[j]! > 0 && out.length < MAX_EXPORTS; j++) {
         if (depthAt[j] !== 1) continue;
         const k = MEMBER.exec(lines[j]!.trim());
-        if (k) out.push({ name: `${name}.${k[2]}`, kind: KIND[k[1]!] ?? k[1]!, signature: signatureAt(lines, j), file: entry, line: j + 1 });
+        if (k) out.push({ name: `${name}.${k[2]}`, kind: ownValue(KIND, k[1]!) ?? k[1]!, signature: signatureAt(lines, j), file: entry, line: j + 1 });
       }
     }
     if (!found) out.push({ name, kind: "export =", signature: `export = ${name}`, file: entry, line: 1 });
@@ -213,7 +214,7 @@ async function readJsExports(entry: string, out: Export[]): Promise<void> {
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i]!.trim();
     const d = DECL.exec(t);
-    if (d) push(d[2]!, KIND[d[1]!] ?? d[1]!, i);
+    if (d) push(d[2]!, ownValue(KIND, d[1]!) ?? d[1]!, i);
     const cjs = /^(?:module\.)?exports\.([\w$]+)\s*=/.exec(t);
     if (cjs) push(cjs[1]!, "export", i);
     const obj = /^module\.exports\s*=\s*\{([^}]*)\}?/.exec(t);

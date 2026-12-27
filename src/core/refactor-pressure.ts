@@ -11,6 +11,7 @@ import type {
 import { byOrdinal } from "./ordinal.js";
 import { failingImportCycles } from "./health-scorer.js";
 import { overlayNumbers, type RefactorPressureConfigInput } from "./project-config.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Refactor pressure: one ranked, explainable composite per file answering
@@ -432,7 +433,7 @@ export const GATE_LABELS: Record<string, string> = {
 
 /** Driver ids → a comma-separated readable list (unknown ids pass through). */
 export const describeDrivers = (ids: readonly string[]): string =>
-  ids.map((d) => DRIVER_LABELS[d] ?? d).join(", ");
+  ids.map((d) => ownValue(DRIVER_LABELS, d) ?? d).join(", ");
 /** Gate ids → a comma-separated readable list (unknown ids pass through). */
 export const describeGates = (ids: readonly string[]): string =>
-  ids.map((g) => GATE_LABELS[g] ?? g).join(", ");
+  ids.map((g) => ownValue(GATE_LABELS, g) ?? g).join(", ");

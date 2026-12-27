@@ -6,6 +6,7 @@ import type {
 } from "../../../types/analysis.js";
 import { extractJsxProps } from "./sub-components.js";
 import { INTERACTIVE_TAGS, isEventProp } from "./interactive-elements.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Build a framework-neutral nested component tree from a React JSX/TSX AST —
@@ -88,7 +89,7 @@ function elementInfo(node: Node): ElInfo | null {
 
 function makeNode(el: ElInfo, repeated: boolean): TemplateComponentNode | null {
   const isComponent = /^[A-Z]/.test(el.tag);
-  const htmlControl = INTERACTIVE_TAGS[el.tag.toLowerCase()];
+  const htmlControl = ownValue(INTERACTIVE_TAGS, el.tag.toLowerCase());
   const isInteractive = !!htmlControl && hasEventHandler(el.attrsHost);
   if (!isComponent && !isInteractive) return null;
 

@@ -3484,7 +3484,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
       const key = keyIn(o.typeKey!, o.file, p.type, o.ranked);
       // A value key, the language's own (`convertsAmong`) and an unsigned one by its signed twin (C++ `uchar`) too.
       const ranking = typeof o.ranked === "object" ? o.ranked : undefined;
-      const value = isValueKey(key, ranking?.convertsAmong) || isValueKey(ranking?.signedTwin?.[key] ?? "", ranking?.convertsAmong);
+      const value = isValueKey(key, ranking?.convertsAmong) || isValueKey(ownValue(ranking?.signedTwin, key) ?? "", ranking?.convertsAmong);
       return value && argFit(k, key, types, o.ranked) === 0;
     });
   };
@@ -22685,7 +22685,7 @@ function inheritedNestedType(ctx: LinkContext, scope: string, typeName: string, 
     const name = `${plainSymbol(at.name)}::${typeName}`;
     const typeFile = depth > 0 && ctx.classFiles.has(name) ? typeFileFor(ctx, name, at.file, projectId) : null;
     if (typeFile && (typeFile === sourceFile || !hasMarker(ctx.classAt.get(memberKey(typeFile, name)) ?? {}, "private"))) return { typeName: name, typeFile };
-    const aliased = new Set(partsAt(ctx, at).flatMap((c) => c.memberTypeAliases?.[typeName] ?? []));
+    const aliased = new Set(partsAt(ctx, at).flatMap((c) => ownValue(c.memberTypeAliases, typeName) ?? []));
     if (aliased.size === 0) continue;
     const path = [...aliased][0]!.replaceAll(".", "::");
     const aliasFile = aliased.size === 1 && path !== typeName && ctx.classFiles.has(path) ? typeFileFor(ctx, path, at.file, projectId) : null;
@@ -25687,7 +25687,7 @@ function modulesAliasedAround(ctx: LinkContext, analysis: FileAnalysis, name: st
   const modules: string[] = [];
   for (const at of types) {
     for (const part of partsAt(ctx, at)) {
-      const [module, type, ...more] = (part.memberTypeAliases?.[name] ?? "").split("<", 1)[0]!.split(".");
+      const [module, type, ...more] = (ownValue(part.memberTypeAliases, name) ?? "").split("<", 1)[0]!.split(".");
       if (type?.trim() === name && more.length === 0) modules.push(module!.trim());
       for (const written of part.implements) {
         const face = bareClassName(written);

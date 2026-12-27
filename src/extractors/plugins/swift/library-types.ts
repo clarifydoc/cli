@@ -75,7 +75,7 @@ const DIRECT_SUPERCLASS: Readonly<Record<string, string>> = {
 export function swiftLibrarySupertypes(typeName: string): readonly string[] | undefined {
   if (!Object.prototype.hasOwnProperty.call(DIRECT_SUPERCLASS, typeName)) return undefined;
   const out: string[] = [];
-  for (let at = DIRECT_SUPERCLASS[typeName]; at && !out.includes(at); at = DIRECT_SUPERCLASS[at]) out.push(at);
+  for (let at = ownValue(DIRECT_SUPERCLASS, typeName); at && !out.includes(at); at = ownValue(DIRECT_SUPERCLASS, at)) out.push(at);
   return out;
 }
 

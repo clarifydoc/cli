@@ -1,5 +1,6 @@
 import { genericParts } from "./element-chain.js";
 import { jvmLibraryAncestors } from "./jvm-library-ancestors.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * What Java states of the JDK's own types: their supertypes (`calls.libraryAncestors`) and what their methods return
@@ -74,8 +75,8 @@ const DIRECT_SUPERTYPES: Readonly<Record<string, readonly string[]>> = {
 
 const ANCESTORS: ReadonlyMap<string, readonly string[]> = new Map(
   Object.keys(DIRECT_SUPERTYPES).map((name): [string, readonly string[]] => {
-    const out = [...DIRECT_SUPERTYPES[name]!];
-    for (let i = 0; i < out.length; i++) for (const up of Object.hasOwn(DIRECT_SUPERTYPES, out[i]!) ? DIRECT_SUPERTYPES[out[i]!]! : []) if (!out.includes(up)) out.push(up);
+    const out = [...ownValue(DIRECT_SUPERTYPES, name)!];
+    for (let i = 0; i < out.length; i++) for (const up of ownValue(DIRECT_SUPERTYPES, out[i]!) ?? []) if (!out.includes(up)) out.push(up);
     return [name, Object.freeze(out)];
   }),
 );

@@ -42,7 +42,7 @@ pub(crate) fn import_key(source: &str) -> Option<Cow<'_, str>> {
     (!source.starts_with('.')).then(|| distribution_of_import(source))
 }
 
-// port: src/extractors/plugins/python/package-manifests.ts#distributionOfImport@4e1574c71f18
+// port: src/extractors/plugins/python/package-manifests.ts#distributionOfImport@48881825b450
 fn distribution_of_import(source: &str) -> Cow<'_, str> {
     let mut parts = source.split('.');
     let head = parts.next().unwrap_or("");

@@ -17,6 +17,7 @@ import { computeComplexity } from "./complexity-analyzer.js";
 import { buildControlFlow, type FunctionRef } from "./control-flow.js";
 import { buildRegexControlFlow } from "./control-flow-regex.js";
 import { regexStructure } from "./regex-extractor.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Build control-flow graphs for the functions of one file, on demand.
@@ -128,7 +129,7 @@ export async function controlFlowCapabilities(): Promise<ControlFlowCapabilities
 
 /** The registered language for a file's extension, or undefined. */
 function languageOf(filePath: string): Language | undefined {
-  return EXTENSION_TO_LANGUAGE[extname(filePath).toLowerCase()];
+  return ownValue(EXTENSION_TO_LANGUAGE, extname(filePath).toLowerCase());
 }
 
 /**

@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { RouteFact, RouteInfo } from "../../../../types/analysis.js";
 import { buildPath } from "./aspnet.js";
 import { extractCalls } from "../../../shared/call-graph.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * ASP.NET Core Minimal APIs — the routing modern .NET services use instead of
@@ -77,7 +78,7 @@ export function extractMinimalApiRoutes(root: Node, routes: RouteInfo[], facts?:
       for (const inv of [node, ...node.descendantsOfType("invocation_expression")]) {
         if (inv.type !== "invocation_expression" || seen.has(inv.id)) continue;
         const member = memberName(inv);
-        if (!member || !(member in VERB_OF || member === "MapMethods")) continue;
+        if (!member || !(Object.hasOwn(VERB_OF, member) || member === "MapMethods")) continue;
         seen.add(inv.id);
         const read = readRoute(inv, member, groups);
         if (!read) continue;
@@ -151,7 +152,7 @@ function readRoute(inv: Node, member: string, groups: Map<string, Group>): { rou
     handlerArg = args[2];
   } else {
     template = literal(args[0]);
-    verbs = [VERB_OF[member]!];
+    verbs = [ownValue(VERB_OF, member)!];
     handlerArg = args[1];
   }
   if (template === null || verbs.length === 0) return null;
@@ -209,7 +210,7 @@ function fluentTail(inv: Node): { guards: string[]; versions: string[] } {
 export function collectGroupCalls(root: Node, facts: RouteFact[]): void {
   for (const inv of root.descendantsOfType("invocation_expression")) {
     const member = memberName(inv) ?? (inv.childForFieldName("function")?.type === "identifier" ? inv.childForFieldName("function")!.text : null);
-    if (!member || member in VERB_OF || member === "MapMethods" || member === "MapGroup" || ENDPOINT_CONVENTION.test(member)) continue;
+    if (!member || Object.hasOwn(VERB_OF, member) || member === "MapMethods" || member === "MapGroup" || ENDPOINT_CONVENTION.test(member)) continue;
     const { guards } = fluentTail(inv);
     if (guards.length > 0) facts.push({ kind: CS_GROUP_CALL, line: inv.startPosition.row + 1, data: { callee: member, guards } satisfies CsGroupCallFact });
   }

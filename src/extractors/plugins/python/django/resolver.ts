@@ -297,7 +297,7 @@ export const djangoUrlconfResolver: RouteResolver = {
         emitted = true;
       }
       if (emitted) return;
-      const methods = [...new Set(externalBases(ref).flatMap((b) => GENERIC_VIEW_METHODS[b] ?? []))];
+      const methods = [...new Set(externalBases(ref).flatMap((b) => ownValue(GENERIC_VIEW_METHODS, b) ?? []))];
       const where = whereClass(ref);
       if (!where) return;
       if (methods.length === 0) emit(where, { path, httpMethod: null, kind: "api", handler: ref.cls.name, ...auth, ...extra });
@@ -338,7 +338,7 @@ export const djangoUrlconfResolver: RouteResolver = {
       const detailPath = joinDjango(base, prefix, `/{${lookup}}`, ts);
       const allowed = fact.httpMethodNames ? new Set(fact.httpMethodNames.map((m) => m.toUpperCase())) : null;
       const auth = authOf(fact, ref);
-      const provided = new Set(externalBases(ref).flatMap((b) => BASE_ACTIONS[b] ?? []));
+      const provided = new Set(externalBases(ref).flatMap((b) => ownValue(BASE_ACTIONS, b) ?? []));
       const route = (path: string, method: string, action: string, suffix: string) => {
         if (allowed && !allowed.has(method)) return;
         const m = methodOf(ref, action);

@@ -18,6 +18,7 @@ import { applyRouteMeta, splitList, type GuardAttr } from "../../shared/route-me
 import type { RegexLangSpec } from "../shared/regex-base.js";
 import { extractCallsFromBody } from "../shared/regex-base.js";
 import { extractBlazorDataSources } from "./data-sources.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Blazor `.razor` markup extraction (regex path).
@@ -438,7 +439,7 @@ function elementForTag(tag: string | null): InteractiveElementInfo["element"] {
   if (!tag) return "custom";
   if (tag === "EditForm") return "form";
   if (/^[A-Z]/.test(tag)) return "custom"; // a Blazor component
-  return NATIVE_INTERACTIVE[tag.toLowerCase()] ?? "custom";
+  return ownValue(NATIVE_INTERACTIVE, tag.toLowerCase()) ?? "custom";
 }
 
 /** Pull a clean handler name from a directive value: a method call wins, then a

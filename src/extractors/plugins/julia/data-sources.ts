@@ -3,6 +3,7 @@ import { DataSourceExtractor } from "../../data-sources/base.js";
 import type { DataSourceInfo, Language } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { calleeName, stringValue } from "./syntax.js";
+import { ownValue } from "../../shared/own-value.js";
 
 const HTTP_VERBS: Record<string, string> = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", delete: "DELETE", head: "HEAD" };
 
@@ -29,7 +30,7 @@ export class JuliaDataSourceExtractor extends DataSourceExtractor {
     const m = name ? /^HTTP\.(get|post|put|patch|delete|head|request)$/.exec(name) : null;
     if (!m) return;
     const args = node.namedChildren.find((c) => c.type === "argument_list")?.namedChildren ?? [];
-    const method = m[1] === "request" ? stringValue(args[0])?.toUpperCase() : HTTP_VERBS[m[1]!];
+    const method = m[1] === "request" ? stringValue(args[0])?.toUpperCase() : ownValue(HTTP_VERBS, m[1]!);
     const url = stringValue(m[1] === "request" ? args[1] : args[0]);
     if (method && url && (url.startsWith("/") || /^https?:\/\//.test(url))) {
       sources.push(this.ds({ kind: "api-call", name: `${method} ${url}`, target: url, line: node.startPosition.row + 1, column: node.startPosition.column }));

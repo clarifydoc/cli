@@ -2,6 +2,7 @@ import type { ParamInfo, PropertyInfo, RouteInfo, RouteParamBinding } from "../.
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
 import { dropDottedQualifier } from "../shared/member-names.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How Python type annotations and Pydantic fields look on the wire — what the
@@ -92,7 +93,7 @@ export function describeType(type: string): TypeShape {
   const g = splitGeneric(t);
   const name = simpleName(g.name);
   if (g.args.length === 0) {
-    const scalar = SCALARS[name];
+    const scalar = ownValue(SCALARS, name);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (ANY_TYPES.has(name) || ARRAY_GENERICS.has(name) && name !== "list" && name !== "List") return { kind: "any" };
     if (name === "list" || name === "List") return { kind: "array", element: "Any" };

@@ -1,6 +1,7 @@
 import type { BlastRadiusInfo, ProjectAnalysis, SymbolLink, TypeUsageKind } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
 import { EXTENSION_TO_LANGUAGE, manifestFor } from "../extractors/registry.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Which files NAME what a change touched — the members, not the module. A file importing a changed
@@ -66,7 +67,7 @@ export function namingIndex(summary: Pick<ProjectAnalysis, "symbolLinks" | "blas
 
 /** Whether the file's language records every naming of a type, so a type with no usage record is named by nobody. */
 function typeUsageComplete(file: string): boolean {
-  const language = EXTENSION_TO_LANGUAGE[file.slice(file.lastIndexOf(".")).toLowerCase()];
+  const language = ownValue(EXTENSION_TO_LANGUAGE, file.slice(file.lastIndexOf(".")).toLowerCase());
   return language !== undefined && manifestFor(language)?.typeUsageComplete === true;
 }
 

@@ -1,5 +1,6 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How Malli (`int?`, `:string`, `[:vector T]`) and Plumatic Schema (`s/Int`,
@@ -83,7 +84,7 @@ export const clojureRequestSchema: RequestSchemaHooks = {
       if (m && /^s\/\w+|Keyword|Str$/.test(m[1]!)) return { kind: "map", value: m[2]!.trim() };
       return { kind: "any" };
     }
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (ANY.has(t)) return { kind: "any" };
     if (t.startsWith("(s/enum") || t.startsWith("(schema.core/enum")) return { kind: "scalar", schema: { type: "string" } };

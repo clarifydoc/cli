@@ -16,6 +16,7 @@ import {
   VB_LOOKUP_CALL_PATTERNS,
 } from "./di.js";
 import { vbCodeText, vbDeclarationLines, vbLambdaOpens } from "./source-lines.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** The inline `<Attr>` lists of a declaration, captured. */
 const INLINE_ATTRS = `(${VB_ATTRIBUTE_LISTS})`;
@@ -63,7 +64,7 @@ function vbOperatorName(written: string, line: string): string {
     const list = /Operator\s*[-+]\s*\(([^)]*)\)/i.exec(line)?.[1] ?? "";
     if (list.trim() !== "" && !list.includes(",")) return op === "+" ? "op_UnaryPlus" : "op_UnaryNegation";
   }
-  return VB_OPERATOR_NAMES[op] ?? `op_${written}`;
+  return ownValue(VB_OPERATOR_NAMES, op) ?? `op_${written}`;
 }
 
 /**

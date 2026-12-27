@@ -3,6 +3,7 @@ import type { DeclaredPackage, ManifestFileContext, PackageManagerSpec } from ".
 import { declared, tomlSectionValue, tomlStringArray, tomlTableStrings } from "../shared/declared-package.js";
 import { workspaceRootOf } from "../../shared/workspace-packages.js";
 import { parsePipfileLock, parseTomlPackageLock, withLocked } from "../shared/lockfiles.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * One PEP 508 requirement: `name`, optional `[extras]`, then a version spec —
@@ -239,9 +240,9 @@ function distributionOfImport(source: string): string {
   if (head === "google") {
     const service = source.split(".")[2];
     if (second === "cloud" && service) return `google-cloud-${service.replace(/_/g, "-")}`.toLowerCase();
-    return GOOGLE_NAMESPACE[second] ?? "google";
+    return ownValue(GOOGLE_NAMESPACE, second) ?? "google";
   }
-  return IMPORT_DISTRIBUTIONS[head] ?? head.toLowerCase().replace(/_/g, "-");
+  return ownValue(IMPORT_DISTRIBUTIONS, head) ?? head.toLowerCase().replace(/_/g, "-");
 }
 
 /**

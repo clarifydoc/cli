@@ -6,6 +6,7 @@ import type {
   SubComponentInfo,
 } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * QML (Qt Quick) extraction — the UI tier of modern Qt desktop apps.
@@ -172,7 +173,7 @@ function extractQmlInteractiveElements(lines: string[]): InteractiveElementInfo[
     for (const h of node.handlers) {
       if (!INTERACTION_SIGNALS.has(h.signal.toLowerCase())) continue;
       out.push({
-        element: ELEMENT_BY_CATEGORY[categoryOf(node.tag)] ?? "custom",
+        element: ownValue(ELEMENT_BY_CATEGORY, categoryOf(node.tag)) ?? "custom",
         event: h.signal.charAt(0).toLowerCase() + h.signal.slice(1),
         handler: handlerTarget(h.expr) ?? node.id,
         line: h.line,

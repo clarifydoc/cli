@@ -762,7 +762,7 @@ export async function collectK8sManifests(
       const containers = asList(spec?.containers).map(asMap).filter((c): c is YamlMap => !!c);
       if (containers.length === 0) continue;
 
-      const env: Record<string, string> = {};
+      const env: Record<string, string> = Object.create(null);
       let image: string | undefined;
       let entrypoint: string | undefined;
       const servedPorts: number[] = [];

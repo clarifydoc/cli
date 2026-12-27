@@ -1,6 +1,7 @@
 import type { ClassInfo, FileAnalysis, PropertyInfo, SchemaOp } from "../../../types/analysis.js";
 import { pluralize } from "../shared/inflection.js";
 import { fkRelation, replaySchema } from "../shared/schema-replay.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Laravel migrations (`database/migrations/2024_01_01_000000_create_clubs_table.php`):
@@ -172,7 +173,7 @@ export function readLaravelMigration(source: string): { tables: ClassInfo[]; ops
           if (on) ops.push({ op: "add-foreign-key", table: block.table, column: name, to: on, line });
           continue;
         }
-        const composite = COMPOSITE_COLUMNS[verb];
+        const composite = ownValue(COMPOSITE_COLUMNS, verb);
         if (composite) {
           for (const [n, t] of composite(name)) addColumn(n, t, line);
           continue;

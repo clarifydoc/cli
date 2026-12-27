@@ -1,6 +1,7 @@
 import type { DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { dSqlLines } from "./source.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * HTTP calls a D program makes:
@@ -28,7 +29,7 @@ export function extractDDataSources(lines: string[]): DataSourceInfo[] {
       push(/\.method\s*=\s*HTTPMethod\.(\w+)/.exec(callback)?.[1]?.toUpperCase() ?? "GET", m[1]!, i + 1, m.index!);
     }
     for (const m of line.matchAll(/(?<![\w.])(get|post|put|patch|del|getContent|postContent)\s*(?:!\s*\w+\s*)?\(\s*"(https?:\/\/[^"]+)"/g)) {
-      push(CURL_VERB[m[1]!]!, m[2]!, i + 1, m.index!);
+      push(ownValue(CURL_VERB, m[1]!)!, m[2]!, i + 1, m.index!);
     }
   });
   return [...out, ...extractDMongoSources(lines)].sort((a, b) => a.line - b.line);

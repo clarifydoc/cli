@@ -19,6 +19,8 @@
  * every disagreement.
  */
 
+import { ownValue } from "../extractors/shared/own-value.js";
+
 /** The features this build knows: what each switches, and whether it is on unless switched off. */
 export const KNOWN_FEATURES: Readonly<Record<string, { description: string; default: boolean }>> = {
   antlr: {
@@ -60,7 +62,7 @@ function depthCovered(list: readonly string[], name: string): number {
 
 /** The default of `name`: that of the known feature it falls under, else off. */
 function defaultOf(name: string): boolean {
-  return KNOWN_FEATURES[name.split(":")[0]!]?.default ?? false;
+  return ownValue(KNOWN_FEATURES, name.split(":")[0]!)?.default ?? false;
 }
 
 /** Whether the feature is on: the most specific setting covering it, else its default. */

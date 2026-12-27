@@ -1,4 +1,5 @@
 import { dedentLine } from "../shared/regex-base.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Where Ruby's blocks end, read the way Ruby reads them: by keywords, not
@@ -235,7 +236,7 @@ export function blankRubyNonCode(source: string, options: BlankOptions = {}): st
       if (lit) {
         const type = lit[1]!;
         const open = lit[2]!;
-        const close = PAIRS[open] ?? open;
+        const close = ownValue(PAIRS, open) ?? open;
         fillIn(i, i + lit[0].length);
         stack.push({ kind: "literal", open, close, depth: 0, interp: /^[QWIrx]?$/.test(type), regex: type === "r" });
         i += lit[0].length;

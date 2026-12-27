@@ -2,6 +2,7 @@ import type { ClassInfo, EntityRelation, PropertyInfo, RouteInfo, RouteParamBind
 import { applyRouteMeta, type GuardAttr } from "../../shared/route-metadata.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
 import { newSpecNode, parseSpecDocument, type SpecNode } from "../../shared/spec-document.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * OpenAPI / Swagger API-description documents (`.yaml`/`.yml`/`.json`) — the
@@ -163,7 +164,7 @@ function paramOf(root: SpecNode, raw: SpecNode): RouteParamInfo | null {
     const refName = ref && !ref.startsWith("#") ? externalRefName(ref) : null;
     return ref && refName ? { name: refName, type: null, binding: null, ref } : null;
   }
-  const binding = IN_BINDINGS[where] ?? null;
+  const binding = ownValue(IN_BINDINGS, where) ?? null;
   // OpenAPI 3 nests the type under `schema`; Swagger 2 puts it on the parameter.
   const type = schemaTypeText(p.children.get("schema")) ?? schemaTypeText(p);
   return { name, type, binding };

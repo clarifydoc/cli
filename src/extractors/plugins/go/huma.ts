@@ -4,6 +4,7 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { lineIndex } from "../shared/text-scan.js";
 import { ASSIGN_OP } from "./assign-op.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Huma (github.com/danielgtaylor/huma) operations as routes.
@@ -158,7 +159,7 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
     const written: string[] = [];
     const path = pathValue(args[1], consts, written);
     if (!path?.startsWith("/")) continue;
-    push(VERB_FUNCS[m[1]!]!, path, args[2]!, m.index!, matching(text, open), written);
+    push(ownValue(VERB_FUNCS, m[1]!)!, path, args[2]!, m.index!, matching(text, open), written);
   }
 
   if (facts) {
@@ -228,7 +229,7 @@ function fieldMethod(op: string): string | null {
   const raw = field(op, "Method");
   if (!raw) return null;
   const c = /^http\.(Method\w+)$/.exec(raw);
-  if (c) return METHOD_CONST[c[1]!] ?? null;
+  if (c) return ownValue(METHOD_CONST, c[1]!) ?? null;
   const lit = /^"(\w+)"$/.exec(raw);
   return lit ? lit[1]!.toUpperCase() : null;
 }

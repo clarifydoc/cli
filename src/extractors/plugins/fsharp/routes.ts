@@ -3,6 +3,7 @@ import type { RouteInfo } from "../../../types/analysis.js";
 import type { RouteExtractor } from "../../routes/base.js";
 import { calleeName, flattenApplication, stringValue } from "./syntax.js";
 import { HTTP_VERBS } from "../../shared/http-verbs.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** Giraffe path matchers: a literal path, or a `%i`-format one whose values feed the handler. */
 const ROUTE_FNS = new Set(["route", "routeCi", "routex", "routeCix", "routeStartsWith", "routeStartsWithCi", "routef", "routeCif", "routexp"]);
@@ -14,7 +15,7 @@ const MINIMAL_API = /\.Map(Get|Post|Put|Patch|Delete)$/;
 /** Giraffe's `%i` / `%s` / `%O` placeholders → `{int}` / `{string}` / `{guid}`. */
 function formatPath(path: string): string {
   const kinds: Record<string, string> = { i: "int", d: "int", s: "string", O: "guid", f: "float", b: "bool", c: "char", u: "uint" };
-  return path.replace(/%([idsObfcu])/g, (_m, k: string) => `{${kinds[k]}}`);
+  return path.replace(/%([idsObfcu])/g, (_m, k: string) => `{${ownValue(kinds, k)}}`);
 }
 
 function join(prefix: string, path: string): string {

@@ -9,6 +9,7 @@ import type {
   RiskVerdict,
 } from "../types/analysis.js";
 import { traceEscalationFor } from "./trace-impact.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Risk verdict: the interpretation layer over blast radius.
@@ -511,7 +512,7 @@ export function attachRiskVerdicts(blastRadius: BlastRadiusInfo[], input: RiskVe
         totalFiles,
         analysis: analysisByFile.get(blast.filePath),
         profile: profileByFile.get(blast.filePath),
-        layer: input.fileLayerMap?.[blast.filePath],
+        layer: ownValue(input.fileLayerMap, blast.filePath),
         declaresEntity: entityFiles.has(blast.filePath),
         abstractPattern: abstractFiles.has(blast.filePath),
         testCoverage: input.testCoverage?.get(blast.filePath),
@@ -560,4 +561,4 @@ export const CATEGORY_LABELS: Record<RiskCategory, string> = {
 
 /** Reason ids → a comma-separated readable list (unknown ids pass through). */
 export const describeReasons = (ids: readonly string[]): string =>
-  ids.map((r) => REASON_LABELS[r] ?? r).join(", ");
+  ids.map((r) => ownValue(REASON_LABELS, r) ?? r).join(", ");

@@ -3,6 +3,7 @@ import { readSupabaseTables } from "./supabase-types.js";
 import type { ClassInfo, EntityRelation, Language, PropertyInfo } from "../../../types/analysis.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Decorator name → cardinality map for TypeORM / MikroORM relation decorators.
@@ -250,12 +251,12 @@ export class JavaScriptEntityExtractor extends EntityExtractor {
     // Find a relation decorator among the stacked decorators (e.g. @OneToMany).
     const relDecorator = decorators.find((d) => {
       const name = this.decoratorName(d);
-      return name != null && name in DECORATOR_CARDINALITY;
+      return name != null && Object.hasOwn(DECORATOR_CARDINALITY, name);
     });
 
     if (relDecorator) {
       const relName = this.decoratorName(relDecorator)!;
-      const cardinality = DECORATOR_CARDINALITY[relName];
+      const cardinality = ownValue(DECORATOR_CARDINALITY, relName)!;
       const target = this.relationTarget(relDecorator);
       const decl = this.parseFieldDeclaration(declaration);
 
@@ -645,7 +646,7 @@ export class JavaScriptEntityExtractor extends EntityExtractor {
         fromEntity,
         fromField: alias ?? this.lcFirst(toEntity),
         toEntity,
-        cardinality: SEQUELIZE_CARDINALITY[method],
+        cardinality: ownValue(SEQUELIZE_CARDINALITY, method)!,
         foreignKey,
         joinTable: method === "belongsToMany" ? through : null,
         orm: "sequelize",

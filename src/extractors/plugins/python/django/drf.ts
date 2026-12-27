@@ -67,7 +67,7 @@ const VERB_ACTIONS: Record<string, readonly string[]> = {
 export function verbAction(external: readonly string[], verb: string): string | null {
   const actions = ownValue(VERB_ACTIONS, verb) ?? [];
   for (const b of external) {
-    const action = b.endsWith("APIView") ? actions.find((a) => ACTION_BASES[a]!.test(b)) : undefined;
+    const action = b.endsWith("APIView") ? actions.find((a) => ownValue(ACTION_BASES, a)!.test(b)) : undefined;
     if (action) return action;
   }
   return null;

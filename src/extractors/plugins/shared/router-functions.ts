@@ -1,5 +1,6 @@
 import type { FileAnalysis, RouteFact, RouteInfo } from "../../../types/analysis.js";
 import { buildAuth, type GuardAttr } from "../../shared/route-metadata.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Routes registered by a function on the router it is handed — Go's
@@ -129,7 +130,7 @@ function overridden(r: RouteInfo, m: Mount, rules: RouterFunctionRules, file: Fi
   const at = rules.pathConstants(file, r);
   if (!at?.length) return r.path;
   const segments = r.path.split("/").filter(Boolean);
-  for (const { name, index } of at) if (m.overrides[name] !== undefined && index < segments.length) segments[index] = m.overrides[name]!.split("/").filter(Boolean).join("/");
+  for (const { name, index } of at) if (ownValue(m.overrides, name) !== undefined && index < segments.length) segments[index] = ownValue(m.overrides, name)!.split("/").filter(Boolean).join("/");
   return segments.join("/");
 }
 

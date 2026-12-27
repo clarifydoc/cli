@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { FileAnalysis, RouteFact } from "../../../../types/analysis.js";
 import type { ClassRef, ProjectContext } from "../../../../types/project.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * ASP.NET custom routing attributes — a project's own `[V3ApiController]`
@@ -386,8 +387,8 @@ export class CustomAttributes {
     const baseName = bare(baseWritten);
     const baseArgs = ctor.base?.map((a) => (a ? this.eval(a, lookup) : null)) ?? [];
     if (ctor.opaque) state.unknown = true;
-    if (FRAMEWORK_VERB_ATTRS[baseName]) {
-      state.verbs = [FRAMEWORK_VERB_ATTRS[baseName]!];
+    if (ownValue(FRAMEWORK_VERB_ATTRS, baseName)) {
+      state.verbs = [ownValue(FRAMEWORK_VERB_ATTRS, baseName)!];
       state.verbProvider = true;
       state.frameworkTemplate = baseArgs.length > 0 ? baseArgs[0]! : null;
       if (baseArgs.length > 0 && typeof baseArgs[0] !== "string") state.unknown = true;

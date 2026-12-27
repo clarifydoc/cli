@@ -37,7 +37,7 @@ const SOURCES_OF_WRITTEN: &[(&str, &[&str])] =
 impl Cx<'_, '_> {
     /// The file that the path of an import means. `None` for a package and where no analyzed file fits. `name` is what the
     /// import binds, where it is known: the last part of the path may be a file of that name.
-    // port: src/core/import-index.ts#resolveImportSource@013d5c241a23
+    // port: src/core/import-index.ts#resolveImportSource@c18c39489417
     pub(crate) fn resolve_import_source(self, file: FileId, source: &str, name: Option<&str>) -> Res<Option<FileId>> {
         if source.is_empty() {
             return Ok(None);
@@ -92,7 +92,7 @@ impl Cx<'_, '_> {
     }
 
     /// What the language of the importing file, by the file's ending, says from the paths of all files.
-    // port: src/extractors/registry.ts#resolveImportByFiles@06531abd1f8a
+    // port: src/extractors/registry.ts#resolveImportByFiles@9f335dc8aa8b
     fn import_by_files(self, file: FileId, source: &str, name: Option<&str>) -> Res<ImportedFile> {
         let Some(language) = language_of_ending(self.run.path(file), self.run) else { return Ok(ImportedFile::Unknown) };
         let rule = self.run.ask(language).resolve_import_by_files()?;

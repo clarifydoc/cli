@@ -7,6 +7,8 @@
  * known.
  */
 
+import { ownValue } from "../extractors/shared/own-value.js";
+
 /** Primitive keys, each with the keys it widens to (`int` passes where a `long` is declared). */
 const WIDENS_TO: Readonly<Record<string, readonly string[]>> = {
   byte: ["short", "int", "long", "float", "double"],
@@ -117,7 +119,7 @@ export function isTypeArgumentKind(kind: string): boolean {
 
 /** A key no class can stand for: a primitive or the string type. */
 export function isValueKey(key: string, extra?: readonly string[]): boolean {
-  return key in WIDENS_TO || key === "string" || !!extra?.includes(key);
+  return Object.hasOwn(WIDENS_TO, key) || key === "string" || !!extra?.includes(key);
 }
 
 /** An argument kind that is a value (`isValueKey`, or a number of an unstated width): never an array, never a class of the project. */
@@ -197,7 +199,7 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
   }
   if (fit === 3) return 4;
   // A key the plugin states converts to the parameter's (`convertsTo`): assignable, below an exact match.
-  if (opts && param && opts.convertsTo[arg]?.includes(param)) return 3;
+  if (opts && param && ownValue(opts.convertsTo, arg)?.includes(param)) return 3;
   // Primitives the plugin lets convert to one another (C++ `int` to `uint8_t`): a conversion, the lowest rank that fits (a promotion, `bool` to `int`, is higher).
   if (fit === 0 && opts && !opts.withoutNarrowing && param && extra?.includes(arg) && extra.includes(param)) return promoteOrConvert(arg, param);
   if (fit !== 2) return fit;
@@ -206,7 +208,7 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
 }
 
 /** 3 where `arg` promotes to `param` (`bool` to `int`), else 2: a conversion. */
-const promoteOrConvert = (arg: string, param: string): number => (PROMOTES_TO[arg]?.includes(param) ? 3 : 2);
+const promoteOrConvert = (arg: string, param: string): number => (ownValue(PROMOTES_TO, arg)?.includes(param) ? 3 : 2);
 
 function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra?: readonly string[]): number {
   if (param === NOT_FROM_TEMPORARY || arg === SPREAD_KIND) return 0;
@@ -236,7 +238,7 @@ function plainFit(arg: string, param: string | null, types: TypeHierarchy, extra
   const pointed = pointerFit(arg, param, types, extra);
   if (pointed !== null) return pointed;
   if (isValueKey(arg, extra)) {
-    if (WIDENS_TO[arg]?.includes(param)) return 2;
+    if (ownValue(WIDENS_TO, arg)?.includes(param)) return 2;
     if (isValueKey(param, extra) || pLambda) return 0;
     // A value never is a project class; an external type may be one of its supertypes (`CharSequence`, `Number`), unless the
     // language lists the ones it may be (`valueSupertypes`).

@@ -1,4 +1,5 @@
 import type { Language } from "../../types/analysis.js";
+import { ownValue } from "./own-value.js";
 
 /**
  * Call-classification patterns. The per-language root lists (API clients,
@@ -37,8 +38,7 @@ export function hasDbRootTypes(language: Language): boolean {
  */
 export function dbRootRefused(root: string, declaredType: string, language: Language): boolean {
   const types = DB_ROOT_TYPES.get(language);
-  // Own keys only: a receiver named `constructor` or `toString` is no DB root, not Object's member.
-  const re = types && Object.hasOwn(types, root.toLowerCase()) ? types[root.toLowerCase()] : undefined;
+  const re = ownValue(types, root.toLowerCase());
   if (!re) return false;
   const simple = declaredType.replace(/<.*$/s, "").replace(/\?$/, "").split(/[.\\$]/).pop()!.trim();
   return !re.test(simple);

@@ -8,6 +8,7 @@ function under(prefix: string, rel: string): string {
   return prefix === "/" || prefix === "" ? `/${rel.replace(/^\/+/, "")}` : joinRoutePath(prefix, rel);
 }
 import type { RouteArrayFact, RouteMapFact } from "./react-router.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * A URL helper's template (`/app/{path}?{}`) with the literal arguments a route
@@ -114,7 +115,7 @@ export const reactRouterResolver: RouteResolver = {
           if (own === null) continue;
           const headed = m.head + own;
           const path = prefix && !headed.startsWith("/") ? under(prefix, headed) : headed;
-          const page = m.componentProp ? item.props[m.componentProp] : undefined;
+          const page = m.componentProp ? ownValue(item.props, m.componentProp) : undefined;
           // The element may be a route already (`{ path, component }`): re-place it.
           const at = target.routes.findIndex((r) => r.kind === "frontend" && r.line === item.line);
           if (at >= 0) {

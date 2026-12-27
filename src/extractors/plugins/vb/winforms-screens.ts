@@ -4,6 +4,7 @@ import type {
   ScreenComponentInfo,
   ScreenComponentCategory,
 } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Extract ScreenInfo from VB.NET WinForms designer code.
@@ -53,7 +54,7 @@ const VISUAL_PROPS = new Set([
 ]);
 
 function resolveCategory(componentType: string): ScreenComponentCategory {
-  return WINFORMS_CATEGORY_MAP[componentType] ?? "custom";
+  return ownValue(WINFORMS_CATEGORY_MAP, componentType) ?? "custom";
 }
 
 interface Control {

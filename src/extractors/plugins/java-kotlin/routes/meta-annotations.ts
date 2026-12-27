@@ -3,6 +3,7 @@ import type { RouteParamBinding, RouteParamInfo } from "../../../../types/analys
 import { findChildByType, stripQuotes } from "../../../shared/node-helpers.js";
 import { inferredParam, type GuardAttr } from "../../../shared/route-metadata.js";
 import { annotationSimpleName, annotationArgsNode, isAnnotationNode } from "./spring.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * The attribute layer of a JVM route — who may call it and where each
@@ -220,7 +221,7 @@ export function routeParamsOf(method: Node, path: string, flavor: JvmFlavor): Ro
     let explicit: RouteParamBinding | null = null;
     let requestName: string | null = null;
     for (const ann of p.annotations) {
-      const b = BINDING_ANNOTATIONS[annotationSimpleName(ann) ?? ""];
+      const b = ownValue(BINDING_ANNOTATIONS, annotationSimpleName(ann) ?? "");
       if (b) {
         explicit = b;
         requestName = b === "route" || b === "query" ? boundName(ann) : null;

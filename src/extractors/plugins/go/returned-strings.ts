@@ -1,4 +1,5 @@
 import type { ClassInfo } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /** A method whose whole body is one `return` of a string literal, from its header to its closing brace. */
 const RETURNS_STRING = /^[^{]*\{\s*return\s+(?:"((?:[^"\\\n]|\\.)*)"|`([^`]*)`)\s*\}[^\S\n]*(?:\/\/[^\n]*)?$/;
@@ -26,6 +27,6 @@ const ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r", '
 function unescaped(text: string): string | undefined {
   if (!text.includes("\\")) return text;
   let ok = true;
-  const out = text.replace(/\\(.)/g, (_, c: string) => ESCAPES[c] ?? ((ok = false), ""));
+  const out = text.replace(/\\(.)/g, (_, c: string) => ownValue(ESCAPES, c) ?? ((ok = false), ""));
   return ok ? out : undefined;
 }

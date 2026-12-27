@@ -1,5 +1,6 @@
 import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How the XSD type names `index.ts` writes onto WSDL entity properties (prefix
@@ -38,7 +39,7 @@ export const wsdlRequestSchema: RequestSchemaHooks = {
   describeType(type): TypeShape {
     const t = type.trim().replace(/^[A-Za-z_][\w.-]*:/, "");
     if (t.endsWith("[]")) return { kind: "array", element: t.slice(0, -2) };
-    const scalar = SCALARS[t];
+    const scalar = ownValue(SCALARS, t);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (ANY_TYPES.has(t)) return { kind: "any" };
     return { kind: "object", name: t };

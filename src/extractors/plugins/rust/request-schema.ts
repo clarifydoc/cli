@@ -1,5 +1,6 @@
 import type { ParamInfo, PropertyInfo, RouteParamBinding } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How Rust types and struct fields look on the wire under serde (what axum,
@@ -132,7 +133,7 @@ export function classifyRustParamType(type: string): { binding: RouteParamBindin
   if (ACTIX_DATA_RE.test(t) || (name === "Data" && g.args.length === 1 && !/^'/.test(g.args[0]!))) {
     return { binding: "services", inner: t, guard: null };
   }
-  const binding = EXTRACTOR_BINDINGS[name];
+  const binding = ownValue(EXTRACTOR_BINDINGS, name);
   if (binding) return { binding, inner: g.args[0] ?? t, guard: null };
   if (SERVICE_TYPES.has(name)) return { binding: "services", inner: t, guard: null };
   if (GUARD_TYPE_RE.test(name)) return { binding: "services", inner: t, guard: name };
@@ -169,9 +170,9 @@ function describeRustType(type: string): TypeShape {
   if (g.args.length === 1 && ARRAY_GENERICS.has(name)) return { kind: "array", element: g.args[0]! };
   if (g.args.length >= 2 && MAP_GENERICS.has(name)) return { kind: "map", value: g.args[1]! };
   if (g.args.length === 1 && TRANSPARENT.has(name)) return describeRustType(g.args[0]!);
-  if (g.args.length >= 1 && SCALAR_GENERICS[name]) return { kind: "scalar", schema: { ...SCALAR_GENERICS[name]! } };
+  if (g.args.length >= 1 && ownValue(SCALAR_GENERICS, name)) return { kind: "scalar", schema: { ...ownValue(SCALAR_GENERICS, name)! } };
   if (g.args.length === 0) {
-    const scalar = SCALARS[name];
+    const scalar = ownValue(SCALARS, name);
     if (scalar) return { kind: "scalar", schema: { ...scalar } };
     if (ANY_TYPES.has(name) || ANY_TYPES.has(t)) return { kind: "any" };
   }
@@ -199,7 +200,7 @@ export const rustRequestSchema: RequestSchemaHooks = {
       const name = leaf(g.name);
       if (g.args.length === 0) break;
       if (name === "Option") { nullable = true; t = stripRefs(g.args[0]!); continue; }
-      if (TRANSPARENT.has(name) || name in EXTRACTOR_BINDINGS) { t = stripRefs(g.args[0]!); continue; }
+      if (TRANSPARENT.has(name) || Object.hasOwn(EXTRACTOR_BINDINGS, name)) { t = stripRefs(g.args[0]!); continue; }
       break;
     }
     return { type: t, nullable };

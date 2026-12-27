@@ -13,6 +13,7 @@ import { attributeDefFact, attributeUse, type CsAttrUse } from "./aspnet-attribu
 import { CONVENTIONAL_ROUTE_GATE, extractConventionalPatterns, webApiVerb } from "./aspnet-conventional.js";
 import { collectHotChocolateFacts } from "../graphql.js";
 import { filterMiddlewareCalls, filterMiddlewareCallsFromTexts } from "./filter-middleware.js";
+import { ownValue } from "../../../shared/own-value.js";
 
 /**
  * ASP.NET attribute routing.
@@ -357,10 +358,10 @@ function parseMethodRoutes(
       }
     } else if (name === "ActionName") {
       actionName = positionalString(attr);
-    } else if (name && CSHARP_HTTP_ATTRIBUTES[name]) {
+    } else if (name && ownValue(CSHARP_HTTP_ATTRIBUTES, name)) {
       const value = templateArgument(attr);
       verbAttrs.push({
-        verb: CSHARP_HTTP_ATTRIBUTES[name]!,
+        verb: ownValue(CSHARP_HTTP_ATTRIBUTES, name)!,
         ...templateOf(value),
         line: attr.startPosition.row + 1,
         name: namedArguments(attr).get("Name") ?? null,
@@ -490,7 +491,7 @@ const NAMED_STATUS: Record<string, number> = { OK: 200, Created: 201, Accepted: 
 function statusText(text: string): number | null {
   const m = /Status(\d{3})\w*|\b(\d{3})\b|HttpStatusCode\.(\w+)/.exec(text);
   if (!m) return null;
-  return m[1] ? Number(m[1]) : m[2] ? Number(m[2]) : NAMED_STATUS[m[3]!] ?? null;
+  return m[1] ? Number(m[1]) : m[2] ? Number(m[2]) : ownValue(NAMED_STATUS, m[3]!) ?? null;
 }
 /** The result helpers a controller returns, by the status they send. */
 const RESULT_HELPERS: Record<string, number> = {
@@ -523,7 +524,7 @@ function actionResponses(method: Node, attrs: readonly Node[]): RouteResponseInf
   if (type && !out.some((r) => r.type)) out.push({ status: null, type });
   const body = method.childForFieldName("body");
   for (const m of (body?.text ?? "").matchAll(/\breturn\s+(?:this\.)?([A-Z]\w*)\s*\(/g)) {
-    const status = RESULT_HELPERS[m[1]!];
+    const status = ownValue(RESULT_HELPERS, m[1]!);
     if (status !== undefined && !out.some((r) => r.status === status)) out.push({ status });
   }
   return out.length > 0 ? out : undefined;
@@ -690,7 +691,7 @@ function parameterBindings(methodNode: Node, path: string, apiController: boolea
 
     let binding: RouteParamBinding | null = null;
     for (const attr of attributesOf(p)) {
-      const b = BINDING_ATTRIBUTES[attributeName(attr) ?? ""];
+      const b = ownValue(BINDING_ATTRIBUTES, attributeName(attr) ?? "");
       if (b) {
         binding = b;
         break;

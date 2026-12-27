@@ -14,6 +14,8 @@
  * vector, `#|…|#` and `#;` comments, `,`/`,@` unquote, `|odd symbol|`.
  */
 
+import { ownValue } from "../../shared/own-value.js";
+
 export type Dialect = "clojure" | "lisp";
 
 export type Form =
@@ -125,7 +127,7 @@ class Reader {
     }
     if (ch === "(" || ch === "[") {
       this.advance();
-      const items = this.readSeq(CLOSERS[ch]!);
+      const items = this.readSeq(ownValue(CLOSERS, ch)!);
       return { kind: ch === "(" || this.dialect === "lisp" ? "list" : "vector", items, line, column, endLine: this.line };
     }
     if (ch === "{") {

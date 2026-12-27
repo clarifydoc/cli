@@ -24,7 +24,7 @@ export function extractStringConstants(tree: Tree, sourceText: string): Record<s
   let count = 0;
   const put = (key: string, value: string | null): void => {
     if (value === null || count >= MAX_CONSTANTS || value.length === 0 || value.length > MAX_VALUE || !KEEPABLE.test(value)) return;
-    if (!(key in out)) count++;
+    if (!Object.hasOwn(out, key)) count++;
     out[key] = value;
   };
   const literal = (n: Node | null): string | null => {

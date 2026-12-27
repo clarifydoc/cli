@@ -27,6 +27,7 @@ import {
   PARAM_KEY_ATTRIBUTES,
   PROPERTY_KEY_ATTRIBUTES,
 } from "./local-types.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Whether every type parameter a method declares (`Fail<T>(…)`) is named in a parameter's type, so a call writing no type
@@ -629,7 +630,7 @@ export function csharpOperatorName(node: Node): string | null {
     const operands = node.childForFieldName("parameters")?.namedChildren.filter((c) => c.type === "parameter").length ?? 0;
     if (operands === 1) return op === "+" ? "op_UnaryPlus" : "op_UnaryNegation";
   }
-  return CSHARP_OPERATOR_NAMES[op] ?? null;
+  return ownValue(CSHARP_OPERATOR_NAMES, op) ?? null;
 }
 
 const ASSIGNMENT: ReadonlySet<string> = new Set(["assignment_expression"]);

@@ -2,6 +2,7 @@ import type { PropertyInfo } from "../../../types/analysis.js";
 import type { RequestSchemaHooks, TypeShape } from "../../../types/language-plugin.js";
 import { dropDottedQualifier } from "../shared/member-names.js";
 import { camelCase } from "../shared/inflection.js";
+import { ownValue } from "../../shared/own-value.js";
 export { camelCase };
 
 /**
@@ -110,7 +111,7 @@ export const csharpRequestSchema: RequestSchemaHooks = {
     if (g.args.length === 1 && ARRAY_GENERICS.has(name)) return { kind: "array", element: g.args[0]! };
     if (g.args.length === 2 && MAP_GENERICS.has(name)) return { kind: "map", value: g.args[1]! };
     if (g.args.length === 0) {
-      const scalar = SCALARS[name];
+      const scalar = ownValue(SCALARS, name);
       if (scalar) return { kind: "scalar", schema: { ...scalar } };
       if (ANY_TYPES.has(name)) return { kind: "any" };
     }

@@ -5,6 +5,7 @@ import type { ProjectContext } from "../../../types/project.js";
 import { RUST_NEST_FACT, type RustNestFacts } from "./routes.js";
 import { moduleOf, resolvePath } from "./rocket-mounts.js";
 import { resolveRouterFunctions, type RouterCall } from "../shared/router-functions.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * axum `.nest("/api", api::routes())` and actix `.configure(routes::cfg)` whose
@@ -89,7 +90,7 @@ export const rustNestResolver: RouteResolver = {
     /** The (file, fn) a callee path names from `from`, when it is a fn that file's facts know. */
     const target = (callee: string, from: Entry): { entry: Entry; fn: string } | null => {
       const segs = callee.split("::");
-      const head = from.facts.uses[segs[0]!];
+      const head = ownValue(from.facts.uses, segs[0]!);
       const written = head ? [...head.split("::"), ...segs.slice(1)].join("::") : callee;
       const parts = written.split("::");
       const fnName = parts.pop()!;

@@ -258,7 +258,7 @@ export function lintAnalysis(project: ProjectAnalysis, files?: ReadonlyMap<strin
 
 /** The findings per rule, for a summary line. */
 export function countByRule(findings: readonly LintFinding[]): Record<string, number> {
-  const c: Record<string, number> = {};
+  const c: Record<string, number> = Object.create(null);
   for (const f of findings) c[f.rule] = (c[f.rule] ?? 0) + 1;
   return c;
 }

@@ -1,5 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { ComponentSubscription } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * Outputs of a component the code creates itself and subscribes to — a dialog
@@ -41,7 +42,7 @@ export function subscriptionOf(call: Node): ComponentSubscription | null {
     source = inner.childForFieldName("object");
   }
   if (source?.type !== "member_expression") return null;
-  if (OUTCOMES[source.childForFieldName("property")?.text ?? ""]) return outcomeOf(source, call);
+  if (ownValue(OUTCOMES, source.childForFieldName("property")?.text ?? "")) return outcomeOf(source, call);
   const event = source.childForFieldName("property")?.text;
   let instance = source.childForFieldName("object");
   let component: string | null = null;
@@ -69,7 +70,7 @@ function outcomeOf(source: Node | null, call: Node): ComponentSubscription | nul
   const member = source?.type === "call_expression" ? source.childForFieldName("function") : source;
   if (member?.type !== "member_expression") return null;
   const event = member.childForFieldName("property")?.text ?? "";
-  const result = OUTCOMES[event];
+  const result = ownValue(OUTCOMES, event);
   const component = result ? openedComponent(member.childForFieldName("object"), call) : null;
   if (!result || !component) return null;
   // A callback that declares a parameter reads what `close(x)` handed over.

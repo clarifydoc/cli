@@ -27,6 +27,7 @@ import { ownFileUses } from "./own-file-uses.js";
 import { findShebangScripts, SCRIPT_DIRS } from "../shared/shebang-scripts.js";
 import { normalize, dirOf, readText } from "../shared/reachability-kit.js";
 import { parseJson } from "../../../core/cut-text.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * How the JS/TS toolchain finds files — the model dead-code analysis
@@ -585,7 +586,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
     entryReason(analysis: FileAnalysis, relPath: string, frameworks: ReadonlySet<string>): string | null {
       for (const [re, reason] of CONVENTION_ENTRIES) if (re.test(relPath)) return reason;
       for (const fw of frameworks) {
-        for (const [re, reason] of FRAMEWORK_ENTRIES[fw] ?? []) if (re.test(relPath)) return reason;
+        for (const [re, reason] of ownValue(FRAMEWORK_ENTRIES, fw) ?? []) if (re.test(relPath)) return reason;
       }
       // A page the router generates from the file tree (unplugin-vue-router,
       // Next/Nuxt/SvelteKit inference): the file is its own route component.
@@ -598,7 +599,7 @@ async function loadJsReachability(ctx: ReachabilityLoadContext): Promise<Reachab
     passiveReason(analysis: FileAnalysis, relPath: string, frameworks: ReadonlySet<string>): string | null {
       for (const [re, reason] of TOOL_LOADED) if (re.test(relPath)) return reason;
       for (const fw of frameworks) {
-        for (const [re, reason] of FRAMEWORK_TOOL_LOADED[fw] ?? []) if (re.test(relPath)) return reason;
+        for (const [re, reason] of ownValue(FRAMEWORK_TOOL_LOADED, fw) ?? []) if (re.test(relPath)) return reason;
       }
       // Passive, not an entry: the platform loads a bundle, but that starts no program of this project, so it must
       // not anchor one (a project with no other entry stays unjudged, its static resources unaccused).

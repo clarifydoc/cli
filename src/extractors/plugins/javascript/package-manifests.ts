@@ -4,6 +4,7 @@ import { declared, jsonObject } from "../shared/declared-package.js";
 import { pnpmWorkspaceGlobsOf, workspaceGlobs, workspaceRootOf } from "../../shared/workspace-packages.js";
 import { npmInstalledApi } from "./installed-api.js";
 import { packageLockLicenses, parseLockJson, parsePackageLock, parsePnpmLock, parseYarnLock, withLicenses, withLocked } from "../shared/lockfiles.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * What a dependency's spec names instead of a version of the package its key spells: a directory (`file:../kit`, `link:`,
@@ -140,7 +141,7 @@ async function markToolUsage(pkgs: DeclaredPackage[], json: Record<string, unkno
   const configText = configs.join("\n");
   for (const p of pkgs) {
     const usedBy: Array<"script" | "config"> = [];
-    const bins = BIN_ALIASES[p.name] ?? [p.name.replace(/^@[^/]+\//, ""), p.name];
+    const bins = ownValue(BIN_ALIASES, p.name) ?? [p.name.replace(/^@[^/]+\//, ""), p.name];
     if (bins.some((b) => commands.has(b))) usedBy.push("script");
     if (configSpellings(p.name).some((sp) => mentioned(configText, sp))) usedBy.push("config");
     if (usedBy.length > 0) p.usedBy = usedBy;

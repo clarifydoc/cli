@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { RouteParamBinding, RouteParamInfo } from "../../../types/analysis.js";
 import { stripQuotes } from "../../shared/node-helpers.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * What a Flask / Django view body reads off the request object. Flask binds
@@ -111,7 +112,7 @@ function isRequest(node: Node): boolean {
 function requestMember(node: Node): RouteParamBinding | null {
   if (node.type !== "attribute") return null;
   const member = requestMemberName(node);
-  return member ? (MEMBER_BINDINGS[member] ?? null) : null;
+  return member ? (ownValue(MEMBER_BINDINGS, member) ?? null) : null;
 }
 
 function firstStringArg(args: Node | null): string | null {
