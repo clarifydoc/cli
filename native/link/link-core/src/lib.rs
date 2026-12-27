@@ -7,7 +7,6 @@
 #[macro_use]
 mod context;
 mod body;
-mod catalog;
 mod catalogs;
 mod classes;
 mod contracts;

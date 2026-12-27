@@ -1,7 +1,7 @@
 //! The tables in the order in which `linkFiles` makes them (`symbol-linker.ts`, 325 to 413), step by step.
 
 use super::{build_class_at, build_symbol_index, files_by_class_name, shared_catalog_inputs, Missed, Tables, Twins};
-use crate::catalog::class_catalog;
+use crate::catalogs::class_catalog::class_catalog;
 use crate::catalogs::{aliases, classes, injection, line_twins, names};
 use crate::contracts::{arity_twins, interfaces};
 use crate::flow::{has_value_flow_facts, invoke_sites, library_types};

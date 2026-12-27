@@ -1,6 +1,7 @@
 //! The catalogs: a name, or a part of one, and what the project declares under it.
 
 pub(crate) mod aliases;
+pub(crate) mod class_catalog;
 pub(crate) mod classes;
 pub(crate) mod injection;
 pub(crate) mod line_twins;

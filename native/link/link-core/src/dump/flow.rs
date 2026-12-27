@@ -1,5 +1,5 @@
 //! The class that a name means in the whole project, the calls that invoke a value and the types of libraries: the tables
-//! of `crate::catalog` and `crate::flow`.
+//! of `crate::catalogs::class_catalog` and `crate::flow`.
 
 use super::lines::{alone, class_at, files, list, map, pair, texts, Record};
 use super::NO_TABLE;
