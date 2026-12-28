@@ -78,3 +78,94 @@ fn capped(text: &str) -> Cow<'_, str> {
 fn name_of(text: &str) -> Option<&str> {
     js_regex!(r"^@?\s*([\p{ID_Start}_$][\p{ID_Continue}$]*)(?![\p{ID_Continue}$:.-])", "u").first_group(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tail::Links;
+    use crate::tests::{class, classes, fields, function, functions, link_shown, method, with_run, Given};
+    use crate::Made;
+    use model::SymbolLinkStrategy;
+
+    /// The links of a file: `who:line text > file symbol:line`. An import of `Cron` leads to the one of `clock.ts`.
+    fn links(own: &[&str]) -> Vec<String> {
+        let clock = functions(&[method("cron", 3), method("later", 4)]);
+        with_run(Given::of(&link_api::Hooks::NONE, "", &[("clock.ts", &clock), ("match.ts", &fields(own))]), |cx| {
+            let (clock, file) = (cx.file_of("clock.ts"), cx.file_of("match.ts"));
+            let import = |name: &str, symbol: &str, line| {
+                let link = Link::between((file, cx.name("(reference)"), 1), cx.name(name), Hit { file: clock, symbol: cx.name(symbol), line });
+                Made { link: link.by(SymbolLinkStrategy::Reference), call: None }
+            };
+            let made = |name: &str, relation| {
+                let mut made = import(name, "cron", 3);
+                made.link.relation = relation;
+                made
+            };
+            let reference = SymbolLinkRelation::Reference;
+            let mut again = import("Cron", "later", 4);
+            again.link.relation = reference;
+            let mut tail = Tail::new(cx, Links::from_made(vec![made("Cron", reference), again, made("Called", SymbolLinkRelation::Calls)]));
+            decorator_links(&mut tail).unwrap();
+            let text = |text| cx.run.texts.get(text);
+            let shown = |link: &Link| {
+                assert_eq!(link.relation, SymbolLinkRelation::Decorates);
+                format!(
+                    "{}:{} {} {} > {}",
+                    text(link.source_symbol),
+                    link.source_line,
+                    text(link.call_name),
+                    text(link.decorator.unwrap()),
+                    link_shown(cx.run, link)
+                )
+            };
+            tail.links.iter().skip(3).map(|(_, link)| shown(link)).collect()
+        })
+    }
+
+    fn decorated(texts: &str) -> String {
+        format!(r#""decorators":[{texts}]"#)
+    }
+
+    #[test]
+    fn what_is_decorated_is_linked_to_the_definition_of_the_decorator() {
+        let play = |texts: &str| functions(&[function("play", [5, 6], &decorated(texts))]);
+        assert_eq!(links(&[&play(r#""@Cron('0 * * * *')""#)]), ["play:5 Cron Cron('0 * * * *') > clock.ts cron:3"], "the first import of the name");
+        assert_eq!(links(&[&play(r#""Cron""#)]), ["play:5 Cron Cron > clock.ts cron:3"]);
+        for text in ["@Gone", "@Called", "@Cron.daily()", "@Cron-daily", "@Cron:daily", "@", "@play()"] {
+            assert_eq!(links(&[&play(&format!("\"{text}\""))]), [""; 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_function_or_a_class_of_the_file_is_what_the_name_means_where_no_import_is() {
+        let reset = method("reset", 14);
+        let marked = |name: &str, line: u32, of: &str| function(name, [line, line], &decorated(&format!("\"@{of} \"")));
+        let own = functions(&[method("Logged", 1), method("Logged", 2), marked("play", 5, "Logged")]);
+        let club = class("Club", [11, 19], &[marked("sign", 12, "Audited"), reset], &decorated(r#""@Logged()""#));
+        let audited = class("Audited", [21, 29], &[], "");
+        assert_eq!(
+            links(&[&own, &classes(&[club, audited])]),
+            ["play:5 Logged Logged > match.ts Logged:1", "Club:11 Logged Logged() > match.ts Logged:1", "Club.sign:12 Audited Audited > match.ts Audited:21"]
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_decorator_is_cut_at_a_length() {
+        let of = |length: usize| {
+            let text = format!("Cron({})", "x".repeat(length - 6));
+            let own = links(&[&functions(&[function("play", [5, 6], &decorated(&format!("\"{text}\"")))])]);
+            let [link] = &own[..] else { panic!("one link") };
+            (link.contains(&text), link.split(" > ").next().unwrap()["play:5 Cron ".len()..].chars().count())
+        };
+        assert_eq!(of(MAX_TEXT), (true, MAX_TEXT));
+        assert_eq!(of(MAX_TEXT + 1), (false, MAX_TEXT));
+    }
+
+    #[test]
+    fn a_name_begins_with_a_letter_of_any_script_and_ends_where_no_more_of_it_follows() {
+        assert_eq!(name_of("@ Élan(1)"), Some("Élan"));
+        assert_eq!(name_of("_logged"), Some("_logged"));
+        assert_eq!(name_of("$logged2 "), Some("$logged2"));
+        assert_eq!([name_of("@app.route('/')"), name_of("2nd"), name_of("@clock:run"), name_of("@@Cron")], [None; 4]);
+    }
+}

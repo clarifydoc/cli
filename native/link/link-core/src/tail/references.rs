@@ -105,3 +105,135 @@ impl<'r> Cx<'r, '_> {
         Ok(Some(twin.unwrap_or(meant)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tail::Links;
+    use crate::tests::{class, classes, fields, function, functions, import, imports, link_shown, list, method, package, with_run, Given, BY_PATH, PATH_HOOKS};
+    use link_api::Hooks;
+
+    /// A path in `kits/` is confined to that directory.
+    const HOOKS: Hooks = Hooks { import_confinement: Some(|_, source, _| source.starts_with("kits/").then(|| "kits".to_string())), ..PATH_HOOKS };
+
+    /// What the names of one import of `match.ts` lead to: `name > file symbol:line`.
+    fn links_with(stated: &str, own: &str, import: &str, files: &[(&str, &str)]) -> Vec<String> {
+        let file = fields(&[&imports(&[import]), own]);
+        let files = [&[("match.ts", &*file)], files].concat();
+        with_run(Given::of(&HOOKS, &fields(&[BY_PATH, stated]), &files), |cx| {
+            let mut tail = Tail::new(cx, Links::default());
+            reverse_reference_links(&mut tail).unwrap();
+            let text = |text| cx.run.texts.get(text);
+            let of_match = tail.links.iter().filter(|(_, link)| link.source_file == cx.file_of("match.ts"));
+            let shown = |link: &Link| {
+                assert!(link.strategy == SymbolLinkStrategy::Reference && text(link.source_symbol) == "(reference)" && link.source_line == 7);
+                format!("{} > {}", text(link.call_name), link_shown(cx.run, link))
+            };
+            of_match.map(|(_, link)| shown(link)).collect()
+        })
+    }
+
+    fn links(import: &str, files: &[(&str, &str)]) -> Vec<String> {
+        links_with("", "", import, files)
+    }
+
+    fn of(source: &str, names: &str, more: &str) -> String {
+        import(source, &fields(&[r#""line":7"#, &format!(r#""specifiers":[{names}]"#), more]))
+    }
+
+    fn exported(name: &str, line: u32) -> String {
+        function(name, [line, line], r#""isExported":true"#)
+    }
+
+    fn club() -> String {
+        fields(&[&functions(&[exported("sign", 3), exported("sell", 4)]), &classes(&[class("Club", [11, 19], &[], r#""isExported":true"#)])])
+    }
+
+    #[test]
+    fn every_name_of_an_import_is_linked_to_its_definition() {
+        let club = club();
+        let files = [("club.ts", &*club)];
+        assert_eq!(links(&of("club.ts", r#""sign","Club","gone""#, ""), &files), ["sign > club.ts sign:3", "Club > club.ts Club:11"]);
+        assert_eq!(links(&of("club.ts", r#""hire""#, r#""aliases":{"hire":"sign"}"#), &files), ["hire > club.ts sign:3"]);
+        assert_eq!(links(&of("club.ts", r#""sign""#, r#""isType":true"#), &files), [""; 0]);
+        assert_eq!(links(&of("gone.ts", r#""sign""#, ""), &files), [""; 0]);
+        assert_eq!(links_with("", &functions(&[exported("sign", 3)]), &of("match.ts", r#""sign""#, ""), &files), [""; 0], "of its own file");
+    }
+
+    #[test]
+    fn a_default_import_means_what_the_module_exports_by_default() {
+        let default = |more: &str| list("exports", &[crate::tests::object(&[r#""name":"default","kind":"default","line":9"#, more])]);
+        let asked = |names: &str, more: &str, club: &str| links(&of("club.ts", names, more), &[("club.ts", club)]);
+        let named = fields(&[&functions(&[exported("sign", 3), method("hire", 4)]), &default(r#""sourceName":"sign""#)]);
+        assert_eq!(asked(r#""hire""#, r#""isDefault":true"#, &named), ["hire > club.ts sign:3"], "never the one of the name that it is given");
+        assert_eq!(asked(r#""hire""#, r#""aliases":{"hire":"default"}"#, &named), ["hire > club.ts sign:3"]);
+        let nameless = fields(&[&functions(&[exported("default", 3), method("hire", 4)]), &default("")]);
+        assert_eq!(asked(r#""hire""#, r#""isDefault":true"#, &nameless), ["hire > club.ts default:3"]);
+    }
+
+    #[test]
+    fn a_name_that_a_module_hands_on_leads_to_where_it_is_declared() {
+        let club = club();
+        let hands_on = |name: &str, from: &str| list("exports", &[format!(r#"{{"name":"{name}","kind":"re-export","line":1,"source":"{from}"}}"#)]);
+        let of_barrel =
+            |barrel: &str, more: &[(&str, &str)]| links(&of("index.ts", r#""sign""#, ""), &[&[("index.ts", barrel), ("club.ts", &*club)], more].concat());
+        assert_eq!(of_barrel(&hands_on("sign", "club.ts"), &[]), ["sign > club.ts sign:3"]);
+        // The importer declares the name that the barrel hands on: it depends on the barrel.
+        let own = functions(&[exported("sign", 3)]);
+        let back = links_with("", &own, &of("index.ts", r#""sign""#, ""), &[("index.ts", &hands_on("sign", "match.ts"))]);
+        assert!(back.iter().all(|link| link.contains("> index.ts ")), "{back:?}");
+    }
+
+    #[test]
+    fn an_import_that_ends_in_a_member_leads_to_the_file_of_its_module() {
+        let club = club();
+        let files = [("club.ts", &*club)];
+        let scoped = |names: &str| of("club.ts.sign", r#""sign""#, &format!(r#""inScope":{{"module":"club.ts"{names}}}"#));
+        assert_eq!(links(&scoped(r#","names":["sign"]"#), &files), ["sign > club.ts sign:3"]);
+        assert_eq!(links(&scoped(""), &files), [""; 0], "it imports the whole module");
+    }
+
+    #[test]
+    fn an_include_names_the_stem_of_its_header() {
+        let club = club();
+        assert_eq!(links(&of("club.ts", "", r#""includeStem":"Club""#), &[("club.ts", &club)]), ["Club > club.ts Club:11"]);
+    }
+
+    #[test]
+    fn a_function_that_is_imported_by_its_namespace_is_the_one_of_that_namespace() {
+        let of_space = |space: &str| functions(&[function("sign", [3, 3], &format!(r#""namespace":"{space}","isExported":true"#))]);
+        let (league, cup) = (of_space("League"), of_space("Cup"));
+        let files = [("league.ts", &*league), ("cup.ts", &*cup)];
+        assert_eq!(links(&of(r"League\\sign", r#""sign""#, ""), &files), ["sign > league.ts sign:3"]);
+        assert_eq!(links(&of(r"Garage\\sign", r#""sign""#, ""), &files), [""; 0]);
+        let constant = of(r"League\\sign", r#""sign""#, r#""constant":true"#);
+        assert_eq!(links(&constant, &files), [""; 0], "a constant is no function");
+    }
+
+    #[test]
+    fn a_path_that_is_confined_to_a_directory_leads_to_no_file_outside() {
+        let club = club();
+        let import = of("kits/club.ts", r#""sign""#, "");
+        let confined = |stated: &str, path: &str| {
+            with_run(Given::of(&HOOKS, stated, &[("match.ts", &imports(&[&import])), (path, &club)]), |cx| {
+                let mut tail = Tail::new(cx, Links::default());
+                reverse_reference_links(&mut tail).unwrap();
+                tail.links.len()
+            })
+        };
+        let has = r#""has":{"importedFile":true,"importConfinement":true}"#;
+        assert_eq!([confined(has, "kits/club.ts"), confined(has, "cup/kits/club.ts"), confined(BY_PATH, "cup/kits/club.ts")], [1, 0, 1]);
+    }
+
+    #[test]
+    fn a_file_that_declares_another_package_is_not_the_imported_one() {
+        let of = |stated: &str, own: &str, declared: &str| {
+            let club = fields(&[&package(declared), &club()]);
+            links_with(stated, own, &of("club.ts", r#""sign""#, ""), &[("club.ts", &club)]).len()
+        };
+        let (packages, shadows) = (r#""importsDeclaredPackages":true"#, r#""singleTypeImportsShadowPackage":true"#);
+        assert_eq!([of("", "", "league"), of(packages, "", "league"), of(shadows, "", "league"), of(packages, "", "club")], [1, 0, 0, 1]);
+        let relative = fields(&[packages, r#""importsRelativeToPackage":true"#]);
+        assert_eq!([of(&relative, &package("league"), "league.club.ts"), of(packages, &package("league"), "league.club.ts")], [1, 0]);
+    }
+}

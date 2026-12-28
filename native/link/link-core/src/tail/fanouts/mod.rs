@@ -21,3 +21,6 @@ pub(super) use interfaces::interface_fanout;
 pub(crate) struct Cache {
     type_arguments: type_arguments::Cache,
 }
+
+#[cfg(test)]
+mod tests;
