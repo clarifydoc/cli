@@ -135,12 +135,15 @@ pub(crate) struct TypeFacts<'r, 'm> {
     pub value_supertypes: Option<ValueSupertypes>,
     /// The classes of the library above one of its classes.
     pub library_ancestors: Option<LibrarySupertypes>,
+    /// The language whose word counts for what a type takes without a constructor (`valueConformances`,
+    /// `undeclaredTypesUnknown`).
+    pub stated: Option<&'m CallFacts>,
 }
 
 impl<'r, 'm> TypeFacts<'r, 'm> {
     /// What the project alone says.
     pub(crate) fn of(run: &'r Run<'m>, project: &'r ProjectTypes) -> Self {
-        TypeFacts { run, project, builds: true, value_supertypes: None, library_ancestors: None }
+        TypeFacts { run, project, builds: true, value_supertypes: None, library_ancestors: None, stated: None }
     }
 
     pub(crate) fn ancestors(&self, key: &str) -> Option<Rc<Ancestors>> {
@@ -172,10 +175,28 @@ impl<'r, 'm> TypeFacts<'r, 'm> {
         }
     }
 
+    /// Whether a value of the key may be the type by what the language states: the type of such a value is below this one, this
+    /// one is made of its literals, or the project does not declare it and it may then be anything.
+    fn may_be_value_of(&self, param: &str, key: &str) -> bool {
+        let Some(stated) = self.stated else { return false };
+        if stated.undeclared_types_unknown == Some(true) && !self.project.declares(self.run, param) {
+            return true;
+        }
+        let model = self.run.model();
+        let Some(value) =
+            stated.value_conformances.and_then(|values| values.rows(model).iter().find(|row| self.run.text(row.key) == key)).map(|row| &row.value)
+        else {
+            return false;
+        };
+        let is_above = |above: Rc<Ancestors>| self.names(&above, param);
+        self.ancestors(self.run.text(value.r#type)).is_some_and(is_above)
+            || self.ancestors(param).is_some_and(|own| value.literals.of(model).iter().any(|literal| own.names.contains(link_api::Text::from(*literal))))
+    }
+
     /// How an argument that is none of the project's class fits it: a constructor of the class may take it.
     // port: src/core/overload-args.ts#converts@90b4a1a99f43
     fn converts(&self, param: &str, arg: &str) -> Fitness {
-        if self.builds && self.project.builds_from(self.run, param, arg) {
+        if self.builds && (self.project.builds_from(self.run, param, arg) || self.may_be_value_of(param, arg)) {
             UNKNOWN
         } else {
             NEVER

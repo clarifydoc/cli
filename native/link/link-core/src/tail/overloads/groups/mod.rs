@@ -13,7 +13,7 @@ use super::{Group, Line, OverloadId, Picking};
 use crate::{Cx, Res};
 use link_api::{Cached, NumberMap, NumberSet, NumberTable, Text};
 use model::{FileId, Language};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 /// A definition of the name that stands in another function and starts on the line (`sameLineNested`).
@@ -65,6 +65,8 @@ pub(super) struct State<'m> {
     /// The calls of each file of which one was asked for.
     calls: Cached<FileId, Rc<sites::FileCalls<'m>>>,
     reading: RefCell<sites::Reading<'m>>,
+    /// The aliases of all files, read by the first question of [`Picking::key_in`].
+    aliases: OnceCell<Option<aliases::Aliases>>,
 }
 
 impl State<'_> {

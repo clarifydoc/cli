@@ -1,7 +1,7 @@
 //! What the project declares of its types: what stands above each one, and what builds one.
 
 use super::arg_fit::{arg_fit, Ranking, TypeFacts, NEVER};
-use super::names::{after_last, before_generics, before_last, last_step, pointer_parts};
+use super::names::{after_last, before_generics, before_last, last_step, path_parts, pointer_parts};
 use super::overloads::may_be_left;
 use crate::classes::declaration::{is_constructor, is_type_part};
 use crate::groups::add_once;
@@ -9,7 +9,7 @@ use crate::name_set::NameSet;
 use crate::{Cx, Res};
 use link_api::{once_or_try, ByText, Cached, NumberMap, NumberTable, OverloadTypeKey, Run, Text};
 use link_shared::services::bases_of;
-use model::{said, trim, CallFactsHas, ClassInfo, Language, Str};
+use model::{is_space, said, trim, CallFactsHas, ClassInfo, Language, Str};
 use std::rc::Rc;
 
 /// What stands above a type.
@@ -22,12 +22,13 @@ pub(crate) struct Ancestors {
     pub library_reached: bool,
 }
 
-/// The types that the project declares, by their simple names. The TypeScript also answers here what only its pass over the
-/// overloads asks (`declares`, `ofLibrary`, `refusesTemporary`), which is not ported.
+/// The types that the project declares, by their simple names.
 pub(crate) struct ProjectTypes {
     supertypes: NumberMap<Text, Rc<[Text]>>,
     /// The names that are no library's.
     own: NameSet,
+    /// The names of the classes as they are declared, without those that the project only adds to.
+    declared: NameSet,
     builders: NumberMap<Text, Builders>,
     ancestors: Cached<Text, Rc<Ancestors>>,
 }
@@ -41,6 +42,21 @@ struct Builders {
     written: Vec<Box<str>>,
     /// A conversion may run a constructor whose argument nobody states.
     open: bool,
+    refusing: Vec<Refusing>,
+}
+
+/// A class, and the keys of which a temporary value does not build it (`ClassInfo.refusesTemporaryOf`).
+struct Refusing {
+    namespace: Option<Text>,
+    name: Text,
+    keys: Vec<Box<str>>,
+}
+
+/// Where a type is written: the whole of it, and the namespace around it.
+#[derive(Clone, Copy)]
+pub(crate) struct WrittenIn<'t> {
+    pub written: &'t str,
+    pub namespace: &'t str,
 }
 
 /// `League.Table<Club>` is `Table`.
@@ -75,12 +91,18 @@ impl ProjectTypes {
                     own.push(name);
                 }
                 if let Some(key_of) = key_of {
-                    let new = || Builders { language: file.language, keys: Vec::new(), written: Vec::new(), open: false };
+                    let new = || Builders { language: file.language, keys: Vec::new(), written: Vec::new(), open: false, refusing: Vec::new() };
                     let into = builders.entry(texts.keep(simple(written))).or_insert_with(new);
                     into.add(run, class, key_of);
                     if class.extension.is_none() {
                         into.open |= seen.contains(&name);
                         add_once(&mut seen, name);
+                        let refused = class.refuses_temporary_of(model).unwrap_or_default().of(model);
+                        into.refusing.push(Refusing {
+                            namespace: run.class_namespace(class).or(class.scope_namespace(model).map(Text::from)),
+                            name,
+                            keys: refused.iter().map(|of| Box::from(&*key_of(run.text(*of)))).collect(),
+                        });
                     }
                 }
                 let above = supertypes.get_or_set(name, Vec::new);
@@ -111,7 +133,18 @@ impl ProjectTypes {
                 own.push(*last);
             }
         }
-        Ok(ProjectTypes { supertypes: found, own: own.into_iter().collect(), builders, ancestors: Cached::default() })
+        Ok(ProjectTypes { supertypes: found, own: own.into_iter().collect(), declared, builders, ancestors: Cached::default() })
+    }
+
+    /// Whether the project declares a type of the name. A class inside another one has its path alone (`League::Table`), and a
+    /// type of a library that the project only adds to is none.
+    pub(crate) fn declares(&self, run: &Run, name: &str) -> bool {
+        self.declared.has_text(&run.texts, name)
+    }
+
+    /// Whether the supertype is a library's: declared nowhere, or only added to.
+    pub(crate) fn is_of_library(&self, supertype: Text) -> bool {
+        !self.own.contains(supertype)
     }
 
     /// What stands above the type, as far up as the project declares it. `None` for a type that it does not declare.
@@ -123,7 +156,7 @@ impl ProjectTypes {
             let (mut closed, mut library_reached, mut at) = (true, false, 0);
             while let Some(name) = names.get(at).copied() {
                 at += 1;
-                library_reached |= !self.own.contains(name);
+                library_reached |= self.is_of_library(name);
                 match self.supertypes.get(&name) {
                     Some(above) => above.iter().for_each(|above| add_once(&mut names, *above)),
                     None => closed = false,
@@ -152,6 +185,39 @@ impl ProjectTypes {
         // second constructor.
         let types = TypeFacts { builds: false, ..TypeFacts::of(run, self) };
         own.open || own.keys.iter().any(|key| simple(key) != class && arg_fit(arg, key, &types, Ranking::of(calls)) > NEVER)
+    }
+
+    /// Whether a temporary value of the key builds no class of this name, since its constructor for one is deleted. Of several
+    /// classes of the name counts the one that the type means where it is written: in the innermost namespace that has it, and
+    /// all of them where none has. A value of the class itself or of one below it always builds it.
+    pub(crate) fn refuses_temporary(&self, run: &Run, class: &str, arg: &str, at: Option<WrittenIn>) -> bool {
+        let class = simple(class);
+        let Some(all) = self.builders.get_text(&run.texts, class).map(|own| own.refusing.as_slice()) else { return false };
+        let refuses = |refusing: &Refusing| refusing.keys.iter().any(|key| **key == *arg);
+        if !all.iter().any(refuses) {
+            return false;
+        }
+        let meant = at.filter(|_| all.len() > 1).and_then(|at| {
+            let paths: Vec<String> = all.iter().map(|refusing| refusing.path(run)).collect();
+            let mut words = before_generics(at.written).split(|c: char| is_space(c) || matches!(c, '&' | '*')).map(|word| path_parts(word).collect::<Vec<_>>());
+            let written = words.find(|parts| parts.last() == Some(&class)).unwrap_or_default();
+            let around: Vec<&str> = path_parts(at.namespace).collect();
+            (0..=around.len()).rev().find_map(|depth| {
+                let path = [&around[..depth], &written].concat().join("::");
+                let of_path: Vec<bool> = all.iter().zip(&paths).filter(|(_, held)| **held == path).map(|(refusing, _)| refuses(refusing)).collect();
+                (!of_path.is_empty()).then(|| of_path.iter().all(|refuses| *refuses))
+            })
+        });
+        let is_below = || self.ancestors(run, arg).is_some_and(|above| above.names.has_text(&run.texts, class));
+        meant.unwrap_or_else(|| all.iter().all(refuses)) && simple(arg) != class && !is_below()
+    }
+}
+
+impl Refusing {
+    /// The path of the class from the top.
+    fn path(&self, run: &Run) -> String {
+        let namespace = self.namespace.map_or("", |namespace| run.texts.get(namespace));
+        path_parts(namespace).chain(path_parts(run.texts.get(self.name))).collect::<Vec<_>>().join("::")
     }
 }
 
