@@ -284,6 +284,7 @@ pub(crate) fn arg_fit<'m>(arg: &str, param: &str, types: &TypeFacts<'_, 'm>, ran
 
 /// The same in a language that ranks nothing. `extra` are the keys of values that only this language has.
 // port: src/core/overload-args.ts#plainFit@20fbb30e6ab0
+// port: src/core/overload-args.ts#isLibraryConstant@dc0e8cefa0d8
 fn plain_fit(arg: &str, param: &str, types: &TypeFacts, extra: &[Str]) -> Fitness {
     let is_value = |key: &str| is_value_key(types.run, key, extra);
     if param == NOT_FROM_TEMPORARY || arg == SPREAD {
