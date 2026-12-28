@@ -190,9 +190,9 @@ fn types_of<'m>(cx: Cx<'_, 'm>, function: &FunctionInfo) -> Cow<'m, str> {
 }
 
 /// Whether the text names the class, with no letter beside it. The name is part of a pattern in the TypeScript, so one with a
-/// sign of a pattern in it is read as one.
+/// sign of a pattern in it is read as one. So is one with a letter beyond ASCII, which can end one name and begin the next.
 fn names_class(text: &str, class: &str) -> Res<bool> {
-    if class.contains(|c: char| c.is_ascii_punctuation() && c != '_') {
+    if !class.chars().all(is_word) {
         let Ok(pattern) = js_regex::dynamic(&format!(r"(?:^|[^\w]){class}(?![\w])"), "") else { outside!(1300) };
         return Ok(pattern.test(text));
     }
@@ -250,6 +250,7 @@ mod tests {
         assert_eq!(["Cup", "league.Cup[]", "*Cup Club", "WorldCup Cup"].map(|text| named(text, "Cup")), [true; 4]);
         assert_eq!(["WorldCup", "Cups", "Cup_", "cup", ""].map(|text| named(text, "Cup")), [false; 5]);
         assert!(named("ÖCup", "Cup"), "a letter beyond ASCII is none here");
+        assert_eq!(["ÖÖ", "aÖÖ", "aÖÖÖ"].map(|text| named(text, "ÖÖ")), [true, false, true], "each place of the name is looked at");
         // The name is read as a pattern.
         assert!(named("League-Cup", "League.Cup") && !named("Cup$", "Cup$") && named("Cup", "Cup$"));
         assert_eq!(names_class("Cup", "Cup("), stop(1300));
