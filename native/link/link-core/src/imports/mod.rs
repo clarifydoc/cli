@@ -136,7 +136,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// and empty where not. Read so, it leaves the declared package at a type of the file, never into a package of the same
     /// name below it.
     // port: src/core/symbol-linker.ts#importsOtherPackage@6a3a53d9de19
-    fn imports_other_package(self, source: &str, target: FileId, relative_to: &str) -> bool {
+    pub(crate) fn imports_other_package(self, source: &str, target: FileId, relative_to: &str) -> bool {
         let declared = self.package_of(target);
         if declared.is_empty() || begins_at(source, declared, ".") {
             return false;

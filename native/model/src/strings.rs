@@ -20,7 +20,10 @@ impl Str {
     /// states them of a run whose facts name neither.
     pub const OBJECT_MAP: Str = Str(NonZeroU32::MIN.saturating_add(1));
     pub const LIBRARY_OPTION: Str = Str(NonZeroU32::MIN.saturating_add(2));
-    const FIXED: [(Str, &'static str); 3] = [(Str::EMPTY, ""), (Str::OBJECT_MAP, "object-map"), (Str::LIBRARY_OPTION, "library-option")];
+    /// The same for what runs because a reactive cell is written.
+    pub const REACTIVE_TRIGGER: Str = Str(NonZeroU32::MIN.saturating_add(3));
+    const FIXED: [(Str, &'static str); 4] =
+        [(Str::EMPTY, ""), (Str::OBJECT_MAP, "object-map"), (Str::LIBRARY_OPTION, "library-option"), (Str::REACTIVE_TRIGGER, "reactive-trigger")];
 
     pub(crate) fn number(self) -> u32 {
         self.0.get()

@@ -14,7 +14,8 @@ use model::{
 };
 
 /// `TYPED_RECEIVER_STRATEGIES`: the rules that go by the type of the receiver.
-const BY_RECEIVER_TYPE: [SymbolLinkStrategy; 3] = [SymbolLinkStrategy::Injection, SymbolLinkStrategy::InterfaceRedirect, SymbolLinkStrategy::DiBinding];
+pub(crate) const BY_RECEIVER_TYPE: [SymbolLinkStrategy; 3] =
+    [SymbolLinkStrategy::Injection, SymbolLinkStrategy::InterfaceRedirect, SymbolLinkStrategy::DiBinding];
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// What the facts say of a call that invokes a value. Where the line does not tell which of several functions of one name
