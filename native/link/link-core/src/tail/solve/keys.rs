@@ -9,7 +9,7 @@ use model::FileId;
 pub(super) struct Cell(u32);
 
 impl Cell {
-    pub(super) fn at(index: usize) -> Self {
+    pub(super) const fn at(index: usize) -> Self {
         Cell(index as u32)
     }
 

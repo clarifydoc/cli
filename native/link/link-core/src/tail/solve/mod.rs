@@ -12,6 +12,8 @@ mod links;
 mod questions;
 mod scopes;
 mod solver;
+#[cfg(test)]
+mod tests;
 
 pub use questions::FlowQuestions;
 

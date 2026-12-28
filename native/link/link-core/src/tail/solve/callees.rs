@@ -249,8 +249,11 @@ impl<'m> Solver<'_, '_, '_, 'm> {
                 let call = StepCall { callee: scopes.get(scope).owner(), site, result: false };
                 for at in 0..self.calls[arguments.index()].arguments.len() {
                     let argument = self.calls[arguments.index()].arguments[at];
-                    let in_requirement =
-                        if argument.name.is_none() || by_place { self.place_of_argument(requirement, offset, &argument).filter(|place| *place >= 0) } else { None };
+                    let in_requirement = if argument.name.is_none() || by_place {
+                        self.place_of_argument(requirement, offset, &argument).filter(|place| *place >= 0)
+                    } else {
+                        None
+                    };
                     let place = match in_requirement {
                         Some(place) => Some(place - offset as i64 + skipped as i64),
                         None => self.place_of_argument(scope, skipped, &argument),

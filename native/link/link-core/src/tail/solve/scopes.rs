@@ -99,8 +99,14 @@ impl<'r, 'm> Scopes<'r, 'm> {
     /// The TypeScript adds functions without facts behind these, and finds none: a function without facts is here too.
     // port: src/core/value-flow.ts#solve@a70ddfba2bea
     pub(super) fn of(cx: Cx<'r, 'm>, twins: &'r LineTwins) -> Res<Self> {
-        let mut scopes =
-            Scopes { twins, all: Vec::new(), of_file: Vec::new(), by_symbol: NumberMap::default(), by_owner: NumberMap::default(), overloads: NumberMap::default() };
+        let mut scopes = Scopes {
+            twins,
+            all: Vec::new(),
+            of_file: Vec::new(),
+            by_symbol: NumberMap::default(),
+            by_owner: NumberMap::default(),
+            overloads: NumberMap::default(),
+        };
         for file in cx.run.files() {
             let first = scopes.all.len();
             scopes.add_file(cx, file)?;
@@ -131,7 +137,16 @@ impl<'r, 'm> Scopes<'r, 'm> {
                 facts.iter().any(names)
             };
             let fields = cx.field_invokes(of, symbol, function, stated)?;
-            self.all.push(Scope { file: of, symbol, cell_symbol: symbol, caller: self.twins.id_of(symbol, Some(id)), function: Some(id), class, facts, fields });
+            self.all.push(Scope {
+                file: of,
+                symbol,
+                cell_symbol: symbol,
+                caller: self.twins.id_of(symbol, Some(id)),
+                function: Some(id),
+                class,
+                facts,
+                fields,
+            });
         }
         if setup.is_none() && !module.is_empty() {
             let (symbol, mut facts) = (run.texts.keep(SETUP), Vec::new());
@@ -152,11 +167,8 @@ impl<'r, 'm> Scopes<'r, 'm> {
         }
         for scope in &mut self.all {
             let Some(function) = scope.function.filter(|_| self.overloads.contains_key(&(scope.file, scope.symbol))) else { continue };
-            scope.cell_symbol = if self.twins.is_twin(Some(function)) {
-                scope.caller
-            } else {
-                texts.keep(&format!("{}#{}", texts.get(scope.symbol), function.of(model).line))
-            };
+            scope.cell_symbol =
+                if self.twins.is_twin(Some(function)) { scope.caller } else { texts.keep(&format!("{}#{}", texts.get(scope.symbol), function.of(model).line)) };
         }
         for (id, scope) in (0..).map(ScopeId).zip(&self.all) {
             self.by_owner.insert(scope.owner(), id);

@@ -120,7 +120,10 @@ impl Bindings {
     pub(super) fn enclosing_binder(&self, cx: Cx, scopes: &Scopes, scope: ScopeId, name: Text) -> Option<ScopeId> {
         let model = cx.run.model();
         let (of, me) = (scopes.get(scope), scopes.function(model, scope)?);
-        if of.class.is_some() && !me.enclosing_class(model).is_some_and(says) || cx.is_setup(of.symbol) || !self.bound_in_file(cx, scopes, of.file).contains(name) {
+        if of.class.is_some() && !me.enclosing_class(model).is_some_and(says)
+            || cx.is_setup(of.symbol)
+            || !self.bound_in_file(cx, scopes, of.file).contains(name)
+        {
             return None;
         }
         let mut best: Option<(ScopeId, i64)> = None;
@@ -144,7 +147,11 @@ impl Bindings {
         let binder = if self.binds(cx, scopes, scope, name) { Some(scope) } else { self.enclosing_binder(cx, scopes, scope, name) };
         let Some(function) = binder.and_then(|binder| scopes.function(model, binder)) else { return false };
         let written = run.texts.get(name);
-        function.params.of(model).iter().any(|param| param.name == name || destructured_props(run.text(param.name)).iter().any(|(_, local)| *local == Some(written)))
+        function
+            .params
+            .of(model)
+            .iter()
+            .any(|param| param.name == name || destructured_props(run.text(param.name)).iter().any(|(_, local)| *local == Some(written)))
     }
 
     /// The type that a name of the module is declared with, as the code outside functions of the file has it.
