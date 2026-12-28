@@ -38,6 +38,12 @@ pub(crate) fn before_first_dot(symbol: &str) -> Option<&str> {
     symbol.split_once('.').map(|(before, _)| before).filter(|before| !before.is_empty())
 }
 
+/// The names of a path of namespaces and classes, outermost first. A name that nothing is written for is none.
+// port: src/core/symbol-linker.ts#pathParts@6b17fdb5baf8
+pub(crate) fn path_parts(path: &str) -> impl Iterator<Item = &str> {
+    path.split("::").flat_map(|part| part.split('.')).map(trim).filter(|name| !name.is_empty())
+}
+
 /// A written type up to its first `<`: `league.Table` of `league.Table<Club>`, and `Club[]` as it is. Not trimmed. For a type
 /// whose other brackets end its name too take `before_brackets`.
 pub(crate) fn before_generics(written: &str) -> &str {
@@ -204,6 +210,13 @@ mod tests {
         assert_eq!([cut("league.Club.play", "."), cut(".play", "."), cut("Club.", ".")], [("league.Club", "play"), ("", "play"), ("Club", "")]);
         assert_eq!([cut("league::kit::Shirt", "::"), cut("a:::b", "::")], [("league::kit", "Shirt"), ("a:", "b")]);
         assert_eq!([cut("Club", "."), cut("Club", "::"), cut("", ".")], [("", "Club"), ("", "Club"), ("", "")]);
+    }
+
+    #[test]
+    fn a_path_has_the_names_that_are_written() {
+        let parts = |path: &'static str| path_parts(path).collect::<Vec<_>>();
+        assert_eq!(parts("league.kit::Shirt"), ["league", "kit", "Shirt"]);
+        assert_eq!([parts("::league:: Club ."), parts("a:::b"), parts(" ")], [vec!["league", "Club"], vec!["a", ":b"], vec![]]);
     }
 
     #[test]
