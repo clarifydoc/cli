@@ -49,7 +49,9 @@ fn calls_whose_labels_choose_apart_leave_the_link_on_what_the_first_means() {
     let holds = functions(&[function("play", [1, 9], &list("calls", &[labelled("by"), labelled("to")])), part(21, "to"), part(22, "by"), part(23, "of")]);
     let asked = |stated: &str| {
         let files = [(CLUB, holds.as_str())];
-        picking(Given { stated, ..stating(KEYS, &files) }, |picking| shown(&picking.choose(&group_of(picking, "pass"), link_on(picking, 5, "pass"), false).unwrap()))
+        picking(Given { stated, ..stating(KEYS, &files) }, |picking| {
+            shown(&picking.choose(&group_of(picking, "pass"), link_on(picking, 5, "pass"), false).unwrap())
+        })
     };
     assert_eq!(asked(r#""bindingLabels":true"#), "22");
 }
