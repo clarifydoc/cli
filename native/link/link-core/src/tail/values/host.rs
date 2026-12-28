@@ -2,10 +2,16 @@
 
 use super::held_calls::HeldCalls;
 use super::requirements::Requirements;
+use crate::basics::packages::same_directory_package;
+use crate::classes::plain_symbol;
+use crate::flow::has_value_flow_facts;
 use crate::tail::fanouts::requirement::{may_be_default_of, Same};
-use crate::tail::{LinkId, LinkSet, Links, SolveOptions, Ties};
+use crate::tail::{pick_overloads, LinkId, LinkSet, Links, SolveOptions, Ties};
+use crate::visible::packages::project_of;
 use crate::{Cx, Res, TypeRef};
-use link_api::Text;
+use js_regex::js_regex;
+use link_api::{NumberSet, NumberTable, Text};
+use link_shared::dir_of;
 use model::{ClassInfo, FileId, FunctionInfo, Id};
 use std::rc::Rc;
 
@@ -51,6 +57,13 @@ pub(in crate::tail) struct HeldTarget {
     pub(in crate::tail) tied: bool,
 }
 
+impl HeldTarget {
+    /// The function of which nothing is said of overloads.
+    pub(in crate::tail) fn at(file: FileId, symbol: Text, line: u32, column: Option<u32>) -> Self {
+        HeldTarget { file, symbol, line, column, overload: false, chosen: false, tied: false }
+    }
+}
+
 /// Where a name that the file imports leads to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tail) struct ImportedBinding {
@@ -65,8 +78,34 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
     /// Makes the copies that the solver reads, has their overloads chosen with [`pick_overloads`](crate::tail::pick_overloads) on
     /// a list of its own, and puts the list of the run back as it was. `fanouts` are the links from the requirements to what
     /// answers them: [`Tail::fanout`](crate::tail::Tail::fanout) and [`Tail::overrides`](crate::tail::Tail::overrides).
+    ///
+    /// A copy knows no call of its own: the solver's arguments are stated for a line and a name, so the calls of one name on a
+    /// line bind together. Only the links into a name that the file declares more than once are copied.
+    // port: src/core/symbol-linker.ts#valueFlowLinks@8a66d7c6f644
     pub fn new(cx: Cx<'r, 'm>, links: &'h mut Links, fanouts: [&[LinkId]; 2], options: SolveOptions) -> Res<Self> {
-        unwritten!("valueFlowLinks", 11604; cx, links, fanouts, options)
+        let requirements = Requirements::of(links, fanouts);
+        let overloaded_targets = overloaded_targets(cx);
+        let held_calls = HeldCalls::of(cx, links);
+        let mut read = links.order().to_vec();
+        let (mut kept, mut overloaded, mut ties) = (LinkSet::default(), LinkSet::default(), Ties::default());
+        if !overloaded_targets.is_empty() || !held_calls.copies.is_empty() {
+            let mut copies = Vec::new();
+            for link in &mut read {
+                let of = *links.get(*link);
+                if overloaded_targets.contains((of.target_file, of.target_symbol)) {
+                    *link = links.keep(of, None);
+                    copies.push(*link);
+                }
+            }
+            copies.extend(&held_calls.copies);
+            let all = links.replace(copies);
+            let chosen = pick_overloads(cx, links, Some(&mut ties));
+            let copies = links.replace(all);
+            overloaded = chosen?;
+            overloaded.iter().for_each(|link| links.change(link).mark_overload());
+            copies.into_iter().for_each(|link| kept.insert(link));
+        }
+        Ok(FlowHost { cx, options, links, read, held_calls, kept, overloaded, ties, requirements })
     }
 
     /// All links by their numbers.
@@ -118,20 +157,82 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
 
     /// The class of the project that a declared type names, as the file sees it. One answer for each file and type.
     pub(in crate::tail) fn class_of_type(&self, file: FileId, written: Text) -> Res<Option<TypeRef>> {
-        unwritten!("valueFlowLinks.classOfType", 11702; self, file, written)
+        let cx = self.cx;
+        cx.caches.tail.values.classes_of_types.get_or_try((file, written), || {
+            let located = self.located_type(file, written)?;
+            let twin = located.and_then(|class| cx.arity_twin(file, None, Some(cx.run.texts.get(written)), class.file, class.name));
+            Ok(twin.or(located))
+        })
+    }
+
+    fn located_type(&self, file: FileId, written: Text) -> Res<Option<TypeRef>> {
+        let (cx, run) = (self.cx, self.cx.run);
+        // An elaborated type (`const struct club_ops *`) names its class once the keywords are off.
+        let bare = js_regex!(r"\b(?:struct|union|enum|class|const|volatile)\s+", "g").replace(run.texts.get(written), "");
+        let Some(name) = cx.receiver_type_name(Some(&bare), run.language_of(file), false) else { return Ok(None) };
+        let project = project_of(run, file);
+        let located = cx.locate_class(name, file, project)?.map(|file| TypeRef { name, file });
+        if located.is_some() {
+            return Ok(located);
+        }
+        // A typedef of a struct (`typedef struct club_ops club_ops_t`) names the class it stands for.
+        let whole = cx.dealias(name, file, None)?;
+        if whole == name {
+            return Ok(None);
+        }
+        Ok(cx.locate_class(whole, file, project)?.map(|file| TypeRef { name: whole, file }))
     }
 
     /// The class that a class of the file extends.
     pub(in crate::tail) fn parent_of(&self, file: FileId, name: Text) -> Res<Option<TypeRef>> {
-        unwritten!("valueFlowLinks.parentOf", 11714; self, file, name)
+        let (cx, texts) = (self.cx, &self.cx.run.texts);
+        let Some(parent) = cx.parent_class_of(TypeRef { name, file })? else { return Ok(None) };
+        let written = texts.get(parent.name);
+        let twin = cx.class_of(parent).filter(|_| written.contains("@L"));
+        let name = twin.map_or_else(|| texts.keep(&plain_symbol(written)), |class| cx.count_name_of(parent.file, class));
+        Ok(Some(TypeRef { name, ..parent }))
     }
 
+    /// Where a name leads to that the file imports from one file of the project. An include binds no name: it never hides a
+    /// class that the header declares under the name of the header.
     pub(in crate::tail) fn imported_binding(&self, file: FileId, name: Text) -> Res<Option<ImportedBinding>> {
-        unwritten!("valueFlowLinks.importedBinding", 11722; self, file, name)
+        let (cx, model) = (self.cx, self.cx.run.model());
+        let Some(import) = cx.import_binding(file, name, |import| !import.is_type && import.executes(model).is_none()) else { return Ok(None) };
+        let [from] = cx.files_of(import, file)?[..] else { return Ok(None) };
+        let name = cx.own_value(import.aliases(model), name).unwrap_or(name);
+        Ok(Some(ImportedBinding { file: from, name, namespace: import.is_namespace }))
     }
 
     /// The other files whose names the file sees as its own (a package of Go: the files of its directory).
     pub(in crate::tail) fn shared_module_files(&self, file: FileId) -> Res<Rc<[FileId]>> {
-        unwritten!("valueFlowLinks.sharedModuleFiles", 11731; self, file)
+        let (cx, run) = (self.cx, self.cx.run);
+        if !run.states(run.language_of(file), |facts| facts.directory_names_shared) {
+            return Ok(Rc::new([]));
+        }
+        let mut files = cx.package_files_of(run.texts.keep(dir_of(run.path(file))), file);
+        files.retain(|other| same_directory_package(run, file, *other));
+        Ok(files.into())
     }
+}
+
+/// The symbols that a file declares more than once. None where no file states how values flow.
+fn overloaded_targets(cx: Cx) -> NumberTable<(FileId, Text), ()> {
+    let (run, model) = (cx.run, cx.run.model());
+    let mut twice = NumberTable::default();
+    if !has_value_flow_facts(run) {
+        return twice;
+    }
+    for file in run.files() {
+        let mut seen = NumberSet::default();
+        let mut note = |symbol: Text| {
+            if !seen.insert(symbol) {
+                twice.set((file.file_path, symbol), ());
+            }
+        };
+        file.functions.of(model).iter().for_each(|function| note(function.name.into()));
+        for class in file.classes.of(model) {
+            class.methods.of(model).iter().for_each(|method| note(run.texts.member(run.class_name(class), method.name)));
+        }
+    }
+    twice
 }
