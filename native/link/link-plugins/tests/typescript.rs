@@ -4,8 +4,8 @@
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
 use link_api::{
-    Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NamesInSight, NotAnswered, Run, RunFacts, Site, TupleElements, TypePlace, ValueForm,
-    ValueHop,
+    AliasHolds, Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NamesInSight, NotAnswered, Run, RunFacts, Site, TupleElements, TypePlace,
+    ValueForm, ValueHop,
 };
 use link_javascript::{components, prop_values};
 use link_plugins::{PLUGINS, RESOLVERS};
@@ -38,6 +38,10 @@ fn calls_of<'r>(run: &'r Run, language: &Value) -> Asked<'r, CallHooks> {
 
 fn texts(value: &Value) -> Vec<String> {
     list(value).iter().map(|item| text(item).to_string()).collect()
+}
+
+fn is_listed(names: &Value, name: &str) -> bool {
+    list(names).iter().any(|listed| text(listed) == name)
 }
 
 /// The language or the package registry of an id, and back.
@@ -189,6 +193,45 @@ impl Asking<'_, '_> {
             })),
             ("refusesArgument", [language, kind, written]) => {
                 json!(calls_of(run, language).refuses_argument()?.unwrap()(text(kind), text(written), &NamesInSight::NONE))
+            }
+            ("refusesArgumentKnowing", [language, kind, written, open, declared]) => {
+                let names = NamesInSight { open: &|name| is_listed(open, name), declared: &|name| is_listed(declared, name) };
+                json!(calls_of(run, language).refuses_argument()?.unwrap()(text(kind), text(written), &names))
+            }
+            ("handedArguments", [language, written]) => json!(calls_of(run, language).handed_arguments()?.unwrap()(text(written))),
+            ("emptyClosurePicks", [language, own, open]) => {
+                let [own, open] = [own, open].map(|types| list(types).iter().map(text).collect::<Vec<_>>());
+                json!(calls_of(run, language).empty_closure_picks()?.unwrap()(&own, &open))
+            }
+            ("resultTypeHint", [language, kind]) => json!(calls_of(run, language).result_type_hint()?.unwrap()(text(kind))),
+            ("libraryMemberResult", [language, written, member, handed]) => {
+                json!(calls_of(run, language).library_member_result()?.unwrap()(text(written), text(member), handed.as_str()))
+            }
+            ("libraryStaticResult", [language, owner, member]) => {
+                json!(calls_of(run, language).library_static_result()?.unwrap()(text(owner), text(member)))
+            }
+            ("neverApplied", [language, written, own]) => {
+                json!(calls_of(run, language).result_application().unwrap().never()?.unwrap()(text(written), &|name| is_listed(own, name)))
+            }
+            ("resultTakes", [language, written]) => json!(calls_of(run, language).result_application().unwrap().takes()?.unwrap()(text(written))),
+            ("bracedListType", [language, written]) => json!(calls_of(run, language).braced_list_type()?.unwrap()(text(written))),
+            ("forwardedParameter", [language, written]) => json!(calls_of(run, language).forwarded_parameter()?.unwrap()(text(written))),
+            ("parameterBinding", [language, written]) => {
+                let bound = calls_of(run, language).parameter_binding()?.unwrap()(text(written));
+                bound.map_or(Value::Null, |bound| json!([id(bound.binding), bound.referent]))
+            }
+            ("pointeeConst", [language, written]) => json!(calls_of(run, language).pointee_const()?.unwrap()(text(written))),
+            ("templateArgumentKind", [language, written]) => {
+                json!(calls_of(run, language).template_argument_kind()?.unwrap()(text(written)).map(id))
+            }
+            ("aliasedValue", [language, written]) => {
+                let held = |held| match held {
+                    AliasHolds::Value => "value",
+                    AliasHolds::Reference => "reference",
+                    AliasHolds::Pointer => "pointer",
+                };
+                let value = calls_of(run, language).aliased_value()?.unwrap()(text(written));
+                value.map_or(Value::Null, |value| json!([held(value.held), value.readonly]))
             }
             ("valueSupertypes", [language, key]) => json!(calls_of(run, language).value_supertypes()?.unwrap()(text(key))),
             ("libraryAncestors", [language, name]) => json!(calls_of(run, language).library_ancestors()?.unwrap()(text(name))),

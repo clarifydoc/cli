@@ -137,7 +137,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the one value that the call passes may be of the class that it builds: its text does not tell the type.
     // port: src/core/symbol-linker.ts#mayPassOwnClass@361837f60a96
-    fn may_pass_own_class(self, call: &CallInfo) -> bool {
+    pub(crate) fn may_pass_own_class(self, call: &CallInfo) -> bool {
         let model = self.run.model();
         let first = || call.arg_kinds(model).and_then(|kinds| kinds.of(model).first());
         call.arg_count_approximate.is_some() && call.arg_count.map(Num::get) == Some(1) && first().is_some_and(|kind| self.run.text(*kind) == "?")

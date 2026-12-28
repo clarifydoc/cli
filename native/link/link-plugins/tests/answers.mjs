@@ -161,6 +161,26 @@ function asked(ts, { analyses, subProjects, ask }) {
     overloadTypeKey: (language, type) => registry.pluginFor(language).calls.overloadTypeKey(type),
     valueForm: (language, type) => registry.pluginFor(language).calls.valueForm(type) ?? null,
     refusesArgument: (language, kind, type) => registry.pluginFor(language).calls.refusesArgument(kind, type) ?? null,
+    refusesArgumentKnowing: (language, kind, type, open, declared) => registry.pluginFor(language).calls.refusesArgument(kind, type, new Set(open), (name) => declared.includes(name)) ?? null,
+    handedArguments: (language, type) => registry.pluginFor(language).calls.handedArguments(type),
+    emptyClosurePicks: (language, own, open) => registry.pluginFor(language).calls.emptyClosurePicks(own, open),
+    resultTypeHint: (language, kind) => registry.pluginFor(language).calls.resultTypeHint(kind),
+    libraryMemberResult: (language, type, member, handed) => registry.pluginFor(language).calls.libraryMemberResult(type, member, handed ?? undefined),
+    libraryStaticResult: (language, owner, member) => registry.pluginFor(language).calls.libraryStaticResult(owner, member),
+    neverApplied: (language, type, own) => registry.pluginFor(language).calls.resultApplication.never(type, (name) => own.includes(name)),
+    resultTakes: (language, type) => registry.pluginFor(language).calls.resultApplication.takes?.(type) ?? null,
+    bracedListType: (language, type) => registry.pluginFor(language).calls.bracedListType(type),
+    forwardedParameter: (language, type) => registry.pluginFor(language).calls.forwardedParameter(type),
+    parameterBinding: (language, type) => {
+      const bound = registry.pluginFor(language).calls.parameterBinding(type);
+      return bound && [bound.binding, bound.referent];
+    },
+    pointeeConst: (language, type) => registry.pluginFor(language).calls.pointeeConst(type),
+    templateArgumentKind: (language, written) => registry.pluginFor(language).calls.templateArgumentKind(written),
+    aliasedValue: (language, type) => {
+      const value = registry.pluginFor(language).calls.aliasedValue(type);
+      return value && [value.held, value.readonly];
+    },
     valueSupertypes: (language, key) => registry.pluginFor(language).calls.valueSupertypes(key) ?? null,
     libraryAncestors: (language, name) => registry.pluginFor(language).calls.libraryAncestors(name) ?? null,
     misfitCheckedParam: (language, type) => registry.pluginFor(language).calls.misfitCheckedParam(type),
@@ -261,7 +281,7 @@ function cut({ shared, manifests, loaded }, worlds) {
       externalModulePrefixes: shared.externalModulePrefixes.filter((prefix) => texts.some((text) => text.startsWith(prefix))),
     },
     manifests: Object.fromEntries(Object.entries(manifests).filter(([language]) => languages.has(language)).map(([language, facts]) => [language, read(facts)])),
-    loaded: Object.fromEntries(Object.entries(loaded).map(([language, { hasLoaded, calls }]) => [language, { hasLoaded, calls: calls && { has: calls.has } }])),
+    loaded: Object.fromEntries(Object.entries(loaded).map(([language, { hasLoaded, calls }]) => [language, { hasLoaded, calls: calls && { has: calls.has, ...(calls.resultApplication && { resultApplication: calls.resultApplication }) } }])),
   };
 }
 

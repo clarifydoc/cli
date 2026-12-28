@@ -26,7 +26,7 @@ pub(crate) const EXACT: Fitness = 12;
 pub(crate) const RANKED_EXACT: Fitness = 16;
 
 /// A list in braces: what it is says the parameter that it fills.
-const BRACED_LIST: &str = "{}";
+pub(crate) const BRACED_LIST: &str = "{}";
 /// A constant of a library (`#Kit`), whose type nobody states. It is no array, unless the project declares its owner.
 pub(crate) const CONSTANT: char = '#';
 /// A number whose width the expression does not say. It has at least that of an `int`.
@@ -37,9 +37,9 @@ pub(crate) const SPREAD: &str = "*";
 /// What stands between the type of a variable and the one that a test says it has (`Player as Keeper`).
 const CAST: &str = " as ";
 /// A parameter that no list in braces reaches, one that no closure fits, and one that a temporary value cannot reach.
-const NOT_FROM_BRACED_LIST: &str = "!{}";
-const NOT_A_LAMBDA_TARGET: &str = "!->";
-const NOT_FROM_TEMPORARY: &str = "!&&";
+pub(crate) const NOT_FROM_BRACED_LIST: &str = "!{}";
+pub(crate) const NOT_A_LAMBDA_TARGET: &str = "!->";
+pub(crate) const NOT_FROM_TEMPORARY: &str = "!&&";
 
 /// What each key of a number widens to.
 fn widens_to(key: &str) -> &'static [&'static str] {
@@ -102,7 +102,7 @@ impl<'m> Ranking<'m> {
     }
 
     /// The key with a sign that is ranked as this one without a sign is.
-    fn signed_twin(self, run: &Run<'m>, key: &str) -> Option<&'m str> {
+    pub(crate) fn signed_twin(self, run: &Run<'m>, key: &str) -> Option<&'m str> {
         let twins = self.stated?.signed_twin?;
         let twin = twins.rows(run.model()).iter().find(|row| run.text(row.key) == key).map(|row| run.text(row.value));
         twin.filter(|twin| !twin.is_empty())
@@ -392,7 +392,7 @@ fn lambda_fit(given: LambdaShape, taken: LambdaShape) -> Fitness {
 
 /// The declared type of a variable and the one that a test says it has.
 // port: src/core/overload-args.ts#declaredOfCast@1a2ff444e301
-fn declared_of_cast(kind: &str) -> Option<(&str, &str)> {
+pub(crate) fn declared_of_cast(kind: &str) -> Option<(&str, &str)> {
     kind.split_once(CAST).filter(|(declared, _)| !declared.is_empty())
 }
 

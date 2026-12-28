@@ -34,7 +34,7 @@ impl<'m> Cx<'_, 'm> {
     /// Whether the labels of the call name the parameters of a definition of the file. Where a language binds them in its own
     /// files alone, only a call of that language does it, whose arguments were read.
     // port: src/core/symbol-linker.ts#labelsBindOver@08ca5c4862d1
-    fn labels_bind_over(self, from: FileId, to: FileId, call: &CallInfo) -> bool {
+    pub(crate) fn labels_bind_over(self, from: FileId, to: FileId, call: &CallInfo) -> bool {
         let target = self.run.language_of(to);
         let in_own_files = matches!(self.binding_labels(target), Some(BindingLabels::Text(_)));
         !in_own_files || (call.arg_count.is_some() && self.run.language_of(from) == target)
