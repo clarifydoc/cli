@@ -20,13 +20,23 @@ pub(crate) struct VariableSite {
     pub inherited: bool,
 }
 
+/// What is read of a local that has the name of the variable.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NamedLocal<'m> {
+    /// Its declared type; empty where it states none.
+    pub written: &'m str,
+    /// Its initializer.
+    pub from: Option<&'m str>,
+    /// Whether it is declared as a pointer.
+    pub pointer: bool,
+}
+
 /// `auto club = Club(3);`: the class that the only initializer of a local builds, a call with nothing read off its result
 /// (`Club(3).coach()`).
 // port: src/core/symbol-linker.ts#constructedType@d02eb7223e9d
-fn constructed_type<'m>(cx: Cx<'_, 'm>, locals: &[&'m FunctionInfoLocalTypes], is_class: &dyn Fn(&str) -> bool) -> Option<&'m str> {
-    let [local] = locals else { return None };
-    let from = said(local.from).filter(|_| said(Some(local.r#type)).is_none())?;
-    let from = cx.run.text(from).trim_end_matches(is_space);
+fn constructed_type<'m>(locals: &[NamedLocal<'m>], is_class: &dyn Fn(&str) -> bool) -> Option<&'m str> {
+    let [NamedLocal { written: "", from: Some(from), .. }] = locals else { return None };
+    let from = from.trim_end_matches(is_space);
     let head = js_regex!(r"^([A-Za-z_]\w*)\s*[({]").exec(from, 0)?;
     let end = matching_bracket(from, head.end() - 1, "\"")?;
     let class = head.get(1)?;
@@ -39,15 +49,22 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// types it is that call or read, or nothing does.
     // port: src/core/symbol-linker.ts#declaredVariableType@dce27b18345e
     pub(crate) fn declared_variable_type(self, name: &str, site: VariableSite, is_class: &dyn Fn(&str) -> bool) -> Res<Option<&'m str>> {
+        self.declared_among(name, site, &self.locals_named(name, site), is_class)
+    }
+
+    /// The same for a reader that knows the locals of the name itself; the line of the site is not read then.
+    pub(crate) fn declared_among<'k>(self, name: &str, site: VariableSite, locals: &[NamedLocal<'k>], is_class: &dyn Fn(&str) -> bool) -> Res<Option<&'k str>>
+    where
+        'm: 'k,
+    {
         let run = self.run;
-        let is_written = |written: &&'m str| !written.is_empty();
-        let locals: Vec<&'m FunctionInfoLocalTypes> = self.locals_named(name, site).collect();
+        let is_written = |written: &&'k str| !written.is_empty();
         let local = self
             .param_named(name, site)
             .and_then(|param| param.r#type.map(|written| run.text(written)))
-            .or_else(|| locals.iter().map(|local| run.text(local.r#type)).find(is_written))
-            .or_else(|| constructed_type(self, &locals, is_class));
-        if local.is_some_and(|local| !local.is_empty()) || locals.iter().any(|local| said(local.from).is_some()) {
+            .or_else(|| locals.iter().map(|local| local.written).find(is_written))
+            .or_else(|| constructed_type(locals, is_class));
+        if local.is_some_and(|local| !local.is_empty()) || locals.iter().any(|local| local.from.is_some()) {
             return Ok(local.filter(is_written));
         }
         let Some((file, class)) = site.class else { return Ok(None) };
@@ -61,8 +78,15 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The locals of the name that the line of the variable sees.
-    fn locals_named<'a>(self, name: &'a str, site: VariableSite) -> impl Iterator<Item = &'m FunctionInfoLocalTypes> + use<'a, 'r, 'm> {
-        self.locals_visible_at(site.function, site.line).filter(move |local| self.run.text(local.name) == name)
+    fn locals_named(self, name: &str, site: VariableSite) -> Vec<NamedLocal<'m>> {
+        let (run, model) = (self.run, self.run.model());
+        let named = self.locals_visible_at(site.function, site.line).filter(|local| run.text(local.name) == name);
+        let seen = |local: &'m FunctionInfoLocalTypes| NamedLocal {
+            written: run.text(local.r#type),
+            from: said(local.from).map(|from| run.text(from)),
+            pointer: local.pointer(model).is_some(),
+        };
+        named.map(seen).collect()
     }
 
     /// The parameter of the name, which is no receiver.
@@ -96,13 +120,34 @@ impl<'r, 'm> Cx<'r, 'm> {
         is_class: &dyn Fn(&str) -> bool,
         pointers: bool,
     ) -> Res<Cow<'m, str>> {
+        let key_of = |spelled: Cow<'m, str>| match spelled {
+            Cow::Borrowed(spelled) => Ok(key_of(spelled)),
+            Cow::Owned(spelled) => Ok(Cow::Owned(key_of(&spelled).into_owned())),
+        };
+        let locals = self.locals_named(written.strip_prefix('*').unwrap_or(written), site);
+        self.variable_kind_among(written, site, &locals, &key_of, is_class, pointers)
+    }
+
+    /// The same for a reader that knows the locals of the name itself, which is `written` without its star.
+    pub(crate) fn variable_kind_among<'k>(
+        self,
+        written: &'k str,
+        site: VariableSite,
+        locals: &[NamedLocal<'k>],
+        key_of: &dyn Fn(Cow<'k, str>) -> Res<Cow<'k, str>>,
+        is_class: &dyn Fn(&str) -> bool,
+        pointers: bool,
+    ) -> Res<Cow<'k, str>>
+    where
+        'm: 'k,
+    {
         let (run, model) = (self.run, self.run.model());
         let unknown = Cow::Borrowed("?");
         // `*name`: what a pointer to a class points at. An iterator or a smart pointer states nothing that overloads compare.
         let dereferenced = written.strip_prefix('*');
         let name = dereferenced.unwrap_or(written);
-        let Some(declared) = self.declared_variable_type(name, site, is_class)? else { return Ok(unknown) };
-        let mut spelled = Cow::Borrowed(declared);
+        let Some(declared) = self.declared_among(name, site, locals, is_class)? else { return Ok(unknown) };
+        let mut spelled: Cow<'k, str> = Cow::Borrowed(declared);
         if pointers && dereferenced.is_none() {
             if let Some(param) = self.param_named(name, site) {
                 if let Some(whole) = param.type_as_written.map(|whole| run.text(whole)).filter(|whole| whole.contains('*')) {
@@ -110,21 +155,17 @@ impl<'r, 'm> Cx<'r, 'm> {
                 }
             } else {
                 let own = || site.class.and_then(|(_, class)| self.own_field(class, name));
-                let mut locals = self.locals_named(name, site).peekable();
-                let pointed = if locals.peek().is_some() {
-                    locals.any(|local| run.text(local.r#type) == declared && local.pointer(model).is_some())
-                } else {
+                let pointed = if locals.is_empty() {
                     own().is_some_and(|field| field.pointer(model).is_some())
+                } else {
+                    locals.iter().any(|local| local.written == declared && local.pointer)
                 };
                 if pointed {
                     spelled = Cow::Owned(format!("{declared}*"));
                 }
             }
         }
-        let key = match spelled {
-            Cow::Borrowed(spelled) => key_of(spelled),
-            Cow::Owned(spelled) => Cow::Owned(key_of(&spelled).into_owned()),
-        };
+        let key = key_of(spelled)?;
         // A type that the parameter of a template decides (`range_value_t<T>`) is unknown, unless its head is a class of the
         // project. Written as it is (`~`), it still meets a parameter that is written the same.
         let depends = site.function.of(model).dependent_typed(model).unwrap_or_default().of(model).iter().any(|own| run.text(*own) == name);

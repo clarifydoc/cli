@@ -6,7 +6,6 @@
 
 #[macro_use]
 mod context;
-#[cfg_attr(not(test), expect(dead_code, reason = "the rules that ask it are not ported"))]
 mod basics;
 mod body;
 #[cfg_attr(not(test), expect(dead_code, reason = "the rules that ask it are not ported"))]
