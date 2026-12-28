@@ -74,7 +74,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether the link names the function of one scope, and whether a function of one stands on its line. A link without a
     /// column onto a function that states one came by the name.
-    fn is_bound_to_scope(&self, link: LinkId, of: &Link) -> (bool, bool) {
+    pub(super) fn is_bound_to_scope(&self, link: LinkId, of: &Link) -> (bool, bool) {
         let is_plain = self.line_of(link).past == 0;
         let is = |bound: Bound| is_plain && self.groups.scope_bound.contains(&(of.target_file, of.target_symbol, of.target_line, bound));
         let is_exact = match of.target_column {
@@ -236,7 +236,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// a method is reached only from inside, and there the innermost comes first: `convert(kit)` in the `validate` of one
     /// anonymous instance is the `convert` of that instance, and never that of another one or of the class. Where none is in
     /// reach, the call is that of a supertype's method, else of no member. None where the link is done with.
-    fn in_reach_of_scope(&self, link: LinkId, scoped: bool, list: &Group) -> Res<Option<Group>> {
+    pub(super) fn in_reach_of_scope(&self, link: LinkId, scoped: bool, list: &Group) -> Res<Option<Group>> {
         let of = self.link(link);
         let mut reach: Vec<OverloadId> = Vec::new();
         for overload in list.iter() {

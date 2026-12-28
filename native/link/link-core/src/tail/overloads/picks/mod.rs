@@ -8,6 +8,8 @@ mod parts;
 mod place;
 mod scopes;
 mod sight;
+#[cfg(test)]
+mod tests;
 mod visit;
 
 use super::{Group, Line, LinkId, LinkSet, OverloadId, Picking};

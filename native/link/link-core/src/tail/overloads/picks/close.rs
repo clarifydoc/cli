@@ -31,7 +31,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let is_left_past = |link: &LinkId| self.line_of(*link).past > 0 && !self.picks.unfit.borrow().contains(*link);
         never!(self.links.borrow().order().iter().any(is_left_past), 5107);
         if let Some(ties) = ties {
-            for (link, tied) in self.picks.tied_on.borrow().rows() {
+            for (link, tied) in self.picks.tied_on.take().rows() {
                 let of = self.link(*link);
                 if of.overloads_fit.is_none() {
                     continue;
@@ -144,7 +144,8 @@ impl<'m> Picking<'_, '_, 'm> {
     /// rests on, where one of the tied has the same parameters. That link is the one other link of the call to a method of the
     /// name.
     fn rest_redirects_with_their_call(&self) -> Res<()> {
-        if self.picks.tied_redirects.borrow().is_empty() {
+        let tied = self.picks.tied_redirects.take();
+        if tied.is_empty() {
             return Ok(());
         }
         let is_unfit = |link: LinkId| self.picks.unfit.borrow().contains(link);
@@ -156,7 +157,7 @@ impl<'m> Picking<'_, '_, 'm> {
             }
         }
         let texts = &self.cx.run.texts;
-        for (redirect, lines) in self.picks.tied_redirects.borrow().rows() {
+        for (redirect, lines) in tied.rows() {
             if is_unfit(*redirect) {
                 continue;
             }

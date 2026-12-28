@@ -214,7 +214,9 @@ impl<'m> Picking<'_, '_, 'm> {
         let types = cx.type_hierarchy()?;
         let Some(above) = types.ancestors(run, run.texts.get(owner)) else { return Ok(None) };
         let Some(counts) = self.exact_counts(&self.sites_of_link(link)?).filter(|counts| !counts.is_empty()) else { return Ok(None) };
-        let foreign: Box<[Text]> = above.names.iter().copied().filter(|name| types.is_of_library(*name)).collect();
+        let mut foreign: Vec<Text> = above.names.iter().copied().filter(|name| types.is_of_library(*name)).collect();
+        foreign.sort_by(|a, b| model::compare(run.texts.get(*a), run.texts.get(*b)));
+        let foreign: Box<[Text]> = foreign.into();
         let mut keys: Vec<LibraryKey> = Vec::new();
         for count in counts {
             if keys.iter().all(|key| key.count != count) {
@@ -231,7 +233,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether no two groups have a method of the name.
-    fn is_only_group(&self, method: Text) -> bool {
+    pub(super) fn is_only_group(&self, method: Text) -> bool {
         let named = self.picks.groups_named.get_or_init(|| {
             let mut named: NumberMap<Text, u32> = NumberMap::default();
             let texts = &self.cx.run.texts;
@@ -246,7 +248,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether a supertype declares an overload of the name with other parameters than all of those of the class. It is kept by
     /// the group, whichever overloads of it the first link was left with.
-    fn inherits_overload(&self, link: LinkId, own: &[OverloadId]) -> Res<bool> {
+    pub(super) fn inherits_overload(&self, link: LinkId, own: &[OverloadId]) -> Res<bool> {
         let of = self.link(link);
         let key = (of.target_file, of.target_symbol);
         self.picks.inherits.get_or_try(key, || {

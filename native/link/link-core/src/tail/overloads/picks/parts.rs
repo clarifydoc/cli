@@ -34,7 +34,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The other files of the sub-project that give the member of the link overloads, where one of the two extends the type.
-    fn part_files_of(&self, link: LinkId) -> Vec<FileId> {
+    pub(super) fn part_files_of(&self, link: LinkId) -> Vec<FileId> {
         let (cx, run) = (self.cx, self.cx.run);
         let of = self.link(link);
         let Some((owner, _)) = cx.cut_at_last_dot(of.target_symbol) else { return Vec::new() };
