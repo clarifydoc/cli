@@ -38,7 +38,7 @@ pub(crate) const SPREAD: &str = "*";
 const CAST: &str = " as ";
 /// A parameter that no list in braces reaches, one that no closure fits, and one that a temporary value cannot reach.
 const NOT_FROM_BRACED_LIST: &str = "!{}";
-const NOT_A_LAMBDA_TARGET: &str = "!->";
+pub(crate) const NOT_A_LAMBDA_TARGET: &str = "!->";
 const NOT_FROM_TEMPORARY: &str = "!&&";
 
 /// What each key of a number widens to.

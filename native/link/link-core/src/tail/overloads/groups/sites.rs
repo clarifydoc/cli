@@ -2,6 +2,8 @@
 
 use super::super::site::SeenLocal;
 use super::super::{CallSite, Choice, LinkId, OverloadId, Picking, Sites};
+use crate::groups::add_once;
+use crate::name_set::NameSet;
 use crate::scopes::block_locals::{states_blocks, visible_locals};
 use crate::Res;
 use link_api::{NumberMap, NumberSet, NumberTable, Run, Text};
@@ -29,6 +31,9 @@ pub(super) struct FileCalls<'m> {
     /// A call for the scope that all of the name write there. None where they write different ones (`writtenScopesOf`).
     scopes: NumberMap<(u32, Text), Option<Id<CallInfo>>>,
 }
+
+/// The columns of the calls of a file by line and name.
+pub(super) type Columns = NumberTable<(u32, Text), Vec<u32>>;
 
 /// The locals of a caller, all of them as an overload is chosen by them.
 struct Caller<'m> {
@@ -294,7 +299,19 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Where the calls of the name start on the line, each column once.
     pub(in crate::tail::overloads) fn columns_at(&self, file: FileId, line: u32, name: Text) -> Res<Rc<[u32]>> {
-        unwritten!("columnsAt", 2870; file, line, name)
+        let model = self.cx.run.model();
+        let known = self.groups.columns.get_or(file, || {
+            let analysis = self.cx.run.analysis(file);
+            let methods = analysis.classes.of(model).iter().flat_map(|class| class.methods.of(model));
+            let mut columns = Columns::default();
+            for call in analysis.functions.of(model).iter().chain(methods).flat_map(|function| function.calls.of(model)) {
+                if let Some(column) = call.column {
+                    add_once(columns.get_or_set((call.line, call.name.into()), Vec::new), column.get());
+                }
+            }
+            Rc::new(columns)
+        });
+        Ok(known.get((line, name)).map_or_else(|| [].into(), |columns| columns.as_slice().into()))
     }
 
     /// The references of the link to a function that is handed on, where it is known what runs it (`CallInfo.handed`).
@@ -311,19 +328,67 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The call whose written scope is that of the link: its own, else one that stands for all of its name on its line. None
     /// too where these write different scopes (`rank(x) + ::rank(x)`).
-    // The three lines that `throughWrittenNamespace` and `nearestNamespace` share (`writtenScopesOf`).
+    // The three lines that `throughWrittenNamespace` and `nearestNamespace` share (`writtenScopesOf`, symbol-linker.ts:4578).
     pub(in crate::tail::overloads) fn call_with_scope(&self, link: LinkId) -> Res<Option<Id<CallInfo>>> {
-        unwritten!("writtenScopesOf", 4578; link)
+        let of = self.link(link);
+        // The rows of the file are read before one of them is looked for.
+        let read = self.calls_of(of.source_file)?;
+        let own = self.own_call(link).filter(|own| !self.is_second_reading(link, *own));
+        Ok(own.or_else(|| read.scopes.get(&(of.source_line, of.call_name)).copied().flatten()))
     }
 
-    /// The tie of the whole list, for a call whose arguments could not be counted, where the language says that it may then mean
-    /// any of them.
+    /// The tie of the whole list, for a call whose arguments could not be counted and that no counted call of the name shares,
+    /// where the language says that it may then mean any of them (`uncountedTie`, symbol-linker.ts:2907). So too for one whose
+    /// count was only read off its text and that no overload takes: the count is wrong, or the overload is not in the list.
     pub(in crate::tail::overloads) fn uncounted_tie(&self, list: &[OverloadId], link: LinkId) -> Res<Option<Choice>> {
-        unwritten!("uncountedTie", 2907; list, link)
+        let (of, model) = (self.link(link), self.cx.run.model());
+        if !self.uncounted_calls_tie(of.source_file) {
+            return Ok(None);
+        }
+        let sites = self.sites_of_link(link)?;
+        let takes = |count: u32| list.iter().map(|overload| self.overload(*overload)).any(|overload| overload.min <= count && count <= overload.max);
+        let is_counted = |site: &Rc<CallSite<'m>>| site.call.of(model).arg_count_approximate.is_none() || site.arg_count(model).is_some_and(takes);
+        let is_open =
+            if sites.is_empty() { self.calls_of(of.source_file)?.uncounted.contains(&(of.source_line, of.call_name)) } else { !sites.iter().any(is_counted) };
+        if !is_open {
+            return Ok(None);
+        }
+        let mut lines = Vec::new();
+        for overload in list.iter().map(|overload| self.overload(*overload)).filter(|overload| !overload.bodyless) {
+            add_once(&mut lines, overload.line);
+        }
+        Ok((lines.len() > 1).then_some(Choice::Tie { lines, unconfirmed: false, closest: None }))
     }
 
-    /// The site as a route's body types it: a changed copy with a number and a reading of its own, else the site as it is.
+    /// The site as a route's body types it: a changed copy with a number and a reading of its own, else the site as it is
+    /// (`routeSite`, symbol-linker.ts:2921). A call of a route is one that the function around it lists too. Its variables are
+    /// typed in that function, with the names first that the route itself binds: the list of the function is flat, so a name
+    /// that each case of a handler binds would have the type of the first case in all of them.
     pub(in crate::tail::overloads) fn route_site(&self, site: &Rc<CallSite<'m>>, link: LinkId) -> Res<Rc<CallSite<'m>>> {
-        unwritten!("routeSite", 2921; site, link)
+        let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
+        let of = self.link(link);
+        if !run.texts.get(of.source_symbol).starts_with("route:") {
+            return Ok(site.clone());
+        }
+        let routes = run.analysis(of.source_file).routes.of(model).iter();
+        let before = routes.filter(|route| route.line <= of.source_line && cx.route_symbol_name(route) == of.source_symbol);
+        // The one that starts last, and the last of those that start on one line.
+        let Some(route) = before.max_by_key(|route| route.line) else { return Ok(site.clone()) };
+        let Some(typing) = cx.callable_at_line(of.source_file, route.line) else { return Ok(site.clone()) };
+        let own = route.local_types(model).unwrap_or_default().of(model);
+        let names: NameSet = own.iter().map(|local| Text::from(local.name)).collect();
+        let bound = |locals: &[SeenLocal<'m>]| -> Rc<[SeenLocal<'m>]> {
+            let own = own.iter().map(|local| SeenLocal { local, called: None });
+            own.chain(locals.iter().filter(|seen| !names.contains(seen.local.name.into())).copied()).collect()
+        };
+        Ok(Rc::new(CallSite {
+            number: self.new_number(),
+            reading: self.new_number(),
+            locals: bound(&site.locals),
+            whole: site.whole.as_deref().map(bound),
+            typing: Some(typing),
+            route_names: Some(Rc::new(names)),
+            ..CallSite::clone(site)
+        }))
     }
 }
