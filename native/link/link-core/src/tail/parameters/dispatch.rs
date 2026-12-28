@@ -230,3 +230,118 @@ impl Found<'_, '_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{after, from_to};
+    use super::*;
+    use crate::tests::{call, class, classes, fields, function, functions, list, locals, params, stop, typed, with_run, Given};
+
+    #[test]
+    fn the_last_name_of_a_type_stands_without_its_marks() {
+        let read = ["*league.Match", "&Match[]", " * &Match", "Match<Club, Player>", "league::Match", r"League\Match", "[]*Match", "Match ", ""];
+        assert_eq!(read.map(bare), ["Match", "Match", "Match", "Match", "Match", "Match", "*Match", "Match", ""]);
+        assert_eq!(bare("Match<\nClub>"), "Match");
+    }
+
+    #[test]
+    fn a_text_names_a_class_where_no_letter_stands_beside_it() {
+        let named = |text: &str, class: &str| names_class(text, class).unwrap();
+        assert_eq!(["Cup", "league.Cup[]", "*Cup Club", "WorldCup Cup"].map(|text| named(text, "Cup")), [true; 4]);
+        assert_eq!(["WorldCup", "Cups", "Cup_", "cup", ""].map(|text| named(text, "Cup")), [false; 5]);
+        assert!(named("ÖCup", "Cup"), "a letter beyond ASCII is none here");
+        // The name is read as a pattern.
+        assert!(named("League-Cup", "League.Cup") && !named("Cup$", "Cup$") && named("Cup", "Cup$"));
+        assert_eq!(names_class("Cup", "Cup("), stop(1300));
+    }
+
+    /// `IMatch` with two implementations in `cup.ts`, `create` and `store` that take one in `store.ts`, and a caller in `club.ts`.
+    fn of_matches<T>(club: &str, store: &str, ask: impl FnOnce(Cx) -> T) -> T {
+        let saves = |line| [function("save", [line, line + 1], ""), function("load", [line + 2, line + 3], "")];
+        let is_match = r#""implements":["IMatch"]"#;
+        let cup = classes(&[
+            class("IMatch", [1, 5], &saves(2), r#""kind":"interface""#),
+            class("Cup", [11, 19], &saves(12), is_match),
+            class("Friendly", [21, 29], &saves(22), is_match),
+        ]);
+        with_run(Given { language: "typescript", files: &[("club.ts", club), ("store.ts", store), ("cup.ts", &cup)], ..Given::default() }, ask)
+    }
+
+    fn handler(name: &str, line: u32, called: &[&str]) -> String {
+        let calls = list("calls", &called.iter().map(|called| call(called, line + 1, "")).collect::<Vec<_>>());
+        function(name, [line, line + 8], &fields(&[&params(&[typed("size", "number"), typed("match", "*league.IMatch")]), &calls]))
+    }
+
+    #[test]
+    fn a_caller_that_speaks_of_one_implementation_hands_it_over() {
+        let store = fields(&[
+            &functions(&[handler("create", 1, &["match.save", "match.club.load", "matches.load", "match.none", "match.save"])]),
+            &classes(&[class("Store", [31, 49], &[handler("add", 32, &["match.load"])], "")]),
+        ]);
+        let args = |second: &str| format!(r#""args":["1","{second}"]"#);
+        let of = |name: &str, line: u32, own: &str, made: &[String]| function(name, [line, line + 8], &fields(&[own, &list("calls", made)]));
+        let club = functions(&[
+            of("play", 1, &params(&[typed("cup", "Cup")]), &[call("create", 2, "")]),
+            of("rest", 11, &locals(&[typed("one", "Friendly[]")]), &[call("store.add", 12, "")]),
+            of("both", 21, &fields(&[&params(&[typed("cup", "Cup")]), &locals(&[typed("one", "Friendly")])]), &[call("create", 22, "")]),
+            of("none", 31, "", &[call("create", 32, "")]),
+            of("literal", 41, &params(&[typed("cup", "Cup")]), &[call("create", 42, ""), call("create", 42, &args("&league.Friendly{}"))]),
+            of("other", 51, &params(&[typed("cup", "Cup")]), &[call("create", 52, &args("cup{"))]),
+        ]);
+        of_matches(&club, &store, |cx| {
+            let to = |name: &str, line, called: &str, target: &str| from_to(cx, ("club.ts", name, line, called), ("store.ts", target));
+            let added = |links: &[Link]| after(cx, links, parameter_dispatch_links).split_off(links.len());
+            // `match.save` is called twice, `match.club.load` is on another value and nobody declares `none`.
+            assert_eq!(added(&[to("play", 2, "create", "create")]), ["club.ts play:2 match.save > cup.ts Cup.save:12"]);
+            assert_eq!(added(&[to("rest", 12, "store.add", "Store.add")]), ["club.ts rest:12 match.load > cup.ts Friendly.load:24"]);
+            assert_eq!(added(&[to("both", 22, "create", "create"), to("none", 32, "create", "create")]), [""; 0]);
+            assert_eq!(added(&[to("literal", 42, "create", "create")]), ["club.ts literal:42 match.save > cup.ts Friendly.save:22"]);
+            // A literal of no implementation says that it is none of them.
+            assert_eq!(added(&[to("other", 52, "create", "create")]), [""; 0]);
+            // Each caller to each method once, by the first line. A caller that is no function hands nothing.
+            assert_eq!(added(&[to("play", 2, "create", "create"), to("play", 7, "create", "create"), to("<setup>", 2, "create", "create")]).len(), 1);
+            let mut tail = Tail::new(cx, crate::tail::Links::default());
+            tail.links.add(to("play", 2, "create", "create"));
+            parameter_dispatch_links(&mut tail).unwrap();
+            let link = tail.links.iter().last().unwrap().1;
+            assert_eq!((link.confidence, link.strategy), (Some(Confidence::Inferred), SymbolLinkStrategy::InterfaceRedirect));
+        });
+    }
+
+    #[test]
+    fn a_route_built_for_one_type_says_it_three_calls_deep() {
+        let route = |path: &str, line: u32, types: &str| {
+            format!(r#"{{"path":"{path}","httpMethod":"GET","middleware":[],"calls":[],"kind":"api","line":{line},"handler":null,"handlerTypes":[{types}]}}"#)
+        };
+        let club = list("routes", &[route("/cups", 3, r#""league.Cup""#), route("/all", 4, r#""Cup","Friendly""#), route("/none", 5, "")]);
+        let store = functions(&[handler("create", 1, &["match.save"]), handler("deep", 11, &["match.load"])]);
+        of_matches(&club, &store, |cx| {
+            let step = |from: &str, to: &str| from_to(cx, ("store.ts", from, 1, to), ("store.ts", to));
+            let by = |path: &str| from_to(cx, ("club.ts", &format!("route:GET {path}"), 1, "first"), ("store.ts", "first"));
+            let added = |links: &[Link]| after(cx, links, parameter_dispatch_links).split_off(links.len());
+            let chain = [step("first", "second"), step("second", "create"), step("second", "third"), step("third", "deep")];
+            let wanted = ["club.ts route:GET /cups:3 match.save > cup.ts Cup.save:12"];
+            assert_eq!(added(&[&[by("/cups"), by("/all"), by("/none")][..], &chain].concat()), wanted, "`deep` is a fourth call");
+            // What hands the value on to a handler with calls of its own on it is not followed behind that one.
+            assert_eq!(added(&[by("/cups"), step("first", "create"), step("create", "deep"), step("first", "first")]), wanted);
+            let leads = Link { navigational: true, ..by("/cups") };
+            assert_eq!(added(&[&[leads][..], &chain].concat()), [""; 0]);
+        });
+    }
+
+    #[test]
+    fn an_interface_whose_name_two_files_have_is_none_of_them() {
+        let is_match = |line| class("Cup", [line, line + 5], &[function("save", [line + 1, line + 2], "")], r#""implements":["IMatch"]"#);
+        let own = classes(&[class("IMatch", [1, 5], &[function("save", [2, 3], "")], r#""kind":"interface""#), is_match(11)]);
+        let store = functions(&[handler("create", 1, &["match.save"])]);
+        let club = functions(&[function("play", [1, 9], &params(&[typed("cup", "Cup")]))]);
+        let added = |files: &[(&str, &str)]| {
+            with_run(Given { language: "typescript", files, ..Given::default() }, |cx| {
+                after(cx, &[from_to(cx, ("club.ts", "play", 2, "create"), ("store.ts", "create"))], parameter_dispatch_links).len()
+            })
+        };
+        assert_eq!(added(&[("club.ts", &club), ("store.ts", &store), ("a.ts", &own)]), 2);
+        assert_eq!(added(&[("club.ts", &club), ("store.ts", &store), ("a.ts", &own), ("b.ts", &own)]), 1);
+        assert_eq!(added(&[("club.ts", &club), ("store.ts", &store)]), 1);
+    }
+}

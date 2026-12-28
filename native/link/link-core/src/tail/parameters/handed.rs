@@ -406,3 +406,288 @@ fn options_member<'t>(text: &'t str, key: &str) -> Option<&'t str> {
     let value = parts.filter(|(name, _)| !name.is_empty()).find(|(name, _)| *name == key);
     value.map(|(_, value)| value).filter(|value| !value.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{after, from_to};
+    use super::*;
+    use crate::tests::{
+        borrowed, call, fields, function, functions, import, imports, link_shown, list, locals, named_functions, param, params, typed, with_run, Given,
+        BY_PATH, PATH_HOOKS,
+    };
+
+    #[test]
+    fn a_member_of_an_object_is_the_text_behind_its_key() {
+        let of = |text: &'static str, key| options_member(text, key);
+        assert_eq!(of("{onSave:=>save,onClose:close}", "onSave"), Some("=>save"));
+        assert_eq!(of("{onSave:=>save,onClose:close}", "onClose"), Some("close"));
+        assert_eq!(of("{a:b:c}", "a"), Some("b:c"));
+        assert_eq!([of("{a:,a:b}", "a"), of("{:b}", ""), of("{save}", "save"), of("{}", "a"), of("{", "a")], [None; 5]);
+        assert_eq!(of("{ a:b}", "a"), None);
+    }
+
+    const API: &str = r#""specifiers":["save","close","Api"]"#;
+
+    fn args(args: &[&str]) -> String {
+        list("args", &args.iter().map(|arg| format!(r#""{arg}""#)).collect::<Vec<_>>())
+    }
+
+    /// `useCup` with these parameters from line 1 to 19, with what it calls itself and what the functions inside it call.
+    fn composable(own: &[String], made: &[String], inside: &[(&str, u32, &str)]) -> Vec<String> {
+        let mut all = vec![function("useCup", [1, 19], &fields(&[&params(own), &list("calls", made)]))];
+        all.extend(inside.iter().map(|(name, line, called)| function(name, [*line, *line], &list("calls", &[call(called, *line, "")]))));
+        all
+    }
+
+    /// A screen whose function `play` calls the composable on line 2 with this and the function `open` inside it on line 3.
+    fn screen(more: &str) -> String {
+        let play = function("play", [1, 9], &list("calls", &[call("useCup", 2, more), call("cup.open", 3, "")]));
+        fields(&[&functions(&[play, function("close", [11, 12], "")]), &imports(&[import("api.ts", API)])])
+    }
+
+    /// Asks about the composable in `use.ts` with the screens, the functions `save`, `close` and `load` of `api.ts` beside them.
+    fn on_screens<T>(own: &[String], screens: &[(&str, String)], ask: impl FnOnce(Cx) -> T) -> T {
+        let mut files = vec![("use.ts", functions(own)), ("api.ts", named_functions(&["save", "close", "load"]))];
+        files.extend(screens.iter().map(|(path, holds)| (*path, holds.clone())));
+        let files: Vec<(&str, &str)> = files.iter().map(|(path, holds)| (*path, holds.as_str())).collect();
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, &files), ask)
+    }
+
+    /// The links that come to those of the screens, each of which calls the composable and `open`, and to these inside `use.ts`.
+    fn added(cx: Cx, screens: &[(&str, String)], inside: &[(&str, &str)]) -> Vec<String> {
+        let mut links: Vec<Link> = Vec::new();
+        for (path, _) in screens {
+            links.push(from_to(cx, (path, "play", 2, "useCup"), ("use.ts", "useCup")));
+            links.push(from_to(cx, (path, "play", 3, "cup.open"), ("use.ts", "open")));
+        }
+        links.extend(inside.iter().map(|(from, to)| from_to(cx, ("use.ts", from, 1, to), ("use.ts", to))));
+        after(cx, &links, handed_parameter_links).split_off(links.len())
+    }
+
+    /// The same for screens that call the composable with these fields.
+    fn with_calls(own: &[String], calls: &[(&str, &str)]) -> Vec<String> {
+        let screens: Vec<(&str, String)> = calls.iter().map(|(path, more)| (*path, screen(more))).collect();
+        on_screens(own, &screens, |cx| added(cx, &screens, &[]))
+    }
+
+    #[test]
+    fn a_parameter_is_what_every_call_states() {
+        let own = composable(&[param("size", ""), param("done", "")], &[call("done", 5, "")], &[]);
+        let wanted = ["use.ts useCup:5 done > api.ts save:1"];
+        assert_eq!(with_calls(&own, &[("a.ts", &args(&["1", "=>save"])), ("b.ts", &args(&["2", "save"]))]), wanted);
+        assert_eq!(with_calls(&own, &[("a.ts", &args(&["1", "save"])), ("b.ts", &args(&["2"]))]), [""; 0], "one states nothing");
+        assert_eq!(with_calls(&own, &[("a.ts", &args(&["1", "save"])), ("b.ts", &args(&["2", ""]))]), [""; 0], "one is no name");
+        assert_eq!(with_calls(&own, &[("a.ts", &args(&["1", "save"])), ("b.ts", &args(&["2", "nobody"]))]), [""; 0]);
+        assert_eq!(with_calls(&own, &[("a.ts", &args(&["1", "save"])), ("b.ts", &args(&["2", "Api.close"]))]), [""; 0]);
+        assert_eq!(with_calls(&own, &[]), [""; 0], "nobody calls it");
+        // `close` is the function of the screen where the screen does not import it: the import comes first.
+        assert_eq!(with_calls(&own, &[("a.ts", &args(&["1", "close"]))]), ["use.ts useCup:5 done > api.ts close:2"]);
+        let link = on_screens(&own, &[("a.ts", screen(&args(&["1", "save"])))], |cx| {
+            let mut links = Links::default();
+            links.add(from_to(cx, ("a.ts", "play", 2, "useCup"), ("use.ts", "useCup")));
+            let mut tail = Tail::new(cx, links);
+            handed_parameter_links(&mut tail).unwrap();
+            let link = *tail.links.iter().last().unwrap().1;
+            (link.confidence, link.strategy, link.relation)
+        });
+        assert_eq!(link, (Some(Confidence::Inferred), SymbolLinkStrategy::DispatchOf(Str::PARAM_ARG), SymbolLinkRelation::Dispatch));
+    }
+
+    #[test]
+    fn a_test_says_nothing_next_to_a_call_of_production_code() {
+        let own = composable(&[param("done", "")], &[call("done", 5, "")], &[]);
+        let (save, close) = (args(&["save"]), args(&["close"]));
+        assert_eq!(with_calls(&own, &[("a.ts", &save), ("a.test.ts", &close)]), ["use.ts useCup:5 done > api.ts save:1"]);
+        assert_eq!(with_calls(&own, &[("a.test.ts", &close)]), ["use.ts useCup:5 done > api.ts close:2"]);
+    }
+
+    #[test]
+    fn a_default_is_one_more_that_a_caller_picks() {
+        let own = |more: &str| composable(&[param("done", more)], &[call("done", 5, "")], &[]);
+        let both = |more: &str| {
+            let mut own = own(more);
+            own.push(function("reset", [30, 31], ""));
+            with_calls(&own, &[("a.ts", &args(&["save"])), ("b.ts", "")])
+        };
+        let (save, reset) = ("use.ts useCup:5 done > api.ts save:1", "use.ts useCup:5 done > use.ts reset:30");
+        assert_eq!(both(r#""defaultValue":"reset""#), [save, reset]);
+        assert_eq!(both(r#""defaultValue":"() => {}","defaultCallback":"=>reset""#), [save, reset]);
+        assert_eq!(both(r#""defaultValue":"nobody""#), [""; 0], "a default that means nothing");
+        assert_eq!(both(r#""defaultValue":"() => {}""#), [""; 0]);
+        assert_eq!(both(r#""defaultCallback":"""#), [""; 0]);
+    }
+
+    #[test]
+    fn only_an_unknown_call_on_a_parameter_is_looked_at() {
+        let of = |own: &[String], name: &str, more: &str| with_calls(&composable(own, &[call(name, 5, more)], &[]), &[("a.ts", &args(&["save"]))]).len();
+        let done = [param("done", "")];
+        assert_eq!(of(&done, "done", ""), 1);
+        assert_eq!(of(&done, "done", r#""kind":"cross-file""#), 0);
+        assert_eq!(of(&done, "size", ""), 0);
+        assert_eq!(of(&[param("this", "")], "this", ""), 0);
+        assert_eq!(of(&[param("do-ne", "")], "do-ne", ""), 0);
+        assert_eq!(of(&[param("done", r#""variadic":true"#)], "done", ""), 0);
+        assert_eq!(of(&[typed("done", "Cup")], "done", ""), 0, "its type says what it is");
+        assert_eq!(of(&[typed("done", "")], "done", ""), 1);
+        // The call that a link has already is not asked about, one that only a reference has is.
+        let own = composable(&done, &[call("done", 5, "")], &[]);
+        let screens = [("a.ts", screen(&args(&["save"])))];
+        let known = |relation| {
+            on_screens(&own, &screens, |cx| {
+                let known = Link { relation, ..from_to(cx, ("use.ts", "useCup", 5, "done"), ("api.ts", "load")) };
+                after(cx, &[from_to(cx, ("a.ts", "play", 2, "useCup"), ("use.ts", "useCup")), known], handed_parameter_links).len() - 2
+            })
+        };
+        assert_eq!([known(SymbolLinkRelation::Calls), known(SymbolLinkRelation::Reference)], [0, 1]);
+        // The setup of a component has no caller.
+        let setup = [function("<setup>", [1, 19], &fields(&[&params(&done), &list("calls", &[call("done", 5, "")])]))];
+        assert_eq!(with_calls(&setup, &[("a.ts", &args(&["save"]))]), [""; 0]);
+    }
+
+    #[test]
+    fn a_typed_parameter_is_read_out_of_the_objects_that_the_calls_write() {
+        let of = |name: &str, arg: &str| with_calls(&composable(&[typed("set", "CupOptions")], &[call(name, 5, "")], &[]), &[("a.ts", &args(&[arg]))]);
+        let wanted = |name: &str| vec![format!("use.ts useCup:5 {name} > api.ts save:1")];
+        assert_eq!(of("set.onSave", "{size:one,onSave:=>save}"), wanted("set.onSave"));
+        assert_eq!(of("set.onSave?", "{onSave:save}"), wanted("set.onSave?"));
+        assert_eq!(of("set.api.save", "{api:{save:save}}"), wanted("set.api.save"));
+        assert_eq!(of("set.api?.save", "{api:{save:save}}"), wanted("set.api?.save"));
+        assert_eq!(of("set.api.save", "{api:{size:one,save:save}}"), [""; 0], "a comma cuts the object inside");
+        assert_eq!(of("set.onSave", "{onLoad:save}"), [""; 0]);
+        assert_eq!(of("set.onSave.call", "{onSave:=>save}"), [""; 0], "a callback has no members");
+        assert_eq!(of("set.onSave", "options"), [""; 0]);
+        assert_eq!(of("set", "{onSave:save}"), [""; 0]);
+    }
+
+    #[test]
+    fn of_two_functions_around_a_call_none_is_the_owner() {
+        let around = |outer: &str| {
+            let mut own = composable(&[param("done", "")], &[], &[("open", 6, "done")]);
+            own.push(function("ring", [3, 9], &params(&[param(outer, "")])));
+            with_calls(&own, &[("a.ts", &args(&["save"]))])
+        };
+        assert_eq!(around("size"), ["use.ts open:6 done > api.ts save:1"]);
+        assert_eq!(around("done"), [""; 0]);
+    }
+
+    #[test]
+    fn each_screen_runs_its_own_where_they_do_not_agree() {
+        let own = composable(&[param("size", ""), param("done", "")], &[], &[("load", 4, "done"), ("fetch", 5, "load"), ("open", 6, "fetch")]);
+        let asked = |screens: &[(&str, String)], inside: &[(&str, &str)]| on_screens(&own, screens, |cx| added(cx, screens, inside));
+        let inside = [("open", "fetch"), ("fetch", "load")];
+        let screens = [("a.ts", screen(&args(&["1", "save"]))), ("b.ts", screen(&args(&["1", "close"])))];
+        let wanted = ["a.ts play:3 cup.open > api.ts save:1", "b.ts play:3 cup.open > api.ts close:2"];
+        assert_eq!(asked(&screens, &inside), wanted);
+        assert_eq!(asked(&screens, &inside[..1]), [""; 0], "`open` does not reach `load`");
+        // A file with two calls of the composable does not say which one it runs.
+        let twice = |second: &str| {
+            let calls = [call("useCup", 2, &args(&["1", "save"])), call("useCup", 2, &args(&["1", "load"])), call(second, 4, &args(&["1", "close"]))];
+            fields(&[&functions(&[function("play", [1, 9], &list("calls", &calls))]), &imports(&[import("api.ts", API)])])
+        };
+        let held = |second: &str, name: &str| {
+            let screens = [("a.ts", twice(second)), ("b.ts", screen(&args(&["1", "close"])))];
+            on_screens(&own, &screens, |cx| {
+                let first = from_to(cx, ("a.ts", "play", 2, "useCup"), ("use.ts", "useCup"));
+                let mut links = vec![first, first, from_to(cx, ("a.ts", "play", 3, "cup.open"), ("use.ts", "open"))];
+                links.push(from_to(cx, ("a.ts", "play", 4, name), ("use.ts", "useCup")));
+                links.push(from_to(cx, ("b.ts", "play", 2, "useCup"), ("use.ts", "useCup")));
+                links.extend(inside.map(|(from, to)| from_to(cx, ("use.ts", from, 1, to), ("use.ts", to))));
+                after(cx, &links, handed_parameter_links).split_off(links.len())
+            })
+        };
+        assert_eq!(held("useCup", "useCup"), [""; 0]);
+        assert_eq!(held("useCup", "useNone"), wanted[..1], "a link without its call is none, and the first of a line counts");
+    }
+
+    #[test]
+    fn a_screen_that_leaves_the_argument_out_runs_the_default() {
+        let own = |more: &str| {
+            let mut own = composable(&[param("size", ""), param("done", more)], &[], &[("open", 6, "done")]);
+            own.push(function("reset", [30, 31], ""));
+            own
+        };
+        let of = |more: &str, call: &str| with_calls(&own(more), &[("a.ts", call), ("b.ts", &args(&["1", "save"]))]);
+        let (reset, save) = ("a.ts play:3 cup.open > use.ts reset:30", "b.ts play:3 cup.open > api.ts save:1");
+        let default = r#""defaultValue":"reset""#;
+        assert_eq!(of(default, &args(&["1"])), [reset, save]);
+        assert_eq!(of(default, r#""argCount":1"#), [reset, save]);
+        assert_eq!(of(default, r#""argCount":2"#), [save], "it hands something over");
+        assert_eq!(of(default, ""), [save], "nobody counted the arguments");
+        assert_eq!(of("", &args(&["1"])), [save]);
+        // A typed parameter only takes an object.
+        let typed_own = {
+            let mut own = composable(&[typed("set", "CupOptions")], &[], &[("open", 6, "set.onSave")]);
+            own.push(function("reset", [30, 31], ""));
+            own
+        };
+        let calls = [("a.ts", args(&["{onSave:save}"])), ("b.ts", args(&["options"])), ("c.ts", args(&["{onSave:close}"]))];
+        let calls = borrowed(&calls);
+        assert_eq!(with_calls(&typed_own, &calls), ["a.ts play:3 cup.open > api.ts save:1", "c.ts play:3 cup.open > api.ts close:2"]);
+    }
+
+    #[test]
+    fn a_caller_is_looked_for_six_rounds_deep() {
+        // Every round finds one more, since the links stand in the order of the callers.
+        let names = ["r8", "r7", "r6", "r5", "r4", "r3", "r2", "r1", "open"];
+        let inside: Vec<(&str, u32, &str)> = (2..).zip(names).map(|(line, name)| (name, line, if name == "open" { "done" } else { "none" })).collect();
+        let own = composable(&[param("done", "")], &[], &inside);
+        let screens = [("a.ts", screen(&args(&["save"]))), ("b.ts", screen(&args(&["close"])))];
+        on_screens(&own, &screens, |cx| {
+            let mut links = vec![from_to(cx, ("a.ts", "play", 2, "useCup"), ("use.ts", "useCup"))];
+            links.push(from_to(cx, ("b.ts", "play", 2, "useCup"), ("use.ts", "useCup")));
+            links.extend(names.windows(2).map(|pair| from_to(cx, ("use.ts", pair[0], 1, pair[1]), ("use.ts", pair[1]))));
+            links.extend(names.iter().map(|name| from_to(cx, ("a.ts", name, 5, "run"), ("use.ts", name))));
+            let found = after(cx, &links, handed_parameter_links).split_off(links.len());
+            let mut callers: Vec<&str> = found.iter().map(|link| link.split([' ', ':']).nth(1).unwrap()).collect();
+            callers.sort_unstable();
+            assert_eq!(callers, ["open", "r1", "r2", "r3", "r4", "r5", "r6"]);
+        });
+    }
+
+    #[test]
+    fn a_stated_name_is_looked_up_where_it_is_written() {
+        let local = |name: &str, from: &str, more: &str| param(name, &fields(&[&format!(r#""from":"{from}""#), more]));
+        let held = [
+            local("one", "useClubs(1)", ""),
+            local("load", "useClubs()", r#""destructured":true"#),
+            local("renamed", "useClubs().load", r#""destructured":true"#),
+            local("kickoff", "useMatch()", r#""destructured":true"#),
+            local("start", "useMatch(1).kickoff", r#""destructured":true"#),
+            local("odd", "clubs[0]", r#""destructured":true"#),
+            local("typedOne", "useClubs()", r#""type":"Clubs""#),
+        ];
+        let club = fields(&[
+            &functions(&[
+                function("play", [1, 9], &locals(&held)),
+                function("useMatch", [11, 19], ""),
+                function("kickoff", [12, 13], ""),
+                function("<setup>", [1, 40], &locals(&[local("two", "useClubs()", "")])),
+                function("own", [31, 32], ""),
+            ]),
+            &imports(&[
+                import("clubs.ts", r#""specifiers":["useClubs","save"],"aliases":{"keep":"save"}"#),
+                import("types.ts", r#""specifiers":["own"],"isType":true"#),
+            ]),
+        ]);
+        let clubs = functions(&[function("useClubs", [1, 9], ""), function("load", [2, 3], ""), function("save", [11, 12], "")]);
+        let files = [("club.ts", club.as_str()), ("clubs.ts", &clubs), ("types.ts", ""), ("club.test.ts", &named_functions(&["check"]))];
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, &files), |cx| {
+            let of = |text: &str, rest: &str| {
+                cx.stated_target(cx.file_of("club.ts"), cx.name("play"), text, rest, 5)
+                    .unwrap()
+                    .map(|hit| link_shown(cx.run, &Link::between((cx.file_of("club.ts"), Text::EMPTY, 0), Text::EMPTY, hit)))
+            };
+            let is = |text: &str| Some(text.to_owned());
+            assert_eq!(of("one", "load"), is("clubs.ts load:2"), "a member of what a factory gives");
+            assert_eq!(of("two", "load"), is("clubs.ts load:2"), "a local of the setup");
+            assert_eq!(of("load", ""), is("clubs.ts load:2"));
+            assert_eq!(of("renamed", ""), is("clubs.ts load:2"), "the member behind the call, not the name");
+            assert_eq!(of("kickoff", ""), is("club.ts kickoff:12"), "a factory of the file itself");
+            assert_eq!(of("start", ""), is("club.ts kickoff:12"));
+            assert_eq!(of("keep", ""), is("clubs.ts save:11"), "an import under another name");
+            assert_eq!(of("own", ""), is("club.ts own:31"), "an import of types brings no value");
+            assert_eq!(of("=>save", ""), is("clubs.ts save:11"));
+            assert_eq!([of("=>save", "call"), of("odd", ""), of("typedOne", "load"), of("nobody", "")], [None, None, None, None]);
+        });
+    }
+}

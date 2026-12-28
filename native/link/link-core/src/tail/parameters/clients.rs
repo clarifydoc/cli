@@ -153,3 +153,82 @@ impl<'r, 'm> Calls<'r, 'm> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{after, from_to};
+    use super::*;
+    use crate::tests::{borrowed, call, fields, function, functions, list, param, params, with_run, Given};
+    use link_api::Hooks;
+
+    fn called(name: &str, line: u32, args: &[&str]) -> String {
+        call(name, line, &list("args", &args.iter().map(|arg| format!(r#""{arg}""#)).collect::<Vec<_>>()))
+    }
+
+    fn with(own: &[&str], made: &[String]) -> String {
+        fields(&[&params(&own.iter().map(|name| param(name, "")).collect::<Vec<_>>()), &list("calls", made)])
+    }
+
+    /// The screen calls `store.actions.save` on what `clubStore` of `store.ts` gives, and that hands these to `useStore` on line
+    /// 2. The rows are the functions of `use.ts`. `store.ts` declares `api.clubs.put` and `api.clubs.post`.
+    fn asked(handed: &[&str], rows: &[String], more: &[(&str, &str)]) -> Vec<String> {
+        let own = with(&["own"], &[call("useStore", 2, ""), called("useStore", 2, handed), call("useStore", 3, "")]);
+        let store = [function("clubStore", [1, 9], &own), function("api.clubs.put", [11, 12], ""), function("api.clubs.post", [13, 14], "")];
+        let files = [("club.ts", functions(&[function("play", [1, 9], "")])), ("store.ts", functions(&store)), ("use.ts", functions(rows))];
+        with_run(Given::of(&Hooks::NONE, "", &borrowed(&files)), |cx| {
+            let stand_in = |name| Link { strategy: SymbolLinkStrategy::FactoryVia, ..from_to(cx, ("club.ts", "play", 5, name), ("store.ts", "clubStore")) };
+            let mut links = vec![stand_in("store.actions.save"), stand_in("store.other"), stand_in("save")];
+            links.push(from_to(cx, ("store.ts", "clubStore", 2, "useStore"), ("use.ts", "useStore")));
+            links.extend(more.iter().map(|(from, to)| from_to(cx, ("use.ts", from, 9, to), ("use.ts", to))));
+            let all = after(cx, &links, handed_client_links);
+            // The first of the stand-ins is the one in question: whether it stands, and what came.
+            let kept = links.len() - usize::from(!all[0].starts_with(STAND_IN));
+            all.iter().take(1).filter(|link| *link == STAND_IN).chain(&all[kept..]).cloned().collect()
+        })
+    }
+
+    const STAND_IN: &str = "club.ts play:5 store.actions.save > store.ts clubStore:0";
+    const PUT: &str = "club.ts play:5 store.actions.save > store.ts api.clubs.put:11";
+    const POST: &str = "club.ts play:5 store.actions.save > store.ts api.clubs.post:13";
+
+    /// A function `save` on these lines with these parameters of its own.
+    fn save(lines: [u32; 2], own: &[&str], names: &[&str]) -> String {
+        function("save", lines, &with(own, &names.iter().map(|name| call(name, lines[0], "")).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn a_member_of_the_object_that_is_handed_over_takes_the_place_of_the_factory() {
+        let of = |handed: &[&str], inner: String| asked(handed, &[function("useStore", [1, 19], &with(&["key", "api"], &[])), inner], &[]);
+        let handed = ["k", "api.clubs"];
+        assert_eq!(of(&handed, save([3, 4], &["club"], &["api.put", "api.post", "api.put"])), [PUT, POST]);
+        assert_eq!(of(&handed, save([3, 4], &["club"], &["api.none", "api", "api.a.put", "key.put", "put"])), [STAND_IN]);
+        assert_eq!(of(&handed, save([3, 4], &["api"], &["api.put"])), [STAND_IN], "its own parameter hides the one of the factory");
+        assert_eq!(of(&handed, save([20, 21], &[], &["api.put"])), [STAND_IN], "it stands beside the factory");
+        assert_eq!(of(&handed, function("load", [3, 4], &with(&[], &[call("api.put", 3, "")]))), [STAND_IN]);
+        for other in ["clubs", "own.clubs", "api.clubs()", ".clubs", ""] {
+            assert_eq!(of(&["k", other], save([3, 4], &[], &["api.put"])), [STAND_IN], "{other}");
+        }
+    }
+
+    #[test]
+    fn the_object_is_followed_through_what_hands_it_on() {
+        let hop = |name: &str, line: u32, to: &str| function(name, [line, line + 8], &with(&["api"], &[called(to, 9, &["api"])]));
+        let store = |to: &str| function("useStore", [1, 9], &with(&["key", "api"], &[called(to, 9, &["1", "api"]), called(to, 9, &["api"])]));
+        let last = |line: u32| function("d", [line, line + 8], &with(&["api"], &[called("useStore", 9, &["1", "api"])]));
+        let handed = ["k", "api.clubs"];
+        // `api` is the second argument in the first call of `a`, which has one parameter alone.
+        let rows = [store("a"), hop("a", 21, "b"), hop("b", 31, "c"), hop("c", 41, "d"), last(51)];
+        let of = |inner: String, more: &[(&str, &str)]| asked(&handed, &[&rows[..], &[inner]].concat(), more);
+        let more = [("useStore", "a"), ("a", "b"), ("b", "c"), ("c", "d"), ("d", "useStore")];
+        assert_eq!(of(save([22, 23], &[], &["api.put"]), &more), [PUT]);
+        assert_eq!(of(save([42, 43], &[], &["api.put"]), &more), [PUT], "three calls on");
+        assert_eq!(of(save([52, 53], &[], &["api.put"]), &more), [STAND_IN], "four calls on");
+        assert_eq!(of(save([22, 23], &[], &["api.put"]), &more[1..]), [STAND_IN], "nobody knows what `a` is");
+    }
+
+    #[test]
+    fn a_function_that_is_reached_again_is_read_once() {
+        let rows = [function("useStore", [1, 9], &with(&["key", "api"], &[called("useStore", 9, &["1", "api"])])), save([2, 3], &[], &["api.put"])];
+        assert_eq!(asked(&["k", "api.clubs"], &rows, &[("useStore", "useStore")]), [PUT]);
+    }
+}
