@@ -15,6 +15,9 @@ pub(super) struct CallOfRow {
     pub(super) column: u32,
 }
 
+/// A line with calls: the file and the function that make them, their name as it is compared, and the line.
+type LineOfName = (FileId, Text, Text, u32);
+
 /// States the columns on each row whose line holds a call of its caller and name that a row of another target stands for.
 /// Names and rows are compared as the dedupe behind this one does (`v?.note` is `v!!.note`), which joins the columns of the
 /// rows that it merges.
@@ -23,7 +26,7 @@ pub(super) fn state_call_columns(cx: Cx, links: &mut Links, calls: &[CallOfRow])
     let texts = &cx.run.texts;
     let mut names = CallNames::default();
     // The calls of one caller and name on one line; only two of them can stand in rows of two targets.
-    let mut lines: NumberTable<(FileId, Text, Text, u32), Vec<(LinkId, u32)>> = NumberTable::default();
+    let mut lines: NumberTable<LineOfName, Vec<(LinkId, u32)>> = NumberTable::default();
     for call in calls {
         let id = links.order()[call.row as usize];
         let link = links.get(id);

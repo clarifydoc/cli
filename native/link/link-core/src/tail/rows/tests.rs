@@ -38,7 +38,7 @@ fn left(stated: &str, club: &str, changes: &[Change], overloaded: usize, calls: 
             Made { link, call: calls.get(at).copied().flatten() }
         });
         let mut tail = Tail::new(cx, Links::from_made(made.collect()));
-        tail.links.order()[..overloaded].to_vec().into_iter().for_each(|link| tail.overloaded.insert(link));
+        tail.links.order()[..overloaded].iter().for_each(|link| tail.overloaded.insert(*link));
         rows(&mut tail).unwrap();
         tail.links.iter().map(|(_, link)| shown(cx, link)).collect()
     })
