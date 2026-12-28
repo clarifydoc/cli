@@ -184,12 +184,12 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(fits);
         }
         // Of thousands alike (members of one name in as many classes) few bind differently: each way is compared once.
-        let mut ways: Vec<(&[(bool, Cow<str>)], Vec<&[BoundValue]>)> = Vec::new();
+        let mut ways: Vec<(&Bound, Vec<&[BoundValue]>)> = Vec::new();
         for (_, read) in &readings {
-            let own = match ways.iter().position(|(alike, _)| *alike == read.alike) {
+            let own = match ways.iter().position(|(first, _)| first.alike == read.alike) {
                 Some(own) => &mut ways[own],
                 None => {
-                    ways.push((&read.alike, Vec::new()));
+                    ways.push((read, Vec::new()));
                     ways.last_mut().expect("it was just added")
                 }
             };
@@ -197,7 +197,8 @@ impl<'m> Picking<'_, '_, 'm> {
                 own.1.push(&read.places);
             }
         }
-        let is_beaten = |read: &Bound| ways.iter().any(|(alike, places)| *alike == read.alike && places.iter().any(|other| binds_better(other, &read.places)));
+        let is_beaten =
+            |read: &Bound| ways.iter().any(|(first, places)| first.alike == read.alike && places.iter().any(|other| binds_better(other, &read.places)));
         Ok(readings.iter().filter(|(_, read)| !is_beaten(read)).map(|(overload, _)| *overload).collect())
     }
 

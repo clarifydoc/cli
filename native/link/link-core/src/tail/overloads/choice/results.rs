@@ -87,7 +87,7 @@ impl<'m> Picking<'_, '_, 'm> {
             None => false,
         };
         if is_never {
-            let may_be_extended = is_property && declaring.extended.len() > 0;
+            let may_be_extended = is_property && !declaring.extended.is_empty();
             return Ok(if declaring.extended.contains(key) { Some(true) } else { (!may_be_extended).then_some(false) });
         }
         if own.type_parameters.as_ref().is_some_and(|names| names.contains(key)) {

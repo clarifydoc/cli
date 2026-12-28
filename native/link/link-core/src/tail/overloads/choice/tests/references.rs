@@ -63,7 +63,7 @@ fn an_instance_or_a_receiver_is_handed_first() {
     assert_eq!(chosen(stating(KEYS, &files), "Club.pass"), ["111", "112|113", "111|112", "111|113"]);
 
     let receiver = param("of", r#""type":"Club","isReceiver":true"#);
-    let extending = |line, more: &[String]| function("pass", [line, line], &params(&[&[receiver.clone()], more].concat()));
+    let extending = |line, more: &[String]| function("pass", [line, line], &params(&[std::slice::from_ref(&receiver), more].concat()));
     let defined = [extending(101, &[]), extending(102, &[typed("by", "int")]), takes("pass", 103, &["int"])];
     let holds = functions(&[vec![play("pass", &calls[1..2], "")], defined.to_vec()].concat());
     picking(stating(KEYS, &[(CLUB, &holds)]), |picking| {

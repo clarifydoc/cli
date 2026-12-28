@@ -1,10 +1,13 @@
 //! What the arguments of a call choose in small projects.
 
+mod answers;
+mod arguments;
 mod calls;
 mod choosing;
 mod ranked;
 mod references;
 mod types;
+mod values;
 
 use super::super::groups::tests::{line_of, link_of, link_on, overload, picking, stating};
 use super::super::{Choice, Line, LinkId, OverloadId, Picking};

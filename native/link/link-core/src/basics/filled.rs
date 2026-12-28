@@ -251,6 +251,51 @@ mod tests {
         assert_eq!([fit(&load, &[]), fit(&load, &["queue"]), fit(&load, &["done"]), fit(&load[..1], &[])], [true, true, false, false]);
     }
 
+    /// The names of the parameters that the arguments fill, in their order.
+    fn filled(params: &[String], passed: Passed) -> String {
+        let play = functions(&[function("play", [1, 1], &list("params", params))]);
+        with_run(Given { files: &[("club.swift", &play)], ..Given::default() }, |cx| {
+            let model = cx.run.model();
+            let own: Vec<&ParamInfo> = cx.run.analysis(cx.file_of("club.swift")).functions.of(model)[0].params.of(model).iter().collect();
+            let labels = |names: &[&str]| names.iter().map(|name| cx.name(name)).collect::<Box<[Text]>>();
+            let call = Fit {
+                labels: Some(labels(passed.labels)),
+                trailing: passed.closures.is_some(),
+                trailing_labels: passed.closures.map(labels),
+                positional: Some(passed.unnamed),
+                ..Fit::default()
+            };
+            let params: Vec<FitParam> = own.iter().map(|param| FitParam::of(model, param)).collect();
+            let takes_function = |at: usize| own[at].r#type.is_some_and(|written| cx.run.text(written).contains("->"));
+            let filled = filled_params(cx.run.texts.find("_"), &params, false, &call, &takes_function);
+            filled.map_or("none".to_owned(), |filled| filled.iter().map(|at| cx.run.text(own[*at].name)).collect::<Vec<_>>().join(" "))
+        })
+    }
+
+    #[test]
+    fn what_is_filled_is_told_in_the_order_of_the_arguments() {
+        let sign = [param("self", r#""isReceiver":true"#), open("player", ""), param("fee", DEFAULT), param("club", "")];
+        assert_eq!(filled(&sign, passing(1, &["club"])), "player club");
+        assert_eq!(filled(&sign, passing(1, &["fee", "club"])), "player fee club");
+        assert_eq!(filled(&sign, passing(2, &["club"])), "none");
+        // A variadic parameter stands there as often as it takes one, maybe never, and leaves the next one what that needs.
+        let score = [open("goals", VARIADIC), open("minute", "")];
+        assert_eq!([1, 2, 4].map(|unnamed| filled(&score, passing(unnamed, &[]))), ["minute", "goals minute", "goals goals goals minute"]);
+    }
+
+    #[test]
+    fn the_first_closure_fills_a_function_before_a_parameter_behind_it() {
+        let closing = |closures| Passed { closures: Some(closures), ..passing(0, &[]) };
+        let of = |name: &str, of: &str| param(name, &format!(r#""type":"{of}",{DEFAULT}"#));
+        let load = [of("size", "Int"), of("done", "() -> Void"), of("queue", "Queue")];
+        assert_eq!(filled(&load, closing(&[])), "done");
+        // Of two functions the first one, and where none is written the last parameter.
+        assert_eq!(filled(&[of("done", "() -> Void"), of("failed", "() -> Void")], closing(&[])), "done");
+        assert_eq!(filled(&[of("done", "Action"), of("failed", "Action")], closing(&[])), "failed");
+        // The later ones go by their labels.
+        assert_eq!(filled(&[of("done", "Action"), of("failed", "Action")], closing(&["failed"])), "done failed");
+    }
+
     #[test]
     fn a_long_list_is_filled_as_a_short_one_is() {
         let names: Vec<String> = (0..70).map(|at| format!("p{at}")).collect();

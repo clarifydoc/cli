@@ -60,7 +60,7 @@ fn a_call_that_writes_template_arguments_means_a_head_that_takes_them() {
     let calls = [written(r#""int""#), written(r#""3""#), written(r#""3","int""#), written(r#""Club""#), passing(&["?"])];
     let of = [head(101, &kinds(r#""type""#)), head(102, &kinds(r#""value","pack""#)), head(103, &kinds("")), head(104, &kinds(r#""unknown""#))];
     let caller = play("pass", &calls, "");
-    let all = [&[caller.clone()], &of[..]].concat();
+    let all = [std::slice::from_ref(&caller), &of[..]].concat();
     assert_eq!(by_key("", "", &all), ["101|104", "102|104", "102", "101|102|104", "101|102|103|104"]);
     // Where no head takes them, and for one that nobody states, nothing is left out.
     assert_eq!(by_key("", "", &[caller.clone(), of[2].clone(), head(105, &kinds(""))])[0], "103|105");
@@ -117,7 +117,7 @@ fn an_overload_that_the_call_fills_goes_before_one_that_it_leaves_defaults_of() 
     let own = |line, of: &str, more: &[String]| function("pass", [line, line], &params(&[&[typed("by", of)], more].concat()));
     let slow = [param("slow", r#""type":"bool","defaultValue":"true""#)];
     let hidden = [param("way", r#""type":"bool","defaultValue":"true","phantom":true"#)];
-    let bound = |of: &[String]| by_key("", r#""bindingLabels":true"#, &[&[caller.clone()], of].concat()).remove(0);
+    let bound = |of: &[String]| by_key("", r#""bindingLabels":true"#, &[std::slice::from_ref(&caller), of].concat()).remove(0);
     assert_eq!(bound(&[own(101, "int", &slow), own(102, "int", &[])]), "102");
     // The types are compared without their spaces, and what no call ever passes is no default.
     assert_eq!(bound(&[own(101, "Map<int, int>", &slow), own(102, "Map<int,int>", &[])]), "102");
