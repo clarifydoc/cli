@@ -126,7 +126,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether the overload is a getter to whose result the first list of a call may be handed: any count is its own then
     /// (`handsOn`, symbol-linker.ts:3600).
-    pub(super) fn hands_on(&self, overload: OverloadId) -> Res<bool> {
+    pub(in crate::tail::overloads) fn hands_on(&self, overload: OverloadId) -> Res<bool> {
         Ok(self.overload(overload).lists == Some(0) && self.result_takes_list(overload)?)
     }
 

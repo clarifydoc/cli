@@ -12,7 +12,11 @@ pub(crate) const CTOR_NAMES: [&str; 7] = ["constructor", "__init__", "__construc
 /// that bears its path (`Paddock::Iterator`) is made by its own name.
 // port: src/core/typed-receivers.ts#isConstructor@7527513c5654
 pub(crate) fn is_constructor(run: &Run, method: &FunctionInfo, class: &ClassInfo) -> bool {
-    let (name, class) = (run.text(method.name), run.texts.get(run.class_name(class)));
+    names_constructor(run.text(method.name), run.texts.get(run.class_name(class)))
+}
+
+/// The same by the two names alone.
+pub(crate) fn names_constructor(name: &str, class: &str) -> bool {
     // Where there is no `::`, the cut of the TypeScript begins at -1 + 2.
     let own = class.rfind("::").map_or_else(|| class.char_indices().nth(1).map_or("", |(at, _)| &class[at..]), |at| &class[at + 2..]);
     CTOR_NAMES.contains(&name) || name == class || name == own

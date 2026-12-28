@@ -1,8 +1,9 @@
 //! A definition of a name that several definitions share, as a call is held against it (`Overload`).
 
 use crate::basics::arg_fit::Ranking;
+use crate::basics::filled::FitParam;
 use crate::name_set::NameSet;
-use link_api::{Rows, Text};
+use link_api::{Rows, Run, Text};
 use model::{FileId, FunctionInfo, Language, Model, ParamInfo, ValueBinding};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -86,6 +87,14 @@ impl<'m> Param<'m> {
     /// Whether it takes any number of arguments.
     pub(in crate::tail) fn is_variadic(&self, model: &Model) -> bool {
         self.declared().is_some_and(|param| param.variadic(model) == Some(true))
+    }
+
+    /// As the labels and the arguments of a call are held against it.
+    pub(in crate::tail) fn fit(&self, run: &Run) -> FitParam {
+        match self {
+            Param::Declared(param) => FitParam::of(run.model(), param),
+            Param::Instance(_) => FitParam::required(run.texts.keep("this")),
+        }
     }
 }
 
