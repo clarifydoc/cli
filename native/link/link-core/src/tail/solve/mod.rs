@@ -2,6 +2,8 @@
 
 mod arrivals;
 mod bindings;
+#[cfg(test)]
+mod by_hand;
 mod callees;
 mod cells;
 mod facts;
@@ -12,6 +14,8 @@ mod links;
 mod questions;
 mod scopes;
 mod solver;
+#[cfg(test)]
+mod tests;
 
 pub use questions::FlowQuestions;
 
