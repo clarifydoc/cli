@@ -3,7 +3,7 @@
 use super::folded::{via_of, Via};
 use super::nested_twins::Namesakes;
 use crate::classes::declaration::is_constructor;
-use crate::tail::fanouts::requirement::{states_parameters_of, Same};
+use crate::tail::fanouts::requirement::states_parameters_of;
 use crate::tail::{LinkId, LinkSet, Links};
 use crate::{Cx, Link, Res};
 use link_api::{NumberSet, PerFile, Text};
@@ -218,8 +218,6 @@ impl<'r, 'm> Callers<'r, 'm> {
         let requirement = cx.member_declared_at(link.source_file, link.source_symbol, link.source_line);
         let body = cx.member_declared_at(link.target_file, link.target_symbol, link.target_line);
         let Some((requirement, body)) = requirement.zip(body) else { return Ok(false) };
-        let type_key = run.ask(language).calls().map_or(Ok(None), |calls| calls.overload_type_key())?;
-        let labels_bind = run.facts_for(language).is_some_and(|stated| stated.binding_labels.is_some());
-        Ok(states_parameters_of(run, requirement.of(model), body.of(model), Same { type_key, labels_bind }))
+        Ok(states_parameters_of(run, requirement.of(model), body.of(model), cx.same_of(link.target_file)?))
     }
 }
