@@ -1,7 +1,12 @@
 //! Which functions reach the calls of a value (`solve` of `src/core/value-flow.ts`).
 
+mod arrivals;
+mod bindings;
+mod graph;
+mod handed;
 mod keys;
 mod questions;
+mod scopes;
 
 pub use questions::FlowQuestions;
 
