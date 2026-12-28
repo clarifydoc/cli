@@ -1,6 +1,6 @@
 //! The definitions of one name, and which of them the arguments of a call fit.
 
-use super::filled::{fillable, fills, passes_every_parameter};
+use super::filled::{filled_params, passes_every_parameter, FitParam};
 use super::fit::{exact_args, passed_params};
 use super::links::receiver_namespace;
 use crate::calls::FitDef;
@@ -129,35 +129,36 @@ impl<'r, 'm> Cx<'r, 'm> {
         if call.count.is_some_and(|count| count < min || count > max) {
             return false;
         }
-        call.labels.as_ref().is_none_or(|labels| self.labels_fit(def, labels, call))
+        call.labels.as_ref().is_none_or(|labels| {
+            let params: Vec<FitParam> = def.params.iter().map(|param| FitParam::of(model, param)).collect();
+            self.labels_fit(&params, def.variadic, labels, call)
+        })
     }
 
     /// Whether the labels of the call name parameters of the definition: in their order where they must stand so, else each
     /// one anywhere.
     // port: src/core/overload-fit.ts#labelsFit@9e9bdeffac81
-    fn labels_fit(self, def: &FitDef<'m>, labels: &[Text], call: &Fit) -> bool {
+    pub(crate) fn labels_fit(self, params: &[FitParam], variadic: bool, labels: &[Text], call: &Fit) -> bool {
         if !call.bound {
-            return labels.iter().all(|label| def.params.iter().any(|param| label_of(param) == *label));
+            return labels.iter().all(|label| params.iter().any(|param| param.label == *label));
         }
         if call.positional.is_some() {
-            let (run, model) = (self.run, self.run.model());
-            return fills(model, run.texts.find("_"), def, call) || call.exported && passes_every_parameter(model, def, labels, call);
+            let filled = filled_params(self.run.texts.find("_"), params, variadic, call, &|_| false);
+            return filled.is_some() || call.exported && passes_every_parameter(params, labels, call);
         }
-        self.labels_in_order(def, labels, call)
+        self.labels_in_order(params, labels, call)
     }
 
     /// Whether each label names a later parameter than the one before (`move(by:)` is no call of `move(to:by:)`). A parameter
     /// that is passed over is one that a call may leave out or fill without a label; behind the last label it is any one that
     /// a trailing argument fills.
     // port: src/core/overload-fit.ts#labelsInOrder@64ac44725723
-    fn labels_in_order(self, def: &FitDef<'m>, labels: &[Text], call: &Fit) -> bool {
-        let (run, model) = (self.run, self.run.model());
+    fn labels_in_order(self, params: &[FitParam], labels: &[Text], call: &Fit) -> bool {
         let mut next = 0;
-        for param in fillable(model, &def.params) {
-            let label = label_of(param);
-            if labels.get(next) == Some(&label) {
+        for param in params.iter().filter(|param| param.fillable) {
+            if labels.get(next) == Some(&param.label) {
                 next += 1;
-            } else if run.texts.get(label) != "_" && !may_be_left(model, param) && (next < labels.len() || !call.trailing) {
+            } else if self.run.texts.get(param.label) != "_" && !param.left && (next < labels.len() || !call.trailing) {
                 return false;
             }
         }

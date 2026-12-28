@@ -33,9 +33,25 @@ pub(crate) fn before_last<'t>(path: &'t str, separator: &str) -> &'t str {
     last_separator(path, separator).map_or("", |at| &path[..at])
 }
 
+/// Whether the text is one name as JavaScript writes it: `/^[\w$]+$/`.
+pub(crate) fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
+}
+
+/// The first of the names that dots divide: `actions` of `actions.save`, and `save` as it is (`name.split(".")[0]`).
+pub(crate) fn head_of_name(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(head, _)| head)
+}
+
 /// What stands before the first dot of a symbol. `None` without a dot, and where nothing stands before it.
 pub(crate) fn before_first_dot(symbol: &str) -> Option<&str> {
     symbol.split_once('.').map(|(before, _)| before).filter(|before| !before.is_empty())
+}
+
+/// The names of a path of namespaces and classes, outermost first. A name that nothing is written for is none.
+// port: src/core/symbol-linker.ts#pathParts@6b17fdb5baf8
+pub(crate) fn path_parts(path: &str) -> impl Iterator<Item = &str> {
+    path.split("::").flat_map(|part| part.split('.')).map(trim).filter(|name| !name.is_empty())
 }
 
 /// A written type up to its first `<`: `league.Table` of `league.Table<Club>`, and `Club[]` as it is. Not trimmed. For a type
@@ -204,6 +220,13 @@ mod tests {
         assert_eq!([cut("league.Club.play", "."), cut(".play", "."), cut("Club.", ".")], [("league.Club", "play"), ("", "play"), ("Club", "")]);
         assert_eq!([cut("league::kit::Shirt", "::"), cut("a:::b", "::")], [("league::kit", "Shirt"), ("a:", "b")]);
         assert_eq!([cut("Club", "."), cut("Club", "::"), cut("", ".")], [("", "Club"), ("", "Club"), ("", "")]);
+    }
+
+    #[test]
+    fn a_path_has_the_names_that_are_written() {
+        let parts = |path: &'static str| path_parts(path).collect::<Vec<_>>();
+        assert_eq!(parts("league.kit::Shirt"), ["league", "kit", "Shirt"]);
+        assert_eq!([parts("::league:: Club ."), parts("a:::b"), parts(" ")], [vec!["league", "Club"], vec!["a", ":b"], vec![]]);
     }
 
     #[test]

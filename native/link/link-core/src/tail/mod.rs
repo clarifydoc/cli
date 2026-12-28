@@ -50,6 +50,7 @@ pub type MethodRef = crate::classes::Hit;
 pub(crate) struct Cache {
     fanouts: fanouts::Cache,
     rows: rows::Cache,
+    values: values::Cache,
 }
 
 /// What the steps after the loop work on: the list, and what one of them leaves for a later one.
