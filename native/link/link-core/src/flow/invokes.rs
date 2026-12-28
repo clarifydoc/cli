@@ -30,6 +30,16 @@ struct Invoke {
     rule: Rule,
 }
 
+/// A call `x.kick()` that runs what the field `kick` of the object holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FieldInvoke {
+    pub receiver: Text,
+    pub member: Text,
+    /// The call as it is written.
+    pub call: Text,
+    pub line: u32,
+}
+
 /// What a fact says beside the cell.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Rule {
@@ -65,21 +75,24 @@ impl<'m> Cx<'_, 'm> {
         self.run.texts.keep(self.run.texts.get(member).split('.').next().unwrap_or_default())
     }
 
-    /// Takes in what these facts of the scope write and invoke. A fact on a value whose type the file cannot judge counts only
-    /// where that type is a function.
+    /// Whether a fact of the file counts: one on a value whose type the file cannot judge does only where that type is a function.
     // port: src/core/value-flow.ts#gated@dc99e26f7e27
+    pub(crate) fn fact_counts(self, file: FileId, fact: &ValueFlowFact) -> Res<bool> {
+        let model = self.run.model();
+        let if_function = match fact {
+            ValueFlowFact::Copy(copy) => copy.of(model).if_fn_type,
+            ValueFlowFact::Invoke(invoke) => invoke.of(model).if_fn_type,
+            _ => None,
+        };
+        if_function.map_or(Ok(true), |written| self.is_function_type(file, written.into()))
+    }
+
+    /// Takes in what these facts of the scope write and invoke.
     fn add_facts(self, file: FileId, facts: List<ValueFlowFact>, scope: &mut Scope<'m>) -> Res<()> {
         let model = self.run.model();
         for fact in facts.of(model) {
-            let if_function = match fact {
-                ValueFlowFact::Copy(copy) => copy.of(model).if_fn_type,
-                ValueFlowFact::Invoke(invoke) => invoke.of(model).if_fn_type,
-                _ => None,
-            };
-            if let Some(written) = if_function {
-                if !self.is_function_type(file, written.into())? {
-                    continue;
-                }
+            if !self.fact_counts(file, fact)? {
+                continue;
             }
             match fact {
                 ValueFlowFact::Seed(seed) => scope.writes.push(seed.of(model).to.of(model)),
@@ -111,14 +124,14 @@ impl<'m> Cx<'_, 'm> {
         Ok(())
     }
 
-    /// Takes in the calls `x.kick()` of the function where the class of `x` declares `kick` as a field that can be called: they
-    /// run what was put there. A call that a fact names already is left to that.
+    /// The calls `x.kick()` of the function where the class of `x` declares `kick` as a field that can be called: they run what
+    /// was put there. A call that a fact names already (`stated`, by its text and its line) is left to that.
     // port: src/core/value-flow.ts#fieldInvokes@f30eaaef8766
-    fn add_field_invokes(self, file: FileId, function: &FunctionInfo, scope: &mut Scope<'m>) -> Res<()> {
+    pub(crate) fn field_invokes(self, file: FileId, symbol: Text, function: &FunctionInfo, stated: impl Fn(Text, u32) -> bool) -> Res<Vec<FieldInvoke>> {
         let (run, model) = (self.run, self.run.model());
-        let fields = self.callable_fields();
+        let (fields, mut found) = (self.callable_fields(), Vec::<FieldInvoke>::new());
         if fields.is_empty() {
-            return Ok(());
+            return Ok(found);
         }
         for call in function.calls.of(model) {
             if call.bound_locally(model).is_some() || call.passed(model).is_some() || call.read.is_some() {
@@ -132,21 +145,36 @@ impl<'m> Cx<'_, 'm> {
             }
             let Some(member) = run.texts.find(member).filter(|member| fields.contains(*member) && !run.texts.get(*member).contains('.')) else { continue };
             let (name, line) = (call.name.into(), call.line);
-            if member == Text::EMPTY || scope.invokes.iter().any(|stated| stated.call == name && stated.line == line) {
+            if member == Text::EMPTY || stated(name, line) || found.iter().any(|one| one.call == name && one.line == line) {
                 continue;
             }
             let receiver = run.texts.keep(receiver);
-            if self.callable_owner(FieldCall { file, symbol: scope.symbol, receiver, member })?.is_some() {
-                scope.invokes.push(Invoke { name: receiver, member: Some(member), call: name, line, declared: None, rule: Rule::Written });
+            if self.callable_owner(FieldCall { file, symbol, receiver, member })?.is_some() {
+                found.push(FieldInvoke { receiver, member, call: name, line });
             }
         }
+        Ok(found)
+    }
+
+    fn add_field_invokes(self, file: FileId, function: &FunctionInfo, scope: &mut Scope<'m>) -> Res<()> {
+        let stated = |call, line| scope.invokes.iter().any(|stated| stated.call == call && stated.line == line);
+        for FieldInvoke { receiver, member, call, line } in self.field_invokes(file, scope.symbol, function, stated)? {
+            scope.invokes.push(Invoke { name: receiver, member: Some(member), call, line, declared: None, rule: Rule::Written });
+        }
         Ok(())
+    }
+
+    /// The class of the file that a closure is written in. The closure is a function of its own.
+    // port: src/core/value-flow.ts#closureClassOf@3cfe4fd36f5f
+    pub(crate) fn closure_class(self, file: &FileAnalysis, function: &FunctionInfo) -> Option<Id<ClassInfo>> {
+        let (run, model) = (self.run, self.run.model());
+        let within = function.enclosing_class(model).filter(|class| model::says(*class))?;
+        file.classes.ids().find(|class| run.class_name(class.of(model)) == Text::from(within))
     }
 
     /// The scopes of a file, in the order functions, methods, code outside functions. That code is a function where the reader
     /// made one of it.
     // port: src/core/value-flow.ts#scopesOf@641750cfda83
-    // port: src/core/value-flow.ts#closureClassOf@3cfe4fd36f5f
     fn value_scopes(self, file: &'m FileAnalysis) -> Res<Vec<Scope<'m>>> {
         let (run, model) = (self.run, self.run.model());
         let (path, module) = (file.file_path, file.module_value_flow.unwrap_or_default());
@@ -156,9 +184,7 @@ impl<'m> Cx<'_, 'm> {
         let mut scopes = Vec::new();
         for id in file.functions.ids() {
             let function = id.of(model);
-            // A closure is a function of its own, in the class that it is written in.
-            let within = function.enclosing_class(model).filter(|class| model::says(*class));
-            let class = within.and_then(|within| classes.iter().find(|class| run.class_name(class) == Text::from(within)));
+            let class = self.closure_class(file, function).map(|class| class.of(model));
             let mut of = scope(function.name.into(), Some(id), class);
             self.add_facts(path, function.value_flow.unwrap_or_default(), &mut of)?;
             if setup == Some(id) {
