@@ -119,6 +119,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
 
     /// Whether a class of the project declares a method of the name, one of an instance that is built in place aside
     /// (`projectDeclaresMethod`, symbol-linker.ts:5509).
+    // port: src/core/symbol-linker.ts#projectDeclaresMethod@27b74c4e5589
     pub(super) fn project_declares_method(&self, name: Text) -> bool {
         let model = self.cx.run.model();
         let names = || {
