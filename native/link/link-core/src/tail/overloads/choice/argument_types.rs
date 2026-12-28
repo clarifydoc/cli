@@ -111,6 +111,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// While the guard lives, the parameters and the locals of the caller are those of the overload that holds the call
     /// (`add(Builder b)` beside `add(Spec s)`) (`atCallSite`, symbol-linker.ts:5338).
+    // port: src/core/symbol-linker.ts#atCallSite@f74779bb13bd
     pub(super) fn at_call_site(&self) -> guards::Kept<'r, Option<CallAt>> {
         let call = self.site.call.of(self.cx().run.model());
         let at = CallAt { file: self.file(), symbol: self.link.source_symbol, line: call.line, column: call.column.map(Num::get) };
@@ -126,6 +127,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// type of the field or the declared result of the method that its last step names, in the scope of the caller, else step by
     /// step. `?` where nothing declares it. A chain whose first name the route itself binds is read step by step alone, for the
     /// list of the callable may type that of another case (`memberKind`, symbol-linker.ts:5355).
+    // port: src/core/symbol-linker.ts#memberKind@ae1103ad7755
     pub(super) fn member_kind(&self, chain: &str, key_of: &dyn Fn(Text) -> Res<Text>) -> Res<Option<Text>> {
         let head = chain.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
         let own = self.site.route_names.as_ref().is_some_and(|names| names.has_text(&self.cx().run.texts, head));
@@ -133,6 +135,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     }
 
     /// (`memberKindAt`, symbol-linker.ts:5362)
+    // port: src/core/symbol-linker.ts#memberKindAt@8cfb90ca016e
     fn member_kind_at(&self, chain: &[Segment], key_of: &dyn Fn(Text) -> Res<Text>) -> Res<Option<Text>> {
         let cx = self.cx();
         let declared = match cx.chain_declared_type(self.place(), chain, 0)? {
@@ -156,6 +159,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// (`Attached[Update].value`, declared as `R`, is an `Update`). None where a step says nothing, and for a placeholder.
     /// `members`: the reading of [`Argument::member_kind_at`] is asked before, for the same chain at the same call
     /// (`argumentChainKind`, symbol-linker.ts:5391).
+    // port: src/core/symbol-linker.ts#argumentChainKind@2bd381ea665d
     pub(super) fn argument_chain_kind(&self, written: &str, key_of: &dyn Fn(Text) -> Res<Text>, members: bool) -> Res<Option<Text>> {
         let Some(chain) = self.chain(written) else { return Ok(None) };
         let _call = self.at_call_site();
@@ -171,6 +175,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// The declared type of a chain as written, with the file of it, and never a type parameter. A call that nothing declares a
     /// result of has the one that the plugin states of a member that every value has (`argumentType`, symbol-linker.ts:5410).
+    // port: src/core/symbol-linker.ts#argumentType@3418b99bd849
     fn argument_type(&self, chain: &[Segment], depth: u32) -> Res<Option<Written>> {
         let declared = self.declared_argument_type(chain, depth)?;
         let Some(last) = chain.last().filter(|last| declared.is_none() && last.call && !last.ctor && self.text(last.name) != ELEMENT_STEP) else {
@@ -187,6 +192,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     }
 
     /// (`declaredArgumentType`, symbol-linker.ts:5418)
+    // port: src/core/symbol-linker.ts#declaredArgumentType@421a29651e9d
     fn declared_argument_type(&self, chain: &[Segment], depth: u32) -> Res<Option<Written>> {
         let cx = self.cx();
         let [head, ..] = chain else { return Ok(None) };
@@ -244,6 +250,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// The type of an argument that a closure or a pattern around the call binds. An operator that hands on two arguments has a
     /// type for each; one entry is the type of the one that it hands on (`lambdaArgumentType`, symbol-linker.ts:5444).
+    // port: src/core/symbol-linker.ts#lambdaArgumentType@143fa3a0c324
     pub(super) fn lambda_argument_type(&self, from: &'m CallInfoArgFrom) -> Res<Option<Written>> {
         let types = self.handed_types(Given::of_binding(self.cx(), from))?.unwrap_or_default();
         Ok(match from.nth {
@@ -262,6 +269,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// What a reference or a closure is handed: the type that the plugin states, else what the chain declares that it is handed
     /// by, or what the operators of that type hand on. One entry stands for every argument, several are one each, None for one
     /// that nothing says (`handedTypes`, symbol-linker.ts:5455).
+    // port: src/core/symbol-linker.ts#handedTypes@b7062afc810e
     pub(super) fn handed_types(&self, handed: Given<'m>) -> Res<Option<Vec<Option<Written>>>> {
         let cx = self.cx();
         let one = |told: Option<Written>| Ok(told.map(|told| vec![Some(told)]));
@@ -314,6 +322,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// What a chain declares whose first name is a value of the type (`club.cars()` in a closure that is handed a `Club`), with
     /// `element` what the operators of that type hand on. None where a step is not declared (`headedTypes`,
     /// symbol-linker.ts:5489).
+    // port: src/core/symbol-linker.ts#headedTypes@1bfb7d92772e
     fn headed_types(&self, head: Written, from: &str, element: bool) -> Res<Option<Vec<Written>>> {
         let cx = self.cx();
         let Some(chain) = self.chain(from).filter(|chain| chain.len() <= MAX_RECEIVER_CHAIN + 1) else { return Ok(None) };
@@ -348,6 +357,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// The class of the project that a value of the declared type is of. None for a type of a library (`projectPoint`,
     /// symbol-linker.ts:5517).
+    // port: src/core/symbol-linker.ts#projectPoint@c7d69099837a
     fn project_point(&self, owner: Written) -> Res<Option<TypeRef>> {
         let cx = self.cx();
         let head = type_head_name(self.text(owner.text));
@@ -360,6 +370,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// The declared type of a parameter, of a local or of a field of the class. A local that states a call has the type that this
     /// one declares (`variableType`, symbol-linker.ts:5524).
+    // port: src/core/symbol-linker.ts#variableType@91bd7d223360
     fn variable_type(&self, name: Text, depth: u32) -> Res<Option<Written>> {
         let (cx, run, model) = (self.cx(), self.cx().run, self.cx().run.model());
         let stated = |written: Option<&str>| {
@@ -403,6 +414,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// What a member of a value of the declared type is declared to be: that of the field, the getter or the method of a class of
     /// the project, else what the plugin states of the library type (`memberDeclaredType`, symbol-linker.ts:5543).
+    // port: src/core/symbol-linker.ts#memberDeclaredType@5c8279c27e4f
     fn member_declared_type(&self, owner: Written, member: &Segment) -> Res<Option<Written>> {
         let (cx, run, model) = (self.cx(), self.cx().run, self.cx().run.model());
         let written = self.text(owner.text);
@@ -453,6 +465,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// What a getter without parameters of the class declares, read without a call (`getterDeclaredReturn`,
     /// symbol-linker.ts:5566).
+    // port: src/core/symbol-linker.ts#getterDeclaredReturn@e9607f549314
     fn getter_declared_return(&self, class: TypeRef, name: Text) -> Res<Option<DeclaredType>> {
         if self.cx().runs_getter(class, name)? {
             self.cx().method_declared_return(class, name)
@@ -464,6 +477,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// A call on a class of the project itself (`Fixtures.find(id)`): the result that its method declares, one of a library too
     /// (`Query[Club]`), which the walk from a receiver leaves out. Only where the scope names no value so. A member without
     /// parentheses is one only where it runs a getter (`classCallDeclaredType`, symbol-linker.ts:5584).
+    // port: src/core/symbol-linker.ts#classCallDeclaredType@b3be8f925289
     fn class_call_declared_type(&self, chain: &[Segment]) -> Res<Option<DeclaredType>> {
         let cx = self.cx();
         let [head, last] = chain else { return Ok(None) };
@@ -487,6 +501,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// A variable that no declaration types, by the call that it is made from (`res <- league.update(club)`): the class of the
     /// project that the declared result of that call names, as a key. None where the initializers do not agree on one and where
     /// the result is no class of the project (`initializedKind`, symbol-linker.ts:5656).
+    // port: src/core/symbol-linker.ts#initializedKind@24594fde80c7
     pub(super) fn initialized_kind(&self, name: Text, key_of: &dyn Fn(Text) -> Res<Text>, in_route: bool) -> Res<Option<Text>> {
         let (cx, run) = (self.cx(), self.cx().run);
         let mut made = self.locals(name).filter(|seen| seen.from().is_some() && seen.written(run).is_empty());
@@ -519,6 +534,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// What a local that is made from a call holds of its declared result: with the async types of the language opened where it is
     /// awaited. Where a generic type is left, a generator binds the one element of it and nothing else is known (`awaitedHeld`,
     /// symbol-linker.ts:5689).
+    // port: src/core/symbol-linker.ts#awaitedHeld@4ada736bcfbd
     fn awaited_held(&self, declared: Written, awaited: bool) -> Held<'r> {
         let (cx, run) = (self.cx(), self.cx().run);
         let written = trim(self.text(declared.text));
@@ -537,6 +553,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     /// What the method of the class declares, for the type of an argument. An overloaded one says it too, where every overload
     /// declares one generic type over other arguments (`Ticket<T, Void> of(Class<T>)`, `Ticket<T, O> of(Class<T>, O)`): that type
     /// with wildcards for its arguments (`argumentMethodReturn`, symbol-linker.ts:20665).
+    // port: src/core/symbol-linker.ts#argumentMethodReturn@24ee25245ef4
     fn argument_method_return(&self, class: TypeRef, method: Text) -> Res<Option<DeclaredType>> {
         let (cx, texts) = (self.cx(), &self.cx().run.texts);
         if let Some(one) = cx.method_declared_return(class, method)? {

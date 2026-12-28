@@ -20,6 +20,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// The declared type of the parameter or the local of the name. `link` is a copy, whose source a route's body changes
     /// ([`CallSite::typing`]). None where nothing of the name is bound or its type is not decided: bindings of other types, a type
     /// parameter, an alias, a path, a name that several classes have (`boundType`, symbol-linker.ts:5629).
+    // port: src/core/symbol-linker.ts#boundType@1fef85c83e18
     pub(in crate::tail::overloads) fn bound_type(&self, link: &Link, site: &CallSite<'m>, name: Text) -> Res<Option<BoundType>> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         // Blocks beside each other may bind the name to other types, and one call of a name stands for its repeats.

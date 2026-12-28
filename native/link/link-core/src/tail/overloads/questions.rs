@@ -70,7 +70,8 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
         let (file, symbol) = (asked.file(at), asked.text(at + 1));
         match asked.flag(at + 2) {
             true => self.picking.groups.whole_class.get((file, symbol)).map(|whole| whole.list.clone()),
-            false => self.picking.group(file, symbol),
+            // The one constructor of a class is in no group, and a question may be about it.
+            false => self.picking.group(file, symbol).or_else(|| self.picking.groups.lone_constructors.get((file, symbol)).cloned()),
         }
     }
 
@@ -78,10 +79,15 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
         self.picking.on_line(group, told(line)).expect("an overload of the line")
     }
 
-    /// The overloads of the group from `at` on whose lines are the parameter behind it, in the order of these.
+    /// The overloads of the group from `at` on whose lines are the parameter behind it, in the order of these. A line that is given
+    /// again is the next overload that stands on it.
     fn on_lines(&self, asked: Params<'r, 'm>, at: usize) -> Vec<OverloadId> {
         let group = self.group(asked, at).expect("the group of the lines");
-        numbers(self.picking.cx.run, asked.texts(at + 3)).into_iter().map(|line| self.on_line(&group, line)).collect()
+        let lines = numbers(self.picking.cx.run, asked.texts(at + 3));
+        // A line that is told twice means one overload after the other.
+        let earlier = |n: usize| lines[..n].iter().filter(|line| **line == lines[n]).count();
+        let on_line = |line: u32| group.iter().copied().filter(move |overload| self.picking.overload(*overload).line == told(line));
+        lines.iter().enumerate().map(|(n, line)| on_line(*line).nth(earlier(n)).expect("an overload of the line")).collect()
     }
 
     fn overloads(&self, asked: Params<'r, 'm>, answer: &mut Answer<'r, 'm>) -> Res<()> {

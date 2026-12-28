@@ -108,6 +108,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// left: with one of them that accepts it, only those stay and what has the same parameter types (the twins of one name
     /// under `#ifdef`). None where nothing fits: who asks then reads the whole group.
     // port: src/core/overload-fit.ts#overloadsFitting@d4953e44c0c9
+    // port: src/core/overload-fit.ts#typeSignature@914800919696
     pub(crate) fn overloads_fitting(self, group: &[FitDef<'m>], fit: &Fit, picked: &[usize]) -> Vec<usize> {
         let mut fitting: Vec<usize> = (0..group.len()).filter(|place| self.accepts(&group[*place], fit)).collect();
         let picks: Vec<usize> = picked.iter().copied().filter(|place| fitting.contains(place)).collect();
