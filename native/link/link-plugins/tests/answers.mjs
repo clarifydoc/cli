@@ -192,6 +192,10 @@ function asked(ts, { analyses, subProjects, ask }) {
     typeNames: (language, type) => registry.manifestFor(language).structuralMatch.typeNames(type).map(({ name, qualifier }) => [name, qualifier ?? null]),
     packagePrivate: (language, name) => registry.manifestFor(language).structuralMatch.packagePrivate(name),
     grpcServiceOf: (from) => analyses[number.get(from)].classes.map((held) => registry.pluginFor(languageOf.get(from)).grpcServiceOf(held) || null),
+    keepUncalledRoutes: (from) => {
+      const held = analyses[number.get(from)];
+      return held.functions.map((declared) => registry.pluginFor(held.language).keepUncalledRoutes(declared, held, analyses));
+    },
     foreignImportTarget: (from, source) => {
       const target = hook(from, "foreignImportTarget")(source);
       return target && [target.language, target.type, target.member];

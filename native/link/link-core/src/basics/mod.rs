@@ -4,6 +4,7 @@
 
 pub(crate) mod arg_fit;
 pub(crate) mod callers;
+pub(crate) mod cut_text;
 pub(crate) mod filled;
 pub(crate) mod fit;
 pub(crate) mod limits;

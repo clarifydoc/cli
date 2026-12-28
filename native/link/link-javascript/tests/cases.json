@@ -119,6 +119,24 @@
 "questions": [
 {"ask":"autoImportedComponent","of":[["","web"],["kit","clubkit","kitkit","club"]],"answers":[null,2,null,null,null,null,null,null]}
 ]
+},
+{
+"files": [
+{"filePath":"clubs.js","language":"javascript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[{"name":"default","kind":"default","line":1,"sourceName":"clubRoutes"},{"name":"carRoutes","kind":"function","line":2,"sourceName":"carRoutes"}]},
+{"filePath":"whole/clubs.js","language":"javascript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[{"name":"default","kind":"default","line":1},{"name":"default","kind":"default","line":2,"sourceName":"League.clubRoutes"}]},
+{"filePath":"named/clubs.js","language":"javascript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[{"name":"default","kind":"function","line":1,"sourceName":"clubRoutes"}]},
+{"filePath":"none/clubs.js","language":"javascript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[]},
+{"filePath":"clubs.ts","language":"typescript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[{"name":"default","kind":"default","line":1,"sourceName":"clubRoutes"},{"name":"carRoutes","kind":"function","line":2,"sourceName":"carRoutes"}]},
+{"filePath":"whole/clubs.ts","language":"typescript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[{"name":"default","kind":"default","line":1},{"name":"default","kind":"default","line":2,"sourceName":"League.clubRoutes"}]},
+{"filePath":"named/clubs.ts","language":"typescript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[{"name":"default","kind":"function","line":1,"sourceName":"clubRoutes"}]},
+{"filePath":"none/clubs.ts","language":"typescript","imports":[],"functions":[{"name":"clubRoutes"},{"name":"League.clubRoutes"},{"name":"Cup.clubRoutes"},{"name":"carRoutes"},{"name":"default"},{"name":"League.default"},{"name":"defaults"},{"name":""}],"classes":[],"exports":[]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"keepUncalledRoutes","of":["every file"],"answers":[[true,true,true,false,true,true,false,false],[false,true,false,false,true,true,false,false],[false,false,false,false,false,false,false,false],[false,false,false,false,false,false,false,false],[true,true,true,false,true,true,false,false],[false,true,false,false,true,true,false,false],[false,false,false,false,false,false,false,false],[false,false,false,false,false,false,false,false]]}
+]
 }
 ]
 }

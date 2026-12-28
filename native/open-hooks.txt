@@ -1,7 +1,1 @@
 # The hooks that a language's plugin has and its crate in Rust does not. `cargo test -p link-plugins` fails where this list and the crates differ.
-go keep_uncalled_routes
-javascript keep_uncalled_routes
-python keep_uncalled_routes
-typescript keep_uncalled_routes
-jcl resolve_import                         # the linker asks it
-gdscript resolve_import_by_files           # the linker asks it

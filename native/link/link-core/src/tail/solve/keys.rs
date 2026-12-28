@@ -9,6 +9,10 @@ use model::FileId;
 pub(super) struct Cell(u32);
 
 impl Cell {
+    pub(super) fn at(index: usize) -> Self {
+        Cell(index as u32)
+    }
+
     pub(super) fn index(self) -> usize {
         self.0 as usize
     }
@@ -92,6 +96,16 @@ impl Cells {
 
     pub(super) fn keys(&self) -> impl ExactSizeIterator<Item = CellKey> + '_ {
         self.0.rows().iter().map(|(key, _)| *key)
+    }
+}
+
+/// A call inside a function, by the order in which the calls were met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct SiteId(pub(super) u32);
+
+impl SiteId {
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
     }
 }
 

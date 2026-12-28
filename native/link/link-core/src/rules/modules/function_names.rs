@@ -43,7 +43,7 @@ impl<'r> Cx<'r, '_> {
     /// Whether the symbol names a function, a method or a class that the file declares, or its default export: a component file
     /// has nothing else.
     // port: src/core/symbol-linker.ts#isCallableSymbol@13d29594e2bc
-    pub(super) fn is_callable_symbol(self, file: FileId, symbol: Text) -> bool {
+    pub(crate) fn is_callable_symbol(self, file: FileId, symbol: Text) -> bool {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
         let written = texts.get(symbol);
         if written == "default" {

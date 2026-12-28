@@ -117,6 +117,10 @@ impl Asking<'_, '_> {
                 let services = run.analysis(self.file(from)).classes.of(run.model()).iter().map(|class| service_of(class, run));
                 services.map(|service| service.filter(|service| !service.is_empty())).collect()
             }
+            ("keepUncalledRoutes", [from]) => {
+                let keeps = hooks(from).keep_uncalled_routes()?.unwrap();
+                run.analysis(self.file(from)).functions.of(run.model()).iter().map(|function| keeps(function, self.file(from), run)).collect()
+            }
             ("foreignImportTarget", [from, source]) => {
                 let target = hooks(from).foreign_import_target()?.unwrap()(text(source));
                 target.map_or(Value::Null, |target| json!([id(target.language), target.type_name, target.member]))

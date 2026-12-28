@@ -12,7 +12,7 @@ use link_shared::written::is_word;
 use model::{said, says, ClassInfo, FileAnalysis, FunctionInfo, InlineModuleSpan, Model, ParamInfo};
 use std::cmp::Reverse;
 
-/// The owner paths of a file. Of the names that the TypeScript answers with one, only a class is asked for so far.
+/// The owner paths of the classes of a file. Those of its functions are [`OwnerFunctions`](super::OwnerFunctions).
 #[derive(Default)]
 pub(crate) struct OwnerIndex {
     /// By the name and the line, for each class that stands in another declaration or whose plugin states a path.
@@ -32,30 +32,34 @@ impl<'r> Cx<'r, '_> {
 impl OwnerIndex {
     /// What the links call the class: its path, or its name where nothing holds it.
     pub fn class_symbol(&self, run: &Run, class: &ClassInfo) -> Text {
-        let name = run.class_name(class);
-        self.classes.get(&(name, class.line)).copied().unwrap_or(name)
+        self.path_at(run.class_name(class), class.line)
+    }
+
+    /// The same by the name and the line of the class.
+    pub(super) fn path_at(&self, name: Text, line: u32) -> Text {
+        self.classes.get(&(name, line)).copied().unwrap_or(name)
     }
 }
 
 /// A declaration of the file, written or generated.
-struct Node<'m> {
+pub(super) struct Node<'m> {
     /// `None` for a function.
-    class: Option<&'m ClassInfo>,
-    name: Text,
-    line: u32,
-    end_line: u32,
+    pub(super) class: Option<&'m ClassInfo>,
+    pub(super) name: Text,
+    pub(super) line: u32,
+    pub(super) end_line: u32,
     /// Only of a function that states them (`FunctionInfo.column`).
-    columns: Option<Columns>,
+    pub(super) columns: Option<Columns>,
     /// A method of a class of the file.
     member: bool,
-    stated: Stated<'m>,
-    symbol: Text,
+    pub(super) stated: Stated<'m>,
+    pub(super) symbol: Text,
 }
 
 #[derive(Clone, Copy)]
-struct Columns {
-    start: u32,
-    end: Option<u32>,
+pub(super) struct Columns {
+    pub(super) start: u32,
+    pub(super) end: Option<u32>,
 }
 
 impl Columns {
@@ -66,17 +70,17 @@ impl Columns {
 
 /// What the file states of the functions of one name that start on one line.
 #[derive(Clone, Copy, Default)]
-struct Stated<'m> {
+pub(super) struct Stated<'m> {
     /// The last of them.
     last: Option<&'m FunctionInfo>,
     /// It is a test's title and no member.
     title: bool,
     /// Of the last one that states its columns.
-    columns: Option<Columns>,
+    pub(super) columns: Option<Columns>,
     /// The column of the first.
     first: Option<u32>,
     /// Two of them stand at different columns: each is a declaration of its own.
-    twins: bool,
+    pub(super) twins: bool,
     /// A node has the name.
     noded: bool,
 }
@@ -158,14 +162,18 @@ pub(super) fn owner_index(run: &Run, file: &FileAnalysis, members: &MemberNames)
     index
 }
 
+/// Whether the class has lines of its own.
+pub(super) fn has_block(model: &Model, class: &ClassInfo) -> bool {
+    class.synthetic(model).is_none() && class.line > 0 && class.end_line >= class.line
+}
+
 /// The declarations of a file in source order, each with its symbol; none where no owner can be told.
-fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) -> Vec<Node<'m>> {
+pub(super) fn owner_nodes<'m>(run: &Run<'m>, file: &FileAnalysis, members: &MemberNames) -> Vec<Node<'m>> {
     let model = run.model();
     let lexical = run.states(file.language, |stated| stated.lexical_class_ranges);
     let overloading = run.states(file.language, |stated| stated.overloaded_members);
     let all_classes = file.classes.of(model);
-    let has_block = |c: &ClassInfo| c.synthetic(model).is_none() && c.line > 0 && c.end_line >= c.line;
-    let classes = || all_classes.iter().enumerate().filter(|(_, c)| has_block(c));
+    let classes = || all_classes.iter().enumerate().filter(|(_, c)| has_block(model, c));
     // Where only a name the file declares in two scopes is spelled by its owner: the names written twice.
     let by_owner = !lexical && run.states(file.language, |stated| stated.twin_classes_by_owner);
     let twin_names = if by_owner { written_twice(classes().map(|(_, c)| run.class_name(c))) } else { NameSet::from_iter([]) };

@@ -22,6 +22,7 @@ mod questions;
 mod site;
 
 pub use chosen::{RankedParams, VariadicTail};
+pub(super) use kinds::function_arities_differ;
 pub use questions::OverloadQuestions;
 
 use super::{LinkId, LinkSet, Links, Tail};

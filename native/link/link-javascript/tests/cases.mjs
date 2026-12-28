@@ -25,6 +25,8 @@ const bound = (component, prop, line, origin) => ({ component, prop, line, origi
 const used = (name, importSource) => ({ name, importSource, props: [], line: 1 });
 const registered = (name, importSource, more) => ({ ...used(name, importSource), global: true, ...more });
 
+const MODULE_FUNCTIONS = ["clubRoutes", "League.clubRoutes", "Cup.clubRoutes", "carRoutes", "default", "League.default", "defaults", ""];
+
 export const worlds = [
   {
     files: [{ path: "src/path.ts" }, { path: "src/club.js" }, { path: "assert.js" }],
@@ -119,4 +121,14 @@ export const worlds = [
     ask: [["propLiterals", FILES, ["kind", "ring"]]],
   },
   { files: [{ path: "src/pages/Club.vue" }, { path: "nuxt.config.mjs" }, { path: "components/Club/Kit.vue" }, { path: "components/kit/Kit.vue" }], ask: [["autoImportedComponent", ["", "web"], ["kit", "clubkit", "kitkit", "club"]]] },
+  {
+    // The function that a module gives as a whole, by the name that its export states.
+    files: ["clubs.js", "clubs.ts"].flatMap((path) => [
+      { path, functions: MODULE_FUNCTIONS, facts: { exports: [{ name: "default", kind: "default", line: 1, sourceName: "clubRoutes" }, { name: "carRoutes", kind: "function", line: 2, sourceName: "carRoutes" }] } },
+      { path: `whole/${path}`, functions: MODULE_FUNCTIONS, facts: { exports: [{ name: "default", kind: "default", line: 1 }, { name: "default", kind: "default", line: 2, sourceName: "League.clubRoutes" }] } },
+      { path: `named/${path}`, functions: MODULE_FUNCTIONS, facts: { exports: [{ name: "default", kind: "function", line: 1, sourceName: "clubRoutes" }] } },
+      { path: `none/${path}`, functions: MODULE_FUNCTIONS, facts: { exports: [] } },
+    ]),
+    ask: [["keepUncalledRoutes", FILES]],
+  },
 ];

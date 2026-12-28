@@ -1,6 +1,7 @@
 //! What the Go plugin gives the linker.
 
 mod collection_element;
+mod kept_routes;
 mod packages;
 mod services;
 mod structural;
@@ -23,6 +24,7 @@ pub static HOOKS: Hooks = Hooks {
     },
     directory_member_name: Some(directory_member_name),
     grpc_service_of: Some(services::grpc_service),
+    keep_uncalled_routes: Some(kept_routes::keep_uncalled_routes),
     ..Hooks::NONE
 };
 
