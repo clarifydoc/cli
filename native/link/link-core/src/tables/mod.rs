@@ -3,7 +3,7 @@
 mod base_twin;
 mod build;
 mod class_index;
-mod class_nesting;
+pub(crate) mod class_nesting;
 pub(crate) mod keys;
 mod owner_functions;
 mod owner_index;

@@ -3,7 +3,7 @@
 use crate::basics::arg_fit::Ranking;
 use crate::name_set::NameSet;
 use link_api::{Rows, Text};
-use model::{FileId, FunctionInfo, Language, ParamInfo, ValueBinding};
+use model::{FileId, FunctionInfo, Language, Model, ParamInfo, ValueBinding};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -64,6 +64,29 @@ pub(in crate::tail) enum Param<'m> {
     /// The instance that a reference through the type is handed first (`Club::describe`): the parameter `this`, whose type is
     /// this name. No file declares it.
     Instance(Text),
+}
+
+impl<'m> Param<'m> {
+    /// The parameter as its file declares it.
+    pub(in crate::tail) fn declared(self) -> Option<&'m ParamInfo> {
+        match self {
+            Param::Declared(param) => Some(param),
+            Param::Instance(_) => None,
+        }
+    }
+
+    /// Its type. An empty one is told as it is.
+    pub(in crate::tail) fn written(&self) -> Option<Text> {
+        match self {
+            Param::Declared(param) => param.r#type.map(Text::from),
+            Param::Instance(class) => Some(*class),
+        }
+    }
+
+    /// Whether it takes any number of arguments.
+    pub(in crate::tail) fn is_variadic(&self, model: &Model) -> bool {
+        self.declared().is_some_and(|param| param.variadic(model) == Some(true))
+    }
 }
 
 /// The result of an overload, as far as an argument list may be handed to it.
