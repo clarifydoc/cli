@@ -29,7 +29,7 @@ impl<'m> Picking<'_, '_, 'm> {
         self.rest_on_bodies()?;
         // A line past every line stands for an overload and is none of a file. No link of the list may keep one.
         let is_left_past = |link: &LinkId| self.line_of(*link).past > 0 && !self.picks.unfit.borrow().contains(*link);
-        never!(self.links.borrow().order().iter().any(is_left_past), 5107);
+        never!(self.links.borrow().order().iter().any(is_left_past), 5132);
         if let Some(ties) = ties {
             for (link, tied) in self.picks.tied_on.take().rows() {
                 let of = self.link(*link);

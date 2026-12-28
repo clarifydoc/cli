@@ -112,7 +112,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// arguments misfit does not take them.
     fn takes_all(&self, file: FileId, symbol: Text, taken: Taken) -> Res<bool> {
         let (cx, model) = (self.cx, self.cx.run.model());
-        let Some((class, name)) = cx.cut_at_last_dot(symbol) else { outside!(4200) };
+        let Some((class, name)) = cx.cut_at_last_dot(symbol) else { outside!(4203) };
         for method in self.methods_here(file, class, name) {
             let params = || method.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true));
             let (min, max) = arity_of(model, params(), method.variadic(model) == Some(true));
@@ -161,7 +161,7 @@ impl<'m> Picking<'_, '_, 'm> {
     pub(super) fn implementation_of(&self, list: &[OverloadId], declared: Option<(FileId, Text)>, counts: &[u32]) -> Res<Option<OverloadId>> {
         let model = self.cx.run.model();
         let Some((file, symbol)) = declared else { return Ok(None) };
-        let Some((class, name)) = self.cx.cut_at_last_dot(symbol) else { outside!(4232) };
+        let Some((class, name)) = self.cx.cut_at_last_dot(symbol) else { outside!(4231) };
         let first = self.overload(list[0]);
         let mut written: Vec<Vec<Text>> = Vec::new();
         for method in self.methods_here(file, class, name) {
@@ -253,7 +253,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let key = (of.target_file, of.target_symbol);
         self.picks.inherits.get_or_try(key, || {
             let cx = self.cx;
-            let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { outside!(4280) };
+            let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { outside!(4279) };
             // Most groups need no walk.
             if self.is_only_group(method) || !self.states_supertype(of.target_file, owner) {
                 return Ok(false);
