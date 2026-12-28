@@ -73,7 +73,9 @@ pub(crate) fn overload_type_key(written: &str) -> Cow<'_, str> {
     let stars = if bare.contains('(') { 0 } else { bare.matches('*').count() };
     let words: Vec<&str> = bare.split(|c| matches!(c, '&' | '*') || is_space(c)).filter(|word| !word.is_empty()).collect();
     let name = words.join(" ");
-    let name = name.rsplit_once("::").map_or(name.as_str(), |(_, last)| last);
+    // `std::` goes first: of `std:::Club` it leaves `:Club`.
+    let name = name.strip_prefix("::").unwrap_or(&name).strip_prefix("std::").unwrap_or(&name);
+    let name = name.rsplit_once("::").map_or(name, |(_, last)| last);
     if let Some(arguments) = arguments {
         return Cow::Owned(format!("{name}{arguments}"));
     }

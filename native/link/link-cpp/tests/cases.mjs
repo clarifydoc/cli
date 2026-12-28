@@ -20,7 +20,7 @@ const DECLARED = [
   ...["char*", "const char*", "const char *", "char const *", "char* const", "char**", "const char**", "unsigned char*", "wchar_t*", "int*", "int *", "int&", "int&&", "int**", "int * *", "int*&", "void*", "const void *", "void**", "size_t*", "Club*", "const Club *", "Club const*", "Club&", "const Club&", "Club&&", "Club**", "struct Club*", "enum Position", "class league::Club", "typename T::value_type"],
   ...["char[]", "const char[]", "int[]", "Club[]", "char*[]", "Club[][]", "[]", "unsigned char[]", "const Club*[]"],
   ...["std::vector<Club>", "const std::vector<Club>&", "std::vector<const Club*>", "std::vector< Club >*", "std::map<Boot, Club>", "std::vector<Club>::iterator", "std::function<void(int)>", "Box<int>", "Box<unsigned int>", "Box<int", "Box>int<", "vector<vector<Club>>"],
-  ...["void (*)(int)", "void(int)", "int (*)[11]", "Club (*pick)(Boot*)", "league::Club", "::league::Club", "league::cup::Club", "league:::Club", "constant", "const_iterator", "classy", "my_struct", "volatile int", "static const int", "register char", "mutable Club", "toString", "constructor", "Clüb", "constClüb", "const\nClub", "union Kit*"],
+  ...["void (*)(int)", "void(int)", "int (*)[11]", "Club (*pick)(Boot*)", "league::Club", "::league::Club", "league::cup::Club", "league:::Club", "std:::Club", "::std:::string", "std:::vector<Club>", "std:::league::Club", ":::Club", "constant", "const_iterator", "classy", "my_struct", "volatile int", "static const int", "register char", "mutable Club", "toString", "constructor", "Clüb", "constClüb", "const\nClub", "union Kit*"],
 ];
 
 /** Parameters and aliases with each place for a `const`, and pointers that own what they reach. */
