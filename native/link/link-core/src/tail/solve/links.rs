@@ -355,7 +355,7 @@ impl Solver<'_, '_, '_, '_> {
 }
 
 /// How many functions there are, where the overloads of a name are one.
-fn count_names(targets: impl Iterator<Item = HeldTarget>) -> usize {
+pub(super) fn count_names(targets: impl Iterator<Item = HeldTarget>) -> usize {
     let (mut names, mut others) = (NumberSet::default(), 0);
     let mut count = 0;
     for target in targets {
@@ -370,7 +370,7 @@ fn count_names(targets: impl Iterator<Item = HeldTarget>) -> usize {
 
 /// What of a written name tells one value from another: a function written in place whole, else what stands before the first
 /// point, colon or bracket.
-fn written_name(name: &str) -> &str {
+pub(super) fn written_name(name: &str) -> &str {
     let end = if name.starts_with('<') { None } else { name.find(['.', ':', '(', '[']) };
     end.filter(|end| *end > 0).map_or(name, |end| &name[..end])
 }

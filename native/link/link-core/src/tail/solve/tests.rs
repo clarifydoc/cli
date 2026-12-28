@@ -1,6 +1,9 @@
 //! Files of a few functions with the facts that are read of them, solved as a run solves them.
 
 mod by_hand;
+mod known;
+mod overloads;
+mod places;
 
 use super::solver::{Ground, Kind, Solver};
 use super::{solve_value_flow, SolveOptions};
@@ -99,6 +102,8 @@ struct Asked<'a> {
     stated: &'a str,
     files: &'a [(&'a str, &'a str)],
     links: &'a [Reached<'a>],
+    /// What the links say beside that.
+    says: Option<fn(&mut Link)>,
     /// The requirements with the methods that answer them, as links of an interface fan-out.
     fanouts: &'a [Reached<'a>],
     options: SolveOptions,
@@ -109,7 +114,9 @@ impl Asked<'_> {
         with_run(Given::of(&PATH_HOOKS, &fields(&[BY_PATH, self.stated]), self.files), |cx| {
             let mut links = Links::default();
             for link in self.links {
-                links.add_made(Made { link: link_of(cx, *link), call: None });
+                let mut link = link_of(cx, *link);
+                self.says.into_iter().for_each(|says| says(&mut link));
+                links.add_made(Made { link, call: None });
             }
             let fanouts: Vec<LinkId> = self.fanouts.iter().map(|link| links.keep(link_of(cx, *link), None)).collect();
             test(&FlowHost::new(cx, &mut links, [&fanouts, &[]], self.options).expect("a host"))
