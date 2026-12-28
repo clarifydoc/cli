@@ -104,10 +104,16 @@ impl<'r, 'm> Answer<'r, 'm> {
         })
     }
 
-    /// A link with fields that are none of its own.
-    pub(crate) fn link_with(&mut self, link: &Link, more: impl FnOnce(Record<'r, 'm>) -> Record<'r, 'm>) -> Res<()> {
+    /// An object with a link in it: `respelled` may write other fields into the link, `beside` writes those beside it.
+    pub(crate) fn link_with(
+        &mut self,
+        link: &Link,
+        respelled: impl FnOnce(Record<'r, 'm>) -> Record<'r, 'm>,
+        beside: impl FnOnce(Record<'r, 'm>) -> Record<'r, 'm>,
+    ) -> Res<()> {
         let (cx, tell) = (self.cx, self.tell_link);
-        self.json(|line| more(Record::told(cx.run, &tell(cx, link))).write(line))
+        let link = respelled(Record::told(cx.run, &tell(cx, link)));
+        self.json(|line| beside(Record::new(cx.run).with("link", |line| link.write(line))).write(line))
     }
 
     pub fn point(&mut self, point: Option<&Point>) -> Res<()> {

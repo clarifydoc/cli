@@ -17,7 +17,7 @@ use model::Language;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub(super) use rank::rank;
+pub(super) use rank::{least_specialized_out, rank};
 
 /// The number of the site, the link, the language of the overload and whether its parameters are ranked, and what was read.
 type LastArguments = ((u32, LinkId, Language, bool), Rc<ArgumentKinds>);
