@@ -166,7 +166,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// `plainSymbol`, as a text of the run.
-    pub(super) fn plain(self, symbol: Text) -> Text {
+    pub(crate) fn plain(self, symbol: Text) -> Text {
         let written = self.run.texts.get(symbol);
         match plain_symbol(written) {
             std::borrow::Cow::Borrowed(plain) if plain.len() == written.len() => symbol,

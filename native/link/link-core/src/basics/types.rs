@@ -168,10 +168,15 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// What is known of the interface, of one that is told by its number of type parameters under the key of its class.
     // port: src/core/symbol-linker.ts#interfaceAt@e6f41ab0702d
     pub(crate) fn interface_at(self, file: FileId, name: Text) -> Option<&'r InterfaceEntry> {
+        self.interface_id_at(file, name).map(|interface| self.tables.interfaces.at(interface))
+    }
+
+    /// The number of that interface.
+    pub(crate) fn interface_id_at(self, file: FileId, name: Text) -> Option<crate::InterfaceId> {
         let interfaces = &self.tables.interfaces;
-        interfaces.of(file, name).or_else(|| {
+        interfaces.id_of(file, name).or_else(|| {
             let class = self.class_info(TypeRef { name, file }).filter(|_| self.tables.arity_twins.has(name))?;
-            interfaces.of(file, class_key(self.run, class))
+            interfaces.id_of(file, class_key(self.run, class))
         })
     }
 
