@@ -9,7 +9,7 @@ use crate::markers::has_marker;
 use crate::rules::names::variables::VariableSite;
 use crate::shape::{before, is_plain_name};
 use crate::{Cx, Link, Res, Site, TypeRef};
-use link_api::{OverloadTypeKey, RefusesArgument, Text};
+use link_api::{NamesInSight, OverloadTypeKey, RefusesArgument, Text};
 use link_shared::only;
 use link_shared::services::bases_of;
 use model::{is_space, said, trim, CallFactsHas, ClassInfoKind, Confidence, FileId, FunctionInfo, ImportInfo, Language, SymbolLinkStrategy};
@@ -148,7 +148,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         } else {
             Cow::Borrowed(types.declares(kind).then_some(kind)?)
         };
-        if let Some(refused) = passed.refuses.and_then(|refuses| refuses(&have, &want.written)) {
+        if let Some(refused) = passed.refuses.and_then(|refuses| refuses(&have, &want.written, &NamesInSight::NONE)) {
             return Some(!refused);
         }
         let fits = |argument: &str, parameter: &str| arg_fit(argument, parameter, types, Ranking::default());
@@ -337,7 +337,7 @@ mod tests {
             value_form: Some(|kind| (kind == "Int").then_some(ValueForm::Boxed)),
             value_supertypes: Some(|key| (key == "string").then_some(&["CharSequence"][..])),
             library_ancestors: Some(|key| (key == "MatchError").then(|| vec!["Throwable"])),
-            refuses_argument: Some(|key, written| (key == "null").then(|| !written.ends_with('?'))),
+            refuses_argument: Some(|key, written, _| (key == "null").then(|| !written.ends_with('?'))),
             ..CallHooks::NONE
         },
         ..Hooks::NONE

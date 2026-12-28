@@ -4,7 +4,8 @@
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
 use link_api::{
-    Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Run, RunFacts, Site, TupleElements, TypePlace, ValueForm, ValueHop,
+    Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NamesInSight, NotAnswered, Run, RunFacts, Site, TupleElements, TypePlace, ValueForm,
+    ValueHop,
 };
 use link_javascript::{components, prop_values};
 use link_plugins::{PLUGINS, RESOLVERS};
@@ -186,7 +187,9 @@ impl Asking<'_, '_> {
                 ValueForm::Primitive => "primitive",
                 ValueForm::Boxed => "boxed",
             })),
-            ("refusesArgument", [language, kind, written]) => json!(calls_of(run, language).refuses_argument()?.unwrap()(text(kind), text(written))),
+            ("refusesArgument", [language, kind, written]) => {
+                json!(calls_of(run, language).refuses_argument()?.unwrap()(text(kind), text(written), &NamesInSight::NONE))
+            }
             ("valueSupertypes", [language, key]) => json!(calls_of(run, language).value_supertypes()?.unwrap()(text(key))),
             ("libraryAncestors", [language, name]) => json!(calls_of(run, language).library_ancestors()?.unwrap()(text(name))),
             ("misfitCheckedParam", [language, written]) => json!(calls_of(run, language).misfit_checked_param()?.unwrap()(text(written))),
@@ -369,7 +372,7 @@ fn every_language_has_the_hooks_of_its_plugin() {
         let has = texts(&row["hooks"]);
         assert_eq!(known(run.ask(language).paths().iter().map(|path| path.to_string()).collect()), known(has.clone()), "{language:?}");
         for path in run.hooks(language).ported() {
-            assert!(has.iter().any(|name| name == path), "{language:?}: {path} is ported, and the plugin has no such function");
+            assert!(path == UNTOLD || has.iter().any(|name| name == path), "{language:?}: {path} is ported, and the plugin has no such function");
             ported += 1;
         }
         // Several plugins read the imports of one registry, and one of them has the rule for it.

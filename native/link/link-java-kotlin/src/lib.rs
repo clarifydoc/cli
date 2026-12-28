@@ -25,7 +25,7 @@ pub static JAVA: Hooks = Hooks {
 pub static KOTLIN: Hooks = Hooks {
     calls: &CallHooks {
         overload_type_key: Some(arg_kinds::kotlin_type_key),
-        refuses_argument: Some(arg_kinds::kotlin_refuses),
+        refuses_argument: Some(|kind, written, _| arg_kinds::kotlin_refuses(kind, written)),
         value_supertypes: Some(arg_kinds::value_supertypes),
         library_ancestors: Some(jvm_library_ancestors),
         ..CallHooks::NONE

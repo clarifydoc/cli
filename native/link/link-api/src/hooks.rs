@@ -1,11 +1,11 @@
 use crate::run::NotAnsweredCounts;
 use crate::{ImportCx, Package, Run, Text};
-use model::{CallFacts, CallFactsHas, ClassInfo, FileId, ImportInfo, Language, LoadedFacts, LoadedFactsHasLoaded};
-use model::{ManifestFacts, ManifestFactsHas, Model, PackageEcosystem};
+use model::{CallFacts, CallFactsHas, ClassInfo, FileId, FunctionInfo, FunctionInfoTemplateParameterKinds, ImportInfo, Language};
+use model::{LoadedFacts, LoadedFactsHasLoaded, ManifestFacts, ManifestFactsHas, Model, PackageEcosystem, ValueBinding};
 use std::borrow::Cow;
 
-/// The form of a hook that nobody has written down yet. It has no value, so no language has a function for it here. Who
-/// ports the first one of the name replaces it with a type of its own.
+/// The form of a function that nobody has written down yet. It has no value, so nobody has one here. Who ports the first
+/// one replaces it with a type of its own.
 #[derive(Clone, Copy, Debug)]
 pub enum Unwritten {}
 
@@ -177,9 +177,42 @@ pub type LexicalPath = fn(&ClassInfo, &[ClassInfo], &Run) -> String;
 pub type LexicalNesting = fn(&[ClassInfo], u32, &Run) -> Vec<String>;
 /// A declared type; the spelling in which overloads compare it.
 pub type OverloadTypeKey = fn(&str) -> Cow<'_, str>;
-/// The kind of an argument and the type of a parameter as written; whether the parameter refuses it. Nothing where the
-/// language leaves it to the general rules.
-pub type RefusesArgument = fn(&str, &str) -> Option<bool>;
+/// The kind of an argument, the type of a parameter as written and what is known of the names in both; whether the parameter
+/// refuses it. Nothing where the language leaves it to the general rules.
+pub type RefusesArgument = fn(&str, &str, &NamesInSight) -> Option<bool>;
+/// A type as written; what the operators of that type of a library hand to the function that they are given
+/// (`Map<String, Club>`: `String` and `Club`). Nothing for any other type.
+pub type HandedArguments = for<'t> fn(&'t str) -> Option<Vec<Cow<'t, str>>>;
+/// The types that two overloads write for the closures of a call, in order: one overload writes functions of no parameters, the
+/// other fills them only by a type parameter that stands for nothing. Whether the first one is called whatever the closures do.
+pub type EmptyClosurePicks = fn(&[&str], &[&str]) -> bool;
+/// The kind of an argument that is a chain of calls (`.cup.getTime(12)`); the type that its last name tells (`Time`).
+pub type ResultTypeHint = fn(&str) -> Option<&str>;
+/// The type of a parameter as written; the template parameter that it forwards (`T&&`: `T`).
+pub type ForwardedParameter = fn(&str) -> Option<&str>;
+/// The type of a parameter as written; what it takes by reference. Nothing for one that is taken by value.
+pub type ParameterBindingOf = for<'t> fn(&'t str) -> Option<ParameterBinding<'t>>;
+/// The type of a parameter as written; whether what the pointer reaches is only read. Nothing where it is no pointer.
+pub type PointeeConst = fn(&str) -> Option<bool>;
+/// A template argument as a call writes it; what it is. Nothing where the text does not tell (`Kit` may be a constant).
+pub type TemplateArgumentKind = fn(&str) -> Option<FunctionInfoTemplateParameterKinds>;
+/// The type that an alias stands for, as written; what a value of it holds. Nothing where the text does not say.
+pub type AliasedValueOf = fn(&str) -> Option<AliasedValue>;
+/// A type of a library as declared, the name of a member and what the lambda returns that the member is handed, where that is
+/// known; the type of the result. The type is `""` where the receiver has none that is known. Nothing where the result is not
+/// known.
+pub type LibraryMemberResult = for<'t> fn(&'t str, &str, Option<&'t str>) -> Option<Cow<'t, str>>;
+/// A class of a library and the name of a static method; the type of the result.
+pub type LibraryStaticResult = for<'t> fn(&'t str, &str) -> Option<&'t str>;
+/// The declared type of a result, and whether the project gives a name a type of its own; whether no value of the type takes a
+/// list of arguments.
+pub type NeverApplied = fn(&str, &dyn Fn(&str) -> bool) -> bool;
+/// The declared type of a result; the types of the one list of arguments that a value of it takes. Nothing where it is not
+/// known.
+pub type ResultTakes = fn(&str) -> Option<&'static [&'static str]>;
+/// A function that nothing in the analysis calls and its file; whether something outside of it may still call it, so that the
+/// routes declared there are kept.
+pub type KeepUncalledRoutes = fn(&FunctionInfo, FileId, &Run) -> bool;
 /// A type as written; whether it is a value or the box of one. Nothing for any other type.
 pub type ValueFormOf = fn(&str) -> Option<ValueForm>;
 /// The key of a value, or `[]` for any array; the types of the library that one may be passed as. Nothing where the language
@@ -234,6 +267,44 @@ pub type LibraryPropertyType = fn(&str, &str) -> Option<&'static str>;
 pub type GrpcServiceOf = for<'r> fn(&'r ClassInfo, &'r Run) -> Option<&'r str>;
 /// The source of an import; the name of the package it names, as packages compare. Nothing where it names none.
 pub type ImportKey = for<'s> fn(&'s str) -> Option<Cow<'s, str>>;
+
+/// What is known of the names that a parameter and an argument write. What an answer needs is worked out before the hook is
+/// asked, or kept by who asks where it fails.
+#[derive(Clone, Copy)]
+pub struct NamesInSight<'n> {
+    /// Whether the name is a type parameter in sight, or an alias, so that it can stand for any type (`openNames`).
+    pub open: &'n dyn Fn(&str) -> bool,
+    /// Whether the project declares a type of the name (`declared`).
+    pub declared: &'n dyn Fn(&str) -> bool,
+}
+
+impl NamesInSight<'_> {
+    /// Nothing is known of any name.
+    pub const NONE: NamesInSight<'static> = NamesInSight { open: &|_| false, declared: &|_| false };
+}
+
+/// How a parameter takes an argument by reference.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParameterBinding<'t> {
+    pub binding: ValueBinding,
+    /// The type under the reference.
+    pub referent: Cow<'t, str>,
+}
+
+/// What a value of an alias holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AliasedValue {
+    pub held: AliasHolds,
+    /// What is held is only read; of a pointer, what it reaches.
+    pub readonly: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AliasHolds {
+    Value,
+    Reference,
+    Pointer,
+}
 
 /// The two forms of a number, a character or a truth value, in a language that tells them apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,8 +433,10 @@ hooks! {
 hooks! {
     /// The parameter lists after a callee's own.
     ResultApplication at "calls.result_application." {
-        never: Unwritten = Flag::WithGroup,
-        takes: Unwritten = Flag::Untold,
+        never: NeverApplied = Flag::WithGroup,
+        /// The plugin table does not say which language has it. One that has the group and not this function says so with one
+        /// that answers nothing.
+        takes: ResultTakes = Flag::Untold,
     }
 }
 
@@ -373,25 +446,25 @@ hooks! {
         // the overload a call means
         overload_type_key: OverloadTypeKey = Flag::OfCalls(CallFactsHas::OverloadTypeKey),
         refuses_argument: RefusesArgument = Flag::OfCalls(CallFactsHas::RefusesArgument),
-        handed_arguments: Unwritten = Flag::OfCalls(CallFactsHas::HandedArguments),
+        handed_arguments: HandedArguments = Flag::OfCalls(CallFactsHas::HandedArguments),
         value_form: ValueFormOf = Flag::OfCalls(CallFactsHas::ValueForm),
         value_supertypes: ValueSupertypes = Flag::OfCalls(CallFactsHas::ValueSupertypes),
         library_ancestors: LibrarySupertypes = Flag::OfCalls(CallFactsHas::LibraryAncestors),
         is_function_type: TypeTest = Flag::OfCalls(CallFactsHas::IsFunctionType),
-        empty_closure_picks: Unwritten = Flag::OfCalls(CallFactsHas::EmptyClosurePicks),
-        result_type_hint: Unwritten = Flag::OfCalls(CallFactsHas::ResultTypeHint),
-        braced_list_type: Unwritten = Flag::OfCalls(CallFactsHas::BracedListType),
-        forwarded_parameter: Unwritten = Flag::OfCalls(CallFactsHas::ForwardedParameter),
+        empty_closure_picks: EmptyClosurePicks = Flag::OfCalls(CallFactsHas::EmptyClosurePicks),
+        result_type_hint: ResultTypeHint = Flag::OfCalls(CallFactsHas::ResultTypeHint),
+        braced_list_type: TypeTest = Flag::OfCalls(CallFactsHas::BracedListType),
+        forwarded_parameter: ForwardedParameter = Flag::OfCalls(CallFactsHas::ForwardedParameter),
         misfit_checked_param: TypeTest = Flag::OfCalls(CallFactsHas::MisfitCheckedParam),
-        parameter_binding: Unwritten = Flag::OfCalls(CallFactsHas::ParameterBinding),
+        parameter_binding: ParameterBindingOf = Flag::OfCalls(CallFactsHas::ParameterBinding),
         placeholder_type: TypeTest = Flag::OfCalls(CallFactsHas::PlaceholderType),
-        pointee_const: Unwritten = Flag::OfCalls(CallFactsHas::PointeeConst),
-        template_argument_kind: Unwritten = Flag::OfCalls(CallFactsHas::TemplateArgumentKind),
+        pointee_const: PointeeConst = Flag::OfCalls(CallFactsHas::PointeeConst),
+        template_argument_kind: TemplateArgumentKind = Flag::OfCalls(CallFactsHas::TemplateArgumentKind),
         known_foreign_type: TypeTest = Flag::OfCalls(CallFactsHas::KnownForeignType),
         // what a value or a member of a library is
-        aliased_value: Unwritten = Flag::OfCalls(CallFactsHas::AliasedValue),
-        library_member_result: Unwritten = Flag::OfCalls(CallFactsHas::LibraryMemberResult),
-        library_static_result: Unwritten = Flag::OfCalls(CallFactsHas::LibraryStaticResult),
+        aliased_value: AliasedValueOf = Flag::OfCalls(CallFactsHas::AliasedValue),
+        library_member_result: LibraryMemberResult = Flag::OfCalls(CallFactsHas::LibraryMemberResult),
+        library_static_result: LibraryStaticResult = Flag::OfCalls(CallFactsHas::LibraryStaticResult),
         super_start_class: SuperStartClass = Flag::OfCalls(CallFactsHas::SuperStartClass),
     } groups {
         result_application: ResultApplication = Flag::ResultApplication,
@@ -427,7 +500,7 @@ hooks! {
         record_choice: RecordChoice = Flag::Loaded(LoadedFactsHasLoaded::RecordChoice),
         // routes and services
         grpc_service_of: GrpcServiceOf = Flag::Loaded(LoadedFactsHasLoaded::GrpcServiceOf),
-        keep_uncalled_routes: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::KeepUncalledRoutes),
+        keep_uncalled_routes: KeepUncalledRoutes = Flag::Loaded(LoadedFactsHasLoaded::KeepUncalledRoutes),
     } groups {
         lexical_constants: Lexical = Flag::Stated(ManifestFactsHas::LexicalConstants),
         structural_match: StructuralMatch = Flag::StructuralMatch,
