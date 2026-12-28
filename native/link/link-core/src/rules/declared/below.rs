@@ -101,7 +101,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The name by which an implementation is looked up.
     // port: src/core/symbol-linker.ts#countTwinKey@503f5119c5e6
-    fn count_twin_key(self, class: Text, twin_key: Option<Text>) -> Text {
+    pub(crate) fn count_twin_key(self, class: Text, twin_key: Option<Text>) -> Text {
         twin_key.filter(|_| self.tables.arity_twins.has(class)).unwrap_or(class)
     }
 

@@ -16,11 +16,13 @@ impl Str {
     /// The empty text, which every [`Strings`] holds.
     pub const EMPTY: Str = Str(NonZeroU32::MIN);
 
-    /// What follows `dispatch:` in the strategy of a link through a map of functions, and of one that a library runs: a rule
-    /// states them of a run whose facts name neither.
+    /// What follows `dispatch:` in the strategy of a link through a map of functions, of one that a library runs, and of one to
+    /// what a call hands to a parameter: a rule states them of a run whose facts name none of them.
     pub const OBJECT_MAP: Str = Str(NonZeroU32::MIN.saturating_add(1));
     pub const LIBRARY_OPTION: Str = Str(NonZeroU32::MIN.saturating_add(2));
-    const FIXED: [(Str, &'static str); 3] = [(Str::EMPTY, ""), (Str::OBJECT_MAP, "object-map"), (Str::LIBRARY_OPTION, "library-option")];
+    pub const PARAM_ARG: Str = Str(NonZeroU32::MIN.saturating_add(3));
+    const FIXED: [(Str, &'static str); 4] =
+        [(Str::EMPTY, ""), (Str::OBJECT_MAP, "object-map"), (Str::LIBRARY_OPTION, "library-option"), (Str::PARAM_ARG, "param-arg")];
 
     pub(crate) fn number(self) -> u32 {
         self.0.get()

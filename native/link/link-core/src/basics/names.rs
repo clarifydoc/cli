@@ -33,6 +33,16 @@ pub(crate) fn before_last<'t>(path: &'t str, separator: &str) -> &'t str {
     last_separator(path, separator).map_or("", |at| &path[..at])
 }
 
+/// Whether the text is one name as JavaScript writes it: `/^[\w$]+$/`.
+pub(crate) fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
+}
+
+/// The first of the names that dots divide: `actions` of `actions.save`, and `save` as it is (`name.split(".")[0]`).
+pub(crate) fn head_of_name(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(head, _)| head)
+}
+
 /// What stands before the first dot of a symbol. `None` without a dot, and where nothing stands before it.
 pub(crate) fn before_first_dot(symbol: &str) -> Option<&str> {
     symbol.split_once('.').map(|(before, _)| before).filter(|before| !before.is_empty())
