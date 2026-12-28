@@ -102,12 +102,12 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         let (cx, language) = (making.cx, self.file.language);
         let Origin { declared_in, mut importer, declaring } = member.from;
         let mut written: Option<&'r str> = member.written.filter(|written| !written.is_empty());
-        let local = cx.scoped_type_name(written, language)?;
+        let local = cx.scoped_type_name(written, language);
         let renamed = local.map(|local| making.renamed_type(importer.file_path, local)).transpose()?;
         let mut name = renamed;
         if let Some(alias) = renamed {
             let mut trail = AliasTrail::default();
-            let is_class = |name, near| Ok(!making.files_named(name, near).is_empty());
+            let is_class = |name, near| !making.files_named(name, near).is_empty();
             let followed = cx.follow_type_alias(cx.tables.type_aliases.as_ref(), alias, file, is_class, Some(&mut trail))?;
             name = Some(followed);
             // Where the parts of a type are those of its folder, an alias for a type of a package (`type Lineups =

@@ -3,7 +3,7 @@
 
 use super::with_a_package;
 use crate::name_set::NameSet;
-use crate::tests::{borrowed, fields, functions, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, fields, import, imports, list, named_functions, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 
 /// `from league.kits import *`.
@@ -36,7 +36,7 @@ fn passed(files: &[(&str, &str)]) -> Option<(String, u32)> {
 
 #[test]
 fn a_name_is_followed_through_the_modules_that_take_everything_of_the_next_one() {
-    let (kit, other) = (functions(&["wash", "pass"]), functions(&["pass"]));
+    let (kit, other) = (named_functions(&["wash", "pass"]), named_functions(&["pass"]));
     let takes = |sources: &[&str]| imports(&sources.iter().map(|source| whole(source)).collect::<Vec<_>>());
     let found = |path: &str, line: u32| Some((path.to_owned(), line));
     assert_eq!(passed(&[("hub.py", &takes(&["kit.py"])), ("kit.py", &kit)]), found("kit.py", 2));
@@ -52,7 +52,7 @@ fn a_name_is_followed_through_the_modules_that_take_everything_of_the_next_one()
 
 #[test]
 fn only_an_import_that_takes_everything_carries_the_name() {
-    let kit = functions(&["wash", "pass"]);
+    let kit = named_functions(&["wash", "pass"]);
     let listed = imports(&[import("kit.py", r#""specifiers":["wash"]"#)]);
     assert_eq!(passed(&[("hub.py", &listed), ("kit.py", &kit)]), None);
     let run = imports(&[import("kit.py", r#""isNamespace":true,"executes":true"#)]);
@@ -60,7 +60,7 @@ fn only_an_import_that_takes_everything_carries_the_name() {
     let own = list("exports", &[r#"{"name":"wash","kind":"function","line":1}"#]);
     let hub = imports(&[whole("kit.py")]);
     assert_eq!(passed(&[("hub.py", &hub), ("kit.py", &fields(&[&kit, &own]))]), None, "the module exports others");
-    assert_eq!(passed(&[("hub.py", &hub), ("kit.py", &functions(&["Kit.pass"]))]), None, "a member is no name of the module");
+    assert_eq!(passed(&[("hub.py", &hub), ("kit.py", &named_functions(&["Kit.pass"]))]), None, "a member is no name of the module");
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn a_name_that_a_function_imports_for_itself_has_all_the_imports_that_bind_it() 
     let scope = r#""scope":{"line":2,"endLine":5}"#;
     let of = |rows: &[String], name: &str| {
         with_run(Given::of(&PATH_HOOKS, BY_PATH, &[("a.ts", &imports(rows))]), |cx| {
-            let found = cx.scoped_binders(cx.file_of("a.ts"), cx.name(name)).unwrap();
+            let found = cx.scoped_binders(cx.file_of("a.ts"), cx.name(name));
             found.iter().map(|import| cx.run.text(import.source).to_owned()).collect::<Vec<_>>()
         })
     };

@@ -1,7 +1,7 @@
 //! What a binding around the call says of its receiver.
 
 use super::*;
-use crate::tests::typed;
+use crate::tests::{functions, locals, params, typed};
 use crate::Place;
 use link_api::ElementUse;
 
@@ -15,14 +15,14 @@ const STATED: &str = r#""has":{"collectionElementOf":true,"functionTypeParameter
 
 /// The project: `Club` has `kickOff` and the field `kit`; the caller knows `squad`, `club` and functions that give a club.
 fn league(from: &str) -> League<'static> {
-    let own = [named("squad", " List<Club> ", ""), named("home", "Club", ""), named("late", "Future<Club>", "")];
+    let own = [typed("squad", " List<Club> "), typed("home", "Club"), typed("late", "Future<Club>")];
     let made = |name: &str, line: u32, gives: &str| function(name, [line, line], &format!(r#""returnType":"{gives}""#));
     let pick = r#""returnType":"T","generic":{"typeParams":["T"],"params":["T"]}"#;
-    let each = function("each", [33, 33], &list("params", &[named("run", "(Kit, Club)", "")]));
-    let functions = list("functions", &[made("make", 30, "Club"), made("makeAll", 31, "List<Club>"), function("pick", [32, 32], pick), each]);
-    let locals = list("localTypes", &[r#"{"name":"made","type":"","from":"make()"}"#]);
+    let each = function("each", [33, 33], &params(&[typed("run", "(Kit, Club)")]));
+    let functions = functions(&[made("make", 30, "Club"), made("makeAll", 31, "List<Club>"), function("pick", [32, 32], pick), each]);
+    let locals = locals(&[r#"{"name":"made","type":"","from":"make()"}"#]);
     let calls = list("calls", &[call("item.kickOff", 5, &format!(r#""receiverFrom":{{{from}}}"#)), call("each", 6, "")]);
-    let start = function("start", [3, 9], &fields(&[&calls, &list("params", &own), &locals]));
+    let start = function("start", [3, 9], &fields(&[&calls, &params(&own), &locals]));
     let club = class("Club", [1, 10], &[method("kickOff", 2)], &list("properties", &[typed("kit", "Kit")]));
     let files =
         [(CALLER, fields(&[&classes(&[class("Match", [1, 10], &[start], "")]), &functions])), ("club.kt", classes(&[club, without_members("Kit", 11, "")]))];

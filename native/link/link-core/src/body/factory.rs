@@ -3,7 +3,7 @@
 use super::{answered, Asked, Found, Step};
 use crate::classes::Hit;
 use crate::{Cx, Fit, Res, Site, SymbolDef};
-use link_api::Text;
+use link_api::{is_said, Text};
 use link_shared::only;
 use model::{Confidence, ExportInfoKind, FileId, FunctionInfo, FunctionInfoReturnedMembers, FunctionInfoReturnedMembersKind, Id, List, SymbolLinkStrategy};
 use std::ops::ControlFlow;
@@ -68,11 +68,11 @@ impl<'m> Cx<'_, 'm> {
                 let name = self.run.texts.find(&[self.run.texts.get(factory.def.name), ".", self.run.texts.get(parts[1])].concat());
                 let inside = |own: &&FunctionInfo| own.line >= factory.def.line && own.end_line <= self.rest_of(factory.def).end_line;
                 let own = name.and_then(|name| only(self.functions_named(factory.file, name).map(|own| own.of(model)).filter(inside)));
-                own.map(|own| link((own.name.into(), own.line), SymbolLinkStrategy::Direct)).transpose().map(ControlFlow::Break)
+                Ok(ControlFlow::Break(own.map(|own| link((own.name.into(), own.line), SymbolLinkStrategy::Direct))))
             }
-            Member::InPlace => link((factory.def.name, factory.def.line), SymbolLinkStrategy::FactoryVia).map(|link| ControlFlow::Break(Some(link))),
+            Member::InPlace => Ok(ControlFlow::Break(Some(link((factory.def.name, factory.def.line), SymbolLinkStrategy::FactoryVia)))),
             Member::Function(name) => Ok(match self.function_inside(factory.file, factory.def, name) {
-                Some(own) => ControlFlow::Break(Some(link((own.name.into(), own.line), SymbolLinkStrategy::Direct)?)),
+                Some(own) => ControlFlow::Break(Some(link((own.name.into(), own.line), SymbolLinkStrategy::Direct))),
                 None => ControlFlow::Continue(found),
             }),
             Member::Unknown if asked.is_qualified => {
@@ -96,7 +96,7 @@ impl<'m> Cx<'_, 'm> {
     fn through_unstated_factory(self, site: Site<'m>, asked: &Asked<'m>, found: Found, via: Text, parts: &[Text]) -> Res<Step<Found>> {
         // A member that every text or list has says that the factory gave a plain value. That factory is linked where it is called.
         let leaf = *parts.last().expect("a name has a part");
-        if site.via(self.run.model()).and_then(Text::said).is_none() || self.is_builtin_member(site.file, leaf) {
+        if !is_said(site.via(self.run.model())) || self.is_builtin_member(site.file, leaf) {
             return Ok(ControlFlow::Continue(found));
         }
         let of_file = self.tables.symbols.get(found.file, via).copied();
@@ -104,7 +104,7 @@ impl<'m> Cx<'_, 'm> {
         let forwarded = if of_file.is_none_or(|def| def.reexport()) { self.forwarded_definition(found.file, via)? } else { None };
         let factory = forwarded.map(|forwarded| (forwarded.file, forwarded.def)).or(of_file.map(|def| (found.file, def)));
         let Some((file, def)) = factory else { return Ok(ControlFlow::Continue(found)) };
-        let link = |target: Hit, strategy| Ok(ControlFlow::Break(Some(self.make_link(site, target, Confidence::Inferred, strategy)?)));
+        let link = |target: Hit, strategy| Ok(ControlFlow::Break(Some(self.make_link(site, target, Confidence::Inferred, strategy))));
         let member = if !asked.is_qualified { Some(found.exported.unwrap_or(site.name)) } else { (parts.len() == 2).then_some(leaf) };
         if let Some(member) = member.and_then(Text::said) {
             // The factory often returns a function inside itself.

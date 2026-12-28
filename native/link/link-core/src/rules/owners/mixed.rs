@@ -7,7 +7,7 @@ use crate::classes::{Hit, MemberSide};
 use crate::groups::keep_last;
 use crate::tables::{bare_class_name, SymbolDef, TypeRef};
 use crate::{Cx, Res};
-use link_api::{NumberMap, Text};
+use link_api::{NumberMap, NumberSet, Text};
 use link_shared::only;
 use model::{ClassInfo, ClassInfoMixins, ClassInfoMixinsKind, FileId};
 
@@ -19,9 +19,9 @@ impl<'m> Cx<'_, 'm> {
         let (run, model) = (self.run, self.run.model());
         let Some(class) = class_of_caller(run.texts.get(symbol)).and_then(|class| run.texts.find(class)) else { return Ok(None) };
         let mut at = TypeRef { name: class, file };
-        let (mut found, mut seen): (Vec<Hit>, NumberMap<TypeRef, ()>) = Default::default();
+        let (mut found, mut seen): (Vec<Hit>, NumberSet<TypeRef>) = Default::default();
         for depth in 0..MAX_BASE_DEPTH {
-            let Some(class) = self.class_of(at).filter(|_| seen.insert(at, ()).is_none()) else { break };
+            let Some(class) = self.class_of(at).filter(|_| seen.insert(at)) else { break };
             let declared = class.of(model);
             let base = declared.extends.map_or("", |base| run.text(base));
             let supertypes = if depth == 0 {

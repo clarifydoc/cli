@@ -1,7 +1,7 @@
 use crate::calls::guards::set;
 use crate::calls::CallAt;
 use crate::rules::owners::sight::{class_words, held_type, segments};
-use crate::tests::{calls, class, classes, function, import, imports, list, with_run, Given};
+use crate::tests::{calls, class, classes, function, functions, import, imports, with_run, Given};
 use crate::Point;
 use link_api::Text;
 
@@ -13,7 +13,7 @@ fn a_nested_class_is_meant_by_its_bare_name_where_its_owner_is() {
             let file = cx.file_of("club.kt");
             let at = line.map(|line| CallAt { file, symbol: cx.name("play"), line, column: None });
             let _kept = set(&cx.caches.calls.call_at, at);
-            cx.bare_name_reaches(file, cx.name(name)).unwrap()
+            cx.bare_name_reaches(file, cx.name(name))
         })
     };
     let own = r#""importsDeclaredPackages":true"#;
@@ -26,7 +26,7 @@ fn a_nested_class_is_meant_by_its_bare_name_where_its_owner_is() {
 
 #[test]
 fn a_receiver_names_the_class_by_whole_words() {
-    let of = |class: &str, receiver: &str| with_run(Given::default(), |cx| cx.names_class(cx.name(class), cx.name(receiver)).unwrap());
+    let of = |class: &str, receiver: &str| with_run(Given::default(), |cx| cx.names_class(cx.name(class), cx.name(receiver)));
     assert!(of("ClubFixture", "clubFixture") && of("Fixture", "fixture"));
     assert!(of("ClubFixtureList", "clubFixture"), "the first word of two");
     assert!(of("AwayClubFixture", "clubFixture"), "the last ones");
@@ -50,7 +50,7 @@ fn in_sight(own: &str, target: (&str, &str), receiver: &str) -> bool {
     let other = classes(&[class("Kit", [1, 2], &[], r#""extends":"league.Gear<Boot>","implements":["Worn"]"#)]);
     let files = [("cup/a.kt", own), target, ("far/kit.kt", other.as_str())];
     with_run(Given { files: &files, ..Given::default() }, |cx| {
-        cx.class_in_sight(cx.file_of("cup/a.kt"), cx.name("League.Club"), cx.file_of(target.0), cx.name(receiver)).unwrap()
+        cx.class_in_sight(cx.file_of("cup/a.kt"), cx.name("League.Club"), cx.file_of(target.0), cx.name(receiver))
     })
 }
 
@@ -63,7 +63,7 @@ fn a_class_is_in_sight_where_the_file_names_it() {
     assert!(in_sight(&own("Squad", r#""properties":[{"name":"club","type":"Club?"}]"#), away, "it"));
     assert!(!in_sight(&own("Squad", r#""properties":[{"name":"club","type":"List<Club>"}]"#), away, "it"));
     assert!(in_sight(&own("Squad", r#""extends":"Club""#), away, "it") && in_sight(&own("Squad", r#""implements":["Club<Kit>"]"#), away, "it"));
-    let called = |name: &str| list("functions", &[function("play", [1, 9], &calls(name, 5, ""))]);
+    let called = |name: &str| functions(&[function("play", [1, 9], &calls(name, 5, ""))]);
     assert!(in_sight(&called("Club<Kit>"), away, "it") && in_sight(&called("league.Club"), away, "it"));
     assert!(!in_sight(&called("Clubs"), away, "it"));
     assert!(in_sight(&imports(&[import("org.league.Club", "")]), away, "it"));

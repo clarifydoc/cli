@@ -5,6 +5,7 @@ use crate::basics::names::normalize_qualified_name;
 use crate::groups::{add_once, keep_last};
 use crate::languages::nested_needs_owner;
 use crate::rules::modules::MembersOf;
+use crate::shape::before;
 use crate::type_files::inherits::holds_class;
 use crate::visible::project_of;
 use crate::{Cx, Link, Res, Site};
@@ -48,7 +49,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let add = |hits: &mut Vec<InScope>, hit: InScope| keep_last(hits, hit, |known| (known.found.file, known.found.def.name));
         let libraries = self.scope_libraries(file)?;
         for library in libraries {
-            if let Some(def) = self.symbol_in(*library, name)?.filter(|def| def.name == name) {
+            if let Some(def) = self.symbol_in(*library, name).filter(|def| def.name == name) {
                 add(&mut hits, InScope { found: Defined::of(*library, *def), named: false });
             }
         }
@@ -57,7 +58,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(None);
         }
         // An import that binds the name itself decides before one that brings everything of a module (Scala 2 spec 2).
-        let binders = self.name_binders(file, name)?;
+        let binders = self.name_binders(file, name);
         // The module's own imports of the kind are in scope too, each file once.
         let mut followed = vec![file];
         let (mut own, mut further) = (scopes.iter().copied(), VecDeque::new());
@@ -90,12 +91,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let &[only] = &hits[..] else { return Ok(None) };
         // Where the package is the scope, a function at the top of the own package goes before what a module brings as a whole.
-        let hidden = !only.named && run.states(language, |facts| facts.package_scope) && self.own_directory_function(file, name)?;
+        let hidden = !only.named && run.states(language, |facts| facts.package_scope) && self.own_directory_function(file, name);
         Ok(if hidden { None } else { Some(only) })
     }
 
     /// The link to what [`in_scope_member`](Self::in_scope_member) found: sure where the import lists the name.
-    pub(crate) fn in_scope_link(self, site: Site<'m>, hit: InScope) -> Res<Link> {
+    pub(crate) fn in_scope_link(self, site: Site<'m>, hit: InScope) -> Link {
         let confidence = if hit.named { Confidence::Extracted } else { Confidence::Inferred };
         self.make_link(site, hit.found, confidence, SymbolLinkStrategy::ImportFile)
     }
@@ -126,11 +127,11 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The imports that bind the name itself at the call, and not as a member of a module or as the module.
-    pub(crate) fn name_binders(self, file: FileId, name: Text) -> Res<Vec<&'m ImportInfo>> {
+    pub(crate) fn name_binders(self, file: FileId, name: Text) -> Vec<&'m ImportInfo> {
         let run = self.run;
         let by_itself = |import: &&ImportInfo| import.in_scope.is_none() && import.glob(run.model()).is_none() && !import.is_namespace;
         let imports = self.imports_here(file);
-        Ok(imports.iter().filter(by_itself).filter(|import| imports.lists(self.run, import, name)).collect())
+        imports.iter().filter(by_itself).filter(|import| imports.lists(self.run, import, name)).collect()
     }
 
     /// The class of the project that one of these imports of the file binds the name to (`import a.b.Match`, `import a.b.{Match,
@@ -147,7 +148,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut in_package = None;
         for import in binders.iter().filter(|_| !aliased) {
             if self.import_path(import.source.into(), file)?.is_none() {
-                in_package = self.package_class_file(import, name, file)?;
+                in_package = self.package_class_file(import, name, file);
                 break;
             }
         }
@@ -161,14 +162,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !self.tables.class_at.has(holder, class) {
             return Ok(None);
         }
-        Ok(self.symbol_in(holder, class)?.filter(|def| def.name == class).map(|def| Defined::of(holder, *def)))
+        Ok(self.symbol_in(holder, class).filter(|def| def.name == class).map(|def| Defined::of(holder, *def)))
     }
 
     /// Whether what was found in the type `module` is that type itself: that is none of its members.
     // port: src/core/symbol-linker.ts#isModuleType@250d89868d9c
     fn is_module_type(self, module: Text, hit: &Defined) -> bool {
         let (model, texts) = (self.run.model(), &self.run.texts);
-        let is_named = |name: &str| texts.get(module).strip_suffix(name).is_some_and(|before| before.ends_with('.'));
+        let is_named = |name: &str| before(texts.get(module), ".", name).is_some();
         if !is_named(texts.get(hit.def.name)) {
             return false;
         }

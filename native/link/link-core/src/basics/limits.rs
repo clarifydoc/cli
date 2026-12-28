@@ -10,6 +10,12 @@ pub(crate) const MAX_RECEIVER_CHAIN: usize = 64;
 /// How far a local is followed that another value gives its own (`a = f(); b = a.g(); b.h()`).
 pub(crate) const MAX_INITIALIZER_DEPTH: u32 = 3;
 
+/// How many functions are followed at most, each returning what the next one gives, and how many aliases of a type.
+pub(crate) const MAX_RESULT_DEPTH: usize = 4;
+
+/// How many bindings or aliases are followed from one type to the next.
+pub(crate) const MAX_BINDING_HOPS: usize = 4;
+
 /// The words for the object itself, whatever the language.
 pub(crate) const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me"];
 

@@ -1,5 +1,5 @@
 use crate::members::types::{member_types, tests::rows};
-use crate::tests::{class, classes, fields, function, import, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{class, classes, fields, function, functions, import, list, with_run, Given, BY_PATH, PATH_HOOKS};
 
 /// The rows of the table over files of a language that states this.
 fn members(stated: &str, files: &[(&str, &str)]) -> Vec<String> {
@@ -154,7 +154,7 @@ fn a_computed_member_starts_at_a_function_or_a_parameter_and_is_handed_down() {
     let team = class("Team", [1, 9], &made, &list("properties", &chains));
     let club = class("Club", [11, 19], &[], r#""extends":"Team""#);
     let returns = |name: &str, line| function(name, [line, line], r#""returnType":"Side""#);
-    let functions = list("functions", &[returns("make", 21), returns("both", 22), returns("both", 23), function("lose", [24, 24], "")]);
+    let functions = functions(&[returns("make", 21), returns("both", 22), returns("both", 23), function("lose", [24, 24], "")]);
     let side = classes(&[typed("Side", [1, 9], &[("kit", "Kit")], "")]);
     let club = fields(&[&classes(&[team, club]), &functions]);
     let rows = members("", &[("club.ts", &club), ("side.ts", &side), ("kit.ts", &bare("Kit"))]);

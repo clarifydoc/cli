@@ -21,9 +21,9 @@ pub(crate) type Reached = NumberMap<(FileId, Text), Option<Declaration>>;
 impl Cx<'_, '_> {
     /// The declaration of the type that the file writes. A part is none.
     // port: src/core/symbol-linker.ts#declarationIn@4344ef7dd198
-    pub(crate) fn declaration_in(self, file: FileId, name: Text) -> Res<Option<Declaration>> {
+    pub(crate) fn declaration_in(self, file: FileId, name: Text) -> Option<Declaration> {
         let class = self.class_parts_named(file).of(name).find(|class| !is_type_part(self.run, class.of(self.run.model())));
-        Ok(class.map(|class| Declaration { file, class, stated: false }))
+        class.map(|class| Declaration { file, class, stated: false })
     }
 
     /// The declaration that the file of a part names, whoever calls: its own, the one in the header that its definitions pair
@@ -31,10 +31,10 @@ impl Cx<'_, '_> {
     // port: src/core/symbol-linker.ts#declarationPartNames@65fbb8c45a53
     pub(crate) fn declaration_part_names(self, part: Id<ClassInfo>, file: FileId) -> Res<Option<Declaration>> {
         let name = self.run.class_name(part.of(self.run.model()));
-        if let Some(near) = self.declaration_in(file, name)? {
+        if let Some(near) = self.declaration_in(file, name) {
             return Ok(Some(Declaration { stated: true, ..near }));
         }
-        if let Some(header) = self.paired_declaration(part, name)? {
+        if let Some(header) = self.paired_declaration(part, name) {
             return Ok(Some(Declaration { stated: true, ..header }));
         }
         match imports_share_scope(self.run, self.run.language_of(file)) {
@@ -45,13 +45,11 @@ impl Cx<'_, '_> {
 
     /// The declaration in the header that a definition of the part pairs with.
     // port: src/core/symbol-linker.ts#pairedDeclaration@7e9296ddbeaa
-    pub(crate) fn paired_declaration(self, part: Id<ClassInfo>, name: Text) -> Res<Option<Declaration>> {
+    pub(crate) fn paired_declaration(self, part: Id<ClassInfo>, name: Text) -> Option<Declaration> {
         let model = self.run.model();
         let paired = part.of(model).methods.of(model).iter().find_map(|method| method.paired_with(model));
-        match paired.and_then(|paired| self.run.file(self.run.text(paired.of(model).file))) {
-            Some(header) => self.declaration_in(header, name),
-            None => Ok(None),
-        }
+        let header = paired.and_then(|paired| self.run.file(self.run.text(paired.of(model).file)));
+        header.and_then(|header| self.declaration_in(header, name))
     }
 
     /// The one declaration that a part in `file` adds to among the files that one includes, directly or not. Of several it is
@@ -64,7 +62,7 @@ impl Cx<'_, '_> {
         let mut included = Vec::new();
         for other in self.tables.class_files.of(name).iter().filter(|other| **other != file) {
             if self.include_closure(file)?.contains(*other) {
-                included.extend(self.declaration_in(*other, name)?.filter(|found| namespace_holds(self.run, part, found.class.of(model))));
+                included.extend(self.declaration_in(*other, name).filter(|found| namespace_holds(self.run, part, found.class.of(model))));
             }
         }
         let holds = |found: &&Declaration| !found.class.of(model).methods.is_empty() || !found.class.of(model).properties.is_empty();
@@ -112,7 +110,7 @@ impl Cx<'_, '_> {
                 is_stated = false;
                 continue;
             };
-            let found = match self.declaration_in(target, exported)? {
+            let found = match self.declaration_in(target, exported) {
                 Some(there) => Some(Declaration { stated: true, ..there }),
                 None => self.imported_declaration(target, exported, reached)?,
             };

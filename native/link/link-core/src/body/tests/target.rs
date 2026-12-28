@@ -1,6 +1,6 @@
 use super::other_file::{playing, said, step};
 use super::*;
-use crate::tests::{functions, import, renaming, BY_PATH, PATH_HOOKS};
+use crate::tests::{import, named_functions, renaming, BY_PATH, PATH_HOOKS};
 use link_api::Hooks;
 
 /// The link of the call of `play` in the first file where its import answers it, `none` where that leads nowhere, or `on` with the
@@ -22,7 +22,7 @@ static PACKAGES: Hooks = Hooks {
 fn a_module_of_a_package_has_what_the_package_itself_lacks() {
     let of = |stated: &str, index: &str| {
         let play = playing("draw.pick", r#""kind":"cross-file","target":"league""#, &[import("league", r#""specifiers":["draw"]"#)]);
-        let draw = functions(&["pick"]);
+        let draw = named_functions(&["pick"]);
         let files = [("a.py", play.as_str()), ("league/__init__.py", index), ("league/draw.py", &draw)];
         target(Given { language: "python", ..Given::of(&PACKAGES, &fields(&[r#""has":{"resolveImport":true}"#, stated]), &files) })
     };
@@ -35,7 +35,7 @@ fn a_module_of_a_package_has_what_the_package_itself_lacks() {
 
 #[test]
 fn an_import_names_a_function_by_its_namespace() {
-    let wash = |namespace: &str| fields(&[&format!(r#""declaredNamespace":"{namespace}""#), &functions(&["wash"])]);
+    let wash = |namespace: &str| fields(&[&format!(r#""declaredNamespace":"{namespace}""#), &named_functions(&["wash"])]);
     let of = |files: &[(&str, &str)]| {
         let source = r"League\\Kit\\wash";
         let play = playing("wash", &format!(r#""kind":"cross-file","target":"{source}""#), &[import(source, r#""specifiers":["wash"]"#)]);
@@ -47,7 +47,7 @@ fn an_import_names_a_function_by_its_namespace() {
     let (kit, home) = (wash(r"League\\Kit"), wash(r"League\\Home"));
     assert_eq!(of(&[("kits/all.php", &kit), ("wash.php", &home)]), said("kits/all.php wash:1 Direct Extracted"));
     assert_eq!(of(&[("wash.php", &home)]), said("none"), "the file has functions of other namespaces");
-    assert_eq!(of(&[("wash.php", &functions(&["wash"]))]), said("on"), "a file without a namespace");
+    assert_eq!(of(&[("wash.php", &named_functions(&["wash"]))]), said("on"), "a file without a namespace");
     assert_eq!(of(&[("wash.php", &home), ("one.php", &kit), ("two.php", &kit)]), said("none"), "two files have it, and not that one");
     assert_eq!(of(&[("wash.php", &kit), ("one.php", &kit)]), said("on"), "that one of the two");
 }
@@ -63,7 +63,7 @@ fn an_import_of_a_path_leads_to_its_file() {
 fn a_module_that_the_function_renames_is_what_another_import_binds() {
     let of = |rows: &[String]| {
         let play = playing("draw.pick", r#""kind":"cross-file","target":"league""#, rows);
-        let picks = functions(&["pick"]);
+        let picks = named_functions(&["pick"]);
         let files = [("a.py", play.as_str()), ("league/__init__.py", ""), ("league/draw.py", &picks), ("league/raffle.py", &picks)];
         target(Given { language: "python", ..Given::of(&PACKAGES, r#""has":{"resolveImport":true}"#, &files) })
     };

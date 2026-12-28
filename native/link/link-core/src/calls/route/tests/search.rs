@@ -1,6 +1,6 @@
 use super::super::search::{namespace_before, stem};
 use super::*;
-use crate::tests::{call, class, classes, BY_PATH, PATH_HOOKS};
+use crate::tests::{call, class, classes, functions, BY_PATH, PATH_HOOKS};
 
 const PAGE: &str = "src/pages/club.tsx";
 
@@ -15,14 +15,14 @@ fn page(files: &[(&str, String)], component: Option<&str>, more: &str) -> Vec<St
 fn a_page_shows_the_component_that_its_import_or_its_path_names() {
     let shows = |own: String, holds: String, component| page(&[(ROUTES, own), (PAGE, holds)], component, "");
     let bound = || importing(PAGE, "ClubPage", "");
-    assert_eq!(shows(bound(), declares(&["rest", "ClubPage"]), None), ["src/pages/club.tsx ClubPage:2 RouteComponent Extracted"]);
-    assert_eq!(shows(bound(), declares(&["club", "<setup>"]), None), ["src/pages/club.tsx <setup>:2 RouteComponent Extracted"], "its root");
-    assert_eq!(shows(bound(), declares(&["rest", "club"]), None), ["src/pages/club.tsx club:2 RouteComponent Extracted"], "as the file is called");
-    assert_eq!(shows(bound(), declares(&["rest"]), None), ["src/pages/club.tsx <component>:1 RouteComponent Extracted"]);
-    assert_eq!(shows(String::new(), declares(&["ClubPage"]), Some("./pages/club")), ["src/pages/club.tsx ClubPage:1 RouteComponent Extracted"]);
+    assert_eq!(shows(bound(), named_functions(&["rest", "ClubPage"]), None), ["src/pages/club.tsx ClubPage:2 RouteComponent Extracted"]);
+    assert_eq!(shows(bound(), named_functions(&["club", "<setup>"]), None), ["src/pages/club.tsx <setup>:2 RouteComponent Extracted"], "its root");
+    assert_eq!(shows(bound(), named_functions(&["rest", "club"]), None), ["src/pages/club.tsx club:2 RouteComponent Extracted"], "as the file is called");
+    assert_eq!(shows(bound(), named_functions(&["rest"]), None), ["src/pages/club.tsx <component>:1 RouteComponent Extracted"]);
+    assert_eq!(shows(String::new(), named_functions(&["ClubPage"]), Some("./pages/club")), ["src/pages/club.tsx ClubPage:1 RouteComponent Extracted"]);
     assert_eq!(shows(importing(PAGE, "ClubPage", r#""isType":true"#), String::new(), None), [""; 0], "the import of a type shows nothing");
     let renamed = importing(PAGE, "ClubPage", r#""aliases":{"ClubPage":"Squad"}"#);
-    assert_eq!(shows(renamed, declares(&["ClubPage", "Squad"]), None), ["src/pages/club.tsx Squad:2 RouteComponent Extracted"]);
+    assert_eq!(shows(renamed, named_functions(&["ClubPage", "Squad"]), None), ["src/pages/club.tsx Squad:2 RouteComponent Extracted"]);
 }
 
 #[test]
@@ -46,7 +46,7 @@ fn the_file_of_a_page_is_its_own_component() {
     let own = |path, holds: String, kind: &str| Project::of([(path, holds)]).handler("ClubPage", kind);
     let front = r#""kind":"frontend""#;
     assert_eq!(own(PAGE, String::new(), front), ["src/pages/club.tsx <component>:30 RouteSelf Extracted"]);
-    assert_eq!(own(PAGE, declares(&["<setup>"]), front), ["src/pages/club.tsx <setup>:1 RouteSelf Extracted"]);
+    assert_eq!(own(PAGE, named_functions(&["<setup>"]), front), ["src/pages/club.tsx <setup>:1 RouteSelf Extracted"]);
     assert_eq!([own(PAGE, String::new(), ""), own(ROUTES, String::new(), front)], [[""; 0]; 2]);
 }
 
@@ -59,10 +59,10 @@ fn a_module_of_an_api_gives_out_what_it_exports() {
         Project { hooks: &PATH_HOOKS, stated: BY_PATH, ..project }.handler("list", "")
     };
     let whole = r#""isDefault":true"#;
-    let served = fields(&[&declares(&["list", "show"]), &default(r#","sourceName":"show""#)]);
+    let served = fields(&[&named_functions(&["list", "show"]), &default(r#","sourceName":"show""#)]);
     assert_eq!(gives(whole, served.clone()), ["src/club.ts show:2 RouteComponent Extracted"]);
     assert_eq!(gives("", served), ["src/club.ts list:1 RouteComponent Extracted"], "the import does not bind the default export");
-    let hidden = fields(&[&declares(&["list", "show"]), &exported("list", r#","sourceName":"show""#)]);
+    let hidden = fields(&[&named_functions(&["list", "show"]), &exported("list", r#","sourceName":"show""#)]);
     assert_eq!(gives("", hidden), ["src/club.ts show:2 RouteComponent Extracted"], "the private namesake is not what it exports");
 }
 
@@ -80,17 +80,17 @@ fn club(name: &str, method: &str) -> String {
 
 #[test]
 fn a_name_alone_is_linked_to_the_first_function_of_it_as_a_guess() {
-    let list_of = || declares(&["list"]);
+    let list_of = || named_functions(&["list"]);
     assert_eq!(scanned("list", "", &[(CLUB, list_of()), ("src/cup.ts", list_of())]), ["src/club.ts list:1 RouteScan Ambiguous"]);
     assert_eq!(scanned("list", "", &[("src/club.py", list_of())]), [""; 0], "a language that calls no function of the route's");
-    let hidden = fields(&[&declares(&["list", "show"]), r#""exports":[{"name":"list","kind":"re-export","line":3,"sourceName":"show"}]"#]);
+    let hidden = fields(&[&named_functions(&["list", "show"]), r#""exports":[{"name":"list","kind":"re-export","line":3,"sourceName":"show"}]"#]);
     assert_eq!(scanned("list", "", &[(CLUB, hidden)]), [""; 0], "the file exports something else as `list`");
 }
 
 #[test]
 fn a_nested_function_of_the_file_is_not_found_again() {
-    let nested = list("functions", &[function("build", [50, 60], &list("calls", &[call("rest", 51, "")])), function("list", [51, 52], "")]);
-    let own = |more: &str| Project::of([(ROUTES, fields(&[&nested, more])), (CLUB, declares(&["list"]))]).handler("list", "");
+    let nested = functions(&[function("build", [50, 60], &list("calls", &[call("rest", 51, "")])), function("list", [51, 52], "")]);
+    let own = |more: &str| Project::of([(ROUTES, fields(&[&nested, more])), (CLUB, named_functions(&["list"]))]).handler("list", "");
     assert_eq!(own(&importing("./views", "list", "")), ["src/club.ts list:1 RouteScan Ambiguous"]);
 }
 
@@ -100,9 +100,9 @@ fn a_named_class_leaves_only_what_can_be_its_own() {
     assert_eq!(one("Club.list", CLUB, club("Club", "list")), ["src/club.ts Club.list:3 RouteScan Inferred"], "one file, and the method is the class's");
     assert_eq!(one("Club#list", CLUB, club("Club", "list")).len(), 1);
     assert_eq!(one("Club.list", CLUB, club("Cup", "list")), [""; 0]);
-    assert_eq!(one("Club.list", "src/Club.ts", declares(&["list"])), ["src/Club.ts list:1 RouteScan Ambiguous"], "the file is called like the class");
-    assert_eq!(one("Club.list", CLUB, declares(&["list"])), [""; 0]);
-    let around = |span| fields(&[&classes(&[class("Club", span, &[], "")]), &list("functions", &[function("list", [12, 13], "")])]);
+    assert_eq!(one("Club.list", "src/Club.ts", named_functions(&["list"])), ["src/Club.ts list:1 RouteScan Ambiguous"], "the file is called like the class");
+    assert_eq!(one("Club.list", CLUB, named_functions(&["list"])), [""; 0]);
+    let around = |span| fields(&[&classes(&[class("Club", span, &[], "")]), &functions(&[function("list", [12, 13], "")])]);
     assert_eq!([one("Club.list", CLUB, around([1, 9])).len(), one("Club.list", CLUB, around([10, 20])).len()], [0, 1]);
     let two = [(CLUB, club("Club", "list")), ("src/cup.ts", club("Club", "list"))];
     assert_eq!(scanned("Club.list", "", &two), ["src/club.ts Club.list:3 RouteScan Ambiguous"]);

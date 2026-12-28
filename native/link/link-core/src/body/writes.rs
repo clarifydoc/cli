@@ -19,7 +19,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let written = run.texts.get(site.name).rsplit_once('.').and_then(|(_, leaf)| leaf.strip_suffix('='));
         let Some(member) = written.filter(|member| is_name(member)) else { return Ok(()) };
-        let Some(receiver) = self.call_receiver(site, run.language_of(site.file))? else { return Ok(()) };
+        let Some(receiver) = self.call_receiver(site, run.language_of(site.file)) else { return Ok(()) };
         let Some(head) = receiver.first() else { return Ok(()) };
         if receiver.len() > MAX_RECEIVER_CHAIN + 1 || self.receiver_cut_name(site) {
             return Ok(());

@@ -24,21 +24,21 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The class of the file that a path of three names or more writes right before its member (`kits.Warmup.plan`): one that
     /// the module in front exports, or one that the class in front of it nests and does not bind to a value.
     // port: src/core/symbol-linker.ts#classWrittenBeforeMember@62d621b471d6
-    pub(crate) fn class_written_before_member(self, imports: &Imports, file: FileId, parts: &[Text]) -> Res<Option<Text>> {
+    pub(crate) fn class_written_before_member(self, imports: &Imports, file: FileId, parts: &[Text]) -> Option<Text> {
         let (texts, model) = (&self.run.texts, self.run.model());
-        let [before @ .., name, _] = parts else { return Ok(None) };
+        let [before @ .., name, _] = parts else { return None };
         let path = before.iter().map(|part| texts.get(*part)).collect::<Vec<_>>().join(".");
         if self.binds_whole_module(imports, texts.keep(&path), file) {
             // `kits.Warmup().plan()`: the object that it builds has the members of the class too.
             let written = texts.get(*name);
-            let exported = self.exported_class_name(file, texts.keep(written.strip_suffix("()").unwrap_or(written)))?;
-            return Ok(Some(exported).filter(|class| self.tables.class_at.has(file, *class)));
+            let exported = self.exported_class_name(file, texts.keep(written.strip_suffix("()").unwrap_or(written)));
+            return Some(exported).filter(|class| self.tables.class_at.has(file, *class));
         }
         let class_named = |name: &Text| self.class_info(TypeRef { name: *name, file });
-        let (Some(class), Some(outer)) = (class_named(name), before.last().and_then(class_named)) else { return Ok(None) };
+        let (Some(class), Some(outer)) = (class_named(name), before.last().and_then(class_named)) else { return None };
         let nests = !std::ptr::eq(outer, class) && outer.line <= class.line && class.end_line <= outer.end_line;
         let binds = || outer.bound_members(model).is_some_and(|members| members.of(model).iter().any(|member| Text::from(member.name) == *name));
-        Ok((nests && !binds()).then_some(*name))
+        (nests && !binds()).then_some(*name)
     }
 
     /// The member of the class that the parts name. `path_call`: the class has to be in the scope of the call. `nested_miss` is set where the path names a nested class that lacks the member. `pinned`: only these files count.
@@ -65,7 +65,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let keys = self.member_keys(named.class, named.method);
         for file in &eligible {
             if let Some((def, confidence)) = self.declared_member(asked, &named, keys, (*file, &eligible))? {
-                return self.make_link(site, (*file, def.name, def.line), confidence, SymbolLinkStrategy::ClassName).map(Some);
+                return Ok(Some(self.make_link(site, (*file, def.name, def.line), confidence, SymbolLinkStrategy::ClassName)));
             }
         }
         // The look-up along the bases finds a class by its bare name, which namesakes share: never for a nested one.
@@ -74,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(Some(link));
             }
         }
-        if self.is_constructor_call(Some(self.run.language_of(site.file)), named.method)? {
+        if self.is_constructor_call(Some(self.run.language_of(site.file)), named.method) {
             if let Some(link) = self.construction_of_class(asked, &named, &eligible)? {
                 return Ok(Some(link));
             }
@@ -95,7 +95,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let holder = eligible.iter().copied().find(|file| self.tables.class_at.has(*file, named.class));
         let Some(holder) = holder.filter(|holder| !self.twins(*holder).held_away_from(self.run, named.class, (file, line))) else { return Ok(None) };
         let Some(member) = self.nested_class_member(TypeRef { name: named.class, file: holder }, named.method, false)? else { return Ok(None) };
-        self.nested_construction(asked.site, member, None, Confidence::Inferred, SymbolLinkStrategy::ClassName).map(Some)
+        Ok(Some(self.nested_construction(asked.site, member, None, Confidence::Inferred, SymbolLinkStrategy::ClassName)))
     }
 
     /// The key of the one of two classes of the name in the file that the scopes of the caller reach. The scopes have settled a
@@ -192,7 +192,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 // The part of the class that a test adds is no more this caller's here than among the candidates.
                 let strays = own && named.by_name_alone(asked);
                 if !strays || !self.without_stray_tests(near, asked.site.line, asked.written, class, vec![hit.file])?.is_empty() {
-                    let link = self.make_link(asked.site, hit, Confidence::Inferred, SymbolLinkStrategy::Inheritance)?;
+                    let link = self.make_link(asked.site, hit, Confidence::Inferred, SymbolLinkStrategy::Inheritance);
                     return Ok(Some(if own { link } else { link.through(TypeRef { name: class, file }) }));
                 }
             }
@@ -204,7 +204,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let first = eligible.iter().copied().find(has_class);
         let Some(added) = self.extension_method_for(near, class, first, method, false)? else { return Ok(None) };
-        self.make_link(asked.site, added, Confidence::Inferred, SymbolLinkStrategy::ClassName).map(Some)
+        Ok(Some(self.make_link(asked.site, added, Confidence::Inferred, SymbolLinkStrategy::ClassName)))
     }
 
     /// `Club.new`: the constructor, or the class where it writes none.
@@ -224,18 +224,15 @@ impl<'r, 'm> Cx<'r, 'm> {
             let Some(id) = self.tables.class_at.get(file, key).filter(|_| !is_design_format(run, run.language_of(file))) else { continue };
             let declared = id.of(run.model());
             let stated = constructor_of(self, declared);
-            let link = |target: Hit| self.make_link(asked.site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some);
+            let link = |target: Hit| self.make_link(asked.site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor);
             if stated.is_none() {
                 if let Some(opened) = self.reopened_declarations(file, *id)? {
                     let Some((name, line)) = opened.into_iter().find_map(|class| constructor_of(self, class)) else { continue };
-                    return link(Hit { file, symbol: run.texts.member(class, name), line });
+                    return Ok(Some(link(Hit { file, symbol: run.texts.member(class, name), line })));
                 }
             }
-            let def = match stated {
-                Some((name, _)) => self.member_symbol(TypeRef { name: key, file }, name)?,
-                None => None,
-            };
-            return link(def.map_or(Hit { file, symbol: class, line: declared.line }, |def| Hit::of(file, def)));
+            let def = stated.and_then(|(name, _)| self.member_symbol(TypeRef { name: key, file }, name));
+            return Ok(Some(link(def.map_or(Hit { file, symbol: class, line: declared.line }, |def| Hit::of(file, def)))));
         }
         Ok(None)
     }
@@ -343,7 +340,7 @@ mod tests {
             with_run(Given { files: &[("a.go", &here), ("kits.go", holds)], ..Given::default() }, |cx| {
                 let own = cx.run.imports_of(cx.file_of("a.go"));
                 let parts = cx.dotted_parts(cx.name(path));
-                cx.class_written_before_member(&own.into(), cx.file_of("kits.go"), &parts).unwrap().map(|class| cx.run.texts.get(class).to_owned())
+                cx.class_written_before_member(&own.into(), cx.file_of("kits.go"), &parts).map(|class| cx.run.texts.get(class).to_owned())
             })
         };
         let some = |class: &str| Some(class.to_owned());

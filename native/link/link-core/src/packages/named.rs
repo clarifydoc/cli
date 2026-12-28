@@ -119,7 +119,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#spelledPath@cee17356ab32
     pub(crate) fn spelled_path(self, import: &ImportInfo, name: Text) -> Option<Text> {
         let (source, own) = (self.run.text(import.source), self.run.texts.get(name));
-        if self.renames_to(import, name) {
+        if self.run.renames_to(import, name) {
             return None;
         }
         if after_last(source, ".") == own {

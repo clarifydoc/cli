@@ -1,6 +1,6 @@
 //! What a call gives: the type that the definition is declared to return, else what its returns state.
 
-use crate::basics::limits::MAX_INITIALIZER_DEPTH;
+use crate::basics::limits::{MAX_INITIALIZER_DEPTH, MAX_RESULT_DEPTH};
 use crate::basics::names::awaited_type;
 use crate::calls::{guards, Receiver, ResultOf, Written};
 use crate::languages::same_family;
@@ -13,9 +13,6 @@ use link_api::Text;
 use link_shared::written::is_capitalized;
 use link_shared::{split_top_level, Split};
 use model::{is_space, trim, ExportInfoKind, FileId, FunctionInfoReturnedMembersKind};
-
-/// As many functions are followed at most, each returning what the next one gives.
-const MAX_RESULT_DEPTH: usize = 4;
 
 /// Whether the return type means the class that the function is called on.
 fn is_self_type(written: &str) -> bool {
@@ -48,6 +45,11 @@ fn is_name_or_own_member(text: &str) -> bool {
 }
 
 impl<'m> Cx<'_, 'm> {
+    /// What a value of a written type is for who asks at the place: [`Cx::returned_point`] of no function and no receiver.
+    pub(crate) fn point_of_written(self, place: Place, written: Written, awaited: bool) -> Res<Option<Point>> {
+        self.returned_point(Some(written.text), written.file, Receiver::none(place.consumer), awaited, None)
+    }
+
     /// What a function gives that is declared with the type. `by` is the function: its lines say which of two classes of one
     /// name in its file the type means. An awaited type loses the task or promise around it first.
     // port: src/core/symbol-linker.ts#returnedPoint@cc1bc919870f
@@ -88,7 +90,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // `returns(::Club)`: the class at that path or none, never another one of its last name.
         let project = project_of(run, declared_in);
-        let scoped = self.scoped_type_name(Some(text), language)?.unwrap_or(name);
+        let scoped = self.scoped_type_name(Some(text), language).unwrap_or(name);
         if let Some(at) = self.constant_ref_at(scoped, declared_in, line)? {
             return Ok(Some(value(at)));
         }
@@ -124,7 +126,7 @@ impl<'m> Cx<'_, 'm> {
             let Some(found) = self.type_ref_for(name, declared_in, project, None, whole)? else { return Ok(None) };
             (found.class, found.by_owner)
         };
-        if self.written_through_other_package(written, class)? {
+        if self.written_through_other_package(written, class) {
             return Ok(None);
         }
         Ok(Some(match self.arity_twin(declared_in, line, Some(text), class.file, class.name) {
@@ -154,7 +156,7 @@ impl<'m> Cx<'_, 'm> {
     fn stated_result_point(self, file: FileId, def: Option<SymbolDef>, receiver: Receiver, awaited: bool) -> Res<Option<Point>> {
         let model = self.run.model();
         let Some(def) = def.filter(|def| self.written_result(*def).is_none()) else { return Ok(None) };
-        let Some(at) = self.function_of_def(file, def)? else { return Ok(None) };
+        let Some(at) = self.function_of_def(file, def) else { return Ok(None) };
         let function = at.function.of(model);
         if function.is_async && !awaited {
             return Ok(None);
@@ -196,7 +198,7 @@ impl<'m> Cx<'_, 'm> {
         let place = Place { file, symbol: def.name, consumer: owner };
         let point = match value {
             Held::From(from) => {
-                let Some(chain) = self.chain_of_value(from, self.run.language_of(file))? else { return Ok(None) };
+                let Some(chain) = self.chain_of_value(from, self.run.language_of(file)) else { return Ok(None) };
                 self.chain_point(place, &chain, 1, false, None, None)?
             }
             Held::Local(name) => self.scoped_name(place, name, 1, None)?,
@@ -210,7 +212,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn returned_member_point(self, file: FileId, def: Option<SymbolDef>, key: Text, consumer: Text) -> Res<Option<Point>> {
         let model = self.run.model();
         let Some(def) = def else { return Ok(None) };
-        let Some(at) = self.function_of_def(file, def)? else { return Ok(None) };
+        let Some(at) = self.function_of_def(file, def) else { return Ok(None) };
         let function = at.function.of(model);
         let Some(members) = function.returned_members(model).filter(|_| function.returned_spreads(model).is_none_or(|spreads| spreads.is_empty())) else {
             return Ok(None);
@@ -295,17 +297,13 @@ impl<'m> Cx<'_, 'm> {
             Some(caller) => self.linked_head_def(file, caller, name)?,
             None => None,
         };
-        let Some(def) = self.or_in_file(linked, file, name)? else { return Ok(None) };
+        let Some(def) = self.or_in_file(linked, file, name) else { return Ok(None) };
         self.result_point(file, Some(def), Receiver { type_name: consumer, ..Receiver::none(consumer) }, awaited)
     }
 
     /// The definition, else the one that the file has under exactly this name.
-    pub(super) fn or_in_file(self, linked: Option<SymbolDef>, file: FileId, name: Text) -> Res<Option<SymbolDef>> {
-        let def = match linked {
-            Some(linked) => Some(linked),
-            None => self.symbol_in(file, name)?.copied(),
-        };
-        Ok(def.filter(|def| def.name == name))
+    pub(super) fn or_in_file(self, linked: Option<SymbolDef>, file: FileId, name: Text) -> Option<SymbolDef> {
+        linked.or_else(|| self.symbol_in(file, name).copied()).filter(|def| def.name == name)
     }
 
     /// A new value of the class that is written. A call without `new` (`bare_call`) builds one only where a class of exactly
@@ -314,7 +312,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn instance_point(self, written: Text, file: FileId, consumer: Text, bare_call: bool) -> Res<Option<Point>> {
         let run = self.run;
         let language = run.language_of(file);
-        let name = if bare_call { Some(written) } else { self.scoped_type_name(Some(run.texts.get(written)), language)? };
+        let name = if bare_call { Some(written) } else { self.scoped_type_name(Some(run.texts.get(written)), language) };
         let Some(name) = name.and_then(Text::said).filter(|name| !bare_call || is_capitalized(run.texts.get(*name))) else { return Ok(None) };
         // `new league.Table.Entry(1)`: the package before it says whose table it is.
         let whole = if self.written_through_owner(language, run.texts.get(name)) { Told::Is(written) } else { Told::Unsaid };
@@ -361,7 +359,7 @@ impl<'m> Cx<'_, 'm> {
     pub(super) fn pass_through_result(self, place: Place, head: Segment, depth: u32) -> Res<Option<Point>> {
         let Some(args) = head.args else { return Ok(None) };
         let linked = self.linked_head_def(place.file, place.symbol, head.name)?;
-        let own = self.or_in_file(linked, place.file, head.name)?.filter(|own| self.rest_of(*own).passes_through.is_some());
+        let own = self.or_in_file(linked, place.file, head.name).filter(|own| self.rest_of(*own).passes_through.is_some());
         let def = match own {
             Some(own) => Some(own),
             None => match self.imported_function_link(place.file, place.symbol, head.name)? {
@@ -381,7 +379,7 @@ impl<'m> Cx<'_, 'm> {
             let Some(declared) = self.argument_declared_type(place, arg)? else { return Ok(None) };
             let element = self.declared_element_in(self.run.language_of(place.file), declared.text, declared.file, None)?;
             let Some(element) = element else { return Ok(None) };
-            return self.returned_point(Some(element.text), declared.file, Receiver::none(place.consumer), false, None);
+            return self.point_of_written(place, Written { text: element.text, file: declared.file }, false);
         }
         if !is_plain_name(arg) || depth >= MAX_INITIALIZER_DEPTH {
             return Ok(None);

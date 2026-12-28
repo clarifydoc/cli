@@ -3,8 +3,9 @@
 use super::memo::MemberHolders;
 use crate::basics::overloads::may_take_count;
 use crate::calls::Site;
+use crate::shape::before;
 use crate::{Cx, Res};
-use link_api::Text;
+use link_api::{is_said, Text};
 use model::{ClassInfo, Id};
 
 /// What becomes of a member that another class of the file declares, where a bare name found it.
@@ -52,7 +53,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn names_no_member_of(self, site: Site<'m>, owner_class: Option<Text>, others: &MemberHolders, name: Text) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
         let Some(count) = self.counted_arguments(Some(site.file), site.call) else { return Ok(false) };
-        if site.receiver_cut(model).is_some() || site.receiver_type.and_then(Text::said).is_some() {
+        if site.receiver_cut(model).is_some() || is_said(site.receiver_type) {
             return Ok(false);
         }
         let by_bare_name = || others.classes.iter().any(|class| self.reached_by_bare_name(class.of(model), name));
@@ -67,7 +68,7 @@ impl<'m> Cx<'_, 'm> {
             }
             all_known &= above.closed && above.classes.iter().all(|class| class.of(model).opaque_base(model).is_none());
         }
-        let caller = self.find_enclosing_callable(site, site.symbol)?.map(|caller| caller.of(model));
+        let caller = self.find_enclosing_callable(site, site.symbol).map(|caller| caller.of(model));
         let is_known = caller.is_some_and(|caller| caller.open_owner(model).is_none() && caller.test_case.is_none())
             && owner_class.is_some_and(|class| class != Text::EMPTY || !run.texts.get(site.symbol).contains('.'));
         if is_known && all_known {
@@ -83,7 +84,7 @@ impl<'m> Cx<'_, 'm> {
     fn reached_by_bare_name(self, class: &ClassInfo, name: Text) -> bool {
         let (texts, model) = (&self.run.texts, self.run.model());
         let class_name = self.run.class_name(class);
-        let is_nested = || texts.get(class_name).strip_suffix(texts.get(name)).is_some_and(|around| around.ends_with("::"));
+        let is_nested = || before(texts.get(class_name), "::", texts.get(name)).is_some();
         let methods = || class.methods.of(model).iter().filter(|method| Text::from(method.name) == name);
         class_name == name || is_nested() || methods().any(|method| method.friend(model).is_some() || method.is_constructor(model).is_some())
     }

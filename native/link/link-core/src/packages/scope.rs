@@ -6,7 +6,7 @@ use crate::imports::MAX_REEXPORT_DEPTH;
 use crate::name_set::NameSet;
 use crate::packages::packages_around;
 use crate::{Cx, Res};
-use link_api::{once_or_try, Cached, ImportedFile, NumberMap, PerFile, Text};
+use link_api::{once_or_try, Cached, ImportedFile, NumberMap, NumberSet, PerFile, Text};
 use link_shared::is_external_import_source;
 use lookup::LookupSet;
 use model::{said, ExportInfoKind, FileId, Language, ManifestFactsHas, PackageEcosystem};
@@ -53,9 +53,9 @@ impl<'r> Cx<'r, '_> {
 }
 
 fn reached_from(cx: Cx, file: FileId) -> Res<Option<Box<[FileId]>>> {
-    let (mut seen, mut reached, mut left) = (NumberMap::default(), Vec::new(), vec![file]);
+    let (mut seen, mut reached, mut left) = (NumberSet::default(), Vec::new(), vec![file]);
     while let Some(at) = left.pop() {
-        if seen.insert(at, ()).is_some() {
+        if !seen.insert(at) {
             continue;
         }
         reached.push(at);
@@ -282,7 +282,9 @@ mod tests {
     use super::super::tests::{import, texts, type_references};
     use super::*;
     use crate::packages::{OutsidePackages, PackageKeys};
-    use crate::tests::{borrowed, call, class, fields, function, importing, imports, list, paths, with_run, with_shared, with_tables, Given, BY_PATH};
+    use crate::tests::{
+        borrowed, call, class, fields, function, functions, importing, imports, list, paths, with_run, with_shared, with_tables, Given, BY_PATH,
+    };
     use crate::Tables;
     use link_api::{Hooks, PackageRules, Run};
 
@@ -454,7 +456,7 @@ mod tests {
         let holds = fields(&[
             &type_references("a.ts", &["com.example.Club?.late", "Bare", "one.Two[three.Four]"]),
             &list("classes", &[class("Match", [1, 9], &[method], "")]),
-            &list("functions", &[function("main", [10, 12], &list("calls", &[call("top.Level", 11, "")]))]),
+            &functions(&[function("main", [10, 12], &list("calls", &[call("top.Level", 11, "")]))]),
         ]);
         with_run(Given::of(&HOOKS, "", &[("a.ts", &holds), ("b.ts", "")]), |cx| {
             let of = |path: &str| texts(cx, cx.names_written_by_path(cx.file_of(path)));

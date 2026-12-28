@@ -32,30 +32,30 @@ fn span(line: u32, column: u32, end_line: u32, end_column: u32) -> String {
 }
 
 /// The line of the function, how sure it is, and whether the plugin said it.
-type Meant = Res<Told<(u32, Confidence, bool)>>;
+type Meant = Told<(u32, Confidence, bool)>;
 
 fn meant(cx: Cx, caller: &str, line: u32) -> Meant {
-    Ok(match cx.nested_definition(cx.site("club.go", caller, line))? {
+    match cx.nested_definition(cx.site("club.go", caller, line)) {
         Told::Is(nested) => Told::Is((nested.function.of(cx.run.model()).line, nested.confidence, nested.stated)),
         Told::Nothing => Told::Nothing,
         Told::Unsaid => Told::Unsaid,
-    })
+    }
 }
 
 const fn read(line: u32) -> Meant {
-    Ok(Told::Is((line, Confidence::Extracted, false)))
+    Told::Is((line, Confidence::Extracted, false))
 }
 
 const fn stated(line: u32) -> Meant {
-    Ok(Told::Is((line, Confidence::Extracted, true)))
+    Told::Is((line, Confidence::Extracted, true))
 }
 
 const fn handed(line: u32) -> Meant {
-    Ok(Told::Is((line, Confidence::Inferred, false)))
+    Told::Is((line, Confidence::Inferred, false))
 }
 
-const UNSAID: Meant = Ok(Told::Unsaid);
-const NONE: Meant = Ok(Told::Nothing);
+const UNSAID: Meant = Told::Unsaid;
+const NONE: Meant = Told::Nothing;
 
 #[test]
 fn a_line_stands_in_the_shortest_function_around_it() {
@@ -266,7 +266,7 @@ fn a_line_that_several_share_is_told_by_its_columns() {
     let (one, two) = (at(0, 40, &call(30)), at(50, 90, ""));
     let rows = [("train", [1, 1], &one[..]), ("helper", [1, 1], &at(5, 20, "")), ("warm", [1, 1], &two), ("helper", [1, 1], &at(55, 60, ""))];
     with_functions(&rows, |cx| {
-        let nested = cx.nested_definition(cx.site("club.go", "train", 1)).unwrap();
+        let nested = cx.nested_definition(cx.site("club.go", "train", 1));
         let Told::Is(nested) = nested else { panic!("nothing is found") };
         assert_eq!(nested.function.of(cx.run.model()).column(cx.run.model()).map(Num::get), Some(5));
     });
@@ -328,7 +328,7 @@ fn the_class_that_a_function_declares_is_the_name_inside_it() {
             let site = cx.site("club.go", "train", 40);
             let first = cx.local_class_definition(site);
             assert_eq!(first, cx.local_class_definition(site), "the second answer comes from the cache");
-            match first.unwrap() {
+            match first {
                 Told::Is(class) => Ok(class.of(cx.run.model()).line),
                 Told::Nothing => Err("none"),
                 Told::Unsaid => Err("unsaid"),
@@ -351,19 +351,19 @@ fn the_function_of_a_caller_is_the_one_of_its_name_or_the_method() {
     with_methods(&rows, &[("play", [20, 25], &list("calls", &[call("helper", 21, ""), call("helper", 60, "")]))], |cx| {
         let of = |caller: &str, line: u32, symbol: &str| {
             let site = cx.site("club.go", caller, line);
-            cx.find_enclosing_callable(site, cx.name(symbol)).map(|function| lines(cx, function))
+            lines(cx, cx.find_enclosing_callable(site, cx.name(symbol)))
         };
-        assert_eq!(of("train", 2, "train"), Ok(vec![1]));
-        assert_eq!(of("Club.play", 21, "Club.play"), Ok(vec![20]));
-        assert_eq!(of("train", 2, "Club.play"), Ok(vec![20]), "another one than the caller has no line");
-        assert_eq!(of("train", 2, "warm"), Ok(vec![6]), "the first");
-        assert_eq!(of("warm", 9, "warm"), Ok(vec![8]), "the one that holds the call");
-        assert_eq!(of("warm", 40, "warm"), Ok(vec![6]), "none holds it");
-        assert_eq!(of("Club.play", 60, "Club.play"), Ok(vec![20]), "one method of the name");
-        assert_eq!(of("train", 2, "Club.train"), Ok(vec![]));
-        assert_eq!(of("train", 2, ".play"), Ok(vec![]));
-        let holding = |caller: &str, line: u32| cx.callable_holding(cx.site("club.go", caller, line)).map(|function| lines(cx, function));
-        assert_eq!([holding("train", 2), holding("warm", 9), holding("<setup>", 2)], [Ok(vec![1]), Ok(vec![8]), Ok(vec![])]);
+        assert_eq!(of("train", 2, "train"), vec![1]);
+        assert_eq!(of("Club.play", 21, "Club.play"), vec![20]);
+        assert_eq!(of("train", 2, "Club.play"), vec![20], "another one than the caller has no line");
+        assert_eq!(of("train", 2, "warm"), vec![6], "the first");
+        assert_eq!(of("warm", 9, "warm"), vec![8], "the one that holds the call");
+        assert_eq!(of("warm", 40, "warm"), vec![6], "none holds it");
+        assert_eq!(of("Club.play", 60, "Club.play"), vec![20], "one method of the name");
+        assert_eq!(of("train", 2, "Club.train"), vec![]);
+        assert_eq!(of("train", 2, ".play"), vec![]);
+        let holding = |caller: &str, line: u32| lines(cx, cx.callable_holding(cx.site("club.go", caller, line)));
+        assert_eq!([holding("train", 2), holding("warm", 9), holding("<setup>", 2)], [vec![1], vec![8], vec![]]);
     });
 }
 
@@ -378,16 +378,16 @@ fn of_several_functions_of_a_name_the_innermost_around_the_call_is_the_caller() 
             let symbol = cx.name(symbol);
             let _at = set(&cx.caches.calls.call_at, Some(CallAt { file: cx.file_of("club.go"), symbol, line, column }));
             cx.enclosing_callable(cx.file_of("club.go"), symbol)
-                .map(|function| function.map(|function| (function.of(cx.run.model()).line, function.of(cx.run.model()).column(cx.run.model()).map(Num::get))))
+                .map(|function| (function.of(cx.run.model()).line, function.of(cx.run.model()).column(cx.run.model()).map(Num::get)))
         };
-        assert_eq!(held(3, Some(25), "i"), Ok(Some((3, Some(21)))));
-        assert_eq!(held(3, Some(5), "i"), Ok(Some((3, Some(0)))));
-        assert_eq!(held(3, Some(20), "i"), Ok(Some((3, Some(21)))), "between them no function holds it: the first of the list");
-        assert_eq!(held(3, None, "i"), Ok(Some((3, Some(21)))), "the last that begins there");
-        assert_eq!(held(7, None, "i"), Ok(Some((6, None))));
-        assert_eq!(held(12, None, "i"), Ok(Some((5, None))), "around the one that ended");
-        assert_eq!(held(45, None, "Club.play"), Ok(Some((44, None))), "an overload");
-        assert_eq!(held(43, None, "Club.play"), Ok(Some((40, None))));
+        assert_eq!(held(3, Some(25), "i"), Some((3, Some(21))));
+        assert_eq!(held(3, Some(5), "i"), Some((3, Some(0))));
+        assert_eq!(held(3, Some(20), "i"), Some((3, Some(21))), "between them no function holds it: the first of the list");
+        assert_eq!(held(3, None, "i"), Some((3, Some(21))), "the last that begins there");
+        assert_eq!(held(7, None, "i"), Some((6, None)));
+        assert_eq!(held(12, None, "i"), Some((5, None)), "around the one that ended");
+        assert_eq!(held(45, None, "Club.play"), Some((44, None)), "an overload");
+        assert_eq!(held(43, None, "Club.play"), Some((40, None)));
     });
 }
 

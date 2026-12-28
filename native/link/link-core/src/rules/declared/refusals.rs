@@ -6,9 +6,9 @@ use crate::calls::{Chain, Initializer, Place};
 use crate::lookup::constants::lexical_path_of;
 use crate::{Cx, Point, Res, Segment, Site, TypeRef};
 use js_regex::js_regex;
-use link_api::Text;
+use link_api::{is_said, Text};
 use link_shared::written::is_word;
-use model::{ClassInfoKind, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, Language, ManifestFactsHas};
+use model::{says, ClassInfoKind, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, Language, ManifestFactsHas};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the type of the receiver, where the walk over the types can find it, refuses a member that a guess by the name
@@ -23,21 +23,20 @@ impl<'r, 'm> Cx<'r, 'm> {
         if self.tables.extension_methods.contains(target) {
             return Ok(false);
         }
-        if self.library_value_refuses(site, target)? {
+        if self.library_value_refuses(site, target) {
             return Ok(true);
         }
         // A type that the call states itself is read by the veto of the unique name, as it is written.
-        let is_said = |text: Option<Text>| text.and_then(Text::said).is_some();
-        if is_said(site.receiver_type) || is_said(site.call.receiver_qualifier(model).map(Text::from)) || self.receiver_cut_name(site) {
+        if is_said(site.receiver_type) || says(site.call.receiver_qualifier(model)) || self.receiver_cut_name(site) {
             return Ok(false);
         }
-        let Some(receiver) = self.call_receiver(site, language)? else { return Ok(false) };
+        let Some(receiver) = self.call_receiver(site, language) else { return Ok(false) };
         let Some(head) = receiver.first().copied() else { return Ok(false) };
         if receiver.len() > MAX_RECEIVER_CHAIN + 1 || head.ctor || head.call {
             return Ok(false);
         }
         let place = Place::of(self.run, site);
-        let caller = self.find_enclosing_callable(site, site.symbol)?;
+        let caller = self.find_enclosing_callable(site, site.symbol);
         if !self.binds_head(site, place, caller, &receiver)? {
             return Ok(false);
         }
@@ -136,7 +135,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let function = caller.of(model);
         if let Some(param) = function.params.of(model).iter().find(|param| param.name == name) {
-            return Ok(param.r#type.map(Text::from).and_then(Text::said).is_none());
+            return Ok(!says(param.r#type));
         }
         let is_bound = function.bound_names(model).is_some_and(|names| names.of(model).iter().any(|bound| *bound == name));
         if is_bound || !run.gives(run.language_of(site.file), ManifestFactsHas::ResolveImport) {
@@ -144,7 +143,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let mut is_imported = false;
         for import in run.imports_of(site.file) {
-            if !(run.specifiers(import).has(name) && !self.lists_original(import, name) || self.renames_to(import, name)) {
+            if !self.names(import, name) {
                 continue;
             }
             is_imported = true;
@@ -168,17 +167,17 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// one that is read, and a function whose first parameter takes the value adds a method to it (a category's
     /// `static void shout(String self)`).
     // port: src/core/symbol-linker.ts#libraryValueRefuses@6dd4f54c41f3
-    fn library_value_refuses(self, site: Site<'m>, target: (FileId, Text)) -> Res<bool> {
+    fn library_value_refuses(self, site: Site<'m>, target: (FileId, Text)) -> bool {
         let model = self.run.model();
         let through = site.call.receiver_declared(model).and_then(|declared| declared.of(model).library).map_or(&[][..], |names| names.of(model));
-        let Some(last) = through.last() else { return Ok(false) };
+        let Some(last) = through.last() else { return false };
         if through.iter().any(|name| self.tables.class_catalog.contains((*name).into()) || self.is_alias_name((*name).into())) {
-            return Ok(false);
+            return false;
         }
-        let callee = self.enclosing_callable(target.0, target.1)?;
+        let callee = self.enclosing_callable(target.0, target.1);
         let own = callee.and_then(|callee| callee.of(model).params.of(model).iter().find(|param| param.is_receiver(model) != Some(true)));
-        let Some(own) = own else { return Ok(true) };
-        Ok(own.r#type.is_some_and(|written| Text::from(written).said().is_some() && written != *last))
+        let Some(own) = own else { return true };
+        own.r#type.is_some_and(|written| Text::from(written).said().is_some() && written != *last)
     }
 
     /// The receiver of a name that is cut from a longer path. What binds the name of its head is the owner of the receiver only
@@ -207,7 +206,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let class = run.texts.find(owner).and_then(|owner| self.class_info(TypeRef { name: owner, file: target.0 }));
             return Ok(class.is_some_and(|class| class.kind != Some(ClassInfoKind::Interface) && run.class_name(class) != point.type_name));
         }
-        let Some(file) = point.type_file.filter(|_| point.type_name != Text::EMPTY && point.qualifier.and_then(Text::said).is_none()) else {
+        let Some(file) = point.type_file.filter(|_| point.type_name != Text::EMPTY && !is_said(point.qualifier)) else {
             return Ok(false);
         };
         let class = TypeRef { name: self.declared_type_name(file, point.type_name)?, file };
@@ -216,7 +215,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let member = self.member_called(language, leaf);
         // A class that hands its members on (`holder->park()` through `operator->`) reaches those of the class it returns.
-        for handed in self.forwarded_classes(language, file, class.name)? {
+        for handed in self.forwarded_classes(language, file, class.name) {
             if self.has_target(handed, member, site.file, target)?.0 {
                 return Ok(false);
             }

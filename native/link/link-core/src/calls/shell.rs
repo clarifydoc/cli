@@ -25,7 +25,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // A chain whose start the reader cut off names a method; a property or a held closure of that name is another thing.
         if site.receiver_cut(model).is_some() && !name.contains('.') {
-            let target = self.member_declared_at(link.target_file, link.target_symbol, link.target_line)?;
+            let target = self.member_declared_at(link.target_file, link.target_symbol, link.target_line);
             if target.map(|target| target.of(model)).is_some_and(|target| target.property(model).is_some() || target.held_closure(model).is_some()) {
                 return Ok(None);
             }
@@ -40,7 +40,7 @@ impl<'m> Cx<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{call, calls, class, classes, fields, function, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+    use crate::tests::{call, calls, class, classes, fields, function, functions, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
     use link_api::Hooks;
 
     /// The link of the one call on line 5 of `club.go`, whose holder is `caller`.
@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn what_the_asker_knows_of_its_own_call_stands_again_after_the_question() {
         let play = function("play", [1, 9], &list("calls", &[call("kit.wash", 5, r#""selfMember":true,"column":7"#), call("warm", 6, "")]));
-        with_run(Given { files: &[("club.go", &list("functions", &[play]))], ..Given::default() }, |cx| {
+        with_run(Given { files: &[("club.go", &functions(&[play]))], ..Given::default() }, |cx| {
             let (calls, outer) = (&cx.caches.calls, CallAt { file: cx.file_of("club.go"), symbol: cx.name("play"), line: 2, column: None });
             let head = cx.name("bag");
             calls.call_at.set(Some(outer));
@@ -89,7 +89,7 @@ mod tests {
         // The one call of `play` in `club.go`, whose target is of `kit.go`.
         let to = |stated: &str, (name, more): (&str, &str), kit: &str, reference: bool| {
             let play = function("play", [1, 9], &calls(name, 5, &fields(&[r#""kind":"cross-file","target":"kit.go""#, more])));
-            let club = fields(&[&imports(&[import("kit.go", r#""specifiers":["Kit"]"#)]), &list("functions", &[play])]);
+            let club = fields(&[&imports(&[import("kit.go", r#""specifiers":["Kit"]"#)]), &functions(&[play])]);
             with_run(Given { hooks: &KEPT, stated, files: &[("club.go", &club), ("kit.go", kit)], ..Given::default() }, |cx| {
                 let site = Site { reference, ..cx.site("club.go", "play", 5) };
                 let link = cx.resolve_call_to_definition(site).unwrap();

@@ -60,7 +60,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether an import of the file binds the name, as its own or as another name: that import says which class it is.
     // port: src/core/symbol-linker.ts#importBindsType@eebaeb0e816a
     pub(crate) fn import_binds_type(self, file: FileId, name: Text) -> bool {
-        self.run.imports_of(file).iter().any(|import| self.binds(import, name) || self.renames_to(import, name))
+        self.run.imports_of(file).iter().any(|import| self.binds(import, name) || self.run.renames_to(import, name))
     }
 
     /// Whether every import of the file that binds the type, under the name `written` in the file, takes it from a library
@@ -71,10 +71,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#boundByLibraryImport@e6d187fc5afe
     pub(crate) fn bound_by_library_import(self, file: FileId, name: Text, written: Text, files: &[FileId]) -> Res<bool> {
         let (run, model, imports) = (self.run, self.run.model(), self.run.imports_of(file));
-        let lists = |import: &&ImportInfo| run.specifiers(import).has(written) && !self.lists_original(import, written);
-        let mut binding: Vec<_> = imports.iter().filter(lists).collect();
+        let mut binding: Vec<_> = imports.iter().filter(|import| run.binds_listed(import, written)).collect();
         if binding.is_empty() {
-            binding = imports.iter().filter(|import| self.renames_to(import, written)).collect();
+            binding = imports.iter().filter(|import| run.renames_to(import, written)).collect();
         }
         if binding.is_empty() {
             return Ok(false);
@@ -208,8 +207,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if files.len() < MANY_FILES {
             return false;
         }
-        let declared = self.declared_paths();
-        texts.find(&[package, ".", name].concat()).is_some_and(|path| declared.contains(path))
+        self.declared_paths().has_text(texts, &[package, ".", name].concat())
     }
 
     /// Whether the name is one of the library's classes that the language has in scope without an import, and nothing in the
@@ -307,7 +305,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let run = self.run;
         self.is_out_of_sight(file, name, files, |holder| {
             let visible = self.namespaces_in_scope(file);
-            let sees = |path: &str| run.texts.find(path).is_some_and(|path| visible.contains(path));
+            let sees = |path: &str| visible.has_text(&run.texts, path);
             self.classes_named(holder, name).all(|class| {
                 let namespace = package_at(run, run.analysis(holder), Some(class.line));
                 !namespace.is_empty() && !sees(namespace) && !sees(&[namespace, ".", run.texts.get(name)].concat())

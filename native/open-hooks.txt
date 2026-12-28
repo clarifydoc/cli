@@ -1,0 +1,37 @@
+# The hooks that a language's plugin has and its crate in Rust does not. `cargo test -p link-plugins` fails where this list and the crates differ.
+cpp calls.aliased_value
+cpp calls.braced_list_type
+swift calls.empty_closure_picks
+cpp calls.forwarded_parameter
+csharp calls.handed_arguments
+java calls.handed_arguments
+scala calls.handed_arguments
+csharp calls.library_ancestors             # the linker asks it
+groovy calls.library_ancestors             # the linker asks it
+java calls.library_ancestors               # the linker asks it
+scala calls.library_ancestors              # the linker asks it
+java calls.library_member_result
+scala calls.library_member_result
+swift calls.library_member_result
+java calls.library_static_result
+csharp calls.overload_type_key             # the linker asks it
+groovy calls.overload_type_key             # the linker asks it
+scala calls.overload_type_key              # the linker asks it
+swift calls.overload_type_key              # the linker asks it
+cpp calls.parameter_binding
+cpp calls.pointee_const
+csharp calls.refuses_argument              # the linker asks it
+java calls.refuses_argument                # the linker asks it
+swift calls.refuses_argument               # the linker asks it
+scala calls.result_application.never
+swift calls.result_application.never
+scala calls.result_application.takes
+java calls.result_type_hint
+kotlin calls.result_type_hint
+cpp calls.template_argument_kind
+go keep_uncalled_routes
+javascript keep_uncalled_routes
+python keep_uncalled_routes
+typescript keep_uncalled_routes
+jcl resolve_import                         # the linker asks it
+gdscript resolve_import_by_files           # the linker asks it

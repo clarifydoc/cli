@@ -3,6 +3,7 @@
 use super::names::head_of_type;
 use super::FilesBy;
 use crate::languages::{package_scoped, same_type_space};
+use crate::shape::ends_at;
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::{Run, Text};
@@ -51,8 +52,8 @@ impl<'r> Cx<'r, '_> {
         let (run, model) = (self.run, self.run.model());
         let stated = || run.files().iter().filter_map(|file| file.package_name(model).filter(|name| says(Some(*name)))).map(Text::from).collect();
         let packages = self.caches.basics.package_names.get_or_init(stated);
-        let ends = std::iter::once(path.len()).chain(path.rmatch_indices('.').map(|(dot, _)| dot)).filter(|end| *end > 0);
-        ends.filter_map(|end| run.texts.find(&path[..end])).any(|name| packages.contains(name))
+        let mut ends = std::iter::once(path.len()).chain(path.rmatch_indices('.').map(|(dot, _)| dot)).filter(|end| *end > 0);
+        ends.any(|end| packages.has_text(&run.texts, &path[..end]))
     }
 
     /// The files that declare the last name of the path in the package before it, those of the file's own sub-project alone
@@ -64,8 +65,7 @@ impl<'r> Cx<'r, '_> {
         let type_name = run.texts.keep(name);
         let folder = package.replace('.', "/");
         let in_package = |holder: FileId| {
-            dir_of(run.path(holder)).strip_suffix(&*folder).is_some_and(|before| before.is_empty() || before.ends_with('/'))
-                || run.analysis(holder).package_name(model).is_some_and(|stated| run.text(stated) == package)
+            ends_at(dir_of(run.path(holder)), &folder, "/") || run.analysis(holder).package_name(model).is_some_and(|stated| run.text(stated) == package)
         };
         let declaring = self.tables.class_files.of(type_name).iter().copied();
         let mut files: Vec<FileId> = declaring.filter(|holder| in_package(*holder) && same_type_space(run, file, *holder)).collect();
@@ -118,7 +118,7 @@ impl<'r> Cx<'r, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{borrowed, class, classes, definition, function, import, imports, list, paths, with_run, with_tables, Given};
+    use crate::tests::{borrowed, class, classes, definition, function, functions, import, imports, paths, with_run, with_tables, Given};
     use link_api::{Hooks, ImportedDirectory};
 
     #[test]
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_name_leads_to_the_files_that_define_it() {
-        let play = list("functions", &[function("play", [1, 2], "")]);
+        let play = functions(&[function("play", [1, 2], "")]);
         let files = [("b.go", play.as_str()), ("a.go", ""), ("c.go", &play)];
         let add = |run: &Run, tables: &mut crate::Tables| {
             let play = run.texts.keep("play");
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_language_writes_functions_in_namespaces() {
-        let functions = |more| list("functions", &[function("play", [1, 2], more)]);
+        let functions = |more| functions(&[function("play", [1, 2], more)]);
         for (more, wanted) in [(r#""namespace":"League""#, true), (r#""namespace":"""#, false), ("", false)] {
             with_run(Given { files: &[("a.go", &functions(more))], ..Given::default() }, |cx| {
                 assert_eq!([Language::Go, Language::Java].map(|language| cx.has_function_namespaces(language)), [wanted, false]);

@@ -9,7 +9,7 @@ use crate::lookup::evidence::{declared_package_at, package_at};
 use crate::name_set::NameSet;
 use crate::tables::bare_supertype_name;
 use crate::{Cx, Res};
-use link_api::{Cached, NumberTable, PerFile, Text};
+use link_api::{ByText, Cached, NumberTable, PerFile, Text};
 use link_shared::is_external_import_source;
 use link_shared::written::{is_name, is_word};
 use model::{said, trim, ClassInfo, FileAnalysis, FileId, Id, ImportInfo, ManifestFacts};
@@ -286,7 +286,7 @@ impl<'r, 'm> Header<'r, 'm> {
 
     /// The files whose class of the name stands at the path; `nested_only` leaves those in which another class holds it.
     fn declared_at(self, paths: &Paths, path: &str, nested_only: bool) -> Vec<FileId> {
-        let at = self.cx.run.texts.find(path).and_then(|path| paths.get(path));
+        let at = paths.get_text(&self.cx.run.texts, path);
         let mut files = Vec::new();
         for (file, _) in at.into_iter().flatten().filter(|(file, nested)| (*nested || !nested_only) && self.in_space(*file)) {
             add_once(&mut files, *file);
@@ -315,8 +315,8 @@ impl<'r, 'm> Header<'r, 'm> {
     fn imports_class(self, import: &ImportInfo, real: Text) -> bool {
         let texts = &self.cx.run.texts;
         let package = self.cx.run.text(import.source).strip_suffix(texts.get(real)).and_then(|package| package.strip_suffix('.'));
-        let Some(package) = package.and_then(|package| texts.find(package)) else { return false };
-        self.paths_of(real).get(package).is_some_and(|at| at.iter().any(|(file, nested)| !nested && self.in_space(*file)))
+        let Some(package) = package else { return false };
+        self.paths_of(real).get_text(texts, package).is_some_and(|at| at.iter().any(|(file, nested)| !nested && self.in_space(*file)))
     }
 
     /// Whether a directory or a file of the project has the name that an import begins with (`context`, the `clubs` of
@@ -326,9 +326,7 @@ impl<'r, 'm> Header<'r, 'm> {
         let scoped = source.strip_prefix('@').and_then(|source| source.split_once('/')).filter(|(scope, _)| in_scope(scope));
         let source = scoped.map_or(source, |(_, name)| name);
         let name = &source[..source.find(|c| !is_word(c) && c != '-').unwrap_or(source.len())];
-        // Made first: it keeps the names (`boots` of `boots.py`), and before that one may be no text.
-        let modules = self.modules();
-        name.starts_with(is_word) && self.cx.run.texts.find(name).is_some_and(|name| modules.contains(name))
+        name.starts_with(is_word) && self.modules().has_text(&self.cx.run.texts, name)
     }
 
     fn in_space(self, file: FileId) -> bool {

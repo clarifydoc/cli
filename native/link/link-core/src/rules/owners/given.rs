@@ -4,11 +4,12 @@
 use super::memo::{GlobalKey, Macros};
 use crate::classes::Hit;
 use crate::languages::imports_share_scope;
+use crate::shape::ends_at;
 use crate::tables::InFile;
 use crate::{Cx, Res, TypeRef};
-use link_api::{NumberMap, Text};
+use link_api::{NumberMap, NumberSet, Text};
 use link_shared::only;
-use model::{says, FileId, Id, Language, List, MacroInfo, ProjectGlobal, Str};
+use model::{says, FileId, Id, List, MacroInfo, ProjectGlobal, Str};
 
 /// How many files deep the macros of an include are looked for, the file itself among them.
 const MOST_LEVELS: usize = 4;
@@ -72,15 +73,15 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn included_macros(self, file: FileId) -> Res<Vec<Macros>> {
         let (run, model) = (self.run, self.run.model());
         let project = run.analysis(file).project_id;
-        let mut seen: NumberMap<FileId, ()> = NumberMap::default();
-        seen.insert(file, ());
+        let mut seen: NumberSet<FileId> = NumberSet::default();
+        seen.insert(file);
         let (mut levels, mut level) = (Vec::new(), vec![file]);
         while levels.len() < MOST_LEVELS && !level.is_empty() {
             let (mut named, mut next) = (Macros::default(), Vec::new());
             for from in level {
                 for import in run.imports_of(from).iter().filter(|import| import.executes(model).is_none()) {
                     let Some(included) = self.import_path(import.source.into(), from)? else { continue };
-                    if seen.insert(included, ()).is_some() || run.analysis(included).project_id != project {
+                    if !seen.insert(included) || run.analysis(included).project_id != project {
                         continue;
                     }
                     for (one, name) in self.macros_of(included).filter(|(one, _)| one.of(model).file_scoped.is_none()) {
@@ -93,15 +94,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             level = next;
         }
         Ok(levels)
-    }
-
-    /// The name as the language compares what is called.
-    fn callable_key(self, language: Language, name: Text) -> Text {
-        if self.callables_fold_case(language) {
-            self.run.texts.keep(&self.run.texts.get(name).to_lowercase())
-        } else {
-            name
-        }
     }
 
     /// The one procedure of the sub-project and the language that is in scope everywhere under the name, called bare (`head` is
@@ -123,7 +115,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // A parameter, a local or a field of the name is nearer.
         let asked = key(if bare { name } else { head });
         let is_asked = |name: Str| key(name.into()) == asked;
-        if let Some((caller, locals)) = self.enclosing_callable_at(file, symbol, line)? {
+        if let Some((caller, locals)) = self.enclosing_callable_at(file, symbol, line) {
             if caller.of(model).params.of(model).iter().any(|param| is_asked(param.name)) || locals.iter().any(|local| is_asked(local.name)) {
                 return Ok(None);
             }
@@ -132,7 +124,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if bare && names_it(analysis.implicit_members(model)) {
             return Ok(None);
         }
-        if let Some(owner) = self.caller_class_at(file, symbol, line)?.and_then(Text::said) {
+        if let Some(owner) = self.caller_class_at(file, symbol, line).and_then(Text::said) {
             let class = analysis.classes.of(model).iter().find(|class| run.class_name(class) == owner);
             if let Some((class, base)) = class.filter(|_| bare).and_then(|class| Some((class, class.extends.filter(|base| says(Some(*base)))?))) {
                 let base = self.receiver_type_name(Some(run.text(base)), language, false).unwrap_or(base.into());
@@ -149,7 +141,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(None);
             }
         }
-        let def = self.symbol_in(declaring, global.of(model).symbol.into())?;
+        let def = self.symbol_in(declaring, global.of(model).symbol.into());
         Ok(def.map(|def| Hit::of(declaring, def)))
     }
 
@@ -170,7 +162,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             .map(|name| run.texts.get(key(name)))
             .collect();
         // A root namespace may stand before the one that is written.
-        let opens = |path: &str| opened.iter().any(|open| open.strip_suffix(path).is_some_and(|before| before.is_empty() || before.ends_with('.')));
+        let opens = |path: &str| opened.iter().any(|open| ends_at(open, path, "."));
         let in_sight = |global: &ProjectGlobal| {
             let Some(namespace) = global.namespace.filter(|namespace| says(Some(*namespace))).map(text) else { return true };
             // The import may open the module itself.

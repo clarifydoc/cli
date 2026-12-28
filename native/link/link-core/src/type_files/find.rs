@@ -182,7 +182,7 @@ impl<'m> Cx<'_, 'm> {
         // Of two imports of namesakes the one that binds the name as it is written comes first. One whose path merely ends in
         // the name (`import { lap } from "./Club"`) binds nothing by it.
         let binds = |import: &&ImportInfo| {
-            let lists = || run.specifiers(import).has(asked.written) && !self.renames_to(import, asked.written);
+            let lists = || run.specifiers(import).has(asked.written) && !run.renames_to(import, asked.written);
             self.own_value(import.aliases(model), asked.written).is_some() || lists()
         };
         if named.len() > 1 {
@@ -333,10 +333,10 @@ impl<'m> Cx<'_, 'm> {
 
     /// The files that may declare the type and that the file can reach, in its type space. A module reaches the class of another
     /// one only through an import, where imports bind the names.
-    fn in_type_space(self, asked: Asked, also: impl Fn(FileId) -> Res<bool>) -> Res<Vec<FileId>> {
+    fn in_type_space(self, asked: Asked, also: impl Fn(FileId) -> bool) -> Res<Vec<FileId>> {
         let mut files = Vec::new();
         for file in self.nameable_class_files(asked.name, asked.file)? {
-            if same_type_space(self.run, asked.file, file) && !self.unbound_across_modules(asked.file, asked.name, file)? && also(file)? {
+            if same_type_space(self.run, asked.file, file) && !self.unbound_across_modules(asked.file, asked.name, file)? && also(file) {
                 files.push(file);
             }
         }
@@ -357,10 +357,10 @@ impl<'m> Cx<'_, 'm> {
             return Ok(Told::Unsaid);
         }
         let sees_tests = !is_scope || self.is_test_file(asked.file);
-        let bare_named = |file: FileId| -> Res<bool> { Ok(!nested_needs_owner(run, language) || self.named_bare_from(asked.file, file, asked.name)?) };
+        let bare_named = |file: FileId| !nested_needs_owner(run, language) || self.named_bare_from(asked.file, file, asked.name);
         let here = self.in_type_space(asked, |file| {
             let of_package = (is_scope || file != asked.file) && package(file) == own && project_of(run, file) == asked.project;
-            Ok(of_package && (sees_tests || !self.is_test_file(file)) && bare_named(file)?)
+            of_package && (sees_tests || !self.is_test_file(file)) && bare_named(file)
         })?;
         Ok(Told::or_unsaid(only(here)))
     }
@@ -370,7 +370,7 @@ impl<'m> Cx<'_, 'm> {
         if !self.run.states(self.run.language_of(asked.file), |stated| stated.nested_package_lookup) {
             return Ok(Told::Unsaid);
         }
-        let candidates = self.in_type_space(asked, |_| Ok(true))?;
+        let candidates = self.in_type_space(asked, |_| true)?;
         Ok(Told::or_unsaid(self.nested_package_file(asked.file, asked.name, &candidates, None)?))
     }
 
@@ -392,7 +392,7 @@ impl<'m> Cx<'_, 'm> {
         let declared = self.declaration_candidates(&self.tables.class_at, name, &reachable, Keep::All);
         let mut files = self.meant(asked, declared)?;
         if nested_needs_owner(self.run, self.run.language_of(file)) {
-            files = self.bare_named_of(asked, imports, files)?;
+            files = self.bare_named_of(asked, imports, files);
         }
         if files.len() > 1 && self.has_hidden_namesake(name, file)? {
             if let Some(around) = self.handed_by_modules_around(asked, &files)? {
@@ -419,17 +419,13 @@ impl<'m> Cx<'_, 'm> {
 
     /// Where a package holds only its top-level classes, a namesake that is nested in another file's declaration is named bare
     /// only from inside that declaration or a class that extends it, never from a file that merely sits nearer.
-    fn bare_named_of(self, asked: Asked, imports: &Imports<'m>, files: Vec<FileId>) -> Res<Vec<FileId>> {
+    fn bare_named_of(self, asked: Asked, imports: &Imports<'m>, files: Vec<FileId>) -> Vec<FileId> {
         let Asked { name, file, written, .. } = asked;
-        let (mut distinct, mut imported) = (Vec::new(), Vec::new());
+        let mut distinct = Vec::new();
         for other in files {
             add_once(&mut distinct, other);
         }
-        for other in &distinct {
-            if self.import_names_nested(file, *other, name) {
-                imported.push(*other);
-            }
-        }
+        let imported: Vec<FileId> = distinct.iter().copied().filter(|other| self.import_names_nested(file, *other, name)).collect();
         if imported.is_empty() {
             distinct.retain(|other| self.top_level_class(*other, name) || self.extends_enclosing_of(file, *other, name));
         }
@@ -438,10 +434,10 @@ impl<'m> Cx<'_, 'm> {
         visible.retain(|other| self.bare_name_visible(file, *other, name, Some(written)));
         // Nor is the type whose members alone an import brings, where that import yields: it is asked without those imports.
         if !imports.some_yield || visible.len() < 2 {
-            return Ok(visible);
+            return visible;
         }
         visible.retain(|other| self.package_visible_through(file, *other, name, Some(written), &imports.giving));
-        Ok(visible)
+        visible
     }
 
     /// Of several that are left where others are hidden, the one that a module around the file declares, else the one that such
@@ -474,7 +470,7 @@ impl<'m> Cx<'_, 'm> {
     /// Elsewhere in the type space: a definition that is the only one, or one type that is split across the files of a folder.
     fn declared_elsewhere(self, asked: Asked, _: &Imports<'m>) -> Res<Option<FileId>> {
         let Asked { name, file, project, written } = asked;
-        let declared = self.in_type_space(asked, |_| Ok(true))?;
+        let declared = self.in_type_space(asked, |_| true)?;
         let meant = self.meant(asked, declared)?;
         let files = self.declared_reference_files(project, &meant);
         // The rules below choose among those that the bare name can mean; none of them where some exist is no class.

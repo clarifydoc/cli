@@ -2,11 +2,12 @@
 
 use crate::classes::ancestors::{MemberWalk, Seen};
 use crate::classes::{Hit, MemberSide};
+use crate::groups::add_once;
 use crate::lookup::constants::lexical_path_of;
-use crate::tables::{bare_class_name, classes_open_at, TypeRef};
+use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
-use link_api::{once_or_try, NumberMap, Text};
+use link_api::{once_or_try, NumberMap, NumberSet, Text};
 use model::{ClassInfo, ClassInfoMixinsKind, FileId, Id};
 use std::rc::Rc;
 
@@ -103,10 +104,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let own: Vec<FileId> = files.iter().copied().filter(|other| project_of(run, *other) == project_of(run, file)).collect();
         let mut keys = Vec::new();
         for file in if own.is_empty() { files } else { own } {
-            let key = self.constant_key(file, path);
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
+            add_once(&mut keys, self.constant_key(file, path));
         }
         Ok(keys)
     }
@@ -130,8 +128,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn taken_through(self, module: ModuleKey) -> Res<Vec<Taker>> {
         let (read, model) = (self.mixed_into()?, self.run.model());
         let (mut found, mut asked) = (Vec::new(), vec![module]);
-        let mut known = NumberMap::default();
-        known.insert(module, ());
+        let mut known = NumberSet::default();
+        known.insert(module);
         let mut next = 0;
         while let Some(at) = asked.get(next).copied() {
             next += 1;
@@ -139,7 +137,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 let own = self.module_key(taker.file, taker.class.of(model))?;
                 if taker.on_class || !read.takers.contains_key(&own) {
                     found.push(*taker);
-                } else if known.insert(own, ()).is_none() {
+                } else if known.insert(own) {
                     asked.push(own);
                 }
             }
@@ -156,14 +154,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !run.states(run.language_of(file), |stated| stated.mixins_call_includers) {
             return Ok(None);
         }
-        let Some(own) = self.caller_class_at(file, symbol, line)?.and_then(Text::said) else { return Ok(None) };
-        if self.enclosing_callable_at(file, symbol, line)?.is_some_and(|(caller, _)| caller.of(model).class_level(model).is_some()) {
+        let Some(own) = self.caller_class_at(file, symbol, line).and_then(Text::said) else { return Ok(None) };
+        if self.enclosing_callable_at(file, symbol, line).is_some_and(|(caller, _)| caller.of(model).class_level(model).is_some()) {
             return Ok(None);
         }
-        let classes = run.analysis(file).classes.of(model);
         let is_own = |class: &&ClassInfo| self.twins(file).class_key_in(run, class) == own || run.class_name(class) == own;
-        let mut open = classes_open_at(model, classes, line, false).into_iter().map(|class| &classes[class as usize]);
-        let Some(module) = open.find(is_own) else { return Ok(None) };
+        let Some(module) = self.open_classes(file, line).find(is_own) else { return Ok(None) };
         let key = self.module_key(file, module)?;
         if !self.mixed_into()?.has(key) {
             return Ok(None);
@@ -190,7 +186,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 continue;
             }
             answer = Some(hit);
-            let Some(owner) = self.class_at_line_of(hit) else { return Ok(None) };
+            let Some(owner) = self.open_classes(hit.file, hit.line).next() else { return Ok(None) };
             from_module = read.has(self.module_key(hit.file, owner)?);
             // A module gives its instance methods to whatever takes it, on either side. A class's own member is of one side.
             let own = owner.methods.of(model).iter().find(|own| own.line == hit.line).filter(|own| own.given_to_includers(model).is_none());
@@ -199,13 +195,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         Ok(answer.filter(|_| from_module || answered == includers.len()))
-    }
-
-    /// The innermost class around the line of the hit.
-    fn class_at_line_of(self, hit: Hit) -> Option<&'m ClassInfo> {
-        let model = self.run.model();
-        let classes = self.run.analysis(hit.file).classes.of(model);
-        classes_open_at(model, classes, hit.line, false).first().map(|class| &classes[*class as usize])
     }
 
     /// The member that a class with the module runs under the name. A body stands before a declaration that only asks for one,
@@ -218,17 +207,17 @@ impl<'r, 'm> Cx<'r, 'm> {
         let side = if taker.on_class { MemberSide::Class } else { MemberSide::Instance };
         let hit = self.find_method_in_class(name, file, method, None, side, true)?;
         let asks_only = |file: FileId, symbol: Text| {
-            Ok(self.cut_member(symbol).is_some_and(|(class, method)| self.is_abstract_method(TypeRef { name: class, file }, method)))
+            self.cut_at_last_dot(symbol).is_some_and(|(class, method)| self.is_abstract_method(TypeRef { name: class, file }, method))
         };
         let Some(hit) = hit else { return Ok(None) };
-        if !asks_only(hit.file, hit.symbol)? {
+        if !asks_only(hit.file, hit.symbol) {
             return Ok(Some(hit));
         }
         let walk = MemberWalk { unusable: Some(&asks_only), ..MemberWalk::of(method, None, side, true) };
         if let Some(body) = self.method_along_ancestors(TypeRef { name, file }, walk, &mut Seen::default())? {
             return Ok(Some(body));
         }
-        let Some(owner) = self.class_at_line_of(hit) else { return Ok(None) };
+        let Some(owner) = self.open_classes(hit.file, hit.line).next() else { return Ok(None) };
         let of_module = self.mixed_into()?.has(self.module_key(hit.file, owner)?);
         Ok((!of_module).then_some(hit))
     }

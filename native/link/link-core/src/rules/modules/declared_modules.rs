@@ -5,7 +5,7 @@ use crate::languages::same_type_space;
 use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Link, Res, Site};
-use link_api::{NumberMap, Text};
+use link_api::{ByText, NumberMap, Text};
 use model::{trim, Confidence, FileId, SymbolLinkStrategy};
 
 /// What a module hands on: other modules as a whole, or one type of another module, which is named then.
@@ -47,7 +47,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let texts = &self.run.texts;
         let member = texts.keep(&receiver_segment(texts.get(member)));
         let Some(hit) = self.instance_member(TypeRef { name: class, file }, member, None)? else { return Ok(None) };
-        self.make_link(site, hit, Confidence::Extracted, SymbolLinkStrategy::ImportFile).map(Some)
+        Ok(Some(self.make_link(site, hit, Confidence::Extracted, SymbolLinkStrategy::ImportFile)))
     }
 
     /// The module that a build file declares for the folder of the file or for the nearest one around it.
@@ -66,7 +66,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         });
         let path = run.path(file);
         let folders = path.rmatch_indices('/').map(|(slash, _)| slash).filter(|slash| *slash > 0);
-        folders.filter_map(|slash| modules.get(&run.texts.find(&path[..slash])?)).next().copied().and_then(Text::said)
+        folders.filter_map(|slash| modules.get_text(&run.texts, &path[..slash])).next().copied().and_then(Text::said)
     }
 
     /// What the files of each module hand on, by the module and the type. What a file without a module hands on is under the

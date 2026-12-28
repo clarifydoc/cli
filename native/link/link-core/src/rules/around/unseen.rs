@@ -3,33 +3,33 @@
 use super::memo::Module;
 use crate::calls::{FitDef, TypePart};
 use crate::{Cx, Fit, Res, TypeRef};
-use link_api::{NumberMap, Text};
+use link_api::{is_said, NumberSet, Text};
 use link_shared::family_name;
 use model::{FileId, FunctionInfoVisibility, Language};
 
 impl<'m> Cx<'_, 'm> {
     /// Whether a file of the language declares a class in a namespace.
     // port: src/core/symbol-linker.ts#hasClassNamespaces@c6b4d58bad2a
-    pub(crate) fn has_class_namespaces(self, language: Language) -> Res<bool> {
+    pub(crate) fn has_class_namespaces(self, language: Language) -> bool {
         let languages = self.caches.rules.around.class_namespace_languages.get_or_init(|| {
             let run = self.run;
             let mut languages = Vec::new();
             for file in run.files() {
-                let in_namespace = |class| run.class_namespace(class).and_then(Text::said).is_some();
+                let in_namespace = |class| is_said(run.class_namespace(class));
                 if !languages.contains(&file.language) && file.classes.of(run.model()).iter().any(in_namespace) {
                     languages.push(file.language);
                 }
             }
             languages.into()
         });
-        Ok(languages.contains(&language))
+        languages.contains(&language)
     }
 
     /// Whether the caller cannot name the class though its file declares it. A file with only a part of the class does not
     /// decide: what a part adds to a type of a library is in reach of a file that names the type, whichever module writes it.
     // port: src/core/symbol-linker.ts#typeUnseen@0aaea11be280
     pub(crate) fn type_unseen(self, file: FileId, class: TypeRef) -> Res<bool> {
-        Ok(self.declaration_in(class.file, class.name)?.is_some() && self.module_unseen(file, class.file, class.name)?)
+        Ok(self.declaration_in(class.file, class.name).is_some() && self.module_unseen(file, class.file, class.name)?)
     }
 
     /// Whether the file may name a member that its declaration keeps to `module`: only from inside it. The member of another
@@ -55,16 +55,16 @@ impl<'m> Cx<'_, 'm> {
         if !self.run.states(self.run.language_of(file), |stated| stated.imports_reach_whole_module) {
             return Ok(false);
         }
-        let parts = self.library_type_parts(family_name(self.run, file), class.name)?;
+        let parts = self.library_type_parts(family_name(self.run, file), class.name);
         let of_class = parts.iter().filter(|part| part.file == class.file);
-        let Some(seen) = self.fewest_params_filled(of_class, file, method, fit)? else { return Ok(false) };
+        let Some(seen) = self.fewest_params_filled(of_class, file, method, fit) else { return Ok(false) };
         let mut unseen = Vec::new();
         for part in parts {
             if !self.part_visible(file, part.file)? && self.module_imported_beside(file, part.file) {
                 unseen.push(part);
             }
         }
-        Ok(self.fewest_params_filled(unseen.into_iter(), file, method, fit)?.is_some_and(|fewest| fewest < seen))
+        Ok(self.fewest_params_filled(unseen.into_iter(), file, method, fit).is_some_and(|fewest| fewest < seen))
     }
 
     /// Whether a file of the caller's module imports the module of `target`: its members then count in all files of the
@@ -77,22 +77,22 @@ impl<'m> Cx<'_, 'm> {
         let Some(target) = module_of(target).said().filter(|_| reach_module(run.language_of(file))) else { return false };
         let key = |file: FileId| -> Module { (run.language_of(file), run.analysis(file).project_id.into(), module_of(file)) };
         let imported = self.caches.rules.around.imported_modules.get_or_init(|| {
-            let mut imported = NumberMap::default();
+            let mut imported = NumberSet::default();
             for analysis in run.files().iter().filter(|analysis| reach_module(analysis.language)) {
                 let module = key(analysis.file_path);
                 for import in run.imports_of(analysis.file_path) {
-                    imported.insert((module, Text::from(import.source)), ());
+                    imported.insert((module, Text::from(import.source)));
                 }
             }
             imported
         });
-        imported.contains_key(&(key(file), target))
+        imported.contains(&(key(file), target))
     }
 
     /// The fewest parameters of a method of the name that takes the call, whose labels bind: of two that it fits, the one with
     /// fewer leaves fewer to a default. None where no part has one. `file` is the caller's: it alone sees what is private.
     // port: src/core/symbol-linker.ts#fewestParamsFilled@ed46bdd10c1f
-    fn fewest_params_filled<'p>(self, parts: impl Iterator<Item = &'p TypePart>, file: FileId, method: Text, fit: &Fit) -> Res<Option<usize>> {
+    fn fewest_params_filled<'p>(self, parts: impl Iterator<Item = &'p TypePart>, file: FileId, method: Text, fit: &Fit) -> Option<usize> {
         let model = self.run.model();
         let private = Some(Some(FunctionInfoVisibility::Private));
         let mut group: Vec<FitDef<'m>> = Vec::new();
@@ -102,8 +102,8 @@ impl<'m> Cx<'_, 'm> {
             group.extend(fixed.map(|own| FitDef { line: own.line, params: own.params.of(model).iter().collect(), variadic: false, min: None, max: None }));
         }
         let bound = Fit { count: None, labels: Some(fit.labels.clone().unwrap_or_default()), bound: true, ..fit.clone() };
-        let fits = self.overloads_fitting(&group, &bound, &[])?;
-        Ok(fits.into_iter().map(|place| group[place].params.len()).min())
+        let fits = self.overloads_fitting(&group, &bound, &[]);
+        fits.into_iter().map(|place| group[place].params.len()).min()
     }
 }
 
@@ -118,7 +118,7 @@ mod tests {
         let asked = |more: &str| {
             let kit = classes(&[class("Kit", [1, 9], &[], more)]);
             with_run(Given { files: &[("a.go", ""), ("b.go", &kit)], ..Given::default() }, |cx| {
-                [Language::Go, Language::Php].map(|language| cx.has_class_namespaces(language).unwrap())
+                [Language::Go, Language::Php].map(|language| cx.has_class_namespaces(language))
             })
         };
         assert_eq!(asked(r#""namespace":"league""#), [true, false]);

@@ -4,7 +4,7 @@ use crate::calls::Dropped;
 use crate::classes::Hit;
 use crate::shape::is_plain_name;
 use crate::{Cx, Link, Res, Site};
-use link_api::Text;
+use link_api::{is_said, Text};
 use model::{CallInfo, CallInfoKind, CallInfoPassed, Confidence, FileId, FunctionInfo, Model, SymbolLinkRelation, SymbolLinkStrategy};
 
 /// How many results of a factory are followed that hand on what another one gave.
@@ -20,8 +20,8 @@ impl<'m> Cx<'_, 'm> {
         let mut link = self.resolve_call_to_definition(as_call)?;
         // The result of an imported factory whose argument has methods (`const warmup = makeWarmup({ async run() {…} })`) is
         // still the result of the factory, as it is without them.
-        if link.is_none() && site.kind == CallInfoKind::Internal && site.member.and_then(Text::said).is_none() {
-            if let Some(bound) = self.local_factory_binding(site.file, site.symbol, site.name)? {
+        if link.is_none() && site.kind == CallInfoKind::Internal && !is_said(site.member) {
+            if let Some(bound) = self.local_factory_binding(site.file, site.symbol, site.name) {
                 link = self.via_factory_link(as_call, (bound.factory, bound.source), Cx::resolve_call_to_definition)?;
             }
         }
@@ -36,7 +36,7 @@ impl<'m> Cx<'_, 'm> {
             if dotted || depth >= MAX_DEPTH {
                 return Ok(None);
             }
-            let factory = self.enclosing_callable(link.target_file, link.target_symbol)?;
+            let factory = self.enclosing_callable(link.target_file, link.target_symbol);
             let returned = factory.and_then(|factory| returned_as(model, factory.of(model), member));
             let Some(returned) = returned else {
                 let spread = self.spread_member(link.target_file, link.target_symbol, member, depth + 1)?;
@@ -89,7 +89,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#spreadMember@8820817150c7
     pub(crate) fn spread_member(self, factory: FileId, factory_symbol: Text, member: Text, depth: u32) -> Res<Option<Hit>> {
         let (run, model) = (self.run, self.run.model());
-        let Some(function) = self.enclosing_callable(factory, factory_symbol)? else { return Ok(None) };
+        let Some(function) = self.enclosing_callable(factory, factory_symbol) else { return Ok(None) };
         let of = function.of(model);
         let spreads = of.returned_spreads(model).unwrap_or_default().of(model);
         if spreads.is_empty() || depth > MAX_DEPTH {
@@ -103,7 +103,7 @@ impl<'m> Cx<'_, 'm> {
             let Some(call) = of.calls.of(model).iter().find(|call| run.text(call.name) == callee && call.passed(model).is_none()) else { continue };
             let sub = self.resolve_call_to_definition(Site::new(factory, factory_symbol, call, false))?;
             let Some(sub) = sub.filter(|sub| !sub.is_guess()) else { continue };
-            let Some(sub_function) = self.enclosing_callable(sub.target_file, sub.target_symbol)? else { continue };
+            let Some(sub_function) = self.enclosing_callable(sub.target_file, sub.target_symbol) else { continue };
             let sub_function = sub_function.of(model);
             let handed_on = match returned_as(model, sub_function, member) {
                 Some(returned) => self.resolve_passed_name(Site::new(sub.target_file, sub.target_symbol, returned, false), depth + 1)?,

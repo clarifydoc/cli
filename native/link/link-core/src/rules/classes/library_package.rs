@@ -23,9 +23,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(false);
         }
         let packages: Vec<&str> = path[..path.len() - 1].iter().map(|name| self.run.texts.get(*name)).collect();
-        // The set is made first: it is what gives a run of names its number.
-        let known = self.package_runs();
-        Ok(!self.run.texts.find(&packages.join(".")).is_some_and(|packages| known.contains(packages)))
+        Ok(!self.package_runs().has_text(&self.run.texts, &packages.join(".")))
     }
 
     /// Every run of names inside the packages that the files declare (`league.cup` of `com.example.league.cup`).

@@ -85,7 +85,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !in_name && !head.is_some_and(|head| self.record_held_names(site).contains(head)) {
             return Ok(ControlFlow::Continue(()));
         }
-        let caller = self.find_enclosing_callable(site, site.symbol)?;
+        let caller = self.find_enclosing_callable(site, site.symbol);
         let is_param = |name: &str| caller.is_some_and(|caller| caller.of(model).params.of(model).iter().any(|param| run.text(param.name) == name));
         let mut name = texts.get(site.name).to_owned();
         let mut prop = site.call.index_origin(model).map(|origin| match origin {

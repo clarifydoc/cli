@@ -1,10 +1,11 @@
 //! What the head of a receiver is.
 
 use super::*;
+use crate::tests::params;
 
 #[test]
 fn a_name_is_what_the_caller_says_it_is() {
-    let play = function("play", [20, 29], &fields(&[&locals(&[typed("club", "Club")]), &list("params", &[typed("kit", "Kit")])]));
+    let play = function("play", [20, 29], &fields(&[&locals(&[typed("club", "Club")]), &params(&[typed("kit", "Kit")])]));
     let rows = [holds("Club", [1, 4], &[typed("kit", "Kit")]), holds("Kit", [5, 8], &[])];
     let file = fields(&[&classes(&rows), &functions(&[play])]);
     let of = |chain: &str| point_of(Given::of(&Hooks::NONE, "", &[("a.ts", &file)]), "play", chain);
@@ -108,7 +109,7 @@ fn what_a_receiver_is_called_and_whether_it_is_of_the_project() {
 
 #[test]
 fn a_cut_head_is_the_receiver_where_it_has_the_callers_class() {
-    let play = |of: &str, more: &str| function("play", [2, 5], &fields(&[&list("params", &[typed("kit", of)]), &calls("kit.wash", 3, more)]));
+    let play = |of: &str, more: &str| function("play", [2, 5], &fields(&[&params(&[typed("kit", of)]), &calls("kit.wash", 3, more)]));
     let asked = |symbol: &str, method: String, head: &str| {
         let file = fields(&[&classes(&[class("Kit", [1, 9], std::slice::from_ref(&method), "")]), &functions(&[method])]);
         with_run(Given::of(&Hooks::NONE, "", &[("a.ts", &file)]), |cx| {
@@ -118,10 +119,10 @@ fn a_cut_head_is_the_receiver_where_it_has_the_callers_class() {
         })
     };
     let cut = r#""receiverCut":true"#;
-    assert_eq!(asked("Kit.play", play("Kit", cut), "kit"), Ok(true));
-    assert_eq!(asked("Kit.play", play("Kit", ""), "kit"), Ok(false), "the call has its whole receiver");
-    assert_eq!([asked("Kit.play", play("Kit", cut), "kit()"), asked("Kit.play", play("Kit", cut), "fan")], [Ok(false), Ok(false)]);
-    assert_eq!([asked("Kit.play", play("Club", cut), "kit"), asked("play", play("Kit", cut), "kit")], [Ok(false), Ok(false)]);
+    assert!(asked("Kit.play", play("Kit", cut), "kit"));
+    assert!(!asked("Kit.play", play("Kit", ""), "kit"), "the call has its whole receiver");
+    assert_eq!([asked("Kit.play", play("Kit", cut), "kit()"), asked("Kit.play", play("Kit", cut), "fan")], [false, false]);
+    assert_eq!([asked("Kit.play", play("Club", cut), "kit"), asked("play", play("Kit", cut), "kit")], [false, false]);
 }
 
 #[test]

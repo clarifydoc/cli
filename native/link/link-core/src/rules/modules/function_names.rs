@@ -3,16 +3,9 @@
 use super::memo::FunctionNames;
 use crate::basics::names::after_last;
 use crate::name_set::NameSet;
-use crate::{Cx, Link, Res};
+use crate::{Cx, Link};
 use link_api::Text;
-use model::{FileId, SymbolLinkStrategy};
-
-impl Link {
-    /// Whether the rule that made the link only took a definition for want of another one.
-    pub(crate) fn is_guess(&self) -> bool {
-        matches!(self.strategy, SymbolLinkStrategy::UniqueGlobal | SymbolLinkStrategy::UniqueGlobalBlind | SymbolLinkStrategy::TypeArgument)
-    }
-}
+use model::FileId;
 
 /// Everything that stands before a point of the name: `kit` and `kit.home` of `kit.home.wash`.
 pub(super) fn before_points(name: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -22,14 +15,14 @@ pub(super) fn before_points(name: &str) -> impl Iterator<Item = (&str, &str)> {
 impl<'r> Cx<'r, '_> {
     /// The names of the functions of the file.
     // port: src/core/symbol-linker.ts#functionNameIndex@22f8bab9cc92
-    pub(crate) fn function_name_index(self, file: FileId) -> Res<&'r FunctionNames> {
+    pub(crate) fn function_name_index(self, file: FileId) -> &'r FunctionNames {
         let (run, texts) = (self.run, &self.run.texts);
-        Ok(self.caches.rules.modules.function_names.of(self.run, file, || {
+        self.caches.rules.modules.function_names.of(self.run, file, || {
             let functions = run.analysis(file).functions.of(run.model());
             let names = || functions.iter().map(|function| Text::from(function.name));
             let prefixes = names().flat_map(|name| before_points(texts.get(name)).map(|(before, _)| texts.keep(before)));
             FunctionNames { count: functions.len() as u32, names: names().collect(), prefixes: prefixes.collect() }
-        }))
+        })
     }
 
     /// The names of the functions and methods of the run that are the read accessor of a property, without their class.

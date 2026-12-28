@@ -2,7 +2,7 @@
 //! another module stands for (`:kind="Kind.Club"`).
 
 use crate::components::{auto_imported_components, global_component_files, project_of, tag_key};
-use link_api::{NotAnswered, NumberMap, ResolveTarget, Run, Site, Text};
+use link_api::{NotAnswered, NumberMap, NumberSet, ResolveTarget, Run, Site, Text};
 use model::{Dict, FileId, PropBindingOrigin, Str};
 use std::rc::Rc;
 
@@ -46,7 +46,7 @@ pub struct PropLiterals {
 struct Bindings {
     bound: NumberMap<Prop, Vec<Binding>>,
     /// The props that some user binds to a value that is no name.
-    unread: NumberMap<Prop, ()>,
+    unread: NumberSet<Prop>,
 }
 
 /// The names that the users of the component `child` bind its prop to. A user that hands on a prop of its own hands on what its own
@@ -97,7 +97,7 @@ fn bindings_of(run: &Run, resolve: ResolveTarget) -> Result<Bindings, NotAnswere
                 PropBindingOrigin::Constant(constant) => Bound::Constant(constant.of(model).r#ref),
                 PropBindingOrigin::Prop(handed) => Bound::Prop(handed.of(model).name.into()),
                 _ => {
-                    bindings.unread.insert(prop, ());
+                    bindings.unread.insert(prop);
                     continue;
                 }
             };
@@ -105,7 +105,7 @@ fn bindings_of(run: &Run, resolve: ResolveTarget) -> Result<Bindings, NotAnswere
         }
         for binding in unread {
             if let Some(child) = child_of(binding.component)? {
-                bindings.unread.insert((child, binding.prop.into()), ());
+                bindings.unread.insert((child, binding.prop.into()));
             }
         }
     }
@@ -131,7 +131,7 @@ impl Walk<'_, '_> {
             return Ok(());
         }
         self.seen.push(prop);
-        found.incomplete |= self.bindings.unread.contains_key(&prop);
+        found.incomplete |= self.bindings.unread.contains(&prop);
         for Binding { at, to } in self.bindings.bound.get(&prop).map_or(&[][..], Vec::as_slice) {
             let place = tag.unwrap_or(*at);
             let name = match to {

@@ -3,7 +3,7 @@
 use super::RouteLinks;
 use crate::calls::guards;
 use crate::tables::{bare_class_name, ClassEntry};
-use crate::{Link, MemberSide, Res, Site, TypeRef};
+use crate::{Link, Res, Site, TypeRef};
 use js_regex::js_regex;
 use link_api::Text;
 use link_shared::written::is_one_word;
@@ -33,7 +33,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
             run.class_name(class) != owner && class.line <= line && line <= class.end_line && class.methods.of(model).iter().any(|method| is_handler(&method))
         };
         let host = run.analysis(self.file).classes.of(model).iter().find(is_host);
-        let entry = cx.class_entry_for(cx.tables.class_catalog.get(owner), self.file, None)?;
+        let entry = cx.class_entry_for(cx.tables.class_catalog.get(owner), self.file, None);
         let Some(entry) = entry.filter(|entry| entry.count == 1) else { return Ok(Vec::new()) };
         let class = cx.class_info(TypeRef { name: owner, file: entry.file });
         let body = class.map(|class| self.link(owner, (entry.file, owner, class.line), Confidence::Inferred, SymbolLinkStrategy::RouteOverride));
@@ -41,7 +41,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
             // A handler that the framework gives (the `create` of a viewset): no method of the project serves the route, so the
             // body of the class is all that it states.
             let declared = class.is_some_and(|class| class.methods.of(model).iter().any(|method| is_handler(&method)))
-                || cx.find_method_in_class(owner, entry.file, handler, None, MemberSide::Instance, false)?.is_some();
+                || cx.instance_member(TypeRef { name: owner, file: entry.file }, handler, None)?.is_some();
             return Ok(body.filter(|_| !declared).into_iter().collect());
         };
         let mut handlers = host.methods.of(model).iter().filter(is_handler);
@@ -69,7 +69,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         if !owner.host.methods.of(run.model()).iter().any(|method| Text::from(method.name) == name) {
             return Ok(None);
         }
-        let of_class = cx.find_method_in_class(owner.name, owner.entry.file, name, None, MemberSide::Instance, false)?;
+        let of_class = cx.instance_member(TypeRef { name: owner.name, file: owner.entry.file }, name, None)?;
         let of_host = run.texts.member(run.class_name(owner.host), name);
         let Some(hit) = of_class.filter(|hit| hit.symbol != of_host) else { return Ok(None) };
         let link = Link { source_line: call.line, ..self.link(call.name.into(), hit, Confidence::Inferred, SymbolLinkStrategy::RouteOverride) };

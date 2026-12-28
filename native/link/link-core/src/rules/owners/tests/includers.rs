@@ -1,5 +1,5 @@
 use super::read;
-use crate::tests::{class, classes, fields, function, list, method, with_run, Given};
+use crate::tests::{class, classes, fields, found, function, list, method, with_run, Given};
 use link_api::{Hooks, Lexical};
 
 const CALLS: &str = r#""mixinsCallIncluders":true"#;
@@ -33,10 +33,6 @@ fn tally(given: Given) -> Option<String> {
 fn of(rows: &[String]) -> Option<String> {
     let scoring = class("Scoring", [1, 9], &[method("score", 2)], "");
     tally(Given { language: "php", stated: CALLS, files: &[("a.php", &classes(&[&[scoring], rows].concat()))], ..Given::default() })
-}
-
-fn found(hit: &str) -> Option<String> {
-    Some(hit.to_string())
 }
 
 /// A class with `tally` on its second line.

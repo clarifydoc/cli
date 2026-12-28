@@ -1,7 +1,7 @@
 //! The links from a type to its member.
 
 use super::*;
-use crate::tests::{import, importing, PATH_HOOKS};
+use crate::tests::{functions, import, importing, locals, PATH_HOOKS};
 use std::slice::from_ref;
 
 const NOTHING: [&str; 0] = [];
@@ -170,7 +170,7 @@ fn a_twin_takes_the_registration_of_what_implements_it() {
 fn a_registered_function_gives_what_it_is_declared_to_return() {
     let builds = |returned: &str, project: &str| {
         let build = function("newClub", [1, 2], &format!(r#""returnType":"{returned}""#));
-        fields(&[&list("functions", &[build]), &format!(r#""projectId":"{project}""#)])
+        fields(&[&functions(&[build]), &format!(r#""projectId":"{project}""#)])
     };
     let of = |more: &[(&'static str, String)]| {
         let (path, holds) = kicks_off("");
@@ -203,19 +203,19 @@ fn extension(receiver: &str, line: u32) -> String {
 fn an_extension_answers_for_the_type_and_for_what_it_is() {
     let cup = one_class(without_members("CupClub", 1, r#""extends":"Club""#));
     let club = one_class(without_members("Club", 1, ""));
-    let mut league = League::of([kicks_off(""), ("club.kt", club), ("cup.kt", cup), ("more.kt", list("functions", &[extension("Club", 4)]))]);
+    let mut league = League::of([kicks_off(""), ("club.kt", club), ("cup.kt", cup), ("more.kt", functions(&[extension("Club", 4)]))]);
     let answer = ["more.kt kickOff:4 Injection"];
     assert_eq!(league.on_type("Club", Some("club.kt")), answer);
     assert_eq!(league.on_type("CupClub", Some("cup.kt")), answer);
     assert_eq!(league.on_type("Club", None), answer);
     assert_eq!(league.on_type("Stadium", None), NOTHING);
-    league.files.push(("other.kt", list("functions", &[extension("Club", 7)])));
+    league.files.push(("other.kt", functions(&[extension("Club", 7)])));
     assert_eq!(league.on_type("Club", Some("club.kt")), NOTHING, "two of them decide nothing");
 }
 
 #[test]
 fn an_extension_is_in_scope_where_it_is_imported_or_in_no_package() {
-    let more = |package: &str| fields(&[&list("functions", &[extension("Club", 4)]), package]);
+    let more = |package: &str| fields(&[&functions(&[extension("Club", 4)]), package]);
     let asked = |imports: &[&str], package: &str| {
         let (caller, holds) = kicks_off("");
         let files = [(caller, fields(&[&holds, &importing(imports)])), ("more.kt", more(package))];
@@ -281,8 +281,8 @@ fn a_property_of_the_type_is_what_a_read_of_the_name_means() {
 #[test]
 fn the_type_of_a_local_goes_before_that_of_a_parameter_and_a_field() {
     let clubs = classes(&[with_kick_off("Club", 1, ""), with_kick_off("Car", 21, ""), with_kick_off("Player", 41, "")]);
-    let (local, param) = (list("localTypes", &[named("club", "Club", "")]), takes("club", "Car", ""));
-    let field = list("properties", &[named("club", "Player", "")]);
+    let (local, param) = (locals(&[typed("club", "Club")]), takes("club", "Car", ""));
+    let field = list("properties", &[typed("club", "Player")]);
     let asked = |method: &str, in_class: &str| League::of([caller(["club.kickOff", "", method, in_class, ""]), ("club.kt", clubs.clone())]).declared();
     assert_eq!(asked(&fields(&[&local, &param]), &field), ["club.kt Club.kickOff:2 Injection"]);
     assert_eq!(asked(&param, &field), ["club.kt Car.kickOff:22 Injection"]);
@@ -298,7 +298,7 @@ fn a_name_that_is_bound_anew_has_not_the_type_of_the_function() {
     assert_eq!(asked("", &param), ["club.kt Club.kickOff:2 Injection"]);
     assert_eq!(asked(r#""receiverUntyped":true"#, &param), NOTHING);
     assert_eq!(asked(r#""boundLocally":true"#, &param), NOTHING, "a block hides the parameter");
-    let local = list("localTypes", &[named("club", "Club", "")]);
+    let local = locals(&[typed("club", "Club")]);
     assert_eq!(asked(r#""boundLocally":true"#, &fields(&[&param, &local])).len(), 1, "the block states the type itself");
     assert_eq!(asked(r#""boundLocally":true"#, &local).len(), 1, "no parameter is hidden");
 }
@@ -323,14 +323,14 @@ fn branches_give_one_link_for_each_class_of_a_choice() {
         let clubs = classes(&[with_kick_off("Club", 1, ""), with_kick_off("Car", 21, ""), without_members("Player", 41, "")]);
         let makers = ["Club", "Car"].map(|name| function(&format!("make{name}"), [60, 61], &format!(r#""returnType":"{name}""#)));
         let has = if method.is_empty() { takes("club", written, "") } else { method.to_owned() };
-        League::of([caller(["club.kickOff", "", &has, "", &list("functions", &makers)]), ("club.kt", clubs)]).states(r#""candidateTypeUnions":true"#).declared()
+        League::of([caller(["club.kickOff", "", &has, "", &functions(&makers)]), ("club.kt", clubs)]).states(r#""candidateTypeUnions":true"#).declared()
     };
     let both = ["club.kt Club.kickOff:2 Injection", "club.kt Car.kickOff:22 Injection"];
     assert_eq!(of("Club | Car", ""), both);
     assert_eq!(of("Club | Player", ""), both[..1], "one that has not the member is passed over");
     let made = |more: &str| {
-        let local = |name: &str| named("club", "", &fields(&[&format!(r#""from":"make{name}()""#), more]));
-        of("", &list("localTypes", &[local("Club"), local("Car")]))
+        let local = |name: &str| typed_with("club", "", &fields(&[&format!(r#""from":"make{name}()""#), more]));
+        of("", &locals(&[local("Club"), local("Car")]))
     };
     assert_eq!(made(r#""choice":1"#), both);
     assert_eq!(made(""), NOTHING, "two declarations are no choice");

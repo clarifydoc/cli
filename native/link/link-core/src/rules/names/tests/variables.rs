@@ -1,7 +1,7 @@
 //! What a variable is declared as.
 
 use super::super::variables::VariableSite;
-use crate::tests::{class, classes, fields, function, list, param, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{class, classes, fields, function, functions, list, param, typed, typed_with, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 
 const FILE: &str = "club.x";
@@ -14,10 +14,6 @@ fn site(cx: Cx, inherited: bool) -> VariableSite {
     VariableSite { function, line: None, class: class.map(|class| (file, *class)), inherited }
 }
 
-fn local(name: &str, of: &str, more: &str) -> String {
-    format!(r#"{{"name":"{name}","type":"{of}"{more}}}"#)
-}
-
 fn field(name: &str, of: &str, more: &str) -> String {
     format!(r#"{{"name":"{name}","type":{of},"visibility":null,"isStatic":false,"isReadonly":false{more}}}"#)
 }
@@ -26,7 +22,7 @@ fn field(name: &str, of: &str, more: &str) -> String {
 fn asked<T>(params: &[String], locals: &[String], more: &str, own: &[String], ask: impl FnOnce(Cx) -> T) -> T {
     let coach = function("coach", [2, 8], &fields(&[&list("params", params), &list("localTypes", locals), more]));
     let held = fields(&[
-        &list("functions", &[coach]),
+        &functions(&[coach]),
         &classes(&[
             class("Club", [1, 9], &[], &fields(&[r#""extends":"Team""#, &list("properties", own)])),
             class("Team", [10, 19], &[], &list("properties", &[field("kit", r#""Kit""#, ""), field("boot", "null", "")])),
@@ -42,8 +38,7 @@ fn is_class(name: &str) -> bool {
 #[test]
 fn a_variable_is_a_parameter_a_local_or_a_field_in_this_order() {
     let params = [param("ball", r#""type":"Ball""#), param("team", r#""type":"Club","isReceiver":true"#), param("bare", "")];
-    let locals =
-        [local("ball", "Shirt", ""), local("cup", "", ""), local("cup", "Cup", ""), local("goal", "", r#","from":"score()""#), local("bare", "Boot", "")];
+    let locals = [typed("ball", "Shirt"), typed("cup", ""), typed("cup", "Cup"), typed_with("goal", "", r#""from":"score()""#), typed("bare", "Boot")];
     let own =
         [field("ball", r#""Field""#, ""), field("team", r#""Team""#, ""), field("goal", r#""Goal""#, ""), field("open", "null", ""), field("kit", r#""""#, "")];
     asked(&params, &locals, "", &own, |cx| {
@@ -68,14 +63,14 @@ fn a_field_of_a_base_is_a_variable_where_the_bases_are_asked() {
 #[test]
 fn a_local_that_builds_a_class_is_of_that_class() {
     let built = |from: &str| {
-        let locals = [local("club", "", &format!(r#","from":{from:?}"#))];
+        let locals = [typed_with("club", "", &format!(r#""from":{from:?}"#))];
         asked(&[], &locals, "", &[], |cx| cx.declared_variable_type("club", site(cx, true), &is_class).unwrap().map(str::to_owned))
     };
     let club = Some("Club".to_owned());
     assert_eq!(["Club(3)", "Club {3, (4)} \n", "Club(\")\")"].map(built), [club.clone(), club.clone(), club]);
     assert_eq!(["Club(3).coach()", "Ground(3)", "Club", "league::Club(3)", "Club(3"].map(built), [const { None }; 5]);
     // Of two initializers none decides.
-    let two = [local("club", "", r#","from":"Club(3)""#), local("club", "", r#","from":"Club(4)""#)];
+    let two = [typed_with("club", "", r#""from":"Club(3)""#), typed_with("club", "", r#""from":"Club(4)""#)];
     asked(&[], &two, "", &[], |cx| assert_eq!(cx.declared_variable_type("club", site(cx, true), &is_class), Ok(None)));
 }
 
@@ -88,7 +83,7 @@ fn a_variable_is_keyed_by_its_type_and_its_stars() {
         param("mark", r#""type":"~T""#),
         param("held", r#""type":"Kit""#),
     ];
-    let locals = [local("kit", "Kit", r#","pointer":true"#), local("cup", "Cup", "")];
+    let locals = [typed_with("kit", "Kit", r#""pointer":true"#), typed("cup", "Cup")];
     let own = [field("boot", r#""Boot""#, r#","pointer":true"#), field("cup", r#""Cup""#, r#","pointer":true"#)];
     asked(&params, &locals, r#""dependentTyped":["item","mark","held"]"#, &own, |cx| {
         let of = |pointers: bool| {
@@ -113,7 +108,7 @@ fn a_variable_is_keyed_by_its_type_and_its_stars() {
 
 #[test]
 fn a_line_sees_the_locals_of_its_block() {
-    let locals = [local("ball", "Ball", r#","line":3,"endLine":4"#), local("ball", "Shirt", r#","line":5,"endLine":6,"pointer":true"#)];
+    let locals = [typed_with("ball", "Ball", r#""line":3,"endLine":4"#), typed_with("ball", "Shirt", r#""line":5,"endLine":6,"pointer":true"#)];
     asked(&[], &locals, "", &[], |cx| {
         let of = |line: Option<u32>| cx.declared_variable_type("ball", VariableSite { line, ..site(cx, true) }, &is_class).unwrap();
         assert_eq!([of(Some(4)), of(Some(6)), of(Some(8)), of(None)], [Some("Ball"), Some("Shirt"), None, Some("Ball")]);

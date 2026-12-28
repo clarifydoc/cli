@@ -87,11 +87,11 @@ fn a_target_is_read_from_where_the_alias_stands_outwards() {
         assert_eq!(target("a"), "league::table::detail::go");
         assert_eq!([target("b"), target("c")], ["none::detail::go", "table::detail::go"]);
         assert_eq!(target("d"), "cup::go", "a file that only extends a class declares no namespace");
-        let names = cx.project_namespace_names(Language::Cpp).unwrap();
+        let names = cx.project_namespace_names(Language::Cpp);
         let mut names: Vec<&str> = names.iter().map(|name| cx.run.texts.get(*name)).collect();
         names.sort_unstable();
         assert_eq!(names, ["cup", "deep", "detail", "grass", "league", "pitch", "table"]);
-        assert!(cx.project_namespace_names(Language::Go).unwrap().is_empty());
+        assert!(cx.project_namespace_names(Language::Go).is_empty());
     });
 }
 

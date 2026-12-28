@@ -7,7 +7,8 @@ use crate::classes::declaration::{is_constructor, is_type_part};
 use crate::groups::add_once;
 use crate::name_set::NameSet;
 use crate::{Cx, Res};
-use link_api::{once_or_try, Cached, NumberMap, NumberTable, OverloadTypeKey, Run, Text};
+use link_api::{once_or_try, ByText, Cached, NumberMap, NumberTable, OverloadTypeKey, Run, Text};
+use link_shared::services::bases_of;
 use model::{said, trim, CallFactsHas, ClassInfo, Language, Str};
 use std::rc::Rc;
 
@@ -60,9 +61,8 @@ impl ProjectTypes {
         let mut own: Vec<Text> = Vec::new();
         let mut builders: NumberMap<Text, Builders> = NumberMap::default();
         for file in run.files() {
-            let converts = run
-                .call_facts(file.language)
-                .is_some_and(|calls| calls.converting_constructors == Some(true) && calls.has.get(model, CallFactsHas::OverloadTypeKey).is_some());
+            let converts = run.call_facts(file.language).is_some_and(|calls| calls.converting_constructors == Some(true))
+                && run.gives_for_calls(file.language, CallFactsHas::OverloadTypeKey);
             let key_of = match run.ask(file.language).calls().filter(|_| converts) {
                 Some(calls) => calls.overload_type_key()?,
                 None => None,
@@ -84,11 +84,8 @@ impl ProjectTypes {
                     }
                 }
                 let above = supertypes.get_or_set(name, Vec::new);
-                for supertype in said(class.extends).iter().chain(class.implements.of(model)) {
-                    let supertype = run.text(*supertype);
-                    if !supertype.is_empty() {
-                        add_once(above, texts.keep(simple(supertype)));
-                    }
+                for supertype in bases_of(class, run) {
+                    add_once(above, texts.keep(simple(supertype)));
                 }
                 if !before_last(written, "::").is_empty() {
                     let only = nested.get_or_set(texts.keep(after_last(written, "::")), || Some(name));
@@ -140,7 +137,7 @@ impl ProjectTypes {
     /// Whether an argument of the key may build the class: a constructor of it takes the key, or one that the key converts to.
     pub(super) fn builds_from(&self, run: &Run, class: &str, arg: &str) -> bool {
         let class = simple(class);
-        let Some(own) = run.texts.find(class).and_then(|class| self.builders.get(&class)) else { return false };
+        let Some(own) = self.builders.get_text(&run.texts, class) else { return false };
         let calls = run.call_facts(own.language);
         let among: &[Str] = calls.and_then(|calls| calls.converts_among).map_or(&[], |among| among.of(run.model()));
         let is_among = among.iter().any(|key| run.text(*key) == arg);
@@ -202,10 +199,10 @@ fn type_parameters<'m>(run: &Run<'m>, class: &ClassInfo) -> impl Iterator<Item =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, fields, function, list, param, typed, with_run, Given};
-    use link_api::{CallHooks, Hooks};
+    use crate::tests::{class, classes, fields, function, functions, list, param, typed, with_run, Given, TYPE_KEYS};
+    use link_api::Hooks;
 
-    const HOOKS: Hooks = Hooks { calls: &CallHooks { overload_type_key: Some(|written| written.into()), ..CallHooks::NONE }, ..Hooks::NONE };
+    const HOOKS: Hooks = Hooks { calls: &TYPE_KEYS, ..Hooks::NONE };
     const BUILDS: &str = r#""calls":{"convertingConstructors":true,"has":{"overloadTypeKey":true}}"#;
 
     fn asking<T>(loaded: &str, files: &[String], ask: impl FnOnce(Cx, &ProjectTypes) -> T) -> T {
@@ -258,7 +255,7 @@ mod tests {
         assert_eq!(found(nested(&[extending("Striker", "Person", "")])), Some(names(&["Person"])));
         assert_eq!(found(nested(&[class("Table", [1, 1], &[], r#""typeParameters":["Striker"]"#)])), None);
         assert_eq!(found(nested(&[class("Table", [1, 1], &[], r#""typeParameterNames":["Striker"]"#)])), None);
-        let pick = list("functions", &[function("pick", [1, 1], r#""typeParameterNames":["Striker"]"#)]);
+        let pick = functions(&[function("pick", [1, 1], r#""typeParameterNames":["Striker"]"#)]);
         assert_eq!(found(fields(&[&nested(&[]), &pick])), None);
         assert_eq!(found(fields(&[&nested(&[]), r#""templateParameterNames":["Striker"]"#])), None);
         // The one that ends so may be a library's.

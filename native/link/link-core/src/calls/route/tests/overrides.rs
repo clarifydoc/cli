@@ -1,6 +1,6 @@
 use super::super::overrides::own_member;
 use super::*;
-use crate::tests::{call, class, classes, typed};
+use crate::tests::{call, class, classes, params, typed};
 use SymbolLinkStrategy::Direct;
 
 const CLUB: &str = "src/club.ts";
@@ -68,12 +68,12 @@ fn a_handler_of_the_framework_leaves_the_body_of_the_class() {
 #[test]
 fn a_field_that_the_class_hands_its_base_has_the_type_it_hands() {
     let fields_of_rest = r#""fieldValues":{"_kits":"${kits}"}"#;
-    let build = function("constructor", [21, 22], &fields(&[r#""isConstructor":true"#, &list("params", &[typed("kits", "Store<T>")])]));
+    let build = function("constructor", [21, 22], &fields(&[r#""isConstructor":true"#, &params(&[typed("kits", "Store<T>")])]));
     let host = |call_name: &str| {
         let by_id = function("byId", [29, 40], &list("calls", &[call(call_name, 31, "")]));
         classes(&[class("Rest", [20, 50], &[build.clone(), by_id], fields_of_rest)])
     };
-    let own = function("constructor", [3, 4], &fields(&[r#""isConstructor":true"#, &list("params", &[typed("store", "KitStore")])]));
+    let own = function("constructor", [3, 4], &fields(&[r#""isConstructor":true"#, &params(&[typed("store", "KitStore")])]));
     let club = |base: &str| classes(&[class("Club", [2, 19], std::slice::from_ref(&own), &format!(r#""extends":"{base}","superArgs":["${{store}}"]"#))]);
     let project = |call_name: &'static str, base: &str| {
         Project::of([(ROUTES, host(call_name)), (CLUB, club(base)), (CUP, String::new())]).means(call_name, (ROUTE, CUP, "KitStore.all", 6, Direct))
@@ -90,10 +90,10 @@ fn a_field_that_the_class_hands_its_base_has_the_type_it_hands() {
 #[test]
 fn the_question_for_a_handed_field_is_read_in_the_file_of_the_class() {
     let own = |params: String| function("constructor", [3, 4], &fields(&[r#""isConstructor":true"#, &params]));
-    let build = own(list("params", &[typed("kits", "Store<T>")])).replace("\"line\":3,\"endLine\":4", "\"line\":21,\"endLine\":22");
+    let build = own(params(&[typed("kits", "Store<T>")])).replace("\"line\":3,\"endLine\":4", "\"line\":21,\"endLine\":22");
     let by_id = function("byId", [29, 40], &list("calls", &[call("_kits.all", 31, "")]));
     let host = classes(&[class("Rest", [20, 50], &[build, by_id], r#""fieldValues":{"_kits":"${kits}"}"#)]);
-    let of_club = classes(&[class("Club", [2, 19], &[own(list("params", &[typed("store", "Store<Kit>")]))], r#""extends":"Rest","superArgs":["${store}"]"#)]);
+    let of_club = classes(&[class("Club", [2, 19], &[own(params(&[typed("store", "Store<Kit>")]))], r#""extends":"Rest","superArgs":["${store}"]"#)]);
     let store = classes(&[class("Store", [2, 9], &[function("all", [3, 4], "")], r#""typeParameters":["T"]"#)]);
     let files = [(ROUTES, host.as_str()), (CLUB, &of_club), (CUP, &store)];
     let first = fields(&[&host, r#""routes":[{"httpMethod":"GET","path":"/clubs","middleware":[],"calls":[],"line":30,"kind":"api","handler":null}]"#]);

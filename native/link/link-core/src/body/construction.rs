@@ -97,11 +97,11 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         // The definition of the constructor as a call on a member finds it: a header declares it, a body file defines it.
         if let Some(Hit { file, symbol, line }) = self.instance_member(class, name, Some(site.file))? {
-            return self.answer(site, (file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor);
+            return Ok(self.answer(site, (file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor));
         }
         let Some(own) = own_constructor(run, info, run.language_of(class.file), true) else { return Ok(Continue(())) };
         let target = (class.file, self.run.texts.member(class.name, own.name), own.line);
-        self.answer(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor)
+        Ok(self.answer(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor))
     }
 
     /// `new Table::Iterator(3)`, read as `Table.Iterator`: the class that `Table` nests.
@@ -138,7 +138,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             self.instance_member(class, leaf, Some(site.file))?
         };
         let target = defined.unwrap_or_else(|| self.constructor_or_class(class, info.line, own));
-        self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
+        Ok(Some(self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Constructor)))
     }
 
     /// What the call builds by its text. `None` for a path that says nothing of a construction.
@@ -163,7 +163,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The link to the constructor of the class, or to the class where it declares none.
-    fn built(self, site: Site<'m>, class: TypeRef, info: &ClassInfo, spelled_new: bool, confidence: Confidence) -> Res<Step<()>> {
+    fn built(self, site: Site<'m>, class: TypeRef, info: &ClassInfo, spelled_new: bool, confidence: Confidence) -> Step<()> {
         let own = own_constructor(self.run, info, self.run.language_of(class.file), spelled_new);
         self.answer(site, self.constructor_or_class(class, info.line, own), confidence, SymbolLinkStrategy::Constructor)
     }
@@ -176,7 +176,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let Some(owners) = owner_type_path(path) else { return Ok(Continue(())) };
         let class = self.owner_path_type(&owners, site.file, Some(asked.analysis.project_id.into()), Some(path))?;
         match class.map(|class| (class, self.class_info(class))) {
-            Some((class, Some(info))) => self.built(site, class, info, true, Confidence::Inferred),
+            Some((class, Some(info))) => Ok(self.built(site, class, info, true, Confidence::Inferred)),
             None if namespaced_owner_path(run, language) => Ok(Continue(())),
             _ => Ok(Break(None)),
         }
@@ -201,7 +201,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             // A path from the root, whole, is as certain as an import.
             let is_whole = self.package_or_namespace_of(file) == path && self.written_from_root(site, head)?;
             let confidence = if is_whole { Confidence::Extracted } else { Confidence::Inferred };
-            return self.built(site, TypeRef { name: class, file }, info.expect("the file declares it"), !written.is_literal, confidence);
+            return Ok(self.built(site, TypeRef { name: class, file }, info.expect("the file declares it"), !written.is_literal, confidence));
         }
         let imports = &asked.imports_here;
         let binds = |import: &&ImportInfo| !import.is_type && (imports.lists(run, import, qualifier) || import.include_stem.map(Text::from) == Some(qualifier));
@@ -218,7 +218,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 let files = self.package_files_of(folder, site.file);
                 let mut declaring = files.into_iter().filter_map(|file| Some((file, self.class_info(TypeRef { name: class, file })?)));
                 if let (Some((file, info)), None) = (declaring.next(), declaring.next()) {
-                    return self.built(site, TypeRef { name: class, file }, info, !written.is_literal, Confidence::Inferred);
+                    return Ok(self.built(site, TypeRef { name: class, file }, info, !written.is_literal, Confidence::Inferred));
                 }
             }
             return Ok(if exact == Told::Nothing { Break(None) } else { Continue(()) });
@@ -243,7 +243,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             // Of two that the file declares it is the one that the nesting of the caller reaches.
             let twin = self.lexical_twin_key((file, site.line), name, TypeRef { name, file }, TwinSide::Class)?;
             if let Some(info) = self.class_info(TypeRef { name: twin.unwrap_or(name), file }) {
-                return self.built(site, TypeRef { name, file }, info, written.spelled_new(), Confidence::Extracted);
+                return Ok(self.built(site, TypeRef { name, file }, info, written.spelled_new(), Confidence::Extracted));
             }
         }
         if of_library {
@@ -253,13 +253,13 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some((name, holder)) = self.imported_type_ref(name, file, project)? {
             let class = holder.map(|file| TypeRef { name, file });
             return match class.and_then(|class| Some((class, self.class_info(class)?))) {
-                Some((class, info)) => self.built(site, class, info, written.spelled_new(), Confidence::Inferred),
+                Some((class, info)) => Ok(self.built(site, class, info, written.spelled_new(), Confidence::Inferred)),
                 None => Ok(Break(None)),
             };
         }
         if !asked.is_qualified && !is_said && !written.is_literal {
             // A function of the name in the folder of the caller is what a bare call means.
-            if site.kind == CallInfoKind::Internal && run.states(language, |facts| facts.directory_scope) && self.own_directory_function(file, name)? {
+            if site.kind == CallInfoKind::Internal && run.states(language, |facts| facts.directory_scope) && self.own_directory_function(file, name) {
                 return Ok(Continue(()));
             }
             // So is a parameter, a local or a field that has the name of the class (`Match(3)` on a `Match: Int => Int`).
@@ -272,16 +272,16 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(around) = class_of_caller(run.texts.get(site.symbol)) {
             let nested = self.nested_type_ref(run.texts.keep(around), name, file, false)?.map(|nested| nested.class);
             if let Some((class, info)) = nested.and_then(|class| Some((class, self.class_info(class)?))) {
-                return self.built(site, class, info, written.spelled_new(), Confidence::Inferred);
+                return Ok(self.built(site, class, info, written.spelled_new(), Confidence::Inferred));
             }
         }
-        let Some(entry) = self.class_entry_for(self.tables.class_catalog.get(name), file, None)? else { return Ok(Continue(())) };
+        let Some(entry) = self.class_entry_for(self.tables.class_catalog.get(name), file, None) else { return Ok(Continue(())) };
         // A name that several namespaces declare: the one that the caller's namespace and imports reach.
         let by_package = || run.states(language, |facts| facts.nested_package_lookup) || run.states(language, |facts| facts.imports_declared_packages);
         if entry.count > 1 && by_package() {
             let class = self.type_file_for(name, file, project, name)?.map(|file| TypeRef { name, file });
             if let Some((class, info)) = class.and_then(|class| Some((class, self.class_info(class)?))) {
-                return self.built(site, class, info, written.spelled_new(), Confidence::Inferred);
+                return Ok(self.built(site, class, info, written.spelled_new(), Confidence::Inferred));
             }
         }
         let holder = TypeRef { name, file: entry.file };
@@ -290,7 +290,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(Continue(()));
         }
         let (symbol, line) = entry.constructor.filter(|_| !written.is_literal).unwrap_or((name, entry.line));
-        self.answer(site, (entry.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor)
+        Ok(self.answer(site, (entry.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::Constructor))
     }
 }
 

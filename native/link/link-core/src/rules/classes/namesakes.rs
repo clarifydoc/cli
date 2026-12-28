@@ -6,7 +6,8 @@ use crate::languages::imports_share_scope;
 use crate::members::owner_path::in_library_namespace;
 use crate::tables::{type_leaf, TypeRef};
 use crate::{Cx, Res};
-use model::{ClassInfo, FileId, Id, Str};
+use link_shared::services::bases_of;
+use model::{ClassInfo, FileId, Id};
 
 impl<'m> Cx<'_, 'm> {
     /// Whether `owner`, the class of `file` that a look-up by name from the class `from` ended in, is another class than that
@@ -30,8 +31,8 @@ impl<'m> Cx<'_, 'm> {
         }
         let name = type_leaf(run.texts.get(run.class_name(found_class)));
         let mut leads = false;
-        for base in own_class.extends.iter().chain(own_class.implements.of(model)).map(|base: &Str| run.text(*base)) {
-            if base.is_empty() || !self.leads_to_class(base, name)? {
+        for base in bases_of(own_class, run) {
+            if !self.leads_to_class(base, name)? {
                 continue;
             }
             leads = true;
@@ -79,6 +80,6 @@ impl<'m> Cx<'_, 'm> {
         if named == Told::Unsaid || !self.tables.class_files.of(head).is_empty() || self.is_alias_name(head) {
             return Ok(false);
         }
-        Ok(run.class_namespace(target).is_some_and(|space| !texts.get(space).is_empty()) || self.project_namespace_names(language)?.contains(head))
+        Ok(run.class_namespace(target).is_some_and(|space| !texts.get(space).is_empty()) || self.project_namespace_names(language).contains(head))
     }
 }

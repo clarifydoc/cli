@@ -133,7 +133,7 @@ impl<'r, 'm> TypeFacts<'r, 'm> {
     }
 
     fn names(&self, names: &Ancestors, key: &str) -> bool {
-        self.run.texts.find(key).is_some_and(|key| names.names.contains(key))
+        names.names.has_text(&self.run.texts, key)
     }
 
     fn values(&self, key: &str) -> Option<&'static [&'static str]> {
@@ -422,12 +422,12 @@ fn pointer_fit(arg: &str, param: &str, types: &TypeFacts, extra: &[Str]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, function, list, typed, with_run, Given};
+    use crate::tests::{class, classes, function, params, typed, with_run, Given, TYPE_KEYS};
     use crate::Cx;
-    use link_api::{CallHooks, Hooks};
+    use link_api::Hooks;
     use model::Language;
 
-    const HOOKS: Hooks = Hooks { calls: &CallHooks { overload_type_key: Some(|written| written.into()), ..CallHooks::NONE }, ..Hooks::NONE };
+    const HOOKS: Hooks = Hooks { calls: &TYPE_KEYS, ..Hooks::NONE };
     const FACTS: &str = r#""calls":{"convertingConstructors":true,"conversionRanks":true,"has":{"overloadTypeKey":true},
         "convertsTo":{"char":["wide"],"char*":["string"]},"signedTwin":{"uint":"int","ulong":"long"},
         "convertsAmong":["int","uint","long","ulong","double","wide","char","boolean"]}"#;
@@ -435,7 +435,7 @@ mod tests {
     /// Asks in a project where a `Table` is built from an `int`, a `long` or a `Lib`.
     fn asking<T>(ask: impl FnOnce(Cx, &ProjectTypes) -> T) -> T {
         let above = |name, extends: &str| class(name, [1, 1], &[], extends);
-        let building = |from| function("Table", [1, 1], &list("params", &[typed("from", from)]));
+        let building = |from| function("Table", [1, 1], &params(&[typed("from", from)]));
         let club = classes(&[
             above("Keeper", r#""extends":"Player""#),
             above("Player", r#""extends":"Person""#),

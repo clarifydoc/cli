@@ -74,11 +74,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         self.alias_names().contains(name)
     }
 
-    /// The same for a part of a text, which may be no text of its own yet. The set keeps the texts of its names, so it has to be
-    /// there before one is looked for.
+    /// The same for a part of a text, which may be no text of its own.
     pub(crate) fn is_name_of_alias(self, name: &str) -> bool {
-        let names = self.alias_names();
-        self.run.texts.find(name).is_some_and(|name| names.contains(name))
+        self.alias_names().has_text(&self.run.texts, name)
     }
 
     fn alias_names(self) -> &'r NameSet {
@@ -91,7 +89,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// the side that has `method` where an object stands beside the class. A caller in no class has the type of any member of
     /// that name in the file.
     // port: src/core/symbol-linker.ts#ownMember@7c32f660858a
-    pub(crate) fn own_member(self, file: FileId, consumer: Text, name: Text, method: Option<Text>) -> Res<Option<Point>> {
+    pub(crate) fn own_member(self, file: FileId, consumer: Text, name: Text, method: Option<Text>) -> Option<Point> {
         let (run, model, tables) = (self.run, self.run.model(), self.tables);
         let row = self.caches.calls.call_at.get().filter(|at| at.file == file && consumer != Text::EMPTY);
         let held = row.and_then(|at| self.twins(file).held_twin_at(run, consumer, at.line));
@@ -100,20 +98,20 @@ impl<'r, 'm> Cx<'r, 'm> {
         let of_class = |class: Text| self.member_type_at(TypeRef { name: class, file }, member);
         let own = of_class(class);
         if let (Some(method), None, true) = (method, own, companion_pairs(run, run.language_of(file))) {
-            let sides = self.companion_classes(file, consumer)?;
+            let sides = self.companion_classes(file, consumer);
             let has_method = |side: &&Id<ClassInfo>| side.of(model).methods.of(model).iter().any(|own| own.name == method);
             let mut inside = sides.iter().filter(has_method);
             if let (Some(side), None) = (inside.next(), inside.next()) {
                 let of_side = of_class(class_key(run, side.of(model)));
                 if of_side.is_some() {
-                    return Ok(of_side);
+                    return of_side;
                 }
             }
         }
         if consumer != Text::EMPTY && tables.class_at.has(file, class) {
-            return Ok(own);
+            return own;
         }
-        Ok(tables.injection_map.get((file, member)).map(|point| *tables.points.of(*point)))
+        tables.injection_map.get((file, member)).map(|point| *tables.points.of(*point))
     }
 
     /// The path of the class around the scope, in which a name is looked up next. Empty at the top, and where every class of
@@ -256,9 +254,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The name of `IRepo<Club, List<int>>` without its namespace, and its arguments. `None` for what is neither a name nor a name
     /// with arguments.
     // port: src/core/symbol-linker.ts#parseGenericType@3480e6ee9e3e
-    pub(crate) fn parse_generic_type(self, written: &str) -> Res<Option<(Text, Vec<Text>)>> {
+    pub(crate) fn parse_generic_type(self, written: &str) -> Option<(Text, Vec<Text>)> {
         let texts = &self.run.texts;
-        Ok(generic_parts(written).map(|(name, args)| (texts.keep(name), args.into_iter().map(|arg| texts.keep(arg)).collect())))
+        generic_parts(written).map(|(name, args)| (texts.keep(name), args.into_iter().map(|arg| texts.keep(arg)).collect()))
     }
 }
 
@@ -279,7 +277,7 @@ fn generic_parts(written: &str) -> Option<(&str, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{borrowed, class, classes, fields, function, import, imports, list, with_run, with_tables, Given, BY_PATH, PATH_HOOKS};
+    use crate::tests::{borrowed, class, classes, fields, function, functions, import, imports, with_run, with_tables, Given, BY_PATH, PATH_HOOKS};
     use crate::CallAt;
     use link_api::Hooks;
 
@@ -305,7 +303,7 @@ mod tests {
     #[test]
     fn a_function_on_the_line_of_a_part_is_a_member_of_its_type() {
         let part = class("Club", [1, 9], &[function("play", [3, 5], "")], r#""extension":true"#);
-        let holds = fields(&[&classes(&[part]), &list("functions", &[function("Cup.play", [3, 5], "")])]);
+        let holds = fields(&[&classes(&[part]), &functions(&[function("Cup.play", [3, 5], "")])]);
         asked(&[("club.go", &holds)], |cx| {
             let of = |name: &str, line| cx.member_part_of(cx.file_of("club.go"), SymbolDef::new(cx.name(name), line, 0));
             assert_eq!([of("Club.play", 3), of("Cup.play", 3), of("play", 3)], [Some(cx.name("Club")), None, None]);
@@ -400,7 +398,7 @@ mod tests {
         };
         with_tables(Given { files: &[("a.go", &holds)], ..Given::default() }, add, |cx| {
             let (file, kit) = (cx.file_of("a.go"), cx.name("kit"));
-            let at = |consumer: Text| cx.own_member(file, consumer, kit, None).unwrap().map(|point| cx.run.texts.get(point.type_name));
+            let at = |consumer: Text| cx.own_member(file, consumer, kit, None).map(|point| cx.run.texts.get(point.type_name));
             cx.caches.calls.call_at.set(Some(CallAt { file, symbol: kit, line: 5, column: None }));
             assert_eq!((at(cx.name("Club")), at(cx.name("play")), at(Text::EMPTY)), (None, Some("Kit"), Some("Kit")));
             cx.caches.calls.call_at.set(None);
@@ -450,7 +448,7 @@ mod tests {
         let parsed = |written: &str| {
             with_run(Given::default(), |cx| {
                 let of = |text: Text| cx.run.texts.get(text).to_owned();
-                cx.parse_generic_type(written).unwrap().map(|(name, args)| (of(name), args.into_iter().map(of).collect::<Vec<_>>()))
+                cx.parse_generic_type(written).map(|(name, args)| (of(name), args.into_iter().map(of).collect::<Vec<_>>()))
             })
         };
         let is = |name: &str, args: &[&str]| Some((name.to_owned(), args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()));

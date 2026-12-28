@@ -48,8 +48,8 @@ impl<'m> Cx<'_, 'm> {
         // imports or declares for itself. Of several functions of the caller's name the one that holds the call types it.
         if let Some(at) = calls.call_at.get() {
             let of_symbol = at.symbol == place.symbol;
-            let caller = self.enclosing_callable(place.file, place.symbol)?;
-            let per_line = (of_symbol && self.method_overloads(place.file)?.of(place.symbol).len() > 0)
+            let caller = self.enclosing_callable(place.file, place.symbol);
+            let per_line = (of_symbol && self.method_overloads(place.file).of(place.symbol).len() > 0)
                 || caller.is_some_and(|caller| self.has_block_locals(caller))
                 || self.scoped_imports_of(place.file)
                 || self.twins(place.file).holds_function_twins(self.run);
@@ -74,7 +74,7 @@ impl<'m> Cx<'_, 'm> {
     fn scoped_name_anew(self, place: Place, name: Text, depth: u32, mut branches: Option<&mut Vec<Point>>) -> Res<Option<Point>> {
         let (run, model) = (self.run, self.run.model());
         let language = run.language_of(place.file);
-        let callable = self.enclosing_callable(place.file, place.symbol)?;
+        let callable = self.enclosing_callable(place.file, place.symbol);
         let key = self.name_key(language, name);
         // The first name of a call on a member of the caller itself is that member and nothing that the function binds.
         let is_member = depth == 0 && self.caches.calls.tail_head.get() == Some(name);
@@ -237,7 +237,7 @@ impl<'m> Cx<'_, 'm> {
         let (run, model) = (self.run, self.run.model());
         let Place { file, symbol, consumer } = reader.place;
         let (language, written) = (run.language_of(file), run.texts.get(declared.written));
-        let type_name = match self.scoped_type_name(Some(written), language)?.filter(|name| *name != Text::EMPTY) {
+        let type_name = match self.scoped_type_name(Some(written), language).filter(|name| *name != Text::EMPTY) {
             Some(name) => Some(self.unowned_path_leaf(name, file, Some(project_of(run, file)))?).filter(|name| *name != Text::EMPTY),
             None => None,
         };
@@ -245,8 +245,7 @@ impl<'m> Cx<'_, 'm> {
         // `side: Either` where `type Either = Club | Player`: the names are read where the union is declared.
         let union = match (type_name, &self.tables.type_aliases) {
             (Some(name), Some(index)) if follows_union && declared.qualifier.is_none() => {
-                let is_class =
-                    |name: Text, near: FileId| Ok(self.tables.class_files.of(name).iter().any(|at| crate::languages::same_type_space(run, near, *at)));
+                let is_class = |name: Text, near: FileId| self.tables.class_files.of(name).iter().any(|at| crate::languages::same_type_space(run, near, *at));
                 self.follow_union_alias(index, name, file, is_class)?
             }
             _ => None,
@@ -400,7 +399,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(Some(member));
         }
         let method = run.texts.get(symbol).split_once('.').map_or(symbol, |(_, method)| run.texts.keep(method));
-        if let Some(member) = self.own_member(file, consumer, name, Some(method))? {
+        if let Some(member) = self.own_member(file, consumer, name, Some(method)) {
             return Ok(Some(member));
         }
         let binds = |callable: &FunctionInfo| callable.bound_names(model).is_some_and(|names| names.of(model).iter().any(|bound| Text::from(*bound) == name));

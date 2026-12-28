@@ -15,36 +15,33 @@ impl Cx<'_, '_> {
     /// The declarations of the name in the file that are one type: the class that the table holds and its companions, which
     /// are the namesakes the file declares inside the same class around them. `name` may be the key of a twin.
     // port: src/core/symbol-linker.ts#companionClasses@1e9baa377851
-    pub(crate) fn companion_classes(self, file: FileId, name: Text) -> Res<Classes> {
-        self.caches.type_files.companions.get_or_try(TypeRef { name, file }, || self.companion_classes_of(file, name))
+    pub(crate) fn companion_classes(self, file: FileId, name: Text) -> Classes {
+        self.caches.type_files.companions.get_or(TypeRef { name, file }, || self.companion_classes_of(file, name))
     }
 
     // port: src/core/symbol-linker.ts#companionClassesOf@c36005fe6d5e
-    fn companion_classes_of(self, file: FileId, name: Text) -> Res<Classes> {
-        let Some(primary) = self.class_of(TypeRef { name, file }) else { return Ok(Classes::default()) };
+    fn companion_classes_of(self, file: FileId, name: Text) -> Classes {
+        let Some(primary) = self.class_of(TypeRef { name, file }) else { return Classes::default() };
         let bare = self.run.texts.find(&plain_symbol(self.run.texts.get(name)));
-        let Some(bare) = bare.filter(|bare| self.twins(file).has(*bare)) else { return Ok([primary].into()) };
+        let Some(bare) = bare.filter(|bare| self.twins(file).has(*bare)) else { return [primary].into() };
         let (model, classes) = (self.run.model(), self.run.analysis(file).classes);
         let owner = enclosing_class_line(self, classes, primary);
-        let mut found = Vec::new();
-        for class in classes.ids() {
+        let is_companion = |class: &Id<ClassInfo>| {
             let declared = class.of(model);
-            if self.run.class_name(declared) == bare && declared.synthetic(model).is_none() && enclosing_class_line(self, classes, class) == owner {
-                found.push(class);
-            }
-        }
-        Ok(found.into())
+            self.run.class_name(declared) == bare && declared.synthetic(model).is_none() && enclosing_class_line(self, classes, *class) == owner
+        };
+        classes.ids().filter(is_companion).collect()
     }
 
     /// The parts of the type that the file holds: its declaration and the extensions beside it, of which the table keeps the
     /// last. Only the class itself where the companions are no parts of one type.
     // port: src/core/symbol-linker.ts#typePartsHere@e83ae2710318
-    pub(crate) fn type_parts_here(self, file: FileId, name: Text) -> Res<Classes> {
-        let parts = self.companion_classes(file, name)?;
+    pub(crate) fn type_parts_here(self, file: FileId, name: Text) -> Classes {
+        let parts = self.companion_classes(file, name);
         let whole = parts.iter().filter(|part| part.of(self.run.model()).extension.is_none()).count();
         match self.class_of(TypeRef { name, file }) {
-            Some(class) if parts.len() > 1 && whole > 1 => Ok([class].into()),
-            _ => Ok(parts),
+            Some(class) if parts.len() > 1 && whole > 1 => [class].into(),
+            _ => parts,
         }
     }
 
@@ -86,10 +83,10 @@ impl Cx<'_, '_> {
             return Ok(Some(Declaration { file, class, stated: true }));
         }
         let name = self.run.class_name(part);
-        if let Some(near) = self.declaration_in(file, name)? {
+        if let Some(near) = self.declaration_in(file, name) {
             return Ok(Some(near));
         }
-        if let Some(header) = self.paired_declaration(class, name)? {
+        if let Some(header) = self.paired_declaration(class, name) {
             return Ok(Some(header));
         }
         self.included_declaration(class, file)

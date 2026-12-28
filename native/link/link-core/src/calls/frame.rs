@@ -200,7 +200,7 @@ impl<'m> Cx<'_, 'm> {
 mod tests {
     use super::*;
     use crate::calls::{guards, AttributeWrite};
-    use crate::tests::{call, class, function, list, stop, with_run, Given};
+    use crate::tests::{call, class, function, functions, list, stop, with_run, Given};
     use model::{Confidence, SymbolLinkRelation, SymbolLinkStrategy};
 
     /// Not `internal`, so that no macro is asked for behind the link.
@@ -224,8 +224,8 @@ mod tests {
         let play = function("play", [1, 9], &list("calls", &[imported("wash", 2), imported("rest", 3)]));
         let of_class = class("Club", [10, 30], &[function("play", [11, 19], &list("calls", &[imported("sing", 12)])), function("sit", [20, 21], "")], "");
         let source = format!(r#"{{"name":"onKickOff","kind":"store","target":null,"line":31,"calls":[{}]}}"#, imported("cheer", 31));
-        let club = [list("functions", &[play]), list("classes", &[of_class]), list("dataSources", &[source])].join(",");
-        let garage = list("functions", &[function("park", [1, 9], &list("calls", &[imported("wash", 2)]))]);
+        let club = [functions(&[play]), list("classes", &[of_class]), list("dataSources", &[source])].join(",");
+        let garage = functions(&[function("park", [1, 9], &list("calls", &[imported("wash", 2)]))]);
         with_run(Given { files: &[("src/club.ts", &club), ("src/garage.ts", &garage)], ..Given::default() }, |cx| {
             let [club, garage] = ["src/club.ts", "src/garage.ts"].map(|path| cx.file_of(path));
             let looped = link_files_by(cx, &[garage, club], &|site| Ok(Some(link(cx, site))));
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn a_call_that_stops_leaves_nothing_and_the_next_one_goes_on() {
         let rows = ["wash", "rest", "sing"].map(|name| imported(name, 2));
-        let play = list("functions", &[function("play", [1, 9], &list("calls", &rows))]);
+        let play = functions(&[function("play", [1, 9], &list("calls", &rows))]);
         with_run(Given { files: &[("src/club.ts", &play)], ..Given::default() }, |cx| {
             let (file, calls) = (cx.file_of("src/club.ts"), &cx.caches.calls);
             *calls.attribute_writes.borrow_mut() = Some(Vec::new());
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn a_call_says_what_its_link_is() {
         let typed = imported("wash", 2).replace(IMPORTED, &format!(r#"{IMPORTED},"linkAs":{{"relation":"reference"}}"#));
-        let play = list("functions", &[function("play", [1, 9], &list("calls", &[typed]))]);
+        let play = functions(&[function("play", [1, 9], &list("calls", &[typed]))]);
         with_run(Given { files: &[("src/club.ts", &play)], ..Given::default() }, |cx| {
             let files = [cx.file_of("src/club.ts")];
             let looped = link_files_by(cx, &files, &|site| Ok(Some(link(cx, site))));
@@ -344,7 +344,7 @@ mod tests {
         };
         let routes =
             [route(5, r#""httpMethod":"GET""#), route(20, r#""httpMethod":null,"registrar":"Club.open""#), route(20, r#""httpMethod":"","registrar":"""#)];
-        let holds = [list("functions", &[function("open", [2, 9], "")]), list("routes", &routes)].join(",");
+        let holds = [functions(&[function("open", [2, 9], "")]), list("routes", &routes)].join(",");
         with_run(Given { files: &[("src/club.ts", &holds)], ..Given::default() }, |cx| {
             let asked = std::cell::RefCell::new(Vec::new());
             let looped = link_files_by(cx, &[cx.file_of("src/club.ts")], &|site| {

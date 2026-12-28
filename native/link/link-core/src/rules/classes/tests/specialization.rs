@@ -1,14 +1,11 @@
 //! A bare call in a class whose member template is written out for some arguments elsewhere in the file.
 
 use crate::rules::Specialized;
-use crate::tests::{call, class, classes, fields, function, list, typed, with_run, Given};
+use crate::tests::{call, class, classes, fields, function, functions, list, params, typed, with_run, Given, TYPE_KEYS};
 use link_api::{CallHooks, Hooks};
 
 /// Types are compared as they are written here.
-const HOOKS: Hooks = Hooks {
-    calls: &CallHooks { overload_type_key: Some(|written| written.into()), known_foreign_type: Some(|key| key == "Ticket"), ..CallHooks::NONE },
-    ..Hooks::NONE
-};
+const HOOKS: Hooks = Hooks { calls: &CallHooks { known_foreign_type: Some(|key| key == "Ticket"), ..TYPE_KEYS }, ..Hooks::NONE };
 const COMPARES: &str = r#""calls":{"explicitSpecializations":true,"has":{"overloadTypeKey":true,"knownForeignType":true}}"#;
 
 /// `play` of `Garage::Bay` calls `store`; the file writes `store` out at line 41 and maybe at line 51.
@@ -27,7 +24,7 @@ const WORLD: World = World { loaded: COMPARES, call: "", out: &[], garage: "", m
 
 /// What the call means: the word, or the line of the function.
 fn means(world: World) -> String {
-    let play = function("play", [12, 14], &fields(&[&list("params", &[typed("kit", "Kit")]), &list("calls", &[call("store", 13, world.call)])]));
+    let play = function("play", [12, 14], &fields(&[&params(&[typed("kit", "Kit")]), &list("calls", &[call("store", 13, world.call)])]));
     let rows = [&[class("Garage", [1, 30], world.members, world.garage), class("Garage::Bay", [11, 19], &[play], "")], world.rest].concat();
     let out: Vec<String> = [41, 51]
         .iter()
@@ -37,7 +34,7 @@ fn means(world: World) -> String {
             function("store", [*line, line + 2], &fields(&[&stated, &list("params", params)]))
         })
         .collect();
-    let file = fields(&[&classes(&rows), &list("functions", &out)]);
+    let file = fields(&[&classes(&rows), &functions(&out)]);
     with_run(Given { language: "cpp", hooks: &HOOKS, loaded: world.loaded, files: &[("a.cpp", &file)], ..Given::default() }, |cx| {
         match cx.means_specialization(cx.site("a.cpp", "Garage::Bay.play", 13), cx.name("Garage::Bay"), cx.name("store")).unwrap() {
             Specialized::By(function) => function.of(cx.run.model()).line.to_string(),
@@ -112,7 +109,7 @@ fn as_many_arguments_must_be_passed_as_are_taken() {
 #[test]
 fn a_member_that_is_no_template_comes_first() {
     let of = |more: &str, takes: &str| {
-        let member = function("store", [3, 4], &fields(&[&list("params", &[typed("place", takes)]), more]));
+        let member = function("store", [3, 4], &fields(&[&params(&[typed("place", takes)]), more]));
         means(World { call: r#""argKinds":["int"]"#, out: &[(INT, "Garage", &[typed("place", "int")])], members: &[member], ..WORLD })
     };
     assert_eq!([of("", "int"), of(r#""templated":true"#, "int"), of("", "long")], ["No", "Yes", "Yes"]);

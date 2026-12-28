@@ -9,9 +9,9 @@ pub(super) fn question(name: &str) -> Option<Question> {
         "callReceiver" => |cx, asked, answer| {
             // The answer is read off the call alone: any file will do.
             let site = asked.site(0, cx.run.files()[0].file_path, link_api::Text::EMPTY);
-            answer.chain(cx.call_receiver(site, asked.language(1))?.as_deref())
+            answer.chain(cx.call_receiver(site, asked.language(1)).as_deref())
         },
-        "receiverChainOf" => |cx, asked, answer| answer.chain(cx.receiver_chain_of(cx.run.texts.get(asked.text(0)), asked.language_or_none(1))?.as_deref()),
+        "receiverChainOf" => |cx, asked, answer| answer.chain(cx.receiver_chain_of(cx.run.texts.get(asked.text(0)), asked.language_or_none(1)).as_deref()),
         "chainPoint" => |cx, asked, answer| {
             let mut branches = Vec::new();
             let (depth, awaited, literals) = (asked.number(5), asked.flag(6), asked.literals_or_none(8));

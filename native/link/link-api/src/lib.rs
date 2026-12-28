@@ -5,6 +5,7 @@
 //! plugin table. The linker asks through the [`Run`], which knows both and counts what no Rust function answered:
 //! `run.ask(language).resolve_import()?`.
 
+mod bindings;
 mod context;
 mod hooks;
 mod memo;
@@ -19,10 +20,10 @@ mod texts;
 pub use context::{ImportCx, NamedImport};
 pub use hooks::*;
 pub use memo::{once_or_try, Cached, Memo, PerFile};
-pub use numbers::{NumberHasher, NumberMap, NumberTable};
+pub use numbers::{ByText, NumberHasher, NumberMap, NumberSet, NumberTable, TextBits};
 pub use packages::{Importable, Package};
 pub use patches::{Patch, Patches, Specifiers};
 pub use rows::Rows;
 pub use run::{no_plugin_facts, shared_plugin_facts, Run, RunFacts};
 pub use shared::Shared;
-pub use texts::{Text, Texts};
+pub use texts::{is_said, Text, Texts};

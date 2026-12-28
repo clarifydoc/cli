@@ -1,7 +1,7 @@
 //! The steps after the head.
 
 use super::*;
-use crate::tests::object;
+use crate::tests::{object, params};
 use link_api::{ValueHeld, ValueOut, ValueTaken};
 
 /// `play` has a `club`, whose class has this beside its own fields.
@@ -32,8 +32,8 @@ fn the_head_of_a_receiver_can_be_a_collection() {
     let local = locals(std::slice::from_ref(&kits));
     assert_eq!(of(&local, &[], "play", "kits.@element()"), ok("a.ts Kit"));
     assert_eq!(of(&locals(&[kits.clone(), kits.clone()]), &[], "play", "kits.@element()"), ok("none"), "two blocks declare it");
-    assert_eq!(of(&list("params", std::slice::from_ref(&kits)), &[], "play", "kits.@element()"), ok("a.ts Kit"));
-    assert_eq!(of(&list("params", &[r#"{"name":"kits","type":"List<Kit>","qualifier":"match"}"#]), &[], "play", "kits.@element()"), ok("none"));
+    assert_eq!(of(&params(std::slice::from_ref(&kits)), &[], "play", "kits.@element()"), ok("a.ts Kit"));
+    assert_eq!(of(&params(&[r#"{"name":"kits","type":"List<Kit>","qualifier":"match"}"#]), &[], "play", "kits.@element()"), ok("none"));
     let member = [kits];
     assert_eq!([of("", &member, "Club.play", "this.kits.@element()"), of("", &member, "Club.play", "kits.@element()")], [ok("a.ts Kit"), ok("a.ts Kit")]);
     assert_eq!(
@@ -64,7 +64,7 @@ fn a_member_of_an_embedded_type_is_one_of_the_class() {
         let given = Given { stated: r#""typesSpanFiles":true"#, files: &[("a.go", &file)], ..Given::default() };
         let promoted = point_of(given, "play", "club.kit");
         let props = with_run(Given { files: &[("a.go", &file)], ..Given::default() }, |cx| {
-            cx.embedded_props_of(crate::TypeRef { name: cx.name("Club"), file: cx.file_of("a.go") }).map(|properties| properties.len())
+            cx.embedded_props_of(crate::TypeRef { name: cx.name("Club"), file: cx.file_of("a.go") }).len()
         });
         (promoted, props)
     };
@@ -72,9 +72,9 @@ fn a_member_of_an_embedded_type_is_one_of_the_class() {
     let squad = |of: &str| holds("Squad", [5, 6], &[typed("kit", of)]);
     let staff = |of: &str| holds("Staff", [7, 8], &[typed("kit", of)]);
     let club = |of: &[String]| holds("Club", [1, 4], of);
-    assert_eq!(of(&[club(&[embedded("Squad")]), squad("Kit"), kit.clone()]), (ok("a.go Kit"), Ok(1)));
-    assert_eq!(of(&[club(&[typed("squad", "Squad")]), squad("Kit"), kit.clone()]), (ok("none"), Ok(0)));
-    assert_eq!(of(&[club(&[embedded("Squad"), embedded("Staff")]), squad("Kit"), staff("Fan"), kit, fan]), (ok("none"), Ok(2)), "two of one level differ");
+    assert_eq!(of(&[club(&[embedded("Squad")]), squad("Kit"), kit.clone()]), (ok("a.go Kit"), 1));
+    assert_eq!(of(&[club(&[typed("squad", "Squad")]), squad("Kit"), kit.clone()]), (ok("none"), 0));
+    assert_eq!(of(&[club(&[embedded("Squad"), embedded("Staff")]), squad("Kit"), staff("Fan"), kit, fan]), (ok("none"), 2), "two of one level differ");
 }
 
 /// `play` has a `club` of the class with this method.
@@ -207,7 +207,7 @@ fn a_class_of_the_project_is_no_wrapper_of_a_library() {
 #[test]
 fn a_read_of_a_property_can_run_its_getter() {
     let getter = |name: &str, line: u32, more: &str| function(name, [line, line], &fields(&[r#""returnType":"Kit""#, more]));
-    let takes_one = list("params", &[typed("size", "int")]);
+    let takes_one = params(&[typed("size", "int")]);
     let of = |methods: &str| held(["", methods], "", "club.kit");
     assert_eq!([of(&getter("getkit", 2, "")), of(&getter("iskit", 2, "")), of(&getter("haskit", 2, ""))], [ok("a.ts Kit"), ok("a.ts Kit"), ok("none")]);
     assert_eq!(of(&getter("getkit", 2, &takes_one)), ok("none"), "it takes something");

@@ -1,23 +1,22 @@
 //! What a link that a rule found leads to, as the last tests of a call read it.
 
 use super::memo::AccessorLines;
-use crate::basics::names::before_last;
+use crate::basics::names::{before_last, without_parameters};
 use crate::classes::declaration::is_type_part;
 use crate::classes::plain_symbol;
 use crate::scopes::span_holds;
-use crate::{Cx, Link, Res, Site, TypeRef};
-use js_regex::js_regex;
+use crate::{Cx, Link, Site, TypeRef};
 use link_api::{NumberMap, Text};
-use model::{CallInfoWritten, DeclarationSpan, FileId, FunctionInfo, FunctionInfoAccessor, Id, Language, SymbolLinkStrategy};
+use link_shared::written::is_one_word;
+use model::{says, CallInfoWritten, DeclarationSpan, FileId, FunctionInfo, FunctionInfoAccessor, Id, Language, Str, SymbolLinkStrategy};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the class of the target declares a field of the name: `.kit.wash()` on a value of that class calls `wash` on
     /// what the field holds, never on a binding `kit` of the class itself.
     // port: src/core/symbol-linker.ts#holdsFieldNamed@58d40e0dfdae
-    pub(super) fn holds_field_named(self, link: &Link, field: Text) -> bool {
+    pub(in crate::rules) fn holds_field_named(self, link: &Link, field: Text) -> bool {
         let texts = &self.run.texts;
-        let symbol = texts.get(link.target_symbol);
-        let symbol = symbol.split_once('(').map_or(symbol, |(before, _)| before);
+        let symbol = without_parameters(texts.get(link.target_symbol));
         let Some(dot) = symbol.rfind('.').filter(|dot| *dot > 0) else { return false };
         let class = self.class_info(TypeRef { file: link.target_file, name: texts.keep(&symbol[..dot]) });
         class.is_some_and(|class| class.properties.of(self.run.model()).iter().any(|property| property.name == field))
@@ -26,7 +25,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the link leads to the field that a call is held to: a member of that name of the class itself, of a part that
     /// another file adds to it, or of a class that descends from it.
     // port: src/core/symbol-linker.ts#landsOnField@da56730026c7
-    pub(super) fn lands_on_field(self, field: Text, of: TypeRef, link: &Link) -> bool {
+    pub(in crate::rules) fn lands_on_field(self, field: Text, of: TypeRef, link: &Link) -> bool {
         let (run, texts) = (self.run, &self.run.texts);
         let symbol = plain_symbol(texts.get(link.target_symbol));
         let Some(owner) = symbol.strip_suffix(texts.get(field)).and_then(|owner| owner.strip_suffix('.')) else { return false };
@@ -40,41 +39,45 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the link leads to a function that is written inside one of the places that a call's name is bound to.
     // port: src/core/symbol-linker.ts#onDeclaration@e107702b64ec
-    pub(super) fn on_declaration(self, spans: &[Id<DeclarationSpan>], link: &Link) -> bool {
+    pub(in crate::rules) fn on_declaration(self, spans: &[Id<DeclarationSpan>], link: &Link) -> bool {
         spans.iter().any(|span| span_holds(span.of(self.run.model()), link.target_line, link.target_column.map(model::Num::get)))
     }
 
     /// Whether the target is a function of no class and of no namespace. One in a namespace without a name is in the named one
     /// around it.
     // port: src/core/symbol-linker.ts#declaredGlobally@45d6fe250d3e
-    pub(super) fn declared_globally(self, link: &Link) -> bool {
-        let (run, model) = (self.run, self.run.model());
-        let symbol = run.texts.get(link.target_symbol);
+    pub(in crate::rules) fn declared_globally(self, link: &Link) -> bool {
+        let symbol = self.run.texts.get(link.target_symbol);
         if symbol.contains('.') || symbol.contains("::") {
             return false;
         }
+        self.namespace_on_line(link).is_some_and(|namespace| !says(namespace))
+    }
+
+    /// The namespace of the function of no class on the line that the link leads to, empty where the function states an empty
+    /// one. `None` where no function is there.
+    pub(super) fn namespace_on_line(self, link: &Link) -> Option<Option<Str>> {
+        let (run, model) = (self.run, self.run.model());
         let analysis = run.analysis(link.target_file);
         let on_line = |function: &&FunctionInfo| function.line == link.target_line && !run.text(function.name).contains('.');
-        let Some(function) = analysis.functions.of(model).iter().find(on_line) else { return false };
-        let namespace = function.namespace(model).or(function.scope_namespace(model)).or(analysis.declared_namespace);
-        namespace.is_none_or(|namespace| run.text(namespace).is_empty())
+        let function = analysis.functions.of(model).iter().find(on_line)?;
+        Some(function.namespace(model).or(function.scope_namespace(model)).or(analysis.declared_namespace))
     }
 
     /// Whether the link ends at a method, and neither at a constructor (`Kit.Kit`) nor at a function.
     // port: src/core/symbol-linker.ts#namesMethod@b6531b771bf0
-    pub(super) fn names_method(self, link: &Link) -> bool {
-        let symbol = self.run.texts.get(link.target_symbol);
-        let mut path = symbol.split('(').next().unwrap_or_default().rsplit('.');
+    pub(in crate::rules) fn names_method(self, link: &Link) -> bool {
+        let mut path = without_parameters(self.run.texts.get(link.target_symbol)).rsplit('.');
         let (leaf, owner) = (path.next(), path.next());
         link.strategy != SymbolLinkStrategy::Constructor && owner.is_some_and(|owner| leaf != Some(owner))
     }
 
     /// Whether a call by the name of a class (`Kit(shirt)`) is a cast to it and builds nothing.
     // port: src/core/symbol-linker.ts#convertsByName@071cbc758495
-    pub(super) fn converts_by_name(self, language: Language, name: Text) -> Res<bool> {
-        Ok(self.run.states(language, |stated| stated.class_call_converts)
-            && js_regex!(r"^\w+$").test(self.run.texts.get(name))
-            && !self.is_constructor_call(Some(language), name)?)
+    pub(in crate::rules) fn converts_by_name(self, language: Language, name: Text) -> bool {
+        self.run.states(language, |stated| stated.class_call_converts)
+            && is_one_word(self.run.texts.get(name))
+            && !self.is_constructor_call(Some(language), name)
     }
 
     /// The link to a constructor as one to the class that it builds. One that names the class stays.
@@ -93,7 +96,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// that writes: a call that something is assigned to runs the one that writes, and of two of those the one for what is
     /// assigned. A property without the accessor that is asked for keeps its line.
     // port: src/core/symbol-linker.ts#accessorTwinLine@065e940575b1
-    pub(super) fn accessor_twin_line(self, link: &Link, site: Site<'m>) -> u32 {
+    pub(in crate::rules) fn accessor_twin_line(self, link: &Link, site: Site<'m>) -> u32 {
         let (run, model) = (self.run, self.run.model());
         let (file, line) = (link.target_file, link.target_line);
         if !run.states(run.language_of(file), |stated| stated.accessor_twins_by_access) {
@@ -140,7 +143,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{call, calls, class, classes, fields, function, list, with_run, Given};
+    use crate::tests::{call, calls, class, classes, fields, function, functions, list, with_run, Given};
     use link_api::Hooks;
     use model::{Confidence, SymbolLinkRelation};
 
@@ -216,9 +219,9 @@ mod tests {
     #[test]
     fn a_cast_is_written_like_a_call_of_the_class() {
         let asked = |stated| {
-            let play = list("functions", &[function("play", [1, 9], "")]);
+            let play = functions(&[function("play", [1, 9], "")]);
             with_run(Given { stated, files: &[(FILE, &play)], ..Given::default() }, |cx| {
-                ["Kit", "Garage.Kit", "new Kit", "make"].map(|name| cx.converts_by_name(Language::Go, cx.name(name)).unwrap())
+                ["Kit", "Garage.Kit", "new Kit", "make"].map(|name| cx.converts_by_name(Language::Go, cx.name(name)))
             })
         };
         assert_eq!(asked(r#""classCallConverts":true,"constructorCalls":["make"]"#), [true, false, false, false]);
@@ -277,7 +280,7 @@ mod tests {
     #[test]
     fn a_link_lands_inside_a_declaration_by_line_and_column() {
         let flow = r#""declaredAt":{"line":4,"endLine":6,"column":10,"endColumn":20}"#;
-        let play = list("functions", &[function("play", [90, 99], &calls("wash", 95, flow))]);
+        let play = functions(&[function("play", [90, 99], &calls("wash", 95, flow))]);
         over("", &play, |cx, link| {
             let span = cx.site(FILE, "play", 95).call.declared_at(cx.run.model()).unwrap();
             let on = |line, column| cx.on_declaration(&[span], &Link { target_column: model::Num::new(column), ..link("wash", line) });

@@ -1,6 +1,6 @@
 //! A dotted name that walks through modules, and what a module gives under a name.
 
-use crate::tests::{calls, class, classes, fields, function, functions, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{calls, class, classes, fields, found, function, functions, import, imports, list, named_functions, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 use link_api::Hooks;
 
@@ -10,7 +10,7 @@ static HOOKS: Hooks = Hooks { resolve_import: Some(|_, source, _, cx| cx.file(&f
 /// The file and the symbol that the call `name` in `play` means behind `import league` with these fields.
 fn walked(name: &str, bound: &str, play: &str, files: &[(&str, &str)], has: &str) -> Option<(String, String)> {
     let call = calls(name, 5, r#""kind":"cross-file","target":"league""#);
-    let own = fields(&[&list("functions", &[function("play", [1, 9], &fields(&[&call, play]))]), &imports(&[import("league", bound)])]);
+    let own = fields(&[&functions(&[function("play", [1, 9], &fields(&[&call, play]))]), &imports(&[import("league", bound)])]);
     let files = [&[("a.py", own.as_str()), ("league.py", "")], files].concat();
     with_run(Given { language: "python", ..Given::of(&HOOKS, has, &files) }, |cx: Cx| {
         let site = cx.site("a.py", "play", 5);
@@ -25,7 +25,7 @@ const WHOLE: &str = r#""specifiers":["league"],"isNamespace":true"#;
 
 #[test]
 fn a_dotted_name_walks_through_modules_to_the_last_one() {
-    let draw = functions(&["pick"]);
+    let draw = named_functions(&["pick"]);
     let found = |file: &str, name: &str| Some((file.to_owned(), name.to_owned()));
     let of = |name: &str, bound: &str, play: &str| walked(name, bound, play, &[("league/cup/draw.py", &draw)], RESOLVES);
     assert_eq!(of("league.cup.draw.pick", WHOLE, ""), found("league/cup/draw.py", "pick"));
@@ -42,7 +42,7 @@ fn a_dotted_name_walks_through_modules_to_the_last_one() {
 
 #[test]
 fn a_language_without_a_rule_of_its_own_finds_the_module_by_the_path() {
-    let draw = functions(&["pick"]);
+    let draw = named_functions(&["pick"]);
     let of = |path: &str| walked("league.cup.draw.pick", WHOLE, "", &[(path, &draw)], "");
     assert_eq!(of("league/cup/draw"), Some(("league/cup/draw".to_owned(), "pick".to_owned())));
     assert_eq!(of("league/cup/drawn"), None);
@@ -54,7 +54,7 @@ fn a_file_gives_a_class_under_the_name_it_exports_it_by() {
     let of = |exports: &str, name: &str| {
         let holds = fields(&[&classes(&[class("Inner", [1, 9], &[], "")]), exports]);
         with_run(Given::of(&Hooks::NONE, "", &[("a.ts", &holds)]), |cx| {
-            let given = cx.exported_class_name(cx.file_of("a.ts"), cx.name(name)).unwrap();
+            let given = cx.exported_class_name(cx.file_of("a.ts"), cx.name(name));
             cx.run.texts.get(given).to_owned()
         })
     };
@@ -66,10 +66,10 @@ fn a_file_gives_a_class_under_the_name_it_exports_it_by() {
 fn only_a_head_that_stands_for_the_module_reads_what_that_exports() {
     let of = |bound: &str, given: &str| {
         let gives = format!(r#"{{"name":"{given}","kind":"re-export","sourceName":"end","line":1}}"#);
-        let (own, kit) = (imports(&[import("kit.ts", bound)]), fields(&[&functions(&["begin", "end"]), &list("exports", &[gives])]));
+        let (own, kit) = (imports(&[import("kit.ts", bound)]), fields(&[&named_functions(&["begin", "end"]), &list("exports", &[gives])]));
         with_run(Given::of(&PATH_HOOKS, BY_PATH, &[("a.ts", &own), ("kit.ts", &kit)]), |cx| {
             let (file, name) = (cx.file_of("kit.ts"), cx.name("begin"));
-            let def = cx.symbol_in(file, name).unwrap().unwrap();
+            let def = cx.symbol_in(file, name).unwrap();
             let given = cx.exported_by_module(&cx.run.imports_of(cx.file_of("a.ts")).into(), cx.name("kit"), (file, name), def);
             given.map(|def| def.map(|def| def.line))
         })
@@ -102,10 +102,6 @@ fn submodule(stated: &str, path: &str, own: &str, files: &[(&str, &str)]) -> Opt
 
 const CUP: &str = r#""imports":[{"source":"league","specifiers":["cup"]}]"#;
 const DRAW: (&str, &str) = ("league/cup/draw.py", "");
-
-fn found(path: &str) -> Option<String> {
-    Some(path.to_owned())
-}
 
 #[test]
 fn a_module_inside_a_package_is_a_member_of_it() {
@@ -148,7 +144,7 @@ fn a_name_that_the_index_file_binds_to_something_else_is_no_module() {
     let from = |source: &str, more: &str| imports(&[import(source, &format!(r#""specifiers":["draw"]{more}"#))]);
     let assigns = r#""moduleNames":[{"name":"draw","line":3}]"#;
     assert!(in_cup(""));
-    assert!(!in_cup(&functions(&["draw"])), "a function");
+    assert!(!in_cup(&named_functions(&["draw"])), "a function");
     assert!(!in_cup(assigns), "a value");
     assert!(in_cup(&from("league.cup", "")), "`from . import draw` is the module");
     assert!(!in_cup(&from("league.cup.draw", "")), "`from .draw import draw` is what the module declares");
@@ -170,10 +166,10 @@ fn the_index_file_of_the_package_before_decides_as_well() {
 
 #[test]
 fn a_call_through_a_package_is_what_the_module_in_it_defines() {
-    let draw = functions(&["pick"]);
+    let draw = named_functions(&["pick"]);
     let of = |play: &str| {
         let play = function("play", [1, 9], &fields(&[&calls("cup.draw.pick", 5, ""), play]));
-        let own = fields(&[&list("functions", &[play]), CUP]);
+        let own = fields(&[&functions(&[play]), CUP]);
         let files = [("a.py", own.as_str()), ("league/cup/__init__.py", ""), ("league/cup/draw.py", &draw)];
         with_run(Given { language: "python", ..Given::of(&PACKAGES, MEMBERS, &files) }, |cx| {
             let site = cx.site("a.py", "play", 5);

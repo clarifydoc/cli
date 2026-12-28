@@ -1,6 +1,7 @@
 //! What a type gets from the types that it embeds: Go promotes the fields and the methods of an embedded struct, and an
 //! interface has the methods of those it embeds.
 
+use crate::basics::limits::MAX_BINDING_HOPS;
 use crate::calls::Written;
 use crate::classes::ancestors::{is_new, MemberWalk, Seen};
 use crate::classes::{Hit, MemberSide};
@@ -8,14 +9,11 @@ use crate::languages::{package_scoped, same_family};
 use crate::tables::{bare_supertype_name, AliasDef, AliasIndex, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res, Told};
-use link_api::{NumberMap, Text};
+use link_api::{ByText, NumberSet, Text};
 use link_shared::written::is_name;
 use link_shared::{dir_of, dir_with_slash, receiver_type_name};
 use model::{ClassInfoKind, FileId};
 use std::cell::RefCell;
-
-/// How many aliases of a type are followed (`MAX_BINDING_HOPS`).
-const MOST_ALIASES: usize = 4;
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// What a class gets for the name from the types that it embeds, as the language promotes it: level by level, each type
@@ -30,8 +28,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         declared: &dyn Fn(TypeRef) -> Res<Told<T>>,
         id: &dyn Fn(&T) -> K,
     ) -> Res<Told<T>> {
-        let seen = RefCell::new(NumberMap::default());
-        self.nearest_promoted(class, name, &|at| seen.borrow_mut().insert(at, ()).is_none(), declared, id)
+        let seen = RefCell::new(NumberSet::default());
+        self.nearest_promoted(class, name, &|at| seen.borrow_mut().insert(at), declared, id)
     }
 
     /// The same for who has asked other types before: `is_new` counts a type to those that are not asked again and says whether
@@ -45,7 +43,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         declared: &dyn Fn(TypeRef) -> Res<Told<T>>,
         id: &dyn Fn(&T) -> K,
     ) -> Res<Told<T>> {
-        if self.embedded_props_of(class)?.is_empty() {
+        if self.embedded_props_of(class).is_empty() {
             return Ok(Told::Unsaid);
         }
         let (run, language) = (self.run, self.run.language_of(class.file));
@@ -64,7 +62,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             // Whether the level has the name in a way that leaves no one answer.
             let mut hidden = false;
             for at in level {
-                for field in self.embedded_props_of(at)?.iter() {
+                for field in self.embedded_props_of(at).iter() {
                     let Some(embedded) = self.embedded_type_ref(field.of(run.model()).r#type.map(Text::from), at.file)? else { continue };
                     if !is_new(embedded) {
                         continue;
@@ -105,7 +103,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// embedded value. A type whose files define it more than once (`save_linux.go`, `save_windows.go`) has it and no one answer.
     // port: src/core/symbol-linker.ts#promotedMethod@372a675b308a
     pub(crate) fn promoted_method(self, class: TypeRef, method: Text, seen: &mut Seen) -> Res<Told<Hit>> {
-        if self.embedded_props_of(class)?.is_empty() {
+        if self.embedded_props_of(class).is_empty() {
             return Ok(Told::Unsaid);
         }
         if self.defined_beside(class, method) {
@@ -113,7 +111,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let seen = RefCell::new(seen);
         let declared = |at: TypeRef| {
-            if let Some(def) = self.member_symbol(at, method)? {
+            if let Some(def) = self.member_symbol(at, method) {
                 return Ok(Told::Is(Hit::of(at.file, def)));
             }
             let beside = self.method_beside_class(at, method, None)?;
@@ -181,7 +179,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let (run, language) = (self.run, self.run.language_of(file));
             let (mut written, mut near) = (written, file);
             if let Some(aliases) = self.tables.type_aliases.as_ref().filter(|_| package_scoped(run, language)) {
-                for _ in 0..=MOST_ALIASES {
+                for _ in 0..=MAX_BINDING_HOPS {
                     let Some(text) = written.and_then(Text::said) else { break };
                     let text = run.texts.get(text);
                     let name = text.strip_prefix('*').unwrap_or(text);
@@ -227,7 +225,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !is_name(leaf) || !qualifier.is_none_or(is_name) {
             return Ok(None);
         }
-        let named = run.texts.find(leaf).and_then(|leaf| index.by_name.get(leaf));
+        let named = index.by_name.get_text(&run.texts, leaf);
         let Some(qualifier) = qualifier else {
             let defs = named.map_or(&[][..], Vec::as_slice);
             // What the file states itself comes first, that for itself alone too.

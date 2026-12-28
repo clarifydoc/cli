@@ -1,13 +1,13 @@
 //! The steps of a receiver after its head, each read off the type that the one before it gives.
 
 use crate::calls::{Receiver, Written};
-use crate::classes::{plain_symbol, MemberSide};
+use crate::classes::plain_symbol;
 use crate::contracts::class_type_parameters;
 use crate::markers::has_marker;
 use crate::visible::packages::project_of;
 use crate::{Cx, Literals, Place, Point, Res, Segment, SymbolDef, TypeRef};
 use js_regex::js_regex;
-use link_api::{Text, ValueHop, ValueTaken};
+use link_api::{is_said, Text, ValueHop, ValueTaken};
 use model::{said, says, trim, FileId, FunctionInfoLocalTypes, Id, Language, PropertyInfo};
 use std::rc::Rc;
 
@@ -118,7 +118,7 @@ impl<'m> Cx<'_, 'm> {
                 }
             }
             let last = at + 1 == rest.len();
-            let bound = if now.written.and_then(Text::said).is_some() { self.type_argument_member(now, class, step, awaited && last)? } else { None };
+            let bound = if is_said(now.written) { self.type_argument_member(now, class, step, awaited && last)? } else { None };
             point = match bound {
                 Some(bound) => Some(bound),
                 None if step.call => self.method_result(now, step.name, awaited && last, None, literals_for(literals, at))?,
@@ -150,7 +150,7 @@ impl<'m> Cx<'_, 'm> {
         }
         if step.call && after.call && self.has_result_hops() {
             if let Some(hit) = self.instance_member(class, step.name, None)? {
-                let def = self.definition_of(hit)?.copied();
+                let def = self.definition_of(hit).copied();
                 return self.result_hop_point(hit.file, def, after, now.consumer);
             }
         }
@@ -197,7 +197,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#resultHopPoint@90ced32407b3
     pub(super) fn result_hop_point(self, file: FileId, def: Option<SymbolDef>, hop: &Segment, consumer: Text) -> Res<Option<Point>> {
         let Some(def) = def.filter(|_| hop.call) else { return Ok(None) };
-        let Some(own) = self.function_of_def(file, def)? else { return Ok(None) };
+        let Some(own) = self.function_of_def(file, def) else { return Ok(None) };
         let written = self.own_value(own.function.of(self.run.model()).result_hops(self.run.model()), hop.name);
         self.returned_point(written, file, Receiver::none(consumer), false, None)
     }
@@ -223,7 +223,7 @@ impl<'m> Cx<'_, 'm> {
         if step.ctor || step.index {
             return Ok(None);
         }
-        let Some((_, args)) = self.parse_generic_type(run.texts.get(written))?.filter(|(_, args)| !args.is_empty()) else { return Ok(None) };
+        let Some((_, args)) = self.parse_generic_type(run.texts.get(written)).filter(|(_, args)| !args.is_empty()) else { return Ok(None) };
         let declared_name = self.declared_type_name(class.file, class.name)?;
         let name = plain_symbol(run.texts.get(declared_name));
         // A file may declare `LazyRef<Child>` and `LazyRef<Parent, Child>`.
@@ -238,7 +238,7 @@ impl<'m> Cx<'_, 'm> {
             }
             // Written inside this class, never the method of its twin.
             let inside = |def: &&SymbolDef| def.line >= own.line && (own.end_line == 0 || def.line <= own.end_line);
-            let Some(def) = self.definition_of(hit)?.filter(inside) else { return Ok(None) };
+            let Some(def) = self.definition_of(hit).filter(inside) else { return Ok(None) };
             let rest = self.rest_of(*def);
             self.written_result(*def).filter(|_| rest.type_parameter_names.is_empty() && rest.generic.is_none())
         } else {
@@ -274,7 +274,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let key = self.name_key(language, name);
-        let caller = if via_self { None } else { self.enclosing_callable(file, symbol)? };
+        let caller = if via_self { None } else { self.enclosing_callable(file, symbol) };
         if let Some(caller) = caller {
             let mut locals = self.locals_in_sight(symbol, caller).filter(|local| self.name_key(language, local.name.into()) == key);
             if let Some(local) = locals.next() {
@@ -314,7 +314,7 @@ impl<'m> Cx<'_, 'm> {
     fn wrapper_from_initializer(self, place: Place, local: &FunctionInfoLocalTypes) -> Res<Option<Written>> {
         let language = self.run.language_of(place.file);
         let Some(from) = local.from.filter(|_| is_plain_call(self, local)) else { return Ok(None) };
-        let Some(chain) = self.chain_of_value(from.into(), language)? else { return Ok(None) };
+        let Some(chain) = self.chain_of_value(from.into(), language) else { return Ok(None) };
         // A head with the name of the local would type it by itself again.
         let by_itself = self.name_key(language, chain[0].name) == self.name_key(language, local.name.into());
         if by_itself || !chain[chain.len() - 1].call {
@@ -364,12 +364,12 @@ impl<'m> Cx<'_, 'm> {
 
     /// The properties whose members are the class's own too.
     // port: src/core/symbol-linker.ts#embeddedPropsOf@905a0904afe7
-    pub(crate) fn embedded_props_of(self, class: TypeRef) -> Res<Rc<[Id<PropertyInfo>]>> {
+    pub(crate) fn embedded_props_of(self, class: TypeRef) -> Rc<[Id<PropertyInfo>]> {
         let (run, model) = (self.run, self.run.model());
-        Ok(self.caches.rules.chains.embedded_props.get_or(class, || {
+        self.caches.rules.chains.embedded_props.get_or(class, || {
             let properties = self.class_info(class).map(|class| class.properties.ids());
             properties.into_iter().flatten().filter(|property| has_marker(run, property.of(model), "embedded")).collect()
-        }))
+        })
     }
 
     /// The member that the class has from a type that it embeds, at the nearest level that has it. `None` where two of one
@@ -404,7 +404,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(getters_of) = self.run.ask(language).bean_property_reads()? else { return Ok(None) };
         for getter in getters_of(self.run.texts.get(name)) {
             let getter = self.run.texts.keep(&getter);
-            let Some(hit) = self.find_method_in_class(class.name, class.file, getter, None, MemberSide::Instance, false)? else { continue };
+            let Some(hit) = self.instance_member(class, getter, None)? else { continue };
             let routines = self.routines_at(hit.file, hit.symbol);
             if routines.first().is_some_and(|routine| routine.function.of(self.run.model()).params.is_empty()) {
                 return Ok(Some(getter));
@@ -434,7 +434,7 @@ impl<'m> Cx<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{function, list, with_run, Given};
+    use crate::tests::{function, functions, locals, with_run, Given};
     use link_api::Hooks;
 
     #[test]
@@ -455,7 +455,7 @@ mod tests {
     fn a_plain_call_says_nothing_beside_the_call() {
         let is_plain = |more: &str| {
             let local = format!(r#"{{"name":"kit","type":"","from":"makeKit()"{more}}}"#);
-            let file = list("functions", &[function("play", [1, 9], &list("localTypes", &[local]))]);
+            let file = functions(&[function("play", [1, 9], &locals(&[local]))]);
             with_run(Given::of(&Hooks::NONE, "", &[("a.ts", &file)]), |cx| {
                 let model = cx.run.model();
                 is_plain_call(cx, &cx.run.files()[0].functions.of(model)[0].local_types.unwrap().of(model)[0])

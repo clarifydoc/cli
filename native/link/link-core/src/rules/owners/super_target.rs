@@ -3,7 +3,7 @@
 use crate::classes::declaration::{is_constructor, CTOR_NAMES};
 use crate::classes::Hit;
 use crate::context::Told;
-use crate::tables::{bare_class_name, class_key, classes_open_at, TypeRef};
+use crate::tables::{bare_class_name, class_key, TypeRef};
 use crate::{Cx, Link, Res, Site};
 use link_api::{NumberMap, Text};
 use model::{ClassInfo, ClassInfoMixinsKind, Confidence, SymbolLinkStrategy};
@@ -17,17 +17,13 @@ impl<'m> Cx<'_, 'm> {
         let Some((consumer, method)) = run.texts.get(site.symbol).split_once('.').filter(|(class, _)| !class.is_empty()) else { return Ok(None) };
         let (consumer, method) = (run.texts.keep(consumer), run.texts.keep(method));
         // Of two classes of the name in the file, the one whose body holds the call.
-        let classes = run.analysis(file).classes.of(model);
-        let around = |name: Text| {
-            let open = classes_open_at(model, classes, site.line, false);
-            open.into_iter().map(|class| &classes[class as usize]).find(|class| run.class_name(class) == name)
-        };
+        let around = |name: Text| self.open_classes(file, site.line).find(|class| run.class_name(class) == name);
         let twin = Some(consumer).filter(|name| self.twins(file).has(*name)).and_then(around);
         let Some(class) = twin.or_else(|| self.class_info(TypeRef { name: consumer, file })) else { return Ok(None) };
         let written = class.extends.map_or("", |written| run.text(written));
         let base = bare_class_name(written);
         if base.is_empty() {
-            return self.prependee_target(site, class, method);
+            return Ok(self.prependee_target(site, class, method));
         }
         let base = run.texts.keep(base);
         // A path that names another class than the bare name does (`class Club < ::Club`) is never the class itself.
@@ -48,7 +44,7 @@ impl<'m> Cx<'_, 'm> {
         };
         for name in names {
             if let Some(hit) = self.instance_member(above, name, None)? {
-                return self.make_link(site, hit, Confidence::Inferred, SymbolLinkStrategy::Inheritance).map(Some);
+                return Ok(Some(self.make_link(site, hit, Confidence::Inferred, SymbolLinkStrategy::Inheritance)));
             }
         }
         Ok(None)
@@ -57,7 +53,7 @@ impl<'m> Cx<'_, 'm> {
     /// `super` in a module that classes put before themselves (`prepend Premium::Club`): the method of the name in the first
     /// such class that has it, which is what the module was put before. A class names the module as it writes it.
     // port: src/core/symbol-linker.ts#prependeeTarget@586aa77050ae
-    fn prependee_target(self, site: Site<'m>, module: &ClassInfo, method: Text) -> Res<Option<Link>> {
+    fn prependee_target(self, site: Site<'m>, module: &ClassInfo, method: Text) -> Option<Link> {
         let (run, model) = (self.run, self.run.model());
         let prepended = self.caches.rules.owners.prepended_by.get_or_init(|| {
             let mut by_module: NumberMap<Text, Vec<_>> = NumberMap::default();
@@ -74,11 +70,11 @@ impl<'m> Cx<'_, 'm> {
         for (file, class) in prepended.get(&run.class_name(module)).into_iter().flatten() {
             let class = class.of(model);
             if let Some(own) = class.methods.of(model).iter().find(|own| Text::from(own.name) == method) {
-                let symbol = run.texts.keep(&[run.texts.get(run.class_name(class)), ".", run.texts.get(method)].concat());
+                let symbol = run.texts.member(run.class_name(class), method);
                 let hit = Hit { file: *file, symbol, line: own.line };
-                return self.make_link(site, hit, Confidence::Inferred, SymbolLinkStrategy::Inheritance).map(Some);
+                return Some(self.make_link(site, hit, Confidence::Inferred, SymbolLinkStrategy::Inheritance));
             }
         }
-        Ok(None)
+        None
     }
 }

@@ -23,7 +23,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (Some(bound), Some(target)) = (bound.max_by_key(|bound| bound.len()), site.target) else {
             return self.package_submodule_member(site, parts);
         };
-        if self.shadowed_locally(file, symbol, texts.keep(bound.split('.').next().unwrap_or("")))? {
+        if self.shadowed_locally(file, symbol, texts.keep(bound.split('.').next().unwrap_or(""))) {
             return Ok(None);
         }
         let rest = parts.get(bound.split('.').count()..).unwrap_or_default();
@@ -51,7 +51,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn package_submodule_member(self, site: Site<'m>, parts: &[Text]) -> Res<Option<Defined>> {
         let Some((leaf, path)) = parts.split_last() else { return Ok(None) };
         let Some(module) = self.package_submodule(site.file, path)? else { return Ok(None) };
-        if self.held_by_value(site.file, site.symbol, parts[0])? {
+        if self.held_by_value(site.file, site.symbol, parts[0]) {
             return Ok(None);
         }
         Ok(self.definition_in(module, *leaf)?.filter(|hit| !hit.namespace))
@@ -135,14 +135,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#bindsOtherThanModule@f4c8b2d57fc5
     fn binds_other_than_module(self, file: FileId, name: Text, module: FileId) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
-        if self.symbol_in(file, name)?.is_some_and(|own| own.name == name && !own.reexport()) {
+        if self.symbol_in(file, name).is_some_and(|own| own.name == name && !own.reexport()) {
             return Ok(true);
         }
         if self.forwarded_definition(file, name)?.is_some_and(|forwarded| !forwarded.namespace) {
             return Ok(true);
         }
-        let binds =
-            |import: &&ImportInfo| !import.is_type && import.scope(model).is_none() && run.specifiers(import).has(name) && !self.lists_original(import, name);
+        let binds = |import: &&ImportInfo| !import.is_type && import.scope(model).is_none() && run.binds_listed(import, name);
         let mut imports = run.imports_of(file).iter().filter(binds).peekable();
         if imports.peek().is_none() {
             return Ok(self.module_assigns(file, name));
@@ -174,7 +173,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The name that the file declares the class under which it exports as `name` (`export { Inner as Warmup }`).
     // port: src/core/symbol-linker.ts#exportedClassName@985e7ff7b050
-    pub(crate) fn exported_class_name(self, file: FileId, name: Text) -> Res<Text> {
-        Ok(self.renamed_export(file, name).unwrap_or(name))
+    pub(crate) fn exported_class_name(self, file: FileId, name: Text) -> Text {
+        self.renamed_export(file, name).unwrap_or(name)
     }
 }

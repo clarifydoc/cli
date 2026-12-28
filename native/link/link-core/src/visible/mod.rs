@@ -7,7 +7,7 @@ pub(crate) mod packages;
 use crate::groups::Groups;
 use crate::tables::FileSet;
 use link_api::{Cached, PerFile, Text};
-use model::{ClassInfo, FileId, Id};
+use model::{ClassInfo, FileId, Id, Language};
 pub(crate) use packages::project_of;
 use packages::PackageFiles;
 use std::cell::OnceCell;
@@ -36,6 +36,8 @@ pub struct Cache {
     package_imports: Cached<(Text, Option<FileId>), Rc<FileSet>>,
     /// `ctx.packageScopeCache`
     package_scope: PerFile<FileSet>,
+    /// By the source of an import and its language, [`Cx::package_project_of`].
+    imported_project: Cached<(Text, Language), Option<Text>>,
     /// `ctx.packageTestMemo`
     package_test: PerFile<bool>,
 }

@@ -1,6 +1,6 @@
 use super::other_file::step_at;
 use super::*;
-use crate::tests::with_shared;
+use crate::tests::{functions, with_shared};
 
 /// What the step says of the call of `play` in `a.go`, line 5, beside the other files.
 fn of(stated: &str, own: &str, others: &[(&str, &str)]) -> String {
@@ -18,7 +18,7 @@ fn of(stated: &str, own: &str, others: &[(&str, &str)]) -> String {
 }
 
 fn playing(name: &str, more: &str) -> String {
-    list("functions", &[function("play", [1, 9], &fields(&[&calls(name, 5, ""), more]))])
+    functions(&[function("play", [1, 9], &fields(&[&calls(name, 5, ""), more]))])
 }
 
 fn club() -> String {
@@ -37,7 +37,7 @@ fn a_class_that_no_import_names_has_the_member() {
 #[test]
 fn a_path_that_lost_its_first_names_is_no_class() {
     let club = club();
-    let own = list("functions", &[function("play", [1, 9], &calls("Club.find", 5, r#""receiverCut":true"#))]);
+    let own = functions(&[function("play", [1, 9], &calls("Club.find", 5, r#""receiverCut":true"#))]);
     assert_eq!(of(r#""valuePathsNameNoType":true"#, &own, &[("b.go", &club)]), "on");
     assert_eq!(of("", &own, &[("b.go", &club)]), "b.go Club.find:21 ClassName Inferred");
 }

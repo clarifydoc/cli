@@ -59,7 +59,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(vec![member]);
             }
             // A class directly in the nested type (`import a.Fixtures.Attr._`: the `Match` of `Attr`).
-            let nested = self.symbol_in(outer, name)?.filter(|def| def.name == name && self.tables.class_at.has(outer, name));
+            let nested = self.symbol_in(outer, name).filter(|def| def.name == name && self.tables.class_at.has(outer, name));
             if let Some(nested) = nested.filter(|def| self.declared_directly_in(outer, type_name, def)) {
                 return Ok(vec![Defined::of(outer, *nested)]);
             }
@@ -70,12 +70,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The member of the file that an import names: one of the module or of the type that the file holds, else what stands at
     /// its top, else what the file hands on of another one.
     fn member_of_file(self, file: FileId, types: [Text; 2], name: Text) -> Res<Option<Defined>> {
-        for owner in types {
-            if let Some(def) = self.member_symbol(TypeRef { name: owner, file }, name)? {
-                return Ok(Some(Defined::of(file, *def)));
-            }
-        }
-        if let Some(def) = self.symbol_in(file, name)?.filter(|def| def.name == name && self.declared_directly_in(file, types[1], def)) {
+        let member = types.into_iter().find_map(|owner| self.member_symbol(TypeRef { name: owner, file }, name));
+        let at_top = || self.symbol_in(file, name).filter(|def| def.name == name && self.declared_directly_in(file, types[1], def));
+        if let Some(def) = member.or_else(at_top) {
             return Ok(Some(Defined::of(file, *def)));
         }
         Ok(self.definition_in(file, name)?.filter(|forwarded| !forwarded.namespace && forwarded.file != file))
@@ -83,14 +80,14 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     fn member_of_class(self, class: TypeRef, name: Text) -> Res<Option<Defined>> {
         let Some(hit) = self.instance_member(class, name, None)? else { return Ok(None) };
-        Ok(self.definition_of(hit)?.map(|def| Defined::of(hit.file, *def)))
+        Ok(self.definition_of(hit).map(|def| Defined::of(hit.file, *def)))
     }
 
     /// What the files of the directory that the module names declare, one for a file.
     fn members_in_directory(self, MembersOf { from, module, name, .. }: MembersOf, places: &ModulePlaces) -> Res<Vec<Defined>> {
         let mut found = Vec::new();
         for file in once_or_try(&places.directory, || self.directory_of_module(module, from))? {
-            found.extend(self.symbol_in(*file, name)?.filter(|def| def.name == name).map(|def| Defined::of(*file, *def)));
+            found.extend(self.symbol_in(*file, name).filter(|def| def.name == name).map(|def| Defined::of(*file, *def)));
         }
         Ok(found)
     }

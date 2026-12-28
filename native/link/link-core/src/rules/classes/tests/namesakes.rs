@@ -1,10 +1,8 @@
 //! A look-up by name can end in another class than the one that is meant.
 
-use crate::tests::{borrowed, class, classes, fields, function, import, imports, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, class, classes, fields, function, import, imports, with_run, Given, BY_PATH, PATH_HOOKS, SEES_INCLUDED};
 use crate::TypeRef;
 use link_api::Hooks;
-
-const SEES: &str = r#""importsShareScope":true,"libraryNamespaces":["std"]"#;
 
 /// The header with these classes, which includes the others.
 fn header(rows: &[String], includes: &[&str]) -> String {
@@ -34,22 +32,22 @@ fn apart<const N: usize>(stated: &str, files: [(&str, String); N], (owner, file)
 fn classes_that_no_file_sees_together_are_two() {
     let heir = r#""extends":"Bag""#;
     let of = |stated: &str, includes: &[&str]| apart(stated, [("kit.h", header(&[kit(heir)], includes)), ("bag.h", header(&[bag("")], &[]))], ("Bag", "bag.h"));
-    assert_eq!([of(SEES, &[]), of(SEES, &["bag.h"])], [true, false]);
+    assert_eq!([of(SEES_INCLUDED, &[]), of(SEES_INCLUDED, &["bag.h"])], [true, false]);
     assert!(!of("", &[]), "imports do not say what a file sees");
     let both = header(&[], &["kit.h", "bag.h"]);
     let beside = [("kit.h", header(&[kit(heir)], &[])), ("bag.h", header(&[bag("")], &[])), ("a.cc", both)];
-    assert!(!apart(SEES, beside, ("Bag", "bag.h")), "a file includes both");
+    assert!(!apart(SEES_INCLUDED, beside, ("Bag", "bag.h")), "a file includes both");
 }
 
 #[test]
 fn two_declarations_of_one_name_are_two_classes() {
     let other = header(&[class("Kit", [1, 9], &[], "")], &[]);
-    let of = |more: &str| apart(SEES, [("kit.h", header(&[kit(more)], &["other.h"])), ("other.h", other.clone())], ("Kit", "other.h"));
+    let of = |more: &str| apart(SEES_INCLUDED, [("kit.h", header(&[kit(more)], &["other.h"])), ("other.h", other.clone())], ("Kit", "other.h"));
     assert!(of(""));
     assert!(!of(r#""extension":true"#), "a part of the class that it includes");
-    assert!(!apart(SEES, [("kit.h", header(&[kit("")], &[]))], ("Kit", "kit.h")), "the class itself");
+    assert!(!apart(SEES_INCLUDED, [("kit.h", header(&[kit("")], &[]))], ("Kit", "kit.h")), "the class itself");
     let lost = [("kit.h", header(&[kit(r#""extension":true"#)], &[])), ("bag.h", header(&[bag("")], &[]))];
-    assert!(!apart(SEES, lost, ("Bag", "bag.h")), "nothing shows where the part is declared");
+    assert!(!apart(SEES_INCLUDED, lost, ("Bag", "bag.h")), "nothing shows where the part is declared");
 }
 
 #[test]
@@ -62,7 +60,7 @@ fn a_base_that_is_written_as_another_class_leads_to_none() {
             ("away.h", header(&[bag(away)], &[])),
             ("home.h", header(&[class("Shirt", [1, 9], &[], r#""namespace":"home""#), bag(r#""namespace":"home""#)], &[])),
         ];
-        apart(SEES, files, ("Bag", owner))
+        apart(SEES_INCLUDED, files, ("Bag", owner))
     };
     let away = r#""namespace":"away""#;
     assert_eq!([of("home::Bag", away, "away.h"), of("home::Bag", away, "home.h")], [true, false], "the path names the one");
@@ -78,7 +76,7 @@ fn a_namespace_that_was_not_read_decides_nothing() {
     let of = |path: &str, more: &str| {
         let heir = format!(r#""extends":"Bag","basePaths":{{"Bag":"{path}"}}"#);
         let files = [("kit.h", header(&[kit(&heir)], &["bag.h"])), ("bag.h", header(&[bag(more)], &[]))];
-        apart(SEES, files, ("Bag", "bag.h"))
+        apart(SEES_INCLUDED, files, ("Bag", "bag.h"))
     };
     assert_eq!([of("cup::Bag", ""), of("std::Bag", "")], [false, true]);
     assert_eq!([of("cup::Bag", r#""namespace":"home::cup""#), of("cup::Bag", r#""namespace":"home""#)], [false, true]);
@@ -90,7 +88,7 @@ fn every_base_that_leads_to_the_class_has_to_be_another() {
         let heir = format!(r#""extends":"Bag","implements":["Shirt"],"basePaths":{{{paths}}}"#);
         let shirt = class("Shirt", [21, 29], &[], r#""extends":"Bag""#);
         let files = [("kit.h", header(&[kit(&heir), shirt], &["bag.h"])), ("bag.h", header(&[bag(r#""namespace":"away""#)], &[]))];
-        apart(SEES, files, ("Bag", "bag.h"))
+        apart(SEES_INCLUDED, files, ("Bag", "bag.h"))
     };
     assert!(!of(r#""Bag":"std::Bag","Shirt":"Shirt""#));
     assert!(of(r#""Bag":"std::Bag","Shirt":"std::Shirt""#));

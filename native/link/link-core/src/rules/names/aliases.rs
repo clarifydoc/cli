@@ -18,7 +18,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn dealias(self, type_name: Text, file: FileId, via: Option<&mut Via>) -> Res<Text> {
         let (run, files) = (self.run, &self.tables.class_files);
         let Some(aliases) = &self.tables.type_aliases else { return Ok(type_name) };
-        let is_class = |name: Text, near: FileId| Ok(files.of(name).iter().any(|holder| same_type_space(run, near, *holder)));
+        let is_class = |name: Text, near: FileId| files.of(name).iter().any(|holder| same_type_space(run, near, *holder));
         let mut trail = AliasTrail::default();
         let whole = self.follow_type_alias(Some(aliases), type_name, file, is_class, Some(&mut trail))?;
         if let Some(via) = via.filter(|_| trail.file.is_some()) {

@@ -116,7 +116,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let wanted = if name.ends_with("[]") { Wanted::Any(texts.get(holder)) } else { Wanted::Entry(name) };
         let deep = shape.is & MAP_CALL == 0;
         let setup = texts.keep(SETUP);
-        let caller = self.find_enclosing_callable(site, site.symbol)?;
+        let caller = self.find_enclosing_callable(site, site.symbol);
         let own_entries = caller.map(|caller| self.entries_held(caller.of(model).calls, wanted, deep));
         let mut scoped: Vec<(Text, &CallInfo)> = own_entries.into_iter().flatten().map(|entry| (site.symbol, entry)).collect();
         if scoped.is_empty() {
@@ -186,7 +186,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         const NO_MAP: Res<Step<()>> = Ok(ControlFlow::Continue(()));
         // No parameter, local or import has a name that the run has no text of.
         let Some(local) = holder else { return NO_MAP };
-        if let Some(caller) = self.find_enclosing_callable(site, site.symbol)? {
+        if let Some(caller) = self.find_enclosing_callable(site, site.symbol) {
             if self.param_binds(caller, local) || self.caller_locals(site, caller).any(|own| own.name == local) {
                 return NO_MAP;
             }

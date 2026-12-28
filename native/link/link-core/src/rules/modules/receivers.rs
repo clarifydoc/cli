@@ -79,7 +79,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// like. Right behind an imported package it may name a type of the project, which it converts to; behind a value it is a
     /// method, and a type of the name is none.
     // port: src/core/symbol-linker.ts#callsOutside@c259e50d036c
-    pub(crate) fn calls_outside(self, segments: &[Text], file: FileId) -> Res<bool> {
+    pub(crate) fn calls_outside(self, segments: &[Text], file: FileId) -> bool {
         let (run, texts) = (self.run, &self.run.texts);
         let callable = self.callable_names();
         for (at, segment) in segments.iter().enumerate().skip(1) {
@@ -91,16 +91,16 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
             let is_type = at == 1 && name.is_some_and(|name| self.tables.class_catalog.get(name).is_some());
             if !is_type {
-                return Ok(true);
+                return true;
             }
             let head = texts.find(trim(texts.get(segments[0])));
             let imports = self.imports_here(file);
             let binds = |import: &ImportInfo| head.is_some_and(|head| imports.lists(run, import, head));
             if !imports.iter().any(binds) {
-                return Ok(true);
+                return true;
             }
         }
-        Ok(false)
+        false
     }
 
     /// What the files are called that the imports of the file lead to, by their path or by the package of a sub-project.
@@ -136,7 +136,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a file of the caller's sub-project and language is the module of the name: it is called so, or it is the entry
     /// of a directory that is.
     // port: src/core/symbol-linker.ts#namesModuleFile@ee5f8ce09503
-    pub(crate) fn names_module_file(self, file: FileId, name: Text) -> Res<bool> {
+    pub(crate) fn names_module_file(self, file: FileId, name: Text) -> bool {
         let (run, texts) = (self.run, &self.run.texts);
         let (project, language) = (project_of(run, file), run.language_of(file));
         let stems = self.caches.rules.modules.module_stems.get_or((project, language), || {
@@ -151,15 +151,15 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
             Rc::new(stems.into_iter().collect())
         });
-        Ok(stems.contains(name))
+        stems.contains(name)
     }
 
     /// The calls of one function that write the name, in their order. A name that begins with a point is what stands behind a
     /// receiver of one step.
     // port: src/core/symbol-linker.ts#callsWritten@8221fec3a53c
-    pub(crate) fn calls_written(self, calls: List<CallInfo>, name: Text) -> Res<Rc<[Id<CallInfo>]>> {
+    pub(crate) fn calls_written(self, calls: List<CallInfo>, name: Text) -> Rc<[Id<CallInfo>]> {
         let (run, model) = (self.run, self.run.model());
-        let Some(first) = calls.ids().next() else { return Ok(Rc::from([])) };
+        let Some(first) = calls.ids().next() else { return Rc::from([]) };
         let written = run.texts.get(name);
         let is_leaf = written.starts_with('.');
         let has_leaf = |call: &str| call.find('.').is_some_and(|dot| dot > 0 && call[dot..] == *written);
@@ -167,6 +167,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             let call = call.of(model).name;
             call == name || is_leaf && has_leaf(run.text(call))
         };
-        Ok(self.caches.rules.modules.calls_written.get_or((first, name), || -> Calls { calls.ids().filter(writes).collect() }))
+        self.caches.rules.modules.calls_written.get_or((first, name), || -> Calls { calls.ids().filter(writes).collect() })
     }
 }

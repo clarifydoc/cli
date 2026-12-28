@@ -140,7 +140,7 @@ impl<'m> Cx<'_, 'm> {
         for (at, _) in path.rmatch_indices("::") {
             let (qualifier, name) = (&path[..at], &path[at + 2..]);
             let aliased = match &self.tables.type_aliases {
-                Some(aliases) => self.follow_type_alias(Some(aliases), run.texts.keep(qualifier), file, |_, _| Ok(false), None)?,
+                Some(aliases) => self.follow_type_alias(Some(aliases), run.texts.keep(qualifier), file, |_, _| false, None)?,
                 None => run.texts.keep(qualifier),
             };
             let aliased = Some(run.texts.get(aliased)).filter(|aliased| *aliased != qualifier);
@@ -218,7 +218,7 @@ impl<'m> Cx<'_, 'm> {
         let mut kept = Vec::new();
         for segment in space.split("::") {
             end += segment.len();
-            if !run.texts.find(&space[..end]).is_some_and(|space| inline.contains(space)) {
+            if !inline.has_text(&run.texts, &space[..end]) {
                 kept.push(segment);
             }
             end += 2;

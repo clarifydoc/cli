@@ -51,7 +51,7 @@ fn every_name_that_a_class_writes_above_itself_counts() {
         let up = names.up.get(&cx.name("Club")).unwrap();
         assert_eq!(sorted(cx, up), ["Base", "Café", "Desk", "Drill", "Repo", "RowMixin", "Scored", "Trained"], "the last import holds");
         assert!(up.iter().all(|name| sorted(cx, names.down.get(name).unwrap()) == ["Club"]));
-        assert!(names.open.contains_key(&cx.name("Club")));
+        assert!(names.open.contains(&cx.name("Club")));
         assert_eq!(sorted(cx, names.given.get(&cx.name("Club")).unwrap()), ["goals"]);
         let rebound = ["Kit", "Page", "Sheet", "Cup"].map(|name| names.rebound.get(&cx.name(name)).map(|to| sorted(cx, to)));
         let kit = || Some(vec!["KitTraining".to_string()]);

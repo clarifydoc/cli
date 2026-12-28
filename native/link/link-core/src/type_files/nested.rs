@@ -126,7 +126,7 @@ impl<'m> Cx<'_, 'm> {
         if imported != Told::Unsaid {
             return Ok(imported);
         }
-        if self.run.texts.find(bare_class_name(written)).is_none_or(|leaf| !self.nested_class_names().contains(leaf)) {
+        if !self.nested_class_names().has_text(&self.run.texts, bare_class_name(written)) {
             return Ok(Told::Unsaid);
         }
         let key = (file, within, self.run.texts.keep(whole));

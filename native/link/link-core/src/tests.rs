@@ -2,8 +2,8 @@
 //! list, text or option is an empty one.
 
 use crate::tables::{build_symbol_index, Building, Missed, Rest, Twins};
-use crate::{Caches, Cx, Res, Site, Stop, SymbolDef, SymbolIndex, Tables, Told, TypeRef};
-use link_api::{Hooks, ImportedFile, NotAnswered, PerFile, Plugin, Run, RunFacts, Text};
+use crate::{Caches, Cx, Link, Res, Site, Stop, SymbolDef, SymbolIndex, Tables, Told, TypeRef};
+use link_api::{CallHooks, Hooks, ImportedFile, NotAnswered, PerFile, Plugin, Run, RunFacts, Text};
 use model::{CallInfo, FileAnalysis, FileId, FunctionInfo, Id, Language, List, Model, SubProject};
 use std::borrow::Borrow;
 
@@ -61,6 +61,18 @@ pub(crate) const PATH_HOOKS: Hooks =
 
 pub(crate) const BY_PATH: &str = r#""has":{"importedFile":true}"#;
 
+/// Two types are the same where they are written the same.
+pub(crate) const TYPE_KEYS: CallHooks = CallHooks { overload_type_key: Some(|written| written.into()), ..CallHooks::NONE };
+
+/// A file sees what the files that it includes see, and `std` is the library's.
+pub(crate) const SEES_INCLUDED: &str = r#""importsShareScope":true,"libraryNamespaces":["std"]"#;
+
+/// Asks about C++ files that state [`SEES_INCLUDED`] and include each other by their paths.
+pub(crate) fn in_cpp<T, S: AsRef<str>>(files: &[(&str, S)], ask: impl FnOnce(Cx) -> T) -> T {
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, holds)| (*path, holds.as_ref())).collect();
+    with_run(Given { language: "cpp", hooks: &PATH_HOOKS, stated: &fields(&[BY_PATH, SEES_INCLUDED]), files: &files, ..Given::default() }, ask)
+}
+
 /// The files with what each holds, as [`Given`] takes them.
 pub(crate) fn borrowed<'a, const N: usize>(files: &'a [(&'a str, String); N]) -> [(&'a str, &'a str); N] {
     files.each_ref().map(|(path, holds)| (*path, holds.as_str()))
@@ -114,6 +126,19 @@ pub(crate) fn classes<S: AsRef<str>>(rows: &[S]) -> String {
     list("classes", rows)
 }
 
+pub(crate) fn functions<S: AsRef<str>>(rows: &[S]) -> String {
+    list("functions", rows)
+}
+
+/// The locals of a function whose types are known.
+pub(crate) fn locals<S: AsRef<str>>(rows: &[S]) -> String {
+    list("localTypes", rows)
+}
+
+pub(crate) fn params<S: AsRef<str>>(rows: &[S]) -> String {
+    list("params", rows)
+}
+
 pub(crate) fn imports<S: AsRef<str>>(rows: &[S]) -> String {
     list("imports", rows)
 }
@@ -147,8 +172,8 @@ pub(crate) fn class(name: &str, [line, end]: [u32; 2], methods: &[String], more:
 }
 
 /// The functions of a file, one on each line.
-pub(crate) fn functions(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| method(name, line)).collect::<Vec<_>>())
+pub(crate) fn named_functions(names: &[&str]) -> String {
+    functions(&(1..).zip(names).map(|(line, name)| method(name, line)).collect::<Vec<_>>())
 }
 
 /// A method, or a function, on one line.
@@ -163,7 +188,12 @@ pub(crate) fn param(name: &str, more: &str) -> String {
 
 /// A field, a parameter or a local with a type.
 pub(crate) fn typed(name: &str, of: &str) -> String {
-    param(name, &format!(r#""type":"{of}""#))
+    typed_with(name, of, "")
+}
+
+/// The same; `more` is the fields it has beside these two.
+pub(crate) fn typed_with(name: &str, of: &str, more: &str) -> String {
+    object(&[&format!(r#""name":"{name}","type":"{of}""#), more])
 }
 
 /// The field of the package that a file states.
@@ -173,7 +203,7 @@ pub(crate) fn package(name: &str) -> String {
 
 /// A file whose function `play` makes the one call, on line 5.
 pub(crate) fn playing(name: &str, more: &str) -> String {
-    list("functions", &[function("play", [1, 9], &calls(name, 5, more))])
+    functions(&[function("play", [1, 9], &calls(name, 5, more))])
 }
 
 /// A call inside the file, unless `more` says of which kind it is: of two fields of one name the last holds.
@@ -224,6 +254,16 @@ pub(crate) fn at(cx: Cx, path: &str, name: &str) -> TypeRef {
 /// The file of a type and its name.
 pub(crate) fn shown(run: &Run, class: TypeRef) -> String {
     format!("{} {}", run.path(class.file), run.texts.get(class.name))
+}
+
+/// Where a link goes: `club.go Club.play:5`.
+pub(crate) fn link_shown(run: &Run, link: &Link) -> String {
+    format!("{} {}:{}", run.path(link.target_file), run.texts.get(link.target_symbol), link.target_line)
+}
+
+/// What a look-up gives that finds this.
+pub(crate) fn found(shown: &str) -> Option<String> {
+    Some(shown.to_owned())
 }
 
 pub(crate) fn told(run: &Run, class: Told<TypeRef>) -> String {

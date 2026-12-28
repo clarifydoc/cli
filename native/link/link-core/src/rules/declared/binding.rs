@@ -1,17 +1,15 @@
 //! What a container gives for a type, by its registrations.
 
+use crate::basics::limits::MAX_BINDING_HOPS;
 use crate::classes::declaration::declared_supertypes;
 use crate::languages::same_type_space;
 use crate::tables::{bare_supertype_name, InFile, IndexedBinding};
 use crate::visible::packages::project_of;
 use crate::{Cx, Point, Res, TypeRef};
-use link_api::{NumberMap, Text};
+use link_api::{NumberMap, NumberSet, Text};
 use link_shared::{dir_with_slash, only};
 use model::{ClassInfoKind, DiBinding, FileId, FunctionInfo};
 use std::collections::VecDeque;
-
-/// How many registrations are followed from one alias to the next.
-const MOST_HOPS: usize = 4;
 
 /// What a registration is looked up by, which each alias changes.
 struct Looked {
@@ -52,7 +50,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let file = if by_token { None } else { point.type_file };
         let mut looked = Looked { service, by_token, member: point.member, consumer: point.consumer, file };
         let project = project_of(run, from);
-        for hop in 0..MOST_HOPS {
+        for hop in 0..MAX_BINDING_HOPS {
             let all = bindings.get(looked.service).map_or(&[][..], Vec::as_slice);
             let seen = all.iter().filter(|one| (is_test || !one.is_test) && same_type_space(run, from, one.file));
             let mut fitting: Vec<IndexedBinding> = seen.copied().collect();
@@ -146,16 +144,16 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn is_of_twin(self, class: TypeRef, twin: TypeRef, through: bool) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
         let plain = self.plain(twin.name);
-        let mut seen = NumberMap::default();
+        let mut seen = NumberSet::default();
         let mut queue = VecDeque::from([class]);
         while let Some(at) = queue.pop_front() {
             if at == twin {
                 return Ok(true);
             }
-            if seen.contains_key(&at) || !through && self.plain(at.name) == plain {
+            if seen.contains(&at) || !through && self.plain(at.name) == plain {
                 continue;
             }
-            seen.insert(at, ());
+            seen.insert(at);
             let Some(id) = self.class_of(at) else { continue };
             let own = id.of(model);
             for written in declared_supertypes(run, own, run.analysis(at.file)) {

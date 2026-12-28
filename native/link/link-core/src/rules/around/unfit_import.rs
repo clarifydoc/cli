@@ -1,6 +1,7 @@
 //! The function that a bare call means where the import of its name binds one that does not take the call.
 
 use crate::basics::fit::exact_args;
+use crate::groups::add_once;
 use crate::imports::Defined;
 use crate::rules::modules::MembersOf;
 use crate::{Cx, Link, Res, Site, TypeRef};
@@ -15,7 +16,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// or one of its package. An import binds before the file's own function only a call that it can take, in a language that
     /// says so. Of several files that declare the imported name, the one that takes the call is meant.
     // port: src/core/symbol-linker.ts#ownOverUnfitImport@c81302f8e0ca
-    pub(super) fn own_over_unfit_import(self, site: Site<'m>, link: Option<Link>) -> Res<Option<Link>> {
+    pub(in crate::rules) fn own_over_unfit_import(self, site: Site<'m>, link: Option<Link>) -> Res<Option<Link>> {
         let (run, texts) = (self.run, &self.run.texts);
         let file = site.file;
         if site.kind != CallInfoKind::CrossFile || texts.get(site.name).contains('.') || link.is_some_and(|link| link.target_file == file) {
@@ -32,8 +33,8 @@ impl<'r, 'm> Cx<'r, 'm> {
             let found = self.members_of_module(MembersOf { file, from: file, module, name: exported })?;
             for hit in found.as_deref().unwrap_or_default() {
                 let spelled = (hit.file, hit.def.name);
-                if hit.file != file && !imported.contains(&spelled) {
-                    imported.push(spelled);
+                if hit.file != file {
+                    add_once(&mut imported, spelled);
                 }
             }
         }
@@ -49,20 +50,15 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(self.own_over_library_import(site, &binders, passed.as_ref()));
         }
         // The line of the first overload that takes the call. Another file's private one is none.
-        let taker = |(file, symbol): Spelled| -> Res<Option<u32>> {
-            for overload in self.overloads_spelled((file, symbol)) {
-                let overload = overload.of(run.model());
+        let taker = |(file, symbol): Spelled| {
+            let takes = |overload: &&'m FunctionInfo| {
                 let is_seen = file == site.file || overload.visibility != Some(Some(FunctionInfoVisibility::Private));
-                if is_seen && self.takes_call(overload, file, count, passed.as_ref())? {
-                    return Ok(Some(overload.line));
-                }
-            }
-            Ok(None)
+                is_seen && self.takes_call(overload, file, count, passed.as_ref())
+            };
+            self.overloads_spelled((file, symbol)).iter().map(|overload| overload.of(run.model())).find(takes).map(|overload| overload.line)
         };
-        if let Some(link) = link {
-            if taker((link.target_file, link.target_symbol))?.is_some() {
-                return Ok(Some(link));
-            }
+        if link.is_some_and(|link| taker((link.target_file, link.target_symbol)).is_some()) {
+            return Ok(link);
         }
         // A class or a value: the import names no function that has parameters.
         if imported.iter().any(|spelled| self.overloads_spelled(*spelled).is_empty()) {
@@ -74,26 +70,26 @@ impl<'r, 'm> Cx<'r, 'm> {
         };
         let mut takers = Vec::new();
         for spelled in imported {
-            takers.extend(taker(spelled)?.map(|line| (spelled, line)));
+            takers.extend(taker(spelled).map(|line| (spelled, line)));
         }
         match takers[..] {
             [] => {}
             [(spelled, line)] => return Ok(made(spelled, line, SymbolLinkStrategy::ImportFile)),
             _ => return Ok(link),
         }
-        let class = self.caller_class(site)?.and_then(Text::said);
+        let class = self.caller_class(site).and_then(Text::said);
         let member = class.map_or(Ok(None), |class| self.instance_member(TypeRef { name: class, file }, site.name, Some(file)))?;
         if let Some(member) = member {
-            if let Some(line) = taker((member.file, member.symbol))? {
+            if let Some(line) = taker((member.file, member.symbol)) {
                 let strategy = if member.file == file { SymbolLinkStrategy::Direct } else { SymbolLinkStrategy::Inheritance };
                 return Ok(made((member.file, member.symbol), line, strategy));
             }
         }
-        if let Some(line) = taker((file, site.name))? {
+        if let Some(line) = taker((file, site.name)) {
             return Ok(made((file, site.name), line, SymbolLinkStrategy::Direct));
         }
-        if let Some(Defined { file, def, .. }) = self.directory_function(file, site.name)? {
-            if let Some(line) = taker((file, def.name))? {
+        if let Some(Defined { file, def, .. }) = self.directory_function(file, site.name) {
+            if let Some(line) = taker((file, def.name)) {
                 return Ok(made((file, def.name), line, SymbolLinkStrategy::Direct));
             }
         }
@@ -127,11 +123,12 @@ impl<'r, 'm> Cx<'r, 'm> {
 mod tests {
     use super::*;
     use crate::tests::{
-        calls, class, classes, definition, fields, function, import, imports, list, param, typed, with_run, with_tables, Given, BY_PATH, PATH_HOOKS,
+        calls, class, classes, definition, fields, function, functions, import, imports, list, param, typed, with_run, with_tables, Given, BY_PATH, PATH_HOOKS,
+        TYPE_KEYS,
     };
-    use link_api::{CallHooks, Hooks};
+    use link_api::Hooks;
 
-    static HOOKS: Hooks = Hooks { calls: &CallHooks { overload_type_key: Some(|written| written.into()), ..CallHooks::NONE }, ..PATH_HOOKS };
+    static HOOKS: Hooks = Hooks { calls: &TYPE_KEYS, ..PATH_HOOKS };
     const BINDS_FIRST: &str = r#""calls":{"has":{"overloadTypeKey":true},"importsBindOverOwnFunctions":true}"#;
 
     fn draw(line: u32, params: &[String], more: &str) -> String {
@@ -160,23 +157,23 @@ mod tests {
     fn an_import_that_does_not_take_the_call_leaves_it_to_the_own_function() {
         let one = |line| draw(line, &[param("a", "")], "");
         let two = |line| draw(line, &[param("a", ""), param("a", "")], "");
-        let cup = list("functions", &[one(1), two(2)]);
+        let cup = functions(&[one(1), two(2)]);
         let kept = at("cup.go", 1, SymbolLinkStrategy::ImportFile);
         assert_eq!(meant(r#""argCount":1"#, &[one(11)], &cup), kept);
         assert_eq!(meant(r#""argCount":2"#, &[two(11)], &cup), kept);
-        let single = list("functions", &[one(1)]);
+        let single = functions(&[one(1)]);
         assert_eq!(meant(r#""argCount":2"#, &[two(11)], &single), at("club.go", 11, SymbolLinkStrategy::Direct));
         // A count that is not exact, and a name that is no function in the other file, say nothing.
         assert_eq!(meant(r#""argCount":2,"argCountApproximate":true"#, &[two(11)], &single), kept);
         assert_eq!(meant(r#""argCount":2"#, &[two(11)], &classes(&[class("draw", [1, 9], &[], "")])), kept);
         // Another file's private function takes no call.
-        let private = list("functions", &[draw(1, &[param("a", "")], r#""visibility":"private""#)]);
+        let private = functions(&[draw(1, &[param("a", "")], r#""visibility":"private""#)]);
         assert_eq!(meant(r#""argCount":1"#, &[one(11)], &private), at("club.go", 11, SymbolLinkStrategy::Direct));
     }
 
     #[test]
     fn the_kind_of_an_argument_decides_beside_the_type_of_a_parameter() {
-        let of = |written: &str| list("functions", &[draw(1, &[typed("a", written)], "")]);
+        let of = |written: &str| functions(&[draw(1, &[typed("a", written)], "")]);
         let own = [draw(11, &[typed("a", "string")], "")];
         let kinds = |kinds: &str| format!(r#""argCount":1,"argKinds":[{kinds}]"#);
         let kept = at("cup.go", 1, SymbolLinkStrategy::ImportFile);
@@ -207,7 +204,7 @@ mod tests {
     #[test]
     fn the_overloads_of_a_symbol_are_functions_or_methods() {
         let kit = class("Kit", [1, 9], &[draw(2, &[], ""), draw(3, &[], "")], "");
-        let held = fields(&[&classes(&[kit]), &list("functions", &[draw(11, &[], ""), function("Bus.draw", [12, 12], "")])]);
+        let held = fields(&[&classes(&[kit]), &functions(&[draw(11, &[], ""), function("Bus.draw", [12, 12], "")])]);
         let add = |run: &link_api::Run, tables: &mut crate::Tables| {
             let file = run.file("club.go").unwrap();
             tables.symbols.declare(file, run.texts.keep("draw"), definition(run.texts.keep("draw"), 11));

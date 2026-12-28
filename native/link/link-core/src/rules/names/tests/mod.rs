@@ -12,7 +12,7 @@ mod types;
 mod variables;
 
 use crate::basics::callers::class_of_caller;
-use crate::tests::{fields, import, imports, shown, told, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{fields, import, imports, param, shown, told, typed, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::{Cx, Place, Point, Res, Stop, Told, TypeRef};
 use link_api::{Hooks, ImportedDirectory};
 
@@ -62,20 +62,11 @@ fn place(cx: Cx, symbol: &str) -> Place {
 }
 
 /// The type of a point behind its file, or why there is none.
-fn typed(cx: Cx, point: Res<Option<Point>>) -> String {
+fn told_type(cx: Cx, point: Res<Option<Point>>) -> String {
     match point {
         Ok(Some(point)) => format!("{} {}", point.type_file.map_or("-", |file| cx.run.path(file)), cx.run.texts.get(point.type_name)),
         Ok(None) => "nothing".to_string(),
         Err(Stop::Outside((_, line))) => format!("stops at {line}"),
         Err(other) => format!("{other:?}"),
     }
-}
-
-/// A local, a parameter, a property or a variable of a file; `more` holds a type, a line and the like.
-fn named(name: &str, more: &str) -> String {
-    crate::tests::object(&[&format!(r#""name":"{name}""#), more])
-}
-
-fn of_type(name: &str, written: &str) -> String {
-    named(name, &format!(r#""type":"{written}""#))
 }

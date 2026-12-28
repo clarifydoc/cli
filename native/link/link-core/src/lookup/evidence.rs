@@ -1,7 +1,7 @@
 //! Classes looked up by their namespace, and the package a declaration belongs to (`src/core/class-evidence.ts`).
 
 use crate::Cx;
-use link_api::{Run, Text};
+use link_api::{is_said, Run, Text};
 use model::{FileAnalysis, FileId};
 
 /// The full name, in lower case, of the class that `written` means at the line of the file: as it is written behind a
@@ -20,7 +20,7 @@ pub(crate) fn evidence_full_name(run: &Run, file: &FileAnalysis, separator: &str
         return rest.map_or_else(|| source.to_lowercase(), |rest| [source, separator, rest].concat().to_lowercase());
     }
     let classes = file.classes.of(model);
-    let several = classes.iter().any(|class| run.class_namespace(class).and_then(Text::said).is_some());
+    let several = classes.iter().any(|class| is_said(run.class_namespace(class)));
     let around = classes.iter().filter(|_| several).find(|class| class.line <= line && line <= class.end_line);
     let namespace = around.map_or(file.declared_namespace.map(Text::from), |class| run.class_namespace(class));
     match namespace.and_then(Text::said) {
@@ -38,7 +38,7 @@ pub(super) fn declares_evidence_name(run: &Run, file: &FileAnalysis, separator: 
         None => simple.to_lowercase() == full,
     };
     let classes = file.classes.of(run.model());
-    let several = classes.iter().any(|class| run.class_namespace(class).and_then(Text::said).is_some());
+    let several = classes.iter().any(|class| is_said(run.class_namespace(class)));
     let mut named = classes.iter().filter(|class| several && run.texts.get(run.class_name(class)).to_lowercase() == simple).peekable();
     if named.peek().is_none() {
         return is_full(file.declared_namespace.map(Text::from));

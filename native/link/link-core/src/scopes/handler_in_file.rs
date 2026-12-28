@@ -6,7 +6,7 @@ use crate::name_set::NameSet;
 use crate::shape::SETUP;
 use crate::{Cx, Told};
 use js_regex::js_regex;
-use link_api::Text;
+use link_api::{Run, Text};
 use model::{ClassInfo, Confidence, FileId, FunctionInfo, Id, ImportInfo, Model, ValueFlowFact};
 
 /// The function that a route's bare handler name stands for in the route's file.
@@ -28,6 +28,13 @@ pub(crate) struct MethodAtRoute {
     pub declared: bool,
     /// The class declares the name again, in any of its parts in the file.
     pub overloaded: bool,
+}
+
+impl MethodAtRoute {
+    /// The name that a link to the method leads to: `Class.method`.
+    pub(crate) fn symbol(&self, run: &Run) -> Text {
+        run.texts.member(run.class_name(self.class.of(run.model())), self.function.of(run.model()).name)
+    }
 }
 
 /// What a file says of its functions for the handlers of its routes. The functions themselves are in [`NestedScopes`].
@@ -143,7 +150,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/route-handler-scope.ts#importOf@c1e19623ce01
     fn import_of(self, file: FileId, name: Text, line: u32) -> Option<&'m ImportInfo> {
         let imports = self.imports_at_line(file, Some(line));
-        let found = imports.iter().find(|import| !import.is_type && self.run.specifiers(import).has(name) && !self.lists_original(import, name));
+        let found = imports.iter().find(|import| !import.is_type && self.run.binds_listed(import, name));
         found
     }
 
@@ -223,12 +230,6 @@ impl<'r, 'm> AtRoute<'r, 'm> {
         self.cx.run.model()
     }
 
-    /// The name of a node: that of a method has its class before it.
-    fn name_of(&self, node: &ScopeNode) -> Text {
-        let name = node.function.of(self.model()).name;
-        node.class.map_or(name.into(), |class| self.cx.run.texts.member(class, name))
-    }
-
     /// The function that holds the node by its span. A second row of one function (the script of a component's file, read twice)
     /// is no holder, nor is one that may be a sibling: where columns are unknown, one that starts on the line this one ends on.
     /// To share only the last line is to hold: a function that starts inside another and ends with it closes its body, as where
@@ -240,7 +241,7 @@ impl<'r, 'm> AtRoute<'r, 'm> {
         let up = |node: &ScopeNode| node.parent.map(|parent| &self.nesting.nodes[parent as usize]);
         let again = |holder: &ScopeNode| {
             let function = holder.function.of(model);
-            (function.line, function.end_line) == (own.line, own.end_line) && self.name_of(holder) == self.name_of(node)
+            (function.line, function.end_line) == (own.line, own.end_line) && holder.symbol(self.cx.run) == node.symbol(self.cx.run)
         };
         let holder = std::iter::successors(up(node), |holder| up(holder)).find(|holder| !again(holder))?;
         let of = holder.function.of(model);
@@ -299,7 +300,7 @@ impl<'r, 'm> AtRoute<'r, 'm> {
         let direct: Vec<ScopeNode> = named.iter().filter(|node| self.declarers(node).next() == Some(callee)).copied().collect();
         // `const { car: showCar } = buildGarage()` reads another member of what the function returns.
         let member = js_regex!(r"\)\.([\p{L}\p{N}_$]+)$", "u").exec(from?, 0).and_then(|read| read.get(1));
-        let is_other = |member: &str| direct.first().is_none_or(|node| self.cx.run.texts.get(self.name_of(node)) != member);
+        let is_other = |member: &str| direct.first().is_none_or(|node| self.cx.run.texts.get(node.symbol(self.cx.run)) != member);
         one_of(&direct, if member.is_some_and(is_other) { Confidence::Inferred } else { Confidence::Extracted })
     }
 
@@ -336,7 +337,7 @@ impl<'r, 'm> AtRoute<'r, 'm> {
     // port: src/core/route-handler-scope.ts#mayHandBack@dd284e67b78f
     fn may_hand_back(&self, node: &ScopeNode) -> bool {
         let scopes = self.cx.file_scopes(self.file);
-        let is_called = |name: &str| self.cx.run.texts.find(name).is_some_and(|name| scopes.called.contains(name));
+        let is_called = |name: &str| scopes.called.has_text(&self.cx.run.texts, name);
         scopes.call_lines.binary_search(&self.line).is_err() || self.declarers(node).any(is_called)
     }
 }
@@ -344,7 +345,7 @@ impl<'r, 'm> AtRoute<'r, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{call, class, function, imports, list, param, with_run, Given};
+    use crate::tests::{call, class, function, imports, list, param, params, with_run, Given};
 
     const FILE: &str = "src/club.ts";
 
@@ -426,11 +427,11 @@ mod tests {
     #[test]
     fn a_parameter_or_a_local_of_the_function_around_the_route_is_nearer_than_the_module() {
         let around = |more: &str| file(&[function("build", [1, 9], ""), function("play", [2, 4], ""), function("open", [20, 40], more)]);
-        let with = |pattern: &str| around(&list("params", &[param(pattern, "")]));
+        let with = |pattern: &str| around(&params(&[param(pattern, "")]));
         assert_eq!(meant(&with("play"), 30), likely(2));
         assert_eq!(meant(&with("{ rest, play }"), 30), likely(2));
         assert_eq!(meant(&with("{ player }"), 30), likely(2), "no call is on the line, so that the code there is unread");
-        let calls = |pattern: &str| around(&[list("params", &[param(pattern, "")]), list("calls", &[call("get", 30, "")])].join(","));
+        let calls = |pattern: &str| around(&[params(&[param(pattern, "")]), list("calls", &[call("get", 30, "")])].join(","));
         assert_eq!([meant(&calls("{ player }"), 30), meant(&calls("[play]"), 30)], [Told::Nothing, likely(2)]);
         assert_eq!(meant(&around(&local("play", "build()")), 30), sure(2));
         assert_eq!(meant(&around(&local("play", "build().rest")), 30), likely(2), "another member of what is built");
@@ -440,7 +441,7 @@ mod tests {
             function("build", [1, 9], ""),
             function("play", [2, 4], ""),
             function("open", [20, 40], &local("play", "build()")),
-            function("shut", [25, 35], &[list("params", &[param("play", "")])].join(",")),
+            function("shut", [25, 35], &[params(&[param("play", "")])].join(",")),
         ]);
         assert_eq!([meant(&deep, 30), meant(&deep, 22)], [likely(2), sure(2)]);
     }
@@ -483,7 +484,7 @@ mod tests {
     #[test]
     fn a_member_of_an_import_is_of_another_file_and_one_of_a_parameter_of_unseen_code() {
         let open = |from: &str, more: &str| {
-            let holds = [local("play", from), list("params", &[param("{ kit }", "")])].join(",");
+            let holds = [local("play", from), params(&[param("{ kit }", "")])].join(",");
             let functions = [function("build", [1, 9], ""), function("play", [2, 4], more), function("open", [20, 40], &holds)];
             [file(&functions), imports(&[r#"{"source":"./cup","specifiers":["cup"]}"#])].join(",")
         };

@@ -55,7 +55,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // The class that the call stands in, and never another one of the file. A free function stands in none.
         let walked = match found.owner_class {
-            None if asked.is_qualified => self.caller_class(site)?.and_then(Text::said),
+            None if asked.is_qualified => self.caller_class(site).and_then(Text::said),
             of_bare_name => of_bare_name,
         };
         // Where no class of the file holds the call, `super` is a base that the site does not state (a class expression over a
@@ -89,7 +89,7 @@ impl<'m> Cx<'_, 'm> {
         if asked.bare_name && found.owner_class.is_some_and(|class| class != Text::EMPTY) {
             if let Some(hit) = self.in_scope_member(file, name, true)? {
                 if self.member_class_of(hit.found.file, &hit.found.def).is_some() {
-                    return Ok(ControlFlow::Break(Some(self.in_scope_link(site, hit)?)));
+                    return Ok(ControlFlow::Break(Some(self.in_scope_link(site, hit))));
                 }
             }
         }
@@ -97,7 +97,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// The link to a member that the call inherits, which the call does not say by name.
-    fn inherited(self, site: Site<'m>, target: impl Into<Hit>) -> Res<Link> {
+    fn inherited(self, site: Site<'m>, target: impl Into<Hit>) -> Link {
         self.make_link(site, target, Confidence::Inferred, SymbolLinkStrategy::Inheritance)
     }
 
@@ -115,7 +115,7 @@ impl<'m> Cx<'_, 'm> {
             let Some(start) = start else { return Ok(ControlFlow::Break(None)) };
             if !start.implements {
                 match self.super_chain_target(start.class, leaf, site.call)? {
-                    Told::Is(hit) => return Ok(ControlFlow::Break(Some(self.inherited(site, hit)?))),
+                    Told::Is(hit) => return Ok(ControlFlow::Break(Some(self.inherited(site, hit)))),
                     Told::Nothing => return Ok(ControlFlow::Break(None)),
                     Told::Unsaid => {}
                 }
@@ -130,7 +130,7 @@ impl<'m> Cx<'_, 'm> {
                 };
                 if let Some(inner) = self.nested_class_member(from, leaf, true)? {
                     let count = Fit::of_call(run, site.call).count;
-                    let link = self.nested_construction(site, inner, count, Confidence::Inferred, SymbolLinkStrategy::Inheritance)?;
+                    let link = self.nested_construction(site, inner, count, Confidence::Inferred, SymbolLinkStrategy::Inheritance);
                     return Ok(ControlFlow::Break(Some(link)));
                 }
             }
@@ -150,9 +150,9 @@ impl<'m> Cx<'_, 'm> {
                     Some(own) => own,
                     None => Hit::of(base.file, &def),
                 };
-                let link = self.inherited(site, target)?;
+                let link = self.inherited(site, target);
                 // `super.park()` is on the base and not on an instance of the class.
-                let on_own = !wanted.on_super && self.is_under(site.symbol, name);
+                let on_own = !wanted.on_super && self.is_member_of(site.symbol, name);
                 let link = if on_own { link.through(TypeRef { name, file }) } else { link };
                 return Ok(ControlFlow::Break(Some(link)));
             }
@@ -196,7 +196,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Some(bare));
             }
         }
-        Ok(self.member_symbol(base, leaf)?.copied())
+        Ok(self.member_symbol(base, leaf).copied())
     }
 
     /// The class that `super(Club, self)` names, where the file of the caller declares or imports it.
@@ -214,8 +214,8 @@ impl<'m> Cx<'_, 'm> {
         if !asked.is_qualified && self.run.states(asked.analysis.language, |facts| facts.explicit_self_members) {
             return Ok(None);
         }
-        let Some(hit) = self.mixin_member(site.file, site.symbol, leaf, self.caller_side(site)?)? else { return Ok(None) };
-        let link = self.inherited(site, hit)?;
+        let Some(hit) = self.mixin_member(site.file, site.symbol, leaf, self.caller_side(site))? else { return Ok(None) };
+        let link = self.inherited(site, hit);
         let texts = &self.run.texts;
         let own = texts.get(site.symbol).split_once('.').map_or("", |(own, _)| own);
         // It is called on an instance of the caller's class.
@@ -232,10 +232,10 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let leaf = self.run.texts.keep(leaf);
-        if self.is_constructor_call(Some(asked.analysis.language), leaf)? {
+        if self.is_constructor_call(Some(asked.analysis.language), leaf) {
             return Ok(None);
         }
         let hit = self.includers_member(site.file, site.symbol, site.line, leaf)?;
-        hit.map(|hit| self.inherited(site, hit)).transpose()
+        Ok(hit.map(|hit| self.inherited(site, hit)))
     }
 }

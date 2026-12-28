@@ -33,7 +33,7 @@ mod writes;
 
 use crate::classes::Hit;
 use crate::imports::Imports;
-use crate::shape::{behind, NameShape};
+use crate::shape::NameShape;
 use crate::{Cx, Link, MemberSide, Res, Site, SymbolDef};
 use link_api::Text;
 use model::{Confidence, FileAnalysis, FileId, SymbolLinkStrategy};
@@ -73,7 +73,7 @@ pub(crate) struct Asked<'m> {
 impl Asked<'_> {
     /// The parts of the call's name, cut when a step first needs them.
     pub(crate) fn parts(&self, cx: Cx) -> &[Text] {
-        self.parts.get_or_init(|| cx.dotted_parts(self.name))
+        self.parts.get_or_init(|| cx.parts_by_shape(self.name, self.shape))
     }
 }
 
@@ -103,8 +103,8 @@ struct Found {
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The answer that is the link to the target.
-    fn answer<T>(self, site: Site<'m>, target: impl Into<Hit>, confidence: Confidence, strategy: SymbolLinkStrategy) -> Res<Step<T>> {
-        Ok(ControlFlow::Break(Some(self.make_link(site, target, confidence, strategy)?)))
+    fn answer<T>(self, site: Site<'m>, target: impl Into<Hit>, confidence: Confidence, strategy: SymbolLinkStrategy) -> Step<T> {
+        ControlFlow::Break(Some(self.make_link(site, target, confidence, strategy)))
     }
 
     /// The definition that a call means.
@@ -154,15 +154,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// `callerSide`: a caller of the class object reaches the members of the class object.
-    fn caller_side(self, site: Site<'m>) -> Res<MemberSide> {
-        let caller = self.find_enclosing_callable(site, site.symbol)?;
+    fn caller_side(self, site: Site<'m>) -> MemberSide {
+        let caller = self.find_enclosing_callable(site, site.symbol);
         let of_class = caller.is_some_and(|caller| caller.of(self.run.model()).class_level(self.run.model()).is_some());
-        Ok(if of_class { MemberSide::Class } else { MemberSide::Instance })
-    }
-
-    /// `symbol.startsWith(`${owner}.`)`.
-    fn is_under(self, symbol: Text, owner: Text) -> bool {
-        behind(self.run.texts.get(symbol), self.run.texts.get(owner)).is_some()
+        if of_class {
+            MemberSide::Class
+        } else {
+            MemberSide::Instance
+        }
     }
 }
 

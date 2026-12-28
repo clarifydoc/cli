@@ -2,7 +2,7 @@ use super::{at, read};
 use crate::calls::guards::set;
 use crate::calls::ChainSite;
 use crate::classes::Hit;
-use crate::tests::{call, class, classes, fields, function, list, param, with_run, Given};
+use crate::tests::{call, class, classes, fields, function, functions, list, param, with_run, Given};
 use crate::Told;
 
 const OWN_LABELS: &str = r#""bindingLabels":"own""#;
@@ -16,12 +16,12 @@ fn taking(name: &str, line: u32, params: &[&str], more: &str) -> String {
 /// closure and as functions.
 fn step(stated: &str, methods: &[String], calls: &[String]) -> (u32, Option<String>) {
     let play = function("play", [30, 50], &list("calls", calls));
-    let holds = fields(&[&classes(&[class("Club", [1, 20], methods, "")]), &list("functions", &[play])]);
+    let holds = fields(&[&classes(&[class("Club", [1, 20], methods, "")]), &functions(&[play])]);
     with_run(Given { stated, files: &[("club.go", &holds)], ..Given::default() }, |cx| {
         let file = cx.file_of("club.go");
         let _kept = set(&cx.caches.calls.chain_site, Some(ChainSite { file, symbol: cx.name("play"), line: 40 }));
         let symbol = cx.name("Club.kit");
-        let line = cx.symbol_in(file, symbol).unwrap().unwrap().line;
+        let line = cx.symbol_in(file, symbol).unwrap().line;
         let def = cx.called_def(Hit { file, symbol, line }, cx.name("kit")).unwrap().unwrap();
         assert_eq!(def.name, symbol);
         (def.line, cx.rest_of(def).return_type.flatten().map(|written| cx.run.texts.get(written).to_string()))
@@ -48,7 +48,7 @@ fn a_step_with_labels_gives_what_the_functions_give() {
 }
 
 fn above(stated: &str, files: &[(&str, &str)], more: &str) -> Told<String> {
-    let run = list("functions", &[function("play", [40, 50], &list("calls", &[call("super.kick", 41, more)]))]);
+    let run = functions(&[function("play", [40, 50], &list("calls", &[call("super.kick", 41, more)]))]);
     let files: Vec<(&str, &str)> = files.iter().copied().chain([("run.go", run.as_str())]).collect();
     with_run(Given { stated, files: &files, ..Given::default() }, |cx| {
         let call = cx.site("run.go", "play", 41).call;

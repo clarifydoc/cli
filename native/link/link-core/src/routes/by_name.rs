@@ -1,6 +1,7 @@
 //! What serves an operation by the name that the contract gives it.
 
 use crate::basics::names::{after_last, before_last};
+use crate::scopes::leaf_of_name;
 use crate::Cx;
 use link_api::{NumberTable, Run, Text};
 use model::{FileAnalysis, FileId, RouteInfo, RouteInfoKind, Str};
@@ -44,11 +45,6 @@ pub(super) fn loose_name(name: &str) -> String {
     name.chars().filter(char::is_ascii_alphanumeric).map(|letter| letter.to_ascii_lowercase()).collect()
 }
 
-/// The own name of a handler: `list` of `ClubController#list`, `clubs.list` and `Clubs::list`.
-pub(super) fn handler_leaf(handler: &str) -> &str {
-    handler.rsplit(['.', '#', ':']).next().unwrap_or("")
-}
-
 /// The rows of an API that the code declares: a contract states them and serves none.
 fn code_api_routes<'r, 'm: 'r>(run: &'r Run<'m>) -> impl Iterator<Item = (&'m FileAnalysis, &'m RouteInfo)> + 'r {
     let model = run.model();
@@ -62,7 +58,7 @@ pub(super) fn code_handler_routes(run: &Run) -> HandlerRoutes {
     for (analysis, route) in code_api_routes(run) {
         let (Some(handler), Some(method)) = (model::said(route.handler), model::said(route.http_method)) else { continue };
         let method = run.texts.keep(&run.text(method).to_lowercase());
-        let leaf = handler_leaf(run.text(handler));
+        let leaf = leaf_of_name(run.text(handler));
         let name = leaf.to_lowercase();
         let respelled = Some(loose_name(leaf)).filter(|respelled| *respelled != name);
         for (name, loose) in once((name, false)).chain(respelled.map(|name| (name, true))) {
@@ -103,7 +99,7 @@ pub(super) fn method_leaf_index(cx: Cx) -> MethodLeaves {
 mod tests {
     use super::*;
     use crate::routes::tests::{handler, operation, route, routes, with_project};
-    use crate::tests::{class, classes, functions, method};
+    use crate::tests::{class, classes, method, named_functions};
 
     #[test]
     fn a_name_is_one_with_and_without_separators() {
@@ -111,7 +107,7 @@ mod tests {
             assert_eq!(loose_name(name), "getclub");
         }
         assert_eq!(loose_name("éclair2"), "clair2");
-        assert_eq!(["Club#list", "a.b.list", "Club::list", "list", "list."].map(handler_leaf), ["list", "list", "list", "list", ""]);
+        assert_eq!(["Club#list", "a.b.list", "Club::list", "list", "list."].map(leaf_of_name), ["list", "list", "list", "list", ""]);
     }
 
     #[test]
@@ -144,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_method_is_found_by_its_own_name() {
-        let code = [functions(&["list"]), classes(&[class("Clubs", [5, 9], &[method("list", 6)], "")])];
+        let code = [named_functions(&["list"]), classes(&[class("Clubs", [5, 9], &[method("list", 6)], "")])];
         with_project(&[("api/Clubs.java", &code)], |cx| {
             let methods = method_leaf_index(cx);
             let [method] = methods.get(cx.name("list")).unwrap()[..] else { panic!("one method") };

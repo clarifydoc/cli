@@ -1,7 +1,8 @@
 //! The caller and what its body, its class and its file say of a name.
 
+use super::names::before_first_dot;
 use crate::tables::on_companion_object;
-use crate::{Cx, Res, Site, SymbolDef};
+use crate::{Cx, Site, SymbolDef};
 use link_api::Text;
 use model::{says, CallInfo, FileId, FunctionInfo, Id};
 
@@ -9,8 +10,7 @@ use model::{says, CallInfo, FileId, FunctionInfo, Id};
 /// path can have a point. Not for a class inside another one (`League.Club.play`), whose own name is up to the last point:
 /// that is asked of the classes of the file.
 pub(crate) fn class_of_caller(symbol: &str) -> Option<&str> {
-    let (class, _) = symbol.split_once('.')?;
-    (!class.is_empty() && !symbol.starts_with("route:")).then_some(class)
+    before_first_dot(symbol).filter(|_| !symbol.starts_with("route:"))
 }
 
 /// A function or a method that bears the name (`routinesAt`).
@@ -31,9 +31,9 @@ pub(crate) struct OwnedFunction {
 impl<'m> Cx<'_, 'm> {
     /// Whether a parameter or a local of the caller has the name.
     // port: src/core/symbol-linker.ts#shadowedLocally@0d495c81cb7c
-    pub(crate) fn shadowed_locally(self, file: FileId, symbol: Text, name: Text) -> Res<bool> {
-        let Some(function) = self.enclosing_callable(file, symbol)? else { return Ok(false) };
-        Ok(self.has_param(function, name) || self.locals_in_sight(symbol, function).any(|local| local.name == name))
+    pub(crate) fn shadowed_locally(self, file: FileId, symbol: Text, name: Text) -> bool {
+        let Some(function) = self.enclosing_callable(file, symbol) else { return false };
+        self.has_param(function, name) || self.locals_in_sight(symbol, function).any(|local| local.name == name)
     }
 
     fn has_param(self, function: Id<FunctionInfo>, name: Text) -> bool {
@@ -43,33 +43,33 @@ impl<'m> Cx<'_, 'm> {
 
     /// Whether the caller or a function around it binds the name, as a parameter, a local or in another way.
     // port: src/core/symbol-linker.ts#heldByValue@d6f760aa5033
-    pub(crate) fn held_by_value(self, file: FileId, symbol: Text, name: Text) -> Res<bool> {
+    pub(crate) fn held_by_value(self, file: FileId, symbol: Text, name: Text) -> bool {
         let model = self.run.model();
-        let Some(caller) = self.enclosing_callable(file, symbol)? else { return Ok(false) };
+        let Some(caller) = self.enclosing_callable(file, symbol) else { return false };
         let binds = |function: Id<FunctionInfo>| {
             self.has_param(function, name) || function.of(model).bound_names(model).is_some_and(|names| names.of(model).iter().any(|bound| *bound == name))
         };
         if binds(caller) || self.locals_in_sight(symbol, caller).any(|local| local.name == name) {
-            return Ok(true);
+            return true;
         }
         // Those around a caller with locals out of sight are not asked: its copy is not found among the functions.
-        let Some(scopes) = self.nested_scopes_of(file).filter(|_| self.sees_all_locals(symbol, caller)) else { return Ok(false) };
+        let Some(scopes) = self.nested_scopes_of(file).filter(|_| self.sees_all_locals(symbol, caller)) else { return false };
         let mut around = scopes.nodes.iter().find(|node| node.function == caller).and_then(|node| node.parent);
         while let Some(node) = around.map(|at| &scopes.nodes[at as usize]) {
             if binds(node.function) || self.locals_visible_at(node.function, None).any(|local| local.name == name) {
-                return Ok(true);
+                return true;
             }
             around = node.parent;
         }
-        Ok(false)
+        false
     }
 
     /// The namespace that the caller stands in. The first one of the file stands for that of a caller that the file does not
     /// place; a function that it places in none has `None`.
     // port: src/core/symbol-linker.ts#callerNamespace@a51c0a650a22
-    pub(crate) fn caller_namespace(self, file: FileId, symbol: Text) -> Res<Option<Text>> {
+    pub(crate) fn caller_namespace(self, file: FileId, symbol: Text) -> Option<Text> {
         let (run, model) = (self.run, self.run.model());
-        let caller = self.enclosing_callable(file, symbol)?;
+        let caller = self.enclosing_callable(file, symbol);
         let owner = run.texts.get(symbol).rfind('.').filter(|dot| *dot > 0).map(|_| self.shape(symbol).owner);
         let stated = caller.map(|caller| caller.of(model)).map_or([None, None], |caller| [caller.namespace(model), caller.scope_namespace(model)]);
         let class = owner.flatten().filter(|_| !stated.into_iter().any(says)).and_then(|owner| self.tables.class_at.get(file, owner));
@@ -79,19 +79,13 @@ impl<'m> Cx<'_, 'm> {
         };
         let placed = stated.into_iter().flatten().next().map(Text::from).or_else(of_class);
         if placed.is_some() {
-            return Ok(placed);
+            return placed;
         }
         let is_top = caller.is_some_and(|caller| if owner.is_some() { class.is_some() } else { self.sees_all_locals(symbol, caller) });
         if is_top {
-            return Ok(None);
+            return None;
         }
-        Ok(run
-            .analysis(file)
-            .functions
-            .of(model)
-            .iter()
-            .find_map(|function| function.namespace(model).filter(|namespace| says(Some(*namespace))))
-            .map(Text::from))
+        run.analysis(file).functions.of(model).iter().find_map(|function| function.namespace(model).filter(|namespace| says(Some(*namespace)))).map(Text::from)
     }
 
     /// The functions of the file that bear the name, else the methods of the class it writes.
@@ -102,7 +96,7 @@ impl<'m> Cx<'_, 'm> {
         if functions.len() > 0 {
             return functions.map(|function| Routine { function, of_companion: false }).collect();
         }
-        let Some((class, name)) = self.cut_name(symbol) else { return Vec::new() };
+        let Some((class, name)) = self.cut_at_first_dot(symbol) else { return Vec::new() };
         let mut routines = Vec::new();
         for class in self.class_parts_named(file).of(class) {
             let class = class.of(model);
@@ -120,23 +114,20 @@ impl<'m> Cx<'_, 'm> {
 
     /// Whether the definition is of a function that stands in another namespace than the caller.
     // port: src/core/symbol-linker.ts#inAnotherNamespace@17255f80bb89
-    pub(crate) fn in_another_namespace(self, site: Site<'m>, (file, def): (FileId, SymbolDef)) -> Res<bool> {
+    pub(crate) fn in_another_namespace(self, site: Site<'m>, (file, def): (FileId, SymbolDef)) -> bool {
         let model = self.run.model();
-        let Some(caller) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(false) };
-        let Some(target) = self.function_at(file, def) else { return Ok(false) };
+        let Some(caller) = self.find_enclosing_callable(site, site.symbol) else { return false };
+        let Some(target) = self.function_at(file, def) else { return false };
         let namespace = |function: Id<FunctionInfo>| function.of(model).namespace(model).or(function.of(model).scope_namespace(model));
-        Ok(namespace(caller) != namespace(target))
+        namespace(caller) != namespace(target)
     }
 
     /// The function that the definition names. Of several of its name that none begins on its line, it is the caller's.
     // port: src/core/symbol-linker.ts#functionOfDef@479a9898124e
-    pub(crate) fn function_of_def(self, file: FileId, def: SymbolDef) -> Res<Option<OwnedFunction>> {
-        let function = match self.function_at(file, def) {
-            Some(function) => Some(function),
-            None => self.enclosing_callable(file, def.name)?,
-        };
+    pub(crate) fn function_of_def(self, file: FileId, def: SymbolDef) -> Option<OwnedFunction> {
+        let function = self.function_at(file, def).or_else(|| self.enclosing_callable(file, def.name));
         let owner = self.shape(def.name).owner.filter(|owner| self.tables.class_at.has(file, *owner)).unwrap_or(Text::EMPTY);
-        Ok(function.map(|function| OwnedFunction { function, owner }))
+        function.map(|function| OwnedFunction { function, owner })
     }
 
     /// Whether the class of the caller is one of the file.
@@ -187,8 +178,8 @@ mod tests {
         let blocks = r#""localTypes":[{"name":"cup","line":12,"endLine":14},{"name":"pitch"}]"#;
         with_club(&[outer, function("play", [10, 20], blocks)], &[], "", |cx, file| {
             let play = cx.name("play");
-            let held = |name: &str| cx.held_by_value(file, play, cx.name(name)).unwrap();
-            let shadowed = |name: &str| cx.shadowed_locally(file, play, cx.name(name)).unwrap();
+            let held = |name: &str| cx.held_by_value(file, play, cx.name(name));
+            let shadowed = |name: &str| cx.shadowed_locally(file, play, cx.name(name));
             assert_eq!(["team", "kit", "ball", "cup", "pitch", "goal"].map(held), [true, true, true, true, true, false]);
             assert_eq!(["team", "cup", "pitch"].map(shadowed), [false, true, true]);
             let _inside = set(&cx.caches.calls.call_at, at(cx, "play", 13));
@@ -207,7 +198,7 @@ mod tests {
             function("warm", [5, 6], r#""scopeNamespace":"League::Kit""#),
             function("cool", [7, 9], r#""localTypes":[{"name":"ice","line":8,"endLine":8}]"#),
         ];
-        let of = |cx: Cx, file, symbol: &str| cx.caller_namespace(file, cx.name(symbol)).unwrap().map(|name| cx.run.texts.get(name).to_owned());
+        let of = |cx: Cx, file, symbol: &str| cx.caller_namespace(file, cx.name(symbol)).map(|name| cx.run.texts.get(name).to_owned());
         with_club(&functions, &[function("train", [20, 21], "")], r#""namespace":"Clubs""#, |cx, file| {
             let found = ["play", "rest", "warm", "Club.train", "Club.none", "none", "Cup.none"].map(|symbol| of(cx, file, symbol));
             assert_eq!(
@@ -242,7 +233,7 @@ mod tests {
             assert_eq!(lines(cx, cx.function_at(file, named("play", 3))), [3]);
             assert_eq!(lines(cx, cx.function_at(file, named("play", 9))), [0; 0]);
             let of = |name: &str, line| {
-                cx.function_of_def(file, named(name, line)).unwrap().map(|of| (of.function.of(cx.run.model()).line, cx.run.texts.get(of.owner).to_owned()))
+                cx.function_of_def(file, named(name, line)).map(|of| (of.function.of(cx.run.model()).line, cx.run.texts.get(of.owner).to_owned()))
             };
             assert_eq!([of("play", 3), of("play", 9)], [Some((3, String::new())), Some((1, String::new()))]);
             assert_eq!([of("Club.train", 20), of("Club.rest", 9)], [Some((20, "Club".into())), None]);

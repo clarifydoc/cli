@@ -15,15 +15,10 @@ pub(crate) fn takes_all(run: &Run, import: &ImportInfo) -> bool {
     import.is_namespace || run.texts.find("*").is_some_and(|all| run.specifiers(import).has(all))
 }
 
-/// [`Cx::lists_original`] for who has no tables.
-pub(super) fn lists_original(run: &Run, import: &ImportInfo, name: Text) -> bool {
-    let is_key = || run.texts.in_model(name).is_some_and(|name| import.aliases(run.model()).unwrap_or_default().get(run.model(), name).is_some());
-    run.specifiers(import).has(name) && renames_to(run, import, name) && !is_key()
-}
-
-fn renames_to(run: &Run, import: &ImportInfo, name: Text) -> bool {
-    let aliases = import.aliases(run.model()).unwrap_or_default();
-    aliases.rows(run.model()).iter().any(|alias| Text::from(alias.value) == name)
+/// Whether a function's own import lists the name only as what it renames, and another import of the file binds that name.
+pub(crate) fn hidden_by_another(run: &Run, of_file: &[ImportInfo], import: &ImportInfo, name: Text) -> bool {
+    let bound_beside = || of_file.iter().any(|other| run.binds_listed(other, name));
+    import.scope(run.model()).is_some() && run.lists_original(import, name) && bound_beside()
 }
 
 impl Cx<'_, '_> {
@@ -33,20 +28,9 @@ impl Cx<'_, '_> {
         self.run.specifiers(import).has(name) || self.own_value(import.aliases(self.run.model()), name).is_some()
     }
 
-    /// Whether the import lists the name only as what it renames (`from model import Club as Side`): it binds the alias.
-    // port: src/core/import-scope.ts#listsOriginal@17f009fe6ac9
-    pub(crate) fn lists_original(self, import: &ImportInfo, name: Text) -> bool {
-        lists_original(self.run, import, name)
-    }
-
-    /// Whether the import gives another name to what is called so where it is declared.
-    pub(crate) fn renames_to(self, import: &ImportInfo, name: Text) -> bool {
-        renames_to(self.run, import, name)
-    }
-
     /// Whether the import spells the name, in its list or as what it gives another name to.
     pub(crate) fn names(self, import: &ImportInfo, name: Text) -> bool {
-        self.run.specifiers(import).has(name) || self.renames_to(import, name)
+        self.run.specifiers(import).has(name) || self.run.renames_to(import, name)
     }
 
     /// The name that a file gives what it exports as its default.
@@ -69,8 +53,9 @@ mod tests {
             assert_eq!([all, model, named].map(|import| is_wildcard_import(cx.run, import)), [true, false, false]);
             let names = ["Club", "Match", "Side", "Kit"].map(|name| cx.name(name));
             assert_eq!(names.map(|name| cx.binds(model, name)), [true, true, true, false]);
-            assert_eq!(names.map(|name| cx.lists_original(model, name)), [true, false, false, false]);
-            assert!(!cx.lists_original(named, cx.name("cup")));
+            assert_eq!(names.map(|name| cx.run.lists_original(model, name)), [true, false, false, false]);
+            assert_eq!(names.map(|name| cx.run.binds_listed(model, name)), [false, true, false, false]);
+            assert!(!cx.run.lists_original(named, cx.name("cup")));
         });
     }
 }

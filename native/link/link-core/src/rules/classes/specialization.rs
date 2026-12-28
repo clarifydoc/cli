@@ -4,10 +4,11 @@
 use crate::basics::fit::{exact_args, passed_params};
 use crate::basics::names::{is_deferred_kind, is_value_key, pointer_parts};
 use crate::rules::paths_down_to;
+use crate::shape::ends_at;
 use crate::{Cx, Res, Site};
 use link_api::{OverloadTypeKey, Run, Text};
 use link_shared::written::is_word;
-use model::{CallFacts, CallFactsHas, ClassInfo, FunctionInfo, Id, List, ParamInfo};
+use model::{CallFactsHas, ClassInfo, FunctionInfo, Id, List, ParamInfo};
 use std::borrow::Cow;
 
 /// How the kind of a condition is keyed.
@@ -52,8 +53,8 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn means_specialization(self, site: Site<'m>, owner: Text, name: Text) -> Res<Specialized> {
         let (run, model, call, file) = (self.run, self.run.model(), site.call, site.file);
         let language = run.language_of(file);
-        let compares = |facts: &CallFacts| facts.has.get(model, CallFactsHas::OverloadTypeKey).is_some();
-        if !run.call_facts(language).is_some_and(|facts| facts.explicit_specializations == Some(true) && compares(facts)) {
+        let states_them = run.call_facts(language).is_some_and(|facts| facts.explicit_specializations == Some(true));
+        if !states_them || !run.gives_for_calls(language, CallFactsHas::OverloadTypeKey) {
             return Ok(Specialized::No);
         }
         let Some(calls) = run.ask(language).calls() else { return Ok(Specialized::No) };
@@ -75,7 +76,7 @@ impl<'m> Cx<'_, 'm> {
         for around in paths_down_to(run.texts.get(owner)) {
             reach.extend(self.classes_above(run.texts.keep(around))?.classes);
         }
-        let ends_in = |path: &str, last: &str| path.strip_suffix(last).is_some_and(|around| around.is_empty() || around.ends_with("::"));
+        let ends_in = |path: &str, last: &str| ends_at(path, last, "::");
         let is_near = |of_class: &str| {
             reach.iter().map(|class| run.texts.get(run.class_name(class.of(model)))).any(|class| ends_in(class, of_class) || ends_in(of_class, class))
         };

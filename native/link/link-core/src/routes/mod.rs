@@ -11,7 +11,7 @@ mod twins;
 mod versions;
 
 use by_name::{HandlerRoutes, MethodLeaves, ServedOperations};
-use link_api::{NumberMap, PerFile};
+use link_api::{NumberSet, PerFile};
 use model::Str;
 use std::cell::OnceCell;
 use twins::CodeTwins;
@@ -22,7 +22,7 @@ pub(crate) struct Cache {
     /// The files that never implement a contract.
     excluded: PerFile<bool>,
     /// The sub-projects that are a frontend.
-    frontends: OnceCell<NumberMap<Str, ()>>,
+    frontends: OnceCell<NumberSet<Str>>,
     twins: OnceCell<CodeTwins>,
     handlers: OnceCell<HandlerRoutes>,
     operations: OnceCell<ServedOperations>,

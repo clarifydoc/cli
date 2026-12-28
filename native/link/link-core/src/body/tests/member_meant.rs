@@ -18,7 +18,7 @@ fn of_files(kit: &str, cloth: &str) -> Res<String> {
     let files = [("a.ts", ""), ("kit.ts", kit), ("cloth.ts", cloth)];
     with_run(Given { language: "typescript", hooks: &PATH_HOOKS, stated: BY_PATH, files: &files, ..Given::default() }, |cx| {
         let file = cx.file_of("kit.ts");
-        let found = *cx.symbol_in(file, cx.name("Shirt.fold"))?.expect("the file declares it");
+        let found = *cx.symbol_in(file, cx.name("Shirt.fold")).expect("the file declares it");
         Ok(match cx.member_meant(file, cx.name("Kit"), cx.name("fold"), found)? {
             Told::Is(hit) => format!("{} {}:{}", cx.run.path(hit.file), cx.run.texts.get(hit.symbol), hit.line),
             Told::Nothing => "nobody's".to_owned(),

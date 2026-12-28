@@ -1,5 +1,6 @@
 //! Names that are put together of two, or cut in two, to be looked up.
 
+use crate::shape::behind;
 use crate::tables::CLASS_LEVEL;
 use crate::Cx;
 use link_api::Text;
@@ -14,7 +15,7 @@ impl Cx<'_, '_> {
     }
 
     /// A name cut at its first dot. `None` where it has none, and where no class or no member of the run is called so.
-    pub(crate) fn cut_name(self, name: Text) -> Option<(Text, Text)> {
+    pub(crate) fn cut_at_first_dot(self, name: Text) -> Option<(Text, Text)> {
         let shape = self.shape(name);
         let rest = match shape.parts {
             1 => None,
@@ -25,15 +26,25 @@ impl Cx<'_, '_> {
     }
 
     /// The class and the member of a definition's name, cut at its last dot. `None` where it has none.
-    pub(crate) fn cut_member(self, name: Text) -> Option<(Text, Text)> {
+    pub(crate) fn cut_at_last_dot(self, name: Text) -> Option<(Text, Text)> {
         let (texts, written) = (&self.run.texts, self.run.texts.get(name));
         let (class, member) = written.rsplit_once('.').filter(|(class, _)| !class.is_empty())?;
         Some((texts.keep(class), texts.keep(member)))
     }
 
+    /// `` symbol.startsWith(`${class}.`) ``
+    pub(crate) fn is_member_of(self, symbol: Text, class: Text) -> bool {
+        behind(self.run.texts.get(symbol), self.run.texts.get(class)).is_some()
+    }
+
     /// `` `${class}.${member}` ``, where the run has that text.
     pub(crate) fn member_name(self, class: Text, member: Text) -> Option<Text> {
-        self.joined([class, member].map(|name| self.run.texts.get(name)), "")
+        let known = &self.caches.classes.member_names;
+        known.known(&(class, member)).or_else(|| {
+            let name = self.joined([class, member].map(|name| self.run.texts.get(name)), "")?;
+            known.keep((class, member), name);
+            Some(name)
+        })
     }
 
     /// The key of a member of the class object beside that of an instance member. `None` where nobody has kept such a text: no

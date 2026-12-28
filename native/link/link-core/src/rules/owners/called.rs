@@ -5,7 +5,7 @@ use crate::classes::{Hit, MemberSide};
 use crate::tables::TypeRef;
 use crate::visible::project_of;
 use crate::{Cx, Res};
-use link_api::{NumberMap, Text};
+use link_api::{NumberSet, Text};
 use model::{ClassInfo, ClassInfoMixins, FileId};
 
 impl<'m> Cx<'_, 'm> {
@@ -15,7 +15,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn called_member(self, class: TypeRef, method: Text, class_side: bool) -> Res<Option<Hit>> {
         let side = if class_side { MemberSide::Class } else { MemberSide::Instance };
         let Some(hit) = self.find_method_in_class(class.name, class.file, method, None, side, class_side)? else { return Ok(None) };
-        Ok((!self.no_call_reaches(hit.file, hit.symbol, None)?).then_some(hit))
+        Ok((!self.no_call_reaches(hit.file, hit.symbol, None)).then_some(hit))
     }
 
     /// Where the member that was found is the accessor of a property and not what was asked for, the accessor as the class at the
@@ -45,11 +45,11 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn injected_in(self, module: Text, from: FileId, method: Text) -> Res<Option<Hit>> {
         let model = self.run.model();
         let mut modules = Vec::new();
-        self.injected_modules(module, from, &mut NumberMap::default(), &mut modules)?;
+        self.injected_modules(module, from, &mut NumberSet::default(), &mut modules)?;
         for (file, class) in modules {
             let given = class.methods.of(model).iter().find(|own| own.injected(model).is_some() && own.is_exported && Text::from(own.name) == method);
             let Some(given) = given else { continue };
-            if let Some(def) = self.member_symbol(TypeRef { name: self.run.class_name(class), file }, method)? {
+            if let Some(def) = self.member_symbol(TypeRef { name: self.run.class_name(class), file }, method) {
                 return Ok(Some(Hit { file, symbol: def.name, line: given.line }));
             }
         }
@@ -59,10 +59,10 @@ impl<'m> Cx<'_, 'm> {
     /// The modules that taking in the module hands to its user: itself, then each that it takes in for its users, one level at a
     /// time. One outside the project ends its branch.
     // port: src/core/symbol-linker.ts#injectedModules@67e4baf17a76
-    pub(crate) fn injected_modules(self, module: Text, from: FileId, seen: &mut NumberMap<TypeRef, ()>, into: &mut Vec<(FileId, &'m ClassInfo)>) -> Res<()> {
+    pub(crate) fn injected_modules(self, module: Text, from: FileId, seen: &mut NumberSet<TypeRef>, into: &mut Vec<(FileId, &'m ClassInfo)>) -> Res<()> {
         let Some(file) = self.locate_class(module, from, project_of(self.run, from))? else { return Ok(()) };
         let Some(class) = self.class_info(TypeRef { name: self.declared_type_name(file, module)?, file }) else { return Ok(()) };
-        if seen.insert(TypeRef { name: self.run.class_name(class), file }, ()).is_some() {
+        if !seen.insert(TypeRef { name: self.run.class_name(class), file }) {
             return Ok(());
         }
         into.push((file, class));

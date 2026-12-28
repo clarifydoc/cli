@@ -5,7 +5,7 @@ use crate::classes::Hit;
 use crate::imports::Defined;
 use crate::name_set::NameSet;
 use crate::tables::{InFile, TypeRef};
-use link_api::{Cached, NumberMap, PerFile, Text};
+use link_api::{Cached, NumberMap, NumberSet, PerFile, Text};
 use model::{ClassInfo, FileId, FunctionInfo, Id, Language, MacroInfo, ProjectGlobal};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -30,7 +30,7 @@ pub(crate) struct SupertypeNames {
     pub up: NumberMap<Text, NameSet>,
     pub down: NumberMap<Text, NameSet>,
     /// Those whose members are open to anyone.
-    pub open: NumberMap<Text, ()>,
+    pub open: NumberSet<Text>,
     /// The members that a statement gives a class from outside.
     pub given: NumberMap<Text, NameSet>,
     /// The other names that a module binds the class to.

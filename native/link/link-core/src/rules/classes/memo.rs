@@ -6,7 +6,7 @@ use crate::groups::Groups;
 use crate::name_set::NameSet;
 use crate::tables::InFile;
 use crate::FileSet;
-use link_api::{Cached, NumberMap, PerFile, Text};
+use link_api::{Cached, NumberMap, NumberSet, PerFile, Text};
 use model::{ClassInfo, FileId, FunctionInfo, Id, Language};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -24,7 +24,7 @@ pub(super) struct PackageIndex {
     /// By the family of the language and the name of the package.
     pub packages: NumberMap<(Text, Text), PackageMembers>,
     /// The family and the name of each class, and of each member of one that is a value.
-    pub member_names: NumberMap<(Text, Text), ()>,
+    pub member_names: NumberSet<(Text, Text)>,
 }
 
 #[derive(Default)]

@@ -3,8 +3,9 @@
 
 use crate::tables::{class_key, Held};
 use crate::{Cx, SymbolDef};
-use js_regex::js_regex;
 use link_api::Text;
+use link_shared::only;
+use link_shared::written::is_one_word;
 use model::{ClassInfo, FileId, Id};
 
 /// Which member of the class that is written answers.
@@ -18,7 +19,7 @@ pub(crate) enum Declarer {
 
 impl<'r, 'm> Cx<'r, 'm> {
     fn is_word(self, part: Text) -> bool {
-        js_regex!(r"^\w+$").test(self.run.texts.get(part))
+        is_one_word(self.run.texts.get(part))
     }
 
     fn member_stated(self, file: FileId, class: Text, leaf: Text) -> Option<&'r SymbolDef> {
@@ -136,8 +137,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 let owner = run.texts.get(run.class_name(class.of(run.model()))).strip_suffix(run.texts.get(name));
                 owner.is_some_and(|owner| owner.ends_with('.') || owner.ends_with("::"))
             };
-            let mut ending = run.analysis(file).classes.ids().filter(|class| ends_so(*class));
-            ending.next().filter(|_| ending.next().is_none())
+            only(run.analysis(file).classes.ids().filter(|class| ends_so(*class)))
         });
         found.map(|class| class.of(run.model()))
     }

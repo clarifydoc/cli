@@ -1,4 +1,4 @@
-use crate::tests::{class, classes, fields, function, importing, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{class, classes, fields, function, functions, importing, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 
 #[test]
@@ -32,7 +32,7 @@ fn copying<T>(files: &[(&str, String)], ask: impl FnOnce(Cx) -> T) -> T {
 }
 
 fn defines(name: &str, line: u32, more: &str) -> String {
-    list("functions", &[function(name, [line, line + 2], more)])
+    functions(&[function(name, [line, line + 2], more)])
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn a_header_stands_for_the_bodies_of_its_name() {
         let stated = cx.run.facts_for(cx.run.language_of(cx.file_of("own/kit.h"))).unwrap();
         let ends = stated.declaration_extensions.unwrap().of(cx.run.model());
         let of = |header: &str| {
-            let found = cx.definitions_beside(cx.file_of(header), ends, cx.name("wash")).unwrap();
+            let found = cx.definitions_beside(cx.file_of(header), ends, cx.name("wash"));
             found.iter().map(|hit| format!("{}:{}", cx.run.path(hit.file), hit.def.line)).collect::<Vec<_>>()
         };
         assert_eq!(of("include/kit.h"), ["src/kit.c:3", "src/Kit.c:5", "type/kit.c:19"]);

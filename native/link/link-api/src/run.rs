@@ -3,7 +3,10 @@ use crate::packages::{Importable, Package, Packages};
 use crate::shared::compiled;
 use crate::{Asked, Cached, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
 use js_regex::JsRegex;
-use model::{CallFacts, FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable, SharedFacts};
+use model::{
+    CallFacts, CallFactsHas, FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable,
+    SharedFacts,
+};
 use model::{Id, LinkerInput, LinkerInputWants, ManifestFactsHas, PackageKey, PackageNames, Pattern, Str, SubProject};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
@@ -199,6 +202,11 @@ impl<'m> Run<'m> {
     /// What the loaded plugin of a language says of its calls. Panics where [`Run::loaded_facts_for`] does.
     pub fn call_facts(&self, language: Language) -> Option<&'m CallFacts> {
         Some(self.loaded_facts_for(language)?.calls?.of(self.facts.model))
+    }
+
+    /// [`Run::gives`] for a hook of the calls. Panics where [`Run::loaded_facts_for`] does.
+    pub fn gives_for_calls(&self, language: Language, hook: CallFactsHas) -> bool {
+        self.call_facts(language).is_some_and(|calls| calls.has.get(self.facts.model, hook).is_some())
     }
 
     fn facts_of(&self, language: Language) -> Facts<'m> {

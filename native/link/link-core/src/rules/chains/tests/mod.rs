@@ -1,5 +1,5 @@
 use crate::basics::callers::class_of_caller;
-use crate::tests::{calls, class, classes, fields, function, list, typed, with_run, with_shared, Given};
+use crate::tests::{calls, class, classes, fields, function, functions, list, locals, typed, with_run, with_shared, Given};
 use crate::{Cx, Place, Point, Res, Segment};
 use link_api::{ElementUse, Hooks, Text};
 use std::rc::Rc;
@@ -26,21 +26,13 @@ fn given(name: &str, from: &str, more: &str) -> String {
     format!(r#"{{"name":"{name}","type":"","from":"{from}"{more}}}"#)
 }
 
-fn locals(rows: &[String]) -> String {
-    list("localTypes", rows)
-}
-
-fn functions(rows: &[String]) -> String {
-    list("functions", rows)
-}
-
 /// A class with these fields and no method.
 fn holds(name: &str, [line, end]: [u32; 2], properties: &[String]) -> String {
     class(name, [line, end], &[], &list("properties", properties))
 }
 
 fn steps(cx: Cx, chain: &str) -> Rc<[Segment]> {
-    cx.receiver_chain_of(&format!("{chain}.x"), None).unwrap().expect("a chain")
+    cx.receiver_chain_of(&format!("{chain}.x"), None).expect("a chain")
 }
 
 fn place(cx: Cx, path: &str, symbol: &str) -> Place {

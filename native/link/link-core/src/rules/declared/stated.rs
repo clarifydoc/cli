@@ -69,7 +69,7 @@ impl<'m> Cx<'_, 'm> {
                 _ => {}
             }
         }
-        let name = self.scoped_type_name(written.map(|written| run.texts.get(written)), run.language_of(site.file))?.and_then(Text::said);
+        let name = self.scoped_type_name(written.map(|written| run.texts.get(written)), run.language_of(site.file)).and_then(Text::said);
         let (name, file) = match name.zip(written) {
             Some((name, written)) => {
                 let Some(meant) = self.stated_class(site, place, run.texts.get(written), name, at)? else { return Ok(None) };

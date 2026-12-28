@@ -165,7 +165,7 @@ impl<'m> Site<'m> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{calls, function, list, with_run, Given};
+    use crate::tests::{calls, function, functions, with_run, Given};
 
     const FILE: &str = "src/club.ts";
 
@@ -176,7 +176,7 @@ mod tests {
             5,
             r#""passed":"property","returnedAs":"x","withSubjects":["kit"],"fallbackName":"wash","via":"laundry","read":"getter","column":7"#,
         );
-        let play = list("functions", &[function("play", [1, 9], &written)]);
+        let play = functions(&[function("play", [1, 9], &written)]);
         with_run(Given { files: &[(FILE, &play)], ..Given::default() }, |cx| {
             let (model, site) = (cx.run.model(), cx.site(FILE, "play", 5));
             assert!(site.passed(model).is_some() && site.returned_as(model).is_some() && site.read().is_some());
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_call_that_no_code_writes_has_a_name_and_a_line() {
-        let play = list("functions", &[function("play", [1, 9], "")]);
+        let play = functions(&[function("play", [1, 9], "")]);
         with_run(Given { files: &[(FILE, &play)], ..Given::default() }, |cx| {
             let site = Site::unwritten(cx.file_of(FILE), cx.name("play"), cx.name("rest"), 0);
             assert_eq!((site.name, site.line, site.kind, site.target, site.column()), (cx.name("rest"), 0, CallInfoKind::Internal, None, None));

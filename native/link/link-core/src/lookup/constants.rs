@@ -7,7 +7,7 @@ use crate::name_set::NameSet;
 use crate::shape::begins_at;
 use crate::tables::{ClassAt, TypePathDecl, TypeRef};
 use crate::{ClassIndex, Cx, Res};
-use link_api::{LexicalPath, NumberMap, NumberTable, PerFile, Run, Text};
+use link_api::{ByText, LexicalPath, NumberMap, NumberTable, PerFile, Run, Text};
 use link_shared::only;
 use model::{said, says, ClassInfo, ClassInfoMixinsKind, FileAnalysis, FileId, Language, ManifestFactsHas};
 use std::cell::{OnceCell, RefCell};
@@ -113,8 +113,7 @@ impl<'r> Cx<'r, '_> {
     }
 
     fn declared_at(self, path: &str) -> Res<&'r [TypePathDecl]> {
-        let paths = self.type_paths()?;
-        Ok(self.run.texts.find(path).and_then(|path| paths.get(path)).map_or(&[], Vec::as_slice))
+        Ok(self.type_paths()?.get_text(&self.run.texts, path).map_or(&[], Vec::as_slice))
     }
 
     /// The one class of the name that the file declares at the path; `None` where it declares none there or two.

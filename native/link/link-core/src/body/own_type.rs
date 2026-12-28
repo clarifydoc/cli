@@ -3,9 +3,7 @@
 use crate::basics::limits::MAX_RECEIVER_CHAIN;
 use crate::basics::names::{after_last, before_last_point};
 use crate::calls::Place;
-use crate::classes::MemberSide;
 use crate::lookup::constants::lexical_path_of;
-use crate::tables::classes_open_at;
 use crate::{Cx, Res, Site, TypeRef};
 use js_regex::js_regex;
 use link_api::{LexicalPath, Text};
@@ -28,7 +26,7 @@ impl<'m> Cx<'_, 'm> {
         let point = if let Some(stated) = site.receiver_type.and_then(Text::said) {
             self.instance_point(stated, site.file, place.consumer, false)?
         } else {
-            let receiver = self.call_receiver(site, language)?;
+            let receiver = self.call_receiver(site, language);
             let Some(receiver) = receiver.filter(|receiver| !receiver.is_empty() && receiver.len() <= MAX_RECEIVER_CHAIN + 1) else { return Ok(true) };
             if self.receiver_cut_name(site) {
                 return Ok(true);
@@ -37,7 +35,7 @@ impl<'m> Cx<'_, 'm> {
         };
         let Some(class) = point.and_then(|point| point.class()).filter(|class| class.name != Text::EMPTY) else { return Ok(true) };
         let Some(own) = self.class_info(TypeRef { name: self.declared_type_name(class.file, class.name)?, ..class }) else { return Ok(true) };
-        let Some(hit) = self.find_method_in_class(class.name, class.file, texts.keep(member), None, MemberSide::Instance, false)? else { return Ok(false) };
+        let Some(hit) = self.instance_member(class, texts.keep(member), None)? else { return Ok(false) };
         let owner = texts.find(before_last_point(texts.get(hit.symbol))).and_then(|name| self.class_info(TypeRef { name, file: hit.file }));
         let Some(owner) = owner.filter(|owner| !std::ptr::eq(*owner, own)) else { return Ok(true) };
         let Some(path_of) = lexical_path_of(run, language)? else { return Ok(true) };
@@ -57,9 +55,8 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#namesOwnField@c0f2348484c6
     pub(super) fn names_own_field(self, site: Site<'m>, owner: Option<Text>, name: Text) -> Res<bool> {
         let model = self.run.model();
-        let classes = self.run.analysis(site.file).classes.of(model);
         let has = |class: &ClassInfo| class.properties.of(model).iter().any(|property| property.name == name);
-        let around = classes_open_at(model, classes, site.line, false).first().map(|class| &classes[*class as usize]);
+        let around = self.open_classes(site.file, site.line).next();
         // The classes above are looked up even where the one around has the field, as in TypeScript.
         let above = owner.and_then(Text::said).map(|owner| self.classes_above(owner)).transpose()?;
         Ok(around.is_some_and(has) || above.is_some_and(|above| above.classes.iter().any(|class| has(class.of(model)))))

@@ -12,7 +12,7 @@ impl<'r> Cx<'r, '_> {
     // port: src/core/symbol-linker.ts#memberSymbolIn@86abc14da728
     pub(crate) fn member_symbol_in(self, file: FileId, name: Text, imported: bool) -> Res<Option<&'r SymbolDef>> {
         let model = self.run.model();
-        let Some(def) = self.symbol_in(file, name)? else { return Ok(None) };
+        let Some(def) = self.symbol_in(file, name) else { return Ok(None) };
         let Some(scopes) = self.nested_scopes_of(file) else { return Ok(Some(def)) };
         let named = || scopes.by_name.of(def.name).map(|at| &scopes.nodes[at as usize]);
         let of_def = || named().filter(|node| node.function.of(model).line == def.line);
@@ -89,7 +89,7 @@ mod tests {
         let functions = [function("cool", [1, 2], ""), function("cool", [3, 4], ""), function("train", [10, 19], ""), function("cool", [11, 12], "")];
         let expected = with_run(Given { files: &[("club.ts", &list("functions", &functions))], ..Given::default() }, |cx| {
             let (file, name) = (cx.file_of("club.ts"), cx.name("cool"));
-            assert_eq!(cx.symbol_in(file, name).unwrap().map(|def| def.line), Some(11), "what the index holds");
+            assert_eq!(cx.symbol_in(file, name).map(|def| def.line), Some(11), "what the index holds");
             let def = *cx.member_symbol_in(file, name, false).unwrap().unwrap();
             (def.line, cx.rest_of(def).end_line)
         });

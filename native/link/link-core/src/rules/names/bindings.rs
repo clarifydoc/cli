@@ -55,21 +55,21 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The function that a local is made with which the file imports (`const cup = useCup()`), where the file declares functions
     /// behind the name of the local (`cup.draw`) and none of that name: they are not what the local has.
     // port: src/core/symbol-linker.ts#localFactoryBinding@1f597d076af3
-    pub(crate) fn local_factory_binding(self, file: FileId, symbol: Text, name: Text) -> Res<Option<FactoryBinding>> {
+    pub(crate) fn local_factory_binding(self, file: FileId, symbol: Text, name: Text) -> Option<FactoryBinding> {
         let (run, model) = (self.run, self.run.model());
-        let names = self.function_name_index(file)?;
+        let names = self.function_name_index(file);
         if !is_plain_name(run.texts.get(name)) || !names.prefixes.contains(name) || names.names.contains(name) {
-            return Ok(None);
+            return None;
         }
         let functions = run.analysis(file).functions.of(model);
         let first = |name: &str| functions.iter().find(|function| run.text(function.name) == name);
         let locals =
             [first(run.texts.get(symbol)), first(SETUP)].into_iter().flatten().filter_map(|function| function.local_types).flat_map(|locals| locals.of(model));
         let mut made = locals.filter(|local| Text::from(local.name) == name && said(local.r#type).is_none()).filter_map(|local| local.from.and_then(said));
-        let (Some(from), None) = (made.next(), made.next()) else { return Ok(None) };
-        let Some((factory, _)) = run.text(from).split_once('(').filter(|(factory, _)| is_plain_name(factory)) else { return Ok(None) };
+        let (Some(from), None) = (made.next(), made.next()) else { return None };
+        let (factory, _) = run.text(from).split_once('(').filter(|(factory, _)| is_plain_name(factory))?;
         let factory = run.texts.keep(factory);
-        Ok(self.import_of_factory(file, factory).map(|source| FactoryBinding { factory, source }))
+        self.import_of_factory(file, factory).map(|source| FactoryBinding { factory, source })
     }
 
     /// The module that the file imports the function from as a value: neither as a type nor by an import that only runs it.
@@ -93,7 +93,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let steps: Vec<Text> = path.split('.').map(|step| run.texts.keep(step)).collect();
         let of_self = SELF_HEADS.contains(&run.texts.get(steps[0]));
-        if !of_self && !self.held_by_value(file, symbol, steps[0])? {
+        if !of_self && !self.held_by_value(file, symbol, steps[0]) {
             let class = self.class_by_path(path, file, None)?;
             return Ok(class.map(|class| Point::of_type(class.name, Some(class.file), Text::EMPTY, consumer)));
         }
@@ -102,7 +102,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if point.is_some() || depth >= MAX_INITIALIZER_DEPTH {
             return Ok(Told::or_nothing(point));
         }
-        let known = match self.receiver_chain_of(run.texts.get(written), Some(language))? {
+        let known = match self.receiver_chain_of(run.texts.get(written), Some(language)) {
             None => true,
             Some(owner) if owner.len() == 1 && of_self => self.tables.class_at.has(file, consumer),
             Some(owner) => self.chain_point(place, &owner, depth + 1, false, None, None)?.is_some_and(|owner| owner.type_file.is_some()),

@@ -18,7 +18,7 @@ impl<'m> Cx<'_, 'm> {
             let key = self.name_key(language, run.texts.keep(arg));
             let is_named = |name: Text| self.name_key(language, name) == key;
             let written = |stated: Str| Text::from(stated).said().map(|text| Written { text, file });
-            if let Some(caller) = self.enclosing_callable(file, symbol)? {
+            if let Some(caller) = self.enclosing_callable(file, symbol) {
                 let mut locals = self.locals_in_sight(symbol, caller).filter(|local| is_named(local.name.into()));
                 if let Some(local) = locals.next() {
                     return Ok(if locals.next().is_none() { written(local.r#type) } else { None });
@@ -52,7 +52,7 @@ impl<'m> Cx<'_, 'm> {
         if !run.gives(language, ManifestFactsHas::FunctionTypeParameters) {
             return Ok(None);
         }
-        let Some(caller) = self.enclosing_callable(place.file, place.symbol)? else { return Ok(None) };
+        let Some(caller) = self.enclosing_callable(place.file, place.symbol) else { return Ok(None) };
         let mut link: Option<Link> = None;
         let is_meant = |call: &&CallInfo| call.name == callee && call.line == handed.line;
         for call in caller.of(model).calls.of(model).iter().filter(is_meant) {
@@ -63,7 +63,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(link) = link else { return Ok(None) };
         let Some(def) = self.linked_def(&link)? else { return Ok(None) };
-        let Some(function) = self.function_of_def(link.target_file, def)? else { return Ok(None) };
+        let Some(function) = self.function_of_def(link.target_file, def) else { return Ok(None) };
         let declared = function.function.of(model).params.of(model).get(handed.arg as usize).and_then(|param| param.r#type);
         let Some(declared) = declared.map(|declared| run.text(declared)).filter(|declared| !declared.is_empty()) else { return Ok(None) };
         let Some(types_of) = run.ask(language).function_type_parameters()? else { return Ok(None) };

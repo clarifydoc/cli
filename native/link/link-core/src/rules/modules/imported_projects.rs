@@ -25,7 +25,7 @@ impl<'r> Cx<'r, '_> {
                 if is_path_shaped(source) {
                     continue;
                 }
-                projects.extend(self.package_project_of(source, run.language_of(file))?.and_then(Text::said));
+                projects.extend(self.imported_project(import.source.into(), run.language_of(file))?.and_then(Text::said));
                 projects.extend(self.files_of(import, file)?.into_iter().map(|file| project_of(run, file)));
             }
             Ok(projects.into_iter().collect())

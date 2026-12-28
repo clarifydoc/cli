@@ -59,7 +59,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let written = match (stated, receiver) {
             (Some(stated), _) => Some(stated),
-            (None, [name]) => self.type_of_name(place, name.name)?,
+            (None, [name]) => self.type_of_name(place, name.name),
             (None, [head, field]) if SELF_HEADS.contains(&run.texts.get(head.name)) => self.field_type(place, field.name),
             _ => return Ok(None),
         };
@@ -71,23 +71,23 @@ impl<'r, 'm> Cx<'r, 'm> {
             fitting.retain(|one| Some(one.collection) == own);
         }
         let [one] = fitting[..] else { return Ok(None) };
-        self.make_link(site, one.hit, Confidence::Inferred, SymbolLinkStrategy::Injection).map(Some)
+        Ok(Some(self.make_link(site, one.hit, Confidence::Inferred, SymbolLinkStrategy::Injection)))
     }
 
     /// The type of the one local of the name, else of the parameter, else of the field of the caller's class.
-    fn type_of_name(self, place: Place, name: Text) -> Res<Option<Text>> {
+    fn type_of_name(self, place: Place, name: Text) -> Option<Text> {
         let (model, language) = (self.run.model(), self.run.language_of(place.file));
-        if let Some(caller) = self.enclosing_callable(place.file, place.symbol)? {
+        if let Some(caller) = self.enclosing_callable(place.file, place.symbol) {
             let mut locals = self.locals_in_sight(place.symbol, caller).filter(|local| self.same_name(language, local.name.into(), name));
             if let Some(local) = locals.next() {
-                return Ok(locals.next().is_none().then(|| local.r#type.into()));
+                return locals.next().is_none().then(|| local.r#type.into());
             }
             let param = caller.of(model).params.of(model).iter().find(|param| self.same_name(language, param.name.into(), name));
             if let Some(written) = param.and_then(|param| param.r#type) {
-                return Ok(Some(written.into()));
+                return Some(written.into());
             }
         }
-        Ok(self.field_type(place, name))
+        self.field_type(place, name)
     }
 
     /// The type of the field as the caller's class declares it.

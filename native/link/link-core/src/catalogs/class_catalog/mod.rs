@@ -11,7 +11,7 @@ use crate::languages::{family_of, types_span_files};
 use crate::tables::{shared_catalog_inputs, ByFamily, ClassEntry};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res, TypeRef};
-use link_api::{NumberMap, NumberTable, Run, Text};
+use link_api::{NumberSet, NumberTable, Run, Text};
 use link_shared::dir_with_slash;
 use model::{says, ClassInfo, FileAnalysis, FileId, FunctionInfo, Id, Language, Str};
 
@@ -107,7 +107,7 @@ pub(crate) fn class_catalog(cx: Cx) -> Res<NumberTable<Text, ByFamily<ClassEntry
     let declaring = declaring_files(run, &files);
 
     let mut catalog: NumberTable<Text, ByFamily<ClassEntry>> = NumberTable::default();
-    let mut parts_seen: NumberMap<(Text, Text, Text), ()> = NumberMap::default();
+    let mut parts_seen: NumberSet<(Text, Text, Text)> = NumberSet::default();
     let mut apart: Vec<(Text, Text)> = Vec::new();
     for file in files {
         let (dir, family) = (dir_with_slash(run.path(file.file_path)), family_of(run, file.language));
@@ -118,7 +118,7 @@ pub(crate) fn class_catalog(cx: Cx) -> Res<NumberTable<Text, ByFamily<ClassEntry
             let name = run.class_name(class);
             let constructor = own_constructor(run, class, file.language, true).map(|method| (run.texts.member(name, method.name), method.line));
             let part = spanned.map(|dir| (dir, family, name));
-            if part.is_some_and(|part| parts_seen.contains_key(&part)) {
+            if part.is_some_and(|part| parts_seen.contains(&part)) {
                 let known = catalog.get_mut(name).filter(|_| constructor.is_some());
                 let entries = known
                     .into_iter()
@@ -138,7 +138,7 @@ pub(crate) fn class_catalog(cx: Cx) -> Res<NumberTable<Text, ByFamily<ClassEntry
                 }
             }
             if let Some(part) = part {
-                parts_seen.insert(part, ());
+                parts_seen.insert(part);
             }
             let fresh = ClassEntry { file: file.file_path, project: file.project_id.into(), line: class.line, constructor, count: 1, parts_apart: false };
             // The sum counts every definition. Whether a name is told apart is judged by the count of a family, since no class of

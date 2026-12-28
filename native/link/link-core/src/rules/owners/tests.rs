@@ -1,6 +1,6 @@
 use crate::classes::ancestors::Seen;
 use crate::classes::{Hit, MemberSide};
-use crate::tests::{at, borrowed, class, classes, fields, function, import, imports, list, method, with_run, Given};
+use crate::tests::{at, borrowed, class, classes, fields, function, import, imports, list, method, typed, typed_with, with_run, Given};
 use crate::{Cx, Res, Told, TypeRef};
 use link_api::{Hooks, ImportedDirectory};
 
@@ -25,13 +25,9 @@ fn go<'a>(files: &'a [(&'a str, &'a str)]) -> Given<'a> {
     Given { language: "go", hooks: &GO_HOOKS, stated: GO, files, ..Given::default() }
 }
 
-/// A field of a struct; an embedded one has the name of its type.
-fn field(name: &str, of: &str, more: &str) -> String {
-    format!(r#"{{"name":"{name}","type":"{of}"{more}}}"#)
-}
-
+/// The fields of a struct that embeds these types: each has the name of its type.
 fn embeds(types: &[&str]) -> String {
-    list("properties", &types.iter().map(|of| field(of.trim_start_matches('*'), of, r#","markers":["embedded"]"#)).collect::<Vec<_>>())
+    list("properties", &types.iter().map(|of| typed_with(of.trim_start_matches('*'), of, r#""markers":["embedded"]"#)).collect::<Vec<_>>())
 }
 
 /// `file symbol line` of a hit.
@@ -68,7 +64,7 @@ fn a_struct_has_the_methods_of_those_it_embeds() {
 
 #[test]
 fn a_field_of_the_name_hides_the_method() {
-    let holds = |types: &str, name: &str| types.replace("\"properties\":[", &format!("\"properties\":[{},", field(name, "bool", "")));
+    let holds = |types: &str, name: &str| types.replace("\"properties\":[", &format!("\"properties\":[{},", typed(name, "bool")));
     let staff = class("Staff", [6, 9], &[method("Rest", 7)], "");
     let of = |club: String, squad: String| promoted(&[class("Club", [1, 2], &[], &club), class("Squad", [3, 5], &[], &squad), staff.clone()], "Rest");
     assert_eq!(of(embeds(&["Squad"]), embeds(&["Staff"])), Told::Is("cup/a.go Staff.Rest 7".to_string()));

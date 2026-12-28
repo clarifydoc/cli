@@ -2,7 +2,7 @@
 
 use crate::groups::{add_once, Groups};
 use crate::scopes::{HandedReach, ScopeNode};
-use crate::{Cx, Link, Res, Site};
+use crate::{Cx, Link, Site};
 use link_api::Text;
 use model::{CallInfo, DeclarationSpan, FileId, FunctionInfo, Id};
 use std::rc::Rc;
@@ -18,9 +18,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// link: a function of the file hands it on by name, call by call, down to that parameter (`logLap` in
     /// `createLap(doc, logLap)`). The calls that the holder itself makes are not told here.
     // port: src/core/symbol-linker.ts#handedToHolder@2215ec179941
-    pub(super) fn handed_to_holder(self, site: Site<'m>, span: Id<DeclarationSpan>, link: &Link) -> Res<bool> {
+    pub(in crate::rules) fn handed_to_holder(self, site: Site<'m>, span: Id<DeclarationSpan>, link: &Link) -> bool {
         let (run, model) = (self.run, self.run.model());
-        let Some(scopes) = self.nested_scopes_of(site.file) else { return Ok(false) };
+        let Some(scopes) = self.nested_scopes_of(site.file) else { return false };
         let bound = span.of(model);
         let mut holder: Option<&ScopeNode> = None;
         for at in scopes.spanning_nodes(model, site.line) {
@@ -31,21 +31,20 @@ impl<'r, 'm> Cx<'r, 'm> {
                 holder = Some(node);
             }
         }
-        let Some(holder) = holder else { return Ok(false) };
-        let own = Text::from(holder.function.of(model).name);
-        if holder.class.map_or(own, |class| run.texts.member(class, own)) == site.symbol {
-            return Ok(false);
+        let Some(holder) = holder else { return false };
+        if holder.symbol(run) == site.symbol {
+            return false;
         }
-        let reach: Rc<HandedReach> = self.caches.rules.around.handed_on_by.get_or_try((site.file, site.name, link.target_line), || {
+        let reach: Rc<HandedReach> = self.caches.rules.around.handed_on_by.get_or((site.file, site.name, link.target_line), || {
             let mut from = Vec::new();
             for (function, call) in self.passed_calls_of(site.file).of(site.name) {
                 if call.of(model).declared_at(model).is_none_or(|declared| self.on_declaration(&[declared], link)) {
                     add_once(&mut from, function);
                 }
             }
-            Res::Ok(Rc::new(self.handed_reach(scopes, &from, site.name, 0)?))
-        })?;
-        Ok(reach.holds(holder.function, site.name))
+            Rc::new(self.handed_reach(scopes, &from, site.name, 0))
+        });
+        reach.holds(holder.function, site.name)
     }
 
     /// The calls in the functions of a file that hand a name on, by the name.

@@ -46,7 +46,7 @@ impl Cx<'_, '_> {
         if self.called_template_function(file, symbol, called.into())?.is_some() {
             return Ok(true);
         }
-        let around = self.caller_namespace(file, symbol)?.map(|around| run.texts.get(around));
+        let around = self.caller_namespace(file, symbol).map(|around| run.texts.get(around));
         if !call.path.is_empty() {
             let named = || self.namespaced_function_named(language, &outward_names(around, &[&call.path, "::", call.function].concat()));
             return Ok(!in_library_namespace(run, language, &call.path) && named());
@@ -84,7 +84,7 @@ impl Cx<'_, '_> {
         let texts = &self.run.texts;
         let Some(call) = TemplateCall::of(texts.get(written)) else { return Ok(None) };
         let (function, args) = (texts.keep(call.function), call.args.map(|args| texts.keep(args)));
-        let arg_count = self.written_arg_count(file, symbol, function, args)?;
+        let arg_count = self.written_arg_count(file, symbol, function, args);
         let line = self.caches.calls.call_at.get().map_or(0, |at| at.line);
         let from = NamespaceCall { line, arg_count, approximate: false };
         let path = Some(call.path.as_str()).filter(|path| !path.is_empty());

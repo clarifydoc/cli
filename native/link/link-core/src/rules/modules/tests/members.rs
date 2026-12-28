@@ -1,5 +1,5 @@
 use crate::rules::modules::MembersOf;
-use crate::tests::{borrowed, class, classes, fields, function, functions, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, class, classes, fields, function, list, named_functions, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 
 /// What `a.kt` finds in the module under the name, a file and a name each.
@@ -17,8 +17,8 @@ fn in_kotlin(files: &[(&str, &str)], ask: impl FnOnce(Cx)) {
 fn the_file_that_the_module_names_comes_first() {
     let scores = classes(&[class("Scores", [1, 5], &[function("tally", [2, 2], "")], "")]);
     let barrel = list("exports", &[r#"{"name":"pass","kind":"re-export","source":"./kits.kt","line":1}"#.to_string()]);
-    let kits = fields(&[&functions(&["pass", "wash"]), &barrel]);
-    let files = [("a.kt", String::new()), ("Scores", scores), ("kits.kt", functions(&["pass", "wash"])), ("all.kt", barrel.clone()), ("own.kt", kits)];
+    let kits = fields(&[&named_functions(&["pass", "wash"]), &barrel]);
+    let files = [("a.kt", String::new()), ("Scores", scores), ("kits.kt", named_functions(&["pass", "wash"])), ("all.kt", barrel.clone()), ("own.kt", kits)];
     in_kotlin(&borrowed(&files), |cx| {
         assert_eq!(members(cx, "Scores", "tally"), [("Scores", "Scores.tally")]);
         assert_eq!(members(cx, "kits.kt", "wash"), [("kits.kt", "wash")]);
@@ -51,7 +51,7 @@ fn the_name_of_a_declared_module_is_one_without_a_package() {
 
 #[test]
 fn where_an_import_names_a_directory_each_file_of_it_may_declare_the_name() {
-    let (own, other) = (functions(&["wash"]), functions(&["wash", "fold"]));
+    let (own, other) = (named_functions(&["wash"]), named_functions(&["wash", "fold"]));
     let method = classes(&[class("Kit", [1, 3], &[function("wash", [2, 2], "")], "")]);
     let files = [("a.go", ""), ("kits/a.go", &own), ("kits/b.go", &other), ("kits/b.test.go", &other), ("kits/home/c.go", &own), ("kits/d.go", &method)];
     let stated = r#""importsNameDirectories":true"#;
@@ -78,7 +78,7 @@ fn a_class_is_directly_in_the_module_that_stands_next_around_it() {
     ];
     with_run(Given { files: &[("a.go", &classes(&holds)), ("b.go", "")], ..Given::default() }, |cx| {
         let a = cx.file_of("a.go");
-        let inside = |module: &str, name: &str| cx.declared_directly_in(a, cx.name(module), cx.symbol_in(a, cx.name(name)).unwrap().unwrap());
+        let inside = |module: &str, name: &str| cx.declared_directly_in(a, cx.name(module), cx.symbol_in(a, cx.name(name)).unwrap());
         assert_eq!([inside("Attr", "Match"), inside("Fixtures", "Cup"), inside("Fixtures", "Attr")], [true; 3]);
         assert_eq!([inside("Fixtures", "Match"), inside("Fixtures", "Beside")], [false; 2]);
         assert_eq!([inside("Fixtures", "Fixtures"), inside("Kits", "Match"), inside("League", "Match")], [true; 3], "nothing says otherwise");

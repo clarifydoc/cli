@@ -39,7 +39,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             alias.end_line.is_some() || !says(alias.declared_in) || inside()
         };
         let rewrite = |(holder, alias): InFile<NamespaceAliasInfo>| {
-            let target = self.alias_target(run.language_of(holder), alias)?;
+            let target = self.alias_target(run.language_of(holder), alias);
             let of = alias.of(model);
             let depth = match of.end_line {
                 Some(_) => u32::MAX,
@@ -64,11 +64,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut included = self.included_aliases(file)?.of(head).filter(|(_, alias)| seen_from(alias.of(model)));
         let Some(first) = included.next() else { return Ok(Told::Unsaid) };
         let target = |(holder, alias): InFile<NamespaceAliasInfo>| self.alias_target(run.language_of(holder), alias);
-        let meant = target(first)?;
-        for other in included {
-            if target(other)? != meant {
-                return Ok(Told::Nothing);
-            }
+        let meant = target(first);
+        if included.any(|other| target(other) != meant) {
+            return Ok(Told::Nothing);
         }
         rewrite(first)
     }
@@ -98,9 +96,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The namespace that an alias names, as a whole path: the target read from where the alias stands outwards, the first one in
     /// which something is declared. A target from the top (`::club`) is as it is written, and so is one that is nowhere.
     // port: src/core/symbol-linker.ts#aliasTarget@3c9c3deb4d96
-    fn alias_target(self, language: Language, alias: Id<NamespaceAliasInfo>) -> Res<Text> {
+    fn alias_target(self, language: Language, alias: Id<NamespaceAliasInfo>) -> Text {
         let run = self.run;
-        self.caches.rules.modules.alias_targets.get_or_try(alias, || {
+        self.caches.rules.modules.alias_targets.get_or(alias, || {
             let alias = alias.of(run.model());
             let written = run.text(alias.target);
             let target = written.strip_prefix("::").unwrap_or(written);
@@ -108,10 +106,10 @@ impl<'r, 'm> Cx<'r, 'm> {
                 let declared = self.known_namespaces(language);
                 let paths = outward_names(Some(run.text(declared_in)), target);
                 if let Some(path) = paths.iter().filter_map(|path| run.texts.find(path)).find(|path| declared.contains(*path)) {
-                    return Ok(path);
+                    return path;
                 }
             }
-            Ok(run.texts.keep(target))
+            run.texts.keep(target)
         })
     }
 
@@ -141,7 +139,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Every name in a path of the namespaces of the project: `league` and `pitch` of `league::pitch`. A namespace with a body
     /// counts, though it may declare nothing.
     // port: src/core/symbol-linker.ts#projectNamespaceNames@61e66e9dba3b
-    pub(crate) fn project_namespace_names(self, language: Language) -> Res<Rc<NameSet>> {
+    pub(crate) fn project_namespace_names(self, language: Language) -> Rc<NameSet> {
         let run = self.run;
         let made = || {
             let known = self.known_namespaces(language);
@@ -149,7 +147,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let bodies = files_of(run, language).flat_map(|file| file.namespace_bodies(run.model()).unwrap_or_default().of(run.model()));
             Rc::new(last.chain(bodies.flat_map(|path| segments(run.text(*path)))).map(|name| run.texts.keep(name)).collect())
         };
-        Ok(self.caches.rules.modules.project_namespace_names.get_or(language, made))
+        self.caches.rules.modules.project_namespace_names.get_or(language, made)
     }
 }
 

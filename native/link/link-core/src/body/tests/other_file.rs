@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{import, import_within, imports, renaming, BY_PATH, PATH_HOOKS};
+use crate::tests::{functions, import, import_within, imports, link_shown, renaming, BY_PATH, PATH_HOOKS};
 use link_api::Hooks;
 
 type Rule = for<'r, 'm> fn(Cx<'r, 'm>, Site<'m>, &Asked<'m>, Found) -> Res<Step<Found>>;
@@ -35,14 +35,14 @@ pub(super) fn step_at<'r, 'm>(cx: Cx<'r, 'm>, site: Site<'m>, rule: Rule, change
         ControlFlow::Break(Some(link)) => {
             let on = link.via_type.map(|class| format!(" on {}", text(class))).unwrap_or_default();
             let confidence = link.confidence.expect("the step says it");
-            format!("{} {}:{} {:?} {confidence:?}{on}", cx.run.path(link.target_file), text(link.target_symbol), link.target_line, link.strategy)
+            format!("{} {:?} {confidence:?}{on}", link_shown(cx.run, &link), link.strategy)
         }
     })
 }
 
 /// What `play` of `a.ts` holds: the one call of `name`, with the imports of the file.
 pub(super) fn playing(name: &str, call: &str, rows: &[String]) -> String {
-    fields(&[&list("functions", &[function("play", [4, 9], &calls(name, 5, call))]), &imports(rows)])
+    fields(&[&functions(&[function("play", [4, 9], &calls(name, 5, call))]), &imports(rows)])
 }
 
 pub(super) fn said(said: &str) -> Res<String> {
@@ -68,7 +68,7 @@ fn in_kit_by((name, call): (&str, &str), rows: &[String], more: &str, change: Ch
         class("Glove", [31, 39], &[function("pair", [32, 33], "")], ""),
     ];
     let kit = fields(&[
-        &list("functions", &[function("wash", [50, 51], "")]),
+        &functions(&[function("wash", [50, 51], "")]),
         &list("classes", &members),
         &imports(&[import("cloth.ts", r#""specifiers":["Cloth"]"#)]),
         more,

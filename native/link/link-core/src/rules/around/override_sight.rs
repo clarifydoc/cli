@@ -1,7 +1,8 @@
 //! Whether a call speaks of the class whose member it would reach by its name alone. A member that overrides the one of a
 //! base is one of many: any value of the base answers the call.
 
-use crate::basics::names::receiver_segment;
+use crate::basics::names::{after_last, before_last, receiver_segment, without_parameters};
+use crate::groups::add_once;
 use crate::tables::{last_name_of, written_type_leaf};
 use crate::{Cx, Res, Site};
 use link_api::Text;
@@ -21,34 +22,33 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#overrideInSight@33fd922dd689
     pub(crate) fn override_in_sight(self, site: Site<'m>, parts: &[Text], symbol: Text) -> Res<bool> {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
-        let owner = texts.get(symbol).rsplit_once('.').map_or("", |(owner, _)| last_name_of(owner));
+        let owner = last_name_of(before_last(texts.get(symbol), "."));
         let [.., receiver, _] = parts else { return Ok(false) };
         if owner.is_empty() {
             return Ok(false);
         }
         let receiver = texts.get(*receiver);
-        let named = receiver_segment(receiver.split('(').next().unwrap_or(receiver));
-        if self.names_class(texts.keep(owner), texts.keep(&named))? {
+        let named = receiver_segment(without_parameters(receiver));
+        if self.names_class(texts.keep(owner), texts.keep(&named)) {
             return Ok(true);
         }
         if parts.len() != 2 {
             return Ok(false);
         }
         if trim(receiver) == "super" {
-            let own = self.caller_class(site)?.and_then(Text::said);
+            let own = self.caller_class(site).and_then(Text::said);
             return own.map_or(Ok(true), |own| self.super_may_reach(site.file, own, owner));
         }
         let language = run.language_of(site.file);
         let Some(is_function_type) = run.ask(language).calls().map_or(Ok(None), |calls| calls.is_function_type())? else { return Ok(false) };
-        let Some(caller) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(false) };
+        let Some(caller) = self.find_enclosing_callable(site, site.symbol) else { return Ok(false) };
         for handing in caller.of(model).calls.of(model) {
             if handing.line > site.line || handing.trailing_closure(model).is_none() {
                 continue;
             }
-            let written = run.text(handing.name);
-            let Some(leaf) = texts.find(written.rsplit('.').next().unwrap_or(written)) else { continue };
-            let Some(entry) = self.leaf_entry_for(self.tables.leaf_catalog.get(leaf), site.file, Some(language))? else { continue };
-            let Some(taker) = self.enclosing_callable(entry.file, self.tables.symbols.numbered(entry.def).name)? else { continue };
+            let Some(leaf) = texts.find(after_last(run.text(handing.name), ".")) else { continue };
+            let Some(entry) = self.leaf_entry_for(self.tables.leaf_catalog.get(leaf), site.file, Some(language)) else { continue };
+            let Some(taker) = self.enclosing_callable(entry.file, self.tables.symbols.numbered(entry.def).name) else { continue };
             let takes_class = |written: &str| is_function_type(written) && names_whole(written, owner);
             if taker.of(model).params.of(model).iter().any(|param| said(param.r#type).is_some_and(|written| takes_class(run.text(written)))) {
                 return Ok(true);
@@ -74,10 +74,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(true);
             }
             for base in bases {
-                let base = texts.keep(base);
-                if !chain.contains(&base) {
-                    chain.push(base);
-                }
+                add_once(&mut chain, texts.keep(base));
             }
         }
         Ok(false)
@@ -87,7 +84,7 @@ impl<'m> Cx<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{borrowed, call, class, classes, fields, function, list, method, typed, with_run, Given};
+    use crate::tests::{borrowed, call, class, classes, fields, function, functions, list, method, params, typed, with_run, Given};
     use link_api::{CallHooks, Hooks};
 
     static HOOKS: Hooks = Hooks {
@@ -108,7 +105,7 @@ mod tests {
         let page = classes(&[class("ClubPage", [1, 10], &[play], &extends(base)), class("Stand", [20, 22], &[], &extends("kit.ClubCard<Kit>"))]);
         let card = fields(&[
             &classes(&[class("ClubCard", [1, 9], &[method("reload", 3)], "")]),
-            &list("functions", &[function("eachCard", [20, 21], &list("params", &[typed("visit", takes)]))]),
+            &functions(&[function("eachCard", [20, 21], &params(&[typed("visit", takes)]))]),
         ]);
         let files = [("page.go", page), ("card.go", card)];
         let loaded = r#""hasLoaded":{"librarySupertypes":true},"calls":{"has":{"isFunctionType":true}}"#;

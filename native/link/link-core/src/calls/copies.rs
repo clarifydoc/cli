@@ -74,10 +74,10 @@ mod tests {
     use super::*;
     use crate::calls::frame::link_files_by;
     use crate::calls::Made;
-    use crate::tests::{borrowed, call, fields, function, importing, list, with_run, Given, BY_PATH, PATH_HOOKS};
+    use crate::tests::{borrowed, call, fields, function, functions, importing, list, with_run, Given, BY_PATH, PATH_HOOKS};
 
     fn calling(rows: &[String]) -> String {
-        list("functions", &[function("play", [1, 9], &list("calls", rows))])
+        functions(&[function("play", [1, 9], &list("calls", rows))])
     }
 
     /// `<call>><path>:<line>`, with the macro before a `/`, and `=` where the link is that of the row.
@@ -101,7 +101,7 @@ mod tests {
             call("wash", 6, r#""jump":true"#),
             call("rest", 7, ""),
         ];
-        let defines = |line: u32| fields(&[&importing(&["kit.cpy"]), &list("functions", &[function("wash", [line, line], "")])]);
+        let defines = |line: u32| fields(&[&importing(&["kit.cpy"]), &functions(&[function("wash", [line, line], "")])]);
         let files = [("kit.cpy", calling(&rows)), ("club.cbl", defines(3)), ("cup.cbl", defines(5)), ("day.cbl", importing(&["kit.cpy"]))];
         let of = |stated: &str| {
             let stated = [BY_PATH, stated].join(",");

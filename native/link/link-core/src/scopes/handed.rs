@@ -2,7 +2,7 @@
 
 use super::callable_nesting::{span_holds, NestedScopes, ScopeNode};
 use crate::groups::{add_once, Groups};
-use crate::{Cx, Res};
+use crate::Cx;
 use link_api::{Cached, NumberTable, Run, Text};
 use link_shared::destructured_props;
 use link_shared::written::is_word;
@@ -122,7 +122,7 @@ fn plain_name(cell: &ValueCell, model: &Model) -> Option<Text> {
 
 /// The last name of a function (`Browser.show`, `self:show` and `Club#show` are `show`).
 // port: src/core/symbol-linker.ts#leafOfName@257ab786f260
-fn leaf_of_name(name: &str) -> &str {
+pub(crate) fn leaf_of_name(name: &str) -> &str {
     name.rfind(['.', ':', '#']).map_or(name, |at| &name[at + 1..])
 }
 
@@ -222,7 +222,7 @@ impl<'m> Cx<'_, 'm> {
     /// is of hops that nothing states, so such a call is one as any other. What is handed on past the last hop goes only into
     /// the parameters that hold the helper.
     // port: src/core/symbol-linker.ts#handedReach@9ce0dff78501
-    pub(crate) fn handed_reach(self, scopes: &NestedScopes, from: &[Id<FunctionInfo>], helper: Text, limit: u32) -> Res<HandedReach> {
+    pub(crate) fn handed_reach(self, scopes: &NestedScopes, from: &[Id<FunctionInfo>], helper: Text, limit: u32) -> HandedReach {
         let (run, model) = (self.run, self.run.model());
         // Made first: it keeps the last names (`warm` of `Squad:warm`) that the calls are looked up by.
         let by_leaf = scopes.by_leaf(run);
@@ -254,7 +254,7 @@ impl<'m> Cx<'_, 'm> {
                         bound.is_none_or(|span| span_holds(span, of.line, of.column(model).map(Num::get)))
                     };
                     let candidates: Vec<&ScopeNode> = by_leaf.of(leaf).map(|at| &scopes.nodes[at as usize]).filter(runs).collect();
-                    let handings = self.handed_by_call((function, call, skip), &found, &candidates)?;
+                    let handings = self.handed_by_call((function, call, skip), &found, &candidates);
                     let cost = if handings.iter().any(|handing| handing.free) { hops } else { hops + 1 };
                     let within = cost <= limit;
                     if within {
@@ -279,12 +279,12 @@ impl<'m> Cx<'_, 'm> {
                 }
             }
         }
-        Ok(found)
+        found
     }
 
     /// The parameters of these functions that a call of `caller` hands the helper to. The first `skip` arguments are none of a
     /// parameter.
-    fn handed_by_call(self, (caller, call, skip): (Id<FunctionInfo>, &CallInfo, i32), found: &HandedReach, candidates: &[&ScopeNode]) -> Res<Vec<Handing>> {
+    fn handed_by_call(self, (caller, call, skip): (Id<FunctionInfo>, &CallInfo, i32), found: &HandedReach, candidates: &[&ScopeNode]) -> Vec<Handing> {
         let (run, model) = (self.run, self.run.model());
         let (facts, mut handings) = (self.handed_of(caller), Vec::new());
         let holds = |name: Text| found.holders.get(caller).and_then(|holder| free_in(&holder.names, name));
@@ -311,25 +311,25 @@ impl<'m> Cx<'_, 'm> {
                     continue;
                 }
                 let is_helper = |cell: Id<ValueCell>| plain_name(cell.of(model), model).is_some_and(|name| holds(name).is_some());
-                for (key, name) in self.formal_bindings(written)? {
+                for (key, name) in self.formal_bindings(written) {
                     if members.iter().any(|(_, member, from)| *member == key && is_helper(*from)) {
                         handings.push(Handing { to, name, free: false });
                     }
                 }
             }
         }
-        Ok(handings)
+        handings
     }
 
     /// The locals that a destructuring parameter takes the members as (`{ report, onSave: save }`), each behind its member.
     // port: src/core/symbol-linker.ts#formalBindings@19eb846ed7e9
-    fn formal_bindings(self, formal: &str) -> Res<Vec<(Text, Text)>> {
+    fn formal_bindings(self, formal: &str) -> Vec<(Text, Text)> {
         if !formal.starts_with('{') {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let texts = &self.run.texts;
         let bound = destructured_props(formal).into_iter().filter_map(|(key, local)| Some((texts.keep(key), texts.keep(local?))));
-        Ok(bound.collect())
+        bound.collect()
     }
 
     /// Whether one of the functions, the caller and those around it, holds the helper: as a name that it is handed under, or
@@ -338,24 +338,24 @@ impl<'m> Cx<'_, 'm> {
     /// Where the calls of a function state their arguments, these say what it holds. Else it is reached in two calls, or in
     /// three where a declarer writes the name of the helper as an argument or an attribute. A function that every call hands
     /// another value is handed none of it, and one that no declarer reaches has a value of its own.
-    pub(super) fn is_handed_down(self, scopes: &NestedScopes, helper: ScopeNode, name: Text, takers: impl Iterator<Item = Id<FunctionInfo>>) -> Res<bool> {
+    pub(super) fn is_handed_down(self, scopes: &NestedScopes, helper: ScopeNode, name: Text, takers: impl Iterator<Item = Id<FunctionInfo>>) -> bool {
         let (run, model) = (self.run, self.run.model());
         let mut takers = takers.peekable();
         if takers.peek().is_none() {
-            return Ok(false);
+            return false;
         }
-        let reach = self.caches.scopes.handed_down.get_or_try(helper.function, || {
+        let reach = self.caches.scopes.handed_down.get_or(helper.function, || {
             let declarers: Vec<Id<FunctionInfo>> = scopes.holders(&helper).map(|at| scopes.nodes[at as usize].function).collect();
             let hands_on =
                 |call: &CallInfo| Text::from(call.name) == name && matches!(call.passed(model), Some(CallInfoPassed::Argument | CallInfoPassed::Attribute));
             let named = declarers.iter().any(|declarer| declarer.of(model).calls.of(model).iter().any(hands_on));
-            self.handed_reach(scopes, &declarers, name, if named { HANDS_DOWN_HOPS_NAMED } else { HANDS_DOWN_HOPS }).map(Rc::new)
-        })?;
+            Rc::new(self.handed_reach(scopes, &declarers, name, if named { HANDS_DOWN_HOPS_NAMED } else { HANDS_DOWN_HOPS }))
+        });
         let leaf_of = |function: Id<FunctionInfo>| run.texts.find(leaf_of_name(run.text(function.of(model).name)));
-        Ok(takers.any(|taker| {
+        takers.any(|taker| {
             let is_reached = || leaf_of(taker).is_some_and(|leaf| reach.reached.contains(&leaf));
             reach.holds(taker, name) || (is_reached() && !self.handed_other(scopes, &reach, taker, name))
-        }))
+        })
     }
 
     /// Whether every call of the function in the file states a plain name that is not the helper's, where the function has a

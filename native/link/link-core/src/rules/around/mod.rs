@@ -1,4 +1,4 @@
-//! What stands around the choice of a definition: twins, and what no other rule finds.
+//! What tests or moves a link that was found: twins, and what no other rule finds.
 
 mod holder;
 mod landing;
@@ -10,7 +10,6 @@ mod settled;
 mod target_scope;
 mod type_parts;
 mod unfit_import;
-mod unscoped;
 mod unseen;
 
 pub(crate) use memo::Cache;

@@ -1,4 +1,4 @@
-use crate::tests::{borrowed, calls, class, classes, fields, function, import, importing, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, calls, class, classes, fields, function, functions, import, importing, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::{Cx, Link};
 use link_api::Hooks;
 use model::{Confidence, SymbolLinkRelation, SymbolLinkStrategy};
@@ -22,7 +22,7 @@ fn at(file: &str, name: &str, line: u32) -> Option<End> {
 
 /// The call on line 5 of `play` in a file with these imports.
 fn playing(name: &str, call: &str, sources: &[&str]) -> String {
-    fields(&[&list("functions", &[function("play", [1, 9], &calls(name, 5, call))]), &importing(sources)])
+    fields(&[&functions(&[function("play", [1, 9], &calls(name, 5, call))]), &importing(sources)])
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn a_link_moves_to_the_constructor_in_its_file() {
     with_run(Given { files: &[("club.go", &playing("Kit", "", &[]))], ..Given::default() }, |cx| {
         let site = cx.site("club.go", "play", 5);
         let link = cx.call_link(site, (site.file, cx.name("Kit"), 20), Confidence::Inferred, SymbolLinkStrategy::Direct);
-        let moved = cx.on_constructor(link, cx.name("Kit"), (cx.name("init"), 22)).unwrap();
+        let moved = cx.on_constructor(link, cx.name("Kit"), (cx.name("init"), 22));
         let (strategy, relation) = (SymbolLinkStrategy::Constructor, SymbolLinkRelation::Instantiates);
         assert_eq!(moved, Link { target_symbol: cx.name("Kit.init"), target_line: 22, strategy, relation, ..link });
     });
@@ -44,7 +44,7 @@ fn a_class_that_a_function_declares_is_that_of_the_innermost_one_around_the_line
     let held = fields(&[&list("functions", &functions), &classes(&rows)]);
     with_run(Given { files: &[("club.go", &held)], ..Given::default() }, |cx| {
         let on = |leaf: &str, line| {
-            let class = cx.function_local_class(cx.file_of("club.go"), cx.name(leaf), line).unwrap();
+            let class = cx.function_local_class(cx.file_of("club.go"), cx.name(leaf), line);
             class.map(|class| class.of(cx.run.model()).line)
         };
         assert_eq!([on("Kit", 12), on("Kit", 30), on("Kit", 45), on("Bus.Kit", 35), on("Bus", 12)], [Some(11), Some(2), None, Some(30), None]);
@@ -141,7 +141,7 @@ fn tables() -> String {
 
 /// Where a link that stands on the last `Entry`, or on its member, goes for a call of that name.
 fn on_twin(name: &str, call: &str, on: (&str, u32), imported: &str) -> Option<End> {
-    let play = fields(&[&list("functions", &[function("play", [21, 29], &calls(name, 25, call))]), imported]);
+    let play = fields(&[&functions(&[function("play", [21, 29], &calls(name, 25, call))]), imported]);
     let files = [("play.go", play), ("table.go", tables())];
     let given = Given { hooks: &PATH_HOOKS, stated: &[BY_PATH, r#""twinClassesByOwner":true"#].join(","), files: &borrowed(&files), ..Given::default() };
     with_run(given, |cx| {
@@ -228,7 +228,7 @@ fn a_receiver_type_says_no_number_of_type_arguments() {
 #[test]
 fn a_class_of_another_file_is_less_sure_than_the_namesake_of_the_file() {
     let own = classes(&[class("Outcome", [11, 19], &[], "")]);
-    let play = fields(&[&list("functions", &[function("play", [1, 9], &calls("new Outcome<Club>", 5, ""))]), &importing(&["outcome.go"]), &own]);
+    let play = fields(&[&functions(&[function("play", [1, 9], &calls("new Outcome<Club>", 5, ""))]), &importing(&["outcome.go"]), &own]);
     let held = classes(&[class("Outcome", [5, 9], &[], r#""typeParameters":["T"]"#)]);
     with_run(Given { hooks: &PATH_HOOKS, stated: COUNTED, files: &[("play.go", &play), ("outcome.go", &held)], ..Given::default() }, |cx| {
         let site = cx.site("play.go", "play", 5);

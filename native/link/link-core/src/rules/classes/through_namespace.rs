@@ -27,7 +27,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (language, name) = (run.language_of(file), texts.get(leaf));
         let receiver = site.receiver_type.map(|receiver| texts.get(receiver));
         let Some(path) = receiver_namespace(texts.get(site.name), receiver, name) else { return Ok(None) };
-        let around = self.caller_namespace(file, symbol)?;
+        let around = self.caller_namespace(file, symbol);
         let aliased = match self.aliased_qualifier(file, NamespaceCall::of(site), texts.keep(path), around)? {
             Told::Nothing => return Ok(None),
             Told::Is((aliased, _)) => Some(texts.get(aliased)),
@@ -111,7 +111,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 continue;
             }
             let member = self.run.texts.member(class.name, leaf);
-            let symbol = self.symbol_in(file, member)?.map_or(member, |def| def.name);
+            let symbol = self.symbol_in(file, member).map_or(member, |def| def.name);
             let is_part = |part: &&ClassInfo| {
                 run.class_name(part) == class.name && (file == class.file || part.extension.is_some() && run.class_namespace(part) == namespace)
             };
@@ -147,11 +147,11 @@ impl<'r, 'm> Cx<'r, 'm> {
 #[cfg(test)]
 mod tests {
 
-    use crate::tests::{call, class, classes, fields, function, import, importing, imports, list, with_run, Given, PATH_HOOKS};
+    use crate::tests::{call, class, classes, fields, function, functions, import, importing, imports, list, with_run, Given, PATH_HOOKS};
 
     /// What the call on line 5 of `a.cpp` builds: the file, the symbol and the line, or `none`.
     fn built(name: &str, more: &str, loaded: &str, here: &str, others: &[(&str, String)]) -> String {
-        let play = fields(&[&list("functions", &[function("play", [1, 9], &list("calls", &[call(name, 5, more)]))]), here]);
+        let play = fields(&[&functions(&[function("play", [1, 9], &list("calls", &[call(name, 5, more)]))]), here]);
         let files: Vec<(&str, &str)> = [("a.cpp", play.as_str())].into_iter().chain(others.iter().map(|(path, holds)| (*path, holds.as_str()))).collect();
         let stated = r#""libraryNamespaces":["std"],"has":{"importedFile":true}"#;
         with_run(Given { language: "cpp", hooks: &PATH_HOOKS, stated, loaded, files: &files, ..Given::default() }, |cx| {

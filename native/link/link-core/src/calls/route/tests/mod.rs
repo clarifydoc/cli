@@ -6,7 +6,7 @@ mod overrides;
 mod search;
 
 use super::RouteLinks;
-use crate::tests::{fields, function, import, imports, list, object, with_shared, Given};
+use crate::tests::{fields, function, import, imports, link_shown, list, named_functions, object, with_shared, Given};
 use crate::{Cx, Link, Res};
 use link_api::Hooks;
 use model::{CallInfoKind, Confidence, SymbolLinkStrategy};
@@ -83,18 +83,12 @@ impl<'a> Project<'a> {
 
 /// The links as text: `src/club.ts Club.list:5 Direct Extracted`. Each is the route's.
 fn told(cx: Cx, links: Res<impl IntoIterator<Item = Link>>) -> Vec<String> {
-    let texts = &cx.run.texts;
     let one = |link: Link| {
-        assert_eq!((texts.get(link.source_symbol), link.source_file), (ROUTE, cx.file_of(cx.run.path(cx.run.files()[0].file_path))));
+        assert_eq!((cx.run.texts.get(link.source_symbol), link.source_file), (ROUTE, cx.file_of(cx.run.path(cx.run.files()[0].file_path))));
         let sure = link.confidence.map_or(String::new(), |confidence| format!(" {confidence:?}"));
-        format!("{} {}:{} {:?}{sure}", cx.run.path(link.target_file), texts.get(link.target_symbol), link.target_line, link.strategy)
+        format!("{} {:?}{sure}", link_shown(cx.run, &link), link.strategy)
     };
     links.unwrap().into_iter().map(one).collect()
-}
-
-/// `play` around the route and functions of these names, a line each.
-fn declares(names: &[&str]) -> String {
-    list("functions", &(1..).zip(names).map(|(line, name)| function(name, [line, line], "")).collect::<Vec<_>>())
 }
 
 fn importing(source: &str, name: &str, more: &str) -> String {

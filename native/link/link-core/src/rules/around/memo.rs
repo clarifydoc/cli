@@ -5,7 +5,7 @@ use crate::catalogs::class_catalog::parts::Declaration;
 use crate::groups::Groups;
 use crate::name_set::NameSet;
 use crate::scopes::HandedReach;
-use link_api::{Cached, NumberMap, PerFile, Text};
+use link_api::{Cached, NumberMap, NumberSet, PerFile, Text};
 use model::Language;
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -40,5 +40,5 @@ pub(crate) struct Cache {
     /// `methodNamesOf`.
     pub(super) method_names: PerFile<NameSet>,
     /// `moduleImportedBeside`: what the files of a module import.
-    pub(super) imported_modules: OnceCell<NumberMap<(Module, Text), ()>>,
+    pub(super) imported_modules: OnceCell<NumberSet<(Module, Text)>>,
 }

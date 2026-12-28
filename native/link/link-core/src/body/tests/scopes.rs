@@ -1,6 +1,6 @@
 use super::other_file::{playing, said, step, step_at};
 use super::*;
-use crate::tests::{functions, import, imports, BY_PATH, PATH_HOOKS};
+use crate::tests::{functions, import, imports, named_functions, BY_PATH, PATH_HOOKS};
 use link_api::Hooks;
 
 type Change = fn(Cx, &mut Found);
@@ -22,7 +22,7 @@ const WHOLE: &str = r#""isNamespace":true"#;
 
 #[test]
 fn only_a_call_that_leads_to_no_other_file_asks_the_scopes() {
-    let kit = functions(&["wash"]);
+    let kit = named_functions(&["wash"]);
     let to = |call: &str, rows: &[String]| of(SHARES, ("wash", call), rows, &[("kit.ts", &kit)]);
     let rows = [import("kit.ts", "")];
     assert_eq!(to("", &rows), said("kit.ts wash:1 ImportFile Inferred"));
@@ -33,15 +33,15 @@ fn only_a_call_that_leads_to_no_other_file_asks_the_scopes() {
 /// What `name` is in the function `play` of `a.php`, beside the files of a language that joins namespaces by `\`.
 fn in_php(name: &str, play: &str, own: &str, files: &[(&str, &str)]) -> Res<String> {
     let play = function("play", [4, 9], &fields(&[&calls(name, 5, ""), play]));
-    let own = fields(&[&list("functions", &[play]), own]);
+    let own = fields(&[&functions(&[play]), own]);
     let files = [&[("a.php", own.as_str())], files].concat();
     scopes(Given { language: "php", files: &files, ..Given::default() }, AS_IT_IS)
 }
 
 #[test]
 fn a_bare_name_is_that_of_the_namespace_or_the_global_one() {
-    let wash = |namespace: &str| fields(&[&format!(r#""declaredNamespace":"{namespace}""#), &functions(&["wash"])]);
-    let (league, home, global) = (wash("League"), wash(r"League\\Home"), functions(&["wash"]));
+    let wash = |namespace: &str| fields(&[&format!(r#""declaredNamespace":"{namespace}""#), &named_functions(&["wash"])]);
+    let (league, home, global) = (wash("League"), wash(r"League\\Home"), named_functions(&["wash"]));
     let own = r#""declaredNamespace":"League""#;
     let all = [("league.php", league.as_str()), ("home.php", &home), ("global.php", &global)];
     let found = |path: &str| said(&format!("{path} wash:1 Direct Inferred"));
@@ -69,7 +69,7 @@ fn in_cpp(name: &str, call: &str, play: &str, files: &[(&str, &str)]) -> Res<Str
 
 #[test]
 fn a_path_of_namespaces_names_a_function() {
-    let sort = |more: &str| list("functions", &[function("sort", [1, 2], &format!(r#""namespace":"league::cup","isExported":true{more}"#))]);
+    let sort = |more: &str| functions(&[function("sort", [1, 2], &format!(r#""namespace":"league::cup","isExported":true{more}"#))]);
     let b = sort("");
     let of = |receiver: &str, play: &str| in_cpp("cup.sort", receiver, play, &[("b.cpp", &b)]);
     let by = r#""receiverType":"league::cup""#;
@@ -86,7 +86,7 @@ fn a_path_of_namespaces_names_a_function() {
 #[test]
 fn what_an_include_copies_is_the_text_of_the_file() {
     let textual = fields(&[SHARES, r#""textualInclude":true"#]);
-    let kit = functions(&["wash"]);
+    let kit = named_functions(&["wash"]);
     let files = [("kit.ts", kit.as_str()), ("other.ts", &kit)];
     let with = |rows: &[String]| of(&textual, ("wash", ""), rows, &files);
     assert_eq!(with(&[import("kit.ts", "")]), said("kit.ts wash:1 ImportFile Inferred"));
@@ -97,7 +97,7 @@ fn what_an_include_copies_is_the_text_of_the_file() {
 
 #[test]
 fn a_script_that_is_read_in_puts_its_functions_in_scope() {
-    let (kit, other) = (functions(&["wash", "Kit.wear"]), functions(&["wash"]));
+    let (kit, other) = (named_functions(&["wash", "Kit.wear"]), named_functions(&["wash"]));
     let files = [("kit.ts", kit.as_str()), ("other.ts", other.as_str())];
     let with = |name: &str, rows: &[String]| of(SHARES, (name, ""), rows, &files);
     let kit = import("kit.ts", "");
@@ -127,7 +127,7 @@ fn a_function_hands_the_call_on_to_its_namesake_of_another_namespace() {
 #[test]
 fn a_header_declares_what_the_files_of_its_name_define() {
     let stated = fields(&[SHARES, r#""declarationExtensions":[".h"]"#]);
-    let kit = list("functions", &[function("wash", [1, 1], r#""isExported":true"#)]);
+    let kit = functions(&[function("wash", [1, 1], r#""isExported":true"#)]);
     let with = |rows: &[&str], files: &[(&str, &str)]| of(&stated, ("wash", ""), &rows.iter().map(|path| import(path, "")).collect::<Vec<_>>(), files);
     let found = said("kit.c wash:1 ImportFile Inferred");
     let (header, body) = (("kit.h", ""), ("kit.c", kit.as_str()));
@@ -141,7 +141,7 @@ fn a_header_declares_what_the_files_of_its_name_define() {
 #[test]
 fn a_module_that_is_imported_whole_puts_what_it_exports_in_scope() {
     let hub = imports(&[import("kit.ts", WHOLE)]);
-    let kit = functions(&["wash"]);
+    let kit = named_functions(&["wash"]);
     let files = [("kit.ts", kit.as_str()), ("hub.ts", hub.as_str())];
     let with = |rows: &[String]| of("", ("wash", ""), rows, &files);
     assert_eq!(with(&[import("kit.ts", WHOLE)]), said("kit.ts wash:1 ImportFile Inferred"));
@@ -155,7 +155,7 @@ fn a_module_that_is_imported_whole_puts_what_it_exports_in_scope() {
 #[test]
 fn a_path_that_only_the_language_can_follow_is_asked_of_it() {
     const RESOLVES: Hooks = Hooks { resolve_import: Some(|_, source, _, cx| cx.file(&format!("{}.ts", source.rsplit("::").next()?))), ..PATH_HOOKS };
-    let kit = functions(&["wash"]);
+    let kit = named_functions(&["wash"]);
     let of = |source: &str| {
         let play = playing("wash", "", &[import(source, WHOLE)]);
         scopes(Given::of(&RESOLVES, r#""has":{"importedFile":true,"resolveImport":true}"#, &[("a.ts", &play), ("kit.ts", &kit)]), AS_IT_IS)
@@ -167,7 +167,7 @@ fn a_path_that_only_the_language_can_follow_is_asked_of_it() {
 
 #[test]
 fn a_call_that_was_taken_from_a_member_gives_no_function_too_much() {
-    let wash = list("functions", &[function("wash", [1, 1], r#""params":[{"name":"kit"}]"#)]);
+    let wash = functions(&[function("wash", [1, 1], r#""params":[{"name":"kit"}]"#)]);
     let kit = fields(&[r#""frontEnd":{"parser":"tree-sitter"}"#, &wash]);
     let of = |count: &str, change: Change| {
         let play = playing("wash", count, &[import("kit.ts", "")]);
@@ -202,7 +202,7 @@ fn a_name_that_is_handed_on_is_a_function_that_the_file_sees_without_an_import_o
 
 #[test]
 fn a_package_is_its_directory() {
-    let kit = functions(&["wash"]);
+    let kit = named_functions(&["wash"]);
     let of = |stated: &str| of(stated, ("wash", ""), &[], &[("cup/kit.ts", &kit), ("league/kit.ts", &kit)]);
     assert_eq!([of(r#""directoryScope":true"#), of("")], [said("cup/kit.ts wash:1 Direct Extracted"), said("on")]);
 }
@@ -234,7 +234,7 @@ fn a_class_of_the_package_is_constructed_by_its_bare_name() {
 #[test]
 fn the_project_has_procedures_that_every_file_sees() {
     let global = |more: &str| list("projectGlobals", &[format!(r#"{{"name":"LogIt","symbol":"LogIt"{more}}}"#)]);
-    let of = |name: &str, call: &str, more: &str| of("", (name, call), &[], &[("log.ts", &fields(&[&functions(&["LogIt"]), &global(more)]))]);
+    let of = |name: &str, call: &str, more: &str| of("", (name, call), &[], &[("log.ts", &fields(&[&named_functions(&["LogIt"]), &global(more)]))]);
     let found = said("log.ts LogIt:1 Direct Inferred");
     let module = r#","module":"Helpers""#;
     assert_eq!([of("LogIt", "", ""), of("Helpers.LogIt", "", module)], [found.clone(), found]);
@@ -252,4 +252,5 @@ fn a_macro_answers_where_no_function_does() {
         scopes(Given::of(&PATH_HOOKS, &stated, &[("a.ts", &play), ("save.h", macros)]), AS_IT_IS)
     };
     assert_eq!([of(macros), of("")], [said("a.ts SAVE:3 Direct Extracted"), said("save.h SAVE:3 ImportFile Inferred")]);
+    assert_eq!(handed_on(SHARES, "SAVE", &[import("save.h", "")], &[("save.h", macros)]), said("on"), "a macro is called, not read");
 }

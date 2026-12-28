@@ -2,7 +2,7 @@
 
 use super::names::after_last;
 use crate::languages::family_of;
-use crate::{ByFamily, ClassEntry, Cx, Entry, Res};
+use crate::{ByFamily, ClassEntry, Cx, Entry};
 use js_regex::js_regex;
 use link_api::Text;
 use link_shared::{family_name, in_fixture_folder, language_of_ending, with_slashes};
@@ -12,8 +12,8 @@ impl Cx<'_, '_> {
     /// The language that the name of the file says: the name itself, its ending, or its ending below a folder that a
     /// language claims it in. A file can be read in another one, which its first line names.
     // port: src/parsers/language-map.ts#getLanguageForFile@a0ae62145bd8
-    pub(crate) fn language_for_file(self, file: FileId) -> Res<Option<Language>> {
-        Ok(*self.caches.basics.named_languages.of(self.run, file, || self.language_of_name(self.run.path(file))))
+    pub(crate) fn language_for_file(self, file: FileId) -> Option<Language> {
+        *self.caches.basics.named_languages.of(self.run, file, || self.language_of_name(self.run.path(file)))
     }
 
     fn language_of_name(self, path: &str) -> Option<Language> {
@@ -37,24 +37,23 @@ impl Cx<'_, '_> {
     ///
     /// `allow_cross_project` lets a name of another sub-project count: parts of one system name each other's types.
     // port: src/core/symbol-linker.ts#isSafeHeuristicTarget@36790b53adc3
-    pub(crate) fn is_safe_heuristic_target(self, entry: Entry, from: FileId, project: Text, allow_cross_project: bool) -> Res<bool> {
+    pub(crate) fn is_safe_heuristic_target(self, entry: Entry, from: FileId, project: Text, allow_cross_project: bool) -> bool {
         let run = self.run;
-        let Some(file) = entry.file else { return Ok(false) };
+        let Some(file) = entry.file else { return false };
         if entry.count != 1 || file == from || !(allow_cross_project || entry.project == project) {
-            return Ok(false);
+            return false;
         }
-        let [source, target] = [from, file].map(|file| self.language_for_file(file).map(|language| (file, language)));
-        let (source, target) = (source?, target?);
+        let [source, target] = [from, file].map(|file| (file, self.language_for_file(file)));
         let family = |(file, language): (FileId, Option<Language>)| match language {
             Some(language) => family_of(run, language),
             None => family_name(run, file).unwrap_or(Text::EMPTY),
         };
         if family(source) == Text::EMPTY || family(source) != family(target) {
-            return Ok(false);
+            return false;
         }
         let holds_test_data = |file: FileId| in_fixture_folder(run.path(file), None, run);
         if holds_test_data(file) && !holds_test_data(from) {
-            return Ok(false);
+            return false;
         }
         let is_test = |(file, language): (FileId, Option<Language>)| {
             if language == Some(run.language_of(file)) {
@@ -63,36 +62,36 @@ impl Cx<'_, '_> {
                 link_shared::is_test_file(run.path(file), language, run)
             }
         };
-        Ok(!is_test(target) || is_test(source))
+        !is_test(target) || is_test(source)
     }
 
     /// What the catalog says of the name for the family of the file: a class of another family is none of the name.
     // port: src/core/symbol-linker.ts#classEntryFor@15fa768b6a62
-    pub(crate) fn class_entry_for(self, entry: Option<&ByFamily<ClassEntry>>, file: FileId, language: Option<Language>) -> Res<Option<ClassEntry>> {
+    pub(crate) fn class_entry_for(self, entry: Option<&ByFamily<ClassEntry>>, file: FileId, language: Option<Language>) -> Option<ClassEntry> {
         self.entry_of_family(entry, file, language)
     }
 
     /// The entry of a name for a file of the language's family (`classEntryFor`, `leafEntryFor`).
-    pub(crate) fn entry_of_family<T: Copy>(self, entry: Option<&ByFamily<T>>, file: FileId, language: Option<Language>) -> Res<Option<T>> {
+    pub(crate) fn entry_of_family<T: Copy>(self, entry: Option<&ByFamily<T>>, file: FileId, language: Option<Language>) -> Option<T> {
         let run = self.run;
-        let Some(entry) = entry else { return Ok(None) };
+        let entry = entry?;
         if entry.families.is_empty() {
-            return Ok(Some(entry.all));
+            return Some(entry.all);
         }
-        let language = language.map_or_else(|| self.language_for_file(file), |language| Ok(Some(language)))?;
+        let language = language.or_else(|| self.language_for_file(file));
         let family = language.map(|language| family_of(run, language)).or_else(|| family_name(run, file));
         match family.filter(|family| *family != Text::EMPTY) {
-            None => Ok(Some(entry.all)),
-            Some(family) => Ok(entry.family(family).copied()),
+            None => Some(entry.all),
+            Some(family) => entry.family(family).copied(),
         }
     }
 
     /// Whether the file has the name of the class: by its own name, or by the end of its path where the class names the
     /// folders too (`league/table.go` for `League_Table`). Letters and digits alone count, and no case.
     // port: src/core/symbol-linker.ts#fileNamedAfter@e4a63b8ba818
-    pub(crate) fn file_named_after(self, file: FileId, class: Text) -> Res<bool> {
+    pub(crate) fn file_named_after(self, file: FileId, class: Text) -> bool {
         let run = self.run;
-        Ok(self.caches.basics.named_after.get_or((class, file), || is_named(run.path(file), run.texts.get(class))))
+        self.caches.basics.named_after.get_or((class, file), || is_named(run.path(file), run.texts.get(class)))
     }
 }
 
@@ -134,7 +133,7 @@ mod tests {
     fn a_file_has_the_language_of_its_name() {
         let paths = ["conf/ROUTES", "a.b/Club.GO", "pages/club.md", "docs/pages/x/club.md", "docs/club.md", "mypages/club.md", "Makefile", "routes.go"];
         over(&paths, |cx| {
-            let named = paths.map(|path| cx.language_for_file(cx.file_of(path)).unwrap());
+            let named = paths.map(|path| cx.language_for_file(cx.file_of(path)));
             let below = Some(Language::Kotlin);
             assert_eq!(named, [Some(Language::Scala), Some(Language::Go), below, below, None, None, None, Some(Language::Go)]);
         });
@@ -160,19 +159,19 @@ mod tests {
                 let entry = Entry { file: Some(cx.file_of(file)), project: cx.name(project), count };
                 cx.is_safe_heuristic_target(entry, cx.file_of(from), cx.name("club"), across)
             };
-            assert_eq!(safe("a.go", "b.go", 1, "club", false), Ok(true));
+            assert!(safe("a.go", "b.go", 1, "club", false));
             let others = [safe("a.go", "b.go", 2, "club", false), safe("a.go", "a.go", 1, "club", false), safe("a.go", "b.go", 1, "league", false)];
-            assert_eq!(others, [Ok(false); 3]);
-            assert_eq!(safe("a.go", "b.go", 1, "league", true), Ok(true));
-            assert_eq!([safe("a.go", "c.kt", 1, "club", false), safe("f.none", "f.none", 1, "club", false)], [Ok(false); 2]);
+            assert_eq!(others, [false; 3]);
+            assert!(safe("a.go", "b.go", 1, "league", true));
+            assert_eq!([safe("a.go", "c.kt", 1, "club", false), safe("f.none", "f.none", 1, "club", false)], [false; 2]);
             // Production code reaches neither a test nor test data. Each of them reaches the other.
-            assert_eq!(["g_test/__tests__/a.go", "tests/fixtures/a.go", "testdata/b.go"].map(|file| safe("a.go", file, 1, "club", false)), [Ok(false); 3]);
-            assert_eq!(safe("__tests__/b.go", "g_test/__tests__/a.go", 1, "club", false), Ok(true));
-            assert_eq!(safe("testdata/b.go", "tests/fixtures/a.go", 1, "club", false), Ok(false));
+            assert_eq!(["g_test/__tests__/a.go", "tests/fixtures/a.go", "testdata/b.go"].map(|file| safe("a.go", file, 1, "club", false)), [false; 3]);
+            assert!(safe("__tests__/b.go", "g_test/__tests__/a.go", 1, "club", false));
+            assert!(!safe("testdata/b.go", "tests/fixtures/a.go", 1, "club", false));
             // A file of a family that no language of the run reads is a test by the names that all languages have.
-            assert_eq!([safe("d.kit", "e.kit", 1, "club", false), safe("d.kit", "tests/e.kit", 1, "club", false)], [Ok(true), Ok(false)]);
+            assert_eq!([safe("d.kit", "e.kit", 1, "club", false), safe("d.kit", "tests/e.kit", 1, "club", false)], [true, false]);
             let nowhere = Entry { file: None, project: cx.name("club"), count: 1 };
-            assert_eq!(cx.is_safe_heuristic_target(nowhere, cx.file_of("a.go"), cx.name("club"), false), Ok(false));
+            assert!(!cx.is_safe_heuristic_target(nowhere, cx.file_of("a.go"), cx.name("club"), false));
         });
     }
 
@@ -182,7 +181,7 @@ mod tests {
             let entry = |file| ClassEntry { file: cx.file_of(file), project: Text::EMPTY, line: 1, constructor: None, count: 1, parts_apart: false };
             let families = vec![(cx.name("go"), entry("a.go")), (cx.name("garage"), entry("d.kit"))];
             let (all, several) = (ByFamily { all: entry("c.kt"), families: vec![] }, ByFamily { all: entry("c.kt"), families });
-            let of = |held, file, language| cx.class_entry_for(held, cx.file_of(file), language).unwrap().map(|entry| cx.run.path(entry.file));
+            let of = |held, file, language| cx.class_entry_for(held, cx.file_of(file), language).map(|entry| cx.run.path(entry.file));
             assert_eq!([of(None, "a.go", None), of(Some(&all), "a.go", None)], [None, Some("c.kt")]);
             let asked = [("a.go", None), ("c.kt", None), ("d.kit", None), ("f.none", None), ("c.kt", Some(Language::Go))];
             let found = asked.map(|(file, language)| of(Some(&several), file, language));
@@ -194,7 +193,7 @@ mod tests {
     fn a_file_is_named_after_a_class_by_the_end_of_its_path() {
         over(&["league/table.go"], |cx| {
             let table = cx.file_of("league/table.go");
-            assert_eq!(["League_Table", "Table", "Cup"].map(|class| cx.file_named_after(table, cx.name(class))), [Ok(true), Ok(true), Ok(false)]);
+            assert_eq!(["League_Table", "Table", "Cup"].map(|class| cx.file_named_after(table, cx.name(class))), [true, true, false]);
         });
         let named = [
             ("lab_test.rb", "LabTest"),

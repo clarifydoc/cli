@@ -115,7 +115,7 @@ pub(crate) fn dotted_class_suffixes(cx: Cx) -> Res<NumberTable<Text, Vec<NamedIn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{borrowed, class, fields, function, list, with_hooks, with_run, Given, NO_FACTS};
+    use crate::tests::{borrowed, class, fields, function, functions, list, named_functions, with_hooks, with_run, Given, NO_FACTS};
     use crate::{table_lines, Building};
     use link_api::Hooks;
 
@@ -128,10 +128,6 @@ mod tests {
         with_run(Given { files, stated, ..Given::default() }, |cx| assert_eq!(lines(cx, table), wanted));
     }
 
-    fn functions(names: &[&str]) -> String {
-        list("functions", &names.iter().map(|name| function(name, [1, 2], "")).collect::<Vec<_>>())
-    }
-
     fn classes(names: &[&str]) -> String {
         list("classes", &names.iter().map(|name| class(name, [1, 2], &[], "")).collect::<Vec<_>>())
     }
@@ -140,7 +136,7 @@ mod tests {
     fn what_has_a_receiver_extends_a_type() {
         let on = |receiver: bool| format!(r#""params":[{{"name":"club"}},{{"name":"by","isReceiver":{receiver}}}]"#);
         let club = class("Club", [5, 9], &[function("train", [6, 7], &on(true)), function("play", [8, 9], &on(false))], "");
-        let file = fields(&[&list("functions", &[function("mow", [1, 2], &on(true)), function("kick", [3, 4], "")]), &list("classes", &[club])]);
+        let file = fields(&[&functions(&[function("mow", [1, 2], &on(true)), function("kick", [3, 4], "")]), &list("classes", &[club])]);
         told(&[("club.go", &file)], "", "extensionMethods", r#""club.go\u0000mow" "club.go\u0000Club.train" "club.go\u0000train""#);
     }
 
@@ -163,14 +159,14 @@ mod tests {
 
     #[test]
     fn a_name_with_one_class_before_it_is_listed_by_its_file() {
-        let names = functions(&["Club.run", "Club.Kit.wash", "run", ".run", "Club."]);
-        let files = [("a.go", names.as_str()), ("b.go", &functions(&["Club.run"])), ("own.go", &fields(&[&names, r#""localDefinitions":true"#]))];
+        let names = named_functions(&["Club.run", "Club.Kit.wash", "run", ".run", "Club."]);
+        let files = [("a.go", names.as_str()), ("b.go", &named_functions(&["Club.run"])), ("own.go", &fields(&[&names, r#""localDefinitions":true"#]))];
         told(&files, "", "qualifiedDefs", r#"["Club.run",["a.go","b.go"]] ["Club.",["a.go"]]"#);
     }
 
     #[test]
     fn a_language_without_case_has_its_names_in_lower_case() {
-        let names = functions(&["Club.Run", "club.run", "CLUB.kick"]);
+        let names = named_functions(&["Club.Run", "club.run", "CLUB.kick"]);
         told(&[("a.php", &names)], r#""caseInsensitiveNames":true"#, "qualifiedDefs", r#"["club.run",["a.php","a.php"]] ["club.kick",["a.php"]]"#);
     }
 
@@ -189,14 +185,14 @@ mod tests {
 
     #[test]
     fn a_name_without_a_class_is_listed_by_its_files() {
-        let own = fields(&[&functions(&["mow"]), r#""localDefinitions":true"#]);
-        let files = [("a.go", functions(&["mow", "Club.run", "League::Club"])), ("own.go", own), ("b.go", functions(&["kick", "mow"]))];
+        let own = fields(&[&named_functions(&["mow"]), r#""localDefinitions":true"#]);
+        let files = [("a.go", named_functions(&["mow", "Club.run", "League::Club"])), ("own.go", own), ("b.go", named_functions(&["kick", "mow"]))];
         told(&borrowed(&files), "", "classNameIndex", r#"["mow",["a.go","b.go"]] ["League::Club",["a.go"]] ["kick",["b.go"]]"#);
     }
 
     #[test]
     fn a_name_is_found_by_each_ending_of_its_namespaces() {
-        let files = [("a.cc", functions(&["League::Club::Kit", "Kit", "League::Club.run"])), ("b.cc", functions(&["Cup::Kit", "Cup::"]))];
+        let files = [("a.cc", named_functions(&["League::Club::Kit", "Kit", "League::Club.run"])), ("b.cc", named_functions(&["Cup::Kit", "Cup::"]))];
         let club = r#"["Club::Kit",[{"file":"a.cc","name":"League::Club::Kit"}]]"#;
         let kit = r#"["Kit",[{"file":"a.cc","name":"League::Club::Kit"},{"file":"b.cc","name":"Cup::Kit"}]]"#;
         let empty = r#"["",[{"file":"b.cc","name":"Cup::"}]]"#;

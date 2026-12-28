@@ -152,8 +152,8 @@ impl SymbolIndex {
     pub(crate) fn table(&self, held: Held) -> &NumberTable<(FileId, Text), u32> {
         match held {
             Held::Name => &self.definitions.own,
-            Held::Twin => &self.definitions.twin,
-            Held::Path => &self.definitions.qualified,
+            Held::Twin => self.definitions.twin(),
+            Held::Path => self.definitions.qualified(),
             Held::NestedClass => &self.nested_classes,
         }
     }
@@ -161,7 +161,7 @@ impl SymbolIndex {
     fn hold(&mut self, texts: &Texts, held: Held, file: FileId, key: Text, made: u32) {
         match held {
             Held::Name => self.definitions.own.set((file, key), made),
-            Held::Twin => self.definitions.twin.set((file, key), made),
+            Held::Twin => self.definitions.set_twin(file, key, made),
             Held::Path => self.definitions.set_path(texts, file, key, made),
             Held::NestedClass => self.nested_classes.set((file, key), made),
         }

@@ -1,7 +1,9 @@
 use super::super::heads::last_identifier;
 use super::{package, plain, BY_PATH_OF_NAME};
 use crate::tables::TypeRef;
-use crate::tests::{borrowed, calls, class, classes, fields, function, import, importing, imports, list, typed, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{
+    borrowed, calls, class, classes, fields, function, functions, import, importing, imports, params, typed, with_run, Given, BY_PATH, PATH_HOOKS,
+};
 use crate::Cx;
 use link_api::Hooks;
 
@@ -11,18 +13,18 @@ fn over<T>(stated: &str, files: &[(&str, &str)], ask: impl FnOnce(Cx) -> T) -> T
 
 /// A file whose one function `play` is on lines 1 to 9.
 fn playing(more: &str) -> String {
-    list("functions", &[function("play", [1, 9], more)])
+    functions(&[function("play", [1, 9], more)])
 }
 
 fn taking(name: &str, stated: &str) -> String {
-    list("params", &[typed(name, stated)])
+    params(&[typed(name, stated)])
 }
 
 #[test]
 fn a_call_without_its_first_names_can_name_no_type() {
     let of = |stated: &str, more: &str| {
         let own = playing(&calls("Club.find", 3, more));
-        over(stated, &[("a.scala", &own)], |cx| cx.cut_name_names_no_type(cx.site("a.scala", "play", 3)).unwrap())
+        over(stated, &[("a.scala", &own)], |cx| cx.cut_name_names_no_type(cx.site("a.scala", "play", 3)))
     };
     let (stated, cut) = (r#""valuePathsNameNoType":true"#, r#""receiverCut":true"#);
     assert_eq!([of(stated, cut), of(stated, ""), of("", cut)], [true, false, false]);
@@ -31,7 +33,7 @@ fn a_call_without_its_first_names_can_name_no_type() {
 #[test]
 fn a_class_goes_by_the_last_name_where_files_say_who_it_is() {
     let of = |stated: &str, written: &str| {
-        over(stated, &[("a.scala", "")], |cx| cx.run.texts.get(cx.simple_class_name(cx.file_of("a.scala"), cx.name(written)).unwrap()).to_string())
+        over(stated, &[("a.scala", "")], |cx| cx.run.texts.get(cx.simple_class_name(cx.file_of("a.scala"), cx.name(written))).to_string())
     };
     let evidence = r#""classNamesByEvidence":{"separator":"/"}"#;
     assert_eq!([of(evidence, "/App/Garage"), of(evidence, "Garage"), of("", "/App/Garage")], ["Garage", "Garage", "/App/Garage"]);
@@ -43,14 +45,14 @@ fn a_name_from_the_top_keeps_its_colons() {
     let of = |stated: &str, more: &str| {
         let own = playing(&calls("Club.find", 3, more));
         with_run(Given { language: "scala", hooks: &BY_PATH_OF_NAME, stated, files: &[("a.scala", &own)], ..Given::default() }, |cx| {
-            let names = cx.scoped_head(cx.site("a.scala", "play", 3), &[cx.name("Club"), cx.name("find")]).unwrap();
+            let names = cx.scoped_head(cx.site("a.scala", "play", 3), &[cx.name("Club"), cx.name("find")]);
             names.iter().map(|name| cx.run.texts.get(*name)).collect::<Vec<_>>().join(".")
         })
     };
     let (lexical, top) = (r#""has":{"lexicalConstants":true}"#, r#""globalScope":true"#);
     assert_eq!([of(lexical, top), of(lexical, ""), of("", top)], ["::Club.find", "Club.find", "Club.find"]);
     let own = playing(&calls("Club.find", 3, ""));
-    assert!(over("", &[("a.scala", &own)], |cx| cx.scoped_head(cx.site("a.scala", "play", 3), &[]).unwrap().is_empty()));
+    assert!(over("", &[("a.scala", &own)], |cx| cx.scoped_head(cx.site("a.scala", "play", 3), &[]).is_empty()));
 }
 
 #[test]

@@ -24,12 +24,12 @@ impl Cx<'_, '_> {
     /// Whether the declared type of a receiver, written bare or behind its namespace or package (`Car`, `garage::Car`), names
     /// the class of the file that declares the member (`Car.park`).
     // port: src/core/symbol-linker.ts#declaredNamesOwner@9c180713ff3f
-    pub(crate) fn declared_names_owner(self, declared: Text, file: FileId, def_name: Text) -> Res<bool> {
+    pub(crate) fn declared_names_owner(self, declared: Text, file: FileId, def_name: Text) -> bool {
         let texts = &self.run.texts;
         let owner = owner_path(texts.get(def_name));
         // A name without a point has no owner; one that begins with it has an empty one.
         let has_owner = texts.get(def_name).split(['(', '#']).next().is_some_and(|bare| bare.contains('.'));
-        Ok(has_owner && self.written_path_names(texts.get(declared), file, owner))
+        has_owner && self.written_path_names(texts.get(declared), file, owner)
     }
 
     /// Whether a written type names the class of the file whose path there is `path`, with what stands around it: the namespace
@@ -96,7 +96,7 @@ impl Cx<'_, '_> {
                 if class.opaque_base(model).is_some() {
                     return Ok(true);
                 }
-                queue.extend(self.forwarded_classes(language, file, name)?.iter().map(|class| class.name));
+                queue.extend(self.forwarded_classes(language, file, name).iter().map(|class| class.name));
                 let bases = class.extends.iter().chain(class.implements.of(model)).copied().filter(|base| says(Some(*base)));
                 for base in bases {
                     queue.push(leaf(self.dealias(leaf(base.into()), file, None)?));
@@ -109,11 +109,11 @@ impl Cx<'_, '_> {
     /// The classes of the project that the class hands the access to its members on to (`Car* operator->()`), by the type that
     /// the method is written to return. A type of a library, or a parameter of the class itself, is none.
     // port: src/core/symbol-linker.ts#forwardedClasses@f03edadb875b
-    pub(crate) fn forwarded_classes(self, language: Language, file: FileId, name: Text) -> Res<Vec<TypeRef>> {
+    pub(crate) fn forwarded_classes(self, language: Language, file: FileId, name: Text) -> Vec<TypeRef> {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
         let mut found = Vec::new();
-        let Some(forwarders) = run.facts_for(language).and_then(|stated| stated.member_forwarders) else { return Ok(found) };
-        let Some(class) = self.tables.class_at.get(file, name) else { return Ok(found) };
+        let Some(forwarders) = run.facts_for(language).and_then(|stated| stated.member_forwarders) else { return found };
+        let Some(class) = self.tables.class_at.get(file, name) else { return found };
         let class = class.of(model);
         for method in class.methods.of(model) {
             if !forwarders.of(model).contains(&method.name) {
@@ -130,6 +130,6 @@ impl Cx<'_, '_> {
             let named = self.tables.class_files.of(leaf).iter().filter(|file| self.written_path_names(path, **file, texts.get(leaf)));
             named.for_each(|file| add_once(&mut found, TypeRef { name: leaf, file: *file }));
         }
-        Ok(found)
+        found
     }
 }

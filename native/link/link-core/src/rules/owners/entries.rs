@@ -3,7 +3,7 @@
 use super::memo::Programs;
 use crate::languages::textual_include;
 use crate::{Cx, Link, Res, Site};
-use link_api::Text;
+use link_api::{ByText, Text};
 use model::{CallInfoEntry, Confidence, EntryPartEntry, FileId, SymbolLinkStrategy};
 use std::rc::Rc;
 
@@ -29,10 +29,9 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         let join = stated.and_then(|stated| stated.entry_qualifier_join).map_or("", |join| run.text(join));
-        let name = name.join(join);
-        let folded = if self.callables_fold_case(language) { name.to_lowercase() } else { name };
+        let folded = self.folded_callable(language, name.join(join));
         let programs = self.entry_programs(family);
-        let Some([(file, program)]) = run.texts.find(&folded).and_then(|name| programs.get(&name)).map(Vec::as_slice) else { return Ok(None) };
+        let Some([(file, program)]) = programs.get_text(&run.texts, &folded).map(Vec::as_slice) else { return Ok(None) };
         let program = program.of(model);
         let target = (*file, Text::from(program.name), program.line);
         Ok(Some(Link { entry: true, ..self.call_link(site, target, confidence, SymbolLinkStrategy::Direct) }))
@@ -63,14 +62,12 @@ impl<'m> Cx<'_, 'm> {
             let mut programs = Programs::default();
             let of_family = |language| run.facts_for(language).and_then(|stated| stated.family).map(Text::from) == Some(family);
             for file in run.files().iter().filter(|file| of_family(file.language)) {
-                let folds = self.callables_fold_case(file.language);
                 for (id, function) in file.functions.ids().zip(file.functions.of(model)) {
                     let name = run.text(function.name);
                     if !function.is_exported || name.contains('.') || name.starts_with('<') {
                         continue;
                     }
-                    let key = if folds { run.texts.keep(&name.to_lowercase()) } else { function.name.into() };
-                    programs.entry(key).or_default().push((file.file_path, id));
+                    programs.entry(self.callable_key(file.language, function.name.into())).or_default().push((file.file_path, id));
                 }
             }
             programs.into()

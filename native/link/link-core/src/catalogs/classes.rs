@@ -4,7 +4,7 @@ use crate::groups::add_once;
 use crate::languages::{family_of, types_span_files};
 use crate::tables::{bare_class_name, is_shared, type_decls, ByFamily, LeafEntry, ProjectClass, TypeRef, CLASS_LEVEL};
 use crate::{Cx, Res};
-use link_api::{NumberMap, NumberTable, Text};
+use link_api::{NumberSet, NumberTable, Text};
 use link_shared::dir_of;
 use model::{ClassInfo, ClassInfoKind, FileId};
 
@@ -21,14 +21,14 @@ pub(crate) fn by_project(cx: Cx) -> Res<NumberTable<(Text, Text), ProjectClass>>
     // A file of another language can hold a class of the name in the folder too, so all of them say where they are; nobody
     // asks where no type spans files.
     let some_span = run.files().iter().any(|file| types_span_files(run, file.language));
-    let mut folders: NumberMap<(Text, Text, Text), ()> = NumberMap::default();
+    let mut folders: NumberSet<(Text, Text, Text)> = NumberSet::default();
     for analysis in type_decls(run) {
         let (file, project) = (analysis.file_path, Text::from(analysis.project_id));
         let folder = some_span.then(|| run.texts.keep(dir_of(run.path(file))));
         let spans = types_span_files(run, analysis.language);
         for class in cx.twins(file).classes_by_name(run) {
             let name = run.class_name(&analysis.classes.of(model)[*class as usize]);
-            let known_folder = folder.is_some_and(|folder| folders.insert((project, name, folder), ()).is_some());
+            let known_folder = folder.is_some_and(|folder| !folders.insert((project, name, folder)));
             match found.get_mut((project, name)) {
                 Some(declared) => {
                     declared.count += u32::from(!(spans && known_folder));
@@ -183,7 +183,7 @@ impl<'r, 'm> Methods<'r, 'm> {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{class, fields, function, list, method, with_hooks, with_run, Given};
+    use crate::tests::{class, fields, function, functions, list, method, with_hooks, with_run, Given};
     use crate::{Building, Cx};
     use link_api::Hooks;
 
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_name_is_counted_for_the_project_and_for_each_family() {
-        let mow = |line| list("functions", &[method("mow", line)]);
+        let mow = |line| functions(&[method("mow", line)]);
         let files = [
             file("a.go", "go", "league", &mow(3)),
             file("b.java", "java", "league", &mow(4)),
@@ -269,7 +269,7 @@ mod tests {
         // The index has no bare `drill`, for two declare it, so it comes last.
         let classes = list("classes", &[coach, player]);
         of_file(&classes, &["score: 1 a.go:13", "drill: 2 a.go:2"]);
-        let functions = list("functions", &[method("drill", 30)]);
+        let functions = functions(&[method("drill", 30)]);
         of_file(&fields(&[&functions, &classes]), &["drill: 3 a.go:30", "score: 1 a.go:13"]);
     }
 
@@ -312,8 +312,7 @@ mod tests {
     fn twins_that_a_function_holds_are_namesakes() {
         let club = |line: u32, more| class("Club", [line, line + 5], &[method("run", line + 1)], more);
         let holder = |name, line: u32| function(name, [line, line + 10], "");
-        let held =
-            |more| fields(&[&list("functions", &[holder("first", 1), holder("second", 21)]), &list("classes", &[club(2, more), club(22, more), club(42, "")])]);
+        let held = |more| fields(&[&functions(&[holder("first", 1), holder("second", 21)]), &list("classes", &[club(2, more), club(22, more), club(42, "")])]);
         let functions = ["first: 1 a.go:1", "second: 1 a.go:21"];
         let run = |wanted| [functions[0], functions[1], wanted];
         of_file(&held(""), &run("run: 3 a.go:43"));

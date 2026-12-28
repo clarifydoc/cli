@@ -106,7 +106,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#interfaceMember@e7d3ac32586a
     fn interface_member(self, interface: TypeRef, method: Text, from: Option<FileId>) -> Res<Option<Hit>> {
         let run = self.run;
-        if let Some(hit) = self.member_hit(interface, method)? {
+        if let Some(hit) = self.member_hit(interface, method) {
             return Ok(Some(hit));
         }
         let Some(name) = self.member_text(interface, method) else { return Ok(None) };
@@ -122,7 +122,6 @@ impl<'r, 'm> Cx<'r, 'm> {
                 parts.push(part);
             }
         }
-        let Some(part) = only(parts) else { return Ok(None) };
-        self.member_hit(part, method)
+        Ok(only(parts).and_then(|part| self.member_hit(part, method)))
     }
 }

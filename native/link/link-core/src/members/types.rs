@@ -48,7 +48,7 @@ pub(crate) fn member_types(cx: Cx) -> Res<Members> {
                 typed.add_of_declaration(&mut made)?;
             }
             typed.add_inherited(&mut made, id)?;
-            typed.keep(&mut made.types, id, is_named, &mut pairs, &made.points)?;
+            typed.keep(&mut made.types, id, is_named, &mut pairs, &made.points);
         }
     }
     add_computed(&making, &mut made)?;
@@ -181,14 +181,7 @@ impl<'m> Typed<'_, '_, 'm> {
 
     /// Puts the members in under the keys that the class answers by. A part that extends a class of its file states no base
     /// and never takes the place of the declaration, whose list has what the parts declare.
-    fn keep(
-        self,
-        types: &mut MemberTypes,
-        id: Id<ClassInfo>,
-        is_named: bool,
-        pairs: &mut NumberMap<(FileId, Text, u32), MembersId>,
-        points: &Points,
-    ) -> Res<()> {
+    fn keep(self, types: &mut MemberTypes, id: Id<ClassInfo>, is_named: bool, pairs: &mut NumberMap<(FileId, Text, u32), MembersId>, points: &Points) {
         let Typed { making, file, class, name, mut members } = self;
         let (cx, run, at) = (making.cx, making.run(), file.file_path);
         let twins = cx.twins(at);
@@ -217,7 +210,7 @@ impl<'m> Typed<'_, '_, 'm> {
         let held = cx.is_held_twin(at, id, class.line);
         let answers = is_named && !is_empty && !(class.extension.is_some() && making.extended_below(at, name).is_some());
         if pair.is_none() && !held && !answers {
-            return Ok(());
+            return;
         }
         let members = types.add(members);
         if let Some(around) = pair {
@@ -229,7 +222,6 @@ impl<'m> Typed<'_, '_, 'm> {
         if answers {
             types.set(at, name, members);
         }
-        Ok(())
     }
 }
 

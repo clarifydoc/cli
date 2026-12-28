@@ -5,7 +5,8 @@ use super::library::written_names;
 use super::*;
 use crate::tables::{CallSite, FileSet, InvokeVerdict, PackageProject};
 use crate::tests::{
-    borrowed, call, class, fields, function, import, imports, list, with_facts, with_run, with_shared, with_tables, Given, BY_PATH, NO_FACTS, PATH_HOOKS,
+    borrowed, call, class, fields, function, functions, import, imports, list, with_facts, with_run, with_shared, with_tables, Given, BY_PATH, NO_FACTS,
+    PATH_HOOKS,
 };
 use crate::{Building, Caches, Cx, Res};
 use link_api::NumberTable;
@@ -100,7 +101,7 @@ fn a_file_knows_the_cells_of_its_module_by_who_writes_them() {
     let calls = flows("run", &[invoke("one", "one", "", ""), invoke("two", "two", "", ""), invoke("three", "three", "", "")], "");
     let of_module = seed("one", "").replace(r#""name""#, r#""module":true,"name""#);
     let setup = flows("<setup>", &[seed("two", "")], "");
-    let holds = fields(&[&list("functions", &[calls, flows("set", &[of_module, seed("three", "")], ""), setup])]);
+    let holds = fields(&[&functions(&[calls, flows("set", &[of_module, seed("three", "")], ""), setup])]);
     assert_eq!(sites_of("", &[("a.ts", &holds)]), ["a.ts run one=suppress", "a.ts run two=suppress", "a.ts run three=file"]);
 }
 
@@ -139,7 +140,7 @@ fn an_object_of_the_module_holds_what_its_own_file_writes() {
     let held = r#","held":"module""#;
     let run =
         flows("run", &[invoke("keys.one", "keys", "one", held), invoke("keys.two.x", "keys", "two.x", held), invoke("keys.six", "keys", "six", held)], "");
-    let a = fields(&[&list("functions", &[run]), &list("moduleValueFlow", &[seed("keys", "two.y")])]);
+    let a = fields(&[&functions(&[run]), &list("moduleValueFlow", &[seed("keys", "two.y")])]);
     let b = list("moduleValueFlow", &[seed("keys", "one"), seed("other", "six")]);
     assert_eq!(sites_of("", &[("a.ts", &a), ("b.ts", &b)]), ["a.ts run keys.two.x=suppress"], "another file's object of the name is not this one");
 }
@@ -153,7 +154,7 @@ fn a_field_that_classes_write_in_themselves_leaves_the_fields_of_others() {
     let found = |writer: &str, closure: String, owner: Option<&str>| {
         let classes =
             [class("Club", [1, 9], &[sets(writer)], field), class("Fan", [10, 19], std::slice::from_ref(&run), field), class("Away", [20, 29], &[], "")];
-        let holds = fields(&[&list("classes", &classes), &list("functions", &[closure])]);
+        let holds = fields(&[&list("classes", &classes), &functions(&[closure])]);
         with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
             let file = cx.file_of("a.ts");
             for receiver in ["x", "this"] {
@@ -190,7 +191,7 @@ fn a_call_through_a_field_that_can_be_called_runs_what_is_held_there() {
     ];
     let own = invoke("stated.onGoal", "stated", "onGoal", "").replace(r#""name""#, r#""package":true,"name""#);
     let run = flows("run", &[own, seed("a", "onGoal"), seed("a", "name")], &list("calls", &calls));
-    let holds = fields(&[&list("classes", &[class("Club", [1, 9], &[], field)]), &list("functions", &[run])]);
+    let holds = fields(&[&list("classes", &[class("Club", [1, 9], &[], field)]), &functions(&[run])]);
     with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
         let file = cx.file_of("a.ts");
         for (receiver, is_field) in [("x", true), ("bound", true), ("read", true), ("fan", false), ("stated", true)] {
@@ -207,7 +208,7 @@ fn a_call_through_a_field_that_can_be_called_runs_what_is_held_there() {
 #[test]
 fn two_facts_of_a_call_are_one() {
     use InvokeVerdict::{Field, SameFile, Spans, Suppress};
-    let one = |facts: &[String]| sites_of("", &[("a.ts", &list("functions", &[flows("run", facts, "")]))]);
+    let one = |facts: &[String]| sites_of("", &[("a.ts", &functions(&[flows("run", facts, "")]))]);
     let (plain, bound) = (invoke("kick", "kick", "", ""), invoke("kick", "kick", "", SPAN));
     assert_eq!(one(&[bound.clone(), bound.clone().replace(r#":7"#, r#":3"#)]), ["a.ts run kick=7,3,"]);
     assert_eq!(one(&[plain.clone(), bound.clone()]), ["a.ts run kick=file"]);
@@ -236,7 +237,7 @@ fn a_fact_on_a_type_that_the_file_cannot_judge_counts_where_that_is_a_function()
         copy("three", "Chant"),
         copy("four", "Club"),
     ];
-    let holds = fields(&[&list("functions", &[flows("run", &facts, "")]), r#""functionTypeAliases":["Chant"]"#]);
+    let holds = fields(&[&functions(&[flows("run", &facts, "")]), r#""functionTypeAliases":["Chant"]"#]);
     assert_eq!(sites_of("", &[("a.ts", &holds)]), ["one=file", "three=suppress", "four=file"].map(|row| format!("a.ts run {row}")));
 }
 
@@ -372,7 +373,7 @@ fn a_name_in_a_function_has_the_type_of_a_local_a_parameter_or_a_field() {
     let holds = list("classes", &[class("Club", [1, 9], &[run], &own)]);
     with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
         let declared = |symbol: &str, name: &str| {
-            let written = cx.receiver_declared_type(cx.file_of("a.ts"), cx.name(symbol), cx.name(name)).unwrap();
+            let written = cx.receiver_declared_type(cx.file_of("a.ts"), cx.name(symbol), cx.name(name));
             written.unwrap_or_default().into_owned()
         };
         assert_eq!([declared("Club.run", "kit"), declared("Club.run", "away")], ["Kit", "league.Club"], "a local, by its path where it has one");
@@ -481,7 +482,7 @@ fn the_field_of_a_call_is_that_of_the_class_or_of_a_near_base() {
         class("Farther", [40, 49], &[], &field("onFarther")),
     ];
     let within = function("closure", [2, 3], r#""enclosingClass":"Kit""#);
-    let holds = fields(&[&list("classes", &classes), &list("functions", &[within, function("plain", [50, 51], "")])]);
+    let holds = fields(&[&list("classes", &classes), &functions(&[within, function("plain", [50, 51], "")])]);
     with_run(Given::of(&PATH_HOOKS, "", &[("a.ts", &holds)]), |cx| {
         let file = cx.file_of("a.ts");
         let of = |name: &str| TypeRef { name: cx.name(name), file };
@@ -627,7 +628,7 @@ fn two_grounds(more: &[String], beside: &str) -> String {
     let mut own = vec![class("Ground", [2, 5], &[], ""), extending("Club", [6, 9], "Ground", "")];
     own.extend([extending("Ground", [21, 25], "Ground", ""), extending("Fan", [26, 29], "Ground<Kit>", "")]);
     own.extend_from_slice(more);
-    let functions = list("functions", &[function("home", [1, 19], ""), function("away", [20, 39], "")]);
+    let functions = functions(&[function("home", [1, 19], ""), function("away", [20, 39], "")]);
     fields(&[&functions, &list("classes", &own), beside])
 }
 
@@ -644,7 +645,7 @@ fn a_base_that_several_functions_declare_is_the_one_that_the_heir_sees() {
 #[test]
 fn two_bases_that_are_as_near_are_none_by_scope() {
     let own = [class("Ground", [2, 3], &[], ""), class("Ground", [4, 5], &[], ""), extending("Club", [6, 9], "Ground", "")];
-    let functions = |end| list("functions", &[function("home", [1, end], "")]);
+    let functions = |end| functions(&[function("home", [1, end], "")]);
     let of = |end| bases("", &[("a.ts", &fields(&[&functions(end), &list("classes", &own)]))], ["Club"]);
     assert_eq!([of(19), of(1)], [[Some("a.ts Ground".to_string())], [Some("a.ts Ground".to_string())]], "the name alone says the file");
 }

@@ -37,8 +37,3 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         self.cx.call_link(self.site(self.file, name), target, confidence, strategy)
     }
 }
-
-/// Whether the link was found by the last name alone, whatever stands before it.
-fn by_name_alone(link: &Link) -> bool {
-    matches!(link.strategy, SymbolLinkStrategy::UniqueGlobal | SymbolLinkStrategy::UniqueGlobalBlind)
-}

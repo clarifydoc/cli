@@ -19,24 +19,23 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Of files in one folder that declare the class and are as near as each other, the one that is named after the class comes
     /// before the others: a second one is a copy that someone left there. Files of two folders keep their order.
     // port: src/core/symbol-linker.ts#copiesLast@f7d24d497184
-    pub(super) fn copies_last(self, files: &mut [FileId], class: Text, as_near: impl Fn(FileId, FileId) -> Res<bool>) -> Res<()> {
+    pub(super) fn copies_last(self, files: &mut [FileId], class: Text, as_near: impl Fn(FileId, FileId) -> bool) {
         let folder = |file: FileId| dir_of(self.run.path(file));
         for i in 1..files.len() {
             let named = files[i];
-            if !self.file_named_after(named, class)? {
+            if !self.file_named_after(named, class) {
                 continue;
             }
             for at in 0..i {
-                if folder(files[at]) != folder(named) || !as_near(files[at], named)? {
+                if folder(files[at]) != folder(named) || !as_near(files[at], named) {
                     continue;
                 }
-                if !self.file_named_after(files[at], class)? {
+                if !self.file_named_after(files[at], class) {
                     files.swap(at, i);
                 }
                 break;
             }
         }
-        Ok(())
     }
 
     /// Of the files that declare the class, those that a call at the line of `file` through the name `written` can mean. The
@@ -90,7 +89,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if self.imports_file(file, test)?
             || (imports_share_scope(run, language) && self.include_closure(file)?.contains(test))
             || self.loads_through_tests(file)?.contains(test)
-            || (self.file_named_after(test, class)? && self.names_itself_test(test, class, language))
+            || (self.file_named_after(test, class) && self.names_itself_test(test, class, language))
         {
             return Ok(true);
         }

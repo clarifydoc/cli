@@ -4,7 +4,7 @@ use super::callable::FieldCall;
 use crate::shape::SETUP;
 use crate::tables::{CallSite, InvokeSites, InvokeVerdict, TypeRef};
 use crate::{Cx, Res};
-use link_api::{NumberMap, NumberTable, Text};
+use link_api::{ByText, NumberMap, NumberTable, Text};
 use link_shared::written::is_one_word;
 use model::{ClassInfo, DeclarationSpan, FileAnalysis, FileId, FunctionInfo, Id, List, ValueCell, ValueFlowFact};
 
@@ -335,7 +335,7 @@ fn verdict(
     };
     // `kit.Bench.label()` through an imported name is a path that the name tiers resolve.
     let head = run.texts.get(name).split_once('.').map_or("", |(head, _)| head);
-    if !head.is_empty() && run.texts.find(head).is_some_and(|head| imported.contains(head)) {
+    if !head.is_empty() && imported.get_text(&run.texts, head).is_some() {
         return Ok(None);
     }
     if invoke.rule == Rule::OfModule {

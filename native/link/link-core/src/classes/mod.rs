@@ -10,10 +10,10 @@ use crate::calls::TwinKey;
 use crate::catalogs::class_catalog::own_constructor;
 use crate::imports::Defined;
 use crate::shape::names_twin;
-use crate::tables::{class_key, counts_name_classes, twins_known_by_owner, TypeRef};
+use crate::tables::{class_key, counts_name_classes, twins_known_by_owner, InFile, TypeRef};
 use crate::{Cx, Res, Site, SymbolDef};
-use link_api::{NumberMap, PerFile, Text};
-use model::{FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Id, Language};
+use link_api::{Cached, NumberMap, PerFile, Text};
+use model::{ClassInfo, FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Id, Language};
 pub(crate) use nesting::ClassNesting;
 use std::cell::{OnceCell, RefCell};
 pub(crate) use twins::plain_symbol;
@@ -64,31 +64,33 @@ pub(crate) struct Cache {
     folded_symbols: OnceCell<NumberMap<(FileId, Text), u32>>,
     /// Where a name is put together to be looked up, so that no lookup makes a text of its own.
     joined: RefCell<String>,
+    /// The names of members by class and member. One that the run has not as a text can come later, so it is not kept.
+    member_names: Cached<(Text, Text), Text>,
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// What the file defines under the name, whatever its case where the language ignores that of its callables. A name by the
     /// key of a twin says that the call means that one.
     // port: src/core/symbol-linker.ts#symbolIn@b427b5fbcffb
-    pub(crate) fn symbol_in(self, file: FileId, name: Text) -> Res<Option<&'r SymbolDef>> {
+    pub(crate) fn symbol_in(self, file: FileId, name: Text) -> Option<&'r SymbolDef> {
         let exact = self.tables.symbols.get(file, name);
         match exact {
             Some(def) if names_twin(self.run.texts.get(name)) => self.settle_twin(file, def.line),
-            None if self.callables_fold_case(self.run.language_of(file)) => return Ok(self.folded_symbol(file, self.run.texts.get(name))),
+            None if self.callables_fold_case(self.run.language_of(file)) => return self.folded_symbol(file, self.run.texts.get(name)),
             _ => {}
         }
-        Ok(exact)
+        exact
     }
 
     /// [`symbol_in`](Self::symbol_in) for a member of the class, whose name is put together for the question.
-    pub(crate) fn member_symbol(self, class: TypeRef, member: Text) -> Res<Option<&'r SymbolDef>> {
+    pub(crate) fn member_symbol(self, class: TypeRef, member: Text) -> Option<&'r SymbolDef> {
         match self.member_name(class.name, member) {
             Some(name) => self.symbol_in(class.file, name),
             None if self.callables_fold_case(self.run.language_of(class.file)) => {
                 let texts = &self.run.texts;
-                Ok(self.folded_symbol(class.file, &[texts.get(class.name), ".", texts.get(member)].concat()))
+                self.folded_symbol(class.file, &[texts.get(class.name), ".", texts.get(member)].concat())
             }
-            None => Ok(None),
+            None => None,
         }
     }
 
@@ -141,48 +143,52 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The definition that a member lookup found. Of two classes of a name it is that of the one that stands around the line.
     // port: src/core/symbol-linker.ts#definitionOf@43e287553f63
-    pub(crate) fn definition_of(self, hit: Hit) -> Res<Option<&'r SymbolDef>> {
-        let def = self.symbol_in(hit.file, hit.symbol)?;
+    pub(crate) fn definition_of(self, hit: Hit) -> Option<&'r SymbolDef> {
+        let def = self.symbol_in(hit.file, hit.symbol);
         let on_line = |def: &&SymbolDef| def.line == hit.line;
         if def.as_ref().is_some_and(on_line) {
-            return Ok(def);
+            return def;
         }
         let (run, twins) = (self.run, self.twins(hit.file));
         let written = run.texts.get(hit.symbol);
         let owner = written.rfind('.').filter(|dot| *dot > 0).and_then(|dot| Some((run.texts.find(&written[..dot])?, &written[dot..])));
         let own = owner.and_then(|(owner, member)| Some((twins.held_twin_at(run, owner, hit.line)?, member)));
-        let Some((own, member)) = own else { return Ok(def) };
+        let Some((own, member)) = own else { return def };
         let key = class_key(run, &run.analysis(hit.file).classes.of(run.model())[own as usize]);
-        let member = self.symbol_in(hit.file, run.texts.keep(&[run.texts.get(key), member].concat()))?;
-        Ok(member.filter(on_line).or(def))
+        let member = self.symbol_in(hit.file, run.texts.keep(&[run.texts.get(key), member].concat()));
+        member.filter(on_line).or(def)
     }
 
     /// The class in whose body the caller stands: the one its own name says, else the innermost around the call. In a function
     /// that extends a type it is that type, and `None` where the file does not declare it: the file cannot judge its members.
     /// `Some(Text::EMPTY)` is an answer too: the caller is known to stand in no class.
     // port: src/core/symbol-linker.ts#callerClass@dbb0e4b70bd3
-    pub(crate) fn caller_class_at(self, file: FileId, symbol: Text, line: u32) -> Res<Option<Text>> {
+    pub(crate) fn caller_class_at(self, file: FileId, symbol: Text, line: u32) -> Option<Text> {
         let model = self.run.model();
         if !self.run.texts.get(symbol).starts_with("route:") {
             let class = self.owners_of(symbol).find(|class| self.tables.class_at.has(file, *class));
             if class.is_some() {
-                return Ok(class);
+                return class;
             }
             let holding = |function: &&FunctionInfo| line >= function.line && line <= function.end_line;
             let function = self.functions_named(file, symbol).map(|id| id.of(model)).find(holding);
             if let Some(receiver) = function.and_then(|function| function.params.of(model).iter().find(|param| param.is_receiver(model) == Some(true))) {
                 let written = receiver.r#type.map(|written| self.run.text(written));
                 let extended = self.receiver_type_name(written, self.run.language_of(file), false);
-                return Ok(extended.filter(|class| self.tables.class_at.has(file, *class)));
+                return extended.filter(|class| self.tables.class_at.has(file, *class));
             }
         }
-        let classes = self.run.analysis(file).classes.of(model);
-        let innermost = crate::tables::classes_open_at(model, classes, line, false).first().map(|class| self.run.class_name(&classes[*class as usize]));
-        Ok(Some(innermost.unwrap_or(Text::EMPTY)))
+        Some(self.open_classes(file, line).next().map_or(Text::EMPTY, |innermost| self.run.class_name(innermost)))
     }
 
-    pub(crate) fn caller_class(self, site: Site<'m>) -> Res<Option<Text>> {
+    pub(crate) fn caller_class(self, site: Site<'m>) -> Option<Text> {
         self.caller_class_at(site.file, site.symbol, site.line)
+    }
+
+    /// The record of that class, whose fields the caller sees.
+    pub(crate) fn class_around_caller(self, site: Site<'m>) -> Option<InFile<ClassInfo>> {
+        let class = self.caller_class(site).and_then(|name| self.class_of(TypeRef { name, file: site.file }));
+        class.map(|class| (site.file, class))
     }
 
     /// The class of the file that a definition is a method of.
@@ -197,18 +203,18 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the function is a declaration of its own beside a class of its name in the file: a call of it builds nothing. A
     /// function that is the class (`function Club()` with a prototype) begins where the class or its constructor does.
     // port: src/core/symbol-linker.ts#namesakeOfClass@88c9ea26cbd2
-    pub(crate) fn namesake_of_class(self, file: FileId, function: Id<FunctionInfo>) -> Res<bool> {
+    pub(crate) fn namesake_of_class(self, file: FileId, function: Id<FunctionInfo>) -> bool {
         let (run, model) = (self.run, self.run.model());
         let function = function.of(model);
-        let Some(class) = self.tables.class_at.get(file, function.name.into()) else { return Ok(false) };
+        let Some(class) = self.tables.class_at.get(file, function.name.into()) else { return false };
         let class = class.of(model);
         let own = own_constructor(run, class, run.language_of(file), true).filter(|own| own.line == function.line);
         if class.line != function.line {
-            return Ok(own.is_none());
+            return own.is_none();
         }
         // Both on one line (a minified file): their columns say so.
         let columns = own.and_then(|own| own.column(model)).zip(function.column(model));
-        Ok(columns.is_some_and(|(own, function)| own != function))
+        columns.is_some_and(|(own, function)| own != function)
     }
 
     /// Whether the file defines the name as a function or a class.
@@ -232,6 +238,24 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn name_key(self, language: Language, name: Text) -> Text {
         if self.case_insensitive(language) {
             self.run.texts.keep(&self.run.texts.get(name).to_lowercase())
+        } else {
+            name
+        }
+    }
+
+    /// The same for the name of what is called.
+    pub(crate) fn callable_key(self, language: Language, name: Text) -> Text {
+        if self.callables_fold_case(language) {
+            self.run.texts.keep(&self.run.texts.get(name).to_lowercase())
+        } else {
+            name
+        }
+    }
+
+    /// The text of that key, for a name that is put together and that the run may not have.
+    pub(crate) fn folded_callable(self, language: Language, name: String) -> String {
+        if self.callables_fold_case(language) {
+            name.to_lowercase()
         } else {
             name
         }

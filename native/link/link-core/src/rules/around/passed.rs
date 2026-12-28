@@ -1,19 +1,19 @@
 //! What a bare call hands over, and which functions can take it.
 
-use super::misfits::{class_of_caller, filled, is_rebound};
+use super::misfits::{filled, is_rebound};
 use crate::basics::arg_fit::{arg_fit, Ranking, TypeFacts, ASSIGNABLE, NEVER};
+use crate::basics::limits::MAX_RESULT_DEPTH;
 use crate::basics::names::{before_generics, is_deferred_kind, is_value_key, type_head_name};
 use crate::basics::overloads::arity_of;
 use crate::markers::has_marker;
 use crate::rules::names::variables::VariableSite;
+use crate::shape::{before, is_plain_name};
 use crate::{Cx, Link, Res, Site, TypeRef};
-use js_regex::js_regex;
 use link_api::{OverloadTypeKey, RefusesArgument, Text};
+use link_shared::only;
+use link_shared::services::bases_of;
 use model::{is_space, said, trim, CallFactsHas, ClassInfoKind, Confidence, FileId, FunctionInfo, ImportInfo, Language, SymbolLinkStrategy};
 use std::borrow::Cow;
-
-/// So many names that stand for another type are followed.
-const MAX_ALIASES: usize = 4;
 
 /// One argument.
 struct Kind<'r> {
@@ -66,15 +66,15 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model, call, file) = (self.run, self.run.model(), site.call, site.file);
         let language = run.language_of(file);
         let kinds = call.arg_kinds(model).unwrap_or_default().of(model);
-        if kinds.is_empty() || run.call_facts(language).is_none_or(|calls| calls.has.get(model, CallFactsHas::OverloadTypeKey).is_none()) {
+        if kinds.is_empty() || !run.gives_for_calls(language, CallFactsHas::OverloadTypeKey) {
             return Ok(None);
         }
-        let Some(function) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(None) };
+        let Some(function) = self.find_enclosing_callable(site, site.symbol) else { return Ok(None) };
         let Some(calls) = run.ask(language).calls() else { return Ok(None) };
         let Some(key_of) = calls.overload_type_key()? else { return Ok(None) };
         let declared = TypeFacts::of(run, self.type_hierarchy()?);
         let types = TypeFacts { value_supertypes: calls.value_supertypes()?, library_ancestors: calls.library_ancestors()?, ..declared };
-        let own = VariableSite { function, line: self.line_within(site, site.symbol), class: class_of_caller(self, site)?, inherited: false };
+        let own = VariableSite { function, line: self.line_within(site, site.symbol), class: self.class_around_caller(site), inherited: false };
         // In an extension the name may be a member of the receiver, which comes before the field of the class.
         let in_extension = function.of(model).params.of(model).iter().any(|param| param.is_receiver(model) == Some(true));
         let unsure = call.unsure_args(model).unwrap_or_default().of(model);
@@ -104,14 +104,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a bare call can be one of the function of the file: by the number of its arguments, and as no parameter refuses
     /// the one that it gets. A closure that is written last may stand behind the call, where it fills the last parameter.
     // port: src/core/symbol-linker.ts#takesCall@e6f5f4d90da6
-    pub(crate) fn takes_call(self, function: &'m FunctionInfo, file: FileId, count: u32, passed: Option<&Passed<'r, 'm>>) -> Res<bool> {
+    pub(crate) fn takes_call(self, function: &'m FunctionInfo, file: FileId, count: u32, passed: Option<&Passed<'r, 'm>>) -> bool {
         let (run, model) = (self.run, self.run.model());
         let params = filled(run, function.params.of(model).iter());
         let (min, max) = arity_of(model, params.iter().copied(), function.variadic(model) == Some(true));
         if count < min || count > max {
-            return Ok(false);
+            return false;
         }
-        let Some(passed) = passed.filter(|passed| passed.kinds.len() == count as usize) else { return Ok(true) };
+        let Some(passed) = passed.filter(|passed| passed.kinds.len() == count as usize) else { return true };
         let rest = params.iter().position(|param| param.variadic(model) == Some(true));
         let meets = |place: usize, param: Option<&&'m model::ParamInfo>| {
             let Some(param) = param else { return true };
@@ -119,10 +119,10 @@ impl<'r, 'm> Cx<'r, 'm> {
             let one = if param.variadic(model) == Some(true) { ["[]", "*", "..."].iter().find_map(|many| written.strip_suffix(many)) } else { None };
             self.argument_meets(passed, place, one.unwrap_or(written), file) != Some(false)
         };
-        Ok(passed.kinds().enumerate().all(|(place, kind)| {
+        passed.kinds().enumerate().all(|(place, kind)| {
             let is_last = place + 1 == passed.kinds.len();
             meets(place, params.get(rest.map_or(place, |rest| place.min(rest)))) || (is_last && kind.starts_with("->") && meets(place, params.last()))
-        }))
+        })
     }
 
     /// Whether an argument can be handed to a parameter of a function of the file, with its type as written. `None` where
@@ -196,12 +196,9 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the class states a supertype by a path that ends in the name and begins outside of the packages of the project.
     fn extends_library_path(self, class: TypeRef, name: Text) -> bool {
-        let (run, model) = (self.run, self.run.model());
+        let run = self.run;
         let Some(class) = self.class_info(class) else { return false };
-        let stated = said(class.extends).into_iter().chain(class.implements.of(model).iter().copied());
-        stated
-            .map(|written| before_generics(run.text(written)))
-            .any(|written| written.strip_suffix(run.texts.get(name)).is_some_and(|path| path.ends_with('.')) && !self.under_project_package(written))
+        bases_of(class, run).map(before_generics).any(|written| before(written, ".", run.texts.get(name)).is_some() && !self.under_project_package(written))
     }
 
     /// The written type as arguments are compared with it: its key, and where it only is a name for another type, that one.
@@ -214,7 +211,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     {
         let (run, texts) = (self.run, &self.run.texts);
         let mut nullable = false;
-        for _ in 0..MAX_ALIASES {
+        for _ in 0..MAX_RESULT_DEPTH {
             if self.is_declared_type_parameter(file, written) {
                 return None;
             }
@@ -247,7 +244,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         while let Some(of_many) = head.strip_suffix("[]").or_else(|| head.strip_suffix("...")) {
             head = of_many;
         }
-        if !js_regex!(r"^[A-Za-z_$][\w$]*$").test(head) {
+        if !is_plain_name(head) {
             return false;
         }
         let Some(head) = self.run.texts.find(head) else { return false };
@@ -276,9 +273,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(import) = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name)) {
             return self.own_value(import.aliases(model), name).map_or_else(|| self.spelled_path(import, name), |_| None);
         }
-        let mut beside = self.tables.class_files.of(name).iter().filter(|holder| package_of(**holder) == Some(package));
-        let only = beside.next().filter(|_| beside.next().is_none())?;
-        self.declared_path_of(*only, name)
+        let beside = self.tables.class_files.of(name).iter().filter(|holder| package_of(**holder) == Some(package));
+        self.declared_path_of(*only(beside)?, name)
     }
 
     /// The file's own function, where the import of the name is one of a library: only if an argument is a class of the project
@@ -319,7 +315,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 mod tests {
     use super::*;
     use crate::basics::names::after_last;
-    use crate::tests::{borrowed, call, class, classes, fields, function, import, imports, list, param, typed, with_run, Given};
+    use crate::tests::{borrowed, call, class, classes, fields, function, functions, import, imports, list, param, params, typed, with_run, Given};
     use link_api::{CallHooks, Hooks, ValueForm};
 
     fn key_of(written: &str) -> Cow<'_, str> {
@@ -362,10 +358,10 @@ mod tests {
 
     impl World<'_> {
         fn ask<T>(self, ask: impl for<'r, 'm> FnOnce(Cx<'r, 'm>, Option<&Passed<'r, 'm>>) -> T) -> T {
-            let play = function("play", [20, 29], &fields(&[&list("params", self.params), &list("calls", &[call("draw", 25, self.call)])]));
+            let play = function("play", [20, 29], &fields(&[&params(self.params), &list("calls", &[call("draw", 25, self.call)])]));
             let own: Vec<String> = self.club.iter().filter_map(|field| field.strip_prefix("functions:").map(str::to_owned)).chain([play]).collect();
             let more: Vec<&str> = self.club.iter().copied().filter(|field| !field.starts_with("functions:")).collect();
-            let files = [("club.x", fields(&[&list("functions", &own), &fields(&more)])), ("cup.x", fields(self.cup))];
+            let files = [("club.x", fields(&[&functions(&own), &fields(&more)])), ("cup.x", fields(self.cup))];
             let files: Vec<(&str, &str)> = borrowed(&files).into_iter().chain(self.others.iter().copied()).collect();
             let given = Given { hooks: &HOOKS, loaded: FACTS, stated: self.stated, files: &files, ..Given::default() };
             with_run(given, |cx| ask(cx, cx.passed_arguments(cx.site("club.x", "play", 25), false).unwrap().as_ref()))
@@ -425,7 +421,7 @@ mod tests {
 
     #[test]
     fn a_language_that_compares_no_types_hands_nothing_over() {
-        let club = list("functions", &[function("play", [20, 29], &list("calls", &[call("draw", 25, r#""argKinds":["string"]"#)]))]);
+        let club = functions(&[function("play", [20, 29], &list("calls", &[call("draw", 25, r#""argKinds":["string"]"#)]))]);
         for loaded in ["", r#""calls":{"has":{}}"#] {
             with_run(Given { hooks: &HOOKS, loaded, files: &[("club.x", &club)], ..Given::default() }, |cx| {
                 assert!(cx.passed_arguments(cx.site("club.x", "play", 25), false).unwrap().is_none());
@@ -533,7 +529,7 @@ mod tests {
             alias("Loop", r#","extends":"Loop""#),
             class("String", [9, 9], &[], ""),
         ];
-        let functions = list("functions", &[function("draw", [40, 41], r#""typeParameterNames":["T","Boot"]"#)]);
+        let functions = functions(&[function("draw", [40, 41], r#""typeParameterNames":["T","Boot"]"#)]);
         let twin = classes(&[alias("Twin", r#","extends":"Boot""#)]);
         let cup = classes(&[rows.as_slice(), &[alias("Twin", r#","extends":"Boot""#)]].concat());
         World { cup: &[&cup, &functions], others: &[("twin.x", &twin)], call: r#""argKinds":["string"]"#, ..World::default() }.ask(|cx, _| {
@@ -556,11 +552,11 @@ mod tests {
     #[test]
     fn a_function_takes_a_call_by_the_number_and_the_kinds() {
         let world = |params: &[String], call: &str, count: u32| {
-            let cup = [list("functions", &[function("draw", [1, 2], &list("params", params))])];
+            let cup = [functions(&[function("draw", [1, 2], &list("params", params))])];
             World { call, cup: &[&cup[0]], ..World::default() }.ask(|cx, passed| {
                 let file = cx.file_of("cup.x");
                 let draw = &cx.run.analysis(file).functions.of(cx.run.model())[0];
-                cx.takes_call(draw, file, count, passed).unwrap()
+                cx.takes_call(draw, file, count, passed)
             })
         };
         let (text, number, block) = (|| typed("a", "String"), || typed("b", "Int"), || typed("block", "() -> Unit"));

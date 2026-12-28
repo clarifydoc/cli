@@ -16,7 +16,7 @@ impl<'m> Cx<'_, 'm> {
         let (run, model, file) = (self.run, self.run.model(), site.file);
         let class_part = run.texts.get(link.target_symbol).split('.').next();
         let Some(name) = class_part.and_then(|name| run.texts.find(name)) else { return Ok(None) };
-        let consumer = self.caller_class_at(file, site.symbol, site.line)?.unwrap_or(Text::EMPTY);
+        let consumer = self.caller_class_at(file, site.symbol, site.line).unwrap_or(Text::EMPTY);
         let held = self.scoped_name(Place { file, symbol: site.symbol, consumer }, site.name, 0, None)?;
         if held.is_none() && (self.member_hides(site, consumer)? || site.call.name_only(model).is_none()) {
             return Ok(None);
@@ -44,7 +44,7 @@ impl<'m> Cx<'_, 'm> {
     fn member_hides(self, site: Site<'m>, consumer: Text) -> Res<bool> {
         let (model, file) = (self.run.model(), site.file);
         let owner = self.class_of(TypeRef { name: consumer, file });
-        let caller = self.find_enclosing_callable(site, site.symbol)?;
+        let caller = self.find_enclosing_callable(site, site.symbol);
         if caller.is_some_and(|caller| caller.of(model).params.of(model).iter().any(|param| param.name == site.name)) {
             return Ok(true);
         }

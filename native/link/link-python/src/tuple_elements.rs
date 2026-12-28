@@ -1,5 +1,5 @@
 use link_api::TupleElements;
-use link_shared::{split_top_level, Split, Tail};
+use link_shared::{only, split_top_level, Split, Tail};
 use model::{trim, LINE_ENDS};
 use std::borrow::Cow;
 
@@ -14,8 +14,7 @@ fn present_type(written: &str) -> Option<&str> {
         let wrapped = arguments_of(text).filter(|(name, _)| matches!(*name, "Optional" | "Union"));
         let separator = if wrapped.is_some() { ',' } else { '|' };
         let arms = split_top_level(wrapped.map_or(text, |(_, inner)| inner), Split { separator, ..LIST });
-        let mut arms = arms.into_iter().filter(|arm| *arm != "None");
-        let arm = arms.next().filter(|_| arms.next().is_none())?;
+        let arm = only(arms.into_iter().filter(|arm| *arm != "None"))?;
         if arm == text {
             return Some(text);
         }

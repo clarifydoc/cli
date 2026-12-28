@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::calls::Place;
-use crate::tests::{import, imports};
+use crate::tests::{functions, import, imports, locals};
 use link_api::{ElementUse, ImportedDirectory};
 
 const NOTHING: [&str; 0] = [];
@@ -23,9 +23,9 @@ fn a_part_of_a_type_of_a_library_answers_for_it() {
     let own = League::of([kicks_off(""), ("text.kt", adds("Club", 1, "")), ("club.kt", one_class(without_members("Club", 1, "")))]);
     own.ask(|cx| {
         let part = crate::TypeRef { name: cx.name("Club"), file: cx.file_of("text.kt") };
-        assert_eq!(cx.library_type_part(part), Ok(false), "the project declares the type");
+        assert!(!cx.library_type_part(part), "the project declares the type");
     });
-    league.ask(|cx| assert_eq!(cx.library_type_part(crate::TypeRef { name: cx.name("String"), file: cx.file_of("text.kt") }), Ok(true)));
+    league.ask(|cx| assert!(cx.library_type_part(crate::TypeRef { name: cx.name("String"), file: cx.file_of("text.kt") })));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn a_private_member_and_one_that_the_call_does_not_fit_are_no_answer() {
 fn library_type(method: &str, in_class: &str, stated: Option<&str>) -> Option<String> {
     League::of([caller(["club.kickOff", "", method, in_class, ""])]).ask(|cx| {
         let site = cx.site(CALLER, "Match.start", 5);
-        let receiver = cx.call_receiver(site, cx.run.language_of(site.file)).unwrap().unwrap();
+        let receiver = cx.call_receiver(site, cx.run.language_of(site.file)).unwrap();
         let library = cx.library_receiver_type_of(Place::of(cx.run, site), &receiver, stated.map(|stated| cx.name(stated)));
         library.unwrap().map(|library| cx.run.texts.get(library).to_owned())
     })
@@ -104,18 +104,18 @@ fn the_type_of_a_receiver_is_what_is_written_on_its_name() {
     assert_eq!(of_param("sports.Text").as_deref(), Some("Text"), "a type is extended under its own name");
     assert_eq!([of_param("any"), of_param("List<Club>"), of_param("3d")], [None, None, None]);
     assert_eq!(library_type(&takes("club", "String", r#""typeAsWritten":"Number""#), "", None).as_deref(), Some("Number"));
-    assert_eq!(library_type("", &list("properties", &[named("club", "String", "")]), None).as_deref(), Some("String"));
+    assert_eq!(library_type("", &list("properties", &[typed("club", "String")]), None).as_deref(), Some("String"));
     assert_eq!(library_type(&takes("club", "String", ""), "", Some("Number")).as_deref(), Some("Number"), "a nearer binding says another");
 }
 
 #[test]
 fn every_local_of_the_name_states_the_same_type() {
     let of_locals = |locals: &[String]| library_type(&fields(&[&list("localTypes", locals), &takes("club", "Number", "")]), "", None);
-    let text = named("club", "String", "");
+    let text = typed("club", "String");
     assert_eq!(of_locals(&[text.clone(), text.clone()]).as_deref(), Some("String"));
-    assert_eq!(of_locals(&[text.clone(), named("club", "Number", "")]), None);
-    assert_eq!(of_locals(&[named("club", "String", r#""soft":true"#)]), None, "the author did not write it");
-    assert_eq!(of_locals(&[named("club", "String", r#""fromIndex":0"#)]), None);
+    assert_eq!(of_locals(&[text.clone(), typed("club", "Number")]), None);
+    assert_eq!(of_locals(&[typed_with("club", "String", r#""soft":true"#)]), None, "the author did not write it");
+    assert_eq!(of_locals(&[typed_with("club", "String", r#""fromIndex":0"#)]), None);
 }
 
 const ELEMENTS: Hooks = Hooks {
@@ -132,7 +132,7 @@ const COLLECTIONS: &str = r#""builtinTypes":["Iterable","List"]"#;
 /// The functions of a file that add `kickOff` to these collections, each on its own line from 1 on.
 fn on_collections(collections: &[&str]) -> String {
     let on = |(at, written): (usize, &&str)| function("kickOff", [at as u32 + 1; 2], &takes("clubs", written, IS_RECEIVER));
-    list("functions", &collections.iter().enumerate().map(on).collect::<Vec<_>>())
+    functions(&collections.iter().enumerate().map(on).collect::<Vec<_>>())
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn an_extension_on_a_collection_answers_for_its_element() {
     assert_eq!(asked("", &param, "", &["List<Car>", "List<Club>"]), ["more.kt kickOff:2 Injection"]);
     assert_eq!(asked("", &param, "", &["Iterable<Club>", "List<Club>"]), ["more.kt kickOff:2 Injection"], "that on its own collection");
     assert_eq!(asked("", &param, "", &["Iterable<Club>"]), ["more.kt kickOff:1 Injection"]);
-    assert_eq!(asked("", "", &list("properties", &[named("club", "List<Club>", "")]), &["List<Club>"]), ["more.kt kickOff:1 Injection"]);
+    assert_eq!(asked("", "", &list("properties", &[typed("club", "List<Club>")]), &["List<Club>"]), ["more.kt kickOff:1 Injection"]);
     let nearer = r#""receiverUntyped":true,"receiverFrom":{"from":"","type":"List<Club>"}"#;
     assert_eq!(asked(nearer, "", "", &["List<Club>"]), ["more.kt kickOff:1 Injection"]);
 }
@@ -183,23 +183,23 @@ const NO_DIRECTORY: Hooks = Hooks { package_directory: Some(|_, _, _, _| Importe
 fn a_value_of_a_type_from_a_package_of_a_library_is_no_class_of_the_project() {
     let builder = function("newSquad", [20, 22], r#""returnType":"kit.Squad","calls":[{"name":"squad","line":21,"kind":"internal","construction":"literal"}]"#);
     let asked = |method: &str, target: Option<&str>| {
-        let more = fields(&[&imports(&[import("example.com/kit", r#""specifiers":["kit"]"#)]), &list("functions", std::slice::from_ref(&builder))]);
+        let more = fields(&[&imports(&[import("example.com/kit", r#""specifiers":["kit"]"#)]), &functions(std::slice::from_ref(&builder))]);
         League { hooks: &NO_DIRECTORY, ..League::of([caller(["club.kickOff", "", method, "", &more])]) }.states(PACKAGES).ask(|cx| {
             let site = cx.site(CALLER, "Match.start", 5);
             cx.receiver_from_library(site, target.map(|target| cx.name(target)))
         })
     };
-    let typed = |written: &str| takes("club", written, "");
-    assert_eq!(asked(&typed("*kit.Squad"), None), Ok(true));
-    assert_eq!(asked(&typed("[]kit.Squad"), None), Ok(true), "the elements of a collection");
-    assert_eq!(asked(&typed("Squad"), None), Ok(false));
-    assert_eq!(asked(&typed("kit.Option[Club]"), Some("Club")), Ok(false), "its arguments name the class");
-    assert_eq!(asked(&typed("kit.Option[league.Club]"), Some("Club")), Ok(true), "a class of another package has the name");
-    assert_eq!(asked(&typed("kit.Squad"), Some("squad")), Ok(false), "a function here builds the class under this type");
-    let locals = |types: &[&str]| list("localTypes", &types.iter().map(|written| named("club", written, "")).collect::<Vec<_>>());
+    let taken = |written: &str| takes("club", written, "");
+    assert_eq!(asked(&taken("*kit.Squad"), None), Ok(true));
+    assert_eq!(asked(&taken("[]kit.Squad"), None), Ok(true), "the elements of a collection");
+    assert_eq!(asked(&taken("Squad"), None), Ok(false));
+    assert_eq!(asked(&taken("kit.Option[Club]"), Some("Club")), Ok(false), "its arguments name the class");
+    assert_eq!(asked(&taken("kit.Option[league.Club]"), Some("Club")), Ok(true), "a class of another package has the name");
+    assert_eq!(asked(&taken("kit.Squad"), Some("squad")), Ok(false), "a function here builds the class under this type");
+    let locals = |types: &[&str]| locals(&types.iter().map(|written| typed("club", written)).collect::<Vec<_>>());
     assert_eq!(asked(&locals(&["kit.Squad", "kit.Car"]), None), Ok(true));
     assert_eq!(asked(&locals(&["kit.Squad", "Car"]), None), Ok(false), "the call may stand in the block of the other");
-    let made = |from: &str| list("localTypes", &[named("club", "", &format!(r#""from":"{from}""#))]);
+    let made = |from: &str| list("localTypes", &[typed_with("club", "", &format!(r#""from":"{from}""#))]);
     assert_eq!([asked(&made("kit.Open()"), None), asked(&made(""), None)], [Ok(true), Ok(false)]);
 }
 
@@ -218,7 +218,7 @@ fn a_class_has_the_properties_of_its_base_in_a_library() {
     let club = |more: &str| without_members("Club", 1, &fields(&[r#""extends":"Screen""#, more]));
     assert_eq!(asked(club(""), "view").as_deref(), Some("View"));
     assert_eq!(asked(club(""), "coach"), None);
-    assert_eq!(asked(club(&list("properties", &[named("view", "Table", "")])), "view"), None, "the class declares it itself");
+    assert_eq!(asked(club(&list("properties", &[typed("view", "Table")])), "view"), None, "the class declares it itself");
     assert_eq!(asked(without_members("Club", 1, ""), "view"), None);
 }
 
@@ -246,12 +246,12 @@ fn on_property(called: &str, from: &str, files: &[(&'static str, String)]) -> Ve
 #[test]
 fn a_property_of_a_bound_value_has_what_the_project_adds_to_its_library_type() {
     let club = |more: &str| ("club.kt", one_class(without_members("Club", 1, more)));
-    let name = list("properties", &[named("name", "String", "")]);
+    let name = list("properties", &[typed("name", "String")]);
     let files = [club(&name), ("text.kt", adds("String", 1, ""))];
     assert_eq!(on_property("club.name.kickOff", "Club", &files), ["text.kt String.kickOff:2 Injection"]);
     assert_eq!(on_property("club.badge.kickOff", "Club", &files), NOTHING);
     assert_eq!(on_property("club.name().kickOff", "Club", &files), NOTHING, "a call is no property");
-    let match_of = ("round.kt", one_class(without_members("Round", 1, &list("properties", &[named("club", "Club", "")]))));
+    let match_of = ("round.kt", one_class(without_members("Round", 1, &list("properties", &[typed("club", "Club")]))));
     let [club, text] = files;
     assert_eq!(on_property("round.club.name.kickOff", "Round", &[match_of, club, text]), ["text.kt String.kickOff:2 Injection"]);
 }

@@ -16,7 +16,7 @@ pub(super) fn question(name: &str) -> Option<Question> {
         },
         "nearestEmbedded" => nearest_embedded,
         "directoryFunction" => |cx, asked, answer| {
-            let found = cx.directory_function(asked.file(1), asked.text(2))?;
+            let found = cx.directory_function(asked.file(1), asked.text(2));
             answer.definition_in(found.map(|found| (found.file, found.def)))
         },
         "projectGlobalMember" => |cx, asked, answer| {

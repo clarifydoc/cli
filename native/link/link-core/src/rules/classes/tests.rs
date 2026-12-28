@@ -12,7 +12,7 @@ mod strangers;
 mod stray;
 mod written_path;
 
-use crate::tests::{class, classes, fields, function, playing, with_shared, Given, PATH_HOOKS};
+use crate::tests::{class, classes, fields, function, link_shown, playing, with_shared, Given, PATH_HOOKS};
 use crate::{Cx, Link, Res, Site};
 use link_api::{Hooks, Lexical, Text};
 use model::{Confidence, SymbolLinkStrategy};
@@ -68,8 +68,8 @@ fn linked(rule: Rule, (hooks, stated, loaded): (&'static Hooks, &str, &str), cal
         |cx| {
             let site = cx.site(cx.run.path(cx.run.files()[0].file_path), caller, 5);
             let Some(link) = rule(cx, site, &cx.dotted_parts(site.name)).unwrap() else { return "none".to_string() };
-            let (file, symbol) = (cx.run.path(link.target_file).trim_end_matches(".scala"), cx.run.texts.get(link.target_symbol));
-            format!("{file} {symbol}:{} {:?} {:?}", link.target_line, link.strategy, link.confidence.expect("the rule says it"))
+            let shown = link_shown(cx.run, &link).replacen(".scala ", " ", 1);
+            format!("{shown} {:?} {:?}", link.strategy, link.confidence.expect("the rule says it"))
         },
     )
 }
@@ -85,5 +85,5 @@ fn or_miss<'m>(cx: Cx<'_, 'm>, site: Site<'m>, link: Option<Link>, miss: bool) -
     if link.is_some() || !miss {
         return Ok(link);
     }
-    cx.make_link(site, (site.file, cx.name("miss"), 0), Confidence::Inferred, SymbolLinkStrategy::Direct).map(Some)
+    Ok(Some(cx.make_link(site, (site.file, cx.name("miss"), 0), Confidence::Inferred, SymbolLinkStrategy::Direct)))
 }

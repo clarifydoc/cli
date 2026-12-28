@@ -72,10 +72,10 @@ impl<'m> Cx<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{calls, function, list, with_run, Given};
+    use crate::tests::{calls, function, functions, with_run, Given};
 
     fn fit_of(more: &str, ask: impl FnOnce(Cx, &CallInfo)) {
-        let play = list("functions", &[function("play", [1, 9], &calls("warm", 5, more))]);
+        let play = functions(&[function("play", [1, 9], &calls("warm", 5, more))]);
         with_run(Given { files: &[("club.go", &play)], ..Given::default() }, |cx| ask(cx, cx.site("club.go", "play", 5).call));
     }
 
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn arguments_count_against_a_file_that_a_parser_read() {
-        let play = list("functions", &[function("play", [1, 9], &[calls("warm", 5, r#""argCount":2"#)].concat())]);
+        let play = functions(&[function("play", [1, 9], &[calls("warm", 5, r#""argCount":2"#)].concat())]);
         let read = |more: &str| format!(r#"{play},"frontEnd":{{"parser":"tree-sitter","grammar":"go"{more}}}"#);
         let (whole, fallen) = (read(""), read(r#","fallback":"syntax-errors""#));
         let files = [("a.go", whole.as_str()), ("b.go", &fallen), ("c.go", &play)];
@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn a_receiver_and_an_operand_are_not_passed() {
         let params = r#""params":[{"name":"self","type":null,"defaultValue":null,"isReceiver":true},{"name":"club","type":null,"defaultValue":null},{"name":"other","type":null,"defaultValue":null,"isOperand":true}]"#;
-        let play = list("functions", &[function("play", [1, 9], params)]);
+        let play = functions(&[function("play", [1, 9], params)]);
         with_run(Given { files: &[("club.go", &play)], ..Given::default() }, |cx| {
             let play = &cx.run.analysis(cx.file_of("club.go")).functions.of(cx.run.model())[0];
             let names: Vec<&str> = passed_params(cx.run.model(), play.params).map(|param| cx.run.text(param.name)).collect();

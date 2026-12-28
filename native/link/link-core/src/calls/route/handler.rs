@@ -1,6 +1,6 @@
 //! The function that serves a route, by the name that the route gives it.
 
-use super::{by_name_alone, RouteLinks};
+use super::RouteLinks;
 use crate::basics::names::{after_last, before_last};
 use crate::classes::Hit;
 use crate::{Link, Res, Site, Told};
@@ -20,7 +20,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         if let Some(export) = of_file.filter(|_| cx.tables.symbols.get(self.file, handler).is_some_and(|def| def.reexport())) {
             link = Some(self.passed_on(export, handler)?);
         }
-        let elsewhere = link.is_some_and(|link| by_name_alone(&link) && names_another_class(texts.get(handler), texts.get(link.target_symbol)));
+        let elsewhere = link.is_some_and(|link| link.by_name_alone() && names_another_class(texts.get(handler), texts.get(link.target_symbol)));
         let (link, unseen) = self.in_file(link, handler);
         // A handler that is named by its class is a method of that class or nothing. The method of another class that bears the
         // name is another action, and the route keeps the name of its handler without a link.
@@ -70,9 +70,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         // A route that is declared on a method is served by that one: three controllers of one file can each define `list`.
         let is_bare = !run.texts.get(handler).contains(['.', '#']);
         if let Some(on) = is_bare.then(|| cx.method_at_route(self.file, handler, self.route.line)).flatten() {
-            let method = on.function.of(model);
-            let symbol = run.texts.member(run.class_name(on.class.of(model)), method.name);
-            let link = self.set_on(link, handler, (symbol, method), None);
+            let link = self.set_on(link, handler, (on.symbol(run), on.function.of(model)), None);
             if on.declared && on.overloaded {
                 return (Some(Link { confidence: Some(Confidence::Extracted), declared: true, chosen: true, ..link }), false);
             }
@@ -90,7 +88,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
 
     /// The link with this function of the file as its target. Where there is none yet, several classes or functions of the file
     /// declare the name, so that the bare name is none of them.
-    fn set_on(&self, link: Option<Link>, handler: Text, (symbol, function): (Text, &FunctionInfo), confidence: Option<Confidence>) -> Link {
+    pub(super) fn set_on(&self, link: Option<Link>, handler: Text, (symbol, function): (Text, &FunctionInfo), confidence: Option<Confidence>) -> Link {
         let target = Hit { file: self.file, symbol, line: function.line };
         let link = link.unwrap_or_else(|| self.link(handler, target, Confidence::Extracted, SymbolLinkStrategy::Direct));
         let target_column: Option<Num> = function.column(self.cx.run.model());
@@ -125,20 +123,15 @@ impl<'m> RouteLinks<'_, '_, 'm> {
     /// those names have their types. The link stays the route's.
     // port: src/core/symbol-linker.ts#resolveRegistrarHandler@faae91b85a8f
     fn registrar_handler(&self, handler: Text) -> Res<Option<Link>> {
-        let (run, model, line) = (self.cx.run, self.cx.run.model(), self.route.line);
-        if !js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$", "").test(run.texts.get(handler)) {
+        if !js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$", "").test(self.cx.run.texts.get(handler)) {
             return Ok(None);
         }
-        let analysis = run.analysis(self.file);
-        let functions = analysis.functions.of(model).iter().map(|function| (None, function));
-        let methods = analysis.classes.of(model).iter().flat_map(|class| class.methods.of(model).iter().map(move |method| (Some(class), method)));
-        let around = functions.chain(methods).filter(|(_, function)| function.line <= line && line <= function.end_line);
-        // The first of the smallest.
-        let Some((class, function)) = around.min_by_key(|(_, function)| function.end_line - function.line) else { return Ok(None) };
-        let registrar = class.map_or(function.name.into(), |class| run.texts.member(run.class_name(class), function.name));
+        // A function that is written on one line holds the route of that line too.
+        let holds = |function: &FunctionInfo| function.line <= self.route.line && self.route.line <= function.end_line;
+        let Some(registrar) = self.cx.shortest_callable(self.file, holds) else { return Ok(None) };
         let link = (self.resolve)(Site { symbol: registrar, ..self.site(self.file, handler) })?;
         // A last name that is guessed across the project says nothing that the names of the function did not.
-        Ok(link.filter(|link| !by_name_alone(link)).map(|link| Link { source_symbol: self.symbol, ..link }))
+        Ok(link.filter(|link| !link.by_name_alone()).map(|link| Link { source_symbol: self.symbol, ..link }))
     }
 }
 

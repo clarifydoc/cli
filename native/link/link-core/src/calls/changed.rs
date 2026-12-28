@@ -56,11 +56,11 @@ impl<'r> Cx<'r, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{function, list, with_run, Given};
+    use crate::tests::{function, functions, with_run, Given};
 
     #[test]
     fn a_changed_definition_leads_to_its_own_rest() {
-        let holds = list("functions", &[function("warm", [3, 9], "")]);
+        let holds = functions(&[function("warm", [3, 9], "")]);
         with_run(Given { files: &[("club.go", &holds)], ..Given::default() }, |cx| {
             let own = *cx.tables.symbols.get(cx.file_of("club.go"), cx.name("warm")).unwrap();
             let rest = |end_line| Rest { end_line, ..Rest::default() };

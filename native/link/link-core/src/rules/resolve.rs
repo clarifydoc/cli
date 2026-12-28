@@ -8,7 +8,7 @@ use crate::scopes::span_holds;
 use crate::shape::dotted_leaf;
 use crate::tables::{bare_supertype_name, CallSite};
 use crate::{Cx, InvokeVerdict, Link, LinkForm, Res, Site, Told};
-use link_api::Text;
+use link_api::{is_said, Text};
 use model::{
     CallInfoConstruction, CallInfoKind, CallInfoThroughVerb, ClassInfo, Confidence, DeclarationSpan, FunctionInfo, Id, ManifestFactsHas, SymbolLinkStrategy,
 };
@@ -31,7 +31,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The link of the call by all the rules.
     // port: src/core/symbol-linker.ts#resolveCallAt@b4d38f9be4e7
     pub(crate) fn resolve_call_at(self, site: Site<'m>) -> Res<Option<Link>> {
-        let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
+        let (run, model) = (self.run, self.run.model());
         let (file, name) = (site.file, site.name);
         let site = self.unless_bound_here(site);
         let via = site.via(model).and_then(Text::said);
@@ -44,7 +44,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             link = self.by_the_fallback_name(site)?;
         }
         if link.is_none() {
-            link = self.trait_impl_on_caller_type(site)?;
+            link = self.trait_impl_on_caller_type(site);
         }
         let Some(mut link) = link else { return Ok(None) };
         let own_file = link.target_file == file;
@@ -59,11 +59,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !is_reached {
             return Ok(None);
         }
-        let symbol = texts.get(link.target_symbol);
         if let Some(span) = site.call.declared_at(model).filter(|_| own_file) {
-            let of_name = || symbol.strip_prefix(texts.get(name)).is_some_and(|rest| rest.starts_with('.'));
-            if link.target_symbol == name || link.strategy == SymbolLinkStrategy::Constructor && of_name() {
-                let Some(pinned) = self.pinned_to_declaration(site, span, link)? else { return Ok(None) };
+            if link.target_symbol == name || link.strategy == SymbolLinkStrategy::Constructor && self.is_member_of(link.target_symbol, name) {
+                let Some(pinned) = self.pinned_to_declaration(site, span, link) else { return Ok(None) };
                 link = pinned;
             }
         }
@@ -71,37 +69,37 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(None);
         }
         if own_file && site.line != 0 && run.states(run.language_of(file), |stated| stated.lexical_call_scope) {
-            return self.of_the_class_in_scope(site, link);
+            return Ok(self.of_the_class_in_scope(site, link));
         }
         Ok(Some(link))
     }
 
     /// The link to a member of a class that the file declares several times: where the scopes of the call name another one of
     /// them, the link goes to its member of the name, and there is none where that class has no such member.
-    fn of_the_class_in_scope(self, site: Site<'m>, link: Link) -> Res<Option<Link>> {
+    fn of_the_class_in_scope(self, site: Site<'m>, link: Link) -> Option<Link> {
         let (run, model, file, line) = (self.run, self.run.model(), site.file, link.target_line);
         let written = run.texts.get(link.target_symbol).split_once('.').filter(|(owner, _)| !owner.is_empty());
-        let Some((owner, member)) = written.map(|(owner, member)| (run.texts.keep(owner), member)) else { return Ok(Some(link)) };
+        let Some((owner, member)) = written.map(|(owner, member)| (run.texts.keep(owner), member)) else { return Some(link) };
         if self.twins(file).called(run, owner).len() < 2 {
-            return Ok(Some(link));
+            return Some(link);
         }
-        let Told::Is(chosen) = self.local_class_definition(Site::unwritten(file, site.symbol, owner, site.line))? else { return Ok(Some(link)) };
+        let Told::Is(chosen) = self.local_class_definition(Site::unwritten(file, site.symbol, owner, site.line)) else { return Some(link) };
         let (chosen, classes) = (chosen.of(model), run.analysis(file).classes.of(model));
         let holds = |class: &ClassInfo, line: u32| class.line <= line && line <= class.end_line;
         if holds(chosen, line) {
-            return Ok(Some(link));
+            return Some(link);
         }
         // A class of a function beside one at the top is reached through what the function returns and never by the bare name.
         let reached = self.twins(file).called(run, owner).find(|class| holds(&classes[*class as usize], line));
         if reached.is_some_and(|reached| !self.twins(file).classes_by_name(run).contains(&reached)) {
-            return Ok(Some(link));
+            return Some(link);
         }
         // `super().play()` in `class Club(Club)`: the name is that class, and the base's member runs.
         if link.strategy == SymbolLinkStrategy::Inheritance && holds(chosen, site.line) {
-            return Ok(Some(link));
+            return Some(link);
         }
         let method = chosen.methods.of(model).iter().find(|method| run.text(method.name) == member);
-        Ok(method.map(|method| Link { target_line: method.line, ..link }))
+        method.map(|method| Link { target_line: method.line, ..link })
     }
 
     /// The call as one inside the file where an import explains it and does not bind its name: a scope of the file declares
@@ -112,15 +110,14 @@ impl<'r, 'm> Cx<'r, 'm> {
             return site;
         }
         let from = run.imports_of(site.file).iter().filter(|import| Some(Text::from(import.source)) == site.target);
-        let said = |text: Option<Text>| text.and_then(Text::said).is_some();
         if site.call.declared_at(model).is_some()
-            && !said(site.via(model))
-            && !said(site.member)
+            && !is_said(site.via(model))
+            && !is_said(site.member)
             && from.clone().any(|import| run.specifiers(import).has(site.name))
         {
             return site.internal();
         }
-        let head = run.texts.get(site.name).split_once('.').filter(|_| said(site.target)).map(|(head, _)| run.texts.keep(head));
+        let head = run.texts.get(site.name).split_once('.').filter(|_| is_said(site.target)).map(|(head, _)| run.texts.keep(head));
         let yields = |head| from.clone().next().is_some() && from.clone().all(|import| self.star_yields_in(site.file, import, head));
         if head.is_some_and(yields) {
             return site.internal();
@@ -161,43 +158,43 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// A link to a function or a class of the caller's own file, held to the declaration that the scopes bind the name to.
     /// `None` where it leads to another one of the name.
     // port: src/core/symbol-linker.ts#pinnedToDeclaration@3e6677ace466
-    fn pinned_to_declaration(self, site: Site<'m>, span: Id<DeclarationSpan>, link: Link) -> Res<Option<Link>> {
+    fn pinned_to_declaration(self, site: Site<'m>, span: Id<DeclarationSpan>, link: Link) -> Option<Link> {
         let (run, model) = (self.run, self.run.model());
         if self.on_declaration(&[span], &link) {
-            return Ok(Some(Link { declared: true, ..link }));
+            return Some(Link { declared: true, ..link });
         }
         // The class that is written there, where the index has a later one of its name.
         let mut classes = run.analysis(site.file).classes.of(model).iter();
         if let Some(class) = classes.find(|class| run.class_name(class) == site.name && span_holds(span.of(model), class.line, None)) {
             let link = if link.strategy == SymbolLinkStrategy::Constructor { link.by(SymbolLinkStrategy::Direct) } else { link };
             let on_class = Link { target_symbol: site.name, target_line: class.line, target_column: None, declared: true, ..link };
-            return if site.reference { Ok(Some(on_class)) } else { self.construction_of(on_class, site, Some(class)).map(Some) };
+            return if site.reference { Some(on_class) } else { Some(self.construction_of(on_class, site, Some(class))) };
         }
         // Who declares the name hands the function on, or a factory gives it back.
         if link.confidence == Some(Confidence::Inferred) || link.strategy == SymbolLinkStrategy::FactoryVia {
-            return Ok(Some(link));
+            return Some(link);
         }
-        Ok(self.handed_to_holder(site, span, &link)?.then_some(Link { confidence: Some(Confidence::Inferred), ..link }))
+        self.handed_to_holder(site, span, &link).then_some(Link { confidence: Some(Confidence::Inferred), ..link })
     }
 
     /// `<Self as Ranked>::rank(self)`, where the project has no trait `Ranked`: what the caller's own type declares for that
     /// trait, other than the caller itself.
     // port: src/core/symbol-linker.ts#traitImplOnCallerType@b7c7f7fe6d0b
-    fn trait_impl_on_caller_type(self, site: Site<'m>) -> Res<Option<Link>> {
+    fn trait_impl_on_caller_type(self, site: Site<'m>) -> Option<Link> {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
-        let Some(wanted) = site.call.fallback_trait(model).map(|wanted| run.text(wanted)).filter(|wanted| !wanted.is_empty()) else { return Ok(None) };
+        let wanted = site.call.fallback_trait(model).map(|wanted| run.text(wanted)).filter(|wanted| !wanted.is_empty())?;
         let name = texts.get(site.name).replace("::", ".");
-        let Some(leaf) = dotted_leaf(&name) else { return Ok(None) };
-        let Some(owner) = self.caller_class(site)?.and_then(Text::said) else { return Ok(None) };
-        let Some(class) = self.tables.class_at.get(site.file, owner) else { return Ok(None) };
+        let leaf = dotted_leaf(&name)?;
+        let owner = self.caller_class(site).and_then(Text::said)?;
+        let class = self.tables.class_at.get(site.file, owner)?;
         let symbol = texts.keep(&[texts.get(owner), ".", leaf].concat());
         // A type has one definition of the name for each trait, so the caller is told by its lines.
         let is_caller = |method: &FunctionInfo| symbol == site.symbol && site.line >= method.line && site.line <= method.end_line;
         let of_trait = |method: &FunctionInfo| method.trait_impl(model).is_some_and(|of| bare_supertype_name(run.text(of)) == wanted);
         let mut methods = class.of(model).methods.of(model).iter();
-        let Some(method) = methods.find(|method| run.text(method.name) == leaf && of_trait(method) && !is_caller(method)) else { return Ok(None) };
+        let method = methods.find(|method| run.text(method.name) == leaf && of_trait(method) && !is_caller(method))?;
         let link = Link::direct(site, Hit { file: site.file, symbol, line: method.line });
-        Ok(Some(Link { confidence: Some(Confidence::Inferred), via_type: Some(owner), via_type_file: Some(site.file), form: LinkForm::Made, ..link }))
+        Some(Link { confidence: Some(Confidence::Inferred), via_type: Some(owner), via_type_file: Some(site.file), form: LinkForm::Made, ..link })
     }
 
     /// The link by the body of the rules, with what the call says of itself held against it.
@@ -241,7 +238,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         if let Some(at) = link.filter(|link| is_built(link) && call.arg_count.is_some()) {
-            if self.converts_by_name(language, site.name)? {
+            if self.converts_by_name(language, site.name) {
                 link = Some(self.on_built_class(at).by(SymbolLinkStrategy::ClassName));
             }
         }
@@ -254,12 +251,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 link = self.verb_receiver_member(site, verb, link)?;
             } else {
                 // Nothing here says whose member a chain names: neither its last name alone nor what built its head does.
-                let is_guess = |link: &Link| match link.strategy {
-                    SymbolLinkStrategy::UniqueGlobal | SymbolLinkStrategy::UniqueGlobalBlind => true,
-                    SymbolLinkStrategy::FactoryVia => parts > 2,
-                    _ => false,
-                };
-                link = link.filter(|link| !is_guess(link));
+                link = link.filter(|link| !(link.by_name_alone() || parts > 2 && link.strategy == SymbolLinkStrategy::FactoryVia));
             }
         }
         Ok(link.map(|link| {
@@ -288,7 +280,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let binds = |specifier: &str| specifier == name || specifier.strip_suffix(name).is_some_and(|before| before.ends_with(" as "));
         let imports = self.imports_at_line(site.file, Some(site.line));
         let bound_by_import = imports.iter().any(|import| imports.names(run, import).any(|specifier| binds(texts.get(specifier))));
-        let bound_here = self.shadowed_locally(site.file, site.symbol, site.name)?;
+        let bound_here = self.shadowed_locally(site.file, site.symbol, site.name);
         let member = texts.keep(&[name, ".", verb].concat());
         let found = self.resolve_call_to_definition_body(Site { name: member, ..site.without(Dropped::THROUGH_VERB) })?;
         let is_member = |found: &Link| {

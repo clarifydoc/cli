@@ -6,7 +6,7 @@ use crate::classes::Hit;
 use crate::shape::HAS_ANGLE;
 use crate::{Cx, Link, Res, Site, SymbolDef};
 use js_regex::js_regex;
-use link_api::Text;
+use link_api::{is_said, Text};
 use model::{Confidence, SymbolLinkStrategy};
 
 impl<'m> Cx<'_, 'm> {
@@ -20,7 +20,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Some(link));
             }
         }
-        if internal && bare_name && target_file == file && site.via(model).and_then(Text::said).is_none() {
+        if internal && bare_name && target_file == file && !is_said(site.via(model)) {
             if let Some(link) = self.made_by_a_factory(site, asked, found.def)? {
                 return Ok(Some(link));
             }
@@ -32,9 +32,9 @@ impl<'m> Cx<'_, 'm> {
         }
         // A bare name in a class can be a member of a base that the files do not show.
         if link.confidence == Some(Confidence::Extracted) && bare_name && !asked.bare_is_function {
-            let owner = if owner_class.is_some() { owner_class } else { self.caller_class(site)? };
+            let owner = if owner_class.is_some() { owner_class } else { self.caller_class(site) };
             if let Some(owner) = owner.and_then(Text::said) {
-                let own = target_file == file && (self.is_under(def.name, owner) || self.member_class_of(target_file, &def) == Some(owner));
+                let own = target_file == file && (self.is_member_of(def.name, owner) || self.member_class_of(target_file, &def) == Some(owner));
                 if !own && !self.tables.class_at.has(target_file, def.name) && self.unseen_ancestor(owner, file)? {
                     link.confidence = Some(Confidence::Inferred);
                 }
@@ -46,7 +46,7 @@ impl<'m> Cx<'_, 'm> {
         if site.reference {
             return Ok(Some(link));
         }
-        self.construction_link(link, site).map(Some)
+        Ok(Some(self.construction_link(link, site)))
     }
 
     /// `context.Set<Entities.Account>()` depends on `Account`, where the project has one class of the name (strategy 8). Of
@@ -60,14 +60,14 @@ impl<'m> Cx<'_, 'm> {
         let Some(argument) = argument else { return Ok(None) };
         let name = after_last(argument, ".");
         let Some(name) = texts.find(name) else { return Ok(None) };
-        let Some(entry) = self.class_entry_for(self.tables.class_catalog.get(name), site.file, None)? else { return Ok(None) };
+        let Some(entry) = self.class_entry_for(self.tables.class_catalog.get(name), site.file, None) else { return Ok(None) };
         // A bare one that an import of the file takes from a library is that library's.
         let of_library = !argument.contains('.') && self.imported_library_class(site.file, name, None)?;
         if of_library || !self.means_only_class(site.file, entry, name)? {
             return Ok(None);
         }
         let (symbol, line) = entry.constructor.unwrap_or((name, entry.line));
-        self.make_link(site, (entry.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::TypeArgument).map(Some)
+        Ok(Some(self.make_link(site, (entry.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::TypeArgument)))
     }
 
     /// The call of a name that holds what an imported factory gave (`const warmup = makeWarmup({ … })`): it reaches the factory,
@@ -83,14 +83,12 @@ impl<'m> Cx<'_, 'm> {
                 let made = factory.and_then(|factory| self.import_of_factory(file, factory).map(|source| (factory, source)));
                 made.filter(|_| !self.tables.class_at.has(file, def.name)).map(|made| (made, Some(def.name)))
             }
-            None if site.member.and_then(Text::said).is_some() => None,
-            None => self.local_factory_binding(file, site.symbol, site.name)?.map(|bound| ((bound.factory, bound.source), None)),
+            None if is_said(site.member) => None,
+            None => self.local_factory_binding(file, site.symbol, site.name).map(|bound| ((bound.factory, bound.source), None)),
         };
         let Some((made, exported)) = made else { return Ok(None) };
-        if let Some(name) = exported {
-            if self.function_name_index(file)?.names.contains(name) {
-                return Ok(None);
-            }
+        if exported.is_some_and(|name| self.function_name_index(file).names.contains(name)) {
+            return Ok(None);
         }
         self.via_factory_link(site, made, Cx::resolve_call_to_definition_body)
     }

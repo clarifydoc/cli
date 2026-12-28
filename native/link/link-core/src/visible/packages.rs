@@ -142,23 +142,22 @@ impl<'r> Cx<'r, '_> {
             let is_test = self.package_test(file);
             let own: Vec<&str> = run.analysis(file).package_name(run.model()).map_or_else(Vec::new, |name| run.text(name).split('.').collect());
             let around = || (1..=own.len()).rev().map(|length| &own[..length]);
-            let mut add = |files: &[FileId]| -> Res<()> {
+            let mut add = |files: &[FileId]| {
                 for other in files.iter().filter(|other| **other != file) {
                     if is_test || !self.package_test(*other) {
                         seen.set(*other, ());
                     }
                 }
-                Ok(())
             };
             for package in around() {
-                add(self.files_of_package(family, &package.join(".")))?;
+                add(self.files_of_package(family, &package.join(".")));
             }
             let own_imports = run.imports_of(file).iter().map(|import| Text::from(import.source));
             for source in own_imports.chain(self.project_imports_of(file).iter().copied()) {
                 let segments: Vec<&str> = run.texts.get(source).split('.').filter(|segment| !segment.is_empty()).collect();
                 let prefixes = once(&own[..0]).chain(around());
                 if let Some(files) = prefixes.map(|prefix| [prefix, &segments].concat()).find_map(|path| self.package_import_files(family, &path)) {
-                    add(&files)?;
+                    add(&files);
                 }
             }
             Ok(seen)
@@ -198,13 +197,18 @@ impl<'r> Cx<'r, '_> {
                 if leads {
                     continue;
                 }
-                let project = self.package_project_of(self.run.text(import.source), language)?;
+                let project = self.imported_project(import.source.into(), language)?;
                 let other = project.filter(|project| *project != Text::EMPTY && *project != project_of(self.run, file) && !found.contains(project));
                 found.extend(other);
             }
             Ok(found.into())
         })?;
         Ok(projects)
+    }
+
+    /// [`Cx::package_project_of`], kept: many files import the same package.
+    pub(crate) fn imported_project(self, source: Text, language: Language) -> Res<Option<Text>> {
+        self.caches.visible.imported_project.get_or_try((source, language), || self.package_project_of(self.run.texts.get(source), language))
     }
 
     /// The sub-project whose package the import names, that of the longest name where several fit. A longer path still names the

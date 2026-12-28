@@ -27,7 +27,7 @@ impl OwnerPathEnv for Scope<'_, '_> {
 
     fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {
         let (cx, run) = (self.cx, self.cx.run);
-        let Some(name) = cx.scoped_type_name(Some(written), run.language_of(file))? else { return Ok(None) };
+        let Some(name) = cx.scoped_type_name(Some(written), run.language_of(file)) else { return Ok(None) };
         let found = cx.type_ref_for(name, file, project_of(run, file), None, Told::Is(run.texts.keep(written)))?;
         Ok(found.map(|found| found.class))
     }

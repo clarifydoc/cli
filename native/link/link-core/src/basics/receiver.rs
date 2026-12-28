@@ -3,7 +3,7 @@
 use super::limits::MAX_RECEIVER_CHAIN;
 use super::names::receiver_segment;
 use crate::calls::Chain;
-use crate::{Cx, Res, Segment, Site};
+use crate::{Cx, Segment, Site};
 use link_api::{Run, Text};
 use link_shared::written::{closing_bracket, is_word, matching_paren};
 use model::{is_space, Language};
@@ -123,40 +123,40 @@ impl<'m> Cx<'_, 'm> {
     /// The steps before the last name of a call's text. One that is an index is there only where a language says what an index
     /// gives, and has the name of the member that it calls. That name is empty where a list has no such member.
     // port: src/core/symbol-linker.ts#receiverChainOf@0e46c1d3116c
-    pub(crate) fn receiver_chain_of(self, call_name: &str, language: Option<Language>) -> Res<Option<Chain>> {
+    pub(crate) fn receiver_chain_of(self, call_name: &str, language: Option<Language>) -> Option<Chain> {
         let run = self.run;
-        let Some(mut steps) = receiver_chain(run, call_name) else { return Ok(None) };
+        let mut steps = receiver_chain(run, call_name)?;
         if steps.iter().any(|step| step.index) {
             let stated = language.and_then(|language| run.facts_for(language)?.value_out).map(|out| out.of(run.model()));
-            let Some(out) = stated.filter(|out| out.index.is_some() || out.array_index.is_some()) else { return Ok(None) };
+            let out = stated.filter(|out| out.index.is_some() || out.array_index.is_some())?;
             let member = out.index.map_or(Text::EMPTY, Text::from);
             steps.iter_mut().filter(|step| step.index).for_each(|step| step.name = member);
         }
-        Ok(Some(steps.into()))
+        Some(steps.into())
     }
 
     /// The steps before the called name; none where the text does not say them.
     // port: src/core/symbol-linker.ts#callReceiver@25a5fc6a4f49
-    pub(crate) fn call_receiver(self, site: Site<'m>, language: Language) -> Res<Option<Chain>> {
+    pub(crate) fn call_receiver(self, site: Site<'m>, language: Language) -> Option<Chain> {
         let texts = &self.run.texts;
         let name = texts.get(site.name);
-        if self.written_from_top(site)? {
+        if self.written_from_top(site) {
             return self.receiver_chain_of(&["::", name].concat(), Some(language));
         }
         self.receiver_chain_of(name, Some(language))
     }
 
     /// The steps of a value that is a call or a path itself. `None` for none, and for more than a receiver may have.
-    pub(crate) fn chain_of_value(self, value: Text, language: Language) -> Res<Option<Chain>> {
-        let chain = self.receiver_chain_of(&[self.run.texts.get(value), ".x"].concat(), Some(language))?;
-        Ok(chain.filter(|chain| (1..=MAX_RECEIVER_CHAIN + 1).contains(&chain.len())))
+    pub(crate) fn chain_of_value(self, value: Text, language: Language) -> Option<Chain> {
+        let chain = self.receiver_chain_of(&[self.run.texts.get(value), ".x"].concat(), Some(language));
+        chain.filter(|chain| (1..=MAX_RECEIVER_CHAIN + 1).contains(&chain.len()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{calls, function, list, with_run, Given};
+    use crate::tests::{calls, function, functions, with_run, Given};
 
     /// The steps as text: `new` before one that builds, `()` with what stands in them behind a call, `[]` behind an index.
     fn told(cx: Cx, chain: Option<&[Segment]>) -> String {
@@ -234,7 +234,7 @@ mod tests {
         ];
         for (stated, wanted) in stated {
             with_run(Given { stated, ..Given::default() }, |cx| {
-                let of = |call, language| told(cx, cx.receiver_chain_of(call, language).unwrap().as_deref());
+                let of = |call, language| told(cx, cx.receiver_chain_of(call, language).as_deref());
                 assert_eq!([of("rows[i].wash", Some(Language::Go)), of("rows.wash", Some(Language::Go))], wanted);
                 assert_eq!([of("rows[i].wash", None), of("rows.wash", None)], ["none", "rows"]);
             });
@@ -243,12 +243,12 @@ mod tests {
 
     #[test]
     fn the_receiver_of_a_call_is_that_of_the_name_that_is_asked_for() {
-        let row = |more| list("functions", &[function("play", [1, 9], &calls("team.kit.wash", 5, more))]);
+        let row = |more| functions(&[function("play", [1, 9], &calls("team.kit.wash", 5, more))]);
         with_run(Given { files: &[("a.go", &row("")), ("b.go", &row(r#""globalScope":true"#))], ..Given::default() }, |cx| {
             let site = cx.site("a.go", "play", 5);
-            let of = |site| cx.call_receiver(site, Language::Go).map(|chain| told(cx, chain.as_deref()));
-            assert_eq!([of(site), of(Site { name: cx.name("rest"), ..site })], [Ok("team kit".into()), Ok(String::new())]);
-            assert_eq!(of(cx.site("b.go", "play", 5)), Ok("team kit".into()), "a name from the outermost scope");
+            let of = |site| told(cx, cx.call_receiver(site, Language::Go).as_deref());
+            assert_eq!([of(site), of(Site { name: cx.name("rest"), ..site })], ["team kit", ""]);
+            assert_eq!(of(cx.site("b.go", "play", 5)), "team kit", "a name from the outermost scope");
         });
     }
 }

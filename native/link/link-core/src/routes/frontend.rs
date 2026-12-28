@@ -1,11 +1,11 @@
-use link_api::{NumberMap, NumberTable, Run};
+use link_api::{NumberSet, NumberTable, Run};
 use model::{RouteInfoKind, Str};
 
 /// The sub-projects that are a frontend: no file of theirs declares a route of an API or starts a server, and in a third of
 /// their code files or more there is a page, a screen or a part of one. What the row of a contract names there is a client. A
 /// page beside a dozen files without one is a server whose routes nobody read. A contract states an API and serves none.
 // port: src/core/symbol-linker.ts#frontendProjectIds@c9abbc5e78d4
-pub(super) fn frontend_project_ids(run: &Run) -> NumberMap<Str, ()> {
+pub(super) fn frontend_project_ids(run: &Run) -> NumberSet<Str> {
     #[derive(Default)]
     struct Project {
         serves: bool,
@@ -26,11 +26,7 @@ pub(super) fn frontend_project_ids(run: &Run) -> NumberMap<Str, ()> {
         project.shown += usize::from(shows);
     }
     let is_frontend = |project: &Project| !project.serves && project.shown > 0 && project.shown * 3 >= project.files;
-    let mut frontends = NumberMap::default();
-    for (id, _) in projects.rows().iter().filter(|(_, project)| is_frontend(project)) {
-        frontends.insert(*id, ());
-    }
-    frontends
+    projects.rows().iter().filter(|(_, project)| is_frontend(project)).map(|(id, _)| *id).collect()
 }
 
 #[cfg(test)]
@@ -42,7 +38,7 @@ mod tests {
     fn is_frontend(files: &[(&str, &[String])]) -> bool {
         with_project(files, |cx| {
             let frontends = frontend_project_ids(cx.run);
-            frontends.contains_key(&cx.run.files()[0].project_id)
+            frontends.contains(&cx.run.files()[0].project_id)
         })
     }
 

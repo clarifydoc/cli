@@ -1,4 +1,4 @@
-use crate::tests::{borrowed, class, classes, fields, functions, import, imports, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, class, classes, fields, import, imports, named_functions, with_run, Given, BY_PATH, PATH_HOOKS};
 
 /// An import that puts the members of the module in scope.
 fn within(module: &str, more: &str) -> String {
@@ -20,8 +20,8 @@ fn found(file: &str, name: &str, named: bool) -> Option<(String, String, bool)> 
 
 #[test]
 fn an_import_brings_the_members_of_its_module_or_those_that_it_lists() {
-    let scores = functions(&["tally", "reset"]);
-    let of = |rows: &[String], name: &str| meant("", &[("a.kt", &imports(rows)), ("scores.kt", &scores), ("other.kt", &functions(&["tally"]))], name);
+    let scores = named_functions(&["tally", "reset"]);
+    let of = |rows: &[String], name: &str| meant("", &[("a.kt", &imports(rows)), ("scores.kt", &scores), ("other.kt", &named_functions(&["tally"]))], name);
     assert_eq!(of(&[within("scores.kt", "")], "tally"), found("scores.kt", "tally", false));
     assert_eq!(of(&[within("scores.kt", r#","names":["tally"]"#)], "tally"), found("scores.kt", "tally", true));
     assert_eq!(of(&[within("scores.kt", r#","names":["reset"]"#)], "tally"), None);
@@ -37,7 +37,7 @@ fn an_import_brings_the_members_of_its_module_or_those_that_it_lists() {
 
 #[test]
 fn an_import_that_binds_the_name_itself_goes_before_one_that_brings_a_whole_module() {
-    let (scores, club) = (functions(&["tally", "Club"]), classes(&[class("Club", [1, 9], &[], "")]));
+    let (scores, club) = (named_functions(&["tally", "Club"]), classes(&[class("Club", [1, 9], &[], "")]));
     let binds = import("club.kt", r#""specifiers":["Club"]"#);
     let of = |rows: &[String]| meant("", &[("a.kt", &imports(rows)), ("scores.kt", &scores), ("club.kt", &club)], "Club");
     assert_eq!(of(&[within("scores.kt", ""), binds.clone()]), found("club.kt", "Club", true));
@@ -51,7 +51,7 @@ fn a_module_hands_on_what_it_has_in_scope_where_it_says_so() {
     let through = |more: &str| imports(&[within("hub.kt", more)]);
     let hub = |more: &str| imports(&[within("scores.kt", more)]);
     let transitive = r#","transitive":true"#;
-    let of = |own: &str, next: &str| meant("", &[("a.kt", &through(own)), ("hub.kt", &hub(next)), ("scores.kt", &functions(&["tally"]))], "tally");
+    let of = |own: &str, next: &str| meant("", &[("a.kt", &through(own)), ("hub.kt", &hub(next)), ("scores.kt", &named_functions(&["tally"]))], "tally");
     assert_eq!(of(transitive, transitive), found("scores.kt", "tally", false));
     assert_eq!([of("", transitive), of(transitive, "")], [None, None]);
     // A ring of modules ends.
@@ -61,8 +61,8 @@ fn a_module_hands_on_what_it_has_in_scope_where_it_says_so() {
 
 #[test]
 fn a_part_of_a_library_has_the_names_of_the_library_and_of_its_imports_in_scope() {
-    let library = fields(&[&functions(&["whistle"]), &imports(&[within("a.kt", r#","shared":true"#), within("scores.kt", "")])]);
-    let files = [("a.kt", ""), ("league.kt", library.as_str()), ("scores.kt", &functions(&["tally"]))];
+    let library = fields(&[&named_functions(&["whistle"]), &imports(&[within("a.kt", r#","shared":true"#), within("scores.kt", "")])]);
+    let files = [("a.kt", ""), ("league.kt", library.as_str()), ("scores.kt", &named_functions(&["tally"]))];
     assert_eq!(meant("", &files, "whistle"), found("league.kt", "whistle", false));
     assert_eq!(meant("", &files, "tally"), found("scores.kt", "tally", false));
     with_run(Given { language: "kotlin", ..Given::of(&PATH_HOOKS, BY_PATH, &files) }, |cx| {
@@ -86,7 +86,7 @@ fn the_type_whose_members_are_in_scope_is_none_of_them() {
 fn a_function_of_the_own_package_hides_what_a_module_brings_as_a_whole() {
     let of = |more: &str, stated: &str| {
         let own = imports(&[within("kit/scores.kt", more)]);
-        let files = [("a.kt", own.as_str()), ("b.kt", &functions(&["tally"])), ("kit/scores.kt", &functions(&["tally"]))];
+        let files = [("a.kt", own.as_str()), ("b.kt", &named_functions(&["tally"])), ("kit/scores.kt", &named_functions(&["tally"]))];
         meant(stated, &files, "tally")
     };
     let package = r#""packageScope":true"#;

@@ -10,13 +10,14 @@ use crate::classes::Hit;
 use crate::groups::Groups;
 use crate::languages::nested_needs_owner;
 use crate::packages::packages_around;
+use crate::shape::before;
 use crate::tables::InFile;
 use crate::visible::project_of;
 use crate::{Cx, Link, MemberSide, Res, Site, TypeRef};
 use link_api::{NumberMap, Text};
 use link_shared::written::is_class_like;
 use link_shared::{family_name, only};
-use model::{says, ClassInfoKind, Confidence, FileId, FunctionInfoVisibility, SymbolLinkStrategy};
+use model::{says, ClassInfoKind, Confidence, FileId, FunctionInfo, FunctionInfoVisibility, SymbolLinkStrategy};
 
 /// What a path that the caller's class completes names: the class by its whole path, and the file of the class at its head.
 pub(crate) struct NestedPath {
@@ -30,13 +31,18 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn packaged_type_member(self, site: Site<'m>, target: Text, parts: &[Text]) -> Res<Option<Link>> {
         let texts = &self.run.texts;
         let &[head, member] = parts else { return Ok(None) };
-        if !texts.get(target).strip_suffix(texts.get(head)).is_some_and(|package| package.ends_with('.')) {
+        if before(texts.get(target), ".", texts.get(head)).is_none() {
             return Ok(None);
         }
         let Some(found) = self.packaged_type_files(site.file, texts.get(target)) else { return Ok(None) };
         let &[file] = &found.files[..] else { return Ok(None) };
         let member = texts.keep(&receiver_segment(texts.get(member)));
-        self.linked(site, self.instance_member(TypeRef { name: found.type_name, file }, member, None)?, Confidence::Extracted, SymbolLinkStrategy::ImportFile)
+        Ok(self.linked(
+            site,
+            self.instance_member(TypeRef { name: found.type_name, file }, member, None)?,
+            Confidence::Extracted,
+            SymbolLinkStrategy::ImportFile,
+        ))
     }
 
     /// `ScoreCalc.add()` where `ScoreCalc` is an alias of a class: that class's member.
@@ -47,7 +53,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(None);
         }
         let Some(file) = self.type_file_for(target, site.file, project_of(self.run, site.file), target)? else { return Ok(None) };
-        self.linked(site, self.instance_member(TypeRef { name: target, file }, leaf, None)?, Confidence::Inferred, SymbolLinkStrategy::ClassName)
+        Ok(self.linked(site, self.instance_member(TypeRef { name: target, file }, leaf, None)?, Confidence::Inferred, SymbolLinkStrategy::ClassName))
     }
 
     /// The class of another file that a bare `Match(3)` builds though no import binds the name by itself, where a package holds
@@ -64,7 +70,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let Some(holder) = self.type_file_for(name, file, project_of(run, file), name)?.filter(|holder| *holder != file) else { return Ok(None) };
         let Some(class) = self.tables.class_at.get(holder, name).copied() else { return Ok(None) };
-        if self.private_class_elsewhere(holder, file, name) || !self.named_bare_from(file, holder, name)? {
+        if self.private_class_elsewhere(holder, file, name) || !self.named_bare_from(file, holder, name) {
             return Ok(None);
         }
         let named = || run.analysis(holder).classes.of(model).iter().filter(|class| run.class_name(class) == name && class.companion_object(model).is_none());
@@ -110,7 +116,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // The parts of one class share its name: the part that declares the function is meant.
         let hits = files().filter(|file| !own_only || is_own(file)).filter_map(|file| self.tables.symbols.get(file, member).map(|def| (file, def)));
         let Some((file, def)) = only(hits.filter(|(_, def)| !run.texts.get(def.name).contains('.'))) else { return Ok(None) };
-        self.make_link(site, Hit::of(file, def), Confidence::Inferred, SymbolLinkStrategy::ClassName).map(Some)
+        Ok(Some(self.make_link(site, Hit::of(file, def), Confidence::Inferred, SymbolLinkStrategy::ClassName)))
     }
 
     /// What a type or a namespace of the project is named by through the end of its namespace, which the caller's own namespace or
@@ -124,7 +130,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let path: Vec<&str> = parts.iter().map(|part| texts.get(*part)).collect();
         let key = (site.file, texts.keep(&path.join(".")));
         let hit = self.caches.rules.classes.namespace_head.get_or_try(key, || self.namespace_head(site.file, parts, &path))?;
-        self.linked(site, hit, Confidence::Inferred, SymbolLinkStrategy::ClassName)
+        Ok(self.linked(site, hit, Confidence::Inferred, SymbolLinkStrategy::ClassName))
     }
 
     fn namespace_head(self, file: FileId, parts: &[Text], path: &[&str]) -> Res<Option<Hit>> {
@@ -146,7 +152,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// (`com.example.league.Fixtures.Kickoff.open()`).
     // port: src/core/symbol-linker.ts#packagePathMember@bd37adf5d140
     pub(crate) fn package_path_member(self, site: Site<'m>, parts: &[Text]) -> Res<Option<Link>> {
-        let Some(owner) = self.package_path_owner(site.file, &parts[..parts.len() - 1])? else { return Ok(None) };
+        let Some(owner) = self.package_path_owner(site.file, &parts[..parts.len() - 1]) else { return Ok(None) };
         let Some(link) = self.class_name_member(site, &parts[owner.k..], false, None, Some(&[owner.file]), false)? else { return Ok(None) };
         // A path from the root whose first names a file declares as its package is as certain as an import of the class.
         let is_guess = link.confidence == Some(Confidence::Inferred) && link.strategy == SymbolLinkStrategy::ClassName;
@@ -179,7 +185,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (family, index) = (family_name(run, site.file).unwrap_or(Text::EMPTY), self.package_index());
         let before: Vec<&str> = before.iter().map(|part| texts.get(*part)).collect();
         let Some(members) = texts.find(&before.join(".")).and_then(|package| index.packages.get(&(family, package))) else { return Ok(None) };
-        if index.member_names.contains_key(&(family, head)) {
+        if index.member_names.contains(&(family, head)) {
             return Ok(None);
         }
         let shares = |name: Text| name != Text::EMPTY && index.packages.get(&(family, name)).is_some_and(|package| package.values.contains(head));
@@ -206,25 +212,17 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
             let count = exact_args(site.call);
             let passed = self.passed_arguments(site, false)?;
-            let mut takers = Vec::new();
-            for (file, id) in functions {
-                let takes = match count {
-                    Some(count) => self.takes_call(id.of(model), file, count, passed.as_ref())?,
-                    None => true,
-                };
-                if takes {
-                    takers.push((file, id.of(model)));
-                }
-            }
+            let takes = |(file, function): &(FileId, &'m FunctionInfo)| count.is_none_or(|count| self.takes_call(function, *file, count, passed.as_ref()));
+            let takers: Vec<_> = functions.into_iter().map(|(file, id)| (file, id.of(model))).filter(takes).collect();
             let Some((file, function)) = takers.first() else { return Ok(None) };
             let target = (*file, function.name.into(), function.line);
-            return self.make_link(site, target, certain(takers.len() == 1), SymbolLinkStrategy::DeepQualified).map(Some);
+            return Ok(Some(self.make_link(site, target, certain(takers.len() == 1), SymbolLinkStrategy::DeepQualified)));
         }
         let Some((file, id)) = classes.first().filter(|_| parts.len() == 2) else { return Ok(None) };
         let class = id.of(model);
         let own = own_constructor(run, class, run.language_of(*file), true);
         let target = self.constructor_or_class(TypeRef { name: *leaf, file: *file }, class.line, own);
-        self.make_link(site, target, certain(classes.len() == 1), SymbolLinkStrategy::Constructor).map(Some)
+        Ok(Some(self.make_link(site, target, certain(classes.len() == 1), SymbolLinkStrategy::Constructor)))
     }
 
     /// The path that the names spell where the caller's own class, or one around it, nests a type of the first name: the nearest
@@ -255,7 +253,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
         let (file, [owners @ .., member]) = (site.file, parts) else { return Ok(None) };
         let Some(NestedPath { path, head_file }) = self.nested_head_path(file, site.symbol, owners)? else { return Ok(None) };
-        if !owners.iter().all(|owner| is_class_like(texts.get(*owner))) || self.is_constructor_call(Some(run.language_of(file)), *member)? {
+        if !owners.iter().all(|owner| is_class_like(texts.get(*owner))) || self.is_constructor_call(Some(run.language_of(file)), *member) {
             return Ok(None);
         }
         let holder = if owners.len() == 1 { Some(head_file) } else { self.type_file_for(path, file, project_of(run, file), path)? };
@@ -272,7 +270,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let extending = declaring.iter().copied().filter(|file| *file != holder && is_near(*file));
         for part in std::iter::once(holder).chain(extending) {
             if let Some(hit) = self.find_method_in_class(path, part, *member, Some(file), MemberSide::Class, false)? {
-                return self.linked(site, Some(hit), Confidence::Inferred, SymbolLinkStrategy::ClassName);
+                return Ok(self.linked(site, Some(hit), Confidence::Inferred, SymbolLinkStrategy::ClassName));
             }
             has_bases |= self
                 .class_info(TypeRef { name: path, file: part })
@@ -283,8 +281,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The link to what was found.
-    fn linked(self, site: Site<'m>, hit: Option<Hit>, confidence: Confidence, strategy: SymbolLinkStrategy) -> Res<Option<Link>> {
-        hit.map(|hit| self.make_link(site, hit, confidence, strategy)).transpose()
+    fn linked(self, site: Site<'m>, hit: Option<Hit>, confidence: Confidence, strategy: SymbolLinkStrategy) -> Option<Link> {
+        hit.map(|hit| self.make_link(site, hit, confidence, strategy))
     }
 }
 

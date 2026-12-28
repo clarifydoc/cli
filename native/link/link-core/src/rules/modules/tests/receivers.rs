@@ -4,7 +4,8 @@ use super::with_a_package;
 use crate::calls::guards::set;
 use crate::calls::{calls_of, CallAt};
 use crate::tests::{
-    borrowed, call, class, classes, fields, function, functions, import, import_within, imports, list, renaming, with_run, Given, BY_PATH, PATH_HOOKS,
+    borrowed, call, class, classes, fields, function, functions, import, import_within, imports, list, named_functions, renaming, with_run, Given, BY_PATH,
+    PATH_HOOKS,
 };
 use crate::Cx;
 use link_api::Text;
@@ -82,11 +83,11 @@ fn a_chain_goes_outside_through_a_call_that_nothing_of_the_project_is_called_lik
     let property = |name: &str, written: &str| format!(r#""properties":[{{"name":"{name}","type":"{written}"}}]"#);
     let club = class("Club", [1, 9], &[function("Sign", [2, 2], "")], &property("OnGoal", "func(int)"));
     let kit = class("Kit", [20, 29], &[], &property("Size", "function"));
-    let holds = fields(&[&functions(&["Kickoff"]), &classes(&[club, kit]), &imports(&[import("league/kits", r#""specifiers":["kits"]"#)])]);
+    let holds = fields(&[&named_functions(&["Kickoff"]), &classes(&[club, kit]), &imports(&[import("league/kits", r#""specifiers":["kits"]"#)])]);
     with_run(Given { files: &[("a.go", &holds)], ..Given::default() }, |cx| {
         let outside = |path: &str| {
             let segments: Vec<Text> = path.split('.').map(|segment| cx.name(segment)).collect();
-            cx.calls_outside(&segments, cx.file_of("a.go")).unwrap()
+            cx.calls_outside(&segments, cx.file_of("a.go"))
         };
         for inside in ["match.Kickoff()", "match.Sign( a )", "match.OnGoal(1)", "match.size", "Start()", "match.(Goal)", "kits.Club(x).Sign()"] {
             assert!(!outside(inside), "{inside}");
@@ -118,22 +119,22 @@ fn a_file_has_the_stems_of_what_it_imports() {
 #[test]
 fn a_module_is_called_like_its_file_or_like_the_directory_that_the_file_is_the_entry_of() {
     with(&[("a.ts", ""), ("league/cup.ts", ""), ("league/kits/mod.ts", ""), ("league/squad/player.ts", ""), ("index.ts", "")], |cx| {
-        let is = |name: &str| cx.names_module_file(cx.file_of("a.ts"), cx.name(name)).unwrap();
+        let is = |name: &str| cx.names_module_file(cx.file_of("a.ts"), cx.name(name));
         assert_eq!(["a", "cup", "kits", "mod", "player", "index"].map(is), [true; 6]);
         assert_eq!(["league", "squad", "cup.ts", ""].map(is), [false; 4]);
     });
     let files = [("a.ts", r#""projectId":"app""#), ("kit.ts", r#""projectId":"kit""#)];
-    with(&files, |cx| assert!(!cx.names_module_file(cx.file_of("a.ts"), cx.name("kit")).unwrap(), "of another sub-project"));
+    with(&files, |cx| assert!(!cx.names_module_file(cx.file_of("a.ts"), cx.name("kit")), "of another sub-project"));
 }
 
 #[test]
 fn the_calls_of_a_function_are_found_by_a_whole_name_or_by_what_stands_behind_the_first_point() {
     let made = ["kit.wash", "wash", "home.kit.wash", "cup.wash", ".wash"].map(|name| call(name, 1, ""));
-    let holds = list("functions", &[function("play", [1, 9], &list("calls", &made)), function("rest", [10, 11], "")]);
+    let holds = functions(&[function("play", [1, 9], &list("calls", &made)), function("rest", [10, 11], "")]);
     with(&[("a.ts", &holds)], |cx| {
         let of = |caller: u32, name: &str| {
             let calls = calls_of(cx.run, cx.run.analysis(cx.file_of("a.ts")), Caller::Function(caller)).unwrap();
-            let found = cx.calls_written(calls, cx.name(name)).unwrap();
+            let found = cx.calls_written(calls, cx.name(name));
             found.iter().map(|call| cx.run.text(call.of(cx.run.model()).name).to_owned()).collect::<Vec<_>>()
         };
         assert_eq!(of(0, ".wash"), ["kit.wash", "cup.wash", ".wash"]);
@@ -147,7 +148,7 @@ fn a_type_that_is_written_by_its_path_names_the_class_that_stands_on_it() {
     let stated = [class("Car", [1, 9], &[], r#""namespace":"garage::town""#), class("Car.Door", [2, 3], &[], "")];
     let files = [("a.cpp", classes(&stated)), ("b.cpp", fields(&[r#""packageName":"league.cars""#, &classes(&[class("Car", [1, 9], &[], "")])]))];
     with_run(Given { language: "cpp", files: &borrowed(&files), ..Given::default() }, |cx| {
-        let names = |declared: &str, file: &str, member: &str| cx.declared_names_owner(cx.name(declared), cx.file_of(file), cx.name(member)).unwrap();
+        let names = |declared: &str, file: &str, member: &str| cx.declared_names_owner(cx.name(declared), cx.file_of(file), cx.name(member));
         for declared in ["Car", "town::Car", "garage::town::Car", " garage . town . Car<int>", "::Car"] {
             assert!(names(declared, "a.cpp", "Car.park(int)"), "{declared}");
         }
@@ -188,8 +189,8 @@ fn a_class_hands_the_access_on_to_what_its_operator_returns() {
         let files = [("a.cpp", classes(&[handle, class("Car", [20, 29], &[], r#""namespace":"garage""#), class("Bus", [30, 39], &[], "")]))];
         let given = Given { language: "cpp", stated: r#""memberForwarders":["operator->"]"#, files: &borrowed(&files), ..Given::default() };
         with_run(given, |cx| {
-            let found = cx.forwarded_classes(Language::Cpp, cx.file_of("a.cpp"), cx.name("Handle")).unwrap();
-            assert!(cx.forwarded_classes(Language::Go, cx.file_of("a.cpp"), cx.name("Handle")).unwrap().is_empty(), "no such language in the run");
+            let found = cx.forwarded_classes(Language::Cpp, cx.file_of("a.cpp"), cx.name("Handle"));
+            assert!(cx.forwarded_classes(Language::Go, cx.file_of("a.cpp"), cx.name("Handle")).is_empty(), "no such language in the run");
             found.iter().map(|class| cx.run.texts.get(class.name).to_owned()).collect::<Vec<_>>()
         })
     };
@@ -224,7 +225,7 @@ fn a_type_is_converted_to_behind_a_package_that_is_bound_at_the_line() {
         let holds = fields(&[&classes(&[class("Club", [1, 9], &[], "")]), &imports(rows)]);
         with_run(Given { files: &[("a.go", &holds)], ..Given::default() }, |cx| {
             let _here = set(&cx.caches.calls.call_at, on_line_5(cx));
-            cx.calls_outside(&["kits", "Club(x)"].map(|segment| cx.name(segment)), cx.file_of("a.go")).unwrap()
+            cx.calls_outside(&["kits", "Club(x)"].map(|segment| cx.name(segment)), cx.file_of("a.go"))
         })
     };
     let rows = [renaming("league/kits", "kits"), import_within([30, 40], "league/kits", r#""specifiers":["kits"]"#)];

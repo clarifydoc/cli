@@ -36,31 +36,22 @@ impl<'m> Cx<'_, 'm> {
         // alias for a package. The class at the top of that package is the one; a package with the name inside another class only
         // names nothing that the bare name may stand for.
         if run.states(source.language, |stated| stated.nested_package_lookup) {
-            let in_package = |path: &str| -> Res<Option<Told<FileId>>> {
+            let in_package = |path: &str| -> Option<Told<FileId>> {
                 let mut hits = packages.iter().filter(|(_, package)| *package == path).map(|(file, _)| *file).peekable();
-                if hits.peek().is_none() {
-                    return Ok(None);
-                }
-                for file in hits {
-                    if self.top_level_class(file, name) {
-                        return Ok(Some(Told::Is(file)));
-                    }
-                }
-                Ok(Some(Told::Nothing))
+                hits.peek()?;
+                Some(hits.find(|file| self.top_level_class(*file, name)).map_or(Told::Nothing, Told::Is))
             };
             let mut around = source.package_name(model).map_or("", |package| run.text(package));
             while !around.is_empty() {
-                if let Some(said) = in_package(&[around, ".", qualifier].concat())? {
+                if let Some(said) = in_package(&[around, ".", qualifier].concat()) {
                     return Ok(said);
                 }
                 around = before_last(around, ".");
             }
             let head = first_part(qualifier, '.');
             let alias = source.type_aliases(model).iter().flat_map(|aliases| aliases.of(model)).find(|alias| run.text(alias.name) == head);
-            if let Some(alias) = alias {
-                if let Some(said) = in_package(&[run.text(alias.r#type), &qualifier[head.len()..]].concat())? {
-                    return Ok(said);
-                }
+            if let Some(said) = alias.and_then(|alias| in_package(&[run.text(alias.r#type), &qualifier[head.len()..]].concat())) {
+                return Ok(said);
             }
         }
         let mut named = packages.iter().filter(|(_, package)| ends_at(package, qualifier, "."));

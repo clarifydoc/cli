@@ -31,7 +31,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if site.call.receiver_untyped(model).is_none() || !states_type || self.receiver_cut_name(site) {
             return Ok(None);
         }
-        let Some(receiver) = self.call_receiver(site, language)? else { return Ok(None) };
+        let Some(receiver) = self.call_receiver(site, language) else { return Ok(None) };
         if receiver.len() != 1 || receiver[0].call || receiver[0].ctor {
             return Ok(None);
         }

@@ -70,7 +70,7 @@ fn a_package_gives_the_class_that_one_of_its_files_declares_at_the_top() {
         with(PACKAGES, &[&[("user.x", r#""imports":[{"source":"league"},{"source":"_root_.league"}]"#)], files].concat(), |cx| {
             let from = cx.file_of("user.x");
             let import = cx.run.imports_of(from).iter().find(|import| cx.run.text(import.source) == source).unwrap();
-            cx.package_class_file(import, cx.name("Kit"), from).unwrap().map(|file| cx.run.path(file).to_string())
+            cx.package_class_file(import, cx.name("Kit"), from).map(|file| cx.run.path(file).to_string())
         })
     };
     assert_eq!([of("league", &[("a.x", &home), ("b.x", &away)]), of("_root_.league", &[("a.x", &home)])].map(Option::unwrap), ["a.x"; 2]);
@@ -270,12 +270,8 @@ fn a_nested_class_is_in_scope_where_a_class_inherits_from_its_owner() {
             let (file, holder, kit) = (cx.file_of("derby.x"), cx.file_of("club.x"), cx.name("Kit"));
             assert_eq!(super_names(cx.run, cx.run.analysis(file).classes.of(cx.run.model()).iter()).len(), 1);
             assert!(!cx.inherits_from_owner(file, holder, cx.name("Club"), ClassIndex::of(cx)), "nothing is around it");
-            assert!(cx.named_bare_from(file, holder, cx.name("Club")).unwrap(), "a class at the top");
-            [
-                cx.extends_enclosing_of(file, holder, kit),
-                cx.inherits_from_owner(file, holder, kit, ClassIndex::of(cx)),
-                cx.named_bare_from(file, holder, kit).unwrap(),
-            ]
+            assert!(cx.named_bare_from(file, holder, cx.name("Club")), "a class at the top");
+            [cx.extends_enclosing_of(file, holder, kit), cx.inherits_from_owner(file, holder, kit, ClassIndex::of(cx)), cx.named_bare_from(file, holder, kit)]
         })
     };
     assert_eq!([of("Club"), of("Team"), of("Vendor")], [[true; 3], [false, true, true], [false; 3]]);

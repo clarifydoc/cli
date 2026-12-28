@@ -1,6 +1,6 @@
 //! The functions that run before the handler of a route.
 
-use super::{by_name_alone, RouteLinks};
+use super::RouteLinks;
 use crate::{Link, Res, Site, Told};
 use link_api::Text;
 use model::{CallInfoKind, FileId};
@@ -21,8 +21,7 @@ impl RouteLinks<'_, '_, '_> {
                 Told::Nothing => None,
                 Told::Is(found) => {
                     let function = found.function.of(model);
-                    let (target_symbol, target_line, target_column) = (function.name.into(), function.line, function.column(model));
-                    Some(Link { target_symbol, target_line, target_column, confidence: Some(found.confidence), ..link })
+                    Some(self.set_on(Some(link), name, (function.name.into(), function), Some(found.confidence)))
                 }
             };
         }
@@ -32,6 +31,6 @@ impl RouteLinks<'_, '_, '_> {
         let Some(bound) = imports.iter().find(binds) else { return Ok(plain) };
         // The import says where the name comes from. A last name that is guessed across the project (`express.json`) says less.
         let through_import = (self.resolve)(Site { kind: CallInfoKind::CrossFile, target: Some(bound.source.into()), ..site })?;
-        Ok(through_import.or_else(|| plain.filter(|link| !by_name_alone(link))))
+        Ok(through_import.or_else(|| plain.filter(|link| !link.by_name_alone())))
     }
 }

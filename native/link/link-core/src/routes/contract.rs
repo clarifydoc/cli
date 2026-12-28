@@ -1,16 +1,17 @@
 //! The code that serves a row of a contract. The contract holds none, so its rows are joined by what the code says of itself:
 //! a class that implements the interface of the contract, a route with the operation's name, a function with it.
 
-use super::by_name::{code_contract_routes, code_handler_routes, handler_leaf, loose_name, method_leaf_index, HandlerRoute};
+use super::by_name::{code_contract_routes, code_handler_routes, loose_name, method_leaf_index, HandlerRoute};
 use super::frontend::frontend_project_ids;
 use super::paths::{is_joinable_route, normalize_route_path};
 use super::twins::CodeTwins;
 use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::basics::names::after_last;
+use crate::scopes::leaf_of_name;
 use crate::tables::bare_class_name;
 use crate::{Cx, Link, LinkForm, Res, SymbolDef, TypeRef};
 use js_regex::js_regex;
-use link_api::Text;
+use link_api::{ByText, Text};
 use link_shared::services::bases_of;
 use link_shared::written::before_angles;
 use link_shared::{file_name, only};
@@ -65,7 +66,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             for name in names.candidates.iter().take(2) {
                 let methods = self.caches.routes.methods.get_or_init(|| method_leaf_index(self));
                 let mut serving = Vec::new();
-                for method in texts.find(name).and_then(|name| methods.get(name)).into_iter().flatten() {
+                for method in methods.get_text(texts, name).into_iter().flatten() {
                     let states_an_api = || run.states(run.language_of(method.file), |stated| stated.api_contract);
                     if self.never_serves(method.file) || states_an_api() {
                         continue;
@@ -103,7 +104,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 }
                 let handler = row.handler.into();
                 let def = self.tables.symbols.get(row.file, handler).copied().unwrap_or_else(|| SymbolDef::new(handler, row.line, 0));
-                let same = handler_leaf(run.text(row.handler)).to_lowercase() == operation.to_lowercase();
+                let same = leaf_of_name(run.text(row.handler)).to_lowercase() == operation.to_lowercase();
                 let strategy = if same { SymbolLinkStrategy::SpecJoin } else { SymbolLinkStrategy::SpecJoinLoose };
                 return Ok(Some(Link { strategy, ..link(operation, (row.file, def)) }));
             }
@@ -167,7 +168,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the file is of a frontend: it asks for an endpoint and serves none (`isFrontendFile`).
     fn is_frontend_file(self, file: FileId) -> bool {
-        self.caches.routes.frontends.get_or_init(|| frontend_project_ids(self.run)).contains_key(&self.run.analysis(file).project_id)
+        self.caches.routes.frontends.get_or_init(|| frontend_project_ids(self.run)).contains(&self.run.analysis(file).project_id)
     }
 
     /// The file of the one route of the code that is what the row describes (`codeTwinFile`).
@@ -205,7 +206,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
             let base = info.and_then(|info| info.extends).map(|base| bare_class_name(run.text(base)));
             let Some(name) = base.filter(|base| !base.is_empty()).and_then(|base| run.texts.find(base)) else { return Ok(false) };
-            let entry = self.class_entry_for(self.tables.class_catalog.get(name), class.file, None)?;
+            let entry = self.class_entry_for(self.tables.class_catalog.get(name), class.file, None);
             let Some(entry) = entry.filter(|entry| entry.count == 1) else { return Ok(false) };
             class = TypeRef { file: entry.file, name };
         }
@@ -304,7 +305,7 @@ fn with_first(text: &str, change: impl Fn(char) -> String) -> String {
 mod tests {
     use super::*;
     use crate::routes::tests::{asks, handler, link_of, operation, route, routes, with_project};
-    use crate::tests::{class, classes, fields, functions, method};
+    use crate::tests::{class, classes, fields, method, named_functions};
 
     const CONTRACT: &str = "api/clubs-api.yaml";
     const CODE: &str = "api/Clubs.java";
@@ -322,7 +323,7 @@ mod tests {
 
     #[test]
     fn the_operation_names_the_one_function() {
-        let code: &[(&str, &[String])] = &[(CODE, &[functions(&["getClub", "clubs"])])];
+        let code: &[(&str, &[String])] = &[(CODE, &[named_functions(&["getClub", "clubs"])])];
         let found = "getClub > api/Clubs.java#getClub:1 spec-join";
         assert_eq!(link(route("GET /x", 7, &handler("getClub")), code), found);
         assert_eq!(link(route("GET /x", 7, &handler("league.ClubPort.GetClub")), code), found, "Java writes it with a small letter");
@@ -336,7 +337,7 @@ mod tests {
 
     #[test]
     fn of_several_functions_none_is_meant() {
-        let named = [functions(&["getClub"])];
+        let named = [named_functions(&["getClub"])];
         let row = || route("GET /x", 7, &handler("getClub"));
         assert_eq!(link(row(), &[(CODE, &named), ("api/Cars.java", &named)]), "none");
         for never in ["api/ClubsTest.java", "api/ClubsIT.java", "api/ClubsSpec.java", "api/Client.elm"] {
@@ -348,15 +349,15 @@ mod tests {
     #[test]
     fn the_path_names_a_function_where_the_code_serves_routes() {
         let row = |written| route(written, 7, "");
-        let served = |name: &str| [functions(&[name]), routes(&[route("GET /cars", 9, "")])];
+        let served = |name: &str| [named_functions(&[name]), routes(&[route("GET /cars", 9, "")])];
         let by_verb = "getClubTypes > api/Clubs.java#getClubTypes:1 spec-join";
         assert_eq!(link(row("GET /league/club-types/{id}"), &[(CODE, &served("getClubTypes"))]), by_verb);
         assert_eq!(link(row("GET /club_types/:id/"), &[(CODE, &served("getClubTypes"))]), by_verb);
         assert_eq!(link(row("GET /club-types"), &[(CODE, &served("clubTypes"))]), "clubTypes > api/Clubs.java#clubTypes:1 spec-join");
         assert_eq!(link(row("- /club-types"), &[(CODE, &served("clubTypes"))]), "clubTypes > api/Clubs.java#clubTypes:1 spec-join");
         assert_eq!(link(row("- /club-types"), &[(CODE, &served("getClubTypes"))]), "none", "without a method there is no verb");
-        assert_eq!(link(row("GET /club-types"), &[(CODE, &[functions(&["getClubTypes"])])]), "none", "a model has such a name too");
-        let generated = [functions(&["getClubTypes"]), routes(&[route("GET /cars", 9, "")]), r#""generated":true"#.to_owned()];
+        assert_eq!(link(row("GET /club-types"), &[(CODE, &[named_functions(&["getClubTypes"])])]), "none", "a model has such a name too");
+        let generated = [named_functions(&["getClubTypes"]), routes(&[route("GET /cars", 9, "")]), r#""generated":true"#.to_owned()];
         assert_eq!(link(row("GET /club-types"), &[(CODE, &generated)]), "none", "what is made from the contract is a client");
     }
 
@@ -374,7 +375,7 @@ mod tests {
     #[test]
     fn a_route_of_the_verb_can_name_the_method_as_its_handler() {
         let impl_class = [classes(&[class("Impl", [1, 9], &[method("clubs", 2)], "")])];
-        let plain = [functions(&["clubs"])];
+        let plain = [named_functions(&["clubs"])];
         let link = |written: &str, code: &[String], named: &str| {
             let elsewhere = [routes(&[route(written, 3, &handler(named))])];
             link(route("GET /clubs", 7, ""), &[(CODE, code), ("api/Routes.java", &elsewhere)])
@@ -392,8 +393,8 @@ mod tests {
     #[test]
     fn the_route_that_serves_the_row_says_the_file() {
         let row = |name: &str| route("GET /cars", 7, name);
-        let twin = [functions(&["listCars", "getCars"]), routes(&[route("GET /api/cars", 9, "")])];
-        let other = [functions(&["drive"])];
+        let twin = [named_functions(&["listCars", "getCars"]), routes(&[route("GET /api/cars", 9, "")])];
+        let other = [named_functions(&["drive"])];
         let code: &[(&str, &[String])] = &[("api/Cars.java", &twin), (CODE, &other)];
         assert_eq!(link(row(&handler("listCars")), code), "listCars > api/Cars.java#listCars:1 spec-join");
         assert_eq!(link(row(&handler("drive")), code), "none", "a function of another file");
@@ -403,7 +404,7 @@ mod tests {
         let tested: &[(&str, &[String])] = &[("api/Cars.java", &twin), ("api/CarsTest.java", &[routes(&[route("GET /cars", 1, "")])])];
         assert_eq!(link(row(&handler("getCars")), tested), "getCars > api/Cars.java#getCars:2 spec-join", "a test serves nothing");
         let page = [routes(&[route("GET /cars", 1, "").replace(r#""api""#, r#""frontend""#)])];
-        let shown: &[(&str, &[String])] = &[("web/Page.java", &page), (CODE, &[functions(&["getCar"])])];
+        let shown: &[(&str, &[String])] = &[("web/Page.java", &page), (CODE, &[named_functions(&["getCar"])])];
         assert_eq!(link(row(&handler("getCar")), shown), "getCar > api/Clubs.java#getCar:1 spec-join", "a page serves nothing");
     }
 
@@ -411,11 +412,11 @@ mod tests {
     fn a_route_that_states_the_operation_serves_it() {
         let row = |of: &str| route("GET /x", 7, &operation(of, "ListClubs"));
         let stated = |line| route("POST /y", line, &fields(&[&operation("cup.ClubService", "listclubs"), &handler("serve")]));
-        let code: &[(&str, &[String])] = &[(CODE, &[functions(&["listClubs"]), routes(&[stated(9)])])];
+        let code: &[(&str, &[String])] = &[(CODE, &[named_functions(&["listClubs"]), routes(&[stated(9)])])];
         let found = "route:POST /y > api/Clubs.java#route:POST /y:9 spec-join";
         assert_eq!(link(row("league.ClubService"), code), found);
         assert_eq!(link(row("CarService"), code), "listClubs > api/Clubs.java#listClubs:1 spec-join");
-        assert_eq!(link(row("ClubService"), &[(CODE, &[functions(&["listClubs"]), routes(&[stated(9), stated(10)])])]), "none", "one of two");
+        assert_eq!(link(row("ClubService"), &[(CODE, &[named_functions(&["listClubs"]), routes(&[stated(9), stated(10)])])]), "none", "one of two");
         let tested: &[(&str, &[String])] = &[(CODE, &[routes(&[stated(9)])]), ("api/ClubsTest.java", &[routes(&[stated(3)])])];
         assert_eq!(link(row("ClubService"), tested), found);
     }
@@ -424,7 +425,7 @@ mod tests {
     fn a_class_of_the_service_serves_the_operation() {
         let row = || route("GET /x", 7, &operation("league.ClubService", "GetClub"));
         let holds = |name: &str, more: &str| class(name, [1, 9], &[method("getClub", 2)], more);
-        let one = |more: &str| [classes(&[holds("Impl", more)]), functions(&["GetClub"])];
+        let one = |more: &str| [classes(&[holds("Impl", more)]), named_functions(&["GetClub"])];
         let found = "getClub > api/Clubs.java#Impl.getClub:2 spec-join";
         assert_eq!(link(row(), &[(CODE, &one(r#""implements":["Other","cup.ClubService<Club>"]"#))]), found, "before a function of the name");
         assert_eq!(link(row(), &[(CODE, &one(r#""extends":"ClubServiceBase""#))]), found, "a base that a generator made");
@@ -441,7 +442,8 @@ mod tests {
         let named = || route("GET /cars", 7, &operation("ClubService", "drive"));
         assert_eq!(link(named(), &[(CODE, &by_path("getCars"))]), "getCars > api/Clubs.java#Impl.getCars:2 spec-join", "the second name");
         assert_eq!(link(named(), &[(CODE, &by_path("cars"))]), "none", "the third is too weak");
-        let two = [classes(&[holds("Impl", r#""extends":"ClubServiceBase""#), holds("Other", r#""extends":"ClubServiceBase""#)]), functions(&["GetClub"])];
+        let two =
+            [classes(&[holds("Impl", r#""extends":"ClubServiceBase""#), holds("Other", r#""extends":"ClubServiceBase""#)]), named_functions(&["GetClub"])];
         assert_eq!(link(row(), &[(CODE, &two)]), "none", "one of two");
     }
 
@@ -474,8 +476,8 @@ mod tests {
         let row = |name: &str| route("GET /x", 7, &handler(name));
         let serves = |written: &str, named: &str| routes(&[route(written, 9, &handler(named))]);
         let exact = "GetClub > api/Clubs.java#Cup#getClub:9 spec-join";
-        assert_eq!(link(row("GetClub"), &[(CODE, &[serves("get /y", "Cup#getClub"), functions(&["GetClub"])])]), exact, "before a function");
-        let defined = [serves("GET /y", "getClub"), functions(&["list", "getClub"])];
+        assert_eq!(link(row("GetClub"), &[(CODE, &[serves("get /y", "Cup#getClub"), named_functions(&["GetClub"])])]), exact, "before a function");
+        let defined = [serves("GET /y", "getClub"), named_functions(&["list", "getClub"])];
         assert_eq!(link(row("GetClub"), &[(CODE, &defined)]), "GetClub > api/Clubs.java#getClub:2 spec-join", "where the function is");
         let respelled = [serves("GET /y", "get_club")];
         assert_eq!(link(row("getClub"), &[(CODE, &respelled)]), "getClub > api/Clubs.java#get_club:9 spec-join-loose");
@@ -486,7 +488,7 @@ mod tests {
         assert_eq!(link(row("getClub"), &[(CODE, &[serves("POST /y", "getClub")])]), "none");
         assert_eq!(link(row("getClub"), &[("api/ClubsTest.java", &[serves("GET /y", "getClub")])]), "none", "a test does not serve");
         assert_eq!(link(row("getClub"), &[(CODE, &[serves("GET /y", "getClub")]), ("cup/B.java", &[serves("GET /z", "getClub")])]), "none", "one of two");
-        let twin = [serves("GET /x", "show"), functions(&["getClub"])];
+        let twin = [serves("GET /x", "show"), named_functions(&["getClub"])];
         let code: &[(&str, &[String])] = &[(CODE, &twin), ("cup/B.java", &[serves("GET /z", "getClub")])];
         assert_eq!(link(row("getClub"), code), "getClub > api/Clubs.java#getClub:1 spec-join", "the route of the path is in another file");
     }
@@ -510,8 +512,8 @@ mod tests {
     #[test]
     fn a_function_of_a_frontend_is_a_client_and_no_weaker_name_stands_in_for_it() {
         let row = || route("GET /clubs", 7, &handler("GetClub"));
-        let page = [functions(&["GetClub"]), routes(&[route("GET /", 1, "").replace(r#""api""#, r#""frontend""#)])];
-        let code = [functions(&["getClub"])];
+        let page = [named_functions(&["GetClub"]), routes(&[route("GET /", 1, "").replace(r#""api""#, r#""frontend""#)])];
+        let code = [named_functions(&["getClub"])];
         assert_eq!(link(row(), &[("web/Page.java", &page), (CODE, &code)]), "none");
         assert_eq!(link(row(), &[(CODE, &code)]), "getClub > api/Clubs.java#getClub:1 spec-join");
     }

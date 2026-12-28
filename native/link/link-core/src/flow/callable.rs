@@ -1,5 +1,6 @@
 //! The fields that hold a function, and the class that declares the one a call goes through.
 
+use crate::basics::names::before_first_dot;
 use crate::name_set::NameSet;
 use crate::tables::TypeRef;
 use crate::visible::packages::project_of;
@@ -46,7 +47,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model) = (self.run, self.run.model());
         let receiver = run.texts.get(call.receiver);
         let written: Option<Cow<str>> = if receiver == "this" {
-            match self.class_of_symbol(call.symbol) {
+            match before_first_dot(run.texts.get(call.symbol)) {
                 Some(class) => Some(class.into()),
                 None => self
                     .callable_named(call.file, call.symbol)
@@ -54,7 +55,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                     .map(|class| run.text(class).into()),
             }
         } else if is_one_word(receiver) {
-            self.receiver_declared_type(call.file, call.symbol, call.receiver)?
+            self.receiver_declared_type(call.file, call.symbol, call.receiver)
         } else {
             None
         };
@@ -74,19 +75,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(None)
     }
 
-    /// The class of a symbol `Class.method`.
-    fn class_of_symbol(self, symbol: Text) -> Option<&'r str> {
-        self.run.texts.get(symbol).split_once('.').map(|(class, _)| class).filter(|class| !class.is_empty())
-    }
-
     /// The function that the file knows by the symbol, the first of several: a question about no call in particular.
     fn callable_named(self, file: FileId, symbol: Text) -> Option<Id<FunctionInfo>> {
         let first = self.functions_named(file, symbol).next();
-        first.or_else(|| self.cut_name(symbol).and_then(|(class, name)| self.class_method_named(file, class, name)))
+        first.or_else(|| self.cut_at_first_dot(symbol).and_then(|(class, name)| self.class_method_named(file, class, name)))
     }
 
     /// [`Cx::declared_by`] for who asks about no call in particular.
-    pub(super) fn receiver_declared_type(self, file: FileId, symbol: Text, head: Text) -> Res<Option<Cow<'r, str>>> {
+    pub(super) fn receiver_declared_type(self, file: FileId, symbol: Text, head: Text) -> Option<Cow<'r, str>> {
         let caller = self.callable_named(file, symbol).map(|callable| (callable, None));
         self.declared_by((file, symbol), caller, head, false)
     }
@@ -101,13 +97,13 @@ impl<'r, 'm> Cx<'r, 'm> {
         caller: Option<(Id<FunctionInfo>, Option<u32>)>,
         head: Text,
         chained: bool,
-    ) -> Res<Option<Cow<'r, str>>> {
+    ) -> Option<Cow<'r, str>> {
         let (run, model) = (self.run, self.run.model());
         let as_declared = |written: Str| self.named_declared_type(run.text(written), run.language_of(file));
         if let Some((caller, line)) = caller {
             if let Some(local) = self.locals_visible_at(caller, line).find(|local| local.name == head) {
                 if chained && local.soft(model).is_some() {
-                    return Ok(None);
+                    return None;
                 }
                 return as_declared(local.type_path(model).unwrap_or(local.r#type));
             }
@@ -116,28 +112,28 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return as_declared(param.type_path(model).unwrap_or(written));
             }
         }
-        let Some(class) = self.class_of_symbol(symbol).and_then(|class| run.texts.find(class)) else { return Ok(None) };
+        let class = before_first_dot(run.texts.get(symbol)).and_then(|class| run.texts.find(class))?;
         let class = run.analysis(file).classes.of(model).iter().find(|of| run.class_name(of) == class);
         let field = class.and_then(|class| class.properties.of(model).iter().find(|field| field.name == head));
         match field.and_then(|field| field.r#type).filter(|written| model::says(*written)) {
             Some(written) => as_declared(written),
-            None => Ok(None),
+            None => None,
         }
     }
 
     /// The class that a declared type names: with the path that is written before it, where one is, so that a name which is
     /// alone in the project is not taken for that of a namesake elsewhere. `None` for a type of the language.
     // port: src/core/symbol-linker.ts#namedDeclaredType@b78a4ec72a7f
-    pub(crate) fn named_declared_type(self, written: &str, language: Language) -> Res<Option<Cow<'r, str>>> {
-        let Some(bare) = self.receiver_type_name(Some(written), language, false) else { return Ok(None) };
+    pub(crate) fn named_declared_type(self, written: &str, language: Language) -> Option<Cow<'r, str>> {
+        let bare = self.receiver_type_name(Some(written), language, false)?;
         let bare = self.run.texts.get(bare);
         if bare.is_empty() {
-            return Ok(Some(bare.into()));
+            return Some(bare.into());
         }
         if let Some(path) = self.written_type_path(Some(written), bare, language) {
-            return Ok(Some(path.into()));
+            return Some(path.into());
         }
-        Ok(Some(dotted_path(written, bare).map_or(Cow::Borrowed(bare), |path| path.to_string().into())))
+        Some(dotted_path(written, bare).map_or(Cow::Borrowed(bare), |path| path.to_string().into()))
     }
 }
 

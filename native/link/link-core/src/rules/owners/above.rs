@@ -14,7 +14,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#overloadsDeclared@e473a9738f8f
     pub(super) fn overloads_declared(self, hit: Hit) -> Vec<&'m FunctionInfo> {
         let (run, model) = (self.run, self.run.model());
-        let Some((owner, name)) = self.cut_member(hit.symbol) else { return Vec::new() };
+        let Some((owner, name)) = self.cut_at_last_dot(hit.symbol) else { return Vec::new() };
         let declared = run.analysis(hit.file).classes.of(model).iter().filter(|class| run.class_name(class) == owner);
         let of_name = |method: &&FunctionInfo| Text::from(method.name) == name;
         let own = declared.clone().find(|class| class.methods.of(model).iter().filter(of_name).any(|method| method.line == hit.line));
@@ -47,7 +47,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#calledDef@3af669c55e7f
     pub(crate) fn called_def(self, hit: Hit, method: Text) -> Res<Option<SymbolDef>> {
         let (run, model, language) = (self.run, self.run.model(), self.run.language_of(hit.file));
-        let Some(def) = self.definition_of(hit)?.copied() else { return Ok(None) };
+        let Some(def) = self.definition_of(hit).copied() else { return Ok(None) };
         let rest = self.rest_of(def);
         let Some(site) = self.caches.calls.chain_site.get().filter(|_| rest.overloads.is_some() && rest.return_type.is_none()) else {
             return Ok(Some(def));
@@ -60,7 +60,7 @@ impl<'m> Cx<'_, 'm> {
         if functions.len() == group.len() {
             return Ok(Some(def));
         }
-        let written = self.enclosing_callable(site.file, site.symbol)?.map_or(&[][..], |caller| caller.of(model).calls.of(model));
+        let written = self.enclosing_callable(site.file, site.symbol).map_or(&[][..], |caller| caller.of(model).calls.of(model));
         let asked = run.texts.get(method);
         let is_called = |call: &&CallInfo| after_last(run.text(call.name), ".") == asked;
         let mut calls: Vec<&CallInfo> = self.calls_on_chain_line(site.file, site.symbol, written).filter(is_called).collect();
@@ -82,7 +82,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Some(def));
             }
             let fit = Fit { count: Fit::of_call(run, call).count, ..Fit::bound(run, call) };
-            for at in self.overloads_fitting(&fit_defs, &fit, &[])? {
+            for at in self.overloads_fitting(&fit_defs, &fit, &[]) {
                 given = Some(function_def(run, element_of, functions[at], given.as_ref().map(|(_, rest)| rest)));
             }
         }
@@ -119,13 +119,13 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Told::Unsaid);
             }
             let fit_defs: Vec<FitDef> = group.iter().map(|own| self.fit_def(own)).collect();
-            match *self.overloads_fitting(&fit_defs, &Fit { count, ..stated }, &[])? {
+            match *self.overloads_fitting(&fit_defs, &Fit { count, ..stated }, &[]) {
                 [] => {}
                 [only] => return Ok(Told::Is(Hit { line: group[only].line, ..hit })),
                 _ => return Ok(Told::Unsaid),
             }
             // A hit with a group has an owner.
-            let Some((owner, _)) = self.cut_member(hit.symbol) else { return Ok(Told::Unsaid) };
+            let Some((owner, _)) = self.cut_at_last_dot(hit.symbol) else { return Ok(Told::Unsaid) };
             above = self.parent_class_of(TypeRef { name: owner, file: hit.file })?;
         }
         Ok(if above.is_none() && !seen.is_empty() { Told::Nothing } else { Told::Unsaid })

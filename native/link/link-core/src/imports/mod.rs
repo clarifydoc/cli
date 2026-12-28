@@ -60,6 +60,7 @@ pub(crate) struct Cache {
     whole_modules: Cached<u32, SymbolDef>,
     /// `memos.renamedExports`: by the number of the name, the first row of each.
     renamed_exports: PerFile<Groups<Option<Str>>>,
+    hands_on: PerFile<bool>,
     /// Whether an import of the file states a scope.
     scoped: PerFile<bool>,
     /// `ScopedImports.lists`: by the line, in a file where that is so.
@@ -179,11 +180,11 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn foreign_import_member(self, site: Site<'m>, source: Text) -> Res<Told<Link>> {
         let Some(rule) = self.run.ask(self.run.language_of(site.file)).foreign_import_target()? else { return Ok(Told::Unsaid) };
         let Some(target) = rule(self.run.texts.get(source)) else { return Ok(Told::Unsaid) };
-        self.foreign_member_link(site, &target).map(Told::or_nothing)
+        Ok(Told::or_nothing(self.foreign_member_link(site, &target)))
     }
 
     // port: src/core/symbol-linker.ts#foreignMemberLink@61f917a397a8
-    fn foreign_member_link(self, site: Site<'m>, target: &ForeignImport) -> Res<Option<Link>> {
+    fn foreign_member_link(self, site: Site<'m>, target: &ForeignImport) -> Option<Link> {
         let (texts, language) = (&self.run.texts, target.language);
         let [wanted, member] = [target.type_name, target.member].map(|name| texts.keep(name));
         let index = &self.tables.class_name_index;
@@ -194,16 +195,16 @@ impl<'r, 'm> Cx<'r, 'm> {
             None => index.rows().iter().map(|(name, _)| *name).filter(|name| self.same_name(language, *name, wanted)).collect(),
         };
         let mut declaring = named.into_iter().flat_map(of_name).filter(|(file, _)| self.run.language_of(*file) == language);
-        let (Some((file, class)), None) = (declaring.next(), declaring.next()) else { return Ok(None) };
+        let (Some((file, class)), None) = (declaring.next(), declaring.next()) else { return None };
         let is_meant = |name: Text| {
             let own = texts.get(name).strip_prefix(texts.get(class)).and_then(|rest| rest.strip_prefix('.'));
             own.is_some_and(|own| self.same_name(language, texts.keep(own), member))
         };
         let symbols = &self.tables.symbols;
         let found = symbols.definitions.own.rows().iter().find(|((holder, name), _)| *holder == file && is_meant(*name));
-        let Some(((_, name), made)) = found else { return Ok(None) };
+        let ((_, name), made) = found?;
         let hit = Hit { file, symbol: *name, line: symbols.numbered(*made).line };
-        self.make_link(site, hit, Confidence::Extracted, SymbolLinkStrategy::ImportFile).map(Some)
+        Some(self.make_link(site, hit, Confidence::Extracted, SymbolLinkStrategy::ImportFile))
     }
 
     // port: src/core/symbol-linker.ts#importedItemNameIn@e6a0bbac43ca
@@ -251,10 +252,21 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Only an answer that began here, with no file seen, hangs on the file and the name alone.
     fn forwarded_from(self, file: FileId, name: Text, depth: u32, seen: &mut Vec<FileId>) -> Res<Option<Defined>> {
+        if !self.hands_on(file) {
+            return Ok(None);
+        }
         if depth != 0 || !seen.is_empty() {
             return self.forwarded_definition_uncached(file, name, depth, seen);
         }
         self.caches.imports.forwarded.get_or_try((file, name), || self.forwarded_definition_uncached(file, name, depth, seen))
+    }
+
+    /// Whether the file has a re-export or another name for something: all that [`Cx::forwarded_definition_uncached`] reads.
+    fn hands_on(self, file: FileId) -> bool {
+        *self.caches.imports.hands_on.of(self.run, file, || {
+            let (model, analysis) = (self.run.model(), self.run.analysis(file));
+            analysis.name_aliases(model).is_some() || analysis.exports.of(model).iter().any(|export| export.kind == ExportInfoKind::ReExport)
+        })
     }
 
     // port: src/core/symbol-linker.ts#forwardedDefinitionUncached@4845d8cb3360
@@ -285,7 +297,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                     Some(self.whole_module(target, export.line))
                 } else {
                     // `export * from` hands on what the other file exports, and no name that it keeps to itself.
-                    let forwards = !everything || self.star_forwards(Some(target), inner)?;
+                    let forwards = !everything || self.star_forwards(Some(target), inner);
                     self.definition_from(target, inner, depth + 1, seen, forwards)?
                 }
             } else if everything {
@@ -293,7 +305,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             } else {
                 // `export { Club as Squad }`: the declaration of the file and not the row that renames it. Else the name is that of
                 // an import: `import { fitPads } from "./pads"; export { fitPads };`.
-                let own = if says(export.source_name) { self.own_declaration(file, inner)? } else { None };
+                let own = if says(export.source_name) { self.own_declaration(file, inner) } else { None };
                 match own {
                     Some(own) => Some(own),
                     None => self.imported_from(file, inner, depth + 1, seen)?,
@@ -309,8 +321,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// What the file declares under exactly this name, no row of a re-export.
-    fn own_declaration(self, file: FileId, name: Text) -> Res<Option<Defined>> {
-        Ok(self.symbol_in(file, name)?.filter(|own| own.name == name && !own.reexport()).map(|own| Defined::of(file, *own)))
+    fn own_declaration(self, file: FileId, name: Text) -> Option<Defined> {
+        self.symbol_in(file, name).filter(|own| own.name == name && !own.reexport()).map(|own| Defined::of(file, *own))
     }
 
     /// What stands for a module as a whole, by the line that names it.
@@ -336,7 +348,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if target == name || targets.any(|other| other != target) {
             return Ok(None);
         }
-        let own = self.own_declaration(file, target)?;
+        let own = self.own_declaration(file, target);
         let mut found = own;
         if found.is_none() {
             found = self.imported_from(file, target, depth + 1, seen)?;
@@ -360,7 +372,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if self.run.texts.get(name) == "default" {
             return if forwards { self.default_from(file, depth, seen) } else { Ok(None) };
         }
-        let own = self.symbol_in(file, name)?.filter(|own| forwards && own.name == name).map(|def| Defined::of(file, *def));
+        let own = self.symbol_in(file, name).filter(|own| forwards && own.name == name).map(|def| Defined::of(file, *def));
         if own.is_some_and(|own| !own.def.reexport()) {
             return Ok(own);
         }
@@ -383,7 +395,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let exports = self.run.analysis(file).exports.of(self.run.model());
         let Some(row) = exports.iter().find(|export| export.kind == ExportInfoKind::Default) else { return self.forwarded_from(file, default, depth, seen) };
         if let Some(name) = said(row.source_name).map(Text::from) {
-            let own = self.own_declaration(file, name)?;
+            let own = self.own_declaration(file, name);
             if own.is_some() {
                 return Ok(own);
             }
@@ -392,7 +404,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(imported);
             }
         }
-        Ok(self.symbol_in(file, default)?.map(|row| Defined::of(file, *row)))
+        Ok(self.symbol_in(file, default).map(|row| Defined::of(file, *row)))
     }
 
     /// The definition that a name stands for which the file imports.
@@ -420,6 +432,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// Whether the name is the default binding of an import (`import pump, { x } from "./tyre"`, `import { default as pump }`).
+    /// The first name is read as the import lists it, also where [`Imports::lists`](at_line::Imports::lists) denies it.
     // port: src/core/symbol-linker.ts#defaultBinding@2d17ca002325
     pub(crate) fn default_binding(self, import: &ImportInfo, local: Text) -> bool {
         let model = self.run.model();

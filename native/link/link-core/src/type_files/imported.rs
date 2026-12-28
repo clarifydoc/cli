@@ -39,7 +39,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // An import in braces names a package and lists the class: the one that the package declares goes before a namesake.
         if target.is_none() && self.run.specifiers(import).has(name) {
-            if let Some(declaring) = self.package_class_file(import, exported, file)? {
+            if let Some(declaring) = self.package_class_file(import, exported, file) {
                 return Ok(Some((exported, Some(declaring))));
             }
         }
@@ -80,7 +80,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The one file of the package that the import names which declares the class at its top level.
     // port: src/core/symbol-linker.ts#packageClassFile@317d5be72e4b
-    pub(crate) fn package_class_file(self, import: &ImportInfo, name: Text, file: FileId) -> Res<Option<FileId>> {
+    pub(crate) fn package_class_file(self, import: &ImportInfo, name: Text, file: FileId) -> Option<FileId> {
         let source = self.run.text(import.source);
         let package = source.strip_prefix("_root_.").unwrap_or(source);
         let mut declaring = None;
@@ -89,10 +89,10 @@ impl<'m> Cx<'_, 'm> {
                 continue;
             }
             if declaring.replace(*other).is_some() {
-                return Ok(None);
+                return None;
             }
         }
-        Ok(declaring)
+        declaring
     }
 
     /// The class of the name that the file declares, else the one that it hands on.

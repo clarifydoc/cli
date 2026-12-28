@@ -129,7 +129,7 @@ impl Filling<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{function, list, param, with_run, Given};
+    use crate::tests::{function, functions, list, param, with_run, Given};
 
     /// What a call states of its arguments: how many have no label, the labels, and those of the closures behind the
     /// parentheses, with the first one's in front.
@@ -142,7 +142,7 @@ mod tests {
     }
 
     fn fits(params: &[String], variadic: bool, passed: Passed) -> bool {
-        let play = list("functions", &[function("play", [1, 1], &list("params", params))]);
+        let play = functions(&[function("play", [1, 1], &list("params", params))]);
         with_run(Given { files: &[("club.swift", &play)], ..Given::default() }, |cx| {
             let model = cx.run.model();
             let play = &cx.run.analysis(cx.file_of("club.swift")).functions.of(model)[0];
@@ -157,7 +157,7 @@ mod tests {
                 exported: passed.exported,
                 count: None,
             };
-            cx.overloads_fitting(&[def], &call, &[]).unwrap() == [0]
+            cx.overloads_fitting(&[def], &call, &[]) == [0]
         })
     }
 

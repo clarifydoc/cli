@@ -5,6 +5,7 @@ use crate::imports::bindings::is_wildcard_import;
 use crate::imports::Defined;
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::only;
 use model::{ExportInfoKind, FileId};
 
 /// How many files in a row are followed that take everything of the next one.
@@ -13,10 +14,10 @@ const MAX_STAR_CHAIN: u32 = 3;
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether `export * from` this module carries the name: one that it exports itself, or any where it exports none.
     // port: src/core/symbol-linker.ts#starForwards@db11bcbe8f16
-    pub(crate) fn star_forwards(self, target: Option<FileId>, name: Text) -> Res<bool> {
-        let Some(target) = target else { return Ok(true) };
+    pub(crate) fn star_forwards(self, target: Option<FileId>, name: Text) -> bool {
+        let Some(target) = target else { return true };
         let mut own = self.run.analysis(target).exports.of(self.run.model()).iter().filter(|export| export.kind != ExportInfoKind::ReExport).peekable();
-        Ok(own.peek().is_none() || own.any(|export| export.name == name))
+        own.peek().is_none() || own.any(|export| export.name == name)
     }
     /// The one definition of the name behind the imports of a file that take everything (`from app.club import *`), followed
     /// from file to file; none where two files declare it. It never comes back to `from`, the file that asks.
@@ -37,8 +38,8 @@ impl<'r, 'm> Cx<'r, 'm> {
                 continue;
             }
             let Some(next) = self.import_path(import.source.into(), file)?.filter(|next| *next != file) else { continue };
-            let hit = match self.symbol_in(next, name)? {
-                Some(def) if run.texts.get(def.name).contains('.') || !self.star_forwards(Some(next), def.name)? => None,
+            let hit = match self.symbol_in(next, name) {
+                Some(def) if run.texts.get(def.name).contains('.') || !self.star_forwards(Some(next), def.name) => None,
                 Some(def) => Some(Defined::of(next, *def)),
                 None => self.star_chain_from(next, name, depth + 1, seen)?,
             };
@@ -47,6 +48,6 @@ impl<'r, 'm> Cx<'r, 'm> {
                 keep_last(&mut found, hit, |known| known.file);
             }
         }
-        Ok(if let [one] = found[..] { Some(one) } else { None })
+        Ok(only(found))
     }
 }

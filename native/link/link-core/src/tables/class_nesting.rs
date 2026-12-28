@@ -1,6 +1,7 @@
 //! Which class of a file stands inside which (`src/core/class-nesting.ts`). A class is its place in the list of the file.
 
-use model::{ClassInfo, FileAnalysis, FunctionInfo, Model};
+use crate::Cx;
+use model::{ClassInfo, FileAnalysis, FileId, FunctionInfo, Model};
 
 /// Whether the lines of `outer` hold those of `inner` and are not the same.
 pub(crate) fn stands_around(outer: &ClassInfo, inner: &ClassInfo) -> bool {
@@ -46,6 +47,14 @@ pub(crate) fn classes_open_at(model: &Model, classes: &[ClassInfo], line: u32, s
         open.sort_by_key(|c| classes[*c as usize].end_line - classes[*c as usize].line);
     }
     open
+}
+
+impl<'m> Cx<'_, 'm> {
+    /// The classes of the file whose body holds the line, the synthetic ones too, innermost first.
+    pub(crate) fn open_classes(self, file: FileId, line: u32) -> impl Iterator<Item = &'m ClassInfo> + use<'m> {
+        let classes = self.run.analysis(file).classes.of(self.run.model());
+        classes_open_at(self.run.model(), classes, line, false).into_iter().map(|class| &classes[class as usize])
+    }
 }
 
 /// The narrower holder of `class`: `f` where its lines strictly hold the class's and those of `held` are no fewer.

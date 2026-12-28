@@ -10,6 +10,7 @@ use crate::classes::{Hit, MemberSide};
 use crate::tables::{class_holder, type_leaf, TypeRef};
 use crate::{Cx, Res};
 use link_api::{NumberMap, Text};
+use link_shared::services::bases_of;
 use link_shared::written::is_word;
 use model::{ClassInfo, FileId, FunctionInfo, Id, ValueBinding};
 
@@ -54,16 +55,16 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the body around a bare call imports its name before it (`using std::swap; swap(a, b);`): the block binds the
     /// name before the class does.
     // port: src/core/symbol-linker.ts#importedInBody@4cba2963bde0
-    pub(crate) fn imported_in_body(self, site: Site<'m>) -> Res<bool> {
+    pub(crate) fn imported_in_body(self, site: Site<'m>) -> bool {
         let model = self.run.model();
         let names_it = |names: &[model::Str]| matches!(names, [only] if Text::from(*only) == site.name);
         let of_name = self.run.analysis(site.file).imports.of(model).iter().filter(|import| names_it(import.specifiers.of(model)));
         let lines: Vec<u32> = of_name.map(|import| import.line).filter(|line| *line <= site.line).collect();
         if lines.is_empty() {
-            return Ok(false);
+            return false;
         }
-        let caller = self.enclosing_callable(site.file, site.symbol)?.map(|caller| caller.of(model));
-        Ok(caller.is_some_and(|caller| lines.iter().any(|line| *line >= caller.line && *line <= caller.end_line)))
+        let caller = self.enclosing_callable(site.file, site.symbol).map(|caller| caller.of(model));
+        caller.is_some_and(|caller| lines.iter().any(|line| *line >= caller.line && *line <= caller.end_line))
     }
 
     /// The parts of the class that the project declares, over its files.
@@ -96,7 +97,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(true);
         }
         let above = self.type_hierarchy()?.ancestors(run, base);
-        Ok(above.is_some_and(|above| run.texts.find(name).is_some_and(|name| above.names.contains(name))))
+        Ok(above.is_some_and(|above| above.names.has_text(&run.texts, name)))
     }
 
     /// Whether a bare name in the class `from` reaches the members of `owner`, which a look-up from there found: its own, and
@@ -134,9 +135,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         let class = owner.of(model);
         // The constructor of the class, or of a base in the list of what a constructor sets, that is read as a method.
         if run.states(run.language_of(hit.file), |stated| stated.constructors_bear_class_name) {
-            let bases = class.extends.iter().chain(class.implements.of(model)).map(|base| run.text(*base));
-            let mut types = [texts.get(run.class_name(class))].into_iter().chain(bases).filter(|of| !of.is_empty());
-            if types.any(|of| type_leaf(of) == texts.get(name)) {
+            let (own, is_meant) = (texts.get(run.class_name(class)), |of: &str| type_leaf(of) == texts.get(name));
+            if !own.is_empty() && is_meant(own) || bases_of(class, run).any(is_meant) {
                 return Ok(false);
             }
         }
@@ -183,12 +183,11 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !takes_none(class) {
             return Ok(None);
         }
-        let cannot = |_: FileId, symbol: Text| Ok(texts.find(before_last_point(texts.get(symbol))).is_none_or(takes_none));
+        let cannot = |_: FileId, symbol: Text| texts.find(before_last_point(texts.get(symbol))).is_none_or(takes_none);
         let from = TypeRef { name: class, file: site.file };
         let asked = MemberWalk { through_implements: true, unusable: Some(&cannot), ..MemberWalk::of(name, None, MemberSide::Instance, false) };
         let hit = self.method_along_ancestors(from, asked, &mut Seen::default())?;
-        let is_own = |hit: &Hit| texts.get(hit.symbol).strip_prefix(texts.get(class)).is_some_and(|member| member.starts_with('.'));
-        let hit = hit.filter(|hit| !is_own(hit));
+        let hit = hit.filter(|hit| !self.is_member_of(hit.symbol, class));
         Ok(if self.hides_functions(from, hit, name)? { hit } else { None })
     }
 

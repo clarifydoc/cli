@@ -446,7 +446,7 @@ impl OwnerPathEnv for OwnedFrom<'_, '_, '_> {
 
     fn type_of(&self, written: &str, file: FileId) -> Res<Option<TypeRef>> {
         let (making, run) = (self.making, self.making.run());
-        let Some(name) = making.cx.scoped_type_name(Some(written), run.language_of(file))? else { return Ok(None) };
+        let Some(name) = making.cx.scoped_type_name(Some(written), run.language_of(file)) else { return Ok(None) };
         if self.depth >= MAX_REEXPORT_DEPTH {
             return Ok(None);
         }

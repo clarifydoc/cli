@@ -33,6 +33,11 @@ pub(crate) fn before_last<'t>(path: &'t str, separator: &str) -> &'t str {
     last_separator(path, separator).map_or("", |at| &path[..at])
 }
 
+/// What stands before the first dot of a symbol. `None` without a dot, and where nothing stands before it.
+pub(crate) fn before_first_dot(symbol: &str) -> Option<&str> {
+    symbol.split_once('.').map(|(before, _)| before).filter(|before| !before.is_empty())
+}
+
 /// A written type up to its first `<`: `league.Table` of `league.Table<Club>`, and `Club[]` as it is. Not trimmed. For a type
 /// whose other brackets end its name too take `before_brackets`.
 pub(crate) fn before_generics(written: &str) -> &str {
@@ -55,6 +60,11 @@ pub(crate) fn before_last_point(symbol: &str) -> &str {
 // port: src/core/symbol-linker.ts#typeHeadName@aa7aa4f782df
 pub(crate) fn type_head_name(written: &str) -> &str {
     last_step(trim(written.split(['<', '[']).next().unwrap_or("")))
+}
+
+/// The symbol without its parameters.
+pub(crate) fn without_parameters(symbol: &str) -> &str {
+    symbol.split_once('(').map_or(symbol, |(name, _)| name)
 }
 
 /// The type arguments that a written type states (`Attached[Update]`, `Box<Club>?`). Empty: it states none.
@@ -174,8 +184,7 @@ impl Cx<'_, '_> {
     // port: src/core/symbol-linker.ts#namespaceKey@80cf66f0cfb3
     pub(crate) fn namespace_key(self, language: Language, name: &str) -> Text {
         let key = name.replace("::", "\\");
-        let folded = if self.callables_fold_case(language) { key.to_lowercase() } else { key };
-        self.run.texts.keep(&folded)
+        self.run.texts.keep(&self.folded_callable(language, key))
     }
 
     /// The name or the path in the parts that a dot separates.

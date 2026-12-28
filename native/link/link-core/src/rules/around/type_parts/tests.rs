@@ -1,4 +1,4 @@
-use crate::tests::{calls, class, classes, fields, function, list, with_run, Given, PATH_HOOKS};
+use crate::tests::{calls, class, classes, fields, function, functions, list, with_run, Given, PATH_HOOKS};
 use crate::{Link, Res, Site};
 use link_api::Hooks;
 use model::{Confidence, SymbolLinkRelation, SymbolLinkStrategy};
@@ -44,7 +44,7 @@ type Moved = (String, String, Link);
 
 impl Built<'_> {
     fn asked(&self) -> Res<Option<Moved>> {
-        let play = fields(&[&list("functions", &[function("play", [1, 9], &calls(self.name, 5, self.call))]), self.beside]);
+        let play = fields(&[&functions(&[function("play", [1, 9], &calls(self.name, 5, self.call))]), self.beside]);
         let files: Vec<(&str, &str)> = [("play.go", play.as_str())].into_iter().chain(self.files.iter().map(|(path, holds)| (*path, holds.as_str()))).collect();
         with_run(Given { hooks: &HOOKS, stated: self.stated, files: &files, ..Given::default() }, |cx| {
             let site = Site { reference: self.reference, ..cx.site("play.go", "play", 5) };

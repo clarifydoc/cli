@@ -89,12 +89,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut hits: Vec<FileId> = files.iter().copied().filter(is_part).collect();
         // One part declares a property that no call means, another one the function.
         if hits.len() > 1 {
-            let mut called = Vec::new();
-            for &file in &hits {
-                if !self.member_symbol(TypeRef { name, file }, method)?.is_some_and(|def| self.holds_no_function(def, file, near)) {
-                    called.push(file);
-                }
-            }
+            let no_function = |file: FileId| self.member_symbol(TypeRef { name, file }, method).is_some_and(|def| self.holds_no_function(def, file, near));
+            let called = hits.iter().copied().filter(|file| !no_function(*file)).collect();
             keep_some(&mut hits, called);
         }
         // A part beside the declaration comes before one of another directory.
@@ -112,7 +108,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         };
         let Some(hit) = hit else { return Ok(None) };
         let twin = own_path.and_then(|(path_of, path)| self.twin_declaring_at(path_of, TypeRef { name, file: hit }, method, &path));
-        let def = self.member_symbol(TypeRef { name: twin.unwrap_or(name), file: hit }, method)?;
+        let def = self.member_symbol(TypeRef { name: twin.unwrap_or(name), file: hit }, method);
         Ok(def.map(|def| Hit::of(hit, def)))
     }
 

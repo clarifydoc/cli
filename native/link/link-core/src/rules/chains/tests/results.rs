@@ -10,7 +10,7 @@ fn returned(stated: &str, more: &str, make: &str, awaited: bool) -> Res<String> 
     let file = fields(&[&classes(&rows), more, &functions(&[function("make", [20, 29], make)])]);
     with_run(Given::of(&Hooks::NONE, stated, &[("a.ts", &file)]), |cx| {
         let file = cx.file_of("a.ts");
-        let def: Option<SymbolDef> = cx.symbol_in(file, cx.name("make"))?.copied();
+        let def: Option<SymbolDef> = cx.symbol_in(file, cx.name("make")).copied();
         let receiver = Receiver { type_name: cx.name("Club"), type_file: Some(file), consumer: Text::EMPTY, class_side: false };
         Ok(told(cx, cx.result_point(file, def, receiver, awaited)?))
     })
@@ -36,7 +36,7 @@ fn a_generator_binds_what_a_class_of_the_project_holds() {
         let given = Given { loaded: stated, ..Given::of(&Hooks::NONE, r#""asyncResultTypes":["Task"]"#, &files) };
         with_run(given, |cx| {
             let file = cx.file_of("a.ts");
-            let def = cx.symbol_in(file, cx.name("make")).unwrap().copied();
+            let def = cx.symbol_in(file, cx.name("make")).copied();
             told(cx, cx.result_point(file, def, Receiver::none(Text::EMPTY), true).unwrap())
         })
     };
@@ -67,7 +67,7 @@ fn a_member_of_a_returned_object_is_what_it_is_given() {
         let file = fields(&[&classes(&[holds("Kit", [5, 8], &[])]), &functions(&[make])]);
         with_run(Given::of(&Hooks::NONE, "", &[("a.ts", &file)]), |cx| {
             let file = cx.file_of("a.ts");
-            let def = cx.symbol_in(file, cx.name("make"))?.copied();
+            let def = cx.symbol_in(file, cx.name("make")).copied();
             Ok(told(cx, cx.returned_member_point(file, def, cx.name(key), Text::EMPTY)?))
         })
     };

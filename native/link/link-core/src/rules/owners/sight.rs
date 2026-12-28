@@ -9,7 +9,7 @@ use crate::tables::{bare_class_name, TypeRef};
 use crate::type_files::inherits::holds_class;
 use crate::{Cx, Point, Res};
 use js_regex::js_regex;
-use link_api::{NumberMap, Text};
+use link_api::{NumberSet, Text};
 use model::FileId;
 use std::cmp::Reverse;
 
@@ -20,46 +20,46 @@ impl<'r> Cx<'r, '_> {
     /// Whether the bare name of the class, which the file of the caller declares, means it at the call: it is a top-level
     /// class, an import or a base brings it in, or the class around it holds the call too.
     // port: src/core/symbol-linker.ts#bareNameReaches@c5f9673d6371
-    pub(crate) fn bare_name_reaches(self, file: FileId, type_name: Text) -> Res<bool> {
+    pub(crate) fn bare_name_reaches(self, file: FileId, type_name: Text) -> bool {
         let (run, model) = (self.run, self.run.model());
         let plain = run.texts.keep(&plain_symbol(run.texts.get(type_name)));
-        if !nested_needs_owner(run, run.language_of(file)) || self.named_bare_from(file, file, plain)? {
-            return Ok(true);
+        if !nested_needs_owner(run, run.language_of(file)) || self.named_bare_from(file, file, plain) {
+            return true;
         }
-        let Some(class) = self.class_info(TypeRef { name: type_name, file }) else { return Ok(true) };
+        let Some(class) = self.class_info(TypeRef { name: type_name, file }) else { return true };
         let around = run.analysis(file).classes.of(model).iter().filter(|outer| holds_class(outer, class));
-        let Some(owner) = around.min_by_key(|outer| Reverse(outer.line)) else { return Ok(true) };
+        let Some(owner) = around.min_by_key(|outer| Reverse(outer.line)) else { return true };
         let line = self.caches.calls.line_in(file);
-        Ok(line.is_none_or(|line| owner.line <= line && line <= owner.end_line))
+        line.is_none_or(|line| owner.line <= line && line <= owner.end_line)
     }
 
     /// Whether the receiver (`clubFixture`) is spelled like the class (`ClubFixture`, `ClubFixtureList`): its words are the last
     /// ones of the class, or there are two at least and the first is the class's. A single word names only a class of that one
     /// word, and no word is a part of another.
     // port: src/core/symbol-linker.ts#namesClass@8f07a4c12339
-    pub(crate) fn names_class(self, leaf: Text, receiver: Text) -> Res<bool> {
+    pub(crate) fn names_class(self, leaf: Text, receiver: Text) -> bool {
         let [class, receiver] = [leaf, receiver].map(|name| class_words(self.run.texts.get(name)));
-        Ok(match receiver.as_slice() {
+        match receiver.as_slice() {
             [] => false,
             _ if receiver.len() > class.len() => false,
             [_] => class == receiver,
             [first, ..] => class.ends_with(&receiver) || class.first() == Some(first),
-        })
+        }
     }
 
     /// Whether the file shows the class: one of the names in its path is that of a class it declares, imports, builds or names
     /// as a type, or of one that such a class extends. A class of the same directory or package needs no import, so there the
     /// receiver has to end with the class's last word.
     // port: src/core/symbol-linker.ts#classInSight@2374ac2f0241
-    pub(crate) fn class_in_sight(self, file: FileId, path: Text, target: FileId, receiver: Text) -> Res<bool> {
+    pub(crate) fn class_in_sight(self, file: FileId, path: Text, target: FileId, receiver: Text) -> bool {
         let (run, package) = (self.run, self.package_of(file));
         let path = run.texts.get(path);
-        let beside = self.same_directory(target, file)? || (!package.is_empty() && package == self.package_of(target));
+        let beside = self.same_directory(target, file) || (!package.is_empty() && package == self.package_of(target));
         if beside && class_words(run.texts.get(receiver)).last() == class_words(last_segment(path)).last() {
-            return Ok(true);
+            return true;
         }
         let seen = self.classes_in_sight(file);
-        Ok(segments(path).any(|name| run.texts.find(name).is_some_and(|name| seen.contains(name))))
+        segments(path).any(|name| seen.has_text(&run.texts, name))
     }
 
     /// The names of the classes that the file shows.
@@ -95,8 +95,8 @@ impl<'r> Cx<'r, '_> {
     /// The names with those that the classes of the names extend or implement, some steps up.
     fn with_types_above(self, mut names: Vec<Text>) -> NameSet {
         let (run, model) = (self.run, self.run.model());
-        let mut seen: NumberMap<Text, ()> = NumberMap::default();
-        names.retain(|name| seen.insert(*name, ()).is_none());
+        let mut seen: NumberSet<Text> = NumberSet::default();
+        names.retain(|name| seen.insert(*name));
         let mut from = 0;
         for _ in 0..SHOWN_ABOVE {
             let below = from..names.len();
@@ -108,7 +108,7 @@ impl<'r> Cx<'r, '_> {
                     let base = class.extends.filter(|base| !run.text(*base).is_empty());
                     for written in base.into_iter().chain(class.implements.of(model).iter().copied()) {
                         let above = run.texts.keep(last_segment(before_generics(run.text(written))));
-                        if seen.insert(above, ()).is_none() {
+                        if seen.insert(above) {
                             names.push(above);
                         }
                     }

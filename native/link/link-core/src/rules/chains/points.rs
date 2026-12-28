@@ -36,7 +36,7 @@ impl<'m> Cx<'_, 'm> {
     /// The name of the receiver's type, and whether the project declares it. `None` where the receiver has no type.
     // port: src/core/symbol-linker.ts#chainReceiverType@1b2d09680647
     pub(crate) fn chain_receiver_type(self, site: Site<'m>) -> Res<Option<(Text, bool)>> {
-        let Some(receiver) = self.call_receiver(site, self.run.language_of(site.file))? else { return Ok(None) };
+        let Some(receiver) = self.call_receiver(site, self.run.language_of(site.file)) else { return Ok(None) };
         if receiver.len() < 2 || receiver.len() > MAX_RECEIVER_CHAIN + 1 || self.receiver_cut_name(site) {
             return Ok(None);
         }
@@ -53,24 +53,24 @@ impl<'m> Cx<'_, 'm> {
     /// Whether the first step of a call that lost its receiver is that receiver: a local or a parameter of the caller with the
     /// caller's own class as its type. The step is then a member of that class.
     // port: src/core/symbol-linker.ts#cutHeadIsReceiver@e7183e02419b
-    pub(crate) fn cut_head_is_receiver(self, site: Site<'m>, head: Segment) -> Res<bool> {
+    pub(crate) fn cut_head_is_receiver(self, site: Site<'m>, head: Segment) -> bool {
         let (run, model) = (self.run, self.run.model());
         if site.receiver_cut(model).is_none() || head.call || head.ctor {
-            return Ok(false);
+            return false;
         }
         let consumer = Place::of(run, site).consumer;
         if consumer == Text::EMPTY {
-            return Ok(false);
+            return false;
         }
-        let Some(caller) = self.enclosing_callable(site.file, site.symbol)? else { return Ok(false) };
+        let Some(caller) = self.enclosing_callable(site.file, site.symbol) else { return false };
         let language = run.language_of(site.file);
         let key = self.name_key(language, head.name);
         let is_own = |name: Str, written: Option<Str>| {
             self.name_key(language, name.into()) == key
                 && written.and_then(said).is_some_and(|written| self.receiver_type_name(Some(run.text(written)), language, false) == Some(consumer))
         };
-        Ok(self.locals_in_sight(site.symbol, caller).any(|local| is_own(local.name, Some(local.r#type)))
-            || caller.of(model).params.of(model).iter().any(|param| is_own(param.name, param.r#type)))
+        self.locals_in_sight(site.symbol, caller).any(|local| is_own(local.name, Some(local.r#type)))
+            || caller.of(model).params.of(model).iter().any(|param| is_own(param.name, param.r#type))
     }
 
     /// What the receiver is. `depth` counts the calls that were followed to type a local. `awaited` says that the value is
@@ -107,7 +107,7 @@ impl<'m> Cx<'_, 'm> {
         let Place { file, symbol, consumer } = place;
         let (own, after) = (receiver[1], receiver.get(2));
         let outside_class = consumer == Text::EMPTY;
-        let extended = if outside_class { self.receiver_point(file, self.enclosing_callable(file, symbol)?)? } else { None };
+        let extended = if outside_class { self.receiver_point(file, self.enclosing_callable(file, symbol))? } else { None };
         let mut point = None;
         // A member that the function itself states the type of: what `this` is was read from an object.
         if extended.is_none() && outside_class && !own.call {
@@ -123,7 +123,7 @@ impl<'m> Cx<'_, 'm> {
             };
             let hit = owner.map(|owner| self.instance_member(owner, own.name, None)).transpose()?.flatten();
             if let Some(hit) = hit {
-                let def = self.definition_of(hit)?.copied();
+                let def = self.definition_of(hit).copied();
                 if let Some(entered) = self.result_hop_point(hit.file, def, after, consumer)? {
                     return Ok(if entered.type_file.is_some() { (Some(entered), 3) } else { self.or_wrapped(asked, Some(entered), 3)? });
                 }
@@ -158,7 +158,7 @@ impl<'m> Cx<'_, 'm> {
     /// What a member of the caller's class is that is read without a call.
     fn own_member_read(self, place: Place, own_class: Option<TypeRef>, name: Text) -> Res<Option<Point>> {
         let Place { file, consumer, .. } = place;
-        let mut point = self.own_member(file, consumer, name, None)?;
+        let mut point = self.own_member(file, consumer, name, None);
         if let (None, Some(class)) = (point, own_class) {
             point = self.reader_result(Point::of_type(class.name, Some(class.file), Text::EMPTY, consumer), name)?;
         }
@@ -225,7 +225,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok((Some(wrapped), 2));
         }
         // A member of an inline object type is a local that has its whole path as the name. The longest one counts.
-        let stated = self.longest_stated_path(place, receiver)?;
+        let stated = self.longest_stated_path(place, receiver);
         let (point, taken) = match stated {
             Some(taken) => (self.scoped_name(place, texts.keep(&joined(self, &receiver[..taken], ".")), depth, None)?, taken),
             None => (self.scoped_name(place, head.name, depth, branches)?, 1),
@@ -246,7 +246,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok((Some(value_of(class, place.consumer)), names));
             }
         }
-        if let Some(found) = self.class_by_package_path(place, receiver)? {
+        if let Some(found) = self.class_by_package_path(place, receiver) {
             return Ok(found);
         }
         if is_class {
@@ -257,14 +257,9 @@ impl<'m> Cx<'_, 'm> {
         Ok(self.package_call(place, receiver, taken)?.unwrap_or((None, taken)))
     }
 
-    fn longest_stated_path(self, place: Place, receiver: &[Segment]) -> Res<Option<usize>> {
+    fn longest_stated_path(self, place: Place, receiver: &[Segment]) -> Option<usize> {
         let without_call = receiver.iter().take(MAX_STATED_PATH).take_while(|step| !step.call).count();
-        for taken in (2..=without_call).rev() {
-            if self.stated_member_local(place.file, place.symbol, &joined(self, &receiver[..taken], "."))? {
-                return Ok(Some(taken));
-            }
-        }
-        Ok(None)
+        (2..=without_call).rev().find(|taken| self.stated_member_local(place.file, place.symbol, &joined(self, &receiver[..*taken], ".")))
     }
 
     /// A variable that a namespace declares, by its qualified name (`League::TABLE`).
@@ -294,17 +289,17 @@ impl<'m> Cx<'_, 'm> {
 
     /// The class that a receiver names with the whole path of its package, or one that is nested in it. A receiver that is
     /// only this path is linked by the class.
-    fn class_by_package_path(self, place: Place, receiver: &[Segment]) -> Res<Option<Head>> {
+    fn class_by_package_path(self, place: Place, receiver: &[Segment]) -> Option<Head> {
         let names: Vec<Text> = receiver.iter().take_while(|step| !step.call).map(|step| step.name).collect();
         if receiver.len() < 3 || names.len() == receiver.len() || names.len() < 2 {
-            return Ok(None);
+            return None;
         }
-        let Some(owner) = self.package_path_owner(place.file, &names)? else { return Ok(None) };
+        let owner = self.package_path_owner(place.file, &names)?;
         if let Some((point, taken)) = self.nested_class_point(owner.file, receiver, owner.k, place.consumer) {
-            return Ok(Some((Some(point), taken)));
+            return Some((Some(point), taken));
         }
         let class = TypeRef { name: names[owner.k], file: owner.file };
-        Ok((owner.k + 1 == names.len()).then(|| (Some(value_of(class, place.consumer)), owner.k + 1)))
+        (owner.k + 1 == names.len()).then(|| (Some(value_of(class, place.consumer)), owner.k + 1))
     }
 
     /// The class that the head names, with a step on it: one of its own, or a call of a class that it nests.
@@ -335,7 +330,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // The call builds one of the class, so the steps go on from that.
         if let Some(call) = receiver.get(taken).filter(|step| depth > 0 && step.call) {
-            if self.is_constructor_call(Some(run.language_of(file)), call.name)? {
+            if self.is_constructor_call(Some(run.language_of(file)), call.name) {
                 taken += 1;
             }
         }
@@ -355,7 +350,7 @@ impl<'m> Cx<'_, 'm> {
         if !run.imports_of(file).iter().any(|import| run.specifiers(import).has(head.name) || ends_in_head(run.text(import.source))) {
             return Ok(None);
         }
-        let site = match self.call_in(file, symbol, name)? {
+        let site = match self.call_in(file, symbol, name) {
             Some(call) => Site::new(file, symbol, call, false),
             None => Site::unwritten(file, symbol, name, 0),
         };

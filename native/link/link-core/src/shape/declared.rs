@@ -3,7 +3,7 @@
 use super::{NameShape, HAS_ANGLE, NOTHING_DECLARED};
 use crate::basics::limits::CTOR_NAMES;
 use crate::{Cx, Site, SymbolIndex};
-use link_api::{Run, Text};
+use link_api::{is_said, Run, Text, TextBits};
 use lookup::LookupSet;
 use model::{says, CallInfoKind, FunctionInfo, Language, List, Str};
 use std::borrow::Cow;
@@ -13,7 +13,7 @@ use std::borrow::Cow;
 /// was made.
 #[derive(Default)]
 pub struct DeclaredLeaves {
-    pub(crate) bits: Vec<u64>,
+    pub(crate) written: TextBits,
     pub(crate) lowered: LookupSet<Box<str>>,
 }
 
@@ -28,18 +28,16 @@ fn lower_case(text: &str) -> Cow<'_, str> {
 impl DeclaredLeaves {
     fn add(&mut self, run: &Run, lower: &str) {
         match run.model().strings.find(lower) {
-            Some(known) => self.bits[known.index() / 64] |= 1 << (known.index() % 64),
-            None => {
-                self.lowered.insert(lower.into());
-            }
-        }
+            Some(known) => self.written.insert(known.into()),
+            None => self.lowered.insert(lower.into()),
+        };
     }
 
     /// Whether the name, in lower case, is one of them.
     pub(crate) fn has(&self, run: &Run, name: &str) -> bool {
         let lower = lower_case(name);
         match run.model().strings.find(&lower) {
-            Some(known) => self.bits[known.index() / 64] >> (known.index() % 64) & 1 == 1,
+            Some(known) => self.written.contains(known.into()),
             None => self.lowered.contains(&*lower),
         }
     }
@@ -98,22 +96,16 @@ fn each_declared_name(run: &Run, symbols: &SymbolIndex, mut add: impl FnMut(Text
 
 // port: src/core/symbol-linker.ts#declaredLeafNames@167d25d566fe
 pub fn declared_leaf_names(run: &Run, symbols: &SymbolIndex) -> DeclaredLeaves {
-    let words = run.model().strings.len().div_ceil(64);
-    let mut names = DeclaredLeaves { bits: vec![0; words], lowered: LookupSet::new() };
+    let mut names = DeclaredLeaves::default();
     for name in CTOR_NAMES {
         names.add(run, &lower_case(name));
     }
     // By the number of a text, made ones too. The same name comes back for every class that declares it.
-    let mut written = vec![0u64; words];
+    let mut seen = TextBits::default();
     each_declared_name(run, symbols, |name| {
-        let (word, bit) = (name.index() / 64, 1 << (name.index() % 64));
-        if word >= written.len() {
-            written.resize(word + 1, 0);
-        }
-        if name == Text::EMPTY || written[word] & bit != 0 {
+        if name == Text::EMPTY || !seen.insert(name) {
             return;
         }
-        written[word] |= bit;
         let lower = lower_case(run.texts.get(name));
         names.add(run, &lower);
         if lower.contains(['.', ':', '\\', '/', '#']) {
@@ -137,7 +129,7 @@ impl<'m> Cx<'_, 'm> {
         if site.syntax(model).is_some() || says(site.fallback_name(model)) || says(call.fallback_trait(model)) || call.alternative(model) == Some(true) {
             return false;
         }
-        if site.via(model).and_then(Text::said).is_some() || call.construction(model).is_some() || call.bound_locally(model).is_some() {
+        if is_said(site.via(model)) || call.construction(model).is_some() || call.bound_locally(model).is_some() {
             return false;
         }
         // A type argument in the name (`Set<Club>().Add`) names that type, whatever the member is.

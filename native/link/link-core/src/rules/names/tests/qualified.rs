@@ -1,7 +1,7 @@
 //! `qualified.rs`
 
 use super::*;
-use crate::tests::{class, function, imports, list};
+use crate::tests::{class, function, functions, imports};
 
 #[test]
 fn a_type_behind_a_package_is_that_of_the_folder_that_the_file_imports() {
@@ -29,7 +29,7 @@ fn a_type_behind_a_package_is_that_of_the_folder_that_the_file_imports() {
 /// Whether `club.x`, which has a class `Club`, is only a namesake of what the receiver is declared with.
 fn is_namesake(declared: &str, target: &str, by_receiver: bool) -> bool {
     let more = format!(r#""receiverDeclared":{{"path":"{declared}"}}"#);
-    let user = list("functions", &[function("play", [1, 9], &crate::tests::calls("side.open", 5, &more))]);
+    let user = functions(&[function("play", [1, 9], &crate::tests::calls("side.open", 5, &more))]);
     let club = fields(&[target, &classes(&["Club"])]);
     let files = [("user.x", &*user), ("club.x", &*club), ("cup.x", &*classes(&["Cup"])), ("side.x", &*alias("Side", "Cup"))];
     with("", &files, |cx| cx.declared_namesake(cx.site("user.x", "play", 5), cx.file_of("club.x"), by_receiver).unwrap())
@@ -45,7 +45,7 @@ fn a_class_is_a_namesake_where_the_receiver_is_of_a_package_outside_of_the_proje
     assert!(!is_namesake("Cup.Club", league, false) && !is_namesake("Side.Club", league, false), "a base of a class of the project may nest it");
     assert!(!is_namesake("vendor.sport.Kit", league, false), "the file has no class of the name");
     assert!(is_namesake("vendor.sport.Kit", league, true), "it was found by the name of the receiver");
-    let user = list("functions", &[function("play", [1, 9], &crate::tests::calls("side.open", 5, ""))]);
+    let user = functions(&[function("play", [1, 9], &crate::tests::calls("side.open", 5, ""))]);
     with("", &[("user.x", &user)], |cx| assert_eq!(cx.declared_namesake(cx.site("user.x", "play", 5), cx.file_of("user.x"), true), Ok(false)));
 }
 

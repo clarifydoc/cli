@@ -20,13 +20,13 @@ fn with_file<T>(functions: &[String], classes: &[String], test: impl FnOnce(Cx, 
 }
 
 /// The line of the definition of a name.
-fn line_of(def: Res<Option<&SymbolDef>>) -> Res<Option<u32>> {
-    Ok(def?.map(|def| def.line))
+fn line_of(def: Option<&SymbolDef>) -> Option<u32> {
+    def.map(|def| def.line)
 }
 
 /// The class the caller of the one call on line 5 stands in.
 fn caller_of(functions: &[String], classes: &[String], caller: &str) -> Res<Option<String>> {
-    with_file(functions, classes, |cx, _| Ok(cx.caller_class(cx.site(FILE, caller, 5))?.map(|class| cx.run.texts.get(class).to_string())))
+    with_file(functions, classes, |cx, _| Ok(cx.caller_class(cx.site(FILE, caller, 5)).map(|class| cx.run.texts.get(class).to_string())))
 }
 
 #[test]
@@ -34,13 +34,13 @@ fn a_file_defines_a_name_as_it_is_written() {
     let functions = [function("play", [3, 4], "")];
     let miss = |stated: &str| {
         with_stated(stated, &functions, &[], |cx, file| {
-            assert_eq!(line_of(cx.symbol_in(file, cx.name("play"))), Ok(Some(3)));
+            assert_eq!(line_of(cx.symbol_in(file, cx.name("play"))), Some(3));
             line_of(cx.symbol_in(file, cx.name("Play")))
         })
     };
-    assert_eq!(miss(NO_RULE), Ok(None));
-    assert_eq!(miss(r#""caseInsensitiveCallables":true"#), Ok(Some(3)));
-    assert_eq!(miss(r#""caseInsensitiveNames":true"#), Ok(Some(3)));
+    assert_eq!(miss(NO_RULE), None);
+    assert_eq!(miss(r#""caseInsensitiveCallables":true"#), Some(3));
+    assert_eq!(miss(r#""caseInsensitiveNames":true"#), Some(3));
 }
 
 #[test]
@@ -48,37 +48,38 @@ fn a_name_by_the_key_of_a_twin_is_the_member_of_that_one() {
     let table = |line: u32| class("Table", [line, line + 1], &[function("row", [line + 1, line + 1], "")], "");
     with_file(&[], &[table(2), table(12)], |cx, file| {
         let of = |name: &str| line_of(cx.symbol_in(file, cx.name(name)));
-        assert_eq!(of("Table@L12.row"), Ok(Some(13)));
-        assert_eq!([of("Table@L14.row"), of("Table.row")], [Ok(None), Ok(Some(13))]);
+        assert_eq!(of("Table@L12.row"), Some(13));
+        assert_eq!([of("Table@L14.row"), of("Table.row")], [None, Some(13)]);
     });
 }
 
 #[test]
 fn a_factory_hands_back_the_one_function_it_holds() {
-    let asked = |functions: &[String]| with_file(functions, &[], |cx, file| line_of(cx.factory_member_def(file, cx.name("useMatch"), cx.name("kickoff"))));
+    let asked =
+        |functions: &[String]| with_file(functions, &[], |cx, file| line_of(cx.factory_member_def(file, cx.name("useMatch"), cx.name("kickoff")).unwrap()));
     let factory = |more: &str| function("useMatch", [1, 9], more);
     let inner = |name: &str, line: u32| function(name, [line, line], "");
-    assert_eq!(asked(&[factory(""), inner("kickoff", 2)]), Ok(Some(2)));
-    assert_eq!(asked(&[factory(""), inner("start", 2)]), Ok(None));
-    assert_eq!(asked(&[factory(""), inner("kickoff", 2), inner("kickoff", 3)]), Ok(None), "two of the name");
+    assert_eq!(asked(&[factory(""), inner("kickoff", 2)]), Some(2));
+    assert_eq!(asked(&[factory(""), inner("start", 2)]), None);
+    assert_eq!(asked(&[factory(""), inner("kickoff", 2), inner("kickoff", 3)]), None, "two of the name");
     let under =
         |field: &str| format!(r#""{field}":[{{"key":"kickoff","kind":"inline","local":"stop"}},{{"key":"kickoff","kind":"function","local":"start"}}]"#);
-    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("start", 2)]), Ok(Some(2)));
-    assert_eq!(asked(&[factory(&under("returnedListed")), inner("start", 2)]), Ok(Some(2)));
-    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("kickoff", 2)]), Ok(None), "the key names another");
-    assert_eq!(asked(&[factory(""), inner("kickoff", 2), function("useMatch", [20, 21], "")]), Ok(None), "two factories");
-    assert_eq!(asked(&[factory(""), function("run", [2, 5], ""), inner("kickoff", 3)]), Ok(None), "a function in between");
-    assert_eq!(asked(&[factory(""), function("kickoff", [20, 21], "")]), Ok(None), "nothing nests");
+    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("start", 2)]), Some(2));
+    assert_eq!(asked(&[factory(&under("returnedListed")), inner("start", 2)]), Some(2));
+    assert_eq!(asked(&[factory(&under("returnedMembers")), inner("kickoff", 2)]), None, "the key names another");
+    assert_eq!(asked(&[factory(""), inner("kickoff", 2), function("useMatch", [20, 21], "")]), None, "two factories");
+    assert_eq!(asked(&[factory(""), function("run", [2, 5], ""), inner("kickoff", 3)]), None, "a function in between");
+    assert_eq!(asked(&[factory(""), function("kickoff", [20, 21], "")]), None, "nothing nests");
 }
 
 #[test]
 fn a_function_that_its_holder_gives_away_is_a_member() {
     let lap = |more: &str| {
         let functions = [function("engine", [1, 9], more), function("lap", [2, 3], ""), function("warm", [5, 6], "")];
-        with_file(&functions, &[], |cx, file| [false, true].map(|imported| line_of(cx.member_symbol_in(file, cx.name("lap"), imported))))
+        with_file(&functions, &[], |cx, file| [false, true].map(|imported| line_of(cx.member_symbol_in(file, cx.name("lap"), imported).unwrap())))
     };
     let returned = |row: &str| lap(&format!(r#""returnedMembers":[{row}]"#));
-    let (member, local) = ([Ok(Some(2)), Ok(None)], [Ok(None), Ok(None)]);
+    let (member, local) = ([Some(2), None], [None, None]);
     assert_eq!(returned(r#"{"key":"lap","kind":"inline"}"#), member, "but nobody can import it");
     assert_eq!(returned(r#"{"key":"round","kind":"inline","local":"lap"}"#), local);
     assert_eq!(returned(r#"{"key":"round","kind":"function","local":"lap"}"#), member);
@@ -99,13 +100,13 @@ fn a_function_that_its_holder_gives_away_is_a_member() {
 fn a_hit_has_the_definition_of_its_line() {
     with_file(&[function("play", [3, 4], "")], &[], |cx, file| {
         let of = |name: &str, line: u32| line_of(cx.definition_of(Hit { file, symbol: cx.name(name), line }));
-        assert_eq!([of("play", 3), of("play", 7), of("none", 3)], [Ok(Some(3)), Ok(Some(3)), Ok(None)]);
+        assert_eq!([of("play", 3), of("play", 7), of("none", 3)], [Some(3), Some(3), None]);
     });
     let held = |line: u32| class("Club", [line, line + 5], &[function("run", [line + 1, line + 2], "")], "");
     with_file(&[function("first", [1, 9], ""), function("second", [21, 29], "")], &[held(2), held(22)], |cx, file| {
         let of = |line: u32| line_of(cx.definition_of(Hit { file, symbol: cx.name("Club.run"), line }));
-        assert_eq!([of(23), of(99)], [Ok(Some(23)); 2]);
-        assert_eq!(of(3), Ok(Some(3)), "the class around the line has the member under its own key");
+        assert_eq!([of(23), of(99)], [Some(23); 2]);
+        assert_eq!(of(3), Some(3), "the class around the line has the member under its own key");
     });
 }
 
@@ -163,12 +164,12 @@ fn a_function_beside_a_class_of_its_name_builds_nothing() {
             cx.namesake_of_class(file, cx.functions_named(file, cx.name(name)).next().unwrap())
         })
     };
-    assert_eq!(of("play", 3, 10, &[]), Ok(false), "no class has the name");
-    assert_eq!(of("Club", 3, 10, &[]), Ok(true), "both are declared");
-    assert_eq!(of("Club", 10, 10, &[]), Ok(false), "the function is the class");
+    assert!(!of("play", 3, 10, &[]), "no class has the name");
+    assert!(of("Club", 3, 10, &[]), "both are declared");
+    assert!(!of("Club", 10, 10, &[]), "the function is the class");
     let built = function("constructor", [12, 13], "");
-    assert_eq!(of("Club", 12, 10, std::slice::from_ref(&built)), Ok(false), "the function is its constructor");
-    assert_eq!(of("Club", 3, 10, &[built]), Ok(true), "the constructor stands elsewhere");
+    assert!(!of("Club", 12, 10, std::slice::from_ref(&built)), "the function is its constructor");
+    assert!(of("Club", 3, 10, &[built]), "the constructor stands elsewhere");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::basics::limits::MAX_INITIALIZER_DEPTH;
-use crate::tests::{function, list};
+use crate::tests::{function, list, locals, params};
 use crate::Initializer;
 use link_api::{ElementUse, TupleElements, ValueOut, ValueTaken};
 use link_shared::{split_top_level, Split};
@@ -39,10 +39,7 @@ const LEAGUE: &str = r#""classes":[
 fn initialized(stated: &str, local: &str, depth: u32) -> String {
     let gives = |name: &str, class: &str| function(name, [30, 30], &format!(r#""returnType":"{class}""#));
     let generic = |name: &str, class: &str| function(name, [31, 31], &format!(r#""returnType":"{class}","generic":{{"typeParams":["T"],"params":["T"]}}"#));
-    let more = fields(&[
-        &list("params", &[of_type("side", "Club"), of_type("bag", "Bag<Kit>")]),
-        &list("localTypes", &[named("it", &fields(&[r#""type":"""#, local]))]),
-    ]);
+    let more = fields(&[&params(&[typed("side", "Club"), typed("bag", "Bag<Kit>")]), &locals(&[param("it", &fields(&[r#""type":"""#, local]))])]);
     let functions = [
         function("play", [10, 19], &more),
         gives("draw", "Club"),
@@ -64,7 +61,7 @@ fn initialized(stated: &str, local: &str, depth: u32) -> String {
         |cx| {
             let model = cx.run.model();
             let local: &FunctionInfoLocalTypes = &cx.run.analysis(cx.file_of("user.x")).functions.of(model)[0].local_types.unwrap().of(model)[0];
-            typed(cx, cx.initializer_point(place(cx, "play"), &Initializer::of_local(cx.run, local), depth))
+            told_type(cx, cx.initializer_point(place(cx, "play"), &Initializer::of_local(cx.run, local), depth))
         },
     )
 }

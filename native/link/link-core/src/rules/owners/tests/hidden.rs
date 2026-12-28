@@ -1,6 +1,6 @@
 use super::{at, read as read_hit};
 use crate::tables::TypeRef;
-use crate::tests::{call, class, classes, fields, function, import, imports, list, method, with_run, Given};
+use crate::tests::{call, class, classes, fields, function, functions, import, imports, list, method, params, with_run, Given};
 use crate::Cx;
 use model::{ClassInfo, Id};
 
@@ -19,7 +19,7 @@ fn read(cx: Cx, found: &[Id<ClassInfo>]) -> Vec<String> {
 #[test]
 fn a_class_belongs_to_the_function_that_holds_the_narrowest_one_at_the_line() {
     let rows = [class("League", [1, 40], &[method("open", 2)], ""), class("Kit", [11, 19], &[], ""), class("Rest", [31, 39], &[], "")];
-    let file = fields(&[&list("functions", &[function("pack", [10, 20], "")]), &classes(&rows)]);
+    let file = fields(&[&functions(&[function("pack", [10, 20], "")]), &classes(&rows)]);
     with_run(Given { files: &[("a.go", &file), ("b.go", "")], ..Given::default() }, |cx| {
         let (here, there) = (cx.file_of("a.go"), cx.file_of("b.go"));
         let of = |line, from| cx.function_own_class_at((here, line), from);
@@ -32,8 +32,8 @@ fn a_class_belongs_to_the_function_that_holds_the_narrowest_one_at_the_line() {
 
 #[test]
 fn of_two_classes_as_narrow_as_each_other_the_first_is_meant() {
-    let file = fields(&[&list("functions", &[function("pack", [2, 8], "")]), &classes(&[class("Kit", [3, 7], &[], ""), class("Bag", [4, 8], &[], "")])]);
-    let swapped = fields(&[&list("functions", &[function("pack", [3, 8], "")]), &classes(&[class("Kit", [1, 6], &[], ""), class("Bag", [4, 8], &[], "")])]);
+    let file = fields(&[&functions(&[function("pack", [2, 8], "")]), &classes(&[class("Kit", [3, 7], &[], ""), class("Bag", [4, 8], &[], "")])]);
+    let swapped = fields(&[&functions(&[function("pack", [3, 8], "")]), &classes(&[class("Kit", [1, 6], &[], ""), class("Bag", [4, 8], &[], "")])]);
     with_run(Given { files: &[("a.go", &file), ("b.go", &swapped)], ..Given::default() }, |cx| {
         let (a, b) = (cx.file_of("a.go"), cx.file_of("b.go"));
         assert!(cx.function_own_class_at((a, 5), (a, 20)));
@@ -47,11 +47,11 @@ fn an_import_in_the_body_binds_the_name_before_the_class_does() {
         let names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
         let import = import("kit", &fields(&[&list("specifiers", &names), &format!(r#""line":{line}"#)]));
         let play = function("play", [5, 20], &list("calls", &[call("swap", 10, "")]));
-        let file = fields(&[&imports(&[import]), &list("functions", &[play])]);
+        let file = fields(&[&imports(&[import]), &functions(&[play])]);
         with_run(Given { files: &[("a.go", &file)], ..Given::default() }, |cx| cx.imported_in_body(cx.site("a.go", "play", 10)))
     };
-    assert_eq!([of(&["swap"], 5), of(&["swap"], 10)], [Ok(true), Ok(true)]);
-    assert_eq!([of(&["swap"], 11), of(&["swap"], 4), of(&["wash"], 6), of(&["swap", "wash"], 6), of(&[], 6)], [Ok(false); 5]);
+    assert_eq!([of(&["swap"], 5), of(&["swap"], 10)], [true, true]);
+    assert_eq!([of(&["swap"], 11), of(&["swap"], 4), of(&["wash"], 6), of(&["swap", "wash"], 6), of(&[], 6)], [false; 5]);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_constructor_hides_no_function_where_it_bears_the_name_of_the_class() {
 
 #[test]
 fn what_no_class_has_hides_only_where_its_owner_is_no_function() {
-    let file = fields(&[&list("functions", &[function("play", [1, 9], ""), function("play.wash", [2, 3], "")]), &classes(&[class("Kit", [11, 19], &[], "")])]);
+    let file = fields(&[&functions(&[function("play", [1, 9], ""), function("play.wash", [2, 3], "")]), &classes(&[class("Kit", [11, 19], &[], "")])]);
     with_run(Given { files: &[("a.go", &file)], ..Given::default() }, |cx| {
         let from = at(cx, "a.go", "Kit");
         let of = |symbol, name| {
@@ -188,13 +188,13 @@ fn a_class_around_hides_the_functions_with_a_member_that_takes_no_object() {
 
 #[test]
 fn a_base_answers_where_no_overload_of_the_class_takes_as_many_arguments() {
-    let params = |count: usize| list("params", &["a", "b"].map(|name| crate::tests::param(name, ""))[..count]);
+    let params = |count: usize| params(&["a", "b"].map(|name| crate::tests::param(name, ""))[..count]);
     let load = |line, count| function("load", [line, line], &params(count));
     let of = |own: &[String], base: &[String], more: &str, args: &str| {
         let van = class("Van", [1, 9], own, &fields(&[r#""implements":["Lorry"]"#, more]));
         let caller = function("play", [21, 29], &list("calls", &[call("load", 22, args)]));
         let whole = r#""frontEnd":{"parser":"tree-sitter","grammar":"cpp"}"#;
-        let file = fields(&[whole, &classes(&[van, class("Lorry", [11, 19], base, "")]), &list("functions", &[caller])]);
+        let file = fields(&[whole, &classes(&[van, class("Lorry", [11, 19], base, "")]), &functions(&[caller])]);
         with_run(Given { language: "cpp", files: &[("a.cpp", &file)], ..Given::default() }, |cx| {
             let hit = cx.inherited_overload(cx.site("a.cpp", "play", 22), cx.name("Van"), cx.name("load")).unwrap();
             hit.map(|hit| read_hit(cx, hit))

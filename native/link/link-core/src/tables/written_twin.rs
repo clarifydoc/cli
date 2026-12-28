@@ -176,10 +176,7 @@ impl Twins {
     // port: src/core/twin-classes.ts#functionLocalClass@1a5216b64b33
     pub(crate) fn function_local_class(&self, run: &Run, leaf: Text, line: u32) -> Option<u32> {
         let (classes, leaf) = (self.classes(run), run.texts.get(leaf));
-        let is_called = |class: &ClassInfo| {
-            let name = run.texts.get(run.class_name(class));
-            name.strip_suffix(leaf).is_some_and(|scope| scope.is_empty() || scope.ends_with("::"))
-        };
+        let is_called = |class: &ClassInfo| ends_at(run.texts.get(run.class_name(class)), leaf, "::");
         let around = |holder: &Holder| holder.block.0 <= line && line <= holder.block.1;
         let holders = &self.nesting(run).holders;
         let held = (0..).zip(classes).filter(|(c, class)| class.extension.is_none() && holders[*c as usize].as_ref().is_some_and(around) && is_called(class));

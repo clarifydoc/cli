@@ -14,7 +14,6 @@ use crate::visible::packages::project_of;
 use crate::{Cx, Fit, Link, Res, Site};
 use link_api::Text;
 use model::{CallInfoConstruction, ClassInfo, Confidence, FileId, FunctionInfo, FunctionInfoVisibility, Id, SymbolLinkStrategy};
-use std::rc::Rc;
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// A link that rests on a part of a type: a call that names the type builds no part. The declaration of the type takes it
@@ -60,16 +59,16 @@ impl<'r, 'm> Cx<'r, 'm> {
         let constructor = if is_literal { None } else { own_constructor(run, part, run.language_of(file), spelled_new) };
         if let (Some(constructor), Some(count)) = (constructor, site.call.arg_count) {
             let group: Vec<FitDef> = part.methods.of(model).iter().filter(|method| method.name == constructor.name).map(|method| self.taking(method)).collect();
-            let fits = self.overloads_fitting(&group, &Fit { count: Some(count.get()), ..Fit::default() }, &[])?;
+            let fits = self.overloads_fitting(&group, &Fit { count: Some(count.get()), ..Fit::default() }, &[]);
             // The part starts at its constructor: which one the call takes is settled when the overload is chosen.
             if fits.iter().any(|fit| group[*fit].line == link.target_line) {
                 return Ok(Some(link));
             }
             if let Some(first) = fits.first() {
-                return self.on_constructor(rest, name, (constructor.name.into(), group[*first].line)).map(Some);
+                return Ok(Some(self.on_constructor(rest, name, (constructor.name.into(), group[*first].line))));
             }
         }
-        self.construction_of(moved, site, Some(class)).map(Some)
+        Ok(Some(self.construction_of(moved, site, Some(class))))
     }
 
     /// The definition as one that a call is held against.
@@ -113,7 +112,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if self.tables.class_files.of(name).len() < 2 {
             return Ok(link);
         }
-        let Some(declared) = self.declaration_in(link.target_file, name)? else { return Ok(link) };
+        let Some(declared) = self.declaration_in(link.target_file, name) else { return Ok(link) };
         let class = Link { target_symbol: name, target_line: declared.class.of(model).line, target_column: None, ..link };
         Ok(self.part_initializer(site, class, name, Some(declared))?.unwrap_or(class))
     }
@@ -153,22 +152,19 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#declarationSeen@10e4d7aa13aa
     fn declaration_seen(self, file: FileId, name: Text, part_file: FileId) -> Res<Option<Declaration>> {
         let (run, model) = (self.run, self.run.model());
-        let near = match self.declaration_in(part_file, name)? {
+        let near = match self.declaration_in(part_file, name) {
             Some(near) => Some(near),
-            None => match self.type_file_for(name, file, project_of(run, file), name)? {
-                Some(there) => self.declaration_in(there, name)?,
-                None => None,
-            },
+            None => self.type_file_for(name, file, project_of(run, file), name)?.and_then(|there| self.declaration_in(there, name)),
         };
         if let Some(near) = near {
             if !self.module_unseen(file, near.file, name)? {
                 return Ok(Some(near));
             }
         }
-        let declarations = self.caches.rules.around.declarations_of.get_or_try(name, || {
-            let found = self.tables.class_files.of(name).iter().map(|other| self.declaration_in(*other, name));
-            found.filter_map(Result::transpose).collect::<Res<Rc<[Declaration]>>>()
-        })?;
+        let declarations = self.caches.rules.around.declarations_of.get_or(name, || {
+            let files = self.tables.class_files.of(name).iter();
+            files.filter_map(|other| self.declaration_in(*other, name)).collect()
+        });
         let shared = |file| run.states(run.language_of(file), |facts| facts.parts_extend_library_types);
         let mut seen = Vec::new();
         for declared in declarations.iter() {
@@ -205,28 +201,26 @@ impl<'r, 'm> Cx<'r, 'm> {
         let resting = |target_file: FileId, (of, line): (Text, u32)| {
             let certain = target_file == file || link.confidence != Some(Confidence::Extracted);
             let confidence = if certain { link.confidence } else { Some(Confidence::Inferred) };
-            Ok(Link { confidence, ..self.on_constructor(Link { target_file, ..link }, name, (of, line))? })
+            Link { confidence, ..self.on_constructor(Link { target_file, ..link }, name, (of, line)) }
         };
-        let taken = |other: FileId, parts: bool| -> Res<Option<Link>> {
+        let taken = |other: FileId, parts: bool| -> Option<Link> {
             let classes = self.class_parts_named(other).of(name).map(|class| class.of(model)).filter(|class| is_type_part(run, class) == parts);
             let seen = |method: &FunctionInfo| other == file || method.visibility != Some(Some(FunctionInfoVisibility::Private));
             let of_class = |class: &'m ClassInfo| class.methods.of(model).iter().filter(move |method| is_constructor(run, method, class));
             let methods: Vec<&FunctionInfo> = classes.flat_map(of_class).filter(|method| seen(method)).collect();
             let group: Vec<FitDef> = methods.iter().map(|method| self.taking(method)).collect();
-            let first = self.overloads_fitting(&group, &fit, &[])?.first().map(|first| methods[*first]);
-            first.map(|first| resting(other, (first.name.into(), first.line))).transpose()
+            let first = self.overloads_fitting(&group, &fit, &[]).first().map(|first| methods[*first]);
+            first.map(|first| resting(other, (first.name.into(), first.line)))
         };
         let own = declared.filter(|declared| run.language_of(declared.file) == language);
         // Every declaration of the name in that file: two of them, for two builds, write constructors of their own.
-        if let Some(own) = own {
-            if let Some(written) = taken(own.file, false)? {
-                return Ok(Some(written));
-            }
+        if let Some(written) = own.and_then(|own| taken(own.file, false)) {
+            return Ok(Some(written));
         }
         let mut added: Vec<Link> = Vec::new();
         for other in self.tables.class_files.of(name) {
             if run.language_of(*other) == language && self.part_visible(file, *other)? {
-                added.extend(taken(*other, true)?);
+                added.extend(taken(*other, true));
             }
         }
         // The module of a file: its package, or its sub-project where it states none.
@@ -246,7 +240,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let Some(own) = own else { return Ok(None) };
         let class = own.class.of(model);
         let first = class.methods.of(model).iter().find(|method| is_constructor(run, method, class));
-        first.map(|first| resting(own.file, (first.name.into(), first.line))).transpose()
+        Ok(first.map(|first| resting(own.file, (first.name.into(), first.line))))
     }
 }
 

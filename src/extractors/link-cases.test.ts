@@ -40,4 +40,13 @@ describe("the answers of the ported functions", () => {
     expect([inRust("compiled_extension"), inRust("aliased_extension")]).toEqual([COMPILED_EXTENSION.source, ALIASED_EXTENSION.source]);
     expect(COMPILED_EXTENSION.flags + ALIASED_EXTENSION.flags).toBe("");
   });
+
+  it("stop at the limits of `symbol-linker.ts`", () => {
+    const source = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
+    const limits = [...source("native/link/link-core/src/basics/limits.rs").matchAll(/^pub\(crate\) const (\w+): (?:usize|[ui]\d+) = ([^;]+);/gm)];
+    expect(limits.length).toBeGreaterThan(2);
+    const linker = source("src/core/symbol-linker.ts");
+    const inTypeScript = (name: string) => linker.match(new RegExp(`^(?:export )?const ${name} = ([^;]+);`, "m"))?.[1];
+    expect(limits.map(([, name, limit]) => [name, limit])).toEqual(limits.map(([, name]) => [name, inTypeScript(name)]));
+  });
 });

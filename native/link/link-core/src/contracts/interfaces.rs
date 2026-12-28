@@ -10,7 +10,7 @@ use crate::tables::{bare_supertype_name, class_key, type_decls};
 use crate::tables::{Implementation, InterfaceEntry, InterfaceId, InterfaceMethod, Interfaces, MethodPlace, MethodSet, MethodSetId};
 use crate::tables::{MethodSignature, TwinAsked, TwinSide, TypeRef};
 use crate::{Cx, Res};
-use link_api::{NumberMap, NumberTable, Text};
+use link_api::{NumberMap, NumberSet, NumberTable, Text};
 use link_shared::{dir_with_slash, only};
 use model::{said, ClassInfo, ClassInfoKind, FileAnalysis, FileId, Id, List, Str};
 use std::mem::take;
@@ -136,7 +136,7 @@ impl<'r, 'm> Making<'r, 'm> {
                 }
             }
         }
-        let mut done = NumberMap::default();
+        let mut done = NumberSet::default();
         for (entry, _) in embeds.rows() {
             self.flatten(*entry, &embeds, &mut done, &mut Vec::new());
         }
@@ -147,10 +147,10 @@ impl<'r, 'm> Making<'r, 'm> {
         &mut self,
         entry: InterfaceId,
         embeds: &NumberTable<InterfaceId, Vec<Text>>,
-        done: &mut NumberMap<InterfaceId, ()>,
+        done: &mut NumberSet<InterfaceId>,
         around: &mut Vec<InterfaceId>,
     ) -> bool {
-        let Some(names) = embeds.get(entry).filter(|_| !done.contains_key(&entry)) else { return self.out.at(entry).structural };
+        let Some(names) = embeds.get(entry).filter(|_| !done.contains(&entry)) else { return self.out.at(entry).structural };
         if around.contains(&entry) {
             return false;
         }
@@ -171,7 +171,7 @@ impl<'r, 'm> Making<'r, 'm> {
             }
         }
         around.pop();
-        done.insert(entry, ());
+        done.insert(entry);
         true
     }
 

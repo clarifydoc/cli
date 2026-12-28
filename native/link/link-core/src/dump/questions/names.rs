@@ -47,7 +47,7 @@ pub(super) fn question(name: &str) -> Option<Question> {
             answer.record(found, |record, of| record.text("type", of.text).file("file", of.file))
         },
         "localFactoryBinding" => |cx, asked, answer| {
-            let made = cx.local_factory_binding(asked.file(0), asked.text(1), asked.text(2))?;
+            let made = cx.local_factory_binding(asked.file(0), asked.text(1), asked.text(2));
             answer.record(made, |record, made| record.text("factory", made.factory).text("source", made.source))
         },
         _ => return None,

@@ -1,7 +1,7 @@
 //! What the type of a receiver says against a member that a guess has picked.
 
 use super::*;
-use crate::tests::{import, imports};
+use crate::tests::{import, imports, locals};
 
 /// Whether the receiver of `club.kickOff` refuses the member at this place.
 fn refuses(league: &League, (file, symbol): (&str, &str)) -> bool {
@@ -62,7 +62,7 @@ fn a_value_that_the_members_of_a_library_gave_refuses_every_method() {
 #[test]
 fn a_value_that_an_unknown_name_opens_is_of_no_class() {
     let asked = |params: &str, from: &str| {
-        let local = list("localTypes", &[named("club", "", &format!(r#""entered":true,"from":"{from}""#))]);
+        let local = locals(&[typed_with("club", "", &format!(r#""entered":true,"from":"{from}""#))]);
         refuses(&league("", &fields(&[&local, params]), bare_club("")), CAR)
     };
     let untyped = r#""params":[{"name":"client"}]"#;
@@ -78,13 +78,13 @@ fn a_local_and_an_import_are_foreign_where_nothing_of_the_project_answers() {
         let kit = imports(&[import("kit", r#""specifiers":["kit"]"#)]);
         League::of([caller(["club.kickOff", "", method, "", &kit])]).states(r#""has":{"resolveImport":true}"#).ask(|cx| {
             let site = cx.site(CALLER, "Match.start", 5);
-            let caller = cx.find_enclosing_callable(site, site.symbol).unwrap().unwrap();
+            let caller = cx.find_enclosing_callable(site, site.symbol).unwrap();
             cx.foreign_or_untyped(site, caller, cx.name(name), 0).map_err(|_| "stopped")
         })
     };
-    let local = |name: &str, from: &str| named(name, "", &format!(r#""from":"{from}""#));
+    let local = |name: &str, from: &str| typed_with(name, "", &format!(r#""from":"{from}""#));
     let params = r#""params":[{"name":"client"}]"#;
-    let opened = fields(&[params, &list("localTypes", &[local("club", "client.open()"), local("car", "4 + 1"), local("cup", "cup.next()")])]);
+    let opened = fields(&[params, &locals(&[local("club", "client.open()"), local("car", "4 + 1"), local("cup", "cup.next()")])]);
     assert_eq!(asked(&opened, "club"), Ok(true));
     assert_eq!([asked(&opened, "car"), asked(&opened, "cup")], [Ok(false), Ok(false)]);
     assert_eq!(asked(r#""boundNames":["kit"]"#, "kit"), Ok(false));
@@ -104,16 +104,16 @@ fn a_type_of_the_language_is_told_by_its_last_name() {
     let asked = |has: &str, method: &str, in_class: &str, more: &str| {
         let files = [caller(["club.kickOff", has, method, in_class, more])];
         League { loaded: r#""builtinTypes":["String","string_view"]"#, ..League::of(files) }.ask(|cx| {
-            let library = cx.receiver_declared_library(cx.site(CALLER, "Match.start", 5), cx.name("club")).unwrap();
+            let library = cx.receiver_declared_library(cx.site(CALLER, "Match.start", 5), cx.name("club"));
             library.map(|library| cx.run.texts.get(library).to_owned())
         })
     };
-    let typed = |written: &str| asked("", &takes("club", written, ""), "", "");
-    assert_eq!(typed("String").as_deref(), Some("String"));
-    assert_eq!(typed("const sports::string_view&").as_deref(), Some("string_view"));
-    assert_eq!([typed("Club"), typed("any")], [None, None]);
-    assert_eq!(asked("", "", &list("properties", &[named("club", "String", "")]), "").as_deref(), Some("String"));
-    let local = |more: &str| list("localTypes", &[named("club", "String", more)]);
+    let taken = |written: &str| asked("", &takes("club", written, ""), "", "");
+    assert_eq!(taken("String").as_deref(), Some("String"));
+    assert_eq!(taken("const sports::string_view&").as_deref(), Some("string_view"));
+    assert_eq!([taken("Club"), taken("any")], [None, None]);
+    assert_eq!(asked("", "", &list("properties", &[typed("club", "String")]), "").as_deref(), Some("String"));
+    let local = |more: &str| locals(&[typed_with("club", "String", more)]);
     assert_eq!(asked("", &local(""), "", "").as_deref(), Some("String"));
     assert_eq!(asked("", &local(r#""from":"open()""#), "", ""), None, "the type is a guess");
     let nearer = r#""receiverUntyped":true,"receiverType":"String""#;
@@ -132,9 +132,9 @@ fn the_words_that_qualify_a_type_are_no_part_of_its_name() {
 
 #[test]
 fn a_field_of_the_name_may_hold_the_class() {
-    let held = list("properties", &[named("coach", "league.Player<Car>?", ""), named("captain", "", "")]);
+    let held = list("properties", &[typed("coach", "league.Player<Car>?"), typed("captain", "")]);
     League::of([caller(["club.kickOff", "", "", &held, ""])]).ask(|cx| {
-        let holds = |name: &str, target: &str| cx.field_named_holds(cx.name(name), cx.name(target)).unwrap();
+        let holds = |name: &str, target: &str| cx.field_named_holds(cx.name(name), cx.name(target));
         assert!(holds("coach", "Player") && holds("coach", "cup.Player"));
         assert!(!holds("coach", "Car") && !holds("captain", "Player") && !holds("coach", ""));
     });
@@ -145,7 +145,7 @@ fn a_member_is_told_by_its_line() {
     let two = class("Club", [1, 9], &[method("kickOff", 2), method("kickOff", 5)], "");
     League::of([kicks_off(""), ("club.kt", one_class(two))]).ask(|cx| {
         let at = |symbol: &str, line| {
-            let member = cx.member_declared_at(cx.file_of("club.kt"), cx.name(symbol), line).unwrap();
+            let member = cx.member_declared_at(cx.file_of("club.kt"), cx.name(symbol), line);
             member.map(|member| member.of(cx.run.model()).line)
         };
         assert_eq!([at("Club.kickOff", 5), at("Club.kickOff", 2)], [Some(5), Some(2)]);

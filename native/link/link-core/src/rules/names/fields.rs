@@ -13,9 +13,9 @@ use model::{said, ClassInfo, FileId, FunctionInfo, Id};
 impl<'m> Cx<'_, 'm> {
     /// The steps of a receiver as they are written (`league.club.keeper`).
     // port: src/core/symbol-linker.ts#dottedPath@48295685a217
-    pub(crate) fn dotted_path(self, segments: &[Segment]) -> Res<Text> {
+    pub(crate) fn dotted_path(self, segments: &[Segment]) -> Text {
         let names: Vec<&str> = segments.iter().map(|step| self.run.texts.get(step.name)).collect();
-        Ok(self.run.texts.keep(&names.join(".")))
+        self.run.texts.keep(&names.join("."))
     }
 
     /// The type that a field of the class, of one of its bases or of a part of it in another file of the folder is declared with.
@@ -46,7 +46,7 @@ impl<'m> Cx<'_, 'm> {
             // Of several parts that declare one type the last one is where it is written.
             let mut found: Option<Written> = None;
             for part in parts {
-                for declared in self.field_types_in(TypeRef { name: class_name, file: part }, key)? {
+                for declared in self.field_types_in(TypeRef { name: class_name, file: part }, key) {
                     if found.is_some_and(|found| found.text != declared) {
                         return Ok(None);
                     }
@@ -75,16 +75,16 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// The type that each declaration of the class in its file states of the member; none of one that states none.
-    fn field_types_in(self, class: TypeRef, key: Text) -> Res<Vec<Text>> {
+    fn field_types_in(self, class: TypeRef, key: Text) -> Vec<Text> {
         let (run, model) = (self.run, self.run.model());
         let language = run.language_of(class.file);
         let declared: Classes =
-            if companion_pairs(run, language) { self.companion_classes(class.file, class.name)? } else { self.class_of(class).into_iter().collect() };
+            if companion_pairs(run, language) { self.companion_classes(class.file, class.name) } else { self.class_of(class).into_iter().collect() };
         let stated = |declared: &Id<ClassInfo>| {
             let own = declared.of(model);
             own.properties.of(model).iter().filter(|field| self.name_key(language, field.name.into()) == key).find_map(|field| said(field.r#type))
         };
-        Ok(declared.iter().filter_map(stated).map(Text::from).collect())
+        declared.iter().filter_map(stated).map(Text::from).collect()
     }
 
     /// What the implicit `this` of an extension is: its receiver, a parameter that the plugin names so

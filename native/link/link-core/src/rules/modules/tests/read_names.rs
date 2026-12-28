@@ -1,6 +1,6 @@
 //! A name that is read without being called.
 
-use crate::tests::{calls, class, classes, fields, function, list, param, with_run, Given};
+use crate::tests::{calls, class, classes, fields, function, functions, list, param, params, with_run, Given};
 use crate::Link;
 use model::SymbolLinkRelation;
 
@@ -10,8 +10,8 @@ const READ_OF_ACCESSOR: &str = r#""read":"getter""#;
 
 #[test]
 fn a_link_lands_on_a_class_or_on_the_constructor_that_is_called_like_it() {
-    let holds = fields(&[&list("functions", &[function("Club", [20, 21], "")]), &classes(&[class("Club", [1, 9], &[], "")])]);
-    let play = list("functions", &[function("play", [1, 9], &calls("warm", 5, "")), function("warm", [11, 12], "")]);
+    let holds = fields(&[&functions(&[function("Club", [20, 21], "")]), &classes(&[class("Club", [1, 9], &[], "")])]);
+    let play = functions(&[function("play", [1, 9], &calls("warm", 5, "")), function("warm", [11, 12], "")]);
     with_run(Given { files: &[("a.go", &play), ("b.go", &holds)], ..Given::default() }, |cx| {
         let link = cx.resolve_call_to_definition(cx.site("a.go", "play", 5)).unwrap().unwrap();
         let lands =
@@ -32,7 +32,7 @@ fn read(name: &str, flag: &str, functions: &[String], held: &[String]) -> Option
 }
 
 fn with_ball(more: &str) -> String {
-    list("params", &[param("ball", more)])
+    params(&[param("ball", more)])
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn the_name_of_an_accessor_is_a_read_only_where_a_member_is_one() {
 #[test]
 fn a_property_runs_its_accessor_by_another_name_whatever_that_needs() {
     let club = class("Club", [30, 49], &[function("GetRow", [31, 32], &with_ball(""))], "");
-    let play = list("functions", &[function("Club.play", [1, 9], &calls("GetRow", 5, READ))]);
+    let play = functions(&[function("Club.play", [1, 9], &calls("GetRow", 5, READ))]);
     let of = |holds: &str| {
         with_run(Given { files: &[("a.go", holds)], ..Given::default() }, |cx| {
             cx.resolve_read_name(cx.site("a.go", "Club.play", 5)).unwrap().map(|link| link.relation)

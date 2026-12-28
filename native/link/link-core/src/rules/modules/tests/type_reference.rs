@@ -1,4 +1,4 @@
-use crate::tests::{call, class, classes, fields, function, import, list, param, typed, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{call, class, classes, fields, function, import, link_shown, list, param, typed, with_run, Given, BY_PATH, PATH_HOOKS};
 use model::{Confidence, SymbolLinkRelation, SymbolLinkStrategy};
 
 /// What the name `Kit` that `Club.play` of `a.go` hands on refers to, as `file symbol:line`. `play` has the fields `of_play` and the
@@ -37,7 +37,7 @@ impl Handed<'_> {
             assert_eq!((link.source_file, link.source_line, link.target_column), (cx.file_of("a.go"), 5, None));
             assert_ne!(link.confidence, Some(Confidence::Ambiguous));
             assert_eq!(cx.resolve_passed_name(cx.site("a.go", "Club.play", 5), 0), Ok(None), "a reference hands nothing on");
-            Some(format!("{} {}:{}", cx.run.path(link.target_file), cx.run.texts.get(link.target_symbol), link.target_line))
+            Some(link_shown(cx.run, &link))
         })
     }
 }

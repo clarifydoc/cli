@@ -127,8 +127,8 @@ fn a_package_reaches_the_functions_of_its_other_directories() {
         given.extend(files.iter().map(|(path, holds)| (*path, holds.as_str())));
         with_run(Given { language: "kotlin", stated, files: &given, ..Given::default() }, |cx| {
             let (file, name) = (cx.file_of("cup/a.kt"), cx.name(name));
-            let found = cx.directory_function(file, name).unwrap().map(|found| cx.run.path(found.file).to_string());
-            assert_eq!(cx.own_directory_function(file, name), Ok(found.is_some()));
+            let found = cx.directory_function(file, name).map(|found| cx.run.path(found.file).to_string());
+            assert_eq!(cx.own_directory_function(file, name), found.is_some());
             found
         })
     };

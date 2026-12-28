@@ -7,6 +7,7 @@ use crate::classes::{plain_symbol, Hit};
 use crate::scopes::Nested;
 use crate::{Cx, Dropped, Link, LinkForm, Res, Site, Told};
 use link_api::Text;
+use link_shared::only;
 use model::{CallInfoKind, CallInfoOwnExport, ClassInfo, Confidence, FileId, FunctionInfo, Id, List, Str, SymbolLinkRelation, SymbolLinkStrategy};
 use std::cell::OnceCell;
 use std::ops::ControlFlow;
@@ -97,10 +98,10 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(super) fn named_forms(self, site: Site<'m>, asked: &Asked<'m>) -> Res<Step<()>> {
         let (model, Site { call, reference, .. }) = (self.run.model(), site);
         if asked.is_qualified && !reference {
-            if self.is_associated_type_path(site)? {
+            if self.is_associated_type_path(site) {
                 return Ok(ControlFlow::Break(None));
             }
-            if let Some(module_call) = self.capitalized_module_call(site)? {
+            if let Some(module_call) = self.capitalized_module_call(site) {
                 return Ok(ControlFlow::Break(self.resolve_call_to_definition(module_call)?));
             }
         }
@@ -139,14 +140,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(link) = self.through_declared_type(site, asked)? {
             return Ok(Some(link));
         }
-        if !asked.of_two || self.cut_name_names_no_type(site)? {
+        if !asked.of_two || self.cut_name_names_no_type(site) {
             return Ok(None);
         }
         let head = texts.keep(head);
-        if !self.tables.class_name_index.get(self.simple_class_name(site.file, head)?).is_some() || self.names_library_class_head(site, head)? {
+        if !self.tables.class_name_index.get(self.simple_class_name(site.file, head)).is_some() || self.names_library_class_head(site, head)? {
             return Ok(None);
         }
-        let parts = self.scoped_head(site, asked.parts(self))?;
+        let parts = self.scoped_head(site, asked.parts(self));
         self.class_name_member(site, &parts, false, None, None, site.receiver_cut(self.run.model()).is_some())
     }
 
@@ -154,11 +155,10 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// names, or what that name is imported as.
     fn own_export_link(self, site: Site<'m>, own: &CallInfoOwnExport) -> Res<Option<Link>> {
         let found = self.own_export_definition(site.file, own)?;
-        let link = found.map(|(file, name, line, stated)| {
+        Ok(found.map(|(file, name, line, stated)| {
             let confidence = if stated { Confidence::Extracted } else { Confidence::Inferred };
             self.make_link(site, (file, name, line), confidence, SymbolLinkStrategy::Direct)
-        });
-        link.transpose()
+        }))
     }
 
     /// That definition: its file, name and line, and whether the export itself writes the function. A function of the exported
@@ -169,9 +169,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         let at = |function: &FunctionInfo| (file, Text::from(function.name), function.line);
         let functions = run.analysis(file).functions.of(model);
         let Some(local) = own.local.map(Text::from) else {
-            let mut exported = functions.iter().filter(|function| function.name == own.name && function.is_exported);
-            let first = exported.next().filter(|_| exported.next().is_none());
-            return Ok(first.map(at).map(|(file, name, line)| (file, name, line, true)));
+            let exported = only(functions.iter().filter(|function| function.name == own.name && function.is_exported));
+            return Ok(exported.map(at).map(|(file, name, line)| (file, name, line, true)));
         };
         let is_top = |function: &&FunctionInfo| {
             let around = |other: &FunctionInfo| {
@@ -218,55 +217,51 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (model, Site { file, call, name, .. }) = (self.run.model(), site);
         let &Asked { internal, cross_file, bare_name, .. } = asked;
         // The callee is what the caller was given.
-        if bare_name && cross_file {
-            if let Some(caller) = self.find_enclosing_callable(site, site.symbol)? {
-                if self.param_binds(caller, name) {
-                    return Ok(ControlFlow::Break(None));
-                }
-            }
+        if bare_name && cross_file && self.find_enclosing_callable(site, site.symbol).is_some_and(|caller| self.param_binds(caller, name)) {
+            return Ok(ControlFlow::Break(None));
         }
-        let nested = if bare_name && call.bound_outside(model).is_none() { self.nested_definition(site)? } else { Told::Unsaid };
+        let nested = if bare_name && call.bound_outside(model).is_none() { self.nested_definition(site) } else { Told::Unsaid };
         let out_of_reach = matches!(nested, Told::Nothing);
         let nested = nested.known();
         if bare_name && self.run.states(asked.analysis.language, |facts| facts.lexical_call_scope) {
             // What the caller's own body declares comes first, then what it was given, then what the scopes around it declare.
-            let caller = self.callable_holding(site)?;
+            let caller = self.callable_holding(site);
             let in_caller =
                 |line: u32, end_line: u32| caller.map(|caller| caller.of(model)).is_some_and(|caller| caller.line < line && end_line <= caller.end_line);
-            let local = self.local_class_definition(site)?;
+            let local = self.local_class_definition(site);
             let of_class = |class: Id<ClassInfo>| {
                 let class = class.of(model);
                 self.make_link(site, (file, self.twins(file).class_key_in(self.run, class), class.line), Confidence::Extracted, SymbolLinkStrategy::Direct)
             };
             if let Told::Is(class) = local {
                 if in_caller(class.of(model).line, class.of(model).end_line) {
-                    return Ok(ControlFlow::Break(Some(of_class(class)?)));
+                    return Ok(ControlFlow::Break(Some(of_class(class))));
                 }
             }
             if let Some(nested) = nested.filter(|nested| nested.confidence == Confidence::Extracted) {
                 let inner = nested.function.of(model);
                 if in_caller(inner.line, inner.end_line) {
-                    return Ok(ControlFlow::Break(Some(self.nested_link(site, nested)?)));
+                    return Ok(ControlFlow::Break(Some(self.nested_link(site, nested))));
                 }
             }
             // The callee is what the caller was given: an inner function of its name, or what a test's own set-up registers under it.
             if internal && caller.is_some_and(|caller| self.param_binds(caller, name)) {
                 if let Some(nested) = nested.filter(|nested| nested.confidence == Confidence::Inferred) {
-                    return Ok(ControlFlow::Break(Some(self.nested_link(site, nested)?)));
+                    return Ok(ControlFlow::Break(Some(self.nested_link(site, nested))));
                 }
                 let Some(hit) = self.injected_function(file, name)? else { return Ok(ControlFlow::Break(None)) };
                 let confidence = if hit.file == file { Confidence::Extracted } else { Confidence::Inferred };
-                let link = self.make_link(site, hit, confidence, SymbolLinkStrategy::Direct)?;
+                let link = self.make_link(site, hit, confidence, SymbolLinkStrategy::Direct);
                 return Ok(ControlFlow::Break(Some(link)));
             }
             match local {
-                Told::Is(class) => return Ok(ControlFlow::Break(Some(of_class(class)?))),
+                Told::Is(class) => return Ok(ControlFlow::Break(Some(of_class(class)))),
                 Told::Nothing => return Ok(ControlFlow::Break(None)),
                 Told::Unsaid => {}
             }
         }
         if let Some(nested) = nested {
-            return Ok(ControlFlow::Break(Some(Link { declared: nested.stated, ..self.nested_link(site, nested)? })));
+            return Ok(ControlFlow::Break(Some(Link { declared: nested.stated, ..self.nested_link(site, nested) })));
         }
         if call.bound_locally(model).is_some() && bare_name {
             return Ok(ControlFlow::Break(None));
@@ -279,20 +274,20 @@ impl<'r, 'm> Cx<'r, 'm> {
         let bound_elsewhere = || asked.imported_from.is_some_and(|target| self.run.imports_of(file).iter().any(|i| i.source == target && i.in_scope.is_none()));
         if bare_name && cross_file && !bound_elsewhere() {
             if let Some(hit) = self.in_scope_member(file, name, false)? {
-                return Ok(ControlFlow::Break(Some(self.in_scope_link(site, hit)?)));
+                return Ok(ControlFlow::Break(Some(self.in_scope_link(site, hit))));
             }
         }
         Ok(ControlFlow::Continue(out_of_reach))
     }
 
     /// `nestedLink`: the link to a function that stands inside another one of the file, before it is known who declares it.
-    fn nested_link(self, site: Site<'m>, Nested { function, class, confidence, .. }: Nested) -> Res<Link> {
+    fn nested_link(self, site: Site<'m>, Nested { function, class, confidence, .. }: Nested) -> Link {
         let (texts, nested) = (&self.run.texts, function.of(self.run.model()));
         let name = Text::from(nested.name);
         let name = class.map_or(name, |class| texts.member(class, name));
         let link = Link { source_column: site.column, form: LinkForm::Made, ..Link::direct(site, Hit { file: site.file, symbol: name, line: nested.line }) };
-        let link = if self.namesake_of_class(site.file, function)? { link } else { self.construction_link(link, site)? };
+        let link = if self.namesake_of_class(site.file, function) { link } else { self.construction_link(link, site) };
         let (target_symbol, target_column) = (texts.keep(&plain_symbol(texts.get(link.target_symbol))), nested.column(self.run.model()));
-        Ok(Link { target_symbol, target_column, confidence: Some(confidence), ..link })
+        Link { target_symbol, target_column, confidence: Some(confidence), ..link }
     }
 }

@@ -1,6 +1,6 @@
 use super::other_file::{said, step};
 use super::*;
-use crate::tests::{with_shared, BY_PATH, PATH_HOOKS};
+use crate::tests::{functions, link_shown, with_shared, BY_PATH, PATH_HOOKS};
 use std::ops::ControlFlow::Break;
 
 const ONE_FAMILY: &str = r#""languageOfExtension":{".ts":"typescript"},"familyOfExtension":{"ts":"js"}"#;
@@ -54,7 +54,7 @@ fn a_bare_type_argument_of_a_library_is_the_librarys() {
 
 /// `warmup` is what the imported `makeWarmup` gave, for a call in `club.ts`.
 fn made(name: &str, call: &str, local: &str, club: &str) -> Res<String> {
-    let make = list("functions", &[function("makeWarmup", [30, 39], "")]);
+    let make = functions(&[function("makeWarmup", [30, 39], "")]);
     let imports = r#""imports":[{"source":"kit.ts","specifiers":["makeWarmup"]}]"#;
     let club = fields(&[club, imports]);
     end(BY_PATH, (name, call), local, &club, &[("kit.ts", &make)])
@@ -82,23 +82,14 @@ fn whole(stated: &str, name: &str, club: &str, more: &[(&str, &str)], caller: &s
         |_, _| (),
         |cx| {
             let link = cx.resolve_call_to_definition_body(cx.site("club.ts", caller, 5))?;
-            Ok(link.map_or("none".to_owned(), |link| {
-                format!(
-                    "{} {}:{} {:?} {:?}",
-                    cx.run.path(link.target_file),
-                    cx.run.texts.get(link.target_symbol),
-                    link.target_line,
-                    link.strategy,
-                    link.confidence
-                )
-            }))
+            Ok(link.map_or("none".to_owned(), |link| format!("{} {:?} {:?}", link_shown(cx.run, &link), link.strategy, link.confidence)))
         },
     )
 }
 
 #[test]
 fn an_export_that_a_factory_made_reaches_the_factory() {
-    let make = list("functions", &[function("makeWarmup", [30, 39], "")]);
+    let make = functions(&[function("makeWarmup", [30, 39], "")]);
     let of = |functions: &str, factory: &str, classes: &str| {
         let club = fields(&[
             &format!(r#""functions":[[PLAY]{functions}]"#),
@@ -122,7 +113,7 @@ fn an_export_that_a_factory_made_reaches_the_factory() {
 fn a_function_that_an_unseen_base_may_hide_is_a_guess() {
     let of = |extends: &str, stated: &str, beside: &str| {
         let own = class("Club", [1, 9], &[function("run", [2, 6], &calls("warm", 5, ""))], extends);
-        let club = format!(r#"{},"classes":[{own}{beside}]"#, list("functions", &[function("warm", [20, 21], "")]));
+        let club = format!(r#"{},"classes":[{own}{beside}]"#, functions(&[function("warm", [20, 21], "")]));
         whole(stated, "", &club, &[("team.ts", &list("classes", &[class("Team", [1, 9], &[], "")]))], "Club.run")
     };
     let [sure, guess] = ["Extracted", "Inferred"].map(|sure| said(&format!("club.ts warm:20 Direct Some({sure})")));
@@ -136,7 +127,7 @@ fn a_function_that_an_unseen_base_may_hide_is_a_guess() {
 fn a_rule_that_knows_the_class_of_a_bare_name_says_whose_base_it_is() {
     let of = |owner: Option<&str>| {
         let club = fields(&[
-            &list("functions", &[function("play", [1, 9], &calls("warm", 5, "")), function("warm", [20, 21], "")]),
+            &functions(&[function("play", [1, 9], &calls("warm", 5, "")), function("warm", [20, 21], "")]),
             &list("classes", &[class("Club", [30, 39], &[], r#""extends":"Rival""#)]),
         ]);
         with_run(Given::of(&PATH_HOOKS, "", &[("club.ts", &club)]), |cx| {

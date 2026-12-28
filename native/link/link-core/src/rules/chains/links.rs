@@ -18,10 +18,10 @@ fn is_call(link: &Link) -> bool {
 
 impl<'m> Cx<'_, 'm> {
     /// The first call of the name that the caller writes.
-    pub(super) fn call_in(self, file: FileId, symbol: Text, name: Text) -> Res<Option<&'m CallInfo>> {
+    pub(super) fn call_in(self, file: FileId, symbol: Text, name: Text) -> Option<&'m CallInfo> {
         let model = self.run.model();
-        let caller = self.enclosing_callable(file, symbol)?;
-        Ok(caller.and_then(|caller| caller.of(model).calls.of(model).iter().find(|call| call.name == name)))
+        let caller = self.enclosing_callable(file, symbol);
+        caller.and_then(|caller| caller.of(model).calls.of(model).iter().find(|call| call.name == name))
     }
 
     /// What the call links to. `None` where it is asked inside its own answer.
@@ -34,7 +34,7 @@ impl<'m> Cx<'_, 'm> {
     /// The function of another file that a qualified call of the caller (`squad.Pick(…)`) reaches.
     // port: src/core/symbol-linker.ts#qualifiedFunctionLink@6c7ada3cfabe
     pub(crate) fn qualified_function_link(self, file: FileId, symbol: Text, name: Text) -> Res<Option<Link>> {
-        let Some(call) = self.call_in(file, symbol, name)? else { return Ok(None) };
+        let Some(call) = self.call_in(file, symbol, name) else { return Ok(None) };
         Ok(self.written_call_link(file, symbol, call)?.filter(|link| link.target_file != file))
     }
 
@@ -61,7 +61,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let Some(name) = run.texts.find(name) else { return Ok(None) };
-        let Some(call) = self.call_in(place.file, place.symbol, name)? else { return Ok(None) };
+        let Some(call) = self.call_in(place.file, place.symbol, name) else { return Ok(None) };
         let Some(link) = self.written_call_link(place.file, place.symbol, call)? else { return Ok(None) };
         match self.linked_def(&link)? {
             Some(def) => self.declared_result_point(link.target_file, Some(def), Receiver::none(place.consumer), awaited),
@@ -81,8 +81,8 @@ impl<'m> Cx<'_, 'm> {
 
     /// How many functions of the file bear the name.
     // port: src/core/symbol-linker.ts#functionNameCount@9e1e3c1929fe
-    pub(crate) fn function_name_count(self, file: FileId, name: Text) -> Res<u32> {
-        Ok(self.functions_named(file, name).len() as u32)
+    pub(crate) fn function_name_count(self, file: FileId, name: Text) -> u32 {
+        self.functions_named(file, name).len() as u32
     }
 
     /// The function of the file that a bare call at the head of a chain links to, where the file has more than one of the name.
@@ -90,10 +90,10 @@ impl<'m> Cx<'_, 'm> {
     /// to the one in the index.
     // port: src/core/symbol-linker.ts#linkedHeadDef@8498d8fb5296
     pub(super) fn linked_head_def(self, file: FileId, symbol: Text, name: Text) -> Res<Option<SymbolDef>> {
-        if self.function_name_count(file, name)? < 2 || self.symbol_in(file, name)?.is_none_or(|named| named.name != name) {
+        if self.function_name_count(file, name) < 2 || self.symbol_in(file, name).is_none_or(|named| named.name != name) {
             return Ok(None);
         }
-        let Some(caller) = self.enclosing_callable(file, symbol)? else { return Ok(None) };
+        let Some(caller) = self.enclosing_callable(file, symbol) else { return Ok(None) };
         let written = caller.of(self.run.model()).calls.of(self.run.model());
         let of_name = |call: &&CallInfo| call.name == name && matches!(call.kind, CallInfoKind::Internal | CallInfoKind::CrossFile);
         if !written.iter().any(|call| of_name(&call)) {
@@ -130,31 +130,31 @@ impl<'m> Cx<'_, 'm> {
     /// The call for `imported_function_link`, with the name of the function that writes it.
     fn call_of_import(self, file: FileId, symbol: Text, name: Text) -> Res<Option<(Text, &'m CallInfo)>> {
         let (run, model, language) = (self.run, self.run.model(), self.run.language_of(file));
-        let is_own = self.function_name_count(file, name)? > 0;
+        let is_own = self.function_name_count(file, name) > 0;
         // What an include brings in is called as a function of the file is.
         let mut shared = !is_own && (imports_share_scope(run, language) || run.states(language, |facts| facts.directory_names_shared));
-        if !shared && !is_own && self.symbol_in(file, name)?.is_none() {
+        if !shared && !is_own && self.symbol_in(file, name).is_none() {
             let consumer = class_of_caller(run.texts.get(symbol)).map_or(Text::EMPTY, |class| run.texts.keep(class));
-            if consumer == Text::EMPTY || self.member_symbol(TypeRef { name: consumer, file }, name)?.is_none() {
+            if consumer == Text::EMPTY || self.member_symbol(TypeRef { name: consumer, file }, name).is_none() {
                 shared = self.in_scope_member(file, name, false)?.is_some();
             }
         }
         let behind = run.texts.keep(&[".", run.texts.get(name)].concat());
-        let written = |function: Id<FunctionInfo>| -> Res<Option<&'m CallInfo>> {
+        let written = |function: Id<FunctionInfo>| -> Option<&'m CallInfo> {
             let calls = function.of(model).calls;
             let reaches = |call: &&CallInfo| call.kind == CallInfoKind::CrossFile || (shared && call.kind == CallInfoKind::Internal);
-            let bare = self.calls_written(calls, name)?.iter().map(|call| call.of(model)).find(reaches);
+            let bare = self.calls_written(calls, name).iter().map(|call| call.of(model)).find(reaches);
             if bare.is_some() {
-                return Ok(bare);
+                return bare;
             }
             // The head of a chain has the name alone where the row keeps the namespace before it.
             let through = |call: &&CallInfo| {
                 reaches(call) && receiver_namespace(run.text(call.name), call.receiver_type.map(|path| run.text(path)), run.texts.get(name)).is_some()
             };
-            Ok(self.calls_written(calls, behind)?.iter().map(|call| call.of(model)).find(through))
+            self.calls_written(calls, behind).iter().map(|call| call.of(model)).find(through)
         };
-        let Some(caller) = self.enclosing_callable(file, symbol)? else { return Ok(None) };
-        if let Some(call) = written(caller)? {
+        let Some(caller) = self.enclosing_callable(file, symbol) else { return Ok(None) };
+        if let Some(call) = written(caller) {
             return Ok(Some((symbol, call)));
         }
         // A caller that is seen without the locals of its other blocks is a copy, which stands inside of nothing.
@@ -162,10 +162,8 @@ impl<'m> Cx<'_, 'm> {
         let mut around = scopes.and_then(|scopes| scopes.nodes.iter().find(|node| node.function == caller)?.parent);
         while let Some((scopes, at)) = scopes.zip(around) {
             let node = &scopes.nodes[at as usize];
-            if let Some(call) = written(node.function)? {
-                let own = Text::from(node.function.of(model).name);
-                let name = node.class.map_or(own, |class| run.texts.member(class, own));
-                return Ok(Some((name, call)));
+            if let Some(call) = written(node.function) {
+                return Ok(Some((node.symbol(run), call)));
             }
             around = node.parent;
         }
@@ -173,14 +171,14 @@ impl<'m> Cx<'_, 'm> {
         let (from, to) = (caller.of(model).line, caller.of(model).end_line);
         let holds = |function: &Id<FunctionInfo>| *function != caller && function.of(model).line <= from && to <= function.of(model).end_line;
         let Some(setup_function) = self.functions_named(file, setup).find(holds) else { return Ok(None) };
-        Ok(written(setup_function)?.map(|call| (setup, call)))
+        Ok(written(setup_function).map(|call| (setup, call)))
     }
 
     /// The definition that a bare call reaches: a function of the caller's file, else the one that it imports.
     // port: src/core/symbol-linker.ts#calledFunction@5889f78e3e73
     pub(super) fn called_function(self, file: FileId, symbol: Text, name: Text) -> Res<Option<Defined>> {
         let linked = self.linked_head_def(file, symbol, name)?;
-        if let Some(own) = self.or_in_file(linked, file, name)? {
+        if let Some(own) = self.or_in_file(linked, file, name) {
             return Ok(Some(Defined::of(file, own)));
         }
         let Some(link) = self.imported_function_link(file, symbol, name)? else { return Ok(None) };
@@ -204,11 +202,11 @@ impl<'m> Cx<'_, 'm> {
     pub(super) fn same_file_function_result(self, place: Place, head: Segment, awaited: bool) -> Res<Option<Point>> {
         let (Place { file, symbol, consumer }, name) = (place, head.name);
         let linked = self.linked_head_def(file, symbol, name)?;
-        let Some(def) = self.or_in_file(linked, file, name)? else { return Ok(None) };
-        if consumer != Text::EMPTY && self.member_symbol(TypeRef { name: consumer, file }, name)?.is_some() {
+        let Some(def) = self.or_in_file(linked, file, name) else { return Ok(None) };
+        if consumer != Text::EMPTY && self.member_symbol(TypeRef { name: consumer, file }, name).is_some() {
             return Ok(None);
         }
-        if self.shadowed_locally(file, symbol, name)? {
+        if self.shadowed_locally(file, symbol, name) {
             return Ok(None);
         }
         let def = self.overloads_taking_count(file, symbol, Defined::of(file, def), head.args)?;

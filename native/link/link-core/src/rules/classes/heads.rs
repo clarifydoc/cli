@@ -7,7 +7,7 @@ use crate::languages::nested_needs_owner;
 use crate::packages::from_import_root;
 use crate::tables::TypeRef;
 use crate::{Cx, InFile, Res, Site, Told};
-use link_api::{NumberMap, Text};
+use link_api::{NumberSet, Text};
 use link_shared::written::{is_capitalized, is_word};
 use model::{says, FileId, FunctionInfo, Id, ImportInfo, ManifestFactsHas, PropertyInfo, PropertyInfoVisibility, Str};
 use std::iter::once;
@@ -16,16 +16,16 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the name of a call keeps only the last names of a path of values, in a language where such a path never names
     /// a type: there is no class in it to find.
     // port: src/core/symbol-linker.ts#cutNameNamesNoType@ac125783ab59
-    pub(crate) fn cut_name_names_no_type(self, site: Site<'m>) -> Res<bool> {
-        Ok(site.receiver_cut(self.run.model()).is_some() && self.run.states(self.run.language_of(site.file), |stated| stated.value_paths_name_no_type))
+    pub(crate) fn cut_name_names_no_type(self, site: Site<'m>) -> bool {
+        site.receiver_cut(self.run.model()).is_some() && self.run.states(self.run.language_of(site.file), |stated| stated.value_paths_name_no_type)
     }
 
     /// A class name as the tables have it: one with its namespace (`\App\Other\Garage`) by its last name.
     // port: src/core/symbol-linker.ts#simpleClassName@3466d0c43e46
-    pub(crate) fn simple_class_name(self, file: FileId, written: Text) -> Res<Text> {
+    pub(crate) fn simple_class_name(self, file: FileId, written: Text) -> Text {
         let name = self.run.texts.get(written);
         let last = self.evidence_separator(file).and_then(|separator| name.rsplit_once(separator)).map(|(_, last)| last);
-        Ok(last.map_or(written, |last| self.run.texts.keep(last)))
+        last.map_or(written, |last| self.run.texts.keep(last))
     }
 
     /// What stands between the namespaces of a class name where a language finds classes by what the file says of them.
@@ -38,13 +38,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The names of the call with the first as the source writes it: `::Club` for `::Club.find(id)`, where constants are looked
     /// up by their scopes.
     // port: src/core/symbol-linker.ts#scopedHead@85011344c9c4
-    pub(crate) fn scoped_head(self, site: Site<'m>, parts: &[Text]) -> Res<Vec<Text>> {
-        let Some((head, rest)) = parts.split_first() else { return Ok(Vec::new()) };
-        if !self.written_from_top(site)? {
-            return Ok(parts.to_vec());
+    pub(crate) fn scoped_head(self, site: Site<'m>, parts: &[Text]) -> Vec<Text> {
+        let Some((head, rest)) = parts.split_first() else { return Vec::new() };
+        if !self.written_from_top(site) {
+            return parts.to_vec();
         }
         let head = self.run.texts.keep(&["::", self.run.texts.get(*head)].concat());
-        Ok(once(head).chain(rest.iter().copied()).collect())
+        once(head).chain(rest.iter().copied()).collect()
     }
 
     /// Whether a parameter of the caller has a type that is written through a path (`const garage::bench::gear&`) and names no
@@ -53,7 +53,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#paramTypedThroughForeignPath@155edb6beeaf
     pub(crate) fn param_typed_through_foreign_path(self, file: FileId, symbol: Text, name: Text) -> Res<bool> {
         let (run, model, language) = (self.run, self.run.model(), self.run.language_of(file));
-        let Some(function) = self.enclosing_callable(file, symbol)? else { return Ok(false) };
+        let Some(function) = self.enclosing_callable(file, symbol) else { return Ok(false) };
         let Some(param) = function.of(model).params.of(model).iter().find(|param| param.name == name) else { return Ok(false) };
         let written = param.type_as_written.map(|written| run.text(written)).filter(|written| !written.is_empty());
         let stated = param.r#type.map(|stated| run.text(stated)).filter(|stated| !stated.is_empty());
@@ -83,7 +83,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#localHidesClassHead@672f62ad8086
     pub(crate) fn local_hides_class_head(self, file: FileId, symbol: Text, name: Text) -> Res<bool> {
         let (run, model, language) = (self.run, self.run.model(), self.run.language_of(file));
-        let Some(function) = self.enclosing_callable(file, symbol)? else { return Ok(false) };
+        let Some(function) = self.enclosing_callable(file, symbol) else { return Ok(false) };
         let as_type = |stated: Str| match self.receiver_type_name(Some(run.text(stated)), language, false).and_then(Text::said) {
             Some(name) => run.texts.get(name),
             None => run.text(stated),
@@ -154,7 +154,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let packages = run.files().iter().filter_map(|file| file.package_name(model)).map(|package| run.text(package));
             packages.flat_map(|package| package.split('.').skip(1)).map(|name| run.texts.keep(name)).collect()
         });
-        names.len() >= 2 && !names.iter().any(|name| is_capitalized(name)) && !run.texts.find(names[0]).is_some_and(|first| segments.contains(first))
+        names.len() >= 2 && !names.iter().any(|name| is_capitalized(name)) && !segments.has_text(&run.texts, names[0])
     }
 
     /// Whether a value has the name nearer to the caller than a class of another file: one of the caller
@@ -162,8 +162,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#valueNamedNearer@e8be7f9370f0
     pub(crate) fn value_named_nearer(self, file: FileId, symbol: Text, name: Text) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
-        if self.shadowed_by_scope(file, symbol, name)? || self.enclosing_callable(file, symbol)?.is_some_and(|function| self.has_untyped_local(function, name))
-        {
+        if self.shadowed_by_scope(file, symbol, name)? || self.enclosing_callable(file, symbol).is_some_and(|function| self.has_untyped_local(function, name)) {
             return Ok(true);
         }
         Ok(run.imports_of(file).iter().filter(|import| import.glob(model).is_some()).any(|import| {
@@ -183,7 +182,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#shadowedByScope@c2d9358030fa
     pub(crate) fn shadowed_by_scope(self, file: FileId, symbol: Text, name: Text) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
-        if self.shadowed_locally(file, symbol, name)? {
+        if self.shadowed_locally(file, symbol, name) {
             return Ok(true);
         }
         let owner = class_of_caller(run.texts.get(symbol));
@@ -200,7 +199,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut seen = Vec::new();
         for _ in 0..MAX_BASE_DEPTH {
             let Some(written) = at.of(model).extends.filter(|base| says(Some(*base))).map(|base| run.text(base)) else { break };
-            let Some((base, _)) = self.parse_generic_type(written)? else { return Ok(None) };
+            let Some((base, _)) = self.parse_generic_type(written) else { return Ok(None) };
             let Some(file) = self.file_of_supertype(written, near, Some(at), Some(base))? else { return Ok(None) };
             let Some(declared) = self.class_of(TypeRef { name: self.declared_type_name(file, base)?, file }) else { return Ok(None) };
             let known = (file, run.class_name(declared.of(model)));
@@ -234,7 +233,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         for class in run.analysis(file).classes.of(model).iter().filter(|class| class.line <= line && line <= class.end_line) {
             for mixin in class.mixins(model).unwrap_or_default().of(model).iter().filter(|mixin| mixin.injected_only.is_some()) {
                 let mut modules = Vec::new();
-                self.injected_modules(mixin.name.into(), file, &mut NumberMap::default(), &mut modules)?;
+                self.injected_modules(mixin.name.into(), file, &mut NumberSet::default(), &mut modules)?;
                 let alias = modules.iter().find_map(|(_, module)| self.own_value(module.injected_aliases(model), head).and_then(Text::said));
                 if alias.is_some() {
                     return Ok(alias);

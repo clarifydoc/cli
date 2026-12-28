@@ -8,7 +8,8 @@ use crate::name_set::NameSet;
 use crate::tables::{bare_class_name, last_name_of};
 use crate::{Cx, Res, Told};
 use js_regex::js_regex;
-use link_api::{NumberMap, Text};
+use link_api::{NumberMap, NumberSet, Text};
+use link_shared::services::bases_of;
 use model::{said, FileId, ValueFlowFact};
 use std::rc::Rc;
 
@@ -50,7 +51,7 @@ impl<'r> Cx<'r, '_> {
         let (run, model) = (self.run, self.run.model());
         self.caches.rules.owners.supertype_names.get_or_init(|| {
             let (mut up, mut down, mut given, mut rebound): (Vec<_>, Vec<_>, Vec<_>, Vec<_>) = Default::default();
-            let mut open = NumberMap::default();
+            let mut open = NumberSet::default();
             let last = |name| run.texts.keep(last_name_of(run.text(name)));
             for file in run.files() {
                 // `Sheet = KitTraining`, `export { KitTraining as Sheet }`: a base that is written `Sheet` is that class.
@@ -77,7 +78,7 @@ impl<'r> Cx<'r, '_> {
                 for class in file.classes.of(model) {
                     let own = run.texts.keep(last_name_of(run.texts.get(run.class_name(class))));
                     if class.open_members(model).is_some() {
-                        open.insert(own, ());
+                        open.insert(own);
                     }
                     given.extend(class.assigned_members(model).unwrap_or_default().of(model).iter().map(|member| (own, Text::from(*member))));
                     let mixins = class.mixins(model).unwrap_or_default().of(model).iter().map(|mixin| mixin.name.into());
@@ -115,8 +116,7 @@ impl<'r> Cx<'r, '_> {
             let (mut up, mut down, mut foreign): (Vec<_>, Vec<_>, Vec<_>) = Default::default();
             for class in run.analysis(file).classes.of(model) {
                 let own = run.class_name(class);
-                for written in class.extends.iter().chain(class.implements.of(model)) {
-                    let written = run.text(*written);
+                for written in bases_of(class, run) {
                     let Some(name) = run.texts.find(bare_class_name(written)).and_then(Text::said) else { continue };
                     if !self.tables.class_at.has(file, name) {
                         continue;

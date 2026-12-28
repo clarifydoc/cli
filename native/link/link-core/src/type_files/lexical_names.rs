@@ -34,7 +34,7 @@ impl<'r> Cx<'r, '_> {
         let mut holders: Vec<&str> = scopes.iter().copied().filter(is_innermost).collect();
         if holders.is_empty() && !nesting.is_empty() {
             let inherited = self.inherited_paths(file)?;
-            holders = nesting.into_iter().filter(|scope| texts.find(scope).is_some_and(|scope| inherited.contains(scope))).collect();
+            holders = nesting.into_iter().filter(|scope| inherited.has_text(texts, scope)).collect();
         }
         let meant = match holders[..] {
             [] => vec![name],

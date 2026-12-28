@@ -91,7 +91,7 @@ const ORDER: &[Step] = &[
         Ok(())
     }),
     step("namespacedPartPlaces", &[&["narrowedImportBindings"]], |b| {
-        let places = directory::namespaced_part_places(b.cx())?;
+        let places = directory::namespaced_part_places(b.cx());
         b.tables.patches.extend(places);
         Ok(())
     }),

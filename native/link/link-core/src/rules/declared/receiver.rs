@@ -5,7 +5,7 @@ use crate::calls::guards::{set, set_then_empty};
 use crate::calls::{Chain, ChainSite, Made, Place};
 use crate::{Cx, Fit, Link, Literals, Point, Res, Segment, Site};
 use link_api::Text;
-use model::{CallInfoReceiverFrom, Confidence, Language};
+use model::{says, CallInfoReceiverFrom, Confidence, Language};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The method of the declared type of the receiver, which is everything before the last name of the call. Its first step is
@@ -21,7 +21,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let place = Place::of(self.run, site);
         let leaf = self.member_called(run.language_of(site.file), leaf);
         let stated = site.receiver_type.and_then(Text::said);
-        let has_qualifier = site.call.receiver_qualifier(run.model()).map(Text::from).and_then(Text::said).is_some();
+        let has_qualifier = says(site.call.receiver_qualifier(run.model()));
         match stated.map(|stated| run.texts.get(stated)) {
             Some(several) if several.contains('|') && !has_qualifier => self.through_alternatives(site, place, several, leaf),
             None if !has_qualifier => self.through_chain(site, place, parts, leaf),
@@ -45,7 +45,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The method where the steps of the receiver alone say its type.
     fn through_chain(self, site: Site<'m>, place: Place, parts: &[Text], leaf: Text) -> Res<Option<Link>> {
         let (run, model, language) = (self.run, self.run.model(), self.run.language_of(site.file));
-        let Some(receiver) = self.call_receiver(site, language)? else { return Ok(None) };
+        let Some(receiver) = self.call_receiver(site, language) else { return Ok(None) };
         let Some(head) = receiver.first().copied() else { return Ok(None) };
         if receiver.len() > MAX_RECEIVER_CHAIN + 1 || self.receiver_cut_name(site) {
             return Ok(None);
@@ -53,7 +53,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // A name cut from a longer path whose first name is the method's own receiver: the head is the field of the name that
         // this receiver has, read as a member of the caller's class and never as the binding.
         let tail = &self.caches.calls.tail_head;
-        if tail.get() != Some(head.name) && self.cut_head_is_receiver(site, head)? {
+        if tail.get() != Some(head.name) && self.cut_head_is_receiver(site, head) {
             let _tail = set(tail, Some(head.name));
             return self.resolve_through_declared_type(site, parts, leaf);
         }
@@ -69,7 +69,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if site.call.receiver_untyped(model).is_some() {
             return Ok(None);
         }
-        if site.call.bound_locally(model).is_some() && is_name && self.hidden_by_untyped_binding(site, head.name)? {
+        if site.call.bound_locally(model).is_some() && is_name && self.hidden_by_untyped_binding(site, head.name) {
             return Ok(None);
         }
         let mut branches = Vec::new();
@@ -117,17 +117,13 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether a declaration without a type in a block around the call hides the parameter of the name. The type of the
     /// parameter is not the receiver's then; that of a typed name in the block is.
-    fn hidden_by_untyped_binding(self, site: Site<'m>, head: Text) -> Res<bool> {
+    fn hidden_by_untyped_binding(self, site: Site<'m>, head: Text) -> bool {
         let model = self.run.model();
-        let Some(caller) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(false) };
+        let Some(caller) = self.find_enclosing_callable(site, site.symbol) else { return false };
         if !caller.of(model).params.of(model).iter().any(|param| param.name == head) {
-            return Ok(false);
+            return false;
         }
-        let is_said = |text: Option<Text>| text.and_then(Text::said).is_some();
-        Ok(!self.caller_locals(site, caller).any(|local| {
-            local.name == head
-                && (Text::from(local.r#type).said().is_some() || is_said(local.from.map(Text::from)) || is_said(local.qualifier(model).map(Text::from)))
-        }))
+        !self.caller_locals(site, caller).any(|local| local.name == head && (says(local.r#type) || says(local.from) || says(local.qualifier(model))))
     }
 
     /// The member that the project adds to a collection or to the type of a library (`text: String`, a field `title: String`).

@@ -1,6 +1,6 @@
 //! The imports that bind names at a line, where a function of the file may import something for itself.
 
-use super::bindings::lists_original;
+use super::bindings::hidden_by_another;
 use crate::Cx;
 use link_api::{Run, Text};
 use model::{FileId, ImportInfo};
@@ -45,8 +45,7 @@ impl<'m> Imports<'m> {
     }
 
     fn hides(&self, run: &Run, import: &ImportInfo, name: Text) -> bool {
-        let bound_beside = || self.of_file.iter().any(|other| run.specifiers(other).has(name) && !lists_original(run, other, name));
-        self.here.is_some() && import.scope(run.model()).is_some() && lists_original(run, import, name) && bound_beside()
+        self.here.is_some() && hidden_by_another(run, self.of_file, import, name)
     }
 }
 

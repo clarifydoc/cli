@@ -1,7 +1,7 @@
 //! What a function hands down of the helpers that it declares: `helper` of `useClub`, called in another function.
 
 use super::*;
-use crate::tests::param;
+use crate::tests::{param, params};
 
 /// The value of an argument: a name of the caller.
 fn arg(call: &str, line: u32, index: u32, name: &str) -> String {
@@ -13,7 +13,7 @@ fn copy(from: &str, to: &str) -> String {
 }
 
 fn taking(name: &str) -> String {
-    list("params", &[param(name, "")])
+    params(&[param(name, "")])
 }
 
 /// One step of a chain: the function, what it takes, the function it calls and what the facts say of its values.
@@ -65,7 +65,7 @@ fn a_name_that_holds_the_helper_hands_it_on_however_far() {
     assert_eq!(by_name("warm", 0, takes), handed(2), "a copy is the helper as well");
     assert_eq!(by_name("squad.warm.call", 1, takes), handed(2), "the first argument is the receiver");
     assert_eq!([by_name("warm.call", 0, takes), by_name("warm.apply", 1, takes), by_name("warm", 1, takes)], [NONE; 3]);
-    assert_eq!(by_name("warm", 0, &list("params", &[param("helper", r#""variadic":true"#)])), NONE);
+    assert_eq!(by_name("warm", 0, &params(&[param("helper", r#""variadic":true"#)])), NONE);
 }
 
 #[test]

@@ -71,7 +71,7 @@ impl Cx<'_, '_> {
         index: Option<&AliasIndex>,
         name: Text,
         file: FileId,
-        is_class: impl Fn(Text, FileId) -> Res<bool>,
+        is_class: impl Fn(Text, FileId) -> bool,
         mut trail: Option<&mut AliasTrail>,
     ) -> Res<Text> {
         /// As many aliases are followed at most (`type A = B; type B = Club`).
@@ -97,7 +97,7 @@ impl Cx<'_, '_> {
     /// The type that a union of this name states in the file (`type Either = Club | Player`), whose names are read in the file
     /// that declares it. `None` where the name is no union there, or a class or another alias of the name too.
     // port: src/core/type-aliases.ts#followUnionAlias@094489177f21
-    pub(crate) fn follow_union_alias(self, index: &AliasIndex, name: Text, file: FileId, is_class: impl Fn(Text, FileId) -> Res<bool>) -> Res<Option<Written>> {
+    pub(crate) fn follow_union_alias(self, index: &AliasIndex, name: Text, file: FileId, is_class: impl Fn(Text, FileId) -> bool) -> Res<Option<Written>> {
         let Some(defs) = index.unions.get(name) else { return Ok(None) };
         let seen = |def: &AliasDef| (!def.file_scoped || def.file == file) && same_type_space(self.run, file, def.file);
         if index.by_name.get(name).is_some() && defs.iter().any(seen) {
@@ -111,7 +111,7 @@ impl Cx<'_, '_> {
     /// leads to, else, where no class of the name is in the type space of the file, that of its sub-project, or of all files
     /// where the sub-project has none. Several that agree on the type are one there.
     // port: src/core/type-aliases.ts#pickAlias@a0f9ca7ee0b0
-    fn pick_alias(self, defs: &[AliasDef], name: Text, near: FileId, is_class: impl Fn(Text, FileId) -> Res<bool>) -> Res<Option<AliasDef>> {
+    fn pick_alias(self, defs: &[AliasDef], name: Text, near: FileId, is_class: impl Fn(Text, FileId) -> bool) -> Res<Option<AliasDef>> {
         let run = self.run;
         let seen = |def: &&AliasDef| (!def.file_scoped || def.file == near) && same_type_space(run, near, def.file);
         let defs: Vec<AliasDef> = defs.iter().filter(seen).copied().collect();
@@ -130,7 +130,7 @@ impl Cx<'_, '_> {
                 }
             }
         }
-        if is_class(name, near)? {
+        if is_class(name, near) {
             return Ok(None);
         }
         let project = |file: FileId| run.analysis(file).project_id;
@@ -148,7 +148,7 @@ mod tests {
     /// What a name of a file stands for, and what was passed on the way.
     fn followed(cx: Cx, index: Option<&AliasIndex>, [name, file]: [&str; 2], classes: &[&str]) -> (String, AliasTrail) {
         let mut trail = AliasTrail::default();
-        let is_class = |name: Text, _| Ok(classes.contains(&cx.run.texts.get(name)));
+        let is_class = |name: Text, _| classes.contains(&cx.run.texts.get(name));
         let found = cx.follow_type_alias(index, cx.run.texts.keep(name), cx.file_of(file), is_class, Some(&mut trail)).unwrap();
         (cx.run.texts.get(found).to_string(), trail)
     }

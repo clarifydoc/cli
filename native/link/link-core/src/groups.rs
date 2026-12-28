@@ -1,6 +1,6 @@
 //! Lists: their rows by a text of each, and what they hold already.
 
-use link_api::Text;
+use link_api::{Text, Texts};
 
 /// Adds what the list does not hold yet.
 pub(crate) fn add_once<T: PartialEq>(list: &mut Vec<T>, one: T) {
@@ -32,6 +32,11 @@ impl<T: Copy> Groups<T> {
         let from = self.0.partition_point(|(own, _)| own.index() < key.index());
         let to = from + self.0[from..].partition_point(|(own, _)| *own == key);
         self.0[from..to].iter().map(|(_, value)| *value)
+    }
+
+    /// The same for a part of a text. Making the groups keeps the texts of their keys, so they come before the look for the text.
+    pub(crate) fn of_text<'g>(&'g self, texts: &Texts, text: &str) -> impl Iterator<Item = T> + 'g {
+        texts.find(text).into_iter().flat_map(|key| self.of(key))
     }
 
     /// Every key with its rows, by the number of the key.

@@ -7,7 +7,7 @@ use crate::classes::declaration::is_constructor;
 use crate::languages::same_type_space;
 use crate::tables::{MemberTypes, Point, Points, TypeRef};
 use crate::Res;
-use link_api::{NumberTable, Text};
+use link_api::{ByText, NumberTable, Text};
 use link_shared::only;
 use link_shared::written::is_one_word;
 use model::{ClassInfo, FileAnalysis, FileId, Str};
@@ -144,14 +144,14 @@ fn typed_with(types: &MemberTypes, points: &Points, class: TypeRef, member: Text
 /// The class that the one function of the name returns which code of the file can call.
 fn returned_class(making: &Making, function: &str, near: FileId, returning: &OnceCell<Returning>) -> Res<Option<TypeRef>> {
     let run = making.run();
-    let returning = link_api::once_or_try(returning, || returning_functions(making))?;
-    let Some(known) = run.texts.find(function).and_then(|function| returning.get(function)) else { return Ok(None) };
+    let returning = returning.get_or_init(|| returning_functions(making));
+    let Some(known) = returning.get_text(&run.texts, function) else { return Ok(None) };
     let Some(returned) = only(known.iter().filter(|returned| same_type_space(run, near, returned.file))) else { return Ok(None) };
     let file = making.file_of(returned.name, returned.file, false, None, None)?;
     Ok(file.map(|file| TypeRef { file, ..*returned }))
 }
 
-fn returning_functions(making: &Making) -> Res<Returning> {
+fn returning_functions(making: &Making) -> Returning {
     let run = making.run();
     let mut returning = Returning::default();
     for file in making.files() {
@@ -161,5 +161,5 @@ fn returning_functions(making: &Making) -> Res<Returning> {
             returning.push(function.name.into(), TypeRef { name, file: file.file_path });
         }
     }
-    Ok(returning)
+    returning
 }

@@ -6,17 +6,18 @@ use crate::languages::{imports_share_scope, types_span_files};
 use crate::name_set::NameSet;
 use crate::{Cx, Res, TypeRef};
 use link_api::{once_or_try, Text};
+use link_shared::only;
 use model::{said, ClassInfo, ClassInfoKind, FileId, Language};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The last names of the classes that the project nests in others.
     // port: src/core/symbol-linker.ts#nestedTypeLeaves@c789e15bd3cc
-    pub(crate) fn nested_type_leaves(self) -> Res<&'r NameSet> {
+    pub(crate) fn nested_type_leaves(self) -> &'r NameSet {
         let texts = &self.run.texts;
-        Ok(self.caches.rules.classes.nested_type_leaves.get_or_init(|| {
+        self.caches.rules.classes.nested_type_leaves.get_or_init(|| {
             let nested = self.tables.class_files.0.rows().iter().filter_map(|(name, _)| texts.get(*name).rsplit_once("::"));
             nested.map(|(_, leaf)| texts.keep(leaf)).collect()
-        }))
+        })
     }
 
     /// Whether a member of a class of the language can stand outside of its body in another file, which includes the one with
@@ -54,7 +55,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 hits.extend(self.used_owner_members()?.of(member).filter(|(header, _)| *header == class.file).map(|(_, hit)| hit));
             }
         }
-        Ok(if let [hit] = hits[..] { Some(hit) } else { None })
+        Ok(only(hits))
     }
 
     /// The functions that are paired as a member of a class which their qualifier names through a using.
@@ -68,7 +69,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 for function in analysis.functions.of(model) {
                     let paired = function.paired_with(model).filter(|_| function.used_owner_paths(model).is_some()).map(|paired| paired.of(model));
                     let Some((paired, member)) = paired.and_then(|paired| Some((paired, said(paired.member)?))) else { continue };
-                    let Some(def) = self.symbol_in(file, function.name.into())? else { continue };
+                    let Some(def) = self.symbol_in(file, function.name.into()) else { continue };
                     if let Some(header) = run.file(run.text(paired.file)) {
                         members.push((Text::from(member), (header, Hit { line: function.line, ..Hit::of(file, def) })));
                     }
@@ -102,14 +103,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let [file] = parts[..] else { return Ok(None) };
         let member = texts.keep(&format!("{leaf}.{}", texts.get(method)));
-        Ok(self.symbol_in(file, member)?.map(|def| Hit::of(file, def)))
+        Ok(self.symbol_in(file, member).map(|def| Hit::of(file, def)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, fields, function, importing, list, with_run, Given, BY_PATH, PATH_HOOKS};
+    use crate::tests::{class, classes, fields, function, functions, importing, with_run, Given, BY_PATH, PATH_HOOKS};
 
     fn asked<T>(more: &str, files: &[(&str, &str)], test: impl FnOnce(Cx) -> T) -> T {
         let stated = fields(&[BY_PATH, more]);
@@ -126,7 +127,7 @@ mod tests {
     fn a_nested_class_is_known_by_its_last_name() {
         let held = classes(&[class("Club", [1, 9], &[], ""), class("Club::Kit::Badge", [2, 3], &[], "")]);
         asked("", &[("club.h", &held)], |cx| {
-            let leaves = cx.nested_type_leaves().unwrap();
+            let leaves = cx.nested_type_leaves();
             assert_eq!(["Badge", "Club", "Kit"].map(|name| leaves.contains(cx.name(name))), [true, false, false]);
         });
     }
@@ -166,7 +167,7 @@ mod tests {
             class("Gate", [12, 13], &[], r#""extension":true"#),
             class("Depot", [14, 15], &[], r#""namespace":"league""#),
         ]);
-        let park = |namespace: &str| list("functions", &[function("park", [3, 5], &format!(r#""namespace":"{namespace}","isExported":true"#))]);
+        let park = |namespace: &str| functions(&[function("park", [3, 5], &format!(r#""namespace":"{namespace}","isExported":true"#))]);
         let including = |functions: &str| fields(&[&importing(&["garage.h"]), functions]);
         let ask = |more: &str, sources: &[(&str, &str)]| {
             let files: Vec<(&str, &str)> = [("garage.h", &*held)].into_iter().chain(sources.iter().copied()).collect();
@@ -193,10 +194,10 @@ mod tests {
         assert_eq!(ask("", &[("garage.cc", &own)]), none);
         // The language paired it over a using, so the namespace of the function is another one.
         let paired = |more: &str| {
-            including(&list("functions", &[function("park", [3, 5], &format!(r#""pairedWith":{{"file":"garage.h","line":2,"member":"Garage.park"}}{more}"#))]))
+            including(&functions(&[function("park", [3, 5], &format!(r#""pairedWith":{{"file":"garage.h","line":2,"member":"Garage.park"}}{more}"#))]))
         };
         let through_using = paired(r#","usedOwnerPaths":[]"#);
-        let elsewhere = fields(&[&list("functions", &[function("wash", [1, 2], r#""namespace":"league","isExported":true"#)])]);
+        let elsewhere = fields(&[&functions(&[function("wash", [1, 2], r#""namespace":"league","isExported":true"#)])]);
         assert_eq!(ask(OUTSIDE, &[("garage.cc", &through_using), ("wash.cc", &elsewhere)]), found(0, "garage.cc:3 park"));
         assert_eq!(ask(OUTSIDE, &[("garage.cc", &paired("")), ("wash.cc", &elsewhere)]), none);
         assert_eq!(ask(OUTSIDE, &[("garage.cc", &own), ("used.cc", &through_using)]), found(0, "garage.cc:3 park"), "the qualifier comes first");

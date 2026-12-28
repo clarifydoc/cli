@@ -8,6 +8,7 @@ use crate::languages::package_scoped;
 use crate::rules::Declarer;
 use crate::{Cx, Link, Res, Site};
 use link_api::Text;
+use link_shared::only;
 use model::{Confidence, FileId, ImportInfo, SymbolLinkStrategy};
 use std::ops::ControlFlow;
 
@@ -31,7 +32,7 @@ impl<'m> Cx<'_, 'm> {
         let source = self.run.texts.get(binding.source);
         let dir = if package_scoped(self.run, asked.analysis.language) { self.tables.import_directory.exact(self, source, site.file)? } else { Told::Unsaid };
         let answer = match dir {
-            Told::Is(dir) => self.in_the_package(site, asked, dir, parts)?.map(|hit| (hit, SymbolLinkStrategy::ImportDir)),
+            Told::Is(dir) => self.in_the_package(site, asked, dir, parts).map(|hit| (hit, SymbolLinkStrategy::ImportDir)),
             // The standard library, a download.
             Told::Nothing => None,
             Told::Unsaid => match self.import_path(binding.source, site.file)? {
@@ -41,12 +42,12 @@ impl<'m> Cx<'_, 'm> {
             },
         };
         Ok(match answer {
-            Some((hit, strategy)) => ControlFlow::Break(Some(self.inferred(site, hit, strategy)?)),
+            Some((hit, strategy)) => ControlFlow::Break(Some(self.inferred(site, hit, strategy))),
             None => ControlFlow::Continue(found),
         })
     }
 
-    fn inferred(self, site: Site<'m>, hit: Defined, strategy: SymbolLinkStrategy) -> Res<Link> {
+    fn inferred(self, site: Site<'m>, hit: Defined, strategy: SymbolLinkStrategy) -> Link {
         self.make_link(site, hit, Confidence::Inferred, strategy)
     }
 
@@ -69,7 +70,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The one declaration of the name in the package. Where a type's method shares the name, `pkg.Name` is the one of the
     /// package.
-    fn in_the_package(self, site: Site<'m>, asked: &Asked<'m>, dir: Text, parts: &[Text]) -> Res<Option<Defined>> {
+    fn in_the_package(self, site: Site<'m>, asked: &Asked<'m>, dir: Text, parts: &[Text]) -> Option<Defined> {
         let (run, texts) = (self.run, &self.run.texts);
         let leaf = parts[parts.len() - 1];
         let class = |hit: &Defined| self.tables.class_at.get(hit.file, hit.def.name).map(|class| class.of(run.model()));
@@ -80,19 +81,19 @@ impl<'m> Cx<'_, 'm> {
         // What is written behind a call (`pkg.Builder().Create`) is of its result: a method can be that, a function cannot.
         let after_call = parts[1..parts.len() - 1].iter().any(|part| texts.get(*part).ends_with("()"));
         if let [hit] = hits[..] {
-            return Ok((!after_call || of_package.is_empty()).then_some(hit));
+            return (!after_call || of_package.is_empty()).then_some(hit);
         }
         if !asked.of_two {
-            return Ok(None);
+            return None;
         }
         if let [hit] = of_package[..] {
-            return Ok(Some(hit));
+            return Some(hit);
         }
         // A type that gets methods in other files has a class there too, which only holds those: the file that declares the
         // type is the one that is named.
         let mut declaring = of_package.iter().filter(|hit| !class(hit).is_some_and(|class| class.member_span_only(run.model()).is_some()));
         let one = declaring.next().filter(|_| declaring.next().is_none() && of_package.iter().all(|hit| class(hit).is_some()));
-        Ok(one.copied())
+        one.copied()
     }
 
     /// The one file of the directories that end like the source which defines the name.
@@ -100,8 +101,7 @@ impl<'m> Cx<'_, 'm> {
         let tail = source.rsplit(['/', '.']).next()?;
         let files = self.run.texts.find(tail).and_then(|tail| self.tables.dir_tail_index.get(tail)).map_or(&[][..], Vec::as_slice);
         let defines = |file: &FileId| self.tables.symbols.get(*file, leaf).map(|def| Defined::of(*file, *def));
-        let mut found = files.iter().filter(|file| **file != from).filter_map(defines);
-        found.next().filter(|_| found.next().is_none())
+        only(files.iter().filter(|file| **file != from).filter_map(defines))
     }
 
     /// The import leads to one file: what that defines under the name, or what a module defines for it that it uses.
@@ -117,9 +117,9 @@ impl<'m> Cx<'_, 'm> {
         // Found by the leaf alone: the member of the class that is written, never that of another one of the file.
         let by_leaf = def.filter(|def| bare.is_some_and(|bare| std::ptr::eq(*def, bare)));
         if let Some(by_leaf) = by_leaf.filter(|_| site.call.receiver_rebound(self.run.model()).is_none()) {
-            if let Some(written) = self.class_written_of(asked, (file, binding), parts)? {
+            if let Some(written) = self.class_written_of(asked, (file, binding), parts) {
                 match self.member_meant(file, written, leaf, *by_leaf)? {
-                    Told::Is(meant) => return Ok(ControlFlow::Break(Some(self.inherited_link(site, meant, written, file)?))),
+                    Told::Is(meant) => return Ok(ControlFlow::Break(Some(self.inherited_link(site, meant, written, file)))),
                     Told::Nothing if !site.head_is_subject => def = None,
                     _ => {}
                 }
@@ -148,14 +148,14 @@ impl<'m> Cx<'_, 'm> {
         let link = if let Some(def) = def {
             let is_class = self.tables.class_at.has(file, def.name);
             // `league::Club(3)` through `league.h` constructs the class that the header declares.
-            let built = if is_class && self.has_class_namespaces(asked.analysis.language)? { self.construction_through_namespace(site, leaf)? } else { None };
+            let built = if is_class && self.has_class_namespaces(asked.analysis.language) { self.construction_through_namespace(site, leaf)? } else { None };
             if let Some(built) = built {
-                self.make_link(site, built, Confidence::Inferred, SymbolLinkStrategy::Constructor)?
+                self.make_link(site, built, Confidence::Inferred, SymbolLinkStrategy::Constructor)
             } else {
                 // A name that the module only passes on is the definition it leads to.
                 let passed_on = if def.reexport() { self.forwarded_definition(file, def.name)? } else { None };
                 let hit = passed_on.filter(|passed_on| !passed_on.namespace).unwrap_or(Defined::of(file, *def));
-                self.inferred(site, hit, SymbolLinkStrategy::ImportFile)?
+                self.inferred(site, hit, SymbolLinkStrategy::ImportFile)
             }
         } else {
             // A module that it uses may define the member for its users.
@@ -163,22 +163,22 @@ impl<'m> Cx<'_, 'm> {
             let Some(injected) = self.injected_member(file, &[binding.source, texts.keep(before), head], leaf)? else {
                 return Ok(ControlFlow::Continue(found));
             };
-            self.make_link(site, injected, Confidence::Inferred, SymbolLinkStrategy::ImportFile)?
+            self.make_link(site, injected, Confidence::Inferred, SymbolLinkStrategy::ImportFile)
         };
         Ok(ControlFlow::Break(Some(link)))
     }
 
     /// The class of the imported file that is written before the member. The head may as well be a module, or the alias of one.
-    fn class_written_of(self, asked: &Asked<'m>, (file, binding): (FileId, Binding<'m>), parts: &[Text]) -> Res<Option<Text>> {
+    fn class_written_of(self, asked: &Asked<'m>, (file, binding): (FileId, Binding<'m>), parts: &[Text]) -> Option<Text> {
         let head = parts[0];
         let written = if parts.len() > 2 {
-            self.class_written_before_member(&asked.imports_here, file, parts)?
+            self.class_written_before_member(&asked.imports_here, file, parts)
         } else if !binding.lists_head || self.binds_whole_module(&asked.imports_here, head, file) {
             None
         } else {
             let aliases = binding.import.and_then(|import| import.aliases(self.run.model()));
-            Some(self.exported_class_name(file, self.own_value(aliases, head).unwrap_or(head))?)
+            Some(self.exported_class_name(file, self.own_value(aliases, head).unwrap_or(head)))
         };
-        Ok(written.filter(|class| *class != Text::EMPTY && self.tables.class_at.has(file, *class)))
+        written.filter(|class| *class != Text::EMPTY && self.tables.class_at.has(file, *class))
     }
 }

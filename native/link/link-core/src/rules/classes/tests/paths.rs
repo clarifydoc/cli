@@ -1,5 +1,5 @@
 use super::{having, holds, linked, linked_beside, or_miss, package, playing, Rule};
-use crate::tests::{classes, fields, function, import, imports, list, BY_PATH};
+use crate::tests::{classes, fields, function, functions, import, imports, BY_PATH};
 use link_api::Hooks;
 use model::{Confidence, SymbolLinkStrategy};
 
@@ -35,9 +35,7 @@ fn a_class_is_built_bare_where_the_package_or_an_import_has_it() {
     let (home, own) = (package("home", &clock(20)), |package_of: &str, more: &str| package(package_of, &fields(&[&playing("Clock", ""), more])));
     let rule: Rule = |cx, site, _| {
         let built = cx.bare_constructed_class(site.file, site.symbol, site.name)?;
-        built
-            .map(|built| cx.make_link(site, (built.file, site.name, u32::from(built.is_abstract)), Confidence::Inferred, SymbolLinkStrategy::Constructor))
-            .transpose()
+        Ok(built.map(|built| cx.make_link(site, (built.file, site.name, u32::from(built.is_abstract)), Confidence::Inferred, SymbolLinkStrategy::Constructor)))
     };
     let packages = r#""importsDeclaredPackages":true"#;
     let found = "b Clock:0 Constructor Inferred";
@@ -52,7 +50,7 @@ fn a_class_is_built_bare_where_the_package_or_an_import_has_it() {
 #[test]
 fn a_file_has_the_class_that_its_compiler_makes() {
     let rule: Rule = |cx, site, parts| cx.compiled_name_member(site, parts);
-    let rank = |more: &str| fields(&[&list("functions", &[function("rank", [3, 4], "")]), r#""facadeClass":"ClubsKt""#, more]);
+    let rank = |more: &str| fields(&[&functions(&[function("rank", [3, 4], "")]), r#""facadeClass":"ClubsKt""#, more]);
     let (near, far) = (rank(""), rank(r#""projectId":"away""#));
     let own = playing("ClubsKt.rank", "");
     assert_eq!(linked_beside(rule, "", &own, &[("b.scala", &near)]), "b rank:3 ClassName Inferred");
@@ -98,7 +96,7 @@ fn a_path_from_the_root_is_certain() {
 fn a_package_holds_functions_and_classes() {
     let rule: Rule = |cx, site, parts| cx.package_path_leaf(site, parts);
     let takes = |count: usize| format!(r#""params":[{}]"#, vec![r#"{"name":"side"}"#; count].join(","));
-    let league = |more: &str| package("league.time", &fields(&[&list("functions", &[function("whistle", [3, 4], &fields(&[&takes(1), more]))]), &clock(20)]));
+    let league = |more: &str| package("league.time", &fields(&[&functions(&[function("whistle", [3, 4], &fields(&[&takes(1), more]))]), &clock(20)]));
     let own = |name: &str, more: &str| fields(&[&playing(name, more), r#""packageHeads":["league"]"#]);
     let of = |own: &str, others: &[(&str, &str)]| linked_beside(rule, r#""importsDeclaredPackages":true"#, own, others);
     let (one, call) = (league(""), own("league.time.whistle", r#""argCount":1"#));

@@ -11,6 +11,7 @@ use link_plugins::{PLUGINS, RESOLVERS};
 use link_shared::{posix, FilePathMap};
 use model::{FileAnalysis, FileId, Key, Language, List, Model, PackageEcosystem, PluginFactsTable, SubProject};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -382,6 +383,27 @@ fn every_language_has_the_hooks_of_its_plugin() {
         asked += usize::from(PLUGINS.iter().any(|plugin| plugin.language == language) && !(has.is_empty() && registries.is_empty()));
     }
     assert!(ported > 0 && asked == PLUGINS.len(), "a language with a crate has a plugin with a function to port");
+}
+
+/// What a language's plugin has and its crate does not is told by `NotAnswered` only once the linker asks it.
+#[test]
+fn the_open_hooks_are_those_of_the_list() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plugins = read(&directory.join("tests/plugins.json"));
+    let rows = list(&plugins["languages"]);
+    let stated: Vec<(&str, String)> = rows.iter().flat_map(|row| texts(&row["hooks"]).into_iter().map(|hook| (text(&row["language"]), hook))).collect();
+    // `calls` is stated beside `calls.library_ancestors`: it is the record that holds hooks.
+    let is_record = |name: &str| stated.iter().any(|(_, hook)| hook.strip_prefix(name).is_some_and(|rest| rest.starts_with('.')));
+    let is_ported = |language: &str, hook: &str| PLUGINS.iter().any(|plugin| id(plugin.language) == language && plugin.hooks.ported().contains(&hook));
+    let open = stated.iter().filter(|(language, hook)| !is_record(hook) && !is_ported(language, hook));
+    let open: BTreeSet<String> = open.map(|(language, hook)| format!("{language} {hook}")).collect();
+
+    let listed = fs::read_to_string(directory.join("../../open-hooks.txt")).unwrap();
+    let lines: Vec<&str> = listed.lines().map(|line| line.split('#').next().unwrap().trim()).filter(|line| !line.is_empty()).collect();
+    let listed: BTreeSet<String> = lines.iter().map(|line| line.to_string()).collect();
+    assert_eq!(listed.len(), lines.len(), "native/open-hooks.txt has a line twice");
+    assert_eq!(open.difference(&listed).collect::<Vec<_>>(), [""; 0], "open, and not in native/open-hooks.txt");
+    assert_eq!(listed.difference(&open).collect::<Vec<_>>(), [""; 0], "in native/open-hooks.txt, and not open");
 }
 
 #[test]

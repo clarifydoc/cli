@@ -77,7 +77,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn type_written_on(self, place: Place, receiver: &[Segment]) -> Res<Option<Text>> {
         let (model, language) = (self.run.model(), self.run.language_of(place.file));
         let name = receiver[0].name;
-        let caller = self.enclosing_callable(place.file, place.symbol)?;
+        let caller = self.enclosing_callable(place.file, place.symbol);
         if let Some(caller) = caller {
             let of_name = self.locals_in_sight(place.symbol, caller).filter(|local| self.same_name(language, local.name.into(), name));
             let mut stated = of_name.map(|local| {
@@ -104,7 +104,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn library_extension_link(self, site: Site<'m>, library: Option<Text>, name: Text) -> Res<Option<Link>> {
         let Some(library) = library else { return Ok(None) };
         let Some(member) = self.library_type_member(site.file, library, name, Some(&Fit::of_call(self.run, site.call)))? else { return Ok(None) };
-        self.make_link(site, member, Confidence::Inferred, SymbolLinkStrategy::Injection).map(Some)
+        Ok(Some(self.make_link(site, member, Confidence::Inferred, SymbolLinkStrategy::Injection)))
     }
 
     /// The type of a property that a class has from one of a library (`view` of a class that extends `Screen`). `None` where a
@@ -206,7 +206,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn head_from_library(self, place: Place, chain: &[Segment], depth: u32, target: Option<Text>) -> Res<bool> {
         let (run, model, language) = (self.run, self.run.model(), self.run.language_of(place.file));
         let head = chain[0].name;
-        let caller = self.enclosing_callable(place.file, place.symbol)?;
+        let caller = self.enclosing_callable(place.file, place.symbol);
         if let Some(caller) = caller {
             let mut locals = self.locals_in_sight(place.symbol, caller).filter(|local| self.same_name(language, local.name.into(), head)).peekable();
             if locals.peek().is_some() {
@@ -214,7 +214,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 for local in locals {
                     let from_library = match (run.text(local.r#type), local.from.map(|from| run.text(from)).unwrap_or("")) {
                         ("", "") => false,
-                        ("", from) => match self.receiver_chain_of(&[from, ".x"].concat(), Some(language))? {
+                        ("", from) => match self.receiver_chain_of(&[from, ".x"].concat(), Some(language)) {
                             Some(initializer) => self.chain_from_library(place, &initializer, depth + 1, target)?,
                             None => false,
                         },
@@ -248,7 +248,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !package_scoped(self.run, language) || self.receiver_cut_name(site) || site.receiver_cut(self.run.model()).is_some() {
             return Ok(false);
         }
-        let Some(receiver) = self.call_receiver(site, language)? else { return Ok(false) };
+        let Some(receiver) = self.call_receiver(site, language) else { return Ok(false) };
         self.chain_from_library(Place::of(self.run, site), &receiver, 0, target)
     }
 
@@ -262,7 +262,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !is_namespace_path(path) || after_last(path, "::") != texts.get(name) {
             return Ok(false);
         }
-        let path = match self.aliased_qualifier(site.file, NamespaceCall::of(site), texts.keep(path), self.caller_namespace(site.file, site.symbol)?)? {
+        let path = match self.aliased_qualifier(site.file, NamespaceCall::of(site), texts.keep(path), self.caller_namespace(site.file, site.symbol))? {
             Told::Nothing => return Ok(false),
             Told::Is((aliased, _)) => texts.get(aliased),
             Told::Unsaid => path,
@@ -273,7 +273,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(false);
         }
         // A head that a namespace of the project bears is the project's, from wherever it is written.
-        let own = self.project_namespace_names(self.run.language_of(site.file))?;
+        let own = self.project_namespace_names(self.run.language_of(site.file));
         if known(qualifier.split("::").next()).is_some_and(|first| own.contains(first)) {
             return Ok(false);
         }

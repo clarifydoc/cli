@@ -127,7 +127,7 @@ impl<'m> Cx<'_, 'm> {
             let mut parts = parts.iter().map(|part| part.of(model));
             parts.find(|part| says(part.extends) && crate::classes::declaration::namespace_holds(self.run, class, part)).and_then(|part| part.extends)
         };
-        let stated = match stating(&self.type_parts_here(file, name)?) {
+        let stated = match stating(&self.type_parts_here(file, name)) {
             Some(base) => Some(base),
             None => stating(&self.type_parts_of(id, file)?),
         };

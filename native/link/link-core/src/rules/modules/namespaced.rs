@@ -7,10 +7,12 @@ use crate::basics::overloads::accepts_count;
 use crate::calls::NamespaceCall;
 use crate::imports::Defined;
 use crate::members::owner_path::in_library_namespace;
+use crate::shape::before;
 use crate::tables::Rest;
 use crate::{Cx, Link, Res, SymbolDef, Told};
-use js_regex::js_regex;
 use link_api::Text;
+use link_shared::only;
+use link_shared::written::is_name_path;
 use model::{says, Confidence, FileAnalysis, FileId, FunctionInfo, Id, Language, Model, SymbolLinkStrategy};
 
 /// The function that a namespace lookup names (`NamespacedHit`).
@@ -55,8 +57,8 @@ impl<'r, 'm> Cx<'r, 'm> {
             match (shared, own) {
                 ([], []) => {}
                 ([hit], []) | ([], [hit]) => return Ok(Some((*hit).into())),
-                (hits, []) | ([], hits) => return self.one_of_several(file, hits, call),
-                _ => return self.one_of_several(file, &[shared, own].concat(), call),
+                (hits, []) | ([], hits) => return Ok(self.one_of_several(file, hits, call)),
+                _ => return Ok(self.one_of_several(file, &[shared, own].concat(), call)),
             }
             if through_usings {
                 match self.reexported_function(file, key)? {
@@ -69,12 +71,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(None)
     }
 
-    fn one_of_several(self, file: FileId, hits: &[Defined], call: Option<NamespaceCall>) -> Res<Option<NamespacedHit>> {
-        Ok(match (self.one_file_overloads(hits), call) {
+    fn one_of_several(self, file: FileId, hits: &[Defined], call: Option<NamespaceCall>) -> Option<NamespacedHit> {
+        match (self.one_file_overloads(hits), call) {
             (Some(hit), _) => Some(hit.into()),
             (None, Some(call)) => self.accepting_overload(file, hits, call),
             (None, None) => None,
-        })
+        }
     }
 
     /// The functions of every file of a language in which something stands in a namespace.
@@ -243,13 +245,12 @@ impl<'r, 'm> Cx<'r, 'm> {
             let mut imports = NamespaceImports::default();
             for import in self.visible_imports(file)? {
                 let source = run.text(import.source);
-                let mut names = run.specifiers(import).iter();
-                let only = names.next().filter(|_| names.next().is_none());
-                if (source.contains("::") || only.is_some_and(|only| import.source == only)) && js_regex!(r"^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$").test(source) {
+                let name = only(run.specifiers(import).iter());
+                if (source.contains("::") || name.is_some_and(|name| import.source == name)) && is_name_path(source) {
                     imports.opened.push(import.source.into());
                 }
-                let Some(leaf) = only.filter(|leaf| !imports.declared.contains_key(leaf)) else { continue };
-                if from_the_top(source).strip_suffix(run.texts.get(leaf)).is_some_and(|around| around.ends_with("::")) {
+                let Some(leaf) = name.filter(|leaf| !imports.declared.contains_key(leaf)) else { continue };
+                if before(from_the_top(source), "::", run.texts.get(leaf)).is_some() {
                     let declared_in = import.declared_in(model).map(Text::from).and_then(Text::said);
                     imports.declared.insert(leaf, (import.source.into(), declared_in));
                 }
@@ -269,7 +270,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         path: Option<&str>,
     ) -> Res<Option<NamespacedHit>> {
         let (run, texts, language) = (self.run, &self.run.texts, self.run.language_of(file));
-        let around = self.caller_namespace(file, symbol)?;
+        let around = self.caller_namespace(file, symbol);
         let around_text = around.map(|around| texts.get(around));
         let leaf_text = texts.get(leaf);
         let inside = |space: &str| [space, "::", leaf_text].concat();
@@ -334,7 +335,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let moved = Link { target_file: hit.file, target_symbol: hit.def.name, target_line: hit.def.line, confidence: Some(Confidence::Inferred), ..link };
             return Ok(Some(moved.by(SymbolLinkStrategy::Direct)));
         }
-        let around = self.caller_namespace(file, link.source_symbol)?.map(|around| texts.get(around));
+        let around = self.caller_namespace(file, link.source_symbol).map(|around| texts.get(around));
         let names = outward_names(around, &[path, "::", texts.get(name)].concat());
         Ok((!self.namespaced_function_named(self.run.language_of(file), &names)).then_some(link))
     }

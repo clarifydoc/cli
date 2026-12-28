@@ -1,7 +1,7 @@
 //! Modules that a build file or a class declares, and what a file sees of them.
 
 use crate::calls::{guards, CallAt};
-use crate::tests::{calls, class, classes, fields, function, import, imports, list, with_run, Given};
+use crate::tests::{calls, class, classes, fields, function, functions, import, imports, list, with_run, Given};
 use crate::Cx;
 
 fn module(name: &str, dir: &str) -> String {
@@ -51,7 +51,7 @@ fn an_alias_of_a_type_around_the_call_brings_the_module_it_takes_the_name_from()
     let modules = list("declaredModules", &[module("App", "a"), module("Kit", "b")]);
     let of = |alias: &str, line: u32| {
         let screen = class("Screen", [2, 9], &[function("show", [3, 8], "")], &format!(r#""memberTypeAliases":{{"Lineup":"{alias}"}}"#));
-        let holds = fields(&[&list("functions", &[function("play", [1, 40], &calls("warm", line, ""))]), &classes(&[screen]), &modules]);
+        let holds = fields(&[&functions(&[function("play", [1, 40], &calls("warm", line, ""))]), &classes(&[screen]), &modules]);
         with_run(Given { language: "swift", stated: WHOLE, files: &[("a/a.swift", &holds), ("b/b.swift", "")], ..Given::default() }, |cx| {
             let site = cx.site("a/a.swift", "play", line);
             let _at = guards::set(&cx.caches.calls.call_at, Some(CallAt { file: site.file, symbol: site.symbol, line, column: None }));
@@ -77,7 +77,7 @@ fn rules() -> String {
 
 #[test]
 fn a_module_of_a_name_with_points_is_the_one_class_that_is_called_so() {
-    let play = fields(&[r#""projectId":"app""#, &list("functions", &[function("play", [1, 9], &calls("Rules.offside", 5, ""))])]);
+    let play = fields(&[r#""projectId":"app""#, &functions(&[function("play", [1, 9], &calls("Rules.offside", 5, ""))])]);
     let of = |files: &[(&str, &str)], name: &str, parts: &[&str]| {
         let files = [&[("app/a.kt", play.as_str())], files].concat();
         with_run(Given { language: "kotlin", files: &files, ..Given::default() }, |cx| member(cx, name, parts, true))
@@ -98,7 +98,7 @@ fn a_module_of_a_name_with_points_is_the_one_class_that_is_called_so() {
 fn an_alias_of_a_namespace_names_the_one_class_in_it() {
     let calendar = fields(&[r#""packageName":"league.fixtures""#, &classes(&[class("Calendar", [1, 5], &[function("build", [2, 2], "")], "")])]);
     let of = |more: &str, parts: &[&str], twice: bool| {
-        let play = list("functions", &[function("play", [1, 9], &calls("Fx.Calendar.build", 5, ""))]);
+        let play = functions(&[function("play", [1, 9], &calls("Fx.Calendar.build", 5, ""))]);
         let holds = fields(&[&play, &imports(&[import("league.fixtures", more)])]);
         let files = [("app/a.kt", holds.as_str()), ("lib/one.kt", &calendar), ("lib/two.kt", if twice { &calendar } else { "" })];
         with_run(Given { language: "kotlin", files: &files, ..Given::default() }, |cx| member(cx, "league.fixtures", parts, false))

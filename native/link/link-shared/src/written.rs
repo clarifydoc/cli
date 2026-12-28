@@ -14,6 +14,11 @@ pub fn is_name(text: &str) -> bool {
     text.starts_with(|first: char| !first.is_ascii_digit()) && text.chars().all(is_word)
 }
 
+/// `/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/`.
+pub fn is_name_path(text: &str) -> bool {
+    text.split("::").all(is_name)
+}
+
 /// `/^\w+$/`.
 pub fn is_one_word(text: &str) -> bool {
     !text.is_empty() && text.chars().all(is_word)

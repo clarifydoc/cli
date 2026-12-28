@@ -5,7 +5,7 @@ use crate::{Cx, Res};
 use js_regex::js_regex;
 use link_api::{OverloadTypeKey, Text};
 use link_shared::written::matching_bracket;
-use model::{is_space, said, ClassInfo, FileId, FunctionInfo, FunctionInfoLocalTypes, Id};
+use model::{is_space, said, ClassInfo, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, ParamInfo, PropertyInfo};
 use std::borrow::Cow;
 
 /// Where a variable is read (`{ fn, cls }` and the callback `inherited` of the TypeScript).
@@ -33,18 +33,17 @@ fn constructed_type<'m>(cx: Cx<'_, 'm>, locals: &[&'m FunctionInfoLocalTypes], i
     (end + 1 >= from.len() && is_class(class)).then_some(class)
 }
 
-impl<'m> Cx<'_, 'm> {
+impl<'r, 'm> Cx<'r, 'm> {
     /// The type that the variable is declared with, as written: that of a parameter of the function, of a typed local, of a
     /// field of the class, then of one of its bases. A local that only its initializer states hides a field of its name: what
     /// types it is that call or read, or nothing does.
     // port: src/core/symbol-linker.ts#declaredVariableType@dce27b18345e
     pub(crate) fn declared_variable_type(self, name: &str, site: VariableSite, is_class: &dyn Fn(&str) -> bool) -> Res<Option<&'m str>> {
-        let (run, model) = (self.run, self.run.model());
-        let function = site.function.of(model);
+        let run = self.run;
         let is_written = |written: &&'m str| !written.is_empty();
-        let locals: Vec<&'m FunctionInfoLocalTypes> = self.locals_visible_at(site.function, site.line).filter(|local| run.text(local.name) == name).collect();
-        let param = function.params.of(model).iter().find(|param| run.text(param.name) == name && param.is_receiver(model) != Some(true));
-        let local = param
+        let locals: Vec<&'m FunctionInfoLocalTypes> = self.locals_named(name, site).collect();
+        let local = self
+            .param_named(name, site)
             .and_then(|param| param.r#type.map(|written| run.text(written)))
             .or_else(|| locals.iter().map(|local| run.text(local.r#type)).find(is_written))
             .or_else(|| constructed_type(self, &locals, is_class));
@@ -52,13 +51,29 @@ impl<'m> Cx<'_, 'm> {
             return Ok(local.filter(is_written));
         }
         let Some((file, class)) = site.class else { return Ok(None) };
-        if let Some(own) = class.of(model).properties.of(model).iter().find(|field| run.text(field.name) == name) {
+        if let Some(own) = self.own_field(class, name) {
             return Ok(own.r#type.map(|written| run.text(written)).filter(is_written));
         }
         match run.texts.find(name) {
             Some(name) if site.inherited => self.inherited_field_type(class, file, name),
             _ => Ok(None),
         }
+    }
+
+    /// The locals of the name that the line of the variable sees.
+    fn locals_named<'a>(self, name: &'a str, site: VariableSite) -> impl Iterator<Item = &'m FunctionInfoLocalTypes> + use<'a, 'r, 'm> {
+        self.locals_visible_at(site.function, site.line).filter(move |local| self.run.text(local.name) == name)
+    }
+
+    /// The parameter of the name, which is no receiver.
+    fn param_named(self, name: &str, site: VariableSite) -> Option<&'m ParamInfo> {
+        let (run, model) = (self.run, self.run.model());
+        site.function.of(model).params.of(model).iter().find(|param| run.text(param.name) == name && param.is_receiver(model) != Some(true))
+    }
+
+    /// The field of the name that the class itself declares.
+    fn own_field(self, class: Id<ClassInfo>, name: &str) -> Option<&'m PropertyInfo> {
+        class.of(self.run.model()).properties.of(self.run.model()).iter().find(|field| self.run.text(field.name) == name)
     }
 
     /// The declared type of a field that the class has from a base, for a reader in the file (`inherited_field`).
@@ -87,18 +102,17 @@ impl<'m> Cx<'_, 'm> {
         let dereferenced = written.strip_prefix('*');
         let name = dereferenced.unwrap_or(written);
         let Some(declared) = self.declared_variable_type(name, site, is_class)? else { return Ok(unknown) };
-        let function = site.function.of(model);
         let mut spelled = Cow::Borrowed(declared);
         if pointers && dereferenced.is_none() {
-            let locals: Vec<_> = self.locals_visible_at(site.function, site.line).filter(|local| run.text(local.name) == name).collect();
-            if let Some(param) = function.params.of(model).iter().find(|param| run.text(param.name) == name && param.is_receiver(model) != Some(true)) {
+            if let Some(param) = self.param_named(name, site) {
                 if let Some(whole) = param.type_as_written.map(|whole| run.text(whole)).filter(|whole| whole.contains('*')) {
                     spelled = Cow::Borrowed(whole);
                 }
             } else {
-                let own = || site.class.and_then(|(_, class)| class.of(model).properties.of(model).iter().find(|field| run.text(field.name) == name));
-                let pointed = if !locals.is_empty() {
-                    locals.iter().any(|local| run.text(local.r#type) == declared && local.pointer(model).is_some())
+                let own = || site.class.and_then(|(_, class)| self.own_field(class, name));
+                let mut locals = self.locals_named(name, site).peekable();
+                let pointed = if locals.peek().is_some() {
+                    locals.any(|local| run.text(local.r#type) == declared && local.pointer(model).is_some())
                 } else {
                     own().is_some_and(|field| field.pointer(model).is_some())
                 };
@@ -113,7 +127,7 @@ impl<'m> Cx<'_, 'm> {
         };
         // A type that the parameter of a template decides (`range_value_t<T>`) is unknown, unless its head is a class of the
         // project. Written as it is (`~`), it still meets a parameter that is written the same.
-        let depends = function.dependent_typed(model).unwrap_or_default().of(model).iter().any(|own| run.text(*own) == name);
+        let depends = site.function.of(model).dependent_typed(model).unwrap_or_default().of(model).iter().any(|own| run.text(*own) == name);
         if depends && !is_class(&key) {
             return Ok(if key.starts_with('~') { key } else { Cow::Owned(format!("~{key}")) });
         }

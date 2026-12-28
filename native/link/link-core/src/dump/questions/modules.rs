@@ -27,11 +27,11 @@ pub(super) fn question(name: &str) -> Option<Question> {
             let found = {
                 let caller = asked.caller(0);
                 let calls = calls_of(cx.run, &cx.run.files()[caller.file as usize], caller.of).expect("a caller of the file");
-                cx.calls_written(calls, asked.text(1))?
+                cx.calls_written(calls, asked.text(1))
             };
             answer.calls(asked, 0, found.iter().map(|call| call.of(cx.run.model())))
         },
-        "exportedClassName" => |cx, asked, answer| answer.text(cx.exported_class_name(asked.file(0), asked.text(1))?),
+        "exportedClassName" => |cx, asked, answer| answer.text(cx.exported_class_name(asked.file(0), asked.text(1))),
         "moduleMembers" => |cx, asked, answer| {
             let of = MembersOf { file: asked.file(0), from: asked.file(2), module: asked.text(1), name: asked.text(3) };
             let found = cx.members_of_module(of)?;

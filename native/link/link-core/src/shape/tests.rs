@@ -1,12 +1,12 @@
 use super::*;
-use crate::tests::{borrowed, calls, function, import, imports, list, object, renaming, stop, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, calls, function, functions, import, imports, locals, object, renaming, stop, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::{Link, Res};
 use link_api::Hooks;
 
 const CLUB: &str = "club.go";
 
 fn with_functions<T>(rows: &[String], test: impl FnOnce(Cx) -> T) -> T {
-    with_run(Given { files: &[(CLUB, &list("functions", rows))], ..Given::default() }, test)
+    with_run(Given { files: &[(CLUB, &functions(rows))], ..Given::default() }, test)
 }
 
 #[test]
@@ -26,6 +26,31 @@ fn a_shape_has_the_parts_that_the_run_has_as_texts() {
         assert_eq!((dot_first.parts, dot_first.head, dot_first.tail, dot_first.owner), (2, Some(Text::EMPTY), Some(cx.name("play")), None));
         assert_eq!((shape("").parts, shape("").head), (1, Some(Text::EMPTY)));
         assert_eq!(shape("league.Bay").owner, Some(cx.name("league")));
+    });
+}
+
+#[test]
+fn the_shape_has_the_parts_that_the_dots_make() {
+    with_functions(&[function("play", [1, 9], ""), function("Bay", [13, 14], "")], |cx| {
+        for name in [
+            "",
+            ".",
+            "play",
+            ".play",
+            "play.",
+            "play.Bay",
+            "play?.Bay",
+            "play.warm",
+            "garage.Bay",
+            "Kit::Bay.play",
+            "wash<a.b>",
+            "wash(kit.size).play",
+            "a.b.play",
+            "a..b",
+        ] {
+            let text = cx.name(name);
+            assert_eq!(cx.parts_by_shape(text, cx.shape(text)), cx.dotted_parts(text), "{name}");
+        }
     });
 }
 
@@ -86,7 +111,7 @@ fn a_record_is_that_of_the_innermost_scope_with_a_local_of_the_name() {
     assert_eq!(recorded("garages[].park", ["", &garages], &[]), NO_LINK, "the code of the file holds it");
     assert_eq!(recorded("garages[].park", [&other, &other], &[]), Ok(None));
     assert_eq!(recorded("garages.park", [&garages, ""], &[]), Ok(None), "a call on no record");
-    let around = function("season", [2, 10], &list("localTypes", &[garages]));
+    let around = function("season", [2, 10], &locals(&[garages]));
     assert_eq!(recorded("garages[].park", ["", ""], &[around]), NO_LINK, "a function around the caller holds it");
 }
 
@@ -121,11 +146,11 @@ fn picked(name: &str, more: &str, keys: [&str; 2], factories: [&str; 2], bay: &s
         let key = Some(keys[place]).filter(|key| !key.is_empty()).map(|key| format!(r#""key":"{key}""#)).unwrap_or_default();
         object(&[&format!(r#""name":"garages[]","type":"","from":"{}()""#, factories[place]), &key])
     };
-    let locals = list("localTypes", &[entry(0), entry(1), bay.to_owned()].into_iter().filter(|row| !row.is_empty()).collect::<Vec<_>>());
+    let locals = locals(&[entry(0), entry(1), bay.to_owned()].into_iter().filter(|row| !row.is_empty()).collect::<Vec<_>>());
     let play = function("play", [3, 9], &[locals, calls(name, 5, more)].join(","));
     let bound = |source: &str, named: &str| import(source, &format!(r#""specifiers":["{named}"]"#));
-    let club = [imports(&[bound("race.ts", "openRace"), bound("sport.ts", "openSport")]), list("functions", &[play])].join(",");
-    let member = |factory: &str| list("functions", &[function(factory, [1, 9], ""), function("park", [2, 3], "")]);
+    let club = [imports(&[bound("race.ts", "openRace"), bound("sport.ts", "openSport")]), functions(&[play])].join(",");
+    let member = |factory: &str| functions(&[function(factory, [1, 9], ""), function("park", [2, 3], "")]);
     let files = [("club.ts", club), ("race.ts", member("openRace")), ("sport.ts", member("openSport"))];
     let given = Given { loaded: r#""hasLoaded":{"recordChoice":true}"#, ..Given::of(&PICKING, BY_PATH, &[]) };
     with_run(Given { files: &borrowed(&files), ..given }, |cx| {
@@ -170,10 +195,10 @@ fn a_local_read_from_a_record_says_what_indexes_it() {
 #[test]
 fn a_factory_that_the_function_renames_is_what_another_import_binds() {
     let of = |rows: &[String]| {
-        let locals = list("localTypes", &[local("garages[]", "openRace()")]);
+        let locals = locals(&[local("garages[]", "openRace()")]);
         let play = function("play", [3, 9], &[locals, calls("garages[].park", 5, "")].join(","));
-        let club = [imports(rows), list("functions", &[play])].join(",");
-        let race = list("functions", &[function("openRace", [1, 9], ""), function("park", [2, 3], "")]);
+        let club = [imports(rows), functions(&[play])].join(",");
+        let race = functions(&[function("openRace", [1, 9], ""), function("park", [2, 3], "")]);
         with_run(Given::of(&PATH_HOOKS, BY_PATH, &[("club.ts", &club), ("race.ts", &race), ("sport.ts", &race)]), |cx| {
             let site = cx.site("club.ts", "play", 5);
             let link = cx.record_call(site, cx.shape(site.name)).unwrap().break_value().flatten();

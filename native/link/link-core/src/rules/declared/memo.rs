@@ -4,7 +4,7 @@ use crate::calls::TypePart;
 use crate::classes::Hit;
 use crate::tables::InFile;
 use crate::TypeRef;
-use link_api::{Cached, NumberMap, Text};
+use link_api::{Cached, NumberMap, NumberSet, Text};
 use model::{FileId, FunctionInfo};
 use std::cell::OnceCell;
 
@@ -37,7 +37,7 @@ pub(crate) struct Cache {
     /// `collectionExtensionFor`: those of collections, by their method.
     pub(super) collection_extensions: OnceCell<NumberMap<Text, Vec<CollectionExtension>>>,
     /// `fieldNamedHolds`: the names that a field has together with one of its types.
-    pub(super) field_types_by_name: OnceCell<NumberMap<(Text, Text), ()>>,
+    pub(super) field_types_by_name: OnceCell<NumberSet<(Text, Text)>>,
     /// `libraryFieldType`, by the class and the field.
     pub(super) library_field_types: Cached<(TypeRef, Text), Option<Text>>,
     /// `libraryTypeParts`, by the family of the endings and the name.

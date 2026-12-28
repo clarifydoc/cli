@@ -4,8 +4,8 @@ use super::memo::{PackageIndex, PackageMembers};
 use crate::calls::PathOwner;
 use crate::groups::{add_once, Groups};
 use crate::packages::packages_around;
-use crate::{Cx, Res, TypeRef};
-use link_api::{NumberMap, NumberTable, Text};
+use crate::{Cx, TypeRef};
+use link_api::{NumberMap, NumberSet, NumberTable, Text};
 use link_shared::family_name;
 use link_shared::written::{is_capitalized, is_word};
 use model::{says, trim, ClassInfo, FileAnalysis, FileId, Id};
@@ -15,23 +15,23 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the type is written with a package path of two names or more, all in small letters, that is not the package of
     /// the class: a library has a type of that name.
     // port: src/core/symbol-linker.ts#writtenThroughOtherPackage@fa598d6782d9
-    pub(crate) fn written_through_other_package(self, written: Text, class: TypeRef) -> Res<bool> {
+    pub(crate) fn written_through_other_package(self, written: Text, class: TypeRef) -> bool {
         let head = trim(self.run.texts.get(written).split(['<', '[']).next().unwrap_or_default());
-        let Some((package, name)) = head.rsplit_once('.') else { return Ok(false) };
+        let Some((package, name)) = head.rsplit_once('.') else { return false };
         let path = package.contains('.') && name == self.run.texts.get(class.name) && package.split('.').all(is_package_name);
-        Ok(path && !self.qualifier_fits(head, class.file))
+        path && !self.qualifier_fits(head, class.file)
     }
 
     /// The class of a declared package that a path of names leads to. `names` ends with the last owner, and the answer says
     /// which of them the class is. Where the language completes a path from the packages around the caller, those count too.
     /// None where no package bears the path out, and where two classes do.
     // port: src/core/symbol-linker.ts#packagePathOwner@c4efb8885be1
-    pub(crate) fn package_path_owner(self, file: FileId, names: &[Text]) -> Res<Option<PathOwner>> {
+    pub(crate) fn package_path_owner(self, file: FileId, names: &[Text]) -> Option<PathOwner> {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
         let analysis = run.analysis(file);
         let capitals = names.iter().skip(1).rev().take_while(|name| is_capitalized(texts.get(**name))).count();
         if capitals == 0 {
-            return Ok(None);
+            return None;
         }
         let mut roots = Vec::new();
         let nested = run.states(analysis.language, |facts| facts.nested_package_lookup);
@@ -54,20 +54,20 @@ impl<'r, 'm> Cx<'r, 'm> {
                 continue;
             }
             let near: Vec<FileId> = declaring.iter().copied().filter(|holder| run.analysis(*holder).project_id == analysis.project_id).collect();
-            let [file] = if near.is_empty() { declaring } else { near }[..] else { return Ok(None) };
-            return Ok(Some(PathOwner { k, file, relative: package_in(file) != Some(&*qualifier) }));
+            let [file] = if near.is_empty() { declaring } else { near }[..] else { return None };
+            return Some(PathOwner { k, file, relative: package_in(file) != Some(&*qualifier) });
         }
-        Ok(None)
+        None
     }
 
     /// The file of the class that the head of a chain names through a whole package path
     /// (`com.example.league.Fixtures.open().time`), up to the first call. None for a head that a local shadows.
     // port: src/core/symbol-linker.ts#packagePathChainFile@3421d61f8c2a
-    pub(crate) fn package_path_chain_file(self, file: FileId, parts: &[Text], shadowed: bool) -> Res<Option<FileId>> {
+    pub(crate) fn package_path_chain_file(self, file: FileId, parts: &[Text], shadowed: bool) -> Option<FileId> {
         let first_call = parts.iter().position(|part| self.run.texts.get(*part).contains('('));
         match first_call {
-            Some(at) if at >= 3 && !shadowed => Ok(self.package_path_owner(file, &parts[..at])?.map(|owner| owner.file)),
-            _ => Ok(None),
+            Some(at) if at >= 3 && !shadowed => self.package_path_owner(file, &parts[..at]).map(|owner| owner.file),
+            _ => None,
         }
     }
 
@@ -76,14 +76,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(super) fn package_index(self) -> &'r PackageIndex {
         self.caches.rules.classes.package_index.get_or_init(|| {
             let (run, model) = (self.run, self.run.model());
-            let mut member_names = NumberMap::default();
+            let mut member_names = NumberSet::default();
             let mut of_packages: NumberTable<(Text, Text), Vec<&'m FileAnalysis>> = NumberTable::default();
             for file in run.files() {
                 let family = family_name(run, file.file_path).unwrap_or(Text::EMPTY);
                 for class in file.classes.of(model) {
-                    member_names.insert((family, run.class_name(class)), ());
+                    member_names.insert((family, run.class_name(class)));
                     for property in class.properties.of(model) {
-                        member_names.insert((family, property.name.into()), ());
+                        member_names.insert((family, property.name.into()));
                     }
                 }
                 if let Some(package) = file.package_name(model).filter(|name| says(*name)) {
@@ -168,7 +168,7 @@ pub(super) fn completes(package: &str, root: &str, qualifier: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, fields, function, import, imports, list, package, with_run, Given};
+    use crate::tests::{class, classes, fields, function, functions, import, imports, package, with_run, Given};
 
     fn asked<T>(stated: &str, files: &[(&str, &str)], test: impl FnOnce(Cx) -> T) -> T {
         with_run(Given { language: "scala", stated, files, ..Given::default() }, test)
@@ -182,8 +182,7 @@ mod tests {
     fn a_type_behind_another_package_is_no_class_of_the_project() {
         let club = fields(&[&package("com.example.league"), &classes(&[class("Club", [1, 9], &[], "")])]);
         asked("", &[("Club.scala", &club)], |cx| {
-            let ask =
-                |written: &str| cx.written_through_other_package(cx.name(written), TypeRef { name: cx.name("Club"), file: cx.file_of("Club.scala") }).unwrap();
+            let ask = |written: &str| cx.written_through_other_package(cx.name(written), TypeRef { name: cx.name("Club"), file: cx.file_of("Club.scala") });
             assert!(ask("org.cars.Club") && ask("org.cars.Club<com.example.league.Kit>[]") && ask("_org.cars.Club "));
             assert!(!ask("com.example.league.Club") && !ask("com.example.league.Club[]"));
             assert!(!ask("cars.Club") && !ask("Club") && !ask("org.Cars.Club") && !ask("org.cars.Kit") && !ask("org.1cars.Club"));
@@ -191,7 +190,7 @@ mod tests {
     }
 
     fn owner(cx: Cx, file: &str, path: &str) -> Option<(usize, String, bool)> {
-        cx.package_path_owner(cx.file_of(file), &names(cx, path)).unwrap().map(|owner| (owner.k, cx.run.path(owner.file).to_string(), owner.relative))
+        cx.package_path_owner(cx.file_of(file), &names(cx, path)).map(|owner| (owner.k, cx.run.path(owner.file).to_string(), owner.relative))
     }
 
     #[test]
@@ -227,7 +226,7 @@ mod tests {
     fn a_chain_leads_to_the_class_before_its_first_call() {
         let fixtures = fields(&[&package("cup.home"), &classes(&[class("Fixtures", [1, 9], &[], "")])]);
         asked("", &[("app.scala", ""), ("Fixtures.scala", &fixtures)], |cx| {
-            let ask = |path: &str, shadowed| cx.package_path_chain_file(cx.file_of("app.scala"), &names(cx, path), shadowed).unwrap();
+            let ask = |path: &str, shadowed| cx.package_path_chain_file(cx.file_of("app.scala"), &names(cx, path), shadowed);
             assert_eq!(ask("cup.home.Fixtures.open().time", false), Some(cx.file_of("Fixtures.scala")));
             assert_eq!(ask("cup.home.Fixtures.open().time", true), None);
             assert_eq!(ask("cup.home.fixtures.open().time", false), None);
@@ -240,14 +239,11 @@ mod tests {
     fn a_package_holds_the_top_level_names_of_its_files() {
         let first = fields(&[
             &package("cup"),
-            &list(
-                "functions",
-                &[
-                    function("whistle", [1, 2], ""),
-                    function("made", [3, 3], r#""synthetic":true"#),
-                    function("grow", [4, 4], r#""params":[{"name":"kit","isReceiver":true}]"#),
-                ],
-            ),
+            &functions(&[
+                function("whistle", [1, 2], ""),
+                function("made", [3, 3], r#""synthetic":true"#),
+                function("grow", [4, 4], r#""params":[{"name":"kit","isReceiver":true}]"#),
+            ]),
             &classes(&[
                 class("Club", [10, 20], &[], r#""properties":[{"name":"coach"}]"#),
                 class("Badge", [11, 12], &[], ""),
@@ -256,7 +252,7 @@ mod tests {
             ]),
             r#""moduleBindings":[{"name":"score","exported":true},{"name":"own","exported":false}]"#,
         ]);
-        let second = fields(&[&package("cup"), &list("functions", &[function("whistle", [7, 8], "")])]);
+        let second = fields(&[&package("cup"), &functions(&[function("whistle", [7, 8], "")])]);
         asked("", &[("a.scala", &first), ("b.scala", &second), ("c.scala", &classes(&[class("Tram", [1, 1], &[], "")]))], |cx| {
             let index = cx.package_index();
             let family = family_name(cx.run, cx.file_of("a.scala")).unwrap_or(Text::EMPTY);
@@ -266,7 +262,7 @@ mod tests {
             assert_eq!(["Club", "Badge", "Kit"].map(|name| cup.classes.of(cx.name(name)).len()), [1, 0, 1]);
             assert_eq!(["score", "own"].map(|name| cup.values.contains(cx.name(name))), [true, false]);
             assert_eq!(
-                ["Club", "coach", "Badge", "Tram", "whistle"].map(|name| index.member_names.contains_key(&(family, cx.name(name)))),
+                ["Club", "coach", "Badge", "Tram", "whistle"].map(|name| index.member_names.contains(&(family, cx.name(name)))),
                 [true, true, true, true, false]
             );
         });

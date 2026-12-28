@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::calls::PackageCall;
-use crate::tests::{call, import, imports, BY_PATH, PATH_HOOKS};
+use crate::tests::{call, import, imports, params, BY_PATH, PATH_HOOKS};
 use crate::TypeRef;
 
 /// `play` of `a.ts` writes the calls of a function that `b.ts` has.
@@ -54,7 +54,7 @@ fn of_two_functions_of_one_name_the_call_says_which() {
         let twins = [function("makeKit", [1, 2], ""), function("makeKit", [5, 6], ""), function("play", [20, 29], &list("calls", rows))];
         with_run(Given::of(&Hooks::NONE, "", &[("a.ts", &functions(&twins))]), |cx| {
             let (file, name) = (cx.file_of("a.ts"), cx.name("makeKit"));
-            assert_eq!(cx.function_name_count(file, name), Ok(2));
+            assert_eq!(cx.function_name_count(file, name), 2);
             Ok(cx.linked_head_def(file, cx.name("play"), name)?.map(|def| def.line))
         })
     };
@@ -85,7 +85,7 @@ fn a_function_of_the_file_waits_behind_what_the_caller_has() {
         })
     };
     assert_eq!([of("", "play"), of("", "Squad.play")], [ok("a.ts Kit"), ok("none")]);
-    assert_eq!([of(&list("params", &[typed("makeKit", "")]), "play"), of(&locals(&[typed("makeKit", "")]), "play")], [ok("none"), ok("none")]);
+    assert_eq!([of(&params(&[typed("makeKit", "")]), "play"), of(&locals(&[typed("makeKit", "")]), "play")], [ok("none"), ok("none")]);
 }
 
 #[test]

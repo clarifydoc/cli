@@ -95,7 +95,7 @@ impl OutsidePackages {
             return Ok(false);
         }
         cx.caches.packages.outside.0.get_or_try((language, cx.run.texts.keep(source)), || {
-            let own = |name: &str| cx.run.texts.find(name).is_some_and(|name| self.own.contains(name));
+            let own = |name: &str| self.own.has_text(&cx.run.texts, name);
             Ok(!names_package_of(own, source) && self.declares(cx.run, source, language)?)
         })
     }
@@ -123,7 +123,7 @@ pub(super) fn imported_key<'s>(run: &Run, language: Language, ecosystem: Package
 
 /// Whether the key of an import is one of the packages, or lies below one.
 pub(super) fn is_below_one_of(run: &Run, ecosystem: PackageEcosystem, key: &str, packages: &NameSet) -> bool {
-    let has = |name: &str| run.texts.find(name).is_some_and(|name| packages.contains(name));
+    let has = |name: &str| packages.has_text(&run.texts, name);
     let separator = run.shared_facts().package_separators.get(run.model(), ecosystem).map(|separator| run.text(*separator));
     let above = |separator: &str| key.char_indices().any(|(at, _)| key[at..].starts_with(separator) && has(&key[..at]));
     has(key) || separator.is_some_and(above)

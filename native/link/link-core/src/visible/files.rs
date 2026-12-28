@@ -3,6 +3,7 @@
 use super::packages::project_of;
 use crate::groups::Groups;
 use crate::languages::package_scoped;
+use crate::shape::ends_at;
 use crate::tables::FileSet;
 use crate::{Cx, Res};
 use link_api::Text;
@@ -110,9 +111,8 @@ impl<'r, 'm> Cx<'r, 'm> {
             .visible
             .files_by_name
             .get_or_init(|| Groups::new(run.files().iter().map(|file| (run.texts.keep(file_name(run.path(file.file_path))), file.file_path)).collect()));
-        let Some(name) = run.texts.find(file_name(suffix)) else { return Vec::new() };
-        let ends_there = |file: &FileId| run.path(*file).strip_suffix(suffix).is_some_and(|before| before.is_empty() || before.ends_with('/'));
-        by_name.of(name).filter(ends_there).collect()
+        let ends_there = |file: &FileId| ends_at(run.path(*file), suffix, "/");
+        by_name.of_text(&run.texts, file_name(suffix)).filter(ends_there).collect()
     }
 
     /// Adds to the files what those of them load that declare nothing of their own and only import.

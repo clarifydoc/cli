@@ -116,8 +116,8 @@ fn a_copy_goes_behind_the_file_that_is_named_after_the_class() {
         let files: Vec<(&str, &str)> = paths.iter().map(|path| (*path, holds.as_str())).collect();
         with_run(Given { language: "scala", files: &files, ..Given::default() }, |cx| {
             let mut files = cx.tables.class_files.of(cx.name("Club")).to_vec();
-            let near = |a, b| Ok(!cx.run.path(a).contains("far") && !cx.run.path(b).contains("far"));
-            cx.copies_last(&mut files, cx.name("Club"), near).unwrap();
+            let near = |a, b| !cx.run.path(a).contains("far") && !cx.run.path(b).contains("far");
+            cx.copies_last(&mut files, cx.name("Club"), near);
             files.iter().map(|file| cx.run.path(*file).to_string()).collect::<Vec<_>>()
         })
     };

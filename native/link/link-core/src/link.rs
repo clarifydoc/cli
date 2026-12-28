@@ -75,6 +75,16 @@ impl Link {
         }
     }
 
+    /// Whether the link was found by the last name alone, whatever stands before it.
+    pub(crate) fn by_name_alone(&self) -> bool {
+        matches!(self.strategy, SymbolLinkStrategy::UniqueGlobal | SymbolLinkStrategy::UniqueGlobalBlind)
+    }
+
+    /// Whether the rule that made the link only took a definition for want of another one.
+    pub(crate) fn is_guess(&self) -> bool {
+        self.by_name_alone() || self.strategy == SymbolLinkStrategy::TypeArgument
+    }
+
     /// The link, made by the rule: with the relation that follows from it. The two are written apart only where the TypeScript
     /// states a relation of its own.
     pub(crate) fn by(self, strategy: SymbolLinkStrategy) -> Self {
@@ -155,11 +165,11 @@ mod tests {
 
     #[test]
     fn what_a_call_says_of_its_link_never_makes_it_surer() {
-        use crate::tests::{call, function, list, with_run, Given};
+        use crate::tests::{call, function, functions, list, with_run, Given};
         let says = |fields: &str| call("wash", 2, &format!(r#""linkAs":{{{fields}}}"#));
         let calls =
             [says(r#""strategy":"value-flow""#), says(r#""relation":"reference""#), says(r#""confidence":"INFERRED""#), says(r#""confidence":"EXTRACTED""#)];
-        let play = list("functions", &[function("play", [1, 9], &list("calls", &calls))]);
+        let play = functions(&[function("play", [1, 9], &list("calls", &calls))]);
         with_run(Given { files: &[("src/club.ts", &play)], ..Given::default() }, |cx| {
             let model = cx.run.model();
             let file = cx.file_of("src/club.ts");

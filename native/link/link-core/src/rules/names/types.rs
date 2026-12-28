@@ -30,21 +30,21 @@ impl<'m> Cx<'_, 'm> {
         let written = written.known().or_else(|| (name != type_name).then_some(type_name));
         let written = written.filter(|written| *written != Text::EMPTY);
         let as_written = written.map(|written| run.texts.get(written));
-        let found = |class: TypeRef| Ok(Some(ResolvedType { class, by_owner: false }));
+        let found = |class: TypeRef| Some(ResolvedType { class, by_owner: false });
         // What a function imports for itself answers for its own lines only: it is never kept for the file.
         if let Some((name, file)) = self.scoped_type_ref(name, file)? {
-            return file.map_or(Ok(None), |file| found(TypeRef { name, file }));
+            return Ok(file.and_then(|file| found(TypeRef { name, file })));
         }
         let line = self.caches.calls.line_in(file);
         if let Some(constant) = self.constant_ref_at(name, file, line)? {
-            return found(constant);
+            return Ok(found(constant));
         }
         if let Some(aliased) = self.nested_class_alias(name, file, as_written)? {
-            return found(aliased);
+            return Ok(found(aliased));
         }
         if self.nested_beside_import(file, name) {
             match self.beside_imported(name, file, as_written)? {
-                Told::Is(class) => return found(class),
+                Told::Is(class) => return Ok(found(class)),
                 Told::Nothing => return Ok(None),
                 Told::Unsaid => {}
             }
@@ -226,7 +226,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn scoped_type_ref(self, type_name: Text, file: FileId) -> Res<Option<(Text, Option<FileId>)>> {
         let (run, model) = (self.run, self.run.model());
         let Some(line) = self.caches.calls.line_in(file).filter(|_| self.scoped_imports_of(file)) else { return Ok(None) };
-        let binders = self.scoped_binders(file, type_name)?;
+        let binders = self.scoped_binders(file, type_name);
         if binders.is_empty() {
             return Ok(None);
         }
@@ -273,7 +273,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let bare = run.states_loaded(run.language_of(file), |facts| facts.nested_types_scope_bare);
-        if bare && !self.nested_type_leaves()?.contains(type_name) {
+        if bare && !self.nested_type_leaves().contains(type_name) {
             return Ok(None);
         }
         let mut scope = consumer;

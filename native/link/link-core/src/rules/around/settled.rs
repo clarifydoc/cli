@@ -8,21 +8,21 @@ use crate::classes::plain_symbol;
 use crate::rules::classes::behind_new;
 use crate::tables::{class_key, twins_known_by_owner, TwinSide};
 use crate::{Cx, Link, Res, Site, TypeRef};
-use link_api::Text;
+use link_api::{is_said, Text};
 use link_shared::written::is_word;
 use model::{CallInfoConstruction, ClassInfo, Confidence, FileId, Id, SymbolLinkRelation, SymbolLinkStrategy};
 
 impl<'m> Cx<'_, 'm> {
     /// The link moved, in its file, to this constructor of the class.
     // port: src/core/symbol-linker.ts#onConstructor@e7239dcc30d5
-    pub(crate) fn on_constructor(self, link: Link, class: Text, (name, line): (Text, u32)) -> Res<Link> {
-        Ok(Link { target_symbol: self.run.texts.member(class, name), target_line: line, ..link.by(SymbolLinkStrategy::Constructor) })
+    pub(crate) fn on_constructor(self, link: Link, class: Text, (name, line): (Text, u32)) -> Link {
+        Link { target_symbol: self.run.texts.member(class, name), target_line: line, ..link.by(SymbolLinkStrategy::Constructor) }
     }
 
     /// The class of the name that the innermost function around the line declares in its own body.
-    pub(crate) fn function_local_class(self, file: FileId, leaf: Text, line: u32) -> Res<Option<Id<ClassInfo>>> {
+    pub(crate) fn function_local_class(self, file: FileId, leaf: Text, line: u32) -> Option<Id<ClassInfo>> {
         let class = self.twins(file).function_local_class(self.run, leaf, line);
-        Ok(class.and_then(|class| self.run.analysis(file).classes.id(class)))
+        class.and_then(|class| self.run.analysis(file).classes.id(class))
     }
 
     /// A link to a member that its declaration keeps from the caller, whichever rule found it: the compiler takes the call, so
@@ -107,7 +107,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn onto_written_twin(self, site: Site<'m>, link: Link) -> Res<Link> {
         let (run, texts, file) = (self.run, &self.run.texts, link.target_file);
         if !twins_known_by_owner(run, run.language_of(file)) {
-            return self.onto_arity_twin(site, link);
+            return Ok(self.onto_arity_twin(site, link));
         }
         let Some((class, member)) = self.class_and_member_of(link, |name| self.twins(file).has(name)) else { return Ok(link) };
         let name = texts.get(site.name);
@@ -156,9 +156,9 @@ impl<'m> Cx<'_, 'm> {
     /// (`new Outcome<Club>(…)`), a member called on the class (`Outcome.Won()`), a type argument (`Find<Outcome<Club>>()`). What
     /// builds a class without a constructor reaches the class itself. A member that the class lacks leaves the link.
     // port: src/core/symbol-linker.ts#ontoArityTwin@99cbeea97618
-    fn onto_arity_twin(self, site: Site<'m>, link: Link) -> Res<Link> {
+    fn onto_arity_twin(self, site: Site<'m>, link: Link) -> Link {
         let (run, texts) = (self.run, &self.run.texts);
-        let Some((class, member)) = self.class_and_member_of(link, |name| self.tables.arity_twins.has(name)) else { return Ok(link) };
+        let Some((class, member)) = self.class_and_member_of(link, |name| self.tables.arity_twins.has(name)) else { return link };
         let built = member.is_none_or(|member| member == class);
         let name = texts.get(site.name);
         // The word is taken off as it is written, not in another case.
@@ -168,17 +168,17 @@ impl<'m> Cx<'_, 'm> {
             Some(head.get(head.find('<').map_or(0, |at| at + 1)..end).unwrap_or_default())
         } else if built {
             Some(head)
-        } else if site.receiver_type.and_then(Text::said).is_some() {
+        } else if is_said(site.receiver_type) {
             None
         } else {
             Some(before_last(head, "."))
         };
-        let Some(twin) = self.arity_twin(site.file, Some(site.line), spelled, link.target_file, class) else { return Ok(link) };
+        let Some(twin) = self.arity_twin(site.file, Some(site.line), spelled, link.target_file, class) else { return link };
         let info = self.class_info(twin);
         // It is on the class that is meant, at the overload which the rule chose.
         if link.target_file == twin.file && info.is_some_and(|class| class.line <= link.target_line && link.target_line <= class.end_line) {
             self.settle_twin(link.target_file, link.target_line);
-            return Ok(link);
+            return link;
         }
         let of_twin = |symbol: Option<Text>| symbol.and_then(|symbol| self.tables.symbols.get(twin.file, symbol)).map(|def| (def.name, def.line));
         // The first constructor stands for the class until an overload is chosen, as for a class without a namesake.
@@ -192,15 +192,15 @@ impl<'m> Cx<'_, 'm> {
             (None, Some(member)) if !built => of_twin(self.class_level_key(twin.name, member)).or_else(|| of_twin(self.member_name(twin.name, member))),
             _ => of_twin(Some(twin.name)),
         };
-        let Some((target_symbol, target_line)) = found else { return Ok(link) };
+        let Some((target_symbol, target_line)) = found else { return link };
         self.settle_twin(twin.file, target_line);
         if target_line == link.target_line && twin.file == link.target_file {
-            return Ok(link);
+            return link;
         }
         // The caller's own file declares only the namesake: the class of another file is as certain as any that its name found.
         let away = twin.file != site.file && link.target_file == site.file && link.confidence == Some(Confidence::Extracted);
         let confidence = if away { Some(Confidence::Inferred) } else { link.confidence };
-        Ok(Link { target_file: twin.file, target_symbol, target_line, target_column: None, confidence, ..link })
+        Link { target_file: twin.file, target_symbol, target_line, target_column: None, confidence, ..link }
     }
 
     /// The link of a call that is no literal, off a type that no call of its name builds: to the twin of the name that the file

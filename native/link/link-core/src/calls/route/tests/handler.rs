@@ -1,6 +1,6 @@
 use super::super::handler::names_another_class;
 use super::*;
-use crate::tests::{call, class, classes};
+use crate::tests::{call, class, classes, functions};
 use SymbolLinkStrategy::{ClassName, Direct, ImportFile, UniqueGlobal, UniqueGlobalBlind};
 
 const CLUB: &str = "src/club.ts";
@@ -41,7 +41,7 @@ fn a_route_that_is_written_on_an_overload_means_no_other() {
 
 #[test]
 fn a_nested_function_is_the_handler_where_the_route_sees_it() {
-    let nested = |span: [u32; 2]| list("functions", &[function("build", span, ""), function("list", [span[0] + 1, span[0] + 2], r#""column":3"#)]);
+    let nested = |span: [u32; 2]| functions(&[function("build", span, ""), function("list", [span[0] + 1, span[0] + 2], r#""column":3"#)]);
     let around = Project::of([(ROUTES, nested([20, 40]))]).means("list", (ROUTE, ROUTES, "list", 5, Direct));
     assert_eq!(around.handler("list", ""), ["src/routes.ts list:21 Direct Extracted"]);
     let other = Project::of([(ROUTES, nested([50, 60]))]);
@@ -56,7 +56,7 @@ fn a_nested_function_is_the_handler_where_the_route_sees_it() {
 
 #[test]
 fn a_name_that_the_file_passes_on_is_what_its_export_leads_to() {
-    let clubs = || (CLUB, declares(&["rest", "listClubs"]));
+    let clubs = || (CLUB, named_functions(&["rest", "listClubs"]));
     let exported = |more: &str, rest: &str| fields(&[&list("exports", &[format!(r#"{{"name":"GET","kind":"re-export","line":3{more}}}"#)]), rest]);
     let handed_on = r#","source":"src/club.ts","sourceName":"listClubs""#;
     let project = |own: String| {
@@ -80,7 +80,7 @@ fn a_name_that_the_file_passes_on_is_what_its_export_leads_to() {
 #[test]
 fn a_handler_that_names_its_class_is_no_method_of_another() {
     let by = |symbol, strategy| {
-        let project = Project::of([(ROUTES, String::new()), (CLUB, declares(&["list"]))]);
+        let project = Project::of([(ROUTES, String::new()), (CLUB, named_functions(&["list"]))]);
         project.means("ClubPages.list", (ROUTE, CLUB, symbol, 4, strategy)).handler("ClubPages.list", "")
     };
     for strategy in [UniqueGlobal, UniqueGlobalBlind] {
@@ -117,7 +117,7 @@ fn an_owner_with_points_is_the_one_module_that_ends_so() {
 #[test]
 fn a_handler_is_read_with_the_names_of_the_function_around_the_route() {
     let club = class("Server", [20, 50], &[function("routes", [25, 40], "")], "");
-    let holds = fields(&[&list("functions", &[function("open", [10, 45], ""), function("shut", [29, 44], "")]), &classes(&[club])]);
+    let holds = fields(&[&functions(&[function("open", [10, 45], ""), function("shut", [29, 44], "")]), &classes(&[club])]);
     let by =
         |registrar, strategy| Project::of([(ROUTES, holds.clone()), (CLUB, String::new())]).means("s.clubs.List", (registrar, CLUB, "Clubs.List", 7, strategy));
     assert_eq!(by("Server.routes", Direct).handler("s.clubs.List", ""), [""; 0], "of two that are as long the first one is asked, and methods come last");
@@ -134,9 +134,9 @@ fn a_handler_is_read_with_the_names_of_the_function_around_the_route() {
 
 #[test]
 fn what_is_behind_the_last_mark_is_the_name() {
-    let project = || Project::of([(ROUTES, String::new()), (CLUB, list("functions", &[function("list", [4, 5], &list("calls", &[call("rest", 4, "")]))]))]);
+    let project = || Project::of([(ROUTES, String::new()), (CLUB, functions(&[function("list", [4, 5], &list("calls", &[call("rest", 4, "")]))]))]);
     assert_eq!(project().handler("list", ""), ["src/club.ts list:4 RouteScan Ambiguous"]);
     assert_eq!(project().handler("h.list", ""), [""; 0], "`h` is asked for as a class, and nothing of the file is called so");
-    let own = |path, handler| Project::of([(ROUTES, String::new()), (path, declares(&["list"]))]).handler(handler, "");
+    let own = |path, handler| Project::of([(ROUTES, String::new()), (path, named_functions(&["list"]))]).handler(handler, "");
     assert_eq!([own("src/h.ts", "h.list"), own("src/h.ts", "h#list"), own("src/h.ts", "x.h#list")].map(|links| links.len()), [1; 3]);
 }

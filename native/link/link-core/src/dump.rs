@@ -33,7 +33,7 @@ pub fn table_lines(cx: Cx, name: &str) -> Option<String> {
     let Cx { run, tables, .. } = cx;
     Some(match name {
         "classAt" => tables.class_at.own.rows().iter().map(|((file, key), class)| class_line(run, *file, *key, *class)).collect(),
-        "classAt.twin" => tables.class_at.twin.rows().iter().map(|((file, key), class)| class_line(run, *file, *key, *class)).collect(),
+        "classAt.twin" => tables.class_at.twin().rows().iter().map(|((file, key), class)| class_line(run, *file, *key, *class)).collect(),
         "classFiles" => files_by_text(run, &tables.class_files.0),
         "filePathMap" => cx.paths.rows().map(|(name, file)| pair(name, |line| line.text(run.path(file)))).collect(),
         "languageOf" => run.files().iter().map(|file| pair(run.path(file.file_path), |line| line.text(file.language.text(run.model())))).collect(),

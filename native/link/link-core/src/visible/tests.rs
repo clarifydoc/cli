@@ -1,6 +1,6 @@
 use super::*;
 use crate::tables::PackageProject;
-use crate::tests::{borrowed, class, fields, function, importing, list, paths, with_run, with_tables, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, class, fields, function, functions, importing, list, paths, with_run, with_tables, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 use link_api::{Hooks, ImportedDirectory, NumberTable, Package, PackageRules, Run};
 use model::PackageEcosystem;
@@ -59,8 +59,8 @@ fn a_file_sees_what_it_imports_without_itself() {
 
 #[test]
 fn a_file_that_only_imports_hands_on_what_it_loads() {
-    let module = list("functions", &[function("<module>", [1, 9], "")]);
-    let own = list("functions", &[function("run", [1, 2], "")]);
+    let module = functions(&[function("<module>", [1, 9], "")]);
+    let own = functions(&[function("run", [1, 2], "")]);
     let files = [
         ("a.ts", importing(&["one.ts", "own.ts", "typed.ts"])),
         ("one.ts", fields(&[&module, &importing(&["two.ts", "a.ts", "own.ts"])])),

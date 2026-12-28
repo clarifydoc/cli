@@ -16,10 +16,10 @@ pub(super) fn question(name: &str) -> Option<Question> {
             answer.link(link)?;
             answer.miss(asked, 6, missed)
         },
-        "isConstructorCall" => |cx, asked, answer| answer.flag(cx.is_constructor_call(asked.language_or_none(0), asked.text(1))?),
+        "isConstructorCall" => |cx, asked, answer| answer.flag(cx.is_constructor_call(asked.language_or_none(0), asked.text(1))),
         "localHidesClassHead" => |cx, asked, answer| answer.flag(cx.local_hides_class_head(asked.file(0), asked.text(1), asked.text(2))?),
         "packagePathOwner" => |cx, asked, answer| {
-            let owner = cx.package_path_owner(asked.file(0), asked.texts(1))?;
+            let owner = cx.package_path_owner(asked.file(0), asked.texts(1));
             answer.record(owner, |record, owner| record.number("k", owner.k as u32).file("file", owner.file).said("relative", owner.relative))
         },
         "pointsAtTest" => |cx, asked, answer| answer.flag(cx.points_at_test(asked.file(0), asked.number(1), asked.text(2), asked.text(3), asked.file(4))?),

@@ -1,6 +1,6 @@
 use super::other_file::{playing, said, step};
 use super::*;
-use crate::tests::{import, renaming, BY_PATH, PATH_HOOKS};
+use crate::tests::{functions, import, renaming, BY_PATH, PATH_HOOKS};
 use link_api::{Hooks, ImportedDirectory};
 
 type Change = fn(Cx, &mut Found);
@@ -118,13 +118,13 @@ fn what_another_rule_found_lacking_is_not_found_again() {
     let of = |change: Change| of_file("", ("kit.wear", ""), &[import("kit.ts", NAMES_KIT)], &members(), change);
     let lacking: Change = |cx, found| {
         let kit = cx.file_of("kit.ts");
-        found.lacked = cx.symbol_in(kit, cx.name("wear")).unwrap().copied();
+        found.lacked = cx.symbol_in(kit, cx.name("wear")).copied();
     };
     assert_eq!(of(lacking), said("kit.ts Kit.wear:11 ImportFile Inferred"), "that was in another file");
     assert_eq!(
         of(|cx, found| {
             found.file = cx.file_of("kit.ts");
-            found.lacked = cx.symbol_in(found.file, cx.name("wear")).unwrap().copied();
+            found.lacked = cx.symbol_in(found.file, cx.name("wear")).copied();
         }),
         said("on")
     );
@@ -176,7 +176,7 @@ fn an_alias_that_a_used_module_makes_binds_the_head() {
     let timed = class("Timed", [20, 29], &[], r#""injectedAliases":{"K":"kit.ts"}"#);
     let of = |name: &str| {
         let play = function("play", [4, 9], &calls(name, 5, ""));
-        let club = fields(&[&list("functions", &[play]), &list("classes", &[class("Club", [1, 10], &[], USES), timed.clone()])]);
+        let club = fields(&[&functions(&[play]), &list("classes", &[class("Club", [1, 10], &[], USES), timed.clone()])]);
         through(Given::of(&PATH_HOOKS, BY_PATH, &[("a.ts", &club), ("kit.ts", &members())]), AS_IT_IS)
     };
     assert_eq!([of("K.wash"), of("L.wash")], [said("kit.ts wash:1 ImportFile Inferred"), said("on")]);

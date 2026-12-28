@@ -4,8 +4,9 @@ use crate::lookup::evidence::package_at;
 use crate::visible::project_of;
 use crate::{Cx, Res, TypeRef};
 use link_api::Text;
+use link_shared::services::bases_of;
 use link_shared::written::is_word;
-use model::{said, ClassInfo, FileId, Id};
+use model::{ClassInfo, FileId, Id};
 use std::borrow::Cow;
 
 use super::class_type_parameters;
@@ -65,7 +66,7 @@ impl Cx<'_, '_> {
     // port: src/core/symbol-linker.ts#walkClosedTypes@98b0590a483d
     fn walk_closed_types(self, written: &str, near: FileId, enter: &mut dyn FnMut(TypeRef, &[Text]) -> bool, unstated: Option<Text>, depth: u32) -> Res<()> {
         let (run, model) = (self.run, self.run.model());
-        let Some((name, args)) = self.parse_generic_type(written)?.filter(|_| depth <= MAX_ABOVE) else { return Ok(()) };
+        let Some((name, args)) = self.parse_generic_type(written).filter(|_| depth <= MAX_ABOVE) else { return Ok(()) };
         let Some(file) = self.locate_class(name, near, project_of(run, near))? else { return Ok(()) };
         let at = TypeRef { name, file };
         let Some(class) = self.class_info(at).filter(|_| enter(at, &args)) else { return Ok(()) };
@@ -75,11 +76,8 @@ impl Cx<'_, '_> {
             Some(unstated) => params.map(|param| (param, unstated)).collect(),
             None => Vec::new(),
         };
-        for base in said(class.extends).into_iter().chain(class.implements.of(model).iter().copied()) {
-            let base = run.text(base);
-            if !base.is_empty() {
-                self.walk_closed_types(&substitute_type_parameters(self, base, &bound), file, enter, unstated, depth + 1)?;
-            }
+        for base in bases_of(class, run) {
+            self.walk_closed_types(&substitute_type_parameters(self, base, &bound), file, enter, unstated, depth + 1)?;
         }
         Ok(())
     }

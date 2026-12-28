@@ -5,7 +5,7 @@ use crate::languages::{declared_in_headers, family_of, imports_name_packages};
 use crate::tables::FileSet;
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
-use link_api::{NumberMap, Text};
+use link_api::{is_said, NumberMap, Text};
 use link_shared::written::is_word;
 use model::{FileAnalysis, FileId, ImportInfo, Language, LanguagePluginManifestPlatformFunctionTypes as Platform};
 
@@ -131,7 +131,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             !import.is_namespace
                 && import.executes(model).is_none()
                 && run.specifiers(import).has(name)
-                && self.own_value(import.aliases(model), name).and_then(Text::said).is_none()
+                && !is_said(self.own_value(import.aliases(model), name))
                 && run.text(import.source).ends_with(&dotted)
         };
         if let Some(import) = imports.iter().find(names_it) {

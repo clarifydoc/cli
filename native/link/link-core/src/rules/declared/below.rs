@@ -4,7 +4,8 @@ use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::classes::Hit;
 use crate::tables::{bare_class_name, Implementation, InterfaceEntry};
 use crate::{Cx, Res, TypeRef};
-use link_api::{once_or_try, NumberMap, Text};
+use link_api::{once_or_try, NumberMap, NumberSet, Text};
+use link_shared::only;
 use model::{ClassInfo, ClassInfoKind, FileId, Id};
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -17,8 +18,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
-    pub(super) fn member_hit(self, class: TypeRef, method: Text) -> Res<Option<Hit>> {
-        Ok(self.member_symbol(class, method)?.map(|def| Hit::of(class.file, def)))
+    pub(super) fn member_hit(self, class: TypeRef, method: Text) -> Option<Hit> {
+        self.member_symbol(class, method).map(|def| Hit::of(class.file, def))
     }
 
     /// The name of the class by which it is told from its namesakes with other numbers of type parameters, where there are any
@@ -36,7 +37,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#declaredClasses@3e7b57490723
     fn declared_classes(self) -> impl Iterator<Item = (TypeRef, Id<ClassInfo>)> + use<'r, 'm> {
         let model = self.run.model();
-        let by_key = [(&self.tables.class_at.own, false), (&self.tables.class_at.twin, true)];
+        let by_key = [(&self.tables.class_at.own, false), (self.tables.class_at.twin(), true)];
         by_key.into_iter().flat_map(move |(classes, own_keys)| {
             classes.rows().iter().filter_map(move |((file, _), id)| {
                 let (class, name) = (id.of(model), self.count_name_of(*file, *id));
@@ -103,7 +104,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut found = Vec::new();
         for below in self.right_below(TypeRef { name: self.count_twin_key(class.name, twin_key), file: class.file })? {
             if self.plain(below.name) == class.name && !self.is_abstract_method(*below, method) {
-                found.extend(self.member_hit(*below, method)?);
+                found.extend(self.member_hit(*below, method));
             }
         }
         Ok(found)
@@ -158,7 +159,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                     if !for_test && self.is_test_support(below.file) {
                         continue;
                     }
-                    match self.member_hit(*below, method)? {
+                    match self.member_hit(*below, method) {
                         Some(hit) => found.push(hit),
                         None => next.push(*below),
                     }
@@ -166,7 +167,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
             level = next;
         }
-        Ok(if let [one] = found[..] { Some(one) } else { None })
+        Ok(only(found))
     }
 
     /// The classes at any depth below this one that a value can be of: no abstract class and no interface. A class of a test
@@ -175,13 +176,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(super) fn concrete_below(self, class: TypeRef, for_test: bool) -> Res<Vec<TypeRef>> {
         let model = self.run.model();
         let (mut level, mut concrete) = (vec![class], Vec::new());
-        let mut seen = NumberMap::default();
-        seen.insert(class, ());
+        let mut seen = NumberSet::default();
+        seen.insert(class);
         for _ in 0..MAX_BASE_DEPTH {
             let mut next = Vec::new();
             for above in level {
                 for below in self.right_below(above)? {
-                    if seen.insert(*below, ()).is_some() || !for_test && self.is_test_support(below.file) {
+                    if !seen.insert(*below) || !for_test && self.is_test_support(below.file) {
                         continue;
                     }
                     next.push(*below);

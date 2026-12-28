@@ -2,7 +2,7 @@
 
 use crate::basics::packages::same_directory_package;
 use crate::imports::Defined;
-use crate::{Cx, Res};
+use crate::Cx;
 use link_api::{NumberMap, Text};
 use link_shared::{dir_with_slash, family_name};
 use model::{says, FileId};
@@ -12,24 +12,24 @@ impl<'r> Cx<'r, '_> {
     /// The function or the class at the top of the one other file of the directory that declares the name, and never of a test
     /// for production code. None where two files declare it.
     // port: src/core/symbol-linker.ts#directoryFunction@3cd1252a7899
-    pub(crate) fn directory_function(self, file: FileId, name: Text) -> Res<Option<Defined>> {
-        self.caches.rules.owners.directory_functions.get_or_try((file, name), || self.directory_function_uncached(file, name))
+    pub(crate) fn directory_function(self, file: FileId, name: Text) -> Option<Defined> {
+        self.caches.rules.owners.directory_functions.get_or((file, name), || self.directory_function_uncached(file, name))
     }
 
     /// Whether what the directory declares under the name is a function and no class.
     // port: src/core/symbol-linker.ts#ownDirectoryFunction@c9e253e640b1
-    pub(crate) fn own_directory_function(self, file: FileId, name: Text) -> Res<bool> {
-        let found = self.directory_function(file, name)?;
-        Ok(found.is_some_and(|found| self.functions_named(found.file, found.def.name).len() > 0))
+    pub(crate) fn own_directory_function(self, file: FileId, name: Text) -> bool {
+        let found = self.directory_function(file, name);
+        found.is_some_and(|found| self.functions_named(found.file, found.def.name).len() > 0)
     }
 
     // port: src/core/symbol-linker.ts#directoryFunctionUncached@c4dfde0851ae
-    fn directory_function_uncached(self, file: FileId, name: Text) -> Res<Option<Defined>> {
+    fn directory_function_uncached(self, file: FileId, name: Text) -> Option<Defined> {
         let (run, model) = (self.run, self.run.model());
         let analysis = run.analysis(file);
         // A class that a function of the file declares is what the name means there.
         if analysis.local_types(model).unwrap_or_default().of(model).iter().any(|own| Text::from(*own) == name) {
-            return Ok(None);
+            return None;
         }
         let package = |file: FileId| run.analysis(file).package_name(model).filter(|package| says(Some(*package)));
         let (own_package, own_family, for_test) = (package(file), family_name(run, file), self.is_test_file(file));
@@ -42,7 +42,7 @@ impl<'r> Cx<'r, '_> {
             if own_package.zip(package(other)).is_some_and(|(own, other)| own != other) {
                 continue;
             }
-            let Some(&def) = self.symbol_in(other, name)? else { continue };
+            let Some(&def) = self.symbol_in(other, name) else { continue };
             if run.texts.get(def.name).contains('.') {
                 continue;
             }
@@ -51,11 +51,11 @@ impl<'r> Cx<'r, '_> {
                 continue;
             }
             if found.is_some() {
-                return Ok(None);
+                return None;
             }
             found = Some(Defined::of(other, def));
         }
-        Ok(found)
+        found
     }
 
     /// The files of the directory. Where the package is the scope, those of the package in other directories of the sub-project
@@ -96,9 +96,9 @@ impl<'r> Cx<'r, '_> {
 
     /// Whether both files lie in one directory. Of a file without one it compares the name without its last character.
     // port: src/core/symbol-linker.ts#sameDirectory@1ba304c59af8
-    pub(crate) fn same_directory(self, a: FileId, b: FileId) -> Res<bool> {
+    pub(crate) fn same_directory(self, a: FileId, b: FileId) -> bool {
         let [a, b] = [a, b].map(|file| directory_of(self.run.path(file)));
-        Ok(a == b)
+        a == b
     }
 }
 

@@ -80,6 +80,6 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Some(Point::of_type(class.name, Some(class.file), Text::EMPTY, place.consumer)));
             }
         }
-        self.returned_point(Some(text), file, Receiver::none(place.consumer), awaited, None)
+        self.point_of_written(place, written, awaited)
     }
 }

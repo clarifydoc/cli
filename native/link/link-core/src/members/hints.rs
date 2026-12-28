@@ -97,7 +97,7 @@ fn hole(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, fields, function, list, with_run, Given};
+    use crate::tests::{class, fields, function, list, params, with_run, Given};
 
     #[test]
     fn a_type_of_the_object_itself_names_its_member() {
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn a_subclass_hands_its_base_the_type_of_a_field() {
         let params = |rows: &[(&str, &str)]| {
-            list("params", &rows.iter().map(|(name, r#type)| format!(r#"{{"name":"{name}","type":{type},"defaultValue":null}}"#)).collect::<Vec<_>>())
+            params(&rows.iter().map(|(name, r#type)| format!(r#"{{"name":"{name}","type":{type},"defaultValue":null}}"#)).collect::<Vec<_>>())
         };
         let made_by = |class: &str, rows: &[(&str, &str)]| function(class, [2, 3], &fields(&[r#""isConstructor":true"#, &params(rows)]));
         let base = class(

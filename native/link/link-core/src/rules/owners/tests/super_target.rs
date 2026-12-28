@@ -1,4 +1,4 @@
-use crate::tests::{class, classes, fields, function, list, method, with_run, Given};
+use crate::tests::{class, classes, fields, found, function, functions, link_shown, list, method, with_run, Given};
 use crate::Site;
 
 /// Where `super` at the line of the caller goes, as `<symbol>:<line>`.
@@ -6,12 +6,8 @@ fn target(files: &[(&str, &str)], caller: &str, line: u32) -> Option<String> {
     with_run(Given { language: "ruby", files, ..Given::default() }, |cx| {
         let file = cx.file_of(files[0].0);
         let link = cx.super_target(Site::unwritten(file, cx.name(caller), cx.name("super"), line)).unwrap()?;
-        Some(format!("{} {}:{}", cx.run.path(link.target_file), cx.run.texts.get(link.target_symbol), link.target_line))
+        Some(link_shown(cx.run, &link))
     })
-}
-
-fn found(target: &str) -> Option<String> {
-    Some(target.to_string())
 }
 
 #[test]
@@ -59,6 +55,6 @@ fn super_in_a_module_goes_to_the_first_class_that_is_put_behind_it() {
     assert_eq!(target(&files, "Premium::Club.kick", 2), found("club.rb Club.kick:21"));
     assert_eq!(target(&files, "Premium::Club.sing", 2), None);
     assert_eq!(target(&files[..1], "Premium::Club.kick", 2), None, "nobody takes it");
-    let free = fields(&[&list("functions", &[function("kick", [1, 2], "")])]);
+    let free = fields(&[&functions(&[function("kick", [1, 2], "")])]);
     assert_eq!(target(&[("a.rb", &free)], "Premium::Club.kick", 1), None, "the file has no such class");
 }

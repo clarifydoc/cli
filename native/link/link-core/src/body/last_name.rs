@@ -9,7 +9,7 @@ use crate::shape::SETUP;
 use crate::tables::TypeRef;
 use crate::visible::packages::project_of;
 use crate::{Cx, Entry, Fit, Link, Res, Site, SymbolDef};
-use link_api::Text;
+use link_api::{is_said, Text};
 use link_shared::written::is_word;
 use model::{trim, Confidence, FileId, ManifestFactsHas, SymbolLinkStrategy};
 use std::ops::ControlFlow::Continue;
@@ -47,12 +47,8 @@ impl<'m> Cx<'_, 'm> {
     /// `parser.tokenize()` where nothing types the receiver: the one definition of the project that is called so. That it is
     /// the only one is what speaks for it, so whatever the call or the file says against it counts.
     pub(super) fn by_the_last_name(self, site: Site<'m>, asked: &Asked<'m>, found: Found) -> Res<Step<Found>> {
-        if !asked.internal {
+        if !asked.internal || !asked.is_qualified {
             return Ok(Continue(found));
-        }
-        if !asked.is_qualified {
-            let link = if asked.bare_name { self.macro_called(site)? } else { None };
-            return Ok(answered(link, found));
         }
         let receiver = self.receiver_of(site, asked);
         let link = match self.only_of_its_name(site, asked, &receiver)? {
@@ -62,24 +58,20 @@ impl<'m> Cx<'_, 'm> {
         Ok(answered(link, found))
     }
 
-    pub(super) fn macro_called(self, site: Site<'m>) -> Res<Option<Link>> {
-        let Some((file, called)) = self.macro_definition(site.file, site.name)? else { return Ok(None) };
-        let (confidence, strategy) =
-            if file == site.file { (Confidence::Extracted, SymbolLinkStrategy::Direct) } else { (Confidence::Inferred, SymbolLinkStrategy::ImportFile) };
-        self.make_link(site, (file, site.name, called.of(self.run.model()).line), confidence, strategy).map(Some)
-    }
-
     fn receiver_of<'a>(self, site: Site<'m>, asked: &'a Asked<'m>) -> Receiver<'a> {
         let texts = &self.run.texts;
         let parts = asked.parts(self);
-        let head = trim(texts.get(parts[0]));
+        let first = texts.get(parts[0]);
+        let head = trim(first);
+        // Most have nothing to cut off, and the text is there then.
+        let kept = |part: &str| if part.len() == first.len() { parts[0] } else { texts.keep(part) };
         Receiver {
-            head: texts.keep(head),
-            bare: texts.keep(head.strip_suffix('?').unwrap_or(head)),
+            head: kept(head),
+            bare: kept(head.strip_suffix('?').unwrap_or(head)),
             is_capitalized: head.starts_with(|first: char| first.is_ascii_uppercase()),
             of_two: parts.len() == 2,
             has_call: parts.iter().any(|part| texts.get(*part).contains('(')),
-            is_untyped: site.receiver_type.and_then(Text::said).is_none(),
+            is_untyped: !is_said(site.receiver_type),
             is_cut: self.receiver_cut_name(site),
             parts,
         }
@@ -97,7 +89,7 @@ impl<'m> Cx<'_, 'm> {
         let leaf = receiver.parts[receiver.parts.len() - 1];
         let language = asked.analysis.language;
         let facts = run.facts_for(language);
-        let Some(entry) = self.leaf_entry_for(self.tables.leaf_catalog.get(leaf), file, Some(language))? else { return Ok(None) };
+        let Some(entry) = self.leaf_entry_for(self.tables.leaf_catalog.get(leaf), file, Some(language)) else { return Ok(None) };
         let of_language = texts.in_model(leaf).is_some_and(|leaf| run.shared_facts().builtin_members.has(model, leaf));
         let of_untyped =
             || facts.and_then(|facts| facts.untyped_receiver_members).is_some_and(|members| members.of(model).iter().any(|member| *member == leaf));
@@ -109,7 +101,7 @@ impl<'m> Cx<'_, 'm> {
         let by_crate = || facts.is_some_and(|facts| facts.path_call_types_need_scope.is_some());
         let of_imported_project = self.imported_crate_projects_of(file)?.contains(project) && (project != own_project || by_crate());
         let place = Entry { file: Some(entry.file), project, count: entry.count };
-        if !self.is_safe_heuristic_target(place, file, own_project, of_imported_project)? {
+        if !self.is_safe_heuristic_target(place, file, own_project, of_imported_project) {
             return Ok(None);
         }
         let def = self.tables.symbols.numbered(entry.def);
@@ -150,7 +142,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let strategy = if evidenced { SymbolLinkStrategy::UniqueGlobal } else { SymbolLinkStrategy::UniqueGlobalBlind };
-        self.make_link(site, Hit::of(only.file, &only.def), Confidence::Ambiguous, strategy).map(Some)
+        Ok(Some(self.make_link(site, Hit::of(only.file, &only.def), Confidence::Ambiguous, strategy)))
     }
 
     /// The type that the receiver is declared with: what the call or a nearer binding states, what a chain leads to, else what
@@ -161,7 +153,7 @@ impl<'m> Cx<'_, 'm> {
         let nearer = site.call.receiver_untyped(model).and_then(|_| self.nearer_type_of(site));
         let named = |declared: Option<std::borrow::Cow<str>>| declared.map(|declared| texts.keep(&declared));
         let name = if let (Some(nearer), None) = (nearer, chain) {
-            nearer.said().map_or(Ok(None), |nearer| self.named_declared_type(texts.get(nearer), language)).map(named)?
+            named(nearer.said().and_then(|nearer| self.named_declared_type(texts.get(nearer), language)))
         } else if let Some(stated) = site.receiver_type.and_then(Text::said) {
             let bare = self.receiver_type_name(Some(texts.get(stated)), language, false);
             Some(bare.and_then(Text::said).unwrap_or(stated))
@@ -173,17 +165,17 @@ impl<'m> Cx<'_, 'm> {
         } else {
             // The head of a name that is cut off is a field of what stood before it, where some field of the name holds the
             // class. Where none does, what the caller binds to the name is the evidence that is left.
-            let cut = site.receiver_cut(model).is_some() && self.a_field_holds(receiver, only)?;
-            let caller = if cut { None } else { self.enclosing_callable(site.file, site.symbol)? };
+            let cut = site.receiver_cut(model).is_some() && self.a_field_holds(receiver, only);
+            let caller = if cut { None } else { self.enclosing_callable(site.file, site.symbol) };
             let caller = caller.map(|caller| (caller, self.line_of_call_in(site.symbol)));
-            named(self.declared_by((site.file, site.symbol), caller, receiver.bare, !receiver.of_two)?)
+            named(self.declared_by((site.file, site.symbol), caller, receiver.bare, !receiver.of_two))
         };
         Ok(Declared { name, by_nearer: nearer.is_some(), by_chain: chain.is_some() })
     }
 
     /// Whether a field of the project that is called like the head holds the class of the member; true of a function.
-    fn a_field_holds(self, receiver: &Receiver, only: Candidate) -> Res<bool> {
-        only.class.map_or(Ok(true), |class| self.field_named_holds(receiver.bare, class))
+    fn a_field_holds(self, receiver: &Receiver, only: Candidate) -> bool {
+        only.class.is_none_or(|class| self.field_named_holds(receiver.bare, class))
     }
 
     /// Whether something says that the receiver is no value of the candidate's class.
@@ -197,17 +189,16 @@ impl<'m> Cx<'_, 'm> {
         if receiver.of_two && receiver.is_untyped && self.param_typed_through_foreign_path(file, site.symbol, receiver.head)? {
             return Ok(true);
         }
-        let head = if receiver.is_capitalized || receiver.of_two { entry_of(receiver.head)? } else { None };
+        let head = if receiver.is_capitalized || receiver.of_two { entry_of(receiver.head) } else { None };
         // A module that is written as a receiver and is no class of the project is a library's.
         if receiver.of_two && head.is_none() && run.states(language, |facts| facts.modules_as_receivers) {
             return Ok(true);
         }
-        let shadowed = self.shadowed_locally(file, site.symbol, receiver.head)?;
+        let shadowed = self.shadowed_locally(file, site.symbol, receiver.head);
         if declared.name.is_none() && receiver.of_two && (receiver.is_untyped || declared.by_nearer) && !receiver.is_cut && !is_extension {
             // A type of a library or of the language, except where a field of the name holds the class.
-            let of_library = self.receiver_declared_library(site, receiver.bare)?.is_some();
-            let holds = || -> Res<bool> { Ok(site.receiver_cut(model).is_some() && only.class.is_some() && self.a_field_holds(receiver, only)?) };
-            if of_library && !holds()? {
+            let of_library = self.receiver_declared_library(site, receiver.bare).is_some();
+            if of_library && !(site.receiver_cut(model).is_some() && only.class.is_some() && self.a_field_holds(receiver, only)) {
                 return Ok(true);
             }
         }
@@ -233,14 +224,14 @@ impl<'m> Cx<'_, 'm> {
         // A binding of the module states its type as a local does.
         let bound = match declared.name {
             None if receiver.of_two && receiver.is_untyped && !receiver.is_cut && !shadowed && run.states(language, |facts| facts.module_locals_in_scope) => {
-                let caller = self.enclosing_callable(file, site.symbol)?;
+                let caller = self.enclosing_callable(file, site.symbol);
                 let binds = caller.and_then(|caller| caller.of(model).bound_names(model));
                 if binds.is_some_and(|names| names.of(model).iter().any(|name| *name == receiver.head)) {
                     None
                 } else {
                     let setup = run.texts.keep(SETUP);
-                    let caller = self.enclosing_callable(file, setup)?.map(|caller| (caller, self.line_of_call_in(setup)));
-                    self.declared_by((file, setup), caller, receiver.head, false)?.map(|bound| run.texts.keep(&bound))
+                    let caller = self.enclosing_callable(file, setup).map(|caller| (caller, self.line_of_call_in(setup)));
+                    self.declared_by((file, setup), caller, receiver.head, false).map(|bound| run.texts.keep(&bound))
                 }
             }
             name => name,
@@ -254,8 +245,8 @@ impl<'m> Cx<'_, 'm> {
             None => self.path_leads_away(site, receiver, only, shadowed),
             Some(name) if only.class == Some(name) || is_extension => Ok(false),
             Some(name) => {
-                let entry = if name == Text::EMPTY { None } else { entry_of(name)? };
-                if self.declared_names_owner(name, only.file, only.def.name)?
+                let entry = if name == Text::EMPTY { None } else { entry_of(name) };
+                if self.declared_names_owner(name, only.file, only.def.name)
                     || entry.is_some_and(|entry| entry.count == 1 && entry.file == only.file)
                     || receiver.of_two && self.declared_may_hold(name, only.def.name, file, language)?
                 {
@@ -265,9 +256,9 @@ impl<'m> Cx<'_, 'm> {
                 // to one may serve it.
                 let off_library = !receiver.of_two && receiver.is_untyped && !declared.by_chain && (entry.is_none() || declared.by_nearer);
                 if let Some(class) = only.class.filter(|_| off_library) {
-                    if self.library_type_part(TypeRef { name: class, file: only.file })? {
+                    if self.library_type_part(TypeRef { name: class, file: only.file }) {
                         let member = run.texts.keep(after_last(run.texts.get(only.def.name), "."));
-                        return Ok(!self.library_part_fits(TypeRef { name: class, file: only.file }, member, &Fit::of_call(run, site.call))?);
+                        return Ok(!self.library_part_fits(TypeRef { name: class, file: only.file }, member, &Fit::of_call(run, site.call)));
                     }
                 }
                 Ok(true)
@@ -308,7 +299,7 @@ impl<'m> Cx<'_, 'm> {
         if class.is_none() && (packages && on_result || !self.module_receiver(file, receiver.bare, only.file)?) {
             return Ok(None);
         }
-        let caller = self.enclosing_callable(file, site.symbol)?;
+        let caller = self.enclosing_callable(file, site.symbol);
         if packages && self.is_foreign_value(site, receiver, caller)? {
             return Ok(None);
         }
@@ -330,7 +321,7 @@ impl<'m> Cx<'_, 'm> {
             let is_blind = declared.is_none() && receiver.is_untyped && receiver.of_two && starts_small;
             if is_blind && run.states(language, |facts| facts.untyped_receiver_needs_class_in_sight) {
                 let spelled = texts.keep(&receiver_name);
-                if !self.class_in_sight(file, class, only.file, spelled)? && !self.names_class(texts.keep(last), spelled)? {
+                if !self.class_in_sight(file, class, only.file, spelled) && !self.names_class(texts.keep(last), spelled) {
                     return Ok(None);
                 }
             }
@@ -343,7 +334,7 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         let evidenced = named_type.is_some_and(|name| last.ends_with(&name))
-            || self.same_directory(only.file, file)?
+            || self.same_directory(only.file, file)
             || self.imports_file(file, only.file)?
             || self.imported_stems_of(file)?.contains(self.stem_of(only.file));
         if evidenced {
@@ -357,14 +348,14 @@ impl<'m> Cx<'_, 'm> {
     fn is_foreign_value(self, site: Site<'m>, receiver: &Receiver, caller: Option<model::Id<model::FunctionInfo>>) -> Res<bool> {
         let (texts, file) = (&self.run.texts, site.file);
         let parts = &receiver.parts;
-        if self.head_names_foreign_package(file, receiver.bare)? || self.calls_outside(&parts[..parts.len() - 1], file)? {
+        if self.head_names_foreign_package(file, receiver.bare)? || self.calls_outside(&parts[..parts.len() - 1], file) {
             return Ok(true);
         }
         let Some(caller) = caller else { return Ok(false) };
         for local in self.locals_in_sight(site.symbol, caller).filter(|local| local.name == receiver.head) {
             let Some(from) = local.from.map(Text::from).filter(|from| texts.get(*from).contains('.')) else { continue };
             let from = self.dotted_parts(from);
-            if from.len() == 2 && self.head_names_foreign_package(file, from[0])? || self.calls_outside(&from, file)? {
+            if from.len() == 2 && self.head_names_foreign_package(file, from[0])? || self.calls_outside(&from, file) {
                 return Ok(true);
             }
         }

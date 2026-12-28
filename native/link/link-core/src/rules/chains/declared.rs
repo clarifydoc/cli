@@ -5,9 +5,9 @@ use crate::basics::limits::{MAX_BASE_DEPTH, SELF_HEADS};
 use crate::calls::{DeclaredType, Written};
 use crate::languages::{package_scoped, types_span_files};
 use crate::{Cx, Place, Res, Segment, SymbolDef, TypeRef};
-use js_regex::js_regex;
 use link_api::{ElementUse, Text};
 use link_shared::dir_with_slash;
+use link_shared::written::is_name;
 use model::{said, says, trim, FileId, FunctionInfoLocalTypes, Language, Str};
 
 /// The names of the steps with the separator between them.
@@ -48,15 +48,15 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The local of the caller with a type of its own that is a path (`ports.repo`): a member of an inline object type.
     // port: src/core/symbol-linker.ts#statedMemberLocal@14a3f7bc51d9
-    pub(super) fn stated_member_local(self, file: FileId, symbol: Text, path: &str) -> Res<bool> {
-        let Some(path) = self.run.texts.find(path) else { return Ok(false) };
-        Ok(self.locals_of_caller(file, symbol)?.any(|local| local.name == path && says(local.r#type)))
+    pub(super) fn stated_member_local(self, file: FileId, symbol: Text, path: &str) -> bool {
+        let Some(path) = self.run.texts.find(path) else { return false };
+        self.locals_of_caller(file, symbol).any(|local| local.name == path && says(local.r#type))
     }
 
     /// The locals that the caller of this name declares.
-    pub(super) fn locals_of_caller(self, file: FileId, symbol: Text) -> Res<impl Iterator<Item = &'m FunctionInfoLocalTypes> + use<'r, 'm>> {
-        let caller = self.enclosing_callable(file, symbol)?;
-        Ok(caller.into_iter().flat_map(move |caller| self.locals_in_sight(symbol, caller)))
+    pub(super) fn locals_of_caller(self, file: FileId, symbol: Text) -> impl Iterator<Item = &'m FunctionInfoLocalTypes> + use<'r, 'm> {
+        let caller = self.enclosing_callable(file, symbol);
+        caller.into_iter().flat_map(move |caller| self.locals_in_sight(symbol, caller))
     }
 
     /// The type that the last step is declared with: what a method returns, or what a field is. The steps before it are typed
@@ -85,14 +85,14 @@ impl<'r, 'm> Cx<'r, 'm> {
             [head] if !head.call && is_self_head(self, head.name) => match own_class {
                 Some(class) => Some(class),
                 // In an extension function `this` is what it extends.
-                None if consumer == Text::EMPTY => self.receiver_point(file, self.enclosing_callable(file, symbol)?)?.and_then(|point| point.class()),
+                None if consumer == Text::EMPTY => self.receiver_point(file, self.enclosing_callable(file, symbol))?.and_then(|point| point.class()),
                 None => None,
             },
             _ => {
                 if before.len() <= MAX_STATED_PATH && !chain.iter().any(|step| step.call) {
                     let path = joined(self, chain, ".");
-                    if self.stated_member_local(file, symbol, &path)? {
-                        let stated = self.locals_of_caller(file, symbol)?.find(|local| run.text(local.name) == path);
+                    if self.stated_member_local(file, symbol, &path) {
+                        let stated = self.locals_of_caller(file, symbol).find(|local| run.text(local.name) == path);
                         return Ok(stated.map(|local| of_value(Written { text: local.r#type.into(), file })));
                     }
                 }
@@ -134,7 +134,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         let linked = self.linked_head_def(file, symbol, name)?;
-        if let Some(def) = self.or_in_file(linked, file, name)? {
+        if let Some(def) = self.or_in_file(linked, file, name) {
             if let Some(written) = self.written_result(def) {
                 return Ok(Some(self.declared_result(def, written, file)));
             }
@@ -223,11 +223,11 @@ impl<'r, 'm> Cx<'r, 'm> {
         if package_scoped(run, language) {
             return Ok(self.declared_in_package(index, name, file)?.map(|def| Written { text: def.target, file: def.file }));
         }
-        if !js_regex!(r"^[A-Za-z_]\w*$").test(name) {
+        if !is_name(name) {
             return Ok(None);
         }
         let Some(name) = run.texts.find(name) else { return Ok(None) };
-        let text = self.follow_type_alias(Some(index), name, file, |_, _| Ok(false), None)?;
+        let text = self.follow_type_alias(Some(index), name, file, |_, _| false, None)?;
         Ok((text != name).then_some(Written { text, file }))
     }
 }

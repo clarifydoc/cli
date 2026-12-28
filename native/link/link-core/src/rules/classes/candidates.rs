@@ -104,7 +104,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn as_written(self, asked: Asked<'_, 'm>) -> Res<Option<Named>> {
         let Asked { site: Site { file, .. }, written, .. } = asked;
         let (run, project) = (self.run, project_of(self.run, file));
-        let simple = self.simple_class_name(file, written)?;
+        let simple = self.simple_class_name(file, written);
         let known = self.tables.class_name_index.get(simple);
         let method = match asked.parts {
             [_, method] => *method,
@@ -253,7 +253,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(());
         }
         // The index lists files too that only hold a member of the name.
-        let simple = self.simple_class_name(file, asked.written)?;
+        let simple = self.simple_class_name(file, asked.written);
         let declares = |file: &FileId| self.tables.class_at.has(*file, simple);
         if named.files.iter().any(declares) {
             named.files.retain(declares);
@@ -271,10 +271,10 @@ impl<'r, 'm> Cx<'r, 'm> {
         if named.files.len() < 2 || !named.plain || !named.is_bare(asked) || asked.head_cut || !nested_needs_owner(run, run.language_of(file)) {
             return Ok(());
         }
-        let simple = self.simple_class_name(file, asked.written)?;
+        let simple = self.simple_class_name(file, asked.written);
         let meant = self.type_file_for(simple, file, project_of(run, file), simple)?.filter(|meant| named.files.contains(meant));
         if let Some(meant) = meant {
-            if meant == file || self.named_bare_from(file, meant, simple)? {
+            if meant == file || self.named_bare_from(file, meant, simple) {
                 named.files.retain(|file| *file == meant || !self.tables.class_at.has(*file, simple));
             }
         }
@@ -379,7 +379,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let mut files: Vec<FileId> = rows.iter().map(|(.., file)| *file).collect();
         if !types_span_files(run, run.language_of(near)) {
             let rank = |file: FileId| rows.iter().find(|(.., other)| *other == file).map(|(shared, foreign, _)| (*shared, *foreign));
-            self.copies_last(&mut files, class, |a, b| Ok(rank(a) == rank(b)))?;
+            self.copies_last(&mut files, class, |a, b| rank(a) == rank(b));
         }
         Ok(files)
     }
@@ -397,15 +397,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// without opening it.
     // port: src/core/symbol-linker.ts#lexicallyNamedFiles@6f7020f329da
     fn lexically_named_files(self, (file, line): (FileId, u32), written: Text, files: Vec<FileId>) -> Res<Vec<FileId>> {
-        let (run, model, language) = (self.run, self.run.model(), self.run.language_of(file));
+        let (run, language) = (self.run, self.run.language_of(file));
         let text = run.texts.get(written);
         let absolute = text.starts_with("::");
         let name = text.strip_prefix("::").unwrap_or(text);
         let class = run.texts.keep(name);
-        let around = run.analysis(file).classes.of(model);
-        let open = crate::tables::classes_open_at(model, around, line, false);
         // A class that the caller descends from is named by its header, whatever is open here.
-        if !absolute && self.descends_by_name(open.iter().map(|class| &around[*class as usize]), class) {
+        if !absolute && self.descends_by_name(self.open_classes(file, line), class) {
             return Ok(files);
         }
         let Some(path_of) = crate::lookup::constants::lexical_path_of(run, language)? else { return Ok(files) };

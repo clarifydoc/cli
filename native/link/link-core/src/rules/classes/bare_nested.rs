@@ -93,7 +93,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// The first constructor of the part that accepts the call.
-    fn fitting_in(self, part: &ClassInfo, names: &[Str], call: &CallInfo) -> Res<Option<&'m FunctionInfo>> {
+    fn fitting_in(self, part: &ClassInfo, names: &[Str], call: &CallInfo) -> Option<&'m FunctionInfo> {
         let model = self.run.model();
         let group: Vec<&FunctionInfo> = part.methods.of(model).iter().filter(|method| names.contains(&method.name)).collect();
         let def = |method: &&'m FunctionInfo| {
@@ -101,8 +101,8 @@ impl<'m> Cx<'_, 'm> {
             FitDef { line, params, variadic: method.variadic(model) == Some(true), min: None, max: None }
         };
         let defs: Vec<FitDef> = group.iter().map(def).collect();
-        let fits = self.overloads_fitting(&defs, &Fit::of_call(self.run, call), &[])?;
-        Ok(fits.first().and_then(|first| group.iter().find(|method| method.line == group[*first].line)).copied())
+        let fits = self.overloads_fitting(&defs, &Fit::of_call(self.run, call), &[]);
+        fits.first().and_then(|first| group.iter().find(|method| method.line == group[*first].line)).copied()
     }
 
     /// The constructor that a call of the type runs, and the part of the type that declares it: one of the declaration that
@@ -115,7 +115,7 @@ impl<'m> Cx<'_, 'm> {
         let name = run.class_name(of_class);
         let names: &[Str] = run.facts_for(language).and_then(|facts| facts.constructor_names).unwrap_or_default().of(model);
         let own = Built { file, part: class, constructor: own_constructor(run, of_class, language, false) };
-        if own.constructor.is_some() && self.fitting_in(of_class, names, call)?.is_some() {
+        if own.constructor.is_some() && self.fitting_in(of_class, names, call).is_some() {
             return Ok(own);
         }
         let parts = self.type_parts_of(class, file)?;
@@ -125,7 +125,7 @@ impl<'m> Cx<'_, 'm> {
                     continue;
                 }
                 for part in self.class_parts_named(*at).of(name).filter(|part| part.of(model).extension.is_some() && parts.contains(part)) {
-                    let fitting = self.fitting_in(part.of(model), names, call)?;
+                    let fitting = self.fitting_in(part.of(model), names, call);
                     if fitting.is_some_and(|own| *at == from || own.visibility != Some(Some(FunctionInfoVisibility::Private))) {
                         return Ok(Built { file: *at, part, constructor: fitting });
                     }
@@ -157,11 +157,11 @@ impl<'m> Cx<'_, 'm> {
         let name = run.texts.keep(run.texts.get(site.name).split('.').next().unwrap_or_default());
         // Most names are neither a local nor a nested type.
         let local = self.twins(site.file).function_local_class(run, name, line);
-        let may_nest = self.nested_type_leaves()?.contains(name);
-        if (local.is_none() && !may_nest) || self.shadowed_locally(site.file, site.symbol, name)? {
+        let may_nest = self.nested_type_leaves().contains(name);
+        if (local.is_none() && !may_nest) || self.shadowed_locally(site.file, site.symbol, name) {
             return Ok(None);
         }
-        let caller = self.enclosing_callable(site.file, site.symbol)?;
+        let caller = self.enclosing_callable(site.file, site.symbol);
         let parameters = caller.and_then(|caller| caller.of(model).type_parameter_names(model)).unwrap_or_default();
         if parameters.of(model).iter().any(|parameter| Text::from(*parameter) == name) {
             return Ok(None);
@@ -169,7 +169,7 @@ impl<'m> Cx<'_, 'm> {
         if let Some(local) = local {
             return self.built_by_last_name(site, site.file, local, Confidence::Extracted);
         }
-        let Some(owner) = self.caller_class(site)?.filter(|owner| *owner != Text::EMPTY) else { return Ok(None) };
+        let Some(owner) = self.caller_class(site).filter(|owner| *owner != Text::EMPTY) else { return Ok(None) };
         let Some(NestedType { class, scope }) = self.nested_type_ref(owner, name, site.file, false)? else { return Ok(None) };
         if self.function_nearer_than_type(site.file, owner, name, line, scope)? {
             return Ok(None);
@@ -185,6 +185,6 @@ impl<'m> Cx<'_, 'm> {
         let at = self.constructor_of_parts(site.file, id, file, site.call)?;
         let key = self.twins(at.file).class_key_in(run, at.part.of(model));
         let target = self.constructor_or_class(TypeRef { name: key, file: at.file }, id.of(model).line, at.constructor);
-        self.make_link(site, target, confidence, SymbolLinkStrategy::Constructor).map(Some)
+        Ok(Some(self.make_link(site, target, confidence, SymbolLinkStrategy::Constructor)))
     }
 }

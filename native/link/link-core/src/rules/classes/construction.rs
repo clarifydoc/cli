@@ -4,7 +4,7 @@ use crate::basics::fit::exact_args;
 use crate::basics::names::{after_last, before_generics, last_step};
 use crate::catalogs::class_catalog::own_constructor;
 use crate::classes::plain_symbol;
-use crate::{Cx, Link, Res, Site, TypeRef};
+use crate::{Cx, Link, Site, TypeRef};
 use link_api::Text;
 use model::{is_space, CallInfoConstruction, ClassInfo, Language, Str, SymbolLinkStrategy};
 
@@ -18,41 +18,41 @@ impl<'m> Cx<'_, 'm> {
 
     /// Whether the name is one that builds an object, compared as the language compares names.
     // port: src/core/symbol-linker.ts#isConstructorCall@1c4d96c7d397
-    pub(crate) fn is_constructor_call(self, language: Option<Language>, name: Text) -> Res<bool> {
+    pub(crate) fn is_constructor_call(self, language: Option<Language>, name: Text) -> bool {
         let calls = self.constructor_calls_of(language);
-        Ok(language.is_some_and(|language| calls.iter().any(|call| self.same_name(language, Text::from(*call), name))))
+        language.is_some_and(|language| calls.iter().any(|call| self.same_name(language, Text::from(*call), name)))
     }
 
     /// A link that a call which names a class (`Player("Nine", 9)`, `new Player(…)`) has to the class itself, moved to the
     /// constructor that the class declares. A class without one keeps it, and so does what names a class without calling it: no
     /// arguments are read there. A literal of a struct (`Club{…}`) builds the struct itself.
     // port: src/core/symbol-linker.ts#constructionLink@ccfcfef780bb
-    pub(crate) fn construction_link(self, link: Link, site: Site<'m>) -> Res<Link> {
+    pub(crate) fn construction_link(self, link: Link, site: Site<'m>) -> Link {
         self.construction_of(link, site, self.class_info(TypeRef { name: link.target_symbol, file: link.target_file }))
     }
 
     /// The same, where who asks knows which record of the class the link stands on.
-    pub(crate) fn construction_of(self, link: Link, site: Site<'m>, class: Option<&ClassInfo>) -> Res<Link> {
+    pub(crate) fn construction_of(self, link: Link, site: Site<'m>, class: Option<&ClassInfo>) -> Link {
         let (run, call) = (self.run, site.call);
         let written = run.texts.get(site.name);
         let spelled_new = behind_new(written);
         let is_literal = call.construction(run.model()) == Some(CallInfoConstruction::Literal);
         if !is_literal && exact_args(call).is_none() && spelled_new.is_none() {
-            return Ok(link);
+            return link;
         }
-        let Some(class) = class else { return Ok(link) };
+        let Some(class) = class else { return link };
         let target = plain_symbol(run.texts.get(link.target_symbol));
         let class_leaf = leaf_of(&target, false);
         if is_literal {
             let is_built = leaf_of(written, false) == class_leaf;
-            return Ok(if is_built { link.by(SymbolLinkStrategy::Constructor) } else { link });
+            return if is_built { link.by(SymbolLinkStrategy::Constructor) } else { link };
         }
         let name = spelled_new.unwrap_or(written);
         let leaf = leaf_of(before_generics(name), true);
         if leaf.is_empty() || leaf != class_leaf {
-            return Ok(link);
+            return link;
         }
-        let Some(constructor) = own_constructor(run, class, run.language_of(link.target_file), spelled_new.is_some()) else { return Ok(link) };
+        let Some(constructor) = own_constructor(run, class, run.language_of(link.target_file), spelled_new.is_some()) else { return link };
         self.on_constructor(link, run.class_name(class), (constructor.name.into(), constructor.line))
     }
 }
@@ -76,7 +76,7 @@ fn leaf_of(path: &str, or_backslash: bool) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{calls, class, classes, function, list, with_run, Given};
+    use crate::tests::{calls, class, classes, function, functions, with_run, Given};
     use model::{Confidence, Language, SymbolLinkStrategy};
 
     #[test]
@@ -84,11 +84,11 @@ mod tests {
         let club = |methods: &[String]| classes(&[class("Club", [20, 28], methods, "")]);
         let (built, bare) = (club(&[function("constructor", [21; 2], "")]), club(&[]));
         let of = |name: &str, more: &str, club: &str| {
-            let own = list("functions", &[function("play", [1, 9], &calls(name, 5, more))]);
+            let own = functions(&[function("play", [1, 9], &calls(name, 5, more))]);
             with_run(Given { files: &[("a.go", &own), ("b.go", club)], ..Given::default() }, |cx| {
                 let site = cx.site("a.go", "play", 5);
-                let link = cx.make_link(site, (cx.file_of("b.go"), cx.name("Club"), 20), Confidence::Inferred, SymbolLinkStrategy::ImportFile).unwrap();
-                let link = cx.construction_link(link, site).unwrap();
+                let link = cx.make_link(site, (cx.file_of("b.go"), cx.name("Club"), 20), Confidence::Inferred, SymbolLinkStrategy::ImportFile);
+                let link = cx.construction_link(link, site);
                 format!("{}:{} {:?}", cx.run.texts.get(link.target_symbol), link.target_line, link.strategy)
             })
         };
@@ -106,9 +106,9 @@ mod tests {
     fn a_name_builds_an_object_where_the_language_says_so() {
         let ask = |stated: &str, name: &str| {
             with_run(Given { language: "ruby", stated, files: &[("club.rb", "")], ..Given::default() }, |cx| {
-                assert_eq!(cx.is_constructor_call(None, cx.name(name)), Ok(false));
-                assert_eq!(cx.is_constructor_call(Some(Language::Go), cx.name(name)), Ok(false));
-                cx.is_constructor_call(Some(Language::Ruby), cx.name(name)).unwrap()
+                assert!(!cx.is_constructor_call(None, cx.name(name)));
+                assert!(!cx.is_constructor_call(Some(Language::Go), cx.name(name)));
+                cx.is_constructor_call(Some(Language::Ruby), cx.name(name))
             })
         };
         let new = r#""constructorCalls":["build","new"]"#;

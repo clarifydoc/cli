@@ -1,14 +1,17 @@
 //! The namespace that the target of a link is in, and what a call through a namespace can mean there.
 
+use crate::basics::fit::exact_args;
 use crate::basics::links::receiver_namespace;
-use crate::basics::names::outward_names;
+use crate::basics::names::{outward_names, without_parameters};
 use crate::basics::overloads::accepts_count;
 use crate::calls::NamespaceCall;
 use crate::members::owner_path::in_library_namespace;
+use crate::shape::behind;
 use crate::{Cx, Link, Res, Site, Told};
 use js_regex::js_regex;
 use link_api::Text;
-use model::{says, CallInfoKind, ClassInfo, FunctionInfo, Num};
+use link_shared::written::is_name;
+use model::{says, CallInfoKind, ClassInfo, FunctionInfo};
 
 /// Where the target of a link is declared (`linkTargetScope`). The namespace is empty for none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,19 +22,12 @@ struct TargetScope<'r> {
     constructs: bool,
 }
 
-/// The symbol without its parameters.
-fn without_parameters(symbol: &str) -> &str {
-    symbol.split_once('(').map_or(symbol, |(name, _)| name)
-}
-
 impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#linkTargetScope@36d8c1bcf9be
     fn link_target_scope(self, link: &Link) -> Option<TargetScope<'r>> {
         let (run, model) = (self.run, self.run.model());
         let analysis = run.analysis(link.target_file);
-        let on_line = |function: &&FunctionInfo| function.line == link.target_line && !run.text(function.name).contains('.');
-        if let Some(function) = analysis.functions.of(model).iter().find(on_line) {
-            let namespace = function.namespace(model).or(function.scope_namespace(model)).or(analysis.declared_namespace);
+        if let Some(namespace) = self.namespace_on_line(link) {
             return Some(TargetScope { namespace: namespace.map_or("", |namespace| run.text(namespace)), member: false, constructs: false });
         }
         let symbol = run.texts.get(link.target_symbol);
@@ -56,8 +52,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model) = (self.run, self.run.model());
         let symbol = without_parameters(run.texts.get(link.target_symbol));
         run.analysis(link.target_file).classes.of(model).iter().find(|class| {
-            let member = || symbol.strip_prefix(run.texts.get(run.class_name(class))).is_some_and(|rest| rest.starts_with('.'));
-            run.texts.get(run.class_name(class)) == symbol || member() && class.methods.of(model).iter().any(|method| method.line == link.target_line)
+            let class_name = run.texts.get(run.class_name(class));
+            let constructs = || class.methods.of(model).iter().any(|method| method.line == link.target_line);
+            class_name == symbol || behind(symbol, class_name).is_some() && constructs()
         })
     }
 
@@ -66,17 +63,20 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#takesArgumentCount@80236cd6d834
     fn takes_argument_count(self, link: &Link, site: Site<'m>) -> bool {
         let (run, model) = (self.run, self.run.model());
-        let Some(count) = site.call.arg_count.map(Num::get).filter(|_| site.call.arg_count_approximate.is_none()) else { return true };
-        let analysis = run.analysis(link.target_file);
+        let Some(count) = exact_args(site.call) else { return true };
+        let file = link.target_file;
         let name = without_parameters(run.texts.get(link.target_symbol));
         let takes = |function: &FunctionInfo| accepts_count(model, function, count);
         let mut group: Vec<&FunctionInfo> = Vec::new();
         match name.rsplit_once('.').filter(|(owner, _)| !owner.is_empty()) {
             Some((owner, leaf)) => {
-                let classes = analysis.classes.of(model).iter().filter(|class| run.texts.get(run.class_name(class)) == owner);
+                let classes = self.class_parts_named(file).of_text(&run.texts, owner).map(|class| class.of(model));
                 group.extend(classes.flat_map(|class| class.methods.of(model)).filter(|method| run.text(method.name) == leaf));
             }
-            None => group.extend(analysis.functions.of(model).iter().filter(|function| run.text(function.name) == name)),
+            None => {
+                let named = run.texts.find(name).into_iter().flat_map(|name| self.functions_named(file, name));
+                group.extend(named.map(|function| function.of(model)));
+            }
         }
         group.is_empty() || group.into_iter().any(takes)
     }
@@ -84,7 +84,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a call from the global scope (`::Kit(3)`, `::RANK(x)`) can mean a target that is no global function: a macro, a
     /// class of no namespace, or a function that a `using` outside of every namespace brings in.
     // port: src/core/symbol-linker.ts#reachedFromGlobalScope@de0a5308d755
-    pub(super) fn reached_from_global_scope(self, link: &Link) -> Res<bool> {
+    pub(in crate::rules) fn reached_from_global_scope(self, link: &Link) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
         let macros = run.analysis(link.target_file).macros(model).unwrap_or_default().of(model);
         if macros.iter().any(|named| Text::from(named.name) == link.target_symbol && named.line == link.target_line) {
@@ -106,7 +106,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// for namespaces answers. It counts only where it is in the very namespace that the path names from the caller's
     /// outwards, and takes the arguments. A path that no namespace of the project has leads to nothing of the project.
     // port: src/core/symbol-linker.ts#throughNamespaceByBareName@cc1c60ab8b20
-    pub(super) fn through_namespace_by_bare_name(self, site: Site<'m>) -> Res<Option<Link>> {
+    pub(in crate::rules) fn through_namespace_by_bare_name(self, site: Site<'m>) -> Res<Option<Link>> {
         let (run, texts, language) = (self.run, &self.run.texts, self.run.language_of(site.file));
         if site.kind != CallInfoKind::Internal || site.receiver_type.is_none() {
             return Ok(None);
@@ -114,14 +114,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         let name = texts.get(site.name);
         let Some((_, leaf)) = name.split_once('.').filter(|(head, _)| !head.is_empty()) else { return Ok(None) };
         let path = receiver_namespace(name, site.receiver_type.map(|of| texts.get(of)), leaf);
-        let Some(path) = path.filter(|_| js_regex!(r"^[A-Za-z_]\w*$").test(leaf)) else { return Ok(None) };
-        if !self.has_function_namespaces(language) && !self.has_class_namespaces(language)? {
+        let Some(path) = path.filter(|_| is_name(leaf)) else { return Ok(None) };
+        if !self.has_function_namespaces(language) && !self.has_class_namespaces(language) {
             return Ok(None);
         }
         // The namespace of a member is that of its class.
         let around = match self.namespace_scope(site.file, site.symbol)?.chain.first() {
             Some(around) => Some(*around),
-            None => self.caller_namespace(site.file, site.symbol)?,
+            None => self.caller_namespace(site.file, site.symbol),
         };
         let named = match self.aliased_qualifier(site.file, NamespaceCall::of(site), texts.keep(path), around)? {
             Told::Nothing => return Ok(None),
@@ -155,25 +155,23 @@ impl<'r, 'm> Cx<'r, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{borrowed, calls, class, classes, fields, function, import, imports, list, param, with_run, Given, BY_PATH, PATH_HOOKS};
+    use crate::tests::{calls, class, classes, fields, function, import, imports, in_cpp, list, param, params};
     use model::Confidence;
     use std::slice::from_ref;
 
     const IN_LEAGUE: &str = r#""namespace":"league""#;
 
     /// A C++ file whose `play` on the lines 1 to 9 has the call on line 5, before the functions and what else it holds.
-    fn in_cpp<T>(name: &str, call: &str, functions: &[String], more: &str, ask: impl FnOnce(Cx) -> T) -> T {
-        let stated = fields(&[BY_PATH, r#""importsShareScope":true,"libraryNamespaces":["std"]"#]);
+    fn playing<T>(name: &str, call: &str, functions: &[String], more: &str, ask: impl FnOnce(Cx) -> T) -> T {
         let play = function("play", [1, 9], &calls(name, 5, call));
         let held = fields(&[&list("functions", &[&[play], functions].concat()), more]);
-        let files = [("a.cpp", held)];
-        with_run(Given { language: "cpp", hooks: &PATH_HOOKS, stated: &stated, files: &borrowed(&files), ..Given::default() }, ask)
+        in_cpp(&[("a.cpp", held)], ask)
     }
 
     /// What a call through the path leads to, that no other rule answers.
     fn through(path: &str, name: &str, call: &str, functions: &[String], more: &str) -> Option<(String, u32)> {
         let last = path.rsplit("::").next().unwrap();
-        in_cpp(&format!("{last}.{name}"), &format!(r#""receiverType":"{path}"{call}"#), functions, more, |cx| {
+        playing(&format!("{last}.{name}"), &format!(r#""receiverType":"{path}"{call}"#), functions, more, |cx| {
             let link = cx.through_namespace_by_bare_name(cx.site("a.cpp", "play", 5)).unwrap()?;
             assert_eq!(cx.run.texts.get(link.call_name), format!("{last}.{name}"), "it is of the call as it is written");
             Some((cx.run.texts.get(link.target_symbol).to_owned(), link.target_line))
@@ -211,7 +209,7 @@ mod tests {
         assert_eq!(of("cup", &list("namespaceAliases", &[alias("league::cup", 1)])), at("draw", 11));
         assert_eq!(of("cup", &list("namespaceAliases", &[alias("std", 1)])), None, "it stands for one of the library");
         let member = class("Club", [31, 39], &[function("run", [32, 34], &calls("cup.draw", 33, r#""receiverType":"cup""#))], IN_LEAGUE);
-        in_cpp("rest", "", &own, &classes(&[member]), |cx| {
+        playing("rest", "", &own, &classes(&[member]), |cx| {
             let link = cx.through_namespace_by_bare_name(cx.site("a.cpp", "Club.run", 33)).unwrap();
             assert_eq!(link.map(|link| link.target_line), Some(11), "the class of the caller is in `league`");
         });
@@ -220,7 +218,7 @@ mod tests {
     #[test]
     fn a_function_that_does_not_take_the_arguments_is_not_meant() {
         let of = |call: &str, functions: &[String]| through("league", "draw", call, functions, "");
-        let one = [draw(11, &fields(&[IN_LEAGUE, &list("params", &[param("a", "")])]))];
+        let one = [draw(11, &fields(&[IN_LEAGUE, &params(&[param("a", "")])]))];
         assert_eq!([of(r#","argCount":1"#, &one), of(r#","argCount":2"#, &one)], [at("draw", 11), None]);
         assert_eq!(of(r#","argCount":2,"argCountApproximate":true"#, &one), at("draw", 11), "nobody counted them");
         let two = [one[0].clone(), draw(21, IN_LEAGUE)];
@@ -230,7 +228,7 @@ mod tests {
     #[test]
     fn a_class_of_the_namespace_is_built() {
         let kit = |methods: &[String]| classes(&[class("Kit", [21, 29], methods, IN_LEAGUE)]);
-        let takes_one = function("Kit", [22, 23], &list("params", &[param("a", "")]));
+        let takes_one = function("Kit", [22, 23], &params(&[param("a", "")]));
         let of = |call: &str, methods: &[String]| through("league", "Kit", call, &[draw(11, IN_LEAGUE)], &kit(methods));
         assert_eq!(of(r#","argCount":1"#, from_ref(&takes_one)), at("Kit.Kit", 22));
         assert_eq!(of(r#","argCount":0"#, from_ref(&takes_one)), at("Kit", 21), "the constructor without arguments has no body");
@@ -240,7 +238,7 @@ mod tests {
 
     /// The scope of the target of a link to the symbol on the line, and whether `::` before the call can mean it.
     fn scope_of(symbol: &str, line: u32, functions: &[String], more: &str) -> (Option<(String, bool, bool)>, bool) {
-        in_cpp("rest", "", functions, more, |cx| {
+        playing("rest", "", functions, more, |cx| {
             let site = cx.site("a.cpp", "play", 5);
             let link = cx.call_link(site, (site.file, cx.name(symbol), line), Confidence::Extracted, model::SymbolLinkStrategy::Direct);
             let scope = cx.link_target_scope(&link).map(|scope| (scope.namespace.to_owned(), scope.member, scope.constructs));

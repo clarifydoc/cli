@@ -6,7 +6,7 @@ use super::twin_classes::{written_twice, Twins};
 use crate::name_set::NameSet;
 use crate::shape::behind;
 use crate::Cx;
-use link_api::{NumberMap, Run, Text};
+use link_api::{NumberMap, NumberSet, Run, Text};
 use link_shared::is_handed_on_name;
 use link_shared::written::is_word;
 use model::{said, says, ClassInfo, FileAnalysis, FunctionInfo, InlineModuleSpan, Model, ParamInfo};
@@ -278,7 +278,7 @@ struct Nodes<'m> {
     list: Vec<Node<'m>>,
     stated: NumberMap<(Text, u32), Stated<'m>>,
     /// The columns that a node of twins has.
-    columns: NumberMap<(Text, u32, Option<u32>), ()>,
+    columns: NumberSet<(Text, u32, Option<u32>)>,
 }
 
 /// Where a function was found.
@@ -315,7 +315,7 @@ impl<'m> Nodes<'m> {
         };
         if stated.twins {
             let at = (name, line, columns.map(|at| at.start));
-            if matches!(placed, Placed::Row) || self.columns.insert(at, ()).is_some() {
+            if matches!(placed, Placed::Row) || !self.columns.insert(at) {
                 return;
             }
         } else if std::mem::replace(&mut stated.noded, true) {

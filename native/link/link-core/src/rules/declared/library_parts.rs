@@ -16,9 +16,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// library with type arguments (Rust `impl PartialEq<Car> for i32`) stands beside the implementations of the library: it
     /// keeps those of its members alone that a supertype of the project declares.
     // port: src/core/symbol-linker.ts#libraryTypeParts@54704e00990a
-    pub(crate) fn library_type_parts(self, family: Option<Text>, name: Text) -> Res<&'r [TypePart]> {
+    pub(crate) fn library_type_parts(self, family: Option<Text>, name: Text) -> &'r [TypePart] {
         let index = self.caches.rules.declared.library_type_parts.get_or_init(|| self.index_library_parts());
-        Ok(index.get(&(family, name)).map_or(&[], Vec::as_slice))
+        index.get(&(family, name)).map_or(&[], Vec::as_slice)
     }
 
     fn index_library_parts(self) -> NumberMap<OfFamily, Vec<TypePart>> {
@@ -60,23 +60,23 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the file adds to a type of the name that is a library's.
     // port: src/core/symbol-linker.ts#libraryTypePart@dca45fd7ef10
-    pub(crate) fn library_type_part(self, class: TypeRef) -> Res<bool> {
-        let parts = self.library_type_parts(family_name(self.run, class.file), class.name)?;
-        Ok(parts.iter().any(|part| part.file == class.file))
+    pub(crate) fn library_type_part(self, class: TypeRef) -> bool {
+        let parts = self.library_type_parts(family_name(self.run, class.file), class.name);
+        parts.iter().any(|part| part.file == class.file)
     }
 
     /// Whether a method that the file adds to the type of a library takes what the call passes, where that is known. What the
     /// file does not have is not refused.
     // port: src/core/symbol-linker.ts#libraryPartFits@fab43828ee93
-    pub(crate) fn library_part_fits(self, class: TypeRef, method: Text, fit: &Fit) -> Res<bool> {
+    pub(crate) fn library_part_fits(self, class: TypeRef, method: Text, fit: &Fit) -> bool {
         if fit.count.is_none() && fit.labels.is_none() {
-            return Ok(true);
+            return true;
         }
         let model = self.run.model();
-        let parts = self.library_type_parts(family_name(self.run, class.file), class.name)?.iter().filter(|part| part.file == class.file);
+        let parts = self.library_type_parts(family_name(self.run, class.file), class.name).iter().filter(|part| part.file == class.file);
         let methods = parts.flat_map(|part| part.methods.iter()).map(|id| id.of(model)).filter(|own| own.name == method);
         let group: Vec<FitDef> = methods.map(|own| self.fit_def(own)).collect();
-        Ok(group.is_empty() || !self.overloads_fitting(&group, fit, &[])?.is_empty())
+        group.is_empty() || !self.overloads_fitting(&group, fit, &[]).is_empty()
     }
 
     /// The member that a part of the library's type declares, else one of a supertype of it, the nearest first. Where the call
@@ -118,14 +118,14 @@ impl<'r, 'm> Cx<'r, 'm> {
         let need_interface = run.states(run.language_of(from), |stated| stated.library_parts_need_interface_in_scope);
         let fit = fit.filter(|fit| fit.count.is_some() || fit.labels.is_some());
         let mut hits: Vec<Hit> = Vec::new();
-        for part in self.library_type_parts(family, type_name)? {
+        for part in self.library_type_parts(family, type_name) {
             let group: Vec<&FunctionInfo> = part.methods.iter().map(|id| id.of(model)).filter(|own| own.name == method).collect();
             if group.is_empty() || (need_interface && !self.part_interface_in_scope(from, part.class.of(model))?) {
                 continue;
             }
             let first = match fit {
                 Some(fit) => {
-                    let taken = self.overloads_fitting(&group.iter().map(|own| self.fit_def(own)).collect::<Vec<_>>(), fit, &[])?;
+                    let taken = self.overloads_fitting(&group.iter().map(|own| self.fit_def(own)).collect::<Vec<_>>(), fit, &[]);
                     // Two overloads of one line are one.
                     taken.first().and_then(|at| group.iter().find(|own| own.line == group[*at].line))
                 }

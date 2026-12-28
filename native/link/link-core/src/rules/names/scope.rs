@@ -5,7 +5,7 @@ use crate::languages::imports_share_scope;
 use crate::type_files::namespaced::NamespaceScope;
 use crate::{Cx, Res, TypeRef};
 use link_api::Text;
-use link_shared::written::is_name;
+use link_shared::written::is_name_path;
 use model::{FileId, ImportInfo};
 
 impl<'m> Cx<'_, 'm> {
@@ -14,7 +14,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#namespaceScope@c072df68fa5f
     pub(crate) fn namespace_scope(self, file: FileId, symbol: Text) -> Res<NamespaceScope> {
         let (run, model) = (self.run, self.run.model());
-        let caller = self.enclosing_callable(file, symbol)?.map(|caller| caller.of(model));
+        let caller = self.enclosing_callable(file, symbol).map(|caller| caller.of(model));
         let of_caller = caller.and_then(|caller| caller.namespace(model).or_else(|| caller.scope_namespace(model)));
         let of_owner = || {
             let owner = class_of_caller(run.texts.get(symbol));
@@ -30,7 +30,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let usings = self.caches.rules.names.usings.of_or_try(self.run, file, || {
             let sources = self.visible_imports(file)?.into_iter().map(|import| run.text(import.source));
-            let paths = sources.map(|source| source.strip_prefix("::").unwrap_or(source)).filter(|path| path.split("::").all(is_name));
+            let paths = sources.map(|source| source.strip_prefix("::").unwrap_or(source)).filter(|path| is_name_path(path));
             Res::Ok(paths.map(|path| run.texts.keep(path)).collect())
         })?;
         Ok(NamespaceScope { chain: chain.into(), usings: usings.clone() })

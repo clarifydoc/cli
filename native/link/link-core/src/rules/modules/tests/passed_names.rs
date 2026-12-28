@@ -1,5 +1,5 @@
 use crate::rules::modules::passed_names::{called_by_name, returned_as};
-use crate::tests::{call, calls, class, classes, fields, function, import, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{call, calls, class, classes, fields, function, functions, import, link_shown, list, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Res;
 
 #[test]
@@ -7,7 +7,7 @@ fn a_function_returns_a_name_under_a_key() {
     let kept = r#""passed":"return","returnedAs":"draw""#;
     let rows =
         [call("warm", 2, r#""passed":"argument","returnedAs":"draw""#), call("cool", 3, r#""passed":"return""#), call("play", 4, kept), call("rest", 5, kept)];
-    let holds = list("functions", &[function("useCup", [1, 9], &list("calls", &rows))]);
+    let holds = functions(&[function("useCup", [1, 9], &list("calls", &rows))]);
     with_run(Given { files: &[("a.go", &holds)], ..Given::default() }, |cx| {
         let model = cx.run.model();
         let cup = &cx.run.analysis(cx.file_of("a.go")).functions.of(model)[0];
@@ -29,9 +29,8 @@ fn handed_on(stated: &str, play: &str, holds: &str) -> Res<Option<String>> {
     with_run(Given { hooks: &PATH_HOOKS, stated: &stated, files: &files, ..Given::default() }, |cx| {
         let link = cx.passed_name_link(cx.site("a.go", "play", 5), 0)?;
         Ok(link.map(|link| {
-            let target = (cx.run.path(link.target_file), cx.run.texts.get(link.target_symbol), link.target_line);
             assert_eq!((link.source_line, link.source_file), (5, cx.file_of("a.go")));
-            format!("{} {}:{} {:?} {:?}", target.0, target.1, target.2, link.strategy, link.relation)
+            format!("{} {:?} {:?}", link_shown(cx.run, &link), link.strategy, link.relation)
         }))
     })
 }
@@ -62,7 +61,7 @@ fn a_name_hands_on_what_can_run() {
 fn of_factory(name: &str, member: &str) -> String {
     let more = fields(&[r#""kind":"cross-file","target":"b.go","via":"useClub""#, member]);
     let imports = list("imports", &[import("b.go", r#""specifiers":["useClub"]"#)]);
-    fields(&[&list("functions", &[function("play", [1, 9], &list("calls", &[call(name, 5, &fields(&[HANDED_ON, &more]))]))]), &imports])
+    fields(&[&functions(&[function("play", [1, 9], &list("calls", &[call(name, 5, &fields(&[HANDED_ON, &more]))]))]), &imports])
 }
 
 /// `useClub` of `b.go` with these calls, and what else that file holds.

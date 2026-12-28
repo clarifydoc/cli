@@ -36,7 +36,7 @@ pub(crate) struct MemberWalk<'w> {
     /// Behind the superclass come the interfaces too, each with its own ancestors.
     pub through_implements: bool,
     /// The declaration does not count as the answer, and the walk goes on past it.
-    pub unusable: Option<&'w dyn Fn(FileId, Text) -> Res<bool>>,
+    pub unusable: Option<&'w dyn Fn(FileId, Text) -> bool>,
 }
 
 impl MemberWalk<'_> {
@@ -121,17 +121,12 @@ impl<'m> Cx<'_, 'm> {
         let several = self.run.states(self.run.language_of(file), |stated| stated.multiple_inheritance);
         if several && self.class_info(class).is_some_and(|class| !class.implements.is_empty()) {
             if let Some(order) = self.method_resolution_order(class, &mut Vec::new())? {
-                for class in order {
-                    if let Some(def) = self.member_symbol(class, method)? {
-                        return Ok(Some(Hit::of(class.file, def)));
-                    }
-                }
-                return Ok(None);
+                return Ok(order.into_iter().find_map(|class| self.member_symbol(class, method).map(|def| Hit::of(class.file, def))));
             }
         }
         let asked = MemberWalk::of(method, near, side, class_level);
         let Some(hit) = self.method_along_ancestors(class, asked, &mut Seen::default())? else { return Ok(None) };
-        if !self.no_call_reaches(hit.file, hit.symbol, near)? {
+        if !self.no_call_reaches(hit.file, hit.symbol, near) {
             return Ok(Some(hit));
         }
         let unusable = |file, symbol| self.no_call_reaches(file, symbol, near);
@@ -142,8 +137,8 @@ impl<'m> Cx<'_, 'm> {
     /// Whether no call means the member, since it is a property that holds no function. A caller in another language may read
     /// one by a call: that is the file `caller`, else the one of the call that is resolved.
     // port: src/core/symbol-linker.ts#noCallReaches@825f7ca7cdda
-    pub(crate) fn no_call_reaches(self, file: FileId, symbol: Text, caller: Option<FileId>) -> Res<bool> {
-        Ok(self.symbol_in(file, symbol)?.is_some_and(|def| self.holds_no_function(def, file, caller)))
+    pub(crate) fn no_call_reaches(self, file: FileId, symbol: Text, caller: Option<FileId>) -> bool {
+        self.symbol_in(file, symbol).is_some_and(|def| self.holds_no_function(def, file, caller))
     }
 
     /// [`no_call_reaches`](Self::no_call_reaches), where the definition is known.
@@ -192,9 +187,8 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(Told::Is(hit));
             }
         }
-        if let Some(def) = self.member_symbol(class, asked.method)?.filter(|def| asked.counts(def)) {
-            let unusable = asked.unusable.map_or(Ok(false), |unusable| unusable(class.file, def.name))?;
-            if !unusable {
+        if let Some(def) = self.member_symbol(class, asked.method).filter(|def| asked.counts(def)) {
+            if !asked.unusable.is_some_and(|unusable| unusable(class.file, def.name)) {
                 // The accessor of a property of a base (`Count` → `GetCount`) runs as the class at the start overrides it.
                 let accessor = below.map_or(Ok(None), |below| self.accessor_override(def.name, asked.method, below, asked.near))?;
                 return Ok(Told::Is(accessor.unwrap_or(Hit::of(class.file, def))));
@@ -202,7 +196,7 @@ impl<'m> Cx<'_, 'm> {
         }
         if !(asked.class_level && asked.side == MemberSide::Class) {
             if let Some(beside) = self.method_beside_class(class, asked.method, asked.near)? {
-                if asked.unusable.is_none() || !self.no_call_reaches(beside.file, beside.symbol, asked.near)? {
+                if asked.unusable.is_none() || !self.no_call_reaches(beside.file, beside.symbol, asked.near) {
                     return Ok(Told::Is(beside));
                 }
             }
@@ -307,7 +301,7 @@ impl<'m> Cx<'_, 'm> {
     fn method_of_interfaces(self, class: TypeRef, asked: MemberWalk, seen: &mut Seen) -> Res<Option<Hit>> {
         let (texts, model) = (&self.run.texts, self.run.model());
         let mut stated: Vec<Text> = Vec::new();
-        for part in self.type_parts_here(class.file, class.name)?.iter() {
+        for part in self.type_parts_here(class.file, class.name).iter() {
             for written in part.of(model).implements.of(model) {
                 crate::groups::add_once(&mut stated, Text::from(*written));
             }

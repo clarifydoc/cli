@@ -11,7 +11,8 @@ pub(crate) use callable_nesting::{span_holds, NestedScopes, ScopeNode};
 pub(crate) use handed::HandedReach;
 
 use crate::groups::Groups;
-use crate::{Cx, Res, Site};
+use crate::{Cx, Site};
+pub(crate) use handed::leaf_of_name;
 use handed::Handed;
 use link_api::{Cached, PerFile, Text};
 use model::{Confidence, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, Num};
@@ -94,11 +95,17 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// short. A route that is written on a method is not inside it.
     // port: src/core/symbol-linker.ts#callableAtLine@9473ee7f068f
     pub(crate) fn callable_at_line(self, file: FileId, line: u32) -> Option<Text> {
+        self.shortest_callable(file, |function| function.line < line && line <= function.end_line)
+    }
+
+    /// The shortest of the functions and methods that hold a line, the first where two are as short. `holds` says whether the
+    /// first line of a function is inside it.
+    pub(crate) fn shortest_callable(self, file: FileId, holds: impl Fn(&FunctionInfo) -> bool) -> Option<Text> {
         let (run, model) = (self.run, self.run.model());
         let analysis = run.analysis(file);
         let functions = analysis.functions.of(model).iter().map(|function| (None, function));
         let methods = analysis.classes.of(model).iter().flat_map(|class| class.methods.of(model).iter().map(move |method| (Some(class), method)));
-        let around = functions.chain(methods).filter(|(_, function)| function.line < line && line <= function.end_line);
+        let around = functions.chain(methods).filter(|(_, function)| holds(function));
         let (class, function) = around.min_by_key(|(_, function)| function.end_line - function.line)?;
         Some(class.map_or(function.name.into(), |class| run.texts.member(run.class_name(class), function.name)))
     }
@@ -126,22 +133,22 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The function of the caller. Of several that bear its name it is the one whose span holds the call, whose parameters and
     /// locals alone type it; the first where none does.
     // port: src/core/symbol-linker.ts#overloadHolding@272c44596bc2
-    fn overload_holding(self, file: FileId, symbol: Text, at: Option<Place>) -> Res<Option<Id<FunctionInfo>>> {
+    fn overload_holding(self, file: FileId, symbol: Text, at: Option<Place>) -> Option<Id<FunctionInfo>> {
         let mut named = self.functions_named(file, symbol);
         if let Some(first) = named.next() {
             let holding = at.filter(|_| named.len() > 0).and_then(|at| self.namesake_holding(file, symbol, at));
-            return Ok(Some(holding.unwrap_or(first)));
+            return Some(holding.unwrap_or(first));
         }
-        let method = self.cut_name(symbol).and_then(|(class, name)| self.class_method_named(file, class, name));
-        let (Some(first), Some((line, _))) = (method, at) else { return Ok(method) };
+        let method = self.cut_at_first_dot(symbol).and_then(|(class, name)| self.class_method_named(file, class, name));
+        let (Some(first), Some((line, _))) = (method, at) else { return method };
         let holds = |method: &Id<FunctionInfo>| {
             let method = method.of(self.run.model());
             method.line <= line && line <= method.end_line
         };
         if holds(&first) {
-            return Ok(method);
+            return method;
         }
-        Ok(self.method_overloads(file)?.of(symbol).find(holds).or(method))
+        self.method_overloads(file).of(symbol).find(holds).or(method)
     }
 
     /// Of several functions of the name the innermost whose span holds the place: by the column on a line that they share.
@@ -178,7 +185,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The function of the caller. Where [`Cx::has_block_locals`] is true of it, only the locals count that its line sees:
     /// [`Cx::caller_locals`].
     // port: src/core/symbol-linker.ts#findEnclosingCallable@ee6da67822ab
-    pub(crate) fn find_enclosing_callable(self, site: Site<'m>, symbol: Text) -> Res<Option<Id<FunctionInfo>>> {
+    pub(crate) fn find_enclosing_callable(self, site: Site<'m>, symbol: Text) -> Option<Id<FunctionInfo>> {
         let at = match self.caches.calls.call_at.get() {
             Some(_) => self.place_of_call_in(symbol),
             None => site.line_in(symbol).map(|line| (line, site.column())),
@@ -187,19 +194,19 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The same for who has no call at hand. Only the locals of [`Cx::locals_in_sight`] count.
-    pub(crate) fn enclosing_callable(self, file: FileId, symbol: Text) -> Res<Option<Id<FunctionInfo>>> {
+    pub(crate) fn enclosing_callable(self, file: FileId, symbol: Text) -> Option<Id<FunctionInfo>> {
         self.overload_holding(file, symbol, self.place_of_call_in(symbol))
     }
 
     /// The same for who knows the line of the call and no more of it, with the locals that the line sees. Of two functions of
     /// the name on one line it is the inner one, as nothing says the column.
-    pub(crate) fn enclosing_callable_at(self, file: FileId, symbol: Text, line: u32) -> Res<Option<(Id<FunctionInfo>, Vec<&'m FunctionInfoLocalTypes>)>> {
+    pub(crate) fn enclosing_callable_at(self, file: FileId, symbol: Text, line: u32) -> Option<(Id<FunctionInfo>, Vec<&'m FunctionInfoLocalTypes>)> {
         let at = match self.caches.calls.call_at.get() {
             Some(_) => self.place_of_call_in(symbol),
             None => Some((line, None)),
         };
-        let found = self.overload_holding(file, symbol, at)?;
-        Ok(found.map(|function| (function, self.locals_visible_at(function, at.map(|(line, _)| line)).collect())))
+        let found = self.overload_holding(file, symbol, at);
+        found.map(|function| (function, self.locals_visible_at(function, at.map(|(line, _)| line)).collect()))
     }
 
     /// The locals of the caller that its line sees: what `findEnclosingCallable` gives in place of all of them.
@@ -221,10 +228,10 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The function the call stands in: of several that bear the caller's name the one whose span holds the call.
     // port: src/core/symbol-linker.ts#callableHolding@743dc8f4fbd9
-    pub(crate) fn callable_holding(self, site: Site<'m>) -> Res<Option<Id<FunctionInfo>>> {
+    pub(crate) fn callable_holding(self, site: Site<'m>) -> Option<Id<FunctionInfo>> {
         if self.functions_named(site.file, site.symbol).len() > 1 {
             if let Some(own) = self.namesake_holding(site.file, site.symbol, (site.line, site.column())) {
-                return Ok(Some(own));
+                return Some(own);
             }
         }
         self.find_enclosing_callable(site, site.symbol)

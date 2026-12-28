@@ -5,9 +5,11 @@ use super::walk::ELEMENT_STEP;
 use crate::basics::names::without_spaces;
 use crate::calls::{Receiver, Written};
 use crate::classes::plain_symbol;
+use crate::groups::add_once;
+use crate::shape::ends_at;
 use crate::tables::Overload;
 use crate::{Cx, Literals, Place, Point, Res, Segment, SymbolDef};
-use link_api::Text;
+use link_api::{is_said, Text};
 use link_shared::written::is_word;
 use model::{said, trim, FileId, FunctionInfoGeneric, Id, Language};
 
@@ -101,14 +103,14 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#genericHeadChainPoint@6de52d43dbf2
     pub(crate) fn generic_head_chain_point(self, place: Place, from: Text, arg_types: &[Option<Text>], element: bool) -> Res<Option<Point>> {
         let (run, language) = (self.run, self.run.language_of(place.file));
-        let Some(chain) = self.chain_of_value(from, language)? else { return Ok(None) };
+        let Some(chain) = self.chain_of_value(from, language) else { return Ok(None) };
         // Plain names up to the first call (`fetch()`, `client.fetch()`, `this.client.fetch()`).
         let Some(call) = chain.iter().position(|step| step.call).filter(|call| *call < 3) else { return Ok(None) };
         let (head, mut rest) = chain.split_at(call + 1);
         if rest.is_empty() || head.iter().any(|step| step.ctor) {
             return Ok(None);
         }
-        let called = [run.texts.get(self.dotted_path(head)?), "()"].concat();
+        let called = [run.texts.get(self.dotted_path(head)), "()"].concat();
         let Some(result) = self.generic_result(place, run.texts.keep(&called), None, Some(arg_types))? else { return Ok(None) };
         let receiver = Receiver::none(place.consumer);
         let point = if self.is_element_step(&rest[0]) {
@@ -149,7 +151,7 @@ impl<'m> Cx<'_, 'm> {
         awaited: bool,
     ) -> Res<Option<Point>> {
         match self.generic_result(place, from, type_args, arg_types)? {
-            Some(result) => self.returned_point(Some(result.text), result.file, Receiver::none(place.consumer), awaited, None),
+            Some(result) => self.point_of_written(place, result, awaited),
             None => Ok(None),
         }
     }
@@ -166,23 +168,23 @@ impl<'m> Cx<'_, 'm> {
     ) -> Res<Option<Written>> {
         let Place { file, symbol, .. } = place;
         let language = self.run.language_of(file);
-        let Some(chain) = self.chain_of_value(from, language)? else { return Ok(None) };
+        let Some(chain) = self.chain_of_value(from, language) else { return Ok(None) };
         let Some((last, names)) = chain.split_last().filter(|(last, _)| last.call) else { return Ok(None) };
         if names.len() > 2 || names.iter().any(|step| step.call || step.ctor) {
             return Ok(None);
         }
         let called = GenericCall { language, caller: file, read_in: file, callee: file, qualified: !names.is_empty(), type_args, arg_types };
         if called.qualified {
-            let Some(link) = self.qualified_function_link(file, symbol, self.dotted_path(&chain)?)? else { return Ok(None) };
+            let Some(link) = self.qualified_function_link(file, symbol, self.dotted_path(&chain))? else { return Ok(None) };
             let Some(def) = self.linked_def(&link)? else { return Ok(None) };
             let (name, last) = (self.run.texts.get(def.name), self.run.texts.get(last.name));
-            if name.strip_suffix(last).is_none_or(|before| !before.is_empty() && !before.ends_with('.')) {
+            if !ends_at(name, last, ".") {
                 return Ok(None);
             }
             return self.generic_of_def(def, GenericCall { callee: link.target_file, ..called });
         }
         let linked = self.linked_head_def(file, symbol, last.name)?;
-        if let Some(own) = self.or_in_file(linked, file, last.name)? {
+        if let Some(own) = self.or_in_file(linked, file, last.name) {
             return self.generic_of_def(own, called);
         }
         let link = match self.imported_function_link(file, symbol, last.name)? {
@@ -223,12 +225,7 @@ impl<'m> Cx<'_, 'm> {
         for overload in overloads {
             let Some((generic, returned)) = overload.generic.zip(overload.returned) else { continue };
             let params = generic.of(model).params.of(model);
-            let binds_all = || {
-                arg_types
-                    .iter()
-                    .enumerate()
-                    .all(|(at, of)| of.and_then(Text::said).is_none() || params.get(at).is_some_and(|param| param.and_then(said).is_some()))
-            };
+            let binds_all = || arg_types.iter().enumerate().all(|(at, of)| !is_said(*of) || params.get(at).is_some_and(|param| param.and_then(said).is_some()));
             if usize::try_from(overload.arity) != Ok(arg_types.len()) || !binds_all() {
                 continue;
             }
@@ -295,9 +292,7 @@ impl<'m> Cx<'_, 'm> {
             match bound[parameter].filter(|(argument, _)| *argument != Text::EMPTY) {
                 Some((argument, file)) => {
                     result.push_str(run.texts.get(argument));
-                    if !spelled.contains(&file) {
-                        spelled.push(file);
-                    }
+                    add_once(&mut spelled, file);
                 }
                 None => complete = false,
             }

@@ -13,7 +13,7 @@ fn asked<T>(stated: &str, files: &[(&str, &str)], ask: impl FnOnce(Cx) -> T) -> 
 
 /// The definition that the file has under the name.
 fn def(cx: Cx, name: &str) -> SymbolDef {
-    *cx.symbol_in(cx.file_of(FILE), cx.name(name)).unwrap().unwrap()
+    *cx.symbol_in(cx.file_of(FILE), cx.name(name)).unwrap()
 }
 
 /// Whether `Club` can have the members, for a call on line 3.

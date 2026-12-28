@@ -2,6 +2,7 @@
 //! the definition and leave the link to the end.
 
 use super::{Asked, Found, Step};
+use crate::basics::names::without_parameters;
 use crate::classes::Hit;
 use crate::context::Told;
 use crate::rules::Declarer;
@@ -30,7 +31,7 @@ impl<'m> Cx<'_, 'm> {
         let mut lacked = found.lacked;
         // Does not depend on the end of the path that is tried.
         let owned = OnceCell::new();
-        let plain = |name: Text| texts.get(name).split('(').next();
+        let plain = |name: Text| without_parameters(texts.get(name));
         let by_path = |def: SymbolDef| Found { def: Some(def), strategy: SymbolLinkStrategy::DeepQualified, ..found };
         let mut suffix = texts.get(site.name);
         for behind in 1..parts.len() {
@@ -62,9 +63,9 @@ impl<'m> Cx<'_, 'm> {
             }
             // Found by the leaf alone: another class overrides what the written one inherits, or has what that one lacks.
             if by_suffix.is_none() || is_last {
-                if let Some(written) = written()? {
+                if let Some(written) = written() {
                     match self.member_meant(file, written, leaf, *def)? {
-                        Told::Is(meant) => return Ok(ControlFlow::Break(Some(self.inherited_link(site, meant, written, file)?))),
+                        Told::Is(meant) => return Ok(ControlFlow::Break(Some(self.inherited_link(site, meant, written, file)))),
                         Told::Nothing if !site.head_is_subject => {
                             lacked = Some(*def);
                             break;
@@ -92,10 +93,10 @@ impl<'m> Cx<'_, 'm> {
             return Ok(ControlFlow::Continue(Found { file, ..by_path(def) }));
         }
         // `MonitorsAPI.update(id)`, where the class of the other file has the member from its base.
-        let class = if asked.of_two { self.instance_class(site, asked, &found, head)? } else { written()? };
+        let class = if asked.of_two { self.instance_class(site, asked, &found, head) } else { written() };
         if let Some(class) = class.and_then(Text::said) {
             if let Some(inherited) = self.instance_member(TypeRef { name: class, file }, leaf, None)? {
-                return Ok(ControlFlow::Break(Some(self.inherited_link(site, inherited, class, file)?)));
+                return Ok(ControlFlow::Break(Some(self.inherited_link(site, inherited, class, file))));
             }
         }
         Ok(ControlFlow::Continue(Found { lacked, ..found }))
@@ -103,23 +104,23 @@ impl<'m> Cx<'_, 'm> {
 
     /// The class of the other file that the call writes before the member. None for a receiver that is bound again on the way,
     /// and for a head that stands for the module itself.
-    fn class_written(self, site: Site<'m>, asked: &Asked<'m>, found: &Found, parts: &[Text]) -> Res<Option<Text>> {
+    fn class_written(self, site: Site<'m>, asked: &Asked<'m>, found: &Found, parts: &[Text]) -> Option<Text> {
         if site.call.receiver_rebound(self.run.model()).is_some() {
-            return Ok(None);
+            return None;
         }
         let written = if parts.len() > 2 {
-            self.class_written_before_member(&asked.imports_here, found.file, parts)?
+            self.class_written_before_member(&asked.imports_here, found.file, parts)
         } else if self.binds_whole_module(&asked.imports_here, parts[0], found.file) {
             None
         } else {
-            self.instance_class(site, asked, found, parts[0])?
+            self.instance_class(site, asked, found, parts[0])
         };
-        Ok(written.and_then(Text::said))
+        written.and_then(Text::said)
     }
 
     /// The class of the other file that the head names: the class itself, or the one that the default export is an instance of
     /// (`export default new Agents()`). A name that is no class there is answered where the import does not take the default.
-    fn instance_class(self, site: Site<'m>, asked: &Asked<'m>, found: &Found, head: Text) -> Res<Option<Text>> {
+    fn instance_class(self, site: Site<'m>, asked: &Asked<'m>, found: &Found, head: Text) -> Option<Text> {
         let (run, model, file) = (self.run, self.run.model(), found.file);
         let has_class = |name: Text| self.tables.class_at.has(file, name);
         let bound = match found.bound_name {
@@ -128,26 +129,30 @@ impl<'m> Cx<'_, 'm> {
                 let from = |import: &&ImportInfo| site.target.is_some_and(|target| import.source == target) && asked.imports_here.lists(run, import, head);
                 let import = asked.imports_here.iter().find(from);
                 let imported = import.and_then(|import| self.own_value(import.aliases(model), head)).unwrap_or(head);
-                self.exported_class_name(file, imported)?
+                self.exported_class_name(file, imported)
             }
         };
         if has_class(bound) {
-            return Ok(Some(bound));
+            return Some(bound);
         }
         if !found.bound_default && !asked.imports_here.iter().any(|import| self.default_binding(import, head)) {
-            return Ok(None);
+            return None;
         }
         let default = run.analysis(file).exports.of(model).iter().find(|export| export.kind == ExportInfoKind::Default);
-        Ok(default.and_then(|export| export.instance_of).map(Text::from).filter(|class| has_class(*class)))
+        default.and_then(|export| export.instance_of).map(Text::from).filter(|class| has_class(*class))
     }
 
     /// The link to a member of the class, its own or one that it inherits, which the link says.
-    pub(super) fn inherited_link(self, site: Site<'m>, member: Hit, class: Text, file: FileId) -> Res<Link> {
+    pub(super) fn inherited_link(self, site: Site<'m>, member: Hit, class: Text, file: FileId) -> Link {
         let confidence = if site.confidence == Some(Confidence::Ambiguous) { Confidence::Ambiguous } else { Confidence::Inferred };
-        let own = self.is_under(member.symbol, class);
+        let own = self.is_member_of(member.symbol, class);
         let strategy = if own { SymbolLinkStrategy::ClassName } else { SymbolLinkStrategy::Inheritance };
-        let link = self.make_link(site, member, confidence, strategy)?;
-        Ok(if own { link } else { link.through(TypeRef { name: class, file }) })
+        let link = self.make_link(site, member, confidence, strategy);
+        if own {
+            link
+        } else {
+            link.through(TypeRef { name: class, file })
+        }
     }
 
     /// `from cup import bay`, where the package hands on the function `bay` of `cup/bay.py`: another function of that file is no

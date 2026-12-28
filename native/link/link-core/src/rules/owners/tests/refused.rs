@@ -1,7 +1,7 @@
 //! A bare call and the members of classes that its caller is not in.
 
 use crate::rules::{paths_down_to, OtherMember};
-use crate::tests::{call, class, classes, fields, function, list, param, with_run, Given};
+use crate::tests::{call, class, classes, fields, function, functions, list, param, params, with_run, Given};
 use crate::Cx;
 
 const WHOLE: &str = r#""frontEnd":{"parser":"tree-sitter","grammar":"cpp"}"#;
@@ -25,7 +25,7 @@ const WORLD: World = World { call: ONE, caller: "", garage: "", load: "", rest: 
 impl World<'_> {
     fn ask<T>(self, ask: impl for<'r, 'm> FnOnce(Cx<'r, 'm>) -> T) -> T {
         let play = function("play", [4, 6], &fields(&[self.caller, &list("calls", &[call("load", 5, self.call)])]));
-        let load = function("load", [22, 23], &fields(&[&list("params", &[param("crate", "")]), self.load]));
+        let load = function("load", [22, 23], &fields(&[&params(&[param("crate", "")]), self.load]));
         let rows = [&[class("Garage", [1, 9], &[play], self.garage), class("Van", [21, 29], &[load], "")], self.rest].concat();
         let file = fields(&[self.read, &classes(&rows)]);
         with_run(Given { language: "cpp", stated: HIDES, files: &[("a.cpp", &file)], ..Given::default() }, ask)
@@ -83,7 +83,7 @@ fn what_is_above_the_class_or_not_known_leaves_the_count_to_decide() {
 fn the_classes_around_that_of_the_caller_count_too() {
     let of = |outer: &str| {
         let play = function("play", [4, 6], &list("calls", &[call("load", 5, ONE)]));
-        let load = function("load", [22, 23], &list("params", &[param("crate", "")]));
+        let load = function("load", [22, 23], &params(&[param("crate", "")]));
         let rows = [class("Yard", [1, 19], &[], outer), class("Yard::Garage", [2, 9], &[play], ""), class("Van", [21, 29], &[load], "")];
         with_run(Given { language: "cpp", stated: HIDES, files: &[("a.cpp", &fields(&[WHOLE, &classes(&rows)]))], ..Given::default() }, |cx| {
             let (file, name) = (cx.file_of("a.cpp"), cx.name("load"));
@@ -98,8 +98,8 @@ fn the_classes_around_that_of_the_caller_count_too() {
 fn a_free_function_is_known_and_a_member_of_an_unknown_class_is_not() {
     let of = |caller: &str, owner: Option<&str>| {
         let play = function(caller, [4, 6], &list("calls", &[call("load", 5, ONE)]));
-        let load = function("load", [22, 23], &list("params", &[param("crate", "")]));
-        let file = fields(&[WHOLE, &list("functions", &[play]), &classes(&[class("Van", [21, 29], &[load], "")])]);
+        let load = function("load", [22, 23], &params(&[param("crate", "")]));
+        let file = fields(&[WHOLE, &functions(&[play]), &classes(&[class("Van", [21, 29], &[load], "")])]);
         with_run(Given { language: "cpp", stated: HIDES, files: &[("a.cpp", &file)], ..Given::default() }, |cx| {
             let (file, name) = (cx.file_of("a.cpp"), cx.name("load"));
             cx.names_no_member_of(cx.site("a.cpp", caller, 5), owner.map(|owner| cx.name(owner)), cx.holders_of(file, name), name).unwrap()
@@ -112,7 +112,7 @@ fn a_free_function_is_known_and_a_member_of_an_unknown_class_is_not() {
 fn a_member_of_another_class_is_kept_guessed_or_dropped() {
     let of = |stated: &str, loaded: &str, van: [u32; 2], more: &str, owner: Option<&str>| {
         let play = function("play", [4, 6], &list("calls", &[call("load", 5, more)]));
-        let load = function("load", [7, 7], &list("params", &[param("crate", "")]));
+        let load = function("load", [7, 7], &params(&[param("crate", "")]));
         let file = fields(&[WHOLE, &classes(&[class("Van", van, &[load], ""), class("Garage", [3, 9], &[play], "")])]);
         with_run(Given { language: "cpp", stated, loaded, files: &[("a.cpp", &file)], ..Given::default() }, |cx| {
             let van = owner.and_then(|owner| cx.class_of(crate::TypeRef { name: cx.name(owner), file: cx.file_of("a.cpp") }));

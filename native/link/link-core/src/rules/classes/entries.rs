@@ -19,7 +19,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let written = self.written_includes(file)?;
         let path = self.run.path(entry.file);
         let below = path.match_indices('/').map(|(slash, _)| &path[slash + 1..]);
-        Ok(std::iter::once(path).chain(below).any(|end| self.run.texts.find(end).is_some_and(|end| written.contains(end))))
+        Ok(std::iter::once(path).chain(below).any(|end| written.has_text(&self.run.texts, end)))
     }
 
     /// The paths that the includes of a file and of every file that they lead to write. One that led nowhere still names its
@@ -40,14 +40,14 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn means_only_class(self, file: FileId, entry: ClassEntry, name: Text) -> Res<bool> {
         let project = self.run.analysis(file).project_id;
         Ok(!self.private_class_elsewhere(entry.file, file, name)
-            && self.is_safe_heuristic_target(Entry { file: Some(entry.file), project: entry.project, count: entry.count }, file, project.into(), true)?
+            && self.is_safe_heuristic_target(Entry { file: Some(entry.file), project: entry.project, count: entry.count }, file, project.into(), true)
             && self.counts_once_for(entry, file)?
             && !self.unbound_across_modules(file, name, entry.file)?)
     }
 
     /// The one definition of a name in the family of the caller's language, or none.
     // port: src/core/symbol-linker.ts#leafEntryFor@4c761e560438
-    pub(crate) fn leaf_entry_for(self, entry: Option<&ByFamily<LeafEntry>>, file: FileId, language: Option<Language>) -> Res<Option<LeafEntry>> {
+    pub(crate) fn leaf_entry_for(self, entry: Option<&ByFamily<LeafEntry>>, file: FileId, language: Option<Language>) -> Option<LeafEntry> {
         self.entry_of_family(entry, file, language)
     }
 }

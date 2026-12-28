@@ -84,7 +84,7 @@ impl<'m> Cx<'_, 'm> {
             // `for _, kit := range squad.Wrap(kit)`: an element of what the generic call gives.
             if let Some(result) = self.generic_result(place, from, type_args, arg_types)? {
                 if let Some(held) = self.declared_element_in(self.run.language_of(place.file), result.text, result.file, None)? {
-                    let point = self.returned_point(Some(held.text), held.file, Receiver::none(place.consumer), false, None)?;
+                    let point = self.point_of_written(place, held, false)?;
                     if point.is_some() {
                         return Ok(point);
                     }
@@ -94,7 +94,7 @@ impl<'m> Cx<'_, 'm> {
         if let Some(iterator) = local.iterator.filter(|_| local.from_index.is_some() || local.element) {
             return self.element_of_iterator(place, from, iterator, local.awaited, depth);
         }
-        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file))? else { return Ok(None) };
+        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file)) else { return Ok(None) };
         if local.from_index.is_some() || local.element {
             return self.element_of_value(place, local, &chain, depth);
         }
@@ -111,7 +111,7 @@ impl<'m> Cx<'_, 'm> {
     /// The member that a pattern or a plain read takes off a value (`const { coach } = club`), by its declaration.
     fn awaited_member(self, place: Place, from: Text, awaited: bool, depth: u32) -> Res<Option<Point>> {
         let run = self.run;
-        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file))?.filter(|chain| chain.len() >= 2) else { return Ok(None) };
+        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file)).filter(|chain| chain.len() >= 2) else { return Ok(None) };
         let (head, hop) = (chain[0], &chain[chain.len() - 1]);
         // `var kit = options.Value`: the read takes the value out of the wrapper, as the same step of a chain does.
         if !hop.call && self.takes_out_of_wrapper(run.language_of(place.file), hop)? {
@@ -135,18 +135,15 @@ impl<'m> Cx<'_, 'm> {
     /// What an iterator stands at (`clubs.begin()`): an element of what it is called on. Where that is no collection the call is
     /// one like any other.
     fn element_of_iterator(self, place: Place, from: Text, iterator: Text, awaited: bool, depth: u32) -> Res<Option<Point>> {
-        let run = self.run;
-        let chain = self.chain_of_value(from, self.run.language_of(place.file))?.filter(|chain| chain.len() >= 2);
+        let chain = self.chain_of_value(from, self.run.language_of(place.file)).filter(|chain| chain.len() >= 2);
         let held = match &chain {
             Some(chain) => self.chain_declared_type(place, &chain[..chain.len() - 1], depth)?,
             None => None,
         };
         if let Some(held) = held {
-            let taken = if run.texts.get(iterator) == "dereferenced" { ElementUse::Dereferenced } else { ElementUse::Iterated };
-            let element_of = run.ask(run.language_of(held.file)).collection_element_of()?;
-            let element = element_of.and_then(|element_of| element_of(trim(run.texts.get(held.written)), Some(taken)));
-            if let Some(element) = element.filter(|element| !element.is_empty()) {
-                return self.returned_point(Some(run.texts.keep(&element)), held.file, Receiver::none(place.consumer), false, None);
+            let taken = if self.run.texts.get(iterator) == "dereferenced" { ElementUse::Dereferenced } else { ElementUse::Iterated };
+            if let Some(element) = self.declared_element_in(self.run.language_of(held.file), held.written, held.file, Some(taken))? {
+                return self.point_of_written(place, element, false);
             }
         }
         self.initializer_point(place, &Initializer { from: Some(from), awaited, ..Initializer::default() }, depth + 1)
@@ -166,9 +163,8 @@ impl<'m> Cx<'_, 'm> {
         }
         let kept = run.texts.keep(written);
         let Some(index) = local.from_index else {
-            let held = self.declared_element_in(language, kept, declared.file, None)?;
-            return match held.filter(|held| held.text != Text::EMPTY) {
-                Some(Written { text, file }) => self.returned_point(Some(text), file, Receiver::none(place.consumer), false, None),
+            return match self.declared_element_in(language, kept, declared.file, None)? {
+                Some(held) => self.point_of_written(place, held, false),
                 None => Ok(None),
             };
         };
@@ -177,13 +173,13 @@ impl<'m> Cx<'_, 'm> {
         let element =
             elements_of.and_then(|elements_of| tuple_element_at(elements_of, written, std::iter::once(index).chain(inner.iter().map(|at| at.cast_signed()))));
         if let Some(element) = element.filter(|element| !element.is_empty()) {
-            return self.returned_point(Some(run.texts.keep(&element)), declared.file, Receiver::none(place.consumer), false, None);
+            return self.point_of_written(place, Written { text: run.texts.keep(&element), file: declared.file }, false);
         }
         if !run.states(language, |stated| stated.binds_struct_fields) {
             return Ok(None);
         }
         // `auto [club, rank] = standing()` over a class of the project: its members in the order they are declared in.
-        let holder = self.returned_point(Some(kept), declared.file, Receiver::none(place.consumer), false, None)?;
+        let holder = self.point_of_written(place, Written { text: kept, file: declared.file }, false)?;
         let Some((name, file)) = holder.and_then(|holder| Some((holder.type_name, holder.type_file?))) else { return Ok(None) };
         let Some(class) = self.class_info(TypeRef { name, file }).filter(|class| said(class.extends).is_none()) else { return Ok(None) };
         let mut members = class.properties.of(model).iter().filter(|property| !property.is_static);
@@ -192,7 +188,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let field = usize::try_from(index).ok().and_then(|index| members.nth(index)).and_then(|member| said(member.r#type));
         match field {
-            Some(field) => self.returned_point(Some(field.into()), file, Receiver::none(place.consumer), false, None),
+            Some(field) => self.point_of_written(place, Written { text: field.into(), file }, false),
             None => Ok(None),
         }
     }

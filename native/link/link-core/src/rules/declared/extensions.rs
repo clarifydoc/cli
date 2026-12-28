@@ -88,12 +88,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 if !through_owner(one)?.is_some_and(|class| reached.classes.contains(&class)) {
                     continue;
                 }
-                let is_known = match known {
-                    Some(known) => known,
-                    None => type_file != Some(file) || by_owner || self.bare_name_reaches(file, type_name)?,
-                };
-                known = Some(is_known);
-                if is_known {
+                if *known.get_or_insert_with(|| type_file != Some(file) || by_owner || self.bare_name_reaches(file, type_name)) {
                     hits.push(one);
                 }
             }

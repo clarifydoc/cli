@@ -65,7 +65,7 @@ pub fn build_class_at(run: &Run, twins: &[Twins]) -> TwinKeyed<Id<ClassInfo>> {
             at.own.set((file, run.class_name(class.of(run.model()))), class);
         }
         for (id, class) in classes.ids().zip(classes.of(run.model())).filter(|(_, class)| twins.has(run.class_name(class))) {
-            at.twin.set((file, class_key(run, class)), id);
+            at.set_twin(file, class_key(run, class), id);
         }
     }
     at

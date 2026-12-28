@@ -32,8 +32,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         }
         // A route that was moved onto the definition of its handler (a `resources` row on `def index`) is served by that method.
         if let Some(on) = cx.method_at_route(self.file, name, line).filter(|on| on.function.of(model).line == line) {
-            let symbol = run.texts.member(run.class_name(on.class.of(model)), on.function.of(model).name);
-            return Ok(vec![self.link(handler, (self.file, symbol, line), Confidence::Inferred, SymbolLinkStrategy::RouteScan)]);
+            return Ok(vec![self.link(handler, (self.file, on.symbol(run), line), Confidence::Inferred, SymbolLinkStrategy::RouteScan)]);
         }
         self.scanned(handler, name, unseen)
     }

@@ -6,13 +6,13 @@ use crate::basics::names::{after_last, before_generics, before_last};
 use crate::groups::add_once;
 use crate::languages::nested_needs_owner;
 use crate::lookup::pick::path_to;
-use crate::shape::{begins_at, ends_at};
+use crate::shape::{before, begins_at, ends_at};
 use crate::tables::{OwnerPackage, TypeRef, CLASS_FILES_CAP};
 use crate::{Cx, Res};
 use js_regex::js_regex;
 use link_api::{Run, Text};
 use link_shared::only;
-use link_shared::written::is_capitalized;
+use link_shared::written::{is_capitalized, is_class_like};
 use model::{is_space, trim, FileAnalysis, FileId, FunctionInfo, ImportInfo, Language, ManifestFactsHas, Str};
 
 /// How many supertypes an owner path is followed through.
@@ -68,9 +68,9 @@ impl<'r> Cx<'r, '_> {
             return Ok(unsaid(written));
         }
         let bound = self.binding(imports, head);
-        let exported = bound.iter().filter_map(|import| self.alias_of(import, head)).find(|name| js_regex!(r"^[A-Z]\w*$").test(*name));
+        let exported = bound.iter().filter_map(|import| self.alias_of(import, head)).find(|name| is_class_like(name));
         // `Shop.Entry` beside `import league.Shop as LeagueShop`: that import does not bind `Shop`, the file's own package may.
-        let renamed_away = || run.texts.find(head).is_some_and(|head| imports.iter().any(|import| self.renames_to(import, head)));
+        let renamed_away = || run.texts.find(head).is_some_and(|head| imports.iter().any(|import| run.renames_to(import, head)));
         let package = source.package_name(model).map_or("", |package| run.text(package));
         if packaged && bound.is_empty() && !package.is_empty() && renamed_away() {
             let path = OwnerPackage { path: package.to_string(), source: file, inline: false, maybe: true };
@@ -93,7 +93,7 @@ impl<'r> Cx<'r, '_> {
     fn binding<'i>(self, imports: &'i [ImportInfo], name: &str) -> Vec<&'i ImportInfo> {
         let (run, model) = (self.run, self.run.model());
         let Some(text) = run.texts.find(name) else { return Vec::new() };
-        let lists = |import: &ImportInfo| run.specifiers(import).has(text) && !self.renames_to(import, text);
+        let lists = |import: &ImportInfo| run.specifiers(import).has(text) && !run.renames_to(import, text);
         imports.iter().filter(|import| import.glob(model).is_none() && (self.alias_of(import, name).is_some() || lists(import))).collect()
     }
 
@@ -141,8 +141,7 @@ impl<'r> Cx<'r, '_> {
                 return hits;
             }
         }
-        let ends = |package: &str| package.strip_suffix(said.path.as_str()).is_some_and(|package| package.ends_with('.'));
-        packages.iter().filter(|(_, package)| ends(package)).map(|(file, _)| *file).collect()
+        packages.iter().filter(|(_, package)| before(package, ".", &said.path).is_some()).map(|(file, _)| *file).collect()
     }
 
     /// The class at the end of an owner path. The file of the owner is the one that its name means from the written place;
@@ -257,20 +256,20 @@ impl<'r> Cx<'r, '_> {
     /// up lexically (`lexicalConstants`), still with the `::` in front when it is written so (`::Club`): the class that is
     /// declared there, never the `League::Club` of the namespace around the caller.
     // port: src/core/symbol-linker.ts#scopedTypeName@c9c06fa544f1
-    pub(crate) fn scoped_type_name(self, written: Option<&str>, language: Language) -> Res<Option<Text>> {
-        let Some(written) = written else { return Ok(None) };
-        self.caches.members.scoped_names.get_or_try((self.run.texts.keep(written), language), || self.read_scoped_type_name(written, language))
+    pub(crate) fn scoped_type_name(self, written: Option<&str>, language: Language) -> Option<Text> {
+        let written = written?;
+        self.caches.members.scoped_names.get_or((self.run.texts.keep(written), language), || self.read_scoped_type_name(written, language))
     }
 
-    fn read_scoped_type_name(self, written: &str, language: Language) -> Res<Option<Text>> {
-        let Some(name) = self.receiver_type_name(Some(written), language, true).and_then(Text::said) else { return Ok(None) };
+    fn read_scoped_type_name(self, written: &str, language: Language) -> Option<Text> {
+        let name = self.receiver_type_name(Some(written), language, true).and_then(Text::said)?;
         if !written.contains("::") || !self.run.gives(language, ManifestFactsHas::LexicalConstants) {
-            return Ok(Some(name));
+            return Some(name);
         }
         let leaf = after_last(self.run.texts.get(name), ":");
         let absolute = js_regex!(r"(?<![\w:])(?:::[A-Z]\w*)+(?![\w:])").exec(written, 0);
-        let is_the_name = |path: &&str| path.strip_suffix(leaf).is_some_and(|around| around.ends_with("::"));
-        Ok(Some(absolute.as_ref().map(|found| found.as_str()).filter(is_the_name).map_or(name, |path| self.run.texts.keep(path))))
+        let is_the_name = |path: &&str| before(path, "::", leaf).is_some();
+        Some(absolute.as_ref().map(|found| found.as_str()).filter(is_the_name).map_or(name, |path| self.run.texts.keep(path)))
     }
 
     /// The path with `::` that a written type spells for the name (`league::Club` in `const league::Club&`). None where the
@@ -326,7 +325,7 @@ pub(crate) fn owner_qualifier(as_written: Option<&str>, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, fields, function, list, with_run, Given};
+    use crate::tests::{class, classes, fields, function, functions, with_run, Given};
 
     /// The class of a name is the one of the file that is seen, and a type that a file writes is the class of that file.
     struct Seen<'r, 'm> {
@@ -411,7 +410,7 @@ mod tests {
     #[test]
     fn the_names_in_front_of_an_owner_are_its_package() {
         let imports = r#""imports":[{"source":"league","specifiers":["cup"]},{"source":"a","specifiers":["twice"]},{"source":"b","specifiers":["twice"]}]"#;
-        let functions = list("functions", &[function("play", [3, 4], r#""params":[{"name":"shop"}]"#)]);
+        let functions = functions(&[function("play", [3, 4], r#""params":[{"name":"shop"}]"#)]);
         let garage = classes(&[class("Garage", [5, 9], &[function("park", [6, 7], r#""params":[{"name":"van"}]"#)], r#""properties":[{"name":"car"}]"#)]);
         let own = fields(&[imports, &functions, &garage]);
         in_packages(PACKAGED, &[("club.go", "x", &own)], |cx| {
@@ -562,7 +561,7 @@ mod tests {
     fn a_name_from_the_top_keeps_its_path_where_scopes_are_searched() {
         let name = |stated: &str, written: &str| {
             with_run(Given { stated, files: &[("club.go", "")], ..Given::default() }, |cx| {
-                let name = cx.scoped_type_name(Some(written), Language::Go).unwrap();
+                let name = cx.scoped_type_name(Some(written), Language::Go);
                 name.map(|name| cx.run.texts.get(name).to_string()).unwrap_or_default()
             })
         };

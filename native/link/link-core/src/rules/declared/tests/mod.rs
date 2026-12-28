@@ -6,7 +6,7 @@ mod links;
 mod refusals;
 
 use crate::calls::Made;
-use crate::tests::{call, class, classes, fields, function, list, with_run, Given};
+use crate::tests::{call, class, classes, fields, function, link_shown, list, params, typed, typed_with, with_run, Given};
 use crate::{Cx, Link, Point, Res};
 use link_api::{Hooks, Text};
 
@@ -51,12 +51,7 @@ fn one_class(class: String) -> String {
 
 /// A list of one parameter with this type.
 fn takes(name: &str, written: &str, more: &str) -> String {
-    list("params", &[named(name, written, more)])
-}
-
-/// A name with its type, as a parameter, a local and a field have it.
-fn named(name: &str, written: &str, more: &str) -> String {
-    crate::tests::object(&[&format!(r#""name":"{name}","type":"{written}""#), more])
+    params(&[typed_with(name, written, more)])
 }
 
 const IS_RECEIVER: &str = r#""isReceiver":true"#;
@@ -102,10 +97,9 @@ impl<'a> League<'a> {
 /// The link and those beside it, each as `file symbol:line strategy`, with ` on type` where it says on which type the member
 /// was called.
 fn told(cx: Cx, link: Res<Option<Link>>) -> Vec<String> {
-    let texts = &cx.run.texts;
     let shown = |link: &Link| {
-        let on = link.via_type.map_or(String::new(), |name| [" on ", texts.get(name)].concat());
-        format!("{} {}:{} {:?}{on}", cx.run.path(link.target_file), texts.get(link.target_symbol), link.target_line, link.strategy)
+        let on = link.via_type.map_or(String::new(), |name| [" on ", cx.run.texts.get(name)].concat());
+        format!("{} {:?}{on}", link_shown(cx.run, link), link.strategy)
     };
     let beside = cx.caches.calls.extra.borrow();
     link.unwrap().iter().chain(beside.iter().map(|Made { link, .. }| link)).map(shown).collect()

@@ -4,7 +4,7 @@
 use super::{answered, Asked, Found, Step};
 use crate::basics::names::before_last;
 use crate::{Cx, Res, Site};
-use link_api::Text;
+use link_api::{is_said, Text};
 use model::says;
 use std::ops::ControlFlow;
 
@@ -30,7 +30,7 @@ impl<'m> Cx<'_, 'm> {
         }
         // `kit::Bench<T>::swap(o)`, read as `Bench.swap`: where the project declares `Bench` in other namespaces only, no
         // namesake's member is meant.
-        let through_type = parts.len() == 2 && site.receiver_type.and_then(Text::said).is_some() && !says(site.call.receiver_qualifier(run.model()));
+        let through_type = parts.len() == 2 && is_said(site.receiver_type) && !says(site.call.receiver_qualifier(run.model()));
         if through_type && self.written_through_foreign_namespace(site, parts[0])? {
             return Ok(ControlFlow::Break(None));
         }
@@ -48,7 +48,7 @@ impl<'m> Cx<'_, 'm> {
     /// names of a longer path names no class, and neither does the variable that holds what a library's type made.
     fn by_the_class_name(self, site: Site<'m>, parts: &[Text]) -> Res<Step<()>> {
         let (run, head) = (self.run, parts[0]);
-        if self.cut_name_names_no_type(site)?
+        if self.cut_name_names_no_type(site)
             || parts.len() == 2 && self.local_hides_class_head(site.file, site.symbol, head)?
             || self.receiver_from_library(site, Some(parts[parts.len() - 2]))?
         {
@@ -58,7 +58,7 @@ impl<'m> Cx<'_, 'm> {
         let link = match self.nested_head_member(site, parts, &mut lacks_member)? {
             None if !lacks_member => {
                 let (path_call, head_cut) = (self.calls_by_path(site), site.receiver_cut(run.model()).is_some());
-                self.class_name_member(site, &self.scoped_head(site, parts)?, path_call, Some(&mut lacks_member), None, head_cut)?
+                self.class_name_member(site, &self.scoped_head(site, parts), path_call, Some(&mut lacks_member), None, head_cut)?
             }
             link => link,
         };
@@ -66,7 +66,7 @@ impl<'m> Cx<'_, 'm> {
         if link.is_some() || lacks_member {
             return Ok(ControlFlow::Break(link));
         }
-        if parts.len() < 3 || self.shadowed_locally(site.file, site.symbol, head)? {
+        if parts.len() < 3 || self.shadowed_locally(site.file, site.symbol, head) {
             return Ok(ControlFlow::Continue(()));
         }
         let completes = run.states(run.language_of(site.file), |facts| facts.nested_package_lookup);

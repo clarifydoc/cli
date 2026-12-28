@@ -1,7 +1,7 @@
 //! `bindings.rs`
 
 use super::*;
-use crate::tests::{import, imports, list};
+use crate::tests::{functions, import, imports, list, params};
 
 fn binds(name: &str, line: u32, more: &str) -> String {
     list("moduleBindings", &[crate::tests::object(&[&format!(r#""name":"{name}","type":"Kit","line":{line}"#), more])])
@@ -57,7 +57,7 @@ fn a_library_and_its_parts_have_one_scope() {
 
 /// A variable of a file outside of every function.
 fn variable(name: &str, written: &str, more: &str) -> String {
-    named(name, &fields(&[&format!(r#""type":"{written}","line":1"#), more]))
+    param(name, &fields(&[&format!(r#""type":"{written}","line":1"#), more]))
 }
 
 fn variables(rows: &[String]) -> String {
@@ -72,7 +72,7 @@ fn module(stated: &str, files: &[(&str, &str)], at: Option<u32>) -> String {
         if let Ok(Some(point)) = point {
             assert_eq!((point.member, point.consumer, point.container), (cx.name("kits"), cx.name("Match"), Some(false)));
         }
-        typed(cx, point)
+        told_type(cx, point)
     })
 }
 
@@ -116,7 +116,7 @@ fn a_variable_of_a_package_is_one_of_all_its_files() {
     let of = |user: &str, files: &[(&str, &str)]| {
         let kinds = classes(&["Kit", "Shirt"]);
         with(shares, &[&[(user, "")], files, &[("kinds.x", &*kinds)]].concat(), |cx| {
-            typed(cx, cx.module_binding_point(cx.file_of(user), cx.name(""), cx.name("kits"), None))
+            told_type(cx, cx.module_binding_point(cx.file_of(user), cx.name(""), cx.name("kits"), None))
         })
     };
     assert_eq!(of("squad/user.x", &[("squad/club.x", &kits("Kit"))]), "kinds.x Kit", "nobody has to export it");
@@ -138,7 +138,7 @@ fn a_language_without_an_import_rule_follows_the_paths() {
 #[test]
 fn a_variable_that_a_call_makes_is_what_the_call_gives() {
     let made = |name: &str, from: &str| variable(name, "", &format!(r#""from":"{from}""#));
-    let gives = |class: &str| list("functions", &[crate::tests::function("draw", [30, 31], &format!(r#""returnType":"{class}""#))]);
+    let gives = |class: &str| functions(&[crate::tests::function("draw", [30, 31], &format!(r#""returnType":"{class}""#))]);
     let of = |rows: &[String], class: &str| module("", &[("user.x", &fields(&[&gives(class), &variables(rows)]))], None);
     assert_eq!([of(&[made("kits", "draw()")], "Kit"), of(&[made("kits", "draw()")], "void")], ["kinds.x Kit", "nothing"]);
     assert_eq!(of(&[made("kits", "cup.draw()"), made("cup", "kits.draw()")], "Kit"), "nothing", "one that reads itself again");
@@ -153,11 +153,11 @@ fn a_local_that_an_imported_function_makes_is_no_owner_of_the_functions_behind_i
     };
     let of = |locals: &[String], functions: &[&str], import: &str| {
         with("", &[("user.x", &user(locals, functions, import))], |cx| {
-            let found = cx.local_factory_binding(cx.file_of("user.x"), cx.name("play"), cx.name("cup")).unwrap();
+            let found = cx.local_factory_binding(cx.file_of("user.x"), cx.name("play"), cx.name("cup"));
             found.map(|found| [found.factory, found.source].map(|text| cx.run.texts.get(text).to_string()))
         })
     };
-    let made = |from: &str| named("cup", &format!(r#""type":"","from":"{from}""#));
+    let made = |from: &str| param("cup", &format!(r#""type":"","from":"{from}""#));
     let names = r#""specifiers":["useCup"]"#;
     assert_eq!(of(&[made("useCup(1)")], &["cup.draw"], names).unwrap(), ["useCup", "cup.x"]);
     assert_eq!(of(&[made("useCup(1)")], &["league.draw"], names), None, "no function stands behind the name");
@@ -173,13 +173,13 @@ fn a_local_that_an_imported_function_makes_is_no_owner_of_the_functions_behind_i
 fn a_class_read_off_a_value_or_a_class_is_the_one_nested_there() {
     const NESTS: &str = r#""nestedClassesAreMembers":{}"#;
     let club = crate::tests::classes(&[
-        crate::tests::class("Club", [1, 19], &[crate::tests::function("play", [10, 15], &list("params", &[of_type("side", "Club")]))], ""),
+        crate::tests::class("Club", [1, 19], &[crate::tests::function("play", [10, 15], &params(&[typed("side", "Club")]))], ""),
         crate::tests::class("Kit", [2, 5], &[], ""),
         crate::tests::class("Cup", [30, 40], &[], ""),
     ]);
     let of = |stated: &str, written: &str| {
         with(stated, &[("user.x", &club)], |cx| match cx.member_construction_point(place(cx, "Club.play"), cx.name(written), 0).unwrap() {
-            Told::Is(point) => typed(cx, Ok(Some(point))),
+            Told::Is(point) => told_type(cx, Ok(Some(point))),
             Told::Nothing => "nothing".to_string(),
             Told::Unsaid => "unsaid".to_string(),
         })
@@ -198,7 +198,7 @@ fn required(user: &str, files: &[(&str, &str)]) -> String {
     let files = [&[("user.x", user)], files, &[("kinds.x", &*kinds)]].concat();
     let stated = r#""moduleBindingsFollowImports":true,"has":{"resolveImport":true}"#;
     with_run(Given { hooks: &REQUIRES, stated, files: &files, ..Given::default() }, |cx| {
-        typed(cx, cx.module_binding_point(cx.file_of("user.x"), cx.name("Match"), cx.name("kits"), None))
+        told_type(cx, cx.module_binding_point(cx.file_of("user.x"), cx.name("Match"), cx.name("kits"), None))
     })
 }
 

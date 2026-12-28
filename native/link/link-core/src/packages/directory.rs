@@ -3,8 +3,9 @@
 
 use crate::context::Told;
 use crate::groups::add_once;
+use crate::shape::ends_at;
 use crate::{Cx, Res};
-use link_api::{Cached, ImportedDirectory, NumberMap, Package, Patch, Run, Text};
+use link_api::{ByText, Cached, ImportedDirectory, NumberMap, Package, Patch, Run, Text};
 use link_shared::{dir_of, file_name, only};
 use model::{said, says, ClassInfo, FileAnalysis, FileId, ImportInfo, Key, Language, ManifestFactsHas};
 
@@ -74,7 +75,7 @@ impl ImportDirectory {
 
     fn by_last_names(&self, run: &Run, source: &str, project: Text) -> Option<Text> {
         let names: Vec<&str> = source.split(['/', '\\', '.', ':']).filter(|name| !name.is_empty()).collect();
-        let named = self.by_name.get(&run.texts.find(names.last()?)?)?;
+        let named = self.by_name.get_text(&run.texts, names.last()?)?;
         let agreeing: Vec<Agreeing> = named.iter().map(|dir| agreeing(run, *dir, &names)).collect();
         let most = agreeing.iter().filter(|one| one.anchored).map(|one| one.names).max();
         let fitting: Vec<&Agreeing> = agreeing.iter().filter(|one| most.is_none_or(|most| one.anchored && one.names == most)).collect();
@@ -174,13 +175,13 @@ struct Declared {
 /// of a class with the other names, it is a part of that class. One written without a path belongs to the class of the
 /// namespace that the file opens.
 // port: src/core/class-namespaces.ts#namespacedPartPlaces@9d84ca9c2412
-pub(crate) fn namespaced_part_places(cx: Cx) -> Res<Vec<Patch>> {
+pub(crate) fn namespaced_part_places(cx: Cx) -> Vec<Patch> {
     let run = cx.run;
     let none = run.texts.keep("");
     let of_class = |class: &ClassInfo| class.namespace.map_or(none, Text::from);
     let classes = |file: &FileAnalysis| file.classes.of(run.model());
     if !run.files().iter().flat_map(classes).any(|class| says(class.namespace)) {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let mut declared: NumberMap<(Language, Text), Declared> = NumberMap::default();
     for file in run.files() {
@@ -215,7 +216,7 @@ pub(crate) fn namespaced_part_places(cx: Cx) -> Res<Vec<Patch>> {
             }
         }
     }
-    Ok(places)
+    places
 }
 
 /// The shortest name first: `A::B::Club` is `Club` of `A::B` before it is `B::Club` of `A`.
@@ -280,7 +281,7 @@ fn below(mut path: &str) -> &str {
 fn bare_extension_namespace(run: &Run, scope: &FileScope, name: Text, declared: &Declared) -> Option<Text> {
     let included = |file: &FileId| {
         let path = run.path(*file);
-        scope.includes.iter().any(|include| path.strip_suffix(include).is_some_and(|before| before.is_empty() || before.ends_with('/')))
+        scope.includes.iter().any(|include| ends_at(path, include, "/"))
     };
     let opened = |namespace: Text| {
         let namespace = run.texts.get(namespace);

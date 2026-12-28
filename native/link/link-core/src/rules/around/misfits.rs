@@ -5,10 +5,9 @@ use crate::basics::arg_fit::{arg_fit, Ranking, TypeFacts, NEVER};
 use crate::calls::{Place, Segment};
 use crate::name_set::NameSet;
 use crate::rules::names::variables::VariableSite;
-use crate::tables::InFile;
 use crate::{Cx, Res, Site, SymbolDef, TypeRef};
 use link_api::{Asked, CallHooks, OverloadTypeKey, Run, Text};
-use model::{said, CallFactsHas, CallInfo, ClassInfo, FileId, List, ParamInfo, Str, TypeAliasInfo};
+use model::{said, CallFactsHas, CallInfo, FileId, List, ParamInfo, Str, TypeAliasInfo};
 use std::borrow::Cow;
 
 /// How the types of a caller's language are compared.
@@ -52,12 +51,6 @@ pub(super) fn is_rebound(run: &Run, call: &CallInfo, place: usize) -> bool {
     call.rebound_args(run.model()).is_some_and(|places| places.of(run.model()).iter().any(|rebound| *rebound as usize == place))
 }
 
-/// The class that the caller is in, whose fields it sees.
-pub(super) fn class_of_caller<'m>(cx: Cx<'_, 'm>, site: Site<'m>) -> Res<Option<InFile<ClassInfo>>> {
-    let class = cx.caller_class(site)?.and_then(|name| cx.class_of(TypeRef { name, file: site.file }));
-    Ok(class.map(|class| (site.file, class)))
-}
-
 impl<'m> Cx<'_, 'm> {
     /// Whether the arguments of the call that a chain begins with cannot be given to the function of the file that has the
     /// name. `false` where the language compares no types, and where either side is unknown.
@@ -65,17 +58,17 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn arguments_misfit(self, place: Place, head: Segment) -> Res<bool> {
         let (run, model, Place { file, symbol, consumer }) = (self.run, self.run.model(), place);
         let language = run.language_of(file);
-        if run.call_facts(language).is_none_or(|calls| calls.has.get(model, CallFactsHas::OverloadTypeKey).is_none()) {
+        if !run.gives_for_calls(language, CallFactsHas::OverloadTypeKey) {
             return Ok(false);
         }
-        let Some(function) = self.enclosing_callable(file, symbol)? else { return Ok(false) };
+        let Some(function) = self.enclosing_callable(file, symbol) else { return Ok(false) };
         let calls = function.of(model).calls.of(model);
         let says_arguments = |call: &&CallInfo| call.name == head.name && call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty());
         if !calls.iter().any(|call| says_arguments(&call)) {
             return Ok(false);
         }
-        let Some(def) = self.symbol_in(file, head.name)? else { return Ok(false) };
-        let Some(target) = self.function_of_def(file, *def)? else { return Ok(false) };
+        let Some(def) = self.symbol_in(file, head.name) else { return Ok(false) };
+        let Some(target) = self.function_of_def(file, *def) else { return Ok(false) };
         let params = filled(run, target.function.of(model).params.of(model).iter());
         let Some(key_of) = run.ask(language).calls().map_or(Ok(None), |calls| calls.overload_type_key())? else { return Ok(false) };
         let compared = Comparison::of(self, file, key_of)?;
@@ -109,24 +102,23 @@ impl<'m> Cx<'_, 'm> {
         let (run, model, call, file) = (self.run, self.run.model(), site.call, site.file);
         let kinds = call.arg_kinds(model).unwrap_or_default().of(model);
         let language = run.language_of(file);
-        let has = |hook| run.call_facts(language).is_some_and(|calls| calls.has.get(model, hook).is_some());
-        let compares = has(CallFactsHas::OverloadTypeKey) && has(CallFactsHas::MisfitCheckedParam);
+        let compares = [CallFactsHas::OverloadTypeKey, CallFactsHas::MisfitCheckedParam].into_iter().all(|hook| run.gives_for_calls(language, hook));
         if !compares || run.texts.get(def.name).contains('.') || !kinds.iter().any(|kind| run.text(*kind).starts_with('@')) {
             return Ok(false);
         }
-        let Some(target) = self.function_of_def(target_file, *def)? else { return Ok(false) };
+        let Some(target) = self.function_of_def(target_file, *def) else { return Ok(false) };
         let params = filled(run, target.function.of(model).params.of(model).iter());
         if kinds.len() > params.len() || params.iter().any(|param| param.variadic(model) == Some(true)) {
             return Ok(false);
         }
-        if self.function_name_count(target_file, def.name)? != 1 || self.is_method_name_of(target_file, def.name) {
+        if self.function_name_count(target_file, def.name) != 1 || self.is_method_name_of(target_file, def.name) {
             return Ok(false);
         }
-        let Some(function) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(false) };
+        let Some(function) = self.find_enclosing_callable(site, site.symbol) else { return Ok(false) };
         let Some(calls) = run.ask(language).calls() else { return Ok(false) };
         let (Some(key_of), Some(is_checked)) = (calls.overload_type_key()?, calls.misfit_checked_param()?) else { return Ok(false) };
         let compared = Comparison::of(self, file, key_of)?;
-        let variables = VariableSite { function, line: self.line_within(site, site.symbol), class: class_of_caller(self, site)?, inherited: true };
+        let variables = VariableSite { function, line: self.line_within(site, site.symbol), class: self.class_around_caller(site), inherited: true };
         for (place, (kind, param)) in kinds.iter().zip(params).enumerate() {
             let (Some(name), Some(declared)) = (run.text(*kind).strip_prefix('@'), said(param.r#type)) else { continue };
             let checked = said(param.type_as_written).is_some_and(|written| is_checked(run.text(written)));
@@ -189,7 +181,7 @@ impl<'m> Cx<'_, 'm> {
 mod tests {
     use super::*;
     use crate::calls::guards::set;
-    use crate::tests::{borrowed, call, class, classes, fields, function, list, method, param, with_run, Given};
+    use crate::tests::{borrowed, call, class, classes, fields, function, functions, list, method, param, params, with_run, Given};
     use crate::ChainSite;
     use link_api::{CallHooks, Hooks};
 
@@ -229,14 +221,14 @@ mod tests {
             "play",
             [20, 29],
             &fields(&[
-                &list("params", &[it.to_string(), handed("car", "Car", "")]),
+                &params(&[it.to_string(), handed("car", "Car", "")]),
                 r#""localAliases":[{"name":"Local","type":"Car"}]"#,
                 &list("calls", &[call("wash", 25, given)]),
             ]),
         );
-        let club = fields(&[&list("functions", &[play]), r#""templateParameterNames":["Seat"],"renamingMacros":["Rental"]"#]);
+        let club = fields(&[&functions(&[play]), r#""templateParameterNames":["Seat"],"renamingMacros":["Rental"]"#]);
         let held = [class("Car", [1, 2], &[], ""), class("Club", [3, 4], &[], "")];
-        let kit = fields(&[&list("functions", washes), &classes(&held), more]);
+        let kit = fields(&[&functions(washes), &classes(&held), more]);
         let files = [("club.x", club), ("kit.x", kit)];
         with_run(Given { hooks: &HOOKS, loaded: COMPARES, files: &borrowed(&files), ..Given::default() }, |cx| {
             let kit = cx.file_of("kit.x");
@@ -279,16 +271,13 @@ mod tests {
         let files = [
             (
                 "club.x",
-                list(
-                    "functions",
-                    &[function(
-                        "play",
-                        [20, 29],
-                        &fields(&[&list("params", &[handed("it", "Cursor", "")]), &list("calls", &[call("wash", 25, &kinds(r#""@it""#, ""))])]),
-                    )],
-                ),
+                functions(&[function(
+                    "play",
+                    [20, 29],
+                    &fields(&[&params(&[handed("it", "Cursor", "")]), &list("calls", &[call("wash", 25, &kinds(r#""@it""#, ""))])]),
+                )]),
             ),
-            ("kit.x", fields(&[&list("functions", &[wash(1, &[handed("car", "Car*", "")])]), &garage])),
+            ("kit.x", fields(&[&functions(&[wash(1, &[handed("car", "Car*", "")])]), &garage])),
         ];
         with_run(Given { hooks: &HOOKS, loaded: COMPARES, files: &borrowed(&files), ..Given::default() }, |cx| {
             let def = |name: &str| crate::tests::definition(cx.name(name), 1);
@@ -307,7 +296,7 @@ mod tests {
     fn head_misfits(params: &[String], given: &[(u32, &str)], chain: Option<u32>) -> bool {
         let written: Vec<String> = given.iter().map(|(line, kinds)| call("wash", *line, kinds)).collect();
         let play = function("play", [20, 29], &fields(&[&list("params", &[handed("it", "Cursor", "")]), &list("calls", &written)]));
-        let club = fields(&[&list("functions", &[wash(1, params), play]), &classes(&[class("Car", [3, 4], &[], "")])]);
+        let club = fields(&[&functions(&[wash(1, params), play]), &classes(&[class("Car", [3, 4], &[], "")])]);
         with_run(Given { hooks: &HOOKS, loaded: COMPARES, files: &[("club.x", &club)], ..Given::default() }, |cx| {
             let (file, symbol) = (cx.file_of("club.x"), cx.name("play"));
             let _on = set(&cx.caches.calls.chain_site, chain.map(|line| ChainSite { file, symbol, line }));

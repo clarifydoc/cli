@@ -1,8 +1,8 @@
 //! What a bare name means in a class: its member, one of a class around it, or a function of the file.
 
 use super::*;
-use crate::tests::{param, typed};
-use link_api::{CallHooks, Hooks};
+use crate::tests::{link_shown, param, params, typed, TYPE_KEYS};
+use link_api::Hooks;
 
 const HIDES: &str = r#""bareMembersHideFunctions":true"#;
 const LEAVES_OUT: &str = r#""bareCallsHideReceivers":true"#;
@@ -16,7 +16,7 @@ fn step(given: Given, caller: &str) -> String {
         let ControlFlow::Continue(asked) = cx.asked(site).unwrap() else { panic!("the form of the name says it") };
         let nothing = Found {
             file: site.file,
-            def: cx.symbol_in(site.file, site.name).unwrap().copied(),
+            def: cx.symbol_in(site.file, site.name).copied(),
             strategy: SymbolLinkStrategy::Direct,
             exported: None,
             renamed_there: false,
@@ -30,10 +30,7 @@ fn step(given: Given, caller: &str) -> String {
             ControlFlow::Continue(Found { def: None, other_refused, .. }) => format!("nothing{}", if other_refused { ", refused" } else { "" }),
             ControlFlow::Continue(Found { def: Some(def), .. }) => format!("goes on with {}:{}", cx.run.texts.get(def.name), def.line),
             ControlFlow::Break(None) => "no link".to_owned(),
-            ControlFlow::Break(Some(link)) => {
-                let (name, path) = (cx.run.texts.get(link.target_symbol), cx.run.path(link.target_file));
-                format!("{path} {name}:{} {:?} {:?}", link.target_line, link.strategy, link.confidence.unwrap())
-            }
+            ControlFlow::Break(Some(link)) => format!("{} {:?} {:?}", link_shown(cx.run, &link), link.strategy, link.confidence.unwrap()),
         }
     })
 }
@@ -78,11 +75,11 @@ fn a_name_that_the_body_imports_is_not_hidden() {
 fn a_member_of_a_base_hides_it_too() {
     let of = |own: &[String], call: &str| {
         let garage = class("Garage", [1, 9], &[&[play(call)], own].concat(), r#""extends":"Shed""#);
-        let shed = class("Shed", [11, 19], &[store(12, &list("params", &[param("crate", "")]))], "");
+        let shed = class("Shed", [11, 19], &[store(12, &params(&[param("crate", "")]))], "");
         cpp(HIDES, &holding(&[&store(30, "")], &[&garage, &shed], ""))
     };
     assert_eq!(of(&[], ""), "a.cpp Shed.store:12 Inheritance Inferred");
-    let two = store(6, &list("params", &[param("crate", ""), param("place", "")]));
+    let two = store(6, &params(&[param("crate", ""), param("place", "")]));
     assert_eq!(of(std::slice::from_ref(&two), ONE), "a.cpp Shed.store:12 Inheritance Inferred", "its own takes two");
     assert_eq!(of(&[two], ""), "goes on with Garage.store:6");
 }
@@ -103,11 +100,11 @@ fn a_member_of_a_class_around_that_takes_no_object_hides_it() {
 
 #[test]
 fn a_template_written_out_for_the_call_is_what_runs() {
-    const HOOKS: Hooks = Hooks { calls: &CallHooks { overload_type_key: Some(|written| written.into()), ..CallHooks::NONE }, ..Hooks::NONE };
+    const HOOKS: Hooks = Hooks { calls: &TYPE_KEYS, ..Hooks::NONE };
     let of = |call: &str, on: &str| {
         let garage = class("Garage", [1, 9], &[play(call), store(6, r#""templated":true"#)], "");
         let stated = format!(r#""specializedOn":["{on}"],"specializedIn":"Garage""#);
-        let out = store(30, &fields(&[&stated, &list("params", &[typed("place", on)])]));
+        let out = store(30, &fields(&[&stated, &params(&[typed("place", on)])]));
         let given = Given {
             language: "cpp",
             hooks: &HOOKS,
@@ -127,7 +124,7 @@ fn a_template_written_out_for_the_call_is_what_runs() {
 #[test]
 fn a_member_of_another_class_may_be_called_on_a_receiver_that_was_left_out() {
     let of = |stated: &str, call: &str, more: &str| {
-        let van = class("Van", [21, 29], &[store(22, &list("params", &[param("crate", "")]))], "");
+        let van = class("Van", [21, 29], &[store(22, &params(&[param("crate", "")]))], "");
         cpp(stated, &holding(&[], &[&class("Garage", [1, 9], &[play(call)], more), &van], ""))
     };
     assert_eq!(of(LEAVES_OUT, "", ""), "a.cpp Van.store:22 Direct Inferred");
@@ -153,7 +150,7 @@ fn of_two_classes_of_one_name_the_one_around_the_call_answers() {
 #[test]
 fn a_name_that_several_classes_have_is_beside_the_link_unless_none_is_meant() {
     let of = |stated: &str, call: &str, more: &str| {
-        let load = store(22, &list("params", &[param("crate", "")]));
+        let load = store(22, &params(&[param("crate", "")]));
         let rows = [
             class("Garage", [1, 9], &[play(call)], more),
             class("Van", [21, 24], std::slice::from_ref(&load), ""),

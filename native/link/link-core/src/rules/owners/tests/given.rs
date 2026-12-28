@@ -1,15 +1,11 @@
 use super::read;
 use crate::tests::{
-    borrowed, class, classes, fields, function, import, importing, imports, list, object, package, with_run, with_shared, with_tables, Given, BY_PATH,
-    PATH_HOOKS,
+    borrowed, class, classes, fields, function, functions, import, importing, imports, list, named_functions, object, package, with_run, with_shared,
+    with_tables, Given, BY_PATH, PATH_HOOKS,
 };
 use crate::SymbolDef;
 use link_api::Hooks;
 use std::slice::from_ref;
-
-fn functions(names: &[&str]) -> String {
-    list("functions", &names.iter().map(|name| function(name, [3, 5], "")).collect::<Vec<_>>())
-}
 
 #[test]
 fn a_directory_shares_a_function_that_one_file_declares() {
@@ -22,12 +18,12 @@ fn a_directory_shares_a_function_that_one_file_declares() {
             |_, _| (),
             |cx| {
                 let (file, name) = (cx.file_of("cup/a.go"), cx.name("play"));
-                let found = cx.directory_function(file, name).unwrap();
-                found.map(|found| (cx.run.path(found.file).to_string(), cx.own_directory_function(file, name).unwrap()))
+                let found = cx.directory_function(file, name);
+                found.map(|found| (cx.run.path(found.file).to_string(), cx.own_directory_function(file, name)))
             },
         )
     };
-    let (play, rest) = (functions(&["play"]), functions(&["rest"]));
+    let (play, rest) = (named_functions(&["play"]), named_functions(&["rest"]));
     let beside = Some(("cup/b.go".to_string(), true));
     assert_eq!(of("", &play, &[("cup/b.go", &play), ("cup/c.go", &rest), ("league/d.go", &play)]), beside);
     assert_eq!(of("", "", &[("cup/b.go", &play), ("cup/c.go", &play)]), None, "two declare it");
@@ -50,11 +46,11 @@ fn a_directory_shares_a_function_that_one_file_declares() {
 
 #[test]
 fn a_directory_hides_its_tests_and_its_private_classes() {
-    let play = functions(&["play"]);
+    let play = named_functions(&["play"]);
     let of = |own: &str, other: &str, holds: &str| {
         with_run(
             Given { stated: r#""testFilePatterns":[{"source":"_test\\.go$","flags":""}]"#, files: &[(own, ""), (other, holds)], ..Given::default() },
-            |cx| cx.directory_function(cx.file_of(own), cx.name("play")).unwrap().is_some(),
+            |cx| cx.directory_function(cx.file_of(own), cx.name("play")).is_some(),
         )
     };
     assert_eq!(
@@ -68,9 +64,7 @@ fn a_directory_hides_its_tests_and_its_private_classes() {
             let name = run.texts.keep("play");
             tables.symbols.declare(run.file("cup/b.go").unwrap(), name, SymbolDef::new(name, line, 0));
         };
-        with_tables(Given { files: &files, ..Given::default() }, declare, |cx| {
-            cx.directory_function(cx.file_of("cup/a.go"), cx.name("play")).unwrap().is_some()
-        })
+        with_tables(Given { files: &files, ..Given::default() }, declare, |cx| cx.directory_function(cx.file_of("cup/a.go"), cx.name("play")).is_some())
     };
     assert_eq!([of(3), of(7)], [false, true], "a function of the name is no part of the class");
 }
@@ -80,7 +74,7 @@ fn files_lie_in_one_directory_where_what_stands_before_the_last_slash_is_the_sam
     with_run(
         Given { files: &[("cup/a.go", ""), ("cup/b.go", ""), ("cup/far/c.go", ""), ("d.go", ""), ("e.go", ""), ("d.gm", "")], ..Given::default() },
         |cx| {
-            let same = |a: &str, b: &str| cx.same_directory(cx.file_of(a), cx.file_of(b)).unwrap();
+            let same = |a: &str, b: &str| cx.same_directory(cx.file_of(a), cx.file_of(b));
             assert_eq!(
                 [same("cup/a.go", "cup/b.go"), same("cup/a.go", "cup/far/c.go"), same("d.go", "e.go"), same("d.go", "d.gm")],
                 [true, false, false, true]
@@ -92,14 +86,14 @@ fn files_lie_in_one_directory_where_what_stands_before_the_last_slash_is_the_sam
 #[test]
 fn a_framework_hands_out_the_nearest_function_of_the_name() {
     const INJECTS: Hooks = Hooks { parameter_injector: Some(|decorators, _, _| decorators == ["given"]), ..Hooks::NONE };
-    let given = |line: u32| list("functions", &[function("club", [line, line], r#""decorators":["given"]"#)]);
+    let given = |line: u32| functions(&[function("club", [line, line], r#""decorators":["given"]"#)]);
     let of = |hooks, has: &str, own: &str| {
         let files = [
             ("a/b/match.py", own.to_string()),
             ("top.py", given(2)),
             ("a/b/top.py", given(3)),
             ("a/top.py", given(4)),
-            ("a/b/c/far/top.py", functions(&["club"])),
+            ("a/b/c/far/top.py", named_functions(&["club"])),
         ];
         with_run(Given { language: "python", hooks, stated: has, files: &borrowed(&files), ..Given::default() }, |cx| {
             cx.injected_function(cx.file_of("a/b/match.py"), cx.name("club")).unwrap().map(|hit| read(cx, hit))
@@ -170,7 +164,7 @@ const ASKED: Asked = Asked { stated: "", own: "", others: &[], sub_projects: "[]
 fn global(asked: Asked) -> Option<String> {
     let own = fields(&[r#""projectId":"cup""#, asked.own]);
     let others: Vec<(&str, String)> =
-        asked.others.iter().map(|(path, globals)| (*path, fields(&[r#""projectId":"cup""#, &functions(&["LogIt"]), globals]))).collect();
+        asked.others.iter().map(|(path, globals)| (*path, fields(&[r#""projectId":"cup""#, &functions(&[function("LogIt", [3, 5], "")]), globals]))).collect();
     let mut files = vec![("a.vb", own.as_str())];
     files.extend(others.iter().map(|(path, holds)| (*path, holds.as_str())));
     with_run(Given { language: "vb", stated: asked.stated, files: &files, sub_projects: asked.sub_projects, ..Given::default() }, |cx| {
@@ -234,7 +228,7 @@ fn what_the_caller_s_scopes_hold_comes_before_the_project() {
         let module = globals(&[r#""module":"Helpers""#]);
         global(Asked { own, others: &[("b.vb", &module)], caller, head: Some(head), ..ASKED }).is_some()
     };
-    let start = |more: &str| list("functions", &[function("start", [1, 9], more)]);
+    let start = |more: &str| functions(&[function("start", [1, 9], more)]);
     let holds = |field: &str, name: &str| start(&list(field, &[format!(r#"{{"name":"{name}","type":"Club"}}"#)]));
     for field in ["params", "localTypes"] {
         assert_eq!([of(&holds(field, "LogIt"), "start", ""), of(&holds(field, "LogIt"), "start", "Helpers")], [false, true], "{field}");

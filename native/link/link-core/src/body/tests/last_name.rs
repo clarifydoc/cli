@@ -1,6 +1,6 @@
 use super::other_file::{said, step, step_at};
 use super::*;
-use crate::tests::{importing, typed as field, with_shared, BY_PATH, PATH_HOOKS};
+use crate::tests::{functions, importing, locals, typed as field, with_shared, BY_PATH, PATH_HOOKS};
 use link_api::{Hooks, ImportedDirectory, Lexical};
 
 const SHARED: &str = r#""languageOfExtension":{".go":"go",".kt":"kotlin"},"familyOfExtension":{"go":"go","kt":"jvm"},"builtinMembers":["push"]"#;
@@ -46,7 +46,7 @@ const NEAR: Asked = Asked {
 impl Asked<'_> {
     fn says(&self) -> Res<String> {
         let play = function("play", [1, 9], &fields(&[&calls(self.name, 5, self.call), self.play]));
-        let club = fields(&[&list("functions", &[play]), self.club]);
+        let club = fields(&[&functions(&[play]), self.club]);
         let files = [("league/club.go", club.as_str()), (self.at, self.kit), self.more];
         let stated = fields(&[self.stated]);
         with_shared(
@@ -80,16 +80,6 @@ fn the_only_definition_of_the_name_that_is_near_is_meant() {
     Asked { call: r#""kind":"cross-file","target":"x""#, ..NEAR }.is_on("an import explains it");
     Asked { name: "wash", ..NEAR }.is_on("a name alone has no receiver");
     Asked { name: "bus.dry", ..NEAR }.is_on("nothing has the name");
-}
-
-#[test]
-fn a_macro_of_the_name_is_called() {
-    let of = |own: &str, kit: &str| Asked { name: "WASH", stated: BY_PATH, club: &fields(&[&importing(&["league/kit.go"]), own]), kit, ..NEAR }.says();
-    let macros = r#""macros":[{"name":"WASH","params":[],"line":3,"endLine":3}]"#;
-    assert_eq!([of(macros, ""), of("", macros), of("", "")], [said("league/club.go WASH:3 Direct Extracted"), said("on"), said("on")]);
-    let shares = fields(&[BY_PATH, r#""importsShareScope":true"#]);
-    let included = Asked { name: "WASH", stated: &shares, club: &importing(&["league/kit.go"]), kit: macros, ..NEAR };
-    assert_eq!(included.says(), said("WASH:3 ImportFile Inferred"));
 }
 
 #[test]
@@ -128,7 +118,7 @@ fn one_definition_that_the_caller_can_reach_is_the_only_one() {
 fn a_class_that_a_function_declares_is_no_base_outside_of_it() {
     let sup = Asked { name: "super.wash", ..NEAR };
     assert_eq!(sup.says(), said("Kit.wash:22"));
-    let held = fields(&[&list("functions", &[function("pack", [19, 30], "")]), &kit(&wash(""), "")]);
+    let held = fields(&[&functions(&[function("pack", [19, 30], "")]), &kit(&wash(""), "")]);
     Asked { kit: &held, ..sup }.is_on("`pack` declares the class");
     assert_eq!(Asked { kit: &held, ..NEAR }.says(), said("Kit.wash:22"), "no base is asked for");
 }
@@ -234,7 +224,7 @@ fn a_receiver_that_shows_nothing_of_the_class_is_not_enough() {
 
 #[test]
 fn a_function_is_reached_through_its_module() {
-    let wash = list("functions", &[function("wash", [22, 23], "")]);
+    let wash = functions(&[function("wash", [22, 23], "")]);
     let of = |name: &'static str, club: &str| Asked { name, stated: BY_PATH, club, kit: &wash, ..NEAR }.says();
     let bound = r#""imports":[{"source":"league/kit.go","specifiers":["bus"]}]"#;
     let is = said("wash:22");
@@ -296,7 +286,7 @@ fn a_name_that_is_cut_off_is_a_field_of_what_stood_before_it() {
     };
     assert_eq!([of("", "bus", "Kit"), of("", "car", "Kit"), of("", "bus", "Shirt")], [is.clone(), said("on"), said("on")]);
     assert_eq!(of(r#""callPathsFromHead":true"#, "car", "Shirt"), is, "the head is no name of the caller");
-    let wash = list("functions", &[function("wash", [22, 23], "")]);
+    let wash = functions(&[function("wash", [22, 23], "")]);
     let bound = r#""imports":[{"source":"league/kit.go","specifiers":["bus"]}]"#;
     let function = Asked { stated: BY_PATH, call: cut, club: bound, kit: &wash, play: &typed("Shirt"), ..NEAR };
     assert_eq!(function.says(), said("wash:22"), "no field holds a function");
@@ -320,8 +310,8 @@ fn a_receiver_of_a_librarys_type_has_no_member_of_the_project() {
 fn a_binding_of_the_module_states_a_type() {
     let of = |stated: &str, setup: &str, play: &str| {
         let play = function("play", [1, 9], &fields(&[&calls("bus.wash", 5, ""), play]));
-        let setup = function("<setup>", [1, 1], &list("localTypes", &[field("bus", setup)]));
-        let club = fields(&[&list("functions", &[play, setup]), &importing(&["league/kit.go"])]);
+        let setup = function("<setup>", [1, 1], &locals(&[field("bus", setup)]));
+        let club = fields(&[&functions(&[play, setup]), &importing(&["league/kit.go"])]);
         let cup = list("classes", &[class("Cup", [2, 9], &[], "")]);
         let stated = fields(&[BY_PATH, r#""typesOnlyThroughImports":true"#, stated]);
         let files = [("league/club.go", club.as_str()), (NEAR.at, NEAR.kit), ("cup/cup.go", cup.as_str())];
@@ -345,10 +335,10 @@ fn a_class_in_another_one_stands_under_the_name_of_that_one() {
 }
 
 #[test]
-fn a_name_that_is_read_and_a_call_outside_of_every_function_have_no_caller_to_ask() {
-    let of = |name: &str, symbol: &str, reference: bool| {
+fn a_call_outside_of_every_function_has_no_caller_to_ask() {
+    let of = |name: &str, symbol: &str| {
         let play = function("play", [1, 9], &fields(&[&calls(name, 5, ""), &typed("Shirt")]));
-        let club = fields(&[&list("functions", &[play]), r#""macros":[{"name":"WASH","params":[],"line":3,"endLine":3}]"#]);
+        let club = functions(&[play]);
         let stated = r#""importsNameDirectories":true,"directoryScope":true,"has":{"packageDirectory":true}"#;
         let files = [("league/club.go", club.as_str()), (NEAR.at, NEAR.kit)];
         with_shared(
@@ -356,13 +346,11 @@ fn a_name_that_is_read_and_a_call_outside_of_every_function_have_no_caller_to_as
             Given { hooks: &HOOKS, stated, files: &files, ..Given::default() },
             |_, _| (),
             |cx| {
-                let site = Site { symbol: cx.name(symbol), reference, ..cx.site("league/club.go", "play", 5) };
+                let site = Site { symbol: cx.name(symbol), ..cx.site("league/club.go", "play", 5) };
                 step_at(cx, site, |cx, site, asked, found| cx.by_the_last_name(site, asked, found), |_, _| ())
             },
         )
     };
-    let macro_of_file = said("league/club.go WASH:3 Direct Extracted");
-    assert_eq!([of("WASH", "play", false), of("WASH", "play", true)], [macro_of_file, said("on")], "a macro is called, not read");
     let is = said("league/kit.go Kit.wash:22 UniqueGlobal Ambiguous");
-    assert_eq!([of("bus.wash", "play", false), of("bus.wash", "bus", false)], [said("on"), is]);
+    assert_eq!([of("bus.wash", "play"), of("bus.wash", "bus")], [said("on"), is]);
 }

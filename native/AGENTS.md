@@ -60,7 +60,7 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 | Part of `link-core/src/` | Holds |
 | --- | --- |
 | [tables/](link/link-core/src/tables/mod.rs) and the folders beside it | what is made before the first call and the look-ups over it; each folder says in its header what it answers |
-| [rules/](link/link-core/src/rules/mod.rs) | the rules that say what a call means, a folder by what they know of it |
+| [rules/](link/link-core/src/rules/mod.rs) | the rules that say what a call means, a folder by what they know of it; `resolve.rs` asks them all for a call |
 | [body.rs](link/link-core/src/body.rs), `body/` | `resolveCallToDefinitionBody`: the order in which the rules are asked, a step a file |
 | [calls/](link/link-core/src/calls/mod.rs) | what holds for one call while it is linked, the guards that put it back, and the loop over the files (`frame.rs`) |
 | [basics/](link/link-core/src/basics/mod.rs) | what several folders need of a name, a call, its receiver, a caller, a package or overloads; the limits and names that TypeScript has once stand in `limits.rs`, the cuts of a written path or type in `names.rs`. Look here, in `groups.rs` (lists) and in `languages.rs` before you write a helper |
@@ -84,7 +84,8 @@ list.
   `run.ask(language).resolve_import()?`, and a hook that is not ported gives `NotAnswered`, which the run counts by hook
   and language. It ends the work that needed the answer, up to where the linker leaves the call unanswered. It never
   becomes `None`, a default or a kept answer: that would say the language has no such rule. `run.hooks(language)` has the
-  functions alone and says nothing of a missing one.
+  functions alone and says nothing of a missing one. The hooks that are not ported stand in
+  [open-hooks.txt](open-hooks.txt), a line for each language and hook; take the line out when you port one.
 - **What is ported in part keeps the shape of the answer.** A function that so far finds nothing or stops returns `Res<()>`;
   one that TypeScript answers with yes or no returns `Res<bool>`, so that its caller already reads as it will.
 - **A dispatch resolver has no flag.** All of them are rows of

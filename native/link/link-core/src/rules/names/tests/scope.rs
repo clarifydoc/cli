@@ -1,7 +1,7 @@
 //! `scope.rs`
 
 use super::*;
-use crate::tests::{function, importing, list};
+use crate::tests::{function, functions, importing};
 use link_api::Text;
 
 /// The namespaces around the function, and those whose names the file takes.
@@ -15,7 +15,7 @@ fn around(stated: &str, files: &[(&str, &str)], symbol: &str) -> [String; 2] {
 
 #[test]
 fn a_function_stands_in_its_namespace_and_those_around_it() {
-    let play = |more: &str| list("functions", &[function("play", [1, 4], more)]);
+    let play = |more: &str| functions(&[function("play", [1, 4], more)]);
     let chain = |more: &str| around("", &[("user.x", &play(more))], "play")[0].clone();
     assert_eq!(chain(r#""namespace":"league::home""#), "league::home league");
     assert_eq!(chain(r#""scopeNamespace":"cup""#), "cup");

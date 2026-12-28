@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::functions;
 use std::cell::RefCell;
 use SymbolLinkStrategy::{Direct, ImportFile, UniqueGlobal, UniqueGlobalBlind};
 
@@ -10,7 +11,7 @@ fn through(project: &Project, name: &str, at_line: bool) -> Vec<String> {
 }
 
 fn nested() -> String {
-    list("functions", &[function("build", [50, 60], ""), function("signIn", [51, 52], r#""column":3"#)])
+    functions(&[function("build", [50, 60], ""), function("signIn", [51, 52], r#""column":3"#)])
 }
 
 #[test]

@@ -20,22 +20,22 @@ impl<'r, 'm> Cx<'r, 'm> {
         let link = |hit: Hit, strategy| self.make_link(site, hit, Confidence::Inferred, strategy);
         let on_type = |hit| link(hit, SymbolLinkStrategy::Injection);
         // Where the member is not the type's own, the link says on which type it was called.
-        let through_type = |hit| on_type(hit).map(|link| link.through(class));
+        let through_type = |hit| on_type(hit).through(class);
         let own_or_through = |hit: Hit| if self.is_member_of(hit.symbol, class.name) { on_type(hit) } else { through_type(hit) };
 
         // A query of a class answers its class-level methods first.
         if point.class_side {
             if let Some(hit) = self.member_of(class, method, Some(site.file), MemberSide::Class, true)? {
-                return own_or_through(hit).map(Some);
+                return Ok(Some(own_or_through(hit)));
             }
         }
         if let Some(bound) = self.bound_implementation(site.file, &point)? {
             if let Some(hit) = self.implemented_for(bound, class.name, method)? {
-                return self.beside_declared(link(hit, SymbolLinkStrategy::DiBinding)?, class, method).map(Some);
+                return self.beside_declared(link(hit, SymbolLinkStrategy::DiBinding), class, method).map(Some);
             }
         }
         if let Some(hit) = self.only_implementation_member(site.file, &point, class, method)? {
-            return self.beside_declared(link(hit, SymbolLinkStrategy::InterfaceRedirect)?, class, method).map(Some);
+            return self.beside_declared(link(hit, SymbolLinkStrategy::InterfaceRedirect), class, method).map(Some);
         }
 
         // A value of the type never answers with the members of its class object; one of a base may be meant.
@@ -45,30 +45,30 @@ impl<'r, 'm> Cx<'r, 'm> {
         };
         if let Some(hit) = own {
             let unseen = self.nearer_overload_unseen(site.file, TypeRef { file: hit.file, ..class }, method, fit)?;
-            return if unseen { Ok(None) } else { own_or_through(hit).map(Some) };
+            return Ok((!unseen).then(|| own_or_through(hit)));
         }
         // `club.Kit()` builds the class that the receiver's class nests.
         if let Some(inner) = self.nested_class_member(class, method, false)? {
             let count = fit.and_then(|fit| fit.count);
-            return self.nested_construction(site, inner, count, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some);
+            return Ok(Some(self.nested_construction(site, inner, count, Confidence::Inferred, SymbolLinkStrategy::Constructor)));
         }
         // A type that is defined over an interface declares no method of its own: the call runs that of the interface.
         if let Some(over) = self.interface_at(class.file, class.name).and_then(|interface| interface.over) {
             if let Some(hit) = self.instance_member(over, method, None)? {
-                return on_type(hit).map(Some);
+                return Ok(Some(on_type(hit)));
             }
         }
         if let Some(hit) = self.extension_method_for(site.file, class.name, Some(class.file), method, point.by_owner)? {
-            return on_type(hit).map(Some);
+            return Ok(Some(on_type(hit)));
         }
         // A type of a library that the project only makes conform to an interface has what the interface requires itself.
         let bases = self.base_chain(class)?;
         if let Some(hit) = self.implemented_method(&bases, method, Some(site.file), self.library_type_only_extended(class))? {
-            return through_type(hit).map(Some);
+            return Ok(Some(through_type(hit)));
         }
         // The point is an extension of a library's type: every part of that type is asked, then those of its supertypes.
         if self.class_info(class).is_some_and(|class| is_type_part(self.run, class)) {
-            return self.library_type_member(site.file, class.name, method, fit)?.map(on_type).transpose();
+            return Ok(self.library_type_member(site.file, class.name, method, fit)?.map(on_type));
         }
         // The bases of a class of the project may end in a class of a library, which the project may add to.
         let top = bases.last().copied().unwrap_or(class);
@@ -76,16 +76,16 @@ impl<'r, 'm> Cx<'r, 'm> {
         if base.is_empty() || base == self.run.texts.get(top.name) {
             return Ok(None);
         }
-        self.library_type_member(site.file, self.run.texts.keep(base), method, fit)?.map(through_type).transpose()
+        Ok(self.library_type_member(site.file, self.run.texts.keep(base), method, fit)?.map(through_type))
     }
 
     /// The same for a type that the project does not declare: what a container binds to its name, or what the project adds to
     /// it.
     fn link_through_outside_type(self, site: Site<'m>, point: Point, method: Text, fit: Option<&Fit>) -> Res<Option<Link>> {
-        let link = |hit: Hit, strategy| self.make_link(site, hit, Confidence::Inferred, strategy).map(Some);
+        let link = |hit: Hit, strategy| Some(self.make_link(site, hit, Confidence::Inferred, strategy));
         if let Some(bound) = self.bound_implementation(site.file, &point)? {
             if let Some(hit) = self.implemented_for(bound, point.type_name, method)? {
-                return link(hit, SymbolLinkStrategy::DiBinding);
+                return Ok(link(hit, SymbolLinkStrategy::DiBinding));
             }
         }
         let extension = self.extension_method_for(site.file, point.type_name, None, method, false)?;
@@ -93,7 +93,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             Some(hit) => Some(hit),
             None => self.library_type_member(site.file, point.type_name, method, fit)?,
         };
-        hit.map_or(Ok(None), |hit| link(hit, SymbolLinkStrategy::Injection))
+        Ok(hit.and_then(|hit| link(hit, SymbolLinkStrategy::Injection)))
     }
 
     /// The method of the one class that a value of the interface, or of the abstract class, can be. A double of a test counts
@@ -158,11 +158,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             self.caches.calls.extra.borrow_mut().push(Made { link, call: None });
         }
         Ok(link)
-    }
-
-    /// `symbol.startsWith(`${class}.`)`
-    pub(crate) fn is_member_of(self, symbol: Text, class: Text) -> bool {
-        self.run.texts.get(symbol).strip_prefix(self.run.texts.get(class)).is_some_and(|rest| rest.starts_with('.'))
     }
 
     /// The method that a call on the class runs, where `near` is the file of the call if it is known.

@@ -1,6 +1,6 @@
 //! Whose member a call means that writes a class, where the name alone finds the member of another class of that file.
 
-use crate::basics::names::name_closure;
+use crate::basics::names::{before_last, name_closure};
 use crate::classes::{Hit, MemberSide};
 use crate::context::Told;
 use crate::name_set::NameSet;
@@ -32,8 +32,8 @@ impl<'m> Cx<'_, 'm> {
         }
         if let [hit] = hits[..] {
             // Of two bases, one that overrides what the other inherits comes before it.
-            let owner_of_hit = texts.get(hit.symbol).rsplit_once('.').map_or("", |(owner, _)| owner);
-            let above = || texts.find(last_name_of(owner_of_hit)).is_some_and(|name| self.ancestor_names(owner).contains(name));
+            let owner_of_hit = before_last(texts.get(hit.symbol), ".");
+            let above = || self.ancestor_names(owner).has_text(texts, last_name_of(owner_of_hit));
             if !(in_family && above()) {
                 return Ok(Told::Is(hit));
             }
@@ -43,7 +43,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let names = self.supertype_names();
         let may_be_owner = |name: Text| name_closure(&names.rebound, [name]).iter().any(|of| self.ancestor_names(*of).contains(own_name));
-        if ancestors.iter().any(|name| names.open.contains_key(name) || tables.class_files.of(*name).is_empty() && may_be_owner(*name)) {
+        if ancestors.iter().any(|name| names.open.contains(name) || tables.class_files.of(*name).is_empty() && may_be_owner(*name)) {
             return Ok(Told::Unsaid);
         }
         // A base that is a call (`extends timed(Training)`) is the class that the function declares.

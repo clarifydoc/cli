@@ -27,7 +27,9 @@ pub(crate) const SETUP: &str = "<setup>";
 pub(crate) struct NameShape {
     /// How many parts the dots make; an empty name has one.
     pub parts: u32,
-    /// The parts, where the run has them as texts. No table can hold one that is `None`.
+    /// The parts, where the run had them as texts when the shape was made. One that is `None` stays so, also where the run
+    /// keeps the text later. So they are compared with names of the facts and looked up in what `cx.tables` holds before the
+    /// first call, never in a table that is built when it is asked.
     pub head: Option<Text>,
     pub tail: Option<Text>,
     /// What stands before the last dot; `None` too where that is nothing.
@@ -89,6 +91,15 @@ impl<'r, 'm> Cx<'r, 'm> {
         flag(head.contains("::"), HAS_COLONS);
         flag(dotted_leaf(text).is_some_and(|leaf| !self.tables.declared_leaves.has(self.run, leaf)), NOTHING_DECLARED);
         shape
+    }
+
+    /// [`Cx::dotted_parts`] of a name whose shape is there: that has the parts of a short name.
+    pub(crate) fn parts_by_shape(self, name: Text, shape: NameShape) -> Vec<Text> {
+        match (shape.parts, shape.head.zip(shape.tail)) {
+            (1, _) => vec![name],
+            (2, Some((head, tail))) => vec![head, tail],
+            _ => self.dotted_parts(name),
+        }
     }
 
     /// Whether a parameter of the function is the name or takes it out of what it is given (`{ park: go }`).

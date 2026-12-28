@@ -55,9 +55,9 @@ fn constant_head(text: &str) -> Option<&str> {
     (end > 0).then(|| &path[..end])
 }
 
-fn add<'t>(names: &mut Vec<&'t str>, name: &'t str) {
-    if !names.contains(&name) {
-        names.push(name);
+fn add<T: PartialEq>(list: &mut Vec<T>, one: T) {
+    if !list.contains(&one) {
+        list.push(one);
     }
 }
 
@@ -98,8 +98,8 @@ pub(crate) fn autoloaded_files(file: FileId, files_ending_with: &dyn Fn(&str) ->
             let path = underscored(&if scope.is_empty() { constant.to_owned() } else { format!("{scope}::{constant}") }) + ".rb";
             for target in files_ending_with(&path) {
                 let directory = run.path(target).strip_suffix(&path);
-                if target != file && directory.is_some_and(is_autoload_root) && !found.contains(&target) {
-                    found.push(target);
+                if target != file && directory.is_some_and(is_autoload_root) {
+                    add(&mut found, target);
                 }
             }
         }

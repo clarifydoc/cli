@@ -7,7 +7,7 @@ use crate::languages::{imports_share_scope, textual_include};
 use crate::tables::{FileSet, SymbolDef, TypeRef};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
-use link_api::{once_or_try, NumberMap, Text};
+use link_api::{once_or_try, ByText, NumberMap, Text};
 use link_shared::{dir_of, family_name, file_name};
 use model::{FileId, Str};
 use std::rc::Rc;
@@ -66,7 +66,7 @@ impl<'r> Cx<'r, '_> {
         self.caches.rules.owners.included_definition.get_or_try((file, name), || {
             let mut found = None;
             for (copied, ()) in self.include_closure(file)?.rows().iter().filter(|(copied, ())| *copied != file) {
-                let Some(def) = self.undotted(*copied, name)? else { continue };
+                let Some(def) = self.undotted(*copied, name) else { continue };
                 if found.is_some() {
                     return Ok(None);
                 }
@@ -77,8 +77,8 @@ impl<'r> Cx<'r, '_> {
     }
 
     /// The definition that the file has under the name, where it is no member.
-    fn undotted(self, file: FileId, name: Text) -> Res<Option<&'r SymbolDef>> {
-        Ok(self.symbol_in(file, name)?.filter(|def| !self.run.texts.get(def.name).contains('.')))
+    fn undotted(self, file: FileId, name: Text) -> Option<&'r SymbolDef> {
+        self.symbol_in(file, name).filter(|def| !self.run.texts.get(def.name).contains('.'))
     }
 
     /// What the name means in each file that copies this one and defines it.
@@ -86,7 +86,7 @@ impl<'r> Cx<'r, '_> {
         self.caches.rules.owners.included_by.get_or_try((file, name), || {
             let mut found = Vec::new();
             for includer in self.includers_of(file)? {
-                found.extend(self.undotted(*includer, name)?.map(|def| Hit::of(*includer, def)));
+                found.extend(self.undotted(*includer, name).map(|def| Hit::of(*includer, def)));
             }
             Ok(found.into())
         })
@@ -111,7 +111,7 @@ impl<'r> Cx<'r, '_> {
     /// its family and its sub-project that are no headers and no tests. `declarations` are the endings of headers. What a file
     /// keeps to itself (a C `static`) is hidden from who includes the header.
     // port: src/core/symbol-linker.ts#definitionsBeside@3352801f3658
-    pub(crate) fn definitions_beside(self, header: FileId, declarations: &[Str], name: Text) -> Res<Vec<Defined>> {
+    pub(crate) fn definitions_beside(self, header: FileId, declarations: &[Str], name: Text) -> Vec<Defined> {
         let (run, model) = (self.run, self.run.model());
         let by_stem = self.caches.rules.owners.files_by_stem.get_or_init(|| {
             let mut by_stem: NumberMap<Text, Vec<FileId>> = NumberMap::default();
@@ -120,7 +120,7 @@ impl<'r> Cx<'r, '_> {
             }
             by_stem
         });
-        let beside = run.texts.find(&file_stem(run.path(header))).and_then(|stem| by_stem.get(&stem)).map_or(&[][..], Vec::as_slice);
+        let beside = by_stem.get_text(&run.texts, &file_stem(run.path(header))).map_or(&[][..], Vec::as_slice);
         let declares = |file: FileId| declarations.iter().any(|end| run.path(file).ends_with(run.text(*end)));
         let dir = |file: FileId| dir_of(run.path(file));
         let mut found = Vec::new();
@@ -136,13 +136,13 @@ impl<'r> Cx<'r, '_> {
             if project_of(run, file) != project_of(run, header) || self.package_test(file) {
                 continue;
             }
-            let Some(def) = self.undotted(file, name)? else { continue };
+            let Some(def) = self.undotted(file, name) else { continue };
             // What only adds to a class that is declared elsewhere (its constructor, out of line) defines no type.
             let adds_only = self.class_info(TypeRef { name: def.name, file }).is_some_and(|class| class.extension.is_some());
             if !adds_only && !self.function_at(file, *def).is_some_and(|function| !function.of(model).is_exported) {
                 found.push(Defined::of(file, *def));
             }
         }
-        Ok(found)
+        found
     }
 }

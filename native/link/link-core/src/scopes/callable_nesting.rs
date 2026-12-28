@@ -18,6 +18,14 @@ pub(crate) struct ScopeNode {
     pub depth: u32,
 }
 
+impl ScopeNode {
+    /// The name of the function: that of a method has its class before it.
+    pub fn symbol(&self, run: &Run) -> Text {
+        let name = self.function.of(run.model()).name;
+        self.class.map_or(name.into(), |class| run.texts.member(class, name))
+    }
+}
+
 /// The tree of a file (`NestedScopes`), its nodes in the order of the file: the functions, then the methods class by class.
 pub(crate) struct NestedScopes {
     pub nodes: Box<[ScopeNode]>,

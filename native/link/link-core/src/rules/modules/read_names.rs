@@ -15,11 +15,8 @@ impl<'m> Cx<'_, 'm> {
         let (model, texts) = (self.run.model(), &self.run.texts);
         let name = texts.get(site.name);
         let getter = site.read() == Some(CallInfoRead::Getter);
-        if getter {
-            let getters = self.getter_names();
-            if !texts.find(after_last(name, ".")).is_some_and(|name| getters.contains(name)) {
-                return Ok(None);
-            }
+        if getter && !self.getter_names().has_text(texts, after_last(name, ".")) {
+            return Ok(None);
         }
         let link = self.resolve_call_to_definition(site.without(Dropped::READ))?;
         let Some(link) = link.filter(|link| !link.is_guess()) else { return Ok(None) };

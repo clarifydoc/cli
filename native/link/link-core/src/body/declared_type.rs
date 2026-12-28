@@ -28,11 +28,8 @@ impl<'m> Cx<'_, 'm> {
         let leaf = *parts.last().expect("a name has a part");
         // A chain that begins with a whole package path names its class as it is written: the file of that class stands in for
         // the one of an import.
-        let file = match imported {
-            Some(file) => Some(file),
-            None => self.package_path_chain_file(site.file, parts, self.shadowed_locally(site.file, site.symbol, parts[0])?)?,
-        };
-        let Some(file) = file else { return Ok(link) };
+        let by_path = || self.package_path_chain_file(site.file, parts, self.shadowed_locally(site.file, site.symbol, parts[0]));
+        let Some(file) = imported.or_else(by_path) else { return Ok(link) };
         let symbols = &self.tables.symbols;
         let mut path = texts.get(site.name);
         for behind in 1..parts.len() {

@@ -227,16 +227,16 @@ fn the_companions_of_a_class_stand_in_the_same_class() {
         r#"{"name":"Kit","line":50,"endLine":51}"#,
     ];
     with("", &[("a.x", &classes(&rows))], |cx| {
-        let of = |name: &str| lines(cx, &cx.companion_classes(cx.file_of("a.x"), cx.name(name)).unwrap());
+        let of = |name: &str| lines(cx, &cx.companion_classes(cx.file_of("a.x"), cx.name(name)));
         assert_eq!([of("Club@L1"), of("Club@L4")], [[1, 4]; 2]);
         assert_eq!([of("Club@L11"), of("Kit")], [[11], [50]]);
         assert_eq!(of("Nobody"), [0; 0]);
-        let here = |name: &str| lines(cx, &cx.type_parts_here(cx.file_of("a.x"), cx.name(name)).unwrap());
+        let here = |name: &str| lines(cx, &cx.type_parts_here(cx.file_of("a.x"), cx.name(name)));
         assert_eq!([here("Club@L1"), here("Club@L4"), here("Kit")], [[1], [4], [50]], "two declarations are two types");
     });
     let part = [r#"{"name":"Club","line":1,"endLine":2}"#, r#"{"name":"Club","line":4,"endLine":9,"extension":true}"#];
     with("", &[("a.x", &classes(&part))], |cx| {
-        assert_eq!(lines(cx, &cx.type_parts_here(cx.file_of("a.x"), cx.name("Club")).unwrap()), [1, 4]);
+        assert_eq!(lines(cx, &cx.type_parts_here(cx.file_of("a.x"), cx.name("Club"))), [1, 4]);
     });
 }
 

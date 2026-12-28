@@ -1,6 +1,6 @@
 use super::*;
 use crate::body::own_class::is_super;
-use crate::tests::{import, imports, BY_PATH, PATH_HOOKS};
+use crate::tests::{functions, import, imports, BY_PATH, PATH_HOOKS};
 use link_api::{CallHooks, Hooks};
 
 const PATHS: Hooks = Hooks {
@@ -19,7 +19,7 @@ fn step(given: Given, caller: &str, line: u32) -> Res<String> {
 fn step_in(cx: Cx, caller: &str, line: u32) -> Res<String> {
     let site = cx.site(cx.run.path(cx.run.files()[0].file_path), caller, line);
     let ControlFlow::Continue(asked) = cx.asked(site)? else { panic!("the form of the name says it") };
-    let owner_class = if asked.is_qualified || asked.bare_is_function { None } else { cx.caller_class(site)? };
+    let owner_class = if asked.is_qualified || asked.bare_is_function { None } else { cx.caller_class(site) };
     let nothing = Found {
         file: site.file,
         def: None,
@@ -198,7 +198,7 @@ fn a_member_that_an_import_brings_comes_behind_those_of_the_class() {
         let files = [("club.cs", file.as_str()), ("rules.cs", holds)];
         step(Given { language: "csharp", ..Given::of(&PATH_HOOKS, BY_PATH, &files) }, "Club.run", 3).unwrap()
     };
-    let (members, free) = (list("classes", &[rules]), list("functions", &[function("tally", [2, 3], "")]));
+    let (members, free) = (list("classes", &[rules]), functions(&[function("tally", [2, 3], "")]));
     assert_eq!(of("tally", &[], "Rules", &members), "Rules.tally:2");
     assert_eq!(of("tally", &[holds("Team", [20, 29], &["tally"], "")], "Rules", &members), "Team.tally:21 on Club");
     assert_eq!(of("this.tally", &[], "Rules", &members), "on", "the import gives the bare name alone");

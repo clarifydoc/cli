@@ -11,7 +11,7 @@ pub struct Text(NonZeroU32);
 impl Text {
     pub const EMPTY: Text = Text::from_index(Str::EMPTY.index());
 
-    const fn from_index(index: usize) -> Self {
+    pub(crate) const fn from_index(index: usize) -> Self {
         Text(NonZeroU32::MIN.saturating_add(index as u32))
     }
 
@@ -24,6 +24,11 @@ impl Text {
     pub fn said(self) -> Option<Text> {
         (self != Text::EMPTY).then_some(self)
     }
+}
+
+/// Whether the text is there and says something, as [`model::says`] answers for one of the facts.
+pub fn is_said(text: Option<Text>) -> bool {
+    text.and_then(Text::said).is_some()
 }
 
 impl From<Str> for Text {

@@ -4,7 +4,7 @@ use crate::languages::{imports_share_scope, types_span_files};
 use crate::lookup::evidence::{declares_evidence_name, evidence_full_name};
 use crate::tables::{ClassAt, FilesByText};
 use crate::{Cx, Res};
-use link_api::{Run, Text};
+use link_api::{ByText, Run, Text};
 use link_shared::written::is_word;
 use link_shared::{dir_with_slash, only, shared_directories};
 use model::{says, ClassInfo, FileId, Id};
@@ -152,12 +152,9 @@ impl<'r> Cx<'r, '_> {
         })
     }
 
-    /// The files directly in the folder, which is written with the `/` at its end; the root is empty. The table keeps the texts
-    /// of the folders, so it has to be there before one is looked for.
+    /// The files directly in the folder, which is written with the `/` at its end; the root is empty.
     pub(crate) fn files_in_folder(self, folder: &str) -> &'r [FileId] {
-        let directories = self.files_by_directory();
-        let files = self.run.texts.find(folder).and_then(|folder| directories.get(folder));
-        files.map_or(&[], Vec::as_slice)
+        self.files_by_directory().get_text(&self.run.texts, folder).map_or(&[], Vec::as_slice)
     }
 
     /// Whether the code on the line means this class and no namesake of its file (`isHeldTwin`). The line of the class

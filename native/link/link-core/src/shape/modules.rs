@@ -19,7 +19,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#moduleLocalCall@976089a93a62
     pub(crate) fn module_local_call(self, site: Site<'m>, shape: NameShape) -> Res<Option<Link>> {
         let (model, language) = (self.run.model(), self.run.language_of(site.file));
-        let callable = self.find_enclosing_callable(site, site.symbol)?;
+        let callable = self.find_enclosing_callable(site, site.symbol);
         let Some(callable) = callable else { return Ok(None) };
         if self.run.texts.get(site.symbol) == SETUP {
             return Ok(None);
@@ -51,7 +51,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(target) = target else { return Ok(None) };
         let def = self.tables.symbols.get(target, leaf).filter(|def| def.name == leaf);
-        def.map(|def| self.make_link(site, Hit::of(target, def), Confidence::Inferred, SymbolLinkStrategy::ImportFile)).transpose()
+        Ok(def.map(|def| self.make_link(site, Hit::of(target, def), Confidence::Inferred, SymbolLinkStrategy::ImportFile)))
     }
 
     /// The module that a local holds, as it is written, and the file that writes it.
@@ -70,11 +70,11 @@ impl<'m> Cx<'_, 'm> {
         let Some(callee) = plain_callee(self.run.text(from)) else { return Ok(None) };
         let callee = self.run.texts.keep(callee);
         let mut file = site.file;
-        let mut def = self.symbol_in(file, callee)?.filter(|def| def.name == callee);
+        let mut def = self.symbol_in(file, callee).filter(|def| def.name == callee);
         if def.is_none() {
             let Some(link) = self.imported_function_link(file, site.symbol, callee)? else { return Ok(None) };
             file = link.target_file;
-            def = self.symbol_in(file, link.target_symbol)?.filter(|def| def.name == callee);
+            def = self.symbol_in(file, link.target_symbol).filter(|def| def.name == callee);
         }
         Ok(def.and_then(|def| self.rest_of(*def).returns_module).map(|module| (file, module)))
     }

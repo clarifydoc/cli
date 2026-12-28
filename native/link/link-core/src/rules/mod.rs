@@ -1,5 +1,5 @@
 //! The rules that say what a call means, by what they know of it. Each part is a folder with its own answers kept
-//! ([`Caches`]); they ask each other through functions of [`Cx`](crate::Cx) only.
+//! ([`Caches`]); they ask each other through functions of [`Cx`](crate::Cx) only. `resolve.rs` runs them all for a call.
 
 mod around;
 mod chains;
@@ -8,6 +8,7 @@ pub(crate) mod declared;
 pub(crate) mod modules;
 mod names;
 mod owners;
+mod resolve;
 
 pub(crate) use classes::{Declarer, Specialized};
 pub(crate) use owners::{paths_down_to, OtherMember};

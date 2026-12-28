@@ -1,6 +1,7 @@
 use crate::tables::{CallSite, InvokeSites};
 use crate::tests::{
-    call, calls, class, classes, fields, function, import_within, importing, imports, list, param, renaming, with_shared, Given, BY_PATH, PATH_HOOKS,
+    call, calls, class, classes, fields, function, functions, import_within, importing, imports, list, param, params, renaming, with_shared, Given, BY_PATH,
+    PATH_HOOKS,
 };
 use crate::{InvokeVerdict, Link, Res, Tables, TypeRef};
 use link_api::Run;
@@ -47,7 +48,7 @@ impl Asked<'_> {
     fn with<T>(&self, add: impl FnOnce(&Run, &mut Tables), test: impl FnOnce(crate::Cx, Res<Option<Link>>) -> T) -> T {
         let play = function("play", [1, 9], &calls(self.name, 5, self.call));
         let own = if self.caller == "play" { vec![play] } else { Vec::new() };
-        let held = fields(&[&list("functions", &[&own, self.functions].concat()), self.more]);
+        let held = fields(&[&functions(&[&own, self.functions].concat()), self.more]);
         let files = [("club.go", held.as_str()), ("match.go", self.other)];
         let one_family = r#""languageOfExtension":{".go":"go"},"familyOfExtension":{"go":"go"}"#;
         with_shared(one_family, Given { hooks: &PATH_HOOKS, stated: self.stated, files: &files, ..Given::default() }, add, |cx| {
@@ -299,7 +300,7 @@ fn a_call_through_a_namespace_is_read_where_the_language_has_them() {
 fn a_parameter_means_what_the_file_hands_to_it() {
     let bound = r#""declaredAt":{"line":21,"column":17,"endLine":21,"endColumn":21}"#;
     let of = |caller: &str, param_name: &str, handed: &str, more: &str| {
-        let make = function("makeLap", [21, 29], &list("params", &[param(param_name, "")]));
+        let make = function("makeLap", [21, 29], &params(&[param(param_name, "")]));
         let own = function("start", [24, 26], &calls("warm", 25, bound));
         let hands = [call("makeLap", 32, ""), call("warm", 32, &format!(r#""passed":"argument"{more}"#))];
         let fact = format!(r#"{{"kind":"arg","call":"makeLap","line":32,"index":0,"from":{{"name":"{handed}"}}}}"#);
@@ -316,7 +317,7 @@ fn a_parameter_means_what_the_file_hands_to_it() {
 #[test]
 fn a_call_of_the_own_parameter_is_not_told_by_what_the_file_hands_on() {
     let bound = r#""declaredAt":{"line":21,"column":17,"endLine":21,"endColumn":21}"#;
-    let make = |inner: &[String]| function("makeLap", [21, 29], &fields(&[&list("params", &[param("warm", "")]), &list("calls", inner)]));
+    let make = |inner: &[String]| function("makeLap", [21, 29], &fields(&[&params(&[param("warm", "")]), &list("calls", inner)]));
     let start = function("start", [24, 26], "");
     let functions = [make(&[call("warm", 25, bound)]), warm(11), start];
     assert_eq!(Asked { caller: "makeLap", line: 25, functions: &functions, ..ASKED }.end(), Ok(None));
@@ -333,7 +334,7 @@ fn a_member_is_that_of_the_class_that_the_scopes_of_the_call_name() {
             |cx, _| {
                 let site = cx.site("club.go", "play", 5);
                 let link = Link::direct(site, (site.file, cx.name(name), line).into());
-                cx.of_the_class_in_scope(site, link).unwrap().map(|link| link.target_line)
+                cx.of_the_class_in_scope(site, link).map(|link| link.target_line)
             },
         )
     };
