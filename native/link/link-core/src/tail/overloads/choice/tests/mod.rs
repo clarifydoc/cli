@@ -1,6 +1,8 @@
 //! What the arguments of a call choose in small projects.
 
+mod calls;
 mod choosing;
+mod ranked;
 mod references;
 mod types;
 
