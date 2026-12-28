@@ -1,7 +1,7 @@
 //! What a name means that a value is set to.
 
 use super::host::{FlowHost, HeldTarget};
-use crate::basics::names::without_parameters;
+use crate::basics::names::{is_name, without_parameters};
 use crate::{Cx, Link, Res, Site};
 use link_api::Text;
 use model::{CallInfoKind, FileId, FunctionInfo, FunctionInfoVisibility, Id, Num};
@@ -58,11 +58,6 @@ impl FlowHost<'_, '_, '_> {
         let line = visible_seed_overload(cx, file, symbol, &link);
         Ok(Some(HeldTarget::at(link.target_file, link.target_symbol, line, link.target_column.map(Num::get))))
     }
-}
-
-/// `/^[\w$]+$/`.
-fn is_name(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
 }
 
 fn column_of(cx: Cx, function: Id<FunctionInfo>) -> Option<u32> {

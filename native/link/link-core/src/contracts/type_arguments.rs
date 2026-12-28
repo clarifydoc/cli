@@ -64,7 +64,14 @@ impl Cx<'_, '_> {
     /// closed over from there. `enter` says whether to go on above one. A class that is named without its type arguments
     /// leaves its bases the letters that it writes, or `unstated` in their place.
     // port: src/core/symbol-linker.ts#walkClosedTypes@98b0590a483d
-    fn walk_closed_types(self, written: &str, near: FileId, enter: &mut dyn FnMut(TypeRef, &[Text]) -> bool, unstated: Option<Text>, depth: u32) -> Res<()> {
+    pub(crate) fn walk_closed_types(
+        self,
+        written: &str,
+        near: FileId,
+        enter: &mut dyn FnMut(TypeRef, &[Text]) -> bool,
+        unstated: Option<Text>,
+        depth: u32,
+    ) -> Res<()> {
         let (run, model) = (self.run, self.run.model());
         let Some((name, args)) = self.parse_generic_type(written).filter(|_| depth <= MAX_ABOVE) else { return Ok(()) };
         let Some(file) = self.locate_class(name, near, project_of(run, near))? else { return Ok(()) };

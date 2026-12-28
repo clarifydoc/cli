@@ -19,7 +19,11 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The functions that the file has under the symbol (`play`, `Match.play`), in the order of [`Cx::functions_of`]: several are
     /// overloads, or namesakes in several scopes.
     // port: src/core/symbol-linker.ts#functionsBySymbol@93ee5e7c02a7
-    pub(in crate::tail) fn functions_by_symbol(self, file: FileId, symbol: Text) -> impl DoubleEndedIterator<Item = Id<FunctionInfo>> + ExactSizeIterator + 'r {
+    pub(in crate::tail) fn functions_by_symbol(
+        self,
+        file: FileId,
+        symbol: Text,
+    ) -> impl DoubleEndedIterator<Item = Id<FunctionInfo>> + ExactSizeIterator + Clone + 'r {
         let rows = || {
             let (run, model) = (self.run, self.run.model());
             let analysis = run.analysis(file);

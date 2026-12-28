@@ -21,19 +21,19 @@ const DECLARED: Fitness = 10;
 /// A type between those two.
 const BETWEEN: Fitness = 11;
 /// The same type. Where a language ranks what it converts, a promotion, or a class above the argument's.
-const EXACT: Fitness = 12;
+pub(crate) const EXACT: Fitness = 12;
 /// The same type, where a language ranks what it converts.
-const RANKED_EXACT: Fitness = 16;
+pub(crate) const RANKED_EXACT: Fitness = 16;
 
 /// A list in braces: what it is says the parameter that it fills.
 const BRACED_LIST: &str = "{}";
 /// A constant of a library (`#Kit`), whose type nobody states. It is no array, unless the project declares its owner.
-const CONSTANT: char = '#';
+pub(crate) const CONSTANT: char = '#';
 /// A number whose width the expression does not say. It has at least that of an `int`.
-const NUMERIC: &str = "0";
+pub(crate) const NUMERIC: &str = "0";
 const NUMERIC_TARGETS: [&str; 4] = ["int", "long", "float", "double"];
 /// A collection that is spread over the parameters behind it. It fits none that takes one argument.
-const SPREAD: &str = "*";
+pub(crate) const SPREAD: &str = "*";
 /// What stands between the type of a variable and the one that a test says it has (`Player as Keeper`).
 const CAST: &str = " as ";
 /// A parameter that no list in braces reaches, one that no closure fits, and one that a temporary value cannot reach.
@@ -75,13 +75,20 @@ pub(crate) struct Ranking<'m> {
     ranks: bool,
     /// What the language states that it converts, beside the ranks.
     stated: Option<&'m CallFacts>,
+    /// A value is not converted to another one only because the language converts them among themselves (`withoutNarrowing`).
+    keeps_width: bool,
 }
 
 impl<'m> Ranking<'m> {
     // port: src/core/overload-args.ts#rankingOf@36af100c4883
     pub(crate) fn of(calls: Option<&'m CallFacts>) -> Self {
         let Some(calls) = calls.filter(|calls| calls.conversion_ranks == Some(true)) else { return Ranking::default() };
-        Ranking { ranks: true, stated: (calls.converts_to.is_some() || calls.converts_among.is_some()).then_some(calls) }
+        Ranking { ranks: true, stated: (calls.converts_to.is_some() || calls.converts_among.is_some()).then_some(calls), keeps_width: false }
+    }
+
+    /// The same without the conversions of the values that the language only converts among themselves (`int` to `uint8_t`).
+    pub(crate) fn without_narrowing(self) -> Self {
+        Ranking { keeps_width: true, ..self }
     }
 
     /// Whether the language ranks at all: `false` is `undefined` in the TypeScript.
@@ -90,7 +97,7 @@ impl<'m> Ranking<'m> {
     }
 
     /// The keys of values that the language converts to one another.
-    fn among(self, run: &Run<'m>) -> &'m [Str] {
+    pub(crate) fn among(self, run: &Run<'m>) -> &'m [Str] {
         self.stated.and_then(|calls| calls.converts_among).map_or(&[], |among| among.of(run.model()))
     }
 
@@ -99,6 +106,13 @@ impl<'m> Ranking<'m> {
         let twins = self.stated?.signed_twin?;
         let twin = twins.rows(run.model()).iter().find(|row| run.text(row.key) == key).map(|row| run.text(row.value));
         twin.filter(|twin| !twin.is_empty())
+    }
+
+    /// Whether the language states that it converts the key, or something to it.
+    pub(crate) fn is_converted(self, run: &Run<'m>, key: &str) -> bool {
+        let Some(converts) = self.stated.and_then(|calls| calls.converts_to) else { return false };
+        let model = run.model();
+        converts.rows(model).iter().any(|row| run.text(row.key) == key || row.value.of(model).iter().any(|to| run.text(*to) == key))
     }
 
     /// Whether the language states that it converts the one key to the other.
@@ -121,12 +135,15 @@ pub(crate) struct TypeFacts<'r, 'm> {
     pub value_supertypes: Option<ValueSupertypes>,
     /// The classes of the library above one of its classes.
     pub library_ancestors: Option<LibrarySupertypes>,
+    /// The language whose word counts for what a type takes without a constructor (`valueConformances`,
+    /// `undeclaredTypesUnknown`).
+    pub stated: Option<&'m CallFacts>,
 }
 
 impl<'r, 'm> TypeFacts<'r, 'm> {
     /// What the project alone says.
     pub(crate) fn of(run: &'r Run<'m>, project: &'r ProjectTypes) -> Self {
-        TypeFacts { run, project, builds: true, value_supertypes: None, library_ancestors: None }
+        TypeFacts { run, project, builds: true, value_supertypes: None, library_ancestors: None, stated: None }
     }
 
     pub(crate) fn ancestors(&self, key: &str) -> Option<Rc<Ancestors>> {
@@ -137,15 +154,15 @@ impl<'r, 'm> TypeFacts<'r, 'm> {
         self.ancestors(key).is_some()
     }
 
-    fn names(&self, names: &Ancestors, key: &str) -> bool {
+    pub(crate) fn names(&self, names: &Ancestors, key: &str) -> bool {
         names.names.has_text(&self.run.texts, key)
     }
 
-    fn values(&self, key: &str) -> Option<&'static [&'static str]> {
+    pub(crate) fn values(&self, key: &str) -> Option<&'static [&'static str]> {
         self.value_supertypes.and_then(|of| of(key))
     }
 
-    fn above(&self, key: &str) -> Option<Vec<&'static str>> {
+    pub(crate) fn above(&self, key: &str) -> Option<Vec<&'static str>> {
         self.library_ancestors.and_then(|of| of(key))
     }
 
@@ -158,10 +175,28 @@ impl<'r, 'm> TypeFacts<'r, 'm> {
         }
     }
 
+    /// Whether a value of the key may be the type by what the language states: the type of such a value is below this one, this
+    /// one is made of its literals, or the project does not declare it and it may then be anything.
+    fn may_be_value_of(&self, param: &str, key: &str) -> bool {
+        let Some(stated) = self.stated else { return false };
+        if stated.undeclared_types_unknown == Some(true) && !self.project.declares(self.run, param) {
+            return true;
+        }
+        let model = self.run.model();
+        let Some(value) =
+            stated.value_conformances.and_then(|values| values.rows(model).iter().find(|row| self.run.text(row.key) == key)).map(|row| &row.value)
+        else {
+            return false;
+        };
+        let is_above = |above: Rc<Ancestors>| self.names(&above, param);
+        self.ancestors(self.run.text(value.r#type)).is_some_and(is_above)
+            || self.ancestors(param).is_some_and(|own| value.literals.of(model).iter().any(|literal| own.names.contains(link_api::Text::from(*literal))))
+    }
+
     /// How an argument that is none of the project's class fits it: a constructor of the class may take it.
     // port: src/core/overload-args.ts#converts@90b4a1a99f43
     fn converts(&self, param: &str, arg: &str) -> Fitness {
-        if self.builds && self.project.builds_from(self.run, param, arg) {
+        if self.builds && (self.project.builds_from(self.run, param, arg) || self.may_be_value_of(param, arg)) {
             UNKNOWN
         } else {
             NEVER
@@ -171,7 +206,7 @@ impl<'r, 'm> TypeFacts<'r, 'm> {
     /// Whether a class with these supertypes is one of the library's class `param`, by what the language states of its own
     /// classes. A class of the library is never below one of the project.
     // port: src/core/overload-args.ts#reachesThroughLibrary@36bd270be1bc
-    fn reaches_through_library(&self, names: &Ancestors, param: &str) -> bool {
+    pub(crate) fn reaches_through_library(&self, names: &Ancestors, param: &str) -> bool {
         if self.library_ancestors.is_none() || self.declares(param) {
             return false;
         }
@@ -234,7 +269,7 @@ pub(crate) fn arg_fit<'m>(arg: &str, param: &str, types: &TypeFacts<'_, 'm>, ran
         return EXACT;
     }
     let among = |key: &str| extra.iter().any(|own| run.text(*own) == key);
-    if fit == NEVER && !param.is_empty() && among(arg) && among(param) {
+    if fit == NEVER && !ranking.keeps_width && !param.is_empty() && among(arg) && among(param) {
         return promote_or_convert(arg, param);
     }
     if fit != ASSIGNABLE {
@@ -463,7 +498,7 @@ mod tests {
             let plain = TypeFacts { builds: false, ..TypeFacts::of(cx.run, project) };
             let whole = TypeFacts { builds: true, value_supertypes: Some(value_supertypes), library_ancestors: Some(library_ancestors), ..plain };
             let types = if of_library { whole } else { plain };
-            let rankings = [Ranking::default(), Ranking { ranks: true, stated: None }, Ranking::of(cx.run.call_facts(Language::Go))];
+            let rankings = [Ranking::default(), Ranking { ranks: true, ..Ranking::default() }, Ranking::of(cx.run.call_facts(Language::Go))];
             for (expected, pairs) in rows {
                 for (arg, param) in *pairs {
                     assert_eq!(rankings.map(|ranking| arg_fit(arg, param, &types, ranking)), *expected, "{arg} for {param}");

@@ -18,7 +18,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
-    pub(super) fn member_hit(self, class: TypeRef, method: Text) -> Option<Hit> {
+    pub(crate) fn member_hit(self, class: TypeRef, method: Text) -> Option<Hit> {
         self.member_symbol(class, method).map(|def| Hit::of(class.file, def))
     }
 
@@ -95,13 +95,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The classes right below this one.
-    fn right_below(self, class: TypeRef) -> Res<&'r [TypeRef]> {
+    pub(crate) fn right_below(self, class: TypeRef) -> Res<&'r [TypeRef]> {
         Ok(self.subclasses()?.get(&class).map_or(&[], Vec::as_slice))
     }
 
     /// The name by which an implementation is looked up.
     // port: src/core/symbol-linker.ts#countTwinKey@503f5119c5e6
-    fn count_twin_key(self, class: Text, twin_key: Option<Text>) -> Text {
+    pub(crate) fn count_twin_key(self, class: Text, twin_key: Option<Text>) -> Text {
         twin_key.filter(|_| self.tables.arity_twins.has(class)).unwrap_or(class)
     }
 

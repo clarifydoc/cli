@@ -284,7 +284,7 @@ impl Twins {
 }
 
 /// The names that come more than once.
-pub(super) fn written_twice(names: impl Iterator<Item = Text>) -> NameSet {
+pub(crate) fn written_twice(names: impl Iterator<Item = Text>) -> NameSet {
     let mut names: Vec<Text> = names.collect();
     names.sort_unstable_by_key(|name| name.index());
     names.chunk_by(|a, b| a == b).filter(|same| same.len() > 1).map(|same| same[0]).collect()
