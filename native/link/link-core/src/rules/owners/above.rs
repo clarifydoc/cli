@@ -27,7 +27,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// Whether the labels of the arguments say in the file which parameter each one is for.
-    pub(in crate::rules) fn labels_bind(self, file: FileId) -> bool {
+    pub(crate) fn labels_bind(self, file: FileId) -> bool {
         !matches!(self.binding_labels(self.run.language_of(file)), None | Some(BindingLabels::Boolean(false)))
     }
 
