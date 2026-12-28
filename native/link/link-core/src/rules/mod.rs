@@ -2,11 +2,11 @@
 //! ([`Caches`]); they ask each other through functions of [`Cx`](crate::Cx) only. `resolve.rs` runs them all for a call.
 
 mod around;
-mod chains;
+pub(crate) mod chains;
 mod classes;
 pub(crate) mod declared;
 pub(crate) mod modules;
-mod names;
+pub(crate) mod names;
 mod owners;
 pub(crate) mod resolve;
 

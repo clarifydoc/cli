@@ -390,4 +390,45 @@ mod tests {
         assert_eq!(building(among, &[constructor(&[typed("from", "int")], "")], "", ["int", "uint", "Club"]), [true, true, false]);
         assert_eq!(building(among, &[constructor(&[typed("from", "Club")], "")], "", ["int", "uint", "Club"]), [false, false, true]);
     }
+
+    /// Whether a temporary of each key builds no `Table` that is written so in the namespace.
+    fn refusing<const N: usize>(classes_of: &[String], at: Option<(&str, &str)>, keys: [&str; N]) -> [bool; N] {
+        asking(BUILDS, &[classes(classes_of)], |cx, types| {
+            let at = at.map(|(written, namespace)| WrittenIn { written, namespace });
+            keys.map(|key| types.refuses_temporary(cx.run, "Table", key, at))
+        })
+    }
+
+    fn table_in(namespace: &str, refused: &str) -> String {
+        class("Table", [1, 9], &[], &format!(r#""namespace":"{namespace}","refusesTemporaryOf":["{refused}"]"#))
+    }
+
+    #[test]
+    fn a_deleted_constructor_refuses_a_temporary_of_its_type() {
+        let below = extending("Ladder", "Table", "");
+        let one = |refused| [table_in("league", refused), below.clone()];
+        assert_eq!(refusing(&one("Club"), None, ["Club", "int"]), [true, false]);
+        // A value of the class itself, or of one below it, always builds it.
+        assert_eq!(refusing(&one("Table"), None, ["Table"]), [false]);
+        assert_eq!(refusing(&one("Ladder"), None, ["Ladder"]), [false]);
+        assert_eq!(refusing(&[], None, ["Club"]), [false]);
+        let added = class("Table", [1, 9], &[], r#""extension":true,"refusesTemporaryOf":["Club"]"#);
+        assert_eq!(refusing(&[added], None, ["Club"]), [false]);
+    }
+
+    #[test]
+    fn of_several_classes_of_a_name_the_innermost_one_that_is_meant_refuses() {
+        let two = [table_in("league", "Club"), table_in("league::cup", "Match")];
+        let at = |written, namespace| refusing(&two, Some((written, namespace)), ["Club", "Match"]);
+        assert_eq!(refusing(&two, None, ["Club", "Match"]), [false, false]);
+        assert_eq!(at("const Table<Club>&", "league"), [true, false]);
+        assert_eq!(at("Table", "league::cup"), [false, true]);
+        assert_eq!(at("Table", "league::training"), [true, false]);
+        assert_eq!(at("cup::Table &", "league::training"), [false, true]);
+        assert_eq!(at("league::Table", ""), [true, false]);
+        // None has the path: all of them would have to refuse.
+        assert_eq!(at("Table", "garage"), [false, false]);
+        let both = [table_in("league", "Club"), table_in("cup", "Club")];
+        assert_eq!(refusing(&both, Some(("Table", "garage")), ["Club"]), [true]);
+    }
 }
