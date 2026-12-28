@@ -36,7 +36,7 @@ const DYNAMIC_TYPES: [&str; 19] = [
     "nil",
 ];
 
-pub(super) fn is_dynamic_type(name: &str) -> bool {
+pub(crate) fn is_dynamic_type(name: &str) -> bool {
     DYNAMIC_TYPES.contains(&name)
 }
 

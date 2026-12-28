@@ -40,7 +40,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The type that the method of the class, its own or one of a base, writes for what it gives.
     // port: src/core/symbol-linker.ts#methodDeclaredReturn@aaf047ffc86a
-    pub(super) fn method_declared_return(self, class: TypeRef, method: Text) -> Res<Option<DeclaredType>> {
+    pub(crate) fn method_declared_return(self, class: TypeRef, method: Text) -> Res<Option<DeclaredType>> {
         let Some(hit) = self.called_member(class, method, false)? else { return Ok(None) };
         let def = self.called_def(hit, method)?;
         Ok(def.and_then(|def| Some(self.declared_result(def, self.written_result(def)?, hit.file))))

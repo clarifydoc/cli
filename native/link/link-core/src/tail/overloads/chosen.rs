@@ -39,7 +39,7 @@ impl Choice {
 }
 
 /// What the arguments of a call are to the overloads of one language and one ranking (`ArgumentKinds`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::tail) struct ArgumentKinds {
     pub kinds: Vec<Text>,
     /// For each one whether it is a primitive or the box of one. None where the language of the caller does not tell.
