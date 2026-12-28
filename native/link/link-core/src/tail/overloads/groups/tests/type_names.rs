@@ -3,7 +3,8 @@
 use super::*;
 use crate::name_set::NameSet;
 use crate::tail::overloads::CallSite;
-use crate::tests::{call, class, classes, fields, function, functions, list, method, package};
+use crate::tests::{call, class, classes, fields, function, functions, list, method, package, params, typed_with};
+use link_api::CallHooks;
 use std::rc::Rc;
 
 const CLUB: &str = "src/club.go";
@@ -143,4 +144,46 @@ fn a_call_that_passes_no_type_is_refused_nothing() {
         let group = picking.group(picking.cx.file_of(CLUB), picking.cx.name("pass")).unwrap();
         assert!(!picking.refuses_type_argument(group[0], &site(picking, 5), &group, link_on(picking, 5, "pass")).unwrap());
     });
+}
+
+/// Refuses another declared type than the one that is written, unless one of the two may stand for any.
+const REFUSING: Hooks = Hooks {
+    calls: &CallHooks {
+        refuses_argument: Some(|kind, written, sight| {
+            let names = [kind, written].map(|of| of.trim_end_matches(".Type"));
+            Some(names[0] != names[1] && names.iter().all(|name| !(sight.open)(name) && (sight.declared)(name)))
+        }),
+        ..TYPE_KEYS
+    },
+    ..Hooks::NONE
+};
+
+/// Whether each of the two overloads, which take a type as a value, refuses the kind that a call passes.
+fn refusing(kind: &str, takes: [&str; 2], caller: &str, more: &str) -> [bool; 2] {
+    let passes = list("calls", &[call("pass", 5, &format!(r#""argCount":1,"argKinds":["{kind}"]"#))]);
+    let taking = |line: u32, of: &str| function("pass", [line, line], &params(&[typed_with("kit", of, r#""argumentLabel":"_""#)]));
+    let holds = fields(&[
+        &functions(&[function("play", [1, 9], &fields(&[&passes, caller])), taking(91, takes[0]), taking(92, takes[1])]),
+        &classes(&[class("Kit", [11, 12], &[], ""), class("Cup", [13, 14], &[], "")]),
+        more,
+    ]);
+    let loaded = r#""calls":{"has":{"overloadTypeKey":true,"refusesArgument":true}}"#;
+    picking(Given { hooks: &REFUSING, stated: r#""bindingLabels":true"#, ..stating(loaded, &[(CLUB, &holds)]) }, |picking| {
+        let group = picking.group(picking.cx.file_of(CLUB), picking.cx.name("pass")).unwrap();
+        let link = link_on(picking, 5, "pass");
+        [group[0], group[1]].map(|one| picking.refuses_type_argument(one, &site(picking, 5), &group, link).unwrap())
+    })
+}
+
+#[test]
+fn a_type_that_is_passed_as_a_value_is_refused_where_another_one_is_taken() {
+    let takes = ["Kit.Type", "Cup.Type"];
+    assert_eq!(refusing("Kit.Type", takes, "", ""), [false, true]);
+    // What is no type, one that the project does not declare, and a parameter that states none are left alone.
+    assert_eq!(refusing("Kit", takes, "", ""), [false, false]);
+    assert_eq!(refusing("Lib.Type", takes, "", ""), [false, false]);
+    assert_eq!(refusing("Kit.Type", ["Lib.Type", ""], "", ""), [false, false]);
+    // A type parameter that the call sees, or an alias, stands for any type.
+    assert_eq!(refusing("Kit.Type", takes, r#""typeParameterNames":["Kit"]"#, ""), [false, false]);
+    assert_eq!(refusing("Kit.Type", takes, "", r#""otherTypeAliases":["Cup"]"#), [false, false]);
 }
