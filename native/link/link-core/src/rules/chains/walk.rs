@@ -43,7 +43,7 @@ fn is_plain_call(cx: Cx, local: &FunctionInfoLocalTypes) -> bool {
 /// The type argument that stands where a parameter of the class is written alone (`Item*`, `const Item&`). `None` for any
 /// other spelling (`Item<int>`, `Item**`).
 // port: src/core/symbol-linker.ts#boundParameter@25df9ffca04a
-fn bound_parameter(written: &str, names: &[&str], args: &[Text]) -> Option<Text> {
+pub(crate) fn bound_parameter(written: &str, names: &[&str], args: &[Text]) -> Option<Text> {
     let twice = js_regex!(r"[&*]\s*[&*]").test(written);
     let bare = js_regex!(r"\b(?:const|volatile)\b", "g").replace(written, " ");
     let bare = js_regex!(r"\s*[&*]\s*", "g").replace(bare.as_str(), " ");

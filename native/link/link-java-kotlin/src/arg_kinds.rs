@@ -146,3 +146,22 @@ pub(crate) fn kotlin_refuses(kind: &str, written: &str) -> Option<bool> {
     let wanted = kotlin_type_key(written);
     (is_value(kind) && is_value(&wanted)).then(|| if kind == "int" { !matches!(&*wanted, "int" | "long" | "short" | "byte") } else { *kind != *wanted })
 }
+
+/// What Java says of an argument itself: a primitive refuses `null`, though the box around one has the same key and takes it,
+/// and an `Object` refuses a lambda, which needs a functional interface.
+// port: src/extractors/plugins/java-kotlin/arg-kinds.ts#javaRefusesArgument@1a96e0023790
+pub(crate) fn java_refuses(kind: &str, written: &str) -> Option<bool> {
+    if kind.starts_with("->") {
+        return (simple_type(written) == "Object").then_some(true);
+    }
+    (kind == "null").then(|| java_value_form(written) == Some(ValueForm::Primitive))
+}
+
+/// The type that an argument written as a chain of calls names: a getter by what it is called (`cs.getTime(12)` is a `Time`),
+/// or a class by a factory of its own (`Time.valueOf("")`).
+// port: src/extractors/plugins/java-kotlin/arg-kinds.ts#javaResultTypeHint@1896eadedf59
+pub(crate) fn result_type_hint(kind: &str) -> Option<&str> {
+    let of_getter = js_regex!(r"^\.(?:[\w$]+\.)+get([A-Z]\w*)\([^()]*\)$");
+    let of_factory = js_regex!(r"^\.([A-Z]\w*)\.(?:valueOf|of|from|parse[A-Z]?\w*)\([^()]*\)$");
+    of_getter.first_group(kind).or_else(|| of_factory.first_group(kind))
+}

@@ -23,7 +23,23 @@ const DECLARED = [
   ...["void (*)(int)", "void(int)", "int (*)[11]", "Club (*pick)(Boot*)", "league::Club", "::league::Club", "league::cup::Club", "league:::Club", "constant", "const_iterator", "classy", "my_struct", "volatile int", "static const int", "register char", "mutable Club", "toString", "constructor", "Clüb", "constClüb", "const\nClub", "union Kit*"],
 ];
 
+/** Parameters and aliases with each place for a `const`, and pointers that own what they reach. */
+const BOUND = [
+  ...["Kit&", "Kit &", "const Kit&", "Kit const&", "Kit const &", "Kit&&", "const Kit&&", "Kit& &", "Kit&&&", "Kit & ", "Kit&\n", "&", "const&", "constKit&", "Kit* &", "Kit* const&", "const Kit*&", "const Kit* const &", "Kit const*&&", "T&&", "T &&", "T&& ", "_T1&&", "1T&&", "league::T&&", "const T&&", "T...&&"],
+  ...["std::vector<Kit>&", "const std::vector<const Kit>&", "std::vector<const Kit>&", "std::vector<const Kit&>", "std::function<void(int)>&", "void (&)(int)", "void (*&)(int)", "int (&)[11]", "Box<int>const&", "std::vector<Kit*>&", "std::vector<Kit> const * &"],
+  ...["Kit*const", "Kit * volatile", "Kit* __restrict", "Kit* __restrict__ const", "Kit* restrict", "Kit* kit", "Kit*[]", "Kit const *", "constant*", "volatile Kit*", "const Kit * *", "std::vector<const Kit>*", "*", "**", "Kit*,"],
+  ...["std::shared_ptr<Kit>", "std::unique_ptr<const Kit>", "unique_ptr<Kit const>", "const std::shared_ptr<Kit>&", "std::shared_ptr<Kit> const", "std::unique_ptr<const Kit, Closer>", "std::unique_ptr<Bag<const Kit>>", "std::unique_ptr<const Bag<Kit>>", "QPointer <Kit>", "my_unique_ptr<Kit>", "league unique_ptr<const Kit>", "weak_ptr<Kit>", "shared_ptr<>", "shared_ptr<Kit>*", "shared_ptr<constant>", "not_null<Kit*>", "not_null<const Kit*>", "scoped_refptr<Kit> &", "QSharedPointer<Kit>", "QScopedPointer<Kit>", "intrusive_ptr<Kit>", "ComPtr<Kit>", "CComPtr<Kit>", "observer_ptr<Kit>", "shared_ptr<a;b>"],
+  ...["Bench<const Kit>", "std::add_const_t<Kit>", "add_const_t <Kit>", "kit_t", "typename T::reference", "typename T::kit", "auto", "autoKit", "decltype(kit)", "T::const_reference", "T::pointer", "T::pointers", "T::type", "T::typed", "T:: type", "T::reference_wrapper", "Kit(Boot)", "Kit[11]"],
+];
+/** Template arguments as calls write them: values, types, names that may be either, and expressions. */
+const TEMPLATE_ARGUMENTS = [
+  ...["&kick", "& kick", "3", "-1", "- 1", "-x", "0x1F", "3 + 4", "true", "false", "trueish", "true && x", "nullptr", "nullptr_t", '"kit"', "'k'", "sizeof(T)", "sizeof (T)", "sizeof...(Ts)", "sizeof ... (Ts)", "sizeof(T) * 2", "sizeof(f(T))", "sizeofKit", "sizeof", "alignof(T)", "alignof(T) + 1"],
+  ...["Trait<T>::value", "Trait<T>::value ", "Trait::value", "value", "is_kit_v<T>", "kit_v", "Trait<T>::type", "N & 1", "A < B", "A > B", "A < B > C", "Kit<Boot<Club>>", "Kit<Boot>::Lace", "Kit<Boot", ">", "std::vector<Kit>", "<Kit>"],
+  ...["int", "unsigned", "unsigned int", "const int", "long long", "signed char", "double", "float", "bool", "void", "auto", "wchar_t", "size_t", "uint8_t", "int32_t", "std::size_t", "integer", "int_t", "volatile short", "constant int", "Kit", "league::Kit", "const Kit", "Kit const", "Kit const volatile", "Kit*", "Kit *", "Kit&", "Kit&&", "const Kit* const&", "Kitconst", "const", "*", " ", "", "Kit[11]", "Kit(int)", "kit()", "N + 1", "!N", "ünit"],
+];
+const BRACED = ["std::initializer_list<Club>", "initializer_list<Club>", "const std::initializer_list <Club>&", "::std::initializer_list<Club>", "const ::initializer_list<Club>", "constinitializer_list<Club>", "initializer_list", "my_initializer_list<Club>", " initializer_list<Club>", "std::vector<initializer_list<Club>>"];
+
 export const worlds = [
-  { files: [{ path: "kits.cpp" }], ask: [["collectionElementOf", ["cpp"], [...SHARED_TYPES, ...TYPES], USES], ["tupleElementsOf", ["cpp"], TUPLES], ["importKey", ["vcpkg", "conan"], IMPORT_SOURCES], ["overloadTypeKey", ["cpp"], DECLARED], ["misfitCheckedParam", ["cpp"], [...DECLARED, "int* ", "Club *\n"]], ["placeholderType", ["cpp"], DECLARED], ["knownForeignType", ["cpp"], ["Club", ""]]] },
+  { files: [{ path: "kits.cpp" }], ask: [["collectionElementOf", ["cpp"], [...SHARED_TYPES, ...TYPES], USES], ["tupleElementsOf", ["cpp"], TUPLES], ["importKey", ["vcpkg", "conan"], IMPORT_SOURCES], ["overloadTypeKey", ["cpp"], DECLARED], ["forwardedParameter", ["cpp"], [...DECLARED, ...BOUND]], ["parameterBinding", ["cpp"], [...DECLARED, ...BOUND]], ["pointeeConst", ["cpp"], [...DECLARED, ...BOUND]], ["aliasedValue", ["cpp"], [...DECLARED, ...BOUND]], ["templateArgumentKind", ["cpp"], [...TEMPLATE_ARGUMENTS, ...DECLARED]], ["bracedListType", ["cpp"], BRACED], ["misfitCheckedParam", ["cpp"], [...DECLARED, "int* ", "Club *\n"]], ["placeholderType", ["cpp"], DECLARED], ["knownForeignType", ["cpp"], ["Club", ""]]] },
   { files: [{ path: "keepers.cpp", classes: SERVICE_CLASSES }], ask: [["grpcServiceOf", FILES]] },
 ];

@@ -16,13 +16,21 @@ impl Str {
     /// The empty text, which every [`Strings`] holds.
     pub const EMPTY: Str = Str(NonZeroU32::MIN);
 
-    /// What follows `dispatch:` in the strategy of a link through a map of functions, of one that a library runs, and of one to
-    /// what a call hands to a parameter: a rule states them of a run whose facts name none of them.
+    /// What follows `dispatch:` in the strategy of a link through a map of functions, and of one that a library runs: a rule
+    /// states them of a run whose facts name neither.
     pub const OBJECT_MAP: Str = Str(NonZeroU32::MIN.saturating_add(1));
     pub const LIBRARY_OPTION: Str = Str(NonZeroU32::MIN.saturating_add(2));
-    pub const PARAM_ARG: Str = Str(NonZeroU32::MIN.saturating_add(3));
-    const FIXED: [(Str, &'static str); 4] =
-        [(Str::EMPTY, ""), (Str::OBJECT_MAP, "object-map"), (Str::LIBRARY_OPTION, "library-option"), (Str::PARAM_ARG, "param-arg")];
+    /// The same for what runs because a reactive cell is written.
+    pub const REACTIVE_TRIGGER: Str = Str(NonZeroU32::MIN.saturating_add(3));
+    /// The same for what a call hands to a parameter.
+    pub const PARAM_ARG: Str = Str(NonZeroU32::MIN.saturating_add(4));
+    const FIXED: [(Str, &'static str); 5] = [
+        (Str::EMPTY, ""),
+        (Str::OBJECT_MAP, "object-map"),
+        (Str::LIBRARY_OPTION, "library-option"),
+        (Str::REACTIVE_TRIGGER, "reactive-trigger"),
+        (Str::PARAM_ARG, "param-arg"),
+    ];
 
     pub(crate) fn number(self) -> u32 {
         self.0.get()

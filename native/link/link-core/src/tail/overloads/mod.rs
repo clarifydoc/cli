@@ -106,6 +106,7 @@ impl<'a, 'r, 'm> Picking<'a, 'r, 'm> {
 /// Gives the links whose line tells which overload they reach; into `ties` goes what the arguments left of the others.
 ///
 /// It works on the list as it is, so whoever asks it of some links alone makes those the list first ([`Links::replace`]).
+// port: src/core/symbol-linker.ts#pickOverloads@dea4137270f7
 pub fn pick_overloads(cx: Cx, links: &mut Links, ties: Option<&mut Ties>) -> Res<LinkSet> {
     let picking = Picking::new(cx, links, ties.is_some())?;
     if picking.groups.is_empty() {

@@ -239,7 +239,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The namespaces that the imports open which the file sees (`using namespace league::util;`), and the names that they bring one by
     /// one (`using ::league::rank;`).
     // port: src/core/symbol-linker.ts#namespaceImports@851dd2e5fd99
-    pub(super) fn namespace_imports(self, file: FileId) -> Res<&'r NamespaceImports> {
+    pub(crate) fn namespace_imports(self, file: FileId) -> Res<&'r NamespaceImports> {
         let (run, model) = (self.run, self.run.model());
         self.caches.rules.modules.namespace_imports.of_or_try(run, file, || {
             let mut imports = NamespaceImports::default();

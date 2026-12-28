@@ -8,10 +8,11 @@ pub(crate) mod declared;
 pub(crate) mod modules;
 mod names;
 mod owners;
-mod resolve;
+pub(crate) mod resolve;
 
 pub(crate) use classes::{Declarer, Specialized};
 pub(crate) use owners::{paths_down_to, OtherMember};
+pub(crate) use resolve::BY_RECEIVER_TYPE;
 
 /// What the questions of the rules have found out, by the part that asks.
 #[derive(Default)]

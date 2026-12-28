@@ -44,3 +44,46 @@ pub(crate) fn kotlin_tuple_elements(written: &str) -> Option<TupleElements<'_>> 
     let fits = matches!((name, arguments.len()), ("Pair", 2) | ("Triple", 3)) && arguments.iter().all(named);
     fits.then(|| TupleElements::InOrder(arguments.into_iter().map(Cow::Borrowed).collect()))
 }
+
+/// Types of a library, beside the maps, whose operators hand the function that they are given what the one argument says.
+fn hands_its_argument(name: &str) -> bool {
+    let is_collection = matches!(
+        name,
+        "[]" | "List"
+            | "ArrayList"
+            | "LinkedList"
+            | "Collection"
+            | "Set"
+            | "HashSet"
+            | "LinkedHashSet"
+            | "TreeSet"
+            | "SortedSet"
+            | "NavigableSet"
+            | "Iterable"
+            | "Iterator"
+            | "ListIterator"
+            | "Deque"
+            | "ArrayDeque"
+            | "Queue"
+            | "Stack"
+            | "Vector"
+            | "Stream"
+            | "Flux"
+            | "CopyOnWriteArrayList"
+            | "PriorityQueue"
+            | "BlockingQueue"
+    );
+    is_collection || matches!(name, "Optional" | "Mono" | "CompletableFuture" | "CompletionStage" | "Page" | "Slice")
+}
+
+/// `Page<Club>` hands on a `Club`, and `Map<String, Club>` its key and its value.
+// port: src/extractors/plugins/java-kotlin/element-types.ts#javaHandedArguments@d3926da0a460
+pub(crate) fn java_handed_arguments(written: &str) -> Option<Vec<Cow<'_, str>>> {
+    let (name, arguments) = generic_parts(written)?;
+    let hands = match arguments.len() {
+        2 => is_map(name),
+        1 => hands_its_argument(name),
+        _ => false,
+    };
+    hands.then(|| arguments.into_iter().map(Cow::Borrowed).collect())
+}

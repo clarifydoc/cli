@@ -4,7 +4,7 @@ mod aliases;
 mod classes;
 mod closures;
 mod enclosed;
-mod keys;
+pub(super) mod keys;
 mod making;
 mod sites;
 mod type_names;
@@ -65,8 +65,12 @@ pub(super) struct State<'m> {
     /// The calls of each file of which one was asked for.
     calls: Cached<FileId, Rc<sites::FileCalls<'m>>>,
     reading: RefCell<sites::Reading<'m>>,
+    /// Where the calls of each name start, by file (`columnsOf`).
+    columns: Cached<FileId, Rc<sites::Columns>>,
     /// The aliases of all files, read by the first question of [`Picking::key_in`].
     aliases: OnceCell<Option<aliases::Aliases>>,
+    closures: closures::Closures,
+    names: type_names::Names,
 }
 
 impl State<'_> {
