@@ -220,6 +220,6 @@ impl<'r, 'm> Callers<'r, 'm> {
         let Some((requirement, body)) = requirement.zip(body) else { return Ok(false) };
         let type_key = run.ask(language).calls().map_or(Ok(None), |calls| calls.overload_type_key())?;
         let labels_bind = run.facts_for(language).is_some_and(|stated| stated.binding_labels.is_some());
-        states_parameters_of(run, requirement.of(model), body.of(model), Same { type_key, labels_bind })
+        Ok(states_parameters_of(run, requirement.of(model), body.of(model), Same { type_key, labels_bind }))
     }
 }
