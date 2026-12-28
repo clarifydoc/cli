@@ -293,7 +293,7 @@ fn dispatched(files: &str, change: impl Fn(Cx, &mut Link)) -> Vec<String> {
         let file = cx.file_of("league/Side.java");
         let mut link = Link::between((file, cx.name("Coach.pick"), 95), cx.name("side.sign"), Hit { file, symbol: cx.name("Side.sign"), line: 2 });
         change(cx, &mut link);
-        let mut tail = Tail::new(cx, Links::from_made(vec![Made { link: link, call: None }, Made { link, call: None }]));
+        let mut tail = Tail::new(cx, Links::from_made(vec![Made { link, call: None }, Made { link, call: None }]));
         abstract_dispatch_links(&mut tail).unwrap();
         let all = tail.links.order().to_vec();
         let kind = |link: &LinkId| format!(" {:?} {:?}", tail.links.get(*link).strategy, tail.links.get(*link).relation);
