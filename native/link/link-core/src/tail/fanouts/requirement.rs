@@ -123,3 +123,107 @@ fn labels_of<'m>(run: &Run<'m>, function: &FunctionInfo) -> Vec<&'m str> {
 pub(super) fn stated_type<'m>(run: &Run<'m>, param: &ParamInfo) -> Option<&'m str> {
     param.r#type.map(|written| run.text(written)).filter(|written| !written.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{fields, function, functions, param, params, typed, typed_with, with_run, Given};
+    use link_api::Hooks;
+
+    /// Asks about two functions with these fields.
+    fn of_two<T>(one: &str, other: &str, ask: impl FnOnce(&Run, &FunctionInfo, &FunctionInfo) -> T) -> T {
+        let file = functions(&[function("sign", [1, 1], one), function("sign", [2, 2], other)]);
+        with_run(Given::of(&Hooks::NONE, "", &[("league.ts", &file)]), |cx| {
+            let of = cx.run.analysis(cx.file_of("league.ts")).functions.of(cx.run.model());
+            ask(cx.run, &of[0], &of[1])
+        })
+    }
+
+    fn of_one<T>(one: &str, ask: impl FnOnce(&Run, &FunctionInfo) -> T) -> T {
+        of_two(one, "", |run, one, _| ask(run, one))
+    }
+
+    /// A type is held against another by what stands before a `/`.
+    const KEYS: Same = Same { type_key: Some(|written| written.split('/').next().unwrap_or(written).into()), labels_bind: false };
+
+    const PLAIN: Same = Same { type_key: None, labels_bind: false };
+
+    const LABELS: Same = Same { type_key: None, labels_bind: true };
+
+    #[test]
+    fn a_call_passes_neither_the_receiver_nor_what_stands_for_a_constraint() {
+        let of = params(&[param("self", r#""isReceiver":true"#), param("player", ""), param("T", r#""phantom":true"#), param("fee", r#""isReceiver":false"#)]);
+        let names = of_one(&of, |run, function| own_params(run, function).map(|param| run.text(param.name).to_string()).collect::<Vec<_>>());
+        assert_eq!(names, ["player", "fee"]);
+    }
+
+    #[test]
+    fn a_function_takes_as_many_arguments_as_it_needs_up_to_all_it_has() {
+        let of = |more: &str| of_one(more, |run, function| (0..5).filter(|count| takes_count(run, function, *count)).collect::<Vec<_>>());
+        let one = [param("self", r#""isReceiver":true"#), param("player", ""), param("fee", r#""defaultValue":"0""#)];
+        assert_eq!(of(&params(&one)), [1, 2]);
+        assert_eq!(of(&fields(&[r#""variadic":true"#, &params(&one)])), [1, 2, 3, 4]);
+        assert_eq!(of(""), [0]);
+    }
+
+    #[test]
+    fn a_method_on_the_type_is_told_by_each_field_that_states_it() {
+        let of = |more: &str| of_one(more, |run, method| (is_own_static(run, method), called_on_type(run, method)));
+        assert_eq!(of(""), (false, false));
+        assert_eq!([of(r#""isStatic":true"#), of(r#""classLevel":true"#)], [(false, true); 2]);
+        assert_eq!(of(r#""seesOuterTypeParameters":false"#), (true, true));
+        assert_eq!(of(r#""seesOuterTypeParameters":true"#), (false, false));
+    }
+
+    #[test]
+    fn a_body_states_the_parameters_that_have_the_same_types_in_their_order() {
+        let of =
+            |one: &[String], other: &[String], same: Same| of_two(&params(one), &params(other), |run, one, other| states_parameters_of(run, one, other, same));
+        let player = || typed("player", "Player");
+        assert!(of(&[player()], &[typed("other", " Player")], PLAIN));
+        assert!(of(&[], &[], PLAIN));
+        assert!(!of(&[player()], &[player(), player()], PLAIN), "another number");
+        assert!(!of(&[player()], &[typed("player", "Coach")], PLAIN));
+        assert!(!of(&[player()], &[param("player", "")], PLAIN), "it states no type");
+        assert!(!of(&[param("player", "")], &[param("player", "")], PLAIN));
+        assert!(!of(&[player()], &[typed("other", "Player")], LABELS));
+        assert!(of(&[player()], &[player()], LABELS));
+
+        let (pro, young) = (|more: &str| typed_with("player", "Player/pro", more), || typed("player", "Player/young"));
+        assert!(of(&[pro("")], &[young()], KEYS));
+        let letter = r#""typeParameter":"T""#;
+        assert!(!of(&[pro(letter)], &[young()], KEYS), "a type parameter says nothing by its key");
+        assert!(!of(&[young()], &[pro(letter)], KEYS));
+        assert!(of(&[pro(letter)], &[pro(letter)], KEYS), "one spelling is enough");
+        assert!(of(&[pro(r#""typeParameter":"""#)], &[young()], KEYS));
+    }
+
+    #[test]
+    fn a_body_may_be_the_default_unless_its_parameters_are_of_other_types_for_sure() {
+        let of =
+            |one: &[String], other: &[String], same: Same| of_two(&params(one), &params(other), |run, one, other| may_be_default_of(run, one, other, same));
+        let as_written = Same { type_key: Some(|written| written.into()), labels_bind: false };
+        let of_types = |one: &str, other: &str| of(&[typed("player", one)], &[typed("player", other)], as_written);
+        assert!(of_types("Player", "Alias"), "an alias may name the type");
+        assert!(of_types("int", "Alias"));
+        assert!(of_types("int", "int"));
+        assert!(!of_types("int", "string"));
+        assert!(!of_types("->1", "->2"), "a function with another number of parameters");
+        assert!(of_types("->1", "->1"));
+        let int = || typed("player", "int");
+        assert!(of(&[int()], &[typed("player", "string")], PLAIN), "nothing says what the types have in common");
+        assert!(!of(&[int()], &[int(), int()], as_written), "it needs two arguments");
+        assert!(of(&[int()], &[int(), typed_with("fee", "int", r#""defaultValue":"0""#)], as_written));
+        assert!(of(&[int()], &[param("player", "")], as_written));
+        assert!(!of(&[int()], &[typed("other", "int")], LABELS));
+        assert!(of(&[int()], &[typed("other", "int")], as_written));
+    }
+
+    #[test]
+    fn a_label_stands_before_the_name_of_the_parameter_and_a_lone_empty_one_is_none() {
+        let of = |more: &str| of_one(more, |run, function| labels_of(run, function).into_iter().map(str::to_string).collect::<Vec<_>>());
+        assert_eq!(of(&params(&[param("player", r#""argumentLabel":"from""#), param("fee", "")])), ["from", "fee"]);
+        assert_eq!(of(&params(&[param("", "")])), <[&str; 0]>::default());
+        assert_eq!(of(&params(&[param("", ""), param("", "")])), ["", ""]);
+    }
+}

@@ -339,3 +339,6 @@ fn sum(pairs: &[Score]) -> Score {
         pairs.iter().sum()
     }
 }
+
+#[cfg(test)]
+mod tests;
