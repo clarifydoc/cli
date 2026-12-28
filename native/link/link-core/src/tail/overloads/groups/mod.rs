@@ -3,15 +3,18 @@
 mod aliases;
 mod classes;
 mod closures;
+mod enclosed;
 mod keys;
+mod making;
 mod sites;
 mod type_names;
 
-use super::{Group, Line, OverloadId, Overloads, Picking, Sites};
+use super::{Group, Line, OverloadId, Picking};
 use crate::{Cx, Res};
-use link_api::{NumberMap, NumberSet, NumberTable, Text};
-use model::FileId;
+use link_api::{Cached, NumberMap, NumberSet, NumberTable, Text};
+use model::{FileId, Language};
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// A definition of the name that stands in another function and starts on the line (`sameLineNested`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,14 +60,20 @@ pub(super) struct State<'m> {
     pub(super) lone_constructors: NumberTable<(FileId, Text), Group>,
     /// How many numbers [`Picking::new_number`] gave out.
     numbers: Cell<u32>,
-    /// By file, line and name, for each file whose calls were read (`sitesOf`).
-    sites: RefCell<NumberMap<(FileId, u32, Text), Sites<'m>>>,
+    /// Each written type as a language compares it (`oncePerType`).
+    type_keys: Cached<(Language, Text), Text>,
+    /// The calls of each file of which one was asked for.
+    calls: Cached<FileId, Rc<sites::FileCalls<'m>>>,
+    reading: RefCell<sites::Reading<'m>>,
 }
 
-impl<'m> State<'m> {
-    /// Reads every file. The overloads go into `overloads`, which nothing asks before.
-    pub(super) fn new(cx: Cx<'_, 'm>, overloads: &Overloads<'m>) -> Res<Self> {
-        unwritten!("pickOverloads", 2535; cx, overloads)
+impl State<'_> {
+    /// The written type as the language compares it, or the text itself where it compares none.
+    pub(super) fn type_key(&self, cx: Cx, language: Language, written: Text) -> Res<Text> {
+        self.type_keys.get_or_try((language, written), || {
+            let key_of = cx.run.ask(language).calls().map_or(Ok(None), |calls| calls.overload_type_key())?;
+            Ok(key_of.map_or(written, |key_of| cx.run.texts.keep(&key_of(cx.run.texts.get(written)))))
+        })
     }
 
     /// Whether no link can be chosen for.
