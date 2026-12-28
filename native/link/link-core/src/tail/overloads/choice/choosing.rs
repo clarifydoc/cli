@@ -232,3 +232,18 @@ impl<'m> Picking<'_, '_, 'm> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_call_that_confirms_the_choice_does_so_for_the_link() {
+        let one = |unconfirmed| Choice::One { line: Line::of(3), unconfirmed };
+        let tie = |unconfirmed, closest| Choice::Tie { lines: vec![Line::of(3)], unconfirmed, closest };
+        assert!(one(true).chooses_like(&one(false)) && tie(true, None).chooses_like(&tie(false, None)));
+        assert!(!tie(true, None).chooses_like(&tie(true, Some(Vec::new()))) && !one(false).chooses_like(&tie(false, None)));
+        assert!(Choice::None.chooses_like(&Choice::None) && !Choice::None.chooses_like(&one(true)));
+        assert_eq!([one(true), one(false), tie(true, None), Choice::None].map(|choice| choice.is_unconfirmed()), [true, false, true, false]);
+    }
+}

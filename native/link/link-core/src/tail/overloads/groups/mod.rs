@@ -112,4 +112,4 @@ impl Picking<'_, '_, '_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
