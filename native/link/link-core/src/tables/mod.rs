@@ -5,6 +5,7 @@ mod build;
 mod class_index;
 mod class_nesting;
 pub(crate) mod keys;
+mod owner_functions;
 mod owner_index;
 mod records;
 mod symbol_index;
@@ -18,6 +19,7 @@ pub use class_index::{build_class_at, files_by_class_name, shared_catalog_inputs
 pub(crate) use class_index::{declares_types, is_design_format, is_shared, type_decls};
 pub(crate) use class_nesting::{class_holder, class_holders, classes_around, classes_in_order, classes_open_at, stands_around};
 pub(crate) use keys::{bare_class_name, bare_supertype_name, type_leaf, written_type_leaf, CLASS_LEVEL};
+pub(crate) use owner_functions::OwnerFunctions;
 pub(crate) use owner_index::{enclosing_twin, OwnerIndex};
 pub use records::*;
 pub(crate) use symbol_index::{build_symbol_index, function_def, last_name_of, on_companion_object, Held, Overload, Rest};
