@@ -1,5 +1,6 @@
 //! The definitions of one name, and which of them the arguments of a call fit.
 
+use super::filled::{fillable, fills, passes_every_parameter};
 use super::fit::{exact_args, passed_params};
 use super::links::receiver_namespace;
 use crate::calls::FitDef;
@@ -9,7 +10,7 @@ use crate::tables::function_def;
 use crate::{Cx, Fit, Res, SymbolDef};
 use link_api::Text;
 use link_shared::{split_top_level, Split};
-use model::{trim, FileId, FunctionInfo, Id, Model, ParamInfo};
+use model::{trim, CallInfo, ClassInfo, FileId, FunctionInfo, Id, Language, Model, ParamInfo};
 
 /// What a definition accepts at most, where a parameter takes any number.
 const ANY: u32 = u32::MAX;
@@ -71,7 +72,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// that these calls share, or of several the one that the text of the call shows. None where a call has no exact count, or
     /// where the text shows one that none of them passes.
     // port: src/core/symbol-linker.ts#writtenArgCount@a6a2829d1303
-    fn written_arg_count(self, file: FileId, symbol: Text, name: Text, args: Option<Text>) -> Res<Option<u32>> {
+    pub(crate) fn written_arg_count(self, file: FileId, symbol: Text, name: Text, args: Option<Text>) -> Res<Option<u32>> {
         let (run, model) = (self.run, self.run.model());
         let Some(caller) = self.enclosing_callable(file, symbol)? else { return Ok(None) };
         let leaf = run.texts.get(name);
@@ -92,17 +93,23 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
+    /// Whether the call passes more arguments than any function of the name in the file takes, where a parser read the whole
+    /// file and counted both.
+    // port: src/core/symbol-linker.ts#passesTooMany@c5ebf291ebff
+    pub(crate) fn passes_too_many(self, language: Language, file: FileId, name: Text, call: &CallInfo) -> bool {
+        let model = self.run.model();
+        let Some(count) = self.counted_arguments(Some(file), call).filter(|_| self.run.language_of(file) == language) else { return false };
+        let mut functions = self.functions_named(file, name).map(|function| function.of(model)).peekable();
+        let most = |function: &FunctionInfo| arity_of(model, passed_params(model, function.params), function.variadic(model) == Some(true)).1;
+        functions.peek().is_some() && functions.all(|function| function.params_approximate(model).is_none() && count > most(function))
+    }
+
     /// The places of the definitions whose parameters accept the call. `picked` are the places that the kinds of the arguments
     /// left: with one of them that accepts it, only those stay and what has the same parameter types (the twins of one name
     /// under `#ifdef`). None where nothing fits: who asks then reads the whole group.
     // port: src/core/overload-fit.ts#overloadsFitting@d4953e44c0c9
     pub(crate) fn overloads_fitting(self, group: &[FitDef<'m>], fit: &Fit, picked: &[usize]) -> Res<Vec<usize>> {
-        let mut fitting = Vec::new();
-        for (place, def) in group.iter().enumerate() {
-            if self.accepts(def, fit)? {
-                fitting.push(place);
-            }
-        }
+        let mut fitting: Vec<usize> = (0..group.len()).filter(|place| self.accepts(&group[*place], fit)).collect();
         let picks: Vec<usize> = picked.iter().copied().filter(|place| fitting.contains(place)).collect();
         if !picks.is_empty() {
             let typed = |place: usize| group[place].params.iter().all(|param| param.r#type.is_some_and(|written| !self.run.text(written).is_empty()));
@@ -113,29 +120,30 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     // port: src/core/overload-fit.ts#accepts@7cd6c5af8bcf
-    fn accepts(self, def: &FitDef<'m>, call: &Fit) -> Res<bool> {
+    fn accepts(self, def: &FitDef<'m>, call: &Fit) -> bool {
         let model = self.run.model();
         let (min, max) = match (def.min, def.max) {
             (Some(min), Some(max)) => (min, max),
             _ => arity_of(model, def.params.iter().copied(), def.variadic),
         };
         if call.count.is_some_and(|count| count < min || count > max) {
-            return Ok(false);
+            return false;
         }
-        call.labels.as_ref().map_or(Ok(true), |labels| self.labels_fit(def, labels, call))
+        call.labels.as_ref().is_none_or(|labels| self.labels_fit(def, labels, call))
     }
 
     /// Whether the labels of the call name parameters of the definition: in their order where they must stand so, else each
     /// one anywhere.
     // port: src/core/overload-fit.ts#labelsFit@9e9bdeffac81
-    fn labels_fit(self, def: &FitDef<'m>, labels: &[Text], call: &Fit) -> Res<bool> {
+    fn labels_fit(self, def: &FitDef<'m>, labels: &[Text], call: &Fit) -> bool {
         if !call.bound {
-            return Ok(labels.iter().all(|label| def.params.iter().any(|param| label_of(param) == *label)));
+            return labels.iter().all(|label| def.params.iter().any(|param| label_of(param) == *label));
         }
         if call.positional.is_some() {
-            outside!("overload-fit", 99)
+            let (run, model) = (self.run, self.run.model());
+            return fills(model, run.texts.find("_"), def, call) || call.exported && passes_every_parameter(model, def, labels, call);
         }
-        Ok(self.labels_in_order(def, labels, call))
+        self.labels_in_order(def, labels, call)
     }
 
     /// Whether each label names a later parameter than the one before (`move(by:)` is no call of `move(to:by:)`). A parameter
@@ -145,7 +153,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn labels_in_order(self, def: &FitDef<'m>, labels: &[Text], call: &Fit) -> bool {
         let (run, model) = (self.run, self.run.model());
         let mut next = 0;
-        for param in def.params.iter().filter(|param| param.phantom(model).is_none() && param.is_receiver(model) != Some(true)) {
+        for param in fillable(model, &def.params) {
             let label = label_of(param);
             if labels.get(next) == Some(&label) {
                 next += 1;
@@ -158,13 +166,13 @@ impl<'r, 'm> Cx<'r, 'm> {
 }
 
 /// The label that an argument for the parameter is written with.
-fn label_of(param: &ParamInfo) -> Text {
+pub(super) fn label_of(param: &ParamInfo) -> Text {
     param.argument_label.unwrap_or(param.name).into()
 }
 
 /// Whether a call may leave the parameter without an argument.
 // port: src/core/overload-fit.ts#mayBeLeft@a279a47769e4
-fn may_be_left(model: &Model, param: &ParamInfo) -> bool {
+pub(super) fn may_be_left(model: &Model, param: &ParamInfo) -> bool {
     param.variadic(model) == Some(true) || param.optional(model) == Some(true) || param.default_value.is_some()
 }
 
@@ -189,10 +197,31 @@ pub(crate) fn accepts_count(model: &Model, function: &FunctionInfo, count: u32) 
     count >= min && count <= max
 }
 
+/// Whether a member of the name may take as many arguments. A body that stands outside the braces of the class, as every one of
+/// an extension does, does not repeat the defaults that its declaration states: too few arguments refuse none, nor does a
+/// list that the reader did not count.
+// port: src/core/symbol-linker.ts#mayTakeCount@3d7e28232563
+pub(crate) fn may_take_count(model: &Model, class: &ClassInfo, name: impl Into<Text>, count: u32) -> bool {
+    let name = name.into();
+    let takes = |member: &FunctionInfo| {
+        if Text::from(member.name) != name {
+            return false;
+        }
+        if member.params_approximate(model).is_some() {
+            return true;
+        }
+        let (min, max) = arity_of(model, passed_params(model, member.params), member.variadic(model) == Some(true));
+        let is_body = || class.extension.is_some() || member.line < class.line || member.end_line > class.end_line || member.paired_with(model).is_some();
+        count <= max && (count >= min || is_body())
+    };
+    let declared = class.declared_members(model).unwrap_or_default();
+    class.methods.of(model).iter().chain(declared.of(model)).any(takes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{call, class, classes, fields, function, list, param, typed, with_run, Given};
+    use crate::tests::{call, class, classes, fields, function, list, method, param, typed, with_run, Given};
 
     #[test]
     fn the_methods_that_share_a_symbol_are_overloads() {
@@ -316,7 +345,50 @@ mod tests {
         assert_eq!([fitting(&group, bound(&["by"], false), &[]), fitting(&group, bound(&["to"], false), &[])], [Ok(vec![1]), Ok(vec![0])]);
         assert_eq!(fitting(&group, bound(&["by", "to"], false), &[]), Ok(vec![]));
         assert_eq!([fitting(&group, bound(&[], false), &[]), fitting(&group, bound(&[], true), &[])], [Ok(vec![2]), Ok(vec![0, 1, 2, 3])]);
+        // Where every argument is known, each one fills a parameter.
         let known = |cx: Cx| Fit { bound: true, positional: Some(0), ..labelled(cx, &[]) };
-        assert_eq!(fitting(&group, known, &[]), Err(crate::Stop::Outside(("overload-fit", 99))));
+        assert_eq!(fitting(&group, known, &[]), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_member_may_take_a_count_that_its_body_does_not_show_to_be_too_small() {
+        let load = |line, more: &str| function("load", [line, line], &fields(&[&list("params", &[param("a", ""), param("b", r#""defaultValue":"0""#)]), more]));
+        let counts = |member: &str, more: &str| {
+            let holds = classes(&[class("Lorry", [2, 9], &[member.to_owned()], more)]);
+            with_run(Given { files: &[("lorry.go", &holds)], ..Given::default() }, |cx| {
+                let model = cx.run.model();
+                let class = &cx.run.analysis(cx.file_of("lorry.go")).classes.of(model)[0];
+                assert!(!may_take_count(model, class, cx.name("drive"), 1));
+                [0, 1, 2, 3].map(|count| may_take_count(model, class, cx.name("load"), count))
+            })
+        };
+        assert_eq!(counts(&load(3, ""), ""), [false, true, true, false]);
+        assert_eq!(counts(&load(3, r#""paramsApproximate":true"#), ""), [true; 4]);
+        assert_eq!(counts(&load(3, r#""variadic":true"#), ""), [false, true, true, true]);
+        let body = [true, true, true, false];
+        assert_eq!([counts(&load(1, ""), ""), counts(&load(10, ""), ""), counts(&load(3, ""), r#""extension":true"#)], [body; 3]);
+        assert_eq!(counts(&load(3, r#""pairedWith":{"file":"lorry.h","line":3}"#), ""), body);
+        // One that the class only declares counts too.
+        assert_eq!(counts(&method("drives", 3), &list("declaredMembers", &[load(4, "")])), [false, true, true, false]);
+    }
+
+    #[test]
+    fn a_call_passes_too_many_where_every_function_of_the_name_takes_fewer() {
+        let read = r#""frontEnd":{"parser":"tree-sitter","grammar":"go"}"#;
+        let too_many = |more: &str, count: u32, language| {
+            let pick = |line, params: &[String], more: &str| function("pick", [line, line], &fields(&[&list("params", params), more]));
+            let functions = [
+                pick(1, &[param("self", r#""isReceiver":true"#), param("a", "")], ""),
+                pick(2, &[param("a", ""), param("b", "")], more),
+                function("play", [3, 9], &list("calls", &[call("pick", 5, &format!(r#""argCount":{count}"#))])),
+            ];
+            with_run(Given { files: &[("club.go", &fields(&[&list("functions", &functions), read]))], ..Given::default() }, |cx| {
+                let (file, call) = (cx.file_of("club.go"), cx.site("club.go", "play", 5).call);
+                assert!(!cx.passes_too_many(language, file, cx.name("rest"), call));
+                cx.passes_too_many(language, file, cx.name("pick"), call)
+            })
+        };
+        assert_eq!([1, 2, 3].map(|count| too_many("", count, Language::Go)), [false, false, true]);
+        assert_eq!([too_many("", 3, Language::C), too_many(r#""paramsApproximate":true"#, 3, Language::Go)], [false; 2]);
     }
 }

@@ -1,11 +1,14 @@
 //! What a container gives for a type, by its registrations.
 
+use crate::classes::declaration::declared_supertypes;
 use crate::languages::same_type_space;
-use crate::tables::IndexedBinding;
+use crate::tables::{bare_supertype_name, InFile, IndexedBinding};
 use crate::visible::packages::project_of;
 use crate::{Cx, Point, Res, TypeRef};
-use link_api::Text;
-use model::{ClassInfoKind, DiBinding, FileId};
+use link_api::{NumberMap, Text};
+use link_shared::{dir_with_slash, only};
+use model::{ClassInfoKind, DiBinding, FileId, FunctionInfo};
+use std::collections::VecDeque;
 
 /// How many registrations are followed from one alias to the next.
 const MOST_HOPS: usize = 4;
@@ -20,7 +23,7 @@ struct Looked {
     file: Option<FileId>,
 }
 
-impl<'m> Cx<'_, 'm> {
+impl<'r, 'm> Cx<'r, 'm> {
     fn registered(self, one: &IndexedBinding) -> &'m DiBinding {
         one.binding.of(self.run.model())
     }
@@ -60,7 +63,9 @@ impl<'m> Cx<'_, 'm> {
                 });
                 if let Some(want) = looked.file {
                     fitting = self.registering(looked.service, fitting, want, twin.then_some(plain))?;
-                    never!(twin && hop == 0 && !fitting.is_empty(), 27894);
+                    if twin && hop == 0 {
+                        fitting = self.of_the_twin(fitting, plain, TypeRef { name: point.type_name, file: want })?;
+                    }
                 }
             }
             let consumer_of = |one: &IndexedBinding| self.registered(one).consumer.map(Text::from).filter(|consumer| *consumer != Text::EMPTY);
@@ -78,14 +83,17 @@ impl<'m> Cx<'_, 'm> {
                 fitting.retain(|one| project_of(run, one.file) == project);
             }
             let Some(chosen) = self.decide_binding(fitting, looked.member, is_test)? else { return Ok(None) };
-            let name = Text::from(self.registered(&chosen).implementation);
-            let file = match self.implementation_file(&chosen)? {
+            let mut name = Text::from(self.registered(&chosen).implementation);
+            let mut file = match self.implementation_file(&chosen)? {
                 Some(file) => Some(file),
                 None => self.locate_class(name, from, project)?,
             };
             let is_bound = bindings.get(name).is_some();
-            // The registration may name the function that builds the value.
-            never!(file.is_none() && !is_bound, 27918);
+            if file.is_none() && !is_bound {
+                if let Some(built) = self.built_by_provider(name, chosen.file)? {
+                    (name, file) = (built.name, Some(built.file));
+                }
+            }
             let class = file.map(|file| TypeRef { name, file });
             let is_class = class.is_some_and(|class| self.class_info(class).and_then(|class| class.kind) != Some(ClassInfoKind::Interface));
             // Another name of a service that is registered too is followed.
@@ -109,6 +117,99 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         Ok(kept)
+    }
+
+    /// Those whose class is of this very twin (`Add<IStore<Club>, ClubStore>()` beside `Add<IStore, PlainStore>()`): what is of
+    /// it by its own supertypes before what is one through a class that is called like the twin.
+    fn of_the_twin(self, all: Vec<IndexedBinding>, plain: Text, twin: TypeRef) -> Res<Vec<IndexedBinding>> {
+        for through in [false, true] {
+            let mut of_twin = Vec::new();
+            for one in &all {
+                let name = Text::from(self.registered(one).implementation);
+                let file = if name == plain { None } else { self.implementation_file(one)? };
+                if let Some(file) = file {
+                    if self.is_of_twin(TypeRef { name, file }, twin, through)? {
+                        of_twin.push(*one);
+                    }
+                }
+            }
+            if through || !of_twin.is_empty() {
+                return Ok(of_twin);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    /// Whether the class is of the twin through the supertypes that it and its bases write. With `through` a class that is
+    /// called like the twin is no end of the way.
+    // port: src/core/symbol-linker.ts#isOfTwin@9fe1b765481d
+    fn is_of_twin(self, class: TypeRef, twin: TypeRef, through: bool) -> Res<bool> {
+        let (run, model) = (self.run, self.run.model());
+        let plain = self.plain(twin.name);
+        let mut seen = NumberMap::default();
+        let mut queue = VecDeque::from([class]);
+        while let Some(at) = queue.pop_front() {
+            if at == twin {
+                return Ok(true);
+            }
+            if seen.contains_key(&at) || !through && self.plain(at.name) == plain {
+                continue;
+            }
+            seen.insert(at, ());
+            let Some(id) = self.class_of(at) else { continue };
+            let own = id.of(model);
+            for written in declared_supertypes(run, own, run.analysis(at.file)) {
+                let written = run.texts.get(written);
+                let bare = bare_supertype_name(written);
+                if bare.is_empty() {
+                    continue;
+                }
+                let Some(file) = self.file_of_supertype(written, at.file, Some(id), None)? else { continue };
+                let name = run.texts.keep(bare);
+                let of_count = self.arity_twin(at.file, Some(own.line), Some(written), file, name);
+                queue.push_back(of_count.unwrap_or(TypeRef { name, file }));
+            }
+        }
+        Ok(false)
+    }
+
+    /// The class of what the registered function builds. One that returns an interface decides nothing.
+    fn built_by_provider(self, name: Text, near: FileId) -> Res<Option<TypeRef>> {
+        let project = project_of(self.run, near);
+        let Some(name) = self.provider_return_type(name, near, project).and_then(Text::said) else { return Ok(None) };
+        let class = self.locate_class(name, near, project)?.map(|file| TypeRef { name, file });
+        let is_interface = |class: &TypeRef| self.class_info(*class).is_some_and(|class| class.kind == Some(ClassInfoKind::Interface));
+        Ok(class.filter(|class| !is_interface(class)))
+    }
+
+    /// The class that the only function of the name returns: the only one in the folder of the registration or, where that has
+    /// none, in its sub-project.
+    // port: src/core/symbol-linker.ts#providerReturnType@7065a77d363c
+    fn provider_return_type(self, name: Text, near: FileId, project: Text) -> Option<Text> {
+        let run = self.run;
+        let all = self.functions_of_all_files().get(&name)?;
+        let folder = dir_with_slash(run.path(near));
+        let in_folder = all.iter().filter(|(file, _)| dir_with_slash(run.path(*file)) == folder);
+        let mut pool: Vec<_> = in_folder.collect();
+        if pool.is_empty() {
+            pool = all.iter().filter(|(file, _)| project_of(run, *file) == project).collect();
+        }
+        let (file, function) = only(pool)?;
+        let returned = function.of(run.model()).return_type.map(|written| run.text(written));
+        self.receiver_type_name(returned, run.language_of(*file), false)
+    }
+
+    // port: src/core/symbol-linker.ts#buildFunctionsByName@a5666bb8360a
+    fn functions_of_all_files(self) -> &'r NumberMap<Text, Vec<InFile<FunctionInfo>>> {
+        self.caches.rules.declared.functions_by_name.get_or_init(|| {
+            let mut by_name: NumberMap<Text, Vec<InFile<FunctionInfo>>> = NumberMap::default();
+            for file in self.run.files() {
+                for id in file.functions.ids() {
+                    by_name.entry(id.of(self.run.model()).name.into()).or_default().push((file.file_path, id));
+                }
+            }
+            by_name
+        })
     }
 
     /// The file of the class that is registered, as the registering file sees it. Two classes of one name are two.

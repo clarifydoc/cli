@@ -1,11 +1,11 @@
 //! What the text of a call says of a type: a path of types, a construction.
 
 use super::behind;
-use crate::{Cx, Res, Site, SymbolDef};
+use crate::{Cx, Res, Site};
 use js_regex::JsRegex;
 use link_api::Text;
 use link_shared::written::is_capitalized;
-use model::{trim, CallFactsHas, CallInfoKind, Confidence, LanguagePluginManifestPathCallTypesNeedScope, ManifestFactsHas};
+use model::{trim, CallInfoKind, Confidence, LanguagePluginManifestPathCallTypesNeedScope, ManifestFactsHas};
 use std::rc::Rc;
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -88,21 +88,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             confidence: Some(Confidence::Extracted),
             ..site
         }))
-    }
-
-    /// Whether what the call gives cannot be what the function takes. It is so nowhere so far.
-    // port: src/core/symbol-linker.ts#directCallMisfit@c5345e4d3399
-    pub(crate) fn direct_call_misfit(self, site: Site<'m>, def: &SymbolDef) -> Res<bool> {
-        let model = self.run.model();
-        let facts = self.run.loaded_facts_for(self.run.language_of(site.file));
-        let Some(calls) = facts.and_then(|facts| facts.calls) else { return Ok(false) };
-        let has = |hook| calls.of(model).has.get(model, hook).is_some();
-        if !has(CallFactsHas::OverloadTypeKey) || !has(CallFactsHas::MisfitCheckedParam) || self.run.texts.get(def.name).contains('.') {
-            return Ok(false);
-        }
-        let kinds = site.call.arg_kinds(model).unwrap_or_default().of(model);
-        never!(kinds.iter().any(|kind| self.run.text(*kind).starts_with('@')), 19718);
-        Ok(false)
     }
 
     /// Whether the call names its class from the outermost scope (`::Garage.park`), in a language that looks constants up by

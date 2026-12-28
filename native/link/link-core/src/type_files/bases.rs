@@ -49,20 +49,26 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// The names that a class inherits, through the whole project: each base in the file that declares it, once per class.
+    /// Where the file of a base asks for them in turn, the names of so far are the answer.
     // port: src/core/symbol-linker.ts#inheritedNames@482f3d2820bf
     pub(crate) fn inherited_names(self, file: FileId, class: u32) -> Res<Rc<[Text]>> {
         let (run, model) = (self.run, self.run.model());
         let Some(start) = run.analysis(file).classes.id(class) else { return Ok(Rc::from([])) };
-        // The names that a class has found so far answer a question inside its own answer in the TypeScript.
-        self.caches.type_files.inherited.get_or_try(start, || {
-            let Some(_open) = open(&self.caches.type_files.inherited_open, start) else { outside!(8402) };
+        let caches = &self.caches.type_files;
+        let so_far = caches.inherited_open.borrow().iter().rev().find(|(class, _)| *class == start).map(|(_, names)| names.clone());
+        if let Some(names) = so_far {
+            return Ok(names);
+        }
+        let listed = |names: &NumberTable<Text, ()>| names.rows().iter().map(|(name, ())| *name).collect::<Rc<[Text]>>();
+        caches.inherited.get_or_try(start, || {
             let mut names = NumberTable::default();
-            add_supertype_names(run, &mut names, (file, start.of(model)), |name, by| {
+            add_supertype_names(run, &mut names, (file, start.of(model)), |names, name, by| {
+                let _open = open(&caches.inherited_open, (start, listed(names)));
                 let Some(file) = self.type_file_for(name, by, project_of(run, by), name)? else { return Ok(Vec::new()) };
                 let class = self.class_of(TypeRef { name, file });
                 Ok(class.map(|class| (file, class.of(model))).into_iter().collect())
             })?;
-            Ok(names.rows().iter().map(|(name, ())| *name).collect())
+            Ok(listed(&names))
         })
     }
 

@@ -1,6 +1,7 @@
 //! The declarations that are one type: a class beside its object, a type and the extensions of it.
 
 use super::Classes;
+use crate::catalogs::class_catalog::parts::Declaration;
 use crate::classes::{declaration::is_type_part, plain_symbol};
 use crate::languages::imports_share_scope;
 use crate::members::types::enclosing_class_line;
@@ -55,8 +56,8 @@ impl Cx<'_, '_> {
         self.caches.type_files.type_parts.get_or_try(class, || {
             let (run, model) = (self.run, self.run.model());
             if imports_share_scope(run, run.language_of(file)) {
-                let declared = if is_type_part(run, class.of(model)) { self.declaration_of_part(class, file)? } else { None };
-                return Ok(declared.map_or_else(|| [class].into(), |declared| [declared, class].into()));
+                let declared = self.declaration_of_class(class, file)?.filter(|declared| declared.class != class);
+                return Ok(declared.map_or_else(|| [class].into(), |declared| [declared.class, class].into()));
             }
             let name = run.class_name(class.of(model));
             let files = self.tables.class_files.of(name);
@@ -76,18 +77,21 @@ impl Cx<'_, '_> {
         })
     }
 
-    /// The declaration that a part in the file adds to, by what the file itself declares, what the definitions of the part
-    /// pair with, and what the file includes (`declarationOfClass`).
+    /// The declaration of the class of the file: itself, or for a part the one that the file declares, that the definitions of the
+    /// part pair with, or that the file includes.
     // port: src/core/symbol-linker.ts#declarationOfClass@52abdad87fbd
-    fn declaration_of_part(self, part: Id<ClassInfo>, file: FileId) -> Res<Option<Id<ClassInfo>>> {
-        let name = self.run.class_name(part.of(self.run.model()));
-        let declared = match self.declaration_in(file, name)? {
-            Some(near) => Some(near),
-            None => match self.paired_declaration(part, name)? {
-                Some(header) => Some(header),
-                None => self.included_declaration(part, file)?,
-            },
-        };
-        Ok(declared.map(|declared| declared.class))
+    pub(crate) fn declaration_of_class(self, class: Id<ClassInfo>, file: FileId) -> Res<Option<Declaration>> {
+        let part = class.of(self.run.model());
+        if !is_type_part(self.run, part) {
+            return Ok(Some(Declaration { file, class, stated: true }));
+        }
+        let name = self.run.class_name(part);
+        if let Some(near) = self.declaration_in(file, name)? {
+            return Ok(Some(near));
+        }
+        if let Some(header) = self.paired_declaration(class, name)? {
+            return Ok(Some(header));
+        }
+        self.included_declaration(class, file)
     }
 }

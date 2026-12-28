@@ -6,7 +6,7 @@ use link_api::{Run, Text};
 use model::{said, ClassInfo, FileAnalysis, FunctionInfo, Num};
 
 /// The names of a method that makes an instance of its class.
-const CTOR_NAMES: [&str; 7] = ["constructor", "__init__", "__construct", "New", "new", "init", "initialize"];
+pub(crate) const CTOR_NAMES: [&str; 7] = ["constructor", "__init__", "__construct", "New", "new", "init", "initialize"];
 
 /// Whether the method makes an instance of the class: by one of the shared names, or by the name of the class. A nested class
 /// that bears its path (`Paddock::Iterator`) is made by its own name.

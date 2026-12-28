@@ -1,5 +1,7 @@
 use crate::tables::{CallSite, InvokeSites};
-use crate::tests::{calls, class, classes, fields, function, importing, list, stop, with_shared, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{
+    call, calls, class, classes, fields, function, import_within, importing, imports, list, param, renaming, with_shared, Given, BY_PATH, PATH_HOOKS,
+};
 use crate::{InvokeVerdict, Link, Res, Tables, TypeRef};
 use link_api::Run;
 use model::{Confidence, DeclarationSpan, Id, SymbolLinkStrategy};
@@ -131,7 +133,7 @@ fn a_name_that_a_scope_binds_means_what_is_declared_there() {
     assert_eq!((built.target_line, built.strategy), (22, SymbolLinkStrategy::Constructor), "the class that is written there, though the file has a later one");
     let bare = classes(&[class("Kit", [21, 29], &[], ""), class("Kit", [41, 49], &[], "")]);
     assert_eq!(pinned(ON_21, &[], &bare, "Kit").unwrap().target_line, 21);
-    assert_eq!(Asked { call: ON_21, functions: &[warm(11)], ..ASKED }.end(), stop(13354), "who holds the function there");
+    assert_eq!(Asked { call: ON_21, functions: &[warm(11)], ..ASKED }.end(), Ok(None), "it is another one of the name");
 }
 
 #[test]
@@ -215,14 +217,16 @@ fn a_name_of_the_global_scope_is_in_no_namespace() {
     assert_eq!(of(&[draw(11, "")]), at("draw", 11));
     let inner = r#""namespace":"league""#;
     assert_eq!(of(&[draw(11, ""), draw(12, inner)]), at("draw", 11), "the last one is of the namespace");
-    assert_eq!(of(&[draw(12, inner)]), stop(13837));
+    assert_eq!(of(&[draw(12, inner)]), Ok(None), "it is of a namespace");
 }
 
 #[test]
 fn a_path_of_namespaces_names_no_method_and_no_global_function() {
     let of = |name: &str, functions: &[String], more: &str| Asked { name, call: r#""namespaceQualified":"league""#, functions, more, ..ASKED }.end();
     assert_eq!(of("warm", &[function("warm", [11, 12], r#""namespace":"league""#)], ""), at("warm", 11));
-    assert_eq!(of("warm", &[warm(11)], ""), stop(13842));
+    assert_eq!(of("warm", &[warm(11)], ""), at("warm", 11), "the namespace has none, so the global one can be of it");
+    let both = [function("warm", [21, 22], r#""namespace":"league""#), warm(11)];
+    assert_eq!(of("warm", &both, ""), guess("warm", 21), "the one of the namespace is meant");
     let kit = classes(&[class("Kit", [21, 29], &[function("wash", [22, 23], "")], "")]);
     assert_eq!(of("Kit.wash", &[], &kit), Ok(None));
 }
@@ -262,6 +266,16 @@ fn a_verb_of_functions_calls_the_function_or_the_method_of_its_name() {
 }
 
 #[test]
+fn a_verb_is_of_an_object_of_another_file_where_an_import_binds_it_here() {
+    let kit = classes(&[class("Kit", [21, 29], &[function("call", [22, 23], "")], "")]);
+    let of = |rows: &[String]| {
+        Asked { name: "Kit", call: r#""throughVerb":"call""#, more: &imports(rows), other: &kit, ..ASKED }.link().map(|link| link.target_line)
+    };
+    let rows = [renaming("match.go", "Kit"), import_within([30, 40], "match.go", r#""specifiers":["Kit"]"#)];
+    assert_eq!([of(&rows), of(&rows[..1])], [Some(21), Some(22)], "the class alone where the caller renames it");
+}
+
+#[test]
 fn a_chain_before_a_verb_is_led_by_no_name_alone() {
     let kit = classes(&[class("Kit", [21, 29], &[function("washAll", [22, 23], "")], "")]);
     let of = |call: &str| Asked { name: "bus.washAll", call, more: &importing(&["match.go"]), other: &kit, ..ASKED }.link().map(|link| link.strategy);
@@ -273,11 +287,39 @@ fn a_chain_before_a_verb_is_led_by_no_name_alone() {
 fn a_call_through_a_namespace_is_read_where_the_language_has_them() {
     let of = |name: &str, call: &str, namespace: &str| Asked { name, call, functions: &[function("rank", [11, 12], namespace)], ..ASKED }.end();
     let (typed, inner) = (r#""receiverType":"league""#, r#""namespace":"league""#);
-    assert_eq!(of("league.draw", typed, inner), stop(13456));
+    assert_eq!(of("league.draw", typed, inner), Ok(None), "it has no such function");
     assert_eq!(of("league.draw", typed, ""), Ok(None), "no function of the language has one");
     assert_eq!(of("league.draw", "", inner), Ok(None), "no namespace is written");
     assert_eq!(of("league.draw", r#""receiverType":"cup""#, inner), Ok(None), "it names another one");
     assert_eq!(of("league.draw.more", typed, inner), Ok(None), "no name of a function");
+}
+
+/// `makeLap(warm)` in `club` hands the function on line 11 to the parameter of `makeLap`, whose call on line 25 is in `start`.
+#[test]
+fn a_parameter_means_what_the_file_hands_to_it() {
+    let bound = r#""declaredAt":{"line":21,"column":17,"endLine":21,"endColumn":21}"#;
+    let of = |caller: &str, param_name: &str, handed: &str, more: &str| {
+        let make = function("makeLap", [21, 29], &list("params", &[param(param_name, "")]));
+        let own = function("start", [24, 26], &calls("warm", 25, bound));
+        let hands = [call("makeLap", 32, ""), call("warm", 32, &format!(r#""passed":"argument"{more}"#))];
+        let fact = format!(r#"{{"kind":"arg","call":"makeLap","line":32,"index":0,"from":{{"name":"{handed}"}}}}"#);
+        let club = function("club", [31, 33], &fields(&[&list("calls", &hands), &list("valueFlow", &[fact])]));
+        Asked { caller, line: 25, functions: &[own, warm(11), make, club], ..ASKED }.end()
+    };
+    assert_eq!(of("start", "warm", "warm", ""), guess("warm", 11));
+    assert_eq!(of("start", "warm", "warm", &format!(",{ON_11}")), guess("warm", 11), "that name is bound to it too");
+    assert_eq!(of("start", "warm", "warm", &format!(",{ON_21}")), Ok(None), "the name that is handed on means another function");
+    assert_eq!(of("start", "warm", "cool", ""), Ok(None), "another one is handed on");
+    assert_eq!(of("start", "kit", "warm", ""), Ok(None), "no function around the call has such a parameter");
+}
+
+#[test]
+fn a_call_of_the_own_parameter_is_not_told_by_what_the_file_hands_on() {
+    let bound = r#""declaredAt":{"line":21,"column":17,"endLine":21,"endColumn":21}"#;
+    let make = |inner: &[String]| function("makeLap", [21, 29], &fields(&[&list("params", &[param("warm", "")]), &list("calls", inner)]));
+    let start = function("start", [24, 26], "");
+    let functions = [make(&[call("warm", 25, bound)]), warm(11), start];
+    assert_eq!(Asked { caller: "makeLap", line: 25, functions: &functions, ..ASKED }.end(), Ok(None));
 }
 
 /// `play` declares a class `Kit`, and the file has a later one, whose `wash` on line 22 is what a link leads to.

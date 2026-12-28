@@ -1,7 +1,7 @@
 //! The links from a type to its member.
 
 use super::*;
-use crate::tests::{importing, stop, PATH_HOOKS};
+use crate::tests::{import, importing, PATH_HOOKS};
 use std::slice::from_ref;
 
 const NOTHING: [&str; 0] = [];
@@ -68,6 +68,29 @@ fn an_abstract_implementation_runs_the_one_class_below_it_that_has_the_member() 
     assert_eq!(league.on_type("Club", Some("club.kt")), [DECLARED], "two classes below have it");
 }
 
+#[test]
+fn a_value_of_an_abstract_class_is_of_the_one_class_below_it_that_can_be_built() {
+    let base = |more: &str| one_class(with_kick_off("Club", 1, &fields(&[r#""abstract":true"#, more])));
+    let below = |name: &str, base: &str, more: &str| one_class(with_kick_off(name, 1, &fields(&[&format!(r#""extends":"{base}""#), more])));
+    let of = |base: &String, more: &[(&'static str, String)]| {
+        let league = League::of([kicks_off(""), ("club.kt", base.clone())]);
+        League { files: [league.files, more.to_vec()].concat(), ..league }
+    };
+    let asks = |league: &League| league.on_type("Club", Some("club.kt"));
+    let city = ("city.kt", below("CityClub", "Club", ""));
+    let runs = ["city.kt CityClub.kickOff:2 InterfaceRedirect", DECLARED];
+    let one = of(&base(""), std::slice::from_ref(&city));
+    assert_eq!(asks(&one), runs);
+    assert_eq!(one.on_point("Club", Some("club.kt"), |cx, point| point.consumer = cx.name("CityClub")), [DECLARED], "it holds another club");
+    assert_eq!(asks(&of(&base(""), &[city.clone(), ("town.kt", below("TownClub", "Club", ""))])), [DECLARED]);
+    let deep = [("town.kt", below("TownClub", "Club", r#""abstract":true"#)), ("east.kt", below("EastClub", "TownClub", ""))];
+    assert_eq!(asks(&of(&base(""), &deep)), ["east.kt EastClub.kickOff:2 InterfaceRedirect", DECLARED], "one step further down");
+    assert_eq!(asks(&of(&base(""), &[("club.test.kt", below("FakeClub", "Club", "")), city.clone()])), runs, "a double of a test");
+    assert_eq!(asks(&of(&base(""), &[("city.kt", one_class(without_members("CityClub", 1, r#""extends":"Club""#)))])), [DECLARED], "what it inherits");
+    let plain = one_class(with_kick_off("Club", 1, ""));
+    assert_eq!(asks(&of(&plain, &[city])), [DECLARED], "a club may be just a club");
+}
+
 fn binding(implementation: &str, more: &str) -> String {
     let (service, line) = (r#""service":"Club""#, r#""line":1,"via":"module""#);
     crate::tests::object(&[service, &format!(r#""implementation":"{implementation}""#), line, more])
@@ -119,6 +142,50 @@ fn a_container_gives_no_class_itself_and_follows_an_alias() {
     assert_eq!(from(&[binding("HomeClub", ""), alias]), TOWN);
 }
 
+/// Where a call goes on the interface `Club` or on `Club<T>` below it, with each of these classes registered for `Club`.
+fn of_twins(asked: &str, implementations: &[(&'static str, &str, &str)]) -> Vec<String> {
+    let generic = with_kick_off("Club", 21, &fields(&[INTERFACE, r#""typeParameters":["T"],"extends":"Club""#]));
+    let clubs = classes(&[with_kick_off("Club", 1, INTERFACE), generic]);
+    let bindings = list("diBindings", &implementations.iter().map(|(_, name, _)| binding(name, "")).collect::<Vec<_>>());
+    let mut files = vec![kicks_off(""), ("club.kt", fields(&[&clubs, &bindings]))];
+    files.extend(implementations.iter().map(|(path, name, more)| (*path, one_class(with_kick_off(name, 1, more)))));
+    League { files, stated: r#""typeParameterCountNamesClass":true"#, ..League::of([]) }
+        .on_point(asked, Some("club.kt"), |_, point| point.consumer = Text::EMPTY)
+}
+
+#[test]
+fn a_twin_takes_the_registration_of_what_implements_it() {
+    let (city, cup) = (("city.kt", "CityClub", IMPLEMENTS), ("cup.kt", "CupClub", r#""implements":["Club<Kit>"]"#));
+    let runs = |hits: Vec<String>| hits.first().cloned().unwrap_or_default();
+    let [runs_city, runs_cup] = ["city.kt CityClub.kickOff:2 DiBinding", "cup.kt CupClub.kickOff:2 DiBinding"];
+    assert_eq!(runs(of_twins("Club@L21", &[city, cup])), runs_cup);
+    assert_eq!(runs(of_twins("Club@L1", &[city, cup])), runs_city, "what is one of itself goes first");
+    assert_eq!(runs(of_twins("Club@L1", &[cup])), runs_cup, "a `Club<Kit>` is a `Club` too");
+    assert_ne!(runs(of_twins("Club@L21", &[city])), runs_city, "a `Club` is no `Club<Kit>`");
+    let (east, west) = (("east.kt", "East", r#""extends":"West""#), ("west.kt", "West", r#""extends":"East""#));
+    assert!(!runs(of_twins("Club@L21", &[east, west])).contains("DiBinding"), "a ring of bases");
+}
+
+#[test]
+fn a_registered_function_gives_what_it_is_declared_to_return() {
+    let builds = |returned: &str, project: &str| {
+        let build = function("newClub", [1, 2], &format!(r#""returnType":"{returned}""#));
+        fields(&[&list("functions", &[build]), &format!(r#""projectId":"{project}""#)])
+    };
+    let of = |more: &[(&'static str, String)]| {
+        let (path, holds) = kicks_off("");
+        let caller = (path, fields(&[&holds, &list("diBindings", &[binding("newClub", "")]), r#""projectId":"cup""#]));
+        let clubs = clubs(&[("city.kt", "CityClub", r#""projectId":"cup""#), ("town.kt", "TownClub", r#""projectId":"cup""#)]);
+        League { files: [vec![caller], clubs.files[1..].to_vec(), more.to_vec()].concat(), ..clubs }.on_type("Club", Some("club.kt"))
+    };
+    assert_eq!(of(&[("new.kt", builds("*CityClub", "cup"))]), CITY);
+    assert_eq!(of(&[("new.kt", builds("CityClub", "cup")), ("old.kt", builds("CityClub", "cup"))]), [DECLARED], "one function alone");
+    assert_eq!(of(&[("new.kt", builds("CityClub", "cup")), ("cup/new.kt", builds("TownClub", "cup"))]), CITY, "the one of the folder");
+    assert_eq!(of(&[("cup/new.kt", builds("CityClub", "cup")), ("old/new.kt", builds("TownClub", "old"))]), CITY, "the one of the sub-project");
+    assert_eq!(of(&[("cup/new.kt", builds("CityClub", "old"))]), [DECLARED]);
+    assert_eq!([of(&[("new.kt", builds("Club", "cup"))]), of(&[("new.kt", builds("Stadium", "cup"))]), of(&[])], [[DECLARED]; 3], "no class to build");
+}
+
 #[test]
 fn what_a_container_binds_to_a_type_outside_is_known_by_its_name() {
     let registrations = list("diBindings", &[binding("CityClub", "")]);
@@ -157,7 +224,31 @@ fn an_extension_is_in_scope_where_it_is_imported_or_in_no_package() {
     };
     assert_eq!(asked(&["more.kt"], r#""packageName":"league""#), Ok(Some(4)));
     assert_eq!(asked(&[], ""), Ok(Some(4)));
-    assert_eq!(asked(&[], r#""packageName":"league""#), stop(25872));
+    assert_eq!(asked(&[], r#""packageName":"league""#), Ok(None), "no class holds it");
+}
+
+#[test]
+fn the_class_around_an_extension_is_named_by_its_whole_path() {
+    let widen = function("kickOff", [4, 4], &takes("club", "Club", IS_RECEIVER));
+    let holders = classes(&[class("Inner", [3, 5], &[widen], ""), class("Outer", [1, 9], &[], ""), class("Beside", [1, 2], &[], "")]);
+    let holders = fields(&[&holders, r#""packageName":"League.Cup""#]);
+    let asked = |import: &str, beside: &str| {
+        let (caller, holds) = kicks_off("");
+        let own = fields(&[&holds, &list("imports", &[import.to_owned()]), r#""projectId":"cup""#]);
+        let rest = fields(&[&list("imports", &[beside.to_owned()]), r#""projectId":"cup""#]);
+        League { stated: r#""extensionsNeedImport":true"#, ..League::of([(caller, own), ("more.kt", holders.clone()), ("rest.kt", rest)]) }
+            .ask(|cx| cx.extension_method_for(cx.file_of(CALLER), cx.name("Club"), None, cx.name("kickOff"), false).map(|hit| hit.map(|hit| hit.line)))
+    };
+    let of_type = |module: &str| import("somewhere", &format!(r#""inScope":{{"module":"{module}"}}"#));
+    let nothing = import("somewhere", "");
+    for module in ["League.Cup.Outer.Inner", "global::League.Cup . Outer.Inner"] {
+        assert_eq!(asked(&of_type(module), &nothing), Ok(Some(4)), "{module}");
+    }
+    for module in ["League.Cup.Inner", "League.Cup.Outer", "League.Cup.Beside.Outer.Inner"] {
+        assert_eq!(asked(&of_type(module), &nothing), Ok(None), "{module}");
+    }
+    assert_eq!(asked(&nothing, &import("League.Cup.Outer.Inner", r#""projectWide":true"#)), Ok(Some(4)), "for the whole sub-project");
+    assert_eq!(asked(&nothing, &import("League.Cup.Outer.Inner", "")), Ok(None));
 }
 
 #[test]

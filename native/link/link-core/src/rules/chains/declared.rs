@@ -25,10 +25,10 @@ fn of_value(written: Written) -> DeclaredType {
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
-    /// The type that the definition writes for what it gives.
+    /// The type that the definition writes for what it gives. An empty one is none.
     pub(super) fn written_result(self, def: SymbolDef) -> Option<Text> {
         let rest = self.rest_of(def);
-        rest.declared_return.or_else(|| rest.return_type.flatten())
+        rest.declared_return.or_else(|| rest.return_type.flatten()).and_then(Text::said)
     }
 
     /// The written type of what the definition gives, with the type parameters of the function: the call binds them.
@@ -215,9 +215,10 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The collection that a named type is declared as, and the file that declares it: that of its package where a package is a
     /// directory, else the one that an alias of the name would lead to.
     // port: src/core/symbol-linker.ts#collectionDeclaration@03c077e001b3
-    fn collection_declaration(self, language: Language, declared: &str, file: FileId) -> Res<Option<Written>> {
+    pub(super) fn collection_declaration(self, language: Language, declared: &str, file: FileId) -> Res<Option<Written>> {
         let run = self.run;
         let Some(index) = &self.tables.collection_types else { return Ok(None) };
+        let declared = trim(declared);
         let name = declared.strip_prefix('*').unwrap_or(declared);
         if package_scoped(run, language) {
             return Ok(self.declared_in_package(index, name, file)?.map(|def| Written { text: def.target, file: def.file }));

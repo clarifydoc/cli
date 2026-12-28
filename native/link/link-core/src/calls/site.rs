@@ -35,6 +35,9 @@ pub struct Site<'m> {
     /// The call is made up for an entry of a record, so it is not asked about as a call of a record again
     /// (`RECORD_ENTRY_CALLS`).
     pub of_record: bool,
+    /// A route asks for itself. The link that is made for it has its target as the tables name it, with the line of one of two
+    /// classes of a name (`Garage@L12.park`), where the link of a call spells the class.
+    pub of_route: bool,
 }
 
 /// The fields that a changed call does not have any more, as marks of a set.
@@ -121,6 +124,7 @@ impl<'m> Site<'m> {
             dropped: Dropped::NONE,
             head_is_subject: false,
             of_record: false,
+            of_route: false,
         }
     }
 

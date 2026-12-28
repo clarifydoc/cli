@@ -5,9 +5,10 @@
  *
  *   node native/link/link-plugins/tests/answers.mjs     writes them after a change of a plugin, a function or a question
  *
- * A world:     { files: [{ path, language?, project?, package?, pathReferences?, imports?, functions?, classes? }], packages?, subProjects?, ask }
+ * A world:     { files: [{ path, language?, project?, package?, pathReferences?, imports?, functions?, classes?, typeReferences?, facts? }], packages?, subProjects?, ask }
+ *              a function is its name or the fields of `FunctionInfo` with the names of its calls, a type reference the type as written,
  *              an import is [source, ...names] or the fields of `ImportInfo`, a class its name or the fields of `ClassInfo`; a package is [ecosystem, name, root, external?]
- *              and stands for a sub-project of its own, `subProjects` for those as they are
+ *              and stands for a sub-project of its own, `subProjects` for those as they are; `facts` are more fields of `FileAnalysis`, as they are
  * A question:  [function, ...lists]: it is asked for every combination of one item per list, `FILES` being all files.
  *              The answers come in that order; a file is its number in the world.
  */
@@ -42,6 +43,8 @@ export const MODULES = {
   reachability: "src/extractors/plugins/shared/reachability-kit.ts",
   importIndex: "src/core/import-index.ts",
   importDirectories: "src/core/import-directories.ts",
+  components: "src/extractors/plugins/javascript/dispatch.ts",
+  propValues: "src/extractors/plugins/javascript/vuex.ts",
 };
 
 /** Per language, in the order of the registry, the hooks of its plugin, what the plugin table says of them, and the registries whose packages its imports are keyed for. */
@@ -72,6 +75,7 @@ function plugins({ registry, lists, facts }) {
 function analysisOf(file, sharedFacts) {
   const ending = file.path.slice(file.path.lastIndexOf(".")).toLowerCase();
   const named = (name) => ({ name });
+  const calling = (held) => ({ params: [], ...held, calls: (held.calls ?? []).map((name) => ({ name, kind: "internal", line: 1 })) });
   return {
     filePath: file.path,
     language: file.language ?? sharedFacts.languageOfExtension[ending] ?? "bash",
@@ -79,8 +83,10 @@ function analysisOf(file, sharedFacts) {
     ...(file.package ? { packageName: file.package } : {}),
     ...(file.pathReferences ? { pathReferences: file.pathReferences } : {}),
     imports: (file.imports ?? []).map((held) => (Array.isArray(held) ? { source: held[0], specifiers: held.slice(1) } : { specifiers: [], ...held })),
-    functions: (file.functions ?? []).map(named),
-    classes: (file.classes ?? []).map((held) => (typeof held === "string" ? named(held) : held)),
+    functions: (file.functions ?? []).map((held) => (typeof held === "string" ? named(held) : calling(held))),
+    ...(file.typeReferences ? { typeReferences: file.typeReferences.map((rawType) => ({ rawType, typeName: rawType, usageKind: "extends", sourceFile: file.path, sourceLine: 1, sourceSymbol: "" })) } : {}),
+    classes: (file.classes ?? []).map((held) => (typeof held === "string" ? named(held) : { ...held, ...(held.methods ? { methods: held.methods.map(calling) } : {}) })),
+    ...file.facts,
   };
 }
 
@@ -91,10 +97,11 @@ const projectsOf = (packages) =>
 
 /** The answers to the questions about one world. */
 function asked(ts, { analyses, subProjects, ask }) {
-  const { registry, linkScoring, pathUtils, reachability, importIndex, importDirectories } = ts;
+  const { registry, linkScoring, pathUtils, reachability, importIndex, importDirectories, components, propValues } = ts;
   const paths = analyses.map((analysis) => analysis.filePath);
   const number = new Map(paths.map((path, place) => [path, place]));
   const known = new Set(paths);
+  const byPath = new Map(analyses.map((analysis) => [analysis.filePath, analysis]));
   const languageOf = new Map(analyses.map((analysis) => [analysis.filePath, analysis.language]));
   const map = linkScoring.buildFilePathMap(analyses);
   const context = importIndex.importResolveContext(analyses, known, subProjects);
@@ -134,16 +141,37 @@ function asked(ts, { analyses, subProjects, ask }) {
     importBindingNames: (language, specifiers, clauses) => registry.manifestFor(language).importBindingNames(specifiers, new Set(clauses)),
     importKey: (ecosystem, source) => registry.packageMatchingFor(ecosystem).importKey(source),
     collectionElementOf: (language, type, use) => registry.manifestFor(language).collectionElementOf(type, use ?? undefined),
+    typeNamedByReceiver: (language, receiver) => registry.manifestFor(language).typeNamedByReceiver(receiver),
+    autoloadedFiles: (from) => {
+      const endingWith = (suffix) => paths.filter((path) => path === suffix || path.endsWith(`/${suffix}`));
+      return hook(from, "autoloadedFiles")(analyses[number.get(from)], endingWith).map(file);
+    },
     valueTakes: (language, name, form) => {
       const taken = registry.manifestFor(language).valueOut.takes({ name, call: form === "call", index: form === "index" });
       return taken && [taken.wrapper, taken.element];
     },
+    valueOf: (language, type, name, form) => {
+      const held = registry.manifestFor(language).valueOut.at(type, { name, call: form === "call", index: form === "index" });
+      return held && [held.type, held.wrapper, held.kind];
+    },
+    tupleElementsOf: (language, type) => registry.pluginFor(language).tupleElementsOf(type),
+    functionTypeParameters: (language, type) => registry.manifestFor(language).functionTypeParameters(type),
+    beanPropertyReads: (language, name) => registry.manifestFor(language).beanPropertyReads(name),
     isFunctionType: (language, type) => registry.pluginFor(language).calls.isFunctionType(type),
+    overloadTypeKey: (language, type) => registry.pluginFor(language).calls.overloadTypeKey(type),
+    valueForm: (language, type) => registry.pluginFor(language).calls.valueForm(type) ?? null,
+    refusesArgument: (language, kind, type) => registry.pluginFor(language).calls.refusesArgument(kind, type) ?? null,
+    valueSupertypes: (language, key) => registry.pluginFor(language).calls.valueSupertypes(key) ?? null,
+    libraryAncestors: (language, name) => registry.pluginFor(language).calls.libraryAncestors(name) ?? null,
+    misfitCheckedParam: (language, type) => registry.pluginFor(language).calls.misfitCheckedParam(type),
+    placeholderType: (language, key) => registry.pluginFor(language).calls.placeholderType(key),
+    knownForeignType: (language, key) => registry.pluginFor(language).calls.knownForeignType(key),
     librarySupertypes: (language, type) => registry.pluginFor(language).librarySupertypes(type) ?? null,
     libraryPropertyType: (language, type, name) => registry.pluginFor(language).libraryPropertyType(type, name) ?? null,
     typeKey: (language, type, result) => registry.manifestFor(language).structuralMatch.typeKey(type, result),
     typeNames: (language, type) => registry.manifestFor(language).structuralMatch.typeNames(type).map(({ name, qualifier }) => [name, qualifier ?? null]),
     packagePrivate: (language, name) => registry.manifestFor(language).structuralMatch.packagePrivate(name),
+    grpcServiceOf: (from) => analyses[number.get(from)].classes.map((held) => registry.pluginFor(languageOf.get(from)).grpcServiceOf(held) || null),
     foreignImportTarget: (from, source) => {
       const target = hook(from, "foreignImportTarget")(source);
       return target && [target.language, target.type, target.member];
@@ -153,6 +181,19 @@ function asked(ts, { analyses, subProjects, ask }) {
       return classes.map((held) => hook(from, "lexicalConstants").pathOf(held, classes));
     },
     constantNesting: (from, line) => hook(from, "lexicalConstants").nesting(analyses[number.get(from)].classes, line),
+
+    tagKey: components.tagKey,
+    globalComponent: (tag) => file(components.globalComponentFiles(analyses, map).get(tag)),
+    autoImportedComponent: (project, tag) => file(components.autoImportedComponents(analyses).get(project)?.get(tag)),
+    propLiterals: (child, prop) => {
+      const read = propValues.propLiterals(analyses, map, byPath, { filePathMap: map, byPath });
+      return [[...read(child, prop)].map(([name, places]) => [name, places.map((place) => [file(place.file), place.line])]), !read.complete(child, prop)];
+    },
+    recordChoice: (from, prop, keys) => {
+      const chosen = registry.pluginFor(languageOf.get(from)).recordChoice(analyses)(from, { kind: "prop", name: prop }, keys);
+      return chosen && keys.flatMap((key, place) => (chosen.has(key) ? [[place, chosen.get(key).map((at) => [file(at.file), at.line])]] : []));
+    },
+    constantValue: (from, written) => propValues.constantValue(byPath.get(from), written, { filePathMap: map, byPath }),
 
     declares: context.declares,
     declaredBy: (name) => context.declaredBy(name).map(file),

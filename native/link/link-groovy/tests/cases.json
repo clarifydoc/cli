@@ -1,0 +1,16 @@
+{
+"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".groovy":"groovy"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"groovy":"jvm"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(groovy)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[],"externalModulePrefixes":["file"],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"groovy":{"has":{"beanPropertyReads":true},"importsDeclaredPackages":true,"packageEcosystems":["maven"]}},"loaded":{"groovy":{"hasLoaded":{},"calls":{"has":{"overloadTypeKey":true,"libraryAncestors":true}}}}},
+"worlds": [
+{
+"files": [
+{"filePath":"Kits.groovy","language":"groovy","imports":[],"functions":[],"classes":[]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"beanPropertyReads","of":[["groovy"],["kit","k","Kit","_kit","2nd","élan","ßkit","ﬁeld","𐐨kit","🚗","homeKit",""]],"answers":[["getKit","isKit"],["getK","isK"],["getKit","isKit"],["get_kit","is_kit"],["get2nd","is2nd"],["getÉlan","isÉlan"],["getSSkit","isSSkit"],["getFIeld","isFIeld"],["get𐐨kit","is𐐨kit"],["get🚗","is🚗"],["getHomeKit","isHomeKit"],[]]}
+]
+}
+]
+}

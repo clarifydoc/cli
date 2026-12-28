@@ -162,7 +162,13 @@ impl<'m> Cx<'_, 'm> {
             let local = of.local.map_or(of.key.into(), Text::from);
             match (of.kind, method) {
                 (FunctionInfoReturnedMembersKind::Open, _) => Member::Open,
-                (FunctionInfoReturnedMembersKind::Function, None) => Member::Function(local),
+                // The TypeScript gives all of this as one text, so a function called `open` or `factory` is read as that word.
+                (FunctionInfoReturnedMembersKind::Function, None) => match self.run.texts.get(local) {
+                    "open" => Member::Open,
+                    "factory" => Member::InPlace,
+                    "" => Member::Unknown,
+                    _ => Member::Function(local),
+                },
                 (FunctionInfoReturnedMembersKind::Inline | FunctionInfoReturnedMembersKind::Outer, None) => Member::InPlace,
                 (FunctionInfoReturnedMembersKind::Object, Some(method)) => {
                     let texts = &self.run.texts;

@@ -1,6 +1,6 @@
 use super::{method, read};
 use crate::classes::MemberSide;
-use crate::tests::{class, classes, fields, function, list, stop, with_run, Given};
+use crate::tests::{class, classes, fields, function, list, with_run, Given};
 
 fn mixins(rows: &[(&str, &str)]) -> String {
     let row = |(name, kind): &(&str, &str)| format!(r#"{{"name":"{name}","kind":"{kind}"}}"#);
@@ -59,19 +59,6 @@ fn a_module_that_another_uses_answers_for_the_names_of_the_class() {
         assert_eq!(of("club.ex", &["Cup", "Club"], "start").as_deref(), Some("timed.ex Timed.start 2"));
         assert_eq!([of("club.ex", &["Club"], "both"), of("club.ex", &["Fans"], "start"), of("timed.ex", &["Timed"], "start")], [None, None, None]);
     });
-}
-
-#[test]
-fn a_module_asks_those_who_take_it_in() {
-    let of = |stated: &str, caller: &str, line: u32| {
-        let rows = [class("Timed", [1, 9], &[method("start", 2), function("make", [4, 5], r#""classLevel":true"#)], "")];
-        with_run(Given { language: "php", stated, files: &[("a.php", &classes(&rows))], ..Given::default() }, |cx| {
-            cx.includers_member(cx.file_of("a.php"), cx.name(caller), line, cx.name("play"))
-        })
-    };
-    let calls = r#""mixinsCallIncluders":true"#;
-    assert_eq!([of("", "Timed.start", 2), of(calls, "start", 20), of(calls, "Timed.make", 4)], [Ok(None), Ok(None), Ok(None)]);
-    assert_eq!(of(calls, "Timed.start", 2), stop(18003));
 }
 
 #[test]

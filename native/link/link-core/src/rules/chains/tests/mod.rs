@@ -5,6 +5,7 @@ use link_api::{ElementUse, Hooks, Text};
 use std::rc::Rc;
 
 mod declared;
+mod generic;
 mod heads;
 mod links;
 mod results;

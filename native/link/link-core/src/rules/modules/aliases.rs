@@ -117,7 +117,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Every namespace that a file of the language declares a function or a class in, with those around it.
     // port: src/core/symbol-linker.ts#knownNamespaces@17578ece2e24
-    fn known_namespaces(self, language: Language) -> Rc<NameSet> {
+    pub(crate) fn known_namespaces(self, language: Language) -> Rc<NameSet> {
         let (run, model) = (self.run, self.run.model());
         self.caches.rules.modules.known_namespaces.get_or(language, || {
             let mut named: Vec<Text> = Vec::new();

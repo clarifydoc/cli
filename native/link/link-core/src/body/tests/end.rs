@@ -30,7 +30,7 @@ fn a_type_argument_is_the_only_class_of_the_name() {
     for name in ["bag.set<Kit>", "bag.set< Kit >", "bag.set<league.Kit>", "set<Kit[]>", "set<Kit, Shirt>"] {
         assert_eq!(of(name, &one), is, "{name}");
     }
-    for name in ["bag.set", "bag.set<Shirt>", "bag.set<league.Shirt>", "bag.set<Kit.Shirt>", "bag.set<'Kit'>", "bag.set<>"] {
+    for name in ["bag.set", "bag.set<Shirt>", "bag.set<play>", "bag.set<league.Shirt>", "bag.set<Kit.Shirt>", "bag.set<'Kit'>", "bag.set<>"] {
         assert_eq!(of(name, &one), said("none"), "{name}");
     }
     assert_eq!(of("bag.set<Kit>", &[one[0], ("shirt.ts", &kit)]), said("none"), "two classes have the name");
@@ -130,4 +130,23 @@ fn a_function_that_an_unseen_base_may_hide_is_a_guess() {
     assert_eq!([of("", "", ""), of(unseen, "", ""), of(r#""extends":"Team""#, "", "")], [sure.clone(), guess, sure.clone()]);
     assert_eq!(of(unseen, r#""explicitSelfMembers":true"#, ""), sure, "a bare name is no member there");
     assert_eq!(of(unseen, "", r#",{"name":"warm","line":20,"endLine":21,"methods":[]}"#), sure, "a class is made by its name");
+}
+
+#[test]
+fn a_rule_that_knows_the_class_of_a_bare_name_says_whose_base_it_is() {
+    let of = |owner: Option<&str>| {
+        let club = fields(&[
+            &list("functions", &[function("play", [1, 9], &calls("warm", 5, "")), function("warm", [20, 21], "")]),
+            &list("classes", &[class("Club", [30, 39], &[], r#""extends":"Rival""#)]),
+        ]);
+        with_run(Given::of(&PATH_HOOKS, "", &[("club.ts", &club)]), |cx| {
+            let change = |cx: Cx, found: &mut Found| {
+                found.def = cx.tables.symbols.get(found.file, cx.name("warm")).copied();
+                found.owner_class = owner.map(|owner| cx.name(owner));
+            };
+            step(cx, |cx, site, asked, found| cx.end(site, asked, found).map(Break), change)
+        })
+    };
+    let [sure, guess] = ["Extracted", "Inferred"].map(|sure| said(&format!("club.ts warm:20 Direct {sure}")));
+    assert_eq!([of(None), of(Some("Club"))], [sure, guess]);
 }

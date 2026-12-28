@@ -1,8 +1,9 @@
 //! What the file of a call cannot name, though the project declares it.
 
+use super::memo::Module;
 use crate::calls::{FitDef, TypePart};
 use crate::{Cx, Fit, Res, TypeRef};
-use link_api::Text;
+use link_api::{NumberMap, Text};
 use link_shared::family_name;
 use model::{FileId, FunctionInfoVisibility, Language};
 
@@ -55,16 +56,37 @@ impl<'m> Cx<'_, 'm> {
             return Ok(false);
         }
         let parts = self.library_type_parts(family_name(self.run, file), class.name)?;
-        if self.fewest_params_filled(parts.iter().filter(|part| part.file == class.file), file, method, fit)?.is_none() {
-            return Ok(false);
-        }
+        let of_class = parts.iter().filter(|part| part.file == class.file);
+        let Some(seen) = self.fewest_params_filled(of_class, file, method, fit)? else { return Ok(false) };
+        let mut unseen = Vec::new();
         for part in parts {
-            if !self.part_visible(file, part.file)? {
-                // `moduleImportedBeside`, for a part that then has to fill fewer.
-                outside!(25633);
+            if !self.part_visible(file, part.file)? && self.module_imported_beside(file, part.file) {
+                unseen.push(part);
             }
         }
-        Ok(false)
+        Ok(self.fewest_params_filled(unseen.into_iter(), file, method, fit)?.is_some_and(|fewest| fewest < seen))
+    }
+
+    /// Whether a file of the caller's module imports the module of `target`: its members then count in all files of the
+    /// caller's module. A module is a package, or else the files of a sub-project that state none.
+    // port: src/core/symbol-linker.ts#moduleImportedBeside@56a83c39c889
+    fn module_imported_beside(self, file: FileId, target: FileId) -> bool {
+        let run = self.run;
+        let module_of = |file: FileId| run.analysis(file).package_name(run.model()).map_or(Text::EMPTY, Text::from);
+        let reach_module = |language| run.states(language, |stated| stated.imports_reach_whole_module);
+        let Some(target) = module_of(target).said().filter(|_| reach_module(run.language_of(file))) else { return false };
+        let key = |file: FileId| -> Module { (run.language_of(file), run.analysis(file).project_id.into(), module_of(file)) };
+        let imported = self.caches.rules.around.imported_modules.get_or_init(|| {
+            let mut imported = NumberMap::default();
+            for analysis in run.files().iter().filter(|analysis| reach_module(analysis.language)) {
+                let module = key(analysis.file_path);
+                for import in run.imports_of(analysis.file_path) {
+                    imported.insert((module, Text::from(import.source)), ());
+                }
+            }
+            imported
+        });
+        imported.contains_key(&(key(file), target))
     }
 
     /// The fewest parameters of a method of the name that takes the call, whose labels bind: of two that it fits, the one with
@@ -88,7 +110,7 @@ impl<'m> Cx<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{class, classes, fields, function, list, param, with_run, Given};
+    use crate::tests::{class, classes, fields, function, import, imports, list, param, with_run, Given};
     use link_api::Hooks;
 
     #[test]
@@ -134,15 +156,19 @@ mod tests {
         assert_eq!(asked(""), [true; 5]);
     }
 
-    /// Whether another overload of `Kit.wash` can be nearer than the one that `kit.go` adds, for a call with one argument
-    /// without a label.
-    fn nearer(stated: &str, positional: Option<u32>, package: &str) -> Res<bool> {
+    const WHOLE: &str = r#""importsReachWholeModule":true"#;
+    const BY_PACKAGE: &str = r#""importsReachWholeModule":true,"importsNamePackages":true"#;
+
+    /// Whether another overload of `Kit.wash` is nearer to `club.go` than the one that `kit.go` adds, which leaves a parameter to
+    /// its default. `laundry.go` has the other; `bench.go`, a file of `beside`, imports `imported`.
+    fn nearer(stated: &str, positional: Option<u32>, other: &str, imported: &str, beside: &str) -> Res<bool> {
         let unlabelled = |name: &str, more: &str| param(name, &fields(&[r#""argumentLabel":"_""#, more]));
-        let wash = |line, params: &[String]| function("wash", [line, line], &list("params", params));
+        let wash = |line, params: &[String], more: &str| function("wash", [line, line], &fields(&[&list("params", params), more]));
         let part = |methods: &[String]| classes(&[class("Kit", [1, 9], methods, r#""extension":true"#)]);
-        let kit = part(&[wash(2, &[unlabelled("a", ""), unlabelled("b", r#""optional":true"#)])]);
-        let other = format!(r#""packageName":"{package}",{}"#, part(&[wash(3, &[unlabelled("a", "")])]));
-        let files = [("club.go", r#""packageName":"club""#), ("kit.go", kit.as_str()), ("laundry.go", other.as_str())];
+        let kit = part(&[wash(2, &[unlabelled("a", ""), unlabelled("b", r#""optional":true"#)], "")]);
+        let laundry = format!(r#""packageName":"laundry",{}"#, part(&[wash(3, &[unlabelled("a", "")], other)]));
+        let bench = format!(r#"{beside},{}"#, imports(&[import(imported, "")]));
+        let files = [("club.go", r#""packageName":"club""#), ("kit.go", kit.as_str()), ("laundry.go", laundry.as_str()), ("bench.go", bench.as_str())];
         with_run(Given { stated, files: &files, ..Given::default() }, |cx| {
             let fit = Fit { count: None, labels: None, trailing: false, trailing_labels: None, positional, bound: true, exported: false };
             let class = TypeRef { file: cx.file_of("kit.go"), name: cx.name("Kit") };
@@ -151,10 +177,20 @@ mod tests {
     }
 
     #[test]
-    fn an_overload_is_nearer_only_in_a_module_that_the_file_does_not_import() {
-        const WHOLE: &str = r#""importsReachWholeModule":true"#;
-        assert_eq!([nearer("", Some(1), "club"), nearer(WHOLE, None, "club")], [Ok(false); 2]);
-        // How many parameters the call fills is asked with its arguments known: round 2.
-        assert_eq!(nearer(WHOLE, Some(1), "club"), Err(crate::Stop::Outside(("overload-fit", 99))));
+    fn an_overload_is_nearer_in_a_module_that_only_another_file_of_the_module_imports() {
+        const OF_CLUB: &str = r#""packageName":"club""#;
+        assert_eq!(nearer(BY_PACKAGE, Some(1), "", "laundry", OF_CLUB), Ok(true));
+        for (stated, positional, other, imported, beside, why) in [
+            (r#""importsNamePackages":true"#, Some(1), "", "laundry", OF_CLUB, "an import counts in its file alone"),
+            (WHOLE, Some(1), "", "laundry", OF_CLUB, "the file sees every part"),
+            (BY_PACKAGE, None, "", "laundry", OF_CLUB, "nobody knows what the call gives"),
+            (BY_PACKAGE, Some(2), "", "laundry", OF_CLUB, "the other does not take the call"),
+            (BY_PACKAGE, Some(1), r#""visibility":"private""#, "laundry", OF_CLUB, "the other is private"),
+            (BY_PACKAGE, Some(1), "", "ironing", OF_CLUB, "nobody imports the module"),
+            (BY_PACKAGE, Some(1), "", "laundry", r#""packageName":"league""#, "a file of another module does"),
+            (BY_PACKAGE, Some(1), "", "laundry", r#""packageName":"club","projectId":"league""#, "a file of another sub-project does"),
+        ] {
+            assert_eq!(nearer(stated, positional, other, imported, beside), Ok(false), "{why}");
+        }
     }
 }

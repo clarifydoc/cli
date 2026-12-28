@@ -127,6 +127,16 @@ pub(crate) fn import(source: &str, more: &str) -> String {
     object(&[&format!(r#""source":"{source}""#), more])
 }
 
+/// An import of the function on these lines alone.
+pub(crate) fn import_within([line, end]: [u32; 2], source: &str, more: &str) -> String {
+    import(source, &fields(&[more, &format!(r#""scope":{{"line":{line},"endLine":{end}}}"#)]))
+}
+
+/// An import of the function around line 5 which calls `name` of the source `Renamed` there, and lists both.
+pub(crate) fn renaming(source: &str, name: &str) -> String {
+    import_within([1, 20], source, &format!(r#""specifiers":["Renamed","{name}"],"aliases":{{"Renamed":"{name}"}}"#))
+}
+
 /// A function or a method; `more` is the fields it has beside its name and its lines.
 pub(crate) fn function(name: &str, [line, end]: [u32; 2], more: &str) -> String {
     object(&[&format!(r#""name":"{name}","line":{line},"endLine":{end}"#), more])

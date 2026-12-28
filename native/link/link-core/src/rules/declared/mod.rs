@@ -5,6 +5,7 @@ mod binding;
 mod collections;
 mod declared_library;
 mod extensions;
+mod from;
 mod interfaces;
 mod library_parts;
 mod library_types;

@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::basics::limits::MAX_INITIALIZER_DEPTH;
-use crate::tests::{call, class, function, list};
+use crate::tests::{function, list};
 use crate::Initializer;
-use link_api::{ElementUse, ValueOut, ValueTaken};
+use link_api::{ElementUse, TupleElements, ValueOut, ValueTaken};
+use link_shared::{split_top_level, Split};
 use model::FunctionInfoLocalTypes;
 
 /// `Bag<Kit>` holds kits, but no iterator stands at the empty text of `Bag<>`; `.value` takes something out of its wrapper.
@@ -15,6 +16,14 @@ static HOLDERS: Hooks = Hooks {
         Some(if by == Some(ElementUse::Dereferenced) { inner.trim_start_matches("Bag<").trim_end_matches('>').into() } else { inner.into() })
     }),
     value_out: &ValueOut { takes: Some(|hop| (hop.name == "value").then_some(ValueTaken { wrapper: true, element: false })), ..ValueOut::NONE },
+    tuple_elements_of: Some(|written| {
+        if let Some(each) = written.strip_prefix("All ") {
+            return Some(TupleElements::Each(each));
+        }
+        let inner = written.strip_prefix('(')?.strip_suffix(')')?;
+        let places = split_top_level(inner, Split { separator: '|', trim: true, ..Split::default() });
+        Some(TupleElements::InOrder(places.into_iter().map(Into::into).collect()))
+    }),
     ..Hooks::NONE
 };
 
@@ -29,6 +38,7 @@ const LEAGUE: &str = r#""classes":[
 /// What a local is that states this, in a function with the parameters `side: Club` and `bag: Bag<Kit>`.
 fn initialized(stated: &str, local: &str, depth: u32) -> String {
     let gives = |name: &str, class: &str| function(name, [30, 30], &format!(r#""returnType":"{class}""#));
+    let generic = |name: &str, class: &str| function(name, [31, 31], &format!(r#""returnType":"{class}","generic":{{"typeParams":["T"],"params":["T"]}}"#));
     let more = fields(&[
         &list("params", &[of_type("side", "Club"), of_type("bag", "Bag<Kit>")]),
         &list("localTypes", &[named("it", &fields(&[r#""type":"""#, local]))]),
@@ -40,15 +50,23 @@ fn initialized(stated: &str, local: &str, depth: u32) -> String {
         gives("fill", "Bag<Kit>"),
         gives("lift", "Cup"),
         gives("sketch", "Draft"),
+        gives("pair", "(Club|Kit)"),
+        gives("each", "All Coach"),
+        gives("nested", "(Kit|(Club|(Coach)))"),
+        generic("pick", "T"),
+        generic("pickAll", "Bag<T>"),
     ];
     let user = list("functions", &functions);
     let stated = fields(&[r#""has":{"importedFile":true,"collectionElementOf":true},"valueOut":{}"#, stated]);
     let files = [("user.x", &*user), ("league.x", LEAGUE)];
-    crate::tests::with_run(Given { language: "java", hooks: &HOLDERS, stated: &stated, files: &files, ..Given::default() }, |cx| {
-        let model = cx.run.model();
-        let local: &FunctionInfoLocalTypes = &cx.run.analysis(cx.file_of("user.x")).functions.of(model)[0].local_types.unwrap().of(model)[0];
-        typed(cx, cx.initializer_point(place(cx, "play"), &Initializer::of_local(cx.run, local), depth))
-    })
+    crate::tests::with_run(
+        Given { language: "java", hooks: &HOLDERS, stated: &stated, loaded: r#""hasLoaded":{"tupleElementsOf":true}"#, files: &files, ..Given::default() },
+        |cx| {
+            let model = cx.run.model();
+            let local: &FunctionInfoLocalTypes = &cx.run.analysis(cx.file_of("user.x")).functions.of(model)[0].local_types.unwrap().of(model)[0];
+            typed(cx, cx.initializer_point(place(cx, "play"), &Initializer::of_local(cx.run, local), depth))
+        },
+    )
 }
 
 fn of(from: &str, more: &str) -> String {
@@ -98,15 +116,21 @@ fn the_fields_of_a_class_are_taken_in_their_order() {
 }
 
 #[test]
-fn a_call_that_may_bind_type_parameters_stops() {
+fn a_call_can_bind_the_type_parameters_of_its_function() {
     let generic = |from: &str, more: &str| of(from, &fields(&[r#""typeArgs":["Kit"]"#, more]));
-    assert_eq!([generic("draw()", ""), of("draw()", r#""argTypes":[null]"#)], ["stops at 20151"; 2]);
-    assert_eq!(generic("fill()", r#""element":true"#), "stops at 20174");
-    assert_eq!(generic("side.coach()", ""), "league.x Coach", "the function writes no such call");
+    assert_eq!([generic("pick()", ""), of("pick()", r#""argTypes":["Coach"]"#)], ["league.x Kit", "league.x Coach"]);
+    assert_eq!([generic("pickAll()", r#""element":true"#), of("pickAll()", r#""element":true"#)], ["league.x Kit", "nothing"]);
+    assert_eq!(generic("pick()", r#""element":true"#), "nothing", "what it gives is no collection");
+    assert_eq!([generic("draw()", ""), generic("fill()", r#""element":true"#)], ["league.x Club", "league.x Kit"], "the function has none");
     assert_eq!([generic("side.kit", r#""member":true"#), generic("draw().coach()", "")], ["league.x Kit", "league.x Coach"]);
-    let play = function("play", [1, 9], &list("calls", &[call("side.coach", 5, "")]));
-    with("", &[("user.x", &fields(&[&list("functions", &[play]), &crate::tests::classes(&[class("Club", [20, 21], &[], "")])]))], |cx| {
-        let local = Initializer { from: Some(cx.name("side.coach()")), type_args: Some(Box::new([cx.name("Kit")])), ..Initializer::default() };
-        assert_eq!(typed(cx, cx.initializer_point(place(cx, "play"), &local, 0)), "stops at 20151");
-    });
+}
+
+#[test]
+fn the_place_in_a_tuple_says_what_is_taken_out() {
+    let at = |from: &str, index: i32, more: &str| of(from, &fields(&[&format!(r#""fromIndex":{index}"#), more]));
+    assert_eq!([at("pair()", 0, ""), at("pair()", -1, ""), at("each()", 7, "")], ["league.x Club", "league.x Kit", "league.x Coach"]);
+    assert_eq!([at("pair()", 2, ""), at("pair()", -3, ""), at("draw()", 0, "")], ["nothing"; 3]);
+    let inner = |places: &str| format!(r#""fromInner":[{places}]"#);
+    assert_eq!([at("nested()", 1, &inner("0")), at("nested()", 1, &inner("1,0"))], ["league.x Club", "league.x Coach"]);
+    assert_eq!([at("nested()", 1, &inner("1,1")), at("nested()", 0, &inner("0"))], ["nothing"; 2]);
 }

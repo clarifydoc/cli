@@ -2,6 +2,7 @@
 
 use super::memo::Extension;
 use crate::basics::limits::MAX_BASE_DEPTH;
+use crate::basics::names::normalize_qualified_name;
 use crate::classes::declaration::declared_supertypes;
 use crate::classes::Hit;
 use crate::groups::add_once;
@@ -136,16 +137,27 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(only(hits).map(|one| Hit { file: one.file, symbol: one.symbol, line: one.line }))
     }
 
-    /// Whether the file has what declares the extension in scope by its imports. That an import names the class around the
-    /// extension is not ported.
+    /// Whether the file has the extension in scope: it imports the file that declares it, or it names the class around it
+    /// (`using static League.Outer.Inner`), itself or by an import for its whole sub-project.
     // port: src/core/symbol-linker.ts#extensionInScope@7f68747c735a
     fn extension_in_scope(self, file: FileId, extension: &Extension) -> Res<bool> {
         if self.imports_file(file, extension.file)? {
             return Ok(true);
         }
+        let (run, model, package) = (self.run, self.run.model(), self.package_of(extension.file));
         // What stands in no namespace is in scope everywhere.
-        never!(!self.package_of(extension.file).is_empty(), 25872);
-        Ok(true)
+        if package.is_empty() {
+            return Ok(true);
+        }
+        let classes = run.analysis(extension.file).classes.of(model);
+        let Some(holder) = classes.iter().find(|class| self.is_member_of(extension.symbol, run.class_name(class))) else { return Ok(false) };
+        let mut around: Vec<&ClassInfo> = classes.iter().filter(|class| class.line < holder.line && class.end_line >= holder.end_line).collect();
+        around.sort_by_key(|class| class.line);
+        let names = around.into_iter().chain([holder]).map(|class| run.texts.get(run.class_name(class)));
+        let qualified = normalize_qualified_name(&[package].into_iter().chain(names).collect::<Vec<_>>().join("."));
+        let is_it = |name: Text| normalize_qualified_name(run.texts.get(name)) == qualified;
+        let modules = run.imports_of(file).iter().filter_map(|import| Some(Text::from(import.in_scope?.of(model).module)));
+        Ok(modules.into_iter().any(is_it) || self.project_imports_of(file).iter().any(|name| is_it(*name)))
     }
 
     /// The type with its declared supertypes, level by level. A class that extends its namesake of another number of type

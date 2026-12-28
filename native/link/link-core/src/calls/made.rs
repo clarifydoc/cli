@@ -21,7 +21,7 @@ impl<'m> Cx<'_, 'm> {
         let made = if site.reference { link } else { self.construction_link(link, site)? };
         // The construction reads the target as the key of its class; the link spells the class, and its line says which of two.
         let spelled = self.run.texts.get(made.target_symbol);
-        if !names_twin(spelled) {
+        if site.of_route || !names_twin(spelled) {
             return Ok(made);
         }
         Ok(Link { target_symbol: self.run.texts.keep(&plain_symbol(spelled)), ..made })
@@ -45,6 +45,9 @@ mod tests {
             assert_eq!((link.target_symbol, link.target_line, link.source_column), (cx.name("Garage.park"), 12, model::Num::new(3)));
             assert_eq!((link.confidence, link.relation, link.form), (Some(Confidence::Inferred), SymbolLinkRelation::Calls, LinkForm::Made));
             assert_eq!(make("Garage.park"), link);
+            let of_route =
+                cx.make_link(Site { of_route: true, ..site }, target("Garage@L12.park"), Confidence::Inferred, SymbolLinkStrategy::ClassName).unwrap();
+            assert_eq!(of_route.target_symbol, cx.name("Garage@L12.park"), "a route's own search has the key as it is");
             let bare = cx.call_link(site, target("Garage.park"), Confidence::Inferred, SymbolLinkStrategy::ClassName);
             assert_eq!(bare, Link { source_column: None, ..link });
         });

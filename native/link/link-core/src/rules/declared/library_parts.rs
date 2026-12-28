@@ -65,6 +65,20 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(parts.iter().any(|part| part.file == class.file))
     }
 
+    /// Whether a method that the file adds to the type of a library takes what the call passes, where that is known. What the
+    /// file does not have is not refused.
+    // port: src/core/symbol-linker.ts#libraryPartFits@fab43828ee93
+    pub(crate) fn library_part_fits(self, class: TypeRef, method: Text, fit: &Fit) -> Res<bool> {
+        if fit.count.is_none() && fit.labels.is_none() {
+            return Ok(true);
+        }
+        let model = self.run.model();
+        let parts = self.library_type_parts(family_name(self.run, class.file), class.name)?.iter().filter(|part| part.file == class.file);
+        let methods = parts.flat_map(|part| part.methods.iter()).map(|id| id.of(model)).filter(|own| own.name == method);
+        let group: Vec<FitDef> = methods.map(|own| self.fit_def(own)).collect();
+        Ok(group.is_empty() || !self.overloads_fitting(&group, fit, &[])?.is_empty())
+    }
+
     /// The member that a part of the library's type declares, else one of a supertype of it, the nearest first. Where the call
     /// states what it passes, only an overload that takes it counts: a call that none takes is the library's own method. Two
     /// parts with the member on one level decide nothing, and so does one where the compiler takes an overload that the

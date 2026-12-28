@@ -3,12 +3,13 @@
 use crate::context::Told;
 use crate::groups::add_once;
 use crate::languages::same_type_space;
+use crate::name_set::NameSet;
 use crate::shape::begins_at;
 use crate::tables::{ClassAt, TypePathDecl, TypeRef};
 use crate::{ClassIndex, Cx, Res};
 use link_api::{LexicalPath, NumberMap, NumberTable, PerFile, Run, Text};
 use link_shared::only;
-use model::{said, says, ClassInfo, ClassInfoMixinsKind, FileAnalysis, FileId, Language};
+use model::{said, says, ClassInfo, ClassInfoMixinsKind, FileAnalysis, FileId, Language, ManifestFactsHas};
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Reverse;
 use std::rc::Rc;
@@ -23,6 +24,8 @@ pub(crate) struct Known {
     paths: OnceCell<TypePaths>,
     /// Of a class whose ancestors are still being read: those that are known by then.
     ancestors: RefCell<NumberMap<Text, Rc<[Text]>>>,
+    /// Every name of those paths.
+    names: OnceCell<NameSet>,
     /// The paths of the classes of a file, the longest first.
     opened: PerFile<Box<[Text]>>,
 }
@@ -44,6 +47,17 @@ impl<'r> Cx<'r, '_> {
             }
             Ok(paths)
         })
+    }
+
+    /// Whether the name is one of the path of some class or module that is declared in such a language.
+    // port: src/core/symbol-linker.ts#projectConstantNames@28a67b5c018c
+    pub(crate) fn is_project_constant(self, name: Text) -> Res<bool> {
+        let texts = &self.run.texts;
+        let names = link_api::once_or_try(&self.caches.lookup.constants.names, || -> Res<NameSet> {
+            let steps = self.type_paths()?.rows().iter().flat_map(|(path, _)| texts.get(*path).split("::"));
+            Ok(steps.filter(|step| !step.is_empty()).map(|step| texts.keep(step)).collect())
+        })?;
+        Ok(names.contains(name))
     }
 
     /// The class that `written` means in the file by its scopes (`lexicalPathIn`). [`Told::Nothing`]: none, or several.
@@ -147,6 +161,13 @@ impl<'r> Cx<'r, '_> {
         Ok(seen.into())
     }
 
+    /// Whether the class declared at `ancestor` is one that the class at `path` descends from or mixes in, each name looked up
+    /// from where it is written. No class is its own ancestor.
+    // port: src/core/symbol-linker.ts#isAncestorAt@5879a87c30cf
+    pub(crate) fn is_ancestor_at(self, language: Language, path: Text, ancestor: Text) -> Res<bool> {
+        Ok(path != ancestor && self.ancestor_paths_of(language, path)?.contains(&ancestor))
+    }
+
     /// The path that the superclass of the class at `at` names. It is read outside that class and never means it (`class
     /// Scope < Scope` in `PlayerPolicy < BasePolicy` extends `BasePolicy::Scope`).
     // port: src/core/symbol-linker.ts#superclassPath@c0c480a24756
@@ -162,6 +183,20 @@ impl<'r> Cx<'r, '_> {
     pub(crate) fn constant_from(self, language: Language, written: &str, nesting: &[&str], accepts: &dyn Fn(&str) -> bool) -> Res<Option<Text>> {
         let (texts, paths) = (&self.run.texts, self.type_paths()?);
         self.constant_where(language, written, nesting, &|path| texts.find(path).filter(|found| paths.contains(*found) && accepts(path)))
+    }
+
+    /// The type that is named at the line, from the top (`::League::Transfer`), where the language looks constants up by their
+    /// scopes and a class of the project is meant. Else the name as it is written.
+    // port: src/core/symbol-linker.ts#constantInScope@d791bf1b9d7f
+    pub(crate) fn constant_in_scope(self, file: FileId, line: u32, written: Text) -> Res<Text> {
+        let (run, language) = (self.run, self.run.language_of(file));
+        if !run.gives(language, ManifestFactsHas::LexicalConstants) {
+            return Ok(written);
+        }
+        let nesting = self.nesting_at(file, line)?;
+        let nesting: Vec<&str> = nesting.iter().map(String::as_str).collect();
+        let found = self.constant_from(language, run.texts.get(written), &nesting, &|_| true)?;
+        Ok(found.map_or(written, |path| run.texts.keep(&["::", run.texts.get(path)].concat())))
     }
 
     /// The same among the paths that `declared` knows, whatever they are.
@@ -287,6 +322,13 @@ mod tests {
     }
 
     #[test]
+    fn a_constant_of_the_project_is_one_name_of_a_path_of_a_class() {
+        let known = |name: &str| with_files(&FILES, |cx| cx.is_project_constant(cx.name(name)).unwrap());
+        assert_eq!(["Cup", "Side", "Base", "Seat"].map(known), [true; 4]);
+        assert_eq!(["Nobody", "Cup::Side", ""].map(known), [false; 3]);
+    }
+
+    #[test]
     fn a_path_is_looked_up_in_the_scopes_of_the_file() {
         let meant = |written: &str, from: &str, project: &str| {
             with_files(&FILES, |cx| match cx.lexical_path(written, cx.file_of(from), cx.name(project), &cx.tables.class_at).unwrap() {
@@ -339,6 +381,8 @@ mod tests {
             );
             assert_eq!(of("Cup::Base"), ["Cup::Base", "Base", "Kit"]);
             assert_eq!(of("Nobody"), ["Nobody"]);
+            let is = |path: &str, ancestor: &str| cx.is_ancestor_at(Language::Ruby, cx.name(path), cx.name(ancestor)).unwrap();
+            assert!(is("Cup::Side", "Base") && !is("Base", "Cup::Side") && !is("Cup::Side", "Cup::Side"));
         });
         with_run(Given { files: &FILES, ..Given::default() }, |cx| {
             assert_eq!(texts(cx, &cx.ancestor_paths_of(Language::Go, cx.name("Cup::Side")).unwrap()), ["Cup::Side"]);
@@ -366,6 +410,19 @@ mod tests {
             assert_eq!([of("::Base", &["Cup"], &any), of("Base", &["Cup"], &any)], ["Base", "Cup::Base"]);
             assert_eq!([of("Base", &["Cup"], &|path| path != "Cup::Base"), of("Base", &["Cup"], &|_| false)], ["Base", "none"]);
         });
+    }
+
+    #[test]
+    fn a_constant_at_a_line_is_said_from_the_top() {
+        let at = |cx: Cx, path: &str, line: u32, written: &str| {
+            let found = cx.constant_in_scope(cx.file_of(path), line, cx.name(written)).unwrap();
+            cx.run.texts.get(found).to_string()
+        };
+        with_files(&FILES, |cx| {
+            assert_eq!([at(cx, "cup/side.rb", 1, "Side"), at(cx, "cup/side.rb", 1, "Kit")], ["::Cup::Side", "::Kit"]);
+            assert_eq!([at(cx, "league/kit.rb", 5, "Side"), at(cx, "cup/side.rb", 1, "::Kit")], ["Side", "::Kit"], "no class of the project is at that path");
+        });
+        with_run(Given { files: &FILES, ..Given::default() }, |cx| assert_eq!(at(cx, "cup/side.rb", 1, "Side"), "Side"));
     }
 
     #[test]

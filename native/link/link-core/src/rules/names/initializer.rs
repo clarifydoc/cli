@@ -4,8 +4,9 @@ use crate::basics::limits::MAX_INITIALIZER_DEPTH;
 use crate::basics::names::awaited_type;
 use crate::calls::{Receiver, Written};
 use crate::{Cx, Initializer, Place, Point, Res, Segment, TypeRef};
-use link_api::{ElementUse, Run, Text};
+use link_api::{ElementUse, Run, Text, TupleElements, TupleElementsOf};
 use model::{said, trim, FunctionInfoLocalTypes, FunctionInfoLocalTypesIterator, Language};
+use std::borrow::Cow;
 
 impl Initializer {
     /// What the local states of the value that it is made from.
@@ -19,7 +20,7 @@ impl Initializer {
             from: local.from.map(Text::from),
             awaited: local.awaited == Some(true),
             from_index: local.from_index,
-            from_inner: local.from_inner(model).map(|inner| inner.of(model).iter().map(|at| *at as u32).collect()),
+            from_inner: local.from_inner(model).map(|inner| inner.of(model).iter().map(|at| at.cast_unsigned()).collect()),
             element: local.element(model).is_some(),
             iterator: iterator.map(|iterator| run.texts.keep(iterator)),
             destructured: local.destructured(model).is_some(),
@@ -35,6 +36,30 @@ impl Initializer {
     }
 }
 
+/// The element of a tuple type at the end of the path, which has a place for each level that is nested. A negative place is
+/// counted from the end.
+// port: src/core/symbol-linker.ts#tupleElementAt@273a3b055ddb
+fn tuple_element_at<'t>(elements_of: TupleElementsOf, written: &'t str, path: impl Iterator<Item = i32>) -> Option<Cow<'t, str>> {
+    let mut element = Cow::Borrowed(written);
+    for at in path {
+        element = match element {
+            Cow::Borrowed(written) => element_at(elements_of, written, at)?,
+            Cow::Owned(written) => Cow::Owned(element_at(elements_of, &written, at)?.into_owned()),
+        };
+    }
+    Some(element)
+}
+
+fn element_at(elements_of: TupleElementsOf, written: &str, at: i32) -> Option<Cow<'_, str>> {
+    match elements_of(written)? {
+        TupleElements::Each(each) => Some(Cow::Borrowed(each)),
+        TupleElements::InOrder(mut elements) => {
+            let at = if at < 0 { elements.len().checked_sub(at.unsigned_abs() as usize)? } else { at as usize };
+            (at < elements.len()).then(|| elements.swap_remove(at))
+        }
+    }
+}
+
 impl<'m> Cx<'_, 'm> {
     /// What a local is that is made from a value (`from`): what the call is declared to give, the declared type of the member
     /// that is read, the element of the collection or of the tuple.
@@ -45,14 +70,26 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let of_whole = !local.member && local.from_index.is_none();
+        let (type_args, arg_types) = (local.type_args.as_deref(), local.arg_types.as_deref());
         if local.is_generic() && of_whole && !local.element {
-            never!(self.may_be_generic(place, from)?, 20151);
+            let generic = self.generic_result_point(place, from, type_args, arg_types, local.awaited)?;
+            if generic.is_some() {
+                return Ok(generic);
+            }
         }
         if local.member {
             return self.awaited_member(place, from, local.awaited, depth);
         }
         if local.is_generic() && of_whole && local.element && local.iterator.is_none() {
-            never!(self.may_be_generic(place, from)?, 20174);
+            // `for _, kit := range squad.Wrap(kit)`: an element of what the generic call gives.
+            if let Some(result) = self.generic_result(place, from, type_args, arg_types)? {
+                if let Some(held) = self.declared_element_in(self.run.language_of(place.file), result.text, result.file, None)? {
+                    let point = self.returned_point(Some(held.text), held.file, Receiver::none(place.consumer), false, None)?;
+                    if point.is_some() {
+                        return Ok(point);
+                    }
+                }
+            }
         }
         if let Some(iterator) = local.iterator.filter(|_| local.from_index.is_some() || local.element) {
             return self.element_of_iterator(place, from, iterator, local.awaited, depth);
@@ -69,22 +106,6 @@ impl<'m> Cx<'_, 'm> {
             Some(point) => Ok(Some(point)),
             None => self.path_function_result(place, from, local.awaited),
         }
-    }
-
-    /// Whether `genericResult` could answer for the value: it is one call, by a bare name or through at most two names, and one
-    /// of those is written in the function.
-    fn may_be_generic(self, place: Place, from: Text) -> Res<bool> {
-        let Some(chain) = self.chain_of_value(from, self.run.language_of(place.file))? else { return Ok(false) };
-        let [names @ .., last] = &*chain else { return Ok(false) };
-        if !last.call || names.len() > 2 || names.iter().any(|step| step.call || step.ctor) {
-            return Ok(false);
-        }
-        if names.is_empty() {
-            return Ok(true);
-        }
-        let (run, written) = (self.run, self.dotted_path(&chain)?);
-        let caller = self.enclosing_callable(place.file, place.symbol)?;
-        Ok(caller.is_some_and(|caller| caller.of(run.model()).calls.of(run.model()).iter().any(|call| Text::from(call.name) == written)))
     }
 
     /// The member that a pattern or a plain read takes off a value (`const { coach } = club`), by its declaration.
@@ -151,9 +172,13 @@ impl<'m> Cx<'_, 'm> {
                 None => Ok(None),
             };
         };
-        // What the elements of a tuple type are is a rule of the language that nobody has written in Rust: the question stops
-        // where the language has one, and the type is no tuple elsewhere.
-        run.ask(language).tuple_elements_of()?;
+        let elements_of = run.ask(language).tuple_elements_of()?;
+        let inner = local.from_inner.as_deref().unwrap_or_default();
+        let element =
+            elements_of.and_then(|elements_of| tuple_element_at(elements_of, written, std::iter::once(index).chain(inner.iter().map(|at| at.cast_signed()))));
+        if let Some(element) = element.filter(|element| !element.is_empty()) {
+            return self.returned_point(Some(run.texts.keep(&element)), declared.file, Receiver::none(place.consumer), false, None);
+        }
         if !run.states(language, |stated| stated.binds_struct_fields) {
             return Ok(None);
         }

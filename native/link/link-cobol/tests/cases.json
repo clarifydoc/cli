@@ -1,0 +1,40 @@
+{
+"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".cbl":"cobol",".cob":"cobol",".cpy":"cobol",".dcl":"cobol"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"cbl":"mainframe","cob":"mainframe","cpy":"mainframe","dcl":"mainframe"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(cbl|cob|cpy|dcl)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[],"externalModulePrefixes":["re","file"],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"cobol":{"has":{"resolveImport":true}}},"loaded":{"cobol":{"hasLoaded":{}}}},
+"worlds": [
+{
+"files": [
+{"filePath":"src/match.cbl","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"src/KIT.CPY","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"src/table.cpy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"test/TABLE.cpy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"src/club.cob","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"db/club.dcl","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"db/Player.Dcl","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"match.cpy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"copy/two.part.cpy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"copy/größe.cpy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"copy/.cpy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"copy/line.cpy\nend.cpy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"copy/pitch.copy","language":"cobol","imports":[],"functions":[],"classes":[]},
+{"filePath":"copy/league.txt","language":"cobol","imports":[],"functions":[],"classes":[]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"resolveImport","of":["every file",["KIT","kit","Kit.cpy","KIT.CPY","KIT.cbl","KIT.copy","KIT.COPY","KIT.txt","KIT.cpy.cpy","KIT.","src/KIT","copy/KIT.CPY","copy\\KIT.CPY","a\\b/KIT","a/b\\KIT","/KIT","KIT/","KIT\\"," KIT","TABLE","table.cpy","CLUB","club.dcl","PLAYER","MATCH","match.cbl","TWO.PART","TWO","two.part.cpy","GRÖSSE","größe","PITCH","pitch.copy","LEAGUE","",".cpy","/","LINE.CPY\nEND","END","NONE"],[null,"KIT"]],"answers":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,7,7,7,7,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,3,3,3,3,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,2,2,2,2,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,5,5,5,5,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,4,4,4,4,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,0,0,0,0,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,null,null,null,null,null,null,null,null,null,null,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,1,1,1,1,1,1,1,1,1,1,1,1,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6,6,null,null,null,null,8,8,null,null,8,8,9,9,9,9,null,null,null,null,null,null,null,null,null,null,null,null,11,11,null,null,null,null]}
+]
+},
+{
+"files": [
+{"filePath":"KIT.cpy","language":"cobol","imports":[],"functions":[],"classes":[]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"resolveImport","of":["every file",["KIT","CLUB"],[null]],"answers":[null,null]}
+]
+}
+]
+}

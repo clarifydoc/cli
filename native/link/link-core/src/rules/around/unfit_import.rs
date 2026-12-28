@@ -1,12 +1,11 @@
 //! The function that a bare call means where the import of its name binds one that does not take the call.
 
 use crate::basics::fit::exact_args;
-use crate::basics::overloads::arity_of;
 use crate::imports::Defined;
 use crate::rules::modules::MembersOf;
 use crate::{Cx, Link, Res, Site, TypeRef};
 use link_api::Text;
-use model::{CallFactsHas, CallInfoKind, Confidence, FileId, FunctionInfo, FunctionInfoVisibility, Id, ImportInfo, SymbolLinkStrategy};
+use model::{CallInfoKind, Confidence, FileId, FunctionInfo, FunctionInfoVisibility, Id, ImportInfo, SymbolLinkStrategy};
 
 /// A definition by the file that has it and its symbol.
 type Spelled = (FileId, Text);
@@ -26,9 +25,9 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(link);
         }
         let Some(count) = exact_args(site.call) else { return Ok(link) };
-        let binders = || run.imports_of(file).iter().filter(|import| !import.is_namespace && run.specifiers(import).has(site.name));
+        let binders: Vec<_> = run.imports_of(file).iter().filter(|import| !import.is_namespace && run.specifiers(import).has(site.name)).collect();
         let mut imported: Vec<Spelled> = Vec::new();
-        for import in binders() {
+        for import in &binders {
             let (module, exported) = self.import_of_member(import, site.name);
             let found = self.members_of_module(MembersOf { file, from: file, module, name: exported })?;
             for hit in found.as_deref().unwrap_or_default() {
@@ -38,6 +37,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 }
             }
         }
+        let passed = self.passed_arguments(site, false)?;
         if let Some(link) = link.filter(|link| !imported.contains(&(link.target_file, link.target_symbol))) {
             // A member that the import does not name was found by another way: a receiver, a supertype.
             if texts.get(link.target_symbol).contains('.') {
@@ -46,10 +46,21 @@ impl<'r, 'm> Cx<'r, 'm> {
             imported.push((link.target_file, link.target_symbol));
         }
         if imported.is_empty() {
-            return self.own_over_library_import(site, binders());
+            return Ok(self.own_over_library_import(site, &binders, passed.as_ref()));
         }
+        // The line of the first overload that takes the call. Another file's private one is none.
+        let taker = |(file, symbol): Spelled| -> Res<Option<u32>> {
+            for overload in self.overloads_spelled((file, symbol)) {
+                let overload = overload.of(run.model());
+                let is_seen = file == site.file || overload.visibility != Some(Some(FunctionInfoVisibility::Private));
+                if is_seen && self.takes_call(overload, file, count, passed.as_ref())? {
+                    return Ok(Some(overload.line));
+                }
+            }
+            Ok(None)
+        };
         if let Some(link) = link {
-            if self.taker(site, (link.target_file, link.target_symbol), count)?.is_some() {
+            if taker((link.target_file, link.target_symbol))?.is_some() {
                 return Ok(Some(link));
             }
         }
@@ -63,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         };
         let mut takers = Vec::new();
         for spelled in imported {
-            takers.extend(self.taker(site, spelled, count)?.map(|line| (spelled, line)));
+            takers.extend(taker(spelled)?.map(|line| (spelled, line)));
         }
         match takers[..] {
             [] => {}
@@ -73,16 +84,16 @@ impl<'r, 'm> Cx<'r, 'm> {
         let class = self.caller_class(site)?.and_then(Text::said);
         let member = class.map_or(Ok(None), |class| self.instance_member(TypeRef { name: class, file }, site.name, Some(file)))?;
         if let Some(member) = member {
-            if let Some(line) = self.taker(site, (member.file, member.symbol), count)? {
+            if let Some(line) = taker((member.file, member.symbol))? {
                 let strategy = if member.file == file { SymbolLinkStrategy::Direct } else { SymbolLinkStrategy::Inheritance };
                 return Ok(made((member.file, member.symbol), line, strategy));
             }
         }
-        if let Some(line) = self.taker(site, (file, site.name), count)? {
+        if let Some(line) = taker((file, site.name))? {
             return Ok(made((file, site.name), line, SymbolLinkStrategy::Direct));
         }
         if let Some(Defined { file, def, .. }) = self.directory_function(file, site.name)? {
-            if let Some(line) = self.taker(site, (file, def.name), count)? {
+            if let Some(line) = taker((file, def.name))? {
                 return Ok(made((file, def.name), line, SymbolLinkStrategy::Direct));
             }
         }
@@ -91,7 +102,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The module that an import of the function takes it from, and the name that it has there.
     // port: src/core/symbol-linker.ts#importedFrom@ea558ee099f6
-    fn import_of_member(self, import: &ImportInfo, name: Text) -> (Text, Text) {
+    pub(super) fn import_of_member(self, import: &ImportInfo, name: Text) -> (Text, Text) {
         let (model, texts) = (self.run.model(), &self.run.texts);
         let exported = self.own_value(import.aliases(model), name).unwrap_or(name);
         let source = self.run.text(import.source);
@@ -110,81 +121,17 @@ impl<'r, 'm> Cx<'r, 'm> {
         let class = self.class_info(TypeRef { file, name: texts.keep(owner) });
         class.map_or_else(Vec::new, |class| class.methods.ids().filter(|method| self.run.text(method.of(model).name) == leaf).collect())
     }
-
-    /// The line of the first overload that takes the call. Another file's private one is none.
-    fn taker(self, site: Site<'m>, spelled: Spelled, count: u32) -> Res<Option<u32>> {
-        let model = self.run.model();
-        for overload in self.overloads_spelled(spelled) {
-            let overload = overload.of(model);
-            let private = overload.visibility == Some(Some(FunctionInfoVisibility::Private));
-            if (spelled.0 == site.file || !private) && self.takes_call(site, overload, count)? {
-                return Ok(Some(overload.line));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Whether a bare call can be one of the function: by its arguments' number, and by their kinds where one is known.
-    // port: src/core/symbol-linker.ts#takesCall@e6f5f4d90da6
-    pub(crate) fn takes_call(self, site: Site<'m>, function: &FunctionInfo, count: u32) -> Res<bool> {
-        let (run, model) = (self.run, self.run.model());
-        let params = || function.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true));
-        let (min, max) = arity_of(model, params(), function.variadic(model) == Some(true));
-        if count < min || count > max {
-            return Ok(false);
-        }
-        let Some(kinds) = self.passed_kinds(site)?.filter(|kinds| kinds.len() == count as usize) else { return Ok(true) };
-        let rest = params().position(|param| param.variadic(model) == Some(true));
-        for (place, known) in kinds.into_iter().enumerate() {
-            let param = params().nth(rest.map_or(place, |rest| place.min(rest)));
-            let typed = param.is_some_and(|param| param.r#type.is_some_and(|written| !run.text(written).is_empty()));
-            if known && typed {
-                // `argumentMeets`.
-                outside!(13733);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Which arguments of the call have a kind that may be known, where the call states kinds and its language reads them.
-    /// Of a variable that is written again nothing is known, and in an extension a name can be a member of the receiver.
-    // port: src/core/symbol-linker.ts#passedArguments@b4b302dc705d
-    fn passed_kinds(self, site: Site<'m>) -> Res<Option<Vec<bool>>> {
-        let (run, model, call) = (self.run, self.run.model(), site.call);
-        let reads = run.call_facts(run.language_of(site.file)).is_some_and(|calls| calls.has.get(model, CallFactsHas::OverloadTypeKey).is_some());
-        let Some(kinds) = call.arg_kinds(model).map(|kinds| kinds.of(model)).filter(|kinds| reads && !kinds.is_empty()) else { return Ok(None) };
-        let Some(caller) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(None) };
-        let in_extension = caller.of(model).params.of(model).iter().any(|param| param.is_receiver(model) == Some(true));
-        let lists = [call.unsure_args(model), call.rebound_args(model)];
-        let is_open = |place: usize| lists.iter().flatten().any(|places| places.of(model).iter().any(|open| *open as usize == place));
-        let is_known = |(place, kind): (usize, &model::Str)| {
-            let kind = run.text(*kind);
-            !is_open(place) && kind != "?" && !(kind.starts_with('@') && in_extension)
-        };
-        Ok(Some(kinds.iter().enumerate().map(is_known).collect()))
-    }
-
-    /// The file's own function, where the import is one of a library and an argument is a class of the project that no library
-    /// knows.
-    // port: src/core/symbol-linker.ts#ownOverLibraryImport@92a71055eb70
-    fn own_over_library_import(self, site: Site<'m>, mut binders: impl Iterator<Item = &'m ImportInfo> + Clone) -> Res<Option<Link>> {
-        if self.functions_named(site.file, site.name).len() == 0 || self.passed_kinds(site)?.is_none() || binders.clone().next().is_none() {
-            return Ok(None);
-        }
-        if binders.any(|import| self.under_project_package(self.run.texts.get(self.import_of_member(import, site.name).0))) {
-            return Ok(None);
-        }
-        outside!(13800)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::{
-        calls, class, classes, definition, fields, function, import, imports, list, param, stop, with_run, with_tables, Given, BY_PATH, PATH_HOOKS,
+        calls, class, classes, definition, fields, function, import, imports, list, param, typed, with_run, with_tables, Given, BY_PATH, PATH_HOOKS,
     };
+    use link_api::{CallHooks, Hooks};
 
+    static HOOKS: Hooks = Hooks { calls: &CallHooks { overload_type_key: Some(|written| written.into()), ..CallHooks::NONE }, ..PATH_HOOKS };
     const BINDS_FIRST: &str = r#""calls":{"has":{"overloadTypeKey":true},"importsBindOverOwnFunctions":true}"#;
 
     fn draw(line: u32, params: &[String], more: &str) -> String {
@@ -196,7 +143,7 @@ mod tests {
         let play = function("play", [20, 29], &calls("draw", 25, &format!(r#""kind":"cross-file","target":"cup.go",{call}"#)));
         let functions: Vec<String> = own.iter().cloned().chain([play]).collect();
         let club = fields(&[&imports(&[import("cup.go", r#""specifiers":["draw"]"#)]), &list("functions", &functions)]);
-        let given = Given { hooks: &PATH_HOOKS, stated: BY_PATH, loaded: BINDS_FIRST, files: &[("club.go", &club), ("cup.go", cup)], ..Given::default() };
+        let given = Given { hooks: &HOOKS, stated: BY_PATH, loaded: BINDS_FIRST, files: &[("club.go", &club), ("cup.go", cup)], ..Given::default() };
         with_run(given, |cx| {
             let site = cx.site("club.go", "play", 25);
             let link = cx.call_link(site, (cx.file_of("cup.go"), cx.name("draw"), 1), Confidence::Inferred, SymbolLinkStrategy::ImportFile);
@@ -228,16 +175,16 @@ mod tests {
     }
 
     #[test]
-    fn the_kind_of_an_argument_decides_only_beside_the_type_of_a_parameter() {
-        let typed = || list("functions", &[draw(1, &[param("a", r#""type":"Ball""#)], "")]);
-        let kinds = |kinds: &str, more: &str| format!(r#""argCount":1,"argKinds":[{kinds}]{more}"#);
+    fn the_kind_of_an_argument_decides_beside_the_type_of_a_parameter() {
+        let of = |written: &str| list("functions", &[draw(1, &[typed("a", written)], "")]);
+        let own = [draw(11, &[typed("a", "string")], "")];
+        let kinds = |kinds: &str| format!(r#""argCount":1,"argKinds":[{kinds}]"#);
         let kept = at("cup.go", 1, SymbolLinkStrategy::ImportFile);
-        assert_eq!(meant(&kinds(r#""string""#, ""), &[], &typed()), stop(13733));
-        assert_eq!(meant(&kinds(r#""string""#, ""), &[], &list("functions", &[draw(1, &[param("a", "")], "")])), kept);
-        assert_eq!(meant(&kinds(r#""?""#, ""), &[], &typed()), kept);
-        assert_eq!(meant(&kinds(r#""string""#, r#","unsureArgs":[0]"#), &[], &typed()), kept);
-        // More kinds than arguments say nothing of either.
-        assert_eq!(meant(&kinds(r#""string","string""#, ""), &[], &typed()), kept);
+        assert_eq!(meant(&kinds(r#""string""#), &own, &of("string")), kept);
+        assert_eq!(meant(&kinds(r#""string""#), &own, &of("int")), at("club.go", 11, SymbolLinkStrategy::Direct));
+        assert_eq!(meant(&kinds(r#""string""#), &[], &of("int")), kept, "nothing else takes it");
+        assert_eq!(meant(&kinds(r#""string""#), &own, &of("Ball")), kept, "nobody declares the type");
+        assert_eq!(meant(&kinds(r#""string","string""#), &own, &of("int")), kept, "more kinds than arguments");
     }
 
     #[test]

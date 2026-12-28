@@ -1,6 +1,7 @@
 //! What the receiver of a call is, step by step (`chainPoint`, `linkedHeadDef`).
 
 mod declared;
+mod generic;
 mod links;
 pub(super) mod memo;
 mod points;

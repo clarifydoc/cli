@@ -1,5 +1,6 @@
 {
   "native/js-regex/src/kept.rs:global:PATTERNS": "compiled patterns by their text: a pattern compiles to the same thing in every run, and only the time differs",
+  "native/link/link-core/src/calls/route/endings.rs:language": "the endings of a page's component that the routes of symbol-linker.ts test",
   "native/link/link-core/src/packages/sources.rs:language": "the endings that resolveImportSource of import-index.ts tries for every language",
   "native/link/link-import-keys/src/lib.rs:language": "the list of the languages that have a file and no crate",
   "native/link/link-plugins/Cargo.toml:language": "the list of the languages: it depends on the crate of each",

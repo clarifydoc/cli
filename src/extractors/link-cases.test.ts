@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import * as importDirectories from "../core/import-directories.js";
 import * as importIndex from "../core/import-index.js";
 import * as facts from "../core/plugin-facts.js";
+import * as components from "./plugins/javascript/dispatch.js";
+import * as propValues from "./plugins/javascript/vuex.js";
 import * as pathUtils from "./plugins/shared/path-utils.js";
 import * as reachability from "./plugins/shared/reachability-kit.js";
 import * as registry from "./registry.js";
@@ -23,7 +25,7 @@ interface AnswerFile {
 describe("the answers of the ported functions", () => {
   it("are those of these functions", async () => {
     const { answerFiles } = (await import(/* @vite-ignore */ script)) as { answerFiles: (ts: object) => Promise<AnswerFile[]> };
-    const files = await answerFiles({ registry, facts, lists, linkScoring, pathUtils, reachability, importIndex, importDirectories });
+    const files = await answerFiles({ registry, facts, lists, linkScoring, pathUtils, reachability, importIndex, importDirectories, components, propValues });
     expect(files.length).toBeGreaterThan(3);
     // A file is stale after a change of a plugin's hooks, of a ported function or of its questions: run
     // `node native/link/link-plugins/tests/answers.mjs`, then `node scripts/check-rust.mjs` with what it wrote.

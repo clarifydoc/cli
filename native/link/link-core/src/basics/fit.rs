@@ -1,7 +1,7 @@
 //! What a call says of its arguments, for the choice between overloads.
 
 use crate::{Cx, Fit, Res};
-use link_api::{Run, Text};
+use link_api::{Run, Text, ValueForm};
 use model::{CallInfo, FileId, HasModel, Language, List, Num, ParamInfo, Str};
 
 /// How many arguments the call passes, where that is known exactly: not behind a spread. A rule that also asks how well the
@@ -57,15 +57,15 @@ impl<'m> Cx<'_, 'm> {
         exact_args(call).filter(|_| read.fallback.is_none())
     }
 
-    /// The kind of an argument as the fits compare it: a box that the call names is what it boxes. No language's own rule is
-    /// ported.
+    /// The kind of an argument as the fits compare it: a box that the call names is what it boxes.
     // port: src/core/symbol-linker.ts#unboxedKind@fed95ba6a424
     pub(crate) fn unboxed_kind(self, language: Language, kind: Text) -> Res<Text> {
         let Some(calls) = self.run.ask(language).calls() else { return Ok(kind) };
-        match calls.value_form()? {
-            None => Ok(kind),
-            Some(rule) => match rule {},
+        let written = self.run.texts.get(kind);
+        if !calls.value_form()?.is_some_and(|form_of| form_of(written) == Some(ValueForm::Boxed)) {
+            return Ok(kind);
         }
+        Ok(calls.overload_type_key()?.map_or(kind, |key_of| self.run.texts.keep(&key_of(written))))
     }
 }
 

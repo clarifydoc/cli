@@ -1,14 +1,12 @@
 //! What a bare name is in the function that reads it: a local, a parameter, a field, a name of the module.
 use super::memo::{ScopedName, ScopedNameKey};
 use crate::basics::limits::MAX_INITIALIZER_DEPTH;
-use crate::basics::names::type_head_name;
 use crate::calls::{Receiver, Written};
 use crate::classes::declaration::is_constructor;
 use crate::shape::SETUP;
 use crate::tables::TwinSide;
 use crate::visible::project_of;
 use crate::{Cx, Initializer, Place, Point, Res, Told, TypeRef};
-use js_regex::js_regex;
 use link_api::{ElementUse, Text};
 use link_shared::receiver_type_candidates;
 use model::{said, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, Num, ParamInfo};
@@ -99,8 +97,15 @@ impl<'m> Cx<'_, 'm> {
         if !self.agrees_with_inferred(&reader)? {
             return Ok(None);
         }
-        if let Some(first) = local.filter(|first| first.called_as(model).is_some_and(|called| said(called).is_some())) {
-            never!(first.qualifier(model).and_then(said).is_none() && bindings.len() == 1 && self.may_call_template(first), 21556);
+        // `auto kit = read<Kit>(buffer)`: what the call gives. Where that says nothing the local is of the type as it is written.
+        if let Some(first) = local.filter(|first| first.qualifier(model).and_then(said).is_none() && bindings.len() == 1) {
+            if let Some(called) = first.called_as(model).and_then(said) {
+                if self.called_template_local(place.file, place.symbol, first)? {
+                    if let Some(given) = self.given_by_template(place, called.into(), depth)? {
+                        return Ok(Some(given));
+                    }
+                }
+            }
         }
         let of_key = |param: &&ParamInfo| self.name_key(language, param.name.into()) == key;
         let param = || callable.and_then(|callable| callable.of(model).params.of(model).iter().find(of_key));
@@ -191,12 +196,15 @@ impl<'m> Cx<'_, 'm> {
         Ok(true)
     }
 
-    /// Whether the local may be what a function gives that is called with type arguments (`auto kit = read<Kit>(buffer)`): its
-    /// type is then no class of the project, and the call names a function by a path.
-    fn may_call_template(self, local: &FunctionInfoLocalTypes) -> bool {
-        let run = self.run;
-        let is_class = || !self.tables.class_files.of(run.texts.keep(type_head_name(run.text(local.r#type)))).is_empty();
-        said(local.r#type).is_some() && local.called_as(run.model()).is_some_and(|called| heads_call(run.text(called))) && !is_class()
+    /// What the function that is called with type arguments declares to return, or else what the call gives as any other does.
+    fn given_by_template(self, place: Place, called: Text, depth: u32) -> Res<Option<Point>> {
+        if let Some(function) = self.called_template_function(place.file, place.symbol, called)? {
+            let result = self.declared_result_point(function.file, Some(function.def), Receiver::none(place.consumer), false)?;
+            if result.is_some() {
+                return Ok(result);
+            }
+        }
+        self.initializer_point(place, &Initializer { from: Some(called), ..Initializer::default() }, depth)
     }
 
     /// The type that every call gives which makes the local, one for each branch. Where they differ `branches` takes each one.
@@ -401,11 +409,6 @@ impl<'m> Cx<'_, 'm> {
         }
         self.module_binding_point(file, consumer, name, callable.map(|callable| callable.line))
     }
-}
-
-/// Whether the text begins with a call of a function that may be written behind its namespaces (`codec::read(buffer)`).
-fn heads_call(written: &str) -> bool {
-    js_regex!(r"^((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*\(").test(written)
 }
 
 /// Whether the local states neither a type nor a package nor a call: only another name, or what it is an element of.

@@ -1,4 +1,4 @@
-//! The members that a class takes from modules and interfaces, and those that a module finds in the classes that take it in.
+//! The members that a class takes from modules and interfaces.
 
 use crate::basics::callers::class_of_caller;
 use crate::basics::limits::MAX_BASE_DEPTH;
@@ -79,25 +79,6 @@ impl<'m> Cx<'_, 'm> {
         let of_class = self.find_method_in_class(module.name, module.file, asked, None, MemberSide::Class, true)?;
         let is_class_level = || self.tables.symbols.get(plain.file, plain.symbol).is_some_and(|def| def.has(SymbolDef::CLASS_LEVEL));
         Ok(of_class.or_else(|| is_class_level().then_some(plain)))
-    }
-
-    /// The member that a method of a module calls on itself and the module does not have: what every class that takes the module
-    /// in has under the name.
-    // port: src/core/symbol-linker.ts#includersMember@77ad39368fb5
-    pub(crate) fn includers_member(self, file: FileId, symbol: Text, line: u32, _method: Text) -> Res<Option<Hit>> {
-        let (run, model) = (self.run, self.run.model());
-        if !run.states(run.language_of(file), |stated| stated.mixins_call_includers) {
-            return Ok(None);
-        }
-        let Some(own) = self.caller_class_at(file, symbol, line)?.and_then(Text::said) else { return Ok(None) };
-        if self.enclosing_callable_at(file, symbol, line)?.is_some_and(|(caller, _)| caller.of(model).class_level(model).is_some()) {
-            return Ok(None);
-        }
-        let classes = run.analysis(file).classes.of(model);
-        let open = crate::tables::classes_open_at(model, classes, line, false);
-        let is_own = |class: &ClassInfo| run.class_name(class) == own || self.twins(file).class_key_in(run, class) == own;
-        never!(open.iter().any(|class| is_own(&classes[*class as usize])), 18003);
-        Ok(None)
     }
 
     /// The function that a class of the file has from a module it uses, which defines it for its users. `written` are the names

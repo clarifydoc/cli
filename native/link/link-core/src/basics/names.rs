@@ -5,26 +5,13 @@ use crate::name_set::NameSet;
 use crate::Cx;
 use js_regex::js_regex;
 use link_api::{NumberMap, Run, Text};
-use link_shared::file_name;
+pub(crate) use link_shared::written::last_step;
+use link_shared::{file_name, split_top_level, Split, Tail};
 use model::{is_space, trim, Language, Str};
 use std::borrow::Cow;
 
 /// The keys that a language's types are compared by where they are values (the keys of `WIDENS_TO`).
 const VALUE_KEYS: [&str; 8] = ["byte", "short", "char", "int", "long", "float", "double", "boolean"];
-
-/// `written.split(/\.|::/).pop()`.
-pub(crate) fn last_step(path: &str) -> &str {
-    let (mut start, mut at) = (0, 0);
-    while let Some(next) = path[at..].find(['.', ':']) {
-        at += next;
-        let parts = path[at..].starts_with('.') || path[at..].starts_with("::");
-        at += if path[at..].starts_with("::") { 2 } else { 1 };
-        if parts {
-            start = at;
-        }
-    }
-    &path[start..]
-}
 
 /// Where the last separator of a path begins. One of a single byte is looked for from behind without a searcher.
 fn last_separator(path: &str, separator: &str) -> Option<usize> {
@@ -70,6 +57,17 @@ pub(crate) fn type_head_name(written: &str) -> &str {
     last_step(trim(written.split(['<', '[']).next().unwrap_or("")))
 }
 
+/// The type arguments that a written type states (`Attached[Update]`, `Box<Club>?`). Empty: it states none.
+// port: src/core/symbol-linker.ts#typeArgumentsOf@cf7b559fa5d1
+pub(crate) fn type_arguments_of(written: &str) -> Vec<&str> {
+    let written = trim(written);
+    let written = written.strip_suffix(['?', '!']).unwrap_or(written);
+    let Some(open) = written.find(['<', '[']).filter(|open| *open > 0) else { return Vec::new() };
+    let close = if written[open..].starts_with('<') { '>' } else { ']' };
+    let Some(inner) = written[open + 1..].strip_suffix(close) else { return Vec::new() };
+    split_top_level(inner, Split { brackets: "()[]<>", quotes: "", trim: true, tail: Tail::Keep, ..Split::default() })
+}
+
 /// The name of a file without its folders and its ending, in small letters.
 // port: src/core/symbol-linker.ts#fileStem@ba7d88dfe732
 pub(crate) fn file_stem(path: &str) -> String {
@@ -103,6 +101,13 @@ pub(crate) fn receiver_segment(step: &str) -> Cow<'_, str> {
     }
 }
 
+/// A name with dots as a compiler reads it: without spacing and without `global::` in front.
+// port: src/core/symbol-linker.ts#normalizeQualifiedName@5cbc40e814f5
+pub(crate) fn normalize_qualified_name(name: &str) -> String {
+    let name = without_spaces(name);
+    name.strip_prefix("global::").map_or_else(|| name.to_string(), str::to_owned)
+}
+
 /// The text without its spaces; the text itself where it has none.
 pub(crate) fn without_spaces(text: &str) -> Cow<'_, str> {
     if text.contains(is_space) {
@@ -131,59 +136,9 @@ pub(crate) fn pointer_parts(key: &str) -> Option<(&str, usize)> {
     (!element.is_empty() && element.len() < key.len()).then(|| (element, key.len() - element.len()))
 }
 
-/// `Task<Player>` is `Player` where `Task` is one of the language's types for a result that comes later; another type stays
-/// as it is written. A star (`*Result`) names every type that ends so.
-// port: src/extractors/shared/awaited-type.ts#awaitedType@c1bbe0dcd7df
+/// `link_shared::awaited_type` with the types that a language states.
 pub(crate) fn awaited_type<'t>(run: &Run, written: &'t str, async_types: &[Str]) -> &'t str {
-    let Some(open) = written.find(['<', '[']).filter(|open| *open > 0 && !async_types.is_empty()) else { return written };
-    let close = if written.as_bytes()[open] == b'<' { '>' } else { ']' };
-    // The bracket that opens is not the one that closes, so a text that ends in that one is longer.
-    let Some(body) = written[open + 1..].strip_suffix(close) else { return written };
-    let name = last_step(trim(&written[..open]));
-    let is_async = |stated: &Str| match run.text(*stated).strip_prefix('*') {
-        Some(ending) => name.ends_with(ending),
-        None => run.text(*stated) == name,
-    };
-    if !async_types.iter().any(is_async) {
-        return written;
-    }
-    let mut depth = 0;
-    let first = body.find(|c| {
-        match c {
-            '<' | '(' | '[' => depth += 1,
-            '>' | ')' | ']' => depth -= 1,
-            _ => {}
-        }
-        c == ',' && depth == 0
-    });
-    trim(first.map_or(body, |end| &body[..end]))
-}
-
-/// Where the bracket at `open` ends, of `()`, `[]` and `{}` together. Text in double quotes is passed over.
-// port: src/extractors/plugins/shared/text-scan.ts#matchingBracket@c5eb58ac48ef
-pub(crate) fn matching_bracket(text: &str, open: usize) -> Option<usize> {
-    let mut depth = 0i32;
-    let mut quoted = false;
-    let mut escaped = false;
-    for (at, c) in text.bytes().enumerate().skip(open) {
-        if quoted {
-            quoted = escaped || c != b'"';
-            escaped = !escaped && c == b'\\';
-            continue;
-        }
-        match c {
-            b'"' => quoted = true,
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    link_shared::awaited_type(written, async_types.iter().map(|stated| run.text(*stated)))
 }
 
 /// The names that the edges lead to from these, and these.
@@ -235,12 +190,6 @@ mod tests {
     use crate::tests::{with_run, Given};
 
     #[test]
-    fn the_last_step_of_a_path_is_behind_a_dot_or_two_colons() {
-        let last = ["league.Club", "league::kit::Shirt", "Club", "a:b", "a:::b", "a:b.c", "a.", ""].map(last_step);
-        assert_eq!(last, ["Club", "Shirt", "Club", "a:b", ":b", "c", "", ""]);
-    }
-
-    #[test]
     fn a_path_is_cut_at_its_last_separator() {
         let cut = |path: &'static str, separator| (before_last(path, separator), after_last(path, separator));
         assert_eq!([cut("league.Club.play", "."), cut(".play", "."), cut("Club.", ".")], [("league.Club", "play"), ("", "play"), ("Club", "")]);
@@ -259,6 +208,17 @@ mod tests {
     fn the_head_of_a_type_has_no_arguments() {
         let heads = [" league.Table<Club> ", "Table[Club]", "std::vector <int>", "[]Club"].map(type_head_name);
         assert_eq!(heads, ["Table", "Table", "vector", ""]);
+    }
+
+    #[test]
+    fn the_arguments_of_a_type_stand_in_its_last_brackets() {
+        let of = |written: &'static str| type_arguments_of(written);
+        assert_eq!([of(" Box<Club>? "), of("Attached[Update]"), of("Box[Club]!")], [["Club"], ["Update"], ["Club"]]);
+        assert_eq!(of("Map<Club, Table<Car, Kit>>"), ["Club", "Table<Car, Kit>"]);
+        assert_eq!(of("Box<>"), [""]);
+        for written in ["Club", "[Club]", "Box<Club>[", "Box[Club>", "Box<Club>??", ""] {
+            assert!(of(written).is_empty(), "{written}");
+        }
     }
 
     #[test]
@@ -309,12 +269,6 @@ mod tests {
         let key =
             |stated| with_run(Given { stated, ..Given::default() }, |cx| cx.run.texts.get(cx.namespace_key(Language::Go, "League::Kit::wash")).to_owned());
         assert_eq!([key(""), key(r#""caseInsensitiveCallables":true"#)], ["League\\Kit\\wash", "league\\kit\\wash"]);
-    }
-
-    #[test]
-    fn brackets_and_quotes_are_passed_over() {
-        let of = |text: &str| matching_bracket(text, text.find('(').unwrap());
-        assert_eq!([of("wash(a[0], {b})."), of(r#"w(")\"(" )"#), of("w((a)")], [Some(14), Some(9), None]);
     }
 
     #[test]

@@ -205,10 +205,11 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(None);
             }
             let count = exact_args(site.call);
+            let passed = self.passed_arguments(site, false)?;
             let mut takers = Vec::new();
             for (file, id) in functions {
                 let takes = match count {
-                    Some(count) => self.takes_call(site, id.of(model), count)?,
+                    Some(count) => self.takes_call(id.of(model), file, count, passed.as_ref())?,
                     None => true,
                 };
                 if takes {

@@ -30,27 +30,69 @@ fn only_a_call_that_leads_to_no_other_file_asks_the_scopes() {
     assert_eq!(to("", &[]), said("on"));
 }
 
-#[test]
-fn a_name_of_a_namespace_stops() {
-    let namespace = r#""declaredNamespace":"League""#;
-    let own = |name: &str, more: &str| {
-        let play = fields(&[&playing(name, "", &[]), more]);
-        scopes(Given { files: &[("a.go", &play)], ..Given::default() }, AS_IT_IS)
-    };
-    assert_eq!([own("wash", namespace), own(r"Kit\\\\wash", ""), own("Kit.wash", namespace)], [stop(15249), stop(15249), said("on")]);
-    let play = |name: &str, receiver: &str| {
-        let play = function("play", [4, 9], &calls(name, 5, receiver));
-        let holds = holding(&[&play, &function("warm", [20, 21], r#""namespace":"league""#)], &[], "");
-        scopes(Given { files: &[("a.go", &holds)], ..Given::default() }, AS_IT_IS)
-    };
-    let by = r#""receiverType":"league::kit""#;
-    assert_eq!([play("wash", ""), play("kit.wash", by), play("kit.wash", "")], [stop(15258), stop(15258), said("on")]);
+/// What `name` is in the function `play` of `a.php`, beside the files of a language that joins namespaces by `\`.
+fn in_php(name: &str, play: &str, own: &str, files: &[(&str, &str)]) -> Res<String> {
+    let play = function("play", [4, 9], &fields(&[&calls(name, 5, ""), play]));
+    let own = fields(&[&list("functions", &[play]), own]);
+    let files = [&[("a.php", own.as_str())], files].concat();
+    scopes(Given { language: "php", files: &files, ..Given::default() }, AS_IT_IS)
 }
 
 #[test]
-fn a_file_whose_includes_are_its_own_text_stops() {
+fn a_bare_name_is_that_of_the_namespace_or_the_global_one() {
+    let wash = |namespace: &str| fields(&[&format!(r#""declaredNamespace":"{namespace}""#), &functions(&["wash"])]);
+    let (league, home, global) = (wash("League"), wash(r"League\\Home"), functions(&["wash"]));
+    let own = r#""declaredNamespace":"League""#;
+    let all = [("league.php", league.as_str()), ("home.php", &home), ("global.php", &global)];
+    let found = |path: &str| said(&format!("{path} wash:1 Direct Inferred"));
+    assert_eq!(in_php("wash", "", own, &all), found("league.php"));
+    assert_eq!(in_php("wash", "", own, &all[1..]), found("global.php"));
+    assert_eq!(in_php("wash", r#""namespace":"League\\Home""#, own, &all), found("home.php"), "the caller stands in another one than its file");
+    assert_eq!(in_php(r"Home\\wash", "", own, &all), found("home.php"), "a path from the namespace of the caller");
+    assert_eq!(in_php(r"Lost\\wash", "", own, &all), said("on"), "which is not looked for from the top");
+    assert_eq!([in_php(r"\\wash", "", own, &all), in_php(r"\\League\\wash", "", "", &all)], [found("global.php"), found("league.php")]);
+    assert_eq!(in_php(r"League\\wash", "", "", &all), found("league.php"), "a file without a namespace");
+    assert_eq!(in_php("wash", "", "", &all), said("on"), "a bare name in one");
+    assert_eq!(in_php("kit.wash", "", own, &all), said("on"));
+    assert_eq!(in_php("play", "", own, &[]), said("on"), "the caller itself");
+}
+
+/// What the call of `play`, which has these fields, is in `a.cpp`, whose file and kin have functions in namespaces.
+fn in_cpp(name: &str, call: &str, play: &str, files: &[(&str, &str)]) -> Res<String> {
+    let play = function("play", [4, 9], &fields(&[&calls(name, 5, call), play]));
+    let rank = function("rank", [20, 21], r#""namespace":"league::cup","isExported":true"#);
+    let own = holding(&[&play, &rank], &[], "");
+    let files = [&[("a.cpp", own.as_str())], files].concat();
+    let stated = fields(&[BY_PATH, SHARES]);
+    scopes(Given { language: "cpp", hooks: &PATH_HOOKS, stated: &stated, files: &files, ..Given::default() }, AS_IT_IS)
+}
+
+#[test]
+fn a_path_of_namespaces_names_a_function() {
+    let sort = |more: &str| list("functions", &[function("sort", [1, 2], &format!(r#""namespace":"league::cup","isExported":true{more}"#))]);
+    let b = sort("");
+    let of = |receiver: &str, play: &str| in_cpp("cup.sort", receiver, play, &[("b.cpp", &b)]);
+    let by = r#""receiverType":"league::cup""#;
+    assert_eq!(of(by, ""), said("b.cpp sort:1 Direct Inferred"));
+    assert_eq!(of("", ""), said("on"), "nothing says that it is a namespace");
+    assert_eq!(in_cpp("cup.rank", by, "", &[]), said("a.cpp rank:20 Direct Extracted"));
+    assert_eq!(in_cpp("rank", "", r#""namespace":"league::cup""#, &[]), said("a.cpp rank:20 Direct Extracted"), "a bare name inside of it");
+    assert_eq!(in_cpp("rank", "", r#""namespace":"league::home""#, &[]), said("on"));
+    let two = [r#","params":[{"name":"a"},{"name":"b"}]"#, ""].map(sort);
+    let args = r#""receiverType":"league::cup","argCount":2"#;
+    assert_eq!(in_cpp("cup.sort", args, "", &[("b.cpp", &two[0]), ("c.cpp", &two[1])]), said("b.cpp sort:1 Direct Inferred"), "the one that takes two");
+}
+
+#[test]
+fn what_an_include_copies_is_the_text_of_the_file() {
     let textual = fields(&[SHARES, r#""textualInclude":true"#]);
-    assert_eq!([of(&textual, ("wash", ""), &[], &[]), of(&textual, ("kit.wash", ""), &[], &[])], [stop(15281), said("on")]);
+    let kit = functions(&["wash"]);
+    let files = [("kit.ts", kit.as_str()), ("other.ts", &kit)];
+    let with = |rows: &[String]| of(&textual, ("wash", ""), rows, &files);
+    assert_eq!(with(&[import("kit.ts", "")]), said("kit.ts wash:1 ImportFile Inferred"));
+    assert_eq!(with(&[]), said("none"), "no other scope answers for it");
+    assert_eq!(with(&[import("kit.ts", ""), import("other.ts", "")]), said("none"), "two copied files define it");
+    assert_eq!(of(&textual, ("kit.wash", ""), &[], &files), said("on"));
 }
 
 #[test]
@@ -70,11 +112,30 @@ fn a_script_that_is_read_in_puts_its_functions_in_scope() {
 }
 
 #[test]
-fn a_header_that_declares_what_others_define_stops() {
+fn a_function_hands_the_call_on_to_its_namesake_of_another_namespace() {
+    let of = |namespace: &str, more: &str| {
+        let play = function("play", [4, 9], &fields(&[&calls("cup.play", 5, r#""receiverType":"league::cup""#), more]));
+        let other = function("play", [20, 21], &format!(r#""namespace":"{namespace}","isExported":true"#));
+        let own = holding(&[&play, &other], &[], "");
+        let stated = fields(&[BY_PATH, SHARES]);
+        scopes(Given { language: "cpp", hooks: &PATH_HOOKS, stated: &stated, files: &[("a.cpp", &own)], ..Given::default() }, AS_IT_IS)
+    };
+    assert_eq!(of("league::cup", ""), said("a.cpp play:20 Direct Extracted"));
+    assert_eq!(of("league::cup", r#""namespace":"league::cup""#), said("on"), "an overload in its own namespace");
+}
+
+#[test]
+fn a_header_declares_what_the_files_of_its_name_define() {
     let stated = fields(&[SHARES, r#""declarationExtensions":[".h"]"#]);
-    let kit = functions(&["wash"]);
-    let with = |path: &str| of(&stated, ("wash", ""), &[import(path, "")], &[(path, &kit)]);
-    assert_eq!([with("kit.h"), with("kit.c")], [stop(15299), said("kit.c wash:1 ImportFile Inferred")]);
+    let kit = list("functions", &[function("wash", [1, 1], r#""isExported":true"#)]);
+    let with = |rows: &[&str], files: &[(&str, &str)]| of(&stated, ("wash", ""), &rows.iter().map(|path| import(path, "")).collect::<Vec<_>>(), files);
+    let found = said("kit.c wash:1 ImportFile Inferred");
+    let (header, body) = (("kit.h", ""), ("kit.c", kit.as_str()));
+    assert_eq!(with(&["kit.h"], &[header, body]), found);
+    assert_eq!(with(&["kit.c", "kit.h"], &[header, body]), found, "the one file, on two ways");
+    assert_eq!(with(&["kit.h"], &[("kit.h", &kit)]), said("kit.h wash:1 ImportFile Inferred"), "the header defines it itself");
+    assert_eq!(with(&["kit.h"], &[("kit.h", &kit), body]), said("on"), "two define it");
+    assert_eq!(with(&["cup/a.h"], &[("cup/a.h", "")]), said("on"), "the file of the call is no other one");
 }
 
 #[test]
@@ -105,11 +166,18 @@ fn a_path_that_only_the_language_can_follow_is_asked_of_it() {
 }
 
 #[test]
-fn a_call_that_was_taken_from_a_member_stops() {
-    let (play, kit) = (playing("wash", "", &[import("kit.ts", "")]), functions(&["wash"]));
-    let stated = fields(&[BY_PATH, SHARES]);
-    let files = [("a.ts", play.as_str()), ("kit.ts", kit.as_str())];
-    assert_eq!(scopes(Given::of(&PATH_HOOKS, &stated, &files), |_, found| found.other_refused = true), stop(15319));
+fn a_call_that_was_taken_from_a_member_gives_no_function_too_much() {
+    let wash = list("functions", &[function("wash", [1, 1], r#""params":[{"name":"kit"}]"#)]);
+    let kit = fields(&[r#""frontEnd":{"parser":"tree-sitter"}"#, &wash]);
+    let of = |count: &str, change: Change| {
+        let play = playing("wash", count, &[import("kit.ts", "")]);
+        let files = [("a.ts", play.as_str()), ("kit.ts", kit.as_str())];
+        scopes(Given::of(&PATH_HOOKS, &fields(&[BY_PATH, SHARES]), &files), change)
+    };
+    let found = said("kit.ts wash:1 ImportFile Inferred");
+    let refused: Change = |_, found| found.other_refused = true;
+    assert_eq!([of(r#""argCount":1"#, refused), of(r#""argCount":2"#, refused)], [found.clone(), said("none")]);
+    assert_eq!(of(r#""argCount":2"#, AS_IT_IS), found, "no member was there to begin with");
 }
 
 /// What the name is that is handed on on the line and not called.

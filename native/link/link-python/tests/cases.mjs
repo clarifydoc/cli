@@ -1,5 +1,6 @@
 import { FILES } from "../../link-plugins/tests/answers.mjs";
-import { SHARED_TYPES } from "../../link-plugins/tests/written-types.mjs";
+import { SERVICE_CLASSES } from "../../link-plugins/tests/service-classes.mjs";
+import { SHARED_TYPES, TUPLES } from "../../link-plugins/tests/written-types.mjs";
 
 /** `.pyw` is of no language by its ending alone. */
 const at = (...paths) => paths.map((path) => ({ path, language: path.endsWith(".js") ? "javascript" : "python" }));
@@ -39,5 +40,6 @@ export const worlds = [
   { files, ask: [["resolveImport", PYTHON, SOURCES, NAMES], ["resolveImportByFiles", PYTHON, [...SOURCES, "/clubs", "/models"], NAMES], ["standardImport", PYTHON, SOURCES]] },
   { files: roots, ask: [["resolveImport", FILES, ELSEWHERE, [null, "models", "pads", "seed", "Tie"]], ["resolveImportByFiles", FILES, ELSEWHERE, [null, "pads"]]] },
   { files: at("league.py"), ask: [["importKey", ["pypi"], PACKAGES], ["standardImport", FILES, ["tomllib", "distutils", "distutils.core", "zoneinfo", "Queue", "queue", "sys.", "league"]]] },
-  { files: [{ path: "kits.py" }], ask: [["collectionElementOf", ["python"], SHARED_TYPES, [null]]] },
+  { files: [{ path: "kits.py" }], ask: [["collectionElementOf", ["python"], SHARED_TYPES, [null]], ["tupleElementsOf", ["python"], TUPLES]] },
+  { files: [{ path: "Keepers.py", classes: SERVICE_CLASSES }], ask: [["grpcServiceOf", FILES]] },
 ];

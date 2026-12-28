@@ -1,5 +1,5 @@
 use crate::tables::{ClassAt, ClassFiles, OwnerIndex, Tables, TypeRef};
-use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, rules, scopes, shape, type_files, visible};
+use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, routes, rules, scopes, shape, type_files, visible};
 use link_api::{NotAnswered, PerFile, Run};
 use link_shared::FilePathMap;
 use model::{ClassInfo, Id};
@@ -177,4 +177,5 @@ pub struct Caches {
     pub type_files: type_files::Cache,
     pub visible: visible::Cache,
     pub flow: flow::Cache,
+    pub(crate) routes: routes::Cache,
 }

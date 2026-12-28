@@ -4,10 +4,11 @@
 use super::{Asked, Found, Step};
 use crate::classes::Hit;
 use crate::context::Told;
+use crate::rules::Declarer;
 use crate::{Cx, Link, Res, Site, SymbolDef, TypeRef};
-use js_regex::js_regex;
 use link_api::Text;
 use model::{Confidence, ExportInfoKind, FileId, ImportInfo, SymbolLinkStrategy};
+use std::cell::OnceCell;
 use std::ops::ControlFlow;
 
 impl<'m> Cx<'_, 'm> {
@@ -23,10 +24,14 @@ impl<'m> Cx<'_, 'm> {
         let imports = &asked.imports_here;
         // The file was found from the name of the head and not from a binding of the file: a member that the leaf alone finds
         // is evidenced by the first part, while the method is called on the last.
-        let binds_head = || imports.iter().any(|import| self.run.specifiers(import).has(head) || self.default_binding(import, head));
+        let binds_head = || imports.iter().any(|import| imports.lists(self.run, import, head) || self.default_binding(import, head));
         let head_guessed = parts.len() > 2 && !binds_head();
         let written = || self.class_written(site, asked, &found, parts);
         let mut lacked = found.lacked;
+        // Does not depend on the end of the path that is tried.
+        let owned = OnceCell::new();
+        let plain = |name: Text| texts.get(name).split('(').next();
+        let by_path = |def: SymbolDef| Found { def: Some(def), strategy: SymbolLinkStrategy::DeepQualified, ..found };
         let mut suffix = texts.get(site.name);
         for behind in 1..parts.len() {
             suffix = suffix.split_once('.').map_or("", |(_, rest)| rest);
@@ -34,19 +39,31 @@ impl<'m> Cx<'_, 'm> {
             let by_suffix = texts.find(suffix).and_then(|suffix| symbols.get(file, suffix));
             let Some(def) = by_suffix.or_else(|| symbols.get(file, leaf)) else {
                 // Two classes of the file declare the leaf: the path that is written names the one it is of.
-                never!(is_last && parts.len() > 2 && symbols.several_declared(file, leaf), 14781);
+                if is_last && parts.len() > 2 && symbols.several_declared(file, leaf) {
+                    if let Some(own) = self.declarer_under_written_path(file, parts, leaf, Declarer::OwnOrInside) {
+                        return Ok(ControlFlow::Continue(by_path(own)));
+                    }
+                }
                 continue;
             };
             let is_member = texts.get(def.name).contains('.');
-            if asked.of_two && !is_member {
-                self.head_is_no_function(asked, file, head)?;
+            if asked.of_two && !is_member && self.head_is_a_function(asked, file, head)? {
+                break;
             }
-            // The path that is written may end with a class that owns the member, where the bare name is that of another.
-            never!(by_suffix.is_none() && parts.len() > 2 && !head_guessed, 14756);
+            // The path that is written may end with a class that owns the member, where the bare name is that of another. Where
+            // both are of one class, they are two overloads, and which one is meant is no question of this rule.
+            if by_suffix.is_none() && parts.len() > 2 && !head_guessed {
+                let owned = *owned.get_or_init(|| self.declarer_under_written_path(file, parts, leaf, Declarer::Own));
+                if let Some(owned) = owned.filter(|owned| plain(owned.name) != plain(def.name)) {
+                    if !self.receiver_type_refuses(site, leaf, (file, owned.name))? {
+                        return Ok(ControlFlow::Continue(by_path(owned)));
+                    }
+                }
+            }
             // Found by the leaf alone: another class overrides what the written one inherits, or has what that one lacks.
             if by_suffix.is_none() || is_last {
                 if let Some(written) = written()? {
-                    match self.member_meant(file, written, *def)? {
+                    match self.member_meant(file, written, leaf, *def)? {
                         Told::Is(meant) => return Ok(ControlFlow::Break(Some(self.inherited_link(site, meant, written, file)?))),
                         Told::Nothing if !site.head_is_subject => {
                             lacked = Some(*def);
@@ -65,14 +82,14 @@ impl<'m> Cx<'_, 'm> {
             }
             // A name that the file only imports and passes on: its definition.
             let passed_on = if def.reexport() && def.name == leaf { self.forwarded_definition(file, leaf)? } else { None };
-            let (file_of, def) = match passed_on.filter(|passed_on| !passed_on.namespace) {
-                Some(passed_on) => (passed_on.file, Some(passed_on.def)),
-                None => (file, Some(*def)),
+            // Of a class that the file declares twice the written path names one.
+            let twin = || self.twin_under_written_path(file, parts, leaf).filter(|twin| twin.name == def.name);
+            let twin = if is_member && passed_on.is_none() { twin() } else { None };
+            let (file, def) = match passed_on.filter(|passed_on| !passed_on.namespace) {
+                Some(passed_on) => (passed_on.file, passed_on.def),
+                None => (file, twin.unwrap_or(*def)),
             };
-            if is_member {
-                self.names_no_twin(file, parts)?;
-            }
-            return Ok(ControlFlow::Continue(Found { file: file_of, def, strategy: SymbolLinkStrategy::DeepQualified, ..found }));
+            return Ok(ControlFlow::Continue(Found { file, ..by_path(def) }));
         }
         // `MonitorsAPI.update(id)`, where the class of the other file has the member from its base.
         let class = if asked.of_two { self.instance_class(site, asked, &found, head)? } else { written()? };
@@ -108,7 +125,7 @@ impl<'m> Cx<'_, 'm> {
         let bound = match found.bound_name {
             Some(name) => name,
             None => {
-                let from = |import: &&ImportInfo| site.target.is_some_and(|target| import.source == target) && run.specifiers(import).has(head);
+                let from = |import: &&ImportInfo| site.target.is_some_and(|target| import.source == target) && asked.imports_here.lists(run, import, head);
                 let import = asked.imports_here.iter().find(from);
                 let imported = import.and_then(|import| self.own_value(import.aliases(model), head)).unwrap_or(head);
                 self.exported_class_name(file, imported)?
@@ -133,40 +150,17 @@ impl<'m> Cx<'_, 'm> {
         Ok(if own { link } else { link.through(TypeRef { name: class, file }) })
     }
 
-    /// The member that the call means where it writes the class of the file and the leaf alone found `def`, a member of another
-    /// class there. `Unsaid` where that one stands: it is of the class, or of none, or the declarations leave open whose it is.
-    /// `Nothing` where no class of the family declares one.
-    // port: src/core/symbol-linker.ts#memberMeant@7245ea657f4f
-    pub(super) fn member_meant(self, file: FileId, class: Text, def: SymbolDef) -> Res<Told<Hit>> {
-        let texts = &self.run.texts;
-        let name = texts.get(def.name);
-        let bare = name.find('(').map_or(def.name, |open| texts.keep(&name[..open]));
-        let Some(owner) = self.member_part_of(file, SymbolDef { name: bare, ..def }) else { return Ok(Told::Unsaid) };
-        if owner == class || self.tables.extension_methods.get((file, def.name)).is_some() || self.module_assigns(file, class) {
-            return Ok(Told::Unsaid);
-        }
-        outside!(15717)
-    }
-
-    /// An import of a package can bind one of its functions where a module of the same name stands in it: what else that module
-    /// has is no attribute of the function. No language of so far has modules that are members of their package.
-    fn head_is_no_function(self, asked: &Asked<'m>, file: FileId, head: Text) -> Res<()> {
-        let model = self.run.model();
-        let Some(import) = asked.imports_here.iter().find(|import| self.run.specifiers(import).has(head)) else { return Ok(()) };
-        let name = self.own_value(import.aliases(model), head).unwrap_or(head);
+    /// `from cup import bay`, where the package hands on the function `bay` of `cup/bay.py`: another function of that file is no
+    /// attribute of it, as it would be of the module. That is what the name is where the package binds nothing else to it.
+    fn head_is_a_function(self, asked: &Asked<'m>, file: FileId, head: Text) -> Res<bool> {
+        let Some(stems) = self.member_module_stems(asked.analysis.language) else { return Ok(false) };
+        let imports = &asked.imports_here;
+        let Some(import) = imports.iter().find(|import| imports.lists(self.run, import, head)) else { return Ok(false) };
+        let name = self.own_value(import.aliases(self.run.model()), head).unwrap_or(head);
         let bound = self.tables.symbols.get(file, name);
-        if bound.is_some_and(|bound| self.function_at(file, *bound).is_some()) {
-            self.member_module_stems(asked.analysis.language)?;
+        if !bound.is_some_and(|bound| self.function_at(file, *bound).is_some()) {
+            return Ok(false);
         }
-        Ok(())
-    }
-
-    /// The file declares no two classes of the name that is written before the member, so the path has none to tell apart.
-    fn names_no_twin(self, file: FileId, parts: &[Text]) -> Res<()> {
-        let written = &parts[..parts.len() - 1];
-        let is_path = || written.iter().all(|part| js_regex!(r"^\w+$").test(self.run.texts.get(*part)));
-        let twins = self.twins(file).names.as_ref();
-        never!(twins.is_some_and(|twins| twins.contains(written[written.len() - 1])) && is_path(), 14798);
-        Ok(())
+        self.package_binds_other(stems, name, file)
     }
 }

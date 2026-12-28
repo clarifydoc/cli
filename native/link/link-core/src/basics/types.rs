@@ -1,17 +1,18 @@
 //! The members, the parts and the supertypes of a type.
 
-use super::names::last_step;
+use super::names::{last_step, type_arguments_of, type_head_name};
 use crate::classes::declaration::is_type_part;
 use crate::classes::{plain_symbol, Hit};
 use crate::languages::companion_pairs;
 use crate::members::owner_of;
+use crate::name_set::NameSet;
 use crate::tables::{bare_class_name, bare_supertype_name, class_key, InterfaceEntry, TypeRef};
 use crate::type_files::Classes;
 use crate::visible::packages::project_of;
 use crate::{ClassIndex, Cx, Point, Res, SymbolDef, Told};
 use link_api::Text;
 use link_shared::written::is_one_word;
-use link_shared::{split_top_level, Split, Tail};
+use link_shared::{only, split_top_level, Split, Tail};
 use model::{trim, ClassInfo, ClassInfoKind, FileId, Id, LoadedFactsHasLoaded, Str};
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -42,7 +43,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Some(owner);
         }
         let (run, model) = (self.run, self.run.model());
-        let (name, _) = self.cut_name(def.name)?;
+        let name = self.shape(def.name).owner?;
         let parts = || self.class_parts_named(file).of(name).map(|part| part.of(model));
         let on_line = |part: &ClassInfo| part.methods.of(model).iter().any(|method| method.line == def.line);
         (parts().any(|part| is_type_part(run, part)) && parts().any(on_line)).then_some(name)
@@ -70,10 +71,20 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether some file gives a type this name as another one.
     // port: src/core/symbol-linker.ts#aliasNameSet@2e886c42f07f
     pub(crate) fn is_alias_name(self, name: Text) -> bool {
+        self.alias_names().contains(name)
+    }
+
+    /// The same for a part of a text, which may be no text of its own yet. The set keeps the texts of its names, so it has to be
+    /// there before one is looked for.
+    pub(crate) fn is_name_of_alias(self, name: &str) -> bool {
+        let names = self.alias_names();
+        self.run.texts.find(name).is_some_and(|name| names.contains(name))
+    }
+
+    fn alias_names(self) -> &'r NameSet {
         let (run, model) = (self.run, self.run.model());
         let aliases = || run.files().iter().flat_map(|file| file.type_aliases(model).unwrap_or_default().of(model));
-        let names = self.caches.basics.alias_names.get_or_init(|| aliases().map(|alias| run.texts.keep(last_step(run.text(alias.name)))).collect());
-        names.contains(name)
+        self.caches.basics.alias_names.get_or_init(|| aliases().map(|alias| run.texts.keep(last_step(run.text(alias.name)))).collect())
     }
 
     /// The type of a member of the caller's class: of the one of several classes of its name that the row stands in, and of
@@ -164,6 +175,17 @@ impl<'r, 'm> Cx<'r, 'm> {
             let class = self.class_info(TypeRef { name, file }).filter(|_| self.tables.arity_twins.has(name))?;
             interfaces.of(file, class_key(self.run, class))
         })
+    }
+
+    /// The only type argument of a generic type whose class the project declares (`Box[Update]`: `Update`): what a generator
+    /// over that class binds. Of several arguments the class alone knows which one that is.
+    // port: src/core/symbol-linker.ts#soleTypeArgument@012bc3945aba
+    pub(crate) fn sole_type_argument(self, written: &str) -> Option<&str> {
+        let class = self.run.texts.find(type_head_name(written))?;
+        if self.tables.class_files.of(class).is_empty() {
+            return None;
+        }
+        only(type_arguments_of(written)).filter(|argument| !argument.is_empty())
     }
 
     /// The methods that the class writes for this interface by its name. The link to one is a chosen one.
@@ -287,6 +309,15 @@ mod tests {
         asked(&[("club.go", &holds)], |cx| {
             let of = |name: &str, line| cx.member_part_of(cx.file_of("club.go"), SymbolDef::new(cx.name(name), line, 0));
             assert_eq!([of("Club.play", 3), of("Cup.play", 3), of("play", 3)], [Some(cx.name("Club")), None, None]);
+        });
+    }
+
+    #[test]
+    fn a_part_of_a_nested_type_is_found_by_its_whole_path() {
+        let part = |line: u32, method: &str| class("Club.Squad", [line, line + 8], &[function(method, [line + 2, line + 4], "")], r#""extension":true"#);
+        asked(&[("club.go", &classes(&[part(1, "play"), part(11, "warm")]))], |cx| {
+            let of = |name: &str, line| cx.member_part_of(cx.file_of("club.go"), SymbolDef::new(cx.name(name), line, 0));
+            assert_eq!([of("Club.Squad.play", 3), of("Club.Squad.warm", 13)], [Some(cx.name("Club.Squad")); 2]);
         });
     }
 

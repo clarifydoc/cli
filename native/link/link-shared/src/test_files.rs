@@ -94,14 +94,16 @@ fn in_project_test_directory(path: &str, run: &Run) -> bool {
     folders.iter().any(|folder| is_below(&path, run.text(*folder)))
 }
 
-/// Whether the path is that of a test: a unit test, one that puts parts together or one that drives a browser.
+/// Whether the path is that of a test: a unit test, one that puts parts together or one that drives a browser. Without a
+/// language only the names count that every language has for one.
 // port: src/core/test-file-detector.ts#isTestFile@f0061b50171a
-pub fn is_test_file(path: &str, language: Language, run: &Run) -> bool {
-    let patterns = run.facts_for(language).and_then(|stated| stated.test_file_patterns).unwrap_or_default();
+pub fn is_test_file(path: &str, language: impl Into<Option<Language>>, run: &Run) -> bool {
+    let language = language.into();
+    let patterns = language.and_then(|language| run.facts_for(language)).and_then(|stated| stated.test_file_patterns).unwrap_or_default();
     in_project_test_directory(path, run)
         || is_test_by_name(path)
         || patterns.ids().any(|pattern| run.pattern(pattern).test(path))
-        || has_role_folder(path, Some(language), run, is_test_folder)
+        || has_role_folder(path, language, run, is_test_folder)
 }
 
 /// Whether the path is that of a test, of a double or of test data: code that production does not reach by its name alone. A

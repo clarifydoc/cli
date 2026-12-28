@@ -1,8 +1,8 @@
 use super::*;
 use crate::languages::imports_share_scope;
-use crate::tests::{borrowed, functions, list, stop, with_run, Given};
+use crate::tests::{borrowed, calls, class, classes, fields, function, functions, list, method, with_run, Given};
 use crate::Stop;
-use link_api::{ForeignImport, Hooks};
+use link_api::Hooks;
 
 /// An import names the file of that path, `garage:` a file outside and `club:` a file that is not analyzed. With a name it
 /// is the file of the name. The path of an import in `kits/` leads to no file outside of that directory.
@@ -46,6 +46,31 @@ fn a_line_sees_the_imports_of_the_file_and_of_the_functions_that_hold_it() {
         assert_eq!(seen("b.ts", Some(9)), "outer.ts file.ts");
         assert_eq!(seen("b.ts", Some(10)), "file.ts");
         assert_eq!([None, Some(0)].map(|line| seen("b.ts", line)), ["outer.ts file.ts inner.ts again.ts other.ts"; 2], "no line asks for no function");
+    });
+}
+
+#[test]
+fn an_import_of_a_function_lists_what_it_renames_only_where_no_other_import_binds_it() {
+    let own =
+        |[line, end]: [u32; 2]| import("cup.ts", r#""Cup","Match""#, &format!(r#","aliases":{{"Cup":"Match"}},"scope":{{"line":{line},"endLine":{end}}}"#));
+    let whole = |source: &str, name: &str| import(source, &format!("\"{name}\""), "");
+    let files = [
+        ("a.ts", list("imports", &[whole("league.ts", "Match"), own([2, 9])])),
+        ("b.ts", list("imports", &[whole("league.ts", "Club"), own([2, 9])])),
+        ("c.ts", list("imports", &[whole("league.ts", "Club"), own([2, 9]), import("other.ts", r#""Match""#, r#","scope":{"line":20,"endLine":29}"#)])),
+        ("d.ts", list("imports", &[own([2, 9]), import("other.ts", r#""Side","Match""#, r#","aliases":{"Side":"Match"}"#)])),
+    ];
+    with(&borrowed(&files), |cx| {
+        let listing = |file: &str, name: &str, line| {
+            let imports = cx.imports_at_line(cx.file_of(file), line);
+            let of_name = imports.iter().filter(|import| imports.lists(cx.run, import, cx.name(name)));
+            of_name.map(|import| cx.run.text(import.source)).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!([listing("a.ts", "Match", Some(5)), listing("a.ts", "Cup", Some(5))], ["league.ts", "cup.ts"]);
+        assert_eq!(listing("a.ts", "Match", None), "league.ts cup.ts", "without a line the rows stay as they are written");
+        assert_eq!(listing("b.ts", "Match", Some(5)), "cup.ts");
+        assert_eq!(listing("c.ts", "Match", Some(5)), "", "the other function binds it, at whatever line");
+        assert_eq!(listing("d.ts", "Match", Some(5)), "cup.ts other.ts", "the other only renames it too");
     });
 }
 
@@ -123,15 +148,32 @@ fn an_import_without_a_name_is_another_question_than_one_with_any() {
 }
 
 #[test]
-fn a_member_of_another_language_stops() {
-    with(&[("a.ts", "")], |cx| {
-        let foreign = |source: &str| cx.foreign_import_member(cx.file_of("a.ts"), cx.name(source));
-        assert_eq!(foreign("club").unwrap(), ());
-        assert_eq!(foreign("league/kickOff"), stop(13871));
-        let namespaced = |source: &str| cx.imported_namespaced_function(cx.name(source));
-        assert_eq!(namespaced("club/kick").unwrap(), ());
-        assert_eq!(namespaced(r"Club\kick"), stop(16653));
-    });
+fn an_import_of_a_member_of_another_language_leads_to_the_one_file_that_declares_the_type() {
+    let league = |name: &str, line: u32| classes(&[class(name, [line, line + 5], &[method("kickOff", line + 1), method("Pause", line + 2)], "")]);
+    let of = |language: &str, more: &str, second: &str, source: &str| {
+        let stated = fields(&[r#""has":{"foreignImportTarget":true}"#, more]);
+        let play = list("functions", &[function("play", [1, 9], &calls("kick", 3, ""))]);
+        let files = [("a.ts", play), ("League.java", league("League", 10)), ("Second.java", second.to_owned())];
+        let files = borrowed(&files);
+        with_run(Given { language, hooks: &HOOKS, stated: &stated, files: &files, ..Given::default() }, |cx| {
+            match cx.foreign_import_member(cx.site("a.ts", "play", 3), cx.name(source)).unwrap() {
+                Told::Unsaid => "no member".to_owned(),
+                Told::Nothing => "no link".to_owned(),
+                Told::Is(link) => {
+                    assert_eq!((link.strategy, link.confidence), (SymbolLinkStrategy::ImportFile, Some(Confidence::Extracted)));
+                    format!("{} {} {}", cx.run.path(link.target_file), cx.run.texts.get(link.target_symbol), link.target_line)
+                }
+            }
+        })
+    };
+    let folds = r#""caseInsensitiveNames":true"#;
+    assert_eq!(of("java", "", "", "club"), "no member");
+    assert_eq!(of("java", "", "", "league/kickOff"), "League.java League.kickOff 11");
+    assert_eq!(of("typescript", "", "", "league/kickOff"), "no link", "the type is of no file in that language");
+    assert_eq!(of("java", "", "", "league/pause"), "no link", "case tells the names apart");
+    assert_eq!(of("java", folds, "", "league/pause"), "League.java League.Pause 12");
+    assert_eq!(of("java", "", &league("LEAGUE", 60), "league/kickOff"), "League.java League.kickOff 11");
+    assert_eq!(of("java", folds, &league("LEAGUE", 60), "league/kickOff"), "no link", "two files declare the type");
 }
 
 #[test]
@@ -194,16 +236,23 @@ fn what_a_language_states_decides_over_its_imports() {
     let path = |cx: Cx, source: &str| cx.import_path(cx.name(source), cx.file_of("a.ts"));
     with_run(Given::of(&HOOKS, r#""has": {"importedFile": true}"#, &files), |cx| {
         assert_eq!(path(cx, "./b.ts").unwrap(), Some(cx.file_of("b.ts")), "the general rules have what the language leaves to them");
-        cx.member_module_stems(Language::Typescript).unwrap();
+        assert_eq!(cx.member_module_stems(Language::Typescript), None);
         assert!(!imports_share_scope(cx.run, Language::Typescript));
     });
     let clubs = [("a.ts", ""), ("b.ts", r#""packageName": "league""#)];
-    with_run(Given::of(&HOOKS, r#""has": {}, "nestedPackageLookup": true, "submodulesAreMembers": true, "importsShareScope": true"#, &clubs), |cx| {
-        assert_eq!(path(cx, "./b.ts").unwrap(), None, "the import does not spell the package of the file");
-        assert_eq!(path(cx, "./none").unwrap(), None);
-        assert_eq!(cx.member_module_stems(Language::Typescript), stop(16335));
-        assert!(imports_share_scope(cx.run, Language::Typescript));
-    });
+    with_run(
+        Given::of(
+            &HOOKS,
+            r#""has": {}, "nestedPackageLookup": true, "submodulesAreMembers": true, "directoryIndexStems": ["index"], "importsShareScope": true"#,
+            &clubs,
+        ),
+        |cx| {
+            assert_eq!(path(cx, "./b.ts").unwrap(), None, "the import does not spell the package of the file");
+            assert_eq!(path(cx, "./none").unwrap(), None);
+            assert!(cx.member_module_stems(Language::Typescript).is_some());
+            assert!(imports_share_scope(cx.run, Language::Typescript));
+        },
+    );
 }
 
 /// `export { name } from "source"`, with more of its fields.

@@ -3,13 +3,11 @@
 
 use super::own_class::is_super;
 use super::{Asked, Step};
-use crate::basics::names::after_last;
 use crate::classes::{plain_symbol, Hit};
 use crate::scopes::Nested;
 use crate::{Cx, Dropped, Link, LinkForm, Res, Site, Told};
-use js_regex::js_regex;
 use link_api::Text;
-use model::{CallInfoKind, CallInfoOwnExport, ClassInfo, Confidence, FileId, FunctionInfo, Id, ManifestFactsHas, SymbolLinkRelation, SymbolLinkStrategy};
+use model::{CallInfoKind, CallInfoOwnExport, ClassInfo, Confidence, FileId, FunctionInfo, Id, List, Str, SymbolLinkRelation, SymbolLinkStrategy};
 use std::cell::OnceCell;
 use std::ops::ControlFlow;
 
@@ -18,14 +16,22 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(super) fn asked(self, site: Site<'m>) -> Res<Step<Asked<'m>>> {
         let model = self.run.model();
         let Site { file, call, name, reference, .. } = site;
-        never!(call.entry(model).is_some(), 13958);
+        if let Some(entry) = call.entry(model) {
+            return Ok(ControlFlow::Break(self.resolve_entry_call(site, entry)?));
+        }
         if site.passed(model).is_some() {
             return Ok(ControlFlow::Break(self.passed_name_link(site, 0)?));
         }
         if site.read().is_some() {
             return Ok(ControlFlow::Break(self.resolve_read_name(site)?));
         }
-        never!(site.with_subjects(model).is_some() && !reference, 13961);
+        if let Some(subjects) = site.with_subjects(model).filter(|_| !reference) {
+            let link = self.subjects_member(site, subjects)?;
+            // Written with the dot of the subject (`.save()`), the name is a member of it and no bare name.
+            if link.is_some() || site.call.with_member(model).is_some() {
+                return Ok(ControlFlow::Break(link));
+            }
+        }
         let shape = self.shape(name);
         if !reference {
             step!(self.dispatch_map_call(site, shape));
@@ -61,6 +67,30 @@ impl<'r, 'm> Cx<'r, 'm> {
             name,
             parts: OnceCell::new(),
         }))
+    }
+
+    /// A bare name inside `with Club do Save;`: the member of the subject, where the type that the subject is declared with has
+    /// it. A subject of another type, or of one that nobody knows, decides nothing, and neither does a guess by the name.
+    // port: src/core/symbol-linker.ts#resolveWithSubjectMember@3a9eecd0101d
+    fn subjects_member(self, site: Site<'m>, subjects: List<Str>) -> Res<Option<Link>> {
+        let (model, texts) = (self.run.model(), &self.run.texts);
+        // `.Captain.Save()` was cut before its first dot, where the subject stands.
+        let cut = if site.call.with_member(model).is_some() { Dropped::RECEIVER_CUT } else { Dropped::NONE };
+        let bare = Site { receiver_type: None, head_is_subject: true, of_record: false, ..site.without(Dropped::SUBJECTS.and(cut)) };
+        for subject in subjects.of(model) {
+            let name = texts.keep(&[self.run.text(*subject), ".", texts.get(site.name)].concat());
+            let extra = &self.caches.calls.extra;
+            let before = extra.borrow().len();
+            let link = self.resolve_call_to_definition(Site { name, ..bare })?;
+            // What is kept beside the link is of the same call.
+            for beside in extra.borrow_mut()[before..].iter_mut().filter(|beside| beside.link.call_name == name) {
+                beside.link.call_name = site.name;
+            }
+            if let Some(link) = link.filter(|link| !link.is_guess() && texts.get(link.target_symbol).contains('.')) {
+                return Ok(Some(Link { call_name: site.name, ..link }));
+            }
+        }
+        Ok(None)
     }
 
     /// What the form of the name settles: a path of types, a module's member, a name under which nothing is declared.
@@ -166,14 +196,15 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// An operator, an index or a member that is read without a call: only what the type of the receiver itself gives, never a
     /// guess by the name.
     fn syntax_call(self, site: Site<'m>) -> Res<Option<Link>> {
-        let (run, name) = (self.run, self.run.texts.get(site.name));
-        let lexical_constants = run.gives(run.language_of(site.file), ManifestFactsHas::LexicalConstants);
-        never!(site.receiver_type.and_then(Text::said).is_some() && lexical_constants, 13990);
-        let link = self.resolve_call_to_definition(site.without(Dropped::SYNTAX))?;
-        let member = after_last(name, ".");
+        // The type of the receiver is the constant that it names around the call.
+        let receiver_type = match site.receiver_type {
+            Some(written) if written.said().is_some() => Some(self.constant_in_scope(site.file, site.line, written)?),
+            stated => stated,
+        };
+        let read = Site { receiver_type, ..site.without(Dropped::SYNTAX) };
+        let link = self.resolve_call_to_definition(read)?;
         if let Some(link) = link.filter(|link| !link.is_guess()) {
-            never!(lexical_constants && js_regex!(r"^[A-Za-z_]\w*[?!]?$").test(member), 13992);
-            return Ok(Some(link));
+            return Ok(if self.read_by_its_type(read)? { Some(link) } else { None });
         }
         if !site.reference {
             self.record_attribute_write(site)?;

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { FILES } from "../../link-plugins/tests/answers.mjs";
-import { SHARED_TYPES } from "../../link-plugins/tests/written-types.mjs";
+import { SHARED_TYPES, TUPLES } from "../../link-plugins/tests/written-types.mjs";
 
 /** Every name in Node's list, of either side: one that only one of them has is asked for as well. */
 const listed = (file, start) => {
@@ -19,11 +19,104 @@ const SOURCES = [
   ...["@salesforce/apex/ClubController", "@salesforce/apex/1Club.get", "@salesforce/apex/Club.get\n", "x@salesforce/apex/Club.get", "@salesforce/apex/Club..get", "@salesforce/apex/league.Klüb.get", "@salesforce/schema/Club.Name"],
 ];
 
+const reExport = (name, source, sourceName) => ({ name, kind: "re-export", line: 1, source, ...(sourceName ? { sourceName } : {}) });
+const literal = (value) => ({ kind: "literal", value });
+const bound = (component, prop, line, origin) => ({ component, prop, line, origin });
+const used = (name, importSource) => ({ name, importSource, props: [], line: 1 });
+const registered = (name, importSource, more) => ({ ...used(name, importSource), global: true, ...more });
+
 export const worlds = [
   {
     files: [{ path: "src/path.ts" }, { path: "src/club.js" }, { path: "assert.js" }],
     ask: [["importedFile", FILES, SOURCES], ["standardImport", FILES, SOURCES], ["foreignImportTarget", FILES, SOURCES], ["standardImport", ["src/path.ts"], BUILTINS]],
   },
   { files: [{ path: "src/club.js" }], ask: [["importKey", ["npm"], [...SOURCES, "@league", "@league/", "@league/kit", "@League/Kit/pads", "@/clubs", "@", "~", "~/clubs", "~league", ".", "..", "./club", "/club", "Kit/pads", "kit//pads", "node:fs", "KÜCHE/pan", "kit.js"]]] },
-  { files: [{ path: "kits.js" }, { path: "kits.ts" }], ask: [["collectionElementOf", ["javascript", "typescript"], SHARED_TYPES, [null]]] },
+  { files: [{ path: "kits.js" }, { path: "kits.ts" }], ask: [["collectionElementOf", ["javascript", "typescript"], SHARED_TYPES, [null]], ["tupleElementsOf", ["javascript", "typescript"], TUPLES]] },
+  {
+    // The constants of modules, by the import that brings them: those behind more than three modules are not found.
+    files: [
+      { path: "src/kinds.ts", facts: { exports: [], stringConstants: { CLUB: "club", "Kind.Club": "kind/club", "Kind.Player": "kind/player", default: "own", "default.Cup": "own/cup", "Outer.Kind.Car": "car" } } },
+      { path: "src/hand1.ts", facts: { exports: [reExport("CLUB", "./kinds"), reExport("Team", "./kinds", "CLUB"), reExport("Kinds", "./kinds", "Kind"), { name: "Kind", kind: "variable", line: 4 }, reExport("Gone", "./nowhere"), reExport("Gone", "./kinds", "CLUB")] } },
+      { path: "src/hand2.ts", facts: { exports: [reExport("*", "./empty"), reExport("*", "./hand1")] } },
+      { path: "src/hand3.ts", facts: { exports: [reExport("*", "./hand2")] } },
+      { path: "src/hand4.ts", facts: { exports: [reExport("*", "./hand3")] } },
+      { path: "src/empty.ts", facts: { exports: [reExport("*", "./empty"), reExport("CLUB", "")] } },
+      {
+        path: "src/page.ts",
+        imports: [
+          { source: "./hand2", specifiers: ["Type"], isType: true },
+          { source: "./kinds", specifiers: ["CLUB", "Kind", "Outer"], executes: true },
+          ["./hand1", "CLUB", "Team", "Kinds", "Kind", "Gone"],
+          { source: "./kinds", specifiers: ["Renamed", "Own"], aliases: { Renamed: "Kind", Own: "CLUB" } },
+          { source: "./kinds", specifiers: ["all"], isNamespace: true },
+          { source: "./hand2", specifiers: ["two"], isNamespace: true },
+          { source: "./hand3", specifiers: ["three"], isNamespace: true },
+          { source: "./hand4", specifiers: ["four"], isNamespace: true },
+          { source: "./kinds", specifiers: ["Whole"], isDefault: true },
+          ["league-kit", "Kit"],
+          ["./empty", "Nothing"],
+        ],
+        facts: { stringConstants: { HERE: "here", "Mine.Club": "mine", EMPTY: "" } },
+      },
+    ],
+    ask: [["constantValue", ["src/page.ts"], ["HERE", "Mine.Club", "EMPTY", "Mine", "CLUB", "Team", "Kinds.Club", "Kinds.Car", "Kind.Club", "Gone", "Renamed.Player", "Renamed", "Own", "all", "all.CLUB", "all.Kind.Club", "all.Outer.Kind.Car", "two.CLUB", "two.Kinds.Player", "three.CLUB", "four.CLUB", "four.Kinds.Club", "Whole", "Whole.Cup", "Kit.Club", "Nothing", "Type.Club", "Outer.Kind.Car", "", ".", "all.", "unknown.Club"]]],
+  },
+  {
+    // The users of components: imports of their own before what the app registers, and that before what Nuxt finds.
+    files: [
+      { path: "web/nuxt.config.ts", project: "web" },
+      { path: "web/components/club/ClubCard.vue", project: "web" },
+      { path: "web/components/club/index.vue", project: "web" },
+      { path: "web/components/index.vue", project: "web" },
+      { path: "web/components/player/team-sheet/Line.vue", project: "web" },
+      { path: "web/components/garage/Line.vue", project: "web" },
+      { path: "web/shared/Picker.vue", project: "web", imports: [["../kinds", "Kind"]], facts: { componentName: "MatchPicker" } },
+      { path: "web/shared/Nameless.vue", project: "web" },
+      { path: "web/shared/Badge.vue", project: "web", facts: { propBindings: [bound("picker", "kind", 3, { kind: "prop", name: "shade" })], subComponents: [used("Picker", "./Picker.vue")] } },
+      { path: "web/kinds.ts", project: "web", facts: { exports: [], stringConstants: { "Kind.Club": "club" } } },
+      {
+        path: "web/main.ts", project: "web",
+        facts: { subComponents: [registered("ClubBadge", "./shared/Badge.vue"), registered("card", "./shared/Picker.vue", { registeredByName: true }), registered("other", "./shared/Nameless.vue", { registeredByName: true }), registered("Twice", "./shared/Badge.vue"), registered("twice", "./shared/Picker.vue"), registered("Lost", "./shared/Lost.vue"), registered("Bare", null), registered("Same", "./shared/Badge.vue"), registered("same", "./shared/Badge.vue"), registered("Line", "./shared/Badge.vue")] },
+      },
+      {
+        path: "web/pages/match.vue", project: "web",
+        imports: [["../kinds", "Kind"]],
+        facts: {
+          subComponents: [used("ClubBadge", null), used("Picker", "../shared/Nameless.vue"), used("picker", "../shared/Picker.vue"), registered("Badge", "../shared/Badge.vue")],
+          propBindings: [
+            bound("match-picker", "kind", 4, literal("cup")), bound("MatchPicker", "kind", 5, literal("cup")), bound("MatchPicker", "kind", 5, literal("cup")), bound("Picker", "kind", 6, { kind: "constant", ref: "Kind.Club" }),
+            bound("club-badge", "shade", 7, literal("league")), bound("ClubBadge", "shade", 8, literal("cup")), bound("Badge", "shade", 9, literal("badge")), bound("ClubCard", "kind", 10, literal("card")),
+            bound("ClubCard", "size", 11, { kind: "constant", ref: "Kind.Gone" }), bound("ClubCard", "wide", 12, { kind: "param", name: "wide" }), bound("Unknown", "kind", 13, literal("lost")), bound("line", "shade", 14, literal("line")),
+          ],
+          unreadPropBindings: [{ component: "ClubCard", prop: "kind", line: 10 }, { component: "Unknown", prop: "kind", line: 11 }],
+        },
+      },
+      { path: "web/pages/cup.vue", project: "web", facts: { unreadPropBindings: [{ component: "ClubBadge", prop: "tone", line: 2 }] } },
+      { path: "app/components/ClubCard.vue", project: "app" },
+      { path: "app/pages/match.vue", project: "app", facts: { propBindings: [bound("ClubCard", "kind", 3, literal("app"))] } },
+    ],
+    ask: [
+      ["globalComponent", ["clubbadge", "ClubBadge", "matchpicker", "card", "other", "twice", "lost", "bare", "same", "line", "badge"]],
+      ["autoImportedComponent", ["web", "app", ""], ["clubcard", "clubclubcard", "club", "index", "line", "playerteamsheetline", "garageline", "clubindex"]],
+      ["propLiterals", ["web/shared/Picker.vue", "web/shared/Badge.vue", "web/components/club/ClubCard.vue", "app/components/ClubCard.vue", "web/shared/Nameless.vue"], ["kind", "shade", "size", "wide", "tone"]],
+      ["recordChoice", ["web/shared/Picker.vue", "web/shared/Badge.vue", "web/components/club/ClubCard.vue"], ["kind", "shade", "size"], [
+        ["'club'", "'cup'"], ["'cup'", "'player'", "'cup'"], ["Kind.Club", "Kind.Player"], ["Kind.Club", "'club'", "'cup'"], ["'cup'", "Kind.Gone"], ["cup"], ["'player'"], ["'cup'\n"], ["''", "'"], [],
+      ]],
+      ["tagKey", ["ClubCard", "club-card", "-Club--Card-", "ÜBER-Klub", ""]],
+    ],
+  },
+  {
+    // A prop handed on from one component to the next: up to four levels, and in a ring.
+    files: [
+      ...[1, 2, 3, 4, 5, 6].map((level) => ({
+        path: `src/Level${level}.vue`,
+        facts: { subComponents: [used("Next", `./Level${level - 1}.vue`)], propBindings: [bound("Next", "kind", level, { kind: "prop", name: "kind" }), bound("Next", "kind", level + 10, literal(`level ${level}`))] },
+      })),
+      { path: "src/Level0.vue", facts: { subComponents: [used("Ring", "./Level2.vue")], propBindings: [bound("Ring", "ring", 1, { kind: "prop", name: "kind" })] } },
+      { path: "src/RingA.vue", facts: { subComponents: [used("B", "./RingB.vue")], propBindings: [bound("B", "kind", 1, { kind: "prop", name: "kind" }), bound("B", "kind", 2, literal("a"))] } },
+      { path: "src/RingB.vue", facts: { subComponents: [used("A", "./RingA.vue")], propBindings: [bound("A", "kind", 1, { kind: "prop", name: "kind" }), bound("A", "kind", 2, literal("b"))] } },
+    ],
+    ask: [["propLiterals", FILES, ["kind", "ring"]]],
+  },
+  { files: [{ path: "src/pages/Club.vue" }, { path: "nuxt.config.mjs" }, { path: "components/Club/Kit.vue" }, { path: "components/kit/Kit.vue" }], ask: [["autoImportedComponent", ["", "web"], ["kit", "clubkit", "kitkit", "club"]]] },
 ];

@@ -37,7 +37,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
+import { BUILT, CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
 import { stopLines, writeStops } from "./lib/stop-lines.mjs";
 import { functionsOf } from "./lib/ts-functions.mjs";
 
@@ -51,9 +51,8 @@ const NOT_ANALYSIS = [/\.test\.ts$/, /\.d\.ts$/, /^src\/(?:cli|index|test-setup|
 function filesUnder(root, dir, ending) {
   const folder = join(root, dir);
   if (!existsSync(folder)) return [];
-  return filesEndingWith(folder, ending)
+  return filesEndingWith(folder, ending, BUILT)
     .map((file) => posixFrom(root, file))
-    .filter((path) => !/(?:^|\/)(?:target|node_modules)\//.test(path))
     .sort();
 }
 

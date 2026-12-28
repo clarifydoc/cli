@@ -87,7 +87,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the class has the method only without a body.
     // port: src/core/symbol-linker.ts#isAbstractMethod@1415b7049bd3
-    fn is_abstract_method(self, class: TypeRef, method: Text) -> bool {
+    pub(crate) fn is_abstract_method(self, class: TypeRef, method: Text) -> bool {
         let model = self.run.model();
         let mut declared = self.class_info(class).map_or(&[][..], |class| class.methods.of(model)).iter().filter(|own| own.name == method).peekable();
         declared.peek().is_some() && declared.all(|own| own.r#abstract(model).is_some())
@@ -167,6 +167,33 @@ impl<'r, 'm> Cx<'r, 'm> {
             level = next;
         }
         Ok(if let [one] = found[..] { Some(one) } else { None })
+    }
+
+    /// The classes at any depth below this one that a value can be of: no abstract class and no interface. A class of a test
+    /// counts for a test, and so does what is below it.
+    // port: src/core/symbol-linker.ts#concreteBelow@7c070c98fd37
+    pub(super) fn concrete_below(self, class: TypeRef, for_test: bool) -> Res<Vec<TypeRef>> {
+        let model = self.run.model();
+        let (mut level, mut concrete) = (vec![class], Vec::new());
+        let mut seen = NumberMap::default();
+        seen.insert(class, ());
+        for _ in 0..MAX_BASE_DEPTH {
+            let mut next = Vec::new();
+            for above in level {
+                for below in self.right_below(above)? {
+                    if seen.insert(*below, ()).is_some() || !for_test && self.is_test_support(below.file) {
+                        continue;
+                    }
+                    next.push(*below);
+                    let is_concrete = |class: &ClassInfo| class.r#abstract(model).is_none() && class.kind != Some(ClassInfoKind::Interface);
+                    if self.class_info(*below).is_some_and(is_concrete) {
+                        concrete.push(*below);
+                    }
+                }
+            }
+            level = next;
+        }
+        Ok(concrete)
     }
 
     /// The method that the class writes for this interface by its name.

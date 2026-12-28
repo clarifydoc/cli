@@ -15,12 +15,12 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn linked_def(self, link: &Link) -> Res<Option<SymbolDef>> {
         let (run, file, symbol, line) = (self.run, link.target_file, link.target_symbol, link.target_line);
         let Some(named) = self.definition_of(Hit { file, symbol, line })? else { return Ok(None) };
-        let cut = self.cut_name(symbol);
-        if named.line == line || cut.is_some_and(|(owner, _)| owner != Text::EMPTY && self.tables.class_at.has(file, owner)) {
+        if named.line == line || self.shape(symbol).owner.is_some_and(|owner| self.tables.class_at.has(file, owner)) {
             return Ok(Some(*named));
         }
-        let leaf = cut.map_or(symbol, |(_, leaf)| leaf);
-        let is_target = |name: Text| name == symbol || name == leaf;
+        let written = run.texts.get(symbol);
+        let leaf = written.rsplit_once('.').map_or(written, |(_, leaf)| leaf);
+        let is_target = |name: Text| name == symbol || run.texts.get(name) == leaf;
         let functions = run.analysis(file).functions;
         let mut on_line = functions.ids().filter(|own| own.of(run.model()).line == line && is_target(own.of(run.model()).name.into()));
         let Some(own) = on_line.next().filter(|own| Text::from(own.of(run.model()).name) == named.name) else { return Ok(Some(*named)) };
@@ -65,9 +65,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model) = (self.run, self.run.model());
         let has_default = || run.analysis(target).exports.of(model).iter().any(|export| export.kind == ExportInfoKind::Default);
         imports.iter().any(|import| {
-            let names = run.specifiers(import);
-            let required = || import.common_js(model).is_some() && import.is_default && names.first() == Some(head) && !has_default();
-            names.has(head) && (import.is_namespace || required())
+            let is_first = || imports.names(run, import).next() == Some(head);
+            let required = || import.common_js(model).is_some() && import.is_default && is_first() && !has_default();
+            imports.lists(run, import, head) && (import.is_namespace || required())
         })
     }
 
@@ -97,7 +97,7 @@ pub(crate) fn receiver_namespace<'t>(name: &str, receiver_type: Option<&'t str>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{calls, class, function, import, imports, list, with_run, Given};
+    use crate::tests::{calls, class, function, import, import_within, imports, list, renaming, with_run, Given};
 
     fn link_to(cx: Cx, path: &str, symbol: &str, line: u32) -> Link {
         let site = cx.site("a.go", "play", 5);
@@ -118,6 +118,19 @@ mod tests {
             assert_eq!(def("warm", 25).map(|def| def.line), def("warm", 26).map(|def| def.line));
             assert_eq!(def("rest", 30), None);
             assert_eq!(cx.instance_return(None), Told::Unsaid);
+        });
+    }
+
+    #[test]
+    fn a_link_to_a_name_of_more_parts_is_cut_at_the_last_dot() {
+        let squad = |line: u32, more: &str| function("Club.Squad.warm", [line, line + 2], more);
+        let elsewhere = function("Squad.warm", [12, 14], "");
+        let play = function("play", [1, 9], &calls("warm", 5, ""));
+        let functions = list("functions", &[play, elsewhere, squad(20, r#""returnType":"Kit""#), squad(30, "")]);
+        let holds = format!("{functions},{}", list("classes", &[class("Club", [40, 49], &[], "")]));
+        with_run(Given { files: &[("a.go", &holds)], ..Given::default() }, |cx| {
+            let line = |line| cx.linked_def(&link_to(cx, "a.go", "Club.Squad.warm", line)).unwrap().map(|def| def.line);
+            assert_eq!([line(20), line(30)], [Some(20), Some(30)], "`Club` is a class here and `Club.Squad` is none");
         });
     }
 
@@ -175,5 +188,18 @@ mod tests {
                 assert_eq!(cx.receiver_cut_name(cx.site("a.go", "play", 5)), wanted);
             });
         }
+    }
+    #[test]
+    fn a_name_that_the_function_renames_is_no_whole_module_where_another_import_binds_it() {
+        let of = |more: &str, rows: &[String]| {
+            let own = renaming("./kit", "kit").replacen('{', &format!("{{{more},"), 1);
+            let read = imports(&[&[own], rows].concat());
+            with_run(Given { files: &[("a.ts", &read), ("kit.ts", "")], ..Given::default() }, |cx| {
+                let imports = cx.imports_at_line(cx.file_of("a.ts"), Some(5));
+                ["kit", "Renamed"].map(|head| cx.binds_whole_module(&imports, cx.name(head), cx.file_of("kit.ts")))
+            })
+        };
+        let elsewhere = [import_within([30, 40], "./cup", r#""specifiers":["kit"]"#)];
+        assert_eq!([of(r#""isNamespace":true"#, &elsewhere), of(r#""isNamespace":true"#, &[])], [[false, true], [true, true]]);
     }
 }

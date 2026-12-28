@@ -87,9 +87,14 @@ pub(crate) fn family_of(run: &Run, language: Language) -> Text {
 /// has none, of one language.
 // port: src/core/typed-receivers.ts#sameTypeSpace@c880359ea408
 pub(crate) fn same_type_space(run: &Run, a: FileId, b: FileId) -> bool {
+    in_type_space(run, (a, run.language_of(a)), b)
+}
+
+/// The same for code of `a` that is read as `language`: an import can be asked about for a file of another one.
+pub(crate) fn in_type_space(run: &Run, (a, language): (FileId, Language), b: FileId) -> bool {
     match [a, b].map(|file| family_name(run, file).and_then(Text::said)) {
         [Some(a), Some(b)] => a == b,
-        _ => run.language_of(a) == run.language_of(b),
+        _ => language == run.language_of(b),
     }
 }
 

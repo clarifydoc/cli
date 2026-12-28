@@ -1,9 +1,10 @@
 //! The steps of a receiver after its head, each read off the type that the one before it gives.
 
 use crate::calls::{Receiver, Written};
-use crate::classes::plain_symbol;
+use crate::classes::{plain_symbol, MemberSide};
 use crate::contracts::class_type_parameters;
 use crate::markers::has_marker;
+use crate::visible::packages::project_of;
 use crate::{Cx, Literals, Place, Point, Res, Segment, SymbolDef, TypeRef};
 use js_regex::js_regex;
 use link_api::{Text, ValueHop, ValueTaken};
@@ -11,7 +12,7 @@ use model::{said, says, trim, FileId, FunctionInfoLocalTypes, Id, Language, Prop
 use std::rc::Rc;
 
 /// The step that a plugin writes where a value is one of a collection (`clubs.@element()`).
-const ELEMENT_STEP: &str = "@element";
+pub(super) const ELEMENT_STEP: &str = "@element";
 
 /// The literals where the call that they are written on is the step.
 // port: src/core/symbol-linker.ts#literalsFor@71b7121520d2
@@ -59,8 +60,32 @@ impl<'m> Cx<'_, 'm> {
         Ok(out.takes()?.and_then(|takes| takes(hop)))
     }
 
+    /// The type that the step takes out of a type declared in the file, as it is written, and whether it is an element of it.
+    pub(super) fn value_held(self, language: Language, declared: Written, step: &Segment) -> Res<Option<(Text, bool)>> {
+        let texts = &self.run.texts;
+        let Some(out) = self.run.ask(language).value_out() else { return Ok(None) };
+        let hop = ValueHop { name: texts.get(step.name), call: step.call, index: step.index };
+        let held = out.at()?.and_then(|at| at(texts.get(declared.text), hop)).filter(|held| !self.wrapper_shadowed(held.wrapper, declared.file));
+        Ok(held.map(|held| (texts.keep(held.written), held.element)))
+    }
+
+    /// Whether the project declares a class by the name of a wrapper where the file could mean it: in a language of its family,
+    /// and in its sub-project.
+    // port: src/core/symbol-linker.ts#wrapperShadowed@7f9b072ab87a
+    fn wrapper_shadowed(self, name: &str, declared_in: FileId) -> bool {
+        let run = self.run;
+        let Some(name) = run.texts.find(name) else { return false };
+        let space = |file| {
+            let language = run.language_of(file);
+            // A language that states no family is one of its own, and never that of a language that states one.
+            run.facts_for(language).and_then(|stated| stated.family).map_or(Err(language), |family| Ok(Text::from(family)))
+        };
+        let means = |file: FileId| space(file) == space(declared_in) && project_of(run, file) == project_of(run, declared_in);
+        self.tables.class_files.of(name).iter().any(|file| means(*file))
+    }
+
     // port: src/core/symbol-linker.ts#isElementHop@c0fc1b8080bb
-    fn is_element_step(self, step: &Segment) -> bool {
+    pub(super) fn is_element_step(self, step: &Segment) -> bool {
         step.call && self.run.texts.get(step.name) == ELEMENT_STEP
     }
 
@@ -117,7 +142,7 @@ impl<'m> Cx<'_, 'm> {
             // A call after a call takes a value out of a wrapper, which was asked for, unless it takes an element.
             if !step.call || !after.call || takes.element {
                 if let Some(declared) = self.type_of_member(class, step)? {
-                    if let Some(held) = self.unwrapped(declared, after)? {
+                    if let Some(held) = self.unwrapped(declared, after, now.consumer)? {
                         return Ok(Some(held));
                     }
                 }
@@ -231,10 +256,11 @@ impl<'m> Cx<'_, 'm> {
 
     /// What `hop` takes out of a wrapper: the first type argument.
     // port: src/core/symbol-linker.ts#unwrappedDeclared@854a7f0bb5e0
-    fn unwrapped(self, declared: Written, _hop: &Segment) -> Res<Option<Point>> {
-        let Some(out) = self.run.ask(self.run.language_of(declared.file)).value_out() else { return Ok(None) };
-        let Some(rule) = out.at()? else { return Ok(None) };
-        match rule {}
+    fn unwrapped(self, declared: Written, hop: &Segment, consumer: Text) -> Res<Option<Point>> {
+        match self.value_held(self.run.language_of(declared.file), declared, hop)? {
+            Some((held, _)) => self.returned_point(Some(held), declared.file, Receiver::none(consumer), false, None),
+            None => Ok(None),
+        }
     }
 
     /// The head of a chain that is declared as a wrapper or a collection (a local, a parameter or a field), with the step after
@@ -303,7 +329,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#heldOrElement@01c543544ced
     fn held_or_element(self, declared: Written, hop: &Segment, consumer: Text) -> Res<Option<Point>> {
         if !self.is_element_step(hop) {
-            return self.unwrapped(declared, hop);
+            return self.unwrapped(declared, hop, consumer);
         }
         let point = self.element_point(declared, Receiver::none(consumer))?;
         let texts = &self.run.texts;
@@ -373,10 +399,18 @@ impl<'m> Cx<'_, 'm> {
 
     /// The method that a read of the property runs (`getName()` for `name`), where the language has such.
     // port: src/core/symbol-linker.ts#beanGetterHit@edba1405d9de
-    pub(crate) fn bean_getter_hit(self, language: Option<Language>, _class: TypeRef, _name: Text) -> Res<Option<Text>> {
+    pub(crate) fn bean_getter_hit(self, language: Option<Language>, class: TypeRef, name: Text) -> Res<Option<Text>> {
         let Some(language) = language else { return Ok(None) };
-        let Some(rule) = self.run.ask(language).bean_property_reads()? else { return Ok(None) };
-        match rule {}
+        let Some(getters_of) = self.run.ask(language).bean_property_reads()? else { return Ok(None) };
+        for getter in getters_of(self.run.texts.get(name)) {
+            let getter = self.run.texts.keep(&getter);
+            let Some(hit) = self.find_method_in_class(class.name, class.file, getter, None, MemberSide::Instance, false)? else { continue };
+            let routines = self.routines_at(hit.file, hit.symbol);
+            if routines.first().is_some_and(|routine| routine.function.of(self.run.model()).params.is_empty()) {
+                return Ok(Some(getter));
+            }
+        }
+        Ok(None)
     }
 
     // port: src/core/symbol-linker.ts#beanPropertyResult@dfa5a9593b6a

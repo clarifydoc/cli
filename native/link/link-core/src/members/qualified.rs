@@ -112,13 +112,7 @@ impl<'m> Cx<'_, 'm> {
         let binds = |import: &&ImportInfo| !import.is_type && run.specifiers(import).has(qualifier);
         let Some(import) = run.imports_of(consumer).iter().find(binds) else { return Ok(None) };
         let Told::Is(folder) = self.tables.import_directory.exact(self, run.text(import.source), consumer)? else { return Ok(None) };
-        // The table knows the texts of the folders, so it is made before one is looked for.
-        let directories = self.files_by_directory();
-        let folder = if folder == Text::EMPTY { Some(folder) } else { run.texts.find(&[run.texts.get(folder), "/"].concat()) };
-        let files = match folder {
-            Some(folder) => directories.get(folder).map_or(&[][..], Vec::as_slice),
-            None => &[],
-        };
+        let files = if folder == Text::EMPTY { self.files_in_folder("") } else { self.files_in_folder(&[run.texts.get(folder), "/"].concat()) };
         let files: Vec<FileId> = files.iter().copied().filter(|file| *file != consumer && declares(*file)).collect();
         // The patterns are those of the language of `consumer`.
         let is_production = |file: &FileId| !link_shared::is_test_file(run.path(*file), run.language_of(consumer), run);

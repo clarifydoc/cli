@@ -36,6 +36,7 @@ impl Cx<'_, '_> {
 
     /// Whether production code never means what the file declares by its name alone: a test, a double or test data
     /// (`isTestSupport`). Kept as the answer above is.
+    // port: src/core/symbol-linker.ts#testFileAt@10cc42a8f9da
     pub(crate) fn is_test_support(self, file: FileId) -> bool {
         let run = self.run;
         *self.caches.catalogs.test_supports.of(self.run, file, || link_shared::is_test_support(run.path(file), run.language_of(file), run))

@@ -203,8 +203,9 @@ impl<'r, 'm> Cx<'r, 'm> {
             let confidence = if is_whole { Confidence::Extracted } else { Confidence::Inferred };
             return self.built(site, TypeRef { name: class, file }, info.expect("the file declares it"), !written.is_literal, confidence);
         }
-        let binds = |import: &&ImportInfo| !import.is_type && (run.specifiers(import).has(qualifier) || import.include_stem.map(Text::from) == Some(qualifier));
-        let import = asked.imports_here.iter().find(binds).filter(|_| package_scoped(run, asked.analysis.language));
+        let imports = &asked.imports_here;
+        let binds = |import: &&ImportInfo| !import.is_type && (imports.lists(run, import, qualifier) || import.include_stem.map(Text::from) == Some(qualifier));
+        let import = imports.iter().find(binds).filter(|_| package_scoped(run, asked.analysis.language));
         if let Some(import) = import {
             let (directory, source) = (&self.tables.import_directory, run.text(import.source));
             let exact = directory.exact(self, source, site.file)?;

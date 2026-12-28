@@ -186,7 +186,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The first name as the file reads it, then each next one as a class that the one before nests, or that a module holds.
     // port: src/core/symbol-linker.ts#classAtPath@aadfecafef5b
-    fn class_at_path(self, path: &[&str], file: FileId, within: Option<Id<ClassInfo>>) -> Res<Option<TypeRef>> {
+    pub(crate) fn class_at_path(self, path: &[&str], file: FileId, within: Option<Id<ClassInfo>>) -> Res<Option<TypeRef>> {
         let (last, owners) = path.split_last().expect("a path has a name");
         let leaf = self.run.texts.keep(last);
         if owners.is_empty() {

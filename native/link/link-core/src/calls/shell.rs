@@ -40,7 +40,8 @@ impl<'m> Cx<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{call, calls, class, function, list, with_run, Given};
+    use crate::tests::{call, calls, class, classes, fields, function, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+    use link_api::Hooks;
 
     /// The link of the one call on line 5 of `club.go`, whose holder is `caller`.
     fn link(stated: &str, holds: &str, caller: &str, reference: bool) -> Option<(String, u32, SymbolLinkRelation)> {
@@ -80,5 +81,32 @@ mod tests {
         for held in [r#""property":true"#, r#""heldClosure":true"#] {
             assert_eq!((of("", held), of(cut, held)), (member.clone(), None), "{held}");
         }
+    }
+
+    #[test]
+    fn a_link_leads_to_what_the_caller_can_call() {
+        const KEPT: Hooks = Hooks { sees_restricted_member: Some(|_, _, _, _| false), ..PATH_HOOKS };
+        // The one call of `play` in `club.go`, whose target is of `kit.go`.
+        let to = |stated: &str, (name, more): (&str, &str), kit: &str, reference: bool| {
+            let play = function("play", [1, 9], &calls(name, 5, &fields(&[r#""kind":"cross-file","target":"kit.go""#, more])));
+            let club = fields(&[&imports(&[import("kit.go", r#""specifiers":["Kit"]"#)]), &list("functions", &[play])]);
+            with_run(Given { hooks: &KEPT, stated, files: &[("club.go", &club), ("kit.go", kit)], ..Given::default() }, |cx| {
+                let site = Site { reference, ..cx.site("club.go", "play", 5) };
+                let link = cx.resolve_call_to_definition(site).unwrap();
+                link.map(|link| (cx.run.texts.get(link.target_symbol).to_owned(), link.relation == SymbolLinkRelation::Reference))
+            })
+        };
+        let wash = classes(&[class("Kit", [1, 9], &[function("wash", [2, 3], r#""restrictedTo":"bench""#)], "")]);
+        let found = |name: &str, refers: bool| Some((name.to_owned(), refers));
+        assert_eq!(to(BY_PATH, ("Kit.wash", ""), &wash, false), found("Kit.wash", false), "the language does not say who sees it");
+        let keeps = r#""has":{"importedFile":true,"seesRestrictedMember":true}"#;
+        assert_eq!(to(keeps, ("Kit.wash", ""), &wash, false), None, "its file keeps it");
+
+        // A tuple that no call of its name builds.
+        let kit = classes(&[class("Kit", [1, 9], &[], r#""callBuilds":false"#)]);
+        assert_eq!([to(BY_PATH, ("Kit", ""), &kit, false), to(BY_PATH, ("Kit", ""), &kit, true)], [None, found("Kit", false)]);
+        let hands = fields(&[BY_PATH, r#""passedNameIsNoClass":true"#]);
+        let named = ("Kit", r#""passed":"argument","nameOnly":true"#);
+        assert_eq!(to(&hands, named, &classes(&[class("Kit", [1, 9], &[], "")]), false), found("Kit", true), "a name that says a type");
     }
 }

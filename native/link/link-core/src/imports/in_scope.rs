@@ -1,6 +1,7 @@
 //! The imports that put the members of a module in scope: a bare name then means one of them.
 
 use super::Defined;
+use crate::basics::names::normalize_qualified_name;
 use crate::groups::{add_once, keep_last};
 use crate::languages::nested_needs_owner;
 use crate::rules::modules::MembersOf;
@@ -8,7 +9,7 @@ use crate::type_files::inherits::holds_class;
 use crate::visible::project_of;
 use crate::{Cx, Link, Res, Site};
 use link_api::{once_or_try, NumberMap, NumberTable, Text};
-use model::{is_space, Confidence, Dict, FileId, ImportInfo, ImportInfoInScope, List, Str, SymbolLinkStrategy};
+use model::{Confidence, Dict, FileId, ImportInfo, ImportInfoInScope, List, Str, SymbolLinkStrategy};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -128,7 +129,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     pub(crate) fn name_binders(self, file: FileId, name: Text) -> Res<Vec<&'m ImportInfo>> {
         let run = self.run;
         let by_itself = |import: &&ImportInfo| import.in_scope.is_none() && import.glob(run.model()).is_none() && !import.is_namespace;
-        Ok(self.imports_here(file).iter().filter(by_itself).filter(|import| run.specifiers(import).has(name)).collect())
+        let imports = self.imports_here(file);
+        Ok(imports.iter().filter(by_itself).filter(|import| imports.lists(self.run, import, name)).collect())
     }
 
     /// The class of the project that one of these imports of the file binds the name to (`import a.b.Match`, `import a.b.{Match,
@@ -178,7 +180,6 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The types whose static members every file of the sub-project has in scope without an import of its own: those of a
     /// `global using static` in any of them, and those that the build imports. What a test says so holds for tests only.
     // port: src/core/symbol-linker.ts#projectStaticScopes@333c92edcbc3
-    // port: src/core/symbol-linker.ts#normalizeQualifiedName@5cbc40e814f5
     fn project_static_scopes(self, file: FileId) -> Rc<[Text]> {
         let (run, model) = (self.run, self.run.model());
         let language = run.language_of(file);
@@ -193,17 +194,13 @@ impl<'r, 'm> Cx<'r, 'm> {
             for import in seen_here.flat_map(|of| run.imports_of(of.file_path)).filter(|import| import.project_wide(model).is_some()) {
                 scopes.extend(import.in_scope.map(|in_scope| Text::from(in_scope.of(model).module)));
             }
-            let bare = |name: &str| {
-                let name: String = name.chars().filter(|c| !is_space(*c)).collect();
-                name.strip_prefix("global::").map(str::to_owned).unwrap_or(name)
-            };
             let stated: &NumberTable<Text, Box<[Text]>> = &self.tables.implicit_imports;
             for module in stated.get(project).into_iter().flat_map(|modules| modules.iter()) {
-                let wanted = bare(run.texts.get(*module));
+                let wanted = normalize_qualified_name(run.texts.get(*module));
                 let is_class = together().any(|of| {
                     let package = self.package_of(of.file_path);
                     let mut names = of.classes.of(model).iter().map(|class| run.texts.get(run.class_name(class)));
-                    names.any(|name| if package.is_empty() { bare(name) == wanted } else { bare(&[package, ".", name].concat()) == wanted })
+                    names.any(|name| normalize_qualified_name(&if package.is_empty() { name.to_owned() } else { [package, ".", name].concat() }) == wanted)
                 });
                 scopes.extend(is_class.then_some(*module));
             }

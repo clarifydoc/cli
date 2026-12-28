@@ -141,7 +141,7 @@ impl<'r> Cx<'r, '_> {
 
     /// Each directory with the `/` at its end and the files directly in it (`filesByDirectory`). Made once.
     // port: src/core/symbol-linker.ts#filesByDirectory@710353253a5a
-    pub(crate) fn files_by_directory(self) -> &'r FilesByText {
+    fn files_by_directory(self) -> &'r FilesByText {
         let run = self.run;
         self.caches.lookup.directories.get_or_init(|| {
             let mut directories = FilesByText::default();
@@ -150,6 +150,14 @@ impl<'r> Cx<'r, '_> {
             }
             directories
         })
+    }
+
+    /// The files directly in the folder, which is written with the `/` at its end; the root is empty. The table keeps the texts
+    /// of the folders, so it has to be there before one is looked for.
+    pub(crate) fn files_in_folder(self, folder: &str) -> &'r [FileId] {
+        let directories = self.files_by_directory();
+        let files = self.run.texts.find(folder).and_then(|folder| directories.get(folder));
+        files.map_or(&[], Vec::as_slice)
     }
 
     /// Whether the code on the line means this class and no namesake of its file (`isHeldTwin`). The line of the class
@@ -314,6 +322,11 @@ mod tests {
             let directories = cx.files_by_directory();
             let rows: Vec<_> = directories.rows().iter().map(|(directory, files)| (cx.run.texts.get(*directory), paths(cx, files))).collect();
             assert_eq!(rows, [("", vec!["a.go"]), ("cup/", vec!["cup/a.go", "cup/b.go"]), ("cup/deep/", vec!["cup/deep/c.go"])]);
+        });
+        // The first question asks for a folder whose text nobody has kept.
+        with_run(Given { files: &[("a.go", ""), ("cup/a.go", ""), ("cup/b.go", "")], ..Given::default() }, |cx| {
+            let of = |folder: &str| paths(cx, cx.files_in_folder(folder));
+            assert_eq!([of("cup/"), of(""), of("cup"), of("away/")], [vec!["cup/a.go", "cup/b.go"], vec!["a.go"], vec![], vec![]]);
         });
     }
 

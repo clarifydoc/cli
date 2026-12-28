@@ -3,16 +3,23 @@
 use super::maps::{of_this_call, same_target, OBJECT_MAP};
 use super::{record_call_parts, NameShape, RECORD_CALL, SETUP};
 use crate::body::Step;
-use crate::{name_set::NameSet, Cx, Link, Res, Site};
+use crate::{name_set::NameSet, Cx, Link, Res, Site, Usage, Usages};
 use js_regex::js_regex;
-use link_api::Text;
-use model::{says, CallInfoKind, Confidence, FunctionInfo, FunctionInfoLocalTypes, Id, ImportInfo, SymbolLinkRelation, SymbolLinkStrategy};
+use link_api::{Picked, Text};
+use model::{
+    said, says, CallInfoIndexOrigin, CallInfoKind, Confidence, FileId, FunctionInfo, FunctionInfoLocalTypes, FunctionInfoLocalTypesIndexOrigin, Id, ImportInfo,
+    Str, SymbolLinkRelation, SymbolLinkStrategy,
+};
 use std::cmp::Reverse;
 use std::ops::ControlFlow;
 
 /// Those that hold what a call or a name gave and state no type.
 fn from_a_name(local: &FunctionInfoLocalTypes) -> bool {
     !says(local.r#type) && says(local.from)
+}
+
+fn usage(pick: &link_api::Site) -> Usage {
+    Usage { file: pick.file, line: pick.line, through: Vec::new() }
 }
 
 impl<'r, 'm> Cx<'r, 'm> {
@@ -81,7 +88,10 @@ impl<'r, 'm> Cx<'r, 'm> {
         let caller = self.find_enclosing_callable(site, site.symbol)?;
         let is_param = |name: &str| caller.is_some_and(|caller| caller.of(model).params.of(model).iter().any(|param| run.text(param.name) == name));
         let mut name = texts.get(site.name).to_owned();
-        let mut indexed = site.call.index_origin(model).is_some();
+        let mut prop = site.call.index_origin(model).map(|origin| match origin {
+            CallInfoIndexOrigin::Prop(prop) => Some(prop.of(model).name),
+            _ => None,
+        });
         if let (false, Some(head)) = (in_name, head) {
             let written = texts.get(head);
             if shape.parts == 1 || is_param(written) {
@@ -94,7 +104,12 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(ControlFlow::Continue(()));
             }
             name = [from, &name[written.len()..]].concat();
-            indexed |= local.index_origin(model).is_some();
+            prop = prop.or_else(|| {
+                local.index_origin(model).map(|origin| match origin {
+                    FunctionInfoLocalTypesIndexOrigin::Prop(prop) => Some(prop.of(model).name),
+                    _ => None,
+                })
+            });
         }
         // A line end in what the call says of the member is the only way that it is no record any more.
         let Some((holder, rest)) = record_call_parts(&name) else { outside!(12549) };
@@ -104,11 +119,17 @@ impl<'r, 'm> Cx<'r, 'm> {
         if entries.is_empty() {
             return Ok(ControlFlow::Continue(()));
         }
-        // The plugin says which entries the users of the component pick.
-        never!(indexed && entries.iter().all(|entry| says(entry.key(model))), 12555);
+        let picked = self.picked_entries(site.file, prop.flatten(), &entries)?;
         let asked_name = texts.keep(&[holder, "[].", rest].concat());
         let mut found: Vec<Link> = Vec::new();
-        for entry in entries {
+        for (place, entry) in entries.into_iter().enumerate() {
+            let picks = match &picked {
+                None => &[],
+                Some(picked) => match picked.iter().find(|(picked, _)| *picked == place) {
+                    Some((_, picks)) => picks.as_slice(),
+                    None => continue,
+                },
+            };
             let from = entry.from.map_or("", |from| run.text(from));
             // The callee of a chain of calls: `useClubStore()`, `league.useClubs(slug)`.
             let factory = js_regex!(r"^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(").exec(from, 0);
@@ -116,11 +137,12 @@ impl<'r, 'm> Cx<'r, 'm> {
             let written_head = factory.split('.').next().unwrap_or(factory);
             // No import binds what the run has no text of.
             let Some(head) = texts.find(written_head) else { continue };
+            let imports = self.imports_at_line(site.file, Some(site.line));
             let binds = |import: &&ImportInfo| {
-                let named = || run.specifiers(import).has(head) || self.own_value(import.aliases(model), head).is_some();
+                let named = || imports.lists(run, import, head) || self.own_value(import.aliases(model), head).is_some();
                 !import.is_type && import.executes(model).is_none() && named()
             };
-            let Some(import) = self.imports_at_line(site.file, Some(site.line)).iter().find(binds) else { continue };
+            let Some(import) = imports.iter().find(binds) else { continue };
             let entry_call = Site {
                 kind: CallInfoKind::CrossFile,
                 target: Some(import.source.into()),
@@ -130,14 +152,41 @@ impl<'r, 'm> Cx<'r, 'm> {
                 ..Site::unwritten(site.file, site.symbol, asked_name, site.line)
             };
             let Some(link) = self.resolve_call_to_definition(entry_call)?.filter(|link| !link.is_guess()) else { continue };
-            if found.iter().any(|other| same_target(other, &link)) {
+            if let Some(same) = found.iter_mut().find(|other| same_target(other, &link)) {
+                // Two keys hold what one factory gives: what picks either of them uses it.
+                same.via_usage = same.via_usage.map(|usages| self.with_picks(usages, picks));
                 continue;
             }
             // A factory that stands in for a member it does not name stays one, as on a local.
             let of_factory = link.strategy == SymbolLinkStrategy::FactoryVia;
             let (strategy, relation) = if of_factory { (link.strategy, link.relation) } else { (OBJECT_MAP, SymbolLinkRelation::Dispatch) };
-            found.push(Link { strategy, relation, confidence: Some(Confidence::Inferred), ..of_this_call(link, site) });
+            let via_usage = if picks.is_empty() { link.via_usage } else { Some(self.caches.calls.keep_usages(picks.iter().map(usage).collect())) };
+            found.push(Link { strategy, relation, via_usage, confidence: Some(Confidence::Inferred), ..of_this_call(link, site) });
         }
         Ok(ControlFlow::Break(self.first_of_several(found)))
+    }
+
+    /// The entries that the users of the component pick, where a property of it is what indexes the record and each entry has
+    /// a key. `None` where any entry can be meant.
+    fn picked_entries(self, file: FileId, prop: Option<Str>, entries: &[&'m FunctionInfoLocalTypes]) -> Res<Option<Picked>> {
+        let (run, model) = (self.run, self.run.model());
+        let Some(prop) = prop else { return Ok(None) };
+        let keys: Vec<&str> = entries.iter().filter_map(|entry| said(entry.key(model))).map(|key| run.text(key)).collect();
+        if keys.len() < entries.len() {
+            return Ok(None);
+        }
+        let Some(choice) = run.ask(run.language_of(file)).record_choice()? else { return Ok(None) };
+        Ok(choice(file, run.text(prop), &keys, &|source, importing| self.paths.resolve_target(source, importing), run)?)
+    }
+
+    /// The places, and behind them those of the picks that are none of them yet.
+    fn with_picks(self, usages: Usages, picks: &[link_api::Site]) -> Usages {
+        let calls = &self.caches.calls;
+        let known = calls.usages_of(usages);
+        let more: Vec<Usage> = picks.iter().map(usage).filter(|pick| !known.iter().any(|own| own.file == pick.file && own.line == pick.line)).collect();
+        if more.is_empty() {
+            return usages;
+        }
+        calls.keep_usages(known.iter().cloned().chain(more).collect())
     }
 }

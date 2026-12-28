@@ -3,6 +3,7 @@
 use super::{Asked, Found, Step};
 use crate::basics::callers::class_of_caller;
 use crate::classes::{plain_symbol, Hit};
+use crate::rules::{OtherMember, Specialized};
 use crate::tables::{class_key, classes_open_at, TypeRef};
 use crate::{Cx, Fit, Link, Res, Site, SymbolDef};
 use js_regex::js_regex;
@@ -22,17 +23,20 @@ impl<'m> Cx<'_, 'm> {
         hit.file == site.file && self.is_under(hit.symbol, class)
     }
 
-    /// `otherClassMember`: whether a member of another class of the file stays in reach, which it does from a class inside that
-    /// one. Where the reader leaves receivers out it may be a guess, which is not ported.
-    fn other_member_stays(self, site: Site<'m>, asked: &Asked<'m>, member: SymbolDef) -> Res<bool> {
-        let (run, model, language) = (self.run, self.run.model(), asked.analysis.language);
-        let other = self.member_class_of(site.file, &member).and_then(|class| self.tables.class_at.get(site.file, class)).map(|class| class.of(model));
-        let around = other.is_some_and(|other| other.line <= site.line && site.line <= other.end_line);
-        if around && !run.states_loaded(language, |facts| facts.nested_classes_share_nothing) {
-            return Ok(true);
+    /// The definition without a member of another class of the file that is out of reach. One that may be called on a receiver
+    /// that the reader left out is the answer, as a guess.
+    fn reach_of_other_member(self, site: Site<'m>, mut found: Found, member: SymbolDef) -> Res<Step<Found>> {
+        let other = self.member_class_of(site.file, &member).and_then(|class| self.tables.class_at.get(site.file, class));
+        match self.other_class_member(site, found.owner_class, other.copied(), site.name)? {
+            OtherMember::Keep => {}
+            OtherMember::Guess => return self.guess(site, Hit::of(site.file, &member)),
+            OtherMember::Drop { refused } => (found.def, found.other_refused) = (None, refused),
         }
-        never!(run.states(language, |facts| facts.bare_calls_hide_receivers), 14370);
-        Ok(false)
+        Ok(Continue(found))
+    }
+
+    fn guess(self, site: Site<'m>, target: impl Into<Hit>) -> Res<Step<Found>> {
+        self.answer(site, target, Confidence::Inferred, SymbolLinkStrategy::Direct)
     }
 
     /// The one of several classes of the name whose code holds the call. `None` where the name has one class, in however many
@@ -49,46 +53,21 @@ impl<'m> Cx<'_, 'm> {
     /// A member that a bare name reaches because the caller stands in its class, or in a class inside that one; and the class
     /// of the caller. What another class of the file declares is not in reach.
     pub(super) fn member_of_the_callers_class(self, site: Site<'m>, asked: &Asked<'m>, mut found: Found) -> Res<Step<Found>> {
-        let (run, model, Site { file, call, name, .. }) = (self.run, self.run.model(), site);
+        let (run, Site { file, name, .. }) = (self.run, site);
         let &Asked { analysis, internal, .. } = asked;
         let owner_class = if asked.bare_name && !asked.bare_is_function && internal && found.file == file { self.caller_class(site)? } else { None };
         // The empty name does not count where the class is tested by itself.
         let in_class = owner_class.and_then(Text::said);
-        let is_member = |def: SymbolDef| self.member_class_of(file, &def).is_some();
+        found.owner_class = owner_class;
         if let Some(twin) = in_class.and_then(|owner| self.twin_around(site, asked, owner)) {
             let own = self.member_symbol(TypeRef { name: class_key(run, twin), file }, name)?.copied();
-            found.def = match (own, found.def) {
-                (None, Some(def)) if is_member(def) && !self.other_member_stays(site, asked, def)? => None,
-                (own, def) => own.or(def),
-            };
-        } else if let Some(owner) = owner_class {
-            let def = found.def;
-            let of_a_class = def.is_some_and(is_member);
-            let beside = def.filter(|_| in_class.is_some() && !of_a_class);
-            let hides = run.states(analysis.language, |facts| facts.bare_members_hide_functions);
-            let from_outside = call.global_scope(model).is_some() || says(call.namespace_qualified(model)) || site.receiver_cut(model).is_some();
-            never!(beside.is_some() && hides && !from_outside, 14381);
-            // A method that the table of the classes does not hold, of a class that the file declares twice.
-            let of_a_twin = beside.is_some_and(|def| self.member_of_twin(file, &def));
-            if def.is_none() || of_a_class || of_a_twin {
-                match self.find_method_in_class(owner, file, name, None, self.caller_side(site)?, false)? {
-                    Some(hit) if self.is_own(site, hit, owner) => {
-                        if def.is_none_or(|def| def.name != hit.symbol || def.line != hit.line) {
-                            found.def = self.symbol_in(file, hit.symbol)?.copied();
-                        }
-                    }
-                    Some(hit) => return self.link_through_base(site, hit, owner, SymbolLinkStrategy::Inheritance).map(Break),
-                    None => {
-                        if let Some(def) = def.filter(|_| !of_a_twin) {
-                            if !self.other_member_stays(site, asked, def)? {
-                                found.def = None;
-                            }
-                        }
-                    }
-                }
+            match found.def.filter(|def| own.is_none() && self.member_class_of(file, def).is_some()) {
+                Some(other) => found = step!(self.reach_of_other_member(site, found, other)),
+                None => found.def = own.or(found.def),
             }
+        } else if let Some(owner) = owner_class {
+            found = step!(self.member_or_function(site, asked, found, owner));
         }
-        found.owner_class = owner_class;
         if found.def.is_none() && self.several_there(name, asked, found) {
             if let Some(owner) = in_class {
                 if let Some(link) = self.member_of_a_class_around(site, asked, owner)? {
@@ -96,10 +75,18 @@ impl<'m> Cx<'_, 'm> {
                 }
             }
             if internal && found.file == file {
-                // It is a member of none of the classes that have it, and no function of another file either.
-                never!(run.states(analysis.language, |facts| facts.bare_calls_hide_receivers), 14422);
-                return self.beside_link(site, asked).map(Break);
+                // It is a member of none of the classes that have it, and no function of another file either. Where receivers are
+                // left out and the call names none of these members, the headers may still declare it.
+                let hidden = run.states(analysis.language, |facts| facts.bare_calls_hide_receivers);
+                found.other_refused = hidden && self.names_no_member_of(site, owner_class, self.holders_of(file, name), name)?;
+                if !found.other_refused {
+                    return self.beside_link(site, asked).map(Break);
+                }
             }
+        }
+        // With every member refused, the name means what a field of the caller's class holds.
+        if found.other_refused && self.names_own_field(site, owner_class, name)? {
+            return Ok(Break(None));
         }
         // `s = attrs` and `s()` in one module: the function that the alias names.
         if found.def.is_none_or(|def| def.reexport()) && internal && !asked.is_qualified {
@@ -109,6 +96,66 @@ impl<'m> Cx<'_, 'm> {
                 }
                 if !aliased.namespace {
                     (found.file, found.def) = (aliased.file, Some(aliased.def));
+                }
+            }
+        }
+        Ok(Continue(found))
+    }
+
+    /// The member of the caller's class `owner` that a bare name means, before a function of the file where the class hides it;
+    /// else the function that the name found.
+    fn member_or_function(self, site: Site<'m>, asked: &Asked<'m>, mut found: Found, owner: Text) -> Res<Step<Found>> {
+        let (run, model, Site { file, call, name, .. }) = (self.run, self.run.model(), site);
+        let (def, from) = (found.def, TypeRef { name: owner, file });
+        let of_a_class = def.is_some_and(|def| self.member_class_of(file, &def).is_some());
+        let beside = def.filter(|_| owner != Text::EMPTY && !of_a_class);
+        let hides = run.states(asked.analysis.language, |facts| facts.bare_members_hide_functions);
+        let from_outside = || call.global_scope(model).is_some() || says(call.namespace_qualified(model)) || site.receiver_cut(model).is_some();
+        let in_reach = beside.is_some() && hides && !from_outside() && !self.imported_in_body(site)?;
+        let specialized = if in_reach { self.means_specialization(site, owner, name)? } else { Specialized::No };
+        if let Specialized::By(function) = specialized {
+            let function = function.of(model);
+            return self.guess(site, (file, function.name.into(), function.line));
+        }
+        let own_member = || self.find_method_in_class(owner, file, name, None, self.caller_side(site)?, false);
+        let (mut own, mut member_first) = (None, false);
+        if in_reach && specialized != Specialized::Yes {
+            let member = own_member()?;
+            own = Some(member);
+            member_first = self.hides_functions(from, member, name)?;
+            if !member_first {
+                if let Some(around) = self.static_member_around(from, name)? {
+                    let inside = || run.texts.get(owner).strip_prefix(run.texts.get(around.owner)).is_some_and(|path| path.starts_with("::"));
+                    let strategy = if around.hit.file == file && inside() { SymbolLinkStrategy::Direct } else { SymbolLinkStrategy::Inheritance };
+                    return self.answer(site, around.hit, Confidence::Inferred, strategy);
+                }
+            }
+        }
+        // A method that the table of the classes does not hold, of a class that the file declares twice.
+        let of_a_twin = beside.is_some_and(|def| self.member_of_twin(file, &def));
+        if def.is_some() && !of_a_class && !member_first && !of_a_twin {
+            return Ok(Continue(found));
+        }
+        let overload = if member_first { self.inherited_overload(site, owner, name)? } else { None };
+        let hit = match (overload, own) {
+            (Some(overload), _) => Some(overload),
+            (None, Some(own)) => own,
+            (None, None) => own_member()?,
+        };
+        match hit {
+            Some(hit) if self.is_own(site, hit, owner) => {
+                // The member template, where one that is written out for its arguments may be what runs.
+                if specialized == Specialized::Maybe {
+                    return self.guess(site, hit);
+                }
+                if def.is_none_or(|def| def.name != hit.symbol || def.line != hit.line) {
+                    found.def = self.symbol_in(file, hit.symbol)?.copied();
+                }
+            }
+            Some(hit) => return self.link_through_base(site, hit, owner, SymbolLinkStrategy::Inheritance).map(Break),
+            None => {
+                if let Some(other) = def.filter(|_| !of_a_twin) {
+                    return self.reach_of_other_member(site, found, other);
                 }
             }
         }
@@ -199,8 +246,8 @@ impl<'m> Cx<'_, 'm> {
             let called = |of: Id<FunctionInfo>| {
                 of.of(model).calls.of(model).iter().any(|c| c.line == site.line && js_regex!(r"^super\s*(?:\([^]*\))?\s*\.").test(self.run.text(c.name)))
             };
-            never!(!self.find_enclosing_callable(site, site.symbol)?.is_some_and(called), 14549);
-            return Ok(Break(None));
+            let receiver = self.find_enclosing_callable(site, site.symbol)?.is_some_and(called);
+            return Ok(Break(if receiver { None } else { self.super_target(site)? }));
         }
         Ok(Continue(found))
     }
@@ -263,12 +310,15 @@ impl<'m> Cx<'_, 'm> {
             if (nesting.is_some() && self.nested_elsewhere(file, own, true)) || own_twin.is_some_and(of_a_namesake) {
                 def = None;
             } else {
-                // Whether it is the member of a class that the instance cannot be (`unrelatedMember`, `otherTypesMember`).
-                never!(run.states(asked.analysis.language, |facts| facts.bases_stated_on_class), 14527);
-                let named_by_blocks = |blocks: Id<model::LanguagePluginManifestMemberBlocks>| {
-                    [blocks.of(model).self_type, blocks.of(model).self_].map(|name| run.text(name)).contains(&head)
+                // The member comes from an ancestor that the project does not declare (`self.list()` over the mixin of a
+                // library), never from a class of the file that the instance cannot be.
+                let of_caller = match consumer {
+                    Some(class) => class,
+                    None => self.caller_class(site)?.unwrap_or(Text::EMPTY),
                 };
-                never!(blocks.is_some_and(named_by_blocks), 14527);
+                if self.unrelated_member(file, of_caller, site.line, own)? || self.other_types_member(file, head, of_caller, site.line, own)? {
+                    def = None;
+                }
             }
         }
         if def.is_none() && known.is_none() && self.tables.symbols.several_declared(file, leaf) {

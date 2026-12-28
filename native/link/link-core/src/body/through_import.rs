@@ -5,6 +5,7 @@ use crate::basics::names::{after_last, before_last};
 use crate::context::Told;
 use crate::imports::Defined;
 use crate::languages::package_scoped;
+use crate::rules::Declarer;
 use crate::{Cx, Link, Res, Site};
 use link_api::Text;
 use model::{Confidence, FileId, ImportInfo, SymbolLinkStrategy};
@@ -54,7 +55,7 @@ impl<'m> Cx<'_, 'm> {
     fn binding_of(self, site: Site<'m>, asked: &Asked<'m>, head: Text) -> Res<Option<Binding<'m>>> {
         let (run, model) = (self.run, self.run.model());
         let rebound = site.call.receiver_rebound(model).is_some();
-        let lists_head = |import: &ImportInfo| run.specifiers(import).has(head);
+        let lists_head = |import: &ImportInfo| asked.imports_here.lists(run, import, head);
         let binds = |import: &&ImportInfo| {
             let is_hidden = rebound && import.scope(model).is_some();
             !import.is_type && !is_hidden && (lists_head(import) || import.include_stem.is_some_and(|stem| stem == head))
@@ -110,13 +111,14 @@ impl<'m> Cx<'_, 'm> {
         let bare = symbols.get(file, leaf);
         let rest = texts.get(site.name).split_once('.').map_or("", |(_, rest)| rest);
         let by_path = if parts.len() > 2 { texts.find(rest).and_then(|rest| symbols.get(file, rest)) } else { None };
-        never!(by_path.or(bare).is_none() && symbols.several_declared(file, leaf), 15178);
-        let mut def = by_path.or(bare);
+        let is_open = by_path.or(bare).is_none() && symbols.several_declared(file, leaf);
+        let declarer = if is_open { self.declarer_under_written_path(file, parts, leaf, Declarer::OwnOrInside) } else { None };
+        let mut def = by_path.or(bare).or(declarer.as_ref());
         // Found by the leaf alone: the member of the class that is written, never that of another one of the file.
         let by_leaf = def.filter(|def| bare.is_some_and(|bare| std::ptr::eq(*def, bare)));
         if let Some(by_leaf) = by_leaf.filter(|_| site.call.receiver_rebound(self.run.model()).is_none()) {
             if let Some(written) = self.class_written_of(asked, (file, binding), parts)? {
-                match self.member_meant(file, written, *by_leaf)? {
+                match self.member_meant(file, written, leaf, *by_leaf)? {
                     Told::Is(meant) => return Ok(ControlFlow::Break(Some(self.inherited_link(site, meant, written, file)?))),
                     Told::Nothing if !site.head_is_subject => def = None,
                     _ => {}

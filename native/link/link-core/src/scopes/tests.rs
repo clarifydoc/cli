@@ -1,6 +1,8 @@
+mod handed;
+
 use super::*;
 use crate::calls::guards::set;
-use crate::tests::{call, calls, class, fields, function, lines, list, stop, with_run, Given};
+use crate::tests::{call, calls, class, fields, function, lines, list, with_run, Given};
 use crate::{CallAt, Told};
 use model::Model;
 
@@ -54,6 +56,19 @@ const fn handed(line: u32) -> Meant {
 
 const UNSAID: Meant = Ok(Told::Unsaid);
 const NONE: Meant = Ok(Told::Nothing);
+
+#[test]
+fn a_line_stands_in_the_shortest_function_around_it() {
+    let methods = functions;
+    let functions = functions(&[("play", [1, 30], ""), ("rest", [10, 14], ""), ("wash", [10, 14], "")]);
+    let club = class("Club", [40, 90], &methods(&[("sing", [50, 60], ""), ("cheer", [52, 54], "")]), "");
+    with_file(&functions, &[club], |cx| {
+        let at = |line| cx.callable_at_line(cx.file_of("club.go"), line).map(|name| cx.run.texts.get(name).to_owned());
+        assert_eq!([at(5), at(30), at(31), at(1)], [Some("play".into()), Some("play".into()), None, None], "its first line is outside");
+        assert_eq!(at(12).as_deref(), Some("rest"), "the first of two that are as short");
+        assert_eq!([at(51), at(53)].map(Option::unwrap), ["Club.sing", "Club.cheer"]);
+    });
+}
 
 #[test]
 fn the_functions_of_a_name_come_in_the_order_of_the_file() {
@@ -268,8 +283,21 @@ fn the_one_inner_function_reaches_who_calls_its_declarer_or_a_template() {
     assert_eq!([from("train", &two, "", ""), from("train", &one, "", "")], [handed(2), NONE]);
     assert_eq!([from("<Kit@open@20>", &one, "", ""), from("<train>", &marked, "", "")], [handed(2), NONE]);
     let given = format!(r#"{one},"params":[{{"name":"{{ helper, kit }}"}}]"#);
-    assert_eq!(from("train", &given, "", ""), stop(9499), "who hands it down is not ported");
+    assert_eq!(from("train", &given, "", ""), NONE, "nobody who declares it calls the function");
     assert_eq!(from("train", &given, r#""onlyCalled":true"#, ""), NONE);
+}
+
+#[test]
+fn a_method_that_declares_the_inner_function_is_called_with_its_class() {
+    let from = |declarer: &str| {
+        let calls = list("calls", &[call("helper", 72, ""), call(declarer, 71, "")]);
+        with_file(
+            &functions(&[("helper", [12, 13], ""), ("train", [70, 79], &calls)]),
+            &[class("Club", [1, 60], &functions(&[("play", [10, 19], "")]), "")],
+            |cx| meant(cx, "train", 72),
+        )
+    };
+    assert_eq!([from("play"), from("Club.play")], [NONE, handed(12)]);
 }
 
 #[test]

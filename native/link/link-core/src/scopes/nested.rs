@@ -33,7 +33,7 @@ impl NestedScopes {
     /// The nodes whose span holds the line, in the order of the nodes. A span holds those of its children, so they are found
     /// from the outside in, and among the children of one only as far back as some end can still reach the line.
     // port: src/core/symbol-linker.ts#spanningNodes@f2d5cdd2a6d1
-    pub(super) fn spanning_nodes(&self, model: &Model, line: u32) -> Vec<u32> {
+    pub(crate) fn spanning_nodes(&self, model: &Model, line: u32) -> Vec<u32> {
         let children = self.children(model);
         let mut found: Vec<u32> = Vec::new();
         let mut holders = vec![0];
@@ -62,7 +62,7 @@ impl NestedScopes {
     }
 
     /// The nodes that hold a node, from the inside out.
-    fn holders(&self, node: &ScopeNode) -> impl Iterator<Item = u32> + '_ {
+    pub(super) fn holders(&self, node: &ScopeNode) -> impl Iterator<Item = u32> + '_ {
         std::iter::successors(node.parent, |at| self.nodes[*at as usize].parent)
     }
 }
@@ -220,16 +220,20 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(true);
             }
         }
-        let factory = scopes.holders(&helper).last().map_or(own, function).name;
-        if scopes_around.iter().any(|at| function(*at).calls.of(model).iter().any(|call| call.name == factory)) {
+        // The outermost function around it, by the whole name: a method is called as `Car.start`.
+        let factory = scopes.holders(&helper).last().map_or(helper, |at| scopes.nodes[at as usize]);
+        if scopes_around.iter().any(|at| function(*at).calls.of(model).iter().any(|call| self.bears(&factory, call.name.into()))) {
             return Ok(true);
         }
         // A function that its declarer only calls is handed to nobody: a parameter of its name has another value.
         let name = self.run.texts.get(site.name);
         let is_handed =
             |at: &u32| function(*at).params.of(model).iter().any(|param| Text::from(param.name) == site.name || writes_name(self.run.text(param.name), name));
-        never!(own.only_called(model).is_none() && scopes_around.iter().any(is_handed), 9499);
-        Ok(false)
+        if own.only_called(model).is_some() {
+            return Ok(false);
+        }
+        let takers = scopes_around.iter().filter(|at| is_handed(at)).map(|at| scopes.nodes[*at as usize].function);
+        self.is_handed_down(scopes, helper, site.name, takers)
     }
 
     /// `node.name === symbol`.

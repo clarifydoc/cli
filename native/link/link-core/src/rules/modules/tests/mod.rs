@@ -3,11 +3,14 @@ mod declared_modules;
 mod imported;
 mod members;
 mod names;
+mod namespaced;
 mod passed_names;
 mod read_names;
 mod receivers;
 mod stars;
 mod submodules;
+mod template_calls;
+mod type_reference;
 
 use crate::tables::PackageProject;
 use crate::tests::{fields, with_tables, Given, BY_PATH, PATH_HOOKS};

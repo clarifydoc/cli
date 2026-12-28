@@ -9,7 +9,7 @@ use crate::languages::imports_share_scope;
 use crate::shape::SETUP;
 use crate::{Cx, Link, Place, Point, Res, Segment, Site, SymbolDef, TypeRef};
 use link_api::Text;
-use model::{CallFactsHas, CallInfo, CallInfoKind, FileId, FunctionInfo, Id, SymbolLinkRelation};
+use model::{CallInfo, CallInfoKind, FileId, FunctionInfo, Id, SymbolLinkRelation};
 
 /// As a function: a construction, and a function that is only named, give another value.
 fn is_call(link: &Link) -> bool {
@@ -40,7 +40,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The function that a call of the caller reaches.
     // port: src/core/symbol-linker.ts#writtenCallLink@9868e109902d
-    fn written_call_link(self, file: FileId, symbol: Text, call: &'m CallInfo) -> Res<Option<Link>> {
+    pub(crate) fn written_call_link(self, file: FileId, symbol: Text, call: &'m CallInfo) -> Res<Option<Link>> {
         Ok(self.guarded_link(Site::new(file, symbol, call, false))?.filter(is_call))
     }
 
@@ -219,25 +219,5 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#ownClassLacks@1f47d3340c94
     pub(super) fn own_class_lacks(self, file: FileId, consumer: Text, name: Text) -> Res<bool> {
         Ok(self.own_class(file, consumer) && self.instance_member(TypeRef { name: consumer, file }, name, Some(file))?.is_none())
-    }
-
-    /// Whether the arguments of the call cannot be given to the function of the file that has the name. `false` where the
-    /// language compares no types.
-    // port: src/core/symbol-linker.ts#argumentsMisfit@2ec8fba52f1f
-    pub(super) fn arguments_misfit(self, place: Place, head: Segment) -> Res<bool> {
-        let (run, model, Place { file, symbol, .. }) = (self.run, self.run.model(), place);
-        if run.call_facts(run.language_of(file)).is_none_or(|calls| calls.has.get(model, CallFactsHas::OverloadTypeKey).is_none()) {
-            return Ok(false);
-        }
-        let Some(caller) = self.enclosing_callable(file, symbol)? else { return Ok(false) };
-        let says_arguments = |call: &CallInfo| call.name == head.name && call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty());
-        if !caller.of(model).calls.of(model).iter().any(says_arguments) {
-            return Ok(false);
-        }
-        let Some(def) = self.symbol_in(file, head.name)? else { return Ok(false) };
-        match self.function_of_def(file, *def)? {
-            Some(_) => outside!(19667),
-            None => Ok(false),
-        }
     }
 }

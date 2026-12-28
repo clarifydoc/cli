@@ -271,9 +271,15 @@ fn a_local_of_a_block_is_another_one_from_line_to_line() {
 }
 
 #[test]
-fn what_a_function_may_give_that_is_called_with_types_stops() {
-    let called = |class: &str, called: &str| side("", &locals(&[named("side", &format!(r#""type":"{class}","calledAs":"{called}""#))]));
-    assert_eq!([called("Trophy", "read(cup)"), called("Trophy", "codec::read(cup)")], ["stops at 21556"; 2]);
-    assert_eq!(called("Club", "read(cup)"), "league.x Club", "a class of the project is made and not read");
-    assert_eq!([called("Trophy", "cup.read(1)"), called("Trophy", "read")], ["- Trophy"; 2]);
+fn a_function_that_is_called_with_types_gives_what_it_returns() {
+    let row = |class: &str, called: &str| named("side", &format!(r#""type":"{class}","calledAs":"{called}""#));
+    let called = |class: &str, called: &str| side("", &locals(&[row(class, called)]));
+    assert_eq!([called("Trophy", "draw(cup)"), called("Trophy", "wear(cup)")], ["league.x Club", "league.x Kit"]);
+    assert_eq!(called("Trophy", "run(cup)"), "- Trophy", "what it returns is no type");
+    assert_eq!(called("Kit", "draw(cup)"), "league.x Kit", "a class of the project is made and not read");
+    assert_eq!([called("Trophy", "cup.read(1)"), called("Trophy", "read"), called("Trophy", "read(cup)")], ["- Trophy"; 3], "no function of the project");
+    let twice = side("", &locals(&[row("Trophy", "draw(cup)"), row("Trophy", "draw(cup)")]));
+    assert_eq!(twice, "- Trophy", "it is made at two places");
+    let qualified = named("side", r#""type":"Trophy","qualifier":"cup","calledAs":"draw(cup)""#);
+    assert_eq!(side("", &locals(&[qualified])), "- Trophy");
 }

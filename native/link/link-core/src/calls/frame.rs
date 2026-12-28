@@ -1,12 +1,12 @@
 //! The loop over the files: every call of a function, a method, a route and a data source is asked about once, and makes its
 //! link. The steps after it work on the lists it leaves.
 
+use super::route::RouteLinks;
 use super::{CallRef, Made};
-use crate::languages::textual_include;
 use crate::{Cx, Link, Res, Site, Stop};
 use link_api::Text;
 use model::recording::Caller;
-use model::{CallInfo, CallInfoKind, FileAnalysis, FileId, List, RouteInfo, RouteInfoKind};
+use model::{said, CallInfo, FileAnalysis, FileId, List, RouteInfo, RouteInfoKind, Str};
 
 /// What the loop makes of the files.
 #[derive(Debug, Default)]
@@ -33,7 +33,7 @@ pub fn link_files(cx: Cx, order: &[FileId]) -> Looped {
 }
 
 /// The same with the question handed in, for the tests: they say what a call means.
-fn link_files_by<'m>(cx: Cx<'_, 'm>, order: &[FileId], resolve: Resolve<'_, 'm>) -> Looped {
+pub(super) fn link_files_by<'m>(cx: Cx<'_, 'm>, order: &[FileId], resolve: Resolve<'_, 'm>) -> Looped {
     let mut walk = Walk { cx, resolve, looped: Looped::default() };
     for &file in order {
         walk.file(file);
@@ -41,7 +41,8 @@ fn link_files_by<'m>(cx: Cx<'_, 'm>, order: &[FileId], resolve: Resolve<'_, 'm>)
     Looped { extra: cx.caches.calls.extra.take(), ..walk.looped }
 }
 
-type Resolve<'f, 'm> = &'f dyn Fn(Site<'m>) -> Res<Option<Link>>;
+/// What a call means, asked by who links it.
+pub(super) type Resolve<'f, 'm> = &'f dyn Fn(Site<'m>) -> Res<Option<Link>>;
 
 struct Walk<'r, 'm, 'f> {
     cx: Cx<'r, 'm>,
@@ -69,7 +70,7 @@ impl<'m> Walk<'_, 'm, '_> {
         for (at, source) in (0..).zip(analysis.data_sources.of(model)) {
             for (call, row) in rows(file, Caller::DataSource(at), source.calls) {
                 let site = Site::new(file, source.name.into(), row.of(model), false);
-                self.keep(call, |walk| walk.resolve_own_call(site, call));
+                self.keep(file, Some(call), |walk| walk.resolve_own_call(site, call));
             }
         }
     }
@@ -78,22 +79,18 @@ impl<'m> Walk<'_, 'm, '_> {
     fn calls(&mut self, file: FileId, caller: Caller, symbol: Text, calls: List<CallInfo>) {
         for (call, row) in rows(file, caller, calls) {
             let site = Site::new(file, symbol, row.of(self.cx.run.model()), false);
-            self.keep(call, |walk| walk.link_call(site, call));
+            self.keep_all(file, Some(call), |walk| walk.link_call(site, call));
         }
     }
 
-    /// The link of a call in a function, with what stands beside it.
-    fn link_call(&self, site: Site<'m>, call: CallRef) -> Res<Option<Link>> {
-        let model = self.cx.run.model();
-        let Some(link) = self.resolve_own_call(site, call)? else {
-            self.cx.included_by_links(site)?;
-            return Ok(None);
-        };
-        if site.call.link_as(model).is_some() {
-            outside!(24788); // `stampLinkAs`
-        }
-        self.cx.macro_body_links(site, &link)?;
-        Ok(Some(link))
+    /// The link of a call in a function, and those that stand behind it: of the calls in the text of a macro, or where it has
+    /// none, to the files that copy the text.
+    fn link_call(&self, site: Site<'m>, call: CallRef) -> Res<(Option<Link>, Vec<Link>)> {
+        let Some(link) = self.resolve_own_call(site, call)? else { return Ok((None, self.cx.included_by_links(site)?)) };
+        // The text of a macro is asked for by the link that the rules made, before the call says anything of it.
+        let beside = self.cx.macro_body_links(site, &link, self.resolve)?;
+        let said = site.call.link_as(self.cx.run.model());
+        Ok((Some(said.map_or(link, |said| link.stamped(said.of(self.cx.run.model())))), beside))
     }
 
     /// `resolveCallToDefinition` for a row of its caller: the links that the call adds beside its own know the row too.
@@ -106,45 +103,75 @@ impl<'m> Walk<'_, 'm, '_> {
         Ok(link)
     }
 
-    /// Keeps the link of the call, or why there is none. A question that stops may have added links beside its own and
-    /// writes of members: they go, since whoever asks it again adds them again.
-    fn keep(&mut self, call: CallRef, ask: impl FnOnce(&Self) -> Res<Option<Link>>) {
+    /// Keeps the links of the question, or why there are none.
+    fn keep<L: IntoIterator<Item = Link>>(&mut self, file: FileId, call: Option<CallRef>, ask: impl FnOnce(&Self) -> Res<L>) {
+        self.keep_all(file, call, |walk| Ok((ask(walk)?, Vec::new())));
+    }
+
+    /// The same with links behind them, of which none is made for the row itself. A question that stops may have added links
+    /// beside its own and writes of members: they go, since whoever asks it again adds them again.
+    fn keep_all<L: IntoIterator<Item = Link>>(&mut self, file: FileId, call: Option<CallRef>, ask: impl FnOnce(&Self) -> Res<(L, Vec<Link>)>) {
         let calls = &self.cx.caches.calls;
         let extra = calls.extra.borrow().len();
         let written = calls.attribute_writes.borrow().as_ref().map(Vec::len);
         match ask(self) {
-            Ok(link) => self.looped.links.extend(link.map(|link| Made { link, call: Some(call) })),
+            Ok((links, beside)) => {
+                self.looped.links.extend(links.into_iter().map(|link| Made { link, call }));
+                self.looped.links.extend(beside.into_iter().map(|link| Made { link, call: None }));
+            }
             Err(stop) => {
                 calls.extra.borrow_mut().truncate(extra);
                 if let (Some(writes), Some(before)) = (&mut *calls.attribute_writes.borrow_mut(), written) {
                     writes.truncate(before);
                 }
-                self.looped.stopped.push((call.file, Some(call), stop));
+                self.looped.stopped.push((file, call, stop));
             }
         }
         debug_assert!(calls.nothing_is_open(), "a question of {call:?} left a guard");
     }
 
-    /// A route's links: to its handler, the implementation of its contract, its middleware, and what it calls itself. None of
-    /// them is ported; a route that has nothing of the kind makes no link.
+    /// A route's links: to its handler, to what its class overrides of it, to the implementation of its contract, to its
+    /// middleware, and what it calls itself. The handler of a contract is the name of an operation and no symbol of the project.
     fn route(&mut self, file: FileId, analysis: &'m FileAnalysis, at: u32, route: &'m RouteInfo) {
-        let (run, model) = (self.cx.run, self.cx.run.model());
+        let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
+        let links = RouteLinks { cx, resolve: self.resolve, file, route, symbol: cx.route_symbol_name(route) };
         let of_contract = run.states(analysis.language, |stated| stated.api_contract);
-        let handler = route.handler.filter(|handler| !run.text(*handler).is_empty());
-        let others = |names: List<model::Str>| names.of(model).iter().any(|name| Some(*name) != route.handler);
-        let mounted = |mount: &model::RouteInfoInheritedMiddleware| run.file(run.text(mount.file)).is_some() && others(mount.calls);
-        let questions: [&dyn Fn() -> Res<()>; 4] = [
-            // The generic resolution of the handler, and the overrides of its owner behind it.
-            &|| if handler.is_some() && !of_contract { outside!(526) } else { Ok(()) },
-            // `specRouteHandlerLink`
-            &|| if of_contract && route.kind == RouteInfoKind::Api { outside!(791) } else { Ok(()) },
-            // `resolveMiddlewareName`, in the route's file and in the one it is mounted in.
-            &|| if route.middleware_calls.is_some_and(others) { outside!(800) } else { Ok(()) },
-            &|| if route.inherited_middleware(model).is_some_and(|from| from.of(model).iter().any(mounted)) { outside!(809) } else { Ok(()) },
-        ];
-        self.looped.stopped.extend(questions.iter().filter_map(|ask| ask().err()).map(|stop| (file, None, stop)));
-        for (call, _) in rows(file, Caller::Route(at), route.calls) {
-            self.keep(call, |_| outside!(8266)); // `callableAtLine`: the function that the route stands in
+        if let Some(handler) = said(route.handler).filter(|_| !of_contract).map(Text::from) {
+            self.keep(file, None, |_| links.handler_links(handler));
+            if let Some(owner) = said(route.owner) {
+                self.keep(file, None, |_| links.owner_override_links(owner.into(), handler));
+            }
+        }
+        if of_contract && route.kind == RouteInfoKind::Api {
+            self.keep(file, None, |_| cx.contract_link(file, route));
+        }
+        let others = |names: List<Str>| names.of(model).iter().filter(|name| Some(**name) != route.handler).map(|name| Text::from(*name));
+        for name in others(route.middleware_calls.unwrap_or_default()) {
+            self.keep(file, None, |_| links.middleware_link(file, name, true));
+        }
+        // What a route inherits from where it is mounted is named in the file of the mount, and means what it means there.
+        for mount in route.inherited_middleware(model).unwrap_or_default().of(model) {
+            let Some(mounted) = run.file(run.text(mount.file)) else { continue };
+            for name in others(mount.calls) {
+                self.keep(file, None, |_| Ok(links.middleware_link(mounted, name, false)?.map(|link| Link { source_file: file, ..link })));
+            }
+        }
+        self.route_calls(file, at, route);
+    }
+
+    /// What the route calls itself. Its body is written inside a function, whose fields, parameters and locals it sees: its calls
+    /// mean what they mean there, and are the route's.
+    fn route_calls(&mut self, file: FileId, at: u32, route: &'m RouteInfo) {
+        if route.calls.is_empty() {
+            return;
+        }
+        let symbol = self.cx.route_symbol_name(route);
+        let scope = self.cx.callable_at_line(file, route.line);
+        for (call, row) in rows(file, Caller::Route(at), route.calls) {
+            let site = Site::new(file, scope.unwrap_or(symbol), row.of(self.cx.run.model()), false);
+            self.keep(file, Some(call), |walk| {
+                Ok(walk.resolve_own_call(site, call)?.map(|link| Link { source_symbol: scope.map_or(link.source_symbol, |_| symbol), ..link }))
+            });
         }
     }
 }
@@ -155,29 +182,17 @@ fn rows(file: FileId, caller: Caller, calls: List<CallInfo>) -> impl Iterator<It
 }
 
 impl<'m> Cx<'_, 'm> {
-    /// The functions of the files that this one is copied into, for a call that has no link of its own.
-    // port: src/core/symbol-linker.ts#includedByLinks@757aeeb46696
-    fn included_by_links(self, site: Site<'m>) -> Res<()> {
-        let (run, model) = (self.run, self.run.model());
-        let of_no_text = site.kind != CallInfoKind::Internal || site.call.entry(model).is_some() || site.passed(model).is_some() || site.read().is_some();
-        if of_no_text || run.texts.get(site.name).contains('.') || !textual_include(run, run.analysis(site.file).language) {
-            return Ok(());
+    /// The caller that the links of a route have: `route:GET /clubs`. The function that registers it stands behind, where one is
+    /// stated: two of them in one file can declare the same path.
+    // port: src/core/route-symbol.ts#routeSymbolName@21c6ca44bfe4
+    pub(crate) fn route_symbol_name(self, route: &RouteInfo) -> Text {
+        let run = self.run;
+        let method = route.http_method.map_or("USE", |method| run.text(method));
+        let mut symbol = format!("route:{method} {}", run.text(route.path));
+        if let Some(registrar) = said(route.registrar(run.model())) {
+            symbol += &format!(" @{}", run.text(registrar));
         }
-        outside!(24803)
-    }
-
-    /// The calls in the text of the macro that the link leads to, which the preprocessor writes where the macro is used.
-    // port: src/core/symbol-linker.ts#macroBodyLinks@1911ba3540cf
-    fn macro_body_links(self, site: Site<'m>, link: &Link) -> Res<()> {
-        if site.kind != CallInfoKind::Internal || link.call_name != site.name {
-            return Ok(());
-        }
-        let Some((file, found)) = self.macro_definition(site.file, site.name)? else { return Ok(()) };
-        let found = found.of(self.run.model());
-        if found.calls.is_none() || (link.target_file, link.target_symbol, link.target_line) != (file, site.name, found.line) {
-            return Ok(());
-        }
-        outside!(27235)
+        run.texts.keep(&symbol)
     }
 }
 
@@ -185,8 +200,8 @@ impl<'m> Cx<'_, 'm> {
 mod tests {
     use super::*;
     use crate::calls::{guards, AttributeWrite};
-    use crate::tests::{call, calls, class, function, list, stop, with_run, Given};
-    use model::{Confidence, SymbolLinkStrategy};
+    use crate::tests::{call, class, function, list, stop, with_run, Given};
+    use model::{Confidence, SymbolLinkRelation, SymbolLinkStrategy};
 
     /// Not `internal`, so that no macro is asked for behind the link.
     const IMPORTED: &str = r#""kind":"cross-file""#;
@@ -254,55 +269,94 @@ mod tests {
     }
 
     #[test]
-    fn what_stands_beside_a_link_is_not_ported() {
+    fn a_call_says_what_its_link_is() {
         let typed = imported("wash", 2).replace(IMPORTED, &format!(r#"{IMPORTED},"linkAs":{{"relation":"reference"}}"#));
         let play = list("functions", &[function("play", [1, 9], &list("calls", &[typed]))]);
         with_run(Given { files: &[("src/club.ts", &play)], ..Given::default() }, |cx| {
             let files = [cx.file_of("src/club.ts")];
             let looped = link_files_by(cx, &files, &|site| Ok(Some(link(cx, site))));
-            assert!(looped.links.is_empty());
-            assert_eq!(looped.stopped[0].2, Stop::Outside(("symbol-linker", 24788)));
+            let [made] = looped.links[..] else { panic!("one link") };
+            assert_eq!((made.link.strategy, made.link.relation), (SymbolLinkStrategy::ClassName, SymbolLinkRelation::Reference));
             assert!(link_files_by(cx, &files, &|_| Ok(None)).stopped.is_empty(), "no link, nothing to mark");
         });
     }
 
-    #[test]
-    fn only_a_bare_call_of_a_language_that_copies_texts_is_looked_for_in_the_includers() {
-        let rows = [call("wash", 2, ""), call("kit.wash", 3, ""), call("rest", 4, r#""passed":"property""#), imported("sing", 5)];
-        let play = list("functions", &[function("play", [1, 9], &list("calls", &rows))]);
-        let stopped = |stated: &str| {
-            with_run(Given::of(&link_api::Hooks::NONE, stated, &[("src/club.ts", &play)]), |cx| {
-                let looped = link_files_by(cx, &[cx.file_of("src/club.ts")], &|_| Ok(None));
-                looped.stopped.iter().map(|(_, call, stop)| (call.unwrap().number, *stop)).collect::<Vec<_>>()
-            })
-        };
-        assert_eq!(stopped(r#""textualInclude":true"#), [(0, Stop::Outside(("symbol-linker", 24803)))]);
-        assert_eq!(stopped(""), []);
-    }
-
-    /// A route with these fields; the line of every stop, and the call it is of.
-    fn stops_of(stated: &str, fields: &str) -> Vec<(u32, Option<u32>)> {
-        let fields = if fields.contains(r#""calls":[{"name""#) { fields.to_owned() } else { format!(r#"{fields},"calls":[]"#) };
+    /// The links that a route on line 5 with these fields has, as `<caller's file> <file> <name asked for> <strategy>`. Every name
+    /// but `none` has a link into the second file, and the asked names of one letter stop.
+    fn links_of(stated: &str, fields: &str) -> (Vec<String>, Vec<u32>) {
         let route = format!(r#"{{"httpMethod":"GET","path":"/clubs","line":5,"kind":"api","middleware":[],{fields}}}"#);
-        with_run(Given::of(&link_api::Hooks::NONE, stated, &[("src/club.ts", &list("routes", &[route]))]), |cx| {
-            let looped = link_files(cx, &[cx.file_of("src/club.ts")]);
-            assert!(looped.links.is_empty());
+        let holds = [list("routes", &[route]), list("classes", &[class("Club", [2, 40], &[], "")])].join(",");
+        let files = [("src/club.ts", holds.as_str()), ("src/app.ts", "")];
+        with_run(Given::of(&link_api::Hooks::NONE, stated, &files), |cx| {
+            let texts = &cx.run.texts;
+            let looped = link_files_by(cx, &[cx.file_of("src/club.ts")], &|site| {
+                let made = cx.call_link(site, (cx.file_of("src/app.ts"), site.name, 7), Confidence::Extracted, SymbolLinkStrategy::ClassName);
+                match texts.get(site.name) {
+                    "none" => Ok(None),
+                    name if name.len() == 1 => stop(name.as_bytes()[0].into()),
+                    _ => Ok(Some(made)),
+                }
+            });
+            let row = |made: &Made| {
+                let link = made.link;
+                assert_eq!((texts.get(link.source_symbol), link.source_line), ("route:GET /clubs", 5 + u32::from(made.call.is_some())));
+                format!("{} {} {} {:?}", cx.run.path(link.source_file), cx.run.path(link.target_file), texts.get(link.call_name), link.strategy)
+            };
             let line = |stop| if let Stop::Outside((_, line)) = stop { line } else { 0 };
-            looped.stopped.iter().map(|(_, call, stop)| (line(*stop), call.map(|call| call.number))).collect()
+            (looped.links.iter().map(row).collect(), looped.stopped.iter().map(|(_, _, stop)| line(*stop)).collect())
         })
     }
 
     #[test]
-    fn a_route_stops_once_for_each_kind_of_link_it_would_make() {
-        assert_eq!(stops_of("", r#""handler":null"#), []);
-        assert_eq!(stops_of("", r#""handler":"list""#), [(526, None)]);
-        assert_eq!(stops_of(r#""apiContract":true"#, r#""handler":"list""#), [(791, None)]);
-        assert_eq!(stops_of("", r#""handler":null,"middlewareCalls":["signIn"]"#), [(800, None)]);
-        assert_eq!(stops_of("", r#""handler":"list","middlewareCalls":["list"]"#), [(526, None)], "the handler itself is not its middleware");
-        let from = |file: &str| format!(r#""handler":null,"inheritedMiddleware":[{{"file":"{file}","calls":["signIn"]}}]"#);
-        assert_eq!(stops_of("", &from("src/club.ts")), [(809, None)]);
-        assert_eq!(stops_of("", &from("src/other.ts")), [], "a file that is not analyzed");
-        let own = format!(r#""handler":null,{}"#, calls("wash", 6, ""));
-        assert_eq!(stops_of("", &own), [(8266, Some(0))]);
+    fn a_route_has_its_links_in_the_order_of_what_runs() {
+        let mounts = r#""inheritedMiddleware":[{"file":"src/app.ts","calls":["log","list","none"]},{"file":"src/gone.ts","calls":["log"]}]"#;
+        let own = r#""middlewareCalls":["signIn","list","none","check"]"#;
+        let calls = list("calls", &[imported("wash", 6)]);
+        let to = |file, name: &str| format!("{file} src/app.ts {name} ClassName");
+        let of_route = |name| to("src/club.ts", name);
+        let body = "src/club.ts src/club.ts Club RouteOverride".to_owned();
+        let all = [r#""handler":"list","owner":"Club""#, own, mounts, &calls].join(",");
+        let links = [of_route("list"), body, of_route("signIn"), of_route("check"), of_route("log"), of_route("wash")];
+        assert_eq!(links_of("", &all), (links.to_vec(), vec![]), "the handler is not its own middleware, and a mount that is not analyzed has none");
+        assert_eq!(links_of("", r#""handler":null,"owner":"Club","calls":[]"#), (vec![], vec![]));
+        assert_eq!(links_of("", r#""handler":"","owner":"Club","calls":[]"#), (vec![], vec![]), "an empty handler is none");
+    }
+
+    #[test]
+    fn a_link_of_a_route_that_stops_leaves_the_others() {
+        let mount = r#""inheritedMiddleware":[{"file":"src/app.ts","calls":["c","log"]}]"#;
+        let (links, stopped) = links_of("", &format!(r#""handler":"a","middlewareCalls":["b","check"],{mount},"calls":[]"#));
+        assert_eq!((links.len(), stopped), (2, vec![97, 98, 99]));
+    }
+
+    #[test]
+    fn the_handler_of_a_contract_is_no_symbol_of_the_project() {
+        let contract = r#""apiContract":true"#;
+        assert_eq!(links_of(contract, r#""handler":"list","owner":"Club","calls":[]"#), (vec![], vec![]));
+        assert_eq!(links_of(contract, r#""kind":"frontend","handler":"list","calls":[]"#), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_route_calls_from_the_function_it_is_written_in() {
+        let route = |line: u32, fields: &str| {
+            let calls = list("calls", &[imported("wash", line + 1)]);
+            format!(r#"{{"path":"/clubs","line":{line},"kind":"api","handler":null,"middleware":[],{fields},{calls}}}"#)
+        };
+        let routes =
+            [route(5, r#""httpMethod":"GET""#), route(20, r#""httpMethod":null,"registrar":"Club.open""#), route(20, r#""httpMethod":"","registrar":"""#)];
+        let holds = [list("functions", &[function("open", [2, 9], "")]), list("routes", &routes)].join(",");
+        with_run(Given { files: &[("src/club.ts", &holds)], ..Given::default() }, |cx| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let looped = link_files_by(cx, &[cx.file_of("src/club.ts")], &|site| {
+                asked.borrow_mut().push(cx.run.texts.get(site.symbol).to_owned());
+                cx.caches.calls.extra.borrow_mut().push(Made { link: link(cx, site), call: None });
+                Ok(Some(link(cx, site)))
+            });
+            assert_eq!(asked.take(), ["open", "route:USE /clubs @Club.open", "route: /clubs"]);
+            assert_eq!(written(cx, &looped.links), ["route:GET /clubs>wash", "route:USE /clubs @Club.open>wash", "route: /clubs>wash"]);
+            assert_eq!(written(cx, &looped.extra)[0], "open>wash", "what the call adds beside its link is that function's");
+            let callers = looped.links.iter().map(|made| made.call.unwrap().caller);
+            assert_eq!(callers.collect::<Vec<_>>(), [Caller::Route(0), Caller::Route(1), Caller::Route(2)]);
+        });
     }
 }

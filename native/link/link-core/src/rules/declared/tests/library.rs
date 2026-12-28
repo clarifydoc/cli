@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::calls::Place;
-use crate::tests::{import, imports, stop};
+use crate::tests::{import, imports};
 use link_api::{ElementUse, ImportedDirectory};
 
 const NOTHING: [&str; 0] = [];
@@ -158,7 +158,7 @@ fn an_extension_on_a_collection_answers_for_its_element() {
 #[test]
 fn a_nearer_binding_states_the_type_or_that_of_what_it_is_taken_from() {
     let asked = |has: &str| {
-        let files = [caller(["club.kickOff", has, "", "", ""])];
+        let files = [caller(["club.kickOff", has, &takes("squad", " List<Club> ", ""), "", ""])];
         League { hooks: &ELEMENTS, stated: ELEMENTS_STATED, loaded: COLLECTIONS, ..League::of(files) }.ask(|cx| {
             let site = cx.site(CALLER, "Match.start", 5);
             let said = |written: Option<Text>| written.map_or("none", |written| cx.run.texts.get(written)).to_owned();
@@ -171,7 +171,9 @@ fn a_nearer_binding_states_the_type_or_that_of_what_it_is_taken_from() {
     assert_eq!(asked(r#""receiverFrom":{"from":"clubs","type":"Club","awaited":true}"#), is("none", "none"));
     assert_eq!(asked(r#""receiverFrom":{"from":"clubs","type":"List<Club>","element":true}"#), is("Club", "none"));
     assert_eq!(asked(r#""receiverFrom":{"from":"clubs.first","element":true}"#), is("none", "none"));
-    assert_eq!(asked(r#""receiverFrom":{"from":"clubs","element":true}"#), (stop(20134), "none".to_owned()));
+    assert_eq!(asked(r#""receiverFrom":{"from":"clubs","element":true}"#), is("none", "none"));
+    assert_eq!(asked(r#""receiverFrom":{"from":"squad"}"#), is(" List<Club> ", "none"));
+    assert_eq!(asked(r#""receiverFrom":{"from":"squad","element":true}"#), is("Club", "none"));
 }
 
 const PACKAGES: &str = r#""importsNameDirectories":true,"directoryScope":true,"packageEcosystems":["npm"],"has":{"packageDirectory":true}"#;
@@ -231,4 +233,33 @@ fn a_path_through_a_namespace_that_nothing_opens_is_foreign() {
     assert_eq!(asked("kit::Club"), Ok(true));
     assert_eq!([asked("Club"), asked("kit::Car"), asked("")], [Ok(false), Ok(false), Ok(false)]);
     assert_eq!(asked("Club::Club"), Ok(false), "a class of the project owns it");
+}
+
+/// What answers `kickOff` on a property of a value that a binding around the call types.
+fn on_property(called: &str, from: &str, files: &[(&'static str, String)]) -> Vec<String> {
+    let read = r#""frontEnd":{"parser":"tree-sitter","grammar":"league"}"#;
+    let mut all = vec![caller([called, &format!(r#""receiverFrom":{{"from":"","type":"{from}"}}"#), "", "", read])];
+    all.extend_from_slice(files);
+    League { hooks: &FIELDS, loaded: r#""hasLoaded":{"libraryPropertyType":true}"#, files: all, ..League::of([]) }.declared()
+}
+
+#[test]
+fn a_property_of_a_bound_value_has_what_the_project_adds_to_its_library_type() {
+    let club = |more: &str| ("club.kt", one_class(without_members("Club", 1, more)));
+    let name = list("properties", &[named("name", "String", "")]);
+    let files = [club(&name), ("text.kt", adds("String", 1, ""))];
+    assert_eq!(on_property("club.name.kickOff", "Club", &files), ["text.kt String.kickOff:2 Injection"]);
+    assert_eq!(on_property("club.badge.kickOff", "Club", &files), NOTHING);
+    assert_eq!(on_property("club.name().kickOff", "Club", &files), NOTHING, "a call is no property");
+    let match_of = ("round.kt", one_class(without_members("Round", 1, &list("properties", &[named("club", "Club", "")]))));
+    let [club, text] = files;
+    assert_eq!(on_property("round.club.name.kickOff", "Round", &[match_of, club, text]), ["text.kt String.kickOff:2 Injection"]);
+}
+
+#[test]
+fn a_property_of_a_bound_value_of_a_library_has_the_type_that_the_library_gives_it() {
+    let files = [("view.kt", adds("View", 1, ""))];
+    assert_eq!(on_property("screen.view.kickOff", "Screen", &files), ["view.kt View.kickOff:2 Injection"]);
+    assert_eq!(on_property("screen.title.kickOff", "Screen", &files), NOTHING);
+    assert_eq!(on_property("screen.view.layer.kickOff", "Screen", &files), NOTHING, "only one step is known");
 }

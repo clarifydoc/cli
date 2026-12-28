@@ -4,6 +4,7 @@ mod arg_kinds;
 mod collection_element;
 mod library_types;
 mod packages;
+mod tuple_elements;
 mod value_out;
 
 use link_api::{CallHooks, Hooks, PackageRules, ValueOut};
@@ -18,6 +19,7 @@ pub static HOOKS: Hooks = Hooks {
     collection_element_of: Some(collection_element::collection_element),
     library_property_type: Some(library_types::library_property_type),
     library_supertypes: Some(library_types::library_supertypes),
-    value_out: &ValueOut { takes: Some(value_out::takes), ..ValueOut::NONE },
+    value_out: &ValueOut { takes: Some(value_out::takes), at: Some(value_out::at) },
+    tuple_elements_of: Some(tuple_elements::tuple_elements),
     ..Hooks::NONE
 };

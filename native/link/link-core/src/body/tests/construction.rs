@@ -1,6 +1,7 @@
 use super::other_file::step_at;
 use super::*;
-use crate::tests::{playing, with_shared};
+use crate::tests::{import, imports, playing, renaming, with_shared};
+use link_api::{Hooks, ImportedDirectory};
 
 /// What the step says of the one call on line 5 of the first file, made by `caller`.
 fn step(given: Given, caller: &str) -> Res<String> {
@@ -120,4 +121,18 @@ fn a_class_around_the_caller_nests_the_one_it_builds() {
     let play = holds(&[&log, &lap], "");
     let given = Given { language: "cpp", files: &[("app.go", &play), ("lap.go", &other)], ..Given::default() };
     assert_eq!(step(given, "LapLog.play").unwrap(), "app LapLog::Lap.constructor:21");
+}
+
+#[test]
+fn a_package_that_the_function_renames_is_what_another_import_binds() {
+    const PACKAGES: Hooks = Hooks { package_directory: Some(|_, source, _, _| ImportedDirectory::At(source.to_string())), ..Hooks::NONE };
+    let of = |rows: &[String]| {
+        let club = |line: u32| holds(&[&made("Club", line, "constructor", "")], "");
+        let (play, home, away) = (fields(&[&playing("new kit.Club", ""), &imports(rows)]), club(20), club(40));
+        let files = [("app.go", play.as_str()), ("home/club.go", &home), ("away/club.go", &away)];
+        let stated = r#""importsNameDirectories":true,"directoryScope":true,"packageEcosystems":["npm"],"has":{"packageDirectory":true}"#;
+        step(Given { language: "go", hooks: &PACKAGES, stated, files: &files, ..Given::default() }, "play").unwrap()
+    };
+    let rows = [import("home", r#""specifiers":["kit"]"#), renaming("away", "kit")];
+    assert_eq!([of(&rows), of(&rows[1..])], ["home/club Club.constructor:21", "away/club Club.constructor:41"]);
 }

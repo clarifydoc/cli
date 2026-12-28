@@ -1,7 +1,8 @@
 //! The last name alone, where one definition of the project has it (strategy 7).
 
 use super::{answered, Asked, Found, Step};
-use crate::basics::names::{last_step, receiver_segment};
+
+use crate::basics::names::{after_last, last_step, receiver_segment};
 use crate::classes::Hit;
 use crate::languages::{package_scoped, same_family};
 use crate::shape::SETUP;
@@ -121,12 +122,16 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         // The member of a base answers for every class below it, unless the call speaks of this one.
-        never!(def.has(SymbolDef::OVERRIDES_BASE), 15401);
+        if def.has(SymbolDef::OVERRIDES_BASE) && !self.override_in_sight(site, receiver.parts, def.name)? {
+            return Ok(None);
+        }
         if !self.sees_restricted(file, entry.file, self.rest_of(def).restricted_to)? {
             return Ok(None);
         }
         // A class that a function declares is no base outside of it.
-        never!(class.is_some() && texts.get(receiver.head) == "super", 15405);
+        if class.is_some() && texts.get(receiver.head) == "super" && self.function_own_class_at((entry.file, def.line), (file, site.line)) {
+            return Ok(None);
+        }
         Ok(Some(Candidate { file: entry.file, def, class, of_imported_project }))
     }
 
@@ -220,7 +225,9 @@ impl<'m> Cx<'_, 'm> {
                 }
                 // `HttpClient.get()` of a class that the project does not have.
                 None if receiver.of_two => return Ok(true),
-                None => never!(run.gives(language, ManifestFactsHas::LexicalConstants), 15455),
+                // A constant that no class or module of the project spells is a library's.
+                None if run.gives(language, ManifestFactsHas::LexicalConstants) && !self.is_project_constant(receiver.head)? => return Ok(true),
+                None => {}
             }
         }
         // A binding of the module states its type as a local does.
@@ -259,9 +266,8 @@ impl<'m> Cx<'_, 'm> {
                 let off_library = !receiver.of_two && receiver.is_untyped && !declared.by_chain && (entry.is_none() || declared.by_nearer);
                 if let Some(class) = only.class.filter(|_| off_library) {
                     if self.library_type_part(TypeRef { name: class, file: only.file })? {
-                        let fit = Fit::of_call(run, site.call);
-                        never!(fit.count.is_some() || fit.labels.is_some(), 15487);
-                        return Ok(false);
+                        let member = run.texts.keep(after_last(run.texts.get(only.def.name), "."));
+                        return Ok(!self.library_part_fits(TypeRef { name: class, file: only.file }, member, &Fit::of_call(run, site.call))?);
                     }
                 }
                 Ok(true)
@@ -277,23 +283,13 @@ impl<'m> Cx<'_, 'm> {
         if receiver.parts[before - 1] != class {
             let language = run.language_of(site.file);
             let names_packages = run.states(language, |facts| facts.imports_declared_packages) || run.states(language, |facts| facts.imports_name_packages);
-            never!(before >= 3 && names_packages && self.spells_a_package(&receiver.parts[..before]), 15479);
-            return Ok(false);
+            return Ok(before >= 3 && names_packages && self.written_library_package(site, &receiver.parts[..before])?);
         }
         if shadowed {
             return Ok(false);
         }
         let path: Vec<&str> = receiver.parts[..before].iter().map(|part| run.texts.get(*part)).collect();
         self.qualified_elsewhere(only.file, &path.join("."), class, site.file)
-    }
-
-    /// Whether the names are those of packages (`java.nio.file`) and the last one is that of a class.
-    fn spells_a_package(self, names: &[Text]) -> bool {
-        let is_package = |name: &str| name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'));
-        let Some((class, packages)) = names.split_last() else { return false };
-        let class = self.run.texts.get(*class);
-        let is_class = class.starts_with(|c: char| c.is_ascii_uppercase()) && class.chars().all(is_word) && class.contains(|c: char| c.is_ascii_lowercase());
-        is_class && packages.iter().all(|name| is_package(self.run.texts.get(*name)))
     }
 
     /// Whether the file shows the definition (`Some(true)`), or imports nothing that could show one (`Some(false)`). `None`

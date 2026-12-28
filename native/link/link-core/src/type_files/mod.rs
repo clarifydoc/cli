@@ -61,7 +61,8 @@ pub struct Cache {
     importers_by_name: OnceCell<Groups<(FileId, u32)>>,
     /// `memos.inheritedNames`
     inherited: Cached<Id<ClassInfo>, Rc<[Text]>>,
-    inherited_open: InFlight<Id<ClassInfo>>,
+    /// The classes whose names are being gathered, each with those of so far.
+    inherited_open: InFlight<(Id<ClassInfo>, Rc<[Text]>)>,
     /// `import_rename`: by the file and the name there.
     import_renames: Cached<(FileId, Text), Option<imported::Rename>>,
     /// `memos.typeFile`

@@ -2,7 +2,9 @@
 //! members of a type, the steps of a receiver, which overloads a call fits, which file a name alone may reach. It is all
 //! ported, so nothing here waits for a part.
 
+pub(crate) mod arg_fit;
 pub(crate) mod callers;
+mod filled;
 pub(crate) mod fit;
 pub(crate) mod limits;
 pub(crate) mod links;
@@ -11,6 +13,7 @@ pub(crate) mod overloads;
 pub(crate) mod packages;
 pub(crate) mod receiver;
 pub(crate) mod targets;
+pub(crate) mod type_hierarchy;
 pub(crate) mod types;
 
 use crate::groups::Groups;

@@ -1,6 +1,8 @@
 //! The imports that bind names at a line, where a function of the file may import something for itself.
 
+use super::bindings::lists_original;
 use crate::Cx;
+use link_api::{Run, Text};
 use model::{FileId, ImportInfo};
 use std::cmp::Reverse;
 use std::rc::Rc;
@@ -27,6 +29,24 @@ impl<'m> Imports<'m> {
         let of_file = self.of_file;
         let here = self.here.as_deref();
         (0..self.len()).map(move |at| &of_file[here.map_or(at, |here| here[at] as usize)])
+    }
+
+    /// Whether one of these imports lists the name. Who has rows of a line asks here and never the import itself: a function's
+    /// own may list what it gives another name to (`from cup.match import Match as CupMatch`), and where another import of the
+    /// file binds that name, this one does not.
+    // port: src/core/import-scope.ts#scopedRows@87d00d4729c3
+    pub(crate) fn lists(&self, run: &Run, import: &ImportInfo, name: Text) -> bool {
+        run.specifiers(import).has(name) && !self.hides(run, import, name)
+    }
+
+    /// The names that one of these imports lists, without those that [`lists`](Self::lists) denies.
+    pub(crate) fn names<'s, 'r>(&'s self, run: &'s Run<'r>, import: &'s ImportInfo) -> impl Iterator<Item = Text> + use<'s, 'r, 'm> {
+        run.specifiers(import).iter().filter(move |name| !self.hides(run, import, *name))
+    }
+
+    fn hides(&self, run: &Run, import: &ImportInfo, name: Text) -> bool {
+        let bound_beside = || self.of_file.iter().any(|other| run.specifiers(other).has(name) && !lists_original(run, other, name));
+        self.here.is_some() && import.scope(run.model()).is_some() && lists_original(run, import, name) && bound_beside()
     }
 }
 

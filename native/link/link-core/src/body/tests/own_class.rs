@@ -208,10 +208,11 @@ fn a_member_that_an_import_brings_comes_behind_those_of_the_class() {
 #[test]
 fn what_takes_a_module_in_is_asked_last() {
     let of = |stated: &str, name: &str| {
-        let file = list("classes", &[club(name, "")]);
-        step(Given { stated, files: &[(CLUB, &file)], ..Given::default() }, "Club.run", 3)
+        let takes = r#""implements":["Club"],"mixins":[{"name":"Club","kind":"include"}]"#;
+        let file = list("classes", &[club(name, ""), holds("Team", [20, 29], &["tally"], takes)]);
+        step(Given { stated, files: &[(CLUB, &file)], ..Given::default() }, "Club.run", 3).unwrap()
     };
     let calls = r#""mixinsCallIncluders":true"#;
-    assert_eq!([of("", "tally"), of(calls, "this.engine.tally")].map(Result::unwrap), ["on", "on"]);
-    assert_eq!([of(calls, "tally"), of(calls, "self.tally")], [stop(18003), stop(18003)]);
+    assert_eq!([of("", "tally"), of(calls, "this.engine.tally")], ["on", "on"]);
+    assert_eq!([of(calls, "tally"), of(calls, "self.tally")], ["Team.tally:21", "Team.tally:21"]);
 }

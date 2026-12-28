@@ -76,6 +76,24 @@ fn a_class_inherits_the_names_that_its_bases_state_in_their_files() {
 }
 
 #[test]
+fn a_class_that_is_asked_about_inside_its_own_answer_has_the_names_of_so_far() {
+    let heir = classes(&[r#"{"name":"Derby","line":1,"endLine":2,"extends":"Match"}"#]);
+    with("", &[("derby.x", &heir)], |cx| {
+        let (file, open_now) = (cx.file_of("derby.x"), &cx.caches.type_files.inherited_open);
+        let start = cx.class_of(at(cx, "derby.x", "Derby")).unwrap();
+        let names = || cx.inherited_names(file, 0).unwrap().iter().map(|name| cx.run.texts.get(*name)).collect::<Vec<_>>();
+        {
+            let _outer = crate::calls::guards::open(open_now, (start, [].into()));
+            assert_eq!(names(), [""; 0]);
+            let _inner = crate::calls::guards::open(open_now, (start, [cx.name("Timed")].into()));
+            assert_eq!(names(), ["Timed"]);
+        }
+        assert_eq!(names(), ["Match"], "nothing of that was kept");
+        assert!(open_now.borrow().is_empty());
+    });
+}
+
+#[test]
 fn a_supertype_that_is_written_through_its_package_is_that_class() {
     let club = format!(r#""packageName":"com.example.league",{}"#, classes(&[r#"{"name":"Club","line":1,"endLine":2}"#]));
     let heir = format!(r#""packageName":"com.example.cup",{}"#, classes(&[r#"{"name":"Derby","line":1,"endLine":2}"#]));

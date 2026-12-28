@@ -6,4 +6,6 @@ const TYPES = [
   ...["scala.concurrent.Future[Club]", "scala . util . Try [Club]", "Cats.Chain[Club]", "Option[league.Club]", "Option[List[Club]]", "Option[(Club, Boot)]", "Future<Club>", "Option", "Option[]", "Option[ Club ]", " Option[Club] ", "Map[Boot, Club]", "Option[Club] | Null", "Option[Club, Boot]", "Option [Club]?"],
 ];
 
-export const worlds = [{ files: [{ path: "Kits.scala" }], ask: [["collectionElementOf", ["scala"], [...SHARED_TYPES, ...TYPES], USES]] }];
+const RECEIVERS = ["club", "clubGate", "c", "c1", "club2Gate", "Club", "club_gate", "_club", "", "club.gate", "clüb", "ümit", "2club", "club\n"];
+
+export const worlds = [{ files: [{ path: "Kits.scala" }], ask: [["typeNamedByReceiver", ["scala"], RECEIVERS], ["collectionElementOf", ["scala"], [...SHARED_TYPES, ...TYPES], USES]] }];

@@ -655,7 +655,7 @@ fn callable_type_names<'r>(run: &'r Run, language: Language) -> LookupSet<&'r st
 
 /// `League::Club` and `league.Club` → `Club`.
 // port: src/core/symbol-linker.ts#lastNameOf@bdb9bd39f770
-fn last_name_of(name: &str) -> &str {
+pub(crate) fn last_name_of(name: &str) -> &str {
     let last = name.split("::").last().unwrap_or(name);
     last.rsplit(['.', '\\']).next().unwrap_or(last)
 }

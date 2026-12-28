@@ -1,15 +1,22 @@
+mod around_class;
 mod construction;
+mod declared_type;
 mod end;
 mod last_name;
+mod member_meant;
 mod other_file;
 mod own_class;
+mod own_type;
 mod paths;
 mod scopes;
+mod subjects;
+mod syntax;
+mod target;
 mod through_import;
 mod writes;
 
 use super::*;
-use crate::tests::{call, calls, class, definition, fields, function, list, stop, with_run, with_tables, Given};
+use crate::tests::{call, calls, class, definition, fields, function, list, with_run, with_tables, Given};
 use crate::{LinkForm, Tables};
 use link_api::Run;
 use model::{Confidence, Num};
@@ -97,7 +104,7 @@ fn a_bare_call_in_a_class_means_its_own_member() {
     assert_eq!(answer(r#""explicitSelfMembers":true"#, &without, "Club.run", 3), Ok(None), "nothing has the name");
     let both = holding(&[&beside], &[&club], "");
     assert_eq!(answer(NO_RULE, &both, "Club.run", 3), found("warm", 20), "a function of the file comes before the member");
-    assert_eq!(answer(r#""bareMembersHideFunctions":true"#, &both, "Club.run", 3), stop(14381));
+    assert_eq!(answer(r#""bareMembersHideFunctions":true"#, &both, "Club.run", 3), found("Club.warm", 6), "a class hides it there");
 }
 
 #[test]
@@ -113,17 +120,18 @@ fn a_member_of_itself_is_one_of_the_class_of_the_caller() {
 }
 
 #[test]
-fn the_receiver_of_a_call_on_the_base_has_no_link() {
+fn super_is_the_method_of_the_base_unless_it_is_a_receiver() {
     let with = |also: &[String]| {
         let open = function("open", [2, 5], &list("calls", &[&[call("super", 3, "")], also].concat()));
-        let given = Given { files: &[(CLUB, &holding(&[&open], &[], ""))], stated: r#""explicitSelfMembers":true"#, ..Given::default() };
-        with_run(given, |cx| {
+        let team = class("Team", [20, 29], &[function("open", [22, 23], "")], "");
+        let file = holding(&[], &[&class("Club", [1, 9], &[open], r#""extends":"Team""#), &team], "");
+        with_run(Given { files: &[(CLUB, &file)], stated: r#""explicitSelfMembers":true"#, ..Given::default() }, |cx| {
             let (file, model) = (cx.file_of(CLUB), cx.run.model());
-            let call = &cx.run.analysis(file).functions.of(model)[0].calls.of(model)[0];
-            told(cx, cx.resolve_call_to_definition_body(Site::new(file, cx.name("open"), call, false)))
+            let call = &cx.run.analysis(file).classes.of(model)[0].methods.of(model)[0].calls.of(model)[0];
+            told(cx, cx.resolve_call_to_definition_body(Site::new(file, cx.name("Club.open"), call, false)))
         })
     };
-    assert_eq!(with(&[]), stop(14549));
+    assert_eq!(with(&[]), found("Team.open", 22));
     assert_eq!(with(&[call("super(club).open", 3, "")]), Ok(None), "it is the receiver of another call");
 }
 
@@ -240,7 +248,8 @@ fn from_factory(name: &str, call: &str, factory: &str, more: &str) -> Answer {
 
 const VIA: &str = r#""via":"useCup""#;
 const RETURNED: &str = r#""returnedMembers":[{"key":"draw","kind":"function"},{"key":"redraw","kind":"function","local":"draw"},{"key":"count","kind":"value"},
-    {"key":"close","kind":"inline"},{"key":"seats","kind":"object"},{"key":"rest","kind":"open"}]"#;
+    {"key":"close","kind":"inline"},{"key":"seats","kind":"object"},{"key":"rest","kind":"open"},
+    {"key":"open","kind":"function"},{"key":"build","kind":"function","local":"factory"}]"#;
 
 #[test]
 fn a_member_of_what_a_factory_states_is_the_function_inside() {
@@ -250,6 +259,8 @@ fn a_member_of_what_a_factory_states_is_the_function_inside() {
     assert_eq!(of("cup.close", ""), found("useCup", 10), "its calls are those of the factory");
     assert_eq!([of("cup.count", ""), of("cup.lost", "")], [Ok(None), Ok(None)], "never the factory for a plain value");
     assert_eq!(of("cup.rest", ""), found("useCup", 10), "the source does not say what it is");
+    let words = [of("cup.open", ""), of("cup.build", "")];
+    assert_eq!(words, [found("useCup", 10), found("useCup", 10)], "functions called like the words `open` and `factory` are read as these");
 }
 
 #[test]

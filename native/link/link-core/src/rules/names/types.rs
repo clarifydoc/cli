@@ -3,7 +3,7 @@
 use crate::calls::guards::set;
 use crate::calls::{CallAt, NestedType, ResolvedType};
 use crate::imports::bindings::is_wildcard_import;
-use crate::lookup::pick::Keep;
+use crate::lookup::pick::{path_to, Keep};
 use crate::members::owner_of;
 use crate::members::owner_path::owner_qualifier;
 use crate::type_files::namespaced::ScopeOf;
@@ -42,7 +42,13 @@ impl<'m> Cx<'_, 'm> {
         if let Some(aliased) = self.nested_class_alias(name, file, as_written)? {
             return found(aliased);
         }
-        never!(self.nested_beside_import(file, name), 21939);
+        if self.nested_beside_import(file, name) {
+            match self.beside_imported(name, file, as_written)? {
+                Told::Is(class) => return found(class),
+                Told::Nothing => return Ok(None),
+                Told::Unsaid => {}
+            }
+        }
         // A path out of an inline module (`super::Kit` in `mod tests`) starts one level deeper than the same text beside it.
         let depth = as_written.map_or(Some(0), |written| self.path_depth(written, file, line));
         let depth = depth.map_or(u32::MAX, |depth| depth as u32);
@@ -72,6 +78,24 @@ impl<'m> Cx<'_, 'm> {
             caches.keep(key, answer);
         }
         on_line(answer)
+    }
+
+    /// The nested class that a type still means by its path (`Club.Kit`) where the file imports the bare name. Nothing where
+    /// that import names no file of the project; `Unsaid` where it names one, for the rules of imports find its class.
+    // port: src/core/symbol-linker.ts#besideImported@94c98e172ad5
+    fn beside_imported(self, name: Text, file: FileId, written: Option<&str>) -> Res<Told<TypeRef>> {
+        let (run, model) = (self.run, self.run.model());
+        let path = path_to(written, run.texts.get(name));
+        if path.len() > 1 {
+            return Ok(self.class_at_path(&path, file, None)?.map_or(Told::Unsaid, Told::Is));
+        }
+        for import in run.imports_of(file) {
+            let binds = import.scope(model).is_none() && (run.specifiers(import).has(name) || is_wildcard_import(run, import));
+            if binds && self.import_path(import.source.into(), file)?.is_some() {
+                return Ok(Told::Unsaid);
+            }
+        }
+        Ok(Told::Nothing)
     }
 
     /// The same class by the key of the twin that the written type means.
@@ -118,11 +142,7 @@ impl<'m> Cx<'_, 'm> {
                 }
             }
         }
-        let imported = match self.scoped_type_ref(name, file)? {
-            Some(bound) => Some(bound),
-            None => self.imported_type_ref(name, file, project)?,
-        };
-        if let Some((name, at)) = imported {
+        if let Some((name, at)) = self.imported_type_ref(name, file, project)? {
             return found(at.map(|file| TypeRef { name, file }));
         }
         match self.resolved_behind_alias(name, file, project, scope)? {

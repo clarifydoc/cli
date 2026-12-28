@@ -222,7 +222,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let imports = self.imports_here(asked.site.file);
         if imports
             .iter()
-            .any(|import| self.run.specifiers(import).has(asked.written) || self.own_value(import.aliases(self.run.model()), asked.written).is_some())
+            .any(|import| imports.lists(self.run, import, asked.written) || self.own_value(import.aliases(self.run.model()), asked.written).is_some())
         {
             named.files = named.files.iter().copied().filter(|file| !registered(*file)).collect();
         }

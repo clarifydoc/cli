@@ -75,7 +75,13 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The definition as one that a call is held against.
     fn taking(self, method: &'m FunctionInfo) -> FitDef<'m> {
         let model = self.run.model();
-        FitDef { line: method.line, params: passed_params(model, method.params).collect(), variadic: method.variadic(model).is_some(), min: None, max: None }
+        FitDef {
+            line: method.line,
+            params: passed_params(model, method.params).collect(),
+            variadic: method.variadic(model) == Some(true),
+            min: None,
+            max: None,
+        }
     }
 
     /// What builds a type and rests on its declaration, or on a constructor that a file of the type's folder writes. Where the

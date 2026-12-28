@@ -84,10 +84,12 @@ impl<'r> Cx<'r, '_> {
 
     /// The files directly in the directory, which has no `/` at its end.
     fn files_in(self, dir: Text) -> &'r [FileId] {
-        let by_directory = self.files_by_directory();
         let dir = self.run.texts.get(dir);
-        let slashed = if dir.is_empty() { Some(Text::EMPTY) } else { self.run.texts.find(&format!("{dir}/")) };
-        slashed.and_then(|dir| by_directory.get(dir)).map_or(&[], Vec::as_slice)
+        if dir.is_empty() {
+            self.files_in_folder("")
+        } else {
+            self.files_in_folder(&format!("{dir}/"))
+        }
     }
 
     /// The files of every package that the package of the file imports. A value has its type wherever some file of the package

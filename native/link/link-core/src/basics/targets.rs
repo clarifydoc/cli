@@ -56,11 +56,14 @@ impl Cx<'_, '_> {
         if holds_test_data(file) && !holds_test_data(from) {
             return Ok(false);
         }
-        let is_test = |(file, language): (FileId, Option<Language>)| -> Res<bool> {
-            let Some(language) = language else { outside!(6746) };
-            Ok(if language == run.language_of(file) { self.is_test_file(file) } else { link_shared::is_test_file(run.path(file), language, run) })
+        let is_test = |(file, language): (FileId, Option<Language>)| {
+            if language == Some(run.language_of(file)) {
+                self.is_test_file(file)
+            } else {
+                link_shared::is_test_file(run.path(file), language, run)
+            }
         };
-        Ok(!is_test(target)? || is_test(source)?)
+        Ok(!is_test(target) || is_test(source))
     }
 
     /// What the catalog says of the name for the family of the file: a class of another family is none of the name.
@@ -139,7 +142,19 @@ mod tests {
 
     #[test]
     fn a_name_alone_reaches_the_one_definition_of_the_family_and_the_sub_project() {
-        let paths = ["a.go", "b.go", "c.kt", "d.kit", "e.kit", "f.none", "g_test/__tests__/a.go", "tests/fixtures/a.go", "__tests__/b.go", "testdata/b.go"];
+        let paths = [
+            "a.go",
+            "b.go",
+            "c.kt",
+            "d.kit",
+            "e.kit",
+            "tests/e.kit",
+            "f.none",
+            "g_test/__tests__/a.go",
+            "tests/fixtures/a.go",
+            "__tests__/b.go",
+            "testdata/b.go",
+        ];
         over(&paths, |cx| {
             let safe = |from: &str, file: &str, count, project: &str, across| {
                 let entry = Entry { file: Some(cx.file_of(file)), project: cx.name(project), count };
@@ -154,7 +169,8 @@ mod tests {
             assert_eq!(["g_test/__tests__/a.go", "tests/fixtures/a.go", "testdata/b.go"].map(|file| safe("a.go", file, 1, "club", false)), [Ok(false); 3]);
             assert_eq!(safe("__tests__/b.go", "g_test/__tests__/a.go", 1, "club", false), Ok(true));
             assert_eq!(safe("testdata/b.go", "tests/fixtures/a.go", 1, "club", false), Ok(false));
-            assert_eq!(safe("d.kit", "e.kit", 1, "club", false), crate::tests::stop(6746));
+            // A file of a family that no language of the run reads is a test by the names that all languages have.
+            assert_eq!([safe("d.kit", "e.kit", 1, "club", false), safe("d.kit", "tests/e.kit", 1, "club", false)], [Ok(true), Ok(false)]);
             let nowhere = Entry { file: None, project: cx.name("club"), count: 1 };
             assert_eq!(cx.is_safe_heuristic_target(nowhere, cx.file_of("a.go"), cx.name("club"), false), Ok(false));
         });

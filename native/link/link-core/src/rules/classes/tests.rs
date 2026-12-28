@@ -3,9 +3,14 @@
 mod bare_nested;
 mod entries;
 mod heads;
+mod library_package;
 mod members;
+mod namesakes;
 mod paths;
+mod specialization;
+mod strangers;
 mod stray;
+mod written_path;
 
 use crate::tests::{class, classes, fields, function, playing, with_shared, Given, PATH_HOOKS};
 use crate::{Cx, Link, Res, Site};

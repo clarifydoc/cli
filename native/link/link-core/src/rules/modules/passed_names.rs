@@ -59,7 +59,9 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let no_class = run.states(run.language_of(site.file), |facts| facts.passed_name_is_no_class);
-        never!(no_class && self.lands_on_class(&link), 12197);
+        if no_class && self.lands_on_class(&link) {
+            return self.type_reference(site, link);
+        }
         Ok(Some(passes(link)))
     }
 

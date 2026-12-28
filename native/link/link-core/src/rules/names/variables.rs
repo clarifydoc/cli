@@ -1,0 +1,122 @@
+//! What a variable that a call hands over is declared as: a parameter or a local of the function around it, or a field.
+
+use crate::tables::InFile;
+use crate::{Cx, Res};
+use js_regex::js_regex;
+use link_api::{OverloadTypeKey, Text};
+use link_shared::written::matching_bracket;
+use model::{is_space, said, ClassInfo, FileId, FunctionInfo, FunctionInfoLocalTypes, Id};
+use std::borrow::Cow;
+
+/// Where a variable is read (`{ fn, cls }` and the callback `inherited` of the TypeScript).
+#[derive(Clone, Copy)]
+pub(crate) struct VariableSite {
+    pub function: Id<FunctionInfo>,
+    /// The line whose locals count, of a function that states the blocks of them. All of them without one.
+    pub line: Option<u32>,
+    /// The class whose fields the function sees, in the file of the call.
+    pub class: Option<InFile<ClassInfo>>,
+    /// Whether a field of a base counts too.
+    pub inherited: bool,
+}
+
+/// `auto club = Club(3);`: the class that the only initializer of a local builds, a call with nothing read off its result
+/// (`Club(3).coach()`).
+// port: src/core/symbol-linker.ts#constructedType@d02eb7223e9d
+fn constructed_type<'m>(cx: Cx<'_, 'm>, locals: &[&'m FunctionInfoLocalTypes], is_class: &dyn Fn(&str) -> bool) -> Option<&'m str> {
+    let [local] = locals else { return None };
+    let from = said(local.from).filter(|_| said(Some(local.r#type)).is_none())?;
+    let from = cx.run.text(from).trim_end_matches(is_space);
+    let head = js_regex!(r"^([A-Za-z_]\w*)\s*[({]").exec(from, 0)?;
+    let end = matching_bracket(from, head.end() - 1, "\"")?;
+    let class = head.get(1)?;
+    (end + 1 >= from.len() && is_class(class)).then_some(class)
+}
+
+impl<'m> Cx<'_, 'm> {
+    /// The type that the variable is declared with, as written: that of a parameter of the function, of a typed local, of a
+    /// field of the class, then of one of its bases. A local that only its initializer states hides a field of its name: what
+    /// types it is that call or read, or nothing does.
+    // port: src/core/symbol-linker.ts#declaredVariableType@dce27b18345e
+    pub(crate) fn declared_variable_type(self, name: &str, site: VariableSite, is_class: &dyn Fn(&str) -> bool) -> Res<Option<&'m str>> {
+        let (run, model) = (self.run, self.run.model());
+        let function = site.function.of(model);
+        let is_written = |written: &&'m str| !written.is_empty();
+        let locals: Vec<&'m FunctionInfoLocalTypes> = self.locals_visible_at(site.function, site.line).filter(|local| run.text(local.name) == name).collect();
+        let param = function.params.of(model).iter().find(|param| run.text(param.name) == name && param.is_receiver(model) != Some(true));
+        let local = param
+            .and_then(|param| param.r#type.map(|written| run.text(written)))
+            .or_else(|| locals.iter().map(|local| run.text(local.r#type)).find(is_written))
+            .or_else(|| constructed_type(self, &locals, is_class));
+        if local.is_some_and(|local| !local.is_empty()) || locals.iter().any(|local| said(local.from).is_some()) {
+            return Ok(local.filter(is_written));
+        }
+        let Some((file, class)) = site.class else { return Ok(None) };
+        if let Some(own) = class.of(model).properties.of(model).iter().find(|field| run.text(field.name) == name) {
+            return Ok(own.r#type.map(|written| run.text(written)).filter(is_written));
+        }
+        match run.texts.find(name) {
+            Some(name) if site.inherited => self.inherited_field_type(class, file, name),
+            _ => Ok(None),
+        }
+    }
+
+    /// The declared type of a field that the class has from a base, for a reader in the file (`inherited_field`).
+    // port: src/core/symbol-linker.ts#inheritedFieldType@4c750b033da9
+    // port: src/core/symbol-linker.ts#inheritedFieldOf@1967437262e9
+    pub(crate) fn inherited_field_type(self, class: Id<ClassInfo>, file: FileId, name: Text) -> Res<Option<&'m str>> {
+        let known = &self.caches.rules.names.inherited_fields;
+        let found = known.get_or_try((class, file, name), || Res::Ok(self.inherited_field((file, class), name)?.and_then(|field| field.r#type)))?;
+        Ok(found.map(|written| self.run.text(written)))
+    }
+
+    /// The key that overloads compare the variable by, `?` where nothing declares it. With `pointers` a variable that is
+    /// declared as a pointer is keyed as one, its stars behind the type.
+    // port: src/core/symbol-linker.ts#variableKind@7bb5fda038c3
+    pub(crate) fn variable_kind(
+        self,
+        written: &'m str,
+        site: VariableSite,
+        key_of: OverloadTypeKey,
+        is_class: &dyn Fn(&str) -> bool,
+        pointers: bool,
+    ) -> Res<Cow<'m, str>> {
+        let (run, model) = (self.run, self.run.model());
+        let unknown = Cow::Borrowed("?");
+        // `*name`: what a pointer to a class points at. An iterator or a smart pointer states nothing that overloads compare.
+        let dereferenced = written.strip_prefix('*');
+        let name = dereferenced.unwrap_or(written);
+        let Some(declared) = self.declared_variable_type(name, site, is_class)? else { return Ok(unknown) };
+        let function = site.function.of(model);
+        let mut spelled = Cow::Borrowed(declared);
+        if pointers && dereferenced.is_none() {
+            let locals: Vec<_> = self.locals_visible_at(site.function, site.line).filter(|local| run.text(local.name) == name).collect();
+            if let Some(param) = function.params.of(model).iter().find(|param| run.text(param.name) == name && param.is_receiver(model) != Some(true)) {
+                if let Some(whole) = param.type_as_written.map(|whole| run.text(whole)).filter(|whole| whole.contains('*')) {
+                    spelled = Cow::Borrowed(whole);
+                }
+            } else {
+                let own = || site.class.and_then(|(_, class)| class.of(model).properties.of(model).iter().find(|field| run.text(field.name) == name));
+                let pointed = if !locals.is_empty() {
+                    locals.iter().any(|local| run.text(local.r#type) == declared && local.pointer(model).is_some())
+                } else {
+                    own().is_some_and(|field| field.pointer(model).is_some())
+                };
+                if pointed {
+                    spelled = Cow::Owned(format!("{declared}*"));
+                }
+            }
+        }
+        let key = match spelled {
+            Cow::Borrowed(spelled) => key_of(spelled),
+            Cow::Owned(spelled) => Cow::Owned(key_of(&spelled).into_owned()),
+        };
+        // A type that the parameter of a template decides (`range_value_t<T>`) is unknown, unless its head is a class of the
+        // project. Written as it is (`~`), it still meets a parameter that is written the same.
+        let depends = function.dependent_typed(model).unwrap_or_default().of(model).iter().any(|own| run.text(*own) == name);
+        if depends && !is_class(&key) {
+            return Ok(if key.starts_with('~') { key } else { Cow::Owned(format!("~{key}")) });
+        }
+        Ok(if dereferenced.is_some() && !is_class(&key) { unknown } else { key })
+    }
+}

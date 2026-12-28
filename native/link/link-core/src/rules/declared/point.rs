@@ -100,10 +100,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// for a test only. It is none where the implementation is the class that calls (a decorator holds another one of its own
     /// interface), and where an interface that extends this one has implementations of its own.
     fn only_implementation_member(self, from: FileId, point: &Point, class: TypeRef, method: Text) -> Res<Option<Hit>> {
-        let Some(interface) = self.interface_at(class.file, class.name) else {
-            never!(self.class_info(class).is_some_and(|class| class.r#abstract(self.run.model()).is_some()), 26042);
-            return Ok(None);
-        };
+        let Some(interface) = self.interface_at(class.file, class.name) else { return self.only_concrete_member(from, point, class, method) };
         let for_test = self.is_test_support(from);
         let Some(one) = only(interface.impls.iter().filter(|one| for_test || !self.is_test_support(one.file))) else { return Ok(None) };
         let class_of = TypeRef { name: one.class, file: one.file };
@@ -119,6 +116,19 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         // An implementation without the member is an abstract base: the call runs in the one class below it that has it.
         self.override_below(found, method, for_test)
+    }
+
+    /// The method that the one class below an abstract one has, whether it writes it or inherits it. It is none where the
+    /// abstract class itself has that very method: then the call says nothing of the class below.
+    fn only_concrete_member(self, from: FileId, point: &Point, class: TypeRef, method: Text) -> Res<Option<Hit>> {
+        if !self.class_info(class).is_some_and(|class| class.r#abstract(self.run.model()).is_some()) {
+            return Ok(None);
+        }
+        let concrete = self.concrete_below(class, self.is_test_support(from))?;
+        let Some(one) = only(concrete).filter(|one| self.plain(one.name) != point.consumer) else { return Ok(None) };
+        let hit = self.instance_member(one, method, None)?;
+        let declared = self.instance_member(class, method, None)?;
+        Ok(hit.filter(|hit| declared.is_none_or(|declared| (hit.file, hit.symbol) != (declared.file, declared.symbol))))
     }
 
     /// The method that the class writes for the interface by its name, else the one that it has.

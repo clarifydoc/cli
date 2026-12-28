@@ -11,6 +11,7 @@ use model::Language;
 /// The languages with a function here, in any order. What the plugin of a language has, and the order of the
 /// plugins, says the plugin table.
 pub const PLUGINS: &[Plugin] = &[
+    Plugin { language: Language::Cobol, hooks: &link_cobol::HOOKS },
     Plugin { language: Language::Commonlisp, hooks: &link_import_keys::lisp::COMMONLISP },
     Plugin { language: Language::Cpp, hooks: &link_cpp::HOOKS },
     Plugin { language: Language::Crystal, hooks: &link_import_keys::crystal::HOOKS },
@@ -19,6 +20,7 @@ pub const PLUGINS: &[Plugin] = &[
     Plugin { language: Language::Dlang, hooks: &link_import_keys::dlang::HOOKS },
     Plugin { language: Language::Elixir, hooks: &link_elixir::HOOKS },
     Plugin { language: Language::Go, hooks: &link_go::HOOKS },
+    Plugin { language: Language::Groovy, hooks: &link_groovy::HOOKS },
     Plugin { language: Language::Haskell, hooks: &link_import_keys::haskell::HOOKS },
     Plugin { language: Language::Haxe, hooks: &link_import_keys::haxe::HOOKS },
     Plugin { language: Language::Java, hooks: &link_java_kotlin::JAVA },
@@ -40,6 +42,7 @@ pub const PLUGINS: &[Plugin] = &[
     Plugin { language: Language::Rust, hooks: &link_rust::HOOKS },
     Plugin { language: Language::Scala, hooks: &link_scala::HOOKS },
     Plugin { language: Language::Swift, hooks: &link_swift::HOOKS },
+    Plugin { language: Language::Systemverilog, hooks: &link_systemverilog::HOOKS },
     Plugin { language: Language::Typescript, hooks: &link_javascript::HOOKS },
     Plugin { language: Language::Vlang, hooks: &link_import_keys::vlang::HOOKS },
     Plugin { language: Language::Zig, hooks: &link_import_keys::zig::HOOKS },

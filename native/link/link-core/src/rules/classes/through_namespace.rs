@@ -78,8 +78,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(found)
     }
 
+    /// The using-declarations that bring one name into a namespace, by that name in it.
     // port: src/core/symbol-linker.ts#reexportIndex@ff988e3b0eea
-    fn reexports(self) -> &'r Reexports {
+    pub(crate) fn reexports(self) -> &'r Reexports {
         self.caches.rules.classes.reexports.get_or_init(|| {
             let (run, model) = (self.run, self.run.model());
             let mut index = Reexports::default();

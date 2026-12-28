@@ -38,7 +38,28 @@ const REQUIRES = [
 ];
 const RUBY = required.map((file) => file.path).filter((path) => !path.endsWith(".py"));
 
+/** An application, an engine in it and a library: constants named as types, by calls and by what a class extends. */
+const loaded = [
+  {
+    path: "app/models/cup/round.rb",
+    classes: [
+      { name: "Cup::Round", extends: "ApplicationRecord", implements: ["Drawable", "::Club"], methods: [{ name: "draw", calls: ["Tie.new", "shuffle", "XGModel.find"] }] },
+      { name: "::Kit", methods: [] },
+    ],
+    functions: [{ name: "report", calls: ["Club::MatchReport.build", " Seed::pick", "Cup::Round.first"] }],
+    typeReferences: ["Pitch", "Club", "Array[Boot]", "Lib2Go"],
+  },
+  { path: "app/jobs/plain.rb", functions: [{ name: "run", calls: ["Tie.new", "Round.new", "Cup.new"] }] },
+  { path: "lib/empty.rb" },
+  { path: "lib/draws.rb", classes: [{ name: "Cup", methods: [] }], functions: [{ name: "run", calls: ["Round.new", "Tie.new", "Empty.new"] }] },
+  ...["app/models/application_record.rb", "app/models/concerns/drawable.rb", "app/concerns/drawable.rb", "app/models/club.rb", "engines/away/app/models/club.rb", "app/models/club/club.rb"].map((path) => ({ path })),
+  ...["app/models/tie.rb", "app/models/cup/tie.rb", "app/models/cup/round/tie.rb", "app/tie.rb", "tie.rb", "spec/tie.rb", "app/models/club/match_report.rb", "app/services/xg_model.rb", "lib/seed.rb", "engines/away/lib/seed.rb"].map((path) => ({ path })),
+  ...["glib/seed.rb", "lib/pitch.rb", "lib/deep/pitch.rb", "lib/array.rb", "lib/boot.rb", "lib/lib2_go.rb", "app/models/kit/pitch.rb"].map((path) => ({ path })),
+];
+const RECEIVERS = ["club", "match_report", "@match_report", "@@match_report", "@@@match_report", "match__report", "_club", "club_", "club2_v3", "match_2", "Club", "matchReport", "", "@", "club.gate", "2club", "clüb", "club\n"];
+
 export const worlds = [
+  { files: loaded, ask: [["autoloadedFiles", FILES], ["typeNamedByReceiver", ["ruby"], RECEIVERS]] },
   { files: required, ask: [["resolveImport", RUBY, REQUIRES, [null, "Club"]]] },
   { files, ask: [["constantPaths", FILES], ["constantNesting", FILES, [0, 1, 2, 3, 5, 6, 9, 12, 21, 23, 40, 41, 55]], ["importKey", ["rubygems"], IMPORT_SOURCES]] },
 ];

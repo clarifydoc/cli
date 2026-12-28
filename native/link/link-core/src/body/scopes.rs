@@ -4,15 +4,17 @@
 use super::{Asked, Found, Step};
 use crate::basics::links::receiver_namespace;
 use crate::basics::names::after_last;
+use crate::calls::NamespaceCall;
 use crate::catalogs::class_catalog::own_constructor;
 use crate::classes::Hit;
 use crate::imports::bindings::is_wildcard_import;
 use crate::imports::Defined;
 use crate::languages::{imports_share_scope, textual_include};
+use crate::rules::modules::namespaced::NamespacedHit;
 use crate::{Cx, Link, Res, Site, TypeRef};
 use js_regex::js_regex;
 use link_api::Text;
-use model::{says, Confidence, ManifestFactsHas, SymbolLinkStrategy};
+use model::{said, says, Confidence, ManifestFactsHas, SymbolLinkStrategy};
 use std::ops::ControlFlow;
 
 impl<'m> Cx<'_, 'm> {
@@ -27,7 +29,10 @@ impl<'m> Cx<'_, 'm> {
         }
         if !asked.is_qualified {
             // What a textual include brings is the file's own text: no other scope answers for it.
-            never!(!site.reference && textual_include(self.run, asked.analysis.language), 15281);
+            if !site.reference && textual_include(self.run, asked.analysis.language) {
+                let Some(hit) = self.included_definition(site.file, site.name)? else { return Ok(ControlFlow::Break(None)) };
+                return self.answer(site, hit, Confidence::Inferred, SymbolLinkStrategy::ImportFile);
+            }
             match self.of_included_files(site, asked, found.other_refused)? {
                 ControlFlow::Continue(()) => {}
                 ControlFlow::Break(answer) => return Ok(ControlFlow::Break(answer)),
@@ -58,22 +63,57 @@ impl<'m> Cx<'_, 'm> {
         Ok(ControlFlow::Continue(found))
     }
 
-    /// A function by the name of its namespace, or a class of one that is constructed. No function of a namespace is looked up
-    /// so far.
+    /// A function by the name of its namespace, or a class of one that is constructed.
     fn through_the_namespace(self, site: Site<'m>, asked: &Asked<'m>) -> Res<Option<Link>> {
         let (texts, language) = (&self.run.texts, asked.analysis.language);
         let name = texts.get(site.name);
-        never!(!asked.is_qualified && (says(asked.analysis.declared_namespace) || name.contains('\\')), 15249);
+        let is_the_caller = |hit: &Defined| hit.file == site.file && hit.def.name == site.symbol;
+        if !asked.is_qualified && (says(asked.analysis.declared_namespace) || name.contains('\\')) {
+            let names = self.names_in_the_namespace(site, asked)?;
+            let found = self.namespaced_function(site.file, &names, false, None)?.map(|found| found.hit);
+            if let Some(hit) = found.filter(|hit| !is_the_caller(hit)) {
+                let confidence = if hit.file == site.file { Confidence::Extracted } else { Confidence::Inferred };
+                return self.make_link(site, hit, confidence, SymbolLinkStrategy::Direct).map(Some);
+            }
+        }
         let leaf = texts.keep(after_last(name, "."));
         if self.has_function_namespaces(language) {
-            let receiver = site.receiver_type.map(|receiver| texts.get(receiver));
-            never!(!asked.is_qualified || receiver_namespace(name, receiver, texts.get(leaf)).is_some(), 15258);
+            let path = receiver_namespace(name, site.receiver_type.map(|receiver| texts.get(receiver)), texts.get(leaf));
+            let found = if asked.is_qualified && path.is_none() {
+                None
+            } else {
+                self.function_through_namespace((site.file, site.symbol), NamespaceCall::of(site), leaf, path.filter(|_| asked.is_qualified))?
+            };
+            if let Some(NamespacedHit { hit, contested }) = found {
+                // `league::rank(kit)` in a `rank` of another namespace is no call of itself.
+                if !is_the_caller(&hit) || asked.is_qualified && self.in_another_namespace(site, (hit.file, hit.def))? {
+                    let confidence = if hit.file == site.file && !contested { Confidence::Extracted } else { Confidence::Inferred };
+                    return self.make_link(site, hit, confidence, SymbolLinkStrategy::Direct).map(Some);
+                }
+            }
         }
         if !asked.is_qualified || !self.has_class_namespaces(language)? {
             return Ok(None);
         }
         let Some(built) = self.construction_through_namespace(site, leaf)? else { return Ok(None) };
         self.make_link(site, built, Confidence::Inferred, SymbolLinkStrategy::Constructor).map(Some)
+    }
+
+    /// The names that a bare call can mean where a file states its namespace: `wash()` is that of the namespace, else the global one.
+    /// `\League\wash()` begins at the top, `Kit\wash()` in the namespace of the caller.
+    fn names_in_the_namespace(self, site: Site<'m>, asked: &Asked<'m>) -> Res<Vec<String>> {
+        let run = self.run;
+        let name = run.texts.get(site.name);
+        if let Some(name) = name.strip_prefix('\\') {
+            return Ok(vec![name.to_owned()]);
+        }
+        let of_caller = self.enclosing_callable(site.file, site.symbol)?.and_then(|caller| caller.of(run.model()).namespace(run.model()));
+        let mut names = vec![name.to_owned()];
+        if let Some(namespace) = said(of_caller.or(asked.analysis.declared_namespace)) {
+            names.insert(0, [run.text(namespace), "\\", name].concat());
+            names.truncate(if name.contains('\\') { 1 } else { 2 });
+        }
+        Ok(names)
     }
 
     /// The function of the one file that defines the name, among those that put all their names in the scope of the caller: a
@@ -105,8 +145,15 @@ impl<'m> Cx<'_, 'm> {
             }
             let Some(file) = file.filter(|file| *file != site.file && !hits.iter().any(|hit| hit.file == *file)) else { continue };
             // A header declares what the files beside it define.
-            let ends = declarations.is_some_and(|ends| ends.of(model).iter().any(|end| run.path(file).ends_with(run.text(*end))));
-            never!(ends, 15299);
+            let endings = declarations.map_or(&[][..], |endings| endings.of(model));
+            if endings.iter().any(|end| run.path(file).ends_with(run.text(*end))) {
+                for body in self.definitions_beside(file, endings, site.name)?.into_iter().filter(|body| body.file != site.file) {
+                    match hits.iter_mut().find(|hit| hit.file == body.file) {
+                        Some(hit) => *hit = body,
+                        None => hits.push(body),
+                    }
+                }
+            }
             let inline = if is_module { self.imported_item_name_in(site.file, import.source.into(), site.name, file)? } else { None };
             let inline = inline.and_then(Text::said);
             let mut def = match inline {
@@ -136,8 +183,11 @@ impl<'m> Cx<'_, 'm> {
             hits.push(Defined::of(file, *def));
         }
         let [hit] = hits[..] else { return Ok(ControlFlow::Continue(())) };
-        never!(other_refused, 15319);
-        if site.call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty()) && self.direct_call_misfit(site, &hit.def)? {
+        // Taken from a member that the call cannot mean, it is no call of a function either that it gives too much.
+        if other_refused && self.passes_too_many(language, hit.file, hit.def.name, site.call) {
+            return Ok(ControlFlow::Break(None));
+        }
+        if site.call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty()) && self.direct_call_misfit(site, hit.file, &hit.def)? {
             return Ok(ControlFlow::Break(None));
         }
         self.answer(site, hit, Confidence::Inferred, SymbolLinkStrategy::ImportFile)

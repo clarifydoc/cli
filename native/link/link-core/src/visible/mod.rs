@@ -22,6 +22,8 @@ pub struct Cache {
     imported_files: PerFile<Box<[FileId]>>,
     /// `ctx.importedFilesCache`
     imported_files_of: PerFile<Rc<FileSet>>,
+    /// `ctx.filesByName`
+    files_by_name: OnceCell<Groups<FileId>>,
     /// `ctx.importedProjectsCache`
     imported_projects: PerFile<Box<[Text]>>,
     /// `memos.includeClosure`

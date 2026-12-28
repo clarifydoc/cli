@@ -2,6 +2,7 @@
 
 mod collection_element;
 mod packages;
+mod services;
 mod structural;
 
 use js_regex::js_regex;
@@ -21,6 +22,7 @@ pub static HOOKS: Hooks = Hooks {
         package_private: Some(structural::package_private),
     },
     directory_member_name: Some(directory_member_name),
+    grpc_service_of: Some(services::grpc_service),
     ..Hooks::NONE
 };
 

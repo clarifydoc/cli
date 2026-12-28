@@ -40,6 +40,7 @@ fn a_bare_call_is_declared_as_its_function_says() {
     };
     assert_eq!(of(r#""returnType":"List<Kit>""#), Some(("List<Kit>".into(), String::new(), 30)));
     assert_eq!(of(r#""returnType":"List<T>","typeParameterNames":["T"]"#), Some(("List<T>".into(), "T".into(), 30)));
+    assert_eq!(of(r#""returnType":"""#), None, "an empty type is none");
 }
 
 #[test]

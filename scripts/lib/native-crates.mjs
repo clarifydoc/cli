@@ -1,8 +1,8 @@
 /** What native/Cargo.toml and Cargo.lock say of the crates of native/, for the checks of their sources. */
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tomlValues } from "../native-readers.mjs";
-import { posixFrom } from "./files.mjs";
+import { BUILT, entriesUnder, posixFrom } from "./files.mjs";
 
 /** The code of each language in `folder` (native/): the name of its plugin folder with the paths that belong to it. */
 export function nativeLanguages(folder) {
@@ -52,10 +52,10 @@ function lintsAllowedIn(values) {
  */
 export function nativeManifests(folder) {
   // By its whole name, and not only a plain file: Cargo reads a manifest through a link too.
-  const paths = readdirSync(folder, { recursive: true, withFileTypes: true })
+  const paths = entriesUnder(folder, BUILT)
     .filter((e) => e.name === "Cargo.toml")
     .map((e) => posixFrom(folder, join(e.parentPath, e.name)))
-    .filter((path) => !/(?:^|\/)(?:target|node_modules)\//.test(path) && path !== "Cargo.toml")
+    .filter((path) => path !== "Cargo.toml")
     .sort();
   // `reader = { workspace = true }` leaves it to the workspace to say what `reader` is.
   const shared = new Map();

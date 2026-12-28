@@ -1,14 +1,13 @@
 //! The link of a call by all the rules: what the body says, under the names that the call can have, and what the facts of the
 //! call then leave of it.
 
-use crate::calls::{guards, Dropped};
+use crate::calls::{guards, Dropped, NamespaceCall};
 use crate::classes::Hit;
 use crate::flow::merged_verdict;
 use crate::scopes::span_holds;
 use crate::shape::dotted_leaf;
 use crate::tables::{bare_supertype_name, CallSite};
 use crate::{Cx, InvokeVerdict, Link, LinkForm, Res, Site, Told};
-use js_regex::js_regex;
 use link_api::Text;
 use model::{
     CallInfoConstruction, CallInfoKind, CallInfoThroughVerb, ClassInfo, Confidence, DeclarationSpan, FunctionInfo, Id, ManifestFactsHas, SymbolLinkStrategy,
@@ -64,7 +63,8 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let Some(span) = site.call.declared_at(model).filter(|_| own_file) {
             let of_name = || symbol.strip_prefix(texts.get(name)).is_some_and(|rest| rest.starts_with('.'));
             if link.target_symbol == name || link.strategy == SymbolLinkStrategy::Constructor && of_name() {
-                link = self.pinned_to_declaration(site, span, link)?;
+                let Some(pinned) = self.pinned_to_declaration(site, span, link)? else { return Ok(None) };
+                link = pinned;
             }
         }
         if site.call.bound_outside(model).is_some() && site.kind != CallInfoKind::CrossFile && own_file && link.target_symbol == name {
@@ -159,25 +159,25 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// A link to a function or a class of the caller's own file, held to the declaration that the scopes bind the name to.
+    /// `None` where it leads to another one of the name.
     // port: src/core/symbol-linker.ts#pinnedToDeclaration@3e6677ace466
-    fn pinned_to_declaration(self, site: Site<'m>, span: Id<DeclarationSpan>, link: Link) -> Res<Link> {
+    fn pinned_to_declaration(self, site: Site<'m>, span: Id<DeclarationSpan>, link: Link) -> Res<Option<Link>> {
         let (run, model) = (self.run, self.run.model());
         if self.on_declaration(&[span], &link) {
-            return Ok(Link { declared: true, ..link });
+            return Ok(Some(Link { declared: true, ..link }));
         }
         // The class that is written there, where the index has a later one of its name.
         let mut classes = run.analysis(site.file).classes.of(model).iter();
         if let Some(class) = classes.find(|class| run.class_name(class) == site.name && span_holds(span.of(model), class.line, None)) {
             let link = if link.strategy == SymbolLinkStrategy::Constructor { link.by(SymbolLinkStrategy::Direct) } else { link };
             let on_class = Link { target_symbol: site.name, target_line: class.line, target_column: None, declared: true, ..link };
-            return if site.reference { Ok(on_class) } else { self.construction_of(on_class, site, Some(class)) };
+            return if site.reference { Ok(Some(on_class)) } else { self.construction_of(on_class, site, Some(class)).map(Some) };
         }
         // Who declares the name hands the function on, or a factory gives it back.
         if link.confidence == Some(Confidence::Inferred) || link.strategy == SymbolLinkStrategy::FactoryVia {
-            return Ok(link);
+            return Ok(Some(link));
         }
-        // `handedToHolder`.
-        outside!(13354)
+        Ok(self.handed_to_holder(site, span, &link)?.then_some(Link { confidence: Some(Confidence::Inferred), ..link }))
     }
 
     /// `<Self as Ranked>::rank(self)`, where the project has no trait `Ranked`: what the caller's own type declares for that
@@ -226,17 +226,18 @@ impl<'r, 'm> Cx<'r, 'm> {
                 let on_line = |line| Link { target_line: line, ..at };
                 let mut named = self.functions_named(at.target_file, site.name).map(|function| function.of(model).line);
                 let global = named.find(|line| self.declared_globally(&on_line(*line))).filter(|_| at.target_symbol == site.name);
-                // `reachedFromGlobalScope`.
-                let Some(line) = global else { outside!(13837) };
-                link = Some(on_line(line));
+                link = match global {
+                    Some(line) => Some(on_line(line)),
+                    None => self.reached_from_global_scope(&at)?.then_some(at),
+                };
             }
         }
-        if let Some(at) = link.filter(|_| call.namespace_qualified(model).is_some_and(|path| !run.text(path).is_empty())) {
+        let path = call.namespace_qualified(model).map(|path| run.text(path)).filter(|path| !path.is_empty());
+        if let Some((at, path)) = link.zip(path) {
             if self.names_method(&at) {
                 link = None;
             } else if self.declared_globally(&at) {
-                // `namespacesOwnFunction`.
-                outside!(13842);
+                link = self.namespaces_own_function(at, NamespaceCall::of(site), site.name, path)?;
             }
         }
         if let Some(at) = link.filter(|link| is_built(link) && call.arg_count.is_some()) {
@@ -286,7 +287,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let name = texts.get(site.name);
         let binds = |specifier: &str| specifier == name || specifier.strip_suffix(name).is_some_and(|before| before.ends_with(" as "));
         let imports = self.imports_at_line(site.file, Some(site.line));
-        let bound_by_import = imports.iter().any(|import| import.specifiers.of(model).iter().any(|specifier| binds(run.text(*specifier))));
+        let bound_by_import = imports.iter().any(|import| imports.names(run, import).any(|specifier| binds(texts.get(specifier))));
         let bound_here = self.shadowed_locally(site.file, site.symbol, site.name)?;
         let member = texts.keep(&[name, ".", verb].concat());
         let found = self.resolve_call_to_definition_body(Site { name: member, ..site.without(Dropped::THROUGH_VERB) })?;
@@ -298,27 +299,6 @@ impl<'r, 'm> Cx<'r, 'm> {
             found.target_symbol == member && (found.target_file == site.file || bound_by_import)
         };
         Ok(found.filter(is_member).map(|found| Link { call_name: site.name, ..found }).or(link))
-    }
-
-    /// The function or the class that a call through a namespace (`league::draw()`) names, found by its bare name where no rule
-    /// for namespaces answers.
-    // port: src/core/symbol-linker.ts#throughNamespaceByBareName@cc1c60ab8b20
-    fn through_namespace_by_bare_name(self, site: Site<'m>) -> Res<Option<Link>> {
-        let (texts, language) = (&self.run.texts, self.run.language_of(site.file));
-        if site.kind != CallInfoKind::Internal || site.receiver_type.is_none() {
-            return Ok(None);
-        }
-        let name = texts.get(site.name);
-        let Some((_, leaf)) = name.split_once('.').filter(|(head, _)| !head.is_empty()) else { return Ok(None) };
-        let path = crate::basics::links::receiver_namespace(name, site.receiver_type.map(|of| texts.get(of)), leaf);
-        if path.is_none() || !js_regex!(r"^[A-Za-z_]\w*$").test(leaf) {
-            return Ok(None);
-        }
-        if !self.has_function_namespaces(language) && !self.has_class_namespaces(language)? {
-            return Ok(None);
-        }
-        // `namespaceScope`.
-        outside!(13456)
     }
 }
 

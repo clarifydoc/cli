@@ -205,7 +205,7 @@ impl<'m> Cx<'_, 'm> {
     /// The path of a namespace as code outside its inline namespaces names it: `league::v2::detail` is `league::detail` where
     /// some file opens `league::v2` inline, since what an inline namespace declares is also a member of the one around it.
     // port: src/core/symbol-linker.ts#withoutInlineNamespaces@60d00f6f2dcc
-    fn without_inline_namespaces<'t>(self, language: Language, space: &'t str) -> Cow<'t, str> {
+    pub(crate) fn without_inline_namespaces<'t>(self, language: Language, space: &'t str) -> Cow<'t, str> {
         let run = self.run;
         let inline: Rc<NameSet> = self.caches.type_files.inline_namespaces.get_or(language, || {
             let files = run.files().iter().filter(|file| file.language == language);

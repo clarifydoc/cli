@@ -45,7 +45,7 @@ impl Literals {
 pub struct Initializer {
     pub from: Option<Text>,
     pub awaited: bool,
-    /// `-1`: the element is not known.
+    /// Counted from the end where it is negative.
     pub from_index: Option<i32>,
     pub from_inner: Option<Box<[u32]>>,
     pub element: bool,

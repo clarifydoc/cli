@@ -7,7 +7,7 @@ use crate::name_set::NameSet;
 use crate::tables::InFile;
 use crate::FileSet;
 use link_api::{Cached, NumberMap, PerFile, Text};
-use model::{ClassInfo, FileId, FunctionInfo, Language};
+use model::{ClassInfo, FileId, FunctionInfo, Id, Language};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -41,6 +41,8 @@ pub(crate) struct Cache {
     pub(super) package_segments: OnceCell<NameSet>,
     /// `nestedTypeLeaves`.
     pub(super) nested_type_leaves: OnceCell<NameSet>,
+    /// `usedOwnerMembers`: by the member, the header with its class and the definition.
+    pub(super) used_owner_members: OnceCell<Groups<(FileId, Hit)>>,
     /// `packageIndex`.
     pub(super) package_index: OnceCell<PackageIndex>,
     /// `namespaceHeadMember`, by the file of the caller and the path as it writes it.
@@ -49,4 +51,10 @@ pub(crate) struct Cache {
     pub(super) packaged_classes: OnceCell<Groups<FileId>>,
     /// `reexportedNames`.
     pub(super) reexports: OnceCell<Reexports>,
+    /// `writtenPathDeclarer`, by the file, the name and the line of the class, and the member: the number of the definition.
+    pub(super) written_path_declarer: Cached<(FileId, Text, u32, Text), Option<u32>>,
+    /// The runs of names inside the packages that the files declare (`packageRuns`).
+    pub(super) package_runs: OnceCell<NameSet>,
+    /// `classBySuffix`.
+    pub(super) class_by_suffix: Cached<(FileId, Text), Option<Id<ClassInfo>>>,
 }

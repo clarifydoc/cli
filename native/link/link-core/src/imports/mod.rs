@@ -4,16 +4,17 @@ mod at_line;
 pub(crate) mod bindings;
 mod in_scope;
 
+use crate::classes::Hit;
 use crate::groups::Groups;
 use crate::packages::packages_around;
 use crate::shape::{begins_at, behind};
 use crate::tables::Rest;
-use crate::{Cx, Res, SymbolDef};
+use crate::{Cx, Link, Res, Site, SymbolDef, Told};
 pub(crate) use at_line::Imports;
-use link_api::{Cached, ImportedFile, NumberMap, PerFile, Text};
+use link_api::{Cached, ForeignImport, ImportedFile, NumberMap, PerFile, Text};
 use link_shared::is_below;
 use link_shared::written::first_part;
-use model::{said, says, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str};
+use model::{said, says, Confidence, Dict, ExportInfoKind, FileId, ImportInfo, Language, Str, SymbolLinkStrategy};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -70,7 +71,6 @@ pub(crate) struct Cache {
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether a function of the file imports something for itself.
     // port: src/core/import-scope.ts#scopedImportsOf@3ec358dd0f1d
-    // port: src/core/import-scope.ts#scopedRows@87d00d4729c3
     // port: src/core/import-scope.ts#hasScopedImports@6d5f319181c5
     pub(crate) fn scoped_imports_of(self, file: FileId) -> bool {
         let any = || self.run.imports_of(file).iter().any(|import| import.scope(self.run.model()).is_some());
@@ -121,7 +121,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The file that an import means by the name of a module that some file declares. Nothing for a language whose imports
     /// spell paths: the general rules read those.
     // port: src/core/symbol-linker.ts#ownImportFile@07dca6fb791b
-    fn own_import_file(self, source: Text, from: FileId) -> Res<Option<FileId>> {
+    pub(crate) fn own_import_file(self, source: Text, from: FileId) -> Res<Option<FileId>> {
         let language = self.run.language_of(from);
         let by_declaration = self.run.facts_for(language).is_some_and(|facts| facts.imports_name_declarations.is_some());
         if !by_declaration || self.run.ask(language).resolve_import()?.is_none() {
@@ -172,12 +172,38 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
-    /// Finds none so far: no import names a member of a type of another language.
+    /// What an import that names a member of a type of another language leads to (`foreignImportTarget`): the member, where
+    /// one file of that language declares the type. Such an import names no file, so a type that is missing or declared twice
+    /// leaves the call without a link. `Unsaid` for any other import.
     // port: src/core/symbol-linker.ts#foreignImportMember@4ef040f50bad
-    pub(crate) fn foreign_import_member(self, file: FileId, source: Text) -> Res<()> {
-        let rule = self.run.ask(self.run.language_of(file)).foreign_import_target()?;
-        never!(rule.is_some_and(|rule| rule(self.run.texts.get(source)).is_some()), 13871);
-        Ok(())
+    pub(crate) fn foreign_import_member(self, site: Site<'m>, source: Text) -> Res<Told<Link>> {
+        let Some(rule) = self.run.ask(self.run.language_of(site.file)).foreign_import_target()? else { return Ok(Told::Unsaid) };
+        let Some(target) = rule(self.run.texts.get(source)) else { return Ok(Told::Unsaid) };
+        self.foreign_member_link(site, &target).map(Told::or_nothing)
+    }
+
+    // port: src/core/symbol-linker.ts#foreignMemberLink@61f917a397a8
+    fn foreign_member_link(self, site: Site<'m>, target: &ForeignImport) -> Res<Option<Link>> {
+        let (texts, language) = (&self.run.texts, target.language);
+        let [wanted, member] = [target.type_name, target.member].map(|name| texts.keep(name));
+        let index = &self.tables.class_name_index;
+        let exact = index.get(wanted).filter(|_| !self.case_insensitive(language));
+        let of_name = |name: Text| index.get(name).into_iter().flatten().map(move |file| (*file, name));
+        let named: Vec<Text> = match exact {
+            Some(_) => vec![wanted],
+            None => index.rows().iter().map(|(name, _)| *name).filter(|name| self.same_name(language, *name, wanted)).collect(),
+        };
+        let mut declaring = named.into_iter().flat_map(of_name).filter(|(file, _)| self.run.language_of(*file) == language);
+        let (Some((file, class)), None) = (declaring.next(), declaring.next()) else { return Ok(None) };
+        let is_meant = |name: Text| {
+            let own = texts.get(name).strip_prefix(texts.get(class)).and_then(|rest| rest.strip_prefix('.'));
+            own.is_some_and(|own| self.same_name(language, texts.keep(own), member))
+        };
+        let symbols = &self.tables.symbols;
+        let found = symbols.definitions.own.rows().iter().find(|((holder, name), _)| *holder == file && is_meant(*name));
+        let Some(((_, name), made)) = found else { return Ok(None) };
+        let hit = Hit { file, symbol: *name, line: symbols.numbered(*made).line };
+        self.make_link(site, hit, Confidence::Extracted, SymbolLinkStrategy::ImportFile).map(Some)
     }
 
     // port: src/core/symbol-linker.ts#importedItemNameIn@e6a0bbac43ca
@@ -187,11 +213,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         Ok(rule(file, texts.get(source), texts.get(name), target, self.run.imports()).map(|name| texts.keep(&name)))
     }
 
-    /// The names of the index file of a package whose modules are members of it. No language of so far has any.
+    /// The names of the index file of a package (`__init__`), where a module inside a package is a member of it. None for any other
+    /// language.
     // port: src/core/symbol-linker.ts#memberModuleStems@deb56e5bf193
-    pub(crate) fn member_module_stems(self, language: Language) -> Res<()> {
-        never!(self.run.states(language, |facts| facts.submodules_are_members), 16335);
-        Ok(())
+    pub(crate) fn member_module_stems(self, language: Language) -> Option<&'m [Str]> {
+        let stated = self.run.facts_for(language).filter(|facts| facts.submodules_are_members == Some(true))?;
+        stated.directory_index_stems.map(|stems| stems.of(self.run.model()))
     }
 
     // port: src/core/symbol-linker.ts#exportedSymbol@4a864826310a
@@ -390,13 +417,6 @@ impl<'r, 'm> Cx<'r, 'm> {
         let name =
             if self.default_binding(import, local) { self.run.texts.keep("default") } else { self.own_value(import.aliases(model), local).unwrap_or(local) };
         self.definition_from(target, name, depth, seen, true)
-    }
-
-    /// Finds none so far: no import names a function by its namespace.
-    // port: src/core/symbol-linker.ts#importedNamespacedFunction@60c177992c54
-    pub(crate) fn imported_namespaced_function(self, source: Text) -> Res<()> {
-        never!(self.run.texts.get(source).contains('\\'), 16653);
-        Ok(())
     }
 
     /// Whether the name is the default binding of an import (`import pump, { x } from "./tyre"`, `import { default as pump }`).

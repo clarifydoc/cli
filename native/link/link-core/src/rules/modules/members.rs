@@ -2,7 +2,7 @@
 
 use super::memo::{MembersOf, ModulePlaces};
 use crate::imports::Defined;
-use crate::languages::of_type_space;
+use crate::languages::in_type_space;
 use crate::{Cx, Res, SymbolDef, TypeRef};
 use link_api::{once_or_try, Text};
 use link_shared::{family_name, only};
@@ -37,13 +37,13 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         // A module that is declared under this name, or a type of the package that the name gives.
-        let typed = once_or_try(&places.typed, || {
+        let typed = places.typed.get_or_init(|| {
             let holders = self.tables.class_files.of(module);
-            never!(!holders.is_empty() && run.language_of(from) != run.language_of(file), 17758);
-            let declared = of_type_space(run, from, holders);
+            let reader = (from, run.language_of(file));
+            let declared: Vec<FileId> = holders.iter().copied().filter(|holder| in_type_space(run, reader, *holder)).collect();
             let typed = if declared.is_empty() { self.packaged_type_files(file, written).map(|of| (of.type_name, of.files)) } else { Some((module, declared)) };
-            Ok(typed.and_then(|(name, files)| Some(TypeRef { name, file: only(files)? })))
-        })?;
+            typed.and_then(|(name, files)| Some(TypeRef { name, file: only(files)? }))
+        });
         if let Some(class) = *typed {
             if let Some(member) = self.member_of_class(class, name)? {
                 return Ok(vec![member]);
@@ -101,10 +101,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let directory = self.tables.import_directory.of(self, run.texts.get(module), from)?;
         let Some(directory) = directory.and_then(Text::said) else { return Ok(Box::default()) };
         let own = family_name(run, from);
-        // The table keeps the texts of the folders, so it has to be there before one is looked for.
-        let by_directory = self.files_by_directory();
-        let folder = run.texts.find(&[run.texts.get(directory), "/"].concat());
-        let files = folder.and_then(|folder| by_directory.get(folder)).map_or(&[][..], Vec::as_slice);
+        let files = self.files_in_folder(&[run.texts.get(directory), "/"].concat());
         Ok(files.iter().copied().filter(|file| family_name(run, *file) == own && !self.is_test_file(*file)).collect())
     }
 

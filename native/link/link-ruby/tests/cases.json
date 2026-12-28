@@ -1,6 +1,44 @@
 {
-"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".py":"python",".rb":"ruby",".c":"c",".h":"cpp",".hpp":"cpp",".hxx":"cpp",".hh":"cpp",".m":"objc",".mm":"objc",".r":"r",".zig":"zig"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"py":"python","rb":"ruby","c":"cfam","h":"cfam","hpp":"cfam","hxx":"cfam","hh":"cfam","m":"cfam","mm":"cfam","r":"r","zig":"zig"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(py|rb|c|h|hpp|hxx|hh|m|mm|r|zig)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[".py",".rb"],"externalModulePrefixes":["sys","json","re","java.","active_record","file","haxe.","sys.","js.","std/","std."],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"python":{"has":{"resolveImport":true,"resolveImportByFiles":true,"standardImport":true,"collectionElementOf":true,"parameterInjector":true},"packageEcosystems":["pypi"]},"ruby":{"has":{"resolveImport":true,"autoloadedFiles":true,"lexicalConstants":true,"typeNamedByReceiver":true},"packageEcosystems":["rubygems"]},"c":{"has":{},"packageEcosystems":["vcpkg","conan"]},"cpp":{"has":{"collectionElementOf":true},"packageEcosystems":["vcpkg","conan"]},"objc":{"has":{},"packageEcosystems":["swiftpm","cocoapods"]},"r":{"has":{},"packageEcosystems":["cran"]},"zig":{"has":{},"packageEcosystems":["zig"]}},"loaded":{"python":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true,"keepUncalledRoutes":true},"calls":{"has":{"superStartClass":true}}},"ruby":{"hasLoaded":{},"calls":{"has":{}}}}},
+"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".py":"python",".rb":"ruby",".c":"c",".h":"cpp",".hpp":"cpp",".hxx":"cpp",".hh":"cpp",".m":"objc",".mm":"objc",".r":"r",".zig":"zig"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"py":"python","rb":"ruby","c":"cfam","h":"cfam","hpp":"cfam","hxx":"cfam","hh":"cfam","m":"cfam","mm":"cfam","r":"r","zig":"zig"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(py|rb|c|h|hpp|hxx|hh|m|mm|r|zig)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[".py",".rb"],"externalModulePrefixes":["sys","json","re","java.","active_record","Application","file","haxe.","sys.","js.","std/","std."],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"python":{"has":{"resolveImport":true,"resolveImportByFiles":true,"standardImport":true,"collectionElementOf":true,"parameterInjector":true},"packageEcosystems":["pypi"]},"ruby":{"has":{"resolveImport":true,"autoloadedFiles":true,"lexicalConstants":true,"typeNamedByReceiver":true},"packageEcosystems":["rubygems"]},"c":{"has":{},"packageEcosystems":["vcpkg","conan"]},"cpp":{"has":{"collectionElementOf":true},"packageEcosystems":["vcpkg","conan"]},"objc":{"has":{},"packageEcosystems":["swiftpm","cocoapods"]},"r":{"has":{},"packageEcosystems":["cran"]},"zig":{"has":{},"packageEcosystems":["zig"]}},"loaded":{"python":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true,"keepUncalledRoutes":true},"calls":{"has":{"superStartClass":true}}},"ruby":{"hasLoaded":{},"calls":{"has":{}}}}},
 "worlds": [
+{
+"files": [
+{"filePath":"app/models/cup/round.rb","language":"ruby","imports":[],"functions":[{"params":[],"name":"report","calls":[{"name":"Club::MatchReport.build","kind":"internal","line":1},{"name":" Seed::pick","kind":"internal","line":1},{"name":"Cup::Round.first","kind":"internal","line":1}]}],"typeReferences":[{"rawType":"Pitch","typeName":"Pitch","usageKind":"extends","sourceFile":"app/models/cup/round.rb","sourceLine":1,"sourceSymbol":""},{"rawType":"Club","typeName":"Club","usageKind":"extends","sourceFile":"app/models/cup/round.rb","sourceLine":1,"sourceSymbol":""},{"rawType":"Array[Boot]","typeName":"Array[Boot]","usageKind":"extends","sourceFile":"app/models/cup/round.rb","sourceLine":1,"sourceSymbol":""},{"rawType":"Lib2Go","typeName":"Lib2Go","usageKind":"extends","sourceFile":"app/models/cup/round.rb","sourceLine":1,"sourceSymbol":""}],"classes":[{"name":"Cup::Round","extends":"ApplicationRecord","implements":["Drawable","::Club"],"methods":[{"params":[],"name":"draw","calls":[{"name":"Tie.new","kind":"internal","line":1},{"name":"shuffle","kind":"internal","line":1},{"name":"XGModel.find","kind":"internal","line":1}]}]},{"name":"::Kit","methods":[]}]},
+{"filePath":"app/jobs/plain.rb","language":"ruby","imports":[],"functions":[{"params":[],"name":"run","calls":[{"name":"Tie.new","kind":"internal","line":1},{"name":"Round.new","kind":"internal","line":1},{"name":"Cup.new","kind":"internal","line":1}]}],"classes":[]},
+{"filePath":"lib/empty.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"lib/draws.rb","language":"ruby","imports":[],"functions":[{"params":[],"name":"run","calls":[{"name":"Round.new","kind":"internal","line":1},{"name":"Tie.new","kind":"internal","line":1},{"name":"Empty.new","kind":"internal","line":1}]}],"classes":[{"name":"Cup","methods":[]}]},
+{"filePath":"app/models/application_record.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/concerns/drawable.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/concerns/drawable.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/club.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"engines/away/app/models/club.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/club/club.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/tie.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/cup/tie.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/cup/round/tie.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/tie.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"tie.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"spec/tie.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/club/match_report.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/services/xg_model.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"lib/seed.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"engines/away/lib/seed.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"glib/seed.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"lib/pitch.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"lib/deep/pitch.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"lib/array.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"lib/boot.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"lib/lib2_go.rb","language":"ruby","imports":[],"functions":[],"classes":[]},
+{"filePath":"app/models/kit/pitch.rb","language":"ruby","imports":[],"functions":[],"classes":[]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"autoloadedFiles","of":["every file"],"answers":[[21,7,8,23,25,16,18,19,4,5,6,10,12,11,17],[10],[],[0,10,11,2],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[],[]]},
+{"ask":"typeNamedByReceiver","of":[["ruby"],["club","match_report","@match_report","@@match_report","@@@match_report","match__report","_club","club_","club2_v3","match_2","Club","matchReport","","@","club.gate","2club","clüb","club\n"]],"answers":["Club","MatchReport","MatchReport","MatchReport",null,null,null,null,"Club2V3","Match2",null,null,null,null,null,null,null,null]}
+]
+},
 {
 "files": [
 {"filePath":"lib/league.rb","language":"ruby","imports":[],"functions":[],"classes":[]},

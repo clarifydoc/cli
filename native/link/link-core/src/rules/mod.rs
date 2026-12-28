@@ -9,6 +9,9 @@ pub(crate) mod modules;
 mod names;
 mod owners;
 
+pub(crate) use classes::{Declarer, Specialized};
+pub(crate) use owners::{paths_down_to, OtherMember};
+
 /// What the questions of the rules have found out, by the part that asks.
 #[derive(Default)]
 pub(crate) struct Caches {

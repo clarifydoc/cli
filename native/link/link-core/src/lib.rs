@@ -26,6 +26,7 @@ mod members;
 mod name_set;
 mod packages;
 mod patches;
+mod routes;
 #[expect(dead_code, reason = "the rules are not ported")]
 mod rules;
 mod scopes;

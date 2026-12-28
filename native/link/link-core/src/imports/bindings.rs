@@ -15,6 +15,17 @@ pub(crate) fn takes_all(run: &Run, import: &ImportInfo) -> bool {
     import.is_namespace || run.texts.find("*").is_some_and(|all| run.specifiers(import).has(all))
 }
 
+/// [`Cx::lists_original`] for who has no tables.
+pub(super) fn lists_original(run: &Run, import: &ImportInfo, name: Text) -> bool {
+    let is_key = || run.texts.in_model(name).is_some_and(|name| import.aliases(run.model()).unwrap_or_default().get(run.model(), name).is_some());
+    run.specifiers(import).has(name) && renames_to(run, import, name) && !is_key()
+}
+
+fn renames_to(run: &Run, import: &ImportInfo, name: Text) -> bool {
+    let aliases = import.aliases(run.model()).unwrap_or_default();
+    aliases.rows(run.model()).iter().any(|alias| Text::from(alias.value) == name)
+}
+
 impl Cx<'_, '_> {
     /// Whether the import binds the name in its file.
     // port: src/core/import-scope.ts#binds@7147979ac3d2
@@ -25,13 +36,12 @@ impl Cx<'_, '_> {
     /// Whether the import lists the name only as what it renames (`from model import Club as Side`): it binds the alias.
     // port: src/core/import-scope.ts#listsOriginal@17f009fe6ac9
     pub(crate) fn lists_original(self, import: &ImportInfo, name: Text) -> bool {
-        self.run.specifiers(import).has(name) && self.own_value(import.aliases(self.run.model()), name).is_none() && self.renames_to(import, name)
+        lists_original(self.run, import, name)
     }
 
     /// Whether the import gives another name to what is called so where it is declared.
     pub(crate) fn renames_to(self, import: &ImportInfo, name: Text) -> bool {
-        let model = self.run.model();
-        import.aliases(model).unwrap_or_default().rows(model).iter().any(|alias| Text::from(alias.value) == name)
+        renames_to(self.run, import, name)
     }
 
     /// Whether the import spells the name, in its list or as what it gives another name to.

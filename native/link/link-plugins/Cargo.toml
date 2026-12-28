@@ -6,11 +6,13 @@ publish = false
 
 [dependencies]
 link-api = { workspace = true }
+link-cobol = { workspace = true }
 link-cpp = { workspace = true }
 link-csharp = { workspace = true }
 link-dart = { workspace = true }
 link-elixir = { workspace = true }
 link-go = { workspace = true }
+link-groovy = { workspace = true }
 link-import-keys = { workspace = true }
 link-java-kotlin = { workspace = true }
 link-javascript = { workspace = true }
@@ -20,6 +22,7 @@ link-ruby = { workspace = true }
 link-rust = { workspace = true }
 link-scala = { workspace = true }
 link-swift = { workspace = true }
+link-systemverilog = { workspace = true }
 model = { workspace = true }
 
 [dev-dependencies]

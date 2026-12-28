@@ -3,9 +3,9 @@
 use crate::body::Asked;
 use crate::calls::Place;
 use crate::shape::is_plain_name;
-use crate::{Cx, Link, Res, Site};
+use crate::{Cx, Link, Point, Res, Segment, Site};
 use link_api::Text;
-use model::Language;
+use model::{trim, Language};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The `throughDeclaredType` of the body: the member of the declared type for a name with a dot, and an extension of what a
@@ -46,7 +46,8 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The type, as it is written, that a nearer binding states of a bare receiver: its own, or that of an element of the type
-    /// that it is taken from. A binding that takes the value of another name is not ported.
+    /// that it is taken from. A binding that takes the value of another name has the type that name is declared with, or that
+    /// of its elements.
     // port: src/core/symbol-linker.ts#nearerWrittenType@9270d3771595
     pub(super) fn nearer_written_type(self, site: Site<'m>, language: Language) -> Res<Option<Text>> {
         let run = self.run;
@@ -65,6 +66,35 @@ impl<'r, 'm> Cx<'r, 'm> {
         if from.awaited.is_some() || from.member.is_some() || from.handed.is_some() || from.iterator.is_some() || !is_plain_name(name) {
             return Ok(None);
         }
-        outside!(20134)
+        let declared = self.argument_declared_type(Place::of(run, site), name)?;
+        let Some(declared) = declared.filter(|_| from.element.is_some()) else { return Ok(declared.map(|declared| declared.text)) };
+        let written = run.texts.keep(trim(run.texts.get(declared.text)));
+        Ok(self.declared_element_in(language, written, declared.file, None)?.map(|element| element.text))
+    }
+
+    /// The declared type of the property that a receiver ends in, where a nearer binding types its head (`guard let screen` in
+    /// front of `screen.view.kickOff()`): a property of the class that `bound` leads to, or one of the class of a library that
+    /// the binding states.
+    // port: src/core/symbol-linker.ts#boundPropertyType@7090bbb97286
+    pub(super) fn bound_property_type(self, site: Site<'m>, receiver: &[Segment], bound: Option<Point>) -> Res<Option<Text>> {
+        let language = self.run.language_of(site.file);
+        let last = &receiver[receiver.len() - 1];
+        if receiver.len() < 2 || last.call || last.ctor {
+            return Ok(None);
+        }
+        if let Some(bound) = bound.filter(|bound| bound.type_file.is_some()) {
+            let owner = match receiver.len() {
+                2 => Some(bound),
+                len => self.walk_chain(Some(bound), &receiver[1..len - 1], false, None, Some(language))?,
+            };
+            let Some(owner) = owner.filter(|owner| owner.type_file.is_some()) else { return Ok(None) };
+            return Ok(self.field_declared_type((owner.type_name, owner.type_file), last.name, true)?.map(|field| field.text));
+        }
+        if receiver.len() != 2 || !self.has_library_properties(site.file) {
+            return Ok(None);
+        }
+        let Some(stated) = self.nearer_written_type(site, language)?.and_then(Text::said) else { return Ok(None) };
+        let library = self.library_receiver_type_of(Place::of(self.run, site), &receiver[..1], Some(stated))?;
+        library.map_or(Ok(None), |library| self.library_property_of(site.file, library, last.name))
     }
 }

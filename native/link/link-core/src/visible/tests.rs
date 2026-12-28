@@ -31,6 +31,23 @@ fn an_import_leads_to_the_file_of_its_path_or_of_each_name() {
 }
 
 #[test]
+fn a_file_sees_what_the_constants_it_names_are_loaded_from() {
+    static LOADS: Hooks = Hooks {
+        autoloaded_files: Some(|_, ending_with, _| ["club.rb", "cup/tie.rb", "a.rb", "none.rb"].iter().flat_map(|path| ending_with(path)).collect()),
+        ..PATH_HOOKS
+    };
+    let files =
+        ["a.rb", "club.rb", "app/club.rb", "app/xclub.rb", "app/cup/tie.rb", "cup/tie.rb", "app/xcup/tie.rb", "app/tie.rb", "kit.rb"].map(|path| (path, ""));
+    let kit = importing(&["kit.rb"]);
+    let files = [&[("b.rb", &*kit)], &files[..]].concat();
+    with_run(Given::of(&LOADS, r#""has":{"importedFile":true,"autoloadedFiles":true}"#, &files), |cx| {
+        let of = |path: &str| paths(cx, all(cx.imported_files_of(cx.file_of(path)).unwrap()));
+        assert_eq!(of("b.rb"), ["kit.rb", "club.rb", "app/club.rb", "app/cup/tie.rb", "cup/tie.rb", "a.rb"]);
+        assert_eq!(of("a.rb"), ["club.rb", "app/club.rb", "app/cup/tie.rb", "cup/tie.rb"], "not itself");
+    });
+}
+
+#[test]
 fn a_file_sees_what_it_imports_without_itself() {
     let files = [("a.ts", importing(&["kit.ts", "a.ts", "club.ts", "none.ts", "kit.ts"])), ("club.ts", String::new()), ("kit.ts", String::new())];
     with_run(Given::of(&HOOKS, BY_PATH, &borrowed(&files)), |cx| {

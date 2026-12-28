@@ -89,6 +89,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-cobol"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "link-shared",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "link-core"
 version = "0.1.0"
 dependencies = [
@@ -113,6 +124,7 @@ dependencies = [
 name = "link-csharp"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "model",
@@ -147,6 +159,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-groovy"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+]
+
+[[package]]
 name = "link-import-keys"
 version = "0.1.0"
 dependencies = [
@@ -159,6 +178,7 @@ dependencies = [
 name = "link-java-kotlin"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "model",
@@ -189,11 +209,13 @@ name = "link-plugins"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-cobol",
  "link-cpp",
  "link-csharp",
  "link-dart",
  "link-elixir",
  "link-go",
+ "link-groovy",
  "link-import-keys",
  "link-java-kotlin",
  "link-javascript",
@@ -204,6 +226,7 @@ dependencies = [
  "link-scala",
  "link-shared",
  "link-swift",
+ "link-systemverilog",
  "model",
  "serde_json",
 ]
@@ -233,6 +256,7 @@ dependencies = [
 name = "link-rust"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "lookup",
@@ -263,6 +287,16 @@ dependencies = [
 name = "link-swift"
 version = "0.1.0"
 dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
+name = "link-systemverilog"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "model",

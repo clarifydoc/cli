@@ -3,7 +3,10 @@
 //!
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
-use link_api::{ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Run, RunFacts, TypePlace, ValueHop};
+use link_api::{
+    Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NotAnswered, Run, RunFacts, Site, TupleElements, TypePlace, ValueForm, ValueHop,
+};
+use link_javascript::{components, prop_values};
 use link_plugins::{PLUGINS, RESOLVERS};
 use link_shared::{posix, FilePathMap};
 use model::{FileAnalysis, FileId, Key, Language, List, Model, PackageEcosystem, PluginFactsTable, SubProject};
@@ -24,6 +27,11 @@ fn list(value: &Value) -> &[Value] {
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap()
+}
+
+/// The hooks of a language that choose between overloads.
+fn calls_of<'r>(run: &'r Run, language: &Value) -> Asked<'r, CallHooks> {
+    run.ask(named(text(language))).calls().unwrap()
 }
 
 fn texts(value: &Value) -> Vec<String> {
@@ -57,6 +65,7 @@ impl Asking<'_, '_> {
     /// What the crates say to a question of `answers.mjs`.
     fn answer(&self, name: &str, of: &[&Value]) -> Result<Value, NotAnswered> {
         let run = self.run;
+        let resolve = |source: &str, file| self.paths.resolve_target(source, file);
         let number = |file: Option<FileId>| file.map_or(Value::Null, |file| json!(file.index()));
         let has_file = |path: &str| run.file(path).is_some();
         let imported = |file: ImportedFile| match file {
@@ -97,6 +106,11 @@ impl Asking<'_, '_> {
             }
             ("importedFile", [from, source]) => imported(hooks(from).imported_file()?.unwrap()(self.file(from), text(source), run.imports())),
             ("standardImport", [from, source]) => json!(hooks(from).standard_import()?.unwrap()(text(from), text(source), &has_file)),
+            ("grpcServiceOf", [from]) => {
+                let service_of = hooks(from).grpc_service_of()?.unwrap();
+                let services = run.analysis(self.file(from)).classes.of(run.model()).iter().map(|class| service_of(class, run));
+                services.map(|service| service.filter(|service| !service.is_empty())).collect()
+            }
             ("foreignImportTarget", [from, source]) => {
                 let target = hooks(from).foreign_import_target()?.unwrap()(text(source));
                 target.map_or(Value::Null, |target| json!([id(target.language), target.type_name, target.member]))
@@ -139,12 +153,44 @@ impl Asking<'_, '_> {
                 });
                 json!(run.ask(named(text(language))).collection_element_of()?.unwrap()(text(written), used))
             }
+            ("typeNamedByReceiver", [language, receiver]) => json!(run.ask(named(text(language))).type_named_by_receiver()?.unwrap()(text(receiver))),
+            ("autoloadedFiles", [from]) => {
+                let is_there = |path: &str, suffix: &str| path.strip_suffix(suffix).is_some_and(|before| before.is_empty() || before.ends_with('/'));
+                let files = || run.files().iter().map(|file| file.file_path);
+                let ending_with = |suffix: &str| files().filter(|file| is_there(run.path(*file), suffix)).collect();
+                hooks(from).autoloaded_files()?.unwrap()(self.file(from), &ending_with, run).iter().map(|file| json!(file.index())).collect()
+            }
             ("valueTakes", [language, name, form]) => {
                 let hop = ValueHop { name: text(name), call: text(form) == "call", index: text(form) == "index" };
                 let taken = run.ask(named(text(language))).value_out().unwrap().takes()?.unwrap()(hop);
                 taken.map_or(Value::Null, |taken| json!([taken.wrapper, taken.element]))
             }
-            ("isFunctionType", [language, written]) => json!(run.ask(named(text(language))).calls().unwrap().is_function_type()?.unwrap()(text(written))),
+            ("valueOf", [language, written, name, form]) => {
+                let hop = ValueHop { name: text(name), call: text(form) == "call", index: text(form) == "index" };
+                let held = run.ask(named(text(language))).value_out().unwrap().at()?.unwrap()(text(written), hop);
+                held.map_or(Value::Null, |held| json!([held.written, held.wrapper, if held.element { "element" } else { "wrapper" }]))
+            }
+            ("tupleElementsOf", [language, written]) => match run.ask(named(text(language))).tuple_elements_of()?.unwrap()(text(written)) {
+                Some(TupleElements::InOrder(types)) => json!(types),
+                Some(TupleElements::Each(each)) => json!({ "each": each }),
+                None => Value::Null,
+            },
+            ("functionTypeParameters", [language, written]) => {
+                json!(run.ask(named(text(language))).function_type_parameters()?.unwrap()(text(written)))
+            }
+            ("beanPropertyReads", [language, name]) => json!(run.ask(named(text(language))).bean_property_reads()?.unwrap()(text(name))),
+            ("isFunctionType", [language, written]) => json!(calls_of(run, language).is_function_type()?.unwrap()(text(written))),
+            ("overloadTypeKey", [language, written]) => json!(calls_of(run, language).overload_type_key()?.unwrap()(text(written))),
+            ("valueForm", [language, written]) => json!(calls_of(run, language).value_form()?.unwrap()(text(written)).map(|form| match form {
+                ValueForm::Primitive => "primitive",
+                ValueForm::Boxed => "boxed",
+            })),
+            ("refusesArgument", [language, kind, written]) => json!(calls_of(run, language).refuses_argument()?.unwrap()(text(kind), text(written))),
+            ("valueSupertypes", [language, key]) => json!(calls_of(run, language).value_supertypes()?.unwrap()(text(key))),
+            ("libraryAncestors", [language, name]) => json!(calls_of(run, language).library_ancestors()?.unwrap()(text(name))),
+            ("misfitCheckedParam", [language, written]) => json!(calls_of(run, language).misfit_checked_param()?.unwrap()(text(written))),
+            ("placeholderType", [language, key]) => json!(calls_of(run, language).placeholder_type()?.unwrap()(text(key))),
+            ("knownForeignType", [language, key]) => json!(calls_of(run, language).known_foreign_type()?.unwrap()(text(key))),
             ("librarySupertypes", [language, class]) => json!(run.ask(named(text(language))).library_supertypes()?.unwrap()(text(class))),
             ("libraryPropertyType", [language, class, name]) => {
                 json!(run.ask(named(text(language))).library_property_type()?.unwrap()(text(class), text(name)))
@@ -159,6 +205,33 @@ impl Asking<'_, '_> {
             }
             ("packagePrivate", [language, name]) => {
                 json!(run.ask(named(text(language))).structural_match().unwrap().package_private()?.unwrap()(text(name)))
+            }
+
+            ("tagKey", [name]) => json!(components::tag_key(text(name))),
+            ("globalComponent", [tag]) => {
+                let components = components::global_component_files(run, &resolve)?;
+                number(run.texts.find(text(tag)).and_then(|tag| components.file(tag)))
+            }
+            ("autoImportedComponent", [project, tag]) => {
+                let components = components::auto_imported_components(run);
+                let of_project = run.texts.find(text(project)).and_then(|project| components.get(&project));
+                number(run.texts.find(text(tag)).and_then(|tag| of_project?.file(tag)))
+            }
+            ("propLiterals", [child, prop]) => {
+                let read = prop_values::prop_literals(run, &resolve, self.file(child), run.texts.keep(text(prop)))?;
+                let places = |places: &[Site]| places.iter().map(|place| json!([place.file.index(), place.line])).collect::<Vec<_>>();
+                let names = read.names.iter().map(|(name, at)| json!([run.texts.get(*name), places(at)])).collect::<Vec<_>>();
+                json!([names, read.incomplete])
+            }
+            ("recordChoice", [from, prop, keys]) => {
+                let keys: Vec<&str> = list(keys).iter().map(text).collect();
+                let chosen = hooks(from).record_choice()?.unwrap()(self.file(from), text(prop), &keys, &resolve, run)?;
+                let place = |at: &Site| json!([at.file.index(), at.line]);
+                chosen.map_or(Value::Null, |chosen| chosen.iter().map(|(key, at)| json!([key, at.iter().map(place).collect::<Vec<_>>()])).collect())
+            }
+            ("constantValue", [from, written]) => {
+                let value = prop_values::constant_value(run, &resolve, self.file(from), text(written))?;
+                json!(value.map(|value| run.texts.get(value).to_string()))
             }
 
             ("declares", [from, name]) => json!(run.imports().declares(self.file(from), text(name))),

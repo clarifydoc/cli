@@ -2,13 +2,17 @@
 
 mod block_locals;
 mod callable_nesting;
+mod handed;
+mod handler_in_file;
 mod member_names;
 mod nested;
 
 pub(crate) use callable_nesting::{span_holds, NestedScopes, ScopeNode};
+pub(crate) use handed::HandedReach;
 
 use crate::groups::Groups;
 use crate::{Cx, Res, Site};
+use handed::Handed;
 use link_api::{Cached, PerFile, Text};
 use model::{Confidence, FileId, FunctionInfo, FunctionInfoLocalTypes, Id, Num};
 use nested::Owned;
@@ -34,6 +38,8 @@ pub(crate) struct Cache {
     /// `memos.nestedScopes`, and the nesting of the files that have no nested scope: who asks for the classes that a function
     /// declares reads it too.
     nesting: PerFile<NestedScopes>,
+    /// `scopesOf` of the route handlers.
+    of_handlers: PerFile<handler_in_file::FileScopes>,
     /// `memos.classOwners`.
     class_owners: Cached<(FileId, Text), Rc<[Owned]>>,
     /// `memos.namesakesByPosition`: the functions of a name by where they begin, each with the last line that one of those up
@@ -41,6 +47,10 @@ pub(crate) struct Cache {
     namesakes: Cached<(FileId, Text), Rc<[Begun]>>,
     /// `memos.scopedSpans`.
     pub(crate) scoped_spans: Cached<Id<FunctionInfo>, bool>,
+    /// `argFactsOf` and `memberCopiesOf`.
+    handed: Cached<Id<FunctionInfo>, Rc<Handed>>,
+    /// `NestedScopes.handsDownReach`, by the helper: its name is that of the call.
+    handed_down: Cached<Id<FunctionInfo>, Rc<HandedReach>>,
 }
 
 /// A function, and the last line that it or one that begins before it reaches.
@@ -78,6 +88,19 @@ impl<'r, 'm> Cx<'r, 'm> {
         });
         let at = methods.binary_search_by_key(&(class.index(), name.index()), key_of).ok()?;
         Some(methods[at].2)
+    }
+
+    /// The function or method that a line stands in below its first one: the shortest of them, the first where two are as
+    /// short. A route that is written on a method is not inside it.
+    // port: src/core/symbol-linker.ts#callableAtLine@9473ee7f068f
+    pub(crate) fn callable_at_line(self, file: FileId, line: u32) -> Option<Text> {
+        let (run, model) = (self.run, self.run.model());
+        let analysis = run.analysis(file);
+        let functions = analysis.functions.of(model).iter().map(|function| (None, function));
+        let methods = analysis.classes.of(model).iter().flat_map(|class| class.methods.of(model).iter().map(move |method| (Some(class), method)));
+        let around = functions.chain(methods).filter(|(_, function)| function.line < line && line <= function.end_line);
+        let (class, function) = around.min_by_key(|(_, function)| function.end_line - function.line)?;
+        Some(class.map_or(function.name.into(), |class| run.texts.member(run.class_name(class), function.name)))
     }
 
     /// The line of the call that is asked for, for who asks about the caller itself (`ctx.callAt?.symbol === symbol`). `None`

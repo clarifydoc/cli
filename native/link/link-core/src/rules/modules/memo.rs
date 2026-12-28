@@ -54,11 +54,21 @@ pub(crate) struct FunctionNames {
     pub prefixes: NameSet,
 }
 
-/// The functions that stand in a namespace, by their full name as `namespaceKey` folds it.
+/// The functions that a namespace lookup finds, by their full name as `namespaceKey` folds it.
+#[derive(Default)]
 pub(super) struct NamespacedFunctions {
     pub shared: NumberMap<(Language, Text), Vec<Defined>>,
     /// Those that a file keeps to itself (`fileLocalFunctions`).
     pub of_file: NumberMap<(FileId, Text), Vec<Defined>>,
+}
+
+/// What the imports that a file sees say of namespaces (`namespaceImports`).
+#[derive(Default)]
+pub(super) struct NamespaceImports {
+    /// Those that a directive opens, as it writes them.
+    pub opened: Vec<Text>,
+    /// The path that a declaration brings a name by, and the namespace that the declaration stands in.
+    pub declared: NumberMap<Text, (Text, Option<Text>)>,
 }
 
 #[derive(Default)]
@@ -97,9 +107,14 @@ pub(crate) struct Cache {
     pub(super) project_namespace_names: Cached<Language, Rc<NameSet>>,
     /// `functionNameIndex`.
     pub(super) function_names: PerFile<FunctionNames>,
-    /// `namespacedFunction` makes it before it answers anything. `outOfLineNamespaceMember` and `importedNamespacedFunction` ask
-    /// that first and then read what is there. It is not ported, so both stop at it.
+    /// `namespacedFunction`.
     pub(super) namespaced_functions: OnceCell<NamespacedFunctions>,
+    /// `namespaceImports`.
+    pub(super) namespace_imports: PerFile<NamespaceImports>,
+    /// `globalFunctionNames`.
+    pub(super) global_function_names: Cached<Language, Rc<NameSet>>,
+    /// `packageSubmodule`, by the path as it is written.
+    pub(super) package_submodules: Cached<(FileId, Text), Option<FileId>>,
     /// `callsWritten`, by the first call of the list and the name.
     pub(super) calls_written: Cached<(Id<CallInfo>, Text), Calls>,
 }

@@ -1,10 +1,12 @@
 //! The files that a file imports and includes.
 
 use super::packages::project_of;
+use crate::groups::Groups;
 use crate::languages::package_scoped;
 use crate::tables::FileSet;
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::file_name;
 use model::{FileId, ImportInfo};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -89,11 +91,28 @@ impl<'r, 'm> Cx<'r, 'm> {
             for import in self.run.imports_of(file) {
                 self.files_of(import, file)?.into_iter().filter(|target| *target != file).for_each(|target| found.set(target, ()));
             }
-            never!(self.run.ask(language).autoloaded_files()?.is_some(), 7591);
+            if let Some(loaded_by) = self.run.ask(language).autoloaded_files()? {
+                let loaded = loaded_by(file, &|suffix| self.files_ending_with(suffix), self.run);
+                loaded.into_iter().filter(|target| *target != file).for_each(|target| found.set(target, ()));
+            }
             self.forward_through_barrels(&mut found, file)?;
             Ok(Rc::new(found))
         })?;
         Ok(files)
+    }
+
+    /// The analyzed files whose path is the text, or ends with a slash and it.
+    // port: src/core/symbol-linker.ts#filesEndingWith@b828d363315b
+    fn files_ending_with(self, suffix: &str) -> Vec<FileId> {
+        let run = self.run;
+        let by_name = self
+            .caches
+            .visible
+            .files_by_name
+            .get_or_init(|| Groups::new(run.files().iter().map(|file| (run.texts.keep(file_name(run.path(file.file_path))), file.file_path)).collect()));
+        let Some(name) = run.texts.find(file_name(suffix)) else { return Vec::new() };
+        let ends_there = |file: &FileId| run.path(*file).strip_suffix(suffix).is_some_and(|before| before.is_empty() || before.ends_with('/'));
+        by_name.of(name).filter(ends_there).collect()
     }
 
     /// Adds to the files what those of them load that declare nothing of their own and only import.

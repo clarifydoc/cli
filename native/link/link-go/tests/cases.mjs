@@ -1,4 +1,5 @@
 import { FILES } from "../../link-plugins/tests/answers.mjs";
+import { SERVICE_CLASSES, SERVICE_STRUCTS } from "../../link-plugins/tests/service-classes.mjs";
 import { SHARED_TYPES, USES } from "../../link-plugins/tests/written-types.mjs";
 
 const files = [
@@ -76,4 +77,5 @@ export const worlds = [
       ["packagePrivate", ["go"], ["play", "Play", "_play", "éplay", "Éplay", "", "2play", "z", "Z", "."]],
     ],
   },
+  { files: [{ path: "keepers.go", classes: [...SERVICE_CLASSES, ...SERVICE_STRUCTS] }], ask: [["grpcServiceOf", FILES]] },
 ];

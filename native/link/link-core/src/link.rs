@@ -2,7 +2,7 @@ use crate::classes::Hit;
 use crate::tables::TypeRef;
 use crate::{Site, TypeArguments, Usages};
 use link_api::Text;
-use model::{Confidence, FileId, Num, SymbolLinkRelation, SymbolLinkStrategy};
+use model::{CallInfoLinkAs, Confidence, FileId, Num, SymbolLinkRelation, SymbolLinkStrategy};
 
 /// A link as the linker has it (`SymbolLink`): numbers, so that a rule changes a copy. `{ ...link }` of the TypeScript is
 /// `Link { …, ..link }`, which keeps every field that it does not name.
@@ -44,11 +44,16 @@ pub struct Link {
 impl Link {
     /// The link of a call to the definition it means, of which nothing more is known: sure, and without a place in the line.
     pub(crate) fn direct(site: Site, target: Hit) -> Self {
+        Self::between((site.file, site.symbol, site.line), site.name, target)
+    }
+
+    /// The same where no call is linked, but a row that names what it means. The source is its file, its symbol and its line.
+    pub(crate) fn between((source_file, source_symbol, source_line): (FileId, Text, u32), call_name: Text, target: Hit) -> Self {
         Self {
-            source_file: site.file,
-            source_symbol: site.symbol,
-            source_line: site.line,
-            call_name: site.name,
+            source_file,
+            source_symbol,
+            source_line,
+            call_name,
             target_file: target.file,
             target_symbol: target.symbol,
             target_line: target.line,
@@ -80,6 +85,19 @@ impl Link {
     pub(crate) fn through(self, class: TypeRef) -> Self {
         Self { via_type: Some(class.name), via_type_file: Some(class.file), ..self }
     }
+
+    /// The link with what its call says of itself: strategy and relation replace those of the link, each alone, and the
+    /// confidence only weakens it. A link that states none counts as a sure one.
+    // port: src/core/symbol-linker.ts#stampLinkAs@6d15cb1ad473
+    pub(crate) fn stamped(self, said: &CallInfoLinkAs) -> Self {
+        let weaker = said.confidence.filter(|said| rank(*said) < rank(self.confidence.unwrap_or(Confidence::Extracted)));
+        Self {
+            strategy: said.strategy.unwrap_or(self.strategy),
+            relation: said.relation.unwrap_or(self.relation),
+            confidence: weaker.or(self.confidence),
+            ..self
+        }
+    }
 }
 
 /// Which literal of the TypeScript made the link. The order of its fields in the output hangs on it.
@@ -89,6 +107,15 @@ pub enum LinkForm {
     General,
     /// `mkLink`: `confidence`, `strategy`, `relation`, `sourceColumn`, `declared`.
     Made,
+}
+
+/// `BEST_RANK`: which of two is the surer.
+fn rank(confidence: Confidence) -> u32 {
+    match confidence {
+        Confidence::Extracted => 3,
+        Confidence::Inferred => 2,
+        Confidence::Ambiguous => 1,
+    }
 }
 
 /// The relation that follows from the rule that made a link.
@@ -124,5 +151,31 @@ mod tests {
         for (strategy, relation) in relations {
             assert_eq!(relation_for_strategy(strategy), relation, "{strategy:?}");
         }
+    }
+
+    #[test]
+    fn what_a_call_says_of_its_link_never_makes_it_surer() {
+        use crate::tests::{call, function, list, with_run, Given};
+        let says = |fields: &str| call("wash", 2, &format!(r#""linkAs":{{{fields}}}"#));
+        let calls =
+            [says(r#""strategy":"value-flow""#), says(r#""relation":"reference""#), says(r#""confidence":"INFERRED""#), says(r#""confidence":"EXTRACTED""#)];
+        let play = list("functions", &[function("play", [1, 9], &list("calls", &calls))]);
+        with_run(Given { files: &[("src/club.ts", &play)], ..Given::default() }, |cx| {
+            let model = cx.run.model();
+            let file = cx.file_of("src/club.ts");
+            let calls = cx.run.analysis(file).functions.of(model)[0].calls.of(model);
+            let said: Vec<_> = calls.iter().map(|call| call.link_as(model).unwrap().of(model)).collect();
+            let link =
+                Link { source_column: Num::new(4), ..Link::direct(Site::new(file, cx.name("play"), &calls[0], false), (file, cx.name("wash"), 1).into()) };
+            assert_eq!(link.stamped(said[0]), Link { strategy: SymbolLinkStrategy::ValueFlow, ..link }, "the relation stays");
+            assert_eq!(link.stamped(said[1]), Link { relation: SymbolLinkRelation::Reference, ..link });
+            let inferred = Link { confidence: Some(Confidence::Inferred), ..link };
+            assert_eq!(link.stamped(said[2]), inferred);
+            let unsaid = Link { confidence: None, ..link };
+            assert_eq!(unsaid.stamped(said[2]), inferred, "it counts as a sure one");
+            assert_eq!(unsaid.stamped(said[3]), unsaid);
+            let guess = Link { confidence: Some(Confidence::Ambiguous), ..link };
+            assert_eq!((guess.stamped(said[2]), guess.stamped(said[3])), (guess, guess));
+        });
     }
 }

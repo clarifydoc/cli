@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::rules::names::memo::TypeRefKey;
-use crate::tests::{import, importing, imports, stop};
+use crate::tests::{import, importing, imports};
 use crate::Res;
 
 /// The class that `user.x` means by the name, and by the type it is written as.
@@ -107,10 +107,16 @@ fn a_class_that_its_file_keeps_to_itself_is_none_of_another_namespace() {
 }
 
 #[test]
-fn a_class_nested_beside_an_import_of_its_name_stops() {
+fn a_class_nested_beside_an_import_of_its_name_is_meant_by_its_path_alone() {
     let rows = [crate::tests::class("Club", [1, 9], &[], ""), crate::tests::class("Kit", [2, 3], &[], "")];
-    let user = fields(&[&crate::tests::classes(&rows), &imports(&[import("kit.x", r#""specifiers":["Kit"]"#)])]);
-    with(r#""nestedClassesAreMembers":{}"#, &[("user.x", &user), ("kit.x", &classes(&["Kit"]))], |cx| assert_eq!(asked(cx, "Kit", None), stop(21939)));
+    let of = |source: &str, more: &str, written: Option<&str>| {
+        let user = fields(&[&crate::tests::classes(&rows), &imports(&[import(source, &fields(&[r#""specifiers":["Kit"]"#, more]))])]);
+        meant(r#""nestedClassesAreMembers":{}"#, &[("user.x", &user), ("kit.x", &classes(&["Kit"]))], "Kit", written)
+    };
+    assert_eq!(of("kit.x", "", None).as_deref(), Some("kit.x Kit"));
+    assert_eq!(of("kit.x", "", Some("Club.Kit")).as_deref(), Some("user.x Kit"));
+    assert_eq!(of("kits", "", Some("Club.Kit")).as_deref(), Some("user.x Kit"), "whatever the import names");
+    assert_eq!(of("kits", "", None), None, "the class of a library");
 }
 
 /// The class that `user.go` means by a type of the package it imports.
@@ -166,6 +172,23 @@ fn a_declaration_is_read_on_its_own_line() {
         assert_eq!([of("user.x", Some(3)), of("user.x", None), of("user.x", Some(0)), of("club.x", Some(3))], [Some(3), Some(7), Some(7), Some(7)]);
         assert_eq!((line().unwrap(), cx.caches.calls.line_in(cx.file_of("club.x"))), (Some(7), None), "it is set back");
     });
+}
+
+#[test]
+fn an_import_inside_a_function_decides_before_the_one_of_the_file() {
+    let rows = |own: &str| {
+        imports(&[import("rally.x", &format!(r#""specifiers":["Kit"],"scope":{{"line":5,"endLine":9}}{own}"#)), import("club.x", r#""specifiers":["Kit"]"#)])
+    };
+    let of = |own: &str, line: u32| {
+        with("", &[("user.x", &rows(own)), ("rally.x", &classes(&["Badge"])), ("club.x", &classes(&["Kit"]))], |cx| {
+            at_line(cx, "user.x", line);
+            let found = cx.imported_type_ref(cx.name("Kit"), cx.file_of("user.x"), link_api::Text::EMPTY).unwrap()?;
+            Some(format!("{} {}", found.1.map_or("-", |file| cx.run.path(file)), cx.run.texts.get(found.0)))
+        })
+    };
+    assert_eq!(of("", 7).unwrap(), "- Kit", "its module has no such class, and no namesake is meant");
+    assert_eq!(of(r#","aliases":{"Kit":"Badge"}"#, 7).unwrap(), "rally.x Badge");
+    assert_eq!(of("", 3).unwrap(), "club.x Kit", "outside of the function");
 }
 
 #[test]

@@ -246,8 +246,7 @@ impl<'m> Cx<'_, 'm> {
         if !takes_part || !types_span_files(run, language) || !package_scoped(run, language) {
             return Ok(Told::Unsaid);
         }
-        let Some(folder) = run.texts.find(dir_with_slash(run.path(file))) else { return Ok(Told::Unsaid) };
-        let beside = self.files_by_directory().get(folder).map_or(&[][..], Vec::as_slice);
+        let beside = self.files_in_folder(dir_with_slash(run.path(file)));
         // Parts that only extend a type that is declared elsewhere are not it.
         let is_part = |file: &FileId| self.declaration(*file, name).is_some() && run.language_of(*file) == language;
         let parts: Vec<FileId> = beside.iter().copied().filter(is_part).collect();

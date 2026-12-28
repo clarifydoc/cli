@@ -127,12 +127,12 @@ fn a_variable_of_a_package_is_one_of_all_its_files() {
 }
 
 #[test]
-fn a_variable_that_goes_through_imports_stops_only_where_one_is_exported() {
+fn a_language_without_an_import_rule_follows_the_paths() {
     let follows = r#""moduleBindingsFollowImports":true"#;
     let club = |more: &str| variables(&[variable("kits", "Kit", more)]);
     let user = importing_names(&["club.x"]);
     let of = |user: &str, more: &str| module(follows, &[("user.x", user), ("club.x", &club(more))], None);
-    assert_eq!([of(&user, r#""exported":true"#), of(&user, ""), of("", r#""exported":true"#)], ["stops at 21771", "nothing", "nothing"]);
+    assert_eq!([of(&user, r#""exported":true"#), of(&user, ""), of("", r#""exported":true"#)], ["kinds.x Kit", "nothing", "nothing"]);
 }
 
 #[test]
@@ -187,4 +187,34 @@ fn a_class_read_off_a_value_or_a_class_is_the_one_nested_there() {
     assert_eq!([of(NESTS, "Club.Kit"), of(NESTS, "self.Kit"), of(NESTS, "side.Kit")], ["user.x Kit"; 3]);
     assert_eq!([of(NESTS, "Cup.Kit"), of(NESTS, "self.Badge"), of(NESTS, "side.Badge")], ["nothing"; 3], "the owner nests none of the name");
     assert_eq!([of("", "Club.Kit"), of(NESTS, "Kit"), of(NESTS, "Club.Kit[]"), of(NESTS, "Trophy.Kit2")], ["unsaid"; 4]);
+}
+
+/// Its requires name the files by their path without the ending.
+static REQUIRES: Hooks = Hooks { resolve_import: Some(|_, source, _, cx| cx.file(&format!("{source}.x"))), ..PATH_HOOKS };
+
+/// What `kits` is in `user.x`, whose requires bring the variables of a file in scope.
+fn required(user: &str, files: &[(&str, &str)]) -> String {
+    let kinds = classes(&["Kit", "Shirt"]);
+    let files = [&[("user.x", user)], files, &[("kinds.x", &*kinds)]].concat();
+    let stated = r#""moduleBindingsFollowImports":true,"has":{"resolveImport":true}"#;
+    with_run(Given { hooks: &REQUIRES, stated, files: &files, ..Given::default() }, |cx| {
+        typed(cx, cx.module_binding_point(cx.file_of("user.x"), cx.name("Match"), cx.name("kits"), None))
+    })
+}
+
+#[test]
+fn a_require_brings_the_variables_of_what_that_file_requires_too() {
+    let requires = importing_names;
+    let kits = |written: &str, more: &str| variables(&[variable("kits", written, more)]);
+    let open = kits("Kit", r#""exported":true"#);
+    assert_eq!(required(&requires(&["club"]), &[("club.x", &open)]), "kinds.x Kit");
+    assert_eq!(required(&requires(&["club"]), &[("club.x", &kits("Kit", ""))]), "nothing", "the file keeps it to itself");
+    assert_eq!(required(&requires(&["club.x"]), &[("club.x", &open)]), "kinds.x Kit", "what the rule does not know is read as a path");
+    let row = [("a.x", &*requires(&["user", "b"])), ("b.x", &*requires(&["c"])), ("c.x", &*open)];
+    assert_eq!(required(&requires(&["a"]), &row), "kinds.x Kit");
+    let far = [("a.x", &*requires(&["b"])), ("b.x", &*requires(&["c"])), ("c.x", &*requires(&["d"])), ("d.x", &*open)];
+    assert_eq!(required(&requires(&["a"]), &far), "nothing", "three files deep");
+    let other = kits("Shirt", r#""exported":true"#);
+    let two = [("club.x", &*fields(&[&requires(&["cup"]), &open])), ("cup.x", &*other)];
+    assert_eq!(required(&requires(&["club"]), &two), "nothing", "they type it differently");
 }

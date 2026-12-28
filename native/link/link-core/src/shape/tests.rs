@@ -1,6 +1,7 @@
 use super::*;
-use crate::tests::{calls, function, list, stop, with_run, Given};
-use crate::Res;
+use crate::tests::{borrowed, calls, function, import, imports, list, object, renaming, stop, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::{Link, Res};
+use link_api::Hooks;
 
 const CLUB: &str = "club.go";
 
@@ -96,4 +97,89 @@ fn a_local_can_hold_a_member_of_a_record() {
     assert_eq!(recorded("bay.park\\nagain", [&locals, ""], &[]), stop(12549), "`.` ends at a line end");
     let typed = locals.replacen(r#""type":"""#, r#""type":"Bay""#, 1);
     assert_eq!(recorded("bay.park", [&typed, ""], &[]), Ok(None), "a local with a type is no record's");
+}
+
+/// Both keys of a record are asked for; the first is picked at line 7 of the file, the second at lines 7 and 8.
+const PICKING: Hooks = Hooks {
+    record_choice: Some(|file, prop, keys, _, _| {
+        assert_eq!(keys, ["'race'", "'sport'"]);
+        let picks = |lines: &[u32]| lines.iter().map(|line| link_api::Site { file, line: *line }).collect();
+        Ok(match prop {
+            "kind" => Some(vec![(1, picks(&[7, 8]))]),
+            "both" => Some(vec![(0, picks(&[7])), (1, picks(&[7, 8]))]),
+            "none" => Some(Vec::new()),
+            _ => None,
+        })
+    }),
+    ..PATH_HOOKS
+};
+
+/// The targets of a call on a record with two keys, each with the lines that pick it; `more` is what the call has beside
+/// its name, `factories` what fills each entry.
+fn picked(name: &str, more: &str, keys: [&str; 2], factories: [&str; 2], bay: &str) -> Vec<String> {
+    let entry = |place: usize| {
+        let key = Some(keys[place]).filter(|key| !key.is_empty()).map(|key| format!(r#""key":"{key}""#)).unwrap_or_default();
+        object(&[&format!(r#""name":"garages[]","type":"","from":"{}()""#, factories[place]), &key])
+    };
+    let locals = list("localTypes", &[entry(0), entry(1), bay.to_owned()].into_iter().filter(|row| !row.is_empty()).collect::<Vec<_>>());
+    let play = function("play", [3, 9], &[locals, calls(name, 5, more)].join(","));
+    let bound = |source: &str, named: &str| import(source, &format!(r#""specifiers":["{named}"]"#));
+    let club = [imports(&[bound("race.ts", "openRace"), bound("sport.ts", "openSport")]), list("functions", &[play])].join(",");
+    let member = |factory: &str| list("functions", &[function(factory, [1, 9], ""), function("park", [2, 3], "")]);
+    let files = [("club.ts", club), ("race.ts", member("openRace")), ("sport.ts", member("openSport"))];
+    let given = Given { loaded: r#""hasLoaded":{"recordChoice":true}"#, ..Given::of(&PICKING, BY_PATH, &[]) };
+    with_run(Given { files: &borrowed(&files), ..given }, |cx| {
+        let site = cx.site("club.ts", "play", 5);
+        let first = cx.record_call(site, cx.shape(site.name)).unwrap().break_value().flatten();
+        let others = cx.caches.calls.extra.take();
+        let shown = |link: &Link| {
+            let lines = link.via_usage.map(|usages| cx.caches.calls.usages_of(usages).iter().map(|usage| usage.line).collect::<Vec<_>>());
+            format!("{} {:?}", cx.run.path(link.target_file), lines.unwrap_or_default())
+        };
+        first.iter().chain(others.iter().map(|made| &made.link)).map(shown).collect()
+    })
+}
+
+#[test]
+fn users_of_a_component_pick_entries_of_a_record() {
+    let (keys, factories) = (["'race'", "'sport'"], ["openRace", "openSport"]);
+    let by = |kind: &str, name: &str| format!(r#""indexOrigin":{{"kind":"{kind}","name":"{name}"}}"#);
+    let of_call = |more: &str| picked("garages[].park", more, keys, factories, "");
+    let any = ["race.ts []", "sport.ts []"];
+    assert_eq!(of_call(""), any, "nothing says what the index is");
+    assert_eq!(of_call(&by("prop", "kind")), ["sport.ts [7, 8]"]);
+    assert_eq!(of_call(&by("prop", "both")), ["race.ts [7]", "sport.ts [7, 8]"]);
+    assert_eq!(of_call(&by("prop", "none")), [""; 0], "a choice of nothing");
+    assert_eq!(of_call(&by("prop", "colour")), any, "no choice");
+    assert_eq!(of_call(&by("param", "kind")), any, "no property of the component");
+    let keyless = picked("garages[].park", &by("prop", "kind"), ["'race'", ""], factories, "");
+    assert_eq!(keyless, any, "an entry without a key can always be meant");
+    let one = picked("garages[].park", &by("prop", "both"), keys, ["openRace", "openRace"], "");
+    assert_eq!(one, ["race.ts [7, 8]"], "two keys of one factory");
+}
+
+#[test]
+fn a_local_read_from_a_record_says_what_indexes_it() {
+    let (keys, factories) = (["'race'", "'sport'"], ["openRace", "openSport"]);
+    let bay = r#"{"name":"bay","type":"","from":"garages[].bays","indexOrigin":{"kind":"prop","name":"kind"}}"#;
+    assert_eq!(picked("bay.park", "", keys, factories, bay), ["sport.ts [7, 8]"]);
+    let own = r#""indexOrigin":{"kind":"receiver"}"#;
+    assert_eq!(picked("bay.park", own, keys, factories, bay), ["race.ts []", "sport.ts []"], "what the call says goes first");
+}
+
+#[test]
+fn a_factory_that_the_function_renames_is_what_another_import_binds() {
+    let of = |rows: &[String]| {
+        let locals = list("localTypes", &[local("garages[]", "openRace()")]);
+        let play = function("play", [3, 9], &[locals, calls("garages[].park", 5, "")].join(","));
+        let club = [imports(rows), list("functions", &[play])].join(",");
+        let race = list("functions", &[function("openRace", [1, 9], ""), function("park", [2, 3], "")]);
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, &[("club.ts", &club), ("race.ts", &race), ("sport.ts", &race)]), |cx| {
+            let site = cx.site("club.ts", "play", 5);
+            let link = cx.record_call(site, cx.shape(site.name)).unwrap().break_value().flatten();
+            link.map(|link| cx.run.path(link.target_file).to_string())
+        })
+    };
+    let rows = [import("race.ts", r#""specifiers":["openRace"]"#), renaming("sport.ts", "openRace")];
+    assert_eq!([of(&rows), of(&rows[1..])].map(Option::unwrap_or_default), ["race.ts", "sport.ts"]);
 }

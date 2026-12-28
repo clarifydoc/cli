@@ -126,9 +126,23 @@ fn a_type_that_is_written_through_a_module_is_the_one_of_its_file() {
     assert_eq!(of(dotted, listed, "lm.Club").unwrap().unwrap(), "league/models.x Club");
     assert_eq!(of(dotted, &listed.replace("league", "league."), "lm.Club").unwrap().unwrap(), "league/models.x Club", "a source that ends in its dot");
     assert_eq!(of(dotted, r#"{"source":"league/a","specifiers":["models"]}"#, "models.Club").unwrap(), None, "no module is written so");
-    let submodules = [dotted, r#","submodulesAreMembers":true"#].concat();
-    assert_eq!(of(&submodules, listed, "lm.draw.Club"), crate::tests::stop(16290), "a module inside the package");
-    assert_eq!(of(&submodules, listed, "draw.Club").unwrap(), None);
+    // A module inside the package that the import binds.
+    let inside = |path: &str| {
+        let files = [("user.x", imports(&[r#"{"source":"league","specifiers":["cup"]}"#])), ("league/cup/index.x", String::new()), (path, class("Club"))];
+        let files: Vec<(&str, &str)> = files.iter().map(|(path, fields)| (*path, fields.as_str())).collect();
+        static OF_PACKAGES: Hooks = Hooks {
+            resolve_import: Some(|_, source, _, cx| {
+                let path = source.replace('.', "/");
+                cx.file(&format!("{path}.x")).or_else(|| cx.file(&format!("{path}/index.x")))
+            }),
+            ..Hooks::NONE
+        };
+        let stated = crate::tests::fields(&[dotted, r#""submodulesAreMembers":true,"directoryIndexStems":["index"]"#]);
+        crate::tests::with_run(Given { language: "java", hooks: &OF_PACKAGES, stated: &stated, files: &files, ..Given::default() }, |cx| {
+            cx.module_qualified_type("cup.draw.Club", cx.name("Club"), cx.file_of("user.x")).unwrap().map(|class| shown(cx.run, class))
+        })
+    };
+    assert_eq!([inside("league/cup/draw.x"), inside("league/draw.x")], [Some("league/cup/draw.x Club".into()), None]);
 }
 
 #[test]

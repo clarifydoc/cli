@@ -1,5 +1,7 @@
 use super::{having, holds, linked, linked_beside, or_miss, package, plain, playing, Rule, BY_PATH_OF_NAME};
-use crate::tests::{classes, fields, function, import, importing, imports, list, BY_PATH, PATH_HOOKS};
+use crate::calls::guards::set;
+use crate::calls::CallAt;
+use crate::tests::{classes, fields, function, import, import_within, importing, imports, list, renaming, BY_PATH, PATH_HOOKS};
 use link_api::Hooks;
 
 const MEMBER: Rule = |cx, site, parts| cx.class_name_member(site, parts, false, None, None, false);
@@ -95,6 +97,17 @@ fn the_name_of_an_import_is_no_registered_class() {
     let bound = fields(&[&playing("Club.find", ""), &imports(&[import("vendor", r#""specifiers":["Club"]"#)])]);
     assert_eq!(of("", &playing("Club.find", ""), &[("b.scala", &registered)]), FOUND);
     assert_eq!(of("", &bound, &[("b.scala", &registered)]), "none");
+
+    // On the line of the call, where the function itself imports.
+    let rule: Rule = |cx, site, parts| {
+        let _here = set(&cx.caches.calls.call_at, Some(CallAt { file: site.file, symbol: site.symbol, line: site.line, column: None }));
+        MEMBER(cx, site, parts)
+    };
+    let of = |rows: &[String]| linked_beside(rule, "", &fields(&[&playing("Club.find", ""), &imports(rows)]), &[("b.scala", &registered)]);
+    let within = || import_within([30, 40], "vendor", r#""specifiers":["Club"]"#);
+    let rows = [renaming("vendor", "Club"), import("kit", r#""isNamespace":true"#), within()];
+    assert_eq!([of(&rows), of(&rows[..2])], [FOUND, "none"], "the caller renames it");
+    assert_eq!(of(&[renaming("vendor", "Club"), within()]), "none", "only another function binds it, and no import brings every name");
 }
 
 #[test]

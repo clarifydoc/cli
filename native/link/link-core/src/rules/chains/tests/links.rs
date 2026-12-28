@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::calls::PackageCall;
-use crate::tests::stop;
 use crate::tests::{call, import, imports, BY_PATH, PATH_HOOKS};
 use crate::TypeRef;
 
@@ -99,7 +98,7 @@ fn a_class_lacks_what_no_base_has_either() {
 }
 
 #[test]
-fn arguments_are_compared_where_the_language_ranks_overloads() {
+fn arguments_are_compared_only_where_the_language_ranks_overloads() {
     let asked = |loaded: &str, more: &str, name: &str| {
         let make = function("makeKit", [30, 31], "");
         let file = functions(&[make, function("play", [20, 29], &calls(name, 21, more))]);
@@ -112,7 +111,6 @@ fn arguments_are_compared_where_the_language_ranks_overloads() {
     assert_eq!(asked("", said, "makeKit"), Ok(false));
     assert_eq!(asked(r#""calls":{"has":{}}"#, said, "makeKit"), Ok(false));
     assert_eq!([asked(ranks, "", "makeKit"), asked(ranks, said, "makeFan")], [Ok(false), Ok(false)], "no argument, no function");
-    assert_eq!(asked(ranks, said, "makeKit"), stop(19667));
 }
 
 #[test]

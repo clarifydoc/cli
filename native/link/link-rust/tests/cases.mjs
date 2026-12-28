@@ -191,6 +191,20 @@ const TYPES = [
   ...["Box<[Club]>", "Rc<[Club]>", "Arc<[Club]>", "Box<Vec<Club>>", "Arc<Mutex<Vec<Club>>>", "Arc<RwLock<HashMap<Boot, Club>>>", "Mutex<[Club; 2]>", "RefCell<Vec<Club>>", "Box<Club>", "Box<[Club], Pool>", "Rc<RefCell<Club>>", "Arc<&Vec<Club>>", "Arc<>"],
 ];
 
+/** Types of functions: a bound, a pointer, a borrowed and a boxed one; near misses of each. */
+const FUNCTIONS = [
+  ...["Fn(Club)", "FnOnce(&Club, u32) -> bool", "FnMut()", "fn(Club) -> Kit", "fn (Club)", "impl Fn(Club) + Send", "dyn FnMut(Club)", "&dyn Fn(Club)", "&'a mut dyn FnMut(Club, Kit)", "& 'a Fn(Club)", "&mut impl  FnOnce(Club)"],
+  ...["impl for<'a> Fn(&'a Club)", "for <'a, 'b> fn(&'a Club, &'b Kit)", "std::ops::Fn(Club)", "impl std::ops::FnOnce(Club)", "Std::Fn(Club)", "unsafe fn(Club)", "FnTwice(Club)", "implFn(Club)", "Fn", "Fn(Club", "Fn[Club]"],
+  ...["Box<dyn FnMut(Club) + Send>", "std::boxed::Box<dyn Fn(Club)>", "Option<Arc<dyn Fn(Club, (Kit, u8), [Boot; 2])>>", "Rc <fn(Club)>", "Kit::Box<fn(Club)>", "Mutex<fn(Club)>", "Box<>", "Box<Club>", "Option<Box<fn(Club)>", " fn(Vec<Club>, HashMap<Kit, Club>) ", "fn(\")\", Club)", "fn(Club,)", "", "Club"],
+];
+
+const FUNCTION_TYPES = [
+  ...["Fn(&Club)", "FnOnce(&Club, u32) -> bool", "impl FnMut(Club) + Send + 'static", "dyn Fn(Club)", "fn(Club, Boot)", "fn (Club)", "Fn()", "Fn( )", "FnTwice(Club)", "fnclub(Club)", "Club(Boot)"],
+  ...["impl for<'a> Fn(&'a Club) -> &'a Boot", "for <'a, 'b> fn(&'a Club, &'b Boot)", "for<'a>Fn(&'a Club)", "&dyn Fn(Club)", "&mut dyn FnMut(Club)", "&'a mut dyn FnMut(Club)", "&'a dyn Fn(Club)", "& fn(Club)", "&&dyn Fn(Club)"],
+  ...["Box<dyn Fn(Club)>", "Box<dyn Fn(Club) + Send>", "Option<Box<dyn Fn(Club, Boot)>>", "std::sync::Arc<dyn Fn(Club)>", "Rc <fn(Club)>", " Box< dyn Fn(Club) > ", "Vec<dyn Fn(Club)>", "Box<Club>", "Box<>", "&Box<dyn Fn(Club)>", "Box<dyn Fn(Club)>;"],
+  ...["std::ops::Fn(Club)", "Ops::Fn(Club)", "impl  Fn\n(Club)", "impl Fn((Club, Boot), [u8; 2])", "Fn(Map<Club, Boot>, Vec<Fn(u8, u8)>)", "Fn(Club", "Fn(Club]", "Fn(Club,)", "Fn(&str, \"a)b\")", "implFn(Club)", "impl dyn Fn(Club)", "", "Fn", "Fn<Club>(Boot)"],
+];
+
 export const worlds = [
   {
     files: garage,
@@ -242,5 +256,5 @@ export const worlds = [
   { files: stadium, ask: [["seesRestrictedMember", FILES, SCOPES, FILES]] },
   { files: root, ask: [["seesRestrictedMember", FILES, SCOPES, FILES]] },
   { files: [{ path: "src/main.rs" }], ask: [["importKey", ["cargo"], ["league_kit::pads::Pad", "League_Kit", "crate::club", "self::club", "super::club", "std::fmt", "core::fmt", "alloc::vec", "Crate::club", "serde", "::serde::de", "", "a_b_c::d_e", "KÜCHE::pan", "serde:de"]]] },
-  { files: [{ path: "src/kits.rs" }], ask: [["collectionElementOf", ["rust"], [...SHARED_TYPES, ...TYPES], USES]] },
+  { files: [{ path: "src/kits.rs" }], ask: [["collectionElementOf", ["rust"], [...SHARED_TYPES, ...TYPES], USES], ["functionTypeParameters", ["rust"], [...FUNCTION_TYPES, ...FUNCTIONS, ...TYPES]]] },
 ];

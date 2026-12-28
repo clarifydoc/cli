@@ -1,5 +1,5 @@
 use crate::rules::modules::passed_names::{called_by_name, returned_as};
-use crate::tests::{call, calls, class, classes, fields, function, import, list, stop, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{call, calls, class, classes, fields, function, import, list, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Res;
 
 #[test]
@@ -54,7 +54,7 @@ fn a_name_hands_on_what_can_run() {
     assert_eq!(of("", &[function("warm", [11, 12], "")], &[]), said("a.go warm:11 Direct Passes"));
     assert_eq!(of("", &[], &[class("warm", [11, 12], &[], "")]), said("a.go warm:11 Direct Passes"), "a class is built by it");
     let no_class = r#""passedNameIsNoClass":true"#;
-    assert_eq!(of(no_class, &[], &[class("warm", [11, 12], &[], "")]), stop(12197), "there the name is that of the type");
+    assert_eq!(of(no_class, &[], &[class("warm", [11, 12], &[], "")]), Ok(None), "there the name is that of the type");
     assert_eq!(of(no_class, &[function("warm", [11, 12], "")], &[]), said("a.go warm:11 Direct Passes"));
 }
 

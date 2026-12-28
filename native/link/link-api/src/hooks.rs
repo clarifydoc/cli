@@ -1,6 +1,6 @@
 use crate::run::NotAnsweredCounts;
 use crate::{ImportCx, Package, Run, Text};
-use model::{CallFacts, CallFactsHas, CallInfoIndexOrigin, ClassInfo, FileId, ImportInfo, Language, LoadedFacts, LoadedFactsHasLoaded};
+use model::{CallFacts, CallFactsHas, ClassInfo, FileId, ImportInfo, Language, LoadedFacts, LoadedFactsHasLoaded};
 use model::{ManifestFacts, ManifestFactsHas, Model, PackageEcosystem};
 use std::borrow::Cow;
 
@@ -159,17 +159,32 @@ pub type ChildModules = fn(FileId, &[ImportInfo], &Run) -> Vec<(Text, FileId)>;
 pub type ImportedItemName = fn(FileId, &str, &str, FileId, ImportCx) -> Option<String>;
 /// The importing file and the source of its import; the directory that holds everything the import can name.
 pub type ImportConfinement = fn(FileId, &str, ImportCx) -> Option<String>;
+/// A file, and the analyzed files whose path is a given one or ends with a slash and it; the files that the constants it
+/// names are loaded from.
+pub type AutoloadedFiles = fn(FileId, &dyn Fn(&str) -> Vec<FileId>, &Run) -> Vec<FileId>;
 /// A receiver as written; the type its name states (`match_report`: `MatchReport`).
 pub type TypeNamedByReceiver = fn(&str) -> Option<String>;
-/// A file, what an index of it is read from, and the keys of the record it indexes; the keys its users pick by their
-/// place in the list, each with the places that pick it. Nothing where every key stays possible.
-pub type RecordChoice = fn(FileId, &CallInfoIndexOrigin, &[&str], &Run) -> Option<Vec<(usize, Vec<Site>)>>;
+/// The file that an import of another file names, by its source.
+pub type ResolveTarget<'r> = &'r dyn Fn(&str, FileId) -> Result<Option<FileId>, NotAnswered>;
+/// The keys that are picked, by their place in the list that was asked for, each with the places that pick it.
+pub type Picked = Vec<(usize, Vec<Site>)>;
+/// A file, the property of its component that it indexes a record by, and the keys of the record; those that its users
+/// pick. Nothing where every key stays possible.
+pub type RecordChoice = fn(FileId, &str, &[&str], ResolveTarget, &Run) -> Result<Option<Picked>, NotAnswered>;
 /// A class and all classes of its file; the path it is declared at.
 pub type LexicalPath = fn(&ClassInfo, &[ClassInfo], &Run) -> String;
 /// The classes of a file and a line of it; the paths open there, innermost first.
 pub type LexicalNesting = fn(&[ClassInfo], u32, &Run) -> Vec<String>;
 /// A declared type; the spelling in which overloads compare it.
 pub type OverloadTypeKey = fn(&str) -> Cow<'_, str>;
+/// The kind of an argument and the type of a parameter as written; whether the parameter refuses it. Nothing where the
+/// language leaves it to the general rules.
+pub type RefusesArgument = fn(&str, &str) -> Option<bool>;
+/// A type as written; whether it is a value or the box of one. Nothing for any other type.
+pub type ValueFormOf = fn(&str) -> Option<ValueForm>;
+/// The key of a value, or `[]` for any array; the types of the library that one may be passed as. Nothing where the language
+/// does not say.
+pub type ValueSupertypes = fn(&str) -> Option<&'static [&'static str]>;
 /// The head of a chain of members (`super(Club, self)`); the class whose bases answer it.
 pub type SuperStartClass = fn(&str) -> Option<&str>;
 /// A question about a type as written, or about the key of one.
@@ -181,6 +196,21 @@ pub type NameTest = fn(&str) -> bool;
 pub type ParameterInjector = fn(&[&str], &str, &str) -> bool;
 /// A type as written and what is done with a value of it; the type that comes out (`List<Club>`: `Club`).
 pub type CollectionElementOf = for<'t> fn(&'t str, Option<ElementUse>) -> Option<Cow<'t, str>>;
+/// The types that a value of a type has at its places.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TupleElements<'t> {
+    /// Each place has its own.
+    InOrder(Vec<Cow<'t, str>>),
+    /// Every place has the same (`list[Club]`).
+    Each(&'t str),
+}
+/// A type as written; what its value is taken apart into (`tuple[Club, Kit]`: `Club`, `Kit`).
+pub type TupleElementsOf = for<'t> fn(&'t str) -> Option<TupleElements<'t>>;
+/// A type as written; the types of the parameters, where it is one of a function (`impl Fn(&Club, u32) -> bool`: `&Club` and
+/// `u32`).
+pub type FunctionTypeParameters = for<'t> fn(&'t str) -> Option<Vec<&'t str>>;
+/// The name of a property; the methods that a read of it runs, in the order in which they are looked for.
+pub type PropertyGetters = fn(&str) -> Vec<String>;
 /// The path of the importing file, the source of its import, packages of the language's registries, and whether a directory
 /// holds analyzed files; the directory of the package. The first one of the list wins between two that fit alike.
 pub type PackageDirectory = fn(&str, &str, &[Package], &dyn Fn(&str) -> bool) -> ImportedDirectory;
@@ -200,8 +230,17 @@ pub type TypeNames = fn(&str) -> Vec<NamedType>;
 pub type LibrarySupertypes = fn(&str) -> Option<Vec<&'static str>>;
 /// The name of a class of a library and that of a property; the type of the property.
 pub type LibraryPropertyType = fn(&str, &str) -> Option<&'static str>;
+/// A class; the service of a contract that a supertype of it, or its registration, says it serves.
+pub type GrpcServiceOf = for<'r> fn(&'r ClassInfo, &'r Run) -> Option<&'r str>;
 /// The source of an import; the name of the package it names, as packages compare. Nothing where it names none.
 pub type ImportKey = for<'s> fn(&'s str) -> Option<Cow<'s, str>>;
+
+/// The two forms of a number, a character or a truth value, in a language that tells them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueForm {
+    Primitive,
+    Boxed,
+}
 
 /// What is done with a value whose type holds others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,11 +336,26 @@ pub struct ValueTaken {
 /// What a step takes out by its name alone, before any declared type is read. `None` where it takes nothing out.
 pub type ValueTakes = fn(ValueHop) -> Option<ValueTaken>;
 
+/// What a step takes out of a declared type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValueHeld<'t> {
+    /// The type that comes out, as it is written.
+    pub written: &'t str,
+    /// The name of the type that held it, without its path: a class of the project by that name is not the library's. `""`
+    /// for a type with no name of its own.
+    pub wrapper: &'t str,
+    /// It is an element of a collection, and no value that a wrapper holds alone.
+    pub element: bool,
+}
+
+/// A declared type as written, and the step; what comes out of it.
+pub type ValueAt = for<'t> fn(&'t str, ValueHop) -> Option<ValueHeld<'t>>;
+
 hooks! {
     /// What a member of a library type that holds a value gives out.
     ValueOut at "value_out." {
         takes: ValueTakes = Flag::WithGroup,
-        at: Unwritten = Flag::WithGroup,
+        at: ValueAt = Flag::WithGroup,
     }
 }
 
@@ -318,11 +372,11 @@ hooks! {
     CallHooks at "calls." {
         // the overload a call means
         overload_type_key: OverloadTypeKey = Flag::OfCalls(CallFactsHas::OverloadTypeKey),
-        refuses_argument: Unwritten = Flag::OfCalls(CallFactsHas::RefusesArgument),
+        refuses_argument: RefusesArgument = Flag::OfCalls(CallFactsHas::RefusesArgument),
         handed_arguments: Unwritten = Flag::OfCalls(CallFactsHas::HandedArguments),
-        value_form: Unwritten = Flag::OfCalls(CallFactsHas::ValueForm),
-        value_supertypes: Unwritten = Flag::OfCalls(CallFactsHas::ValueSupertypes),
-        library_ancestors: Unwritten = Flag::OfCalls(CallFactsHas::LibraryAncestors),
+        value_form: ValueFormOf = Flag::OfCalls(CallFactsHas::ValueForm),
+        value_supertypes: ValueSupertypes = Flag::OfCalls(CallFactsHas::ValueSupertypes),
+        library_ancestors: LibrarySupertypes = Flag::OfCalls(CallFactsHas::LibraryAncestors),
         is_function_type: TypeTest = Flag::OfCalls(CallFactsHas::IsFunctionType),
         empty_closure_picks: Unwritten = Flag::OfCalls(CallFactsHas::EmptyClosurePicks),
         result_type_hint: Unwritten = Flag::OfCalls(CallFactsHas::ResultTypeHint),
@@ -358,21 +412,21 @@ hooks! {
         imported_item_name: ImportedItemName = Flag::Stated(ManifestFactsHas::ImportedItemName),
         import_confinement: ImportConfinement = Flag::Stated(ManifestFactsHas::ImportConfinement),
         package_directory: PackageDirectory = Flag::Stated(ManifestFactsHas::PackageDirectory),
-        autoloaded_files: Unwritten = Flag::Stated(ManifestFactsHas::AutoloadedFiles),
+        autoloaded_files: AutoloadedFiles = Flag::Stated(ManifestFactsHas::AutoloadedFiles),
         // names, members and types
         sees_restricted_member: SeesRestrictedMember = Flag::Stated(ManifestFactsHas::SeesRestrictedMember),
         directory_member_name: NameTest = Flag::Stated(ManifestFactsHas::DirectoryMemberName),
         type_named_by_receiver: TypeNamedByReceiver = Flag::Stated(ManifestFactsHas::TypeNamedByReceiver),
-        bean_property_reads: Unwritten = Flag::Stated(ManifestFactsHas::BeanPropertyReads),
+        bean_property_reads: PropertyGetters = Flag::Stated(ManifestFactsHas::BeanPropertyReads),
         collection_element_of: CollectionElementOf = Flag::Stated(ManifestFactsHas::CollectionElementOf),
-        tuple_elements_of: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::TupleElementsOf),
-        function_type_parameters: Unwritten = Flag::Stated(ManifestFactsHas::FunctionTypeParameters),
+        tuple_elements_of: TupleElementsOf = Flag::Loaded(LoadedFactsHasLoaded::TupleElementsOf),
+        function_type_parameters: FunctionTypeParameters = Flag::Stated(ManifestFactsHas::FunctionTypeParameters),
         parameter_injector: ParameterInjector = Flag::Stated(ManifestFactsHas::ParameterInjector),
         library_property_type: LibraryPropertyType = Flag::Loaded(LoadedFactsHasLoaded::LibraryPropertyType),
         library_supertypes: LibrarySupertypes = Flag::Loaded(LoadedFactsHasLoaded::LibrarySupertypes),
         record_choice: RecordChoice = Flag::Loaded(LoadedFactsHasLoaded::RecordChoice),
         // routes and services
-        grpc_service_of: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::GrpcServiceOf),
+        grpc_service_of: GrpcServiceOf = Flag::Loaded(LoadedFactsHasLoaded::GrpcServiceOf),
         keep_uncalled_routes: Unwritten = Flag::Loaded(LoadedFactsHasLoaded::KeepUncalledRoutes),
     } groups {
         lexical_constants: Lexical = Flag::Stated(ManifestFactsHas::LexicalConstants),

@@ -86,3 +86,16 @@ fn a_class_is_directly_in_the_module_that_stands_next_around_it() {
         assert!(cx.declared_directly_in(a, cx.name("Fixtures"), &elsewhere), "no class begins on this line");
     });
 }
+
+#[test]
+fn a_type_answers_for_the_language_that_asks() {
+    let kits = classes(&[class("League.Kits", [1, 5], &[function("wash", [2, 2], "")], "")]);
+    let files = [("a.ex", ""), ("b.go", r#""language":"go""#), ("kits.ex", kits.as_str())];
+    with_run(Given { language: "elixir", hooks: &PATH_HOOKS, stated: BY_PATH, files: &files, ..Given::default() }, |cx| {
+        let found = |file: &str, from: &str| {
+            let asked = MembersOf { file: cx.file_of(file), from: cx.file_of(from), module: cx.name("League.Kits"), name: cx.name("wash") };
+            cx.members_of_module(asked).unwrap().is_some()
+        };
+        assert_eq!([found("a.ex", "a.ex"), found("a.ex", "b.go"), found("b.go", "b.go")], [true, true, false]);
+    });
+}

@@ -2,7 +2,7 @@
 
 use crate::basics::limits::MAX_INITIALIZER_DEPTH;
 use crate::basics::names::awaited_type;
-use crate::calls::{guards, Receiver, ResultOf};
+use crate::calls::{guards, Receiver, ResultOf, Written};
 use crate::languages::same_family;
 use crate::lookup::pick::path_to;
 use crate::shape::{is_plain_name, SETUP};
@@ -70,7 +70,8 @@ impl<'m> Cx<'_, 'm> {
             // A generator over another wrapper binds what that one holds.
             let binds_element = || run.call_facts(language).is_some_and(|calls| calls.generator_binds_element == Some(true));
             if held == text && text.contains(['<', '[']) && binds_element() {
-                outside!(21279);
+                let element = self.sole_type_argument(text).map(|element| texts.keep(element));
+                return self.returned_point(element, declared_in, receiver, false, by);
             }
             text = held;
         }
@@ -244,16 +245,21 @@ impl<'m> Cx<'_, 'm> {
             };
         };
         let def = self.called_def(hit, method)?;
-        if let Some(_unwrap) = unwrap {
+        if let Some(unwrap) = unwrap {
             // A function that states no type declares no wrapper.
-            let Some(_written) = self.instance_return(def).known() else { return Ok(None) };
-            let Some(out) = self.run.ask(self.run.language_of(type_file)).value_out() else { return Ok(None) };
-            let Some(rule) = out.at()? else { return Ok(None) };
-            match rule {}
+            let Some(text) = self.instance_return(def).known() else { return Ok(None) };
+            let held = self.value_held(self.run.language_of(type_file), Written { text, file: hit.file }, unwrap)?;
+            let Some((held, false)) = held else { return Ok(None) };
+            return self.returned_point(Some(held), hit.file, point.into(), false, None);
         }
         // The overload that takes a class binds its type parameter to the literal of the call.
-        if literals.is_some() && def.is_some_and(|def| self.rest_of(def).generic.is_some() || self.rest_of(def).overloads.is_some()) {
-            outside!(20952);
+        if let Some((literals, def)) = literals.zip(def) {
+            if let Some(bound) = self.result_by_literals(def, hit.file, literals)? {
+                let typed = self.returned_point(Some(bound.text), bound.file, point.into(), awaited, None)?;
+                if typed.is_some() {
+                    return Ok(typed);
+                }
+            }
         }
         let next = self.result_point(hit.file, def, point.into(), awaited)?;
         // A class method that returns its own class gives the class itself, or a query of it.
@@ -305,7 +311,7 @@ impl<'m> Cx<'_, 'm> {
     /// A new value of the class that is written. A call without `new` (`bare_call`) builds one only where a class of exactly
     /// that name is declared.
     // port: src/core/symbol-linker.ts#instancePoint@0e30ebd46cff
-    pub(super) fn instance_point(self, written: Text, file: FileId, consumer: Text, bare_call: bool) -> Res<Option<Point>> {
+    pub(crate) fn instance_point(self, written: Text, file: FileId, consumer: Text, bare_call: bool) -> Res<Option<Point>> {
         let run = self.run;
         let language = run.language_of(file);
         let name = if bare_call { Some(written) } else { self.scoped_type_name(Some(run.texts.get(written)), language)? };
@@ -369,7 +375,13 @@ impl<'m> Cx<'_, 'm> {
         let arg = args.get(at as usize).map_or("", |arg| trim(arg));
         if through.is_none() {
             // `first(clubs)`: an element of what the argument is declared as.
-            return if is_name_or_own_member(arg) { outside!(19979) } else { Ok(None) };
+            if !is_name_or_own_member(arg) {
+                return Ok(None);
+            }
+            let Some(declared) = self.argument_declared_type(place, arg)? else { return Ok(None) };
+            let element = self.declared_element_in(self.run.language_of(place.file), declared.text, declared.file, None)?;
+            let Some(element) = element else { return Ok(None) };
+            return self.returned_point(Some(element.text), declared.file, Receiver::none(place.consumer), false, None);
         }
         if !is_plain_name(arg) || depth >= MAX_INITIALIZER_DEPTH {
             return Ok(None);

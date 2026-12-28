@@ -1,6 +1,10 @@
 //! What the plugin of JavaScript and TypeScript gives the linker: the two languages have the same functions.
 
+pub mod components;
 mod imports;
+pub mod prop_values;
+mod record_choice;
+mod tuple_elements;
 
 use link_api::{Hooks, PackageRules};
 use model::PackageEcosystem;
@@ -11,5 +15,7 @@ pub static HOOKS: Hooks = Hooks {
     foreign_import_target: Some(imports::foreign_import_target),
     packages: &[PackageRules { ecosystem: PackageEcosystem::Npm, import_key: imports::import_key }],
     collection_element_of: Some(link_shared::collection_element),
+    tuple_elements_of: Some(tuple_elements::tuple_elements),
+    record_choice: Some(record_choice::record_choice),
     ..Hooks::NONE
 };

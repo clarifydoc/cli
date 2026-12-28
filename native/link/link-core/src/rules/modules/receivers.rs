@@ -28,12 +28,13 @@ impl<'r, 'm> Cx<'r, 'm> {
         let spelled = texts.get(head);
         let names_head = |name: Text| name == head || texts.get(name).strip_prefix(spelled).is_some_and(|rest| rest.starts_with('.'));
         // A name that another function of the file imports for itself binds nothing at this call.
-        for import in self.imports_at_line(file, self.caches.calls.call_at.get().map(|at| at.line)).iter() {
+        let imports = self.imports_at_line(file, self.caches.calls.call_at.get().map(|at| at.line));
+        for import in imports.iter() {
             let resolved = self.import_path(import.source.into(), file)?;
             // An include binds no name: what its header is called is the only head that it can be the module of.
             let (nameless, named) = match import.include_stem {
                 Some(stem) => (false, names_head(stem.into())),
-                None => (run.specifiers(import).is_empty(), run.specifiers(import).iter().any(names_head)),
+                None => (imports.names(run, import).next().is_none(), imports.names(run, import).any(names_head)),
             };
             if nameless {
                 if resolved == Some(target) {
@@ -93,8 +94,9 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(true);
             }
             let head = texts.find(trim(texts.get(segments[0])));
-            let binds = |import: &ImportInfo| head.is_some_and(|head| run.specifiers(import).has(head));
-            if !self.imports_here(file).iter().any(binds) {
+            let imports = self.imports_here(file);
+            let binds = |import: &ImportInfo| head.is_some_and(|head| imports.lists(run, import, head));
+            if !imports.iter().any(binds) {
                 return Ok(true);
             }
         }

@@ -59,6 +59,13 @@ fn narrower_holder<'m>(f: &'m FunctionInfo, class: &ClassInfo, held: Option<&'m 
     }
 }
 
+/// The narrowest function or method of the file whose lines strictly hold those of the class.
+// port: src/core/class-nesting.ts#classHolder@d7dbb0efa2a2
+pub(crate) fn class_holder<'m>(model: &'m Model, file: &FileAnalysis, class: &ClassInfo) -> Option<&'m FunctionInfo> {
+    let methods = file.classes.of(model).iter().flat_map(|c| c.methods.of(model));
+    file.functions.of(model).iter().chain(methods).fold(None, |held, f| narrower_holder(f, class, held))
+}
+
 /// How far a declaration reaches below its first line. One whose end lies before its start reaches less than none.
 pub(crate) fn lines(line: u32, end_line: u32) -> i64 {
     i64::from(end_line) - i64::from(line)

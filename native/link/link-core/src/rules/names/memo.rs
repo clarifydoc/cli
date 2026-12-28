@@ -1,10 +1,11 @@
 //! What the questions of these rules have found out. Each field belongs to the function that is named: it alone writes it.
 
+use crate::basics::type_hierarchy::ProjectTypes;
 use crate::calls::{InScopeBinding, ResolvedType};
 use crate::name_set::NameSet;
 use crate::{Place, Point};
 use link_api::{Cached, PerFile, Text};
-use model::FileId;
+use model::{ClassInfo, FileId, Id, Str};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -54,6 +55,12 @@ pub(crate) struct Cache {
     pub(super) scoped_names: Cached<ScopedNameKey, ScopedName>,
     /// `typeRefFor`.
     pub(super) type_refs: Cached<TypeRefKey, Option<ResolvedType>>,
+    /// `typeParameterNamesOf`.
+    pub(super) type_parameters: PerFile<Rc<NameSet>>,
     /// `namespaceScope`: what the imports that a file sees take the names of.
     pub(super) usings: PerFile<Rc<[Text]>>,
+    /// `inheritedFieldType`.
+    pub(super) inherited_fields: Cached<(Id<ClassInfo>, FileId, Text), Option<Str>>,
+    /// `typeHierarchyOf`.
+    pub(crate) type_hierarchy: OnceCell<ProjectTypes>,
 }

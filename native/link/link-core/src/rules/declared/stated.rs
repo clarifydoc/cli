@@ -222,7 +222,7 @@ impl<'m> Cx<'_, 'm> {
     /// Whether the type that a nearer binding writes as a path (`let club: rally::Club`) reaches the class, as the path of a call
     /// does. A bare name is not judged here, nor any type of a language without that rule.
     // port: src/core/symbol-linker.ts#nearerTypeInScope@9e4896866afd
-    fn nearer_type_in_scope(self, file: FileId, stated: &str, class: TypeRef) -> Res<bool> {
+    pub(super) fn nearer_type_in_scope(self, file: FileId, stated: &str, class: TypeRef) -> Res<bool> {
         let behind_marks = stated.trim_start_matches(|c| matches!(c, '&' | '*') || is_space(c));
         let written = trim(before_generics(behind_marks));
         match self.scope_rule(file) {

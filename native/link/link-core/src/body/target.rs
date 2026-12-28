@@ -8,7 +8,7 @@ use crate::languages::namespaced_owner_path;
 use crate::lookup::pick::path_to;
 use crate::shape::{HAS_COLONS, NEW_WORD};
 use crate::tables::{class_key, classes_open_at, names_module, Point, TwinSide, TypeRef};
-use crate::{Cx, Fit, Link, MemberSide, Res, Site, SymbolDef};
+use crate::{Cx, Fit, Link, MemberSide, Res, Site, SymbolDef, Told};
 use link_api::Text;
 use model::{Confidence, ExportInfoKind, FileId, FunctionInfo, Id, ImportInfo, ManifestFactsHas, SymbolLinkStrategy};
 use std::ops::ControlFlow::{Break, Continue};
@@ -54,16 +54,26 @@ impl<'r, 'm> Cx<'r, 'm> {
         let &Asked { analysis, is_qualified, of_two, .. } = asked;
         let (head, leaf) = self.ends_of(site, asked);
         if !is_qualified {
-            self.foreign_import_member(file, target)?;
+            match self.foreign_import_member(site, target)? {
+                Told::Is(link) => return Ok(Break(Some(link))),
+                Told::Nothing => return Ok(Break(None)),
+                Told::Unsaid => {}
+            }
         }
         let own_rules = run.gives(analysis.language, ManifestFactsHas::ResolveImport);
-        let found = if own_rules {
+        let mut found = if own_rules {
             self.resolve_import(file, target, if site.module_member { site.member } else { Some(leaf) })?
         } else {
             self.import_path(target, file)?
         };
         if !is_qualified {
-            self.imported_namespaced_function(target)?;
+            // `use function League\Kit\wash as rinse;` names a function by its namespace and no file. A file that the end of the
+            // path finds, and that has only functions of other namespaces, does not have it.
+            match self.imported_namespaced_function(file, target, found)? {
+                Told::Is(hit) => return Ok(Break(Some(self.make_link(site, hit, Confidence::Extracted, SymbolLinkStrategy::Direct)?))),
+                Told::Nothing => found = None,
+                Told::Unsaid => {}
+            }
         } else if let Some(at) = found {
             // The import was matched by the name of the receiver alone, and its declared type is another class.
             if self.declared_namesake(site, at, true)? {
@@ -106,8 +116,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         (target, entry): (Text, Option<FileId>),
     ) -> Res<Option<Link>> {
         let (run, model, file) = (self.run, self.run.model(), site.file);
-        let binds = |import: &&ImportInfo| import.source == target && !import.is_type && run.specifiers(import).has(head);
-        let Some(import) = asked.imports_here.iter().find(binds) else { return Ok(None) };
+        let imports = &asked.imports_here;
+        let binds = |import: &&ImportInfo| import.source == target && !import.is_type && imports.lists(run, import, head);
+        let Some(import) = imports.iter().find(binds) else { return Ok(None) };
         if self.shadowed_locally(file, site.symbol, head)? {
             return Ok(None);
         }
@@ -118,8 +129,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         let found = if own_rules { self.resolve_import(file, run.texts.keep(&source), Some(leaf))? } else { self.paths.resolve_target(&source, file)? };
         // Only a file that is that module, never one that a re-export leads to.
         let Some(found) = found.filter(|found| names_module(run.path(*found), module)) else { return Ok(None) };
-        // Whether the index file of the package binds the name to something else (`packageBindsOther`).
-        never!(run.states(asked.analysis.language, |facts| facts.submodules_are_members), 14162);
+        // Nor where the index file of the package binds the name to something else (`draw = make()` in it).
+        if let Some(stems) = self.member_module_stems(asked.analysis.language) {
+            if self.package_binds_other(stems, run.texts.keep(module), found)? {
+                return Ok(None);
+            }
+        }
         if found == file || Some(found) == entry {
             return Ok(None);
         }
@@ -233,7 +248,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             def = None;
         }
         if let Some(own) = def.filter(|_| bare_name && call.arg_kinds(model).is_some_and(|kinds| !kinds.is_empty())) {
-            if self.direct_call_misfit(site, &own)? {
+            if self.direct_call_misfit(site, found.file, &own)? {
                 return Ok(Break(None));
             }
         }

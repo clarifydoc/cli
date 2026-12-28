@@ -62,9 +62,7 @@ impl<'r> Cx<'r, '_> {
     /// come behind them.
     fn files_in_scope_beside(self, file: FileId) -> Cow<'r, [FileId]> {
         let run = self.run;
-        let directories = self.files_by_directory();
-        let directory = run.texts.find(dir_with_slash(run.path(file)));
-        let beside = directory.and_then(|directory| directories.get(directory)).map_or(&[][..], Vec::as_slice);
+        let beside = self.files_in_folder(dir_with_slash(run.path(file)));
         let by_package = run.states(run.language_of(file), |stated| stated.package_scope);
         if !by_package || !says(run.analysis(file).package_name(run.model())) {
             return Cow::Borrowed(beside);

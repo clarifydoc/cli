@@ -326,7 +326,9 @@ impl<'r, 'm> Header<'r, 'm> {
         let scoped = source.strip_prefix('@').and_then(|source| source.split_once('/')).filter(|(scope, _)| in_scope(scope));
         let source = scoped.map_or(source, |(_, name)| name);
         let name = &source[..source.find(|c| !is_word(c) && c != '-').unwrap_or(source.len())];
-        name.starts_with(is_word) && self.cx.run.texts.find(name).is_some_and(|name| self.modules().contains(name))
+        // Made first: it keeps the names (`boots` of `boots.py`), and before that one may be no text.
+        let modules = self.modules();
+        name.starts_with(is_word) && self.cx.run.texts.find(name).is_some_and(|name| modules.contains(name))
     }
 
     fn in_space(self, file: FileId) -> bool {
@@ -509,6 +511,11 @@ mod tests {
             [with("requests"), with("react"), with("@stadium/requests/deep"), with("@stadium/vendor"), with("whistle")],
             ["unsaid", "nothing", "unsaid", "nothing", "unsaid"]
         );
+        // The path of the project alone spells this one.
+        for path in ["boots/club.py", "boots.py", "boots.cup.py", "a/boots.cup/club.py", "a/boots/b/club.py"] {
+            let files = [(path, club), ("cup.py", &heir("@stadium/boots"))];
+            assert_eq!(meant(r#""importsBindNames":{}"#, &files, &[("cup.py", "Derby", "kit.Club")]), ["unsaid"], "{path}");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The questions of this part on files of a few lines. An import names the file of its path.
 
 mod aliases;
+mod arguments;
 mod bindings;
 mod fields;
 mod initializer;
@@ -8,9 +9,10 @@ mod qualified;
 mod scope;
 mod scoped;
 mod types;
+mod variables;
 
 use crate::basics::callers::class_of_caller;
-use crate::tests::{fields, import, imports, shown, told, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{fields, import, imports, shown, told, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::{Cx, Place, Point, Res, Stop, Told, TypeRef};
 use link_api::{Hooks, ImportedDirectory};
 

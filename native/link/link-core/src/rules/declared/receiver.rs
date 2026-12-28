@@ -3,9 +3,9 @@ use crate::basics::limits::MAX_RECEIVER_CHAIN;
 use crate::basics::names::{receiver_segment, without_spaces};
 use crate::calls::guards::{set, set_then_empty};
 use crate::calls::{Chain, ChainSite, Made, Place};
-use crate::{Cx, Fit, Link, Literals, Point, Res, Site};
+use crate::{Cx, Fit, Link, Literals, Point, Res, Segment, Site};
 use link_api::Text;
-use model::{Confidence, Language};
+use model::{CallInfoReceiverFrom, Confidence, Language};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// The method of the declared type of the receiver, which is everything before the last name of the call. Its first step is
@@ -58,9 +58,12 @@ impl<'r, 'm> Cx<'r, 'm> {
             return self.resolve_through_declared_type(site, parts, leaf);
         }
         let is_name = !head.call && !head.ctor;
-        // A name that a lambda around the call binds is typed by what the lambda is handed.
-        if site.call.receiver_from(model).is_some() && is_name {
-            outside!(18487);
+        // A name that a binding around the call takes from somewhere: what that says goes before any declaration of the name.
+        if let Some(from) = site.call.receiver_from(model).filter(|_| is_name) {
+            let link = self.through_binding_around(site, place, &receiver, from.of(model), leaf)?;
+            if link.is_some() {
+                return Ok(link);
+            }
         }
         // The name of a typed local that is bound anew here: the type of the local is not that of the receiver.
         if site.call.receiver_untyped(model).is_some() {
@@ -90,6 +93,26 @@ impl<'r, 'm> Cx<'r, 'm> {
             1 => Ok(None),
             _ => self.through_branches(site, &receiver, &branches, leaf),
         }
+    }
+
+    /// The method where a binding around the call says what the head of the receiver is.
+    fn through_binding_around(self, site: Site<'m>, place: Place, receiver: &[Segment], from: &CallInfoReceiverFrom, leaf: Text) -> Res<Option<Link>> {
+        let (run, language) = (self.run, self.run.language_of(site.file));
+        let bound = self.receiver_from_point(place, from)?;
+        let end = match bound {
+            Some(bound) => self.walk_chain(Some(bound), &receiver[1..], false, None, Some(language))?,
+            None => None,
+        };
+        if let Some(end) = end {
+            let link = self.link_through_point(site, end, leaf, Some(&Fit::of_call(run, site.call)))?;
+            if link.is_some() {
+                return Ok(link);
+            }
+        }
+        // The member that the project adds to the library type of a property (`screen.view.kickOff()`).
+        let Some(property) = self.bound_property_type(site, receiver, bound)?.and_then(Text::said) else { return Ok(None) };
+        let library = self.library_receiver_type_of(place, receiver, Some(property))?;
+        self.library_extension_link(site, library, leaf)
     }
 
     /// Whether a declaration without a type in a block around the call hides the parameter of the name. The type of the

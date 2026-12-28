@@ -1,6 +1,6 @@
 //! A dotted name that walks through modules, and what a module gives under a name.
 
-use crate::tests::{calls, class, classes, fields, function, functions, import, imports, list, stop, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{calls, class, classes, fields, function, functions, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::Cx;
 use link_api::Hooks;
 
@@ -79,15 +79,106 @@ fn only_a_head_that_stands_for_the_module_reads_what_that_exports() {
     assert_eq!(of(whole, "begin"), Ok(Some(2)), "the module gives another function under the name");
 }
 
+/// `league.cup` is the file `league/cup.py`, or the index file of the directory `league/cup`.
+static PACKAGES: Hooks = Hooks {
+    resolve_import: Some(|_, source, name, cx| {
+        let path = source.replace('.', "/");
+        let inner = name.and_then(|name| cx.file(&format!("{path}/{name}.py")));
+        inner.or_else(|| cx.file(&format!("{path}.py"))).or_else(|| cx.file(&format!("{path}/__init__.py")))
+    }),
+    ..Hooks::NONE
+};
+
+const MEMBERS: &str = r#""has":{"resolveImport":true},"submodulesAreMembers":true,"directoryIndexStems":["__init__"]"#;
+
+/// The file of the module that the path means in `a.py`, which holds this and imports `cup` from `league`.
+fn submodule(stated: &str, path: &str, own: &str, files: &[(&str, &str)]) -> Option<String> {
+    let files = [&[("a.py", own), ("league/cup/__init__.py", "")], files].concat();
+    with_run(Given { language: "python", ..Given::of(&PACKAGES, stated, &files) }, |cx| {
+        let path: Vec<_> = path.split('.').map(|step| cx.name(step)).collect();
+        cx.package_submodule(cx.file_of("a.py"), &path).unwrap().map(|file| cx.run.path(file).to_owned())
+    })
+}
+
+const CUP: &str = r#""imports":[{"source":"league","specifiers":["cup"]}]"#;
+const DRAW: (&str, &str) = ("league/cup/draw.py", "");
+
+fn found(path: &str) -> Option<String> {
+    Some(path.to_owned())
+}
+
 #[test]
-fn no_module_is_a_member_of_its_package_so_far() {
-    let of = |stated: &str, path: &[&str]| {
-        with_run(Given { stated, files: &[("a.go", "")], ..Given::default() }, |cx| {
-            let path: Vec<_> = path.iter().map(|step| cx.name(step)).collect();
-            cx.package_submodule(cx.file_of("a.go"), &path)
+fn a_module_inside_a_package_is_a_member_of_it() {
+    let of = |path: &str, files: &[(&str, &str)]| submodule(MEMBERS, path, CUP, files);
+    assert_eq!(of("cup.draw", &[DRAW]), found("league/cup/draw.py"));
+    assert_eq!(of("cup.draw", &[("league/cup/draw/__init__.py", "")]), found("league/cup/draw/__init__.py"));
+    assert_eq!(of("cup.draw.seeds", &[("league/cup/draw/__init__.py", ""), ("league/cup/draw/seeds.py", "")]), found("league/cup/draw/seeds.py"));
+    assert_eq!(of("cup.draw.seeds", &[DRAW, ("league/cup/draw/seeds.py", "")]), None, "a module that is one file has none inside");
+    assert_eq!([of("cup", &[DRAW]), of("cup.draw", &[]), of("tie.draw", &[DRAW])], [None, None, None]);
+    assert_eq!(submodule(r#""has":{"resolveImport":true}"#, "cup.draw", CUP, &[DRAW]), None, "a language where a module is no member");
+    assert_eq!(submodule(&MEMBERS.replace("resolveImport", "importedFile"), "cup.draw", CUP, &[DRAW]), None, "one without a rule for its imports");
+}
+
+#[test]
+fn every_import_of_the_name_leads_to_the_one_package() {
+    let import_of = |source: &str, more: &str| import(source, more);
+    let of = |rows: &[String]| submodule(MEMBERS, "cup.draw", &imports(rows), &[DRAW, ("home/cup/__init__.py", "")]);
+    let cup = || import_of("league", r#""specifiers":["cup"]"#);
+    let draw = found("league/cup/draw.py");
+    assert_eq!(of(&[cup(), import_of("league.", r#""specifiers":["cup"]"#)]), draw, "twice the same one, whose source ends in its dot too");
+    assert_eq!(of(&[import_of("league", r#""specifiers":["cup"],"aliases":{"cup":"cup"}"#)]), draw);
+    assert_eq!(of(&[cup(), import_of("home", r#""specifiers":["cup"]"#)]), None);
+    assert_eq!(of(&[cup(), import_of("lost", r#""specifiers":["cup"]"#)]), None);
+    assert_eq!(of(&[cup(), import_of("cup", r#""specifiers":["cup"],"isNamespace":true"#)]), None);
+    assert_eq!(of(&[cup(), import_of("home", r#""specifiers":["cup"],"isType":true"#)]), draw, "an import of types binds no value");
+    let renamed = import_of("league", r#""specifiers":["trophy"],"aliases":{"trophy":"cup"}"#);
+    assert_eq!(submodule(MEMBERS, "trophy.draw", &imports(&[renamed]), &[DRAW]), draw);
+    let assigned = fields(&[CUP, r#""moduleNames":[{"name":"cup","line":3}]"#]);
+    assert_eq!(submodule(MEMBERS, "cup.draw", &assigned, &[DRAW]), None, "the file assigns the name itself");
+}
+
+#[test]
+fn a_name_that_the_index_file_binds_to_something_else_is_no_module() {
+    let in_cup = |index: &str| {
+        let own = [("a.py", CUP), ("league/cup/__init__.py", index), DRAW, ("league/kit.py", r#""functions":[{"name":"draw","line":1,"endLine":2}]"#)];
+        with_run(Given { language: "python", ..Given::of(&PACKAGES, MEMBERS, &own) }, |cx| {
+            cx.package_submodule(cx.file_of("a.py"), &["cup", "draw"].map(|step| cx.name(step))).unwrap().is_some()
         })
     };
-    let members = r#""submodulesAreMembers":true"#;
-    assert_eq!([of("", &["league", "cup"]), of(members, &["league"])], [Ok(None), Ok(None)]);
-    assert_eq!(of(members, &["league", "cup"]), stop(16335));
+    let from = |source: &str, more: &str| imports(&[import(source, &format!(r#""specifiers":["draw"]{more}"#))]);
+    let assigns = r#""moduleNames":[{"name":"draw","line":3}]"#;
+    assert!(in_cup(""));
+    assert!(!in_cup(&functions(&["draw"])), "a function");
+    assert!(!in_cup(assigns), "a value");
+    assert!(in_cup(&from("league.cup", "")), "`from . import draw` is the module");
+    assert!(!in_cup(&from("league.cup.draw", "")), "`from .draw import draw` is what the module declares");
+    assert!(in_cup(&from("league.cup.draw", r#","isNamespace":true"#)));
+    assert!(!in_cup(&from("league.kit", "")), "of another module");
+    assert!(in_cup(&from("league.kit", r#","isType":true"#)));
+    assert!(in_cup(&from("league.kit", r#","scope":{"line":1,"endLine":2}"#)), "inside of a function");
+    assert!(!in_cup(&fields(&[&from("league.cup", ""), assigns])), "a value where the import fails");
+    let gives = r#""exports":[{"name":"draw","kind":"re-export","line":1,"source":"league/kit.py"}]"#;
+    assert!(!in_cup(gives), "a function that it hands on");
+}
+
+#[test]
+fn the_index_file_of_the_package_before_decides_as_well() {
+    let files = |index: &'static str| [DRAW, ("league/__init__.py", index)];
+    assert_eq!(submodule(MEMBERS, "cup.draw", CUP, &files("")), found("league/cup/draw.py"));
+    assert_eq!(submodule(MEMBERS, "cup.draw", CUP, &files(r#""moduleNames":[{"name":"cup","line":3}]"#)), None);
+}
+
+#[test]
+fn a_call_through_a_package_is_what_the_module_in_it_defines() {
+    let draw = functions(&["pick"]);
+    let of = |play: &str| {
+        let play = function("play", [1, 9], &fields(&[&calls("cup.draw.pick", 5, ""), play]));
+        let own = fields(&[&list("functions", &[play]), CUP]);
+        let files = [("a.py", own.as_str()), ("league/cup/__init__.py", ""), ("league/cup/draw.py", &draw)];
+        with_run(Given { language: "python", ..Given::of(&PACKAGES, MEMBERS, &files) }, |cx| {
+            let site = cx.site("a.py", "play", 5);
+            cx.dotted_module_member(site, &cx.dotted_parts(site.name), None).unwrap().map(|found| cx.run.path(found.file).to_owned())
+        })
+    };
+    assert_eq!([of(""), of(r#""params":[{"name":"cup"}]"#)], [found("league/cup/draw.py"), None]);
 }

@@ -1,6 +1,6 @@
 use super::other_file::{playing, said, step};
 use super::*;
-use crate::tests::{import, BY_PATH, PATH_HOOKS};
+use crate::tests::{import, renaming, BY_PATH, PATH_HOOKS};
 use link_api::{Hooks, ImportedDirectory};
 
 type Change = fn(Cx, &mut Found);
@@ -108,7 +108,7 @@ fn a_member_found_by_its_leaf_is_of_the_class_that_the_import_names() {
     let of = |name: &str, call: &str, more: &str| of_file("", (name, call), &[import("kit.ts", more)], &members(), AS_IT_IS);
     let kit = r#""specifiers":["Kit"]"#;
     assert_eq!(of("Kit.wear", "", kit), said("kit.ts Kit.wear:11 ImportFile Inferred"));
-    assert_eq!([of("Kit.fold", "", kit), of("Gear.fold", "", r#""specifiers":["Gear"],"aliases":{"Gear":"Kit"}"#)], [stop(15717), stop(15717)]);
+    assert_eq!([of("Kit.fold", "", kit), of("Gear.fold", "", r#""specifiers":["Gear"],"aliases":{"Gear":"Kit"}"#)], [said("on"), said("on")]);
     assert_eq!(of("Kit.fold", r#""receiverRebound":true"#, kit), said("kit.ts Shirt.fold:21 ImportFile Inferred"));
     assert_eq!(of("Kit.fold", "", r#""specifiers":["Kit"],"isNamespace":true"#), said("kit.ts Shirt.fold:21 ImportFile Inferred"), "it names the module");
 }
@@ -131,11 +131,12 @@ fn what_another_rule_found_lacking_is_not_found_again() {
 }
 
 #[test]
-fn a_leaf_that_two_classes_declare_stops() {
+fn a_leaf_that_two_classes_declare_is_of_the_one_that_is_written() {
     let shirt = |name: &str, line: u32| class(name, [line, line + 5], &[function("fold", [line + 1, line + 2], "")], "");
     let two = declares(&[], &[shirt("Kit", 1), shirt("Shirt", 11)]);
     let of = |name: &str| of_file("", (name, r#""receiverRebound":true"#), &[import("kit.ts", NAMES_KIT)], &two, AS_IT_IS);
-    assert_eq!([of("kit.fold"), of("kit.Shirt.fold")], [stop(15178), said("kit.ts Shirt.fold:12 ImportFile Inferred")]);
+    assert_eq!([of("kit.fold"), of("kit.Shirt.fold")], [said("on"), said("kit.ts Shirt.fold:12 ImportFile Inferred")]);
+    assert_eq!(of("kit.Shirt.of().fold"), said("kit.ts Shirt.fold:12 ImportFile Inferred"));
 }
 
 #[test]
@@ -196,4 +197,11 @@ fn an_import_that_leads_to_no_file_can_name_a_directory() {
     };
     assert_eq!(files(""), said("kits/one.ts open:1 ImportDir Inferred"));
     assert_eq!(files(&declares(&["open"], &[])), said("on"), "two of its files define it");
+}
+
+#[test]
+fn a_name_that_the_function_renames_is_what_another_import_binds() {
+    let rows = [import("kit.ts", NAMES_KIT), renaming("pitch.ts", "kit")];
+    assert_eq!(of_file("", ("kit.wash", ""), &rows, &members(), AS_IT_IS), said("kit.ts wash:1 ImportFile Inferred"));
+    assert_eq!(of_file("", ("kit.sweep", ""), &rows[1..], &members(), AS_IT_IS), said("pitch.ts sweep:1 ImportFile Inferred"), "it is alone");
 }

@@ -27,6 +27,26 @@ fn a_function_gives_the_class_that_it_declares() {
 }
 
 #[test]
+fn a_generator_binds_what_a_class_of_the_project_holds() {
+    let bag = classes(&[holds("Bag", [31, 34], &[])]);
+    let of = |stated: &str, written: &str| {
+        let make = function("make", [20, 29], &format!(r#""returnType":"{written}""#));
+        let file = fields(&[&classes(&[holds("Kit", [5, 8], &[])]), &functions(&[make])]);
+        let files = [("a.ts", file.as_str()), ("b.ts", bag.as_str())];
+        let given = Given { loaded: stated, ..Given::of(&Hooks::NONE, r#""asyncResultTypes":["Task"]"#, &files) };
+        with_run(given, |cx| {
+            let file = cx.file_of("a.ts");
+            let def = cx.symbol_in(file, cx.name("make")).unwrap().copied();
+            told(cx, cx.result_point(file, def, Receiver::none(Text::EMPTY), true).unwrap())
+        })
+    };
+    let binds = r#""calls":{"generatorBindsElement":true}"#;
+    assert_eq!([of(binds, "Bag[Kit]"), of(binds, "Task[Kit]"), of(binds, "Bag[Bag[Kit]]")], ["a.ts Kit", "a.ts Kit", "b.ts Bag"]);
+    assert_eq!([of(binds, "Bag[Kit, Bag]"), of(binds, "Box[Kit]"), of(binds, "Bag[]")], ["none"; 3], "several, a class of a library, nothing");
+    assert_eq!(of("", "Bag[Kit]"), "b.ts Bag");
+}
+
+#[test]
 fn the_returns_say_what_an_undeclared_function_gives() {
     let kit = |more: &str| fields(&[&locals(&[typed("kit", "Kit"), typed("club", "Club"), given("again", "make()", "")]), more]);
     let of =
@@ -72,6 +92,25 @@ fn a_function_can_give_back_its_argument() {
     };
     let returns = r#""returnType":"T""#;
     assert_eq!([of(returns, "home"), of(returns, " home , 2"), of(returns, "home.away")], [ok("a.ts Kit"), ok("a.ts Kit"), ok("none")]);
+}
+
+#[test]
+fn an_imported_function_can_give_back_an_element_of_its_argument() {
+    static BAGS: Hooks =
+        Hooks { collection_element_of: Some(|written, _| Some(written.strip_prefix("Bag<")?.strip_suffix('>')?.into())), ..crate::tests::PATH_HOOKS };
+    let of = |argument: &str| {
+        let first = function("first", [30, 31], r#""typeParameterNames":["T"],"params":[{"name":"kits","type":"Bag<T>"}],"returnType":"T""#);
+        let own = fields(&[&locals(&[typed("home", "Bag<Kit>"), typed("away", "Kit")]), &calls("first", 11, r#""kind":"cross-file","target":"b.ts""#)]);
+        let club = class("Club", [10, 19], &[function("play", [11, 12], &own)], &list("properties", &[typed("spare", "Bag<Kit>")]));
+        let from = crate::tests::imports(&[crate::tests::import("b.ts", r#""specifiers":["first"]"#)]);
+        let files = [("a.ts", fields(&[&from, &classes(&[holds("Kit", [5, 8], &[]), club])])), ("b.ts", functions(&[first]))];
+        with_run(Given::of(&BAGS, r#""has":{"importedFile":true,"collectionElementOf":true}"#, &crate::tests::borrowed(&files)), |cx| {
+            let head = Segment { call: true, args: Some(cx.name(argument)), ..Segment::named(cx.name("first")) };
+            Ok(told(cx, cx.pass_through_result(place(cx, "a.ts", "Club.play"), head, 0)?))
+        })
+    };
+    assert_eq!([of("home"), of(" this.spare , 2"), of("spare")], [ok("a.ts Kit"), ok("a.ts Kit"), ok("a.ts Kit")]);
+    assert_eq!([of("away"), of("fans"), of("home.kit"), of("")], [ok("none"), ok("none"), ok("none"), ok("none")]);
 }
 
 #[test]

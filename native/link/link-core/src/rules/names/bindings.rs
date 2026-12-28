@@ -17,6 +17,9 @@ use link_shared::written::is_one_word;
 use model::{said, ExportInfoKind, FileAnalysis, FileId, Id, ModuleBindingInfo, Str};
 use std::rc::Rc;
 
+/// As many files deep a `require` is followed for the variables of a file.
+const MOST_REQUIRES: usize = 3;
+
 impl<'r, 'm> Cx<'r, 'm> {
     /// The bindings of the name in the files that share their scope with this one: a library and its parts, and what an import
     /// puts in scope without a name of its own.
@@ -116,14 +119,10 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// variable is declared. Two files that type the name differently decide nothing.
     // port: src/core/symbol-linker.ts#moduleBindingPoint@0c4e4e3e4d78
     pub(crate) fn module_binding_point(self, file: FileId, consumer: Text, name: Text, at: Option<u32>) -> Res<Option<Point>> {
-        let (run, model) = (self.run, self.run.model());
+        let run = self.run;
         let language = run.language_of(file);
         let key = self.name_key(language, name);
-        let bound = |holder: FileId, exported_only: bool| {
-            let own = run.analysis(holder).module_bindings(model).unwrap_or_default();
-            let is_it = |own: &ModuleBindingInfo| (own.exported || !exported_only) && self.name_key(run.language_of(holder), own.name.into()) == key;
-            own.ids().find(|own| is_it(own.of(model))).map(|binding| InScopeBinding { holder, binding })
-        };
+        let bound = |holder: FileId, exported_only: bool| self.binding_called(holder, key, exported_only);
         let lexical = at.and_then(|at| self.innermost_lexical_binding(file, name, at)).map(|binding| InScopeBinding { holder: file, binding });
         if let Some(own) = lexical.or_else(|| bound(file, false)) {
             return self.point_of_binding(own, name, consumer);
@@ -138,7 +137,9 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         if run.states(language, |stated| stated.module_bindings_follow_imports) {
             // Nothing is brought in where no file at all exports a variable of the name.
-            never!(!run.imports_of(file).is_empty() && self.exported_binding_names().contains(key), 21771);
+            if self.exported_binding_names().contains(key) {
+                held.extend(self.required_module_bindings(file, key)?);
+            }
         } else if imports_share_scope(run, language) {
             for import in run.imports_of(file) {
                 let holder = self.import_path(import.source.into(), file)?.filter(|holder| *holder != file);
@@ -152,6 +153,48 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(None);
             }
             found = Some(point);
+        }
+        Ok(found)
+    }
+
+    /// The first variable of the file whose name its own language folds to this one.
+    fn binding_called(self, holder: FileId, key: Text, exported_only: bool) -> Option<InScopeBinding> {
+        let (run, model) = (self.run, self.run.model());
+        let own = run.analysis(holder).module_bindings(model).unwrap_or_default();
+        let is_it = |own: &ModuleBindingInfo| (own.exported || !exported_only) && self.name_key(run.language_of(holder), own.name.into()) == key;
+        own.ids().find(|own| is_it(own.of(model))).map(|binding| InScopeBinding { holder, binding })
+    }
+
+    /// The exported variables of the name in the files that the file requires, and in those that they require in turn, three
+    /// files deep. Each file is read once, and never the one that asks. The import rule of its language reads the paths of
+    /// all of them.
+    // port: src/core/symbol-linker.ts#requiredModuleBindings@d6dd5051ef7b
+    fn required_module_bindings(self, file: FileId, key: Text) -> Res<Vec<InScopeBinding>> {
+        let run = self.run;
+        let language = run.language_of(file);
+        let rule = run.ask(language).resolve_import()?;
+        let (mut found, mut seen, mut frontier) = (Vec::new(), vec![file], vec![file]);
+        for _ in 0..MOST_REQUIRES {
+            let mut next = Vec::new();
+            for from in frontier {
+                for import in run.imports_of(from) {
+                    let source = Text::from(import.source);
+                    let by_rule = match rule {
+                        None => None,
+                        Some(_) if run.language_of(from) == language => self.resolve_import(from, source, None)?,
+                        Some(rule) => rule(from, run.texts.get(source), None, run.imports()),
+                    };
+                    let holder = match by_rule {
+                        None => self.import_path(source, from)?,
+                        some => some,
+                    };
+                    let Some(holder) = holder.filter(|holder| !seen.contains(holder)) else { continue };
+                    seen.push(holder);
+                    next.push(holder);
+                    found.extend(self.binding_called(holder, key, true));
+                }
+            }
+            frontier = next;
         }
         Ok(found)
     }

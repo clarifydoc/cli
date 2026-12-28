@@ -1,6 +1,7 @@
 //! What the Rust plugin gives the linker.
 
 mod collection_element;
+mod function_types;
 mod modules;
 mod privacy;
 
@@ -15,5 +16,6 @@ pub static HOOKS: Hooks = Hooks {
     sees_restricted_member: Some(privacy::sees_restricted_member),
     packages: &[PackageRules { ecosystem: PackageEcosystem::Cargo, import_key: modules::import_key }],
     collection_element_of: Some(collection_element::collection_element),
+    function_type_parameters: Some(function_types::parameters),
     ..Hooks::NONE
 };

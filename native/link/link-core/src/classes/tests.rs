@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{calls, class, definition, function, list, with_run, with_tables, Given};
+use crate::tests::{calls, class, definition, function, import, imports, list, renaming, with_run, with_tables, Given};
 use crate::TwinSide;
 use js_regex::js_regex;
 use link_api::Run;
@@ -399,4 +399,20 @@ fn a_class_level_key_is_one_that_somebody_kept() {
         assert_eq!(cx.class_level_key(garage, park), Some(kept));
         assert_eq!(cx.class_level_key(park, garage), None);
     });
+}
+
+#[test]
+fn a_twin_is_named_by_the_import_that_binds_its_name() {
+    let nested = |name: &str, line: u32| [class(name, [line, line + 8], &[], ""), class("Kit", [line + 1, line + 2], &[], "")];
+    let clubs = [r#""packageName":"league""#.to_string(), list("classes", &[nested("Home", 1), nested("Away", 11)].concat())].join(",");
+    let of = |rows: &[String]| {
+        let given = Given { files: &[(FILE, &imports(rows)), ("league.go", &clubs)], stated: r#""twinClassesByOwner":true"#, ..Given::default() };
+        with_run(given, |cx| {
+            let (kit, file) = (cx.name("Kit"), cx.file_of("league.go"));
+            let twin = cx.twin_as_written((cx.file_of(FILE), Some(5)), &[kit], TypeRef { name: kit, file }, TwinSide::Class, None).unwrap();
+            twin.map(|class| cx.run.analysis(file).classes.of(cx.run.model())[class as usize].line)
+        })
+    };
+    let rows = [import("league.Home", r#""specifiers":["Kit"]"#), renaming("league.Away", "Kit")];
+    assert_eq!([of(&rows), of(&rows[1..])], [Some(2), Some(12)]);
 }

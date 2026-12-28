@@ -58,7 +58,7 @@ impl<'m> Cx<'_, 'm> {
     /// repository) { _repository = repository; }` and `MatchHandler(MatchRepo matches) : base(matches)` make the `_repository`
     /// of the subclass a `MatchRepo`. `None` where a step is not stated.
     // port: src/core/symbol-linker.ts#handedType@86696fe79f6a
-    pub(super) fn handed_type(self, child: &ClassInfo, base: &ClassInfo, field: Text) -> Option<&'m str> {
+    pub(crate) fn handed_type(self, child: &ClassInfo, base: &ClassInfo, field: Text) -> Option<&'m str> {
         let (run, model) = (self.run, self.run.model());
         let handed = child.super_args(model)?.of(model);
         let given = self.own_value(base.field_values(model), field)?;

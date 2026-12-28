@@ -1,5 +1,6 @@
 //! How the functions of one file stand in one another, read from their spans alone (`src/core/callable-nesting.ts`).
 
+use super::handed::CallSite;
 use crate::groups::Groups;
 use crate::shape::SETUP;
 use link_api::{Run, Text};
@@ -25,6 +26,10 @@ pub(crate) struct NestedScopes {
     /// Whether anything is inside something else. Of a file where nothing is, a rule about the nesting has no answer.
     pub(super) nests: bool,
     pub(super) children: OnceCell<Children>,
+    /// `byLeaf`
+    pub(super) by_leaf: OnceCell<Groups<u32>>,
+    /// `callsByLeaf`
+    pub(super) calls_by_leaf: OnceCell<Groups<CallSite>>,
 }
 
 /// For each node, and first for the file itself, what stands right in it (`NestedScopes.index`).
@@ -70,7 +75,14 @@ pub(super) fn callable_nesting(run: &Run, analysis: &FileAnalysis) -> NestedScop
         let function = node.function.of(model);
         node.parent.is_some() || function.iife_local(model).is_some() || function.local_to(model).is_some()
     };
-    NestedScopes { nests: nodes.iter().any(apart), nodes: nodes.into(), by_name, children: OnceCell::new() }
+    NestedScopes {
+        nests: nodes.iter().any(apart),
+        nodes: nodes.into(),
+        by_name,
+        children: OnceCell::new(),
+        by_leaf: OnceCell::new(),
+        calls_by_leaf: OnceCell::new(),
+    }
 }
 
 struct Span {

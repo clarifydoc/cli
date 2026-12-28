@@ -2,9 +2,10 @@
 
 use crate::calls::TypePart;
 use crate::classes::Hit;
+use crate::tables::InFile;
 use crate::TypeRef;
 use link_api::{Cached, NumberMap, Text};
-use model::FileId;
+use model::{FileId, FunctionInfo};
 use std::cell::OnceCell;
 
 /// A type by the family of its file's ending, and its name.
@@ -41,4 +42,7 @@ pub(crate) struct Cache {
     pub(super) library_field_types: Cached<(TypeRef, Text), Option<Text>>,
     /// `libraryTypeParts`, by the family of the endings and the name.
     pub(super) library_type_parts: OnceCell<NumberMap<OfFamily, Vec<TypePart>>>,
+    /// `buildFunctionsByName` (`ctx.functionsByName`): the functions outside of a class by their name, in the order of the
+    /// files.
+    pub(super) functions_by_name: OnceCell<NumberMap<Text, Vec<InFile<FunctionInfo>>>>,
 }

@@ -1,5 +1,5 @@
 use crate::tests::{calls, class, classes, fields, function, list, with_run, Given, PATH_HOOKS};
-use crate::{Link, Res, Site, Stop};
+use crate::{Link, Res, Site};
 use link_api::Hooks;
 use model::{Confidence, SymbolLinkRelation, SymbolLinkStrategy};
 
@@ -147,6 +147,8 @@ fn a_constructor_that_a_part_defines_is_what_runs() {
     assert_eq!(of(&[init(12, &[]), init(13, &["number"])], one, 11), part("Kit.init", 13));
     assert_eq!(of(&[init(12, &[]), init(11, &["number"])], one, 11), part("Kit", 11), "it starts the part: the choice of an overload settles it");
     assert_eq!(of(&[init(12, &[])], one, 11), class, "it takes no argument");
+    let states_none = function("init", [12, 12], r#""variadic":false"#);
+    assert_eq!(of(&[states_none], one, 11), class, "nor does one that says it takes no more than it names");
     assert_eq!(of(&[init(13, &["number"])], "", 11), class, "nobody knows how many the call gives");
     assert_eq!(of(&[init(13, &["number"])], r#""argCount":1,"construction":"literal""#, 11), class, "a literal runs none");
 }
@@ -158,10 +160,11 @@ fn labeled(labels: &[&str]) -> String {
 }
 
 #[test]
-fn what_a_label_names_is_not_told_yet() {
+fn the_labels_of_a_call_say_which_constructor_runs() {
     let files = [("part.go", part(11, &[init(12, &["number"])])), ("kit.go", kit(1, &[init(2, &["name"])]))];
-    let built = Built { stated: EXTENDS, call: &labeled(&["number"]), files: &files, ..BUILT };
-    assert_eq!(built.asked().err(), Some(Stop::Outside(("overload-fit", 99))));
+    let of = |label: &str| Built { stated: EXTENDS, call: &labeled(&[label]), files: &files, ..BUILT }.end();
+    assert_eq!(of("number"), guess("part.go", "Kit.init", 12, Confidence::Inferred));
+    assert_eq!(of("name"), guess("kit.go", "Kit.init", 2, Confidence::Inferred), "the type itself comes first");
 }
 
 #[test]
@@ -185,7 +188,8 @@ fn a_library_builds_what_no_part_of_its_type_does() {
     assert_eq!(of(init(12, &["number"]), none), Ok(None), "it takes one argument");
     let private = function("init", [12, 12], r#""visibility":"private""#);
     assert_eq!(of(private, none), Ok(None), "another file does not see it");
-    assert_eq!(of(init(12, &[]), none), Err(Stop::Outside(("overload-fit", 99))));
+    let built = of(init(12, &[]), none).unwrap().map(|(file, name, link)| (file, name, link.target_line));
+    assert_eq!(built, Some(("part.go".to_owned(), "Kit.init".to_owned(), 12)), "the part has one for it");
 }
 
 #[test]

@@ -20,9 +20,12 @@ impl<'m> Cx<'_, 'm> {
     /// the file that the import names or that a barrel hands on, else wherever the name is declared. `None` where no import
     /// renames it. A name whose class is not found has no file, for it never means another class that is called so.
     ///
-    /// The imports that a function makes for itself decide by the line of the call. While the tables are made there is none.
+    /// The imports that a function makes for itself decide first, by the line of the call. While the tables are made there is none.
     // port: src/core/symbol-linker.ts#importedTypeRef@6decc2c4e18b
     pub(crate) fn imported_type_ref(self, name: Text, file: FileId, project: Text) -> Res<Option<Imported>> {
+        if let Some(scoped) = self.scoped_type_ref(name, file)? {
+            return Ok(Some(scoped));
+        }
         let Some((import, exported)) = self.import_rename(name, file)? else { return Ok(None) };
         let target = self.import_path(import.source.into(), file)?;
         if let Some(target) = target.filter(|target| *target != file) {
@@ -149,7 +152,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#moduleQualifiedType@2c470da39910
     pub(crate) fn module_qualified_type(self, written: &str, name: Text, file: FileId) -> Res<Option<TypeRef>> {
         let Some(qualifier) = qualifier_of(written, self.run.texts.get(name)) else { return Ok(None) };
-        let (model, stated) = (self.run.model(), self.run.facts_for(self.run.language_of(file)));
+        let model = self.run.model();
         let own_rules = self.run.ask(self.run.language_of(file)).resolve_import()?.is_some();
         let resolve = |source: Text| if own_rules { self.resolve_import(file, source, Some(name)) } else { self.import_path(source, file) };
         let mut found: Vec<TypeRef> = Vec::new();
@@ -168,8 +171,13 @@ impl<'m> Cx<'_, 'm> {
             let Some(module) = module.filter(|module| *module != file) else { continue };
             found.extend(self.class_or_forwarded(module, name)?.filter(|class| !found.contains(class)));
         }
-        // `cup.draw.Draw` after `from league import cup`: the module inside the package is not ported.
-        never!(found.is_empty() && own_rules && qualifier.contains('.') && stated.is_some_and(|stated| stated.submodules_are_members == Some(true)), 16290);
+        // `cup.draw.Draw` after `from league import cup`: the class of the module inside the package.
+        if found.is_empty() && qualifier.contains('.') {
+            let path: Vec<Text> = qualifier.split('.').map(|step| self.run.texts.keep(step)).collect();
+            if let Some(module) = self.package_submodule(file, &path)? {
+                return self.class_or_forwarded(module, name);
+            }
+        }
         Ok(only(found))
     }
 

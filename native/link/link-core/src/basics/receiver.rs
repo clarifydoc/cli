@@ -5,7 +5,7 @@ use super::names::receiver_segment;
 use crate::calls::Chain;
 use crate::{Cx, Res, Segment, Site};
 use link_api::{Run, Text};
-use link_shared::written::is_word;
+use link_shared::written::{closing_bracket, is_word, matching_paren};
 use model::{is_space, Language};
 
 /// The head of `new Report(…).render`: the name, and where the bracket behind it opens.
@@ -20,26 +20,13 @@ fn built_head(call: &str) -> Option<(&str, usize)> {
 /// Where the round bracket ends that opens at `open`. No other bracket and no string counts.
 // port: src/core/symbol-linker.ts#closingParen@9bd1be59b63d
 pub(crate) fn closing_paren(text: &str, open: usize) -> Option<usize> {
-    closing(text, open, (b'(', b')'))
+    matching_paren(text, open)
 }
 
 /// What stands in the square brackets that open at `open`, and the place behind them.
 // port: src/core/symbol-linker.ts#bracketGroup@bc5bb0c0d0c2
 fn bracket_group(text: &str, open: usize) -> Option<(&str, usize)> {
-    text[open..].starts_with('[').then(|| closing(text, open, (b'[', b']')))?.map(|end| (&text[open + 1..end], end + 1))
-}
-
-fn closing(text: &str, from: usize, (opens, closes): (u8, u8)) -> Option<usize> {
-    let mut depth = 0i32;
-    text.bytes().enumerate().skip(from).find_map(|(at, c)| {
-        if c == opens {
-            depth += 1;
-        } else if c == closes {
-            depth -= 1;
-            return (depth == 0).then_some(at);
-        }
-        None
-    })
+    text[open..].starts_with('[').then(|| closing_bracket(text, open, (b'[', b']')))?.map(|end| (&text[open + 1..end], end + 1))
 }
 
 /// The steps before the last one: the pieces that `.` and `::` part outside of every bracket. None where the brackets do not

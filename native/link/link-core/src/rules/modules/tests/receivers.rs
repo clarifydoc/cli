@@ -1,8 +1,11 @@
 //! What the head of a dotted name can stand for, and what a declared type names.
 
 use super::with_a_package;
-use crate::calls::calls_of;
-use crate::tests::{borrowed, call, class, classes, fields, function, functions, import, imports, list, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::calls::guards::set;
+use crate::calls::{calls_of, CallAt};
+use crate::tests::{
+    borrowed, call, class, classes, fields, function, functions, import, import_within, imports, list, renaming, with_run, Given, BY_PATH, PATH_HOOKS,
+};
 use crate::Cx;
 use link_api::Text;
 use model::recording::Caller;
@@ -195,4 +198,35 @@ fn a_class_hands_the_access_on_to_what_its_operator_returns() {
     assert_eq!(forwards(r#""returnType":"Car""#, r#""typeParameters":["Car"]"#), [""; 0]);
     assert_eq!(forwards(r#""returnType":"Tram""#, ""), [""; 0]);
     assert_eq!(forwards("", ""), [""; 0]);
+}
+
+/// The call on line 5 of the first file is the one that is being linked.
+fn on_line_5(cx: Cx) -> Option<CallAt> {
+    Some(CallAt { file: cx.run.files()[0].file_path, symbol: Text::EMPTY, line: 5, column: None })
+}
+
+#[test]
+fn a_module_that_the_function_renames_is_no_receiver_where_another_import_binds_its_name() {
+    let of = |rows: &[String]| {
+        let holds = imports(rows);
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, &[("a.ts", &holds), ("kit.ts", ""), ("other.ts", "")]), |cx| {
+            let _here = set(&cx.caches.calls.call_at, on_line_5(cx));
+            ["kit.ts", "other.ts"].map(|target| cx.module_receiver(cx.file_of("a.ts"), cx.name("kit"), cx.file_of(target)).unwrap())
+        })
+    };
+    let rows = [import("other.ts", r#""specifiers":["kit"]"#), renaming("kit.ts", "kit")];
+    assert_eq!([of(&rows), of(&rows[1..])], [[false, true], [true, false]]);
+}
+
+#[test]
+fn a_type_is_converted_to_behind_a_package_that_is_bound_at_the_line() {
+    let of = |rows: &[String]| {
+        let holds = fields(&[&classes(&[class("Club", [1, 9], &[], "")]), &imports(rows)]);
+        with_run(Given { files: &[("a.go", &holds)], ..Given::default() }, |cx| {
+            let _here = set(&cx.caches.calls.call_at, on_line_5(cx));
+            cx.calls_outside(&["kits", "Club(x)"].map(|segment| cx.name(segment)), cx.file_of("a.go")).unwrap()
+        })
+    };
+    let rows = [renaming("league/kits", "kits"), import_within([30, 40], "league/kits", r#""specifiers":["kits"]"#)];
+    assert_eq!([of(&rows), of(&rows[..1])], [true, false], "the caller renames it");
 }

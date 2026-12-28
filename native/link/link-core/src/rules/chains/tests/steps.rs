@@ -1,6 +1,8 @@
 //! The steps after the head.
 
 use super::*;
+use crate::tests::object;
+use link_api::{ValueHeld, ValueOut, ValueTaken};
 
 /// `play` has a `club`, whose class has this beside its own fields.
 fn from_club(more: &str, chain: &str) -> Res<String> {
@@ -149,4 +151,65 @@ fn a_file_says_what_a_call_on_a_result_gives() {
     assert_eq!(of(r#""resultHops":{"@enter":"Kit"}"#), (true, ok("a.ts Kit")));
     assert_eq!(of(r#""resultHops":{"@leave":"Kit"}"#), (true, ok("none")));
     assert_eq!(of(""), (false, ok("none")));
+}
+
+/// `.value` and `.join()` take what a `Later<…>` holds, `.first` an element of a `List<…>`; a read of `kit` runs `getKit()`.
+const HOLDERS: Hooks = Hooks {
+    value_out: &ValueOut {
+        takes: Some(|hop| {
+            let element = hop.name == "first";
+            (element || hop.name == if hop.call { "join" } else { "value" }).then_some(ValueTaken { wrapper: !element, element })
+        }),
+        at: Some(|written, hop| {
+            let element = hop.name == "first";
+            let wrapper = if element { "List" } else { "Later" };
+            let written = written.strip_prefix(wrapper)?.strip_prefix('<')?.strip_suffix('>')?;
+            Some(ValueHeld { written, wrapper, element })
+        }),
+    },
+    bean_property_reads: Some(|name| vec![format!("get{name}"), format!("is{name}")]),
+    ..Hooks::NONE
+};
+
+/// The chain of a `club` whose class has these members, with this in a second file.
+fn held(members: [&str; 2], other: &str, chain: &str) -> Res<String> {
+    let play = function("play", [40, 49], &locals(&[typed("club", "Club")]));
+    let [properties, methods] = members;
+    let club = object(&[r#""name":"Club","line":1,"endLine":9"#, &format!(r#""properties":[{properties}],"methods":[{methods}]"#)]);
+    let file = fields(&[&classes(&[club, holds("Kit", [10, 12], &[])]), &functions(&[play])]);
+    let stated = r#""has":{"beanPropertyReads":true},"valueOut":{}"#;
+    point_of(Given::of(&HOLDERS, stated, &[("a.ts", &file), ("b.ts", other)]), "play", chain)
+}
+
+#[test]
+fn a_step_takes_out_what_a_declared_type_holds() {
+    let of = |properties: &str, methods: &str, chain: &str| held([properties, methods], "", chain);
+    let (kit, kits) = (typed("kit", "Later<Kit>"), typed("kits", "List<Kit>"));
+    assert_eq!([of(&kit, "", "club.kit.value"), of(&kits, "", "club.kits.first")], [ok("a.ts Kit"), ok("a.ts Kit")]);
+    assert_eq!([of(&kit, "", "club.kit.first"), of(&typed("kit", "Kit"), "", "club.kit.value")], [ok("none"), ok("none")]);
+    let method = |gives: &str| function("wear", [2, 3], &format!(r#""returnType":"{gives}""#));
+    assert_eq!([of("", &method("Later<Kit>"), "club.wear().join()"), of("", &method("Later<Kit>"), "club.wear().value")], [ok("a.ts Kit"), ok("a.ts Kit")]);
+    assert_eq!([of("", &method("List<Kit>"), "club.wear().first()"), of("", &method("Kit"), "club.wear().join()")], [ok("a.ts Kit"), ok("none")]);
+    assert_eq!(of("", &function("wear", [2, 3], ""), "club.wear().join()"), ok("none"), "it states no type");
+}
+
+#[test]
+fn a_class_of_the_project_is_no_wrapper_of_a_library() {
+    let kit = typed("kit", "Later<Kit>");
+    let method = function("wear", [2, 3], r#""returnType":"Later<Kit>""#);
+    let later = holds("Later", [1, 2], &[]);
+    let of = |project: &str, chain: &str| held([&kit, &method], &fields(&[project, &classes(std::slice::from_ref(&later))]), chain);
+    for chain in ["club.kit.value", "club.wear().join()"] {
+        assert_eq!([of("", chain), of(r#""projectId":"away""#, chain)], [ok("none"), ok("a.ts Kit")], "{chain}");
+    }
+}
+
+#[test]
+fn a_read_of_a_property_can_run_its_getter() {
+    let getter = |name: &str, line: u32, more: &str| function(name, [line, line], &fields(&[r#""returnType":"Kit""#, more]));
+    let takes_one = list("params", &[typed("size", "int")]);
+    let of = |methods: &str| held(["", methods], "", "club.kit");
+    assert_eq!([of(&getter("getkit", 2, "")), of(&getter("iskit", 2, "")), of(&getter("haskit", 2, ""))], [ok("a.ts Kit"), ok("a.ts Kit"), ok("none")]);
+    assert_eq!(of(&getter("getkit", 2, &takes_one)), ok("none"), "it takes something");
+    assert_eq!(of(&fields(&[&getter("getkit", 2, &takes_one), &getter("iskit", 3, "")])), ok("a.ts Kit"), "the next one of the list");
 }

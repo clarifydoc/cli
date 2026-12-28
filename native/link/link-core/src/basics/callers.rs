@@ -1,7 +1,7 @@
 //! The caller and what its body, its class and its file say of a name.
 
 use crate::tables::on_companion_object;
-use crate::{Cx, Res, SymbolDef};
+use crate::{Cx, Res, Site, SymbolDef};
 use link_api::Text;
 use model::{says, CallInfo, FileId, FunctionInfo, Id};
 
@@ -116,6 +116,16 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#functionAt@2f2e7993ee4e
     pub(crate) fn function_at(self, file: FileId, def: SymbolDef) -> Option<Id<FunctionInfo>> {
         self.functions_named(file, def.name).find(|function| function.of(self.run.model()).line == def.line)
+    }
+
+    /// Whether the definition is of a function that stands in another namespace than the caller.
+    // port: src/core/symbol-linker.ts#inAnotherNamespace@17255f80bb89
+    pub(crate) fn in_another_namespace(self, site: Site<'m>, (file, def): (FileId, SymbolDef)) -> Res<bool> {
+        let model = self.run.model();
+        let Some(caller) = self.find_enclosing_callable(site, site.symbol)? else { return Ok(false) };
+        let Some(target) = self.function_at(file, def) else { return Ok(false) };
+        let namespace = |function: Id<FunctionInfo>| function.of(model).namespace(model).or(function.of(model).scope_namespace(model));
+        Ok(namespace(caller) != namespace(target))
     }
 
     /// The function that the definition names. Of several of its name that none begins on its line, it is the caller's.

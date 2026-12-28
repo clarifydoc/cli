@@ -5,10 +5,17 @@ use crate::{Cx, Res, Told, TypeRef};
 use link_api::{Hooks, ImportedDirectory};
 
 mod above;
+mod entries;
+mod families;
 mod given;
+mod hidden;
+mod includers;
+mod includes;
 mod mixed;
 mod parts;
+mod refused;
 mod sight;
+mod super_target;
 
 /// As Go puts it: a type's methods are those of the files of its directory.
 const GO: &str = r#""typesSpanFiles":true,"typePartsInDirectory":true,"directoryScope":true,"importsNameDirectories":true,"has":{"directoryMemberName":true}"#;

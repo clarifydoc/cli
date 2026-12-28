@@ -1,7 +1,7 @@
 //! How a type is written: names, arguments and the white space of JavaScript's patterns.
 
 use crate::{split_top_level, Split, Tail};
-use model::is_space;
+use model::{is_space, trim, LINE_ENDS};
 use std::borrow::Cow;
 
 /// `\w`.
@@ -27,6 +27,13 @@ pub fn is_capitalized(text: &str) -> bool {
 /// `/^[A-Z]\w*$/`.
 pub fn is_class_like(text: &str) -> bool {
     is_capitalized(text) && text.chars().all(is_word)
+}
+
+/// `text.replace(/<.*$/, "")`: a type without its arguments. The point takes no line end and `$` is the end of the text, so
+/// what goes begins with a `<` that has none behind it.
+pub fn before_angles(text: &str) -> &str {
+    let last_line = text.rfind(model::LINE_ENDS).unwrap_or(0);
+    text[last_line..].find('<').map_or(text, |at| &text[..last_line + at])
 }
 
 /// What stands before the first separator, or all of it.
@@ -71,6 +78,124 @@ pub fn split_type_args(inner: &str) -> Vec<&str> {
     split_top_level(inner, Split { brackets: "<>()[]", quotes: "", trim: true, tail: Tail::Keep, drop_blank: true, ..Split::default() })
 }
 
+/// Where the round bracket ends that opens at `open`. No other bracket and no string counts: a text with strings is handed in
+/// with these blanked.
+// port: src/extractors/plugins/shared/text-scan.ts#matchingParen@a2cacbbea5a6
+pub fn matching_paren(text: &str, open: usize) -> Option<usize> {
+    closing_bracket(text, open, (b'(', b')'))
+}
+
+/// Where the depth of the brackets of one kind is back at none, from `from` on.
+pub fn closing_bracket(text: &str, from: usize, (opens, closes): (u8, u8)) -> Option<usize> {
+    let mut depth = 0i32;
+    text.bytes().enumerate().skip(from).find_map(|(at, c)| {
+        if c == opens {
+            depth += 1;
+        } else if c == closes {
+            depth -= 1;
+            return (depth == 0).then_some(at);
+        }
+        None
+    })
+}
+
+/// `written.split(/\.|::/).pop()`.
+pub fn last_step(path: &str) -> &str {
+    let (mut start, mut at) = (0, 0);
+    while let Some(next) = path[at..].find(['.', ':']) {
+        at += next;
+        let parts = path[at..].starts_with('.') || path[at..].starts_with("::");
+        at += if path[at..].starts_with("::") { 2 } else { 1 };
+        if parts {
+            start = at;
+        }
+    }
+    &path[start..]
+}
+
+/// Where the bracket at `open` ends, of `()`, `[]` and `{}` together. Text between two of the same of `quotes` is passed over.
+// port: src/extractors/plugins/shared/text-scan.ts#matchingBracket@c5eb58ac48ef
+pub fn matching_bracket(text: &str, open: usize, quotes: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, c) in text.bytes().enumerate().skip(open) {
+        if let Some(end) = quote {
+            quote = quote.filter(|_| escaped || c != end);
+            escaped = !escaped && c == b'\\';
+            continue;
+        }
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ if quotes.as_bytes().contains(&c) => quote = Some(c),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `Task<Player>` is `Player` where `Task` is one of these types for a result that comes later; another type stays as it is
+/// written. A star (`*Result`) names every type that ends so.
+// port: src/extractors/shared/awaited-type.ts#awaitedType@c1bbe0dcd7df
+pub fn awaited_type<'t, 's>(written: &'t str, mut async_types: impl Iterator<Item = &'s str>) -> &'t str {
+    let Some(open) = written.find(['<', '[']).filter(|open| *open > 0) else { return written };
+    let close = if written.as_bytes()[open] == b'<' { '>' } else { ']' };
+    // The bracket that opens is not the one that closes, so a text that ends in that one is longer.
+    let Some(body) = written[open + 1..].strip_suffix(close) else { return written };
+    let name = last_step(trim(&written[..open]));
+    let is_async = |stated: &str| match stated.strip_prefix('*') {
+        Some(ending) => name.ends_with(ending),
+        None => stated == name,
+    };
+    if !async_types.any(is_async) {
+        return written;
+    }
+    let mut depth = 0;
+    let first = body.find(|c| {
+        match c {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth -= 1,
+            _ => {}
+        }
+        c == ',' && depth == 0
+    });
+    trim(first.map_or(body, |end| &body[..end]))
+}
+
+/// An argument without its bound: `? extends Club`, `out Club`.
+fn unbounded(argument: &str) -> &str {
+    let bound = argument.strip_prefix('?').map(trim_start).and_then(|rest| after_word(rest, "extends").or_else(|| after_word(rest, "super")));
+    let argument = bound.unwrap_or(argument);
+    trim(after_word(argument, "out").or_else(|| after_word(argument, "in")).unwrap_or(argument))
+}
+
+/// A type as it is written: its name without the path before it, and its arguments without a bound (`? extends Club`, `out
+/// Club`: `Club`). An array is a `[]` of what it holds. Nothing where an argument is left open (`?`, `*`) and for what is not
+/// one name with arguments.
+// port: src/extractors/plugins/shared/element-chain.ts#genericParts@24163d457e45
+pub fn generic_parts(text: &str) -> Option<(&str, Vec<&str>)> {
+    let t = trim(text);
+    let t = t.strip_suffix('?').unwrap_or(t);
+    let t = ["final", "out", "in"].iter().find_map(|word| after_word(t, word)).unwrap_or(t);
+    let without_path = |name| is_dotted_name(name).then(|| name.rsplit('.').next().unwrap_or(name));
+    let Some(open) = t.find('<') else {
+        return match t.strip_suffix("[]").filter(|held| !held.is_empty() && !held.contains(LINE_ENDS)) {
+            Some(held) => Some(("[]", vec![trim(held)])),
+            None => Some((without_path(t)?, Vec::new())),
+        };
+    };
+    let inner = t[open + 1..].strip_suffix('>')?;
+    let name = without_path(trim(&t[..open]))?;
+    let arguments: Vec<&str> = split_type_args(inner).into_iter().map(unbounded).collect();
+    (!arguments.iter().any(|argument| matches!(*argument, "?" | "*"))).then_some((name, arguments))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,6 +208,14 @@ mod tests {
         assert!(!is_dotted_name("") && !is_dotted_name(".Club") && !is_dotted_name("2.Club") && !is_dotted_name("cup/Club"));
         assert!(is_one_word("2Club") && !is_one_word("") && !is_one_word("cup.Club") && !is_one_word("Clüb"));
         assert!(is_class_like("MatchReport_2") && !is_class_like("") && !is_class_like("club") && !is_class_like("Clüb") && !is_class_like("Élan"));
+    }
+
+    #[test]
+    fn a_type_without_its_arguments_is_as_the_pattern_leaves_it() {
+        let arguments = js_regex::js_regex!(r"<.*$");
+        for written in ["Match", "Match<Club>", "Kit<a>.Bag<b>", "Kit<a\nb>", "Kit<a\n[b]<c>", "Kit\u{2028}<é>", "<\r", "<", "a\u{2029}", "\n<a", ""] {
+            assert_eq!(before_angles(written), arguments.replace(written, ""), "{written:?}");
+        }
     }
 
     #[test]
@@ -105,5 +238,44 @@ mod tests {
         assert_eq!(type_arguments("Map"), None);
         assert_eq!(split_type_args("Boot, Map<Club, (Player, Coach)>,, [Boot, Club] ,"), ["Boot", "Map<Club, (Player, Coach)>", "[Boot, Club]"]);
         assert!(split_type_args(" ").is_empty());
+    }
+
+    #[test]
+    fn a_bracket_ends_where_its_own_depth_does() {
+        assert_eq!(matching_paren("wash(kit(1), [", 4), None);
+        assert_eq!(matching_paren("wash(kit(1), [)", 4), Some(14), "a square bracket does not count");
+        assert_eq!(matching_paren("wash(kit(1))", 8), Some(10));
+        assert_eq!(matching_paren("a) b (c)", 0), None, "one that closes more than was open is never made good");
+        assert_eq!(closing_bracket("kits[at[0]]", 4, (b'[', b']')), Some(10));
+    }
+
+    #[test]
+    fn the_last_step_of_a_path_is_behind_a_dot_or_two_colons() {
+        let last = ["league.Club", "league::kit::Shirt", "Club", "a:b", "a:::b", "a:b.c", "a.", ""].map(last_step);
+        assert_eq!(last, ["Club", "Shirt", "Club", "a:b", ":b", "c", "", ""]);
+    }
+
+    #[test]
+    fn brackets_and_quotes_are_passed_over() {
+        let of = |text: &str, quotes| matching_bracket(text, text.find('(').unwrap(), quotes);
+        assert_eq!([of("wash(a[0], {b}).", "\""), of(r#"w(")\"(" )"#, "\""), of("w((a)", "")], [Some(14), Some(9), None]);
+        assert_eq!([of("w(\")\")", ""), of("w('\"', ')')", "\"'"), of("w('\\')", "'")], [Some(3), Some(10), None]);
+    }
+
+    #[test]
+    fn a_later_result_is_its_first_argument() {
+        let types = || ["Task", "*Result"].into_iter();
+        assert_eq!(awaited_type("league.Task[ Map[A, B] , C]", types()), "Map[A, B]");
+        assert_eq!([awaited_type("Task<Player>?", types()), awaited_type("Club<Player>", types())], ["Task<Player>?", "Club<Player>"]);
+    }
+
+    #[test]
+    fn a_generic_type_has_a_name_and_arguments() {
+        assert_eq!(generic_parts(" final league.Map<? extends Kit, out List<Club>>?"), Some(("Map", vec!["Kit", "List<Club>"])));
+        assert_eq!(
+            [generic_parts("Kit []"), generic_parts("cup.Kit"), generic_parts("Kit<>")],
+            [Some(("[]", vec!["Kit"])), Some(("Kit", vec![])), Some(("Kit", vec![]))]
+        );
+        assert_eq!([generic_parts("List<?>"), generic_parts("Map<Kit, *>"), generic_parts("List<Kit> x"), generic_parts("a b<Kit>")], [None, None, None, None]);
     }
 }

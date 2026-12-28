@@ -107,13 +107,13 @@ fn narrowest<T>(items: impl Iterator<Item = (T, Block)>) -> Option<(T, Block)> {
 }
 
 /// Adds every supertype that `start` states, and those of each class that `declared` finds for one: by its name and the
-/// class that states it.
+/// class that states it. `declared` is given the names of so far, this one with them.
 // port: src/core/twin-classes.ts#addSupertypeNames@65ec96a92efd
 pub(crate) fn add_supertype_names<'m, T: Copy>(
     run: &Run<'m>,
     names: &mut NumberTable<Text, ()>,
     start: (T, &'m ClassInfo),
-    mut declared: impl FnMut(Text, T) -> Res<Vec<(T, &'m ClassInfo)>>,
+    mut declared: impl FnMut(&NumberTable<Text, ()>, Text, T) -> Res<Vec<(T, &'m ClassInfo)>>,
 ) -> Res<()> {
     let mut queue = vec![start];
     let mut next = 0;
@@ -125,7 +125,7 @@ pub(crate) fn add_supertype_names<'m, T: Copy>(
                 continue;
             }
             names.set(name, ());
-            queue.extend(declared(name, by)?);
+            queue.extend(declared(names, name, by)?);
         }
     }
     Ok(())
@@ -287,7 +287,7 @@ impl Twins {
     fn inherited_in_file(&self, run: &Run, class: u32) -> Res<Rc<[Text]>> {
         let classes = self.classes(run);
         let mut names = NumberTable::default();
-        add_supertype_names(run, &mut names, ((), &classes[class as usize]), |name, ()| {
+        add_supertype_names(run, &mut names, ((), &classes[class as usize]), |_, name, ()| {
             Ok(self.called(run, name).map(|c| ((), &classes[c as usize])).collect())
         })?;
         Ok(names.rows().iter().map(|(name, ())| *name).collect())
@@ -525,15 +525,15 @@ impl<'q, 'm> Question<'q, 'm> {
 
     /// The path that the written names stand for, where the import binds the first of them.
     fn bound_by(&self, import: &ImportInfo) -> Option<Spelling<'q>> {
-        let (run, model) = (self.run, self.run.model());
+        let (run, model, imports) = (self.run, self.run.model(), &self.from.imports);
         let renamed = import.aliases(model).and_then(|aliases| aliases.get(model, run.texts.in_model(self.head)?)).map(|name| Text::from(*name));
-        let exported = run.texts.get(renamed.or_else(|| run.specifiers(import).has(self.head).then_some(self.head))?);
+        let exported = run.texts.get(renamed.or_else(|| imports.lists(run, import, self.head).then_some(self.head))?);
         let mut path: Vec<&str> = run.text(import.source).split('.').collect();
         let module = Some(path.len());
         // `import cup.table as t`: `t` is the module, where files are modules.
         let names_the_module = self.members && import.is_namespace && !path.contains(&run.texts.get(self.head));
         // `import league.HomeTable.Entry` states the name in its path, `import league.HomeTable.{Entry, Row}` beside it.
-        if !names_the_module && (path.last() != Some(&exported) || run.specifiers(import).len() > 1) {
+        if !names_the_module && (path.last() != Some(&exported) || imports.names(run, import).nth(1).is_some()) {
             path.push(exported);
         }
         path.extend(self.rest.iter().map(|name| run.texts.get(*name)));
