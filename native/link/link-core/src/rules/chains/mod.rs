@@ -8,7 +8,7 @@ mod points;
 mod results;
 #[cfg(test)]
 mod tests;
-mod walk;
+pub(crate) mod walk;
 
 pub(crate) use memo::Cache;
 

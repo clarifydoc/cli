@@ -4,7 +4,6 @@ use super::super::overload::Applied;
 use super::super::{CallSite, Line, LinkId, OverloadId, Picking};
 use super::fits::fit_of;
 use crate::basics::arg_fit::NEVER;
-use crate::basics::names::last_step;
 use crate::name_set::NameSet;
 use crate::Res;
 use link_api::Text;
