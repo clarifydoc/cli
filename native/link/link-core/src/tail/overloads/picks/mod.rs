@@ -3,13 +3,15 @@
 //! `picks` alone moves a link, by [`Picking::rest_at`] for the line and by [`Picking::change`] for all else.
 
 mod climb;
+mod close;
 mod parts;
+mod place;
 mod scopes;
 mod sight;
 mod visit;
 
 use super::{Group, Line, LinkId, LinkSet, OverloadId, Picking};
-use crate::Link;
+use crate::{Link, Res};
 use link_api::{Cached, NumberMap, NumberSet, NumberTable, Text};
 use model::{Confidence, FileId, Language, Num};
 use std::cell::{OnceCell, RefCell};
@@ -86,7 +88,27 @@ fn no_longer_sure(link: &mut Link) {
     }
 }
 
+/// Whether it holds of all of them. It asks no further than the first of which it does not.
+fn all_of<T>(items: impl IntoIterator<Item = T>, says: impl Fn(T) -> Res<bool>) -> Res<bool> {
+    for item in items {
+        if !says(item)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl Picking<'_, '_, '_> {
+    /// The line of the link tells its overload.
+    fn touch(&self, link: LinkId) {
+        self.picks.touched.borrow_mut().insert(link);
+    }
+
+    /// The link reaches none of the overloads, and leaves the list.
+    fn drop_link(&self, link: LinkId) {
+        self.picks.unfit.borrow_mut().insert(link);
+    }
+
     /// The overloads that the target is one of: of its whole class while the link still rests where that put it, else of its
     /// file.
     fn overloads_at(&self, link: LinkId) -> Option<Group> {
@@ -113,7 +135,7 @@ impl Picking<'_, '_, '_> {
         if !scoped && self.on_line(left, self.line_of(link)).is_none() {
             self.rest_at(link, self.first_line(left));
         }
-        self.picks.touched.borrow_mut().insert(link);
+        self.touch(link);
     }
 
     /// The least line of the overloads, which are some.
@@ -127,6 +149,6 @@ impl Picking<'_, '_, '_> {
             self.rest_at(link, line);
         }
         self.change(link, |link| link.chosen = true);
-        self.picks.touched.borrow_mut().insert(link);
+        self.touch(link);
     }
 }
