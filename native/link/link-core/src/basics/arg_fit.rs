@@ -710,4 +710,27 @@ mod tests {
         assert_eq!(ranking(r#""calls":{"has":{},"conversionRanks":true,"convertsAmong":["int"]}"#), (true, true));
         assert_eq!(ranking(r#""calls":{"has":{},"conversionRanks":true,"convertsTo":{}}"#), (true, true));
     }
+
+    /// Whether a value of each key may be the type by what the language states with these facts.
+    fn values_of(facts: &str, pairs: &[(&str, &str)]) -> Vec<bool> {
+        let of = |name, more| class(name, [1, 1], &[], more);
+        let added = of("Showable", r#""extension":true"#);
+        let file = classes(&[added, of("Text", r#""extends":"Showable""#), of("Rank", r#""extends":"FromNumber""#), of("Club", "")]);
+        let loaded = format!(r#""calls":{{"has":{{"overloadTypeKey":true}},{facts}}}"#);
+        with_run(Given { hooks: &HOOKS, loaded: &loaded, files: &[("club.go", &file)], ..Given::default() }, |cx| {
+            let project = ProjectTypes::of(cx.run).unwrap();
+            let types = TypeFacts { stated: cx.run.call_facts(Language::Go), ..TypeFacts::of(cx.run, &project) };
+            pairs.iter().map(|(arg, param)| arg_fit(arg, param, &types, Ranking::default()) > NEVER).collect()
+        })
+    }
+
+    #[test]
+    fn a_value_fits_what_the_language_states_of_it() {
+        let pairs = [("string", "Showable"), ("int", "Rank"), ("string", "Rank"), ("int", "Club"), ("boolean", "Showable")];
+        let stated = r#""valueConformances":{"string":{"type":"Text","literals":["FromText"]},"int":{"type":"Number","literals":["FromNumber"]}}"#;
+        assert_eq!(values_of(stated, &pairs), [true, true, false, false, false]);
+        assert_eq!(values_of(r#""conversionRanks":false"#, &pairs), [false; 5]);
+        // A type that the project only adds to may be anything.
+        assert_eq!(values_of(r#""undeclaredTypesUnknown":true"#, &pairs), [true, false, false, false, true]);
+    }
 }

@@ -110,3 +110,6 @@ impl Picking<'_, '_, '_> {
         list.iter().copied().find(|overload| self.overload(*overload).line == line)
     }
 }
+
+#[cfg(test)]
+mod tests;

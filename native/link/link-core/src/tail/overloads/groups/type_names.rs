@@ -206,7 +206,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The same for a type that is written by its short name inside what holds the call, whatever an alias of another type is
     /// called.
-    fn is_nested_around(&self, site: &CallSite<'m>, aliases: &ProjectAliases, path: &str) -> Res<bool> {
+    pub(super) fn is_nested_around(&self, site: &CallSite<'m>, aliases: &ProjectAliases, path: &str) -> Res<bool> {
         let texts = &self.cx.run.texts;
         let class = site.class.map_or(String::new(), |class| path_of(texts.get(self.cx.run.class_name(class))));
         let mut within = class.as_str();
