@@ -30,7 +30,7 @@ pub use values::{Entry, Fit, Initializer, Literals, Segment};
 use crate::Link;
 use link_api::{NumberMap, Run, Text};
 use model::recording::Caller;
-use model::{CallInfo, FileAnalysis, FileId, Id, List};
+use model::{CallInfo, Confidence, FileAnalysis, FileId, Id, List, Num};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -59,6 +59,10 @@ pub struct Calls {
     pub usages: RefCell<Vec<Rc<[Usage]>>>,
     /// What [`Link::type_args`] counts.
     pub type_arguments: RefCell<Vec<Rc<[Option<Text>]>>>,
+    /// What [`Link::call_columns`] counts.
+    columns: RefCell<Vec<Rc<[u32]>>>,
+    /// What [`Link::also_at`] counts.
+    also_at: RefCell<Vec<Vec<AlsoCall>>>,
 
     /// The calls of a map of functions that are being resolved: one that leads back to itself names no function.
     pub map_calls_in_flight: InFlight<MapCall>,
@@ -198,11 +202,33 @@ pub struct Usage {
 
 /// A list of [`Usage`] in [`Calls::usages`], so that a link that has one is copied as any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Usages(u32);
+pub struct Usages(Num);
 
 /// The types that the class of a target is used with, in [`Calls::type_arguments`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TypeArguments(u32);
+pub struct TypeArguments(Num);
+
+/// The columns at which the calls of a link start, in [`Calls`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Columns(Num);
+
+/// Another call that a link stands for, folded into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlsoCall {
+    pub line: u32,
+    pub column: Option<Num>,
+    pub confidence: Option<Confidence>,
+}
+
+/// The list of [`AlsoCall`] of a link, in [`Calls`]. It is which list and not what is in it: a copy of a link has the same one,
+/// and what is added to the list stands in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlsoAt(Num);
+
+/// The place that the last of the kept lists has.
+fn last<T>(kept: &[T]) -> Num {
+    Num::new(kept.len() as u32 - 1).expect("fewer lists than numbers")
+}
 
 impl Calls {
     /// No question is open: what they set for those inside them is put back.
@@ -217,21 +243,48 @@ impl Calls {
     pub fn keep_usages(&self, places: Rc<[Usage]>) -> Usages {
         let mut usages = self.usages.borrow_mut();
         usages.push(places);
-        Usages(usages.len() as u32 - 1)
+        Usages(last(&usages))
     }
 
     /// Keeps the types for a link.
     pub fn keep_type_arguments(&self, types: Rc<[Option<Text>]>) -> TypeArguments {
         let mut kept = self.type_arguments.borrow_mut();
         kept.push(types);
-        TypeArguments(kept.len() as u32 - 1)
+        TypeArguments(last(&kept))
     }
 
     pub fn type_arguments_of(&self, types: TypeArguments) -> Rc<[Option<Text>]> {
-        self.type_arguments.borrow()[types.0 as usize].clone()
+        self.type_arguments.borrow()[types.0.get() as usize].clone()
     }
 
     pub fn usages_of(&self, usages: Usages) -> Rc<[Usage]> {
-        self.usages.borrow()[usages.0 as usize].clone()
+        self.usages.borrow()[usages.0.get() as usize].clone()
+    }
+
+    /// Keeps the columns for a link.
+    pub fn keep_columns(&self, starts: &[u32]) -> Columns {
+        let mut kept = self.columns.borrow_mut();
+        kept.push(starts.into());
+        Columns(last(&kept))
+    }
+
+    pub fn columns_of(&self, columns: Columns) -> Rc<[u32]> {
+        self.columns.borrow()[columns.0.get() as usize].clone()
+    }
+
+    /// A new list for a link.
+    pub fn keep_also_at(&self, others: Vec<AlsoCall>) -> AlsoAt {
+        let mut kept = self.also_at.borrow_mut();
+        kept.push(others);
+        AlsoAt(last(&kept))
+    }
+
+    pub fn also_at_of(&self, others: AlsoAt) -> Vec<AlsoCall> {
+        self.also_at.borrow()[others.0.get() as usize].clone()
+    }
+
+    /// Adds to the list, for every link that has it.
+    pub fn add_also_at(&self, others: AlsoAt, added: impl IntoIterator<Item = AlsoCall>) {
+        self.also_at.borrow_mut()[others.0.get() as usize].extend(added);
     }
 }

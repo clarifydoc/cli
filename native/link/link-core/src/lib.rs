@@ -38,6 +38,7 @@ mod type_files;
 mod visible;
 
 pub use calls::{link_files, Looped};
+pub use calls::{AlsoAt, AlsoCall, Columns};
 pub use calls::{AttributeWrite, CallAt, CallRef, Calls, ChainSite, Dropped, Made, Place, Site, TwinKey, TypeArguments, Usage, Usages};
 pub use calls::{Entry, Fit, Initializer, Literals, Segment};
 pub use catalogs::LineTwins;

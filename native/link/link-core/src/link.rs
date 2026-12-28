@@ -1,15 +1,15 @@
 use crate::classes::Hit;
 use crate::tables::TypeRef;
-use crate::{Site, TypeArguments, Usages};
+use crate::{AlsoAt, Columns, Site, TypeArguments, Usages};
 use link_api::Text;
 use model::{CallInfoLinkAs, Confidence, FileId, Num, SymbolLinkRelation, SymbolLinkStrategy};
 
 /// A link as the linker has it (`SymbolLink`): numbers, so that a rule changes a copy. `{ ...link }` of the TypeScript is
 /// `Link { …, ..link }`, which keeps every field that it does not name.
 ///
-/// It has each field that is written while the calls of the files are linked. The others are written by the steps after that,
-/// over the whole list: `overloadsFit`, `callColumns`, `resolvedBy`, `decorator`, `ownInstance`, `navigational`, `twin`,
-/// `overload`, `alsoAt` and `handed`.
+/// The rules write the fields as far as `form` while the calls of the files are linked. The steps after that, which work on
+/// the whole list, write those behind it. What is a list in the TypeScript is a number here and lies in [`Calls`](crate::Calls).
+/// The linker never writes `resolvedBy`, so it has no field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Link {
     pub source_file: FileId,
@@ -39,9 +39,34 @@ pub struct Link {
     pub entry: bool,
     pub jump: bool,
     pub form: LinkForm,
+
+    /// The target is a method of an instance that the source builds in place.
+    pub own_instance: bool,
+    /// An edge that helps to read a trace and is no dependency. Only ever `true`: nothing writes `false`.
+    pub navigational: bool,
+    /// `target_line` tells which overload the call reaches, and so is part of what the link is.
+    pub overload: bool,
+    /// How many overloads of the target the call fits, where its arguments do not tell which.
+    pub overloads_fit: Option<Num>,
+    /// The decorator as it is written where it is applied, with its arguments.
+    pub decorator: Option<Text>,
+    /// The caller's final id, where its file declares that name twice.
+    pub twin: Option<Text>,
+    /// The need that says who hands the target over: ask [`Link::handed_need`].
+    pub handed: Option<Num>,
+    /// Where the calls start that the link stands for, where its line holds another call of the name.
+    pub call_columns: Option<Columns>,
+    /// The other calls that the link stands for.
+    pub also_at: Option<AlsoAt>,
 }
 
 impl Link {
+    /// A link within the file that says nothing yet, for who fills it field by field: a recorded one that is read, a test.
+    pub fn blank(file: FileId) -> Self {
+        let nowhere = (file, Text::EMPTY, 0);
+        Self { confidence: None, ..Self::between(nowhere, Text::EMPTY, nowhere.into()) }
+    }
+
     /// The link of a call to the definition it means, of which nothing more is known: sure, and without a place in the line.
     pub(crate) fn direct(site: Site, target: Hit) -> Self {
         Self::between((site.file, site.symbol, site.line), site.name, target)
@@ -72,7 +97,26 @@ impl Link {
             entry: false,
             jump: false,
             form: LinkForm::General,
+            own_instance: false,
+            navigational: false,
+            overload: false,
+            overloads_fit: None,
+            decorator: None,
+            twin: None,
+            handed: None,
+            call_columns: None,
+            also_at: None,
         }
+    }
+
+    /// The number of the need (`handed`), which is 0 for the first one.
+    pub fn handed_need(&self) -> Option<u32> {
+        self.handed.map(Num::get)
+    }
+
+    /// The link, handed over by who the need says.
+    pub fn with_handed(self, need: u32) -> Self {
+        Self { handed: Num::new(need), ..self }
     }
 
     /// Whether the link was found by the last name alone, whatever stands before it.
