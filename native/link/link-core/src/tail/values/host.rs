@@ -5,7 +5,7 @@ use super::requirements::Requirements;
 use crate::basics::packages::same_directory_package;
 use crate::classes::plain_symbol;
 use crate::flow::has_value_flow_facts;
-use crate::tail::fanouts::requirement::{may_be_default_of, Same};
+use crate::tail::fanouts::requirement::may_be_default_of;
 use crate::tail::{pick_overloads, LinkId, LinkSet, Links, SolveOptions, Ties};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res, TypeRef};
@@ -145,9 +145,7 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
         if run.call_facts(language).is_some_and(|facts| facts.no_overloads == Some(true)) {
             return Ok(true);
         }
-        let labels_bind = run.facts_for(language).is_some_and(|facts| facts.binding_labels.is_some());
-        let type_key = run.ask(language).calls().map_or(Ok(None), |calls| calls.overload_type_key())?;
-        may_be_default_of(run, requirement, body, Same { type_key, labels_bind })
+        Ok(may_be_default_of(run, requirement, body, self.cx.same_of(file)?))
     }
 
     /// The class that the file declares by the name.
