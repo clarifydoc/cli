@@ -121,3 +121,35 @@ fn a_method_inside_another_one_gives_way_to_a_member() {
     assert_eq!(of(Injection), ["Club.java Club.play:7 Injection of 2"]);
     assert_eq!(of(Inheritance), ["Club.java Club.play:3 Inheritance of 4"]);
 }
+
+/// Types have keys, in a language that copies a value of a class with no constructor of it.
+const COPYING: &str = r#""calls":{"implicitCopies":true,"has":{"overloadTypeKey":true}}"#;
+
+#[test]
+fn a_construction_from_a_value_of_the_class_is_the_class() {
+    let made: [(&str, &[&str]); 2] = [("Club", &["Club"]), ("Club", &["Kit"])];
+    let of = |loaded, own: &[String]| {
+        let (holds, main) = (classes(&[class("Club", [1, 9], own, "")]), start(&made));
+        let files = [("Club.java", holds.as_str()), ("Main.java", main.as_str())];
+        rests(Given { loaded, ..strict("java", &files) }, &[81, 82].map(|line| onto(line, "Club", "Club.Club", 2).by(Constructor)))
+    };
+    let one = [play("Club", 2, &["Kit"], "")];
+    let two = [play("Club", 2, &["Kit"], ""), play("Club", 3, &["Badge"], "")];
+    assert_eq!(of(COPYING, &one), ["Club.java Club:1 Constructor", "Club.java Club.Club:2 Constructor"]);
+    assert_eq!(of(COPYING, &two), ["Club.java Club:1 Constructor", "Club.java Club.Club:2 Constructor chosen"]);
+    let keyed = r#""calls":{"has":{"overloadTypeKey":true}}"#;
+    assert_eq!(of(keyed, &one)[0], "Club.java Club.Club:2 Constructor", "no value is copied without a constructor");
+}
+
+#[test]
+fn an_overload_that_hands_a_parameter_on_converted_does_not_call_itself() {
+    let of = |kind: &str| {
+        let calls = list("calls", &[call("play", 5, &format!(r#""argCount":1,"argKinds":[{kind:?}]"#))]);
+        let own =
+            [function("play", [2, 6], &fields(&[&params(&[typed("kits", "Kits")]), &calls])), play("play", 7, &["Kit"], ""), play("play", 8, &["Badge"], "")];
+        let holds = classes(&[class("Club", [1, 9], &own, "")]);
+        rests(strict("java", &[("Club.java", &holds)]), &[row(("Club.java", "Club.play", 5), "play", ("Club.java", "Club.play", 2))])
+    };
+    assert_eq!(of(".kits.first"), ["Club.java Club.play:7 of 2"]);
+    assert_eq!(of(".cups.first"), ["Club.java Club.play:2 of 3"], "it hands on something else");
+}
