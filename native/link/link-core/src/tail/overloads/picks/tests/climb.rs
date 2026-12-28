@@ -2,7 +2,7 @@
 
 use super::super::climb::Taken;
 use super::*;
-use crate::tests::{call, class, classes, fields, function, functions, list, param, params, typed, typed_with, TYPE_KEYS};
+use crate::tests::{call, class, classes, fields, function, functions, importing, list, param, params, typed, typed_with, BY_PATH, PATH_HOOKS, TYPE_KEYS};
 use link_api::{CallHooks, ValueForm};
 use model::SymbolLinkRelation::Reference;
 use model::SymbolLinkStrategy::{Inheritance, Injection, ValueFlow};
@@ -208,4 +208,25 @@ fn a_receiver_declared_as_another_class_calls_a_method_of_that_one() {
         asked(java(NONE, &[("Club.java", &holds)]), &made, |picking, links| picking.supertype_taking(links[0], taking(&[2])).unwrap().map(|hit| hit.line))
     };
     assert_eq!(["Club", "Base", "Stadium", "Elsewhere"].map(of), [Some(12), Some(12), None, Some(12)], "a type that is found nowhere says nothing");
+}
+
+#[test]
+fn a_function_that_was_read_for_a_member_takes_no_call() {
+    // `void league::vehicle::start(int)`: the class was read as a namespace, so its member is a function without a class.
+    let header = classes(&[class("vehicle", [1, 9], &[], r#""namespace":"league""#)]);
+    let including = |holds: &str| fields(&[&importing(&["vehicle.h"]), holds]);
+    let begin = function("start", [3, 5], &fields(&[r#""namespace":"league::vehicle","isExported":true"#, &params(&[typed("gear", "int")])]));
+    let car = including(&classes(&[class("Car", [1, 9], &[function("start", [2, 2], "")], r#""extends":"vehicle""#)]));
+    let climbs = |more: &[String]| {
+        let source = including(&fields(&[&functions(std::slice::from_ref(&begin)), &classes(more)]));
+        let files = [("vehicle.h", header.as_str()), ("vehicle.cc", source.as_str()), ("car.cc", car.as_str())];
+        let stated = fields(&[BY_PATH, r#""typesSpanFiles":true,"importsShareScope":true"#]);
+        let given = Given { language: "cpp", hooks: &PATH_HOOKS, stated: &stated, loaded: NONE, files: &files, ..Given::default() };
+        asked(given, &[row(("car.cc", "Car.go", 7), "self.start", ("car.cc", "Car.start", 2))], |picking, links| {
+            (picking.climb_to_supertype(links[0], taking(&[1])).unwrap(), rest(picking, links[0]))
+        })
+    };
+    assert_eq!(climbs(&[]), (false, "car.cc Car.start:2".to_string()));
+    let star = class("star", [11, 19], &[function("start", [12, 12], &params(&[typed("gear", "int")]))], "");
+    assert_eq!(climbs(&[star]), (true, "vehicle.cc start:3 Inheritance".to_string()), "a symbol without a point is cut before its last character");
 }

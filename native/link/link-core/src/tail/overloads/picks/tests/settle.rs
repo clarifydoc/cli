@@ -153,3 +153,35 @@ fn an_overload_that_hands_a_parameter_on_converted_does_not_call_itself() {
     assert_eq!(of(".kits.first"), ["Club.java Club.play:7 of 2"]);
     assert_eq!(of(".cups.first"), ["Club.java Club.play:2 of 3"], "it hands on something else");
 }
+
+/// The place of the scope whose own function it is.
+const LOCAL: &str = r#""localTo":{"line":1,"column":1,"endLine":9,"endColumn":2}"#;
+
+#[test]
+fn a_tie_leaves_the_line_that_the_scope_chose() {
+    let of = |more: &str| {
+        let holds = functions(&[play("play", 2, &["Kit"], ""), play("play", 3, &["Badge"], ""), play("play", 4, &["Kit", "Kit"], more)]);
+        let main = start(&[("play", &["?"])]);
+        let files = [("Club.java", holds.as_str()), ("Main.java", main.as_str())];
+        asked(strict("java", &files), &[onto(81, "play", "play", 4).by(InterfaceRedirect)], |picking, links| {
+            picking.visit(links[0]).unwrap();
+            let is_kept = picking.picks.tied_redirects.borrow().contains(links[0]);
+            (rest(picking, links[0]), is_kept)
+        })
+    };
+    assert_eq!(of(""), ("Club.java play:2 InterfaceRedirect of 2 touched".to_string(), true));
+    assert_eq!(of(LOCAL), ("Club.java play:4 InterfaceRedirect of 2 touched".to_string(), false));
+}
+
+#[test]
+fn a_copy_leaves_the_constructor_that_the_scope_chose() {
+    let of = |more: &str| {
+        let own = [play("Club", 2, &["Kit"], ""), play("Club", 3, &["Badge"], "")];
+        let holds = fields(&[&functions(&[play("Club.Club", 2, &["Kit"], more)]), &classes(&[class("Club", [1, 9], &own, "")])]);
+        let main = start(&[("Club", &["Club"])]);
+        let files = [("Club.java", holds.as_str()), ("Main.java", main.as_str())];
+        rests(Given { loaded: COPYING, ..strict("java", &files) }, &[onto(81, "Club", "Club.Club", 2).by(Constructor)])
+    };
+    assert_eq!(of(""), ["Club.java Club:1 Constructor"]);
+    assert_eq!(of(LOCAL), ["Club.java Club.Club:2 Constructor"]);
+}

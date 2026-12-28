@@ -3,6 +3,7 @@
 use super::super::{Fits, Line, LinkId, OverloadId, Param, Picking, Sites, Taking};
 use super::{no_longer_sure, LibraryKey};
 use crate::basics::fit::passed_params;
+use crate::basics::names::{after_last, before_last_point};
 use crate::basics::overloads::arity_of;
 use crate::calls::FitDef;
 use crate::classes::{
@@ -43,9 +44,13 @@ impl<'m> Picking<'_, '_, 'm> {
         parts.iter().map(|part| part.of(model)).any(|part| is_said(part.extends.map(Text::from)) || !part.implements.of(model).is_empty())
     }
 
-    /// The methods of the name that the parts of the class in the file declare.
-    fn methods_here(&self, file: FileId, class: Text, name: Text) -> Vec<&'m FunctionInfo> {
-        let model = self.cx.run.model();
+    /// The methods of the symbol that the parts of its class in the file declare. The function that was read for a member of a
+    /// class (`void league::vehicle::start()`) has no class before its name: what stands before the last character is taken for
+    /// one, which as a rule names no class.
+    fn methods_here(&self, file: FileId, symbol: Text) -> Vec<&'m FunctionInfo> {
+        let (model, texts) = (self.cx.run.model(), &self.cx.run.texts);
+        let written = texts.get(symbol);
+        let (class, name) = (texts.keep(before_last_point(written)), texts.keep(after_last(written, ".")));
         let parts = self.cx.type_parts_here(file, class);
         let methods = parts.iter().flat_map(|part| part.of(model).methods.of(model));
         methods.filter(|method| Text::from(method.name) == name).collect()
@@ -112,8 +117,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// arguments misfit does not take them.
     fn takes_all(&self, file: FileId, symbol: Text, taken: Taken) -> Res<bool> {
         let (cx, model) = (self.cx, self.cx.run.model());
-        let Some((class, name)) = cx.cut_at_last_dot(symbol) else { outside!(4203) };
-        for method in self.methods_here(file, class, name) {
+        for method in self.methods_here(file, symbol) {
             let params = || method.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true));
             let (min, max) = arity_of(model, params(), method.variadic(model) == Some(true));
             if !taken.counts.iter().all(|count| (min..=max).contains(count)) {
@@ -161,10 +165,9 @@ impl<'m> Picking<'_, '_, 'm> {
     pub(super) fn implementation_of(&self, list: &[OverloadId], declared: Option<(FileId, Text)>, counts: &[u32]) -> Res<Option<OverloadId>> {
         let model = self.cx.run.model();
         let Some((file, symbol)) = declared else { return Ok(None) };
-        let Some((class, name)) = self.cx.cut_at_last_dot(symbol) else { outside!(4231) };
         let first = self.overload(list[0]);
         let mut written: Vec<Vec<Text>> = Vec::new();
-        for method in self.methods_here(file, class, name) {
+        for method in self.methods_here(file, symbol) {
             let (min, max) = arity_of(model, passed_params(model, method.params), method.variadic(model) == Some(true));
             if counts.iter().all(|count| (min..=max).contains(count)) {
                 let params: Vec<Param> = passed_params(model, method.params).map(Param::Declared).collect();
@@ -191,8 +194,9 @@ impl<'m> Picking<'_, '_, 'm> {
         // A part of the class in another file is no supertype, so the link keeps its rule. A supertype may bear the name of the
         // class too (`Club.Builder extends Coach.Builder`): the name alone says nothing.
         let is_extension = |file: FileId, name: Text| cx.class_info(TypeRef { name, file }).is_some_and(|class| class.extension.is_some());
-        let above = cx.cut_at_last_dot(hit.symbol).map(|(above, _)| above);
-        let is_own_part = above == owner && owner.is_some_and(|owner| [hit.file, of.target_file].iter().any(|file| is_extension(*file, owner)));
+        let above = before_last_point(cx.run.texts.get(hit.symbol));
+        let is_own = |owner: &Text| cx.run.texts.get(*owner) == above;
+        let is_own_part = owner.filter(is_own).is_some_and(|owner| [hit.file, of.target_file].iter().any(|file| is_extension(*file, owner)));
         self.change(link, |link| {
             link.chosen = false;
             link.target_file = hit.file;
