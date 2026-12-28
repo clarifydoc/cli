@@ -2,8 +2,6 @@
 
 mod arrivals;
 mod bindings;
-#[cfg(test)]
-mod by_hand;
 mod callees;
 mod cells;
 mod facts;

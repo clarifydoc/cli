@@ -1,14 +1,18 @@
 //! Files of a few functions with the facts that are read of them, solved as a run solves them.
 
+mod by_hand;
+
 use super::solver::{Ground, Kind, Solver};
 use super::{solve_value_flow, SolveOptions};
 use crate::tail::{FlowHost, HandedNeed, LinkId, Links, Made};
-use crate::tests::{call, calls, class, classes, fields, function, functions, list, object, param, params, typed, typed_with, with_run, Given};
+use crate::tests::{
+    call, calls, class, classes, fields, function, functions, import, imports, list, object, param, params, typed, typed_with, with_run, Given, BY_PATH,
+    PATH_HOOKS,
+};
 use crate::{Cx, Link};
 use model::{Confidence, SymbolLinkStrategy};
 
 const CLUB: &str = "src/club.ts";
-const NO_LIMIT: SolveOptions = SolveOptions { base_budget: 2_000_000, budget_per_fact: 200 };
 
 /// The place `club.kit.wash`: the member `wash` of `club.kit`.
 fn cell(written: &str, more: &str) -> String {
@@ -89,7 +93,10 @@ fn link_of(cx: Cx, (caller, line, written, target, at): Reached) -> Link {
     Link::between((file, cx.name(caller), line), cx.name(written), (file, cx.name(target), at).into()).by(SymbolLinkStrategy::Direct)
 }
 
+#[derive(Default)]
 struct Asked<'a> {
+    /// What the manifest of the language states beside [`BY_PATH`].
+    stated: &'a str,
     files: &'a [(&'a str, &'a str)],
     links: &'a [Reached<'a>],
     /// The requirements with the methods that answer them, as links of an interface fan-out.
@@ -99,7 +106,7 @@ struct Asked<'a> {
 
 impl Asked<'_> {
     fn ask<T>(&self, test: impl FnOnce(&FlowHost) -> T) -> T {
-        with_run(Given { language: "typescript", files: self.files, ..Given::default() }, |cx| {
+        with_run(Given::of(&PATH_HOOKS, &fields(&[BY_PATH, self.stated]), self.files), |cx| {
             let mut links = Links::default();
             for link in self.links {
                 links.add_made(Made { link: link_of(cx, *link), call: None });
@@ -134,7 +141,7 @@ fn need_shown(cx: Cx, need: &HandedNeed) -> String {
 
 /// The links of one file with these functions and more, where the calls reach this.
 fn solved(more: &str, links: &[Reached]) -> Vec<String> {
-    Asked { files: &[(CLUB, more)], links, fanouts: &[], options: NO_LIMIT }.solve().0
+    Asked { files: &[(CLUB, more)], links, ..Asked::default() }.solve().0
 }
 
 /// `play` holds `wash` and hands it to `run`, which runs what it is given.
@@ -255,7 +262,12 @@ fn a_path_goes_by_the_types_of_the_fields_and_keeps_what_is_typed_in_place() {
     let garage = class("Garage", [31, 40], &[], &list("properties", &[param("park", "")]));
     let of_club = params(&[typed("club", "Club")]);
     let ran = |written: &str| {
-        let hold = with_facts("hold", 1, &[seed("own.park", "park", 2), seed("club.kit.wash", "wash", 3), seed("club.bare.wash", "wash", 4)], &fields(&[&of_club, &list("localTypes", &[typed("own", "Garage")])]));
+        let hold = with_facts(
+            "hold",
+            1,
+            &[seed("own.park", "park", 2), seed("club.kit.wash", "wash", 3), seed("club.bare.wash", "wash", 4)],
+            &fields(&[&of_club, &list("localTypes", &[typed("own", "Garage")])]),
+        );
         let play = with_facts("play", 11, &[runs(written, 12)], &of_club);
         solved(&fields(&[&functions(&[hold, play, plain("wash", 50), plain("park", 51)]), &classes(&[club.clone(), garage.clone()])]), &[])
     };
@@ -317,7 +329,8 @@ fn a_property_that_is_read_by_its_bare_name_owns_its_members() {
 fn a_name_of_the_module_is_one_place_for_the_file() {
     let setup = |rows: &[String]| list("moduleValueFlow", rows);
     let play = with_facts("play", 1, &[runs("held", 2)], "");
-    let with = |module: &str, hold: &[String]| solved(&fields(&[module, &functions(&[play.clone(), with_facts("hold", 11, hold, ""), plain("wash", 50)])]), &[]);
+    let with =
+        |module: &str, hold: &[String]| solved(&fields(&[module, &functions(&[play.clone(), with_facts("hold", 11, hold, ""), plain("wash", 50)])]), &[]);
     assert_eq!(with(&setup(&[seed("held", "wash", 60)]), &[]), ["play:2 held -> wash"]);
     // A function that writes the name binds it itself, but where the fact says that it is the one of the module.
     assert!(with("", &[seed("held", "wash", 12)]).is_empty());
@@ -327,12 +340,101 @@ fn a_name_of_the_module_is_one_place_for_the_file() {
     assert_eq!(solved(&file, &[]), ["play:2 held.wash -> wash"]);
 }
 
+/// `play` runs a name that it does not bind, and the other files hold functions in names of their own.
+fn beside(cell: &str, bound: &str, stated: &str, others: &[(&str, &[String])]) -> Vec<String> {
+    let play = fields(&[bound, &functions(&[with_facts("play", 1, &[runs_in(cell, "ran", 2, "")], "")])]);
+    let other = |rows: &[String]| fields(&[&list("moduleValueFlow", rows), &functions(&[plain("wash", 50), plain("park", 51)])]);
+    let others: Vec<(&str, String)> = others.iter().map(|(path, rows)| (*path, other(rows))).collect();
+    let mut files = vec![(CLUB, play.as_str())];
+    files.extend(others.iter().map(|(path, holds)| (*path, holds.as_str())));
+    Asked { files: &files, stated, ..Asked::default() }.solve().0
+}
+
+#[test]
+fn an_imported_name_is_the_one_of_the_file_that_gives_it_out() {
+    let kit: &[String] = &[seed("held", "wash", 60), result("make", 61, "jobs"), seed("jobs.park", "park", 62)];
+    let ran = |written: &str, more: &str| beside(&cell(written, ""), &imports(&[import("src/kit.ts", more)]), "", &[("src/kit.ts", kit)]);
+    assert_eq!(ran("held", r#""specifiers":["held"]"#), ["play:2 ran -> wash"]);
+    assert_eq!(ran("jobs.park", r#""specifiers":["jobs"]"#), ["play:2 ran -> park"]);
+    assert_eq!(ran("kit.held", r#""specifiers":["kit"],"isNamespace":true"#), ["play:2 ran -> wash"]);
+    assert!(ran("held", r#""specifiers":["other"]"#).is_empty());
+}
+
+#[test]
+fn an_imported_name_that_the_file_gives_a_value_of_its_own_is_of_the_file() {
+    let own = |rows: &[String]| fields(&[&imports(&[import("src/kit.ts", r#""specifiers":["held"]"#)]), &list("moduleValueFlow", rows)]);
+    let ran = |rows: &[String]| beside(&cell("held", ""), &own(rows), "", &[("src/kit.ts", &[seed("held", "wash", 60)])]);
+    assert_eq!(ran(&[]), ["play:2 ran -> wash"]);
+    assert!(ran(&[copy("other", "held", 70)]).is_empty());
+}
+
+#[test]
+fn a_name_of_the_package_is_the_one_of_the_only_file_beside_it_that_binds_it() {
+    let shares = r#""directoryNamesShared":true"#;
+    let of_package = cell("held", r#""package":true"#);
+    let holds: &[String] = &[seed("held", "wash", 60)];
+    let ran = |stated: &str, others: &[(&str, &[String])]| beside(&of_package, "", stated, others).len();
+    assert_eq!(ran(shares, &[("src/kit.ts", holds), ("src/cup.ts", &[]), ("lib/bay.ts", holds)]), 1);
+    assert_eq!(ran(shares, &[("src/kit.ts", holds), ("src/cup.ts", holds)]), 0);
+    assert_eq!(ran("", &[("src/kit.ts", holds)]), 0);
+}
+
+#[test]
+fn a_struct_without_an_initializer_takes_its_arguments_by_the_names_of_its_fields() {
+    let filled = |label: &str, member: &str| {
+        let rows = [seed("own", "wash", 2), arg_with("Club", 3, 0, "own", &format!(r#""name":"{label}""#))];
+        let late = with_facts("late", 11, &[runs(&format!("club.{member}"), 12)], &params(&[typed("club", "Club")]));
+        let fields_of = list("properties", &[param("wash", ""), param("fixed", r#""isStatic":true"#)]);
+        let file = fields(&[&functions(&[with_facts("play", 1, &rows, ""), late, plain("wash", 50)]), &classes(&[class("Club", [20, 30], &[], &fields_of)])]);
+        solved(&file, &[("play", 3, "Club", "Club", 20)])
+    };
+    assert_eq!(filled("wash", "wash"), ["late:12 club.wash -> wash"]);
+    assert!(filled("fixed", "fixed").is_empty() && filled("other", "other").is_empty());
+}
+
+#[test]
+fn functions_of_one_name_have_their_own_locals() {
+    let own = |line: u32, of: &str| with_facts("play", line, &[seed("held", of, line + 1), runs("held", line + 2)], "");
+    let file = functions(&[own(1, "wash"), own(20, "park"), plain("wash", 50), plain("park", 51)]);
+    assert_eq!(solved(&file, &[]), ["play:3 held -> wash", "play:22 held -> park"]);
+}
+
+#[test]
+fn storage_that_outlives_the_run_of_a_wrapper_gives_a_guess() {
+    let using = |name: &str, line: u32, of: &str| {
+        let rows = [seed("own", of, line), arg("wrap", line + 1, 0, "own"), result("wrap", line + 1, "held"), runs("held", line + 2)];
+        with_facts(name, line, &rows, "")
+    };
+    let ran = |more: &str| {
+        let wrap = with_facts("wrap", 60, &[copy_in("job", &cell("last", more), 61, ""), gives("last", 62)], &job());
+        let file = functions(&[using("home", 1, "wash"), using("away", 20, "park"), wrap, plain("wash", 80), plain("park", 81)]);
+        solved(&file, &[("home", 2, "wrap", "wrap", 60), ("away", 21, "wrap", "wrap", 60)])
+    };
+    assert_eq!(ran(""), ["home:3 held -> wash", "away:22 held -> park"]);
+    // Each call reads what the other one left there.
+    let all = |guess: &str| {
+        [("home:3", "wash", ""), ("home:3", "park", guess), ("away:22", "wash", guess), ("away:22", "park", "")]
+            .map(|(at, to, guess)| format!("{at} held -> {to}{guess}"))
+    };
+    assert_eq!(ran(r#""kept":true"#), all(""));
+    // The object of a local can be an older one.
+    assert_eq!(ran(r#""into":true"#), all("?"));
+}
+
+#[test]
+fn a_value_counts_only_where_its_type_is_one_of_functions() {
+    let play = |more: &str| with_facts("play", 1, &[seed("own", "wash", 2), copy_in("own", &cell("held", ""), 3, more), runs("held", 4)], "");
+    let ran = |more: &str| solved(&fields(&[&functions(&[play(more), plain("wash", 50)]), &classes(&[class("Kit", [20, 30], &[], "")])]), &[]).len();
+    assert_eq!((ran(""), ran(r#""ifFnType":"Kit""#)), (1, 0));
+}
+
 #[test]
 fn a_closure_reads_the_names_of_the_nearest_function_around_it() {
     let ran = |inner: &str| {
         let outer = with_facts("outer", 1, &[seed("held", "park", 2)], "");
         let middle = function("middle", [3, 8], &facts(&[seed("held", "wash", 4)]));
-        let file = functions(&[outer, middle, function("<job@5>", [5, 6], &fields(&[&facts(&[runs("held", 6)]), inner])), plain("wash", 50), plain("park", 51)]);
+        let file =
+            functions(&[outer, middle, function("<job@5>", [5, 6], &fields(&[&facts(&[runs("held", 6)]), inner])), plain("wash", 50), plain("park", 51)]);
         solved(&file, &[])
     };
     assert_eq!(ran(""), ["<job@5>:6 held -> wash"]);
@@ -404,9 +506,13 @@ fn a_nearer_name_is_what_the_call_runs() {
 #[test]
 fn production_code_reaches_no_function_of_a_test() {
     let holder = |path: &str| {
-        let own = fields(&[&functions(&[with_facts("fire", 21, &[runs("club.wash", 22)], &params(&[typed("club", "Club")])), plain("park", 40)]), &classes(&[class("Club", [1, 9], &[], "")])]);
-        let test = functions(&[with_facts("play", 1, &[seed("own.wash", "wash", 2), runs("own.wash", 3)], &params(&[typed("own", "Club")])), plain("wash", 30)]);
-        Asked { files: &[(CLUB, &own), (path, &test)], links: &[], fanouts: &[], options: NO_LIMIT }.solve().0
+        let own = fields(&[
+            &functions(&[with_facts("fire", 21, &[runs("club.wash", 22)], &params(&[typed("club", "Club")])), plain("park", 40)]),
+            &classes(&[class("Club", [1, 9], &[], "")]),
+        ]);
+        let test =
+            functions(&[with_facts("play", 1, &[seed("own.wash", "wash", 2), runs("own.wash", 3)], &params(&[typed("own", "Club")])), plain("wash", 30)]);
+        Asked { files: &[(CLUB, &own), (path, &test)], ..Asked::default() }.solve().0
     };
     assert_eq!(holder("src/kit.ts"), ["fire:22 club.wash -> wash", "play:3 own.wash -> wash"]);
     assert_eq!(holder("src/kit.test.ts"), ["play:3 own.wash -> wash"]);
@@ -449,15 +555,16 @@ fn what_a_lambda_hands_on_is_run_by_who_takes_it() {
 
 /// `play` calls `run` again and again, each time with another function. Only the first call has a link.
 fn repeated(count: u32, options: SolveOptions) -> (Vec<String>, Vec<String>) {
-    let rows: Vec<String> = (0..count).flat_map(|at| [seed(&format!("own{at}"), &format!("wash{at}"), 2), arg("run", 3 + at, 0, &format!("own{at}"))]).collect();
+    let rows: Vec<String> =
+        (0..count).flat_map(|at| [seed(&format!("own{at}"), &format!("wash{at}"), 2), arg("run", 3 + at, 0, &format!("own{at}"))]).collect();
     let mut all = squad("wash", count);
     all.extend([with_facts("play", 1, &rows, ""), with_facts("run", 80, &[runs("job", 81)], &job())]);
-    Asked { files: &[(CLUB, &functions(&all))], links: &[("play", 3, "run", "run", 80)], fanouts: &[], options }.solve()
+    Asked { files: &[(CLUB, &functions(&all))], links: &[("play", 3, "run", "run", 80)], options, ..Asked::default() }.solve()
 }
 
 #[test]
 fn a_later_call_of_a_name_hands_its_own_argument_over() {
-    let (links, needs) = repeated(3, NO_LIMIT);
+    let (links, needs) = repeated(3, SolveOptions::default());
     assert_eq!(links, ["run:81 job -> wash0 #0", "run:81 job -> wash1 #1", "run:81 job -> wash2 #2"]);
     assert_eq!(needs.len(), 3);
     // The function has a row for the first of the calls, which stands for the later ones too.
@@ -466,7 +573,7 @@ fn a_later_call_of_a_name_hands_its_own_argument_over() {
 
 #[test]
 fn what_the_first_call_handed_over_stays_where_the_later_ones_are_too_many() {
-    let (links, needs) = repeated(33, NO_LIMIT);
+    let (links, needs) = repeated(33, SolveOptions::default());
     assert_eq!(links, ["run:81 job -> wash0 #0"]);
     // Only the plain solve says it, and it did not read the later calls.
     assert_eq!(needs, ["run 3:Hands"]);
@@ -497,13 +604,28 @@ fn required(count: u32, options: SolveOptions) -> Vec<String> {
     let methods: Vec<String> = names.iter().map(|name| format!("{name}.run")).collect();
     let fanouts: Vec<Reached> = methods.iter().zip(0..).map(|(method, at)| ("Fixture.run", 20, "run", method.as_str(), 100 + at * 20)).collect();
     let file = fields(&[&functions(&[play, plain("wash", 60)]), &classes(&all)]);
-    Asked { files: &[(CLUB, &file)], links: &[("play", 3, "fixture.run", "Fixture.run", 20)], fanouts: &fanouts, options }.solve().0
+    Asked { files: &[(CLUB, &file)], links: &[("play", 3, "fixture.run", "Fixture.run", 20)], fanouts: &fanouts, options, ..Asked::default() }.solve().0
 }
 
 #[test]
 fn what_a_requirement_is_given_goes_to_the_methods_that_answer_it() {
-    assert_eq!(required(2, NO_LIMIT), ["play:4 own -> wash", "Match0.run:101 job -> wash #0", "Match1.run:121 job -> wash #1"]);
-    assert_eq!([required(8, NO_LIMIT).len(), required(9, NO_LIMIT).len()], [9, 1]);
+    assert_eq!(required(2, SolveOptions::default()), ["play:4 own -> wash", "Match0.run:101 job -> wash #0", "Match1.run:121 job -> wash #1"]);
+    assert_eq!([required(8, SolveOptions::default()).len(), required(9, SolveOptions::default()).len()], [9, 1]);
+}
+
+#[test]
+fn a_method_hands_nothing_to_its_own_class() {
+    let run = |line: u32, more: &[String]| with_facts("run", line, &[&[runs("job", line + 1)], more].concat(), &job());
+    let ran = |class_of_call: &str| {
+        let above = class("Fixture", [20, 39], &[with_facts("run", 20, &[], &job())], r#""kind":"interface""#);
+        // `Cup.run` hands a function of its own to the fixture that it holds.
+        let own = [seed("own", "wash", 102), arg("this.inner.run", 103, 0, "own")];
+        let all = [above, class("Cup", [100, 119], &[run(100, &own)], ""), class("Match", [120, 139], &[run(120, &[])], "")];
+        let fanouts = [("Fixture.run", 20, "run", "Cup.run", 100), ("Fixture.run", 20, "run", "Match.run", 120)];
+        let links = [(class_of_call, 103, "this.inner.run", "Fixture.run", 20)];
+        Asked { files: &[(CLUB, &fields(&[&functions(&[plain("wash", 60)]), &classes(&all)]))], links: &links, fanouts: &fanouts, ..Asked::default() }.solve().0
+    };
+    assert_eq!(ran("Cup.run"), ["Match.run:121 job -> wash #0"]);
 }
 
 const fn steps(base_budget: u64) -> SolveOptions {
@@ -539,11 +661,12 @@ fn each_fact_buys_its_steps() {
 #[test]
 fn a_spent_solve_asks_for_another_one_only_where_a_call_is_repeated() {
     let again = |count: u32| {
-        let rows: Vec<String> = (0..count).flat_map(|at| [seed(&format!("own{at}"), &format!("wash{at}"), 2), arg("run", 3 + at, 0, &format!("own{at}"))]).collect();
+        let rows: Vec<String> =
+            (0..count).flat_map(|at| [seed(&format!("own{at}"), &format!("wash{at}"), 2), arg("run", 3 + at, 0, &format!("own{at}"))]).collect();
         let mut all = squad("wash", count);
         all.extend([with_facts("play", 1, &rows, ""), with_facts("run", 80, &[runs("job", 81)], &job())]);
         let file = functions(&all);
-        Asked { files: &[(CLUB, &file)], links: &[("play", 3, "run", "run", 80)], fanouts: &[], options: steps(0) }.ask(|host| {
+        Asked { files: &[(CLUB, &file)], links: &[("play", 3, "run", "run", 80)], options: steps(0), ..Asked::default() }.ask(|host| {
             let ground = Ground::of(host.cx).expect("the facts");
             let solved = Solver::new(host, &ground, Kind::default()).solve(&mut Vec::new(), |_| panic!("it never came so far")).expect("a solve");
             (solved.links.len(), solved.again)

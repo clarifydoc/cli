@@ -4,13 +4,13 @@
 //! outlives a run of the function, a `?` that it may, and a `!` that something without a name may be in it. A place of the
 //! function `kit` lies in another file. A call is written `caller:line`, with a `~` where a later one stands behind it.
 
-use super::arrivals::{Arrivals, FlowGraph, Lasting};
-use super::graph::{FlowStep, StepCall, TargetId};
-use super::handed::{HandedGraph, HandedNeeds};
-use super::keys::{Cell, SiteId};
-use super::scopes::Owner;
+use crate::tail::solve::arrivals::{Arrivals, FlowGraph, Lasting};
+use crate::tail::solve::graph::{FlowStep, StepCall, TargetId};
+use crate::tail::solve::handed::{HandedGraph, HandedNeeds};
+use crate::tail::solve::keys::{Cell, SiteId};
+use crate::tail::solve::scopes::Owner;
 use crate::tail::{CallSiteKey, HandedNeed, MethodRef, NeedSite};
-use crate::tests::{borrowed, with_run, Given};
+use crate::tests::{with_run, Given};
 use crate::{Cx, Res};
 use link_api::NumberTable;
 use model::FileId;
@@ -121,7 +121,7 @@ impl FlowGraph for ByHand<'_, '_> {
 
     fn owner_of(&self, cell: Cell) -> Option<Owner> {
         let (function, _) = self.name(cell).split_once('.')?;
-        Some(self.owner(function)).filter(|_| function != "field")
+        (function != "field").then(|| self.owner(function))
     }
 
     fn outlives(&self, cell: Cell) -> Option<Lasting> {
@@ -257,7 +257,10 @@ fn what_outlives_a_run_holds_what_any_run_stored_there() {
     let stored = wrapped(&[("wrap.job", "wrap.slot*", ""), ("wrap.slot*", "wrap.result", "")]);
     assert_eq!(arrives("home.held", &stored), [true, true]);
     // Of what is handed in there, only what this call hands in.
-    let handed = wrapped(&[("wrap.slot*", "wrap.result", "")]).into_iter().map(|(from, to, call)| (from, if to == "wrap.job" { "wrap.slot*" } else { to }, call)).collect::<Vec<_>>();
+    let handed = wrapped(&[("wrap.slot*", "wrap.result", "")])
+        .into_iter()
+        .map(|(from, to, call)| (from, if to == "wrap.job" { "wrap.slot*" } else { to }, call))
+        .collect::<Vec<_>>();
     assert_eq!(arrives("home.held", &handed), [true, false]);
     // The same where it is stored through the result of a call.
     let made = wrapped(&[
@@ -294,12 +297,16 @@ fn a_walk_that_is_too_long_says_nothing() {
 
 #[test]
 fn a_file_that_used_up_its_places_costs_another_one_nothing() {
-    chain(19_000, |at| if at == 18_999 { "kit" } else { "home" }, |graph| {
-        let mut arrivals = Arrivals::default();
-        let mut ask = |at| arrivals.ask(&graph, Cell::at(at), &[FIRST], false);
-        assert!((0..10).all(|at| ask(at) == Some(vec![FIRST])));
-        assert_eq!([ask(10), ask(18_999)], [None, Some(vec![FIRST])]);
-    });
+    chain(
+        19_000,
+        |at| if at == 18_999 { "kit" } else { "home" },
+        |graph| {
+            let mut arrivals = Arrivals::default();
+            let mut ask = |at| arrivals.ask(&graph, Cell::at(at), &[FIRST], false);
+            assert!((0..10).all(|at| ask(at) == Some(vec![FIRST])));
+            assert_eq!([ask(10), ask(18_999)], [None, Some(vec![FIRST])]);
+        },
+    );
 }
 
 /// What the callers of `run` say of the first function, which `run` calls through `run.job`: each line of a call with it.
@@ -316,7 +323,12 @@ fn lines_of(need: &HandedNeed) -> Vec<(u32, NeedSite)> {
 
 #[test]
 fn a_need_says_which_calls_hand_the_function_over() {
-    let steps = [("home.kick", "run.job", "run>home:1"), ("away.kick", "run.job", "run>away:2"), ("cup.kick!", "run.job", "run>cup:3"), ("bare.kick", "run.job", "run>bare:4")];
+    let steps = [
+        ("home.kick", "run.job", "run>home:1"),
+        ("away.kick", "run.job", "run>away:2"),
+        ("cup.kick!", "run.job", "run>cup:3"),
+        ("bare.kick", "run.job", "run>bare:4"),
+    ];
     let seeds = [("home.kick", FIRST), ("away.kick", SECOND), ("cup.kick!", SECOND)];
     assert_eq!(handing(&steps, &seeds), [(1, NeedSite::Hands), (2, NeedSite::Other)]);
     // Another method of the same name may run it, so nothing is known of that call.
@@ -350,7 +362,12 @@ fn a_function_holds_what_does_not_come_by_a_parameter_alone() {
 
 #[test]
 fn a_wrapper_in_between_takes_the_walk_back_to_its_own_call() {
-    let steps = [("home.kick", "run.job", "run>home:1"), ("run.job", "wrap.job", "wrap>run:5"), ("wrap.job", "wrap.result", ""), ("wrap.result", "run.held", "wrap<run:5")];
+    let steps = [
+        ("home.kick", "run.job", "run>home:1"),
+        ("run.job", "wrap.job", "wrap>run:5"),
+        ("wrap.job", "wrap.result", ""),
+        ("wrap.result", "run.held", "wrap<run:5"),
+    ];
     with_graph(&steps, &OWN[..1], |mut graph| {
         let (need, table) = graph.needs("run.held", "run");
         assert_eq!((need, table.iter().map(lines_of).collect::<Vec<_>>()), (Some(0), vec![vec![(1, NeedSite::Hands)]]));
@@ -367,7 +384,10 @@ fn a_caller_that_hands_its_parameter_on_needs_it_of_its_own_callers() {
     // Nobody hands it to `pass`: it says something else where each of its calls does, and may have it of a call nobody knows.
     let without = |home: &'static str| [("pass.job", "run.job", "run>pass:5"), (home, "pass.job", "pass>home:1"), ("away.kick", "run.job", "run>away:2")];
     let seeds = |home| [("away.kick", FIRST), (home, SECOND)];
-    assert_eq!(rows(&without("home.kick"), &seeds("home.kick")), [(vec![(5, NeedSite::Other), (2, NeedSite::Hands)], false), (vec![(1, NeedSite::Other)], false)]);
+    assert_eq!(
+        rows(&without("home.kick"), &seeds("home.kick")),
+        [(vec![(5, NeedSite::Other), (2, NeedSite::Hands)], false), (vec![(1, NeedSite::Other)], false)]
+    );
     assert_eq!(rows(&without("home.kick!"), &seeds("home.kick!")), [(vec![(5, NeedSite::Need(1)), (2, NeedSite::Hands)], false), (vec![], true)]);
 }
 
@@ -375,7 +395,8 @@ fn a_caller_that_hands_its_parameter_on_needs_it_of_its_own_callers() {
 fn a_parameter_is_handed_on_through_three_locals_and_no_further() {
     let says = |locals: usize| {
         let names: Vec<String> = (0..=locals).map(|at| format!("pass.{at}")).collect();
-        let mut steps = vec![("away.kick", "run.job", "run>away:2"), (names[locals].as_str(), "run.job", "run>pass:5"), ("home.kick!", "pass.0", "pass>home:1")];
+        let mut steps =
+            vec![("away.kick", "run.job", "run>away:2"), (names[locals].as_str(), "run.job", "run>pass:5"), ("home.kick!", "pass.0", "pass>home:1")];
         steps.extend(names.windows(2).map(|pair| (pair[0].as_str(), pair[1].as_str(), "")));
         handing(&steps, &[("away.kick", FIRST), ("home.kick!", SECOND)])
     };
@@ -406,7 +427,8 @@ fn only_where_every_call_is_known_does_none_hand_it_over() {
 #[test]
 fn a_need_of_two_parameters_takes_a_call_that_fills_both() {
     let says = |filled: &[Step<'static>]| {
-        let both = [("run.job", "run.held", ""), ("run.other", "run.held", ""), ("home.kick", "run.job", "run>home:1"), ("home.kick", "run.other", "run>home:1")];
+        let both =
+            [("run.job", "run.held", ""), ("run.other", "run.held", ""), ("home.kick", "run.job", "run>home:1"), ("home.kick", "run.other", "run>home:1")];
         with_graph(&[&both, filled].concat(), &OWN, |mut graph| lines_of(&graph.needs("run.held", "run").1[0]))
     };
     let [first, second] = [("away.kick", "run.job", "run>away:2"), ("away.kick", "run.other", "run>away:2")];
@@ -416,21 +438,25 @@ fn a_need_of_two_parameters_takes_a_call_that_fills_both() {
 
 #[test]
 fn a_file_that_used_up_its_places_states_no_needs() {
-    chain(19_000, |_| "home", |mut graph| {
-        // The function comes in by the parameter at the end.
-        graph.seeds.clear();
-        let (site, last) = (SiteId(number_of(&mut graph.sites, "cup:1") as u32), Cell::at(19_000));
-        let from = graph.cell("cup.kick");
-        graph.held.push(vec![FIRST]);
-        graph.seeds.push((from, FIRST));
-        let callee = graph.owner("home");
-        graph.steps.push(FlowStep { from, to: last, call: Some(StepCall { callee, site, result: false }) });
-        let mut table = Vec::new();
-        let mut needs = HandedNeeds::new(&mut table, 0);
-        let mut ask = |at| needs.ask(&mut graph, Cell::at(at), FIRST, callee).expect("an answer");
-        assert!((0..10).all(|at| ask(at) == Some(0)));
-        assert_eq!(ask(10), None);
-        // What was asked before is known without another walk.
-        assert_eq!(ask(9), Some(0));
-    });
+    chain(
+        19_000,
+        |_| "home",
+        |mut graph| {
+            // The function comes in by the parameter at the end.
+            graph.seeds.clear();
+            let (site, last) = (SiteId(number_of(&mut graph.sites, "cup:1") as u32), Cell::at(19_000));
+            let from = graph.cell("cup.kick");
+            graph.held.push(vec![FIRST]);
+            graph.seeds.push((from, FIRST));
+            let callee = graph.owner("home");
+            graph.steps.push(FlowStep { from, to: last, call: Some(StepCall { callee, site, result: false }) });
+            let mut table = Vec::new();
+            let mut needs = HandedNeeds::new(&mut table, 0);
+            let mut ask = |at| needs.ask(&mut graph, Cell::at(at), FIRST, callee).expect("an answer");
+            assert!((0..10).all(|at| ask(at) == Some(0)));
+            assert_eq!(ask(10), None);
+            // What was asked before is known without another walk.
+            assert_eq!(ask(9), Some(0));
+        },
+    );
 }

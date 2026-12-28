@@ -52,7 +52,7 @@ fn combined(all: &[Handing]) -> Handing {
     if let Some(first) = needs.next() {
         return Some(*first).filter(|first| needs.all(|one| one == first));
     }
-    Some(NeedSite::Other).filter(|_| !all.is_empty() && all.iter().all(|one| *one == Some(NeedSite::Other)))
+    (!all.is_empty() && all.iter().all(|one| *one == Some(NeedSite::Other))).then_some(NeedSite::Other)
 }
 
 /// Several arguments of one call read as one: only when each hands something else does the call.
@@ -186,7 +186,7 @@ impl<'n> HandedNeeds<'n> {
             }
             let owner = graph.owner_of(at)?;
             let [step, others @ ..] = into.plain(at) else {
-                return Some(at).filter(|_| graph.is_within(holder, owner));
+                return graph.is_within(holder, owner).then_some(at);
             };
             let step = graph.steps()[*step as usize];
             if !others.is_empty() || !into.sites(at).is_empty() || step.call.is_some() {

@@ -6,9 +6,9 @@ use super::handed::{HandedGraph, HandedNeeds};
 use super::keys::{Cell, SiteId};
 use super::scopes::{Named, Owner};
 use super::solver::Solver;
+use crate::tables::TypeRef;
 use crate::tail::values::host::HeldTarget;
 use crate::tail::{CallSiteKey, HandedNeed, MethodRef};
-use crate::tables::TypeRef;
 use crate::{Link, LinkForm, Res};
 use link_api::{NumberMap, NumberSet, NumberTable, Text};
 use model::{ClassInfoKind, Confidence, FileId, Num, SymbolLinkStrategy, ValueFlowFact};
@@ -20,14 +20,17 @@ const INFERRED_TARGETS: usize = 4;
 /// How many classes above the one of a method are asked whether they declare it.
 const MOST_PARENTS: usize = 16;
 
+/// The file, symbol, line and column of what a link reaches.
+type Reached = (FileId, Text, u32, Option<u32>);
+
 /// The links as far as they are made.
 #[derive(Default)]
 pub(super) struct Emitted {
     pub(super) links: Vec<Link>,
     /// Where each of them comes from.
     from: Vec<Origin>,
-    /// What each is told from others by: the call, and the file, symbol, line and column of the target.
-    known: NumberSet<(SiteId, (FileId, Text, u32, Option<u32>))>,
+    /// What each is told from others by.
+    known: NumberSet<(SiteId, Reached)>,
     /// How many functions each place held when its links were made.
     held_then: NumberMap<Cell, usize>,
     /// What the facts write, once somebody asked.
@@ -97,7 +100,8 @@ impl HandedGraph for Solver<'_, '_, '_, '_> {
     fn is_within(&self, inner: Owner, outer: Owner) -> bool {
         let function = |owner| self.scopes.by_owner(owner).and_then(|scope| self.scopes.function(self.cx.run.model(), scope));
         inner == outer
-            || inner.0 == outer.0 && function(inner).zip(function(outer)).is_some_and(|(inner, outer)| outer.line <= inner.line && inner.end_line <= outer.end_line)
+            || inner.0 == outer.0
+                && function(inner).zip(function(outer)).is_some_and(|(inner, outer)| outer.line <= inner.line && inner.end_line <= outer.end_line)
     }
 
     /// It is `mayRun` of `solve`.

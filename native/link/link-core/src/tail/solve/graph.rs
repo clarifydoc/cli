@@ -292,3 +292,123 @@ impl Graph {
         target
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{with_run, Given};
+    use link_api::Text;
+
+    const HERE: Cell = Cell::at(0);
+    const THERE: Cell = Cell::at(1);
+    const BEHIND: Cell = Cell::at(2);
+
+    /// This many functions with a name, then this many written in place, none of them anywhere.
+    fn squad(named: u32, pseudo: u32) -> (Graph, Vec<TargetId>, Vec<TargetId>) {
+        let mut graph = Graph::default();
+        let named = (0..named).map(|_| graph.add_function(false)).collect();
+        let pseudo = (0..pseudo).map(|_| graph.add_function(true)).collect();
+        (graph, named, pseudo)
+    }
+
+    fn put(graph: &mut Graph, cell: Cell, all: &[TargetId]) {
+        all.iter().for_each(|target| graph.seed(cell, *target));
+    }
+
+    /// Hands everything on until nothing changes.
+    fn settle(graph: &mut Graph) {
+        while let Some(cell) = graph.take() {
+            graph.flow_on(cell);
+        }
+    }
+
+    #[test]
+    fn a_place_with_too_many_functions_holds_none_and_neither_do_those_behind_it() {
+        let (mut graph, named, _) = squad(33, 0);
+        graph.add_edge(HERE, THERE, None);
+        graph.add_edge(THERE, BEHIND, None);
+        put(&mut graph, HERE, &named[..32]);
+        settle(&mut graph);
+        assert_eq!([HERE, THERE, BEHIND].map(|cell| graph.held(cell).len()), [32; 3]);
+        put(&mut graph, HERE, &named[31..]);
+        settle(&mut graph);
+        assert_eq!([HERE, THERE, BEHIND].map(|cell| (graph.held(cell).len(), graph.is_poisoned(cell), graph.is_empty(cell))), [(0, true, false); 3]);
+        // Nothing comes back into it, but what was written there by name is known.
+        graph.seed(HERE, named[0]);
+        assert_eq!((graph.held(HERE).len(), graph.seeds(HERE).len(), graph.is_filled(HERE)), (0, 35, false));
+    }
+
+    #[test]
+    fn the_functions_written_in_place_go_first_and_from_all_places_behind() {
+        let (mut graph, named, pseudo) = squad(31, 2);
+        graph.add_edge(HERE, THERE, None);
+        put(&mut graph, THERE, &pseudo[1..]);
+        put(&mut graph, HERE, &named[..30]);
+        put(&mut graph, HERE, &pseudo);
+        assert!(!graph.has_dropped_pseudos(HERE));
+        put(&mut graph, HERE, &named[30..]);
+        settle(&mut graph);
+        for cell in [HERE, THERE] {
+            assert_eq!((graph.held(cell), graph.has_dropped_pseudos(cell), graph.is_poisoned(cell)), (named.as_slice(), true, false));
+        }
+        // None gets in again, and one alone is no trace of nothing.
+        put(&mut graph, THERE, &pseudo);
+        assert_eq!(graph.held(THERE), named);
+    }
+
+    #[test]
+    fn a_function_written_in_place_that_finds_no_room_changes_no_named_one() {
+        let (mut graph, named, pseudo) = squad(32, 1);
+        put(&mut graph, HERE, &named);
+        put(&mut graph, HERE, &pseudo);
+        assert_eq!((graph.held(HERE), graph.has_dropped_pseudos(HERE)), (named.as_slice(), true));
+    }
+
+    #[test]
+    fn a_walk_reaches_what_comes_meanwhile_and_not_what_goes() {
+        let (mut graph, named, pseudo) = squad(32, 2);
+        put(&mut graph, HERE, &[pseudo[0], named[0], named[1], pseudo[1], named[2]]);
+        graph.begin_walk(HERE);
+        assert_eq!([graph.walk_on(), graph.walk_on()], [Some(pseudo[0]), Some(named[0])]);
+        // The first of the walked ones goes and one that is ahead: the walk goes on behind the last that it was at.
+        put(&mut graph, HERE, &named[3..]);
+        let mut rest = Vec::new();
+        while let Some(target) = graph.walk_on() {
+            rest.push(target);
+        }
+        assert_eq!(rest, named[1..]);
+        assert_eq!(graph.walk_on(), None);
+    }
+
+    #[test]
+    fn a_walk_goes_to_the_end_of_a_place_that_is_poisoned_meanwhile() {
+        let (mut graph, named, _) = squad(33, 0);
+        put(&mut graph, HERE, &named[..32]);
+        graph.begin_walk(HERE);
+        graph.walk_on();
+        put(&mut graph, HERE, &named[32..]);
+        assert!(graph.is_poisoned(HERE));
+        assert_eq!(std::iter::from_fn(|| graph.walk_on()).count(), 31);
+    }
+
+    #[test]
+    fn each_edge_flows_once_and_each_call_that_makes_it_is_a_step() {
+        let (mut graph, named, _) = squad(1, 0);
+        put(&mut graph, HERE, &named);
+        let callee = with_run(Given { files: &[("src/club.ts", "")], ..Given::default() }, |cx| (cx.file_of("src/club.ts"), Text::EMPTY));
+        let call = |site| Some(StepCall { callee, site: SiteId(site), result: false });
+        graph.add_edge(HERE, THERE, None);
+        graph.add_edge(HERE, THERE, None);
+        graph.add_edge(HERE, THERE, call(0));
+        graph.add_edge(HERE, THERE, call(1));
+        graph.add_edge(HERE, HERE, None);
+        graph.add_edge(HERE, HERE, call(2));
+        assert_eq!((graph.steps().len(), graph.work(), graph.held(THERE)), (4, 1, named.as_slice()));
+        assert_eq!(graph.steps().iter().map(FlowStep::argument_of).collect::<Vec<_>>(), [None, Some(SiteId(0)), Some(SiteId(1)), Some(SiteId(2))]);
+        // A place that is taken off the queue is work, and so is each edge from it.
+        settle(&mut graph);
+        assert_eq!((graph.work(), graph.is_settled()), (4, true));
+        graph.enqueue_all();
+        assert_eq!([graph.take(), graph.take(), graph.take()], [Some(HERE), Some(THERE), None]);
+    }
+}
