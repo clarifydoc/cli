@@ -196,7 +196,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether an argument of the kind may bring in the namespace.
-    fn is_of_namespace(&self, kind: &str, of: &Overload<'m>, (language, namespace): (Language, Text)) -> Res<bool> {
+    pub(super) fn is_of_namespace(&self, kind: &str, of: &Overload<'m>, (language, namespace): (Language, Text)) -> Res<bool> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         let name = kind.split('*').next().unwrap_or(kind);
         if kind == "null" || kind.starts_with("->") || self.is_value(of, name) {
