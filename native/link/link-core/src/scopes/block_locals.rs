@@ -5,7 +5,7 @@ use model::{FunctionInfo, FunctionInfoLocalTypes, Id, Model, Num};
 
 /// Whether a local of the function states the block it is declared in.
 // port: src/core/block-locals.ts#statesBlocks@e0a843118579
-pub(super) fn states_blocks(model: &Model, function: &FunctionInfo) -> bool {
+pub(crate) fn states_blocks(model: &Model, function: &FunctionInfo) -> bool {
     function.local_types.is_some_and(|locals| locals.of(model).iter().any(|local| local.line.is_some() || local.end_line(model).is_some()))
 }
 
@@ -13,7 +13,7 @@ pub(super) fn states_blocks(model: &Model, function: &FunctionInfo) -> bool {
 /// but for one that a block in sight declares again. Without a line it is all of them.
 // port: src/core/block-locals.ts#visibleLocals@dabaac50958f
 // port: src/core/block-locals.ts#readAtLine@ae56a92cb2cd
-pub(super) fn visible_locals(model: &Model, function: Id<FunctionInfo>, line: Option<u32>) -> impl Iterator<Item = &FunctionInfoLocalTypes> {
+pub(crate) fn visible_locals(model: &Model, function: Id<FunctionInfo>, line: Option<u32>) -> impl Iterator<Item = &FunctionInfoLocalTypes> {
     let locals = function.of(model).local_types.unwrap_or_default().of(model);
     let from = |local: &FunctionInfoLocalTypes| local.line.map(Num::get);
     let to = |local: &FunctionInfoLocalTypes| local.end_line(model).map(Num::get);

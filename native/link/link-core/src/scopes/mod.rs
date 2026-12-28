@@ -1,6 +1,6 @@
 //! Which function a line stands in, and what is declared inside a function.
 
-mod block_locals;
+pub(crate) mod block_locals;
 mod callable_nesting;
 mod handed;
 mod handler_in_file;

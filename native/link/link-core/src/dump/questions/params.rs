@@ -1,6 +1,6 @@
 //! What a question is asked with. A parameter keeps the number it has in the TypeScript, without those that are the context.
 
-use crate::{Entry, Fit, Initializer, Literals, Place, Point, Segment, Site, SymbolDef, Told};
+use crate::{Entry, Fit, Initializer, Literals, Place, Point, RankedParams, Segment, Site, SymbolDef, Told};
 use link_api::Text;
 use model::recording::CallerPlace;
 use model::{CallInfo, FileId, Language};
@@ -19,6 +19,10 @@ pub enum Arg<'r, 'm> {
     Texts(&'r [Text]),
     Language(Language),
     Number(u32),
+    /// Lines of overloads, each as the TypeScript has it: one past every line with 1e9 on it.
+    Numbers(&'r [u32]),
+    /// The parameters of the overloads that are ranked.
+    Candidates(&'r [RankedParams]),
     Flag(bool),
     /// `head_is_subject` is what the call itself has no field for: the TypeScript writes it into its copy.
     Call {
@@ -55,6 +59,8 @@ impl Arg<'_, '_> {
             Arg::Texts(..) => "texts",
             Arg::Language(..) => "a language",
             Arg::Number(..) => "a number",
+            Arg::Numbers(..) => "numbers",
+            Arg::Candidates(..) => "candidates",
             Arg::Flag(..) => "a flag",
             Arg::Call { .. } => "a call",
             Arg::Calls(..) => "calls",
@@ -104,6 +110,8 @@ takes! {
     texts, texts_or_none: Texts(texts) => texts, &'r [Text];
     language, language_or_none: Language(language) => language, Language;
     number, number_or_none: Number(number) => number, u32;
+    numbers, numbers_or_none: Numbers(numbers) => numbers, &'r [u32];
+    candidates, candidates_or_none: Candidates(candidates) => candidates, &'r [RankedParams];
     flag, flag_or_none: Flag(flag) => flag, bool;
     calls, calls_or_none: Calls(_place, calls) => calls, &'m [CallInfo];
     /// The call that `mkLink` makes links of.
@@ -160,7 +168,7 @@ impl<'m> Params<'_, 'm> {
     }
 
     /// The function whose calls are asked about.
-    pub(super) fn caller(self, at: usize) -> CallerPlace {
+    pub(crate) fn caller(self, at: usize) -> CallerPlace {
         match self.0[at] {
             Arg::Calls(place, _) => place,
             other => panic!("parameter {at} of the question is {}", other.kind()),

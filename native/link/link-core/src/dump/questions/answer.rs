@@ -104,6 +104,12 @@ impl<'r, 'm> Answer<'r, 'm> {
         })
     }
 
+    /// A link with fields that are none of its own.
+    pub(crate) fn link_with(&mut self, link: &Link, more: impl FnOnce(Record<'r, 'm>) -> Record<'r, 'm>) -> Res<()> {
+        let (cx, tell) = (self.cx, self.tell_link);
+        self.json(|line| more(Record::told(cx.run, &tell(cx, link))).write(line))
+    }
+
     pub fn point(&mut self, point: Option<&Point>) -> Res<()> {
         let run = self.cx.run;
         self.json(|line| match point {

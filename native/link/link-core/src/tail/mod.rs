@@ -33,7 +33,7 @@ mod values;
 pub use fanouts::{Instances, LoneBody};
 pub use links::{LinkId, LinkSet, Links};
 pub use needs::{CallSiteKey, HandedNeed, NeedSite};
-pub use overloads::{pick_overloads, OverloadQuestions, Ties};
+pub use overloads::{pick_overloads, OverloadQuestions, RankedParams, Ties, VariadicTail};
 pub use solve::{solve_value_flow, FlowLink, FlowQuestions, SolveOptions};
 pub use values::FlowHost;
 

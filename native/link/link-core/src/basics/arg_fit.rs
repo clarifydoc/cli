@@ -84,6 +84,11 @@ impl<'m> Ranking<'m> {
         Ranking { ranks: true, stated: (calls.converts_to.is_some() || calls.converts_among.is_some()).then_some(calls) }
     }
 
+    /// Whether the language ranks at all: `false` is `undefined` in the TypeScript.
+    pub(crate) fn ranks(self) -> bool {
+        self.ranks
+    }
+
     /// The keys of values that the language converts to one another.
     fn among(self, run: &Run<'m>) -> &'m [Str] {
         self.stated.and_then(|calls| calls.converts_among).map_or(&[], |among| among.of(run.model()))
@@ -181,15 +186,15 @@ impl<'r, 'm> TypeFacts<'r, 'm> {
 /// What the key of a function type says: how many parameters it has, whether it gives something back, and whether it may
 /// throw. What it leaves open is `None`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct LambdaShape<'k> {
-    arity: Option<f64>,
+pub(crate) struct LambdaShape<'k> {
+    pub arity: Option<f64>,
     result: Option<&'k str>,
     throws: bool,
 }
 
 /// `->2!:void`, or less of it. An empty key names no parameter's type.
 // port: src/core/overload-args.ts#lambdaShape@100acef917b7
-fn lambda_shape(key: &str) -> Option<LambdaShape<'_>> {
+pub(crate) fn lambda_shape(key: &str) -> Option<LambdaShape<'_>> {
     let rest = key.strip_prefix("->")?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     let arity = rest[..digits].parse().ok();

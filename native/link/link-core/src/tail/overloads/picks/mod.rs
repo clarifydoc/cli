@@ -1,0 +1,103 @@
+//! The visit of a link: which overloads its place, its receiver and its scope leave, and where it rests in the end.
+//!
+//! `picks` alone moves a link, by [`Picking::rest_at`] for the line and by [`Picking::change`] for all else.
+
+mod climb;
+mod parts;
+mod scopes;
+mod visit;
+
+use super::{Group, Line, LinkId, LinkSet, OverloadId, Picking};
+use link_api::{NumberSet, NumberTable, Text};
+use model::{Confidence, FileId, Num};
+use std::cell::RefCell;
+
+/// A name and an argument count that a type of a library is shown to declare, with the types of the library that the class
+/// reaches, in the order of their names (`libraryKeys`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct LibraryKey {
+    method: Text,
+    count: u32,
+    foreign: Box<[Text]>,
+}
+
+/// What a link took to the whole class of a part (`chosenWhole`).
+#[derive(Clone)]
+struct ChosenWhole {
+    file: FileId,
+    list: Group,
+    /// The file and the symbol that the link rested in before.
+    part: FileId,
+    symbol: Text,
+}
+
+/// What the pass says of its links in the end, and what it keeps on the way. All of it is by the link itself.
+#[derive(Default)]
+pub(super) struct State {
+    /// The links whose line tells their overload: what the pass gives.
+    pub(super) touched: RefCell<LinkSet>,
+    /// The links that reach none: they leave the list.
+    pub(super) unfit: RefCell<LinkSet>,
+    /// A link climbs to a supertype once.
+    climbed: RefCell<NumberSet<LinkId>>,
+    /// A link moves to another part of its class once.
+    moved_to_part: RefCell<NumberSet<LinkId>>,
+    chosen_whole: RefCell<NumberTable<LinkId, ChosenWhole>>,
+    /// The redirects onto an implementation that were left on a tie, with its lines.
+    tied_redirects: RefCell<NumberTable<LinkId, Vec<Line>>>,
+    /// The overloads that each tie left, where somebody asks for them.
+    tied_on: RefCell<NumberTable<LinkId, Vec<OverloadId>>>,
+    /// The links whose choice no argument confirms. It grows while it is gone through.
+    unconfirmed: RefCell<Vec<(LinkId, Vec<LibraryKey>)>>,
+    library_declares: RefCell<NumberSet<LibraryKey>>,
+}
+
+/// How a link is refused ([`Picking::refuse`]).
+#[derive(Clone, Copy, Debug, Default)]
+struct Refusal {
+    /// One of a library is called, so the name is a library's.
+    library: bool,
+    /// No property of the name takes the call either.
+    no_property: bool,
+}
+
+impl Picking<'_, '_, '_> {
+    /// The overloads that the target is one of: of its whole class while the link still rests where that put it, else of its
+    /// file.
+    fn overloads_at(&self, link: LinkId) -> Option<Group> {
+        let at = self.link(link);
+        let whole = self.picks.chosen_whole.borrow();
+        let whole = whole.get(link).filter(|whole| (whole.file, whole.symbol) == (at.target_file, at.target_symbol));
+        whole.map(|whole| whole.list.clone()).or_else(|| self.group(at.target_file, at.target_symbol))
+    }
+
+    /// Leaves the link a tie of so many bodies, those of `tied`.
+    fn leave_tied(&self, link: LinkId, count: u32, tied: Vec<OverloadId>) {
+        self.change(link, |link| {
+            link.overloads_fit = Num::new(count);
+            link.confidence = Some(Confidence::Ambiguous);
+            link.chosen = false;
+        });
+        if self.keeps_ties {
+            self.picks.tied_on.borrow_mut().set(link, tied);
+        }
+    }
+
+    /// Rests the link on the first of the overloads left to it, unless it names one of them or its scope chose its line.
+    fn rest_among(&self, link: LinkId, scoped: bool, left: &[OverloadId]) {
+        if !scoped && self.on_line(left, self.line_of(link)).is_none() {
+            let first = left.iter().map(|overload| self.overload(*overload).line).min();
+            self.rest_at(link, first.expect("an overload is left"));
+        }
+        self.picks.touched.borrow_mut().insert(link);
+    }
+
+    /// Rests the link on the overload that the scope, the labels or a requirement chose, on `line` where that says one.
+    fn rest_on(&self, link: LinkId, scoped: bool, line: Option<Line>) {
+        if let Some(line) = line.filter(|_| !scoped) {
+            self.rest_at(link, line);
+        }
+        self.change(link, |link| link.chosen = true);
+        self.picks.touched.borrow_mut().insert(link);
+    }
+}
