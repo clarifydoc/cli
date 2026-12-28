@@ -162,7 +162,10 @@ dependencies = [
 name = "link-groovy"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
+ "link-shared",
+ "model",
 ]
 
 [[package]]
@@ -287,6 +290,7 @@ dependencies = [
 name = "link-swift"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "model",

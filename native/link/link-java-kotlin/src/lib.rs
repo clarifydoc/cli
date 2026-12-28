@@ -3,6 +3,7 @@
 mod arg_kinds;
 mod collection_element;
 mod elements;
+mod jdk_types;
 mod services;
 
 use link_api::{CallHooks, Hooks, ValueOut};
@@ -16,6 +17,12 @@ pub static JAVA: Hooks = Hooks {
         overload_type_key: Some(arg_kinds::java_type_key),
         value_form: Some(arg_kinds::java_value_form),
         value_supertypes: Some(arg_kinds::value_supertypes),
+        refuses_argument: Some(|kind, written, _| arg_kinds::java_refuses(kind, written)),
+        handed_arguments: Some(elements::java_handed_arguments),
+        library_ancestors: Some(jdk_types::library_ancestors),
+        library_member_result: Some(jdk_types::library_member_result),
+        library_static_result: Some(jdk_types::library_static_result),
+        result_type_hint: Some(arg_kinds::result_type_hint),
         ..CallHooks::NONE
     },
     collection_element_of: Some(collection_element::of_java),
@@ -28,6 +35,7 @@ pub static KOTLIN: Hooks = Hooks {
         refuses_argument: Some(|kind, written, _| arg_kinds::kotlin_refuses(kind, written)),
         value_supertypes: Some(arg_kinds::value_supertypes),
         library_ancestors: Some(jvm_library_ancestors),
+        result_type_hint: Some(arg_kinds::result_type_hint),
         ..CallHooks::NONE
     },
     collection_element_of: Some(collection_element::of_kotlin),

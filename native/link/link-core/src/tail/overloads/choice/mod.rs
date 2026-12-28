@@ -7,13 +7,16 @@ mod arguments;
 mod binding;
 mod bound_type;
 mod bound_value;
+mod boxing;
 mod choosing;
 mod fits;
+mod params;
+mod pointers;
 mod rank;
 mod results;
 
 use super::{ArgumentKinds, LinkId};
-use link_api::NumberMap;
+use link_api::{Cached, NumberMap};
 use model::Language;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,4 +35,7 @@ pub(super) struct State {
     last_arguments: RefCell<Option<LastArguments>>,
     /// Whether the result of an overload takes an argument list (`appliedResults`), by the overload.
     applied_results: RefCell<NumberMap<super::OverloadId, Option<bool>>>,
+    /// The classes that declare a member by which a value takes an argument list (`declaringMember`), by the language that
+    /// names those members.
+    applicable: Cached<Language, Rc<results::Applicable>>,
 }

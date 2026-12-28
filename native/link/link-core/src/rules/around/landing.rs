@@ -74,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether a call by the name of a class (`Kit(shirt)`) is a cast to it and builds nothing.
     // port: src/core/symbol-linker.ts#convertsByName@071cbc758495
-    pub(in crate::rules) fn converts_by_name(self, language: Language, name: Text) -> bool {
+    pub(crate) fn converts_by_name(self, language: Language, name: Text) -> bool {
         self.run.states(language, |stated| stated.class_call_converts)
             && is_one_word(self.run.texts.get(name))
             && !self.is_constructor_call(Some(language), name)
