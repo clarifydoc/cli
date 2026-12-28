@@ -1,61 +1,86 @@
 //! Which parameters the arguments of a call fill, where its labels bind and every argument is known.
 
 use super::overloads::{label_of, may_be_left};
-use crate::calls::FitDef;
 use crate::Fit;
 use link_api::Text;
 use lookup::LookupSet;
 use model::{Model, ParamInfo};
 
-/// The parameters that an argument may fill: no receiver, and none that no call ever passes.
-// port: src/core/overload-fit.ts#fillable@9cda0a02cf93
-pub(super) fn fillable<'p, 'm: 'p>(model: &'p Model, params: &'p [&'m ParamInfo]) -> impl Iterator<Item = &'m ParamInfo> + 'p {
-    params.iter().copied().filter(|param| param.phantom(model).is_none() && param.is_receiver(model) != Some(true))
+/// A parameter as the labels and the arguments of a call are held against it (`FitParam`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FitParam {
+    pub label: Text,
+    /// A call may leave it out.
+    pub left: bool,
+    pub variadic: bool,
+    /// An argument may fill it: it is no receiver, and none that no call ever passes.
+    pub fillable: bool,
 }
 
-/// Whether the arguments fill the parameters. One in the parentheses fills the parameter of its label, or one whose label is
-/// `_`; a variadic parameter takes the arguments without a label behind its first. The first closure behind the parentheses
-/// fills one parameter after those, whatever its label, and each later one that of its own label
-/// (`load(id) { } failed: { }`). What is left takes a default, and a parameter that has none refuses the call.
+impl FitParam {
+    // port: src/core/overload-fit.ts#fillable@9cda0a02cf93
+    pub(crate) fn of(model: &Model, param: &ParamInfo) -> Self {
+        FitParam {
+            label: label_of(param),
+            left: may_be_left(model, param),
+            variadic: param.variadic(model) == Some(true),
+            fillable: param.phantom(model).is_none() && param.is_receiver(model) != Some(true),
+        }
+    }
+
+    /// A parameter that no file declares and every call fills.
+    pub(crate) fn required(name: Text) -> Self {
+        FitParam { label: name, left: false, variadic: false, fillable: true }
+    }
+}
+
+/// Which parameter each argument of the call fills, by its place in the list and in the order of the arguments. One in the
+/// parentheses fills the parameter of its label, or one whose label is `_`; a variadic parameter takes the arguments without a
+/// label behind its first. The first closure behind the parentheses fills one parameter after those, whatever its label, and
+/// each later one that of its own label (`load(id) { } failed: { }`). What is left takes a default, and a parameter that has
+/// none refuses the call: then there is no answer. `variadic`: the definition takes any number more.
 ///
 /// The call does not say where the arguments without a label stand among the others, so more than one filling is tried. One
-/// that led nowhere is not tried again, which keeps a long list of defaults cheap. Which parameter each argument fills is
-/// asked by the pass over the overloads only, and with it which type a closure fills first: whether the call fits does not
-/// depend on that.
+/// that led nowhere is not tried again, which keeps a long list of defaults cheap. `takes_function` says of a parameter that
+/// it is written as a function: that decides which one the first closure fills, never whether the call fits.
 // port: src/core/overload-fit.ts#filledParams@782650d1e67d
-pub(super) fn fills(model: &Model, underscore: Option<Text>, def: &FitDef, call: &Fit) -> bool {
+pub(crate) fn filled_params(
+    underscore: Option<Text>,
+    params: &[FitParam],
+    variadic: bool,
+    call: &Fit,
+    takes_function: &dyn Fn(usize) -> bool,
+) -> Option<Vec<usize>> {
     let mut filling = Filling {
-        params: fillable(model, &def.params)
-            .map(|param| Fillable { label: label_of(param), left: may_be_left(model, param), variadic: param.variadic(model) == Some(true) })
-            .collect(),
+        params: params.iter().copied().enumerate().filter(|(_, param)| param.fillable).collect(),
         underscore,
         labels: call.labels.as_deref().unwrap_or_default(),
         later: call.trailing_labels.as_deref().unwrap_or_default(),
         trailing: call.trailing,
-        variadic: def.variadic,
+        variadic,
+        takes_function,
         refused: LookupSet::new(),
         refused_closures: LookupSet::new(),
+        filled: Vec::new(),
     };
-    filling.written(0, 0, call.positional.unwrap_or(0) as usize)
+    let fits = filling.written(0, 0, call.positional.unwrap_or(0) as usize);
+    fits.then(|| {
+        filling.filled.reverse();
+        filling.filled
+    })
 }
 
 /// Whether a call from another language passes as many arguments as the definition has parameters, or one more.
 // port: src/core/overload-fit.ts#passesEveryParameter@46291ff194a7
-pub(super) fn passes_every_parameter(model: &Model, def: &FitDef, labels: &[Text], call: &Fit) -> bool {
+pub(super) fn passes_every_parameter(params: &[FitParam], labels: &[Text], call: &Fit) -> bool {
     let passed = call.positional.unwrap_or(0) as usize + labels.len();
-    let taken = fillable(model, &def.params).count();
+    let taken = params.iter().filter(|param| param.fillable).count();
     passed == taken || passed == taken + 1 && passed > 1
 }
 
-struct Fillable {
-    label: Text,
-    /// A call may leave it out.
-    left: bool,
-    variadic: bool,
-}
-
 struct Filling<'c> {
-    params: Vec<Fillable>,
+    /// Those that an argument may fill, each with its place in the list.
+    params: Vec<(usize, FitParam)>,
     /// The label `_`, where the project writes it.
     underscore: Option<Text>,
     labels: &'c [Text],
@@ -63,9 +88,12 @@ struct Filling<'c> {
     later: &'c [Text],
     trailing: bool,
     variadic: bool,
+    takes_function: &'c dyn Fn(usize) -> bool,
     /// What led nowhere.
     refused: LookupSet<(usize, usize, usize)>,
     refused_closures: LookupSet<(usize, Option<usize>)>,
+    /// What is filled, the last argument first: written once the parameters behind are known to take the rest.
+    filled: Vec<usize>,
 }
 
 impl Filling<'_> {
@@ -86,8 +114,8 @@ impl Filling<'_> {
         if named == self.labels.len() && unnamed == 0 {
             return self.closures(at, if self.trailing { None } else { Some(self.later.len()) });
         }
-        let Some(param) = self.params.get(at) else { return self.variadic && named == self.labels.len() };
-        let (label, left, variadic) = (param.label, param.left, param.variadic);
+        let Some((_, param)) = self.params.get(at) else { return self.variadic && named == self.labels.len() };
+        let FitParam { label, left, variadic, .. } = *param;
         if self.labels.get(named) == Some(&label) {
             return self.taking(at, variadic, named + 1, unnamed);
         }
@@ -99,7 +127,10 @@ impl Filling<'_> {
     /// has a label, so none of them is its own.
     fn taking(&mut self, at: usize, variadic: bool, named: usize, unnamed: usize) -> bool {
         let most = if variadic { unnamed } else { 0 };
-        (0..=most).rev().any(|taken| self.written(at + 1, named, unnamed - taken))
+        let taken = (0..=most).rev().find(|taken| self.written(at + 1, named, unnamed - taken));
+        let place = self.params[at].0;
+        self.filled.extend(std::iter::repeat_n(place, taken.map_or(0, |taken| taken + 1)));
+        taken.is_some()
     }
 
     /// Whether the parameters from `at` on take the closures behind the parentheses. `placed` counts the later ones that have
@@ -116,19 +147,31 @@ impl Filling<'_> {
     }
 
     fn closures_anew(&mut self, at: usize, placed: Option<usize>) -> bool {
-        let Some(param) = self.params.get(at) else { return placed == Some(self.later.len()) };
-        let (label, left) = (param.label, param.left);
+        let Some((place, param)) = self.params.get(at) else { return placed == Some(self.later.len()) };
+        let (place, FitParam { label, left, .. }) = (*place, *param);
         match placed {
-            Some(placed) if self.later.get(placed) == Some(&label) => self.closures(at + 1, Some(placed + 1)),
+            Some(placed) if self.later.get(placed) == Some(&label) => self.closing(at, placed + 1),
             Some(_) => left && self.closures(at + 1, placed),
-            None => left && self.closures(at + 1, None) || self.closures(at + 1, Some(0)),
+            // A parameter that is written as a function is the closure's before one behind it. Any other with a default gives way.
+            None if left && !(self.takes_function)(place) => self.closures(at + 1, None) || self.closing(at, 0),
+            None => self.closing(at, 0) || left && self.closures(at + 1, None),
         }
+    }
+
+    /// A closure fills the parameter at `at`, and `placed` later ones have theirs.
+    fn closing(&mut self, at: usize, placed: usize) -> bool {
+        let fits = self.closures(at + 1, Some(placed));
+        if fits {
+            self.filled.push(self.params[at].0);
+        }
+        fits
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calls::FitDef;
     use crate::tests::{function, functions, list, param, with_run, Given};
 
     /// What a call states of its arguments: how many have no label, the labels, and those of the closures behind the

@@ -6,6 +6,7 @@
 mod arguments;
 mod binding;
 mod bound_type;
+mod bound_value;
 mod choosing;
 mod fits;
 mod rank;
