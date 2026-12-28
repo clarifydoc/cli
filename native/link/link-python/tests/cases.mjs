@@ -42,4 +42,12 @@ export const worlds = [
   { files: at("league.py"), ask: [["importKey", ["pypi"], PACKAGES], ["standardImport", FILES, ["tomllib", "distutils", "distutils.core", "zoneinfo", "Queue", "queue", "sys.", "league"]]] },
   { files: [{ path: "kits.py" }], ask: [["collectionElementOf", ["python"], SHARED_TYPES, [null]], ["tupleElementsOf", ["python"], TUPLES]] },
   { files: [{ path: "Keepers.py", classes: SERVICE_CLASSES }], ask: [["grpcServiceOf", FILES]] },
+  {
+    // Functions that make the application, by the calls in them, and near misses.
+    files: [{
+      path: "app.py",
+      functions: [["Flask"], ["flask.Flask"], ["log", "fastapi.FastAPI"], ["Quart"], ["Sanic"], ["connexion.FlaskApp"], ["connexion.App"], ["App"], ["league.connexion.App"], ["FlaskForm"], ["Flask.run"], ["flask"], []].map((calls) => ({ name: "create_app", calls })),
+    }],
+    ask: [["keepUncalledRoutes", FILES]],
+  },
 ];

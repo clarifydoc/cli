@@ -149,6 +149,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-gdscript"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
 name = "link-go"
 version = "0.1.0"
 dependencies = [
@@ -196,6 +205,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-jcl"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "link-shared",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "link-php"
 version = "0.1.0"
 dependencies = [
@@ -214,11 +234,13 @@ dependencies = [
  "link-csharp",
  "link-dart",
  "link-elixir",
+ "link-gdscript",
  "link-go",
  "link-groovy",
  "link-import-keys",
  "link-java-kotlin",
  "link-javascript",
+ "link-jcl",
  "link-php",
  "link-python",
  "link-ruby",

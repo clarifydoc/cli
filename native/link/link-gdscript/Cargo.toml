@@ -1,0 +1,10 @@
+[package]
+name = "link-gdscript"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+link-api = { workspace = true }
+link-shared = { workspace = true }
+model = { workspace = true }

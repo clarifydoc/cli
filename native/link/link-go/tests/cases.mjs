@@ -51,6 +51,8 @@ const SIGNATURES = [
   ...["", " ", "\t\n", "*", "**", "* *Match", "[4]Match", "[]byte", "string", "\ufeffMatch"],
 ];
 
+const MOUNTING = ["Mount", "mount", "Garage.Mount", "Garage.mount", "garage.", "Éclair", "_Mount", "", "Z"];
+
 export const worlds = [
   {
     files,
@@ -78,4 +80,12 @@ export const worlds = [
     ],
   },
   { files: [{ path: "keepers.go", classes: [...SERVICE_CLASSES, ...SERVICE_STRUCTS] }], ask: [["grpcServiceOf", FILES]] },
+  {
+    // What a library offers to other repositories: exported functions of packages that no import names.
+    files: [
+      { path: "main.go", imports: ["example.com/league/garage", "stadium", "example.com/xclub/kit", "example.com/kits/pad/"].map((source) => ({ source })), functions: ["Mount"] },
+      ...["garage/cars.go", "stadium/seats.go", "club/kit/shirt.go", "kits/pad/pad.go", "arage/bay.go"].map((path) => ({ path, functions: MOUNTING })),
+    ],
+    ask: [["keepUncalledRoutes", FILES]],
+  },
 ];

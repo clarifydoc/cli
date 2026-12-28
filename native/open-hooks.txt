@@ -29,9 +29,3 @@ scala calls.result_application.takes
 java calls.result_type_hint
 kotlin calls.result_type_hint
 cpp calls.template_argument_kind
-go keep_uncalled_routes
-javascript keep_uncalled_routes
-python keep_uncalled_routes
-typescript keep_uncalled_routes
-jcl resolve_import                         # the linker asks it
-gdscript resolve_import_by_files           # the linker asks it

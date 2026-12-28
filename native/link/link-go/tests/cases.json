@@ -113,6 +113,22 @@
 "questions": [
 {"ask":"grpcServiceOf","of":["every file"],"answers":[[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"Transfers",null,null,"Transfers","Transfers","Transfers","Transfers","Transfers","Transfers",null,null,null,"Transfers",null,"Transfers","Transfers",null,null,null,"Transfers","Transfers","Fixtures",null]]}
 ]
+},
+{
+"files": [
+{"filePath":"main.go","language":"go","imports":[{"specifiers":[],"source":"example.com/league/garage"},{"specifiers":[],"source":"stadium"},{"specifiers":[],"source":"example.com/xclub/kit"},{"specifiers":[],"source":"example.com/kits/pad/"}],"functions":[{"name":"Mount"}],"classes":[]},
+{"filePath":"garage/cars.go","language":"go","imports":[],"functions":[{"name":"Mount"},{"name":"mount"},{"name":"Garage.Mount"},{"name":"Garage.mount"},{"name":"garage."},{"name":"Éclair"},{"name":"_Mount"},{"name":""},{"name":"Z"}],"classes":[]},
+{"filePath":"stadium/seats.go","language":"go","imports":[],"functions":[{"name":"Mount"},{"name":"mount"},{"name":"Garage.Mount"},{"name":"Garage.mount"},{"name":"garage."},{"name":"Éclair"},{"name":"_Mount"},{"name":""},{"name":"Z"}],"classes":[]},
+{"filePath":"club/kit/shirt.go","language":"go","imports":[],"functions":[{"name":"Mount"},{"name":"mount"},{"name":"Garage.Mount"},{"name":"Garage.mount"},{"name":"garage."},{"name":"Éclair"},{"name":"_Mount"},{"name":""},{"name":"Z"}],"classes":[]},
+{"filePath":"kits/pad/pad.go","language":"go","imports":[],"functions":[{"name":"Mount"},{"name":"mount"},{"name":"Garage.Mount"},{"name":"Garage.mount"},{"name":"garage."},{"name":"Éclair"},{"name":"_Mount"},{"name":""},{"name":"Z"}],"classes":[]},
+{"filePath":"arage/bay.go","language":"go","imports":[],"functions":[{"name":"Mount"},{"name":"mount"},{"name":"Garage.Mount"},{"name":"Garage.mount"},{"name":"garage."},{"name":"Éclair"},{"name":"_Mount"},{"name":""},{"name":"Z"}],"classes":[]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"keepUncalledRoutes","of":["every file"],"answers":[[true],[false,false,false,false,false,false,false,false,false],[false,false,false,false,false,false,false,false,false],[true,false,true,false,false,false,false,false,true],[true,false,true,false,false,false,false,false,true],[true,false,true,false,false,false,false,false,true]]}
+]
 }
 ]
 }
