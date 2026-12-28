@@ -1,7 +1,6 @@
 //! The visit of one link: what its place leaves of the group, what the arguments choose of that, and where the link then rests.
 
 use super::super::groups::{keys::leaf_of, Bound};
-use super::super::overload::Applied;
 use super::super::{Choice, Group, Line, LinkId, Overload, OverloadId, Picking};
 use super::climb::Taken;
 use super::{all_of, ChosenWhole, Refusal};
@@ -316,7 +315,7 @@ impl<'m> Picking<'_, '_, 'm> {
                 self.visit(link)?;
                 return Ok(true);
             }
-            if !self.hands_on(list)? {
+            if all_of(list.iter(), |overload| Ok(!self.hands_on(*overload)?))? {
                 self.build_or_drop(link, list, class_link)?;
                 return Ok(true);
             }
@@ -328,18 +327,6 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(true);
         }
         Ok(list.len() < 2 && !self.overload(list[0]).labelled)
-    }
-
-    /// Whether one of them is a getter to whose result the first argument list may be handed (`def guard: Guard`, called as
-    /// `guard { … }`): it takes any count (`handsOn`).
-    fn hands_on(&self, list: &[OverloadId]) -> Res<bool> {
-        for overload in list {
-            let of = self.overload(*overload);
-            if of.lists == Some(0) && of.result != Applied::Never && self.result_applies(*overload)? != Some(false) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// The link of a construction with a count that no constructor takes: it is one to the class where that is built all the

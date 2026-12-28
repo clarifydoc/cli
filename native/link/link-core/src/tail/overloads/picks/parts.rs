@@ -126,7 +126,7 @@ impl<'m> Picking<'_, '_, 'm> {
         for file in self.part_files_of(link) {
             let group = self.group(file, self.link(link).target_symbol).unwrap_or_else(|| [].into());
             for overload in group.iter() {
-                if self.takes_labels(*overload, labels)? {
+                if self.takes_all_labels(*overload, labels)? {
                     hits.push(*overload);
                     break;
                 }
@@ -143,7 +143,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether the labels of every one of the calls fit the parameters of the overload.
-    fn takes_labels(&self, overload: OverloadId, labels: &[Fit]) -> Res<bool> {
+    fn takes_all_labels(&self, overload: OverloadId, labels: &[Fit]) -> Res<bool> {
         for call in labels {
             if self.labels_fit(&[overload], call)?.is_empty() {
                 return Ok(false);
@@ -156,11 +156,11 @@ impl<'m> Picking<'_, '_, 'm> {
     fn inherits_library_inits(&self, class: &'m ClassInfo, owner: Text) -> Res<bool> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let is_other = |method: &model::FunctionInfo| method.convenience(model).is_some() || !is_constructor(run, method, class);
-        Ok(self.reaches_library(owner)? && class.methods.of(model).iter().all(is_other))
+        Ok(self.has_library_above(owner)? && class.methods.of(model).iter().all(is_other))
     }
 
     /// Whether a type above the class is one of a library.
-    fn reaches_library(&self, class: Text) -> Res<bool> {
+    fn has_library_above(&self, class: Text) -> Res<bool> {
         let run = self.cx.run;
         let above = self.cx.type_hierarchy()?.ancestors(run, run.texts.get(class));
         Ok(above.is_some_and(|above| above.library_reached))
@@ -186,7 +186,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let holds = |class: &&ClassInfo| is_said(class.extends.map(Text::from)) && Line::of(class.line) <= line && line <= Line::of(class.end_line);
         let Some(class) = class.filter(|class| class.extension.is_none()).filter(holds) else { return Ok(false) };
         // Where none of its own takes what is handed on, the inherited one builds the class ([`Picking::implicit_initializer`]).
-        if !self.reaches_library(owner)? || self.inherits_library_inits(class, owner)? {
+        if !self.has_library_above(owner)? || self.inherits_library_inits(class, owner)? {
             return Ok(false);
         }
         let sites = self.sites_of_link(link)?;
