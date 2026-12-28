@@ -52,7 +52,7 @@ pub(in crate::tail) fn abstract_dispatch_links(tail: &mut Tail) -> Res<()> {
     for at in 0..tail.links.len() {
         let Made { link, call } = tail.links.made(tail.links.order()[at]);
         let Some(target) = cx.lone_override(&link, &mut known)? else { continue };
-        added.push(Made { link: Link { strategy: SymbolLinkStrategy::Injection, relation: SymbolLinkRelation::Reference, ..link.clone() }, call });
+        added.push(Made { link: Link { strategy: SymbolLinkStrategy::Injection, relation: SymbolLinkRelation::Reference, ..link }, call });
         let aimed = Link {
             target_file: target.file,
             target_symbol: cx.plain(target.symbol),

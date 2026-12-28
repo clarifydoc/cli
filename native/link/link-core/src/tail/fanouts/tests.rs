@@ -1,9 +1,11 @@
 //! The steps as they run, over a few small files.
 
+use super::targets::Stated;
 use super::*;
+use crate::classes::Hit;
 use crate::tail::{LinkId, Links, Tail};
-use crate::tests::{class, classes, fields, function, params, typed, typed_with, with_run, Given, TYPE_KEYS};
-use crate::{Link, Made, Res};
+use crate::tests::{class, classes, fields, function, method, params, typed, typed_with, with_run, Given, TYPE_KEYS};
+use crate::{Cx, Link, Made, Res};
 use link_api::Hooks;
 use model::{SymbolLinkRelation, SymbolLinkStrategy};
 
@@ -286,13 +288,12 @@ fn the_classes_are_walked_down_to_a_depth() {
 }
 
 /// The calls of `Coach.pick`, on line 95, with the fields that change a plain link to the abstract method.
-fn dispatched(files: &str, change: impl Fn(crate::Cx, &mut Link)) -> Vec<String> {
+fn dispatched(files: &str, change: impl Fn(Cx, &mut Link)) -> Vec<String> {
     with_run(given(OVERLOADS, &[("league/Side.java", files)]), |cx| {
         let file = cx.file_of("league/Side.java");
-        let mut link =
-            Link::between((file, cx.name("Coach.pick"), 95), cx.name("side.sign"), crate::classes::Hit { file, symbol: cx.name("Side.sign"), line: 2 });
+        let mut link = Link::between((file, cx.name("Coach.pick"), 95), cx.name("side.sign"), Hit { file, symbol: cx.name("Side.sign"), line: 2 });
         change(cx, &mut link);
-        let mut tail = Tail::new(cx, Links::from_made(vec![Made { link: link.clone(), call: None }, Made { link, call: None }]));
+        let mut tail = Tail::new(cx, Links::from_made(vec![Made { link: link, call: None }, Made { link, call: None }]));
         abstract_dispatch_links(&mut tail).unwrap();
         let all = tail.links.order().to_vec();
         let kind = |link: &LinkId| format!(" {:?} {:?}", tail.links.get(*link).strategy, tail.links.get(*link).relation);
@@ -317,21 +318,20 @@ fn a_call_of_an_abstract_method_runs_its_one_override() {
     assert_eq!(dispatched(&below_side(&[other]), |_, _| ()).len(), 4, "one that takes another number is none");
     assert!(stays(&dispatched(&below_side(&[]), |_, link| link.navigational = true)));
     assert!(stays(&dispatched(&below_side(&[]), |_, link| link.relation = SymbolLinkRelation::Reference)));
-    let has_body = |cx: crate::Cx, link: &mut Link| (link.target_symbol, link.target_line) = (cx.name("Side.rest"), 3);
+    let has_body = |cx: Cx, link: &mut Link| (link.target_symbol, link.target_line) = (cx.name("Side.rest"), 3);
     assert!(stays(&dispatched(&below_side(&[]), has_body)));
 }
 
 #[test]
 fn a_call_is_dispatched_on_the_class_that_it_is_made_on() {
     let second = class("Academy", [21, 29], &[sign(22, &["Player"])], IS_SIDE);
-    let club = |cx: crate::Cx, link: &mut Link| (link.via_type, link.via_type_file) = (Some(cx.name("Youth")), Some(link.source_file));
+    let club = |cx: Cx, link: &mut Link| (link.via_type, link.via_type_file) = (Some(cx.name("Youth")), Some(link.source_file));
     let youth = class("Youth", [31, 39], &[], IS_SIDE);
     let juniors = class("Juniors", [41, 49], &[sign(42, &["Player"])], r#""extends":"Youth""#);
     let file = below_side(&[second, youth, juniors]);
     assert_eq!(dispatched(&file, club)[0], "Coach.pick:95 > Juniors.sign:42 InterfaceRedirect Calls", "the declared type of the receiver");
-    let on_self = |called: &'static str, caller: &'static str| {
-        move |cx: crate::Cx, link: &mut Link| (link.call_name, link.source_symbol) = (cx.name(called), cx.name(caller))
-    };
+    let on_self =
+        |called: &'static str, caller: &'static str| move |cx: Cx, link: &mut Link| (link.call_name, link.source_symbol) = (cx.name(called), cx.name(caller));
     for called in ["sign", "this.sign", "self.sign"] {
         assert_eq!(dispatched(&file, on_self(called, "Youth.pick"))[0], "Youth.pick:95 > Juniors.sign:42 InterfaceRedirect Calls", "{called}");
     }
@@ -348,7 +348,7 @@ fn a_call_on_an_interface_is_left_to_the_rules_of_its_implementations() {
     let youth = interface("Youth", 21, &[], IS_SIDE);
     let club = class("Club", [31, 39], &[sign(32, &["Player"])], r#""extends":"Youth""#);
     let more = classes(&[interface("Side", 1, &[unwritten(2, &["Player"])], ""), youth, club]);
-    let on_self = |cx: crate::Cx, link: &mut Link| (link.call_name, link.source_symbol) = (cx.name("sign"), cx.name("Youth.pick"));
+    let on_self = |cx: Cx, link: &mut Link| (link.call_name, link.source_symbol) = (cx.name("sign"), cx.name("Youth.pick"));
     assert_eq!(dispatched(&more, on_self)[0], "Youth.pick:95 > Club.sign:32 InterfaceRedirect Calls");
 }
 
@@ -450,4 +450,47 @@ fn a_label_and_a_default_tell_overloads_as_a_call_does() {
     let own = [labelled(12, "to"), labelled(13, "from")];
     assert_eq!(of(r#""bindingLabels":true"#, &own), ["Squad.sign:2 > Club.sign:13"]);
     assert_eq!(of("", &own), ["Squad.sign:2 > Club.sign:12", "Squad.sign:2 > Club.sign:13"]);
+}
+
+#[test]
+fn the_extensions_of_a_class_in_its_file_declare_overloads_too() {
+    let club = class("Club", [11, 19], &[sign(12, &["Coach"])], IS_SQUAD);
+    let extension = class("Club", [21, 29], &[sign(22, &["Player"])], r#""extension":true"#);
+    assert_eq!(fanned(OVERLOADS, &classes(&[squad(), club, extension])), ["Squad.sign:2 > Club.sign:22"]);
+}
+
+#[test]
+fn a_namesake_without_the_method_is_not_the_class_of_the_target() {
+    let club = class("Club", [11, 19], &[sign(12, &["Coach"]), sign(13, &["Player"])], IS_SQUAD);
+    let companion = class("Club", [21, 29], &[method("of", 22)], "");
+    with_run(given(OVERLOADS, &[("league/Club.java", &classes(&[squad(), club, companion]))]), |cx| {
+        let file = cx.file_of("league/Club.java");
+        let squad = cx.run.analysis(file).classes.ids().next().unwrap();
+        let method = squad.of(cx.run.model()).methods.ids().next().unwrap();
+        let of = |symbol: &str, line: u32| {
+            let target = Hit { file, symbol: cx.name(symbol), line };
+            let found = cx.fanout_overloads(target, Stated { method, by: Some(squad), file }).unwrap();
+            found.iter().map(|target| (target.at.line, target.chosen)).collect::<Vec<_>>()
+        };
+        assert_eq!(of("Club.sign", 12), [(13, true)]);
+        assert_eq!(of("League.Club.sign", 12), [(13, true)], "the path of its owners is no name of a class");
+        assert_eq!(of("Garage.sign", 12), [(12, false)], "no class of the name was read");
+        assert_eq!(of("sign", 12), [(12, false)]);
+    });
+}
+
+#[test]
+fn the_number_of_arguments_tells_no_override_apart_where_it_binds_nothing() {
+    let of = |facts: [&str; 2], own: &[String]| {
+        let file = classes(&[class("Side", [1, 9], &[unwritten(2, &["Player"])], ABSTRACT), class("Club", [11, 19], own, IS_SIDE)]);
+        with_run(given(facts, &[("league/Club.java", &file)]), |cx| {
+            let file = cx.file_of("league/Club.java");
+            let requirement = &cx.run.analysis(file).classes.of(cx.run.model())[0].methods.of(cx.run.model())[0];
+            cx.may_override_by_count(Hit { file, symbol: cx.name("Club.sign"), line: 12 }, requirement, file)
+        })
+    };
+    let two = || sign(12, &["Player", "Fee"]);
+    assert_eq!([of(OVERLOADS, &[two()]), of(["", ""], &[two()]), of(ONE_BODY, &[two()])], [false, true, true]);
+    assert!(of(OVERLOADS, &[two(), sign(13, &["Alias"])]), "one of them takes as many, whatever its type is");
+    assert!(of(OVERLOADS, &[]), "its class was not read");
 }
