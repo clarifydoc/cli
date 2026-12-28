@@ -35,7 +35,7 @@ pub(super) fn inherited_handler_links(tail: &mut Tail) -> Res<()> {
                 continue;
             }
             for class in classes.iter().filter(|class| says(class.extends)) {
-                if let Some(target) = cx.from_another_class(class, analysis.file_path, name)? {
+                if let Some(target) = cx.inherited_from_another(class, analysis.file_path, name)? {
                     let link = Link::between((analysis.file_path, run.texts.keep("<component>"), element.line), name, target);
                     tail.links.add(link.by(SymbolLinkStrategy::Inheritance));
                     break;
@@ -102,9 +102,101 @@ fn has_field(cx: Cx, class: &ClassInfo, field: &str) -> bool {
 
 impl Cx<'_, '_> {
     /// The method of the name that the class has from another one.
-    fn from_another_class(self, class: &ClassInfo, file: FileId, method: Text) -> Res<Option<Hit>> {
+    fn inherited_from_another(self, class: &ClassInfo, file: FileId, method: Text) -> Res<Option<Hit>> {
         let name = self.run.class_name(class);
         let found = self.instance_member(TypeRef { name, file }, method, None)?;
         Ok(found.filter(|found| found.file != file || !self.is_member_of(found.symbol, name)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tail::Links;
+    use crate::tests::{
+        class, classes, fields, function, functions, import, imports, link_shown, list, method, object, param, params, with_run, Given, BY_PATH, PATH_HOOKS,
+    };
+
+    fn element(line: u32, handler: &str, more: &str) -> String {
+        object(&[&format!(r#""element":"button","event":"click","line":{line},"handler":"{handler}""#), more])
+    }
+
+    /// The links of both steps: `line call > file symbol:line`.
+    fn links(step: fn(&mut Tail) -> Res<()>, elements: &[String], own: &[&str]) -> Vec<String> {
+        let base = classes(&[class("Dialog", [1, 9], &[method("cancel", 2), method("close", 3)], ""), class("Queue", [11, 19], &[method("resume", 12)], "")]);
+        let more = imports(&[import("dialog.ts", r#""specifiers":["Dialog","Queue"]"#)]);
+        let file = fields(&[&more, &list("interactiveElements", elements), &fields(own)]);
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, &[("dialog.ts", &base), ("transfer.ts", &file)]), |cx| {
+            let mut tail = Tail::new(cx, Links::default());
+            step(&mut tail).unwrap();
+            let text = |text| cx.run.texts.get(text);
+            let shown = |link: &Link| {
+                assert_eq!(text(link.source_symbol), "<component>");
+                format!("{} {} > {}", link.source_line, text(link.call_name), link_shown(cx.run, link))
+            };
+            tail.links.iter().map(|(_, link)| shown(link)).collect()
+        })
+    }
+
+    const IS_DIALOG: &str = r#""extends":"Dialog""#;
+
+    #[test]
+    fn a_handler_runs_the_method_that_the_component_inherits() {
+        let component = classes(&[class("Transfer", [1, 9], &[method("sign", 2)], IS_DIALOG)]);
+        let of = |elements: &[String]| links(inherited_handler_links, elements, &[&component]);
+        assert_eq!(of(&[element(20, "cancel()", "")]), ["20 cancel > dialog.ts Dialog.cancel:2"]);
+        for handler in ["cancel", " this.cancel ( ) ", "this.cancel"] {
+            assert_eq!(of(&[element(20, handler, "")]), ["20 cancel > dialog.ts Dialog.cancel:2"], "{handler}");
+        }
+        for handler in ["sign()", "gone()", "queue.cancel()", "cancel + 1", "!cancel()", ""] {
+            assert_eq!(of(&[element(20, handler, "")]), [""; 0], "{handler}");
+        }
+        assert_eq!(of(&[element(20, "cancel()", ""), element(21, "cancel()", "")]).len(), 1, "one link for a name");
+        let several = element(20, "sign()", r#""calls":["cancel","close"]"#);
+        assert_eq!(of(&[several]), ["20 cancel > dialog.ts Dialog.cancel:2", "20 close > dialog.ts Dialog.close:3"], "it has more statements");
+        let without = object(&[r#""element":"button","event":"click","line":20,"handler":null,"calls":["cancel"]"#]);
+        assert_eq!(of(&[without]), [""; 0]);
+    }
+
+    #[test]
+    fn what_the_file_declares_itself_needs_no_link() {
+        let of = |own: &[&str]| links(inherited_handler_links, &[element(20, "cancel()", "")], own).len();
+        let component = |more: &str| classes(&[class("Transfer", [1, 9], &[], &fields(&[IS_DIALOG, more]))]);
+        assert_eq!(of(&[&component("")]), 1);
+        assert_eq!(of(&[&component(""), &functions(&[method("cancel", 12)])]), 0, "a function");
+        assert_eq!(of(&[&component(r#""properties":[{"name":"cancel"}]"#)]), 0, "a property");
+        assert_eq!(of(&[&classes(&[class("Transfer", [1, 9], &[], "")])]), 0, "no class has a base");
+        let base = class("Side", [1, 9], &[method("rest", 2)], "");
+        let below = class("Transfer", [11, 19], &[], r#""extends":"Side""#);
+        assert_eq!(links(inherited_handler_links, &[element(20, "rest()", "")], &[&classes(&[base, below])]), [""; 0], "the base stands in the file");
+    }
+
+    #[test]
+    fn a_handler_runs_the_method_of_a_field_whose_type_is_known() {
+        let takes = |more: &str| function("constructor", [2, 2], &params(&[more]));
+        let field = r#""properties":[{"name":"queue","type":"Queue"},{"name":"other","type":null}]"#;
+        let of = |handler: &str, class: String| links(field_handler_links, &[element(20, handler, "")], &[&classes(&[class])]);
+        let transfer = |methods: &[String], more: &str| class("Transfer", [1, 9], methods, more);
+        assert_eq!(of("queue.resume()", transfer(&[], field)), ["20 queue.resume > dialog.ts Queue.resume:12"]);
+        assert_eq!(of(" this.queue.resume ()", transfer(&[], field)), ["20 queue.resume > dialog.ts Queue.resume:12"]);
+        for handler in ["other.resume()", "gone.resume()", "queue.gone()", "resume()", "queue?.resume()", "queue.resume + 1"] {
+            assert_eq!(of(handler, transfer(&[], field)), [""; 0], "{handler}");
+        }
+        assert_eq!(of("queue.resume()", transfer(&[], "")), [""; 0]);
+        assert_eq!(of("queue.resume()", transfer(&[takes(&param("queue", ""))], "")), [""; 0], "nothing types it");
+        let twice = [element(20, "queue.resume()", ""), element(21, "this.queue.resume()", "")];
+        assert_eq!(links(field_handler_links, &twice, &[&classes(&[transfer(&[], field)])]).len(), 1);
+        assert_eq!(links(field_handler_links, &twice, &[]), [""; 0], "the file has no class");
+    }
+
+    #[test]
+    fn a_field_is_a_property_or_what_the_constructor_takes() {
+        let constructor = function("constructor", [2, 2], &params(&[param("queue", "")]));
+        let other = function("sign", [3, 3], &params(&[param("player", "")]));
+        let file = classes(&[class("Transfer", [1, 9], &[constructor, other], r#""properties":[{"name":"league"}]"#)]);
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, &[("transfer.ts", &file)]), |cx| {
+            let class = &cx.run.analysis(cx.file_of("transfer.ts")).classes.of(cx.run.model())[0];
+            assert_eq!(["league", "queue", "player", "gone"].map(|name| has_field(cx, class, name)), [true, true, false, false]);
+        });
     }
 }

@@ -71,3 +71,72 @@ fn same_cell(write: &str, read: &str) -> bool {
     let is_below = |path: &str, above: &str| path.strip_prefix(above).is_some_and(|rest| rest.starts_with('.'));
     write == read || is_below(read, write) || whole.is_some() && is_below(write, read)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tail::Links;
+    use crate::tests::{class, classes, fields, functions, list, method, with_run, Given};
+
+    fn trigger(cells: &str, function: &str, line: u32, more: &str) -> String {
+        crate::tests::object(&[&format!(r#""cells":["{cells}"],"function":"{function}","line":{line}"#), more])
+    }
+
+    fn write(cell: &str, function: &str, line: u32, more: &str) -> String {
+        crate::tests::object(&[&format!(r#""cell":"{cell}","function":"{function}","line":{line},"spelling":"{cell}.value""#), more])
+    }
+
+    /// Each link as `source:line spelling > target:line`.
+    fn links(triggers: &[String], writes: &[String]) -> Vec<String> {
+        let cells = format!(r#""reactiveCells":{{{},{}}}"#, list("triggers", triggers), list("writes", writes));
+        let declared = functions(&[method("<setup>", 1), method("pick", 2), method("load", 3), method("load", 4), method("sort", 5)]);
+        let file = fields(&[&cells, &declared, &classes(&[class("Club", [10, 19], &[method("reset", 11)], "")])]);
+        with_run(Given::of(&link_api::Hooks::NONE, "", &[("a.ts", ""), ("league.ts", &file)]), |cx| {
+            let mut tail = Tail::new(cx, Links::default());
+            reactive_trigger_links(&mut tail).unwrap();
+            let text = |text| cx.run.texts.get(text);
+            let shown = |link: &Link| {
+                assert!(link.strategy == BY_CELL && link.confidence == Some(Confidence::Inferred) && link.source_file == link.target_file);
+                format!("{}:{} {} > {}:{}", text(link.source_symbol), link.source_line, text(link.call_name), text(link.target_symbol), link.target_line)
+            };
+            tail.links.iter().map(|(_, link)| shown(link)).collect()
+        })
+    }
+
+    #[test]
+    fn who_writes_a_cell_runs_what_watches_it() {
+        assert_eq!(links(&[trigger("7:league", "load", 20, "")], &[write("7:league", "pick", 30, "")]), ["pick:30 7:league.value > load:4"]);
+        assert_eq!(links(&[trigger("7:league", "Club.reset", 20, "")], &[write("7:league", "pick", 30, "")]), ["pick:30 7:league.value > Club.reset:11"]);
+        assert_eq!(links(&[trigger("8:league", "load", 20, "")], &[write("7:league", "pick", 30, "")]), [""; 0], "the cell of another component");
+        assert_eq!(links(&[trigger("7:league", "load", 20, "")], &[write("7:league", "load", 30, "")]), [""; 0], "none runs itself");
+        assert_eq!(links(&[trigger("7:league", "gone", 20, "")], &[write("7:league", "pick", 30, "")]), [""; 0], "the file has no such function");
+        assert_eq!(links(&[trigger("7:league", "load", 20, "")], &[write("7:league", "gone", 30, "")]), [""; 0]);
+        let twice = [write("7:league", "pick", 30, ""), write("7:league", "pick", 30, ""), write("7:league", "pick", 31, "")];
+        assert_eq!(links(&[trigger("7:league", "load", 20, "")], &twice).len(), 2, "one link for a line");
+    }
+
+    #[test]
+    fn a_callback_for_a_true_value_is_not_run_by_a_write_that_turns_it_off() {
+        let of = |watches: &str, writes: &str| links(&[trigger("7:open", "load", 20, watches)], &[write("7:open", "pick", 30, writes)]).len();
+        let (truthy, falsy) = (r#""truthyOnly":true"#, r#""falsy":true"#);
+        assert_eq!([of(truthy, falsy), of(truthy, ""), of("", falsy), of(r#""truthyOnly":false"#, falsy)], [0, 1, 1, 1]);
+    }
+
+    #[test]
+    fn the_set_up_runs_what_runs_at_once() {
+        let triggers = [trigger("7:league", "load", 20, r#""immediate":true"#), trigger("7:league", "sort", 21, "")];
+        assert_eq!(links(&triggers, &[]), ["<setup>:20 immediate > load:4"]);
+        let both = links(&triggers, &[write("7:league", "<setup>", 20, "")]);
+        assert_eq!(both, ["<setup>:20 immediate > load:4", "<setup>:20 7:league.value > sort:5"], "the link of one line is there already");
+    }
+
+    #[test]
+    fn a_write_runs_the_reads_of_what_it_replaces() {
+        assert!(same_cell("7:filters", "7:filters"));
+        assert!(same_cell("7:filters", "7:filters.league"), "a member above what is read");
+        assert!(!same_cell("7:filters.league", "7:filters"), "a member below it");
+        assert!(same_cell("7:filters.league", "7:filters*"), "the read reaches everything");
+        assert!(same_cell("7:filters", "7:filters*") && same_cell("7:filters", "7:filters.league*"));
+        assert!(!same_cell("7:filter", "7:filters") && !same_cell("7:filter", "7:filters*") && !same_cell("7:filters2", "7:filters*"));
+    }
+}
