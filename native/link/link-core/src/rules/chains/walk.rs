@@ -12,7 +12,7 @@ use model::{said, says, trim, FileId, FunctionInfoLocalTypes, Id, Language, Prop
 use std::rc::Rc;
 
 /// The step that a plugin writes where a value is one of a collection (`clubs.@element()`).
-pub(super) const ELEMENT_STEP: &str = "@element";
+pub(crate) const ELEMENT_STEP: &str = "@element";
 
 /// The literals where the call that they are written on is the step.
 // port: src/core/symbol-linker.ts#literalsFor@71b7121520d2
@@ -85,7 +85,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     // port: src/core/symbol-linker.ts#isElementHop@c0fc1b8080bb
-    pub(super) fn is_element_step(self, step: &Segment) -> bool {
+    pub(crate) fn is_element_step(self, step: &Segment) -> bool {
         step.call && self.run.texts.get(step.name) == ELEMENT_STEP
     }
 
