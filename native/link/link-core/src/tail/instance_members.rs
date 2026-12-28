@@ -84,7 +84,7 @@ mod tests {
             let mut tail = Tail::new(cx, Links::default());
             tail.instances.lone_body.set(method, body);
             tail.instances.members.set(MethodRef { file, symbol: body.symbol, line: 12 }, ());
-            let of = Link::between((cx.file_of("src/car.ts"), cx.name("drive"), 5), cx.name("play"), method.into());
+            let of = Link::between((cx.file_of("src/car.ts"), cx.name("drive"), 5), cx.name("play"), method);
             for link in from(cx, of) {
                 tail.links.add(link);
             }
