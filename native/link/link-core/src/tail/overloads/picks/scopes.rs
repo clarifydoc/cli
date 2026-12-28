@@ -310,8 +310,8 @@ impl<'m> Picking<'_, '_, 'm> {
                 kept.push(*overload);
             }
         }
-        let is_less = kept.len() < list.len() || self.on_line(&rests, self.line_of(link)).is_none();
-        Ok(is_less.then_some(InScope { kept, rests }))
+        let narrows = kept.len() < list.len() || self.on_line(&rests, self.line_of(link)).is_none();
+        Ok(narrows.then_some(InScope { kept, rests }))
     }
 
     /// Whether a `using` brings the name in from the namespace. The names of a directive stand in the nearest namespace around

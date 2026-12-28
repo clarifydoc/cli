@@ -2,10 +2,12 @@
 //! the choice.
 
 mod climb;
+mod close;
 mod parts;
 mod place;
 mod reach;
 mod scopes;
+mod settle;
 
 use super::*;
 use crate::classes::Hit;

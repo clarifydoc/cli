@@ -154,8 +154,8 @@ fn the_namespace_of_a_caller_is_the_one_that_its_alias_names() {
     assert_eq!(from("lg", &alias), Some((vec![2], vec![2])));
     assert_eq!(from("league::cp", &inner), None, "an inner step is an alias");
     assert_eq!(from("league::cp", ""), Some((vec![2], vec![2])));
-    let inline = format!(r#""inlineNamespaces":["league::v2"]"#);
-    assert_eq!(from("league::v2", &inline), Some((vec![2], vec![2])));
+    let inline = r#""inlineNamespaces":["league::v2"]"#;
+    assert_eq!(from("league::v2", inline), Some((vec![2], vec![2])));
 }
 
 #[test]
