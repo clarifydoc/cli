@@ -61,7 +61,7 @@ impl<'m> Cx<'_, 'm> {
     /// The field of the name as it is declared: the class's own, that of the file which declares a class whose members this one
     /// only defines, else that of an ancestor.
     // port: src/core/symbol-linker.ts#declaredField@a321ebc9733f
-    pub(super) fn declared_field(self, (file, class): InFile<ClassInfo>, name: Text) -> Res<Option<&'m PropertyInfo>> {
+    pub(crate) fn declared_field(self, (file, class): InFile<ClassInfo>, name: Text) -> Res<Option<&'m PropertyInfo>> {
         let model = self.run.model();
         let field = |class: &'m ClassInfo| class.properties.of(model).iter().find(|property| property.name == name);
         let info = class.of(model);

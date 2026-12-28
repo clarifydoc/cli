@@ -65,7 +65,6 @@ impl Cx<'_, '_> {
     /// The function's locals as an overload is chosen by them: for each one in order the call that makes it, which is then read in
     /// place of the type it states. None where no call makes one, and the function is read as it is.
     // port: src/core/symbol-linker.ts#calledTemplateView@b50751b12ade
-    #[cfg_attr(not(test), expect(dead_code, reason = "who asks it is not ported"))]
     pub(crate) fn called_template_view(self, file: FileId, symbol: Text, function: &FunctionInfo) -> Res<Option<Vec<Option<Text>>>> {
         let model = self.run.model();
         let locals = function.local_types.map_or(&[][..], |locals| locals.of(model));

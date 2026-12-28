@@ -64,7 +64,7 @@ pub(super) struct NamespacedFunctions {
 
 /// What the imports that a file sees say of namespaces (`namespaceImports`).
 #[derive(Default)]
-pub(super) struct NamespaceImports {
+pub(crate) struct NamespaceImports {
     /// Those that a directive opens, as it writes them.
     pub opened: Vec<Text>,
     /// The path that a declaration brings a name by, and the namespace that the declaration stands in.
