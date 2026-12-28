@@ -1,6 +1,8 @@
 //! What the arguments of a call choose in small projects.
 
 mod choosing;
+mod references;
+mod types;
 
 use super::super::groups::tests::{line_of, link_of, link_on, overload, picking, stating};
 use super::super::{Choice, Line, LinkId, OverloadId, Picking};
@@ -84,4 +86,21 @@ fn told_lines(picking: &Picking, list: &[OverloadId]) -> Vec<String> {
 
 fn names(picking: &Picking, of: &[&str]) -> Vec<Text> {
     of.iter().map(|name| picking.cx.name(name)).collect()
+}
+
+/// What each call of the first function is found to pass to `symbol`, as its arguments are read: `int,?`.
+fn kinds_of(given: Given, symbol: &str) -> Vec<String> {
+    picking(given, |picking| {
+        let model = picking.cx.run.model();
+        let calls = picking.cx.run.files()[0].functions.of(model)[0].calls.of(model).len() as u32;
+        let first = group_of(picking, symbol)[0];
+        let read = |call| {
+            let link = onto(picking, call, symbol);
+            let site = picking.sites_of_link(link).unwrap()[0].clone();
+            let read = picking.arguments_of(&site, link, first).unwrap();
+            let kinds: Vec<&str> = read.kinds.iter().map(|kind| picking.cx.run.texts.get(*kind)).collect();
+            kinds.join(",")
+        };
+        (0..calls).map(read).collect()
+    })
 }
