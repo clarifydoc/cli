@@ -184,12 +184,12 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(fits);
         }
         // Of thousands alike (members of one name in as many classes) few bind differently: each way is compared once.
-        let mut ways: Vec<(&[(bool, Cow<str>)], Vec<&[BoundValue]>)> = Vec::new();
+        let mut ways: Vec<(&Bound, Vec<&[BoundValue]>)> = Vec::new();
         for (_, read) in &readings {
-            let own = match ways.iter().position(|(alike, _)| *alike == read.alike) {
+            let own = match ways.iter().position(|(first, _)| first.alike == read.alike) {
                 Some(own) => &mut ways[own],
                 None => {
-                    ways.push((&read.alike, Vec::new()));
+                    ways.push((read, Vec::new()));
                     ways.last_mut().expect("it was just added")
                 }
             };
@@ -197,7 +197,8 @@ impl<'m> Picking<'_, '_, 'm> {
                 own.1.push(&read.places);
             }
         }
-        let is_beaten = |read: &Bound| ways.iter().any(|(alike, places)| *alike == read.alike && places.iter().any(|other| binds_better(other, &read.places)));
+        let is_beaten =
+            |read: &Bound| ways.iter().any(|(first, places)| first.alike == read.alike && places.iter().any(|other| binds_better(other, &read.places)));
         Ok(readings.iter().filter(|(_, read)| !is_beaten(read)).map(|(overload, _)| *overload).collect())
     }
 
@@ -221,7 +222,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let class = head_of(texts.keep(owner))?;
         if !(maybe && cx.may_pass_own_class(site.call.of(model))) {
             let read = self.arguments_of(site, link, list[0])?;
-            let Some(kind) = read.kinds.first().map(|kind| texts.get(*kind)) else { outside!(3743) };
+            let Some(kind) = read.kinds.first().map(|kind| texts.get(*kind)) else { outside!(3741) };
             let args = kind.find('<').filter(|_| kind.ends_with('>'));
             if args.map_or(kind, |args| &kind[..args]) != class {
                 return Ok(false);

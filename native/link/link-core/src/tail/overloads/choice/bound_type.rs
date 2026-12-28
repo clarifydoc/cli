@@ -62,7 +62,7 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(None);
         }
         // A path under a package that the project declares (`league.Club.Kit`) may name what a class of it holds.
-        let Some(import) = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name)) else { outside!(5648) };
+        let Some(import) = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name)) else { outside!(5646) };
         let source = run.text(import.source);
         let of_project = |package: &str| source.strip_prefix(package).is_some_and(|rest| rest.starts_with('.'));
         let own = run.files().iter().any(|file| said(file.package_name(model)).is_some_and(|package| of_project(run.text(package))));
