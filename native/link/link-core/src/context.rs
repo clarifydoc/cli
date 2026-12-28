@@ -1,4 +1,4 @@
-use crate::tables::{ClassAt, ClassFiles, OwnerIndex, Tables, TypeRef};
+use crate::tables::{ClassAt, ClassFiles, OwnerFunctions, OwnerIndex, Tables, TypeRef};
 use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, routes, rules, scopes, shape, tail, type_files, visible};
 use link_api::{NotAnswered, PerFile, Run};
 use link_shared::FilePathMap;
@@ -163,6 +163,8 @@ pub struct Caches {
     pub calls: calls::Calls,
     /// The owner paths of a file. The symbol index asks, the twins of another number of type parameters, and the members.
     pub(crate) owner_indexes: PerFile<OwnerIndex>,
+    /// The final ids of the functions of a file, which the steps behind the loop ask.
+    pub(crate) owner_functions: PerFile<OwnerFunctions>,
     pub(crate) rules: rules::Caches,
     pub(crate) basics: basics::Cache,
     pub(crate) shape: shape::Cache,
