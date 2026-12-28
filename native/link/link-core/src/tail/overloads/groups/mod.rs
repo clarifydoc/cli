@@ -4,7 +4,7 @@ mod aliases;
 mod classes;
 mod closures;
 mod enclosed;
-mod keys;
+pub(super) mod keys;
 mod making;
 mod sites;
 mod type_names;
