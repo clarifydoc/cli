@@ -3,6 +3,7 @@
 //! [`Picking::choose`] is the door: `picks` hands it the list that the place of the call leaves, and it asks once for each
 //! call that the link stands for. Two calls that choose differently choose nothing.
 
+mod argument_types;
 mod arguments;
 mod binding;
 mod bound_type;
@@ -10,15 +11,19 @@ mod bound_value;
 mod boxing;
 mod choosing;
 mod fits;
+mod one_call;
 mod params;
 mod pointers;
 mod rank;
+mod ranked_call;
 mod results;
+mod variables;
 
-use super::{ArgumentKinds, LinkId};
-use link_api::{Cached, NumberMap};
+use super::{ArgumentKinds, LinkId, OverloadId};
+use crate::name_set::NameSet;
+use link_api::{Cached, NumberMap, Text};
 use model::Language;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 pub(super) use rank::{least_specialized_out, rank};
@@ -34,7 +39,11 @@ pub(super) struct State {
     /// the overload and whether it ranks. One entry, as in the TypeScript.
     last_arguments: RefCell<Option<LastArguments>>,
     /// Whether the result of an overload takes an argument list (`appliedResults`), by the overload.
-    applied_results: RefCell<NumberMap<super::OverloadId, Option<bool>>>,
+    applied_results: RefCell<NumberMap<OverloadId, Option<bool>>>,
+    /// The overloads as a reference reaches them that hands them a receiver or an instance, by the type of the instance.
+    handed: Cached<(OverloadId, Option<Text>), OverloadId>,
+    /// The names of the methods that classes of the project declare (`declaredMethodName`).
+    declared_methods: OnceCell<NameSet>,
     /// The classes that declare a member by which a value takes an argument list (`declaringMember`), by the language that
     /// names those members.
     applicable: Cached<Language, Rc<results::Applicable>>,
