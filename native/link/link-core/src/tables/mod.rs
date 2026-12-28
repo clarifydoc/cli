@@ -24,6 +24,7 @@ pub(crate) use owner_index::{enclosing_twin, OwnerIndex};
 pub use records::*;
 pub(crate) use symbol_index::{build_symbol_index, function_def, last_name_of, on_companion_object, Held, Overload, Rest};
 pub use symbol_index::{SymbolDef, SymbolIndex};
+pub(crate) use twin_classes::written_twice;
 pub use twin_classes::Twins;
 pub(crate) use twin_classes::{class_key, counts_name_classes, nested_are_members, twins_known_by_owner, type_parameter_count};
 pub use twin_keyed::TwinKeyed;
