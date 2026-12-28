@@ -131,7 +131,7 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
         let run = self.picking.cx.run;
         let types = self.picking.types_of_language(asked.file(0))?;
         let ranked = ranking(run, asked.flag(1), run.language_of(asked.file(0)));
-        let Ranked { best, possible } = choice::rank(asked.texts(3), &candidates(run, asked.texts(4)), &types, ranked, asked.flag(2))?;
+        let Ranked { best, possible } = choice::rank(asked.texts(3), &candidates(run, asked.texts(4)), &types, ranked, asked.flag(2));
         answer.json(|line| {
             let best = |line: &mut Writer| line.whole(best.map_or(-1, |best| best as i64));
             Record::new(run).with("best", best).with("possible", |line| places(line, &possible)).write(line);
@@ -143,7 +143,7 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
         let fits = |fits: &Text| Some(run.texts.get(*fits)).filter(|fits| !fits.is_empty()).map(|fits| fits.split(',').map(fitness).collect());
         let possible: Vec<usize> = numbers(run, asked.texts(0)).into_iter().map(|at| at as usize).collect();
         let fits: Vec<Option<Vec<Fitness>>> = asked.texts(1).iter().map(fits).collect();
-        let left = choice::least_specialized_out(&possible, &fits, &candidates(run, asked.texts(2)))?;
+        let left = choice::least_specialized_out(&run.texts, &possible, &fits, &candidates(run, asked.texts(2)));
         answer.json(|line| places(line, &left))
     }
 
