@@ -146,3 +146,91 @@ impl NestedTwins {
         file.functions.of(model).iter().chain(methods).any(|function| function.line == held.line && calls(function))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{class, classes, fields, function, functions, method, with_run, Given};
+
+    fn asked<T>(stated: &str, holds: &str, test: impl FnOnce(Cx, FileId) -> T) -> T {
+        with_run(Given { language: "cpp", stated, files: &[("src/club.cc", holds)], ..Given::default() }, |cx| test(cx, cx.file_of("src/club.cc")))
+    }
+
+    /// Whether the callers of the file are told apart: all of them, those of some classes, or none.
+    fn told(stated: &str, holds: &str) -> &'static str {
+        asked(stated, holds, |cx, file| match Namesakes::of(cx, file) {
+            Namesakes { any: false, .. } => "none",
+            Namesakes { nested: Some(_), .. } => "nested",
+            _ => "all",
+        })
+    }
+
+    fn fan(lines: [u32; 2], member: &str, more: &str) -> String {
+        class("Fan", lines, &[method(member, lines[0] + 1)], more)
+    }
+
+    #[test]
+    fn two_functions_of_a_name_tell_the_callers_of_a_file_apart() {
+        assert_eq!(told("", &functions(&[method("kickoff", 1), method("play", 2), method("kickoff", 3)])), "all");
+        assert_eq!(told("", &functions(&[method("kickoff", 1), method("play", 2)])), "none");
+        let whistle = |more| classes(&[class("Whistle", [1, 9], &[method("Whistle", 1)], more), class("Whistle", [20, 29], &[method("Whistle", 20)], more)]);
+        let (part, overloads) = (r#""extension":true"#, r#""overloadedMembers":true"#);
+        assert_eq!(told(overloads, &whistle(part)), "all", "two parts of a type, each with an overload");
+        assert_eq!(told(overloads, &whistle("")), "none");
+        assert_eq!(told("", &whistle(part)), "none");
+        assert_eq!(told(r#""overloadedMembers":true,"lexicalClassRanges":true"#, &whistle(part)), "none");
+        let part_and_function = [classes(&[class("Whistle", [1, 9], &[method("blow", 1)], part)]), functions(&[method("Whistle.blow", 20)])];
+        assert_eq!(told(overloads, &fields(&part_and_function.each_ref().map(String::as_str))), "all");
+    }
+
+    #[test]
+    fn a_class_of_each_of_two_scopes_is_a_twin() {
+        let scopes = |names: [&str; 2]| functions(&[function(names[0], [1, 10], ""), function(names[1], [20, 30], "")]);
+        let fans = |fans: [String; 2], names| told("", &fields(&[&scopes(names), &classes(&fans)]));
+        let (home, away) = (fan([2, 5], "cheer", ""), fan([22, 25], "cheer", ""));
+        assert_eq!(fans([home.clone(), away.clone()], ["testHome", "testAway"]), "nested");
+        assert_eq!(fans([home.clone(), fan([22, 25], "leave", "")], ["testHome", "testAway"]), "none", "no member in common");
+        assert_eq!(fans([home.clone(), fan([22, 25], "cheer", r#""extension":true"#)], ["testHome", "testAway"]), "none", "its extension");
+        assert_eq!(fans([home.clone(), fan([42, 45], "cheer", "")], ["testHome", "testAway"]), "none", "one is in no scope");
+        assert_eq!(fans([home, fan([6, 9], "cheer", "")], ["testHome", "testAway"]), "none", "both are in one scope");
+    }
+
+    #[test]
+    fn the_later_of_two_scopes_that_start_on_a_line_is_the_inner_one() {
+        let holds =
+            fields(&[&functions(&[function("test", [1, 10], "")]), &classes(&[class("Match", [1, 10], &[method("rest", 9)], ""), fan([2, 5], "cheer", "")])]);
+        asked("", &holds, |cx, file| {
+            let analysis = cx.run.analysis(file);
+            let scopes = scopes_of(cx, analysis);
+            let around = |class: usize| enclosing_scope(&scopes, &analysis.classes.of(cx.run.model())[class]).map(|scope| cx.run.texts.get(scope.name));
+            assert_eq!([around(0), around(1)], [None, Some("Match")]);
+        });
+    }
+
+    #[test]
+    fn a_link_into_a_twin_is_told_apart_where_its_own_scope_makes_it() {
+        let cheers = |name: &str, lines| function(name, lines, "");
+        let holds = fields(&[
+            &functions(&[cheers("testHome", [1, 10]), cheers("testAway", [20, 30])]),
+            &classes(&[
+                fan([2, 5], "cheer", ""),
+                fan([22, 25], "cheer", ""),
+                class("Match", [40, 60], &[cheers("play", [50, 55])], ""),
+                fan([42, 45], "cheer", ""),
+                class("Kit", [70, 80], &[cheers("play", [71, 75])], ""),
+            ]),
+        ]);
+        asked("", &holds, |cx, file| {
+            let twins = Namesakes::of(cx, file).nested.expect("twins");
+            let inside = |caller: &str, line, target_line| {
+                let link = Link { source_symbol: cx.name(caller), source_line: line, target_line, ..Link::blank(file) };
+                twins.target_inside_caller(cx, &link)
+            };
+            assert!(inside("testHome", 7, 3) && inside("testAway", 27, 23), "each onto its own");
+            assert!(!inside("testAway", 27, 3) && !inside("testHome", 7, 23), "onto that of the other");
+            assert!(!inside("testHome", 15, 3), "a line outside of the function");
+            assert!(!inside("testHome", 7, 8), "a line outside of the twins");
+            assert!(inside("Match.play", 51, 43) && !inside("Kit.play", 72, 43), "a method of the class around it");
+        });
+    }
+}

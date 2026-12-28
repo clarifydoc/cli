@@ -10,6 +10,8 @@ mod live;
 mod merged;
 mod nested_twins;
 mod receiver_type;
+#[cfg(test)]
+mod tests;
 mod type_arguments;
 
 pub(super) use dedupe::rows;

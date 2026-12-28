@@ -49,3 +49,84 @@ impl Cx<'_, '_> {
         written(own) != labels || methods.iter().enumerate().any(is_other)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::tests::{call, class, classes, function, list, param, params, with_run, Given};
+    use crate::Link;
+
+    const DELEGATES: &str = r#""overloadsDelegate":true"#;
+
+    /// Whether the call `name` that `init(hex:alpha:)` makes on line 3 is another one's. An `init(name:alpha:)` makes the same on
+    /// line 10, beside one with its labels.
+    fn is_handed_over(stated: &str, name: &str, call_more: &str, change: impl FnOnce(&mut Link)) -> bool {
+        let labelled = |names: &[&str]| params(&names.iter().map(|name| param("value", &format!(r#""argumentLabel":"{name}""#))).collect::<Vec<_>>());
+        let making =
+            |lines: [u32; 2], names: &[&str]| function("init", lines, &[labelled(names), list("calls", &[call(name, lines[0] + 1, call_more)])].join(","));
+        let own = making([2, 5], &["hex", "_", "alpha"]);
+        let other = function("init", [6, 8], &labelled(&["name", "alpha"]));
+        let twin = making([9, 11], &["name", "_", "alpha"]);
+        let color = class("Color", [1, 20], &[own, other, twin, function("mix", [12, 15], "")], "");
+        with_run(Given { language: "swift", stated, files: &[("Color.swift", &classes(&[color])), ("Kit.swift", "")], ..Given::default() }, |cx| {
+            let symbol = cx.name("Color.init");
+            let place = Link {
+                call_name: cx.name(name),
+                source_symbol: symbol,
+                target_symbol: symbol,
+                source_line: 3,
+                target_line: 2,
+                ..Link::blank(cx.file_of("Color.swift"))
+            };
+            let mut link = place;
+            change(&mut link);
+            cx.delegates_to_itself(&link)
+        })
+    }
+
+    fn labels(of: &[&str]) -> String {
+        format!(r#""argLabels":[{}]"#, of.iter().map(|label| format!(r#""{label}""#)).collect::<Vec<_>>().join(","))
+    }
+
+    #[test]
+    fn an_initializer_hands_over_to_another_one() {
+        let asked = |more: &str| is_handed_over(DELEGATES, "self.init", more, |_| ());
+        assert!(asked(""), "no labels are known");
+        assert!(asked(&labels(&["red", "green"])));
+        assert!(!asked(&labels(&["hex", "alpha"])), "exactly its own labels: it runs itself again");
+        assert!(asked(&[labels(&["hex", "alpha"]), r#""trailingClosure":true"#.to_string()].join(",")));
+    }
+
+    #[test]
+    fn labels_that_two_initializers_have_say_nothing() {
+        assert!(is_handed_over(DELEGATES, "self.init", &labels(&["name", "alpha"]), |link| (link.source_line, link.target_line) = (10, 9)));
+    }
+
+    #[test]
+    fn any_other_call_is_no_delegation() {
+        assert!(!is_handed_over("", "self.init", "", |_| ()), "the language runs the method again");
+        for name in ["init", "color.init", "self.color.init", "self.mix"] {
+            assert!(!is_handed_over(DELEGATES, name, "", |_| ()), "{name}");
+        }
+        assert!(!is_handed_over(DELEGATES, "self.init", "", |link| link.source_line = 7), "out of another initializer");
+        assert!(!is_handed_over(DELEGATES, "self.init", "", |link| link.target_line = 4), "no initializer is declared there");
+        assert!(!is_handed_over(DELEGATES, "self.mix", "", |link| (link.source_line, link.target_line) = (13, 12)), "a method that makes nothing");
+    }
+
+    #[test]
+    fn a_target_is_read_without_its_parameters_and_in_its_own_file() {
+        with_names(|link, cx| link.target_symbol = cx.name("Color.init(hex:)"), true);
+        with_names(|link, cx| link.target_symbol = cx.name("init"), false);
+        with_names(|link, cx| link.target_symbol = cx.name("Shade.init"), false);
+        with_names(|link, cx| link.target_file = cx.file_of("Kit.swift"), false);
+    }
+
+    fn with_names(change: impl FnOnce(&mut Link, crate::Cx), wanted: bool) {
+        let color = class("Color", [1, 20], &[function("init", [2, 5], "")], "");
+        with_run(Given { language: "swift", stated: DELEGATES, files: &[("Color.swift", &classes(&[color])), ("Kit.swift", "")], ..Given::default() }, |cx| {
+            let mut link = Link { call_name: cx.name("self.init"), source_line: 3, target_line: 2, ..Link::blank(cx.file_of("Color.swift")) };
+            link.target_symbol = cx.name("Color.init");
+            change(&mut link, cx);
+            assert_eq!(cx.delegates_to_itself(&link), wanted, "{}", cx.run.texts.get(link.target_symbol));
+        });
+    }
+}

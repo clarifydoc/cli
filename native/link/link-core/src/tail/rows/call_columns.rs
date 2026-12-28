@@ -57,3 +57,57 @@ pub(super) fn columns(of: impl Iterator<Item = u32>) -> Vec<u32> {
     all.dedup();
     all
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tail::Made;
+    use crate::tests::{with_run, Given};
+    use crate::Link;
+
+    /// The columns that each row states. A row is its caller, its name, its line and the line of its target; a call the number of
+    /// its row, its line and its column.
+    fn stated(rows: &[(&str, &str, u32, u32)], calls: &[(u32, u32, u32)]) -> Vec<Option<Vec<u32>>> {
+        with_run(Given { files: &[("club.go", "")], ..Given::default() }, |cx| {
+            let made = rows.iter().map(|(caller, name, line, target_line)| Link {
+                source_symbol: cx.name(caller),
+                call_name: cx.name(name),
+                source_line: *line,
+                target_line: *target_line,
+                overload: true,
+                ..Link::blank(cx.file_of("club.go"))
+            });
+            let mut links = Links::from_made(made.map(|link| Made { link, call: None }).collect());
+            let calls: Vec<CallOfRow> = calls.iter().map(|&(row, line, column)| CallOfRow { row, line, column }).collect();
+            state_call_columns(cx, &mut links, &calls);
+            links.iter().map(|(_, link)| link.call_columns.map(|of| cx.caches.calls.columns_of(of).to_vec())).collect()
+        })
+    }
+
+    #[test]
+    fn two_targets_of_one_line_state_the_columns_of_their_calls() {
+        let rows = [("play", "kit.wash", 5, 1), ("play", "kit?.wash", 5, 2)];
+        assert_eq!(stated(&rows, &[(0, 5, 30), (1, 5, 20), (0, 5, 10), (0, 5, 30)]), [Some(vec![10, 30]), Some(vec![20])]);
+        assert_eq!(stated(&rows, &[(0, 5, 10), (1, 5, 10)]), [None, None], "one place");
+        assert_eq!(stated(&rows, &[(0, 5, 10), (1, 6, 20)]), [None, None], "two lines");
+    }
+
+    #[test]
+    fn another_caller_or_name_is_no_call_of_the_line() {
+        assert_eq!(stated(&[("play", "wash", 5, 1), ("rest", "wash", 5, 2)], &[(0, 5, 10), (1, 5, 20)]), [None, None]);
+        assert_eq!(stated(&[("play", "wash", 5, 1), ("play", "dry", 5, 2)], &[(0, 5, 10), (1, 5, 20)]), [None, None]);
+    }
+
+    #[test]
+    fn a_row_that_every_call_reaches_states_nothing() {
+        let rows = [("play", "kit.wash", 5, 1), ("play", "kit?.wash", 5, 1)];
+        assert_eq!(stated(&rows, &[(0, 5, 10), (1, 5, 20)]), [None, None], "two spellings of one target");
+        assert_eq!(stated(&rows, &[(0, 5, 10), (0, 5, 20)]), [None, None]);
+    }
+
+    #[test]
+    fn a_row_states_no_column_of_another_line() {
+        let rows = [("play", "kit.wash", 4, 1), ("play", "kit.wash", 5, 2)];
+        assert_eq!(stated(&rows, &[(0, 5, 10), (1, 5, 20)]), [None, Some(vec![20])]);
+    }
+}

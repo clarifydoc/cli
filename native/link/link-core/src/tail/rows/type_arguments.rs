@@ -27,3 +27,46 @@ pub(super) fn annotate_type_arguments(cx: Cx, links: &mut Links) -> Res<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::tail::{Links, Made};
+    use crate::tests::{class, classes, fields, function, functions, method, params, typed, with_run, Given};
+    use crate::Link;
+
+    #[test]
+    fn a_link_into_a_generic_class_says_what_it_is_closed_with() {
+        let garage = classes(&[class("Garage", [1, 9], &[method("park", 2)], r#""typeParameters":["T"]"#), class("Kit", [20, 29], &[method("park", 21)], "")]);
+        let club = fields(&[
+            &functions(&[function("play", [1, 9], &params(&[typed("bay", "Garage<Car>"), typed("kit", "Kit")]))]),
+            &classes(&[class("Car", [20, 21], &[], "")]),
+        ]);
+        with_run(Given { language: "typescript", files: &[("club.ts", &club), ("garage.ts", &garage)], ..Given::default() }, |cx| {
+            let bay = Link {
+                source_symbol: cx.name("play"),
+                source_line: 5,
+                call_name: cx.name("bay.park"),
+                target_file: cx.file_of("garage.ts"),
+                target_symbol: cx.name("Garage.park"),
+                target_line: 2,
+                ..Link::blank(cx.file_of("club.ts"))
+            };
+            let known = cx.caches.calls.keep_type_arguments([None].into());
+            let rows = [
+                bay,
+                Link { call_name: cx.name("kit.park"), target_symbol: cx.name("Kit.park"), ..bay },
+                Link { call_name: cx.name("other.park"), ..bay },
+                Link { navigational: true, ..bay },
+                Link { type_args: Some(known), ..bay },
+                Link { target_symbol: cx.name("park"), ..bay },
+            ];
+            let mut links = Links::from_made(rows.map(|link| Made { link, call: None }).to_vec());
+            super::annotate_type_arguments(cx, &mut links).unwrap();
+            let told = links.iter().map(|(_, link)| {
+                let types = cx.caches.calls.type_arguments_of(link.type_args?);
+                Some(types.iter().map(|of| of.map_or("-", |of| cx.run.texts.get(of))).collect::<Vec<_>>().join(", "))
+            });
+            assert_eq!(told.collect::<Vec<_>>(), [Some("Car".to_string()), None, None, None, Some("-".to_string()), None]);
+        });
+    }
+}

@@ -86,3 +86,114 @@ fn merge_usages(one: &[Usage], other: &[Usage]) -> Vec<Usage> {
     }
     all
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tail::Made;
+    use crate::tests::{with_run, Given};
+    use crate::Cx;
+    use model::{Confidence, Num};
+
+    const ONE_FILE: &[(&str, &str)] = &[("club.go", "")];
+
+    /// The rows that stay of these links, the pending ones behind them.
+    fn rows_of<T>(make: impl FnOnce(Cx, Link) -> [Vec<Link>; 2], show: impl Fn(Cx, &Link) -> T) -> Vec<T> {
+        with_run(Given { files: ONE_FILE, ..Given::default() }, |cx| {
+            let made = |links: Vec<Link>| links.into_iter().map(|link| Made { link, call: None }).collect::<Vec<_>>();
+            let [links, pending] = make(cx, Link { source_line: 5, call_name: cx.name("kit.wash"), ..Link::blank(cx.file_of("club.go")) });
+            let mut tail = Tail::new(cx, Links::from_made(made(links)));
+            tail.pending = made(pending);
+            merged(&mut tail).unwrap();
+            assert!(tail.pending.is_empty());
+            tail.links.iter().map(|(_, link)| show(cx, link)).collect()
+        })
+    }
+
+    fn sure(confidence: Confidence, link: Link) -> Link {
+        Link { confidence: Some(confidence), ..link }
+    }
+
+    #[test]
+    fn a_row_stays_where_it_was_seen_first() {
+        let make = |cx: Cx, link: Link| {
+            let spelled = |name: &str, line| Link { call_name: cx.name(name), source_line: line, ..link };
+            [vec![spelled("kit.wash", 5), spelled("kit.dry", 6)], vec![spelled("kit?.wash", 3), spelled("rest", 9), spelled("kit.DRY", 7)]]
+        };
+        assert_eq!(
+            rows_of(make, |cx, link| (cx.run.texts.get(link.call_name).to_string(), link.source_line)),
+            [("kit?.wash".to_string(), 3), ("kit.dry".to_string(), 6), ("rest".to_string(), 9)]
+        );
+    }
+
+    #[test]
+    fn the_surer_one_is_kept_then_the_one_that_spells_the_call_then_the_first() {
+        with_run(Given { files: ONE_FILE, ..Given::default() }, |cx| {
+            let plain = sure(Confidence::Extracted, Link { source_line: 5, ..Link::blank(cx.file_of("club.go")) });
+            let by_macro = Link { via_macro: Some(cx.name("WASH")), ..plain };
+            let unsure = Link { source_line: 1, ..sure(Confidence::Inferred, plain) };
+            assert!(is_better(&unsure, &plain) && !is_better(&plain, &unsure));
+            assert!(is_better(&Link { source_line: 1, ..by_macro }, &plain) && !is_better(&plain, &Link { source_line: 1, ..by_macro }));
+            for kind in [plain, by_macro] {
+                assert!(is_better(&kind, &Link { source_line: 4, ..kind }) && !is_better(&kind, &kind));
+            }
+        });
+    }
+
+    #[test]
+    fn the_columns_of_one_line_stand_in_the_row_that_is_left() {
+        let columns = |lines: [u32; 2], columns: [&[u32]; 2]| {
+            let make = |cx: Cx, link: Link| {
+                let row = |at: usize| Link {
+                    source_line: lines[at],
+                    call_columns: (!columns[at].is_empty()).then(|| cx.caches.calls.keep_columns(columns[at])),
+                    ..link
+                };
+                [vec![row(0), row(1)], vec![]]
+            };
+            rows_of(make, |cx, link| link.call_columns.map(|of| cx.caches.calls.columns_of(of).to_vec())).pop().unwrap()
+        };
+        assert_eq!(columns([5, 5], [&[20], &[7, 20]]), Some(vec![7, 20]));
+        assert_eq!(columns([5, 6], [&[20], &[7]]), Some(vec![20]), "of another line");
+        assert_eq!(columns([5, 5], [&[20], &[]]), Some(vec![20]));
+        assert_eq!(columns([5, 5], [&[], &[7]]), None);
+    }
+
+    #[test]
+    fn the_row_goes_back_to_the_places_of_both() {
+        let places = |one: &[u32], other: &[u32]| {
+            let make = |cx: Cx, link: Link| {
+                let usage = |line: &u32| Usage { file: link.source_file, line: *line, through: vec![(link.source_file, 1)] };
+                let row =
+                    |lines: &[u32]| Link { via_usage: (!lines.is_empty()).then(|| cx.caches.calls.keep_usages(lines.iter().map(usage).collect())), ..link };
+                [vec![row(one)], vec![row(other)]]
+            };
+            let shown = rows_of(make, |cx, link| Some(cx.caches.calls.usages_of(link.via_usage?).iter().map(|usage| usage.line).collect::<Vec<_>>()));
+            shown.into_iter().next().unwrap()
+        };
+        assert_eq!(places(&[4, 2], &[3, 2]), Some(vec![4, 2, 3]));
+        assert_eq!([places(&[4], &[]), places(&[], &[4])], [None, None], "one of them comes from any place");
+    }
+
+    #[test]
+    fn two_usages_are_one_by_their_whole_way() {
+        with_run(Given { files: ONE_FILE, ..Given::default() }, |cx| {
+            let usage =
+                |through: &[u32]| Usage { file: cx.file_of("club.go"), line: 1, through: through.iter().map(|line| (cx.file_of("club.go"), *line)).collect() };
+            assert_eq!(merge_usages(&[usage(&[1, 2])], &[usage(&[1]), usage(&[1, 2]), usage(&[1, 3])]).len(), 3);
+        });
+    }
+
+    #[test]
+    fn a_folded_link_leaves_its_place_and_an_unsure_overload_its_mark() {
+        let chosen = |mark: fn(Link) -> Link| {
+            rows_of(
+                |_, link| [vec![Link { chosen: true, ..link }], vec![mark(Link { source_line: 8, ..link })]],
+                |cx, link| (link.chosen, cx.caches.calls.also_at_of(link.also_at.unwrap()).iter().map(|also| also.line).collect::<Vec<_>>()),
+            )
+        };
+        assert_eq!(chosen(|link| link), [(false, vec![8])]);
+        assert_eq!(chosen(|link| Link { chosen: true, ..link }), [(true, vec![8])]);
+        assert_eq!(chosen(|link| Link { overloads_fit: Num::new(2), ..link }), [(true, vec![8])]);
+    }
+}
