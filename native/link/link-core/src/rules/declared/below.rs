@@ -18,7 +18,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
-    pub(super) fn member_hit(self, class: TypeRef, method: Text) -> Option<Hit> {
+    pub(crate) fn member_hit(self, class: TypeRef, method: Text) -> Option<Hit> {
         self.member_symbol(class, method).map(|def| Hit::of(class.file, def))
     }
 
@@ -95,7 +95,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The classes right below this one.
-    fn right_below(self, class: TypeRef) -> Res<&'r [TypeRef]> {
+    pub(crate) fn right_below(self, class: TypeRef) -> Res<&'r [TypeRef]> {
         Ok(self.subclasses()?.get(&class).map_or(&[], Vec::as_slice))
     }
 
