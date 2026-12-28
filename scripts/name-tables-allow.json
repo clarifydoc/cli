@@ -1,4 +1,6 @@
 {
+  "src/core/canonical-json.ts:read:masks[name]": "Object.hasOwn answers first, and the module imports nothing of the engine",
+  "src/extractors/plugins/shared/project-info-queries.ts:read:devDeps?.[name]": "the rules of the frameworks write the name of the package",
   "src/extractors/plugins/dart/scopes.ts:read:PAIR[t]": "the key is one of the brackets the scan stops at",
   "src/extractors/plugins/dart/scopes.ts:read:pending[opening]": "the key is one of the brackets the scan stops at",
   "src/extractors/plugins/dart/scopes.ts:read:pending[text[f.open]!]": "the key is one of the brackets the scan stops at",

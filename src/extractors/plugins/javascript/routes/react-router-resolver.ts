@@ -69,8 +69,8 @@ export const reactRouterResolver: RouteResolver = {
       if (!ok) return null;
       const out = path.replace(/\$\{([A-Za-z_$][\w$]*)((?:\.[\w$]+)*)\}/g, (hole, head: string, rest: string) => {
         const source = sourceOf(file, head);
-        const values = byFile.get(source)?.moduleValues ?? {};
-        const v = values[head + rest] ?? (source !== file && rest ? values[rest.slice(1)] : undefined);
+        const values = byFile.get(source)?.moduleValues;
+        const v = ownValue(values, head + rest) ?? (source !== file && rest ? ownValue(values, rest.slice(1)) : undefined);
         if (v === undefined || v.includes("${")) ok = false;
         return v ?? hole;
       });

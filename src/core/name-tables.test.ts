@@ -56,6 +56,17 @@ describe("check-name-tables", () => {
     expect(run.found).toEqual(["a.ts:2 in", "b.ts:2 filled", "c.ts:2 filled", "d.ts:2 field"]);
   });
 
+  it("fails on a field declared as a table that a local holds, and passes a local that holds another value", () => {
+    const NICKNAMES = "export interface Club { nicknames?: Record<string, string>; players: string[] }\n";
+    const run = check({
+      "a.ts": `${NICKNAMES}export const of = (club: Club, name: string) => { const known = club?.nicknames; return known?.[name]; };`,
+      "b.ts": `${NICKNAMES}export const of = (club: Club, name: string) => { const known = club.nicknames!; return name in known; };`,
+      "c.ts": `${NICKNAMES}export const of = (club: Club, at: number) => { const known = club.players; return known[at]; };`,
+      "d.ts": `${NICKNAMES}export const of = (club: Club, name: string) => { const known = club.nicknames; return ownValue(known, name); };`,
+    });
+    expect(run.found).toEqual(["a.ts:2 read", "b.ts:2 in"]);
+  });
+
   it("passes a written key, a write, a Map, a list, a shadowing name, a field that is also a list, and own look-ups", () => {
     const run = check(
       files([

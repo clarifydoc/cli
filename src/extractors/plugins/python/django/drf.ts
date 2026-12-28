@@ -430,7 +430,7 @@ export function follow(
     return follow(chain, name, table, visitor, decl.at + 1, false, depth + 1);
   }
   if (visitor.library(name)) return;
-  for (const step of table[name] ?? []) follow(chain, step, table, visitor, 0, true, depth + 1);
+  for (const step of ownValue(table, name) ?? []) follow(chain, step, table, visitor, 0, true, depth + 1);
 }
 
 /**

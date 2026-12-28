@@ -74,7 +74,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// `garages[kind].open()`: any entry of the record that the code holds can be meant, so each is asked for as the call on a
     /// local that the entry's own call filled. The first link is the answer, the others are links beside it. `Continue` where
     /// the call is not one on a record; `Break(None)` where no entry leads anywhere but by a guess.
-    // port: src/core/symbol-linker.ts#recordCall@0ae9e8f77b39
+    // port: src/core/symbol-linker.ts#recordCall@5151be3367cc
     pub(crate) fn record_call(self, site: Site<'m>, shape: NameShape) -> Res<Step<()>> {
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
         if site.of_record {
@@ -112,7 +112,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             });
         }
         // A line end in what the call says of the member is the only way that it is no record any more.
-        let Some((holder, rest)) = record_call_parts(&name) else { outside!(12549) };
+        let Some((holder, rest)) = record_call_parts(&name) else { return Ok(ControlFlow::Continue(())) };
         let Some(rest) = rest.filter(|_| !is_param(holder)) else { return Ok(ControlFlow::Continue(())) };
         let element = texts.keep(&[holder, "[]"].concat());
         let entries: Vec<_> = self.record_locals(site, caller, element).into_iter().filter(|local| from_a_name(local)).collect();

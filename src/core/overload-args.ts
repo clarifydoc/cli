@@ -190,11 +190,12 @@ export function argFit(arg: string, param: string | null, types: TypeHierarchy, 
   if (!ranked) return fit;
   // An unsigned key (C++ `uint`, `ulong`) fits as its signed twin does, a conversion at best where the keys differ: what a
   // width-only key gave `int` to `unsigned` before the sign was part of it.
-  const twin = opts?.signedTwin;
-  if (twin && param && arg !== param && (twin[arg] || twin[param]) && fit === 0) {
-    const base = plainFit(twin[arg] ?? arg, twin[param] ?? param, types, extra);
+  const argTwin = ownValue(opts?.signedTwin, arg);
+  const paramTwin = param ? ownValue(opts?.signedTwin, param) : undefined;
+  if (param && arg !== param && (argTwin || paramTwin) && fit === 0) {
+    const base = plainFit(argTwin ?? arg, paramTwin ?? param, types, extra);
     if (base === 3) return 2;
-    if (base === 2) return promoteOrConvert(twin[arg] ?? arg, twin[param] ?? param);
+    if (base === 2) return promoteOrConvert(argTwin ?? arg, paramTwin ?? param);
     if (base !== 0) return base;
   }
   if (fit === 3) return 4;

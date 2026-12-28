@@ -24,6 +24,10 @@ describe("http4s: the cases of HttpRoutes.of", () => {
     ).toEqual(["GET /clubs", "POST /clubs/:id/squad", "DELETE /clubs/:id", "PUT /players/:playerId", "GET /version"]);
   });
 
+  it("reads the cases around one whose extractor begins with a dot", () => {
+    expect(shape(withBlock('    case GET -> Root / "clubs" / .Slug(id) => Ok(1)', '    case GET -> Root / "cars" / Slug(id) => Ok(2)'))).toEqual(["GET /clubs/:id", "GET /cars/:id"]);
+  });
+
   it("reads alternatives, guards, query extractors, a rest path and a backticked constant", () => {
     const src = [
       ...HEAD,
@@ -161,6 +165,27 @@ describe("http4s: routes joined through their mounts", () => {
     try {
       const paths = scan.summary.routeMap.filter((r) => r.filePath?.endsWith(".scala")).map((r) => `${r.httpMethod} ${r.path}`).sort();
       expect(paths).toEqual(["GET /api/v2/clubs/:id", "GET /api/v2/matches/fixtures"]);
+    } finally {
+      await scan.done();
+    }
+  });
+
+  it("keeps a brace that a mount's key only spells, where it names no value", async () => {
+    const scan = await scanFiles({
+      "build.sbt": 'name := "league"\n',
+      "league/Server.scala": [
+        "package league",
+        "import org.http4s.HttpRoutes",
+        "import org.http4s.server.Router",
+        "object Server {",
+        '  val clubs = HttpRoutes.of[IO] { case GET -> Root / "clubs" => Ok(1) }',
+        '  val players = HttpRoutes.of[IO] { case GET -> Root / "players" => Ok(2) }',
+        '  val app = Router("/api/{club-id}" -> clubs, "/api/{club}" -> players)',
+        "}",
+      ].join("\n"),
+    });
+    try {
+      expect(scan.summary.routeMap.map((r) => `${r.httpMethod} ${r.path}`).sort()).toEqual(["GET /api/:club/players", "GET /api/{club-id}/clubs"]);
     } finally {
       await scan.done();
     }

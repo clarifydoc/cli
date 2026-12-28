@@ -21,7 +21,7 @@ export function extractPowerShellDataSources(lines: string[]): DataSourceInfo[] 
     let text = lines[i]!;
     if (!/\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\b/i.test(text)) continue;
     for (let j = i; /`\s*$/.test(lines[j]!) && j + 1 < lines.length; j++) text = text.replace(/`\s*$/, " ") + lines[j + 1];
-    const call = /\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\b(.*)$/i.exec(text)![1]!;
+    const call = /\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\b(.*)/i.exec(text)![1]!;
     const uri = /-Uri\s+(["'])([^"']+)\1/i.exec(call)?.[2] ?? /^\s+(["'])([^"']+)\1/.exec(call)?.[2];
     if (!uri) continue;
     const target = urlTarget(uri);

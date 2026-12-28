@@ -236,6 +236,15 @@ describe("possibleOverloads", () => {
 
 describe("an unsigned key beside its signed twin (signedTwin)", () => {
   const ranking = { convertsTo: {}, convertsAmong: ["boolean", "char", "uchar", "int", "uint", "long", "ulong"], signedTwin: { uchar: "char", uint: "int", ulong: "long" } } as const;
+  it("has no twin for a type named like a member that every object inherits", () => {
+    for (const name of ["toString", "constructor", "valueOf", "__proto__"]) {
+      const none: TypeHierarchy = { ancestors: (t) => (t === name || t === "Car" ? { names: new Set(), closed: true } : null) };
+      expect(argFit(name, "uint", none, ranking), name).toBe(0);
+      expect(argFit("uint", name, none, ranking), name).toBe(0);
+      expect(argFit(name, "Car", none, ranking), name).toBe(0);
+    }
+  });
+
   it("fits as the twin does, a conversion at best where the keys differ", () => {
     expect(argFit("uint", "uint", types, ranking)).toBe(4);
     expect(argFit("int", "uint", types, ranking)).toBe(2);

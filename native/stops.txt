@@ -1,4 +1,3 @@
 # Where the stops of the Rust sources stand in the TypeScript. Written by `node scripts/ported-functions.mjs --fix-lines`.
 link/link-core/src/members/owner_path.rs symbol-linker 23068 ownerHead@c8fe6d4d142a+289
 link/link-core/src/packages/outside.rs outside-packages 31 packageKeysIn@dfdc1b05cfc6+75
-link/link-core/src/shape/records.rs symbol-linker 12549 recordCall@0ae9e8f77b39+500

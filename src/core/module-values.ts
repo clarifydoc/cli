@@ -229,14 +229,14 @@ export function buildModuleValueLookup(
       const exported = ownValue(imp.aliases, head);
       const key = exported ? (rest ? `${exported}.${rest}` : exported) : expr;
       // `import urls from "./urls"; urls.garages`: a default binding names the module's `default` value, whatever it is called here.
-      const byDefault = !exported && rest && imp.isDefault && imp.specifiers[0] === head ? mod?.[`default.${rest}`] : undefined;
+      const byDefault = !exported && rest && imp.isDefault && imp.specifiers[0] === head ? ownValue(mod, `default.${rest}`) : undefined;
       if (byDefault !== undefined) return { value: byDefault, file: source };
       // `from tests.utils import api_routes` binds the module itself (a file or a package named
       // like the binding): `api_routes.clubs_url` is that module's `clubs_url`.
       const segs = source.replace(/\.[^./]+$/, "").split("/");
       const named = exported ?? head;
       const isModule = segs[segs.length - 1] === named || segs[segs.length - 2] === named;
-      const v = mod?.[key] ?? ((imp.isNamespace || isModule) && rest ? mod?.[rest] : undefined);
+      const v = ownValue(mod, key) ?? ((imp.isNamespace || isModule) && rest ? ownValue(mod, rest) : undefined);
       return v === undefined ? null : { value: v, file: source };
     }
     // A package import: the import path names a directory, whose files share one scope.

@@ -137,7 +137,7 @@ const REFUSED_CALLER =
  * guarded route — the guard answers before the action runs.
  */
 function inProcessRequest(summary: ReachSummary, testCode: TestCodeIndex): (link: SymbolLink) => boolean {
-  const projects = summary.fileProjects ?? {};
+  const projectOf = (file: string): string => ownValue(summary.fileProjects, file) ?? "";
   const guarded = new Set<string>();
   for (const r of summary.routeMap ?? []) {
     if (r.filePath && (r.auth ? !r.auth.anonymous : r.middleware?.length > 0)) guarded.add(`${r.filePath}::${routeSymbolName(r)}`);
@@ -146,7 +146,7 @@ function inProcessRequest(summary: ReachSummary, testCode: TestCodeIndex): (link
     if (!testCode.isTest(l.sourceFile, l.sourceSymbol)) return false;
     const family = extensionFamily(l.targetFile);
     if (!family || extensionFamily(l.sourceFile) !== family) return false;
-    if ((projects[l.sourceFile] ?? "") !== (projects[l.targetFile] ?? "")) return false;
+    if (projectOf(l.sourceFile) !== projectOf(l.targetFile)) return false;
     return !(REFUSED_CALLER.test(l.sourceSymbol) && guarded.has(`${l.targetFile}::${l.targetSymbol}`));
   };
 }

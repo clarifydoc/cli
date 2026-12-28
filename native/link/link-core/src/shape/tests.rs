@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{borrowed, calls, function, functions, import, imports, locals, object, renaming, stop, with_run, Given, BY_PATH, PATH_HOOKS};
+use crate::tests::{borrowed, calls, function, functions, import, imports, locals, object, renaming, with_run, Given, BY_PATH, PATH_HOOKS};
 use crate::{Link, Res};
 use link_api::Hooks;
 
@@ -119,7 +119,7 @@ fn a_record_is_that_of_the_innermost_scope_with_a_local_of_the_name() {
 fn a_local_can_hold_a_member_of_a_record() {
     let locals = [local("bay", "garages[].bays"), local("garages[]", "openGarage()")].join(",");
     assert_eq!(recorded("bay.park", [&locals, ""], &[]), NO_LINK);
-    assert_eq!(recorded("bay.park\\nagain", [&locals, ""], &[]), stop(12549), "`.` ends at a line end");
+    assert_eq!(recorded("bay.park\\nagain", [&locals, ""], &[]), Ok(None), "`.` ends at a line end");
     let typed = locals.replacen(r#""type":"""#, r#""type":"Bay""#, 1);
     assert_eq!(recorded("bay.park", [&typed, ""], &[]), Ok(None), "a local with a type is no record's");
 }

@@ -204,7 +204,7 @@ function parsePath(raw: string, constants: ReadonlyMap<string, string>): PathPar
       segments.push(value ?? variable(m[1]!, null));
     }
     else if ((m = /^(\w+)\s*@\s*_\*$/.exec(tok))) segments.push(variable(m[1]!, null));
-    else if ((m = /^[\w.]+\s*\(\s*(\w+)\s*(?::[^)]*)?\)$/.exec(tok))) segments.push(variable(m[1]!, ownValue(PATH_VARS, /^\w+/.exec(tok)![0]) ?? null));
+    else if ((m = /^[\w.]+\s*\(\s*(\w+)\s*(?::[^)]*)?\)$/.exec(tok))) segments.push(variable(m[1]!, ownValue(PATH_VARS, /^\w*/.exec(tok)![0]) ?? null));
     else if ((m = /^(\w+)\s*~\s*(?:"[^"]*"|\w+)$/.exec(tok))) segments.push(variable(m[1]!, null));
     else if (/^[A-Za-z_]\w*$/.test(tok) && !/^[A-Z]/.test(tok)) segments.push(variable(tok, null));
     else if (tok === "_") segments.push(variable("param", null));
@@ -775,7 +775,11 @@ function keyTemplate(expr: string, constants: ReadonlyMap<string, string>): { pa
     else template += "{value}";
   }
   const segments = template.split("/").filter(Boolean);
-  const named = (seg: string): string => (seg.includes("{") ? `:${/\{(\w+)\}/.exec(seg)![1]}` : seg);
+  const named = (seg: string): string => {
+    // A brace that names no value is the key's own text (`"/api/{club-id}"`).
+    const value = /\{(\w+)\}/.exec(seg)?.[1];
+    return value ? `:${value}` : seg;
+  };
   if (segments.length === 0) return { path: template, unresolved: template.includes("{") };
   if (segments[0]!.includes("{")) return { path: segments.slice(1).map(named).join("/"), unresolved: true };
   return { path: segments.map(named).join("/"), unresolved: false };

@@ -10,7 +10,7 @@
 //  3. filled — a `Record<string, …>` that starts as `{}`, is filled by a computed key and read by one. Start it as
 //              `Object.create(null)`.
 //  4. field  — `facts.field[name]` where the types of src/ declare the field as `Record<string, …>` and as nothing else.
-//              Use `ownValue`.
+//              Use `ownValue`. A local that holds such a field (`const known = facts.field`) is a table as in 1 and 2.
 //
 // Read with tree-sitter's TypeScript grammar, in src/core, src/extractors and src/parsers (tests left out). It knows no types: a
 // table whose type is not written beside it, one handed on as a parameter, and a key typed by a union are not seen.
@@ -149,8 +149,18 @@ function check(rel) {
     const map = bare(callee.childForFieldName("object"));
     return map?.type === "identifier" ? heldAt(map.text, call)?.held === "map" : map?.type === "member_expression" && mapFields.has(map.childForFieldName("property")?.text);
   };
+  /** Whether the value is a field that the types declare as a table, with or without another table in its absence. */
+  const isField = (value) => {
+    let node = bare(value);
+    while (node?.type === "binary_expression" && /^(?:\?\?|\|\|)$/.test(node.childForFieldName("operator")?.text)) node = bare(node.childForFieldName("left"));
+    return node?.type === "member_expression" && fields.has(node.childForFieldName("property")?.text);
+  };
   /** Whether a name holds a table that is not its own to fill. */
-  const isFull = (at) => at?.held === "full" || (at?.held === "other" && at.node.type === "variable_declarator" && isFromMap(at.node.childForFieldName("value")));
+  const isFull = (at) => {
+    if (at?.held !== "other" || at.node.type !== "variable_declarator") return at?.held === "full";
+    const value = at.node.childForFieldName("value");
+    return isFromMap(value) || isField(value);
+  };
   /** Whether the key is written in the file: in place, or as the constant it names. */
   const written = (key) => {
     const node = bare(key);
@@ -163,7 +173,7 @@ function check(rel) {
       if (node.childForFieldName("operator")?.text !== "in") continue;
       const table = bare(node.childForFieldName("right"));
       const at = table?.type === "identifier" ? heldAt(table.text, node) : undefined;
-      const isTable = isFull(at) || at?.held === "empty" || isFromMap(table) || (table?.type === "member_expression" && fields.has(table.childForFieldName("property")?.text));
+      const isTable = isFull(at) || at?.held === "empty" || isFromMap(table) || isField(table);
       if (isTable && !written(node.childForFieldName("left"))) report(node, "in");
       continue;
     }

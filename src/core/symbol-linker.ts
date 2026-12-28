@@ -3254,8 +3254,7 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   };
   /** Whether `file` states `name` as one of its string constants (`FileAnalysis.stringConstants`). */
   const fileStringConstant = (file: string, name: string): boolean => {
-    const constants = analysisAt.get(file)?.stringConstants;
-    return !!constants && Object.prototype.hasOwnProperty.call(constants, name) && typeof constants[name] === "string";
+    return typeof ownValue(analysisAt.get(file)?.stringConstants, name) === "string";
   };
   /** What a call's arguments are, and whether each is a primitive or a box (`calls.valueForm`; none where the calling language does not tell). */
   type ArgumentKinds = { kinds: readonly string[]; forms?: ReadonlyArray<ValueForm | undefined> };
@@ -12546,8 +12545,9 @@ function recordCall(
     name = `${held[0]!.from}${name.slice(head.length)}`;
     indexOrigin ??= held[0]!.indexOrigin;
   }
-  const [, holder, rest] = RECORD_CALL.exec(name)!;
-  if (!rest || caller?.params.some((p) => p.name === holder)) return undefined;
+  // No match: what the call says of the held member spans lines (`actions.by[⏎list⏎].wash`), and `.` ends at a line end.
+  const [, holder, rest] = RECORD_CALL.exec(name) ?? [];
+  if (!holder || !rest || caller?.params.some((p) => p.name === holder)) return undefined;
   const entries = localsNamed(`${holder}[]`).filter((l) => !l.type && l.from);
   if (entries.length === 0) return undefined;
   // The key is a value the component's users bind (a prop): the entries they pick, each kept to its binding sites.
