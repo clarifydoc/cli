@@ -142,7 +142,7 @@ impl OpenCalls {
 
     /// Those that still say something in a place of the function: up to its own run, which is then the last one. Any run of a
     /// closure may have written a variable of the function around it.
-    // port: src/core/value-flow-arrivals.ts#standing@STANDING
+    /// It is `standing` of `arrivals`.
     pub(super) fn standing(mut self, owner: Option<Owner>) -> Self {
         while self.last().is_some_and(|last| Some(last.callee) != owner) {
             self = self.without_last();
@@ -159,7 +159,7 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    // port: src/core/value-flow-arrivals.ts#visit@VISIT
+    /// It is `visit` of `arrivals`.
     pub(super) fn visit(&mut self, graph: &impl FlowGraph, cell: Cell, open: OpenCalls) {
         let place = (cell, open.standing(graph.owner_of(cell)));
         if self.seen.insert(place) {
@@ -213,7 +213,7 @@ impl Arrivals {
             // Out of a run whose call is known a parameter leads to the arguments of that call only.
             let steps = match open.last() {
                 Some(run) => [into.plain(cell), into.arguments(cell, run.site)],
-                None => [&into.every[cell.index()], &[]],
+                None => [into.every[cell.index()].as_slice(), &[]],
             };
             for step in steps.into_iter().flatten().map(|step| graph.steps()[*step as usize]) {
                 if !graph.held(step.from).iter().any(|target| wanted.contains(target) && !found.contains(target)) {

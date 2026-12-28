@@ -158,7 +158,7 @@ impl Graph {
         self.place(cell).is_some_and(|place| place.made && !place.poisoned)
     }
 
-    // port: src/core/value-flow.ts#solve.poison@POISON
+    /// It is `poison` of `solve`.
     fn poison(&mut self, cell: Cell) {
         if !std::mem::replace(&mut self.place_mut(cell).poisoned, true) {
             self.enqueue(cell);
@@ -168,7 +168,7 @@ impl Graph {
     /// Takes the functions written in place out of a place that would hold too many, so that the named ones stay when they fit:
     /// a closure at each of many calls never costs the place the function that another call hands over. None of them stays, for a
     /// part of them would be a choice without a reason, and every place that this one flows into drops its own too.
-    // port: src/core/value-flow.ts#solve.dropPseudos@DROPPSEUDOS
+    /// It is `dropPseudos` of `solve`.
     fn drop_pseudos(&mut self, cell: Cell) {
         let pseudo = std::mem::take(&mut self.pseudo);
         let place = self.place_mut(cell);
@@ -193,7 +193,7 @@ impl Graph {
         }
     }
 
-    // port: src/core/value-flow.ts#solve.addTarget@ADDTARGET
+    /// It is `addTarget` of `solve`.
     fn add_target(&mut self, cell: Cell, target: TargetId) {
         let is_pseudo = self.pseudo[target.index()];
         let place = self.place_mut(cell);
@@ -224,7 +224,7 @@ impl Graph {
         self.add_target(cell, target);
     }
 
-    // port: src/core/value-flow.ts#solve.flow@FLOW
+    /// It is `flow` of `solve`.
     fn flow(&mut self, from: Cell, to: Cell) {
         if from == to {
             return;
@@ -260,7 +260,7 @@ impl Graph {
         }
     }
 
-    // port: src/core/value-flow.ts#solve.addEdge@ADDEDGE
+    /// It is `addEdge` of `solve`.
     pub(super) fn add_edge(&mut self, from: Cell, to: Cell, call: Option<StepCall>) {
         let step = FlowStep { from, to, call };
         if call.is_some() {

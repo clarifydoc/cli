@@ -109,7 +109,7 @@ impl<'n> HandedNeeds<'n> {
         }
     }
 
-    fn into(&self) -> Rc<Into> {
+    fn inflow(&self) -> Rc<Into> {
         self.into.clone().unwrap_or_default()
     }
 
@@ -124,7 +124,7 @@ impl<'n> HandedNeeds<'n> {
     }
 
     fn walk(&mut self, graph: &impl HandedGraph, start: Cell, target: TargetId, holder: Owner) -> Entries {
-        let (into, mut queue, mut formals) = (self.into(), Queue::default(), Vec::new());
+        let (into, mut queue, mut formals) = (self.inflow(), Queue::default(), Vec::new());
         queue.visit(graph, start, OpenCalls::default());
         let spent = self.spent.entry(graph.file_of(start)).or_default();
         let is_held = |cell| graph.held(cell).contains(&target);
@@ -179,7 +179,7 @@ impl<'n> HandedNeeds<'n> {
     /// The parameter of `holder`, or of a function around it, that a place stands for whole, through locals that hold nothing
     /// else.
     fn parameter_of(&self, graph: &impl HandedGraph, cell: Cell, holder: Owner) -> Option<Cell> {
-        let (into, mut at) = (self.into(), cell);
+        let (into, mut at) = (self.inflow(), cell);
         for _ in 0..DEPTH {
             if into.is_empty(at) || !graph.seeds(at).is_empty() || graph.outlives(at) == Some(Lasting::Yes) {
                 return None;
@@ -232,7 +232,7 @@ impl<'n> HandedNeeds<'n> {
         self.table.push(HandedNeed { id: need, in_solve: need - self.first, owner: graph.symbol_of(owner)?, sites: Vec::new(), unknown: false });
         // It is kept before its sites are read: a function that hands its parameter on to itself needs what it needs.
         self.needs.insert(key, need);
-        let (into, mut sites) = (self.into(), NumberTable::<SiteId, Vec<u32>>::default());
+        let (into, mut sites) = (self.inflow(), NumberTable::<SiteId, Vec<u32>>::default());
         for formal in formals.iter() {
             for site in into.sites(*formal) {
                 sites.get_or_set(*site, Vec::new).extend(into.arguments(*formal, *site));

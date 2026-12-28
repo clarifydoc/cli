@@ -166,7 +166,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 }
 
 /// The label that an argument for the parameter is written with.
-pub(super) fn label_of(param: &ParamInfo) -> Text {
+pub(crate) fn label_of(param: &ParamInfo) -> Text {
     param.argument_label.unwrap_or(param.name).into()
 }
 

@@ -71,7 +71,7 @@ impl Bindings {
 
     /// Whether the function binds the name itself: as a parameter, as a local that such a one is taken apart into, as a typed
     /// local, or by a fact of its own. The code outside functions binds names of the module, and no locals.
-    // port: src/core/value-flow.ts#solve.boundNames@BOUNDNAMES
+    /// It is `boundNames` of `solve`.
     pub(super) fn binds(&self, cx: Cx, scopes: &Scopes, scope: ScopeId, name: Text) -> bool {
         self.own(cx, scopes, scope).contains(name)
     }
@@ -106,7 +106,7 @@ impl Bindings {
         self.rebound.get(&file).is_some_and(|names| names.contains(&name))
     }
 
-    // port: src/core/value-flow.ts#solve.boundInFile@BOUNDINFILE
+    /// It is `boundInFile` of `solve`.
     fn bound_in_file(&self, cx: Cx, scopes: &Scopes, file: FileId) -> &Names {
         self.in_file.of(cx.run, file, || {
             let functions = scopes.in_file(file).filter(|scope| scopes.get(*scope).function.is_some());
@@ -116,7 +116,7 @@ impl Bindings {
 
     /// The innermost function around this one that binds the name: a closure reads the locals of the function or the method that
     /// it is written in.
-    // port: src/core/value-flow.ts#solve.enclosingBinder@ENCLOSINGBINDER
+    /// It is `enclosingBinder` of `solve`.
     pub(super) fn enclosing_binder(&self, cx: Cx, scopes: &Scopes, scope: ScopeId, name: Text) -> Option<ScopeId> {
         let model = cx.run.model();
         let (of, me) = (scopes.get(scope), scopes.function(model, scope)?);
@@ -138,7 +138,7 @@ impl Bindings {
     }
 
     /// Whether a caller hands over what the local refers to: a parameter, or a part of one.
-    // port: src/core/value-flow.ts#solve.isParameter@ISPARAMETER
+    /// It is `isParameter` of `solve`.
     pub(super) fn is_parameter(&self, cx: Cx, scopes: &Scopes, scope: ScopeId, name: Text) -> bool {
         let (run, model) = (cx.run, cx.run.model());
         let binder = if self.binds(cx, scopes, scope, name) { Some(scope) } else { self.enclosing_binder(cx, scopes, scope, name) };
@@ -148,7 +148,7 @@ impl Bindings {
     }
 
     /// The type that a name of the module is declared with, as the code outside functions of the file has it.
-    // port: src/core/value-flow.ts#solve.moduleTypeOf@MODULETYPEOF
+    /// It is `moduleTypeOf` of `solve`.
     pub(super) fn module_type(&self, cx: Cx, file: FileId, name: Text) -> Option<Text> {
         let types = self.module_types.of(cx.run, file, || {
             let (model, mut types) = (cx.run.model(), NumberMap::default());
@@ -202,7 +202,7 @@ fn span(model: &model::Model, function: &FunctionInfo) -> i64 {
 
 /// The type that the function declares its own name with. A name that two blocks declare with two types has none: its one place
 /// stands for both, so neither class owns its members.
-// port: src/core/value-flow.ts#solve.typeOfName@TYPEOFNAME
+/// It is `typeOfName` of `solve`.
 pub(super) fn type_of_name(cx: Cx, function: Option<&FunctionInfo>, name: Text) -> Option<Text> {
     let (function, model) = (function?, cx.run.model());
     let param = function.params.of(model).iter().find(|param| param.name == name);
