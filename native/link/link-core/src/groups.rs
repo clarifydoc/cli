@@ -28,7 +28,7 @@ impl<T: Copy> Groups<T> {
         Groups(rows.into())
     }
 
-    pub(crate) fn of(&self, key: Text) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator + '_ {
+    pub(crate) fn of(&self, key: Text) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator + Clone + '_ {
         let from = self.0.partition_point(|(own, _)| own.index() < key.index());
         let to = from + self.0[from..].partition_point(|(own, _)| *own == key);
         self.0[from..to].iter().map(|(_, value)| *value)
