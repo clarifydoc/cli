@@ -5,7 +5,7 @@ use link_api::{NumberTable, Run, Text};
 use model::{ClassInfo, FileId, FunctionInfo, Id, Kind, List, Model, Value, Writer};
 
 /// A line of a Map: the key and what `value` writes.
-pub(super) fn pair(key: &str, value: impl FnOnce(&mut Writer)) -> String {
+pub(crate) fn pair(key: &str, value: impl FnOnce(&mut Writer)) -> String {
     alone(|line| {
         line.open(Kind::List);
         line.item();
@@ -17,19 +17,19 @@ pub(super) fn pair(key: &str, value: impl FnOnce(&mut Writer)) -> String {
 }
 
 /// A line of a Set, or of a list.
-pub(super) fn alone(value: impl FnOnce(&mut Writer)) -> String {
+pub(crate) fn alone(value: impl FnOnce(&mut Writer)) -> String {
     let mut line = json(value);
     line.push('\n');
     line
 }
 
-pub(super) fn json(value: impl FnOnce(&mut Writer)) -> String {
+pub(crate) fn json(value: impl FnOnce(&mut Writer)) -> String {
     let mut text = Writer::default();
     value(&mut text);
     text.finish()
 }
 
-pub(super) fn list<T>(line: &mut Writer, items: impl IntoIterator<Item = T>, mut value: impl FnMut(&mut Writer, T)) {
+pub(crate) fn list<T>(line: &mut Writer, items: impl IntoIterator<Item = T>, mut value: impl FnMut(&mut Writer, T)) {
     line.open(Kind::List);
     for item in items {
         line.item();
@@ -39,7 +39,7 @@ pub(super) fn list<T>(line: &mut Writer, items: impl IntoIterator<Item = T>, mut
 }
 
 /// `{"$map": …}`: a Map that stands in a line.
-pub(super) fn map<K: AsRef<str>, V>(line: &mut Writer, rows: impl IntoIterator<Item = (K, V)>, mut value: impl FnMut(&mut Writer, V)) {
+pub(crate) fn map<K: AsRef<str>, V>(line: &mut Writer, rows: impl IntoIterator<Item = (K, V)>, mut value: impl FnMut(&mut Writer, V)) {
     line.open(Kind::Object);
     line.key("$map");
     list(line, rows, |line, (key, held)| {
@@ -54,7 +54,7 @@ pub(super) fn map<K: AsRef<str>, V>(line: &mut Writer, rows: impl IntoIterator<I
 }
 
 /// `{"$at": …}`: a record of the input, by its place.
-pub(super) fn at(line: &mut Writer, place: &str) {
+pub(crate) fn at(line: &mut Writer, place: &str) {
     line.open(Kind::Object);
     line.key("$at");
     line.text(place);
@@ -62,34 +62,34 @@ pub(super) fn at(line: &mut Writer, place: &str) {
 }
 
 /// A class of the file, by its place in the input.
-pub(super) fn class_at(run: &Run, line: &mut Writer, file: FileId, class: Id<ClassInfo>) {
+pub(crate) fn class_at(run: &Run, line: &mut Writer, file: FileId, class: Id<ClassInfo>) {
     let place = run.analysis(file).classes.place_of(class).expect("a class of the file");
     at(line, &format!("{}.classes.{place}", file.index()));
 }
 
 /// `{"$entry": …}`: an entry of the table within another one, by the first key that it stands under.
-pub(super) fn entry(line: &mut Writer, key: &str) {
+pub(crate) fn entry(line: &mut Writer, key: &str) {
     line.open(Kind::Object);
     line.key("$entry");
     line.text(key);
     line.close(Kind::Object);
 }
 
-pub(super) fn texts(run: &Run, line: &mut Writer, names: impl IntoIterator<Item = Text>) {
+pub(crate) fn texts(run: &Run, line: &mut Writer, names: impl IntoIterator<Item = Text>) {
     list(line, names, |line, name| line.text(run.texts.get(name)));
 }
 
-pub(super) fn files(run: &Run, line: &mut Writer, files: &[FileId]) {
+pub(crate) fn files(run: &Run, line: &mut Writer, files: &[FileId]) {
     list(line, files, |line, file| line.text(run.path(*file)));
 }
 
 /// The key of what a file holds under a name.
-pub(super) fn in_file(run: &Run, file: FileId, name: Text) -> String {
+pub(crate) fn in_file(run: &Run, file: FileId, name: Text) -> String {
     format!("{}\0{}", run.path(file), run.texts.get(name))
 }
 
 /// A line for each name with its files.
-pub(super) fn files_by_text(run: &Run, table: &NumberTable<Text, Vec<FileId>>) -> String {
+pub(crate) fn files_by_text(run: &Run, table: &NumberTable<Text, Vec<FileId>>) -> String {
     table.rows().iter().map(|(name, found)| pair(run.texts.get(*name), |line| files(run, line, found))).collect()
 }
 
@@ -101,21 +101,21 @@ pub struct Record<'r, 'm> {
 }
 
 impl<'r, 'm> Record<'r, 'm> {
-    pub(super) fn new(run: &'r Run<'m>) -> Self {
+    pub(crate) fn new(run: &'r Run<'m>) -> Self {
         Record { run, fields: Vec::new() }
     }
 
     /// The fields of an object that is written already.
-    pub(super) fn told(run: &'r Run<'m>, object: &str) -> Self {
+    pub(crate) fn told(run: &'r Run<'m>, object: &str) -> Self {
         Record { run, fields: fields(object) }
     }
 
     /// The fields that a record of the input has.
-    pub(super) fn of(run: &'r Run<'m>, record: &impl Value<Model>) -> Self {
+    pub(crate) fn of(run: &'r Run<'m>, record: &impl Value<Model>) -> Self {
         Record::told(run, &json(|line| record.write(line, run.model())))
     }
 
-    pub(super) fn with(mut self, key: &str, value: impl FnOnce(&mut Writer)) -> Self {
+    pub(crate) fn with(mut self, key: &str, value: impl FnOnce(&mut Writer)) -> Self {
         self.fields.retain(|(known, _)| known != key);
         self.fields.push((key.to_string(), json(value)));
         self
@@ -128,45 +128,45 @@ impl<'r, 'm> Record<'r, 'm> {
         }
     }
 
-    pub(super) fn text(self, key: &str, value: impl Into<Option<Text>>) -> Self {
+    pub(crate) fn text(self, key: &str, value: impl Into<Option<Text>>) -> Self {
         let run = self.run;
         self.maybe(key, value.into(), |line, value| line.text(run.texts.get(value)))
     }
 
-    pub(super) fn text_or_null(self, key: &str, value: Option<Text>) -> Self {
+    pub(crate) fn text_or_null(self, key: &str, value: Option<Text>) -> Self {
         match value {
             Some(value) => self.text(key, value),
             None => self.with(key, Writer::null),
         }
     }
 
-    pub(super) fn file(self, key: &str, value: impl Into<Option<FileId>>) -> Self {
+    pub(crate) fn file(self, key: &str, value: impl Into<Option<FileId>>) -> Self {
         let run = self.run;
         self.maybe(key, value.into(), |line, value| line.text(run.path(value)))
     }
 
-    pub(super) fn file_or_null(self, key: &str, value: Option<FileId>) -> Self {
+    pub(crate) fn file_or_null(self, key: &str, value: Option<FileId>) -> Self {
         match value {
             Some(value) => self.file(key, value),
             None => self.with(key, Writer::null),
         }
     }
 
-    pub(super) fn number(self, key: &str, value: impl Into<Option<u32>>) -> Self {
+    pub(crate) fn number(self, key: &str, value: impl Into<Option<u32>>) -> Self {
         self.maybe(key, value.into(), |line, value| line.whole(i64::from(value)))
     }
 
     /// Written where it is said, `false` too.
-    pub(super) fn said(self, key: &str, value: impl Into<Option<bool>>) -> Self {
+    pub(crate) fn said(self, key: &str, value: impl Into<Option<bool>>) -> Self {
         self.maybe(key, value.into(), Writer::boolean)
     }
 
     /// Written only where it is `true`, as the TypeScript sets it.
-    pub(super) fn flag(self, key: &str, value: bool) -> Self {
+    pub(crate) fn flag(self, key: &str, value: bool) -> Self {
         self.said(key, value.then_some(true))
     }
 
-    pub(super) fn write(mut self, line: &mut Writer) {
+    pub(crate) fn write(mut self, line: &mut Writer) {
         self.fields.sort();
         line.open(Kind::Object);
         for (key, value) in &self.fields {
@@ -178,7 +178,7 @@ impl<'r, 'm> Record<'r, 'm> {
 }
 
 /// The entry of a name for the whole project, with those of the language families where it has several.
-pub(super) fn by_family<'r, 'm, E>(run: &'r Run<'m>, entry: &ByFamily<E>, record: impl Fn(&E) -> Record<'r, 'm>) -> Record<'r, 'm> {
+pub(crate) fn by_family<'r, 'm, E>(run: &'r Run<'m>, entry: &ByFamily<E>, record: impl Fn(&E) -> Record<'r, 'm>) -> Record<'r, 'm> {
     let all = record(&entry.all);
     if entry.families.is_empty() {
         return all;
@@ -237,7 +237,7 @@ fn parts(holder: &str) -> Vec<&str> {
 
 /// Where the lists of classes and functions begin that the files hold, each with the place of its first record but for the
 /// number: a record is told by the list that it stands in.
-pub(super) struct Places {
+pub(crate) struct Places {
     classes: Vec<Held>,
     functions: Vec<Held>,
 }
@@ -249,7 +249,7 @@ struct Held {
 }
 
 impl Places {
-    pub(super) fn of(run: &Run) -> Self {
+    pub(crate) fn of(run: &Run) -> Self {
         let mut places = Places { classes: Vec::new(), functions: Vec::new() };
         for file in run.files() {
             let at = file.file_path.index();
@@ -264,12 +264,12 @@ impl Places {
         places
     }
 
-    pub(super) fn class(&self, class: Id<ClassInfo>) -> String {
+    pub(crate) fn class(&self, class: Id<ClassInfo>) -> String {
         place(&self.classes, class.index())
     }
 
     /// A function of a file or a method of one of its classes.
-    pub(super) fn function(&self, function: Id<FunctionInfo>) -> String {
+    pub(crate) fn function(&self, function: Id<FunctionInfo>) -> String {
         place(&self.functions, function.index())
     }
 }

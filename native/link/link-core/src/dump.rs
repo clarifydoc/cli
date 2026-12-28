@@ -7,7 +7,7 @@
 mod catalogs;
 mod contracts;
 mod flow;
-mod lines;
+pub(crate) mod lines;
 mod links;
 mod members;
 mod packages;

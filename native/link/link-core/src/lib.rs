@@ -32,6 +32,8 @@ mod rules;
 mod scopes;
 mod shape;
 mod tables;
+#[expect(dead_code, reason = "the steps are not all written")]
+mod tail;
 #[cfg(test)]
 mod tests;
 mod type_files;
@@ -52,3 +54,7 @@ pub use packages::{ImportDirectory, OutsidePackages, PackageKeys};
 pub use patches::with_patches;
 pub use shape::{declared_leaf_names, family_holds_maps, DeclaredLeaves, MapFamilies};
 pub use tables::*;
+pub use tail::{link_tail, Step, Tail, LAST, TAIL_STEPS};
+pub use tail::{pick_overloads, OverloadQuestions, Ties};
+pub use tail::{solve_value_flow, FlowHost, FlowLink, FlowQuestions, SolveOptions};
+pub use tail::{CallSiteKey, HandedNeed, Instances, LinkId, LinkSet, Links, LoneBody, MethodRef, NeedSite};

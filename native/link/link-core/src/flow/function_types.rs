@@ -26,7 +26,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the type that the file writes is a function. The nearest scope that declares the name says it: a class of the name
     /// there, or no declaration in sight, is no.
     // port: src/core/symbol-linker.ts#functionTypeQuestion@f36386e8adb4
-    pub(super) fn is_function_type(self, file: FileId, written: Text) -> Res<bool> {
+    pub(crate) fn is_function_type(self, file: FileId, written: Text) -> Res<bool> {
         self.caches.flow.function_type_answers.get_or_try((file, written), || self.judge_function_type(file, self.run.texts.get(written)))
     }
 

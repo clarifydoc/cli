@@ -9,7 +9,6 @@ use model::{CallInfoLinkAs, Confidence, FileId, Num, SymbolLinkRelation, SymbolL
 ///
 /// The rules write the fields as far as `form` while the calls of the files are linked. The steps after that, which work on
 /// the whole list, write those behind it. What is a list in the TypeScript is a number here and lies in [`Calls`](crate::Calls).
-/// The linker never writes `resolvedBy`, so it has no field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Link {
     pub source_file: FileId,
@@ -58,6 +57,8 @@ pub struct Link {
     pub call_columns: Option<Columns>,
     /// The other calls that the link stands for.
     pub also_at: Option<AlsoAt>,
+    /// `resolvedBy: "text"`, which the solver of the value flow says of its links. The linker writes no other value there.
+    pub resolved_by_text: bool,
 }
 
 impl Link {
@@ -106,6 +107,7 @@ impl Link {
             handed: None,
             call_columns: None,
             also_at: None,
+            resolved_by_text: false,
         }
     }
 
@@ -117,6 +119,12 @@ impl Link {
     /// The link, handed over by who the need says.
     pub fn with_handed(self, need: u32) -> Self {
         Self { handed: Num::new(need), ..self }
+    }
+
+    /// Marks a link whose line tells which overload of its target it reaches.
+    // port: src/core/symbol-dedup.ts#markOverloadLink@7588caeb247d
+    pub(crate) fn mark_overload(&mut self) {
+        self.overload = true;
     }
 
     /// Whether the link was found by the last name alone, whatever stands before it.

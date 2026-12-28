@@ -15,7 +15,7 @@ const MOST_BASES: usize = 3;
 
 /// A call through a field: the function it stands in, what it is called on and the field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct FieldCall {
+pub(crate) struct FieldCall {
     pub file: FileId,
     pub symbol: Text,
     /// `this` for the class that the function is written in.
@@ -26,7 +26,7 @@ pub(super) struct FieldCall {
 impl<'r, 'm> Cx<'r, 'm> {
     /// The names under which some class declares a field that can be called. Only a call of one is asked about.
     // port: src/core/symbol-linker.ts#callableQuestions@d2c4ed1633ed
-    pub(super) fn callable_fields(self) -> &'r NameSet {
+    pub(crate) fn callable_fields(self) -> &'r NameSet {
         self.caches.flow.callable_fields.get_or_init(|| {
             let model = self.run.model();
             let classes = self.run.files().iter().flat_map(|file| file.classes.of(model));
@@ -38,7 +38,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The class that declares the field of the call as one that can be called: the class of the receiver or one of its nearest
     /// bases. A method of the name or a field with data is none.
     // port: src/core/symbol-linker.ts#callableOwnerQuestion@edfb29eeab3c
-    pub(super) fn callable_owner(self, call: FieldCall) -> Res<Option<TypeRef>> {
+    pub(crate) fn callable_owner(self, call: FieldCall) -> Res<Option<TypeRef>> {
         self.caches.flow.callable_owners.get_or_try(call, || self.owner_of_field(call))
     }
 

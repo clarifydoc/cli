@@ -107,7 +107,7 @@ mod tests {
             let stated = [BY_PATH, stated].join(",");
             let files = borrowed(&files);
             with_run(Given { language: "cobol", hooks: &PATH_HOOKS, stated: stated.trim_end_matches(','), files: &files, ..Given::default() }, |cx| {
-                let looped = link_files_by(cx, &[cx.file_of("kit.cpy")], &|_| Ok(None));
+                let looped = link_files_by(cx, &[cx.file_of("kit.cpy")], &|_| Ok(None)).0;
                 assert!(looped.stopped.is_empty());
                 let jumps = looped.links.iter().map(|made| made.link.jump).collect::<Vec<_>>();
                 assert!(jumps.is_empty() || jumps == [false, false, true, true], "a jump stays one");
@@ -130,7 +130,8 @@ mod tests {
             let looped = link_files_by(cx, &[cx.file_of("club.c")], &|site| {
                 let line = means.iter().find(|(name, _)| cx.name(name) == site.name).map(|(_, line)| *line);
                 Ok(line.map(|line| cx.call_link(site, (site.file, site.name, line), Confidence::Extracted, SymbolLinkStrategy::Direct)))
-            });
+            })
+            .0;
             assert!(looped.stopped.is_empty());
             for made in &looped.links {
                 let of_text = made.link.via_macro.is_some();

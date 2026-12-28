@@ -1,8 +1,9 @@
-//! A link as the TypeScript has it, with every field that is written.
+//! A link and a need as the TypeScript has them, with every field that is written.
 
 use super::lines::{json, list, Record};
+use crate::tail::{HandedNeed, MethodRef, NeedSite};
 use crate::{Cx, Link};
-use model::{FileId, Num, Value, Writer};
+use model::{FileId, Kind, Num, Value, Writer};
 
 impl Link {
     /// The link as JSON: its keys in the order of the alphabet, a field that is absent left out, a flag only where it is `true`.
@@ -35,6 +36,9 @@ impl Link {
             .text("decorator", self.decorator)
             .text("twin", self.twin)
             .number("handed", self.handed_need());
+        if self.resolved_by_text {
+            link = link.with("resolvedBy", |line| line.text("text"));
+        }
         if let Some(confidence) = self.confidence {
             link = link.with("confidence", |line| confidence.write(line, run.model()));
         }
@@ -74,8 +78,32 @@ impl Link {
     }
 }
 
+impl HandedNeed {
+    /// The need as JSON: its keys in the order of the alphabet, its sites as they came.
+    pub fn spelled(&self, cx: Cx) -> String {
+        let run = cx.run;
+        let sites = |line: &mut Writer| {
+            line.open(Kind::Object);
+            for (at, hands) in &self.sites {
+                line.key(&format!("{}\0{}\0{}", run.path(at.file), at.line, run.texts.get(at.call)));
+                match hands {
+                    NeedSite::Hands => line.text("hands"),
+                    NeedSite::Other => line.text("other"),
+                    NeedSite::Need(of) => line.whole((*of).into()),
+                }
+            }
+            line.close(Kind::Object);
+        };
+        let MethodRef { file, symbol, line: at } = self.owner;
+        let owner = |line: &mut Writer| Record::new(run).file("file", file).text("symbol", symbol).number("line", at).write(line);
+        let need = Record::new(run).number("id", self.id).number("inSolve", self.in_solve).with("owner", owner).with("sites", sites);
+        json(|line| need.flag("unknown", self.unknown).write(line))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::tail::{CallSiteKey, HandedNeed, NeedSite};
     use crate::tests::{with_run, Given};
     use crate::{AlsoCall, Link, Usage};
     use model::{Confidence, Num};
@@ -105,6 +133,7 @@ mod tests {
                 type_args: Some(calls.keep_type_arguments(Rc::new([Some(cx.name("Club")), None]))),
                 call_columns: Some(calls.keep_columns(&[4, 19])),
                 also_at: Some(others),
+                resolved_by_text: true,
                 ..Link::blank(file).with_handed(0)
             };
             calls.add_also_at(others, [AlsoCall { line: 5, column: None, confidence: None }]);
@@ -114,11 +143,26 @@ mod tests {
                 r#""callColumns":[4,19]"#,
                 r#""handed":0"#,
                 r#""navigational":true"#,
+                r#""resolvedBy":"text""#,
                 r#""typeArgs":["Club",null]"#,
                 r#""viaUsage":[{"file":"src/club.ts","line":7,"through":[{"file":"src/club.ts","line":9}]},{"file":"src/club.ts","line":8}]"#,
             ] {
                 assert!(told.contains(field), "{field} in {told}");
             }
+        });
+    }
+    #[test]
+    fn a_need_says_what_each_call_hands() {
+        with_run(Given { files: &[("src/club.ts", "")], ..Given::default() }, |cx| {
+            let file = cx.file_of("src/club.ts");
+            let at = |line| CallSiteKey { file, line, call: cx.name("save") };
+            let sites = vec![(at(9), NeedSite::Hands), (at(3), NeedSite::Need(0)), (at(5), NeedSite::Other)];
+            let need = HandedNeed { id: 2, in_solve: 0, owner: (file, cx.name("run"), 1).into(), sites, unknown: true };
+            let told = concat!(
+                r#"{"id":2,"inSolve":0,"owner":{"file":"src/club.ts","line":1,"symbol":"run"},"sites":{"src/club.ts\u00009\u0000save":"hands","#,
+                r#""src/club.ts\u00003\u0000save":0,"src/club.ts\u00005\u0000save":"other"},"unknown":true}"#
+            );
+            assert_eq!(need.spelled(cx), told);
         });
     }
 }

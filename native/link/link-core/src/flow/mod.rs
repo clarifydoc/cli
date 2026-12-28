@@ -6,12 +6,12 @@ mod function_types;
 mod invokes;
 mod library;
 
+pub(crate) use callable::FieldCall;
 pub(crate) use invokes::{invoke_sites, merged as merged_verdict};
 pub(crate) use library::library_types;
 
 use crate::name_set::NameSet;
 use crate::tables::TypeRef;
-use callable::FieldCall;
 use function_types::{FunctionTypes, PackageClasses};
 use link_api::{Cached, Run, Text};
 use model::{FileId, FunctionInfo};

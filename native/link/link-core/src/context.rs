@@ -1,5 +1,5 @@
 use crate::tables::{ClassAt, ClassFiles, OwnerIndex, Tables, TypeRef};
-use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, routes, rules, scopes, shape, type_files, visible};
+use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, routes, rules, scopes, shape, tail, type_files, visible};
 use link_api::{NotAnswered, PerFile, Run};
 use link_shared::FilePathMap;
 use model::{ClassInfo, Id};
@@ -178,4 +178,6 @@ pub struct Caches {
     pub visible: visible::Cache,
     pub flow: flow::Cache,
     pub(crate) routes: routes::Cache,
+    /// What the steps behind the loop ask more than once.
+    pub(crate) tail: tail::Cache,
 }

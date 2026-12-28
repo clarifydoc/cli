@@ -19,8 +19,8 @@ use std::cell::{OnceCell, RefCell};
 pub(crate) use twins::plain_symbol;
 
 /// A definition by its place: a method that a class or an ancestor of it declares, and the target of a link.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Hit {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Hit {
     pub file: FileId,
     pub symbol: Text,
     pub line: u32,

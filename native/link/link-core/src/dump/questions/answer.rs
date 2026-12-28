@@ -122,6 +122,13 @@ impl<'r, 'm> Answer<'r, 'm> {
         self.record(found, |record, hit| record.file("file", hit.file).text("symbol", hit.symbol).number("line", hit.line))
     }
 
+    /// Methods, each by its place.
+    pub(crate) fn places(&mut self, found: &[Hit]) -> Res<()> {
+        let run = self.cx.run;
+        let place = |line: &mut Writer, hit: &Hit| Record::new(run).file("file", hit.file).text("symbol", hit.symbol).number("line", hit.line).write(line);
+        self.json(|line| list(line, found, place))
+    }
+
     /// `SymbolDef`
     pub fn definition(&mut self, def: SymbolDef) -> Res<()> {
         let cx = self.cx;

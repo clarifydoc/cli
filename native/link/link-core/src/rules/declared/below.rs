@@ -25,7 +25,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The name of the class by which it is told from its namesakes with other numbers of type parameters, where there are any
     /// in the run; else its name.
     // port: src/core/symbol-linker.ts#countNameOf@d3631d784ea4
-    fn count_name_of(self, file: FileId, class: Id<ClassInfo>) -> Text {
+    pub(crate) fn count_name_of(self, file: FileId, class: Id<ClassInfo>) -> Text {
         let (run, name) = (self.run, self.run.class_name(class.of(self.run.model())));
         if !self.tables.arity_twins.has(name) {
             return name;
@@ -33,9 +33,28 @@ impl<'r, 'm> Cx<'r, 'm> {
         run.analysis(file).classes.place_of(class).map_or(name, |place| self.twins(file).count_twin_name(run, place))
     }
 
+    /// The class of the name whose lines hold the line, the innermost of several: by its own key where its number of type
+    /// parameters tells it from a namesake of the file, else by its name.
+    // port: src/core/symbol-linker.ts#countTwinAt@b14ab34e2b5b
+    pub(crate) fn count_twin_at(self, file: FileId, name: Text, line: u32) -> Text {
+        if !self.tables.arity_twins.has(name) {
+            return name;
+        }
+        let model = self.run.model();
+        let mut inner: Option<Id<ClassInfo>> = None;
+        for id in self.class_parts_named(file).of(name) {
+            let class = id.of(model);
+            let holds = class.line <= line && line <= class.end_line;
+            if holds && inner.is_none_or(|known| class.line > known.of(model).line) {
+                inner = Some(id);
+            }
+        }
+        inner.map_or(name, |class| self.count_name_of(file, class))
+    }
+
     /// The classes that the names of the files mean, those with a twin each by its own key.
     // port: src/core/symbol-linker.ts#declaredClasses@3e7b57490723
-    fn declared_classes(self) -> impl Iterator<Item = (TypeRef, Id<ClassInfo>)> + use<'r, 'm> {
+    pub(crate) fn declared_classes(self) -> impl Iterator<Item = (TypeRef, Id<ClassInfo>)> + use<'r, 'm> {
         let model = self.run.model();
         let by_key = [(&self.tables.class_at.own, false), (self.tables.class_at.twin(), true)];
         by_key.into_iter().flat_map(move |(classes, own_keys)| {
@@ -49,7 +68,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The classes by the class that they extend, each base where the walk up to it finds it. A bare name that several classes of
     /// a file have is any of them.
     // port: src/core/symbol-linker.ts#buildSubclassIndex@536d317946dd
-    fn subclasses(self) -> Res<&'r NumberMap<TypeRef, Vec<TypeRef>>> {
+    pub(crate) fn subclasses(self) -> Res<&'r NumberMap<TypeRef, Vec<TypeRef>>> {
         once_or_try(&self.caches.rules.declared.subclasses, || {
             let mut below: NumberMap<TypeRef, Vec<TypeRef>> = NumberMap::default();
             for (class, id) in self.declared_classes() {

@@ -18,6 +18,7 @@ mod site;
 mod values;
 
 pub use frame::{link_files, Looped};
+pub(crate) use frame::{link_files_by, FileStart};
 pub(crate) use given::{
     BareClass, Chain, DeclaredType, FactoryBinding, FitDef, InScopeBinding, NamespaceCall, NestedType, PathOwner, Receiver, ResolvedType, TypePart, Via,
     Written,

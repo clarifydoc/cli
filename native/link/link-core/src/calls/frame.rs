@@ -26,23 +26,36 @@ pub struct Looped {
 ///
 /// This is the loop of `buildSymbolLinks`. Putting the links in the order of the paths is the step behind it.
 pub fn link_files(cx: Cx, order: &[FileId]) -> Looped {
-    if cx.run.facts().wants.is_some_and(|wants| wants.attribute_writes == Some(true)) {
-        cx.caches.calls.attribute_writes.borrow_mut().get_or_insert_default();
-    }
-    link_files_by(cx, order, &|site| cx.resolve_call_to_definition(site))
+    link_files_by(cx, order, &|site| cx.resolve_call_to_definition(site)).0
 }
 
-/// The same with the question handed in, for the tests: they say what a call means.
-pub(super) fn link_files_by<'m>(cx: Cx<'_, 'm>, order: &[FileId], resolve: Resolve<'_, 'm>) -> Looped {
+/// How long the lists of the run are when the calls of a file begin.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FileStart {
+    pub file: FileId,
+    pub links: usize,
+    pub extra: usize,
+    pub attribute_writes: usize,
+}
+
+/// The same with the question handed in, for the tests: they say what a call means. It also says what each file added.
+pub(crate) fn link_files_by<'m>(cx: Cx<'_, 'm>, order: &[FileId], resolve: Resolve<'_, 'm>) -> (Looped, Vec<FileStart>) {
+    let calls = &cx.caches.calls;
+    if cx.run.facts().wants.is_some_and(|wants| wants.attribute_writes == Some(true)) {
+        calls.attribute_writes.borrow_mut().get_or_insert_default();
+    }
     let mut walk = Walk { cx, resolve, looped: Looped::default() };
+    let mut starts = Vec::with_capacity(order.len());
     for &file in order {
+        let attribute_writes = calls.attribute_writes.borrow().as_ref().map_or(0, Vec::len);
+        starts.push(FileStart { file, links: walk.looped.links.len(), extra: calls.extra.borrow().len(), attribute_writes });
         walk.file(file);
     }
-    Looped { extra: cx.caches.calls.extra.take(), ..walk.looped }
+    (Looped { extra: calls.extra.take(), ..walk.looped }, starts)
 }
 
 /// What a call means, asked by who links it.
-pub(super) type Resolve<'f, 'm> = &'f dyn Fn(Site<'m>) -> Res<Option<Link>>;
+pub(crate) type Resolve<'f, 'm> = &'f dyn Fn(Site<'m>) -> Res<Option<Link>>;
 
 struct Walk<'r, 'm, 'f> {
     cx: Cx<'r, 'm>,
@@ -205,6 +218,10 @@ mod tests {
 
     /// Not `internal`, so that no macro is asked for behind the link.
     const IMPORTED: &str = r#""kind":"cross-file""#;
+
+    fn link_files_by<'m>(cx: Cx<'_, 'm>, order: &[FileId], resolve: Resolve<'_, 'm>) -> Looped {
+        super::link_files_by(cx, order, resolve).0
+    }
 
     fn link<'m>(cx: Cx<'_, 'm>, site: Site<'m>) -> Link {
         cx.call_link(site, (site.file, cx.name("Kit.wash"), 40), Confidence::Extracted, SymbolLinkStrategy::ClassName)
