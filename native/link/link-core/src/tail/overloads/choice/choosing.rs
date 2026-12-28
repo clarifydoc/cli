@@ -186,7 +186,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The overload as a reference reaches it: its receiver is its first parameter, or else the instance, where the reference
-    /// goes through the type (`taking`, symbol-linker.ts:4078).
+    /// goes through the type (`taking`, symbol-linker.ts:4077).
     pub(super) fn handed_instance(&self, overload: OverloadId, instance: Option<Text>) -> OverloadId {
         let own = self.overload(overload);
         let receiver = own.receiver_param.map(Param::Declared);

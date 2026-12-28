@@ -101,7 +101,7 @@ impl<'m> Picking<'_, '_, 'm> {
         Ok(above.filter(|above| above.closed && !is_property).map(|_| false))
     }
 
-    /// [`Picking::result_applies`], where a result of an unknown type may take one (`resultTakesList`, symbol-linker.ts:3583).
+    /// [`Picking::result_applies`], where a result of an unknown type may take one (`resultTakesList`, symbol-linker.ts:3584).
     pub(super) fn result_takes_list(&self, overload: OverloadId) -> Res<bool> {
         Ok(self.overload(overload).result != Applied::Never && self.result_applies(overload)? != Some(false))
     }
@@ -125,7 +125,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether the overload is a getter to whose result the first list of a call may be handed: any count is its own then
-    /// (`handsOn`, symbol-linker.ts:3600).
+    /// (`handsOn`, symbol-linker.ts:3599).
     pub(in crate::tail::overloads) fn hands_on(&self, overload: OverloadId) -> Res<bool> {
         Ok(self.overload(overload).lists == Some(0) && self.result_takes_list(overload)?)
     }
