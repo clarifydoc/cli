@@ -234,3 +234,159 @@ fn overloaded_targets(cx: Cx) -> NumberTable<(FileId, Text), ()> {
     }
     twice
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{
+        at, class, classes, fields, function, functions, import, imports, list, param, params, paths, shown, with_run, Given, BY_PATH, PATH_HOOKS,
+    };
+    use crate::Link;
+    use link_api::Hooks;
+
+    /// Asks a host without links about files that find each other by their paths.
+    fn asked<T>(language: &str, stated: &str, files: &[(&str, &str)], ask: impl FnOnce(&FlowHost) -> T) -> T {
+        with_run(Given { language, hooks: &PATH_HOOKS, stated: &fields(&[BY_PATH, stated]), files, ..Given::default() }, |cx| {
+            ask(&FlowHost::new(cx, &mut Links::default(), [&[], &[]], SolveOptions::default()).unwrap())
+        })
+    }
+
+    const FLOW: &str = r#""valueFlow":[{"kind":"seed","to":{"name":"done"},"fn":"save","line":1}]"#;
+
+    #[test]
+    fn a_symbol_that_its_file_declares_twice_is_one_with_overloads() {
+        let of = |flow: &str| {
+            let own = [function("save", [1, 1], flow), function("save", [2, 2], ""), function("load", [3, 3], "")];
+            let club = class("Club", [5, 9], &[function("save", [6, 6], ""), function("load", [7, 7], "")], "");
+            let part = class("Club", [11, 19], &[function("load", [12, 12], "")], "");
+            let club = fields(&[&functions(&own), &classes(&[club, part])]);
+            with_run(Given { files: &[("club.go", &club), ("cup.go", &functions(&[function("load", [1, 1], "")]))], ..Given::default() }, |cx| {
+                overloaded_targets(cx)
+                    .rows()
+                    .iter()
+                    .map(|((file, symbol), ())| format!("{} {}", cx.run.path(*file), cx.run.texts.get(*symbol)))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(of(FLOW), ["club.go save", "club.go Club.load"]);
+        assert_eq!(of(""), [""; 0], "nobody states how values flow");
+    }
+
+    #[test]
+    fn links_to_one_declaration_are_read_as_they_are() {
+        let club = functions(&[function("play", [1, 1], FLOW), function("save", [2, 2], "")]);
+        with_run(Given { files: &[("club.go", &club)], ..Given::default() }, |cx| {
+            let file = cx.file_of("club.go");
+            let mut links = Links::default();
+            let first = links.add(Link { target_symbol: cx.name("save"), target_line: 2, ..Link::blank(file) });
+            let mut host = FlowHost::new(cx, &mut links, [&[], &[]], SolveOptions::default()).unwrap();
+            assert_eq!((host.read_links(), host.links().get(first).target_line), (&[first][..], 2));
+            assert_eq!(host.tied_overloads(first), None);
+            host.ties.0.push((first, vec![2, 7]));
+            assert_eq!(host.tied_overloads(first), Some(&[2, 7][..]));
+        });
+    }
+
+    #[test]
+    fn the_class_of_a_written_type_is_told_without_its_keywords_and_behind_its_alias() {
+        let club = fields(&[
+            &classes(&[class("Club", [1, 9], &[], ""), class("Typed", [11, 19], &[], ""), class("Structure", [21, 29], &[], "")]),
+            r#""typeAliases":[{"name":"club_t","type":"Club"},{"name":"Typed","type":"Club"},{"name":"own_t","type":"own_t"}]"#,
+        ]);
+        asked("cpp", "", &[("club.h", &club)], |host| {
+            let of = |written: &str| host.class_of_type(host.cx.file_of("club.h"), host.cx.name(written)).unwrap().map(|class| shown(host.cx.run, class));
+            let club = Some("club.h Club".to_owned());
+            assert_eq!(
+                [of("Club"), of("const struct Club"), of("volatile  union Club"), of("club_t"), of("enum club_t")],
+                [club.clone(), club.clone(), club.clone(), club.clone(), club]
+            );
+            assert_eq!(of("Typed").as_deref(), Some("club.h Typed"), "its own class comes first");
+            assert_eq!(of("Structure").as_deref(), Some("club.h Structure"));
+            assert_eq!([of("Nobody"), of("own_t"), of("int"), of("")], [None, None, None, None]);
+        });
+    }
+
+    #[test]
+    fn a_class_knows_its_parent_its_parts_and_its_file() {
+        let club = classes(&[
+            class("Club", [1, 9], &[], r#""extends":"Side","partial":true"#),
+            class("Side", [11, 19], &[], ""),
+            class("Lone", [21, 29], &[], r#""extends":"Nobody""#),
+        ]);
+        let part = classes(&[class("Club", [1, 9], &[], r#""partial":true"#)]);
+        asked("csharp", "", &[("club.cs", &club), ("part.cs", &part)], |host| {
+            let (cx, file) = (host.cx, host.cx.file_of("club.cs"));
+            let parent = |name: &str| host.parent_of(file, cx.name(name)).unwrap().map(|class| shown(cx.run, class));
+            assert_eq!([parent("Club"), parent("Side"), parent("Lone")], [Some("club.cs Side".to_owned()), None, None]);
+            let club = host.class_at(file, cx.name("Club")).unwrap();
+            assert_eq!(Some(club), cx.class_of(at(cx, "club.cs", "Club")));
+            assert_eq!(host.class_at(file, cx.name("Nobody")), None);
+            let parts = host.class_parts(file, club).unwrap();
+            assert!(parts.contains(&club) && parts.contains(&host.class_at(cx.file_of("part.cs"), cx.name("Club")).unwrap()));
+            assert_eq!(host.class_parts(file, host.class_at(file, cx.name("Side")).unwrap()).unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn an_imported_name_leads_to_the_one_file_of_its_import() {
+        let club = imports(&[
+            import("types.ts", r#""specifiers":["save"],"isType":true"#),
+            import("cup.ts", r#""specifiers":["save"],"aliases":{"keep":"save"}"#),
+            import("kit.ts", r#""specifiers":["kit"],"isNamespace":true"#),
+            import("far-away", r#""specifiers":["far"]"#),
+        ]);
+        asked("typescript", "", &[("club.ts", &club), ("types.ts", ""), ("cup.ts", ""), ("kit.ts", "")], |host| {
+            let cx = host.cx;
+            let of = |name: &str| {
+                let found = host.imported_binding(cx.file_of("club.ts"), cx.name(name)).unwrap();
+                found.map(|found| (cx.run.path(found.file), cx.run.texts.get(found.name).to_owned(), found.namespace))
+            };
+            assert_eq!(of("save"), Some(("cup.ts", "save".to_owned(), false)));
+            assert_eq!(of("keep"), Some(("cup.ts", "save".to_owned(), false)));
+            assert_eq!(of("kit"), Some(("kit.ts", "kit".to_owned(), true)));
+            assert_eq!([of("far"), of("nobody")], [None, None]);
+        });
+    }
+
+    #[test]
+    fn the_files_of_a_directory_share_their_names_where_the_language_says_so() {
+        let of = |name: &str| format!(r#""packageClause":"{name}""#);
+        let (club, cup) = (of("club"), of("cup"));
+        let files = [("a/club.go", club.as_str()), ("a/side.go", &club), ("a/cup.go", &cup), ("a/bare.go", ""), ("b/club.go", &club), ("top.go", "")];
+        let shared = |stated: &str, file: &str| {
+            asked("go", stated, &files, |host| paths(host.cx, host.shared_module_files(host.cx.file_of(file)).unwrap().iter()).join(" "))
+        };
+        let says = r#""directoryNamesShared":true"#;
+        assert_eq!(shared(says, "a/club.go"), "a/side.go a/bare.go");
+        assert_eq!([shared(says, "top.go"), shared("", "a/club.go")], ["", ""]);
+    }
+
+    #[test]
+    fn a_default_is_a_body_that_takes_what_the_requirement_does() {
+        let save = |line: u32, names: &[&str]| function("save", [line, line], &params(&names.iter().map(|name| param(name, "")).collect::<Vec<_>>()));
+        let own = functions(&[save(1, &["club"]), save(2, &["cup"]), save(3, &[])]);
+        let of = |stated: &str, loaded: &str| {
+            with_run(Given { language: "swift", hooks: &Hooks::NONE, stated, loaded, files: &[("club.swift", &own)], ..Given::default() }, |cx| {
+                let mut links = Links::default();
+                let host = FlowHost::new(cx, &mut links, [&[], &[]], SolveOptions::default()).unwrap();
+                let file = cx.file_of("club.swift");
+                let all = cx.run.analysis(file).functions.of(cx.run.model());
+                assert_eq!(host.named_by_declared_type(file), !stated.is_empty());
+                [1, 2].map(|body| host.may_be_default(file, &all[0], &all[body]).unwrap())
+            })
+        };
+        assert_eq!(of("", r#""calls":{"has":{}}"#), [true, false]);
+        assert_eq!(of(r#""namedArgumentsByDeclaredType":true"#, r#""calls":{"has":{},"noOverloads":true}"#), [true, true]);
+    }
+
+    #[test]
+    fn a_step_without_a_call_of_a_value_adds_nothing() {
+        let club = functions(&[function("play", [1, 9], &list("calls", &[""; 0]))]);
+        with_run(Given { files: &[("club.go", &club)], ..Given::default() }, |cx| {
+            let mut tail = crate::tail::Tail::new(cx, Links::default());
+            assert!(cx.tables.invoke_sites.is_none());
+            super::super::value_flow_links(&mut tail).unwrap();
+            assert!(tail.links.order().is_empty() && tail.needs.is_empty());
+        });
+    }
+}

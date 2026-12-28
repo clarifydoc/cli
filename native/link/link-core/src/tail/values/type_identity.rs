@@ -182,3 +182,187 @@ impl<'m> Cx<'_, 'm> {
         Ok(false)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{
+        at, class, classes, fields, function, functions, import, imports, locals, method, params, typed, typed_with, with_run, Given, BY_PATH, PATH_HOOKS,
+        TYPE_KEYS,
+    };
+    use link_api::Hooks;
+
+    fn asked<T>(files: &[(&str, &str)], ask: impl FnOnce(Cx) -> T) -> T {
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, files), ask)
+    }
+
+    #[test]
+    fn a_written_type_stands_without_the_mark_of_a_missing_value() {
+        assert_eq!([" Goal? ", "Goal", "Goal??", "?", ""].map(without_mark), ["Goal", "Goal", "Goal?", "", ""]);
+    }
+
+    #[test]
+    fn a_type_argument_is_a_class_or_the_key_of_a_value() {
+        let club = fields(&[
+            &classes(&[
+                class("Goal", [1, 9], &[], ""),
+                class("Shape", [11, 12], &[], r#""kind":"type""#),
+                class("Box", [13, 14], &[], r#""typeParameters":["T"]"#),
+                class("T", [15, 16], &[], ""),
+            ]),
+            &imports(&[import("cup.ts", r#""specifiers":["Trophy"],"aliases":{"Prize":"Trophy"}"#)]),
+            r#""typeAliases":[{"name":"Score","type":"int"},{"name":"int","type":"long"}]"#,
+        ]);
+        let cup = classes(&[class("Trophy", [1, 9], &[], ""), class("Hidden", [11, 19], &[], "")]);
+        asked(&[("club.ts", &club), ("cup.ts", &cup)], |cx| {
+            let of = |written: &str| cx.type_argument_identity(cx.file_of("club.ts"), cx.name(written)).unwrap();
+            let is = |path, name| Some(TypeIdentity::Class(at(cx, path, name)));
+            assert_eq!([of("Goal"), of(" Goal? "), of("Goal<Foul>")], [is("club.ts", "Goal"); 3]);
+            assert_eq!([of("Trophy"), of("Prize")], [is("cup.ts", "Trophy"); 2]);
+            assert_eq!([of("Shape"), of("T"), of("Score"), of("Nobody")], [None; 4], "no class, a type parameter, an alias, a library's");
+            assert_eq!([of("? extends Goal"), of("*"), of("Other.Goal"), of("")], [None; 4]);
+            assert_eq!(of("Goal[]"), is("club.ts", "Goal"), "an array is read as what it holds");
+            assert_eq!([of("long"), of("long?")], [Some(TypeIdentity::Value(cx.name("long"))); 2]);
+            assert_eq!(of("int"), None, "the name of an alias");
+        });
+    }
+
+    #[test]
+    fn a_value_has_the_key_that_its_language_gives_it() {
+        const KEYS: Hooks = Hooks { calls: &TYPE_KEYS, ..Hooks::NONE };
+        const LONG: link_api::CallHooks = link_api::CallHooks { overload_type_key: Some(|_| "long".into()), ..TYPE_KEYS };
+        const ALWAYS: Hooks = Hooks { calls: &LONG, ..Hooks::NONE };
+        let of = |hooks: &'static Hooks, loaded: &str| {
+            with_run(Given { hooks, loaded, files: &[("club.go", "")], ..Given::default() }, |cx| {
+                match cx.type_argument_identity(cx.file_of("club.go"), cx.name("Integer")).unwrap() {
+                    Some(TypeIdentity::Value(key)) => cx.run.texts.get(key).to_owned(),
+                    _ => String::new(),
+                }
+            })
+        };
+        let has = r#""calls":{"has":{"overloadTypeKey":true}}"#;
+        assert_eq!([of(&KEYS, has), of(&ALWAYS, has), of(&Hooks::NONE, "")], ["", "long", ""]);
+    }
+
+    #[test]
+    fn two_types_are_apart_where_neither_can_stand_for_the_other() {
+        let interface = r#""kind":"interface""#;
+        let own = classes(&[
+            class("Goal", [1, 9], &[method("score", 2), method("time", 3)], ""),
+            class("Penalty", [11, 19], &[method("shot", 12)], r#""extends":"Goal""#),
+            class("Foul", [21, 29], &[method("card", 22)], ""),
+            class("Scored", [31, 39], &[method("score", 32)], interface),
+            class("Timed", [41, 49], &[method("time", 42), method("place", 43)], interface),
+            class("Kick", [51, 59], &[], r#""properties":[{"name":"score"}]"#),
+        ]);
+        asked(&[("club.ts", &own)], |cx| {
+            let of = |a: &str, b: &str| {
+                let [a, b] = [a, b].map(|name| TypeIdentity::Class(at(cx, "club.ts", name)));
+                let both = [cx.types_apart(a, b).unwrap(), cx.types_apart(b, a).unwrap()];
+                assert_eq!(both[0], both[1]);
+                both[0]
+            };
+            assert!(of("Goal", "Foul") && of("Penalty", "Foul"));
+            assert!(!of("Goal", "Goal") && !of("Goal", "Penalty"), "one is the other");
+            assert!(!of("Goal", "Scored") && !of("Penalty", "Scored") && !of("Kick", "Scored"), "it has every member of the interface");
+            assert!(of("Goal", "Timed") && of("Foul", "Scored"));
+            let value = |name: &str| TypeIdentity::Value(cx.name(name));
+            let goal = TypeIdentity::Class(at(cx, "club.ts", "Goal"));
+            assert_eq!(
+                [cx.types_apart(value("int"), value("int")), cx.types_apart(value("int"), value("long")), cx.types_apart(goal, value("int"))],
+                [Ok(false), Ok(true), Ok(true)]
+            );
+        });
+    }
+
+    #[test]
+    fn what_the_parts_of_a_class_extend_is_above_it() {
+        let part = |line: u32, more: &str| class("Goal", [line, line + 1], &[], &fields(&[r#""partial":true"#, more]));
+        let club = classes(&[part(1, ""), class("Event", [11, 12], &[], ""), class("Foul", [21, 22], &[], "")]);
+        let cup = classes(&[part(1, r#""extends":"Event""#)]);
+        with_run(Given { language: "csharp", files: &[("club.cs", &club), ("cup.cs", &cup)], ..Given::default() }, |cx| {
+            let of = |name: &str| TypeIdentity::Class(at(cx, "club.cs", name));
+            assert_eq!([cx.types_apart(of("Goal"), of("Event")), cx.types_apart(of("Goal"), of("Foul"))], [Ok(false), Ok(true)]);
+            assert_eq!(cx.types_above(TypeRef { name: cx.name("Nobody"), file: cx.file_of("club.cs") }), Ok(vec![]));
+        });
+    }
+
+    #[test]
+    fn a_receiver_says_what_it_closes_its_own_interface_over() {
+        let club = fields(&[
+            &classes(&[
+                class("Handler", [1, 9], &[method("handle", 2)], r#""kind":"interface","typeParameters":["K","V"]"#),
+                class("Plain", [11, 19], &[method("handle", 12)], r#""kind":"interface""#),
+                class("Goal", [21, 29], &[], ""),
+            ]),
+            &functions(&[function(
+                "play",
+                [31, 39],
+                &locals(&[
+                    typed("both", "Handler<Goal, int>?"),
+                    typed("half", "Handler<Goal, Nobody>"),
+                    typed("none", "Handler<?, Nobody>"),
+                    typed("one", "Handler<Goal>"),
+                    typed("other", "Other<Goal, int>"),
+                    typed("plain", "Plain"),
+                ]),
+            )]),
+        ]);
+        asked(&[("club.ts", &club)], |cx| {
+            let of = |name: &str, above: &str| {
+                let blank = Link { source_symbol: cx.name("play"), source_line: 35, ..Link::blank(cx.file_of("club.ts")) };
+                let link = Link { call_name: cx.name(&format!("{name}.handle")), target_symbol: cx.name(&format!("{above}.handle")), ..blank };
+                cx.receiver_type_arguments(&link, at(cx, "club.ts", above)).unwrap()
+            };
+            let goal = Some(TypeIdentity::Class(at(cx, "club.ts", "Goal")));
+            assert_eq!(of("both", "Handler"), Some(vec![goal, Some(TypeIdentity::Value(cx.name("int")))]));
+            assert_eq!(of("half", "Handler"), Some(vec![goal, None]));
+            assert_eq!([of("none", "Handler"), of("one", "Handler"), of("other", "Handler"), of("nobody", "Handler")], [None, None, None, None]);
+            assert_eq!([of("plain", "Plain"), of("both", "Nobody")], [None, None]);
+        });
+    }
+
+    #[test]
+    fn a_method_runs_where_its_class_and_its_parameters_leave_the_type() {
+        let handle = |line: u32, more: &[String]| function("handle", [line, line], &params(more));
+        let of = |name: &str, line: u32, more: &[String], bases: &str| {
+            class(name, [line, line + 5], &[handle(line + 1, more)], &format!(r#""implements":[{bases}]"#))
+        };
+        let event = |of: &str| [typed("event", of)];
+        let twice = class("Both", [61, 69], &[handle(62, &event("Goal")), handle(63, &event("Foul"))], r#""implements":["Handler<Goal>","Handler<Foul>"]"#);
+        let club = classes(&[
+            class(
+                "Handler",
+                [1, 9],
+                &[handle(2, &event(" T ")), handle(3, &[typed_with("event", "T[]", r#""typeParameter":"T""#)])],
+                r#""kind":"interface","typeParameters":["T"]"#,
+            ),
+            of("GoalHandler", 11, &event("Goal"), r#""Handler<Goal>""#),
+            of("FoulHandler", 21, &event("any"), r#""Handler<Foul>""#),
+            of("Wide", 31, &[typed("event", "Foul"), typed("more", "int")], r#""Handler<Goal>""#),
+            of("Open", 41, &event("any"), ""),
+            of("Odd", 51, &event("Foul"), ""),
+            twice,
+            class("Below", [71, 79], &[handle(72, &event("any"))], r#""extends":"FoulHandler""#),
+            class("Goal", [81, 82], &[method("score", 81)], ""),
+            class("Foul", [83, 84], &[method("card", 83)], ""),
+        ]);
+        asked(&[("club.ts", &club)], |cx| {
+            let member = |symbol: &str, line| MethodRef { file: cx.file_of("club.ts"), symbol: cx.name(symbol), line };
+            let goal = [Some(TypeIdentity::Class(at(cx, "club.ts", "Goal")))];
+            let of = |class: &str, line| {
+                [2, 3].map(|asks| cx.may_close_over(member(&format!("{class}.handle"), line), member("Handler.handle", asks), &goal).unwrap())
+            };
+            assert_eq!(of("GoalHandler", 12), [true; 2]);
+            assert_eq!(of("FoulHandler", 22), [false; 2], "it states the interface for another type");
+            assert_eq!(of("Wide", 32), [true; 2], "another number of parameters says nothing");
+            assert_eq!(of("Open", 42), [true; 2], "it states nothing");
+            assert_eq!(of("Odd", 52), [false; 2], "it takes another type");
+            assert_eq!([of("Both", 62), of("Both", 63)], [[true; 2], [false; 2]]);
+            assert_eq!(of("Below", 72), [true; 2], "what it inherits is written in another file");
+            assert_eq!(of("Nobody", 1), [true; 2]);
+            let open = cx.may_close_over(member("FoulHandler.handle", 22), member("Handler.handle", 2), &[None]);
+            assert_eq!(open, Ok(true), "the receiver does not say its type");
+        });
+    }
+}
