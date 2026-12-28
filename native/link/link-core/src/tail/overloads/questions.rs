@@ -79,7 +79,8 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
         self.picking.on_line(group, told(line)).expect("an overload of the line")
     }
 
-    /// The overloads of the group from `at` on whose lines are the parameter behind it, in the order of these.
+    /// The overloads of the group from `at` on whose lines are the parameter behind it, in the order of these. A line that is given
+    /// again is the next overload that stands on it.
     fn on_lines(&self, asked: Params<'r, 'm>, at: usize) -> Vec<OverloadId> {
         let group = self.group(asked, at).expect("the group of the lines");
         let lines = numbers(self.picking.cx.run, asked.texts(at + 3));

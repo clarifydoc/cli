@@ -8,7 +8,7 @@ mod extensions;
 mod from;
 mod interfaces;
 mod library_parts;
-mod library_types;
+pub(crate) mod library_types;
 pub(super) mod memo;
 mod nearer;
 mod point;

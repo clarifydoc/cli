@@ -1,5 +1,6 @@
 //! What the names in a call stand for: the declared types of its variables, and what they are as values.
 
+use super::super::site::SeenLocal;
 use super::super::{CallSite, Picking};
 use super::bound_value::{aliased_through, settle_value, Mark, Value};
 use crate::basics::names::type_head_name;
@@ -7,8 +8,24 @@ use crate::calls::Via;
 use crate::rules::names::variables::{NamedLocal, VariableSite};
 use crate::{Res, Told};
 use js_regex::js_regex;
-use link_api::{AliasedValue, Text};
-use model::{said, FileId, Id};
+use link_api::{AliasedValue, Run, Text};
+use model::{FileId, Id};
+
+impl<'m> SeenLocal<'m> {
+    /// The type that the local states; empty for none.
+    pub(super) fn written(&self, run: &Run<'m>) -> &'m str {
+        if self.called.is_some() {
+            ""
+        } else {
+            run.text(self.local.r#type)
+        }
+    }
+
+    /// What it is made from.
+    pub(super) fn from(&self) -> Option<Text> {
+        self.called.or(self.local.from.map(Text::from)).and_then(Text::said)
+    }
+}
 
 impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// Where the variables of the call are read. The locals of a site are its own, so nobody reads the line.
@@ -21,13 +38,10 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     pub(super) fn locals_of(&self, site: &CallSite<'m>, name: &str) -> Vec<NamedLocal<'r>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let named = site.locals.iter().filter(|seen| run.text(seen.local.name) == name);
-        let read = |local: &super::super::site::SeenLocal<'m>| match local.called {
-            Some(called) => NamedLocal { written: "", from: called.said().map(|from| run.texts.get(from)), pointer: local.local.pointer(model).is_some() },
-            None => NamedLocal {
-                written: run.text(local.local.r#type),
-                from: said(local.local.from).map(|from| run.text(from)),
-                pointer: local.local.pointer(model).is_some(),
-            },
+        let read = |seen: &SeenLocal<'m>| NamedLocal {
+            written: seen.written(run),
+            from: seen.from().map(|from| run.texts.get(from)),
+            pointer: seen.local.pointer(model).is_some(),
         };
         named.map(read).collect()
     }
@@ -105,6 +119,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
 
     /// Whether a class of the project declares a method of the name, one of an instance that is built in place aside
     /// (`projectDeclaresMethod`, symbol-linker.ts:5509).
+    // port: src/core/symbol-linker.ts#projectDeclaresMethod@27b74c4e5589
     pub(super) fn project_declares_method(&self, name: Text) -> bool {
         let model = self.cx.run.model();
         let names = || {

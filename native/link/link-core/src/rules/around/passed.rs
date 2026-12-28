@@ -239,7 +239,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// Whether the written type (`T`, `T[]`, `T...`) is one that a class or a function of the file is given.
     // port: src/core/symbol-linker.ts#declaredTypeParameter@44f5b35dc090
-    fn is_declared_type_parameter(self, file: FileId, written: &str) -> bool {
+    pub(crate) fn is_declared_type_parameter(self, file: FileId, written: &str) -> bool {
         let mut head = plain_type(written);
         while let Some(of_many) = head.strip_suffix("[]").or_else(|| head.strip_suffix("...")) {
             head = of_many;
