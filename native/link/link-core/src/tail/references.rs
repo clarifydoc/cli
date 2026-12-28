@@ -71,6 +71,8 @@ impl<'r> Cx<'r, '_> {
     /// What one name of an import means.
     fn reference_of(self, file: FileId, import: &ImportInfo, source: &str, target: FileId, spelled: Text) -> Res<Option<Defined>> {
         let (run, model) = (self.run, self.run.model());
+        // As the name is written, also where the calls of the language ignore its case.
+        let declared = |file: FileId, name: Text| self.tables.symbols.get(file, name);
         // The default export, by whatever name the module gives it.
         let is_default = self.default_binding(import, spelled);
         let own = if is_default {
@@ -81,13 +83,13 @@ impl<'r> Cx<'r, '_> {
         };
         // A function that the module exports without a name is that one, and never one of the name that it keeps to itself.
         let default = run.texts.keep("default");
-        let is_anonymous = || is_default && self.symbol_in(target, default).is_some_and(|def| self.function_at(target, *def).is_some());
+        let is_anonymous = || is_default && declared(target, default).is_some_and(|def| self.function_at(target, *def).is_some());
         let name = match own {
             Some(own) => own,
             None if is_anonymous() => default,
             None => self.own_value(import.aliases(model), spelled).unwrap_or(spelled),
         };
-        let mut def: Option<&'r SymbolDef> = self.symbol_in(target, name);
+        let mut def: Option<&'r SymbolDef> = declared(target, name);
         if own.is_none() {
             def = self.exported_symbol(target, name, def)?.def;
         }
@@ -101,7 +103,7 @@ impl<'r> Cx<'r, '_> {
         let Some(meant) = forwarded.or(def.map(|def| Defined::of(target, *def))) else { return Ok(None) };
         // The class with as many type parameters as the import writes (`using Outcome = League.Outcome;` beside `Outcome<T>`).
         let twin = self.arity_twin(file, Some(import.line), Some(source), meant.file, meant.def.name);
-        let twin = twin.and_then(|twin| Some(Defined::of(twin.file, *self.symbol_in(twin.file, twin.name)?)));
+        let twin = twin.and_then(|twin| Some(Defined::of(twin.file, *declared(twin.file, twin.name)?)));
         Ok(Some(twin.unwrap_or(meant)))
     }
 }
@@ -191,6 +193,33 @@ mod tests {
         let scoped = |names: &str| of("club.ts.sign", r#""sign""#, &format!(r#""inScope":{{"module":"club.ts"{names}}}"#));
         assert_eq!(links(&scoped(r#","names":["sign"]"#), &files), ["sign > club.ts sign:3"]);
         assert_eq!(links(&scoped(""), &files), [""; 0], "it imports the whole module");
+    }
+
+    #[test]
+    fn a_name_is_the_one_that_is_written_also_where_calls_ignore_its_case() {
+        let named = functions(&[exported("sign", 3), exported("sell", 4), exported("Default", 5)]);
+        let asked = |names: &str, more: &str| links_with(r#""caseInsensitiveCallables":true"#, "", &of("club.ts", names, more), &[("club.ts", &named)]);
+        assert_eq!(asked(r#""sign","SIGN""#, ""), ["sign > club.ts sign:3"]);
+        assert_eq!(asked(r#""sell""#, r#""isDefault":true"#), ["sell > club.ts sell:4"], "`Default` is no default export");
+    }
+
+    #[test]
+    fn an_import_means_the_class_with_as_many_type_parameters_as_it_writes() {
+        let outcome = |line: u32, more: &str| class("Outcome", [line, line + 5], &[], more);
+        let of_type = |line| outcome(line, r#""typeParameters":["T"]"#);
+        let asked = |stated: &str, files: &[(&str, &[String])]| {
+            let files: Vec<(&str, String)> = files.iter().map(|(path, rows)| (*path, fields(&[&package("League"), &classes(rows)]))).collect();
+            let files: Vec<(&str, &str)> = files.iter().map(|(path, holds)| (*path, holds.as_str())).collect();
+            links_with(stated, "", &of("League.Outcome", r#""Outcome""#, ""), &files)
+        };
+        let counted = r#""typeParameterCountNamesClass":true"#;
+        let beside: [(&str, &[String]); 1] = [("League.Outcome", &[outcome(1, ""), of_type(11)])];
+        assert_eq!(asked(counted, &beside), ["Outcome > League.Outcome Outcome:1"]);
+        assert_eq!(asked("", &beside), ["Outcome > League.Outcome Outcome:11"], "the last one of the name");
+        // The file that is found by the name declares the other one.
+        let apart: [(&str, &[String]); 2] = [("League.Outcome", &[of_type(1)]), ("League.Plain", &[outcome(3, "")])];
+        assert_eq!(asked(counted, &apart), ["Outcome > League.Plain Outcome:3"]);
+        assert_eq!(asked("", &apart), ["Outcome > League.Outcome Outcome:1"]);
     }
 
     #[test]
