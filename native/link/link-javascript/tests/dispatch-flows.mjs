@@ -297,4 +297,52 @@ const noListener = {
   ask: ask("subject"),
 };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener];
+const emits = (event, line, bus = "emitter", more = {}) => ({ kind: "emit", bus, line, ...(event === undefined ? {} : { event }), ...more });
+const hears = (event, handler, bus = "emitter", more = {}) => ({ kind: "listen", bus, line: 1, ...(event === undefined ? {} : { event }), ...(handler === undefined ? {} : { handler }), ...more });
+const calls = (bus, ...args) => ({ kind: "call", bus, args, line: 1 });
+const bus = (...sites) => ({ busEvents: sites });
+const BUS = file("src/bus.ts", [], [fn("useBus", 1, 5), fn("useLate", 6, 9), fn("Board.useHeld", 10, 11), fn("same", 12, 13)], bus(
+  hears("#0", "#1", "emitter", { within: "useBus" }), hears("#1", "#0", "emitter", { within: "useLate" }), hears("#0", "same", "emitter", { within: "same" }), hears("'saved'", "#1", "emitter", { within: "half" }), hears("#0", "#1", "emitter", { within: "" }), hears("#0", "#1"), hears("#0", "#9", "emitter", { within: "useFar" }), hears("#0", "#1", "emitter", { within: "twice" }), hears("#1", "#0", "emitter", { within: "twice" }),
+  emits("'own'", 3), hears("'own'", "useBus"), hears("'own'", "useLate"),
+));
+
+/** The bus is what the import leads to, the event a text or a constant of a module. */
+const buses = {
+  files: [
+    BUS,
+    file("src/events.ts", [], [], { exports: [] }),
+    file("src/save.ts", [["./bus", "emitter", "other"], ["./events", "SAVED", "LEAGUE"], { source: "./events", specifiers: ["events"], isNamespace: true }, { source: "./events", specifiers: ["GONE"], isType: true }, ["mitt", "mitt"], { source: "./bus", specifiers: ["bus"], isNamespace: true }], [fn("save", 1, 20), fn("inner", 5, 6), fn("twin", 5, 6)], bus(
+      emits("'saved'", 2), emits("'saved'", 3), emits("'saved'", 5), emits("'saved'", 90), emits("SAVED", 4), emits("LEAGUE.WON", 4), emits("events.WON", 4), emits("events.LEAGUE.WON", 4), emits("GONE", 4), emits("#0", 4, "emitter", { within: "save" }), emits(undefined, 4), emits("'saved'", 4, "mitt"), emits("'saved'", 4, "local"), emits("'saved'", 4, "bus.emitter"), emits("'other'", 4, "bus"), emits("'saved'", 4, "other"), emits("WON", 4), emits("'none'", 4),
+    )),
+    file("src/list.ts", [{ source: "./bus", specifiers: ["em"], aliases: { em: "emitter" } }, { source: "./events", specifiers: ["S", "LEAGUE"], aliases: { S: "SAVED" } }, { source: "./events", specifiers: ["ev"], isNamespace: true }, { source: "./bus", specifiers: ["useBus", "late", "useFar", "twice", "half"], aliases: { late: "useLate" } }, ["./lost", "useLost"], { source: "./bus", specifiers: ["star"], isNamespace: true }], [fn("onSaved", 1, 2), fn("onWon", 3, 4), fn("onLeague", 5, 6), fn("saved", 7, 8), fn("a.onDot", 9, 10)], bus(
+      hears("'saved'", "onSaved", "em"), hears("'saved'", "onSaved", "em"), hears("'saved'", "this.refresh", "em"), hears("'saved'", "refresh", "em"), hears("'saved'", "Saved", "em"), hears("'saved'", "gone", "em"), hears("'saved'", "", "em"), hears("'saved'", undefined, "em"), hears("'saved'", "#1", "em"), hears("#0", "onWon", "em"), hears("'saved'", "onDot", "star.emitter"),
+      hears("S", "onWon", "em"), hears("LEAGUE.WON", "onLeague", "em"), hears("ev.WON", "saved", "em"), hears(undefined, "saved", "em"), hears("'other'", "saved", "star"), hears("'saved'", "saved", "gone"),
+      calls("useBus", "'called'", "onSaved"), calls("useBus", "S", "this.refresh"), calls("late", "onWon", "'called'"), calls("useFar", "'called'", "onLeague"), calls("useBus", "'called'"), calls("useBus", "'called'", ""), calls("useBus"), { kind: "call", bus: "useBus", line: 1 }, calls("twice", "saved", "'called'"), calls("half", "'called'", "onDot"), calls("useLost", "'called'", "onDot"), calls("none", "'called'", "onDot"), calls("useBus", "#1", "onDot"),
+    ), [cls("Board", ["refresh", "onSaved"])]),
+    file("src/call.ts", [["./bus", "emitter"], ["./events", "SAVED"]], [fn("call", 1, 9)], bus(emits("'called'", 2), emits("SAVED", 3), emits("LOCAL", 4), hears("LOCAL", "call"), hears("LOCAL", "refresh"), emits(undefined, 5), hears(undefined, "refresh")), [cls("Call", ["refresh"])]),
+    file("src/list.test.ts", [["./bus", "emitter"]], [fn("sees", 1, 2), fn("fires", 3, 4)], bus(hears("'saved'", "sees"), emits("'saved'", 4))),
+    file("src/list.stories.tsx", [["./bus", "emitter"]], [fn("shows", 1, 2)], bus(hears("'saved'", "shows"))),
+    ...Array.from({ length: 10 }, (_, place) => file(`src/many${place}.ts`, [["./bus", "emitter"]], [fn("onMany", 1, 2)], bus(hears("'many'", "onMany"), ...(place === 3 ? [emits("'many'", 2)] : [])))),
+    file("src/empty.ts", [], [fn("empty", 1, 2)], bus()),
+  ],
+  ask: ask("event-bus"),
+};
+
+/** Each app has a bus of its own; what no app reaches may be in any page. */
+const pageFiles = (apps) => [
+  file("src/bus.ts", [], []),
+  ...apps.map((name) => file(`src/${name}/main.ts`, [[`./${name}`, "App"], ["../bus", "emitter"], ["./gone", "Gone"], ["vue", "createApp"]], [], { appMount: { line: 1 } })),
+  ...apps.map((name) => file(`src/${name}/${name}.ts`, [["../bus", "emitter"], ["./main", "main"], ...(name === "app2" ? [["../shared", "shared"]] : [])], [fn("on", 1, 2), fn("say", 3, 4)], bus(emits("'saved'", 4), hears("'saved'", "on")))),
+  file("src/shared.ts", [["./bus", "emitter"]], [fn("on", 1, 2), fn("say", 3, 4)], bus(emits("'saved'", 4), hears("'saved'", "on"))),
+  file("src/free.ts", [["./bus", "emitter"]], [fn("on", 1, 2), fn("say", 3, 4)], bus(emits("'saved'", 4), hears("'saved'", "on"))),
+];
+const otherPages = { files: pageFiles(["app1", "app2", "app3"]), ask: ask("event-bus") };
+const manyPages = { files: pageFiles(Array.from({ length: 31 }, (_, place) => `app${place}`)), ask: ask("event-bus") };
+
+/** Without a function that listens for others a call says nothing. */
+const wrapperless = {
+  files: [file("src/bus.ts", [], [fn("useBus", 1, 5)], bus(emits("'called'", 2))), file("src/list.ts", [["./bus", "useBus", "emitter"]], [fn("onSaved", 1, 2)], bus(calls("useBus", "'called'", "onSaved")))],
+  ask: ask("event-bus"),
+};
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener, buses,otherPages,manyPages,wrapperless];

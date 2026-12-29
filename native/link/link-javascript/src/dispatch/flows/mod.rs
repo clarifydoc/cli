@@ -11,10 +11,13 @@ pub mod subject;
 pub mod template_ref;
 mod typed_values;
 
-use link_api::{Run, Text};
-use link_shared::dispatch::{DispatchLink, Spot};
+use crate::dispatch::targets::{spans_of, Span};
+use link_api::{PerFile, Run, Text};
+use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use link_shared::is_identifier;
-use model::{ClassInfo, Confidence, FileAnalysis, FunctionInfo, SymbolLinkRelation};
+use model::{ClassInfo, Confidence, FileAnalysis, FileId, FunctionInfo, SymbolLinkRelation};
+use std::convert::Infallible;
+use std::rc::Rc;
 
 /// The names of a call that is written as exactly so many of them, with a dot between two (`props.api.load`).
 fn names<const N: usize>(call: &str) -> Option<[&str; N]> {
@@ -55,5 +58,20 @@ impl<'m> Code<'m> {
             Some(class) => run.texts.member(run.class_name(class), self.function.name),
             None => self.function.name.into(),
         }
+    }
+}
+
+/// The lines of the functions of a file, for all resolvers of these languages.
+#[derive(Default)]
+struct Spans(PerFile<Vec<Span>>);
+
+impl Spans {
+    fn of(cx: &DispatchCx) -> Rc<Spans> {
+        let Ok(spans) = cx.seen.once(|| Ok::<_, Infallible>(Spans::default()));
+        spans
+    }
+
+    fn in_file(&self, run: &Run, file: FileId) -> &[Span] {
+        self.0.of(run, file, || spans_of(run, run.analysis(file)))
     }
 }

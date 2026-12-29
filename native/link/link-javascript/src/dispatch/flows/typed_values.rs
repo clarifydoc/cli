@@ -1,13 +1,12 @@
 //! What a local, a type or a factory stands for: the class or the function whose members a call through a value reaches.
 
-use crate::dispatch::targets::{spans_of, Span};
+use super::Spans;
 use crate::prop_values::own_value;
 use js_regex::js_regex;
-use link_api::{NotAnswered, PerFile, Run, Text};
+use link_api::{NotAnswered, Run, Text};
 use link_shared::dispatch::{DispatchCx, Spot};
 use link_shared::{is_identifier, only};
 use model::{said, ClassInfo, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoReturnedMembersKind, ImportInfo, Str};
-use std::convert::Infallible;
 
 /// What declares the members of a value: a class, or the function that returns them (`const clubApi = useClubApi()`).
 #[derive(Clone, Copy)]
@@ -134,8 +133,8 @@ impl<'m> TypedValue<'m> {
     // port: src/extractors/plugins/javascript/prop-flows.ts#memberOf@9b6eaa6086c1
     pub fn member(self, cx: &DispatchCx, member: &str) -> Option<Spot> {
         let run = cx.run;
-        let Ok(spans) = cx.seen.once(|| Ok::<_, Infallible>(Spans::default()));
-        let spans = spans.0.of(run, self.file, || spans_of(run, run.analysis(self.file)));
+        let spans = Spans::of(cx);
+        let spans = spans.in_file(run, self.file);
         let named = |symbol: Text| spans.iter().filter(move |span| span.symbol == symbol);
         let found = match self.owner {
             Owner::Class => named(run.texts.find(&[run.texts.get(self.name), ".", member].concat())?).next(),
@@ -167,7 +166,3 @@ fn local_of(run: &Run, file: &FileAnalysis, name: Str, within: Option<Str>) -> O
     let made = js_regex!(r"^([A-Za-z_$][\w$]*)\s*\(").first_group(run.text(local.from?))?;
     Some((None, Some(run.texts.keep(made))))
 }
-
-/// The lines of the functions of each file that a value was typed by.
-#[derive(Default)]
-struct Spans(PerFile<Vec<Span>>);
