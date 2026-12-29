@@ -86,3 +86,23 @@ fn a_watched_module_with_the_name_of_a_method_of_every_object() {
     assert_eq!(watched("club"), Ok(0));
     assert_eq!(watched("toString"), Err(Stop::Outside(("extractors/plugins/javascript/vuex", 285))));
 }
+
+/// Every module that a mutation may belong to is asked, also after one has given the link.
+#[test]
+fn a_module_that_is_asked_after_the_link_is_found() {
+    let watched = |exported: &str| {
+        let store = format!(
+            r#""functions":[],"imports":[{{"source":"./club.js","specifiers":["club"],"line":1}},{{"source":"./garage.js","specifiers":["{exported}"],"line":2}}],
+            "storeModules":[{{"name":"club","ref":"club","line":3}},{{"name":"garage","ref":"{exported}","line":4}}]"#
+        );
+        let shared = r#""functions":[],"imports":[{"source":"./add.js","specifiers":["add"],"line":1}],"storeShapes":{"values":{}"#;
+        let club = format!(r#"{shared},"spreads":{{"mutations":["add"]}}}}"#);
+        let garage = format!("{shared}}}");
+        let add = r#""functions":[],"storeWatch":{"stateWrites":[{"path":"open","function":"add.open","line":4,"spelling":""}]}"#;
+        let page = r#""functions":[{"name":"see","line":1,"endLine":9,"calls":[]}],
+            "storeWatch":{"watchers":[{"reads":[{"factory":"$vuex","path":"club.open"}],"function":"see","line":3}]}"#;
+        asked(vuex_state_watch::resolve, &[("store.js", &store), ("club.js", &club), ("garage.js", &garage), ("add.js", add), ("page.js", page)])
+    };
+    assert_eq!(watched("garage"), Ok(1));
+    assert_eq!(watched("toString"), Err(Stop::Outside(("extractors/plugins/javascript/vuex", 285))));
+}

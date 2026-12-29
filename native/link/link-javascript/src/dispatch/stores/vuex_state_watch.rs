@@ -112,11 +112,13 @@ struct Mutations<'s, 'c, 'r, 'm> {
 }
 
 impl Mutations<'_, '_, '_, '_> {
-    /// Whether the write changes what is read, at one of the places.
+    /// Whether the write changes what is read, at one of the places. All places are asked whether they hold the mutation, also after one
+    /// has met the read: the TypeScript throws at a module that it cannot work out.
     fn reach(&self, places: &[Place], file: FileId, write: &StoreWatchStateWrites, read: Str) -> Res<bool> {
         let texts = &self.stores.cx.run.texts;
+        let mut meets = false;
         for place in places {
-            if !self.hold(*place, file, write.function)? {
+            if !self.hold(*place, file, write.function)? || meets {
                 continue;
             }
             let path = self.stores.cx.run.text(write.path);
@@ -131,11 +133,9 @@ impl Mutations<'_, '_, '_, '_> {
                 let head = first_part(read.strip_suffix('*').unwrap_or(read), '.');
                 self.stores.tree(place.root).rows().iter().any(|(namespace, _)| first_part(texts.get(*namespace), '/') == head)
             };
-            if reads.iter().any(|read| if written.is_empty() { !is_of_module(read) } else { same_cell(&written, read) }) {
-                return Ok(true);
-            }
+            meets = reads.iter().any(|read| if written.is_empty() { !is_of_module(read) } else { same_cell(&written, read) });
         }
-        Ok(false)
+        Ok(meets)
     }
 
     /// Whether a mutation of the file is one of the module at the place: in its own file, in a table `mutations` of a file that it
