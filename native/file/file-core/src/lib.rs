@@ -10,7 +10,6 @@ mod facts;
 mod flags;
 mod frameworks;
 mod functions;
-mod indented;
 mod lines;
 mod marks;
 mod measures;
@@ -21,7 +20,7 @@ mod security;
 mod source;
 mod spec;
 
-pub use analysis::{read, File, Written};
+pub use analysis::{read, File};
 pub use blocks::{brace_end, indent_end};
 pub use calls::Calls;
 pub use facts::{Function, Param};

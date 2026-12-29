@@ -9,7 +9,7 @@ import { readerFile } from "./file-reader-testkit.js";
 import { readRegexFile } from "./regex-file.js";
 
 /** A module that finds one import in every file. */
-const pit = vi.hoisted(() => ({ there: true, version: 2, said: "", opened: 0, read: (_text: string): string => "" }));
+const pit = vi.hoisted(() => ({ there: true, version: 3, said: "", opened: 0, read: (_text: string): string => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = () => {
@@ -31,7 +31,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 2, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 3, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -95,8 +95,8 @@ it("an error that the module says is one of that file", () => {
 
 it("a language that the module does not list, and a module of another version, are no reading", () => {
   expect(read("bay.sass")).toEqual(byTypeScript("bay.sass", "the module reads no sass"));
-  pit.version = 3;
-  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 3, expected 2"]);
+  pit.version = 4;
+  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 4, expected 3"]);
 });
 
 it("where both run, a trap or another answer is a difference that names the file's path", () => {

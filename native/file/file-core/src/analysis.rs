@@ -1,7 +1,5 @@
 //! All that is read of one file, and its JSON.
 
-use std::ops::Range;
-
 use model::{is_test_path, Kind, Value, Writer};
 
 use crate::code::Blanked;
@@ -9,7 +7,6 @@ use crate::facts::{Function, Param};
 use crate::flags;
 use crate::frameworks::FrameworkHints;
 use crate::functions::{functions, setup};
-use crate::indented::indented;
 use crate::lines::Texts;
 use crate::marks::Marks;
 use crate::measures::{complexities, type_references};
@@ -29,67 +26,10 @@ pub struct File<'a> {
     pub test_directories: &'a [&'a str],
 }
 
-/// The analysis of a file as JSON, with the places that a rewritten import changes.
-#[derive(Default)]
-pub struct Written {
-    pub json: String,
-    imports: Vec<ImportPlace>,
-}
-
-/// Where the source of an import stands with its quotes, and where the import ends.
-struct ImportPlace {
-    source: Range<usize>,
-    end: usize,
-}
-
-impl Written {
-    /// Lays the JSON out with a value on each line. No import can be rewritten any more.
-    pub fn indent(&mut self) {
-        self.json = indented(&self.json);
-        self.imports.clear();
-    }
-
-    /// Gives imports another source, in their order: each is the number of the import and the new text.
-    pub fn rewrite(&mut self, sources: &[(usize, &str)]) -> Result<(), String> {
-        let mut json = Writer::default();
-        let mut from = 0;
-        let mut empty = Vec::new();
-        for (n, source) in sources {
-            let place = self.imports.get(*n).filter(|place| place.source.start >= from).ok_or_else(|| format!("no import {n} is next"))?;
-            json.json(&self.json[from..place.source.start]);
-            json.text(source);
-            json.json(&self.json[place.source.end..place.end]);
-            json.json(",\"rewritten\":true");
-            from = place.end;
-            if source.is_empty() {
-                empty.push(*n);
-            }
-        }
-        json.json(&self.json[from..]);
-        self.json = json.finish();
-        self.imports.clear();
-        self.warn(&empty);
-        Ok(())
-    }
-
-    /// States the imports that name nothing.
-    ///
-    // port: src/core/fileanalysis-validator.ts#validateFileAnalysis@16b1b45a4df8
-    fn warn(&mut self, empty: &[usize]) {
-        if empty.is_empty() {
-            return;
-        }
-        let end = self.json.pop();
-        let warnings: Vec<String> = empty.iter().map(|n| format!("{{\"field\":\"imports[{n}].source\",\"message\":\"empty import source\"}}")).collect();
-        self.json.push_str(&format!(",\"extractorWarnings\":[{}]", warnings.join(",")));
-        self.json.extend(end);
-    }
-}
-
-/// Reads a file of a language.
+/// Reads a file of a language: its analysis as JSON.
 ///
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
-pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
+pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
     let source = Source::new(file.text);
     let marks = Marks::of(file.text);
     let flags = flags::of(&source, &marks);
@@ -112,7 +52,6 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
     // port: src/types/analysis.ts#createEmptyAnalysis@5cfc02d7eac7
     // port: src/core/output-writer.ts#serializeFileAnalysis@94c93c3b5578
     let mut out = Writer::default();
-    let mut places = Vec::new();
     out.open(Kind::Object);
     out.key("filePath").text(file.path);
     out.key("language").text(file.language);
@@ -120,16 +59,12 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
     out.key("projectId").text(file.project);
     out.key("imports").list(&imports, |out, import| {
         out.open(Kind::Object);
-        out.key("source");
-        let start = out.len();
-        out.text(&import.source);
-        let source = start..out.len();
+        out.key("source").text(&import.source);
         out.key("specifiers").list(&import.specifiers, |out, name| out.text(name));
         out.key("isDefault").boolean(false);
         out.key("isNamespace").boolean(false);
         out.key("isType").boolean(false);
         out.key("line").whole(import.line.into());
-        places.push(ImportPlace { source, end: out.len() });
         out.close(Kind::Object);
     });
     // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
@@ -187,7 +122,7 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
         out.close(Kind::Object);
     });
     out.close(Kind::Object);
-    Written { json: out.finish(), imports: places }
+    out.finish()
 }
 
 fn write_function(out: &mut Writer, function: &Function, exported: bool) {
