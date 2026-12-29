@@ -1,3 +1,4 @@
+import { dispatchWorlds } from "./dispatch.mjs";
 import { IMPORT_SOURCES } from "../../link-plugins/tests/import-sources.mjs";
 
 /** Modules under paths that do not say their name, nested ones, namesakes near and far, and one that another language declares. */
@@ -23,4 +24,7 @@ const MODULES = [
   ...["", ".", "League.", ".League", "League..Clubs", "league", "League.clubs", ":league", "League.Clubs\n", "League Clubs", "League.Über", "Über", "League.{Clubs, Repo}", "__MODULE__.Clubs", "2League"],
 ];
 
-export const worlds = [{ files, ask: [["resolveImport", ELIXIR, MODULES, [null, "Report"]], ["importKey", ["hex"], IMPORT_SOURCES]] }];
+export const worlds = [
+  { files, ask: [["resolveImport", ELIXIR, MODULES, [null, "Report"]], ["importKey", ["hex"], IMPORT_SOURCES]] },
+  ...dispatchWorlds,
+];
