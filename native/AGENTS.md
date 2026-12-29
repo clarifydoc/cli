@@ -18,7 +18,7 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | `link/link-<folder>/` | the hooks of one plugin folder each, where it gives more than how an import names a package, and its dispatch resolvers in `src/dispatch/`; `[workspace.metadata.languages]` in [Cargo.toml](Cargo.toml) names them |
 | [link/link-import-keys/](link/link-import-keys/src/lib.rs) | the plugin folders that give nothing yet but how an import names a package, a file each; one that gives more gets a crate |
 | [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: the languages with a crate or a file in one, and `RESOLVERS`: the dispatch resolvers of all plugins; its tests compare both with TypeScript |
-| [linker/](linker/src/lib.rs) | a whole run as a module: it reads the input in pieces, links as `linkChain` does, and writes the output and what goes into the input in pieces. `CLARIFYDOC_ENGINE=rust` or `both` calls it; by default the TypeScript links |
+| [linker/](linker/src/lib.rs) | a whole run as a module: it reads the input in pieces, links as `linkChain` does, and writes the output and what goes into the input in pieces. Its memory grows by half of itself (`room.rs`), because many small steps make V8 collect its heap again and again. `CLARIFYDOC_ENGINE=rust` or `both` calls it; by default the TypeScript links |
 
 A reader's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
 readers is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs). The linker's side is

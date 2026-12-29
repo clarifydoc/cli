@@ -8,6 +8,8 @@ mod exports;
 mod input;
 mod output;
 mod pending;
+#[cfg(target_arch = "wasm32")]
+mod room;
 mod run;
 mod written;
 

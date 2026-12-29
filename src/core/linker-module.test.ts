@@ -8,7 +8,7 @@ import { linkChain } from "./link-chain.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
 import { analysesOf, CHAIN_FILES, LEAGUE_FILES, leagueInput } from "./linker-project-testkit.js";
 import { CHAIN_OUTPUT_SHAPE, LINKER_SHAPES, SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
-import { hasNativeModule, nativeModule } from "./native-module.js";
+import { hasNativeModule, nativeInstance, nativeModule } from "./native-module.js";
 
 // scripts/lib/type-shapes.mjs is plain JavaScript a script runs; a variable path keeps tsc out of it.
 const path = "../../scripts/lib/type-shapes.mjs";
@@ -71,6 +71,24 @@ describe("the linker in Rust", () => {
 
   it("is built from the sources that stand here: node scripts/build-linker.mjs", () => {
     expect(native.stampOf(nativeModule(native.LINKER))).toBe(native.sourcesHash(resolve(import.meta.dirname, "../.."), native.LINKER));
+  });
+
+  it("grows its memory in few steps, and up to the last of its 4 GB", () => {
+    const MB = 1 << 20;
+    const { alloc, memory } = nativeInstance(native.LINKER).exports;
+    let [steps, held] = [0, 0];
+    /** One more buffer. Nothing is written into it, so it takes no memory of the machine. */
+    const add = (size: number): void => {
+      const { buffer } = memory;
+      alloc(size);
+      held += size;
+      if (memory.buffer !== buffer) steps++;
+    };
+    while (held < 256 * MB) add(MB / 8);
+    expect(steps).toBeLessThan(20);
+    // There is no room for half as much again behind 2.7 GB.
+    expect(() => { for (;;) add(16 * MB); }).toThrow(WebAssembly.RuntimeError);
+    expect(held).toBeGreaterThan(4000 * MB);
   });
 
   it("gives the output of the TypeScript and leaves its input as that does", () => {
