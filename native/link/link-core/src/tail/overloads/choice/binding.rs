@@ -148,7 +148,6 @@ impl<'m> Picking<'_, '_, 'm> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let first = self.overload(fits[0]);
         let Some(language) = first.type_key.filter(|_| self.has_hook(first.file, CallFactsHas::ParameterBinding)) else { return Ok(fits) };
-        let Some(calls) = self.hooks_of(first.file) else { outside!(3673) };
         let call = site.call.of(model);
         let marks = call.arg_values(model).map(|marks| run.text(marks)).filter(|marks| !marks.is_empty());
         let symbol = self.link(link).target_symbol;
@@ -164,10 +163,10 @@ impl<'m> Picking<'_, '_, 'm> {
             picking: self,
             site,
             language,
-            binding_of: calls.parameter_binding()?,
-            forwards: calls.forwarded_parameter()?,
+            binding_of: self.cx.call_hook(first.file, |calls| calls.parameter_binding())?,
+            forwards: self.cx.call_hook(first.file, |calls| calls.forwarded_parameter())?,
             marks,
-            kinds: if marks.is_some() { self.arguments_of(site, link, fits[0])? } else { Rc::default() },
+            kinds: if marks.is_some() { self.arguments_of(site, link, fits[0], language)? } else { Rc::default() },
             raw: site.arg_kinds(model).unwrap_or_default(),
             received: if marks.is_some() { self.receiver_arguments(site)? } else { None },
             object,
@@ -222,7 +221,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let head_of = |written: Text| Res::Ok(class_head(texts.get(self.groups.type_key(cx, language, written)?)));
         let class = head_of(texts.keep(owner))?;
         if !(maybe && cx.may_pass_own_class(site.call.of(model))) {
-            let read = self.arguments_of(site, link, list[0])?;
+            let read = self.arguments_of(site, link, list[0], language)?;
             let Some(kind) = read.kinds.first().map(|kind| texts.get(*kind)) else { outside!(3743) };
             let args = kind.find('<').filter(|_| kind.ends_with('>'));
             if args.map_or(kind, |args| &kind[..args]) != class {

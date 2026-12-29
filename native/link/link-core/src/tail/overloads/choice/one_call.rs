@@ -135,11 +135,11 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
         let ranking = self.raw.as_deref().zip(own.type_key);
         if let ([only], false) = (fits, self.class_link && ranking.is_some()) {
             // A value that its parameters cannot take: the overload is one of a supertype that a library declares.
-            let Some((raw, _)) = ranking else { return Ok(Some(Choice::one(own.line))) };
+            let Some((raw, language)) = ranking else { return Ok(Some(Choice::one(own.line))) };
             if !picking.reaches_library(self.link)? {
                 return Ok(Some(Choice::one(own.line)));
             }
-            let read = picking.arguments_of(self.site, self.link, *only)?;
+            let read = picking.arguments_of(self.site, self.link, *only, language)?;
             if picking.value_misfit(*only, &read.kinds)? {
                 return Ok(Some(Choice::None));
             }
@@ -161,7 +161,7 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
                 (false, ..) => true,
                 (true, Some(_), Some(language)) => {
                     let Some(written) = own.params.first().and_then(Param::written) else { outside!(3766) };
-                    let read = picking.arguments_of(self.site, self.link, overload)?;
+                    let read = picking.arguments_of(self.site, self.link, overload, language)?;
                     read.kinds.first() == Some(&picking.groups.type_key(picking.cx, language, written)?)
                 }
                 _ => false,
@@ -201,7 +201,7 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
         let (mut others, mut converted) = (Vec::new(), Vec::new());
         for overload in counted() {
             let read = match picking.overload(overload).type_key {
-                Some(_) => Some(picking.arguments_of(self.site, self.link, overload)?),
+                Some(language) => Some(picking.arguments_of(self.site, self.link, overload, language)?),
                 None => None,
             };
             let kinds = read.as_ref().map_or(&[][..], |read| &read.kinds);

@@ -121,7 +121,8 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
         let link = self.link(asked);
         let sites = self.picking.sites_of_link(link)?;
         let overload = self.on_line(&self.group(asked, 2).expect("the group of the line"), asked.number(5));
-        let read = self.picking.arguments_of(&sites[asked.number(1) as usize], link, overload)?;
+        let language = self.picking.overload(overload).type_key.expect("the types of the overload are compared");
+        let read = self.picking.arguments_of(&sites[asked.number(1) as usize], link, overload, language)?;
         let run = self.picking.cx.run;
         answer.json(|line| tell_arguments(run, line, &read))
     }

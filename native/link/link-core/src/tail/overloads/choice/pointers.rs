@@ -59,7 +59,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         if self.pointee_const(overload, at)?.is_none() && !is_starred()? {
             return Ok(false);
         }
-        let read = self.arguments_of(site, link, overload)?;
+        let read = self.arguments_of(site, link, overload, language)?;
         let kind = read.kinds.get(at).map_or("?", |kind| texts.get(*kind));
         let key = self.key_in(language, own.file, written, own.ranked, None)?;
         Ok(arg_fit(kind, texts.get(key), &TypeFacts::of(cx.run, cx.type_hierarchy()?), own.ranked) > NEVER)
@@ -97,7 +97,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         if pointers.is_empty() {
             return Ok(fits);
         }
-        let read = self.arguments_of(site, link, fits[0])?;
+        let read = self.arguments_of(site, link, fits[0], language)?;
         let mut refused = Vec::new();
         let mut left = fits.clone();
         for at in pointers {

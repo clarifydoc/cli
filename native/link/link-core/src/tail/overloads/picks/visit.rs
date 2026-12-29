@@ -152,18 +152,20 @@ impl<'m> Picking<'_, '_, 'm> {
         Ok(())
     }
 
-    /// Whether the call names the class whose constructors the target is one of (`Club(3)` onto `Club.constructor`).
-    fn is_constructor_of_called(&self, of: &Link) -> bool {
+    /// The class that the call names, where the target is one of its constructors (`Club(3)` onto `Club.constructor`).
+    fn class_of_called_constructor(&self, of: &Link) -> Option<Text> {
         let texts = &self.cx.run.texts;
-        let Some((class, _)) = self.cx.cut_at_last_dot(of.target_symbol) else { return false };
-        self.constructors_of(of.target_file, class) == Some(of.target_symbol) && leaf_of(texts.get(class)) == leaf_of(texts.get(of.call_name))
+        let (class, _) = self.cx.cut_at_last_dot(of.target_symbol)?;
+        let is_called = self.constructors_of(of.target_file, class) == Some(of.target_symbol) && leaf_of(texts.get(class)) == leaf_of(texts.get(of.call_name));
+        is_called.then_some(class)
     }
 
     /// Chooses among the overloads that the place of the call left, which are some.
     fn choose_among(&self, link: LinkId, scoped: bool, list: Group, off_hidden: bool) -> Res<()> {
         let texts = &self.cx.run.texts;
         let of = self.link(link);
-        let class_link = self.is_constructor_of_called(&of);
+        let built = self.class_of_called_constructor(&of);
+        let class_link = built.is_some();
         if !class_link && !self.names_target(link, leaf_of(texts.get(of.call_name)))? {
             return Ok(());
         }
@@ -204,16 +206,16 @@ impl<'m> Picking<'_, '_, 'm> {
             None => self.uncounted_tie(&list, link)?,
             choice => choice,
         };
-        match &choice {
-            Some(Choice::ClassOnly { constructor }) => return self.rest_on_declaring_class(link, scoped, *constructor),
-            Some(Choice::None) => {
+        match (&choice, built) {
+            (Some(Choice::ClassOnly { constructor }), Some(class)) => return self.rest_on_declaring_class(link, scoped, class, *constructor),
+            (Some(Choice::None), _) => {
                 if self.inherited_empty_init(link, &list)? {
                     return Ok(());
                 }
                 let sites = self.sites_of_link(link)?;
                 return self.refuse(link, &sites, Refusal { library: true, no_property: false });
             }
-            Some(Choice::One { unconfirmed: true, .. } | Choice::Tie { unconfirmed: true, .. }) => {
+            (Some(Choice::One { unconfirmed: true, .. } | Choice::Tie { unconfirmed: true, .. }), _) => {
                 if let Some(keys) = self.library_keys(link)? {
                     self.picks.unconfirmed.borrow_mut().push((link, keys));
                 }
@@ -362,10 +364,9 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// A construction that the constructors of its count cannot take: rests the link on the class that it builds, the one that
     /// declares them. Namesakes that are nested in other classes share the simple name.
-    fn rest_on_declaring_class(&self, link: LinkId, scoped: bool, constructor: Line) -> Res<()> {
+    fn rest_on_declaring_class(&self, link: LinkId, scoped: bool, owner: Text, constructor: Line) -> Res<()> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let of = self.link(link);
-        let Some((owner, _)) = self.cx.cut_at_last_dot(of.target_symbol) else { outside!(4986) };
         let classes = run.analysis(of.target_file).classes.of(model).iter();
         let named: Vec<&ClassInfo> = classes.filter(|class| run.class_name(class) == owner && class.extension.is_none()).collect();
         let declares = |class: &&ClassInfo| class.methods.of(model).iter().any(|method| Line::of(method.line) == constructor);
@@ -415,8 +416,10 @@ impl<'m> Picking<'_, '_, 'm> {
             let is_in_part = |line: &Line| part.is_some_and(|part| is(line, &|overload| overload.defined.is_some_and(|body| body.file == part)));
             let in_part: Vec<Line> = rests.iter().copied().filter(is_in_part).collect();
             let left = if in_part.is_empty() { preferring(rests, |line| !is(line, &|overload| overload.defined.is_some())) } else { in_part };
-            let Some(line) = left.into_iter().min() else { outside!(5046) };
-            self.rest_at(link, line);
+            // `held` is not empty, and `preferring` leaves some of its lines.
+            if let Some(line) = left.into_iter().min() {
+                self.rest_at(link, line);
+            }
         }
         if lines.len() == 1 {
             self.change(link, |link| {

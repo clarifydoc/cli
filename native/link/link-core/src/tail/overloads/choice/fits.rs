@@ -25,7 +25,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         if site.arg_kinds(run.model()).is_none() {
             return Ok(None);
         }
-        let read = self.arguments_of(site, link, overload)?;
+        let read = self.arguments_of(site, link, overload, language)?;
         let Some(forms) = &read.forms else { return Ok(None) };
         let form_of = self.cx.call_hook(own.file, |calls| calls.value_form())?;
         let types = self.types_of_language(own.file)?;

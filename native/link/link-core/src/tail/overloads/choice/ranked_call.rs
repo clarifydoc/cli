@@ -64,7 +64,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
         file: FileId,
     ) -> Res<Self> {
         let picking = call.picking;
-        let read = picking.arguments_of(call.site, call.link, first)?;
+        let read = picking.arguments_of(call.site, call.link, first, language)?;
         let received = picking.receiver_arguments(call.site)?;
         let passes_closure = read.kinds.iter().any(|kind| is_closure(picking.cx.run.texts.get(*kind)));
         let stated = picking.facts_of(call.site.file).filter(|_| passes_closure).and_then(|facts| facts.closure_fits_functional_types);

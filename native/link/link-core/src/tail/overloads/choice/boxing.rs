@@ -34,10 +34,9 @@ impl<'m> Picking<'_, '_, 'm> {
     /// taken, or stands at a parameter that the two declare alike (`withoutBoxing`). The list is not
     /// empty.
     pub(super) fn without_boxing(&self, fits: Vec<OverloadId>, site: &CallSite<'m>, link: LinkId) -> Res<Unboxed> {
-        if self.overload(fits[0]).type_key.is_none() || site.arg_kinds(self.cx.run.model()).is_none() {
-            return Ok(Unboxed::all(fits));
-        }
-        let first = self.arguments_of(site, link, fits[0])?;
+        let language = self.overload(fits[0]).type_key.filter(|_| site.arg_kinds(self.cx.run.model()).is_some());
+        let Some(language) = language else { return Ok(Unboxed::all(fits)) };
+        let first = self.arguments_of(site, link, fits[0], language)?;
         if !first.forms.as_ref().is_some_and(|forms| forms.iter().any(Option::is_some)) {
             return Ok(Unboxed::all(fits));
         }

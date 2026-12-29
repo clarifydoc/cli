@@ -154,7 +154,7 @@ fn a_supertype_adds_an_overload_where_its_parameters_are_written_otherwise() {
         let methods = |from: u32, all: &[&[&str]]| (from..).zip(all).map(|(line, types)| play(line, types)).collect::<Vec<_>>();
         let holds = started(&[], &[class("Club", [1, 9], &methods(2, own), r#""extends":"Base""#), class("Base", [11, 19], &methods(12, above), "")]);
         asked(Given { hooks: &BOXING, ..java(BOXES, &[("Club.java", &holds)]) }, &[onto(81, "Club.play", 2)], |picking, links| {
-            picking.inherits_overload(links[0], &group_of(picking, links[0])).unwrap()
+            picking.inherits_overload(links[0], (picking.cx.name("Club"), picking.cx.name("play")), &group_of(picking, links[0])).unwrap()
         })
     };
     let two: &[&[&str]] = &[&["int"], &["Kit"]];
@@ -176,7 +176,10 @@ fn most_groups_need_no_walk() {
     );
     asked(java(NONE, &[("Club.java", &holds)]), &[onto(81, "Club.play", 2)], |picking, links| {
         assert_eq!(["win", "play", "start"].map(|name| picking.is_only_group(picking.cx.name(name))), [true, false, true]);
-        assert!(!picking.inherits_overload(links[0], &group_of(picking, links[0])).unwrap(), "the class states no supertype");
+        assert!(
+            !picking.inherits_overload(links[0], (picking.cx.name("Club"), picking.cx.name("play")), &group_of(picking, links[0])).unwrap(),
+            "the class states no supertype"
+        );
     });
 }
 

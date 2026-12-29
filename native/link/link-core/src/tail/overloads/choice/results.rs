@@ -148,7 +148,7 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(false);
         }
         let types = self.types_of_language(own.file)?;
-        let read = self.arguments_of(site, link, overload)?;
+        let read = self.arguments_of(site, link, overload, language)?;
         for (at, taken) in takes.iter().enumerate() {
             let key = self.groups.type_key(cx, language, run.texts.keep(taken))?;
             let kind = read.kinds.get(at).map_or("?", |kind| run.texts.get(*kind));

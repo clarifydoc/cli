@@ -97,7 +97,7 @@ fn kinds_of(given: Given, symbol: &str) -> Vec<String> {
         let read = |call| {
             let link = onto(picking, call, symbol);
             let site = picking.sites_of_link(link).unwrap()[0].clone();
-            let read = picking.arguments_of(&site, link, first).unwrap();
+            let read = picking.arguments_of(&site, link, first, picking.overload(first).type_key.unwrap()).unwrap();
             let kinds: Vec<&str> = read.kinds.iter().map(|kind| picking.cx.run.texts.get(*kind)).collect();
             kinds.join(",")
         };

@@ -240,13 +240,12 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether a supertype declares an overload of the name with other parameters than all of those of the class. It is kept by
-    /// the group, whichever overloads of it the first link was left with.
-    pub(super) fn inherits_overload(&self, link: LinkId, own: &[OverloadId]) -> Res<bool> {
+    /// the group, whichever overloads of it the first link was left with. `owner` and `method` are the symbol of the target, cut.
+    pub(super) fn inherits_overload(&self, link: LinkId, (owner, method): (Text, Text), own: &[OverloadId]) -> Res<bool> {
         let of = self.link(link);
         let key = (of.target_file, of.target_symbol);
         self.picks.inherits.get_or_try(key, || {
             let cx = self.cx;
-            let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { outside!(4281) };
             // Most groups need no walk.
             if self.is_only_group(method) || !self.states_supertype(of.target_file, owner) {
                 return Ok(false);
@@ -283,8 +282,8 @@ impl<'m> Picking<'_, '_, 'm> {
         if of.relation == SymbolLinkRelation::Reference || is_redirect {
             return Ok(false);
         }
-        let Some((owner, _)) = cx.cut_at_last_dot(of.target_symbol) else { return Ok(false) };
-        if self.constructors_of(of.target_file, owner) == Some(of.target_symbol) || !self.inherits_overload(link, own)? {
+        let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { return Ok(false) };
+        if self.constructors_of(of.target_file, owner) == Some(of.target_symbol) || !self.inherits_overload(link, (owner, method), own)? {
             return Ok(false);
         }
         if !self.references_at(link)?.is_empty() {

@@ -157,8 +157,10 @@ impl<'m> Picking<'_, '_, 'm> {
     fn brings_in(&self, overload: OverloadId, (site, link): (&CallSite<'m>, LinkId), space: (Language, Text), declares_types: bool) -> Res<bool> {
         let model = self.cx.run.model();
         let of = self.overload(overload);
-        let is_keyed = site.arg_kinds(model).is_some() && of.type_key.is_some();
-        let passed = if is_keyed { Some(self.arguments_of(site, link, overload)?) } else { None };
+        let passed = match of.type_key.filter(|_| site.arg_kinds(model).is_some()) {
+            Some(language) => Some(self.arguments_of(site, link, overload, language)?),
+            None => None,
+        };
         for place in 0..site.arg_count(model).unwrap_or(0) as usize {
             if !declares_types && self.takes_value(of, place)? {
                 continue;

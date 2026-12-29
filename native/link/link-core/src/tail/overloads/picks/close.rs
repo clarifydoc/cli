@@ -69,8 +69,9 @@ impl<'m> Picking<'_, '_, 'm> {
         }
         let counts = self.exact_counts(sites);
         let fits_kinds = |overload: OverloadId| -> Res<bool> {
-            let is_taken = |site| Ok(!self.value_misfit(overload, &self.arguments_of(&*self.route_site(site, link)?, link, overload)?.kinds)?);
-            Ok(self.overload(overload).type_key.is_none() || all_of(sites.iter(), is_taken)?)
+            let Some(language) = self.overload(overload).type_key else { return Ok(true) };
+            let is_taken = |site| Ok(!self.value_misfit(overload, &self.arguments_of(&*self.route_site(site, link)?, link, overload, language)?.kinds)?);
+            all_of(sites.iter(), is_taken)
         };
         let taken = Taken { labels: labels.as_deref(), past_own: how.no_property, ..Taken::default() };
         let is_climbed = match counts.as_deref() {
@@ -113,8 +114,9 @@ impl<'m> Picking<'_, '_, 'm> {
             }
             let sites = self.sites_of_link(link)?;
             let confirms = |overload: OverloadId| -> Res<bool> {
-                let is_confirmed = |site| self.confirmed_by(overload, &self.arguments_of(&*self.route_site(site, link)?, link, overload)?.kinds);
-                Ok(self.overload(overload).type_key.is_some() && all_of(sites.iter(), is_confirmed)?)
+                let Some(language) = self.overload(overload).type_key else { return Ok(false) };
+                let is_confirmed = |site| self.confirmed_by(overload, &self.arguments_of(&*self.route_site(site, link)?, link, overload, language)?.kinds);
+                all_of(sites.iter(), is_confirmed)
             };
             let counts = self.exact_counts(&sites).filter(|counts| !counts.is_empty());
             let is_climbed = match &counts {

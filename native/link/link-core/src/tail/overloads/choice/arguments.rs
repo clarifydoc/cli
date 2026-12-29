@@ -96,17 +96,22 @@ impl<'r, 'm> Reading<'_, '_, 'r, 'm> {
 }
 
 impl<'m> Picking<'_, '_, 'm> {
-    /// The kinds of the arguments of the call, each variable by its declared type, as the language of the overload keys them.
-    /// Only asked of an overload with a type key. One choice asks for them several times, its filters and then its ranking
+    /// The kinds of the arguments of the call, each variable by its declared type, as `language` keys them, the
+    /// one that the parameters of the overload are compared by (`Overload::type_key`). One choice asks for them several times, its filters and then its ranking
     /// (`argumentsOf`).
-    pub(in crate::tail::overloads) fn arguments_of(&self, site: &CallSite<'m>, link: LinkId, overload: OverloadId) -> Res<Rc<ArgumentKinds>> {
-        let own = self.overload(overload);
-        let Some(language) = own.type_key else { outside!(3269) };
-        let asked = (site.number, link, language, own.ranked.ranks());
+    pub(in crate::tail::overloads) fn arguments_of(
+        &self,
+        site: &CallSite<'m>,
+        link: LinkId,
+        overload: OverloadId,
+        language: Language,
+    ) -> Res<Rc<ArgumentKinds>> {
+        let ranked = self.overload(overload).ranked;
+        let asked = (site.number, link, language, ranked.ranks());
         if let Some((_, read)) = self.choice.last_arguments.borrow().as_ref().filter(|(last, _)| *last == asked) {
             return Ok(read.clone());
         }
-        let read = Rc::new(self.read_arguments(site, link, language, own.ranked)?);
+        let read = Rc::new(self.read_arguments(site, link, language, ranked)?);
         *self.choice.last_arguments.borrow_mut() = Some((asked, read.clone()));
         Ok(read)
     }
