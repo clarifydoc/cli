@@ -1,6 +1,7 @@
 //! What each function and each file binds, and the types that they declare their names with.
 
 use super::scopes::{ScopeId, Scopes};
+use crate::name_set::NameSet;
 use crate::Cx;
 use link_api::{NumberMap, NumberSet, PerFile, Text};
 use link_shared::destructured_props;
@@ -10,26 +11,11 @@ use std::cell::OnceCell;
 /// The name of the block that a function takes without a parameter for it; no source spells it.
 pub(super) const BLOCK_ARG: &str = "&";
 
-/// The names of a function or a file. They are only asked for.
-struct Names(Vec<Text>);
-
-impl Names {
-    fn of(mut names: Vec<Text>) -> Self {
-        names.sort_unstable_by_key(|name| name.index());
-        names.dedup();
-        Names(names)
-    }
-
-    fn contains(&self, name: Text) -> bool {
-        self.0.binary_search_by_key(&name.index(), |name| name.index()).is_ok()
-    }
-}
-
 /// What is bound where. Every answer is made when it is first asked for, and none depends on the solve.
 pub(super) struct Bindings {
-    own: Vec<OnceCell<Names>>,
+    own: Vec<OnceCell<NameSet>>,
     /// The names that some function of the file binds: one that none does has no function around it to be searched for.
-    in_file: PerFile<Names>,
+    in_file: PerFile<NameSet>,
     /// The names that the code of the module binds.
     module: NumberMap<FileId, NumberSet<Text>>,
     /// Those to which it gives a value of their own (the result of a call, the value of another name), where the others only have
@@ -76,12 +62,12 @@ impl Bindings {
         self.own(cx, scopes, scope).contains(name)
     }
 
-    fn own(&self, cx: Cx, scopes: &Scopes, id: ScopeId) -> &Names {
+    fn own(&self, cx: Cx, scopes: &Scopes, id: ScopeId) -> &NameSet {
         self.own[id.index()].get_or_init(|| {
             let (texts, model) = (&cx.run.texts, cx.run.model());
             let (scope, mut names) = (scopes.get(id), Vec::new());
             if cx.is_setup(scope.symbol) {
-                return Names(names);
+                return NameSet::from_iter(names);
             }
             let function = scopes.function(model, id);
             for param in function.map(|function| function.params).unwrap_or_default().of(model) {
@@ -94,7 +80,7 @@ impl Bindings {
             let written = scope.facts.iter().filter_map(|fact| written(cx, fact));
             let of_function = |to: &&model::ValueCell| to.member.is_none() && to.module(model) != Some(true) && to.package(model).is_none();
             names.extend(written.filter(of_function).map(|to| Text::from(to.name)));
-            Names::of(names)
+            NameSet::from_iter(names)
         })
     }
 
@@ -107,10 +93,10 @@ impl Bindings {
     }
 
     /// It is `boundInFile` of `solve`.
-    fn bound_in_file(&self, cx: Cx, scopes: &Scopes, file: FileId) -> &Names {
+    fn bound_in_file(&self, cx: Cx, scopes: &Scopes, file: FileId) -> &NameSet {
         self.in_file.of(cx.run, file, || {
             let functions = scopes.in_file(file).filter(|scope| scopes.get(*scope).function.is_some());
-            Names::of(functions.flat_map(|scope| self.own(cx, scopes, scope).0.iter().copied()).collect())
+            functions.flat_map(|scope| self.own(cx, scopes, scope).iter().copied()).collect()
         })
     }
 

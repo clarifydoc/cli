@@ -60,7 +60,7 @@ fn own_call<'m>(cx: Cx<'_, 'm>, link: &Link, made_for: impl FnOnce() -> Option<I
         return None;
     }
     let member = cx.cut_at_last_dot(link.target_symbol);
-    let owner = member.and_then(|(owner, _)| analysis.classes.of(model).iter().find(|class| run.class_name(class) == owner));
+    let owner = member.and_then(|(owner, _)| cx.class_parts_named(link.source_file).of(owner).next()).map(|class| class.of(model));
     let functions = match owner {
         Some(owner) => owner.methods,
         None if member.is_some() => List::default(),
