@@ -1,6 +1,7 @@
 //! What the C# plugin gives the linker.
 
 mod arg_kinds;
+mod elements;
 mod exceptions;
 mod packages;
 mod services;
@@ -16,7 +17,7 @@ pub static HOOKS: Hooks = Hooks {
     calls: &CallHooks {
         overload_type_key: Some(arg_kinds::overload_type_key),
         refuses_argument: Some(|kind, written, _| arg_kinds::refuses_argument(kind, written)),
-        handed_arguments: Some(arg_kinds::handed_arguments),
+        handed_arguments: Some(elements::handed_arguments),
         library_ancestors: Some(exceptions::library_ancestors),
         ..CallHooks::NONE
     },

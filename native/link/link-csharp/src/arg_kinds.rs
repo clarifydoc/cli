@@ -1,6 +1,6 @@
 //! How a type as written folds to the key that the kind of an argument is compared with, and what the language says of `null`.
 
-use link_shared::written::{after_last, generic_parts, trim_end, without_spaces};
+use link_shared::written::{after_last, trim_end, without_spaces};
 use model::trim;
 use std::borrow::Cow;
 
@@ -89,48 +89,4 @@ pub(crate) fn refuses_argument(kind: &str, written: &str) -> Option<bool> {
     }
     let is_value = matches!(&*overload_type_key(written), "int" | "long" | "short" | "byte" | "float" | "double" | "char" | "boolean" | "decimal");
     is_value.then_some(true)
-}
-
-/// What an operator of a collection hands the function that it is given: `IEnumerable<Club>` a `Club`. Nothing for a dictionary,
-/// whose pair is no argument of its own.
-// port: src/extractors/plugins/csharp/element-types.ts#csharpHandedArguments@ee61ddad1e3c
-pub(crate) fn handed_arguments(written: &str) -> Option<Vec<Cow<'_, str>>> {
-    let (name, arguments) = generic_parts(written)?;
-    let is_collection = matches!(
-        name,
-        "[]" | "List"
-            | "IList"
-            | "IEnumerable"
-            | "ICollection"
-            | "IReadOnlyList"
-            | "IReadOnlyCollection"
-            | "HashSet"
-            | "ISet"
-            | "IReadOnlySet"
-            | "Queue"
-            | "Stack"
-            | "Collection"
-            | "ObservableCollection"
-            | "IQueryable"
-            | "IOrderedEnumerable"
-            | "IOrderedQueryable"
-            | "ImmutableList"
-            | "ImmutableArray"
-            | "ImmutableHashSet"
-            | "SortedSet"
-            | "LinkedList"
-            | "IAsyncEnumerable"
-            | "ReadOnlyCollection"
-            | "ConcurrentBag"
-            | "ConcurrentQueue"
-            | "ConcurrentStack"
-            | "Span"
-            | "ReadOnlySpan"
-            | "Memory"
-            | "ReadOnlyMemory"
-    );
-    match arguments[..] {
-        [element] if is_collection && !element.is_empty() => Some(vec![Cow::Borrowed(element)]),
-        _ => None,
-    }
 }

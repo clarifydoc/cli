@@ -2,6 +2,7 @@
 
 mod arg_kinds;
 mod collection_element;
+mod value_chains;
 
 use link_api::{CallHooks, Hooks, ResultApplication};
 use link_shared::jvm_library_ancestors;
@@ -11,7 +12,7 @@ pub static HOOKS: Hooks = Hooks {
         overload_type_key: Some(arg_kinds::overload_type_key),
         handed_arguments: Some(arg_kinds::handed_arguments),
         library_ancestors: Some(jvm_library_ancestors),
-        library_member_result: Some(arg_kinds::library_member_result),
+        library_member_result: Some(value_chains::library_member_result),
         result_application: &ResultApplication { never: Some(|written, _| arg_kinds::never_applied(written)), takes: Some(arg_kinds::result_takes) },
         ..CallHooks::NONE
     },

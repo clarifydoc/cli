@@ -1,6 +1,10 @@
 //! What the classes of Foundation, UIKit and AppKit that a project extends most often descend from, and which properties
 //! their subclasses have from them. A protocol that such a class conforms to is not here, and neither is `NSObject`: every
-//! one of them descends from it, so an `extension NSObject` would add to everything.
+//! one of them descends from it, so an `extension NSObject` would add to everything. What the boxed values of Foundation give
+//! stands here too.
+
+use model::trim;
+use std::borrow::Cow;
 
 /// The class right above; `""` for one that is known to have none here.
 fn superclass(class: &str) -> Option<&'static str> {
@@ -80,4 +84,36 @@ fn property(class: &str, name: &str) -> Option<&'static str> {
 // port: src/extractors/plugins/swift/library-types.ts#swiftLibraryPropertyType@27bb64cc303e
 pub(crate) fn library_property_type(class: &str, name: &str) -> Option<&'static str> {
     property(class, name).or_else(|| library_supertypes(class)?.into_iter().find_map(|above| property(above, name)))
+}
+
+/// What a member of a boxed value of Foundation gives: `id.int64Value` of an `NSNumber` is an `Int64`.
+// port: src/extractors/plugins/swift/arg-kinds.ts#swiftLibraryMemberResult@0924834e2768
+pub(crate) fn library_member_result<'t>(written: &'t str, member: &str, _: Option<&'t str>) -> Option<Cow<'t, str>> {
+    let name = trim(written).trim_end_matches(['?', '!']);
+    let name = name.strip_prefix("Foundation.").unwrap_or(name);
+    let result = match (name, member) {
+        ("NSNumber" | "NSDecimalNumber" | "NSString", "doubleValue") => "Double",
+        ("NSNumber" | "NSDecimalNumber" | "NSString", "floatValue") => "Float",
+        ("NSNumber" | "NSDecimalNumber" | "NSString", "boolValue") => "Bool",
+        ("NSNumber" | "NSDecimalNumber", _) => match member {
+            "intValue" => "Int",
+            "uintValue" => "UInt",
+            "int8Value" => "Int8",
+            "uint8Value" => "UInt8",
+            "int16Value" => "Int16",
+            "uint16Value" => "UInt16",
+            "int32Value" => "Int32",
+            "uint32Value" => "UInt32",
+            "int64Value" => "Int64",
+            "uint64Value" => "UInt64",
+            "stringValue" => "String",
+            "decimalValue" => "Decimal",
+            _ => return None,
+        },
+        ("NSString", "length" | "integerValue") => "Int",
+        ("NSString", "intValue") => "Int32",
+        ("NSString", "longLongValue") => "Int64",
+        _ => return None,
+    };
+    Some(Cow::Borrowed(result))
 }
