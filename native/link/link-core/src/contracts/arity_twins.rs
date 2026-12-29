@@ -81,7 +81,7 @@ pub(crate) fn arity_twins(cx: Cx) -> Res<ArityTwins> {
             twins.by_name.set(*name, kept);
         }
     }
-    if twins.by_name.is_empty() {
+    if twins.is_empty() {
         return Ok(twins);
     }
     for file in counted() {
@@ -101,6 +101,11 @@ pub(crate) fn arity_twins(cx: Cx) -> Res<ArityTwins> {
 }
 
 impl ArityTwins {
+    /// Whether the run has no such class. Then [`ArityTwins::has`] is false for every name.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+
     /// Whether a file of the run declares the name with two numbers of type parameters in one namespace.
     // port: src/core/arity-twins.ts#ArityTwins.has@acf2c98294a3
     pub fn has(&self, name: Text) -> bool {
@@ -325,6 +330,7 @@ mod tests {
     fn twins_share_a_namespace_and_differ_in_their_number() {
         with_files(&FILES, |cx| {
             let twins = &cx.tables.arity_twins;
+            assert!(!twins.is_empty());
             assert_eq!(
                 ["Outcome", "Kit", "Side", "Table"].map(|name| twins.has(cx.name(name))),
                 [true, false, false, false],
@@ -336,7 +342,10 @@ mod tests {
                 [true, true, false, false]
             );
         });
-        with_run(Given { files: &FILES[..2], ..Given::default() }, |cx| assert!(!cx.tables.arity_twins.has(cx.name("Outcome")), "no language of it"));
+        with_run(Given { files: &FILES[..2], ..Given::default() }, |cx| {
+            let twins = &cx.tables.arity_twins;
+            assert!(twins.is_empty() && !twins.has(cx.name("Outcome")), "no language of it");
+        });
     }
 
     #[test]

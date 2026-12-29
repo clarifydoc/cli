@@ -109,6 +109,10 @@ impl<'r, 'm> Callers<'r, 'm> {
     /// file: `Outcome.Log` and `Outcome<T>.Log` are two callers and two callees of one id. It is `countTwinOf` of `linkFiles`
     /// (line 1125).
     pub(super) fn counted_class(&self, file: FileId, symbol: Text, line: u32) -> Option<Text> {
+        // Every row asks this several times, and few projects have such a class: without one `count_twin_at` gives each name back.
+        if self.cx.tables.arity_twins.is_empty() {
+            return None;
+        }
         let texts = &self.cx.run.texts;
         let name = texts.get(symbol).split_once('.').map_or(Some(symbol), |(class, _)| texts.find(class))?;
         let key = self.cx.count_twin_at(file, name, line);
