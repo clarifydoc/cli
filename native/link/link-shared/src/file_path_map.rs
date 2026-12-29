@@ -52,7 +52,7 @@ pub(crate) fn aliased_extension() -> &'static JsRegex {
 }
 
 /// `path` up to an ending that `pattern` finds at its end.
-pub(crate) fn cut<'p>(path: &'p str, pattern: &JsRegex) -> &'p str {
+pub fn cut<'p>(path: &'p str, pattern: &JsRegex) -> &'p str {
     pattern.exec(path, 0).map_or(path, |found| &path[..found.start()])
 }
 

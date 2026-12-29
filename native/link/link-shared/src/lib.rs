@@ -27,7 +27,7 @@ pub use call_graph::is_handed_on_name;
 pub use collection_element::{collection_element, collection_element_text};
 pub use destructuring::{destructured_array_props, destructured_props, destructured_rest};
 pub use external::{has_own_import_rules, is_external_import_source, is_external_package, is_standard_import, names_package_of};
-pub use file_path_map::FilePathMap;
+pub use file_path_map::{cut, FilePathMap};
 pub use jvm_library::jvm_library_ancestors;
 pub use paths::*;
 pub use reactive::same_cell;
