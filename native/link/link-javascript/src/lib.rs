@@ -4,6 +4,7 @@ pub mod components;
 pub mod dispatch;
 mod imports;
 mod kept_routes;
+pub mod launches;
 pub mod prop_values;
 mod record_choice;
 mod tuple_elements;

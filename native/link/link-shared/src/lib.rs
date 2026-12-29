@@ -10,6 +10,7 @@ mod external;
 mod file_path_map;
 pub mod inflection;
 mod jvm_library;
+pub mod launch;
 mod own_value;
 mod paths;
 pub mod posix;

@@ -25,12 +25,15 @@ impl Str {
     pub const REACTIVE_TRIGGER: Str = Str(NonZeroU32::MIN.saturating_add(3));
     /// The same for what a call hands to a parameter.
     pub const PARAM_ARG: Str = Str(NonZeroU32::MIN.saturating_add(4));
-    const FIXED: [(Str, &'static str); 5] = [
+    /// The same for a call through a module that a generator writes.
+    pub const FOREIGN_BINDING: Str = Str(NonZeroU32::MIN.saturating_add(5));
+    const FIXED: [(Str, &'static str); 6] = [
         (Str::EMPTY, ""),
         (Str::OBJECT_MAP, "object-map"),
         (Str::LIBRARY_OPTION, "library-option"),
         (Str::REACTIVE_TRIGGER, "reactive-trigger"),
         (Str::PARAM_ARG, "param-arg"),
+        (Str::FOREIGN_BINDING, "foreign-binding"),
     ];
 
     /// The same for the links of a dispatch resolver, by its id. An id that is not listed ends the build where it is a

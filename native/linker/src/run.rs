@@ -6,9 +6,12 @@ use crate::{Done, Output};
 use link_api::{Run, RunFacts, Stop};
 use link_core::{link_dispatch, link_tail, Building, Made, Tail, LAST};
 
+/// What the linker leaves for the passes behind it: the facts with its patches, its tables, and the links in their order.
+pub type Session = &'static Tail<'static, 'static>;
+
 /// Links the input as `linkChain` does. The first step that has no answer ends it.
 // port: src/core/link-chain.ts#linkSteps@f7c72a750049
-pub fn link(input: Input) -> Done<Output> {
+pub fn link(input: Input) -> Done<(Session, Output)> {
     let Facts { model, plugins, input, pending } = input.whole()?;
     let run: &'static Run = Box::leak(Box::new(Run::new(RunFacts::of(model, &input, plugins), link_plugins::PLUGINS)));
     let building: &'static Building = Box::leak(Box::new(Building::make(run, &mut ())));
@@ -33,11 +36,12 @@ pub fn link(input: Input) -> Done<Output> {
         (step.run)(&mut tail).map_err(|stop| why(step.part, stop))?;
     }
     let dispatch_links = link_dispatch(&mut tail, link_plugins::RESOLVERS).map_err(|(resolver, stop)| why(resolver, stop))?;
-    Ok(Output::of(Box::leak(Box::new(tail)), dispatch_links))
+    let session: Session = Box::leak(Box::new(tail));
+    Ok((session, Output::of(session, dispatch_links)))
 }
 
 /// What a step says that has no answer.
-fn why(step: &str, stop: Stop) -> String {
+pub(crate) fn why(step: &str, stop: Stop) -> String {
     match stop {
         Stop::Outside((form, 0)) => format!("{step}: {form} has a form that is not known"),
         Stop::Outside((file, line)) => format!("{step}: line {line} of {file}.ts is not ported"),

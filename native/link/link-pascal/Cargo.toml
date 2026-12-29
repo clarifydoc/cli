@@ -8,4 +8,5 @@ publish = false
 js_regex = { workspace = true }
 link-api = { workspace = true }
 link-shared = { workspace = true }
+lookup = { workspace = true }
 model = { workspace = true }

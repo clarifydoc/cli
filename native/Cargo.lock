@@ -262,6 +262,7 @@ dependencies = [
  "js_regex",
  "link-api",
  "link-shared",
+ "lookup",
  "model",
 ]
 
@@ -451,6 +452,7 @@ dependencies = [
  "link-core",
  "link-plugins",
  "model",
+ "pass-edges",
 ]
 
 [[package]]
@@ -475,6 +477,30 @@ name = "model_output"
 version = "0.1.0"
 dependencies = [
  "model",
+]
+
+[[package]]
+name = "pass-classes"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "link-core",
+ "link-shared",
+ "model",
+]
+
+[[package]]
+name = "pass-edges"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "link-core",
+ "link-shared",
+ "lookup",
+ "model",
+ "pass-classes",
 ]
 
 [[package]]

@@ -6,7 +6,11 @@ mod resolvers;
 pub use resolvers::RESOLVERS;
 
 use link_api::Plugin;
+use link_shared::launch::LaunchRule;
 use model::Language;
+
+/// What opens components and forms, in the order in which their launches are listed.
+pub const LAUNCHES: &[LaunchRule] = &[link_javascript::launches::component_launches, link_pascal::launches::form_launches];
 
 /// The languages with a function here, in any order. What the plugin of a language has, and the order of the
 /// plugins, says the plugin table.

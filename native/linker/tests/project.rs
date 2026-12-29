@@ -37,7 +37,7 @@ fn project(rest: &str, pending: &[String]) -> Result<Input, String> {
 
 /// What stands in the output, a piece a line.
 fn output(rest: &str, pending: &[String]) -> Result<Vec<String>, String> {
-    let mut output = link(project(rest, pending)?)?;
+    let (_, mut output) = link(project(rest, pending)?)?;
     Ok(std::iter::from_fn(|| output.next_piece()).collect())
 }
 

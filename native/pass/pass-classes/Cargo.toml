@@ -1,0 +1,12 @@
+[package]
+name = "pass-classes"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+js_regex = { workspace = true }
+link-api = { workspace = true }
+link-core = { workspace = true }
+link-shared = { workspace = true }
+model = { workspace = true }

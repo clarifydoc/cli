@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "linker", "file/*", "file-reader"]
+members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "pass/*", "linker", "file/*", "file-reader"]
 
 [workspace.dependencies]
 file-core = { path = "file/file-core" }
@@ -39,6 +39,8 @@ link-systemverilog = { path = "link/link-systemverilog" }
 link-templates = { path = "link/link-templates" }
 lookup = { path = "lookup" }
 model = { path = "model" }
+pass-classes = { path = "pass/pass-classes" }
+pass-edges = { path = "pass/pass-edges" }
 reader_core = { path = "reader-core" }
 tree-sitter = "=0.25.10"
 
