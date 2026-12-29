@@ -7,7 +7,6 @@ use crate::dispatch::targets::{span_named, Spans};
 use link_api::{NotAnswered, NumberMap, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, Ways};
 use link_shared::is_test_or_story;
-use link_shared::own_value;
 use model::{said, Confidence, FileAnalysis, FileId, Str, SubjectFlows, SubjectFlowsSubjects};
 
 /// How many members that only show another one are followed to the subject.
@@ -85,7 +84,7 @@ fn service_of(cx: &DispatchCx, file: &FileAnalysis, class: Text, member: Str) ->
     let (run, model) = (cx.run, cx.run.model());
     let Some(facts) = facts_of(cx, file) else { return Ok(None) };
     let types = run.at_key(facts.types, class).copied();
-    let Some(written) = said(own_value(run, types, run.text(member))) else { return Ok(None) };
+    let Some(written) = said(run.at_key(types, member.into()).copied()) else { return Ok(None) };
     let name = Text::from(written);
     let Some(import) = value_import(run, file.file_path, name) else {
         let is_here = facts.subjects.unwrap_or_default().of(model).iter().any(|subject| subject.class == written);

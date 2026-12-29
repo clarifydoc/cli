@@ -2,6 +2,7 @@
 //! `const transfer = inject("transferPlayer")` far below.
 
 use crate::components::project_of;
+use crate::dispatch::facts::context_values;
 use crate::dispatch::tags::modules::module_of;
 use crate::dispatch::tags::scripts::{Scripts, TEMPLATE};
 use crate::dispatch::targets::{clean_handler, Span};
@@ -26,19 +27,14 @@ struct Provider {
 /// of a key in the sub-project is the one. Of several it is the nearest whose markup leads down to the component.
 // port: src/extractors/plugins/javascript/dispatch.ts#JsProvideInjectResolver.resolve@c390df4d55b9
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
-    let model = cx.run.model();
-    let values = |file: &FileAnalysis, kind: ContextValueKind| {
-        let values = file.context_values(model).unwrap_or_default().of(model);
-        values.iter().filter(move |value| value.kind == kind)
-    };
     let mut links = Vec::new();
-    if !cx.files().any(|file| values(file, ContextValueKind::Inject).next().is_some()) {
+    if !cx.files().any(|file| context_values(cx.run, file, ContextValueKind::Inject).next().is_some()) {
         return Ok(links);
     }
     let scripts = Scripts::of(cx)?;
     let mut providers: NumberMap<(Text, Str), Vec<Provider>> = NumberMap::default();
     for file in cx.files() {
-        for value in values(file, ContextValueKind::Provide) {
+        for value in context_values(cx.run, file, ContextValueKind::Provide) {
             if let Some(function) = provided(&scripts, file, value)? {
                 providers.entry((project_of(file.project_id), value.key)).or_default().push(Provider { file: file.file_path, function });
             }
@@ -49,7 +45,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     }
     let users = Users::of(&scripts)?;
     for file in cx.files() {
-        for value in values(file, ContextValueKind::Inject) {
+        for value in context_values(cx.run, file, ContextValueKind::Inject) {
             let of_key = providers.get(&(project_of(file.project_id), value.key)).map_or(&[][..], Vec::as_slice);
             let mut found: Vec<Provider> = of_key.iter().filter(|provider| provider.file != file.file_path).copied().collect();
             if found.len() != 1 {

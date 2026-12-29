@@ -4,17 +4,13 @@
 
 use super::typed_values::{functions_named, home_of, Declares, Stated, TypedValue};
 use super::{inferred, names};
-use link_api::{NumberMap, NumberSet, Res, Text};
+use link_api::{NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use link_shared::{is_identifier, only};
 use model::{said, trim, FileAnalysis, FileId, PropFlowsArgLocals, Str};
 
-/// A function with the places that name it.
-struct Called<'m> {
-    file: FileId,
-    name: Text,
-    sites: Vec<(&'m FileAnalysis, &'m PropFlowsArgLocals)>,
-}
+/// The places that name a function, each with its file, by the file and the name of the function.
+type Called<'m> = NumberTable<(FileId, Text), Vec<(&'m FileAnalysis, &'m PropFlowsArgLocals)>>;
 
 /// The links of `param-type`.
 // port: src/extractors/plugins/javascript/prop-flows.ts#JsParamTypeResolver.resolve@4c82282f0783
@@ -23,13 +19,13 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let is_untyped = |stated: Option<Str>| matches!(trim(stated.map_or("", |stated| run.text(stated))), "" | "any" | "unknown");
     let mut links = Vec::new();
     let mut seen: NumberSet<(Spot, Text)> = NumberSet::default();
-    for Called { file, name, sites } in called(cx)? {
+    for ((file, name), sites) in called(cx)?.rows() {
         // The TypeScript parts the file and the name of its key at the last `#`, so a private name leads to no file.
-        if sites.iter().any(|(_, site)| site.reference.is_some()) || run.texts.get(name).contains('#') {
+        if sites.iter().any(|(_, site)| site.reference.is_some()) || run.texts.get(*name).contains('#') {
             continue;
         }
-        let file = run.analysis(file);
-        let Some(callee) = only(functions_named(run, file, name)) else { continue };
+        let file = run.analysis(*file);
+        let Some(callee) = only(functions_named(run, file, *name)) else { continue };
         for (index, param) in callee.params.of(model).iter().enumerate() {
             if !is_identifier(run.text(param.name)) || !is_untyped(param.r#type) {
                 continue;
@@ -69,19 +65,15 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
 }
 
 /// The functions that the files name with arguments, in the order in which they are found.
-fn called<'m>(cx: &DispatchCx<'_, 'm>) -> Res<Vec<Called<'m>>> {
+fn called<'m>(cx: &DispatchCx<'_, 'm>) -> Res<Called<'m>> {
     let model = cx.run.model();
-    let mut called: Vec<Called> = Vec::new();
-    let mut places: NumberMap<(FileId, Text), usize> = NumberMap::default();
+    let mut called = Called::default();
     for caller in cx.files() {
         let sites = caller.prop_flows.and_then(|flows| flows.of(model).arg_locals).unwrap_or_default();
         for site in sites.of(model) {
-            let Some((file, name)) = home_of(cx, caller, site.callee.into(), Declares::Function)? else { continue };
-            let place = *places.entry((file, name)).or_insert(called.len());
-            if place == called.len() {
-                called.push(Called { file, name, sites: Vec::new() });
+            if let Some(function) = home_of(cx, caller, site.callee.into(), Declares::Function)? {
+                called.push(function, (caller, site));
             }
-            called[place].sites.push((caller, site));
         }
     }
     Ok(called)

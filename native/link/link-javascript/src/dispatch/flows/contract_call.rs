@@ -4,7 +4,7 @@
 
 use crate::dispatch::targets::{innermost_at, Spans};
 use js_regex::js_regex;
-use link_api::{NumberMap, NumberSet, Res, Text};
+use link_api::{NumberMap, NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use link_shared::is_test_file;
 use model::{said, ClassInfo, ClassInfoKind, Confidence, ContractCallSite, FileAnalysis, FileId, FunctionInfo, Language, Num, Str};
@@ -35,8 +35,7 @@ struct Member<'m> {
 struct Contracts<'c, 'r, 'm> {
     cx: &'c DispatchCx<'r, 'm>,
     /// The classes by their name, in the order in which a name first appears.
-    classes: Vec<(Text, Vec<Home<'m>>)>,
-    by_name: NumberMap<Text, usize>,
+    classes: NumberTable<Text, Vec<Home<'m>>>,
     by_function: NumberMap<Str, Vec<Member<'m>>>,
     /// The names of `classes` in small letters.
     lowered: OnceCell<Vec<String>>,
@@ -84,18 +83,14 @@ fn is_callable(class: Text, function: &FunctionInfo) -> bool {
 impl<'c, 'r, 'm> Contracts<'c, 'r, 'm> {
     fn of(cx: &'c DispatchCx<'r, 'm>) -> Self {
         let (run, model) = (cx.run, cx.run.model());
-        let mut contracts = Contracts { cx, classes: Vec::new(), by_name: NumberMap::default(), by_function: NumberMap::default(), lowered: OnceCell::new() };
+        let mut contracts = Contracts { cx, classes: NumberTable::default(), by_function: NumberMap::default(), lowered: OnceCell::new() };
         for file in cx.files_of(Language::Solidity) {
             let path = run.path(file.file_path);
             let is_support = js_regex!(r"(?:^|\/)(?:mocks?|test|tests|script|scripts|lib|node_modules|vendor)\/|\.[ts]\.sol$", "i").test(path);
             let is_apart = is_support || is_test_file(path, Language::Solidity, run);
             for class in file.classes.of(model) {
                 let (name, home) = (run.class_name(class), Home { file: file.file_path, class, is_support, is_apart });
-                let place = *contracts.by_name.entry(name).or_insert(contracts.classes.len());
-                match contracts.classes.get_mut(place) {
-                    Some((_, homes)) => homes.push(home),
-                    None => contracts.classes.push((name, vec![home])),
-                }
+                contracts.classes.push(name, home);
                 for function in class.methods.of(model).iter().filter(|function| is_callable(name, function)) {
                     contracts.by_function.entry(function.name).or_default().push(Member { home, function });
                 }
@@ -105,7 +100,7 @@ impl<'c, 'r, 'm> Contracts<'c, 'r, 'm> {
     }
 
     fn homes(&self, class: Text) -> &[Home<'m>] {
-        self.by_name.get(&class).map_or(&[], |place| &self.classes[*place].1)
+        self.classes.get(class).map_or(&[], Vec::as_slice)
     }
 
     /// The functions that a call may mean, and how sure that is. None where nothing has the function, or no contract the name
@@ -144,27 +139,22 @@ impl<'c, 'r, 'm> Contracts<'c, 'r, 'm> {
         if stem.is_empty() {
             return Ok(Vec::new());
         }
-        let lowered = self.lowered.get_or_init(|| self.classes.iter().map(|(name, _)| run.texts.get(*name).to_lowercase()).collect());
+        let lowered = self.lowered.get_or_init(|| self.classes.rows().iter().map(|(name, _)| run.texts.get(*name).to_lowercase()).collect());
         let is_contract = |home: &Home| home.class.kind != Some(ClassInfoKind::Interface) && (is_test || !home.is_support);
         for is_named in [|name: &str, stem: &str| name == stem, |name: &str, stem: &str| name.ends_with(stem), |name: &str, stem: &str| name.starts_with(stem)]
         {
-            let mut narrowed: Vec<Member> = Vec::new();
-            let mut places: NumberMap<(FileId, u32), usize> = NumberMap::default();
-            for ((name, homes), lowered) in self.classes.iter().zip(lowered) {
+            let mut narrowed: NumberTable<(FileId, u32), Member> = NumberTable::default();
+            for ((name, homes), lowered) in self.classes.rows().iter().zip(lowered) {
                 if !is_named(lowered, &stem) || !homes.iter().any(is_contract) {
                     continue;
                 }
                 for member in self.answered_by(*name, function)?.into_iter().filter(|member| is_test || !member.home.is_apart) {
                     // Two contracts can have one function from a base. It keeps its first place, as the last of them has it.
-                    let place = *places.entry((member.home.file, member.function.line)).or_insert(narrowed.len());
-                    match narrowed.get_mut(place) {
-                        Some(known) => *known = member,
-                        None => narrowed.push(member),
-                    }
+                    narrowed.set((member.home.file, member.function.line), member);
                 }
             }
             if !narrowed.is_empty() {
-                return Ok(narrowed);
+                return Ok(narrowed.rows().iter().map(|(_, member)| *member).collect());
             }
         }
         Ok(Vec::new())
@@ -192,24 +182,18 @@ impl<'c, 'r, 'm> Contracts<'c, 'r, 'm> {
     /// stand together then.
     fn fitting(&self, candidates: Vec<Member<'m>>, arguments: Option<Num>) -> Vec<Member<'m>> {
         let Some(arguments) = arguments else { return candidates };
-        let mut groups: Vec<Vec<Member>> = Vec::new();
-        let mut places: NumberMap<(FileId, Text), usize> = NumberMap::default();
+        let mut groups: NumberTable<(FileId, Text), Vec<Member>> = NumberTable::default();
         for member in candidates {
-            let class = self.cx.run.class_name(member.home.class);
-            let place = *places.entry((member.home.file, class)).or_insert(groups.len());
-            match groups.get_mut(place) {
-                Some(group) => group.push(member),
-                None => groups.push(vec![member]),
-            }
+            groups.push((member.home.file, self.cx.run.class_name(member.home.class)), member);
         }
-        let fitting = |group: Vec<Member<'m>>| match group.len() {
-            1 => group,
+        let fitting = |group: &[Member<'m>]| match group {
+            [only] => vec![*only],
             _ => {
                 let functions: Vec<_> = group.iter().map(|member| member.function).collect();
                 self.cx.members.fitting(&functions, arguments.get()).into_iter().map(|place| group[place]).collect()
             }
         };
-        groups.into_iter().flat_map(fitting).collect()
+        groups.rows().iter().flat_map(|(_, group)| fitting(group)).collect()
     }
 }
 

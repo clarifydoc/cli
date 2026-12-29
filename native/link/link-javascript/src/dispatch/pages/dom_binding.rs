@@ -2,7 +2,7 @@ use super::scoped_handler::{has_handler, ScopedHandlers};
 use super::{is_script, FilesByName, ImportedFiles};
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberSet, NumberTable, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, COMPONENT};
+use link_shared::dispatch::{function_named, DispatchCx, DispatchLink, Spot, COMPONENT};
 use link_shared::is_identifier;
 use link_shared::written::ends_with_part;
 use model::{said, trim, Confidence, FileAnalysis, FileId, FunctionInfo, InteractiveElementInfo, Str};
@@ -177,19 +177,20 @@ fn named_handler_links(cx: &DispatchCx, handled: &NumberSet<(FileId, u32)>) -> R
 /// where it is written in place.
 // port: src/extractors/plugins/javascript/dom-binding-resolver.ts#handlerIn@935783037e13
 fn handler_in(cx: &DispatchCx, name: Option<Str>, line: u32, script: FileId, loaded: &[FileId]) -> Option<Spot> {
-    let functions = |script: FileId| cx.run.analysis(script).functions.of(cx.run.model()).iter();
+    let run = cx.run;
     match said(name) {
         Some(name) => {
             let others = loaded.iter().copied().filter(|other| *other != script);
             std::iter::once(script)
                 .chain(others)
-                .find_map(|script| functions(script).find(|function| function.name == name).map(|function| Spot::of(script, function)))
+                .find_map(|script| function_named(run, run.analysis(script), name.into()).map(|function| Spot::of(script, function)))
         }
         // Of two that begin on one line the last.
-        None => functions(script)
-            .filter(|function| (function.line..=function.end_line).contains(&line))
-            .max_by_key(|function| function.line)
-            .map(|function| Spot::of(script, function)),
+        None => {
+            let functions = run.analysis(script).functions.of(run.model()).iter();
+            let around = functions.filter(|function| (function.line..=function.end_line).contains(&line));
+            around.max_by_key(|function| function.line).map(|function| Spot::of(script, function))
+        }
     }
 }
 

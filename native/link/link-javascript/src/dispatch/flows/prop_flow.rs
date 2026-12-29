@@ -8,7 +8,7 @@ use super::typed_values::{functions_named, home_of, Declares, Stated, TypedValue
 use super::{inferred, names};
 use crate::dispatch::children::Children;
 use js_regex::js_regex;
-use link_api::{Cached, NotAnswered, NumberMap, NumberSet, Res, Text};
+use link_api::{Cached, NotAnswered, NumberMap, NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{function_named, functions_of, DispatchCx, DispatchLink, Spot};
 use link_shared::{destructured_props, is_identifier, only};
 use model::{said, CallInfo, FileAnalysis, FileId, FunctionInfo, PropFlowsBindings};
@@ -39,8 +39,8 @@ struct Rendered<'m> {
 struct Bound<'m> {
     /// Those that are a file.
     files: NumberMap<FileId, ByProp<'m>>,
-    /// Those that are a function, in the order in which they are found.
-    functions: Vec<Rendered<'m>>,
+    /// Those that are a function, by its file and name.
+    functions: NumberTable<(FileId, Text), Rendered<'m>>,
 }
 
 /// The links, each once.
@@ -67,7 +67,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         return Ok(links.links);
     }
     let bound = Bound::of(cx)?;
-    for component in &bound.functions {
+    for (_, component) in bound.functions.rows() {
         links.of_function(component)?;
     }
     for child in cx.files() {
@@ -98,7 +98,6 @@ impl<'m> Bound<'m> {
     fn of(cx: &DispatchCx<'_, 'm>) -> Result<Self, NotAnswered> {
         let run = cx.run;
         let mut bound = Bound::default();
-        let mut places: NumberMap<(FileId, Text), usize> = NumberMap::default();
         let children = Children::of(cx)?;
         for user in cx.files() {
             let bindings = bindings_of(cx, user);
@@ -117,11 +116,8 @@ impl<'m> Bound<'m> {
                 let Some((file, name)) = home_of(cx, user, binding.component.into(), Declares::Function)? else { continue };
                 let file = run.analysis(file);
                 let Some(function) = only(functions_named(run, file, name)) else { continue };
-                let place = *places.entry((file.file_path, name)).or_insert(bound.functions.len());
-                if place == bound.functions.len() {
-                    bound.functions.push(Rendered { file, function, tags: 0, is_spread: false, by_prop: NumberMap::default() });
-                }
-                let component = &mut bound.functions[place];
+                let rendered = || Rendered { file, function, tags: 0, is_spread: false, by_prop: NumberMap::default() };
+                let component = bound.functions.get_or_set((file.file_path, name), rendered);
                 match run.text(binding.prop) {
                     "*" => component.tags += 1,
                     "..." => component.is_spread = true,

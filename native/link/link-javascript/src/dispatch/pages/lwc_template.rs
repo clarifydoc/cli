@@ -14,29 +14,28 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         let Some(view) = template_of(run.path(script.file_path)).filter(|_| of_lwc(&script)).and_then(|template| cx.file(&template)) else { continue };
         let extends = |class: &&model::ClassInfo| class.extends.is_some_and(|above| run.text(above) == "LightningElement");
         let Some(class) = script.classes.of(model).iter().find(extends) else { continue };
-        let mut link = |line: u32, name: Text, symbol: Text, target: &FunctionInfo| {
-            if seen.insert((view, line, symbol)) {
+        let mut link = |line: u32, class: Option<&model::ClassInfo>, function: &FunctionInfo| {
+            let target = Spot::of_method(run, script.file_path, class, function);
+            if seen.insert((view, line, target.symbol)) {
                 let source = Spot { file: view, symbol: run.texts.keep(COMPONENT), line };
-                links.push(DispatchLink::between(source, name, Spot { file: script.file_path, symbol, line: target.line }, Confidence::Inferred));
+                links.push(DispatchLink::between(source, function.name.into(), target, Confidence::Inferred));
             }
         };
-        let member = |name: Text| run.texts.member(run.class_name(class), name);
         // Of two methods of one name the last.
         let mut methods: NumberTable<Text, &FunctionInfo> = NumberTable::default();
         class.methods.of(model).iter().for_each(|method| methods.set(method.name.into(), method));
         for element in run.analysis(view).interactive_elements.of(model) {
             let Some(handler) = said(element.handler).map(Text::from) else { continue };
             if let Some(method) = methods.get(handler) {
-                link(element.line, handler, member(handler), method);
+                link(element.line, Some(class), method);
             }
         }
-        let connected = run.texts.keep("connectedCallback");
-        if let Some(method) = methods.get(connected) {
-            link(1, connected, member(connected), method);
+        if let Some(method) = methods.get(run.texts.keep("connectedCallback")) {
+            link(1, Some(class), method);
         }
         // Where the module calls its wired adapters.
         if let Some(setup) = setup_of(run, script).filter(|setup| !setup.calls.is_empty()) {
-            link(1, setup.name.into(), setup.name.into(), setup);
+            link(1, None, setup);
         }
     }
     Ok(links)

@@ -145,7 +145,8 @@ What it keeps to:
   path or a dotted name, and `Run::at_key` and `own_value` for a value of a record by a text.
 - **A resolver of JavaScript reads components through [`Children`](link/link-javascript/src/dispatch/children.rs)** or
   `TagSources`, never `components` of the record: they give the tags of a namespace import (`<Club.Card>`) with the file
-  they come from. Handlers and how a target is drilled down to are in `targets.rs` beside it.
+  they come from. Beside it are the handlers, how a target is drilled down to and the lines of the functions of a file
+  (`Spans`) in `targets.rs`, and what a name is imported as in `modules.rs`.
 - **`RouteFact.data` is read with a record of its own form**, through `facts_of` and `read_data`
   ([route_data.rs](link/link-shared/src/dispatch/route_data.rs)). Data of another form is a stop, never an empty value.
 

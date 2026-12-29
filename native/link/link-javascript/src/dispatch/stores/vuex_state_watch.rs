@@ -1,5 +1,6 @@
-use super::getters::{store_watch, Getters, OF_GETTER};
+use super::getters::{Getters, OF_GETTER};
 use super::registry::{ForeignMutations, Module, Root, Stores};
+use crate::dispatch::facts::{store_watch, without_star};
 use crate::dispatch::targets::{span_named, Spans};
 use link_api::{Cached, NotAnswered, NumberSet, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
@@ -35,7 +36,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let (run, model) = (cx.run, cx.run.model());
     let is_of_vuex = |watcher: &&StoreWatchWatchers| watcher.reads.of(model).iter().any(|read| run.text(read.factory) == OF_VUEX);
     let files_with = |holds: &dyn Fn(&model::StoreWatch) -> bool| {
-        cx.files().filter(|file| file.store_watch(model).is_some_and(|watch| holds(watch.of(model)))).map(|file| file.file_path).collect::<Vec<_>>()
+        cx.files().map(|file| file.file_path).filter(|file| store_watch(run, *file).is_some_and(holds)).collect::<Vec<_>>()
     };
     let watching = files_with(&|watch| watch.watchers.unwrap_or_default().of(model).iter().any(|watcher| is_of_vuex(&watcher)));
     let writing = files_with(&|watch| watch.state_writes.is_some_and(|writes| !writes.is_empty()));
@@ -49,7 +50,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let mut known = NumberSet::default();
     for file in writing {
         let places = places_of(&stores, file)?;
-        let writes = store_watch(&stores, file).and_then(|watch| watch.state_writes).unwrap_or_default().of(model);
+        let writes = store_watch(run, file).and_then(|watch| watch.state_writes).unwrap_or_default().of(model);
         for Watching { file: watcher_file, roots, watchers } in &watching {
             let places: Vec<Place> = places.iter().copied().filter(|place| roots.contains(&place.root)).collect();
             for (watcher, line) in watchers {
@@ -76,7 +77,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
 
 /// How a link names a read, where the write has no spelling of its own.
 fn name_of(read: &str) -> String {
-    read.strip_suffix('*').unwrap_or(read).replacen(OF_GETTER, "", 1)
+    without_star(read).replacen(OF_GETTER, "", 1)
 }
 
 impl<'m> Watching<'m> {
@@ -85,7 +86,7 @@ impl<'m> Watching<'m> {
         let roots = if stores.roots().len() == 1 { vec![0] } else { stores.preferred(file)?.to_vec() };
         let spans = Spans::of(stores.cx);
         let spans = spans.in_file(run, file);
-        let watchers = store_watch(stores, file).and_then(|watch| watch.watchers).unwrap_or_default().of(model).iter();
+        let watchers = store_watch(run, file).and_then(|watch| watch.watchers).unwrap_or_default().of(model).iter();
         let runs = |watcher: &'m StoreWatchWatchers| Some((watcher, span_named(spans, watcher.function.into())?.line));
         Ok(Watching { file, roots, watchers: watchers.filter_map(runs).collect() })
     }
@@ -131,7 +132,7 @@ impl Mutations<'_, '_, '_, '_> {
             let reads = self.getters.paths(place.root, read)?;
             // A write of members that the file cannot name meets every read that is not below a module.
             let is_of_module = |read: &str| {
-                let head = first_part(read.strip_suffix('*').unwrap_or(read), '.');
+                let head = first_part(without_star(read), '.');
                 self.stores.tree(place.root).rows().iter().any(|(namespace, _)| first_part(texts.get(*namespace), '/') == head)
             };
             meets = reads.iter().any(|read| if written.is_empty() { !is_of_module(read) } else { same_cell(&written, read) });

@@ -1,8 +1,9 @@
 //! The state that a getter of a store reads.
 
 use super::registry::{is_namespaced, Module, Root, Stores};
+use crate::dispatch::facts::store_watch;
 use link_api::{Cached, NotAnswered, Text};
-use model::{FileId, StoreWatch, StoreWatchGetterReads, Str};
+use model::{FileId, StoreWatchGetterReads, Str};
 use std::rc::Rc;
 
 /// How many getters are followed that a getter reads.
@@ -10,12 +11,6 @@ const MAX_GETTERS: usize = 24;
 
 /// Before the name of a getter, where a watcher reads one and no state.
 pub const OF_GETTER: &str = "@getter:";
-
-/// What a file says of watched state.
-pub fn store_watch<'m>(stores: &Stores<'_, '_, 'm>, file: FileId) -> Option<&'m StoreWatch> {
-    let model = stores.cx.run.model();
-    stores.cx.run.analysis(file).store_watch(model).map(|watch| watch.of(model))
-}
 
 /// The getters of all stores.
 pub struct Getters<'s, 'c, 'r, 'm> {
@@ -109,7 +104,7 @@ impl<'s, 'c, 'r, 'm> Getters<'s, 'c, 'r, 'm> {
     fn collect(&self, module: FileId, namespace: Option<Text>, name: &str, into: &mut Vec<Match<'m>>) -> Result<(), NotAnswered> {
         let run = self.stores.cx.run;
         for file in self.stores.own_files_of(module)? {
-            let getters = store_watch(self.stores, file).and_then(|watch| watch.getter_reads).unwrap_or_default().of(run.model());
+            let getters = store_watch(run, file).and_then(|watch| watch.getter_reads).unwrap_or_default().of(run.model());
             let named = getters.iter().filter(|getter| run.text(getter.name) == name && (file == module || run.text(getter.table) == "getters"));
             into.extend(named.map(|getter| Match { getter, namespace }));
         }

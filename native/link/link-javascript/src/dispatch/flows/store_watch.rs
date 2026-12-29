@@ -5,6 +5,7 @@
 use super::inferred;
 use super::typed_values::{functions_named, home_of, Declares};
 use crate::components::is_nuxt_config;
+use crate::dispatch::facts::{store_watch, without_star};
 use crate::dispatch::modules::first_import;
 use crate::dispatch::targets::{span_named, Spans};
 use link_api::{Cached, NotAnswered, NumberMap, NumberSet, Res, Text};
@@ -35,7 +36,7 @@ struct Stores<'c, 'r, 'm> {
 // port: src/extractors/plugins/javascript/store-watch.ts#JsStoreWatchResolver.resolve@48d1cd2cedc3
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let (run, model) = (cx.run, cx.run.model());
-    let any = |has: fn(StoreWatch) -> bool| cx.files().any(|file| facts_of(cx, file).is_some_and(has));
+    let any = |has: fn(&StoreWatch) -> bool| cx.files().any(|file| store_watch(run, file.file_path).is_some_and(has));
     if !any(|facts| !facts.watchers.unwrap_or_default().is_empty()) || !any(|facts| !facts.writes.unwrap_or_default().is_empty()) {
         return Ok(Vec::new());
     }
@@ -45,7 +46,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     // What each computed that a store returns reads: who watches it runs when that is written.
     let mut derived: NumberMap<(Store, Text), List<Str>> = NumberMap::default();
     for file in cx.files() {
-        let Some(facts) = facts_of(cx, file) else { continue };
+        let Some(facts) = store_watch(run, file.file_path) else { continue };
         for write in facts.writes.unwrap_or_default().of(model) {
             let own = (file.file_path, write.store.into());
             let store = if write.via_factory.is_some() { stores.of(file, own.1)? } else { Some(own) };
@@ -62,7 +63,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let mut seen: NumberSet<(Spot, FileId, Str)> = NumberSet::default();
     let mut started: NumberSet<(FileId, u32, Str)> = NumberSet::default();
     for file in cx.files() {
-        for watcher in facts_of(cx, file).and_then(|facts| facts.watchers).unwrap_or_default().of(model) {
+        for watcher in store_watch(run, file.file_path).and_then(|facts| facts.watchers).unwrap_or_default().of(model) {
             let Some(span) = span_named(spans.in_file(run, file.file_path), watcher.function.into()) else { continue };
             let target = span.at(file.file_path);
             if runs_at_once(cx, file, watcher) && started.insert((file.file_path, watcher.line, watcher.function)) {
@@ -105,11 +106,6 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     Ok(links)
 }
 
-fn facts_of(cx: &DispatchCx, file: &FileAnalysis) -> Option<StoreWatch> {
-    let model = cx.run.model();
-    file.store_watch(model).map(|facts| *facts.of(model))
-}
-
 /// Whether the setup of the component runs the watcher once, before anything is written. The cells of the component say so
 /// already for those that they have.
 fn runs_at_once<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, watcher: &StoreWatchWatchers) -> bool {
@@ -122,10 +118,6 @@ fn runs_at_once<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, watcher: &S
     !is_said && setup_of(run, file).is_some()
 }
 
-fn without_star(path: &str) -> &str {
-    path.strip_suffix('*').unwrap_or(path)
-}
-
 /// Whether some function of the file calls the name, by itself or as a member (`load()`, `clubs.load()`).
 // port: src/extractors/plugins/javascript/store-watch.ts#callsFunction@f3dd499f870e
 fn calls_function<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, name: &str) -> bool {
@@ -136,7 +128,7 @@ fn calls_function<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, name: &st
 /// Whether the name is a composable of the file: it writes state of its own or gives computeds of it.
 fn is_composable(cx: &DispatchCx, file: &FileAnalysis, name: Text) -> bool {
     let model = cx.run.model();
-    facts_of(cx, file).is_some_and(|facts| {
+    store_watch(cx.run, file.file_path).is_some_and(|facts| {
         let is_written = |write: &StoreWatchWrites| write.via_factory.is_none() && write.store == name;
         facts.writes.unwrap_or_default().of(model).iter().any(is_written)
             || facts.derived.unwrap_or_default().of(model).iter().any(|computed| computed.store == name)
