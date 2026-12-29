@@ -59,10 +59,6 @@ impl Links<'_, '_, '_> {
     }
 }
 
-fn spot(file: FileId, function: &FunctionInfo) -> Spot {
-    Spot { file, symbol: function.name.into(), line: function.line }
-}
-
 /// The names that the reader has put as marks on the code of a page: `Extension(ClubTable)`. None is an empty one.
 // port: src/extractors/plugins/sfmarkup/resolver.ts#leaf@c5aa37be4b02
 fn said_as<'m>(run: &Run<'m>, setup: &FunctionInfo, mark: &str) -> Vec<Option<&'m str>> {
@@ -167,7 +163,7 @@ impl<'c, 'r, 'm> Bundle<'c, 'r, 'm> {
     fn function(&self, file: Option<FileId>, kind: &str, name: &str) -> Option<Spot> {
         let (run, file) = (self.cx.run, file?);
         let name = run.texts.find(&[self.stem, kind, ".", name].concat())?;
-        run.analysis(file).functions.of(run.model()).iter().find(|function| function.name == name).map(|function| spot(file, function))
+        run.analysis(file).functions.of(run.model()).iter().find(|function| function.name == name).map(|function| Spot::of(file, function))
     }
 
     fn handler(&self, name: Str) -> Option<Spot> {
@@ -185,7 +181,7 @@ impl<'c, 'r, 'm> Bundle<'c, 'r, 'm> {
         for file in [self.controller, self.helper, self.renderer].into_iter().flatten() {
             for function in run.analysis(file).functions.of(model) {
                 for call in function.calls.of(model) {
-                    let source = Spot { line: call.line, ..spot(file, function) };
+                    let source = Spot { line: call.line, ..Spot::of(file, function) };
                     if let Some(action) = call.target.and_then(|target| run.text(target).strip_prefix(SERVER_ACTION)) {
                         // Only a method that the class opens to components is one.
                         let is_open = |method: &&FunctionInfo| {
@@ -259,7 +255,7 @@ fn event_links(bundles: &[Bundle], links: &mut Links) {
                         let is_shown = |bound: &Bound| bound.component == stem || (bound.is_handler_tag && place != number && shown.contains(&stem));
                         for bound in bound.iter().filter(|bound| bound.event == event && (of_app || is_shown(bound))) {
                             if let Some(handler) = parent.handler(bound.handler) {
-                                links.add(Spot { line: call.line, ..spot(file, function) }, call.name, handler, Confidence::Inferred);
+                                links.add(Spot { line: call.line, ..Spot::of(file, function) }, call.name, handler, Confidence::Inferred);
                             }
                         }
                     }

@@ -126,7 +126,7 @@ impl<'m> Said<'_, '_, '_, 'm> {
             self.links.push(link);
         };
         if let Some(function) = hit.function {
-            link(Spot { file: hit.file, symbol: function.name.into(), line: function.line }, None);
+            link(Spot::of(hit.file, function), None);
         }
         hit.methods.iter().for_each(|method| link(method.at, method.through));
         Ok(())

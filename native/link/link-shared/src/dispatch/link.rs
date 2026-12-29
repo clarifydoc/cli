@@ -1,5 +1,5 @@
 use link_api::Text;
-use model::{Confidence, FileId, SymbolLinkRelation};
+use model::{Confidence, FileId, FunctionInfo, SymbolLinkRelation};
 
 /// Either end of a link: a function, a method (`Club.play`) or a class of a file, and the line that the link says of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -7,6 +7,13 @@ pub struct Spot {
     pub file: FileId,
     pub symbol: Text,
     pub line: u32,
+}
+
+impl Spot {
+    /// A function that no class holds.
+    pub fn of(file: FileId, function: &FunctionInfo) -> Self {
+        Spot { file, symbol: function.name.into(), line: function.line }
+    }
 }
 
 /// A place that a link goes through (`UsageSite`).

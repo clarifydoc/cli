@@ -54,10 +54,6 @@ fn distinct(files: impl Iterator<Item = FileId>) -> Vec<FileId> {
     files.filter(|file| seen.insert(*file)).collect()
 }
 
-fn spot_of(file: FileId, function: &FunctionInfo) -> Spot {
-    Spot { file, symbol: function.name.into(), line: function.line }
-}
-
 /// The files that the pages and scripts load.
 struct Loads<'c, 'r, 'm> {
     cx: &'c DispatchCx<'r, 'm>,
@@ -106,7 +102,7 @@ impl Loads<'_, '_, '_> {
         for level in self.levels(page)?.iter() {
             let mut named = level
                 .iter()
-                .flat_map(|script| run.analysis(*script).functions.of(run.model()).iter().filter(is_named).map(|function| spot_of(*script, function)));
+                .flat_map(|script| run.analysis(*script).functions.of(run.model()).iter().filter(is_named).map(|function| Spot::of(*script, function)));
             if let Some(first) = named.next() {
                 return Ok(named.next().is_none().then_some(first));
             }
@@ -185,13 +181,13 @@ fn handler_in(cx: &DispatchCx, name: Option<Str>, line: u32, script: FileId, loa
             let others = loaded.iter().copied().filter(|other| *other != script);
             std::iter::once(script)
                 .chain(others)
-                .find_map(|script| functions(script).find(|function| function.name == name).map(|function| spot_of(script, function)))
+                .find_map(|script| functions(script).find(|function| function.name == name).map(|function| Spot::of(script, function)))
         }
         // Of two that begin on one line the last.
         None => functions(script)
             .filter(|function| (function.line..=function.end_line).contains(&line))
             .max_by_key(|function| function.line)
-            .map(|function| spot_of(script, function)),
+            .map(|function| Spot::of(script, function)),
     }
 }
 
