@@ -19,7 +19,7 @@ pub(in crate::tail::overloads) struct BoundType {
 impl<'m> Picking<'_, '_, 'm> {
     /// The declared type of the parameter or the local of the name. `link` is a copy, whose source a route's body changes
     /// ([`CallSite::typing`]). None where nothing of the name is bound or its type is not decided: bindings of other types, a type
-    /// parameter, an alias, a path, a name that several classes have (`boundType`, symbol-linker.ts:5629).
+    /// parameter, an alias, a path, a name that several classes have (`boundType`, symbol-linker.ts:5631).
     // port: src/core/symbol-linker.ts#boundType@1fef85c83e18
     pub(in crate::tail::overloads) fn bound_type(&self, link: &Link, site: &CallSite<'m>, name: Text) -> Res<Option<BoundType>> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
@@ -62,7 +62,7 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(None);
         }
         // A path under a package that the project declares (`league.Club.Kit`) may name what a class of it holds.
-        let Some(import) = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name)) else { outside!(5646) };
+        let Some(import) = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name)) else { outside!(5648) };
         let source = run.text(import.source);
         let of_project = |package: &str| source.strip_prefix(package).is_some_and(|rest| rest.starts_with('.'));
         let own = run.files().iter().any(|file| said(file.package_name(model)).is_some_and(|package| of_project(run.text(package))));

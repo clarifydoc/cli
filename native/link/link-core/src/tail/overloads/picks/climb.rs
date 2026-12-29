@@ -257,7 +257,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let key = (of.target_file, of.target_symbol);
         self.picks.inherits.get_or_try(key, || {
             let cx = self.cx;
-            let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { outside!(4279) };
+            let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { outside!(4281) };
             // Most groups need no walk.
             if self.is_only_group(method) || !self.states_supertype(of.target_file, owner) {
                 return Ok(false);

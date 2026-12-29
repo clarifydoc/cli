@@ -3728,9 +3728,11 @@ function pickOverloads(links: SymbolLink[], analyses: readonly FileAnalysis[], a
   /**
    * Whether a construction from one value of the class itself runs the copy the language gives every class
    * (`calls.implicitCopies`): none of its constructors takes a value of the class, or of a type nobody states. `maybe`: so
-   * may one whose value the text of the call does not tell ({@link mayPassOwnClass}).
+   * may one whose value the text of the call does not tell ({@link mayPassOwnClass}). A list of none has nothing to say (a
+   * reference that every constructor misfits).
    */
   const copiesImplicitly = (list: Overload[], site: Site, link: SymbolLink, maybe = false): boolean => {
+    if (list.length === 0) return false;
     const { file, typeKey } = list[0]!;
     // The link names the class itself, or its constructor.
     const onClass = ctorsOf.has(`${link.targetFile}\u0000${link.targetSymbol}`);

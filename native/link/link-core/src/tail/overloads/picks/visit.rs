@@ -111,7 +111,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let mut methods = run.analysis(of.target_file).classes.of(model).iter().flat_map(|class| class.methods.of(model));
             match methods.find(|method| Line::of(method.line) == first.line).and_then(|method| method.paired_with(model)) {
                 Some(pair) => {
-                    let Some(file) = run.file(run.text(pair.of(model).file)) else { outside!(4876) };
+                    let Some(file) = run.file(run.text(pair.of(model).file)) else { outside!(4878) };
                     Some(file)
                 }
                 None => None,
@@ -368,7 +368,7 @@ impl<'m> Picking<'_, '_, 'm> {
     fn rest_on_declaring_class(&self, link: LinkId, scoped: bool, constructor: Line) -> Res<()> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let of = self.link(link);
-        let Some((owner, _)) = self.cx.cut_at_last_dot(of.target_symbol) else { outside!(4984) };
+        let Some((owner, _)) = self.cx.cut_at_last_dot(of.target_symbol) else { outside!(4986) };
         let classes = run.analysis(of.target_file).classes.of(model).iter();
         let named: Vec<&ClassInfo> = classes.filter(|class| run.class_name(class) == owner && class.extension.is_none()).collect();
         let declares = |class: &&ClassInfo| class.methods.of(model).iter().any(|method| Line::of(method.line) == constructor);
@@ -400,7 +400,7 @@ impl<'m> Picking<'_, '_, 'm> {
         if let Some(holder) = self.converting_holder(link, &lines, list)? {
             lines.retain(|line| *line != holder);
         }
-        let Some(first) = lines.first().copied() else { outside!(5022) };
+        let Some(first) = lines.first().copied() else { outside!(5024) };
         let held: Vec<Line> = lines.iter().copied().filter(|line| !is(line, &|overload| overload.bodyless)).collect();
         if held.is_empty() {
             // Only overloads without a body: the class is all that the call reaches here.
@@ -418,7 +418,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let is_in_part = |line: &Line| part.is_some_and(|part| is(line, &|overload| overload.defined.is_some_and(|body| body.file == part)));
             let in_part: Vec<Line> = rests.iter().copied().filter(is_in_part).collect();
             let left = if in_part.is_empty() { preferring(rests, |line| !is(line, &|overload| overload.defined.is_some())) } else { in_part };
-            let Some(line) = left.into_iter().min() else { outside!(5044) };
+            let Some(line) = left.into_iter().min() else { outside!(5046) };
             self.rest_at(link, line);
         }
         if lines.len() == 1 {

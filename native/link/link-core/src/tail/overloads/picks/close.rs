@@ -29,7 +29,7 @@ impl<'m> Picking<'_, '_, 'm> {
         self.rest_on_bodies()?;
         // A line past every line stands for an overload and is none of a file. No link of the list may keep one.
         let is_left_past = |link: &LinkId| self.line_of(*link).past > 0 && !self.picks.unfit.borrow().contains(*link);
-        never!(self.links.borrow().order().iter().any(is_left_past), 5132);
+        never!(self.links.borrow().order().iter().any(is_left_past), 5134);
         if let Some(ties) = ties {
             for (link, tied) in self.picks.tied_on.take().rows() {
                 let of = self.link(*link);
@@ -196,7 +196,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// Where the bodies of an overload stand: in its own place, or in those of the definitions that its declaration has.
     fn bodies_of(&self, overload: OverloadId) -> Res<Rc<[Body]>> {
         let of = self.overload(overload);
-        never!(of.defined.is_none() && of.line.past > 0, 5091);
+        never!(of.defined.is_none() && of.line.past > 0, 5093);
         let first = of.defined.unwrap_or(Body { file: of.file, line: of.line.line, symbol: None });
         Ok([first].into_iter().chain(of.twins.iter().copied()).collect())
     }

@@ -328,7 +328,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The call whose written scope is that of the link: its own, else one that stands for all of its name on its line. None
     /// too where these write different scopes (`rank(x) + ::rank(x)`).
-    // The three lines that `throughWrittenNamespace` and `nearestNamespace` share (`writtenScopesOf`, symbol-linker.ts:4578).
+    // The three lines that `throughWrittenNamespace` and `nearestNamespace` share (`writtenScopesOf`, symbol-linker.ts:4580).
     pub(in crate::tail::overloads) fn call_with_scope(&self, link: LinkId) -> Res<Option<Id<CallInfo>>> {
         let of = self.link(link);
         // The rows of the file are read before one of them is looked for.

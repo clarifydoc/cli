@@ -101,7 +101,7 @@ impl Picking<'_, '_, '_> {
             // A call that is written on the class rests where its member is found under that name, and so does a tie among them.
             let of = self.link(link);
             let twin = if on_class {
-                let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { outside!(4812) };
+                let Some((owner, method)) = cx.cut_at_last_dot(of.target_symbol) else { outside!(4814) };
                 let key = cx.class_level_key(owner, method);
                 key.and_then(|key| cx.tables.symbols.get(of.target_file, key)).map(|twin| Line::of(twin.line))
             } else {

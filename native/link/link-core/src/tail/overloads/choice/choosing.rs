@@ -85,7 +85,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The choice of one call. Where it is a tie of the member with those that an anonymous instance writes inside a method, a
     /// call on a receiver of a declared type chooses once more without the latter: such a call never reaches them. That counts
-    /// only where it chooses one (`chooseAt`, symbol-linker.ts:4042).
+    /// only where it chooses one (`chooseAt`, symbol-linker.ts:4044).
     pub(super) fn choose_at(&self, list: &[OverloadId], site: &CallSite<'m>, link: LinkId, class_link: bool) -> Res<Option<Choice>> {
         let first = self.choose_in(list, site, link, class_link)?;
         let is_open = |overload: &OverloadId| !self.overload(*overload).enclosed;
@@ -106,10 +106,10 @@ impl<'m> Picking<'_, '_, 'm> {
     /// the instance first, and one to a function with a receiver that receiver. It is a tie of all where nothing says what is
     /// handed, where that is unknown and the project declares a method of the name it is handed to, or where none takes it.
     /// Where one argument more may be handed, the overloads of both readings are tied (`chooseReferenced`,
-    /// symbol-linker.ts:4057). The list is not empty.
+    /// symbol-linker.ts:4059). The list is not empty.
     pub(super) fn choose_referenced(&self, list: &[OverloadId], site: &CallSite<'m>, link: LinkId, class_link: bool) -> Res<Option<Choice>> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
-        let Some(handed) = site.call.of(model).handed(model).map(|handed| handed.of(model)) else { outside!(4058) };
+        let Some(handed) = site.call.of(model).handed(model).map(|handed| handed.of(model)) else { outside!(4060) };
         let any = || {
             let mut lines: Vec<Line> = Vec::new();
             for overload in list {
@@ -186,7 +186,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The overload as a reference reaches it: its receiver is its first parameter, or else the instance, where the reference
-    /// goes through the type (`taking`, symbol-linker.ts:4077).
+    /// goes through the type (`taking`, symbol-linker.ts:4079).
     pub(super) fn handed_instance(&self, overload: OverloadId, instance: Option<Text>) -> OverloadId {
         let own = self.overload(overload);
         let receiver = own.receiver_param.map(Param::Declared);
@@ -203,7 +203,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The arguments cannot tell these apart: a tie, without those of a variable count where the language takes them last
-    /// (`tied`, symbol-linker.ts:4100).
+    /// (`tied`, symbol-linker.ts:4102).
     pub(super) fn tied(&self, family: &[OverloadId], ranked: Ranking<'m>) -> Option<Choice> {
         let is_fixed = |overload: &OverloadId| !self.overload(*overload).variadic;
         let fixed: Vec<OverloadId> = family.iter().copied().filter(|overload| !ranked.ranks() || is_fixed(overload)).collect();
@@ -217,7 +217,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Writes into the link that its overload is chosen, and gives its line. Of a tie it writes the number, and gives nothing
-    /// (`settle`, symbol-linker.ts:4108).
+    /// (`settle`, symbol-linker.ts:4110).
     pub(in crate::tail::overloads) fn settle(&self, link: LinkId, choice: Option<&Choice>) -> Option<Line> {
         match choice? {
             Choice::One { line, .. } => {
