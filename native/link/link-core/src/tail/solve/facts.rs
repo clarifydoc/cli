@@ -105,11 +105,14 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     ///
     /// It is `seedOf` of `solve`.
     fn seed_of(&self, scope: ScopeId, name: Text, line: u32) -> Res<Option<HeldTarget>> {
-        let model = self.cx.run.model();
-        let of = self.scopes.get(scope);
-        let states_columns = |function: &Id<model::FunctionInfo>| function.of(model).column(model).is_some() && function.of(model).end_column(model).is_some();
-        let found = self.host.resolve_seed(of.file, of.symbol, name, line, of.function.filter(states_columns))?;
-        Ok(found.map(|target| self.placed(target)))
+        self.seeds.get_or_try((scope, name, line), || {
+            let model = self.cx.run.model();
+            let of = self.scopes.get(scope);
+            let states_columns =
+                |function: &Id<model::FunctionInfo>| function.of(model).column(model).is_some() && function.of(model).end_column(model).is_some();
+            let found = self.host.resolve_seed(of.file, of.symbol, name, line, of.function.filter(states_columns))?;
+            Ok(found.map(|target| self.placed(target)))
+        })
     }
 
     /// Weighs the lambdas: each stands for the functions that its body calls and the held values that it runs, and for none

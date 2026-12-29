@@ -12,20 +12,22 @@ use crate::name_set::NameSet;
 use crate::tail::values::host::HeldTarget;
 use crate::tail::{FlowHost, HandedNeed};
 use crate::{Cx, Link, Res};
-use link_api::{NumberMap, NumberSet, NumberTable, Text};
+use link_api::{Cached, NumberMap, NumberSet, NumberTable, Text};
 use model::{FileId, Id, ValueFlowFactSeed};
 
 /// What no solve changes: the functions with their facts, and what they bind.
 pub(super) struct Ground<'r, 'm> {
     pub(super) scopes: Scopes<'r, 'm>,
     pub(super) bindings: Bindings,
+    /// What a name written in a function on a line means. Every solve asks for the same ones.
+    pub(super) seeds: Cached<(ScopeId, Text, u32), Option<HeldTarget>>,
 }
 
 impl<'r, 'm> Ground<'r, 'm> {
     pub(super) fn of(cx: Cx<'r, 'm>) -> Res<Self> {
         let Some(twins) = &cx.tables.line_twins else { outside!("value-flow", 396) };
         let scopes = Scopes::of(cx, twins)?;
-        Ok(Ground { bindings: Bindings::of(cx, &scopes), scopes })
+        Ok(Ground { bindings: Bindings::of(cx, &scopes), scopes, seeds: Cached::default() })
     }
 }
 
@@ -99,6 +101,7 @@ pub(super) struct Solver<'s, 'h, 'r, 'm> {
     pub(super) cx: Cx<'r, 'm>,
     pub(super) scopes: &'s Scopes<'r, 'm>,
     pub(super) bindings: &'s Bindings,
+    pub(super) seeds: &'s Cached<(ScopeId, Text, u32), Option<HeldTarget>>,
     pub(super) kind: Kind,
     budget: u64,
 
@@ -137,12 +140,13 @@ pub(super) struct Solver<'s, 'h, 'r, 'm> {
 impl<'s, 'h, 'r, 'm> Solver<'s, 'h, 'r, 'm> {
     // port: src/core/value-flow.ts#solve@a70ddfba2bea
     pub(super) fn new(host: &'s FlowHost<'h, 'r, 'm>, ground: &'s Ground<'r, 'm>, kind: Kind) -> Self {
-        let Ground { scopes, bindings } = ground;
+        let Ground { scopes, bindings, seeds } = ground;
         Solver {
             host,
             cx: host.cx,
             scopes,
             bindings,
+            seeds,
             kind,
             budget: host.options.base_budget + scopes.count_facts() * host.options.budget_per_fact,
             cells: Cells::default(),
