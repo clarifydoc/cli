@@ -109,7 +109,7 @@ function run({ exports: x, said }: NativeInstance<LinkerExports>, input: ChainIn
   write(PARTS.pendingLinks, pendingLinks);
 
   ask(() => x.finish(linker));
-  const parts: Record<string, unknown[]> = {};
+  const parts: Record<string, unknown[]> = Object.create(null);
   while (ask(() => x.next_piece(linker)) === PIECE) {
     const { part, items } = JSON.parse(result()) as { part: string; items: unknown[] };
     const list = (parts[part] ??= []);

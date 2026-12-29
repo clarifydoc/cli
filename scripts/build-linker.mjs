@@ -3,7 +3,7 @@
 // copies it to dist/native/ where it is there (copy-grammars.mjs).
 //
 // Needs rustup's cargo (native/rust-toolchain.toml pins the compiler and its wasm32-wasip1 target), and no C compiler.
-// The module carries the hash of its sources (`sourcesHash`), as the readers do: check-native.mjs says when it is old.
+// The module carries the hash of its sources (`sourcesHash`), as the readers do: linker-module.test.ts fails on an old one.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

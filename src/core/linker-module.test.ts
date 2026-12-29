@@ -1,4 +1,5 @@
 /** The linker in Rust gives what the TypeScript gives, and writes the same into its input. */
+import { resolve } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
@@ -8,12 +9,21 @@ import type { ChainInput, ChainOutput } from "./linker-boundary.js";
 import { hasLinkerModule } from "./linker-module.js";
 import { analysesOf, leagueAnalyses, leagueInput } from "./linker-project-testkit.js";
 import { CHAIN_OUTPUT_SHAPE, LINKER_SHAPES, SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
+import { nativeModule } from "./native-module.js";
 
 // scripts/lib/type-shapes.mjs is plain JavaScript a script runs; a variable path keeps tsc out of it.
 const path = "../../scripts/lib/type-shapes.mjs";
 const { readShapes } = (await import(/* @vite-ignore */ path)) as {
   readShapes: (roots: Array<{ name: string; file: string; type: string }>) => Promise<{ shapes: Record<string, Shape>; table: ShapeTable; unread: Map<string, string> }>;
 };
+
+interface Native {
+  LINKER: string;
+  sourcesHash(root: string, name: string): string;
+  stampOf(module: WebAssembly.Module): string | null;
+}
+const nativePath = "../../scripts/native-readers.mjs";
+const native = (await import(/* @vite-ignore */ nativePath)) as Native;
 
 /** What the test project of the linker has no case of: a route nothing registers, and a request handed to a mediator. */
 const MORE: Record<string, string> = {
@@ -86,6 +96,10 @@ describe("the linker in Rust", () => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
     return { output: linkChain(own, undefined, (message) => warnings.push(message)), warnings };
   };
+
+  it("is built from the sources that stand here: node scripts/build-linker.mjs", () => {
+    expect(native.stampOf(nativeModule(native.LINKER))).toBe(native.sourcesHash(resolve(import.meta.dirname, "../.."), native.LINKER));
+  });
 
   it("gives the output of the TypeScript and leaves its input as that does", () => {
     const [mine, theirs] = [input(), input()];

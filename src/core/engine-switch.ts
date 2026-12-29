@@ -18,6 +18,8 @@ import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
 import { LINKER_SHAPES } from "./linker-shapes.js";
 import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
 import { shortened } from "./cut-text.js";
+import { byOrdinalKey } from "./ordinal.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * What a unit's data looks like: which of its objects are records, whose keys have no order. An object it does not
@@ -62,7 +64,7 @@ function setting(): EngineChoice | undefined {
 }
 
 function unitNamed(name: string): EngineUnit {
-  const unit = Object.hasOwn(ENGINE_UNITS, name) ? ENGINE_UNITS[name] : undefined;
+  const unit = ownValue(ENGINE_UNITS, name);
   if (!unit) throw new Error(`no unit "${name}" in ENGINE_UNITS`);
   return unit;
 }
@@ -78,9 +80,9 @@ export function engineOf(name: string): EngineChoice {
  */
 export function engineStamp(): string {
   const chosen = setting();
-  return Object.keys(ENGINE_UNITS)
-    .sort()
-    .map((name) => ({ name, runs: chosen ?? ENGINE_UNITS[name]!.default }))
+  return Object.entries(ENGINE_UNITS)
+    .sort(byOrdinalKey(([name]) => name))
+    .map(([name, unit]) => ({ name, runs: chosen ?? unit.default }))
     .filter(({ runs }) => runs !== "ts")
     .map(({ name, runs }) => `${runs}:${name}`)
     .join(",");
