@@ -9,8 +9,10 @@ use link_shared::dispatch::{functions_of, Classes, DispatchCx, DispatchLink, Spo
 use link_shared::written::{after_last, without_spaces};
 use link_shared::{ancestor_dirs, only};
 use model::{said, Confidence, FileId, FunctionInfo};
+use std::cell::OnceCell;
 
-type Fixtures<'m> = NumberMap<FileId, NumberMap<Text, &'m FunctionInfo>>;
+/// The fixtures of one file by their names.
+type Fixtures<'m> = NumberMap<Text, &'m FunctionInfo>;
 
 /// The links of `pytest-fixture`.
 // port: src/extractors/plugins/python/pytest-fixtures.ts#PytestFixtureResolver.resolve@876b2b9b5dee
@@ -18,7 +20,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let run = cx.run;
     let model = run.model();
     let mut links = Vec::new();
-    let mut fixtures = Fixtures::default();
+    let mut fixtures: NumberMap<FileId, Fixtures> = NumberMap::default();
     for file in cx.files() {
         for function in file.functions.of(model) {
             let Some(decorator) = function.decorators.of(model).iter().map(|decorator| run.text(*decorator)).find(|decorator| is_fixture(decorator)) else {
@@ -34,6 +36,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     }
     let classes = Classes::of(cx);
     for file in cx.files() {
+        let seen = OnceCell::new();
         for (class, test) in functions_of(run, file) {
             let is_in_test_class = class.is_none_or(|class| run.texts.get(run.class_name(class)).starts_with("Test"));
             if !is_in_test_class || !run.text(test.name).starts_with("test") {
@@ -44,7 +47,8 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 if said(param.r#type).is_some() || name == "self" {
                     continue;
                 }
-                let fixture = fixture_for(run, &fixtures, file.file_path, param.name.into());
+                let seen = seen.get_or_init(|| fixtures_seen(run, &fixtures, file.file_path));
+                let fixture = seen.iter().find_map(|own| own.get(&param.name.into()));
                 let Some(held) = fixture.and_then(|fixture| said(fixture.return_type)).and_then(|written| yielded_type(run, run.text(written))) else {
                     continue;
                 };
@@ -60,14 +64,15 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     Ok(links)
 }
 
-/// The fixture of a name that a test sees: the one of its own file, else that of the nearest `conftest.py` above it. Above a test at
-/// the root it asks first in a folder of its name without the last letter, `test_club.p/`: `slice(0, -1)`, where no slash is found.
-fn fixture_for<'m>(run: &Run<'m>, fixtures: &Fixtures<'m>, test: FileId, name: Text) -> Option<&'m FunctionInfo> {
-    let of_file = |file| fixtures.get(&file)?.get(&name).copied();
+/// The fixtures that a test sees, of which the first with a name counts: those of its own file, then those of each `conftest.py` above it,
+/// the nearest first. Above a test at the root it asks first in a folder of its name without the last letter, `test_club.p/`:
+/// `slice(0, -1)`, where no slash is found.
+fn fixtures_seen<'f, 'm>(run: &Run<'m>, fixtures: &'f NumberMap<FileId, Fixtures<'m>>, test: FileId) -> Vec<&'f Fixtures<'m>> {
+    let of_file = |file| fixtures.get(&file);
     let of_dir = |dir: &str| of_file(run.file(&if dir.is_empty() { "conftest.py".to_string() } else { format!("{dir}/conftest.py") })?);
     let path = run.path(test);
     let cut = path.char_indices().next_back().filter(|_| !path.contains('/')).map(|(last, _)| &path[..last]);
-    of_file(test).or_else(|| cut.into_iter().chain(ancestor_dirs(path)).find_map(of_dir))
+    of_file(test).into_iter().chain(cut.into_iter().chain(ancestor_dirs(path)).filter_map(of_dir)).collect()
 }
 
 /// The class that a fixture of a return type hands to a test: `Club` for `Club`, `models.Club` and `Iterator[Club]`.
