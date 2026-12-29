@@ -12,6 +12,7 @@ import { manifestFor } from "../extractors/registry.js";
 import { bareSymbol, functionIds, lastPartStart } from "./owner-paths.js";
 import { stateNode, usageGate } from "./symbol-graph.js";
 import { ownValue } from "../extractors/shared/own-value.js";
+import { engineCheck, requireEngine } from "./engine-switch.js";
 import { parseJson } from "./cut-text.js";
 
 /** New-side line ranges a diff changed, per project-relative file (1-based, inclusive). */
@@ -1226,7 +1227,9 @@ export async function starForwarders(
 /**
  * Parse the working-tree version of some files, in memory, the way the
  * analysis did — the "after" side of `signatureChanges`. Files the analysis
- * cannot read are skipped.
+ * cannot read are skipped. As in an analysis, an engine that is asked for and
+ * not there is an error before the first file, and so is a difference between
+ * two of them once all files are read.
  */
 export async function analyzeWorkingFiles(projectRoot: string, files: readonly string[], contents?: ReadonlyMap<string, string | Buffer | null>): Promise<Map<string, Spans>> {
   const [{ analyzeFile }, { getLanguageForFile }, { isShebangScriptPlace, shebangScriptAt }, { mkdtemp, rm, mkdir, writeFile }, { tmpdir }, { existsSync }] = await Promise.all([
@@ -1237,6 +1240,8 @@ export async function analyzeWorkingFiles(projectRoot: string, files: readonly s
     import("os"),
     import("fs"),
   ]);
+  requireEngine();
+  const enginesAgree = engineCheck();
   const out = new Map<string, Spans>();
   const scratch = await mkdtemp(join(tmpdir(), "clarifydoc-after-"));
   try {
@@ -1288,6 +1293,7 @@ export async function analyzeWorkingFiles(projectRoot: string, files: readonly s
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+  enginesAgree();
   return out;
 }
 

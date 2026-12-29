@@ -1,5 +1,9 @@
 /** What a file comes to whose reader in Rust traps, says an error, is another version's or is not there. */
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { analyzeWorkingFiles } from "./changed-symbols.js";
 import { requireEngine, takeEngineDifferences } from "./engine-switch.js";
 import { readerFile } from "./file-reader-testkit.js";
 import { readRegexFile } from "./regex-file.js";
@@ -39,21 +43,28 @@ const read = (path: string, engine = "rust") => {
   const { analysis } = readRegexFile(readerFile(path, "@mixin park($car) { }\n"), (message) => warnings.push(message));
   return { from: analysis.filePath, functions: analysis.functions?.map((fn) => fn.name), warnings };
 };
+const league = mkdtempSync(join(tmpdir(), "clarifydoc-pit-"));
+writeFileSync(join(league, "flat.scss"), "@mixin park($car) { }\n");
+afterAll(() => rmSync(league, { recursive: true, force: true }));
+/** The functions of a file of the working tree, as a look at a change reads them. */
+const changed = async () => (await analyzeWorkingFiles(league, ["flat.scss"])).get("flat.scss")?.functions.map((fn) => fn.name);
 const BY_RUST = { from: "read 1", functions: undefined, warnings: [] };
 const byTypeScript = (path: string, why: string) => ({ from: path, functions: ["park"], warnings: [`  The file reader in Rust failed on ${path}, so TypeScript reads it: ${why}`] });
 const trap = (): never => { throw new WebAssembly.RuntimeError("unreachable"); };
 
 // The first of the tests: once the module was there, the switch asks no more.
-it("without the module, asking for it is one error that says how to build it, and nothing else needs it", () => {
+it("without the module, asking for it is one error that says how to build it, and nothing else needs it", async () => {
   pit.there = false;
   for (const engine of ["rust", "both"]) {
     expect(() => read("bay.scss", engine)).toThrow("CLARIFYDOC_ENGINE asks for the file reader in Rust, and native/file-reader.wasm is not built: run `node scripts/build-engine.mjs`");
     // A run asks before its first file, so that no file is lost to it.
     expect(requireEngine).toThrow("native/file-reader.wasm is not built");
+    await expect(changed()).rejects.toThrow("native/file-reader.wasm is not built");
   }
   for (const engine of ["ts", ""]) {
     expect(read("bay.scss", engine)).toEqual({ from: "bay.scss", functions: ["park"], warnings: [] });
     expect(requireEngine).not.toThrow();
+    expect(await changed()).toEqual(["park"]);
   }
 });
 
@@ -93,4 +104,17 @@ it("where both run, a trap or another answer is a difference that names the file
   expect(() => read("flat.scss", "both")).toThrow('the two engines differ in unit "files", flat.scss: only Rust fails (unreachable)');
   pit.read = () => "";
   expect(() => read("pit/bay.scss", "both")).toThrow(/^the two engines differ in unit "files", pit\/bay\.scss: its output at /);
+});
+
+it("a changed file is read as in an analysis: TypeScript takes over from a trap, and a difference is an error", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  pit.read = trap;
+  vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
+  expect(await changed()).toEqual(["park"]);
+  expect(warn.mock.calls).toEqual([[byTypeScript("flat.scss", "unreachable").warnings[0]]]);
+  warn.mockRestore();
+  vi.stubEnv("CLARIFYDOC_ENGINE", "both");
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(changed()).rejects.toThrow('the two engines differ in unit "files", flat.scss: only Rust fails (unreachable)');
+  errors.mockRestore();
 });
