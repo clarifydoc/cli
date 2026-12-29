@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { nativeInstance, textWriter } from "./native-module.js";
+import { describe, expect, it } from "vitest";
+import { nativeCalls, nativeInstance, textWriter } from "./native-module.js";
 
 /** A writer over a module of its own, and what was asked of the module. */
 function garage() {
@@ -36,4 +36,53 @@ it("the buffer may lie behind the first 2 GB", () => {
   const { exports, written } = garage();
   for (let held = 0; held < 9; held++) exports.alloc(1 << 28);
   expect(written("Club")).toEqual(Buffer.from("Club"));
+});
+
+describe("the calls of a state", () => {
+  /** A module that keeps what it is handed, and answers with the texts of `answers`, one after the other. */
+  function pit(answers: string[] = []) {
+    const { exports } = nativeInstance("go-reader");
+    const handed: string[] = [];
+    let [at, length] = [0, 0];
+    const calls = nativeCalls({ exports: { ...exports, result_ptr: (state) => (expect(state).toBe(7), at), result_len: () => length }, said: () => said.text }, 7);
+    const said = { text: "" };
+    const take = (ptr: number, size: number): number => (handed.push(Buffer.from(new Uint8Array(exports.memory.buffer, ptr, size)).toString()), 0);
+    const next = (): number => {
+      const answer = answers.shift();
+      if (answer === undefined) return 0;
+      const bytes = Buffer.from(answer);
+      at = exports.alloc(bytes.length);
+      length = bytes.length;
+      new Uint8Array(exports.memory.buffer, at, length).set(bytes);
+      return answer.startsWith("{") ? 1 : -1;
+    };
+    return { calls, handed, take, next, said };
+  }
+
+  it("a list goes over in lines, and is cut behind the one that makes a piece long enough", () => {
+    const { calls, handed, take } = pit();
+    calls.hand([], take);
+    expect(handed).toEqual([]);
+    const long = "⚽".repeat(1 << 20);
+    calls.hand(["Club\n", { goals: 3 }, long, "away", null], take);
+    expect(handed).toEqual([`"Club\\n"\n{"goals":3}\n"${long}"\n`, '"away"\nnull\n']);
+    calls.hand([long], take);
+    expect(handed).toHaveLength(3);
+  });
+
+  it("an answer in pieces is its lists by name, whatever the name", () => {
+    const pieces = [{ part: "goals", items: [1, 2] }, { part: "goals", items: ["Fußball"] }, { part: "__proto__", items: [] }];
+    const { calls, next } = pit(pieces.map((piece) => JSON.stringify(piece)));
+    const lists = calls.lists(next);
+    expect(Object.entries(lists)).toEqual([["goals", [1, 2, "Fußball"]], ["__proto__", []]]);
+  });
+
+  it("an error is what the module says of it, and a trap the message of the panic", () => {
+    const { calls, next, said } = pit(["the pit is closed"]);
+    expect(() => calls.lists(next)).toThrow(/^the pit is closed$/);
+    const trap = (): never => { throw new WebAssembly.RuntimeError("unreachable"); };
+    expect(() => calls.ask(trap)).toThrow(/^unreachable$/);
+    said.text = "\nthread 'main' panicked at garage.rs:7:3:\nno such bay\n";
+    expect(() => calls.askWith("Club", trap)).toThrow(/^thread 'main' panicked at garage\.rs:7:3: no such bay$/);
+  });
 });

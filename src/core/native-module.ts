@@ -112,3 +112,81 @@ export function textWriter(x: NativeExports): (text: string) => { ptr: number; l
     return { ptr, length: written };
   };
 }
+
+/** What a module exports that answers a call with a status, and keeps the text of the answer in a state of its own. */
+export interface AnsweringExports extends NativeExports {
+  result_ptr(state: number): number;
+  result_len(state: number): number;
+}
+
+/** The status of a call: it is done, or a piece of a longer answer lies in the result. Any other is an error, whose text lies there. */
+const [DONE, PIECE] = [0, 1];
+/** A piece of an input is cut behind the line that makes it longer than this: the whole of it can be longer than any string. */
+const PIECE_LENGTH = 1 << 20;
+
+/** A call of a module that is given a text, which lies in its memory. */
+type TextCall = (ptr: number, length: number) => number;
+
+/** The calls of one state of a module. */
+export interface NativeCalls {
+  /** Makes a call. Throws what the module says where it fails: its error, or the message of its panic. */
+  ask(call: () => number): number;
+  /** Makes a call with a text. */
+  askWith(text: string, call: TextCall): number;
+  /** Hands over a list, each value a line of JSON, in as many calls as its length takes. An empty list takes none. */
+  hand(values: Iterable<unknown>, take: TextCall): void;
+  /** What the last call gave. It lies in the memory of the module until the next one. */
+  result(): Uint8Array;
+  /** The same as text. */
+  text(): string;
+  /** Takes an answer that comes in pieces, `{"part": <name>, "items": [...]}` each: its lists by name. */
+  lists(next: () => number): Record<string, unknown[]>;
+}
+
+/** The calls of a state that the module has opened. All texts go through one buffer. */
+export function nativeCalls({ exports: x, said }: NativeInstance<AnsweringExports>, state: number): NativeCalls {
+  const decoder = new TextDecoder();
+  const put = textWriter(x);
+  const result = (): Uint8Array => new Uint8Array(x.memory.buffer, x.result_ptr(state) >>> 0, x.result_len(state));
+  const text = (): string => decoder.decode(result());
+  const ask = (call: () => number): number => {
+    let status: number;
+    try {
+      status = call();
+    } catch (error) {
+      // A panic writes its message before it traps, in two lines.
+      throw new Error(said().trim().replace(/\s*\n\s*/g, " ") || (error as Error).message);
+    }
+    if (status !== DONE && status !== PIECE) throw new Error(text());
+    return status;
+  };
+  const askWith: NativeCalls["askWith"] = (given, call) => {
+    const { ptr, length } = put(given);
+    return ask(() => call(ptr, length));
+  };
+  return {
+    ask,
+    askWith,
+    hand(values, take) {
+      let lines = "";
+      for (const value of values) {
+        lines += `${JSON.stringify(value)}\n`;
+        if (lines.length < PIECE_LENGTH) continue;
+        askWith(lines, take);
+        lines = "";
+      }
+      if (lines) askWith(lines, take);
+    },
+    result,
+    text,
+    lists(next) {
+      const lists: Record<string, unknown[]> = Object.create(null);
+      while (ask(next) === PIECE) {
+        const { part, items } = JSON.parse(text()) as { part: string; items: unknown[] };
+        const list = (lists[part] ??= []);
+        for (const item of items) list.push(item);
+      }
+      return lists;
+    },
+  };
+}

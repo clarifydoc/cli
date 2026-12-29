@@ -1,29 +1,23 @@
 import type { SymbolLink } from "../types/analysis.js";
 import { applyPatches, type AnalysisPatch } from "./analysis-patches.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
-import { checkNativeVersion, nativeInstance, nativeModule, textWriter, type NativeExports, type NativeInstance } from "./native-module.js";
+import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeInstance } from "./native-module.js";
 import { languagesOf, pluginFactsTable } from "./plugin-facts.js";
 
 /** The crate's `VERSION` (`native/linker/src/lib.rs`): what the two sides hand each other. */
 const LINKER_VERSION = 1;
 const LINKER = "linker";
 
-interface LinkerExports extends NativeExports {
+interface LinkerExports extends AnsweringExports {
   linker_version(): number;
   linker_open(): number;
   take(linker: number, part: number, ptr: number, len: number): number;
   finish(linker: number): number;
   next_piece(linker: number): number;
-  result_ptr(linker: number): number;
-  result_len(linker: number): number;
 }
 
 /** The parts of the input, in the order they go in (`Part` in `native/linker/src/input.rs`). */
 const PARTS = { paths: 0, analyses: 1, pluginFacts: 2, rest: 3, pendingLinks: 4 };
-/** What a call of the module answers. */
-const [DONE, PIECE] = [0, 1];
-/** A piece of the input is cut behind the line that makes it longer than this: the whole of it can be longer than any string. */
-const PIECE_LENGTH = 1 << 20;
 
 /** The output as the module gives it: its lists by name. A link is one, or the place of the pending link that stands there itself. */
 interface LinkedParts {
@@ -49,54 +43,19 @@ export function linkWithModule(input: ChainInput): ChainOutput {
   return applied(input, run(instance, input));
 }
 
-function run({ exports: x, said }: NativeInstance<LinkerExports>, { analyses, pendingLinks, ...rest }: ChainInput): LinkedParts {
-  const decoder = new TextDecoder();
+function run(instance: NativeInstance<LinkerExports>, { analyses, pendingLinks, ...rest }: ChainInput): LinkedParts {
+  const { exports: x } = instance;
   checkNativeVersion(LINKER, x.linker_version(), LINKER_VERSION);
-
-  /** A call of the module: its status, or an error with what the module says of it. */
-  const ask = (call: () => number): number => {
-    let status: number;
-    try {
-      status = call();
-    } catch (error) {
-      // A panic writes its message before it traps, in two lines.
-      throw new Error(said().trim().replace(/\s*\n\s*/g, " ") || (error as Error).message);
-    }
-    if (status !== DONE && status !== PIECE) throw new Error(result());
-    return status;
-  };
   const linker = x.linker_open();
-  const result = (): string => decoder.decode(new Uint8Array(x.memory.buffer, x.result_ptr(linker) >>> 0, x.result_len(linker)));
-
-  const put = textWriter(x);
-  const take = (part: number, text: string): void => {
-    const { ptr, length } = put(text);
-    ask(() => x.take(linker, part, ptr, length));
-  };
-  const write = (part: number, values: Iterable<unknown>): void => {
-    let text = "";
-    for (const value of values) {
-      text += `${JSON.stringify(value)}\n`;
-      if (text.length < PIECE_LENGTH) continue;
-      take(part, text);
-      text = "";
-    }
-    if (text) take(part, text);
-  };
-  write(PARTS.paths, analyses.map((a) => a.filePath));
-  write(PARTS.analyses, analyses);
-  write(PARTS.pluginFacts, [pluginFactsTable(languagesOf(analyses))]);
-  write(PARTS.rest, [{ ...rest, analyses: [] }]);
-  write(PARTS.pendingLinks, pendingLinks);
-
-  ask(() => x.finish(linker));
-  const parts: Record<string, unknown[]> = Object.create(null);
-  while (ask(() => x.next_piece(linker)) === PIECE) {
-    const { part, items } = JSON.parse(result()) as { part: string; items: unknown[] };
-    const list = (parts[part] ??= []);
-    for (const item of items) list.push(item);
-  }
-  return parts as unknown as LinkedParts;
+  const calls = nativeCalls(instance, linker);
+  const hand = (part: number, values: Iterable<unknown>): void => calls.hand(values, (ptr, length) => x.take(linker, part, ptr, length));
+  hand(PARTS.paths, analyses.map((a) => a.filePath));
+  hand(PARTS.analyses, analyses);
+  hand(PARTS.pluginFacts, [pluginFactsTable(languagesOf(analyses))]);
+  hand(PARTS.rest, [{ ...rest, analyses: [] }]);
+  hand(PARTS.pendingLinks, pendingLinks);
+  calls.ask(() => x.finish(linker));
+  return calls.lists(() => x.next_piece(linker)) as unknown as LinkedParts;
 }
 
 /** Writes into the analyses and the pending links what linking changes in them, and gives what `linkChain` returns. */
