@@ -319,10 +319,9 @@ impl<'m> Solver<'_, '_, '_, 'm> {
                 let place = self.place_of_argument(scope, offset, &argument);
                 self.bind_parameter(argument, scope, place, call)?;
             }
-            // Every fact of an argument states the caller.
-            let handed = self.method_of(scope).zip(self.calls[site.index()].caller).filter(|_| arguments > 0);
-            if let Some((method, caller)) = handed {
+            if let Some(method) = self.method_of(scope).filter(|_| arguments > 0) {
                 if !self.host.implementers_of(method, None)?.is_empty() {
+                    let caller = self.calls[site.index()].caller.expect("every fact of an argument states the caller");
                     let made = RequirementCall { site: call.site, arguments: site, caller, requirement: scope, method, offset, receiver };
                     match &mut self.requirement_calls {
                         Some(met) => met.push(made),
