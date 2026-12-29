@@ -96,8 +96,7 @@ list.
 - **What is ported in part keeps the shape of the answer.** A function that so far finds nothing or stops returns `Res<()>`;
   one that TypeScript answers with yes or no returns `Res<bool>`, so that its caller already reads as it will.
 - **A dispatch resolver has no flag.** All of them are rows of
-  [resolvers.rs](link/link-plugins/src/resolvers.rs), ported or not, in the order that the linker runs them in. One that
-  is not ported stops with "not written".
+  [resolvers.rs](link/link-plugins/src/resolvers.rs), in the order that the linker runs those of one priority in.
 - **The run is given data only**: the model, the files, the sub-projects and the plugin table. It makes its look-ups
   (`run.shared()`) and the package roots itself.
 - **Who depends on whom:** `link-shared` on `link-api`; a language's crate on both, and on no other language's; only
@@ -123,20 +122,32 @@ To port a hook:
    `CLARIFYDOC_LINK_CASES=<file>` compares one more file of questions, as those over a real repository.
    `cargo run -p link-plugins --example ported` prints the ported hooks of each language as JSON.
 
-To port a dispatch resolver, fill the function that its row names, in `src/dispatch/` of its crate:
+To write a dispatch resolver:
 
-- **It is given a `DispatchCx`** and reads files, paths and routes through it. `files()` are those of its languages, not all
-  of the run; `sees(file)` stands for the `byPath.has(path)` of the TypeScript; `routes_of` leaves out the routes that the
-  linker has dropped, which `routes` of the record still has. It gives `DispatchLink`s and says neither its id nor that they
-  are dispatches.
+1. Its id is a line of [resolver_ids.rs](model/src/resolver_ids.rs), by the alphabet.
+2. It is one function in `src/dispatch/` of its language's crate, from a `DispatchCx` to `DispatchLink`s.
+3. Its row stands at its place in [resolvers.rs](link/link-plugins/src/resolvers.rs), with its `Owner`: the plugin that has
+   it, and the languages that load that plugin.
+4. Its questions are `["dispatch", ["<id>.<first language>"]]` in the `tests/cases.mjs` of its crate, over a world of
+   invented files built with [worlds.mjs](link/link-plugins/tests/worlds.mjs). They have no member lookup: what a resolver
+   asks of `members` is tested in `link-core`. A test in Rust asks through `without_linker`.
+
+What it keeps to:
+
+- **It reads files, paths and routes through the `DispatchCx`.** `files()` are those of its languages, not all of the run;
+  `sees(file)` says whether one is among them, and `resolve_seen` resolves an import to one; `routes_of` leaves out the
+  routes that the linker has dropped, which `routes` of the record still has. A link says neither its id nor that it is a
+  dispatch.
 - **What several resolvers of the same languages make of the files** is made once for all of them, with `seen.once`.
+- **What most resolvers need is in [link_shared::dispatch](link/link-shared/src/dispatch/mod.rs)**: `functions_of`,
+  `function_named`, `class_named` and `setup_of` for a file, `Classes` for all files, `Spot::of_method`, `Spot::at` and
+  `by_text` for a link, `Ways` for links that are each given once. Beside it are `written::ends_with_part` for the end of a
+  path or a dotted name, and `Run::at_key` and `own_value` for a value of a record by a text.
 - **A resolver of JavaScript reads components through [`Children`](link/link-javascript/src/dispatch/children.rs)** or
-  `TagSources`, never `components` of the record: in the TypeScript each of them sees the tags of a namespace import
-  (`<Club.Card>`) with the file they come from. Handlers and how a target is drilled down to are in `targets.rs` beside it.
+  `TagSources`, never `components` of the record: they give the tags of a namespace import (`<Club.Card>`) with the file
+  they come from. Handlers and how a target is drilled down to are in `targets.rs` beside it.
 - **`RouteFact.data` is read with a record of its own form**, through `facts_of` and `read_data`
   ([route_data.rs](link/link-shared/src/dispatch/route_data.rs)). Data of another form is a stop, never an empty value.
-- **Its questions are `["dispatch", ["<id>.<first language>"]]`** in the `tests/cases.mjs` of its crate, over a world of
-  invented files. They have no member lookup: what a resolver asks of `members` is tested in `link-core`.
 
 ## The checks
 
