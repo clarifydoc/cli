@@ -6,6 +6,7 @@ use crate::basics::names::last_step;
 use crate::name_set::NameSet;
 use crate::Res;
 use link_api::{NumberMap, Run, Text};
+use link_shared::written::is_name;
 use model::{trim, FileId};
 use std::cmp::Ordering::{Equal, Greater, Less};
 
@@ -19,11 +20,6 @@ pub(super) struct Aliases {
     /// Those of the files alone, with what each file says that the name is. An alias that a class declares means that only
     /// inside the class, so it stands for nothing here.
     by_name: NumberMap<Text, Vec<(FileId, Text)>>,
-}
-
-/// `^[A-Za-z_]\w*$`
-fn is_identifier(key: &str) -> bool {
-    !key.starts_with(|first: char| first.is_ascii_digit()) && !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 impl Aliases {
@@ -70,7 +66,7 @@ impl Aliases {
         let settle = |reached: Text| if reached != key && is_value(reached) { reached } else { key };
         let (mut at, mut current) = (file, key);
         for _ in 0..MAX_HOPS {
-            if !is_identifier(run.texts.get(current)) {
+            if !is_name(run.texts.get(current)) {
                 break;
             }
             let Some(all) = self.by_name.get(&current).filter(|_| !is_class(current)) else { return Ok(settle(current)) };
@@ -141,10 +137,5 @@ mod tests {
         assert_eq!(ranges.0, [(1, 13), (20, 30)]);
         assert_eq!([0, 1, 13, 14, 19, 20, 30, 31].map(|line| ranges.hold(line)), [false, true, true, false, false, true, true, false]);
         assert!(!ClassRanges::of([].into_iter()).hold(1));
-    }
-
-    #[test]
-    fn a_key_is_a_name_or_more_than_that() {
-        assert_eq!(["Club", "_9", "9a", "", "Club*", "a.b"].map(is_identifier), [true, true, false, false, false, false]);
     }
 }

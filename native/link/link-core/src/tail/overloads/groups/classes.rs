@@ -19,9 +19,8 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The declaration of the class in the file that is no part of it (`ownDeclaration`).
     pub(in crate::tail::overloads) fn class_declared_in(&self, file: FileId, class: Text) -> Res<Option<&'m ClassInfo>> {
-        let run = self.cx.run;
-        let mut classes = run.analysis(file).classes.of(run.model()).iter();
-        Ok(classes.find(|declared| run.class_name(declared) == class && declared.extension.is_none()))
+        let mut classes = self.cx.class_parts_named(file).of(class).map(|class| class.of(self.cx.run.model()));
+        Ok(classes.find(|declared| declared.extension.is_none()))
     }
 
     /// Moves a link onto a constructor to the class that it builds, where `file` declares that (`None`: the file of the

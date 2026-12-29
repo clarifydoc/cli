@@ -3,6 +3,7 @@
 use super::super::{CallSite, LinkId, OverloadId, Param, Picking};
 use crate::basics::arg_fit::{arg_fit, TypeFacts, NEVER};
 use crate::basics::names::pointer_parts;
+use crate::groups::{all_of, kept};
 use crate::Res;
 use js_regex::js_regex;
 use link_api::{is_said, Text};
@@ -88,12 +89,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         let first = self.overload(fits[0]);
         let written = site.arg_kinds(self.cx.run.model()).filter(|_| self.has_hook(first.file, CallFactsHas::PointeeConst));
         let (Some(language), Some(written)) = (first.type_key, written) else { return Ok(fits) };
-        let mut pointers = Vec::new();
-        for (at, kind) in written.iter().enumerate() {
-            if self.is_pointer_variable(site, at, *kind)? {
-                pointers.push(at);
-            }
-        }
+        let pointers = kept(0..written.len(), |at| self.is_pointer_variable(site, *at, written[*at]))?;
         if pointers.is_empty() {
             return Ok(fits);
         }
@@ -101,12 +97,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         let mut refused = Vec::new();
         let mut left = fits.clone();
         for at in pointers {
-            let mut takers = Vec::new();
-            for own in &fits {
-                if self.takes_pointee(*own, at, language, read.kinds[at])? {
-                    takers.push(*own);
-                }
-            }
+            let takers = kept(fits.iter().copied(), |own| self.takes_pointee(*own, at, language, read.kinds[at]))?;
             if !takers.is_empty() {
                 refused.push(at);
                 left.retain(|own| !takers.contains(own));
@@ -118,11 +109,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// Whether one of the overloads takes a pointer at every one of the places.
     fn one_takes_pointers(&self, list: &[OverloadId], places: &[usize], site: &CallSite<'m>, link: LinkId) -> Res<bool> {
         for own in list {
-            let mut takes = true;
-            for at in places {
-                takes = takes && self.takes_pointer(*own, *at, site, link)?;
-            }
-            if takes {
+            if all_of(places, |at| self.takes_pointer(*own, *at, site, link))? {
                 return Ok(true);
             }
         }

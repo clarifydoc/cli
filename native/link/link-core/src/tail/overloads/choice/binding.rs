@@ -4,7 +4,7 @@
 use super::super::kinds::is_value_kind;
 use super::super::{ArgumentKinds, CallSite, LinkId, OverloadId, Param, Picking};
 use super::bound_value::{binding_rank, binds_better, BoundValue, Mark, Value};
-use crate::basics::names::{before_last, is_deferred_kind, pointer_parts};
+use crate::basics::names::{before_generics, before_last, is_deferred_kind, pointer_parts};
 use crate::{Res, Told};
 use js_regex::js_regex;
 use link_api::{AliasHolds, ForwardedParameter, ParameterBindingOf, Text};
@@ -43,7 +43,7 @@ fn is_unbindable(bound: BoundValue) -> bool {
 /// The key of a class without its stars and its type arguments.
 fn class_head(key: &str) -> &str {
     let element = pointer_parts(key).map_or(key, |(element, _)| element);
-    element.split('<').next().unwrap_or(element)
+    before_generics(element)
 }
 
 impl<'r, 'm> Values<'_, '_, 'r, 'm> {

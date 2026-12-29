@@ -4,9 +4,10 @@ use super::super::groups::{keys::leaf_of, Bound};
 use super::super::{Choice, Group, Line, LinkId, Overload, OverloadId, Picking};
 use super::climb::Taken;
 use super::{all_of, ChosenWhole, Refusal};
+use crate::groups::kept;
 use crate::rules::BY_RECEIVER_TYPE;
+use crate::shape::is_plain_name;
 use crate::{Link, Res};
-use js_regex::js_regex;
 use link_api::Text;
 use model::{ClassInfo, Confidence, SymbolLinkRelation, SymbolLinkStrategy};
 
@@ -169,8 +170,7 @@ impl<'m> Picking<'_, '_, 'm> {
         }
         // An implementation that is fanned out from an interface onto a method written inside another one is no member of the
         // class either: the instance there implements a type of its own.
-        let is_bare = || js_regex!(r"^[A-Za-z_$][\w$]*$", "").test(texts.get(of.call_name));
-        let is_local = list.iter().any(|overload| self.overload(*overload).within.is_some()) && is_bare();
+        let is_local = list.iter().any(|overload| self.overload(*overload).within.is_some()) && is_plain_name(texts.get(of.call_name));
         let list = if is_local {
             let Some(list) = self.in_reach_of_scope(link, scoped, &list)? else { return Ok(()) };
             list
@@ -238,12 +238,10 @@ impl<'m> Picking<'_, '_, 'm> {
     /// reach, the call is that of a supertype's method, else of no member. None where the link is done with.
     pub(super) fn in_reach_of_scope(&self, link: LinkId, scoped: bool, list: &Group) -> Res<Option<Group>> {
         let of = self.link(link);
-        let mut reach: Vec<OverloadId> = Vec::new();
-        for overload in list.iter() {
-            if self.overload(*overload).within.is_none() || self.is_held_by(&of, self.overload(*overload))? {
-                reach.push(*overload);
-            }
-        }
+        let mut reach = kept(list.iter().copied(), |overload| {
+            let own = self.overload(*overload);
+            Ok(own.within.is_none() || self.is_held_by(&of, own)?)
+        })?;
         let start = |overload: &OverloadId| self.overload(*overload).within.map(|within| within.line);
         if let Some(deepest) = reach.iter().filter_map(start).max() {
             reach.retain(|overload| start(overload) == Some(deepest));
@@ -361,10 +359,10 @@ impl<'m> Picking<'_, '_, 'm> {
     /// A construction that the constructors of its count cannot take: rests the link on the class that it builds, the one that
     /// declares them. Namesakes that are nested in other classes share the simple name.
     fn rest_on_declaring_class(&self, link: LinkId, scoped: bool, owner: Text, constructor: Line) -> Res<()> {
-        let (run, model) = (self.cx.run, self.cx.run.model());
+        let model = self.cx.run.model();
         let of = self.link(link);
-        let classes = run.analysis(of.target_file).classes.of(model).iter();
-        let named: Vec<&ClassInfo> = classes.filter(|class| run.class_name(class) == owner && class.extension.is_none()).collect();
+        let classes = self.cx.class_parts_named(of.target_file).of(owner).map(|class| class.of(model));
+        let named: Vec<&ClassInfo> = classes.filter(|class| class.extension.is_none()).collect();
         let declares = |class: &&ClassInfo| class.methods.of(model).iter().any(|method| Line::of(method.line) == constructor);
         let declaring: Vec<&ClassInfo> = named.iter().copied().filter(declares).collect();
         let class = match (&declaring[..], &named[..]) {

@@ -4,6 +4,8 @@ use super::super::{CallSite, Choice, Line, LinkId, OverloadId, Param, Picking};
 use super::boxing::Unboxed;
 use super::ranked_call::RankedCall;
 use crate::basics::arg_fit::Ranking;
+use crate::basics::names::without_spaces;
+use crate::groups::{all_of, kept};
 use crate::{Fit, Res};
 use link_api::Text;
 use lookup::LookupSet;
@@ -62,13 +64,8 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Those that pass the test, where it leaves any of them and not all.
-    fn narrowed(&self, fits: Vec<OverloadId>, mut passes: impl FnMut(OverloadId) -> Res<bool>) -> Res<Vec<OverloadId>> {
-        let mut left = Vec::with_capacity(fits.len());
-        for overload in &fits {
-            if passes(*overload)? {
-                left.push(*overload);
-            }
-        }
+    fn narrowed(&self, fits: Vec<OverloadId>, passes: impl Fn(OverloadId) -> Res<bool>) -> Res<Vec<OverloadId>> {
+        let left = kept(fits.iter().copied(), |overload| passes(*overload))?;
         Ok(if left.is_empty() { fits } else { left })
     }
 }
@@ -153,23 +150,18 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
     /// Without the constructors that copy and that no body was read of: one of them is meant only by a value of the class.
     fn without_copies(&self, fits: Vec<OverloadId>) -> Res<Vec<OverloadId>> {
         let picking = self.picking;
-        let mut left = Vec::with_capacity(fits.len());
-        for overload in fits {
-            let own = picking.overload(overload);
-            let is_meant = match (own.copies, &self.raw, own.type_key) {
+        kept(fits, |overload| {
+            let own = picking.overload(*overload);
+            Ok(match (own.copies, &self.raw, own.type_key) {
                 (false, ..) => true,
                 (true, Some(_), Some(language)) => {
                     let Some(written) = own.params.first().and_then(Param::written) else { outside!(3766) };
-                    let read = picking.arguments_of(self.site, self.link, overload, language)?;
+                    let read = picking.arguments_of(self.site, self.link, *overload, language)?;
                     read.kinds.first() == Some(&picking.groups.type_key(picking.cx, language, written)?)
                 }
                 _ => false,
-            };
-            if is_meant {
-                left.push(overload);
-            }
-        }
-        Ok(left)
+            })
+        })
     }
 
     /// A getter whose result takes the list (`def wall: Guard` beside `wall(a, b)`, called as `wall { … }`) is what the call means
@@ -245,11 +237,7 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
                 continue;
             };
             let (special, written) = (special.of(model), written.of(model));
-            let mut is_same = special.len() == written.len();
-            for (one, other) in special.iter().zip(written) {
-                is_same = is_same && key(one)? == key(other)?;
-            }
-            if is_same {
+            if special.len() == written.len() && all_of(special.iter().zip(written), |(one, other)| Ok(key(one)? == key(other)?))? {
                 named.push(*overload);
             }
         }
@@ -335,7 +323,7 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
             picking.overload(overload).params.iter().filter(counts).count() <= self.count as usize
         };
         let read = family.iter().map(|overload| Ok((*overload, is_filled(*overload), self.types_of(*overload)?))).collect::<Res<Vec<_>>>()?;
-        let exact: LookupSet<&Vec<String>> = read.iter().filter(|(_, filled, _)| *filled).filter_map(|(_, _, types)| types.as_ref()).collect();
+        let exact: LookupSet<&Vec<Cow<str>>> = read.iter().filter(|(_, filled, _)| *filled).filter_map(|(_, _, types)| types.as_ref()).collect();
         let stays = read.iter().filter(|(_, filled, types)| *filled || !types.as_ref().is_some_and(|types| exact.contains(types)));
         let kept: Vec<OverloadId> = stays.map(|(overload, ..)| *overload).collect();
         Ok(match kept[..] {
@@ -345,12 +333,9 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
     }
 
     /// The types of the parameters that the arguments fill, without spaces. None where one of them has none.
-    fn types_of(&self, overload: OverloadId) -> Res<Option<Vec<String>>> {
+    fn types_of(&self, overload: OverloadId) -> Res<Option<Vec<Cow<'_, str>>>> {
         let texts = &self.picking.cx.run.texts;
-        let bare = |param: &Param| {
-            let bare: String = texts.get(param.typed()?).chars().filter(|c| !model::is_space(*c)).collect();
-            Some(bare).filter(|bare| !bare.is_empty())
-        };
+        let bare = |param: &Param| Some(without_spaces(texts.get(param.typed()?))).filter(|bare| !bare.is_empty());
         Ok(self.passed(overload)?.iter().map(bare).collect())
     }
 }

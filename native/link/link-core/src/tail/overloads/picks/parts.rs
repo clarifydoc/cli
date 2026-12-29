@@ -1,7 +1,7 @@
 //! The other parts of a class, which hold overloads of the name too, and the initializers that no part writes.
 
 use super::super::{Body, Choice, Group, Line, LinkId, Overload, OverloadId, Picking};
-use super::no_longer_sure;
+use super::{all_of, no_longer_sure};
 use crate::classes::declaration::is_constructor;
 use crate::tables::TypeRef;
 use crate::visible::project_of;
@@ -42,10 +42,7 @@ impl<'m> Picking<'_, '_, 'm> {
         if files.iter().all(|file| *file == of.target_file) {
             return Vec::new();
         }
-        let is_part = |file: FileId| {
-            let classes = run.analysis(file).classes.of(run.model());
-            classes.iter().any(|class| class.extension.is_some() && run.class_name(class) == owner)
-        };
+        let is_part = |file: FileId| cx.class_parts_named(file).of(owner).any(|class| class.of(run.model()).extension.is_some());
         let from = of.target_file;
         let is_alike = |file: FileId| project_of(run, file) == project_of(run, from) && run.language_of(file) == run.language_of(from);
         files.iter().copied().filter(|file| *file != from && is_alike(*file) && (is_part(*file) || is_part(from))).collect()
@@ -144,12 +141,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether the labels of every one of the calls fit the parameters of the overload.
     fn takes_all_labels(&self, overload: OverloadId, labels: &[Fit]) -> Res<bool> {
-        for call in labels {
-            if self.labels_fit(&[overload], call)?.is_empty() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        all_of(labels, |call| Ok(!self.labels_fit(&[overload], call)?.is_empty()))
     }
 
     /// Whether the class inherits the initializers of a library: each one that it declares hands on to another.
@@ -207,8 +199,8 @@ impl<'m> Picking<'_, '_, 'm> {
         let mut declared: Vec<(FileId, &ClassInfo)> = Vec::new();
         for file in [from].into_iter().chain(others) {
             if project_of(run, file) == project_of(run, from) && run.language_of(file) == run.language_of(from) {
-                let classes = run.analysis(file).classes.of(model).iter();
-                declared.extend(classes.filter(|class| class.extension.is_none() && run.class_name(class) == owner).map(|class| (file, class)));
+                let classes = cx.class_parts_named(file).of(owner).map(|class| class.of(model));
+                declared.extend(classes.filter(|class| class.extension.is_none()).map(|class| (file, class)));
             }
         }
         let [(file, class)] = declared[..] else { return Ok(false) };

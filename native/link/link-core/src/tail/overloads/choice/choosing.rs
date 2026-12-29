@@ -4,7 +4,7 @@ use super::super::groups::keys::leaf_of;
 use super::super::{CallSite, Choice, Line, LinkId, Overload, OverloadId, Param, Picking};
 use crate::basics::arg_fit::Ranking;
 use crate::basics::names::before_last;
-use crate::groups::add_once;
+use crate::groups::{add_once, kept};
 use crate::rules::resolve::BY_RECEIVER_TYPE;
 use crate::Res;
 use link_api::{Text, ValueForm};
@@ -164,12 +164,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let mut choices = Vec::new();
         for kinds in &signatures {
             let unboxed = kinds.iter().map(|kind| cx.unboxed_kind(calling, *kind)).collect::<Res<Vec<Text>>>()?;
-            let mut left = Vec::new();
-            for overload in &taking {
-                if !self.misfit_by(*overload, &unboxed)? {
-                    left.push(*overload);
-                }
-            }
+            let left = kept(taking.iter().copied(), |overload| Ok(!self.misfit_by(*overload, &unboxed)?))?;
             choices.extend(chosen(&left, kinds)?);
         }
         let lines: BTreeSet<Line> = choices.iter().filter_map(Choice::lines).flatten().copied().collect();

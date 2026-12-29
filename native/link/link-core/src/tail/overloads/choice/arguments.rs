@@ -8,6 +8,7 @@ use crate::basics::names::{after_last, is_value_key};
 use crate::{Fit, Link, Res};
 use js_regex::js_regex;
 use link_api::{Text, ValueForm, ValueFormOf};
+use link_shared::written::is_dotted_name;
 use model::{FileId, Language, Set, Str, SymbolLinkStrategy};
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -45,7 +46,7 @@ impl<'r, 'm> Reading<'_, '_, 'r, 'm> {
         let (cx, run) = (self.picking.cx, self.picking.cx.run);
         let key = self.fold(written, self.argument.site.file)?;
         let spelled = self.text(key);
-        let is_unknown = self.open && js_regex!(r"^[A-Za-z_][\w.]*$").test(spelled) && spelled != "object" && !is_value_key(run, spelled, &[]);
+        let is_unknown = self.open && is_dotted_name(spelled) && spelled != "object" && !is_value_key(run, spelled, &[]);
         Ok(if is_unknown && !cx.type_hierarchy()?.declares(run, spelled) { run.texts.keep(&["~", spelled].concat()) } else { key })
     }
 

@@ -2,8 +2,9 @@
 //! interface declares.
 
 use super::super::{Choice, Group, Line, LinkId, OverloadId, Picking};
-use crate::basics::names::{after_last, before_last_point, last_step, without_parameters};
+use crate::basics::names::{after_last, before_last, before_last_point, last_step, without_parameters};
 use crate::classes::Hit;
+use crate::shape::behind;
 use crate::tables::TypeRef;
 use crate::{Link, Res};
 use link_api::{once_or_try, NumberMap, NumberTable, Text};
@@ -80,20 +81,19 @@ impl Picking<'_, '_, '_> {
         let Some((owner, _)) = without_parameters(run.texts.get(of.target_symbol)).rsplit_once('.').filter(|(owner, _)| !owner.is_empty()) else {
             return false;
         };
-        if run.texts.get(of.source_symbol).strip_prefix(owner).is_some_and(|rest| rest.starts_with('.')) {
+        if behind(run.texts.get(of.source_symbol), owner).is_some() {
             return false;
         }
-        let classes = run.analysis(of.source_file).classes.of(run.model());
-        !classes.iter().any(|class| run.texts.get(run.class_name(class)) == owner)
+        self.cx.class_parts_named(of.source_file).of_text(&run.texts, owner).next().is_none()
     }
 
     /// Whether the caller is a member of the class object.
     fn is_caller_on_class(&self, of: &Link) -> bool {
-        let (run, model) = (self.cx.run, self.cx.run.model());
+        let model = self.cx.run.model();
         let Some((owner, name)) = self.cx.cut_at_last_dot(of.source_symbol) else { return false };
-        let classes = run.analysis(of.source_file).classes.of(model).iter().filter(|class| run.class_name(class) == owner);
+        let classes = self.cx.class_parts_named(of.source_file).of(owner);
         classes
-            .flat_map(|class| class.methods.of(model))
+            .flat_map(|class| class.of(model).methods.of(model))
             .any(|method| Text::from(method.name) == name && method.class_level(model).is_some() && (method.line..=method.end_line).contains(&of.source_line))
     }
 
@@ -115,7 +115,7 @@ impl Picking<'_, '_, '_> {
         }
         let receiver = run.texts.get(of.call_name).rsplit_once('.').map(|(receiver, _)| receiver);
         if let Some(receiver) = receiver.filter(|receiver| !matches!(*receiver, "this" | "self")) {
-            let owner = run.texts.get(of.target_symbol).rsplit_once('.').map_or("", |(owner, _)| owner);
+            let owner = before_last(run.texts.get(of.target_symbol), ".");
             return Ok(last_step(receiver) == last_step(owner) || self.is_self_receiver(of.source_file, receiver));
         }
         if self.is_caller_on_class(&of) {

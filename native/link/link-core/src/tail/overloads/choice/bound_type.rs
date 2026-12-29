@@ -46,9 +46,9 @@ impl<'m> Picking<'_, '_, 'm> {
             let read = cx.class_info(TypeRef { name: declared, file });
             let is_twin = |class: &ClassInfo| {
                 let has_base = said(class.extends).is_some() || !class.implements.of(model).is_empty();
-                !read.is_some_and(|read| std::ptr::eq(read, class)) && run.class_name(class) == declared && class.extension.is_none() && has_base
+                !read.is_some_and(|read| std::ptr::eq(read, class)) && class.extension.is_none() && has_base
             };
-            let twin = run.analysis(file).classes.of(model).iter().any(is_twin);
+            let twin = cx.class_parts_named(file).of(declared).any(|class| is_twin(class.of(model)));
             return Ok((!twin).then_some(BoundType { name: declared, file: Some(file) }));
         }
         let plain = trim(written.split(['<', '[']).next().unwrap_or(written));

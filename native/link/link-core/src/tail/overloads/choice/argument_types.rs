@@ -18,6 +18,7 @@ use crate::visible::packages::project_of;
 use crate::{class_key, Cx, Link, MemberSide, Point, Res, TypeRef};
 use js_regex::js_regex;
 use link_api::Text;
+use link_shared::written::is_capitalized;
 use model::{said, trim, CallInfoArgFrom, CallInfoHanded, FileId, FunctionInfoLocalTypes, Language, List, Num, Str};
 
 /// How many locals and steps the type of an argument is followed through.
@@ -52,10 +53,6 @@ struct Held<'r> {
 /// Whether a type argument names no type: `_`, `_ <: Club`, `? extends Club`.
 fn is_wildcard(written: &str) -> bool {
     js_regex!(r"^[_?](?!\w)").test(written)
-}
-
-fn starts_capital(name: &str) -> bool {
-    name.starts_with(|first: char| first.is_ascii_uppercase())
 }
 
 /// Whether the function, whose type parameters these are, leaves its result open.
@@ -226,7 +223,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
         }
         let owner = self.argument_type(&chain[..chain.len() - 1], depth + 1)?;
         let name = self.text(head.name);
-        if owner.is_none() && chain.len() == 2 && last.call && !head.call && starts_capital(name) && cx.tables.class_files.of(head.name).is_empty() {
+        if owner.is_none() && chain.len() == 2 && last.call && !head.call && is_capitalized(name) && cx.tables.class_files.of(head.name).is_empty() {
             let hook = self.cx().call_hook(self.file(), |calls| calls.library_static_result())?;
             if let Some(given) = hook.and_then(|result| result(name, self.text(last.name))).filter(|given| !given.is_empty()) {
                 return Ok(Some(Written { text: cx.run.texts.keep(given), file: self.file() }));
@@ -477,7 +474,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     fn class_call_declared_type(&self, chain: &[Segment]) -> Res<Option<DeclaredType>> {
         let cx = self.cx();
         let [head, last] = chain else { return Ok(None) };
-        if head.call || head.ctor || !starts_capital(self.text(head.name)) {
+        if head.call || head.ctor || !is_capitalized(self.text(head.name)) {
             return Ok(None);
         }
         let project = project_of(cx.run, self.file());

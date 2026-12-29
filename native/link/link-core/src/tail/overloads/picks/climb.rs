@@ -10,6 +10,7 @@ use crate::classes::{
     ancestors::{MemberWalk, Seen},
     Hit,
 };
+use crate::groups::kept;
 use crate::rules::BY_RECEIVER_TYPE;
 use crate::tables::TypeRef;
 use crate::{Fit, MemberSide, Res};
@@ -163,12 +164,7 @@ impl<'m> Picking<'_, '_, 'm> {
                 written.push(self.signature_of(file, &params, first.type_key, first.ranked)?);
             }
         }
-        let mut same = Vec::new();
-        for overload in list {
-            if written.contains(&self.signature(*overload)?) {
-                same.push(*overload);
-            }
-        }
+        let same = kept(list.iter().copied(), |overload| Ok(written.contains(&self.signature(*overload)?)))?;
         Ok(if let [only] = same[..] { Some(only) } else { None })
     }
 
@@ -230,8 +226,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let mut named: NumberMap<Text, u32> = NumberMap::default();
             let texts = &self.cx.run.texts;
             for ((_, symbol), _) in self.groups.overloads.rows() {
-                let written = texts.get(*symbol);
-                *named.entry(texts.keep(written.rsplit_once('.').map_or(written, |(_, method)| method))).or_default() += 1;
+                *named.entry(texts.keep(after_last(texts.get(*symbol), "."))).or_default() += 1;
             }
             named
         });

@@ -4,6 +4,7 @@ use super::super::kinds::function_arities_match;
 use super::super::{OverloadId, Picking};
 use crate::basics::arg_fit::NOT_A_LAMBDA_TARGET;
 use crate::basics::names::{before_generics, is_value_key, last_step};
+use crate::groups::{all_of, kept};
 use crate::name_set::NameSet;
 use crate::Res;
 use link_api::{ByText, Cached, NamesInSight, NumberMap, Run, Text};
@@ -115,11 +116,7 @@ impl Picking<'_, '_, '_> {
         let mut fitting: Vec<Vec<String>> = Vec::new();
         for overload in &family {
             let types = types_of(*overload);
-            let mut fits = true;
-            for at in &closures {
-                fits = fits && arity_matches(*overload, &types, *at)?;
-            }
-            if fits {
+            if all_of(&closures, |at| arity_matches(*overload, &types, *at))? {
                 fitting.push(types);
             }
         }
@@ -140,15 +137,11 @@ impl Picking<'_, '_, '_> {
         fn of_closures<'t>(closures: &[usize], types: &'t [String]) -> Vec<&'t str> {
             closures.iter().map(|at| types[*at].as_str()).collect()
         }
-        let mut kept = Vec::with_capacity(family.len());
-        for overload in family {
-            let types = types_of(overload);
+        kept(family, |overload| {
+            let types = types_of(*overload);
             let is_picked_over = |fitting: &Vec<String>| alike(&types, fitting) && picks(&of_closures(&closures, fitting), &of_closures(&closures, &types));
-            if !by_void(overload, &types)? || !fitting.iter().any(is_picked_over) {
-                kept.push(overload);
-            }
-        }
-        Ok(kept)
+            Ok(!by_void(*overload, &types)? || !fitting.iter().any(is_picked_over))
+        })
     }
 
     /// The key that a closure is held against where only a function type takes one (`onlyFunctions`). A

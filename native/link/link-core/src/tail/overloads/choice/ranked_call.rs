@@ -10,8 +10,9 @@ use super::fits::fit_of;
 use super::one_call::{Compared, OneCall};
 use super::rank::rank;
 use crate::basics::arg_fit::{declared_of_cast, Ranking, ASSIGNABLE, BRACED_LIST, EXACT, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY};
-use crate::basics::names::plain_param_type;
+use crate::basics::names::{before_generics, plain_param_type};
 use crate::basics::type_hierarchy::WrittenIn;
+use crate::groups::all_of;
 use crate::rules::chains::walk::bound_parameter;
 use crate::Res;
 use js_regex::js_regex;
@@ -47,11 +48,6 @@ pub(super) struct RankedCall<'s, 'c, 'a, 'r, 'm> {
 
 fn is_closure(kind: &str) -> bool {
     kind.starts_with("->")
-}
-
-/// The key in front of its type arguments.
-fn head_of(key: &str) -> &str {
-    key.split('<').next().unwrap_or(key)
 }
 
 impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
@@ -104,7 +100,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
             return Ok(Some(Choice::One { line: picking.overload(fits[best]).line, unconfirmed }));
         }
         let possible: Vec<OverloadId> = possible().into_iter().map(|at| fits[at]).collect();
-        if possible.is_empty() && library && self.all(fits, |overload| picking.value_misfit(overload, kinds))? {
+        if possible.is_empty() && library && all_of(fits.iter().copied(), |overload| picking.value_misfit(overload, kinds))? {
             // A value misfits each of them: the call means the overload of a supertype that a library declares.
             return Ok(Some(Choice::None));
         }
@@ -124,20 +120,11 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
         if let Some(Choice::Tie { lines, closest, .. }) = &mut choice {
             *closest = self.closest(&family, lines)?;
         }
-        let unconfirmed = choice.is_some() && library && self.all(&family, |overload| picking.unconfirmed_by(overload, kinds, Some(raw)))?;
+        let unconfirmed = choice.is_some() && library && all_of(family.iter().copied(), |overload| picking.unconfirmed_by(overload, kinds, Some(raw)))?;
         if let Some(Choice::One { unconfirmed: is, .. } | Choice::Tie { unconfirmed: is, .. }) = &mut choice {
             *is |= unconfirmed;
         }
         Ok(choice)
-    }
-
-    fn all(&self, list: &[OverloadId], test: impl Fn(OverloadId) -> Res<bool>) -> Res<bool> {
-        for overload in list {
-            if !test(*overload)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     /// The places of the overloads that take a temporary as it is by forwarding it (`T&&`), where the best one takes it only
@@ -262,7 +249,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
         if let Some(kind) = kind.filter(|kind| !kind.is_empty() && !is_exact) {
             // The class template under other arguments (`queue<friendly>` and `queue<OtherMatch>`), or named bare as inside
             // itself: the type parameters of the parameter may stand for them.
-            if (spelled.contains('<') || kind.contains('<')) && head_of(kind) == head_of(spelled) {
+            if (spelled.contains('<') || kind.contains('<')) && before_generics(kind) == before_generics(spelled) {
                 return Ok(None);
             }
         }
@@ -306,7 +293,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
         // Written as a type over another one (`std::unique_ptr<Base>&&`) it says what it takes, outermost.
         let Some(written) = written.filter(|written| written.contains('<')) else { return Ok(None) };
         let key = picking.groups.type_key(cx, self.language, texts.keep(written))?;
-        Ok(texts.keep(head_of(texts.get(key))).said())
+        Ok(texts.keep(before_generics(texts.get(key))).said())
     }
 
     /// The key where a closure is passed: a function where the type takes one, and one that nothing fits where it surely takes
@@ -393,11 +380,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
                 continue;
             }
             let compared = self.call.compared(*overload)?;
-            let mut passes = true;
-            for (at, kind) in self.read.kinds.iter().enumerate() {
-                passes = passes && test(*overload, &compared, at, picking.cx.run.texts.get(*kind))?;
-            }
-            if passes {
+            if all_of(self.read.kinds.iter().enumerate(), |(at, kind)| test(*overload, &compared, at, picking.cx.run.texts.get(*kind)))? {
                 closest.push(line);
             }
         }

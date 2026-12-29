@@ -6,7 +6,7 @@ use super::super::{CallSite, LinkId, Overload, OverloadId, Param, Picking};
 use crate::basics::links::receiver_namespace;
 use crate::basics::names::{after_last, before_last, outward_names};
 use crate::calls::{guards, NamespaceCall};
-use crate::groups::add_once;
+use crate::groups::{add_once, kept};
 use crate::shape::ends_at;
 use crate::{CallAt, Link, Res, Told};
 use link_api::{is_said, NumberSet, Text};
@@ -204,7 +204,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let name = run.texts.keep(name);
         let declared = |name: Text| {
             let files = cx.tables.class_files.of(name).iter();
-            files.flat_map(|file| run.analysis(*file).classes.of(model)).filter(move |class| run.class_name(class) == name)
+            files.flat_map(move |file| cx.class_parts_named(*file).of(name)).map(|class| class.of(model))
         };
         let is_template = |class: &ClassInfo| {
             class.type_parameter_names(model).is_some_and(|names| !names.of(model).is_empty())
@@ -249,11 +249,9 @@ impl<'m> Picking<'_, '_, 'm> {
         let above = cx.type_hierarchy()?.ancestors(run, run.texts.get(owner));
         let above = above.iter().flat_map(|above| above.names.iter().copied());
         Ok([owner].into_iter().chain(above).any(|name| {
-            let mut classes = cx.tables.class_files.of(name).iter().flat_map(|file| run.analysis(*file).classes.of(model));
-            classes.any(|class| {
-                let mut methods = class.methods.of(model).iter();
-                run.class_name(class) == name && methods.any(|method| Text::from(method.name) == of.call_name && method.friend(model).is_none())
-            })
+            let classes = cx.tables.class_files.of(name).iter().flat_map(|file| cx.class_parts_named(*file).of(name));
+            let mut methods = classes.flat_map(|class| class.of(model).methods.of(model));
+            methods.any(|method| Text::from(method.name) == of.call_name && method.friend(model).is_none())
         }))
     }
 
@@ -294,18 +292,9 @@ impl<'m> Picking<'_, '_, 'm> {
         }
         let usings = self.usings_of(of.source_file)?;
         let within = NamespaceCall { line: of.source_line, arg_count: None, approximate: false };
-        let mut rests: Vec<OverloadId> = Vec::new();
-        for overload in list {
-            if near.contains(overload) || self.is_opened(&usings, (of.source_file, of.call_name, within), (space(*overload), nearest), caller)? {
-                rests.push(*overload);
-            }
-        }
-        let mut kept: Vec<OverloadId> = Vec::new();
-        for overload in list {
-            if rests.contains(overload) || self.is_brought_in(*overload, link)? {
-                kept.push(*overload);
-            }
-        }
+        let bare = (of.source_file, of.call_name, within);
+        let rests = kept(list.iter().copied(), |overload| Ok(near.contains(overload) || self.is_opened(&usings, bare, (space(*overload), nearest), caller)?))?;
+        let kept = kept(list.iter().copied(), |overload| Ok(rests.contains(overload) || self.is_brought_in(*overload, link)?))?;
         let narrows = kept.len() < list.len() || self.on_line(&rests, self.line_of(link)).is_none();
         Ok(narrows.then_some(InScope { kept, rests }))
     }
