@@ -169,4 +169,121 @@ const drf = [
   { files: [{ path: "empty.py" }, { path: "clubs.js", facts: { routes: [api("GET", "/clubs", "ClubViewSet.list")] } }], ask: DRF },
 ];
 
-export const dispatchWorlds = [...drf];
+/** A test and what it is handed: parameters with a type, or none. */
+const given = (...names) => ({ params: names.map((name) => (typeof name === "string" ? { name } : name)) });
+const fixture = (name, returnType, line = 1, decorator = "pytest.fixture") => ({ name, line, returnType, decorators: ["autouse", decorator] });
+
+const pytest = {
+  files: [
+    { path: "conftest.py", functions: [fixture("club", "Club"), fixture("root_only", "'cup.Match'"), fixture("shadowed", "Match")] },
+    { path: "cup/conftest.py", functions: [fixture("shadowed", "typing.Iterator[models.Club]"), fixture("made", "Generator[Club, None, None]", 2, 'pytest.fixture(name = "named_club", scope="module")'), fixture("twice", "Match"), fixture("twice", "Club")] },
+    { path: "cup/helpers.py", functions: [fixture("helper", "Club"), fixture("league", "League")] },
+    {
+      path: "models.py",
+      classes: [
+        klass("Club", ["models.Base[T]"], 1, [method("save", 2), method("save", 5)]), klass("Base", ["Root"], 20, [method("reload", 21)]), klass("Root", ["Club"], 30, [method("close", 31)]),
+        klass("Match", ["Missing"], 40, [method("play", 41)]), klass("Twin", [], 60, [method("save", 61)]), klass("Küche", [], 80, [method("cook", 81)]),
+        ...Array.from({ length: 8 }, (_, at) => klass(`Step${at}`, [`Step${at + 1}`], 100 + at * 9, [method(`step_${at}`, 101 + at * 9)])),
+      ],
+    },
+    { path: "other.py", classes: [klass("Twin", [], 1, [method("save", 2)]), klass("Pair", [], 9, [method("save", 10)]), klass("Pair", [], 19, [method("save", 20)])] },
+    {
+      path: "cup/away/test_match.py",
+      functions: [
+        fixture("own", "Match", 3, "fixture"), fixture("club", "Match", 4, "fixtures"), fixture("untyped", null), fixture("listed", "list[Club]"), fixture("twin", "Twin"), fixture("pair", "Pair"), fixture("kitchen", "Küche"), fixture("steps", "Step0"),
+        fixture("spaced", "collections.abc . AsyncIterator [ \"Club\" ]"),
+        method("test_all", 10, ["club.save", "club.reload", "club.close", "club.missing", "club", "club.save.now", "club.", "root_only.play", "shadowed.save", "shadowed.play", "named_club.save", "made.save", "twice.save", "twice.play", "helper.save"],
+          given("self", "club", "root_only", "shadowed", "named_club", "made", "twice", "helper")),
+        method("test_own", 20, ["own.play", "untyped.play", "listed.save", "twin.save", "pair.save", "kitchen.cook", "steps.step_0", "steps.step_5", "steps.step_6", "spaced.save", "typed.save"], given("own", "untyped", "listed", "twin", "pair", "kitchen", "steps", "spaced", { name: "typed", type: "Club" })),
+        method("helper_of_tests", 30, ["club.save"], given("club")), method("test_typed", 35, ["club.save"], given({ name: "club", type: "Match" })),
+      ],
+      classes: [klass("TestCup", [], 50, [method("test_play", 51, ["self.save", "club.save"], given("self", "club")), method("setup", 55, ["club.save"], given("club"))]), klass("Helpers", [], 90, [method("test_play", 91, ["club.save"], given("club"))])],
+    },
+    { path: "test_root.py", functions: [method("test_root", 1, ["club.save", "shadowed.save", "shadowed.play"], given("club", "shadowed"))] },
+  ],
+  ask: [["dispatch", ["pytest-fixture.python"]]],
+};
+const noFixtures = { files: [{ path: "test_a.py", functions: [method("test_a", 1, ["club.save"], given("club"))], classes: [klass("Club", [], 9, [method("save", 9)])] }], ask: pytest.ask };
+
+const query = (name, line, markers = ["@named-query(^)"]) => ({ name, line, markers });
+const loader = (name = "aiosql.from_path") => ({ name: "<setup>", line: 1, calls: ["Path", name] });
+const through = (target, name, rest = {}) => ({ name, kind: "cross-file", target, line: 7, ...rest });
+const sql = {
+  files: [
+    { path: "app/db/queries.py", functions: [loader(), { name: "own", line: 3, calls: ["queries.get_club", "queries.get_club.sql", "get_club"] }] },
+    { path: "app/db/sql/clubs.sql", functions: [query("get-club", 1), query("Get-ALL-clubs", 5), query("twice", 9), { name: "plain", line: 13 }, query("other", 17, ["@procedure", "named-query("]), query("KÜCHE-İ", 20)] },
+    { path: "app/db/sql/cups.sql", functions: [query("twice", 1), query("TWICE-in-one", 3), query("twice_in_one", 6), query("get_cup", 9, ["x", "@named-query("])] },
+    { path: "other/outside.sql", functions: [query("outside", 1), query("get-all-clubs", 2)] },
+    { path: "app/plain.py", functions: [{ name: "<setup>", calls: ["aiosql.from_paths", "xaiosql.from_path"] }] },
+    { path: "kit/pug/__init__.py", functions: [loader("pugsql.module")] }, { path: "kit/pug/kits.sql", functions: [query("get_kit", 4)] },
+    { path: "x/one.py", functions: [loader("aiosql.from_str")] }, { path: "y/x/one.py", functions: [loader()] }, { path: "y/x/one.sql", functions: [query("one", 1)] }, { path: "root.py", functions: [loader(), { name: "setup", calls: ["q.outside"] }] },
+    { path: "deep/db/queries.py", functions: [loader()] },
+    {
+      path: "app/views.py",
+      functions: [{
+        name: "show", line: 4,
+        calls: [
+          ...["get_club", "GET_ALL_CLUBS", "twice", "plain", "other", "outside", "twice_in_one", "get_cup", "küche_i̇", "get_club.sql", ""].map((name) => through("app.db.queries", `queries.${name}`)), through("app.db.queries", "get_club"),
+          through("app.plain", "queries.get_club"), through(".pug", "q.get_kit"), through("kit.pug", "q.get_kit"), through("pug.__init__", "q.get_kit"), through("..db.queries", "queries.get_club"), through("one", "q.one"), through("x.one", "q.one"), through("y.x.one", "q.one"),
+          through("", "queries.get_club"), through("app.db.queries", "queries.get_club", { kind: "internal" }), through("missing", "queries.get_club"), through("root", "q.outside"), through("root", "q.get_all_clubs"), through("root", "q.get_cup"),
+        ],
+      }],
+      classes: [klass("ClubRepository", [], 30, [method("load", 31, [through("app.db.queries", "queries.get_club")])])],
+    },
+  ],
+  ask: [["dispatch", ["aiosql.python"]]],
+};
+const noQueries = [
+  { files: [sql.files[0], { path: "app/db/sql/clubs.sql", functions: ["get_club"] }], ask: sql.ask },
+  { files: [sql.files[1], { path: "app/db/queries.py", functions: ["<setup>", { name: "own", calls: ["queries.get_club"] }] }], ask: sql.ask },
+];
+
+const command = (name, line = 1) => ({ name: "management.call_command", key: `django-command:${name}`, line });
+const RUN = [method("add_arguments", 4), method("handle", 9)];
+const commands = {
+  files: [
+    { path: "clubs/management/commands/close_season.py", classes: [klass("Helper", [], 1, RUN), klass("Command", ["BaseCommand"], 3, RUN)] },
+    { path: "management/commands/open_season.py", classes: [klass("Command", ["league.base.SeasonCommand"], 3, [method("handle", 9)])] },
+    { path: "clubs/management/commands/__init__.py", classes: [klass("Command", [], 1, RUN)] }, { path: "clubs/management/commands/no_class.py", classes: ["Commands"] }, { path: "clubs/management/commands/sub/deep.py", classes: [klass("Command", [], 1, RUN)] },
+    { path: "xmanagement/commands/near.py", classes: [klass("Command", [], 1, RUN)] },
+    { path: "one/management/commands/shared.py", project: "one", classes: [klass("Command", ["Twin"], 1, [method("handle", 2)])] }, { path: "two/management/commands/shared.py", project: "two", classes: [klass("Command", ["", "SeasonCommand"], 11, [method("handle", 12)])] },
+    { path: "two/management/commands/only_two.py", project: "two", classes: [klass("Command", ["Loop"], 21)] }, { path: "two/more/management/commands/shared_in_two.py", project: "two", classes: [klass("Command", [], 1, RUN)] },
+    { path: "two/management/commands/shared_in_two.py", project: "two", classes: [klass("Command", [], 1, RUN)] },
+    { path: "league/base.py", classes: [klass("SeasonCommand", ["BaseCommand"], 1, [method("add_arguments", 2), method("handle", 5)]), klass("Twin", [], 30, RUN), klass("Loop", ["Loop"], 50)] }, { path: "league/twin.py", classes: [klass("Twin", [], 3, RUN)] },
+    {
+      path: "one/views.py", project: "one",
+      functions: [method("run", 2, [command("close_season"), command("close_season", 3), command("open_season"), command("shared"), command("only_two"), command("shared_in_two"), command("__init__"), command("no_class"), command("deep"), command("near"), command("missing_command"), { name: "x", key: "django-commands:close_season" }, "call_command"])],
+      classes: [klass("SeasonTest", [], 20, [method("test_close", 21, [command("close_season", 22)])])],
+    },
+    { path: "other/views.py", functions: [method("run", 2, [command("shared"), command("only_two")])] },
+  ],
+  ask: [["dispatch", ["django-command.python"]]],
+};
+const noCommands = { files: [{ path: "a.py", functions: [method("run", 1, [command("a")])] }], ask: commands.ask };
+
+const element = (target, method, handler = `${method} ${target}`, line = 3) => ({ element: "form", event: "submit", handler, line, ...(target === null ? {} : { request: { method, target } }) });
+const urls = {
+  files: [
+    {
+      path: "clubs/urls.py", project: "site",
+      facts: {
+        routes: [
+          api("GET", "/clubs", "club_list", { name: "clubs:list" }), api("POST", "/clubs", "club_new", { name: "clubs:list", line: 5 }), api(null, "/clubs/<pk>", "Club.as_view", { name: "clubs:detail", line: 6 }), api("GET", "/cups", "cups", { name: "cups" }),
+          api("GET", "/unnamed", "x"), api("GET", "/empty", "x", { name: "" }), api("GET", "/screen", "x", { name: "screen", kind: "frontend" }), api("GET", "/clubs", "again", { name: "clubs:list", line: 9 }),
+        ],
+      },
+    },
+    { path: "other/urls.py", project: "other", facts: { routes: [api("GET", "/elsewhere", "x", { name: "clubs:list" }), api("GET", "/only-there", "x", { name: "there" })] } },
+    { path: "clubs.html", project: "site", facts: {
+      interactiveElements: [
+        element("route:clubs:list", "GET"), element("route:clubs:list", "POST"), element("route:clubs:list", "PUT"), element("route:clubs:detail", "DELETE"), element("route:cups", "POST"), element("route:there", "GET"), element("route:screen", "GET"), element("route:", "GET"),
+        element("route:missing", "GET"), element("/clubs", "GET"), element(null, "GET"), element("route:clubs:list", "GET", null), element("route:clubs:list", "GET", ""), element("route:clubs:list", "GET", "GET route:clubs:list", 30),
+      ],
+    } },
+    { path: "alone.html", facts: { interactiveElements: [element("route:clubs:list", "GET")] } }, { path: "clubs.js", project: "site", facts: { interactiveElements: [element("route:clubs:list", "GET")], routes: [api("GET", "/js", "x", { name: "js" })] } },
+  ],
+  ask: [["dispatch", ["django-template-url.python"]]],
+};
+const noTemplates = [{ files: urls.files.slice(0, 2), ask: urls.ask }, { files: urls.files.slice(2), ask: urls.ask }];
+
+export const dispatchWorlds = [...drf, pytest, noFixtures, sql, ...noQueries, commands, noCommands, urls, ...noTemplates];
