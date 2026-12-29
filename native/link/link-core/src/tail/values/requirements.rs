@@ -4,6 +4,7 @@ use super::type_identity::TypeIdentity;
 use super::FlowHost;
 use crate::basics::names::before_last_point;
 use crate::classes::Hit;
+use crate::groups::kept;
 use crate::tail::{LinkId, Links};
 use crate::{Cx, Res, TypeRef};
 use link_api::{NumberMap, NumberSet, NumberTable, Text};
@@ -107,13 +108,7 @@ impl FlowHost<'_, '_, '_> {
             found.retain(|body| classes.contains(&owner_of_member(self.cx, *body)));
         }
         if let Some(wanted) = facts.as_ref().and_then(|facts| facts.type_args.as_deref()) {
-            let mut kept = Vec::new();
-            for body in found {
-                if self.cx.may_close_over(body, requirement, wanted)? {
-                    kept.push(body);
-                }
-            }
-            found = kept;
+            found = kept(found, |body| self.cx.may_close_over(*body, requirement, wanted))?;
         }
         let found: Rc<[Hit]> = found.into();
         answers.borrow_mut().insert((requirement, receiver), found.clone());

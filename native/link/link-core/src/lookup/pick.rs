@@ -1,5 +1,6 @@
 //! Which of several files that declare a name is meant (`src/core/definition-pick.ts`).
 
+use crate::groups::kept;
 use crate::languages::{imports_share_scope, types_span_files};
 use crate::lookup::evidence::{declares_evidence_name, evidence_full_name};
 use crate::tables::{ClassAt, FilesByText};
@@ -93,13 +94,7 @@ impl<'r> Cx<'r, '_> {
             if written.contains(&near) {
                 return Ok(Some(near));
             }
-            let mut reached = Vec::new();
-            for file in written {
-                if reaches.map_or(Ok(false), |reaches| reaches(file))? {
-                    reached.push(file);
-                }
-            }
-            return Ok(only(reached));
+            return Ok(only(kept(written, |file| reaches.map_or(Ok(false), |reaches| reaches(*file)))?));
         }
         let stated = |file: FileId| class(file).map_or((false, 0, 0), |class| (says(class.extends), class.properties.len(), class.methods.len()));
         let by_rank =

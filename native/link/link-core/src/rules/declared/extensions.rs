@@ -5,7 +5,7 @@ use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::basics::names::normalize_qualified_name;
 use crate::classes::declaration::declared_supertypes;
 use crate::classes::Hit;
-use crate::groups::add_once;
+use crate::groups::{add_once, kept};
 use crate::languages::same_type_space;
 use crate::tables::bare_supertype_name;
 use crate::visible::packages::project_of;
@@ -94,13 +94,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         if need_import {
-            let mut in_scope = Vec::new();
-            for one in hits {
-                if one.file == file || self.extension_in_scope(file, one)? {
-                    in_scope.push(one);
-                }
-            }
-            hits = in_scope;
+            hits = kept(hits, |one| Ok(one.file == file || self.extension_in_scope(file, one)?))?;
         }
         // Beside `fun Pitch.Spot.widen()` for a base, the one that is written for the receiver's own class.
         if hits.len() > 1 && hits.iter().any(|one| is_dotted(one)) {

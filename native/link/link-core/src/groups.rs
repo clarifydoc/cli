@@ -1,5 +1,6 @@
-//! Lists: their rows by a text of each, and what they hold already.
+//! Lists: their rows by a text of each, what they hold already, and which of them a test keeps.
 
+use crate::Res;
 use link_api::{Text, Texts};
 
 /// Adds what the list does not hold yet.
@@ -17,6 +18,27 @@ pub(crate) fn keep_last<T, K: PartialEq>(list: &mut Vec<T>, one: T, key: impl Fn
         Some(known) => *known = one,
         None => list.push(one),
     }
+}
+
+/// Whether it holds of all of them: `all`, whose test may stop. It asks no further than the first of which it does not.
+pub(crate) fn all_of<T>(items: impl IntoIterator<Item = T>, says: impl Fn(T) -> Res<bool>) -> Res<bool> {
+    for item in items {
+        if !says(item)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Those of which it holds, in their order: `filter`, whose test may stop.
+pub(crate) fn kept<T>(items: impl IntoIterator<Item = T>, says: impl Fn(&T) -> Res<bool>) -> Res<Vec<T>> {
+    let mut kept = Vec::new();
+    for item in items {
+        if says(&item)? {
+            kept.push(item);
+        }
+    }
+    Ok(kept)
 }
 
 /// The rows of a `Map<string, T[]>` of one file: by the number of the key, those of one key in the order they came.

@@ -3,6 +3,7 @@
 use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::basics::names::{after_last, before_last};
 use crate::classes::declaration::is_type_part;
+use crate::groups::kept;
 use crate::languages::{nested_needs_owner, types_span_files};
 use crate::members::Classes;
 use crate::tables::{NamedIn, TwinSide, TypeRef};
@@ -323,12 +324,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (own, others): (Vec<FileId>, Vec<FileId>) = files.iter().partition(|file| project_of(run, **file) == project);
         let mut eligible = self.nearest_first(own, named.class, file)?;
         if eligible.len() < files.len() {
-            let mut imported = Vec::new();
-            for other in &others {
-                if self.imports_file(file, *other)? {
-                    imported.push(*other);
-                }
-            }
+            let imported = kept(others.iter().copied(), |other| self.imports_file(file, *other))?;
             if eligible.is_empty() && imported.is_empty() {
                 let referenced = self.declared_reference_files(project, files);
                 if referenced.len() < files.len() {
@@ -343,12 +339,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !asked.path_call {
             return Ok((eligible, false));
         }
-        let mut in_scope = Vec::new();
-        for other in eligible {
-            if self.path_call_in_scope(file, asked.site.receiver_type, TypeRef { name: named.class, file: other })? {
-                in_scope.push(other);
-            }
-        }
+        let mut in_scope = kept(eligible, |other| self.path_call_in_scope(file, asked.site.receiver_type, TypeRef { name: named.class, file: *other }))?;
         let receiver = asked.site.receiver_type.map(|receiver| model::trim(run.texts.get(receiver)));
         let own_type = !named.renamed && receiver == Some(run.texts.get(named.class)) && self.own_declaration_wins(file, named.class);
         if own_type {

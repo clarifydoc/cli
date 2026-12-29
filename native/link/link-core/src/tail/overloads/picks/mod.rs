@@ -13,7 +13,8 @@ mod tests;
 mod visit;
 
 use super::{Group, Line, LinkId, LinkSet, OverloadId, Picking};
-use crate::{Link, Res};
+use crate::groups::all_of;
+use crate::Link;
 use link_api::{Cached, NumberMap, NumberSet, NumberTable, Text};
 use model::{Confidence, FileId, Language, Num};
 use std::cell::{OnceCell, RefCell};
@@ -88,16 +89,6 @@ fn no_longer_sure(link: &mut Link) {
     if link.confidence == Some(Confidence::Extracted) {
         link.confidence = Some(Confidence::Inferred);
     }
-}
-
-/// Whether it holds of all of them. It asks no further than the first of which it does not.
-fn all_of<T>(items: impl IntoIterator<Item = T>, says: impl Fn(T) -> Res<bool>) -> Res<bool> {
-    for item in items {
-        if !says(item)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 impl Picking<'_, '_, '_> {

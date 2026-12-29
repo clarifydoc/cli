@@ -1,6 +1,7 @@
 //! Which files declare a type of the name, and which of them a file can name.
 
 use crate::classes::declaration::is_type_part;
+use crate::groups::kept;
 use crate::tables::{class_holders, TypeRef, CLASS_FILES_CAP};
 use crate::{Cx, Res};
 use link_api::Text;
@@ -72,13 +73,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// alone, but in a header that is each includer's.
     // port: src/core/symbol-linker.ts#nameableClassFiles@d638683ac10b
     pub(crate) fn nameable_class_files(self, name: Text, file: FileId) -> Res<Vec<FileId>> {
-        let mut nameable = Vec::new();
-        for other in self.namesake_files(name, file).iter() {
-            if self.is_nameable_from(*other, name, file)? {
-                nameable.push(*other);
-            }
-        }
-        Ok(nameable)
+        kept(self.namesake_files(name, file).iter().copied(), |other| self.is_nameable_from(*other, name, file))
     }
 
     /// The files that declare the name. The table keeps only the first of them; where a declaration keeps its type from other

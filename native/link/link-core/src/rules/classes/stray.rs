@@ -1,6 +1,7 @@
 //! Of the files that declare a class of a name, those that production code can mean: a test has classes of its own under the
 //! names of real ones.
 
+use crate::groups::kept;
 use crate::languages::{imports_share_scope, package_scoped, types_span_files};
 use crate::lookup::evidence::{evidence_full_name, package_at};
 use crate::name_set::NameSet;
@@ -53,13 +54,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             place.push(test);
         }
         if !meant.is_empty() && types_span_files(self.run, language) {
-            let mut left = Vec::new();
-            for part in stray {
-                if !self.imports_one_of(part, &meant)? {
-                    left.push(part);
-                }
-            }
-            stray = left;
+            stray = kept(stray, |part| Ok(!self.imports_one_of(*part, &meant)?))?;
         }
         files.retain(|one| !stray.contains(one));
         Ok(files)

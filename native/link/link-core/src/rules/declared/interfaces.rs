@@ -2,7 +2,7 @@
 
 use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::classes::Hit;
-use crate::groups::add_once;
+use crate::groups::{add_once, kept};
 use crate::languages::same_type_space;
 use crate::tables::bare_class_name;
 use crate::{Cx, Res, TypeRef};
@@ -111,17 +111,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let Some(name) = self.member_text(interface, method) else { return Ok(None) };
         let named = self.tables.qualified_defs.get(self.name_key(run.language_of(interface.file), name)).map_or(&[][..], Vec::as_slice);
-        let mut parts = Vec::new();
-        for file in named {
-            let part = TypeRef { file: *file, ..interface };
-            if *file != interface.file
-                && self.class_info(part).is_some_and(|class| class.extension.is_some())
-                && same_type_space(run, interface.file, *file)
-                && from.map_or(Ok(true), |from| self.part_visible(from, *file))?
-            {
-                parts.push(part);
-            }
-        }
+        let parts = kept(named.iter().map(|file| TypeRef { file: *file, ..interface }), |part| {
+            Ok(part.file != interface.file
+                && self.class_info(*part).is_some_and(|class| class.extension.is_some())
+                && same_type_space(run, interface.file, part.file)
+                && from.map_or(Ok(true), |from| self.part_visible(from, part.file))?)
+        })?;
         Ok(only(parts).and_then(|part| self.member_hit(part, method)))
     }
 }

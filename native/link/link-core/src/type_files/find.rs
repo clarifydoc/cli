@@ -3,7 +3,7 @@
 
 use crate::basics::names::after_last;
 use crate::context::Told;
-use crate::groups::add_once;
+use crate::groups::{add_once, kept};
 use crate::languages::{
     declared_in_headers, imports_share_scope, namespaced_owner_path, nested_needs_owner, package_scoped, parts_in_directory_of, same_type_space,
     types_span_files,
@@ -334,12 +334,9 @@ impl<'m> Cx<'_, 'm> {
     /// The files that may declare the type and that the file can reach, in its type space. A module reaches the class of another
     /// one only through an import, where imports bind the names.
     fn in_type_space(self, asked: Asked, also: impl Fn(FileId) -> bool) -> Res<Vec<FileId>> {
-        let mut files = Vec::new();
-        for file in self.nameable_class_files(asked.name, asked.file)? {
-            if same_type_space(self.run, asked.file, file) && !self.unbound_across_modules(asked.file, asked.name, file)? && also(file) {
-                files.push(file);
-            }
-        }
+        let files = kept(self.nameable_class_files(asked.name, asked.file)?, |file| {
+            Ok(same_type_space(self.run, asked.file, *file) && !self.unbound_across_modules(asked.file, asked.name, *file)? && also(*file))
+        })?;
         // The name means the declaration, not a part that only extends it.
         Ok(self.declaration_candidates(&self.tables.class_at, asked.name, &files, Keep::All))
     }
@@ -383,12 +380,7 @@ impl<'m> Cx<'_, 'm> {
         if listed.len() >= CLASS_CANDIDATE_CAP && self.has_hidden_namesake(name, file)? {
             listed = self.namesake_files(name, file).iter().copied().filter(|file| project_of(self.run, *file) == project).collect();
         }
-        let mut reachable = Vec::new();
-        for other in listed {
-            if !self.unbound_across_modules(file, name, other)? && self.is_nameable_from(other, name, file)? {
-                reachable.push(other);
-            }
-        }
+        let reachable = kept(listed, |other| Ok(!self.unbound_across_modules(file, name, *other)? && self.is_nameable_from(*other, name, file)?))?;
         let declared = self.declaration_candidates(&self.tables.class_at, name, &reachable, Keep::All);
         let mut files = self.meant(asked, declared)?;
         if nested_needs_owner(self.run, self.run.language_of(file)) {
@@ -408,13 +400,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// Those that the bare name can mean where others are hidden.
     fn meant(self, asked: Asked, files: Vec<FileId>) -> Res<Vec<FileId>> {
-        let mut meant = Vec::new();
-        for file in files {
-            if self.survivor_in_scope(asked.file, TypeRef { name: asked.name, file })? {
-                meant.push(file);
-            }
-        }
-        Ok(meant)
+        kept(files, |file| self.survivor_in_scope(asked.file, TypeRef { name: asked.name, file: *file }))
     }
 
     /// Where a package holds only its top-level classes, a namesake that is nested in another file's declaration is named bare

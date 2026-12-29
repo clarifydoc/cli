@@ -7,6 +7,7 @@ use super::paths::{is_joinable_route, normalize_route_path};
 use super::twins::CodeTwins;
 use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::basics::names::after_last;
+use crate::groups::kept;
 use crate::scopes::leaf_of_name;
 use crate::tables::bare_class_name;
 use crate::{Cx, Link, LinkForm, Res, SymbolDef, TypeRef};
@@ -65,16 +66,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         if let (Some((service, _)), Some(_)) = (service, names.operation) {
             for name in names.candidates.iter().take(2) {
                 let methods = self.caches.routes.methods.get_or_init(|| method_leaf_index(self));
-                let mut serving = Vec::new();
-                for method in methods.get_text(texts, name).into_iter().flatten() {
+                let serving = kept(methods.get_text(texts, name).into_iter().flatten(), |method| {
                     let states_an_api = || run.states(run.language_of(method.file), |stated| stated.api_contract);
-                    if self.never_serves(method.file) || states_an_api() {
-                        continue;
-                    }
-                    if self.states_through(TypeRef { file: method.file, name: method.class }, service)? {
-                        serving.push(method);
-                    }
-                }
+                    Ok(!self.never_serves(method.file)
+                        && !states_an_api()
+                        && self.states_through(TypeRef { file: method.file, name: method.class }, service)?)
+                })?;
                 match serving[..] {
                     [] => {}
                     [method] => {

@@ -1,5 +1,6 @@
 //! Which types a file keeps to a part of the modules (`hiddenTypeLookup` of `src/core/symbol-linker.ts`).
 
+use crate::groups::kept;
 use crate::tables::type_leaf;
 use crate::{Cx, Res};
 use link_api::{Cached, NumberTable, PerFile, Text};
@@ -83,13 +84,10 @@ impl<'r> Cx<'r, '_> {
     fn owners_of_part(self, file: FileId, name: Text) -> Res<Rc<[FileId]>> {
         let run = self.run;
         self.caches.lookup.restricted.owners.get_or_try((file, name), || {
-            let mut owners = Vec::new();
-            for other in run.imports().declared_by(run.texts.get(name)) {
+            let owners = kept(run.imports().declared_by(run.texts.get(name)).iter().copied(), |other| {
                 let same = *other != file && run.language_of(*other) == run.language_of(file);
-                if same && self.type_scopes(*other).get(name).is_some_and(|scope| !scope.part) && !self.hidden_type(*other, name, file)? {
-                    owners.push(*other);
-                }
-            }
+                Ok(same && self.type_scopes(*other).get(name).is_some_and(|scope| !scope.part) && !self.hidden_type(*other, name, file)?)
+            })?;
             Ok(owners.into())
         })
     }

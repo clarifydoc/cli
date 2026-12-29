@@ -2,6 +2,7 @@
 
 use super::memo::Module;
 use crate::calls::{FitDef, TypePart};
+use crate::groups::kept;
 use crate::{Cx, Fit, Res, TypeRef};
 use link_api::{is_said, NumberSet, Text};
 use link_shared::family_name;
@@ -58,12 +59,7 @@ impl<'m> Cx<'_, 'm> {
         let parts = self.library_type_parts(family_name(self.run, file), class.name);
         let of_class = parts.iter().filter(|part| part.file == class.file);
         let Some(seen) = self.fewest_params_filled(of_class, file, method, fit) else { return Ok(false) };
-        let mut unseen = Vec::new();
-        for part in parts {
-            if !self.part_visible(file, part.file)? && self.module_imported_beside(file, part.file) {
-                unseen.push(part);
-            }
-        }
+        let unseen = kept(parts, |part| Ok(!self.part_visible(file, part.file)? && self.module_imported_beside(file, part.file)))?;
         Ok(self.fewest_params_filled(unseen.into_iter(), file, method, fit).is_some_and(|fewest| fewest < seen))
     }
 
