@@ -144,16 +144,20 @@ fn counts(mark: Mark, text: &str, at: usize, end: usize) -> bool {
         Mark::ChatToken => word == "xox" && text[end..].starts_with(['a', 'b', 'p', 'o', 's', 'r']),
         Mark::PrivateKey => text[..end].ends_with("-----BEGIN "),
         Mark::Connection => SCHEMES.iter().any(|scheme| text[..at].ends_with(scheme)),
-        Mark::Query => {
-            let name = text[end..].trim_start_matches(|c: char| c.is_ascii_alphanumeric());
-            name.trim_start_matches(is_space).strip_prefix('(').is_some_and(quote)
-        }
+        Mark::Query => QUERY_ENDS.iter().any(|rest| {
+            let name = text.as_bytes()[end..].get(..rest.len());
+            name.is_some_and(|name| name.eq_ignore_ascii_case(rest.as_bytes())) && behind(end + rest.len()).strip_prefix('(').is_some_and(quote)
+        }),
         Mark::Statement => !before() && text[end..].starts_with(is_space),
         Mark::Eval => word == "eval" && behind(end).starts_with('('),
         Mark::Todo => word.bytes().all(|b| b.is_ascii_uppercase()) && !before() && !in_word(text.as_bytes().get(end)),
         Mark::Bundle | Mark::Generated | Mark::Licence => true,
     }
 }
+
+/// What can stand between a word of a query and the end of the name that it is in, as in `executeQuery`. The name is not
+/// read further than this: in a run of letters with a word at every fifth one that would be the rest of the run each time.
+const QUERY_ENDS: [&str; 4] = ["", "Query", "Update", "SqlRaw"];
 
 /// The ends of the schemes that a connection to a database is written with.
 const SCHEMES: [&str; 12] = ["postgres", "postgresql", "mysql", "mariadb", "mongodb", "mongodb+srv", "redis", "rediss", "amqp", "amqps", "mssql", "sqlserver"];
@@ -182,7 +186,7 @@ mod tests {
                 Mark::ChatToken => "xoxb-".into(),
                 Mark::PrivateKey => "-----BEGIN ".into(),
                 Mark::Connection => "redis://".into(),
-                Mark::Query => format!("{word}Match (\n'"),
+                Mark::Query => format!("{word} (\n'"),
                 Mark::Statement => format!("{word}\n"),
                 Mark::Eval => "eval (".into(),
                 Mark::Todo => word.to_uppercase(),
@@ -208,6 +212,9 @@ mod tests {
             "REDIS://",
             "query",
             "query-match('')",
+            "queryMatch('')",
+            "executeMatch('')",
+            "execut\u{e9}('')",
             "query(5)",
             "preselect ",
             "select-club",
