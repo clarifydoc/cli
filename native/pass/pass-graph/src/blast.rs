@@ -172,8 +172,9 @@ fn usage(names: &Names, uses: &[SymbolUse], symbols: &[&str]) -> Vec<Vec<SymbolU
     let uses: Vec<_> = uses.iter().filter(|link| link.source != link.target && !link.navigational).collect();
     let mut places: Vec<_> = uses.iter().map(|link| (link.target, link.symbol, false, names.rank(link.source), link.line)).collect();
     // TypeScript keeps the places it has seen under `file::symbol`, so two symbols whose texts come to the same share them,
-    // and the place counts for the first: `goal` in `club::home` and `home::goal` in `club`. That takes a path with `::`.
-    if uses.iter().any(|link| names.path(link.target).contains("::")) {
+    // and the place counts for the first: `goal` in `club::home` and `home::goal` in `club`. That takes a path with `::`,
+    // or one that ends in `:`.
+    if uses.iter().map(|link| names.path(link.target)).any(|path| path.contains("::") || path.ends_with(':')) {
         let mut seen: LookupMap<(String, File, u32), (File, u32)> = LookupMap::new();
         for (link, place) in uses.iter().zip(&mut places) {
             let own = (link.target, link.symbol);
