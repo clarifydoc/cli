@@ -560,4 +560,47 @@ const renders = [
   },
 ];
 
-export const worlds = [...propCallback, ...componentEmit, ...renders];
+const offers = (slot, prop, handler, line) => ({ slot, prop, handler, line });
+/** A variable that the content of a slot takes: `<ClubList #default="{ save }">`. */
+const taken = (name, component, slot, prop) => ({ name, slot: { component, name: slot, prop } });
+const slotScope = [
+  {
+    // A list that offers functions in its slots, and the pages that take one, all of them or what nobody offers.
+    files: [
+      {
+        path: "src/ClubList.vue",
+        functions: [fn("saveAll", 1, 2), fn("saveAll", 3, 4), fn("saveRow", 5, 6), fn("openFirst", 7, 8), fn("openSecond", 9, 10)],
+        classes: [{ name: "ListStore", methods: [fn("drop", 20, 21)] }],
+        facts: {
+          slotFunctions: [
+            ...[offers("default", "save", "saveAll", 30), offers("default", "save", "saveAll", 31), offers("default", "remove", "drop", 30), offers("row", "save", "saveRow", 32), offers("default", "load", "missing", 30)],
+            ...[offers("default", "open", "openFirst", 33), offers("default", "open", "openSecond", 34), offers("default", "id", "All", 35)],
+          ],
+        },
+      },
+      { path: "src/ClubGrid.vue", functions: [fn("saveAll", 1, 2)] },
+      { path: "src/WideList.vue", functions: [fn("saveWide", 1, 2)], facts: { slotFunctions: [offers("default", "save", "saveWide", 9)] } },
+      { path: "src/main.js", facts: uses(tag("WideList", "./WideList.vue", 1, { global: true })) },
+      {
+        path: "src/page.vue",
+        functions: [fn("saveAll", 1, 2)],
+        facts: {
+          ...uses(tag("ClubList", "./ClubList.vue"), tag("ClubGrid", "./ClubGrid.vue"), tag("Chart", "charts")),
+          interactiveElements: [
+            ...[button("save(club)", 10, { scope: [{ name: "club" }, taken("save", "club-list", "default", "save"), taken("drop", "ClubList", "default", "remove")] }), button(null, 11, { scope: [taken("save", "ClubList", "row", "save")] })],
+            ...[button("load()", 12, { scope: [taken("load", "ClubList", "default", "load"), taken("open", "ClubList", "default", "open"), taken("save", "ClubList", "footer", "save"), taken("id", "ClubList", "default", "id"), taken("none", "ClubList", "default", "none")] })],
+            ...[button("save()", 13, { scope: [taken("save", "ClubGrid", "default", "save"), taken("save", "Chart", "default", "save"), taken("save", "Missing", "default", "save"), taken("save", "wide-list", "default", "save")] })],
+            ...[button("club.remove(club.id); club?.save(club); my.club.open(); myclub.save(); club.save()", 14, { scope: [taken("club", "ClubList", "default", "*")] }), button("$club.save(xclub.remove)", 15, { scope: [taken("$club", "ClubList", "default", "*")] })],
+            ...[button(null, 16, { scope: [taken("club", "ClubList", "default", "*")] }), button("save()", 17, { scope: [{ name: "save" }] }), button("save()", 18)],
+          ],
+        },
+      },
+      { path: "src/other.vue", facts: { ...uses(tag("ClubList", "./ClubList.vue")), interactiveElements: [button("save()", 1, { scope: [{ name: "save" }] })] } },
+    ],
+    ask: ask("slot-scope"),
+  },
+  // Nobody offers anything.
+  { files: [{ path: "src/page.vue", functions: [fn("save", 1, 2)], facts: { interactiveElements: [button("save()", 3, { scope: [taken("save", "Page", "default", "save")] })] } }], ask: ask("slot-scope", "provide-inject") },
+];
+
+export const worlds = [...propCallback, ...componentEmit, ...renders, ...slotScope];

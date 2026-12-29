@@ -1,7 +1,7 @@
 //! What the attributes of a template say of events, and the tags of Angular.
 
 use crate::components::{tag_key, ByTag};
-use js_regex::js_regex;
+use js_regex::{dynamic, escape, js_regex};
 use link_api::Run;
 use link_shared::dispatch::DispatchCx;
 use model::{FileAnalysis, FileId};
@@ -54,4 +54,10 @@ impl Selectors {
     pub fn file(&self, run: &Run, tag: &str) -> Option<FileId> {
         self.0.file(run.texts.find(&tag_key(tag))?)
     }
+}
+
+/// The members that a piece of a template reads of a variable, each time it does: `save` and `id` of `club.save(club?.id)`.
+pub fn members_read<'t>(code: &'t str, variable: &str) -> Vec<&'t str> {
+    let read = dynamic(&[r"(?<![\w$.])", &escape(variable), r"\??\.([A-Za-z_$][\w$]*)"].concat(), "g").expect("an escaped name is a pattern");
+    read.match_all(code).filter_map(|member| member.get(1)).collect()
 }
