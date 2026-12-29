@@ -12,7 +12,7 @@ fn club(changed: Option<(GraphPart, &[i32])>) -> GraphInput {
     input.take(GraphPart::Names, "\"M\u{fc}ller.ts\"\n".as_bytes()).unwrap();
     input.take(GraphPart::Texts, b"\"imports\"\n\"kick\"\n").unwrap();
     let parts: [(GraphPart, &[i32]); 4] =
-        [(GraphPart::Lines, &[3, -1]), (GraphPart::FileLinks, &[0, 1, 1, 3, 0]), (GraphPart::Imports, &[0, 1, 1]), (GraphPart::SymbolUses, &[0, 2, 1, 1, 0])];
+        [(GraphPart::Lines, &[3, -1]), (GraphPart::FileLinks, &[0, 1, 1, 3, 0]), (GraphPart::Imports, &[0, 1, 1]), (GraphPart::SymbolUses, &[0, 2, 1, 1])];
     for (part, own) in parts {
         let bytes = numbers(changed.filter(|(other, _)| *other == part).map_or(own, |(_, numbers)| numbers));
         // A record may be cut between two pieces, a number never.
@@ -54,7 +54,7 @@ fn what_cannot_be_read_is_an_error() {
         (GraphPart::FileLinks, &[0, 1, 1, 4, 0], "FileLinks holds 4, and there are 4"),
         (GraphPart::Imports, &[0, 2, 1], "Imports ends within a record"),
         (GraphPart::Imports, &[-1], "Imports holds -1"),
-        (GraphPart::SymbolUses, &[0, 2, 1, 5, 0], "SymbolUses holds 5, and there are 2"),
+        (GraphPart::SymbolUses, &[0, 2, 1, 5], "SymbolUses holds 5, and there are 2"),
         (GraphPart::Lines, &[1, 2, 3], "3 files came for 2 names"),
     ] {
         assert_eq!(lists(club(Some((part, numbers)))).unwrap_err(), error);

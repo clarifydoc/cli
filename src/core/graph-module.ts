@@ -72,12 +72,12 @@ export function insightsWithModule({ files, linkGraph, componentGraph, fileRefer
     },
     (add) => {
       for (const { sourceFile, sourceLine, targetFile, targetSymbol, navigational } of symbolLinks) {
-        if (sourceFile === targetFile) continue;
+        // Neither is a use of the symbol for the blast radius, which is all that asks for them.
+        if (sourceFile === targetFile || navigational) continue;
         add(names.of(sourceFile));
         add(sourceLine);
         add(names.of(targetFile));
         add(texts.of(targetSymbol));
-        add(navigational ? 1 : 0);
       }
     },
     names.texts,

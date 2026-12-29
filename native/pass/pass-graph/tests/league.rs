@@ -123,8 +123,8 @@ fn questions_of_every_kind() {
 
 #[test]
 fn a_change_reaches_those_who_import_and_those_who_import_them() {
-    let used = |source, line| SymbolUse { source, line, target: PIT, symbol: 7, navigational: false };
-    let uses = [used(CAR, 4), used(CAR, 2), used(CAR, 4), used(PIT, 1), SymbolUse { navigational: true, ..used(CLUB, 1) }];
+    let used = |source, line| SymbolUse { source, line, target: PIT, symbol: 7 };
+    let uses = [used(CAR, 4), used(CAR, 2), used(CAR, 4), used(PIT, 1)];
     let files = [(CLUB, Some(10)), (CAR, Some(20)), (PIT, None)];
     let mut names_of_symbols = [""; 8];
     names_of_symbols[7] = "stop";

@@ -24,7 +24,7 @@ pub enum GraphPart {
     /// What files that are no code refer to: a file, how many references it has, and for each what it names and the sum of 1
     /// where that is there and 2 where it is a prerequisite.
     References,
-    /// The links between symbols of two files: source, line, target, symbol, and 1 where the link is navigational.
+    /// The links between symbols of two files, but for the navigational ones: source, line, target and symbol.
     SymbolUses,
     /// The path of every file that anything names, a JSON text in a line each: the analyzed files first.
     Names,
@@ -76,15 +76,14 @@ impl Pass for GraphInput {
 impl GraphInput {
     /// Nothing more comes.
     fn whole(self) -> Done<Graph> {
-        // It is never given back: the names and the links borrow from it.
-        let own: &'static Self = Box::leak(Box::new(self));
-        let read = |part: GraphPart| Numbers::of(part, &own.numbers[part as usize]);
-        let texts: Vec<&'static str> = own.texts.iter().map(String::as_str).collect();
-        let file = |row: &mut Numbers| row.below(own.names.len()).map(File);
+        let GraphInput { names, texts, numbers } = self;
+        let (names, texts) = (lent(names), lent(texts));
+        let read = |part: GraphPart| Numbers::of(part, &numbers[part as usize]);
+        let file = |row: &mut Numbers| row.below(names.len()).map(File);
 
-        let files = (0..).map(File).zip(&own.numbers[GraphPart::Lines as usize]).map(|(file, lines)| (file, u32::try_from(*lines).ok())).collect::<Vec<_>>();
-        if files.len() > own.names.len() {
-            return Err(format!("{} files came for {} names", files.len(), own.names.len()));
+        let files = (0..).map(File).zip(&numbers[GraphPart::Lines as usize]).map(|(file, lines)| (file, u32::try_from(*lines).ok())).collect::<Vec<_>>();
+        if files.len() > names.len() {
+            return Err(format!("{} files came for {} names", files.len(), names.len()));
         }
         let links = read(GraphPart::FileLinks).rows(|row| {
             Ok(FileLink {
@@ -101,13 +100,17 @@ impl GraphInput {
             Ok(Reference { to, resolved: flags & 1 != 0, prerequisite: flags & 2 != 0 })
         };
         let references = read(GraphPart::References).rows(|row| Ok((file(row)?, row.list(reference)?)))?;
-        let uses = read(GraphPart::SymbolUses).rows(|row| {
-            Ok(SymbolUse { source: file(row)?, line: row.next()?, target: file(row)?, symbol: row.below(texts.len())?, navigational: row.next()? != 0 })
-        })?;
-        let names = Names::new(own.names.iter().map(String::as_str).collect());
+        let uses = read(GraphPart::SymbolUses)
+            .rows(|row| Ok(SymbolUse { source: file(row)?, line: row.next()?, target: file(row)?, symbol: row.below(texts.len())? }))?;
+        let names = Names::new(names);
         let communities = communities(&names, &analyzed(&files), &links);
         Ok(Graph { names, texts, files, links, imports, references, uses, communities })
     }
+}
+
+/// The texts are never given back: the names and the links borrow them.
+fn lent(texts: Vec<String>) -> Vec<&'static str> {
+    texts.into_iter().map(|text| &*text.leak()).collect()
 }
 
 fn analyzed(files: &[(File, Option<u32>)]) -> Vec<File> {

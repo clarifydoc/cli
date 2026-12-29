@@ -17,7 +17,8 @@ const TOKENS_PER_LINE: u64 = 10;
 /// How far a change is followed.
 const MAX_DEPTH: usize = 8;
 
-/// The use of a symbol of one file in another, or in the same one (`SymbolLink`).
+/// The use of a symbol of one file in another, or in the same one (`SymbolLink`). A navigational link is none: it leads a
+/// reader from a declaration to a definition, and nothing depends on it.
 #[derive(Clone, Copy, Debug)]
 pub struct SymbolUse {
     pub source: File,
@@ -25,8 +26,6 @@ pub struct SymbolUse {
     pub target: File,
     /// The number of the symbol's name in the table of the caller.
     pub symbol: u32,
-    /// It leads a reader from a declaration to a definition, and nothing depends on it.
-    pub navigational: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +168,7 @@ fn context_burden(start: File, edges: &Edges, lines: &[Option<u32>], met: &mut M
 
 /// Who uses the symbols of each file, by its number: the most used symbol first. A place that uses one twice is one place.
 fn usage(names: &Names, uses: &[SymbolUse], symbols: &[&str]) -> Vec<Vec<SymbolUsage>> {
-    let uses: Vec<_> = uses.iter().filter(|link| link.source != link.target && !link.navigational).collect();
+    let uses: Vec<_> = uses.iter().filter(|link| link.source != link.target).collect();
     let mut places: Vec<_> = uses.iter().map(|link| (link.target, link.symbol, false, names.rank(link.source), link.line)).collect();
     // TypeScript keeps the places it has seen under `file::symbol`, so two symbols whose texts come to the same share them,
     // and the place counts for the first: `goal` in `club::home` and `home::goal` in `club`. That takes a path with `::`,
