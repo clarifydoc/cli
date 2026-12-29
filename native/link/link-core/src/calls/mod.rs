@@ -7,7 +7,6 @@
 mod changed;
 mod copies;
 mod frame;
-#[cfg_attr(test, expect(dead_code, reason = "the rules that ask it are not ported"))]
 mod given;
 pub(crate) mod guards;
 mod made;

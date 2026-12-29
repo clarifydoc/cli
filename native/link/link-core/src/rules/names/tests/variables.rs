@@ -2,7 +2,7 @@
 
 use super::super::variables::VariableSite;
 use crate::tests::{class, classes, fields, function, functions, list, param, typed, typed_with, with_run, Given, BY_PATH, PATH_HOOKS};
-use crate::Cx;
+use crate::{Cx, Res};
 
 const FILE: &str = "club.x";
 
@@ -35,6 +35,10 @@ fn is_class(name: &str) -> bool {
     ["Club", "Team", "Kit"].contains(&name)
 }
 
+fn declared<'m>(cx: Cx<'_, 'm>, name: &str, site: VariableSite) -> Res<Option<&'m str>> {
+    cx.declared_among(name, site, &cx.locals_named(name, site), &is_class)
+}
+
 #[test]
 fn a_variable_is_a_parameter_a_local_or_a_field_in_this_order() {
     let params = [param("ball", r#""type":"Ball""#), param("team", r#""type":"Club","isReceiver":true"#), param("bare", "")];
@@ -42,7 +46,7 @@ fn a_variable_is_a_parameter_a_local_or_a_field_in_this_order() {
     let own =
         [field("ball", r#""Field""#, ""), field("team", r#""Team""#, ""), field("goal", r#""Goal""#, ""), field("open", "null", ""), field("kit", r#""""#, "")];
     asked(&params, &locals, "", &own, |cx| {
-        let of = |name: &str| cx.declared_variable_type(name, site(cx, true), &is_class).unwrap();
+        let of = |name: &str| declared(cx, name, site(cx, true)).unwrap();
         assert_eq!(["ball", "cup", "bare"].map(of), [Some("Ball"), Some("Cup"), Some("Boot")]);
         assert_eq!(of("team"), Some("Team"), "the receiver is no variable");
         assert_eq!(of("goal"), None, "the local hides the field");
@@ -53,10 +57,10 @@ fn a_variable_is_a_parameter_a_local_or_a_field_in_this_order() {
 #[test]
 fn a_field_of_a_base_is_a_variable_where_the_bases_are_asked() {
     asked(&[], &[], "", &[], |cx| {
-        let of = |inherited: bool| ["kit", "boot"].map(|name| cx.declared_variable_type(name, site(cx, inherited), &is_class).unwrap());
+        let of = |inherited: bool| ["kit", "boot"].map(|name| declared(cx, name, site(cx, inherited)).unwrap());
         assert_eq!([of(true), of(false)], [[Some("Kit"), None], [None, None]]);
         let outside = VariableSite { class: None, ..site(cx, true) };
-        assert_eq!(cx.declared_variable_type("kit", outside, &is_class), Ok(None));
+        assert_eq!(declared(cx, "kit", outside), Ok(None));
     });
 }
 
@@ -64,14 +68,14 @@ fn a_field_of_a_base_is_a_variable_where_the_bases_are_asked() {
 fn a_local_that_builds_a_class_is_of_that_class() {
     let built = |from: &str| {
         let locals = [typed_with("club", "", &format!(r#""from":{from:?}"#))];
-        asked(&[], &locals, "", &[], |cx| cx.declared_variable_type("club", site(cx, true), &is_class).unwrap().map(str::to_owned))
+        asked(&[], &locals, "", &[], |cx| declared(cx, "club", site(cx, true)).unwrap().map(str::to_owned))
     };
     let club = Some("Club".to_owned());
     assert_eq!(["Club(3)", "Club {3, (4)} \n", "Club(\")\")"].map(built), [club.clone(), club.clone(), club]);
     assert_eq!(["Club(3).coach()", "Ground(3)", "Club", "league::Club(3)", "Club(3"].map(built), [const { None }; 5]);
     // Of two initializers none decides.
     let two = [typed_with("club", "", r#""from":"Club(3)""#), typed_with("club", "", r#""from":"Club(4)""#)];
-    asked(&[], &two, "", &[], |cx| assert_eq!(cx.declared_variable_type("club", site(cx, true), &is_class), Ok(None)));
+    asked(&[], &two, "", &[], |cx| assert_eq!(declared(cx, "club", site(cx, true)), Ok(None)));
 }
 
 #[test]
@@ -110,7 +114,7 @@ fn a_variable_is_keyed_by_its_type_and_its_stars() {
 fn a_line_sees_the_locals_of_its_block() {
     let locals = [typed_with("ball", "Ball", r#""line":3,"endLine":4"#), typed_with("ball", "Shirt", r#""line":5,"endLine":6,"pointer":true"#)];
     asked(&[], &locals, "", &[], |cx| {
-        let of = |line: Option<u32>| cx.declared_variable_type("ball", VariableSite { line, ..site(cx, true) }, &is_class).unwrap();
+        let of = |line: Option<u32>| declared(cx, "ball", VariableSite { line, ..site(cx, true) }).unwrap();
         assert_eq!([of(Some(4)), of(Some(6)), of(Some(8)), of(None)], [Some("Ball"), Some("Shirt"), None, Some("Ball")]);
         let kind =
             |line: u32| cx.variable_kind("ball", VariableSite { line: Some(line), ..site(cx, true) }, |written| written.into(), &is_class, true).unwrap();

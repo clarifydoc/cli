@@ -31,6 +31,7 @@ impl<'r> Cx<'r, '_> {
     /// adds to a type is hidden where every declaration of it is that its own file can name; where the project declares
     /// none, it adds to a type of a library and is open.
     // port: src/core/symbol-linker.ts#hiddenTypeLookup@60e6266def5d
+    // port: src/core/symbol-linker.ts#typeHidden@d778ba896bd6
     pub(crate) fn hidden_type(self, file: FileId, name: Text, from: FileId) -> Res<bool> {
         let run = self.run;
         let language = run.language_of(file);

@@ -17,9 +17,9 @@ fn a_file_has_the_names_of_its_functions_and_what_stands_before_their_points() {
     let holds = functions(&["wash", "kit.home.fold", "wash"].map(|name| function(name, [1, 1], "")));
     with_run(Given { files: &[("a.go", &holds), ("b.go", "")], ..Given::default() }, |cx| {
         let index = cx.function_name_index(cx.file_of("a.go"));
-        assert_eq!((index.count, text(cx, index.names.iter().copied())), (3, vec!["kit.home.fold", "wash"]));
+        assert_eq!(text(cx, index.names.iter().copied()), ["kit.home.fold", "wash"]);
         assert_eq!(text(cx, index.prefixes.iter().copied()), ["kit", "kit.home"]);
-        assert_eq!(cx.function_name_index(cx.file_of("b.go")).count, 0);
+        assert!(cx.function_name_index(cx.file_of("b.go")).names.is_empty());
     });
 }
 

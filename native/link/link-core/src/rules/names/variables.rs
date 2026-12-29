@@ -46,13 +46,8 @@ fn constructed_type<'m>(locals: &[NamedLocal<'m>], is_class: &dyn Fn(&str) -> bo
 impl<'r, 'm> Cx<'r, 'm> {
     /// The type that the variable is declared with, as written: that of a parameter of the function, of a typed local, of a
     /// field of the class, then of one of its bases. A local that only its initializer states hides a field of its name: what
-    /// types it is that call or read, or nothing does.
+    /// types it is that call or read, or nothing does. `locals` are those of the name ([`Cx::locals_named`]).
     // port: src/core/symbol-linker.ts#declaredVariableType@dce27b18345e
-    pub(crate) fn declared_variable_type(self, name: &str, site: VariableSite, is_class: &dyn Fn(&str) -> bool) -> Res<Option<&'m str>> {
-        self.declared_among(name, site, &self.locals_named(name, site), is_class)
-    }
-
-    /// The same for a reader that knows the locals of the name itself; the line of the site is not read then.
     pub(crate) fn declared_among<'k>(self, name: &str, site: VariableSite, locals: &[NamedLocal<'k>], is_class: &dyn Fn(&str) -> bool) -> Res<Option<&'k str>>
     where
         'm: 'k,
@@ -78,7 +73,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The locals of the name that the line of the variable sees.
-    fn locals_named(self, name: &str, site: VariableSite) -> Vec<NamedLocal<'m>> {
+    pub(super) fn locals_named(self, name: &str, site: VariableSite) -> Vec<NamedLocal<'m>> {
         let (run, model) = (self.run, self.run.model());
         let named = self.locals_visible_at(site.function, site.line).filter(|local| run.text(local.name) == name);
         let seen = |local: &'m FunctionInfoLocalTypes| NamedLocal {

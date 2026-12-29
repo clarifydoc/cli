@@ -9,7 +9,7 @@ mod references;
 mod types;
 mod values;
 
-use super::super::groups::tests::{line_of, link_of, link_on, overload, picking, stating};
+use super::super::groups::tests::{link_of, link_on, overload, picking, stating};
 use super::super::{Choice, Line, LinkId, OverloadId, Picking};
 use crate::tests::{call, fields, function, functions, list, params, typed, Given};
 use link_api::Text;
@@ -82,11 +82,6 @@ fn chosen_as(given: Given, symbol: &str, class_link: bool) -> Vec<String> {
         let list = group_of(picking, symbol);
         (0..calls).map(|call| shown(&picking.choose(&list, onto(picking, call, symbol), class_link).unwrap())).collect()
     })
-}
-
-/// The lines of the overloads.
-fn told_lines(picking: &Picking, list: &[OverloadId]) -> Vec<String> {
-    list.iter().map(|own| line_of(picking, *own)).collect()
 }
 
 fn names(picking: &Picking, of: &[&str]) -> Vec<Text> {

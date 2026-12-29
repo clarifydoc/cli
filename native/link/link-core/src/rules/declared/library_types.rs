@@ -283,10 +283,4 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         Ok(!self.declared_under(name, qualifier))
     }
-
-    /// Whether the class is private to where it is declared, for code of `from`.
-    // port: src/core/symbol-linker.ts#typeHidden@d778ba896bd6
-    pub(crate) fn type_hidden(self, class: TypeRef, from: FileId) -> Res<bool> {
-        self.hidden_type(class.file, class.name, from)
-    }
 }

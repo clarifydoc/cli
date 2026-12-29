@@ -67,8 +67,6 @@ pub(crate) struct Cache {
     pub(super) macro_reach: PerFile<Vec<Macros>>,
     /// `projectGlobalMember`.
     pub(super) project_globals: OnceCell<NumberMap<GlobalKey, Vec<InFile<ProjectGlobal>>>>,
-    /// `rootNamespaces`, by the sub-project.
-    pub(super) root_namespaces: Cached<Text, Rc<[Text]>>,
     /// `samePackageFiles`, by the sub-project, the language and the package.
     pub(super) same_package: OnceCell<NumberMap<(Text, Language, Text), Vec<FileId>>>,
     /// `classInSight`.

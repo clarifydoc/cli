@@ -10,19 +10,13 @@ use crate::tables::{class_key, twins_known_by_owner, TwinSide};
 use crate::{Cx, Link, Res, Site, TypeRef};
 use link_api::{is_said, Text};
 use link_shared::written::is_word;
-use model::{CallInfoConstruction, ClassInfo, Confidence, FileId, Id, SymbolLinkRelation, SymbolLinkStrategy};
+use model::{CallInfoConstruction, ClassInfo, Confidence, SymbolLinkRelation, SymbolLinkStrategy};
 
 impl<'m> Cx<'_, 'm> {
     /// The link moved, in its file, to this constructor of the class.
     // port: src/core/symbol-linker.ts#onConstructor@e7239dcc30d5
     pub(crate) fn on_constructor(self, link: Link, class: Text, (name, line): (Text, u32)) -> Link {
         Link { target_symbol: self.run.texts.member(class, name), target_line: line, ..link.by(SymbolLinkStrategy::Constructor) }
-    }
-
-    /// The class of the name that the innermost function around the line declares in its own body.
-    pub(crate) fn function_local_class(self, file: FileId, leaf: Text, line: u32) -> Option<Id<ClassInfo>> {
-        let class = self.twins(file).function_local_class(self.run, leaf, line);
-        class.and_then(|class| self.run.analysis(file).classes.id(class))
     }
 
     /// A link to a member that its declaration keeps from the caller, whichever rule found it: the compiler takes the call, so

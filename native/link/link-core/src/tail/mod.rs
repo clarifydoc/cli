@@ -3,16 +3,7 @@
 //!
 //! A step is one function here, which reads and changes a [`Tail`]. It has a file of its own, or a folder where it is long.
 //! The list is a list of [`LinkId`]: see [`Links`] for what that means for `links.push(link)`, `{ ...link }` and a link that
-//! two lists hold. A step that is not ported ends with a [`Stop`] and the list is then no answer.
-
-/// A function that is not ported: the name of the TypeScript, its line there, and what the function is given. It stands for the
-/// whole body, so a caller can be written, compiled and run up to here before the function is.
-macro_rules! unwritten {
-    ($name:literal, $line:literal $(; $($given:expr),+)?) => {{
-        $($(let _ = &$given;)+)?
-        Err($crate::Stop::Outside((concat!($name, ":", $line), 0)))
-    }};
-}
+//! two lists hold. A step that meets a [`Stop`] ends with it, and the list is then no answer.
 
 mod decorators;
 mod fanouts;

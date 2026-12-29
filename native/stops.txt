@@ -10,8 +10,6 @@ link/link-core/src/tail/overloads/choice/one_call.rs symbol-linker 3764 pickOver
 link/link-core/src/tail/overloads/choice/ranked_call.rs symbol-linker 3923 pickOverloads@dea4137270f7+20356
 link/link-core/src/tail/overloads/groups/making.rs symbol-linker 2591 pickOverloads@dea4137270f7+1412
 link/link-core/src/tail/overloads/groups/making.rs symbol-linker 2656 pickOverloads@dea4137270f7+2088
-link/link-core/src/tail/overloads/picks/climb.rs symbol-linker 4203 pickOverloads@dea4137270f7+24498
-link/link-core/src/tail/overloads/picks/climb.rs symbol-linker 4231 pickOverloads@dea4137270f7+25023
 link/link-core/src/tail/overloads/picks/climb.rs symbol-linker 4279 pickOverloads@dea4137270f7+25640
 link/link-core/src/tail/overloads/picks/close.rs symbol-linker 5091 pickOverloads@dea4137270f7+36763
 link/link-core/src/tail/overloads/picks/close.rs symbol-linker 5132 pickOverloads@dea4137270f7+37212

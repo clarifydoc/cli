@@ -80,7 +80,6 @@ impl<'a, 'r, 'm> FlowQuestions<'a, 'r, 'm> {
     ///
     /// * `cells`: every place in the order in which it was met, each as `[key, targets]`.
     /// * `cells.walk`: the same before the first links are made.
-    /// * `callees`: every call with what it reaches.
     /// * `links`, `needs`: what the solve gives.
     /// * `again`: whether a second solve could find more.
     /// * `resolveSeed` (file, symbol, name, line): the function that a name means, or null.
@@ -88,7 +87,7 @@ impl<'a, 'r, 'm> FlowQuestions<'a, 'r, 'm> {
     /// * `implementersOf` (file, symbol, line): the methods that answer the requirement.
     pub fn ask(&self, name: &str, asked: Params<'r, 'm>, answer: &mut Answer<'r, 'm>) -> Option<Res<()>> {
         Some(match name {
-            "cells" | "cells.walk" | "callees" | "links" | "needs" | "again" => self.solved(name, answer),
+            "cells" | "cells.walk" | "links" | "needs" | "again" => self.solved(name, answer),
             "resolveSeed" => self.resolve_seed(asked, None, answer),
             "resolveSeed.within" => self.resolve_seed(asked, asked.function_or_none(self.host.cx.run, 4), answer),
             "implementersOf" => self.implementers_of(asked, answer),
@@ -104,8 +103,7 @@ impl<'a, 'r, 'm> FlowQuestions<'a, 'r, 'm> {
             "cells.walk" => first.places(cx, &first.walked, answer),
             "links" => answer.json(|line| list(line, &first.solved.links, |line, link| line.json(&link.spelled(cx)))),
             "needs" => answer.json(|line| list(line, &first.needs, |line, need| line.json(&need.spelled(cx)))),
-            "again" => answer.flag(first.solved.again),
-            _ => unwritten!("solve", 423),
+            _ => answer.flag(first.solved.again),
         }
     }
 

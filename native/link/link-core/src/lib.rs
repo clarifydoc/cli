@@ -8,7 +8,6 @@
 mod context;
 mod basics;
 mod body;
-#[cfg_attr(not(test), expect(dead_code, reason = "the rules that ask it are not ported"))]
 mod calls;
 mod catalogs;
 mod classes;
@@ -26,12 +25,10 @@ mod name_set;
 mod packages;
 mod patches;
 mod routes;
-#[expect(dead_code, reason = "the rules are not ported")]
 mod rules;
 mod scopes;
 mod shape;
 mod tables;
-#[expect(dead_code, reason = "the steps are not all written")]
 mod tail;
 #[cfg(test)]
 mod tests;

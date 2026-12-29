@@ -21,7 +21,7 @@ impl<'r> Cx<'r, '_> {
             let functions = run.analysis(file).functions.of(run.model());
             let names = || functions.iter().map(|function| Text::from(function.name));
             let prefixes = names().flat_map(|name| before_points(texts.get(name)).map(|(before, _)| texts.keep(before)));
-            FunctionNames { count: functions.len() as u32, names: names().collect(), prefixes: prefixes.collect() }
+            FunctionNames { names: names().collect(), prefixes: prefixes.collect() }
         })
     }
 

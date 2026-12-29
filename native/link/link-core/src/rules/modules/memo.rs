@@ -48,7 +48,6 @@ pub(super) struct MayHold {
 
 /// The names of a file's functions (`functionNameIndex`).
 pub(crate) struct FunctionNames {
-    pub count: u32,
     pub names: NameSet,
     /// What stands before the first point of a name that has one.
     pub prefixes: NameSet,

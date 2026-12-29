@@ -44,8 +44,9 @@ fn a_class_that_a_function_declares_is_that_of_the_innermost_one_around_the_line
     let held = fields(&[&list("functions", &functions), &classes(&rows)]);
     with_run(Given { files: &[("club.go", &held)], ..Given::default() }, |cx| {
         let on = |leaf: &str, line| {
-            let class = cx.function_local_class(cx.file_of("club.go"), cx.name(leaf), line);
-            class.map(|class| class.of(cx.run.model()).line)
+            let file = cx.file_of("club.go");
+            let class = cx.twins(file).function_local_class(cx.run, cx.name(leaf), line);
+            class.map(|class| cx.run.analysis(file).classes.of(cx.run.model())[class as usize].line)
         };
         assert_eq!([on("Kit", 12), on("Kit", 30), on("Kit", 45), on("Bus.Kit", 35), on("Bus", 12)], [Some(11), Some(2), None, Some(30), None]);
     });
