@@ -1,4 +1,5 @@
 import type { ComposedType } from "../../../types/language-plugin.js";
+import { matchingBracket } from "../shared/text-scan.js";
 
 /** What stands before the one type of a slice or an array, a pointer and a channel. */
 const PREFIXES: ReadonlyArray<readonly [wrapper: string, before: RegExp]> = [
@@ -17,13 +18,8 @@ export function goComposedType(type: string): ComposedType | null {
     if (prefix !== undefined) return { wrapper, parts: [type.slice(prefix.length)] };
   }
   if (!type.startsWith("map[")) return null;
-  let depth = 0;
-  for (let i = 3; i < type.length; i++) {
-    if (type[i] === "[") depth++;
-    else if (type[i] === "]" && --depth === 0) {
-      const parts = [type.slice(4, i), type.slice(i + 1)];
-      return parts.every(Boolean) ? { wrapper: "map", parts } : null;
-    }
-  }
-  return null;
+  const close = matchingBracket(type, 3, { pair: "[]" });
+  if (close < 0) return null;
+  const parts = [type.slice(4, close), type.slice(close + 1)];
+  return parts.every(Boolean) ? { wrapper: "map", parts } : null;
 }

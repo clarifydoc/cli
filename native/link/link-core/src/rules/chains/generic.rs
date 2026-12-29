@@ -22,7 +22,7 @@ struct Binding<'t> {
 /// Binds the type parameters that the type of a parameter names (`T`) by the type of the argument. Two types that are made of
 /// others and have one wrapper (`[]T`, `[]Club`) bind part by part. Neither has spaces. One that is bound in two ways is a
 /// conflict.
-// port: src/core/symbol-linker.ts#bindTypeParameters@ccdb18c8439a
+// port: src/core/symbol-linker.ts#bindTypeParameters@8f81c332c492
 fn bind_type_parameters<'t>(
     (parameter, argument): (&str, &'t str),
     names: &[&str],
@@ -39,7 +39,8 @@ fn bind_type_parameters<'t>(
         return;
     }
     let Some(composed) = composed_type_of else { return };
-    let Some((whole, given)) = composed(parameter).zip(composed(argument)).filter(|(whole, given)| whole.wrapper == given.wrapper) else { return };
+    let Some(whole) = composed(parameter) else { return };
+    let Some(given) = composed(argument).filter(|given| given.wrapper == whole.wrapper) else { return };
     for parts in whole.parts.into_iter().zip(given.parts) {
         bind_type_parameters(parts, names, composed_type_of, bound, conflicts);
     }

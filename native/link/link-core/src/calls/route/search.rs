@@ -37,7 +37,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
     fn is_component_file(&self) -> bool {
         let run = self.cx.run;
         let endings = run.facts_for(run.language_of(self.file)).and_then(|stated| stated.component_extensions);
-        endings.is_some_and(|endings| endings.of(run.model()).iter().any(|ending| run.path(self.file).ends_with(run.text(*ending))))
+        endings.unwrap_or_default().of(run.model()).iter().any(|ending| run.path(self.file).ends_with(run.text(*ending)))
     }
 
     /// The root of the component that a page shows, or what a module of an API gives out under the name: through the path that

@@ -43,7 +43,7 @@ import {
   type DeclarationSpan,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
-import type { AliasedValue, ComposedType, ImportResolveContext, PackageRoot, RecordChoice } from "../types/language-plugin.js";
+import type { AliasedValue, ImportResolveContext, PackageRoot, RecordChoice } from "../types/language-plugin.js";
 import type { CallHooks, ManifestHooks, PluginHooks } from "../types/plugin-facts.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
@@ -681,8 +681,8 @@ function linkFiles(
           // File-based routing: the route's own file IS the page component
           // (`routes/index/messagecenter.vue` → `/messagecenter`) — anchor at
           // the file's own component root. Gated on a file that is one
-          // component (`componentExtensions`), so a ROUTER-CONFIG route whose component couldn't be
-          // resolved never self-anchors to the config file.
+          // component (`componentExtensions`), so a route of a `.ts` or `.js` ROUTER CONFIG whose component
+          // couldn't be resolved never self-anchors to the config file.
           if (!componentLinked && route.kind === "frontend" && factsFor(analysis.language)?.componentExtensions?.some((ending) => sourceFile.endsWith(ending))) {
             const ownDef = symbolIndex.get(sourceFile)?.get("<setup>") ?? { name: "<component>", line: route.line };
             pushRouteLink(sourceFile, ownDef, "EXTRACTED", "route-self");
@@ -20442,7 +20442,7 @@ function writtenCallLink(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
  * Binds the type parameters `param` names (`T`) by the argument type written `arg`; a parameter bound two ways is a conflict.
  * Two types made of others (`manifest.composedTypeOf`: Go `[]T`) that have one wrapper bind part by part.
  */
-function bindTypeParameters(param: string, arg: string, typeParams: readonly string[], composedTypeOf: ((type: string) => ComposedType | null) | undefined, bound: Map<string, string>, conflicts: Set<string>): void {
+function bindTypeParameters(param: string, arg: string, typeParams: readonly string[], composedTypeOf: ManifestHooks["composedTypeOf"], bound: Map<string, string>, conflicts: Set<string>): void {
   const p = param.replace(/\s+/g, "");
   const a = arg.replace(/\s+/g, "");
   if (typeParams.includes(p)) {
@@ -20451,8 +20451,8 @@ function bindTypeParameters(param: string, arg: string, typeParams: readonly str
     return;
   }
   const whole = composedTypeOf?.(p);
-  const given = whole && composedTypeOf!(a);
-  if (!given || given.wrapper !== whole.wrapper) return;
+  const given = whole && composedTypeOf?.(a);
+  if (!whole || whole.wrapper !== given?.wrapper) return;
   whole.parts.forEach((part, i) => bindTypeParameters(part, given.parts[i]!, typeParams, composedTypeOf, bound, conflicts));
 }
 

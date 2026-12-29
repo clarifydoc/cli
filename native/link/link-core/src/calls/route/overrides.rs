@@ -2,6 +2,7 @@
 
 use super::RouteLinks;
 use crate::calls::guards;
+use crate::shape::behind;
 use crate::tables::{bare_class_name, ClassEntry};
 use crate::{Link, Res, Site, TypeRef};
 use link_api::Text;
@@ -50,8 +51,9 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         let Some(action) = on_line.or_else(|| handlers.next()) else { return Ok(Vec::new()) };
         let mut links: Vec<Link> = body.into_iter().collect();
         let words = run.facts_for(run.language_of(self.file)).and_then(|stated| stated.own_object_words).map(|words| words.of(model));
+        let owner = Owner { name: owner, entry, class, host, words };
         for call in action.calls.of(model) {
-            links.extend(self.of_owner(Owner { name: owner, entry, class, host, words }, handler, call)?);
+            links.extend(self.of_owner(owner, handler, call)?);
         }
         Ok(links)
     }
@@ -85,8 +87,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
     // port: src/core/symbol-linker.ts#behindWord@9cf2f2109ca5
     fn behind_word<'t>(&self, name: &'t str, words: Option<List<Str>>) -> &'t str {
         let run = self.cx.run;
-        let words = words.map_or(&[][..], |words| words.of(run.model()));
-        words.iter().find_map(|word| name.strip_prefix(run.text(*word))?.strip_prefix('.')).unwrap_or(name)
+        words.unwrap_or_default().of(run.model()).iter().find_map(|word| behind(name, run.text(*word))).unwrap_or(name)
     }
 
     /// The type that the class of the route hands its base for the field that a call is made on: `_factory.All()`.
