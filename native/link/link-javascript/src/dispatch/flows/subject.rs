@@ -2,7 +2,7 @@
 //! subscribed to that subject of the same service. The service is the type that each side states for its member, through its
 //! imports: a subject of the same name in another service runs nothing.
 
-use super::typed_values::own_name;
+use crate::dispatch::modules::{own_name, value_import};
 use crate::dispatch::targets::{span_named, Spans};
 use link_api::{NotAnswered, NumberMap, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, Ways};
@@ -87,8 +87,7 @@ fn service_of(cx: &DispatchCx, file: &FileAnalysis, class: Text, member: Str) ->
     let types = run.at_key(facts.types, class).copied();
     let Some(written) = said(own_value(run, types, run.text(member))) else { return Ok(None) };
     let name = Text::from(written);
-    let import = file.imports.of(model).iter().find(|import| run.specifiers(import).has(name) && !import.is_type);
-    let Some(import) = import else {
+    let Some(import) = value_import(run, file.file_path, name) else {
         let is_here = facts.subjects.unwrap_or_default().of(model).iter().any(|subject| subject.class == written);
         return Ok(is_here.then_some((file.file_path, name)));
     };

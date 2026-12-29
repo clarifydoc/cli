@@ -1,5 +1,6 @@
 //! What a file imports by name from a module of the project, and the walk through what a module hands on of others.
 
+use crate::dispatch::modules::{imports_of_name, own_name};
 use crate::dispatch::tags::scripts::Scripts;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
@@ -23,12 +24,10 @@ pub struct Imported {
 // port: src/extractors/plugins/javascript/dispatch-map-props.ts#importOfName@5cab5e27544f
 // port: src/extractors/plugins/javascript/dispatch-map-props.ts#bindingsWhere@122c2475f251
 pub fn import_of(run: &Run, file: FileId, name: Text, counts: impl Fn(&ImportInfo) -> Result<bool, NotAnswered>) -> Result<Option<Imported>, NotAnswered> {
-    let model = run.model();
-    for import in run.imports_of(file) {
-        let is_named = !import.is_type && import.executes(model).is_none() && !import.is_default && !import.is_namespace;
-        if is_named && run.specifiers(import).has(name) && counts(import)? {
-            let own = run.at_key(import.aliases(model), name).map(|own| Text::from(*own));
-            return Ok(Some(Imported { source: import.source, name: own.unwrap_or(name) }));
+    for import in imports_of_name(run, file, name) {
+        let is_named = !import.is_type && import.executes(run.model()).is_none() && !import.is_default && !import.is_namespace;
+        if is_named && counts(import)? {
+            return Ok(Some(Imported { source: import.source, name: own_name(run, import, name) }));
         }
     }
     Ok(None)
@@ -37,8 +36,7 @@ pub fn import_of(run: &Run, file: FileId, name: Text, counts: impl Fn(&ImportInf
 /// The file of the first import that lists a name, whatever the name is inside of it.
 pub fn module_of(scripts: &Scripts, file: FileId, name: Text) -> Result<Option<FileId>, NotAnswered> {
     let run = scripts.cx.run;
-    let import = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name));
-    match import.and_then(|import| model::said(Some(import.source))) {
+    match imports_of_name(run, file, name).next().and_then(|import| model::said(Some(import.source))) {
         Some(source) => scripts.cx.resolve_seen(run.text(source), file),
         None => Ok(None),
     }

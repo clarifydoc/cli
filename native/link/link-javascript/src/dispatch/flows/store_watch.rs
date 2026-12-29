@@ -3,8 +3,9 @@
 //! `filters` of another store and a ref of the component's own run nothing.
 
 use super::inferred;
-use super::typed_values::{functions_named, home_of, import_of, Declares};
+use super::typed_values::{functions_named, home_of, Declares};
 use crate::components::is_nuxt_config;
+use crate::dispatch::modules::first_import;
 use crate::dispatch::targets::{span_named, Spans};
 use link_api::{Cached, NotAnswered, NumberMap, NumberSet, Res, Text};
 use link_shared::dispatch::{class_named, function_named, functions_of, setup_of, DispatchCx, DispatchLink, Spot, SETUP};
@@ -152,7 +153,7 @@ impl<'m> Stores<'_, '_, 'm> {
         let (cx, run) = (self.cx, self.cx.run);
         let mut home = home_of(cx, file, factory, Declares::Function)?;
         if home.is_none() {
-            home = match import_of(run, file, factory) {
+            home = match first_import(run, file.file_path, factory) {
                 Some((import, exported)) => match cx.resolve_target(run.text(import.source), file.file_path)? {
                     Some(module) => self.forwarded(module, exported, MAX_HOPS)?,
                     None => None,

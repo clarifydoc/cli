@@ -2,13 +2,13 @@
 //! same bus. Bus and event are names of a module, followed through the imports of both sides. A hook of the project that
 //! listens with its own parameters (`useBusListener(CLUB_SAVED, loadClubs)`) makes its caller's function the listener.
 
-use super::typed_values::own_name;
+use crate::dispatch::modules::{own_name, value_import};
 use crate::dispatch::targets::{innermost_at, Span, Spans};
 use link_api::{never, NotAnswered, NumberMap, PerFile, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Ways};
 use link_shared::is_test_or_story;
 use link_shared::written::{ends_with_part, first_part};
-use model::{said, BusEventSiteKind, Confidence, FileAnalysis, FileId, ImportInfo, Str};
+use model::{said, BusEventSiteKind, Confidence, FileAnalysis, FileId, Str};
 
 /// To how many listeners one emit is linked.
 const MAX_LISTENERS: usize = 8;
@@ -68,7 +68,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             match site.kind {
                 BusEventSiteKind::Listen => listeners.add(cx, file, named(cx, file, site.bus)?, site.event, site.handler)?,
                 BusEventSiteKind::Call if !wrappers.is_empty() => {
-                    let Some(import) = import_of(cx, file, site.bus.into()) else { continue };
+                    let Some(import) = value_import(run, file.file_path, site.bus.into()) else { continue };
                     let Some(module) = cx.resolve_target(run.text(import.source), file.file_path)? else { continue };
                     let Some(wrapper) = wrappers.get(&(module, own_name(run, import, site.bus.into()))) else { continue };
                     let args = site.args.unwrap_or_default().of(model);
@@ -106,19 +106,13 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     Ok(links.into_links())
 }
 
-/// The first import of a file that brings the name as a value.
-fn import_of<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, name: Text) -> Option<&'m ImportInfo> {
-    let mut imports = file.imports.of(cx.run.model()).iter();
-    imports.find(|import| cx.run.specifiers(import).has(name) && !import.is_type)
-}
-
 /// What a name of a module stands for, members of it included (`LEAGUE_EVENTS.CLUB_SAVED`). None where its import leads to no
 /// file. The star of `import * as events` is no part of the name.
 fn named<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, name: Str) -> Result<Option<Named>, NotAnswered> {
     let run = cx.run;
     let written = run.text(name);
     let head = first_part(written, '.');
-    let import = run.texts.find(head).and_then(|head| Some((head, import_of(cx, file, head)?)));
+    let import = run.texts.find(head).and_then(|head| Some((head, value_import(run, file.file_path, head)?)));
     let Some((name_of_head, import)) = import else { return Ok(Some((file.file_path, name.into()))) };
     let module = cx.resolve_seen(run.text(import.source), file.file_path)?;
     Ok(module.map(|module| {

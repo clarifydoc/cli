@@ -2,6 +2,7 @@
 
 pub mod children;
 pub mod flows;
+pub mod modules;
 pub mod namespace_tags;
 pub mod stores;
 pub mod tags;

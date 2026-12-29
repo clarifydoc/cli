@@ -1,12 +1,12 @@
 //! What a local, a type or a factory stands for: the class or the function whose members a call through a value reaches.
 
+use crate::dispatch::modules::first_import;
 use crate::dispatch::targets::Spans;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
 use link_shared::dispatch::{class_named, function_named, DispatchCx, Spot};
-use link_shared::own_value;
 use link_shared::{is_identifier, only};
-use model::{said, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoReturnedMembersKind, ImportInfo, Str};
+use model::{said, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoReturnedMembersKind, Str};
 
 /// What declares the members of a value: a class, or the function that returns them (`const clubApi = useClubApi()`).
 #[derive(Clone, Copy)]
@@ -54,17 +54,6 @@ pub fn functions_named<'m>(run: &Run<'m>, file: &'m FileAnalysis, name: Text) ->
     file.functions.of(run.model()).iter().filter(move |function| function.name == name)
 }
 
-/// The first import of a file that lists the name, and what the name is called where it is declared.
-pub fn import_of<'m>(run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> Option<(&'m ImportInfo, Text)> {
-    let import = file.imports.of(run.model()).iter().find(|import| run.specifiers(import).has(name))?;
-    Some((import, own_name(run, import, name)))
-}
-
-/// What a name that an import lists is called where it is declared.
-pub fn own_name(run: &Run, import: &ImportInfo, name: Text) -> Text {
-    own_value(run, import.aliases(run.model()), run.texts.get(name)).map_or(name, Text::from)
-}
-
 /// Where a class or a function is declared, with its name there: in the file itself, or in the module that its import of the
 /// name leads to. A default import is what the module gives by default (`export default function useClubApi`).
 // port: src/extractors/plugins/javascript/prop-flows.ts#homeOf@9b68c9ce53e9
@@ -73,7 +62,7 @@ pub fn home_of<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, name: Text, 
     if declares.is_in(run, file, name) {
         return Ok(Some((file.file_path, name)));
     }
-    let Some((import, exported)) = import_of(run, file, name) else { return Ok(None) };
+    let Some((import, exported)) = first_import(run, file.file_path, name) else { return Ok(None) };
     let Some(target) = cx.resolve_target(run.text(import.source), file.file_path)? else { return Ok(None) };
     let module = run.analysis(target);
     let is_default = |name: Text| run.texts.get(name) == "default";

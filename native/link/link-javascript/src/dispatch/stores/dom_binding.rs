@@ -1,4 +1,4 @@
-use super::pages::{is_script, FilesByName, Imported};
+use super::pages::{is_script, FilesByName, ImportedFiles};
 use super::scoped_handler::{has_handler, ScopedHandlers};
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberSet, NumberTable, Res, Text};
@@ -59,7 +59,7 @@ fn distinct(files: impl Iterator<Item = FileId>) -> Vec<FileId> {
 /// The files that the pages and scripts load.
 struct Loads<'c, 'r, 'm> {
     cx: &'c DispatchCx<'r, 'm>,
-    imported: Imported<'c, 'r, 'm>,
+    imported: ImportedFiles<'c, 'r, 'm>,
     of_file: Cached<FileId, Rc<Vec<FileId>>>,
     levels: Cached<FileId, Rc<Vec<Vec<FileId>>>>,
 }
@@ -131,7 +131,7 @@ fn named_handler_links(cx: &DispatchCx, handled: &NumberSet<(FileId, u32)>) -> R
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    let loads = Loads { cx, imported: Imported::of(cx)?, of_file: Cached::default(), levels: Cached::default() };
+    let loads = Loads { cx, imported: ImportedFiles::of(cx)?, of_file: Cached::default(), levels: Cached::default() };
     let mut includers: NumberTable<FileId, Vec<FileId>> = NumberTable::default();
     for page in pages() {
         for loaded in loads.of(page.file_path)?.iter().filter(|loaded| !is_script(run.language_of(**loaded))) {

@@ -3,7 +3,8 @@
 //! disagree about the value give no type.
 
 use super::inferred;
-use super::typed_values::{import_of, Stated, TypedValue};
+use super::typed_values::{Stated, TypedValue};
+use crate::dispatch::modules::first_import;
 use link_api::{NotAnswered, NumberMap, NumberSet, Res, Text};
 use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
 use link_shared::is_identifier;
@@ -54,7 +55,7 @@ fn key_of<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, value: &ContextVa
     if value.key_ref.is_none() {
         return Ok(Some((file.project_id, None, name)));
     }
-    let Some((import, exported)) = import_of(cx.run, file, name) else { return Ok(Some((file.project_id, Some(file.file_path), name))) };
+    let Some((import, exported)) = first_import(cx.run, file.file_path, name) else { return Ok(Some((file.project_id, Some(file.file_path), name))) };
     let module = cx.resolve_target(cx.run.text(import.source), file.file_path)?;
     Ok(module.map(|module| (file.project_id, Some(module), exported)))
 }

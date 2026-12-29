@@ -1,4 +1,4 @@
-use super::pages::{is_script, path_within, Imported};
+use super::pages::{is_script, path_within, ImportedFiles};
 use link_api::{NotAnswered, NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, COMPONENT};
 use link_shared::written::{after_last, ends_with_part};
@@ -44,7 +44,7 @@ struct Components<'c, 'r, 'm> {
     cx: &'c DispatchCx<'r, 'm>,
     /// What the scripts register as a component, by its name.
     registered: NumberTable<Str, Vec<(FileId, &'m ScopeRegistration)>>,
-    imported: Imported<'c, 'r, 'm>,
+    imported: ImportedFiles<'c, 'r, 'm>,
     members: Members,
 }
 
@@ -78,7 +78,7 @@ impl ScopedHandlers {
         }
         let mut registered = NumberTable::default();
         registrations().filter(|(_, held)| held.kind == ScopeRegistrationKind::Component).for_each(|(file, held)| registered.push(held.name, (file, held)));
-        let components = Components { cx, registered, imported: Imported::of(cx)?, members: Members::of(cx) };
+        let components = Components { cx, registered, imported: ImportedFiles::of(cx)?, members: Members::of(cx) };
         let templates: Vec<(&str, Option<Str>)> = templates.iter().map(|held| (path_within(run.text(held.name)), said(held.value))).collect();
         for page in pages {
             found.take(&components, page, controller_of(run.path(page.file_path), &templates))?;

@@ -1,7 +1,8 @@
 //! The Vuex stores of a project: which files build one, the modules of each by their namespace, and which one an app uses.
 
 use super::factories::{factory_actions, FactoryActions, Section};
-use super::names::{imported_name, local_name};
+use super::names::imported_name;
+use crate::dispatch::modules::local_name;
 use link_api::{NotAnswered, NumberMap, NumberSet, NumberTable, PerFile, Res, Text};
 use link_shared::dispatch::DispatchCx;
 use link_shared::shared_directories;
@@ -54,7 +55,7 @@ pub fn shapes_of<'m>(cx: &DispatchCx<'_, 'm>, file: FileId) -> Option<&'m StoreS
 pub fn is_namespaced(cx: &DispatchCx, module: Module) -> bool {
     let shapes = shapes_of(cx, module.file);
     let named = shapes.and_then(|shapes| shapes.namespaced).unwrap_or_default().of(cx.run.model());
-    !named.is_empty() && [module.exported, local_name(cx, module.file, module.exported)].iter().any(|name| named.iter().any(|named| *named == *name))
+    !named.is_empty() && [module.exported, local_name(cx.run, module.file, module.exported)].iter().any(|name| named.iter().any(|named| *named == *name))
 }
 
 /// The tables that a table of the file spreads in (`mutations: { ...baseMutations }`).
@@ -233,7 +234,7 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
     fn value_of(&self, module: Module) -> Option<&'m ShapeExpr> {
         let run = self.cx.run;
         let values = shapes_of(self.cx, module.file).and_then(|shapes| shapes.values);
-        let value = run.at_key(values, module.exported).or_else(|| run.at_key(values, local_name(self.cx, module.file, module.exported)));
+        let value = run.at_key(values, module.exported).or_else(|| run.at_key(values, local_name(run, module.file, module.exported)));
         match value {
             Some(ShapeExpr::Ref(name)) => run.at_key(values, name.of(run.model()).r#ref.into()).or(value),
             _ => value,
@@ -272,7 +273,7 @@ impl ForeignMutations {
     /// A table that is spread in, and those that this one spreads in.
     fn take(&mut self, cx: &DispatchCx, file: FileId, name: Text, depth: u32) -> Result<(), NotAnswered> {
         let (file, table) = match imported_name(cx, file, name)? {
-            Some((module, exported)) => (module, local_name(cx, module, exported)),
+            Some((module, exported)) => (module, local_name(cx.run, module, exported)),
             None => (file, name),
         };
         if self.tables.insert((file, table)) && depth < super::MAX_TABLES {

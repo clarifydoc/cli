@@ -1,5 +1,6 @@
 //! Where the component of a tag is imported from, when the import of the file names a module that only hands it on.
 
+use crate::dispatch::modules::imports_of_name;
 use js_regex::js_regex;
 use link_api::{NotAnswered, NumberMap, Run, Text};
 use link_shared::dispatch::DispatchCx;
@@ -186,10 +187,8 @@ fn specifier_for(from: &str, file: &str) -> String {
 // port: src/extractors/plugins/javascript/namespace-tags.ts#importedName@cb486ad6b91d
 fn imported_name(run: &Run, user: &FileAnalysis, local: Str, source: Str) -> Option<Text> {
     let model = run.model();
-    let binds = |import: &&model::ImportInfo| {
-        import.source == source && !import.is_namespace && import.dynamic(model).is_none() && !import.is_type && run.specifiers(import).has(local.into())
-    };
-    let import = run.imports_of(user.file_path).iter().find(binds)?;
+    let binds = |import: &&model::ImportInfo| import.source == source && !import.is_namespace && import.dynamic(model).is_none() && !import.is_type;
+    let import = imports_of_name(run, user.file_path, local.into()).find(binds)?;
     if let Some(asked) = import.aliases(model).and_then(|aliases| aliases.get(model, local)) {
         return Some((*asked).into());
     }

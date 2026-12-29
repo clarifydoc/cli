@@ -44,15 +44,15 @@ impl FilesByName {
 }
 
 /// The files that the pages and scripts import, one table for all resolvers that see the same ones.
-pub struct Imported<'c, 'r, 'm> {
+pub struct ImportedFiles<'c, 'r, 'm> {
     cx: &'c DispatchCx<'r, 'm>,
     named: Rc<FilesByName>,
 }
 
-impl<'c, 'r, 'm> Imported<'c, 'r, 'm> {
+impl<'c, 'r, 'm> ImportedFiles<'c, 'r, 'm> {
     // port: src/extractors/plugins/javascript/dom-binding-resolver.ts#sharedImportResolver@5b482b79da79
     pub fn of(cx: &'c DispatchCx<'r, 'm>) -> Result<Self, NotAnswered> {
-        Ok(Imported { cx, named: cx.seen.once(|| Ok(FilesByName::of(cx.run, cx.files())))? })
+        Ok(ImportedFiles { cx, named: cx.seen.once(|| Ok(FilesByName::of(cx.run, cx.files())))? })
     }
 
     /// The file that an import names: that of a script from its own folder, any other by the end of the path. Where only the last

@@ -1,8 +1,9 @@
 //! Finds the action, or the mutation, that a name stands for in the stores of a project.
 
 use super::factories::{FactoryAction, FactoryActions, Section};
-use super::names::{imported_name, local_name, own_export};
+use super::names::imported_name;
 use super::registry::{is_namespaced, spread_in, Module, Root, Stores};
+use crate::dispatch::modules::{imports_of_name, local_name, own_export};
 use crate::prop_values::constant_value;
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberSet, PerFile, Res, Text};
@@ -207,7 +208,7 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
         let cx = self.stores.cx;
         let run = cx.run;
         let from = imported_name(cx, file, name)?;
-        let (module, table) = from.map_or((file, name), |(module, exported)| (module, local_name(cx, module, exported)));
+        let (module, table) = from.map_or((file, name), |(module, exported)| (module, local_name(run, module, exported)));
         let functions = run.analysis(module).functions.of(run.model());
         let named =
             |function: &&FunctionInfo, table: &str| run.text(function.name).strip_suffix(action).and_then(|before| before.strip_suffix('.')) == Some(table);
@@ -266,7 +267,7 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
                     .iter()
                     .filter(|function| run.text(function.name) == SETUP || (function.line <= *line && function.end_line >= *end));
                 let calls = around.flat_map(|function| function.calls.of(model)).filter(|call| (*line..=*end).contains(&call.line));
-                let imports = |name: Text| run.imports_of(*file).iter().any(|import| run.specifiers(import).has(name));
+                let imports = |name: Text| imports_of_name(run, *file, name).next().is_some();
                 let declares = |name: Text| dispatch::class_named(run, analysis, name).is_some();
                 let methods = self.methods_called(calls, |name| if imports(name) || declares(name) { vec![(*file, name)] } else { Vec::new() })?;
                 (!methods.is_empty()).then_some(Hit { file: *file, function: None, methods })
@@ -361,6 +362,6 @@ fn class_named<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, name: Text) -> Result<
         return Ok(Some(own));
     }
     let Some((module, exported)) = imported_name(cx, file, name)? else { return Ok(None) };
-    let instance_of = own_export(cx, module, exported).and_then(|export| export.instance_of).map(Text::from);
-    Ok(own(module, instance_of.unwrap_or_else(|| local_name(cx, module, exported))))
+    let instance_of = own_export(run, module, exported).and_then(|export| export.instance_of).map(Text::from);
+    Ok(own(module, instance_of.unwrap_or_else(|| local_name(run, module, exported))))
 }

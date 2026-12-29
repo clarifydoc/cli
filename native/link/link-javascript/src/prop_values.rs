@@ -2,6 +2,7 @@
 //! another module stands for (`:kind="Kind.Club"`).
 
 use crate::components::{Among, AppWide, WholeRun};
+use crate::dispatch::modules::{exported_name, imports_of_name};
 use link_api::{NotAnswered, NumberMap, NumberSet, ResolveTarget, Run, Site, Text};
 use link_shared::own_value;
 use model::{FileId, PropBindingOrigin, Str};
@@ -158,13 +159,13 @@ pub fn constant_value(run: &Run, resolve: ResolveTarget, file: FileId, written: 
     }
     let (head, rest) = written.split_once('.').unwrap_or((written, ""));
     let Some(name) = run.texts.find(head) else { return Ok(None) };
-    let binds = |import: &&model::ImportInfo| !import.is_type && import.executes(model).is_none() && run.specifiers(import).has(name);
-    let Some(import) = run.imports_of(file).iter().find(binds) else { return Ok(None) };
+    let binds = |import: &&model::ImportInfo| !import.is_type && import.executes(model).is_none();
+    let Some(import) = imports_of_name(run, file, name).find(binds) else { return Ok(None) };
     let Some(module) = resolve(run.text(import.source), file)? else { return Ok(None) };
     if import.is_namespace {
         return if rest.is_empty() { Ok(None) } else { declared_constant(run, resolve, module, rest, 1) };
     }
-    let exported = own_value(run, import.aliases(model), head).map_or(if import.is_default { "default" } else { head }, |own| run.text(own));
+    let exported = run.texts.get(exported_name(run, import, name));
     let key = if rest.is_empty() { exported.to_owned() } else { [exported, ".", rest].concat() };
     declared_constant(run, resolve, module, &key, 1)
 }
