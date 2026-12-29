@@ -1,6 +1,6 @@
 /** The questions to the resolvers of `src/dispatch/flows/`: each world has what gives a link beside what looks like it and gives none. */
 
-const script = (path) => /\.jsx?$/.test(path) ? "javascript" : "typescript";
+const script = (path) => /\.sol$/.test(path) ? "solidity" : /\.jsx?$/.test(path) ? "javascript" : "typescript";
 /** A function on the lines from `line` to `endLine`; a call is `name@line`, or the fields of one. */
 const fn = (name, line, endLine, calls = [], more = {}) => ({ name, line, endLine, calls: calls.map(at), ...more });
 const at = (call) => {
@@ -390,4 +390,36 @@ const refs = {
 };
 const noRefs = { files: [file("src/Page.vue", [["./ClubForm.vue", "ClubForm"]], [fn("setup", 1, 5, ["form.value.save@2"])], { subComponents: [used("ClubForm", "./ClubForm.vue"), bound("ClubForm", "./ClubForm.vue", [])] }), file("src/ClubForm.vue", [], [fn("save", 3, 4)])], ask: ask("template-ref") };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener, buses,otherPages,manyPages,wrapperless, jobs,noHandler, refs,noRefs];
+const abiCall = (functionName, line, abi, argCount) => ({ functionName, via: "options", line, ...(abi === undefined ? {} : { abi }), ...(argCount === undefined ? {} : { argCount }) });
+const open = (name, line, count = 0, more = {}) => ({ ...fn(name, line, line), isExported: true, ...params(...Array.from({ length: count }, (_, place) => `value${place}`)), ...more });
+const contract = (name, methods, more = {}) => ({ ...cls(name, methods), kind: "class", isExported: true, ...more });
+const CONTRACT_CALLS = [
+  ["rosterOf"], ["rosterOf", "clubAbi"], ["rosterOf", "ClubABI"], ["rosterOf", "ClubContract"], ["rosterOf", "Club__factory"], ["rosterOf", "IClubAbi"], ["rosterOf", "InvoiceAbi"], ["rosterOf", "Iclub"], ["rosterOf", "abi"], ["rosterOf", "Abi"], ["rosterOf", ""], ["rosterOf", "iclubAbi"],
+  ["transfer", "clubAbi", 0], ["transfer", "clubAbi", 1], ["transfer", "clubAbi", 2], ["transfer", "clubAbi", 7], ["transfer", "clubAbi"], ["transfer", undefined, 2], ["transfer", "cupAbi", 1], ["transfer", "leagueAbi", 1], ["draw", "goldAbi"], ["draw", "cupAbi"], ["draw", "vaultAbi"], ["seat", "vaultAbi"], ["seat"], ["hidden", "clubAbi"], ["Club", "clubAbi"], ["mocked"], ["mocked", "mockAbi"], ["mocked", "realAbi"], ["listed"], ["listed", "listedAbi"],
+  ["owned"], ["owned", "ownedAbi"], ["many"], ["many", "stadiumAbi"], ["none"], ["toString"], ["draw", "cAbi"], ["shared", "twinAbi"], ["shared"], ["apart", "apartAbi"],
+];
+const front = (path, more = []) => file(path, [], [fn("load", 50, 90), ...CONTRACT_CALLS.map((_, place) => fn(`load${place + 1}`, place + 1, place + 1))], { contractCalls: [...CONTRACT_CALLS.map(([name, abi, count], place) => abiCall(name, place + 1, abi, count)), abiCall("rosterOf", 60), abiCall("rosterOf", 61, "clubAbi"), abiCall("rosterOf", 62), abiCall("rosterOf", 95), ...more] }, [cls("Page", [fn("reload", 61, 62)])]);
+
+/** Contracts whose names an ABI spells, ends or starts, and what a frontend cannot name. */
+const contracts = {
+  files: [
+    front("src/page.ts"), front("src/page.js"), front("src/page.test.ts"),
+    file("contracts/Club.sol", [], [fn("rosterOf", 1, 2)], {}, [
+      contract("Club", [open("rosterOf", 3), open("transfer", 4, 1), open("transfer", 5, 2), open("transfer", 6, 2), open("hidden", 7, 0, { isExported: false }), open("Club", 8), open("shared", 9)], { implements: ["IClub", "Base"] }),
+      contract("IClub", [open("rosterOf", 13), open("transfer", 14, 1), open("listed", 15)], { kind: "interface" }), contract("ICup", [open("rosterOf", 23), open("seat", 24)], { kind: "interface", extends: "Club" }),
+      contract("Base", [open("draw", 33), open("transfer", 34, 1), open("seat", 35, 0, { isExported: false })]), contract("GoldCup", [open("rosterOf", 43)], { extends: "Base" }), contract("SilverCup", [], { extends: "Base" }), contract("CupVault", [open("draw", 53)]), contract("SeasonVault", [], { extends: "ICup" }), contract("Empty", []),
+      contract("TwinOne", [], { extends: "Pair" }), contract("TwinTwo", [], { extends: "Pair" }), contract("Pair", [open("shared", 61), open("shared", 61)]), contract("Owned", [open("owned", 71)], { extends: "IOwned" }), contract("IOwned", [open("owned", 72)], { kind: "interface", extends: "" }), contract("Club", [open("rosterOf", 81)]),
+    ]),
+    file("contracts/league/Club.sol", [], [], {}, [contract("Club", [open("rosterOf", 5), open("transfer", 6, 1)]), contract("ILeague", [open("transfer", 9, 1)], { kind: "interface" })]),
+    file("contracts/mocks/Mock.sol", [], [], {}, [contract("Mock", [open("mocked", 2)]), contract("MockReal", [open("mocked", 3)]), contract("Listed", [open("listed", 4)], { implements: ["IClub"] })]),
+    file("contracts/Lib/Real.sol", [], [], {}, [contract("Real", [open("mocked", 2)])]), file("contracts/Club.t.sol", [], [], {}, [contract("ClubTest", [open("rosterOf", 2)])]), file("contracts/Club.S.sol", [], [], {}, [contract("ClubScript", [open("rosterOf", 2)])]), file("tests/Apart.sol", [], [], {}, [contract("Apart", [open("apart", 2)])]), file("spec/Apart.sol", [], [], {}, [contract("ApartToo", [open("apart", 2)])]), file("contracts/ApartTest.sol", [], [], {}, [contract("ApartTest", [open("apart", 2)])]),
+    ...Array.from({ length: 10 }, (_, place) => file(`contracts/stands/Stadium${place}.sol`, [], [], {}, [contract(`Stadium${place}`, [open("many", place + 1)])])),
+  ],
+  ask: ask("contract-call"),
+};
+
+/** A frontend without a contract beside it, and a contract that nobody calls. */
+const noContract = { files: [front("src/page.ts"), file("contracts/Empty.sol", [], [], {}, [contract("Empty", [])])], ask: ask("contract-call") };
+const noCaller = { files: [file("src/page.ts", [], [fn("load", 1, 9)], { contractCalls: [] }), file("contracts/Club.sol", [], [], { contractCalls: [abiCall("rosterOf", 1)] }, [contract("Club", [open("rosterOf", 3)])])], ask: ask("contract-call") };
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects, noListener, buses, otherPages, manyPages, wrapperless, jobs, noHandler, refs, noRefs, contracts, noContract, noCaller];
