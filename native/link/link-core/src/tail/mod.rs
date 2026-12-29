@@ -132,6 +132,9 @@ pub const TAIL_STEPS: [Step; 19] = [
 /// What `linkChain` does behind the linker, as far as it is no affair of a language.
 pub const LAST: [Step; 2] = [step("14-merged", "dedupSymbolLinks", rows::merged), step("15-live", "dropUncalledRegistrarRoutes", rows::live)];
 
+/// Folds what the dispatch resolvers found, left in [`Tail::pending`], behind the links.
+pub const APPENDED: Step = step("17-appended", "dedupSymbolLinksAppend", rows::merged);
+
 /// Takes the [`TAIL_STEPS`] in their order. The first one that stops ends it and is told: what the tail then holds is no answer.
 pub fn link_tail(tail: &mut Tail) -> Result<(), (&'static Step, Stop)> {
     const { &TAIL_STEPS }.iter().try_for_each(|step| (step.run)(tail).map_err(|stop| (step, stop)))

@@ -23,6 +23,7 @@ pub(crate) use given::{
     Written,
 };
 pub use guards::InFlight;
+pub use link_shared::dispatch::Usage;
 pub use place::Place;
 pub use site::{Dropped, Site};
 pub use values::{Entry, Fit, Initializer, Literals, Segment};
@@ -189,15 +190,6 @@ pub struct AttributeWrite {
     pub member: Text,
     pub type_name: Text,
     pub type_file: FileId,
-}
-
-/// A place that chose the entry of a record (`UsageSite`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Usage {
-    pub file: FileId,
-    pub line: u32,
-    /// The places above `file` that a handler came through, nearest first.
-    pub through: Vec<(FileId, u32)>,
 }
 
 /// A list of [`Usage`] in [`Calls::usages_of`], so that a link that has one is copied as any other.
