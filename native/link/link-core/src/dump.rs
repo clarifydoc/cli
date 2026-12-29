@@ -20,7 +20,7 @@ pub use questions::{question, site, Answer, Arg, Params, Question};
 use crate::context::Told;
 use crate::tables::Held;
 use crate::{Cx, Res};
-use lines::{class_at, files_by_text, in_file, list, pair, Record};
+use lines::{class_at, files_by_text, in_file, pair, Record};
 use link_api::{Package, Run, Text};
 use model::{ClassInfo, FileId, Id, Key, PackageEcosystem};
 use symbols::{several_lines, symbol_lines};
@@ -77,7 +77,7 @@ fn package_roots(run: &Run) -> String {
         let record = Record::new(run).flag("external", package.external);
         record.with("name", |line| line.text(package.name)).with("root", |line| line.text(&package.root))
     };
-    let line = |registry: PackageEcosystem| pair(registry.text(run.model()), |line| list(line, of(registry), |line, package| record(package).write(line)));
+    let line = |registry: PackageEcosystem| pair(registry.text(run.model()), |line| line.list(of(registry), |line, package| record(package).write(line)));
     registries.into_iter().map(line).collect()
 }
 

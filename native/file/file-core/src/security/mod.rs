@@ -15,10 +15,12 @@ mod tests;
 
 use std::borrow::Cow;
 
-use js_regex::{js_regex, offset_of, units};
-use model::{cut_text, is_space, trim, SecurityCategory, SecuritySeverity};
+use js_regex::{column, js_regex, offset_of};
+use model::{cut_text, trim, trim_start, SecurityCategory, SecuritySeverity};
 
-use crate::{Flags, Mark, Marks, Source};
+use crate::flags::Flags;
+use crate::marks::{Mark, Marks};
+use crate::source::Source;
 use rules::{Reads, Rule, RULES};
 
 /// A finding in a file; the file is the caller's to name.
@@ -82,9 +84,8 @@ fn across_lines(source: &Source, rule: &Rule) -> Vec<Finding> {
     for found in (rule.pattern)().match_all(source.text()) {
         row += text[read..found.start()].matches('\n').count();
         read = found.start();
-        let begin = text[..read].rfind('\n').map_or(0, |feed| feed + 1);
         let line = source.all_lines()[row];
-        let column = offset_of(line, units(&text[begin..read])).unwrap_or(line.len());
+        let column = offset_of(line, column(text, read)).unwrap_or(line.len());
         findings.extend(judge(source, rule, row, column, found.as_str()));
     }
     findings
@@ -121,7 +122,7 @@ fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -
 
 // port: src/core/security-scanner.ts#TRAILING_COMMENT_RE@8e6f92506d89
 fn is_comment(line: &str, column: usize) -> bool {
-    let own = line.trim_start_matches(is_space);
+    let own = trim_start(line);
     ["//", "#", "*", "/*", "<!--"].iter().any(|opener| own.starts_with(opener)) || js_regex!(r"(?:^|\s)(?:\/\/|#(?=\s|$)|<!--)").test(&line[..column])
 }
 

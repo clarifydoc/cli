@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CALL_NOISE, CONTROL_FLOW_KEYWORDS } from "../extractors/plugins/shared/regex-base.js";
-import { lessSpec, sassSpec, scssSpec } from "../extractors/plugins/stylesheet/index.js";
+import { REGISTERED_LANGUAGES, manifestFor, regexSpecFor } from "../extractors/registry.js";
 import { REGEX_COMPLEXITY_DEFAULT } from "../extractors/shared/complexity-defaults.js";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -13,45 +13,31 @@ const which = (flags: string) => [...flags].filter((flag) => flag !== "g").sort(
 
 interface Pattern { file: string; pattern: string; flags: string }
 
-/** Every pattern of the Rust files in some folders, those in their tests too, and how often the macro stands there. */
-function rustPatterns(folders: readonly string[]): { patterns: Pattern[]; count: number } {
-  const files = folders.flatMap((folder) => readdirSync(new URL(RUST + folder, import.meta.url)).filter((file) => file.endsWith(".rs")).map((file) => ({ file, text: read(`${RUST}${folder}/${file}`) })));
-  const patterns = files.flatMap(({ file, text }) =>
-    [...text.matchAll(/js_regex!\(\s*r(#*)"([\s\S]*?)"\1\s*(?:,\s*"(\w*)"\s*)?\)/g)].map(([, , pattern, flags = ""]) => ({ file, pattern: `/${plain(pattern!)}/`, flags: which(flags) })),
-  );
-  return { patterns, count: files.reduce((sum, { text }) => sum + text.split("js_regex!(").length - 1, 0) };
-}
+/** Every Rust file under native/file. */
+const rust = readdirSync(new URL(RUST, import.meta.url), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".rs")).map((file) => ({ file, text: read(RUST + file) }));
+/** Every pattern of these files, those in their tests too. */
+const patterns: Pattern[] = rust.flatMap(({ file, text }) =>
+  [...text.matchAll(/js_regex!\(\s*r(#*)"([\s\S]*?)"\1\s*(?:,\s*"(\w*)"\s*)?\)/g)].map(([, , pattern, flags = ""]) => ({ file, pattern: `/${plain(pattern!)}/`, flags: which(flags) })),
+);
+/** The TypeScript files that something in Rust is said to be the port of. */
+const ported = [...new Set(rust.flatMap(({ text }) => [...text.matchAll(/^\s*\/\/ port: (src\/[^#\s]+)#/gm)].map(([, path]) => `../../${path}`)))].sort();
 
 /** The patterns that no TypeScript source has with the same flags. */
-function strangers(patterns: readonly Pattern[], sources: readonly string[]): Pattern[] {
-  const ours = plain(sources.map(read).join("\n"));
+function strangers(): Pattern[] {
+  const ours = plain(ported.map(read).join("\n"));
   const flagsOf = (pattern: string) => ours.split(pattern).slice(1).map((rest) => which(/^\w*/.exec(rest)![0]));
   return patterns.filter(({ pattern, flags }) => !flagsOf(pattern).includes(flags));
 }
 
 /**
- * The scans of a file's text are written twice, here and in native/file/file-core. A change of a pattern here is seen by
+ * What is read of one file is written twice, here and in native/file. A change of a pattern here is seen by
  * `scripts/ported-functions.mjs`, which has a hash of every function and of every constant. That the patterns are the
- * same ones to begin with is seen here.
+ * same ones to begin with is seen here; what Rust finds without a pattern is tested there against the pattern, which is
+ * read here. A language comes in by itself: with the crate under native/file, its marks, and `readInRust`.
  */
-describe("the patterns of the scans in Rust", () => {
-  const { patterns, count } = rustPatterns(["file-core/src/flags", "file-core/src/security"]);
-
-  it("are all read", () => {
-    expect(patterns).toHaveLength(count);
-    expect(patterns.length).toBeGreaterThan(40);
-  });
-
-  it("are those of the TypeScript, from the first sign to the flags", () => {
-    expect(strangers(patterns, ["security-scanner.ts", "security-rules.ts", "generated-file-detector.ts"])).toEqual([]);
-  });
-});
-
-/** The same of the reader of stylesheets. What it finds without a pattern is tested in Rust against the pattern, which is read here. */
-describe("the patterns and words of the file reader in Rust", () => {
+describe("the patterns and words of what Rust reads of a file", () => {
   const BASE = "../extractors/plugins/shared/regex-base.ts";
   const SHEET = "../extractors/plugins/stylesheet/index.ts";
-  const { patterns, count } = rustPatterns(["file-core/src", "file-stylesheet/src"]);
   const constant = (path: string, name: string) => {
     const text = read(path);
     const at = text.search(new RegExp(`^(?:export )?const ${name}\\b`, "m"));
@@ -60,20 +46,21 @@ describe("the patterns and words of the file reader in Rust", () => {
   };
 
   it("are all read", () => {
-    expect(patterns).toHaveLength(count);
-    expect(patterns.length).toBeGreaterThan(20);
+    expect(patterns).toHaveLength(rust.reduce((sum, { text }) => sum + text.split("js_regex!(").length - 1, 0));
+    expect(patterns.length).toBeGreaterThan(60);
+    expect(ported.length).toBeGreaterThan(10);
   });
 
   it("are those of the TypeScript, from the first sign to the flags", () => {
     /** `closers` behind its `end`, and the run of blanks that is one longer than what is read of it. */
     const made = [`/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`];
-    const sources = [BASE, SHEET, "typed-receivers.ts", "control-flow-regex.ts", "type-reference-extractor.ts", "../extractors/shared/complexity-defaults.ts"];
-    expect(strangers(patterns, sources).map(({ pattern }) => pattern).sort()).toEqual(made.sort());
+    expect(strangers().map(({ pattern }) => pattern).sort()).toEqual(made.sort());
   });
 
   const known = ({ source, flags }: RegExp) => patterns.some((p) => p.pattern === `/${plain(source)}/` && p.flags === which(flags));
 
-  it.each([scssSpec(), sassSpec(), lessSpec()])("have every pattern of $language", (spec) => {
+  it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust))("have every pattern of %s", (language) => {
+    const spec = regexSpecFor(language)!;
     const own = [spec.functionPatterns, spec.importPatterns, spec.callPatterns ?? []].flat().map(({ pattern }) => pattern);
     expect(own.length).toBeGreaterThan(2);
     expect(own.filter((pattern) => !known(pattern))).toEqual([]);

@@ -3,50 +3,10 @@
 //! `/` and `\` both separate folders here. The patterns of the TypeScript that name folders are read off the names between
 //! the separators.
 
-use crate::{is_below, language_of_ending, with_slashes};
+use crate::{language_of_ending, with_slashes};
 use link_api::Run;
-use model::Language;
+use model::{has_folder, is_test_folder, is_test_path, Language};
 use std::borrow::Cow;
-
-/// The folders of Playwright's harness, whose fixtures and page objects drive the app. `playwright` alone is the name of a
-/// package in the library's own repository.
-const HARNESS_FOLDERS: [&str; 13] =
-    ["fixture", "fixtures", "factories", "test", "tests", "spec", "specs", "e2e", "support", "pages", "page-objects", "utils", "helpers"];
-
-/// Whether a folder of the path is one that `is` says yes to, given the name of the folder before it (empty for the first)
-/// and its own.
-fn has_folder(path: &str, is: impl Fn(&str, &str) -> bool) -> bool {
-    let (mut before, mut rest) = ("", path);
-    while let Some(end) = rest.find(['/', '\\']) {
-        let name = &rest[..end];
-        if is(before, name) {
-            return true;
-        }
-        (before, rest) = (name, &rest[end + 1..]);
-    }
-    false
-}
-
-fn is_one_of(name: &str, names: &[&str]) -> bool {
-    names.iter().any(|one| name.eq_ignore_ascii_case(one))
-}
-
-/// What names a test in every language: a folder of Jest or of a harness that drives a browser, and `club.test.ts`.
-// port: src/core/test-file-detector.ts#patternsFor@ff04fb363e7b
-fn is_test_by_name(path: &str) -> bool {
-    let harness = |before: &str, name: &str| before.eq_ignore_ascii_case("playwright") && is_one_of(name, &HARNESS_FOLDERS);
-    if has_folder(path, |before, name| matches!(name, "__tests__" | "__mocks__") || is_one_of(name, &["cypress", "e2e"]) || harness(before, name)) {
-        return true;
-    }
-    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let Some((stem, ending)) = file.rsplit_once('.') else { return false };
-    let suffix = stem.len().checked_sub(".test".len()).and_then(|at| stem.get(at..));
-    !ending.is_empty() && suffix.is_some_and(|suffix| is_one_of(suffix, &[".test", ".spec"]))
-}
-
-fn is_test_folder(_: &str, name: &str) -> bool {
-    is_one_of(name, &["test", "tests", "spec", "specs"])
-}
 
 fn is_double_folder(_: &str, name: &str) -> bool {
     matches!(name, "mock" | "mocks" | "fake" | "fakes" | "stub" | "stubs" | "__mocks__")
@@ -83,27 +43,15 @@ fn has_role_folder(path: &str, language: Option<Language>, run: &Run, is: fn(&st
     has_folder(path, is) && has_folder(&folder_role_prefix(path, language, run), is)
 }
 
-/// Whether a manifest of the run says that the folder of the file holds tests.
-// port: src/core/test-file-detector.ts#inProjectTestDirectory@090d9a27f048
-fn in_project_test_directory(path: &str, run: &Run) -> bool {
-    let folders = run.facts().test_directories;
-    if folders.is_empty() {
-        return false;
-    }
-    let path = with_slashes(path);
-    folders.iter().any(|folder| is_below(&path, run.text(*folder)))
-}
-
 /// Whether the path is that of a test: a unit test, one that puts parts together or one that drives a browser. Without a
 /// language only the names count that every language has for one.
-// port: src/core/test-file-detector.ts#isTestFile@f0061b50171a
+// port: src/core/test-file-detector.ts#patternsFor@ff04fb363e7b
 pub fn is_test_file(path: &str, language: impl Into<Option<Language>>, run: &Run) -> bool {
     let language = language.into();
     let patterns = language.and_then(|language| run.facts_for(language)).and_then(|stated| stated.test_file_patterns).unwrap_or_default();
-    in_project_test_directory(path, run)
-        || is_test_by_name(path)
-        || patterns.ids().any(|pattern| run.pattern(pattern).test(path))
-        || has_role_folder(path, language, run, is_test_folder)
+    let declared = run.facts().test_directories.iter().map(|folder| run.text(*folder));
+    let named = |path: &str| patterns.ids().any(|pattern| run.pattern(pattern).test(path));
+    is_test_path(path, declared, named, |path| has_folder(&folder_role_prefix(path, language, run), is_test_folder))
 }
 
 /// Whether the path is that of a test, of a double or of test data: code that production does not reach by its name alone. A

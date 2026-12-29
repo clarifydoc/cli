@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { analyzeWorkingFiles } from "./changed-symbols.js";
-import { requireEngine, takeEngineDifferences } from "./engine-switch.js";
+import { engineCheck, takeEngineDifferences } from "./engine-switch.js";
 import { readerFile } from "./file-reader-testkit.js";
 import { readRegexFile } from "./regex-file.js";
 
 /** A module that finds one import in every file. */
-const pit = vi.hoisted(() => ({ there: true, version: 2, said: "", opened: 0, read: (_text: string): string => "" }));
+const pit = vi.hoisted(() => ({ there: true, version: 3, said: "", opened: 0, read: (_text: string): string => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = () => {
@@ -31,7 +31,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 2, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 3, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -58,12 +58,12 @@ it("without the module, asking for it is one error that says how to build it, an
   for (const engine of ["rust", "both"]) {
     expect(() => read("bay.scss", engine)).toThrow("CLARIFYDOC_ENGINE asks for the file reader in Rust, and native/file-reader.wasm is not built: run `node scripts/build-engine.mjs`");
     // A run asks before its first file, so that no file is lost to it.
-    expect(requireEngine).toThrow("native/file-reader.wasm is not built");
+    expect(engineCheck).toThrow("native/file-reader.wasm is not built");
     await expect(changed()).rejects.toThrow("native/file-reader.wasm is not built");
   }
   for (const engine of ["ts", ""]) {
     expect(read("bay.scss", engine)).toEqual({ from: "bay.scss", functions: ["park"], warnings: [] });
-    expect(requireEngine).not.toThrow();
+    expect(engineCheck).not.toThrow();
     expect(await changed()).toEqual(["park"]);
   }
 });
@@ -95,8 +95,8 @@ it("an error that the module says is one of that file", () => {
 
 it("a language that the module does not list, and a module of another version, are no reading", () => {
   expect(read("bay.sass")).toEqual(byTypeScript("bay.sass", "the module reads no sass"));
-  pit.version = 3;
-  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 3, expected 2"]);
+  pit.version = 4;
+  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 4, expected 3"]);
 });
 
 it("where both run, a trap or another answer is a difference that names the file's path", () => {

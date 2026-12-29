@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 
 use js_regex::Needles;
-use model::is_space;
+use model::{is_space, is_word_byte, trim_start};
 
 /// What a word says may be found there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,63 +38,65 @@ pub enum Mark {
     Licence,
 }
 
-/// Every word in small letters: it is found in any case, and `counts` asks for the case where a pattern does.
-const WORDS: [(&str, Mark); 52] = [
-    ("$antlr", Mark::Generated),
-    ("-begin ", Mark::PrivateKey),
-    ("://", Mark::Connection),
-    ("aiza", Mark::MapsKey),
-    ("akia", Mark::CloudKey),
-    ("api_key", Mark::Assignment),
-    ("apikey", Mark::Assignment),
-    ("asia", Mark::CloudKey),
-    ("bison", Mark::Generated),
-    ("delete", Mark::Statement),
-    ("eval", Mark::Eval),
-    ("execute", Mark::Query),
-    ("factory methods", Mark::Generated),
-    ("fixme", Mark::Todo),
-    ("fromsqlraw", Mark::Query),
-    ("generated", Mark::Generated),
-    ("gho_", Mark::CodeHostToken),
-    ("ghp_", Mark::CodeHostToken),
-    ("ghr_", Mark::CodeHostToken),
-    ("ghs_", Mark::CodeHostToken),
-    ("ghu_", Mark::CodeHostToken),
-    ("github_pat_", Mark::CodeHostToken),
-    ("glpat-", Mark::CodeLabToken),
-    ("hack", Mark::Todo),
-    ("insert", Mark::Statement),
-    ("k_live_", Mark::PaymentKey),
-    ("licensed under the ", Mark::Licence),
-    ("llparse_blob", Mark::Generated),
-    ("opensource.org/licenses", Mark::Licence),
-    ("parcelrequire", Mark::Bundle),
-    ("passwd", Mark::Assignment),
-    ("password", Mark::Assignment),
-    ("permission is hereby", Mark::Licence),
-    ("preparestatement", Mark::Query),
-    ("private_key", Mark::Assignment),
-    ("pwd", Mark::Assignment),
-    ("query", Mark::Query),
-    ("released under the ", Mark::Licence),
-    ("schema fragment", Mark::Generated),
-    ("secret", Mark::Assignment),
-    ("select", Mark::Statement),
-    ("sqlcommand", Mark::Query),
-    ("system.register(", Mark::Bundle),
-    ("the mit license", Mark::Licence),
-    ("todo", Mark::Todo),
-    ("token", Mark::Assignment),
-    ("tree_sitter", Mark::Generated),
-    ("update", Mark::Statement),
-    ("webpack", Mark::Bundle),
-    ("xox", Mark::ChatToken),
-    ("xxx", Mark::Todo),
-    ("you may use this code", Mark::Licence),
+/// Every word in small letters: it is found in any case, and `counts` asks for the case where a pattern does. The number
+/// is its group in the search: the words of one share letters at the same of their first four places, so that few other
+/// texts pass for one of them. A wrong group costs time, never a word.
+const WORDS: [(&str, Mark, usize); 52] = [
+    ("$antlr", Mark::Generated, 1),
+    ("-begin ", Mark::PrivateKey, 6),
+    ("://", Mark::Connection, 7),
+    ("aiza", Mark::MapsKey, 3),
+    ("akia", Mark::CloudKey, 0),
+    ("api_key", Mark::Assignment, 0),
+    ("apikey", Mark::Assignment, 0),
+    ("asia", Mark::CloudKey, 0),
+    ("bison", Mark::Generated, 2),
+    ("delete", Mark::Statement, 2),
+    ("eval", Mark::Eval, 0),
+    ("execute", Mark::Query, 1),
+    ("factory methods", Mark::Generated, 1),
+    ("fixme", Mark::Todo, 2),
+    ("fromsqlraw", Mark::Query, 0),
+    ("generated", Mark::Generated, 2),
+    ("gho_", Mark::CodeHostToken, 2),
+    ("ghp_", Mark::CodeHostToken, 2),
+    ("ghr_", Mark::CodeHostToken, 2),
+    ("ghs_", Mark::CodeHostToken, 2),
+    ("ghu_", Mark::CodeHostToken, 2),
+    ("github_pat_", Mark::CodeHostToken, 3),
+    ("glpat-", Mark::CodeLabToken, 3),
+    ("hack", Mark::Todo, 1),
+    ("insert", Mark::Statement, 3),
+    ("k_live_", Mark::PaymentKey, 3),
+    ("licensed under the ", Mark::Licence, 3),
+    ("llparse_blob", Mark::Generated, 3),
+    ("opensource.org/licenses", Mark::Licence, 1),
+    ("parcelrequire", Mark::Bundle, 4),
+    ("passwd", Mark::Assignment, 4),
+    ("password", Mark::Assignment, 4),
+    ("permission is hereby", Mark::Licence, 2),
+    ("preparestatement", Mark::Query, 5),
+    ("private_key", Mark::Assignment, 5),
+    ("pwd", Mark::Assignment, 5),
+    ("query", Mark::Query, 5),
+    ("released under the ", Mark::Licence, 2),
+    ("schema fragment", Mark::Generated, 4),
+    ("secret", Mark::Assignment, 6),
+    ("select", Mark::Statement, 6),
+    ("sqlcommand", Mark::Query, 4),
+    ("system.register(", Mark::Bundle, 4),
+    ("the mit license", Mark::Licence, 6),
+    ("todo", Mark::Todo, 6),
+    ("token", Mark::Assignment, 6),
+    ("tree_sitter", Mark::Generated, 5),
+    ("update", Mark::Statement, 5),
+    ("webpack", Mark::Bundle, 6),
+    ("xox", Mark::ChatToken, 7),
+    ("xxx", Mark::Todo, 7),
+    ("you may use this code", Mark::Licence, 7),
 ];
 
-static NEEDLES: LazyLock<Needles> = LazyLock::new(|| Needles::new(WORDS.iter().map(|(word, _)| word.as_bytes().into()).collect(), true));
+static NEEDLES: LazyLock<Needles> = LazyLock::new(|| Needles::grouped(WORDS.iter().map(|word| word.0.as_bytes().into()).collect(), true, |n| WORDS[n].2));
 
 /// The marks of a text, in their order in it.
 #[derive(Default)]
@@ -108,7 +110,7 @@ impl Marks {
         let mut marks = Marks::default();
         let mut from = 0;
         while let Some((at, word)) = NEEDLES.next(text.as_bytes(), from) {
-            let (word, mark) = WORDS[word];
+            let (word, mark, _) = WORDS[word];
             if counts(mark, text, at, at + word.len()) {
                 marks.places.push((at, mark));
                 marks.held |= 1 << mark as u32;
@@ -131,11 +133,11 @@ impl Marks {
 /// Whether a match of the mark's pattern can hold the word at `at..end`.
 fn counts(mark: Mark, text: &str, at: usize, end: usize) -> bool {
     let word = &text[at..end];
-    let in_word = |byte: Option<&u8>| byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    let in_word = |byte: Option<&u8>| byte.is_some_and(|b| is_word_byte(*b));
     let before = || in_word(text.as_bytes()[..at].last());
     // What stands behind the word and any white space.
-    let behind = |from: usize| text[from..].trim_start_matches(is_space);
-    let quote = |rest: &str| rest.trim_start_matches(is_space).starts_with(['"', '\'', '`']);
+    let behind = |from: usize| trim_start(&text[from..]);
+    let quote = |rest: &str| trim_start(rest).starts_with(['"', '\'', '`']);
     match mark {
         Mark::Assignment => behind(end).strip_prefix(['=', ':']).is_some_and(quote),
         Mark::CloudKey => word.bytes().all(|b| b.is_ascii_uppercase()),
@@ -177,7 +179,7 @@ mod tests {
 
     #[test]
     fn every_word_is_found_with_its_mark() {
-        for (word, mark) in WORDS {
+        for (word, mark, _) in WORDS {
             // The least that a match of the mark has around the word, each in the case that its pattern asks for.
             let text = match mark {
                 Mark::Assignment => format!("Club{word} : 'goal'"),

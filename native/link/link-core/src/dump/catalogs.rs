@@ -1,6 +1,6 @@
 //! What stands under a name: the tables and the answers of `crate::catalogs`.
 
-use super::lines::{alone, by_family, files, files_by_text, in_file, list, pair, texts, Record};
+use super::lines::{alone, by_family, files, files_by_text, in_file, pair, texts, Record};
 use super::{made, symbols, Asked};
 use crate::{AliasDef, AliasIndex, Cx, IndexedBinding, LeafEntry, NamedIn, ProjectClass, Res};
 use link_api::{NumberTable, Run, Text};
@@ -33,7 +33,7 @@ pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
 }
 
 fn bindings(run: &Run, line: &mut Writer, service: Text, bound: &[IndexedBinding]) {
-    list(line, bound, |line, one| {
+    line.list(bound, |line, one| {
         let binding = Record::of(run, one.binding.of(run.model())).text("service", service);
         let project = Text::from(run.analysis(one.file).project_id);
         Record::new(run).with("binding", |line| binding.write(line)).file("file", one.file).said("isTest", one.is_test).text("projectId", project).write(line);
@@ -50,13 +50,13 @@ fn aliases<'t>(run: &Run, index: Option<&'t AliasIndex>, rows: impl FnOnce(&'t A
         let record = Record::new(run).file("file", def.file).flag("fileScoped", def.file_scoped).text("target", def.target);
         record.text("whole", def.whole).text("written", def.written)
     };
-    let line = |(name, defs): &(Text, Vec<AliasDef>)| pair(run.texts.get(*name), |line| list(line, defs, |line, one| def(one).write(line)));
+    let line = |(name, defs): &(Text, Vec<AliasDef>)| pair(run.texts.get(*name), |line| line.list(defs, |line, one| def(one).write(line)));
     made(index, |index| rows(index).rows().iter().map(line).collect())
 }
 
 fn named_in(run: &Run, table: &NumberTable<Text, Vec<NamedIn>>) -> String {
     let one = |line: &mut Writer, one: &NamedIn| Record::new(run).file("file", one.file).text("name", one.name).write(line);
-    table.rows().iter().map(|(ending, found)| pair(run.texts.get(*ending), |line| list(line, found, one))).collect()
+    table.rows().iter().map(|(ending, found)| pair(run.texts.get(*ending), |line| line.list(found, one))).collect()
 }
 
 fn leaf_entry<'r, 'm>(cx: Cx<'r, 'm>, entry: &LeafEntry) -> Record<'r, 'm> {
@@ -98,7 +98,7 @@ fn twin_ids(cx: Cx, asked: Asked) -> String {
     let twin =
         |(place, symbol, function): (String, Text, _)| twins.is_twin(Some(function)).then(|| [run.texts.keep(&place), twins.id_of(symbol, Some(function))]);
     let found: Vec<_> = symbols.into_iter().filter_map(twin).collect();
-    super::lines::json(|line| list(line, found, |line, twin| texts(run, line, twin)))
+    super::lines::json(|line| line.list(found, |line, twin| texts(run, line, twin)))
 }
 
 #[cfg(test)]

@@ -1,36 +1,24 @@
 //! What is worked out of the functions: how many ways lead through each, and the types it names.
 
 use js_regex::js_regex;
-use model::is_space;
+use model::{is_space, is_word_byte};
 
 use crate::code::Blanked;
-use crate::facts::{Complexity, Function, TypeReference, SETUP};
+use crate::facts::{Function, TypeReference};
 use crate::lines::Line;
 
-/// The complexity of each function: one, and one for each branch, logical operator and conditional value in its body.
+/// The complexity of each function, which has a body of its own: one, and one for each branch, logical operator and conditional value in its body.
 ///
 // port: src/extractors/shared/complexity-defaults.ts#REGEX_COMPLEXITY_DEFAULT@36d41261292a
 // port: src/core/control-flow-regex.ts#TERNARY@1d5d6b3c5ad2
 // port: src/core/control-flow-regex.ts#ternaryCount@312b3ef771d0
 // port: src/core/complexity-regex.ts#computeRegexComplexity@c87c793b9cea
-pub fn complexities<'t>(lines: &[Line], functions: &[Function<'t>], blanked: &mut Blanked) -> Vec<Complexity<'t>> {
-    let mut found = Vec::new();
-    for function in functions.iter().filter(|function| function.name != SETUP) {
+pub fn complexities(lines: &[Line], functions: &[Function], blanked: &mut Blanked) -> Vec<u32> {
+    let of = |function: &Function| {
         let body = &lines[function.line as usize..(function.end_line as usize).clamp(function.line as usize, lines.len())];
-        let decisions: u32 = body.iter().map(|line| decisions(blanked.line_without_backticks(line))).sum();
-        found.push(Complexity {
-            function: function.name,
-            value: 1 + decisions,
-            line: function.line,
-            end_line: function.end_line,
-            params: function.params.len(),
-        });
-    }
-    found
-}
-
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
+        1 + body.iter().map(|line| decisions(blanked.line_without_backticks(line))).sum::<u32>()
+    };
+    functions.iter().map(of).collect()
 }
 
 /// The decisions of a line without strings and comments. `end if` closes one and is none.
@@ -48,8 +36,8 @@ fn count(code: &str, ends: bool) -> Option<u32> {
     let mut at = 0;
     while at < bytes.len() {
         match bytes[at] {
-            byte if is_word(byte) => {
-                let len = bytes[at..].iter().position(|b| !is_word(*b)).unwrap_or(bytes.len() - at);
+            byte if is_word_byte(byte) => {
+                let len = bytes[at..].iter().position(|b| !is_word_byte(*b)).unwrap_or(bytes.len() - at);
                 let word = &bytes[at..at + len];
                 if ends && word.eq_ignore_ascii_case(b"end") && closes(&code[at + len..]) {
                     return None;
@@ -127,7 +115,7 @@ pub fn type_references<'f>(functions: &'f [Function]) -> Vec<TypeReference<'f>> 
 // port: src/core/type-reference-extractor.ts#DOT_CALL@8c2a6aca30b8
 fn named_type(call: &str) -> Option<&str> {
     let (head, member) = call.split_once('.')?;
-    let named = head.starts_with(|c: char| c.is_ascii_uppercase()) && head.bytes().all(is_word);
+    let named = head.starts_with(|c: char| c.is_ascii_uppercase()) && head.bytes().all(is_word_byte);
     (named && member.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')).then_some(head)
 }
 

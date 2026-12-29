@@ -1,15 +1,12 @@
 //! What the text of a file says of the file as a whole: whether someone wrote it, and how many lines it has.
 
-mod test_file;
-
 use std::borrow::Cow;
 
 use js_regex::{js_regex, offset_of, units};
-use model::is_space;
+use model::trim_start;
 
-pub use test_file::is_test_file;
-
-use crate::{Mark, Marks, Source};
+use crate::marks::{Mark, Marks};
+use crate::source::Source;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -31,6 +28,7 @@ const LEAST_MINIFIED: usize = 2000;
 const LONGEST_LINE: usize = 5000;
 const MEAN_LINE: usize = 200;
 
+// port: src/core/file-flags.ts#flagsOf@1efe13ae9c41
 pub fn of(source: &Source, marks: &Marks) -> Flags {
     Flags {
         minified: is_minified(source, marks),
@@ -87,7 +85,7 @@ fn marked_head<'t>(text: &'t str, marks: &Marks, mark: Mark) -> Option<&'t str> 
 // port: src/core/security-scanner.ts#isVendoredSource@e02d7b45a960
 // port: src/core/security-scanner.ts#LIBRARY_BANNER_RE@11f70a72b709
 fn is_vendored(text: &str, marks: &Marks) -> bool {
-    text.trim_start_matches(is_space).starts_with("/*!") && js_regex!(r"^\s*\/\*!\s*[A-Za-z][\w.\- ]*?\s(?:-\s*)?v\d+\.\d+").test(head(text, BANNER))
+    trim_start(text).starts_with("/*!") && js_regex!(r"^\s*\/\*!\s*[A-Za-z][\w.\- ]*?\s(?:-\s*)?v\d+\.\d+").test(head(text, BANNER))
         || marked_head(text, marks, Mark::Licence).is_some_and(is_licensed)
 }
 

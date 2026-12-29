@@ -1,9 +1,9 @@
 //! The rules, each with the mark that its matches have and the pattern that tells one.
 
 use js_regex::{js_regex, JsRegex};
-use model::{is_space, SecurityCategory, SecuritySeverity};
+use model::{trim_end, SecurityCategory, SecuritySeverity};
 
-use crate::Mark;
+use crate::marks::Mark;
 
 pub(super) struct Rule {
     pub mark: Mark,
@@ -43,7 +43,7 @@ const fn injection(mark: Mark, pattern: fn() -> &'static JsRegex, message: &'sta
 
 /// Whether a quoted text is followed by a `+`.
 fn has_quote_plus(text: &str) -> bool {
-    text.match_indices('+').any(|(at, _)| text[..at].trim_end_matches(is_space).ends_with(['"', '\'', '`']))
+    text.match_indices('+').any(|(at, _)| trim_end(&text[..at]).ends_with(['"', '\'', '`']))
 }
 
 /// The credentials that their form tells, whatever they are called.

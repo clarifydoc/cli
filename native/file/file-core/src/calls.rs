@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use lookup::LookupSet;
+use model::is_word_byte;
 
 use crate::code::Blanked;
 use crate::facts::Call;
@@ -137,9 +138,7 @@ fn type_receiver(name: &str) -> Option<&str> {
 ///
 // port: src/core/typed-receivers.ts#TYPE_SHAPED@8688e6605a10
 fn is_type_shaped(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_uppercase())
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && name.bytes().any(|b| b.is_ascii_lowercase())
+    name.starts_with(|c: char| c.is_ascii_uppercase()) && name.bytes().all(is_word_byte) && name.bytes().any(|b| b.is_ascii_lowercase())
 }
 
 /// The calls of one body, each name once: where it stands first.

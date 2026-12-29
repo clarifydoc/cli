@@ -4,7 +4,7 @@
 
 use super::Params;
 use crate::classes::Hit;
-use crate::dump::lines::{at, json, list, map, texts, Places, Record};
+use crate::dump::lines::{at, json, map, texts, Places, Record};
 use crate::dump::{members, symbols};
 use crate::{Cx, Link, Point, Res, Segment, SymbolDef, Told, TypeRef};
 use link_api::Text;
@@ -138,7 +138,7 @@ impl<'r, 'm> Answer<'r, 'm> {
     pub(crate) fn places(&mut self, found: &[Hit]) -> Res<()> {
         let run = self.cx.run;
         let place = |line: &mut Writer, hit: &Hit| Record::new(run).file("file", hit.file).text("symbol", hit.symbol).number("line", hit.line).write(line);
-        self.json(|line| list(line, found, place))
+        self.json(|line| line.list(found, place))
     }
 
     /// `SymbolDef`
@@ -159,14 +159,14 @@ impl<'r, 'm> Answer<'r, 'm> {
     /// `Array<{ file, def }>`
     pub fn definitions_in(&mut self, found: &[(FileId, SymbolDef)]) -> Res<()> {
         let cx = self.cx;
-        self.json(|line| list(line, found, |line, one| definition_in(cx, line, *one)))
+        self.json(|line| line.list(found, |line, one| definition_in(cx, line, *one)))
     }
 
     /// Calls out of the list that is parameter `of`.
     pub fn calls<'c>(&mut self, asked: Params, of: usize, found: impl IntoIterator<Item = &'c CallInfo>) -> Res<()> {
         let (all, caller) = (asked.calls(of), asked.caller(of));
         let place = |call: &CallInfo| all.iter().position(|one| std::ptr::eq(one, call)).expect("a call of the list");
-        self.json(|line| list(line, found, |line, call| at(line, &format!("{caller}.calls.{}", place(call)))))
+        self.json(|line| line.list(found, |line, call| at(line, &format!("{caller}.calls.{}", place(call)))))
     }
 
     /// `ChainSegment[]`
@@ -177,7 +177,7 @@ impl<'r, 'm> Answer<'r, 'm> {
             record.text("args", of.args).write(line);
         };
         self.json(|line| match chain {
-            Some(chain) => list(line, chain, segment),
+            Some(chain) => line.list(chain, segment),
             None => line.null(),
         })
     }
@@ -192,7 +192,7 @@ impl<'r, 'm> Answer<'r, 'm> {
             line.close(Kind::Object);
         };
         self.json(|line| {
-            list(line, found, |line, (file, binding)| {
+            line.list(found, |line, (file, binding)| {
                 let record = Record::new(run).with("binding", |line| Record::of(run, *binding).write(line));
                 record.with("holder", |line| holder(line, *file)).write(line);
             });
@@ -208,14 +208,14 @@ impl<'r, 'm> Answer<'r, 'm> {
         };
         let places = self.places.get_or_init(|| Places::of(cx.run));
         let rows = rows.into_iter().map(|(name, functions)| (cx.run.texts.get(name), functions));
-        said.push_str(&json(|line| map(line, rows, |line, functions| list(line, functions, |line, one| at(line, &places.function(*one))))));
+        said.push_str(&json(|line| map(line, rows, |line, functions| line.list(functions, |line, one| at(line, &places.function(*one))))));
         Ok(())
     }
 
     /// The points that the function adds to the list of its caller that is parameter `of`.
     pub fn points(&mut self, asked: Params, of: usize, added: &[Point]) -> Res<()> {
         let run = self.cx.run;
-        self.filled("points", asked, of, |line| list(line, added, |line, point| members::record(run, point).write(line)))
+        self.filled("points", asked, of, |line| line.list(added, |line, point| members::record(run, point).write(line)))
     }
 
     /// Whether the function set `value` of the `miss` that is parameter `of`.
