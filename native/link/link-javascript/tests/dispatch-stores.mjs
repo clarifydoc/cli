@@ -1,0 +1,161 @@
+/** Questions to the resolvers of `src/dispatch/stores/`, over invented stores and pages. */
+
+const asks = (...resolvers) => [["dispatch", resolvers]];
+
+/** A call: its line, its name and what else the facts say of it. */
+const call = (line, name, more) => ({ line, name, ...more });
+const saying = (line, name, key) => call(line, name, { key });
+/** A function from one line to another, and one that only declares itself. */
+const fn = (name, line, endLine, calls = [], more) => ({ name, line, endLine, calls, ...more });
+const at = (name, line) => fn(name, line, line + 1);
+const cls = (name, line, methods, more) => ({ name, line, endLine: line + 30, methods, ...more });
+const exported = (name, more) => ({ name, kind: "variable", line: 1, ...more });
+/** An import of a default, of all of a module, and of a name under another one. */
+const byDefault = (source, name) => ({ source, specifiers: [name], isDefault: true });
+const wholly = (source, name) => ({ source, specifiers: [name], isNamespace: true });
+const renamed = (source, name, local) => ({ source, specifiers: [local], aliases: { [local]: name } });
+const typeOnly = (source, ...specifiers) => ({ source, specifiers, isType: true });
+const modules = (...names) => names.map((name, place) => (Array.isArray(name) ? { name: name[0], ref: name[1], line: place + 2 } : { name, ref: name, line: place + 2 }));
+
+const ref = (name) => ({ ref: name });
+const member = (of, key) => ({ member: of, key });
+const calls = (of, ...args) => ({ call: of, args });
+const key = (name, value) => ({ key: name, value });
+const object = (...entries) => ({ object: entries });
+const spread = (of) => ({ spread: of });
+const inline = (line, end, returns) => ({ fn: line, ...(end === undefined ? {} : { end }), ...(returns ? { returns } : {}) });
+
+/** The keys that a page says, each on a line of its own. */
+const page = (path, imports, verb, keys, more) => ({ path, imports, functions: [fn("save", 1, 90, keys.map((said, place) => saying(place + 2, verb, said)))], ...more });
+const loads = (path, action = "actions.load", more = {}) => ({ path, functions: [at(action, 3)], ...more });
+
+const written = {
+  files: [
+    { path: "src/store/index.js", imports: [byDefault("./club", "clubStore"), byDefault("./players", "players"), ["./cars", "cars"], renamed("./cup", "cupStore", "cup"), wholly("./league", "league"), typeOnly("./staff", "staff"), byDefault("./gone", "gone")],
+      functions: [at("actions.start", 40), at("mutations.START", 44), at("actions.[TYPES.RESET]", 48)], facts: { storeModules: modules(["club", "clubStore"], "players", "cars", "cup", "league", "staff", "gone", "unbound"), stringConstants: { "TYPES.RESET": "season/reset" } } },
+    // `clubStore`: actions in a file of their own, one under a constant, and two tables that it spreads in.
+    { path: "src/store/club.js", imports: [["./club-actions", "actions"], wholly("./types", "types"), ["./read", "readActions"], byDefault("./extra", "extraActions"), byDefault("./players", "players"), byDefault("./write", "writeActions")],
+      functions: [at("mutations.SET", 20), at("mutations.[types.CLUB.DROP]", 24), fn("actions.refresh", 30, 38, [saying(31, "dispatch", "load"), saying(32, "commit", "SET"), saying(33, "context.dispatch", "/start"), saying(34, "dispatch", "players/load"), saying(35, "context.commit", "START"), saying(36, "store.dispatch", "load"), saying(37, "dispatch", "start")])],
+      facts: { exports: [exported("default", { sourceName: "clubStore" })], storeModules: modules("players"), storeShapes: { namespaced: ["clubStore"], spreads: { actions: ["readActions", "extraActions", "writeActions", "ownActions", "nowhere"], ownActions: ["readActions"] } } } },
+    { path: "src/store/club-actions.js", functions: [at("actions.load", 3), at("clubTable.actions.close", 7), at("reactions.score", 11), at("[actions].[types.CLUB.OPEN]", 13)], facts: { exports: [exported("actions")] } },
+    { path: "src/store/read.js", imports: [["./deep", "deepActions"]], functions: [at("readActions.list", 3), at("readActionsOld.old", 7)], facts: { exports: [exported("readActions")], storeShapes: { spreads: { readActions: ["deepActions", "readActions"] } } } },
+    { path: "src/store/deep.js", functions: [at("deepActions.deep", 3), at("deeper.deeper", 5), at("deepest.deepest", 7), at("tooDeep.tooDeep", 9)], facts: { exports: [exported("deepActions")], storeShapes: { spreads: { deepActions: ["deeper"], deeper: ["deepest"], deepest: ["tooDeep"], tooDeep: ["tooDeep"] } } } },
+    { path: "src/store/extra.js", functions: [at("extra", 3), at("default.more", 6)], facts: { exports: [exported("default")] } },
+    { path: "src/store/write.js", functions: [at("writes", 3), at("table.write", 6)], facts: { exports: [exported("default", { sourceName: "table" })] } },
+    { path: "src/store/types.js", facts: { stringConstants: { "CLUB.DROP": "DROP", CLUB: "club", LOAD: "load", "PATHS.LOAD": "club/load", EMPTY: "" } } },
+    loads("src/store/players.js", "actions.load", { facts: { storeShapes: { namespaced: ["default"] } } }),
+    loads("src/store/cars.js", "actions.wash", { classes: [cls("Garage", 20, [fn("open", 22, 24, [saying(23, "this.$store.commit", "club/SET"), saying(23, "commit", "season/RESET")])])] }),
+    loads("src/store/cup.js", "actions.draw", { facts: { exports: [exported("cupStore")] } }),
+    loads("src/store/league.js", "actions.rank"),
+    loads("src/store/staff.js", "actions.hire"),
+    page("src/views/Club.vue", [], "store.dispatch", ["club/load", "club/list", "club/deep", "club/deeper", "club/deepest", "club/tooDeep", "club/extra", "club/more", "club/writes", "club/write", "club/close", "club/score", "club/old", "club/missing", "club/players/load", "players/load|club/refresh|", "/start", "start", "wash", "cars/wash", "cup/draw", "draw", "league/rank", "staff/hire", "gone/load", "load", "refresh", "season/reset", "reset", "/", "club//load", "//club/load/"]),
+    page("src/views/Set.vue", [wholly("../store/types", "types")], "$store.commit", ["club/SET", "club/DROP", "START", "commit:club/SET", "commit:", "SET", "${types.CLUB}/SET", "${types.CLUB}/${types.NONE}", "${}club/SET", "${types.EMPTY}START", "${types.CLUB", "club/load"]),
+    page("src/views/Bound.vue", [], "this.save", ["club/load", "commit:club/SET", "START"]),
+    page("src/views/Slash.vue", [], "this.club/load", ["club/load"]),
+    page("src/views/Other.vue", [], "clubRepo.commit", ["club/SET"]),
+    page("src/views/Far.vue", [], "this.page.save", ["club/load"]),
+    // The name is a constant, or what a prop hands over.
+    { path: "src/views/Named.vue", imports: [wholly("../store/types", "types"), ["../store/types", "PATHS"]], functions: [fn("open", 1, 20, [
+      call(2, "store.dispatch", { args: ["types.PATHS.LOAD"] }), call(3, "dispatch", { args: ["PATHS.LOAD", "types.CLUB"] }), call(4, "store.dispatch", { args: ["types.PATHS.LOAD"], passed: "argument" }), call(5, "store.dispatch", { args: ["PATHS.LOAD"], read: true }),
+      call(6, "store.dispatch", { args: ["types.EMPTY"] }), call(7, "store.dispatch", { args: [] }), call(8, "store.dispatch"), call(9, "this.open", { args: ["PATHS.LOAD"] }), call(10, "store.dispatch", { args: ["PATHS.NONE"] }), call(11, "store.commit", { args: ["PATHS.LOAD"] }), call(12, "store.dispatch", { args: [""], key: "" })])] },
+    { path: "src/views/Loader.vue", imports: [["../store/types", "PATHS"]], functions: [fn("open", 1, 20, [
+      call(2, "dispatch", { argOrigins: [{ index: 1, origin: { kind: "prop", name: "other" } }, { index: 0, origin: { kind: "prop", name: "action" } }] }),
+      call(3, "dispatch", { argOrigins: [{ index: 0, origin: { kind: "prop", name: "action" }, field: "name" }] }), call(4, "dispatch", { argOrigins: [{ index: 0, origin: { kind: "prop", name: "action" }, transform: "trim" }] }),
+      call(5, "dispatch", { argOrigins: [{ index: 0, origin: { kind: "prop", name: "action" }, derivation: [] }] }), call(6, "dispatch", { argOrigins: [{ index: 0, origin: { kind: "param", name: "action", index: 0 } }], args: ["PATHS.LOAD"] }),
+      call(7, "dispatch", { argOrigins: [{ index: 0, origin: { kind: "prop", name: "" } }], args: ["PATHS.LOAD"] }), call(8, "store.commit", { argOrigins: [{ index: 0, origin: { kind: "prop", name: "action" } }] })])] },
+    { path: "src/views/Season.vue", facts: { subComponents: [{ name: "Loader", importSource: "./Loader.vue", props: [], line: 4 }],
+      propBindings: [{ component: "Loader", prop: "action", line: 4, origin: { kind: "literal", value: "club/load" } }, { component: "loader", prop: "action", line: 5, origin: { kind: "literal", value: "club/SET" } }, { component: "Loader", prop: "action", line: 6, origin: { kind: "literal", value: "club/load" } }, { component: "Loader", prop: "action", line: 7, origin: { kind: "literal", value: "/start" } }] } },
+  ],
+  ask: asks("vuex-action.typescript"),
+};
+
+/** A module that a function of the project builds. */
+const built = {
+  files: [
+    { path: "src/store/index.js", imports: ["club", "car", "pick", "named", "deep", "loop", "wrong", "both", "late", "plain", "bare"].map((name) => byDefault(`./${name}`, name)), facts: { storeModules: modules("club", "car", "pick", "named", "deep", "loop", "wrong", "both", "late", "plain", "bare") } },
+    { path: "src/lib/create.js", imports: [["./crud", "crud", "listAll"], renamed("./crud", "makeBase", "base")], functions: [at("saveClub", 60), at("<setup>", 70), at("drop", 74), at("plainFactory", 90)],
+      facts: { exports: [exported("default", { sourceName: "createStore" }), exported("named")], storeShapes: { functions: {
+        createStore: { params: ["options", null, "$2"], locals: { API: member(ref("options"), "API"), extra: { either: [calls(member(ref("options"), "actions"), ref("types")), object()] }, self: ref("self"), nothing: null },
+          returns: [object(key("state", object()), key("actions", object(key("load", calls(ref("listAll"), ref("API"), ref("types"))), key("save", ref("saveClub")), spread(ref("extra")), key("twice", { either: [ref("saveClub"), ref("drop")] }), key("write", inline(74, 75)), key("setup", inline(70, 71)), key("none", null), key("self", ref("self")), key("nothing", ref("nothing")), key("unknown", ref("unknownName")), key("object", object())))), object(key("mutations", object(key("SET", ref("saveClub")))))] },
+        named: { params: ["one", "one"], returns: [object(key("actions", ref("saveClub"))), object(key("actions", object(key("last", ref("one")))))] },
+        nests: { params: ["depth"], returns: [calls(ref("nests"), ref("depth"))] },
+        gives: { params: ["name"], returns: [inline(80, 82, [object(key("actions", object(key("given", ref("name")))))])] },
+      } } } },
+    { path: "src/lib/crud.js", imports: [["./again", "again"]], functions: [fn("listAll", 3, 9, [call(4, "api.list"), call(5, "api.none"), call(6, "types.SET"), call(7, "api.list.now"), call(8, "list"), call(8, "api."), call(8, ".list")], { params: [{ name: "api" }, { name: "types" }, { name: "rest" }] })], facts: { exports: [exported("listAll")], storeShapes: { functions: { makeBase: { params: ["name"], returns: [ref("name")] } } } } },
+    // An instance of a class with two above it, and calls on it that stand in the module itself.
+    { path: "src/api/clubs.js", imports: [["./base", "Base"]], classes: [cls("Clubs", 3, [at("list", 5), at("constructor", 4)].map((held, place) => (place ? { ...held, isConstructor: true } : held)), { extends: "Base" })], facts: { exports: [exported("default", { instanceOf: "Clubs" }), exported("Clubs")] } },
+    { path: "src/api/base.js", classes: [cls("Base", 3, [at("find", 5)], { extends: "Top" }), cls("Top", 20, [at("reload", 22), { ...at("constructor", 21), isConstructor: true }], { extends: "Top" })], facts: { exports: [exported("Base")] } },
+    { path: "src/store/club.js", imports: [byDefault("../lib/create", "createStore"), byDefault("../api/clubs", "clubs")], functions: [fn("<setup>", 1, 50, [call(12, "clubs.find"), call(12, "clubs.find"), call(13, "clubs.reload"), call(13, "clubs.constructor"), call(14, "clubs.missing"), call(15, "Local.run"), call(15, "Nobody.run"), call(31, "clubs.list")]), fn("around", 10, 20, [call(12, "clubs.list")])],
+      classes: [cls("Local", 30, [at("run", 31)])],
+      facts: { storeShapes: { values: { default: calls(ref("createStore"), object(key("API", ref("old")), key("API", ref("clubs")), key("actions", inline(11, 40, [object(key("own", inline(12, 16)), key("empty", inline(17, 18)), key("save", inline(12, 13)), key("open", inline(12)))])))) } } } },
+    // Nothing is handed over; the value of the module is named by another one; it has two names.
+    { path: "src/store/car.js", imports: [byDefault("../lib/create", "createStore")], facts: { exports: [exported("default", { sourceName: "carStore" })], storeShapes: { values: { carStore: ref("carValue"), carValue: calls(ref("createStore")) } } } },
+    { path: "src/store/pick.js", imports: [["../lib/create", "createStore", "gives"]], functions: [at("pickMe", 3)], facts: { storeShapes: { values: { default: calls(calls(ref("gives"), ref("pickMe"))) } } } },
+    { path: "src/store/named.js", imports: [["../lib/create", "named"]], functions: [at("first", 3), at("second", 6)], facts: { storeShapes: { values: { default: calls(ref("named"), ref("first"), ref("second")) } } } },
+    { path: "src/store/deep.js", imports: [["../lib/create", "nests"]], facts: { storeShapes: { values: { default: calls(ref("nests"), ref("nests")) } } } },
+    { path: "src/store/loop.js", facts: { storeShapes: { values: { default: ref("missing") } } } },
+    { path: "src/store/wrong.js", imports: [["../lib/create", "plainFactory"], ["../lib/none", "none"]], facts: { storeShapes: { values: { default: { either: [calls(ref("plainFactory")), calls(ref("none")), calls(null), member(null, "actions"), calls(object()), member(ref("x"), "y")] } } } } },
+    { path: "src/store/both.js", functions: [at("one", 3), at("two", 6)], facts: { storeShapes: { values: { default: { either: [object(key("actions", object(key("load", ref("one")), key("same", ref("one"))))), object(key("actions", object(key("load", ref("two")), key("same", ref("one"))))), object(key("actions", object(key("same", calls(ref("two"))))))] } } } } },
+    // Tables five deep, and one more.
+    { path: "src/store/late.js", functions: [at("one", 3)], facts: { storeShapes: { values: { default: object(key("actions", object(spread(object(spread(object(spread(object(spread(object(key("fourth", ref("one")), spread(object(key("fifth", ref("one")))))))))))), key("early", ref("one"))), key("actions", object(key("early", null), key("second", ref("one")))))) } } } },
+    { path: "src/store/plain.js", facts: { storeShapes: { root: true } } },
+    { path: "src/store/bare.js", facts: { storeShapes: { values: {} } } },
+    page("src/views/Club.vue", [], "store.dispatch", ["club/load", "club/save", "club/own", "club/empty", "club/open", "club/twice", "club/write", "club/setup", "club/none", "club/self", "club/nothing", "club/unknown", "club/object", "club/missing", "car/load", "car/save", "pick/given", "named/save", "named/last", "deep/load", "loop/load", "wrong/load", "both/load", "both/same", "late/early", "late/second", "late/fourth", "late/fifth", "plain/load", "bare/load"]),
+    page("src/views/Set.vue", [], "store.commit", ["club/SET", "car/SET", "both/load"]),
+  ],
+  ask: asks("vuex-action.typescript"),
+};
+
+/** Classes one above the other, the last too far away. */
+const above = {
+  files: [
+    { path: "store.js", imports: [["./club", "club"]], facts: { storeModules: modules("club") } },
+    { path: "club.js", imports: [["./api", "One", "Two"]], functions: [fn("<setup>", 1, 30, [call(5, "One.at0"), call(6, "One.at4"), call(7, "One.at5"), call(8, "Two.at1"), call(9, "One.at1"), call(10, "Two.at5")])],
+      facts: { storeShapes: { values: { club: object(key("actions", object(...[5, 6, 7, 8, 9, 10].map((line) => key(`line${line}`, inline(line, line)))))) } } } },
+    { path: "api.js", classes: ["One", "Two", "Three", "Four", "Five", "Six"].map((name, place, all) => cls(name, place * 10 + 1, [at(`at${place}`, place * 10 + 2)], { extends: all[place + 1] ?? "Gone" })) },
+    page("page.js", [], "store.dispatch", [5, 6, 7, 8, 9, 10].map((line) => `club/line${line}`)),
+  ],
+  ask: asks("vuex-action.typescript"),
+};
+
+/** Modules in modules, one more than are followed. */
+const nested = {
+  files: [
+    ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((depth) => ({ path: `m${depth}.js`, imports: [[`./m${depth + 1}`, "next"]], functions: [at(`actions.at${depth}`, 3)], facts: { storeModules: modules("next"), storeShapes: { namespaced: ["next"] } } })),
+    page("page.js", [], "store.dispatch", [1, 2, 6, 7, 8].map((depth) => `${"next/".repeat(depth)}at${depth}`)),
+  ],
+  ask: asks("vuex-action.typescript"),
+};
+
+/** Two apps with a store each, and pages that belong to one, to the other, to both and to none. */
+const store = (app, ...more) => [
+  { path: `src/${app}/store/index.js`, imports: [byDefault("./club", "club")], facts: { storeModules: modules("club") } },
+  loads(`src/${app}/store/club.js`, "actions.load", ...more),
+];
+const says = (path, imports = []) => page(path, imports, "store.dispatch", ["club/load"]);
+const apps = {
+  files: [
+    ...store("league"), ...store("garage"),
+    { path: "src/entry/league.js", imports: [["../league/store", "store"], ["../pages/Match.vue", "Match"], ["../pages/Shared.vue", "Shared"], typeOnly("../pages/Typed.vue", "Typed")], facts: { appMount: { line: 1 } } },
+    { path: "src/entry/garage.js", imports: [["./garage-setup", "setup"], ["../pages/Shared.vue", "Shared"]], facts: { appMount: { line: 1 } } },
+    { path: "src/entry/garage-setup.js", imports: [["../garage/store", "store"], ["../pages/Car.vue", "Car"], ["./garage", "again"]] },
+    { path: "src/entry/typed.js", imports: [typeOnly("../garage/store", "store"), ["../pages/Kit.vue", "Kit"]], facts: { appMount: { line: 1 } } },
+    { path: "src/entry/bare.js", imports: [["../pages/Bare.vue", "Bare"]], facts: { appMount: { line: 1 } } },
+    ...["src/pages/Match.vue", "src/pages/Car.vue", "src/pages/Shared.vue", "src/pages/Typed.vue", "src/pages/Kit.vue", "src/pages/Bare.vue", "src/league/Page.vue", "src/garage/store/Page.vue", "lib/Page.vue"].map((path) => says(path)),
+  ],
+  ask: asks("vuex-action.typescript"),
+};
+
+/** Stores without modules, one of them also registered; and files without any store. */
+const alone = {
+  files: [
+    { path: "a/store.js", functions: [at("actions.load", 3), at("mutations.SET", 5)], facts: { storeShapes: { root: true } } },
+    { path: "b/store.js", imports: [["./club", "club"]], functions: [at("actions.load", 3)], facts: { storeModules: modules("club"), storeShapes: { root: true } } },
+    { path: "b/club.js", functions: [at("actions.open", 3)], facts: { storeShapes: { root: true } } },
+    page("a/page.js", [], "store.dispatch", ["load", "open", "club/open"]), page("b/page.js", [], "store.dispatch", ["load", "open", "club/open"]), page("page.js", [], "store.dispatch", ["load", "open", "club/open"]),
+  ],
+  ask: asks("vuex-action.typescript"),
+};
+const storeless = { files: [loads("club.js"), page("page.js", [], "store.dispatch", ["load", "club/load"])], ask: asks("vuex-action.typescript") };
+
+export const storeWorlds = [written, built, above, nested, apps, alone, storeless];

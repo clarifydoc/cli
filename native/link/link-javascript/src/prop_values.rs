@@ -3,7 +3,7 @@
 
 use crate::components::{Among, AppWide, WholeRun};
 use link_api::{NotAnswered, NumberMap, NumberSet, ResolveTarget, Run, Site, Text};
-use model::{Dict, FileId, PropBindingOrigin, Str};
+use model::{Dict, Entry, FileId, Model, PropBindingOrigin, Stored, Str};
 use std::rc::Rc;
 
 /// How many levels up a prop is followed that a user hands on from its own.
@@ -197,5 +197,14 @@ fn own_constant(run: &Run, file: FileId, name: &str) -> Option<Text> {
 }
 
 fn own_value(run: &Run, of: Option<Dict<Str>>, key: &str) -> Option<Str> {
-    of?.get(run.model(), run.texts.in_model(run.texts.find(key)?)?).copied()
+    at_key(run, of, run.texts.find(key)?).copied()
+}
+
+/// The value of an object of the facts at a name that the source chose. It is one of its own, never one that JavaScript gives every
+/// object (`toString`).
+pub(crate) fn at_key<'m, V>(run: &Run<'m>, of: Option<Dict<V>>, key: Text) -> Option<&'m V>
+where
+    Entry<Str, V>: Stored<Model>,
+{
+    of?.get(run.model(), run.texts.in_model(key)?)
 }

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { FILES } from "../../link-plugins/tests/answers.mjs";
 import { SHARED_TYPES, TUPLES } from "../../link-plugins/tests/written-types.mjs";
+import { storeWorlds } from "./dispatch-stores.mjs";
 
 /** Every name in Node's list, of either side: one that only one of them has is asked for as well. */
 const listed = (file, start) => {
@@ -190,4 +191,5 @@ export const worlds = [
     ]),
     ask: [["keepUncalledRoutes", FILES]],
   },
+  ...storeWorlds,
 ];
