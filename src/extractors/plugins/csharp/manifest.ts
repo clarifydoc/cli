@@ -100,7 +100,8 @@ export const csharpManifest: LanguagePluginManifest = {
   projectCommands: dotnetProjectCommands,
   language: "csharp",
   overloadedMembers: true,
-  ownObjectWords: { methods: ["this", "base"], fields: ["this"] },
+  /** Not `base`: `base.Find()` is bound to the base of the class that writes it, never to a subclass's override. */
+  ownObjectWords: { methods: ["this"], fields: ["this"] },
   namedArgumentsByDeclaredType: true,
   lexicalClassRanges: true,
   ownerPathTypes: true,

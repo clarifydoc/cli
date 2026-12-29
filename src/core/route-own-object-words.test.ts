@@ -24,7 +24,7 @@ function overrides(language: Language, callName: string): boolean {
 
 describe("the words before a member of the object itself", () => {
   it.each([
-    ["csharp", ["this", "base"]],
+    ["csharp", ["this"]],
     ["python", ["self"]],
     ["ruby", ["self"]],
     ["java", ["this", "self"]],
@@ -37,6 +37,12 @@ describe("the words before a member of the object itself", () => {
     for (const other of ["kit", "this.kit", ...["this", "self", "base"].filter((w) => !(words as readonly string[]).includes(w))]) {
       expect(overrides(language, `${other}.find`), other).toBe(false);
     }
+  });
+
+  it("C#: `base.Find()` is never handed to a subclass, so it reaches no override", () => {
+    expect(overrides("csharp", "base.find")).toBe(false);
+    expect(overrides("csharp", "this.find")).toBe(true);
+    expect(overrides("csharp", "find")).toBe(true);
   });
 
   it("a call without a word is one on the object in every language, and nothing else is where none is stated", () => {

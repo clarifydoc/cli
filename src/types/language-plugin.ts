@@ -2261,10 +2261,11 @@ export interface LanguagePluginManifest {
    */
   selfReceivers?: readonly string[];
   /**
-   * The words before a method and before a field of the current object (C# `this.Find()` and `base.Find()`, `this._kits`; Python
-   * `self.find()`). Where the action of a base class handles a route of a subclass, what it calls on itself reaches what the
-   * subclass overrides or hands it (link strategy `route-override`). Unset: a call without such a word alone (`Find()`,
-   * `_kits.All()`) is one on the object itself there. Leaf data.
+   * The words before a method and before a field of the current object (C# `this.Find()`, `this._kits`; Python
+   * `self.find()`), never one that skips a subclass's override (C# `base`). Where the action of a base class handles a
+   * route of a subclass, what it calls on itself reaches what the subclass overrides or hands it (link strategy
+   * `route-override`). Unset: a call without such a word alone (`Find()`, `_kits.All()`) is one on the object itself
+   * there. Leaf data.
    */
   ownObjectWords?: { methods: readonly string[]; fields: readonly string[] };
   /**
@@ -2361,8 +2362,9 @@ export interface LanguagePluginManifest {
   /**
    * The endings (with leading dot) of this language's files that are one component each, those of a container read as this
    * language included (a `.vue` or `.svelte` page is JavaScript or TypeScript, as its script says). A page routed by its place
-   * in the tree and naming no other component is then its own (link strategy `route-self`). Unset: the file of a
-   * route is no component, and the route is linked by the name of its handler alone.
+   * in the tree and naming no other component is then its own (link strategy `route-self`), and an ending left out gets no
+   * such link (the `.astro` of TypeScript). Unset: the file of a route is no component, and the route is linked by the
+   * name of its handler alone.
    */
   componentExtensions?: readonly string[];
   /**
