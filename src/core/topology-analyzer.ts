@@ -1,6 +1,7 @@
 import type { LinkInfo, Confidence } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
 import { SURPRISE_RANK as CONFIDENCE_RANK } from "../extractors/shared/confidence.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Graph-topology-derived insights. Three outputs:
@@ -173,7 +174,7 @@ export function suggestQuestions(
   for (const { file, score } of bridges) {
     const myCommunity = fileCommunity.get(file);
     const neighborCommunities = new Set<string>();
-    for (const other of componentGraph[file] ?? []) {
+    for (const other of ownValue(componentGraph, file) ?? []) {
       const c = fileCommunity.get(other);
       if (c !== undefined && c !== myCommunity) neighborCommunities.add(c);
     }

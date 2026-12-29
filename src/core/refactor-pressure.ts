@@ -285,7 +285,7 @@ export function computeRefactorPressure(input: RefactorPressureInput): RefactorP
     // ── Coupling ─────────────────────────────────────────────────────────
     const directDependents = blast?.directDependents ?? 0;
     const transitiveDependents = blast?.transitiveDependents ?? 0;
-    const dependsOn = blast?.dependsOn.length ?? (input.componentGraph[a.filePath]?.length ?? 0);
+    const dependsOn = blast?.dependsOn.length ?? (ownValue(input.componentGraph, a.filePath)?.length ?? 0);
     const cyc = inCycle.has(a.filePath);
     const violations = violationsByFile.get(a.filePath) ?? 0;
     const fanInNorm = norm(directDependents, C.fanIn);

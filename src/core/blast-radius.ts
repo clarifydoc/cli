@@ -1,5 +1,6 @@
 import type { BlastRadiusInfo, BlastSymbolUsage, ContextBurden, SymbolLink } from "../types/analysis.js";
 import { byOrdinal } from "./ordinal.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Analyze blast radius for each file using the component graph and symbol links.
@@ -252,7 +253,7 @@ export function analyzeBlastRadius(
     transitiveFiles.sort();
 
     // ── Own dependencies (fragility) ──
-    const dependsOn = (componentGraph[filePath] ?? []).slice().sort();
+    const dependsOn = (ownValue(componentGraph, filePath) ?? []).slice().sort();
 
     // ── Per-symbol usage ──
     const symMap = fileExportedSymbols.get(filePath);

@@ -4,6 +4,7 @@ import type {
 } from "../types/analysis.js";
 import { vendoredMinoritySet } from "./security-scanner.js";
 import { loadFailingCycles, runtimeGraph } from "./import-kinds.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 interface HealthInput {
   analyses: FileAnalysis[];
@@ -89,7 +90,7 @@ export function findCircularDeps(graph: Record<string, string[]>): string[][] {
     stack.push(v);
     onStack.add(v);
 
-    for (const w of graph[v] ?? []) {
+    for (const w of ownValue(graph, v) ?? []) {
       if (!indices.has(w)) {
         strongConnect(w);
         lowlinks.set(v, Math.min(lowlinks.get(v)!, lowlinks.get(w)!));
@@ -140,7 +141,7 @@ export function cycleChain(graph: Readonly<Record<string, readonly string[]>>, g
   const queue = [start];
   for (let qi = 0; qi < queue.length; qi++) {
     const v = queue[qi]!;
-    const next = (graph[v] ?? []).filter((w) => members.has(w)).sort(ordinal);
+    const next = (ownValue(graph, v) ?? []).filter((w) => members.has(w)).sort(ordinal);
     for (const w of next) {
       if (w === start) {
         const chain = [v];

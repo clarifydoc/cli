@@ -1,4 +1,5 @@
 import type { SymbolLink } from "../types/analysis.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Edges of the import graph that carry no runtime dependency: every import
@@ -38,7 +39,7 @@ export function runtimeGraph(graph: EdgeMap, typeOnly: EdgeMap | undefined, dyna
   if (drops.length === 0) return graph as Record<string, string[]>;
   const out: Record<string, string[]> = {};
   for (const [from, tos] of Object.entries(graph)) {
-    const drop = drops.flatMap((d) => d[from] ?? []);
+    const drop = drops.flatMap((d) => ownValue(d, from) ?? []);
     out[from] = drop.length ? tos.filter((t) => !drop.includes(t)) : [...tos];
   }
   return out;
@@ -59,8 +60,8 @@ export function loadFailingCycles(cycles: readonly string[][], graph: EdgeMap, l
 export function isLateReadGroup(group: readonly string[], graph: EdgeMap, lateReads: EdgeMap): boolean {
   const members = new Set(group);
   for (const from of group) {
-    const safe = lateReads[from];
-    for (const to of graph[from] ?? []) {
+    const safe = ownValue(lateReads, from);
+    for (const to of ownValue(graph, from) ?? []) {
       if (members.has(to) && !safe?.includes(to)) return false;
     }
   }

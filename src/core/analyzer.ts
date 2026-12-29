@@ -2055,7 +2055,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
       if (gh.coChange.length > 0) {
         // Coupling the imports do not show is the part worth reading.
         coChange = gh.coChange.map((p) => {
-          const joined = (componentGraph[p.a] ?? []).includes(p.b) || (componentGraph[p.b] ?? []).includes(p.a);
+          const joined = (ownValue(componentGraph, p.a) ?? []).includes(p.b) || (ownValue(componentGraph, p.b) ?? []).includes(p.a);
           return joined ? p : { ...p, hidden: true };
         });
       }

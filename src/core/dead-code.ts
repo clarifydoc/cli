@@ -216,7 +216,7 @@ export function analyzeUnusedCode(
     const outside = new Set<string>();
     for (const a of analyses) {
       if (!inside(a.filePath)) continue;
-      for (const t of componentGraph[a.filePath] ?? []) if (!inside(t)) outside.add(t);
+      for (const t of ownValue(componentGraph, a.filePath) ?? []) if (!inside(t)) outside.add(t);
       if (outside.size >= AUTHORED_MIN_OUTSIDE_DEPS) break;
     }
     if (outside.size >= AUTHORED_MIN_OUTSIDE_DEPS) barrelDirs.delete(dir);
@@ -258,7 +258,7 @@ export function analyzeUnusedCode(
   let qi = 0;
   while (qi < queue.length) {
     const f = queue[qi++]!;
-    for (const t of componentGraph[f] ?? []) {
+    for (const t of ownValue(componentGraph, f) ?? []) {
       if (!visited.has(t)) {
         visited.add(t);
         queue.push(t);
@@ -600,7 +600,7 @@ export function analyzeReachability(input: ReachabilityInput): DeadCodeReport | 
     }
     // Dependency edges the resolver did not produce (name-based heuristics,
     // symbol links, other languages): reachable, but by an unknown name.
-    for (const t of input.componentGraph[from] ?? []) {
+    for (const t of ownValue(input.componentGraph, from) ?? []) {
       addEdge(from, t);
       if (!explained.has(t)) requests.push([t, "?"]);
     }

@@ -52,7 +52,7 @@ export function enrichGraphFromInheritance(
           target = hit && hit.cls.name === name && hit.filePath !== a.filePath ? hit.filePath : null;
         } else target = resolve(name, a);
         if (!target) continue;
-        const edges = (graph[a.filePath] ??= []);
+        const edges = ownValue(graph, a.filePath) ?? (graph[a.filePath] = []);
         if (!edges.includes(target)) {
           edges.push(target);
           added++;

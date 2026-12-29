@@ -1,6 +1,7 @@
 import { posix } from "path";
 import type { FileAnalysis } from "../types/analysis.js";
 import { relativePath } from "./config-files.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
  * Edges from a file to the files it embeds at compile time (`FilePathRead.embedded`, stated by a plugin from
@@ -31,7 +32,7 @@ export async function addEmbeddedFileEdges(
       const target = posix.normalize(dir === "." ? rel : `${dir}/${rel}`);
       if (target === ".." || target.startsWith("../") || target === a.filePath) continue;
       if (!analyzed.has(target) && !(await exists(target))) continue;
-      const deps = componentGraph[a.filePath] ?? (componentGraph[a.filePath] = []);
+      const deps = ownValue(componentGraph, a.filePath) ?? (componentGraph[a.filePath] = []);
       if (!deps.includes(target)) deps.push(target);
     }
   }
