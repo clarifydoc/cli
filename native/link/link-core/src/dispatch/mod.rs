@@ -85,15 +85,16 @@ impl From<Spot> for Hit {
     }
 }
 
-/// Asks every resolver that runs and folds the links behind those of the tail. The first one that stops ends it and is named:
-/// what the tail then holds is no answer.
-pub fn link_dispatch(tail: &mut Tail, resolvers: &'static [Resolver]) -> Result<(), (&'static str, Stop)> {
+/// Asks every resolver that runs, folds the links behind those of the tail and says how many they were, repeats and all. The
+/// first one that stops ends it and is named: what the tail then holds is no answer.
+pub fn link_dispatch(tail: &mut Tail, resolvers: &'static [Resolver]) -> Result<usize, (&'static str, Stop)> {
     let dispatch = Dispatch::new(tail.cx, resolvers, &tail.dropped_routes);
     let ask = |resolver: &'static Resolver| dispatch.ask(resolver).map(|links| (resolver, links)).map_err(|stop| (resolver.id, stop));
     let heard = dispatch.running().into_iter().map(ask).collect::<Result<Vec<_>, _>>()?;
     tail.pending = dispatch.stamped(heard).into_iter().map(|link| Made { link, call: None }).collect();
-    tail.dispatch_links = tail.pending.len() as u32;
-    (APPENDED.run)(tail).map_err(|stop| (APPENDED.part, stop))
+    let found = tail.pending.len();
+    (APPENDED.run)(tail).map_err(|stop| (APPENDED.part, stop))?;
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -181,9 +182,9 @@ mod tests {
         with_run(Given { files: &[("club.go", "")], ..Given::default() }, |cx| {
             let mut tail = Tail::new(cx, Links::default());
             assert_eq!(link_dispatch(&mut tail, RESOLVERS), Err(("event-bus", STOP)));
-            assert_eq!(link_dispatch(&mut tail, &RESOLVERS[..1]), Ok(()));
-            assert_eq!(link_dispatch(&mut tail, &RESOLVERS[..1]), Ok(()));
-            assert_eq!((tail.links.iter().count(), tail.dispatch_links), (1, 1), "a repeat counts and is no other link");
+            assert_eq!(link_dispatch(&mut tail, &RESOLVERS[..1]), Ok(1));
+            assert_eq!(link_dispatch(&mut tail, &RESOLVERS[..1]), Ok(1), "a repeat counts");
+            assert_eq!(tail.links.len(), 1, "and is no other link");
         });
     }
 

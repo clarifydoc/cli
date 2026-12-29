@@ -98,11 +98,6 @@ impl Links {
         self.order.iter().map(|&link| (link, self.get(link)))
     }
 
-    /// The links that were made from this number on, in the order in which they were made, whatever list names them.
-    pub fn made_from(&self, number: usize) -> impl ExactSizeIterator<Item = LinkId> {
-        (number..self.made.len()).map(id)
-    }
-
     /// Makes a link that is in no list yet.
     pub fn keep(&mut self, link: Link, call: Option<CallRef>) -> LinkId {
         self.made.push(Made { link, call });
@@ -176,7 +171,6 @@ mod tests {
             links.change(second).overload = true;
             assert_eq!((links.get(second).overload, links.get(copy).overload), (true, false));
             links.replace(all);
-            assert_eq!(links.made_from(1).collect::<Vec<_>>(), [second, copy]);
             links.put(0, copy);
             links.retain(|link, _| link != second);
             links.push(first);

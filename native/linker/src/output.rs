@@ -1,10 +1,9 @@
 //! The output as it goes out: JSON texts of a bounded length, written when they are asked for.
 
 use crate::written;
-use link_core::written::{also_at, library_types};
+use link_core::written::{also_at, library_types, two};
 use link_core::{LinkId, Tail};
 use model::{Kind, Writer};
-use std::collections::BTreeMap;
 
 /// A piece ends with the item that makes it longer than this. One item is never cut.
 const LENGTH: usize = 1 << 20;
@@ -36,17 +35,17 @@ pub struct Output {
 }
 
 impl Output {
-    /// `pending` are the pending links, as the run made them.
-    pub(crate) fn of(tail: &'static Tail<'static, 'static>, pending: Vec<LinkId>) -> Self {
-        let cx = tail.cx;
+    pub(crate) fn of(tail: &'static Tail<'static, 'static>, dispatch_links: usize) -> Self {
+        let (cx, pending) = (tail.cx, &tail.pending_ids);
         let mut output = Output { parts: Vec::new(), part: 0, at: 0 };
         output.list("patches", &cx.tables.patches, move |w, patch| written::patch(w, cx, patch));
-        output.list("droppedRoutes", &tail.dropped_routes, |w, (file, route)| pair(w, file.index(), |w| w.whole((*route).into())));
+        output.list("droppedRoutes", &tail.dropped_routes, |w, (file, route)| two(w, |w| w.whole(file.index() as i64), |w| w.whole((*route).into())));
         let folded: Vec<_> = pending.iter().enumerate().filter_map(|(at, link)| Some((at, tail.links.get(*link).also_at?))).collect();
-        output.list("pending", folded, move |w, (at, others)| pair(w, *at, |w| also_at(w, cx, *others)));
-        let numbers: BTreeMap<u32, usize> = pending.iter().enumerate().map(|(at, link)| (link.number(), at)).collect();
-        output.list("links", tail.links.order(), move |w, link| match numbers.get(&link.number()) {
-            Some(at) => w.whole(*at as i64),
+        output.list("pending", folded, move |w, (at, others)| two(w, |w| w.whole(*at as i64), |w| also_at(w, cx, *others)));
+        let first = pending.first().map_or(0, |link| link.number());
+        let place = move |link: &LinkId| link.number().checked_sub(first).filter(|at| (*at as usize) < pending.len());
+        output.list("links", tail.links.order(), move |w, link| match place(link) {
+            Some(at) => w.whole(at.into()),
             None => tail.links.get(*link).write(w, cx),
         });
         output.list("needs", &tail.needs, move |w, need| written::need(w, cx, need));
@@ -56,7 +55,7 @@ impl Output {
         if let Some(files) = &cx.tables.library_types {
             output.list("libraryTypes", files, move |w, of| library_types(w, cx, of));
         }
-        output.list("dispatchLinks", [tail.dispatch_links], |w, count| w.whole((*count).into()));
+        output.list("dispatchLinks", [dispatch_links], |w, count| w.whole(*count as i64));
         output
     }
 
@@ -85,13 +84,4 @@ impl Output {
         }
         Some(w.finish())
     }
-}
-
-fn pair(w: &mut Writer, first: usize, second: impl FnOnce(&mut Writer)) {
-    w.open(Kind::List);
-    w.item();
-    w.whole(first as i64);
-    w.item();
-    second(w);
-    w.close(Kind::List);
 }

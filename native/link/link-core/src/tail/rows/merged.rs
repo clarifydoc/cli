@@ -7,13 +7,25 @@ use crate::tail::{LinkId, Links, Tail};
 use crate::{Calls, Link, Res};
 use link_api::{is_said, NumberMap};
 
-/// Folds the links that differ only in how a name is spelled, those of [`Tail::pending`] behind the ones of the list. A row
-/// keeps the place where it was seen first.
+/// Folds the links that differ only in how a name is spelled, the pending ones behind those of the list.
+pub(in crate::tail) fn merged(tail: &mut Tail) -> Res<()> {
+    tail.pending_ids = folded_behind(tail);
+    Ok(())
+}
+
+/// The same for the links that the dispatch resolvers found.
+pub(in crate::tail) fn appended(tail: &mut Tail) -> Res<()> {
+    folded_behind(tail);
+    Ok(())
+}
+
+/// Folds the links of the list and, behind them, those of [`Tail::pending`], and says which links those are now. A row keeps
+/// the place where it was seen first.
 // port: src/core/symbol-dedup.ts#dedupSymbolLinks@185422dab8a7
 // port: src/core/symbol-dedup.ts#dedupSymbolLinksAppend@11074e97d68c
 // port: src/core/symbol-dedup.ts#remembered@322067d2d3d3
 // port: src/core/symbol-dedup.ts#dedupInto@01fc8920effb
-pub(in crate::tail) fn merged(tail: &mut Tail) -> Res<()> {
+fn folded_behind(tail: &mut Tail) -> Vec<LinkId> {
     let pending = std::mem::take(&mut tail.pending);
     let pending = tail.list(pending);
     let (texts, calls) = (&tail.cx.run.texts, &tail.cx.caches.calls);
@@ -21,7 +33,7 @@ pub(in crate::tail) fn merged(tail: &mut Tail) -> Res<()> {
     let mut names = CallNames::default();
     let mut seen: NumberMap<LinkKey, u32> = NumberMap::default();
     let mut rows: Vec<LinkId> = Vec::with_capacity(links.len());
-    for link in links.replace(Vec::new()).into_iter().chain(pending) {
+    for link in links.replace(Vec::new()).into_iter().chain(pending.iter().copied()) {
         let next = rows.len() as u32;
         let row = *seen.entry(LinkKey::of(texts, &mut names, links.get(link))).or_insert(next);
         if row == next {
@@ -32,7 +44,7 @@ pub(in crate::tail) fn merged(tail: &mut Tail) -> Res<()> {
         }
     }
     links.replace(rows);
-    Ok(())
+    pending
 }
 
 /// The link that stands for both.

@@ -4,7 +4,7 @@ use crate::input::{Facts, Input};
 use crate::pending::link_of;
 use crate::{Done, Output};
 use link_api::{Run, RunFacts, Stop};
-use link_core::{link_dispatch, Building, Made, Tail, LAST, TAIL_STEPS};
+use link_core::{link_dispatch, link_tail, Building, Made, Tail, LAST};
 
 /// Links the input as `linkChain` does. The first step that has no answer ends it.
 // port: src/core/link-chain.ts#linkSteps@f7c72a750049
@@ -28,17 +28,12 @@ pub fn link(input: Input) -> Done<Output> {
     }
 
     tail.pending = pending.iter().map(|link| Ok(Made { link: link_of(cx, link)?, call: None })).collect::<Done<_>>()?;
-    let mut pending = Vec::new();
-    for step in TAIL_STEPS.iter().chain(&LAST) {
-        // The step that takes the pending links makes them before any other link.
-        let (made, taken) = (tail.links.made_from(0).len(), tail.pending.len());
+    link_tail(&mut tail).map_err(|(step, stop)| why(step.part, stop))?;
+    for step in &LAST {
         (step.run)(&mut tail).map_err(|stop| why(step.part, stop))?;
-        if tail.pending.len() < taken {
-            pending = tail.links.made_from(made).take(taken).collect();
-        }
     }
-    link_dispatch(&mut tail, link_plugins::RESOLVERS).map_err(|(resolver, stop)| why(resolver, stop))?;
-    Ok(Output::of(Box::leak(Box::new(tail)), pending))
+    let dispatch_links = link_dispatch(&mut tail, link_plugins::RESOLVERS).map_err(|(resolver, stop)| why(resolver, stop))?;
+    Ok(Output::of(Box::leak(Box::new(tail)), dispatch_links))
 }
 
 /// What a step says that has no answer.

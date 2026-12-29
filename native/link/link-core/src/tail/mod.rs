@@ -63,10 +63,10 @@ pub struct Tail<'r, 'm> {
     pub overloaded: LinkSet,
     /// The links that somebody else made and that are folded into the finished ones (`ChainInput.pendingLinks`). `14-merged` takes them.
     pub pending: Vec<Made>,
+    /// What `14-merged` made of `pending`, in the same order and numbered one behind the other.
+    pub pending_ids: Vec<LinkId>,
     /// The routes that nothing reaches, each by its file and its number there. `15-live` fills it.
     pub dropped_routes: Vec<(FileId, u32)>,
-    /// How many links the resolvers found, repeats and all (`ChainOutput.dispatchLinks`). [`link_dispatch`](crate::link_dispatch) says it.
-    pub dispatch_links: u32,
 }
 
 impl<'r, 'm> Tail<'r, 'm> {
@@ -82,8 +82,8 @@ impl<'r, 'm> Tail<'r, 'm> {
             groups: ProjectGroups::default(),
             overloaded: LinkSet::default(),
             pending: Vec::new(),
+            pending_ids: Vec::new(),
             dropped_routes: Vec::new(),
-            dispatch_links: 0,
         }
     }
 
@@ -133,7 +133,7 @@ pub const TAIL_STEPS: [Step; 19] = [
 pub const LAST: [Step; 2] = [step("14-merged", "dedupSymbolLinks", rows::merged), step("15-live", "dropUncalledRegistrarRoutes", rows::live)];
 
 /// Folds what the dispatch resolvers found, left in [`Tail::pending`], behind the links.
-pub const APPENDED: Step = step("17-appended", "dedupSymbolLinksAppend", rows::merged);
+pub const APPENDED: Step = step("17-appended", "dedupSymbolLinksAppend", rows::appended);
 
 /// Takes the [`TAIL_STEPS`] in their order. The first one that stops ends it and is told: what the tail then holds is no answer.
 pub fn link_tail(tail: &mut Tail) -> Result<(), (&'static Step, Stop)> {
