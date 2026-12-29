@@ -1,19 +1,17 @@
 /** What the links say to the graphs, by both engines: on written projects with a case of each branch, and a namesake beside it. */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EXTENSION_TO_LANGUAGE } from "../extractors/registry.js";
+import { describe, expect, it, vi } from "vitest";
 import { createEmptyAnalysis, type FileAnalysis, type ForeignBindingRule, type LinkInfo, type SymbolLink } from "../types/analysis.js";
 import { compareJson } from "./canonical-json.js";
 import { buildClassIndex } from "./class-index.js";
 import { edgesFromLinks, type EdgesFromLinks, type EdgesJoined } from "./edges-from-links.js";
-import { takeEngineDifferences } from "./engine-switch.js";
+import { needsLinker, resetEngines } from "./engine-testkit.js";
 import { tempTree } from "./files-testkit.js";
 import { collectForeignBindingRules } from "./foreign-bindings.js";
 import { buildImportIndex } from "./import-index.js";
 import { linkChain } from "./link-chain.js";
+import { analysesOf } from "./linker-project-testkit.js";
 import { SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
-import { hasNativeModule } from "./native-module.js";
 import { byOrdinalKey } from "./ordinal.js";
-import { analyzeEach } from "./scan-testkit.js";
 
 interface Given {
   rules?: ForeignBindingRule[];
@@ -36,10 +34,6 @@ interface Ran extends EdgesJoined {
   /** What the steps told, in order. */
   said: string[];
 }
-
-/** The analyses of `files` in path order. */
-const read = async (files: Record<string, string>, projectOf?: (rel: string) => string): Promise<FileAnalysis[]> =>
-  (await analyzeEach(files, { language: (rel) => EXTENSION_TO_LANGUAGE[`.${rel.split(".").pop()!}`]!, ...(projectOf ? { projectOf } : {}) })).sort(byOrdinalKey((a) => a.filePath));
 
 /** The linker and the steps behind it with one engine, on a copy of everything. */
 async function run(engine: string, analyses: readonly FileAnalysis[], given: Given = {}): Promise<Ran> {
@@ -309,15 +303,12 @@ let package = Package(
 /** The files a file has edges to. */
 const edges = ({ componentGraph }: Ran, file: string): string[] => componentGraph[file] ?? [];
 
-beforeEach((context) => context.skip(!hasNativeModule("linker"), "native/linker.wasm is not built: node scripts/build-engine.mjs"));
-afterEach(() => {
-  vi.unstubAllEnvs();
-  takeEngineDifferences();
-});
+needsLinker();
+resetEngines();
 
 describe("the calls through generated bindings", () => {
   it("of a module of one crate go to what carries the attribute, by the name it is bound under", async () => {
-    const analyses = await read(WASM_FILES);
+    const analyses = await analysesOf(WASM_FILES);
     const ran = await agreed(analyses, { rules: [WASM] });
     expect(said(ran.links, "web/use.ts")).toEqual([
       "13 (await this.index).search → squad/src/lib.rs::Index.search",
@@ -341,7 +332,7 @@ describe("the calls through generated bindings", () => {
   });
 
   it("take the place of what the linker guessed for the call, and of nothing else", async () => {
-    const analyses = await read({ ...WASM_FILES, "web/pkg/squad.d.ts": "export function sell_club(): number;\n" });
+    const analyses = await analysesOf({ ...WASM_FILES, "web/pkg/squad.d.ts": "export function sell_club(): number;\n" });
     const guess = link("web/use.ts", "all", "web/own.ts", "listClubs", { sourceLine: 3 });
     const kept = link("web/use.ts", "none", "web/own.ts", "listClubs", { sourceLine: 4 });
     const { links } = await agreed(analyses, { rules: [WASM], pendingLinks: [guess, kept] });
@@ -349,7 +340,7 @@ describe("the calls through generated bindings", () => {
   });
 
   it("of a module for each file go by the name in camel case, through a prefix or a name in scope", async () => {
-    const { links } = await agreed(await read(DART_FILES), { rules: [FRB] });
+    const { links } = await agreed(await analysesOf(DART_FILES), { rules: [FRB] });
     expect(said(links, "app/lib/desk.dart")).toEqual([
       "10 listClubs → bridge/src/api/clubs/mod.rs::list_clubs",
       "11 listPlayers → bridge/src/api/players.rs::list_players",
@@ -360,7 +351,7 @@ describe("the calls through generated bindings", () => {
     expect(said(links, "app/lib/both.dart")).toEqual(["6 listPlayers → bridge/src/api/players.rs::list_players"]);
     expect(said(links, "app/lib/away.dart")).toEqual([]);
     // An import that leaves a name out leaves it to the other.
-    const analyses = await read(DART_FILES);
+    const analyses = await analysesOf(DART_FILES);
     analyses.find((a) => a.filePath === "app/lib/both.dart")!.imports[1]!.inScope!.except = ["listClubs"];
     expect(said((await agreed(analyses, { rules: [FRB] })).links, "app/lib/both.dart")).toEqual([
       "5 listClubs → bridge/src/api/clubs/mod.rs::list_clubs",
@@ -371,16 +362,16 @@ describe("the calls through generated bindings", () => {
   it("need a name, and a module that has a path", async () => {
     const { importPrefix: _, ...relative } = FRB;
     // In camel case nothing is left of `__`.
-    const unnamed = await read({ "bridge/src/api/clubs.rs": "pub fn __() -> u32 { 1 }\n", "desk.dart": "import './pkg/clubs.dart';\n\nvoid desk() {\n  other();\n}\n" });
+    const unnamed = await analysesOf({ "bridge/src/api/clubs.rs": "pub fn __() -> u32 { 1 }\n", "desk.dart": "import './pkg/clubs.dart';\n\nvoid desk() {\n  other();\n}\n" });
     unnamed.find((a) => a.filePath === "desk.dart")!.functions[0]!.calls[0]!.name = "";
     expect(said((await agreed(unnamed, { rules: [{ ...relative, output: "pkg" }] })).links, "desk.dart")).toEqual([]);
     // The index file of the root is the output itself, here the empty path.
-    const rootless = await read({ "bridge/src/api/lib.rs": "pub fn list_clubs() -> u32 { 1 }\n", "desk.dart": "import './.dart';\n\nvoid desk() {\n  listClubs();\n}\n" });
+    const rootless = await analysesOf({ "bridge/src/api/lib.rs": "pub fn list_clubs() -> u32 { 1 }\n", "desk.dart": "import './.dart';\n\nvoid desk() {\n  listClubs();\n}\n" });
     expect(said((await agreed(rootless, { rules: [{ ...relative, output: "" }] })).links, "desk.dart")).toEqual([]);
   });
 
   it("of a package go by the attributes of the crate, or by what its declaration lists", async () => {
-    const analyses = await read(Object.fromEntries(Object.entries(UNIFFI_FILES).filter(([path]) => /\.(rs|kt|swift)$/.test(path))));
+    const analyses = await analysesOf(Object.fromEntries(Object.entries(UNIFFI_FILES).filter(([path]) => /\.(rs|kt|swift)$/.test(path))));
     const rules = collectForeignBindingRules(tempTree("clarifydoc-edges-", UNIFFI_FILES), [{ root: "league" }, { root: "garage" }, { root: "ios/Kit" }], analyses);
     expect(rules.map((rule) => !!rule.declared)).toEqual(expect.arrayContaining([true, false]));
     const { links } = await agreed(analyses, { rules });
@@ -401,7 +392,7 @@ describe("the calls through generated bindings", () => {
 describe("the links that only a name makes", () => {
   it("go where both files define the name and nothing between them says that one uses the other", async () => {
     const service = (name: string, base = ""): string => `namespace ${name};\npublic class Internals${base} { public void Ping() { } public void ${name}Only() { } }\n`;
-    const analyses = await read({
+    const analyses = await analysesOf({
       "home/Internals.cs": service("Home"),
       "away/Internals.cs": service("Away"),
       "cup/Base.cs": "namespace Cup;\npublic class Table { public virtual void Rank() { } }\npublic class Sheet { public void Rank() { } }\n",
@@ -433,7 +424,7 @@ describe("the links that only a name makes", () => {
 
 describe("the graph of the components", () => {
   it("gets an edge for each link but those of a user, of a fan-out and within a file, and the graph of the links what it lacks", async () => {
-    const analyses = await read({ "a.ts": "export const a = 1;\n", "b.ts": "export const b = 1;\n", "c.ts": "export const c = 1;\n", "d.ts": "export const d = 1;\n" });
+    const analyses = await analysesOf({ "a.ts": "export const a = 1;\n", "b.ts": "export const b = 1;\n", "c.ts": "export const c = 1;\n", "d.ts": "export const d = 1;\n" });
     const ran = await agreed(analyses, {
       componentGraph: { "b.ts": ["kit.css"], "a.ts": ["b.ts"], "kit.css": [] },
       linkGraph: [{ source: "a.ts", target: "b.ts", proximity: 1, reason: "imports", calls: [] } as unknown as LinkInfo],
@@ -453,7 +444,7 @@ describe("the graph of the components", () => {
   });
 
   it("gets the files that a file is built with, where they are", async () => {
-    const analyses = await read({
+    const analyses = await analysesOf({
       "lawn/src/lib.rs": `const A: &str = include_str!("../data/banner.txt");
 const B: &str = include_str!("../data/lost.txt");
 const C: &str = include_str!("rules.rs");
@@ -473,7 +464,7 @@ const G: &str = include_str!("lib.rs");
 describe("the edge to what a class extends", () => {
   /** The files each file extends from, without the edges that the links make. */
   const bases = async (files: Record<string, string>, change?: (analyses: FileAnalysis[]) => void, projectOf?: (rel: string) => string): Promise<Record<string, string[]>> => {
-    const analyses = await read(files, projectOf);
+    const analyses = await analysesOf(files, projectOf);
     change?.(analyses);
     return (await agreed(analyses)).componentGraph;
   };
@@ -559,7 +550,7 @@ describe("what the linker changes is what the steps read", () => {
       "engine/src/club.cpp": '#include "../include/club.h"\nint Away::Club::points() { return 3; }\n',
       "engine/src/keeper.cpp": "class Keeper : public Club { };\n",
     };
-    const analyses = await read(files);
+    const analyses = await analysesOf(files);
     const part = analyses.find((a) => a.filePath === "engine/src/club.cpp")!.classes[0]!;
     expect(part.name).toBe("Away::Club");
     const ran = await agreed(analyses);
@@ -583,7 +574,7 @@ module.exports = {};
 `,
       "old/shop.js": "function sell(req, res) { res.send(1); }\nmodule.exports = { sell };\n",
     });
-    const [dropped, kept] = [await agreed(await read(routes(""))), await agreed(await read(routes("registerOld(app);")))];
+    const [dropped, kept] = [await agreed(await analysesOf(routes(""))), await agreed(await analysesOf(routes("registerOld(app);")))];
     const routesOf = (ran: Ran): number => ran.analyses.find((a) => a.filePath === "old/routes.js")!.routes.length;
     expect([routesOf(dropped), routesOf(kept)]).toEqual([0, 1]);
     expect([dropped.componentGraph, kept.componentGraph]).toEqual([{}, { "old/routes.js": ["old/shop.js"] }]);
@@ -593,7 +584,7 @@ module.exports = {};
 describe("what opens a component or a form", () => {
   it("is the function that loads it and whatever calls that function", async () => {
     const dialog = "<template><p>Kit</p></template>\n<script setup lang=\"ts\">\nconst size = 1;\n</script>\n";
-    const analyses = await read({
+    const analyses = await analysesOf({
       "web/Kit.vue": dialog,
       "web/plain.ts": "export default function plain() { return 1; }\n",
       "web/dialogs.ts": `export async function KitDialog() { return import("./Kit.vue"); }
@@ -617,7 +608,7 @@ export function other() { KitDialog(); }
     const form = (instance: string, cls: string): string => `object ${instance}: ${cls}\n  Caption = 'x'\nend\n`;
     const unit = (name: string, cls: string, methods: Record<string, string>, more = ""): string =>
       `unit ${name};\ninterface\ntype\n  ${cls} = class(TForm)\n${Object.keys(methods).map((m) => `    procedure ${m};\n`).join("")}  end;\n${more}implementation\n${Object.entries(methods).map(([m, body]) => `procedure ${cls}.${m};\nbegin\n  ${body}\nend;\n`).join("")}end.\n`;
-    const analyses = await read({
+    const analyses = await analysesOf({
       "Main.dfm": form("frmMain", "TfrmMain"),
       "Main.pas": unit("Main", "TfrmMain", {
         Edit: "frmKit := TfrmKit.Create(Self);",
@@ -655,7 +646,7 @@ describe("who works them out", () => {
   const files = { "a.ts": `import { b } from "./b";\nexport const a = () => b();\n`, "b.ts": "export const b = () => 1;\n" };
 
   it("is TypeScript where the linker left no session, and it says so to whoever asks for Rust alone", async () => {
-    const analyses = await read(files);
+    const analyses = await analysesOf(files);
     const closed: string[] = [];
     const without = (input: EdgesFromLinks): void => {
       input.session?.close();
@@ -677,14 +668,14 @@ describe("who works them out", () => {
   });
 
   it("is TypeScript where the files are not in path order, as the first or the last of several may decide", async () => {
-    const extending = await read({
+    const extending = await analysesOf({
       "@spec/kit.cs": "public class Kit : Base { }\npublic class Cup : Other { }\n",
       "api/base.cs": "public class Base { public void Rank() { } }\n",
       "api/cup.cs": "public class Cup : Base { public void Rank() { } }\n",
     });
     const overrides: Given = { pendingLinks: [link("api/base.cs", "(reference)", "api/cup.cs", "Cup.Rank", { relation: "reference", sourceLine: 101 })] };
     // Two modules end as the import does, and only the last one has the class.
-    const importing = await read({ "cup/club.dart": "", "kit/club.dart": "class Club {}\n", "squad/car.dart": "import 'league.club';\n\nclass Car implements Club {}\n" });
+    const importing = await analysesOf({ "cup/club.dart": "", "kit/club.dart": "class Club {}\n", "squad/car.dart": "import 'league.club';\n\nclass Car implements Club {}\n" });
     for (const [analyses, given] of [[extending, overrides], [importing, {}]] as const) {
       const turned = [...analyses.slice(1), analyses[0]!];
       const { said: _, ...ts } = await run("ts", turned, given);
@@ -698,7 +689,7 @@ describe("who works them out", () => {
   });
 
   it("is TypeScript after an error of the module, on graphs that nothing has touched, with one warning", async () => {
-    const analyses = await read(files);
+    const analyses = await analysesOf(files);
     const broken = (message: string) => (input: EdgesFromLinks): void => {
       input.session = { ...input.session!, run: () => { throw new Error(message); } };
     };
@@ -710,7 +701,7 @@ describe("who works them out", () => {
   });
 
   it("ends with an error where the two start from other facts, and closes the session all the same", async () => {
-    const analyses = await read(files);
+    const analyses = await analysesOf(files);
     const kept: EdgesFromLinks[] = [];
     const changed = (change: (input: EdgesFromLinks) => void) => (input: EdgesFromLinks): void => void (kept.push(input), change(input));
     await expect(run("both", analyses, { between: changed((input) => void (input.analyses[0]!.imports = [])) })).rejects.toThrow('in unit "edges": the analyses it starts from at ');

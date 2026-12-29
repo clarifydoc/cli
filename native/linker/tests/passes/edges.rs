@@ -1,9 +1,7 @@
 //! The edges of the links, on the session that linking a small project leaves.
 
-mod common;
-
-use common::numbers;
-use linker::{EdgesInput, EdgesPart, Input, Left, Part, Pass};
+use crate::common::{self, numbers, pieces, project};
+use linker::{EdgesInput, EdgesPart, Left, Pass};
 
 const SHARED: &str = r#"{"shared":{"sourceExtension":{"source":"\\.ts$","flags":""}},"manifests":{"typescript":{"has":{"standardImport":true,"importedFile":true}},"rust":{"has":{}}},"loaded":{"typescript":{"hasLoaded":{}},"rust":{"hasLoaded":{}}}}"#;
 
@@ -24,11 +22,8 @@ const PLAYER: u32 = 2;
 const SQUAD: u32 = 3;
 
 fn session() -> Left {
-    let mut input = Input::default();
-    input.take(Part::Paths, b"\"kit.ts\"\n\"play.ts\"\n\"player.ts\"\n\"squad/lib.rs\"\n").unwrap();
-    input.take(Part::Analyses, FILES.join("\n").as_bytes()).unwrap();
-    input.take(Part::PluginFacts, SHARED.as_bytes()).unwrap();
-    input.take(Part::Rest, br#"{"analyses":[],"testDirectories":[],"packageKeys":[]}"#).unwrap();
+    let rest = r#"{"analyses":[],"testDirectories":[],"packageKeys":[]}"#;
+    let input = project(&["kit.ts", "play.ts", "player.ts", "squad/lib.rs"], &FILES, SHARED, rest).unwrap();
     let mut left = Left::default();
     input.run(&mut left).unwrap();
     left
@@ -40,13 +35,12 @@ fn run(session: &mut Left, parts: &[(EdgesPart, Vec<u8>)]) -> Result<Vec<String>
     for (part, piece) in parts {
         input.take(*part, piece)?;
     }
-    let mut output = input.run(session)?;
-    Ok(std::iter::from_fn(|| output.next_piece()).collect())
+    input.run(session).map(pieces)
 }
 
+/// What stands in a list of one piece. Every list comes, an empty one too.
 fn items<'a>(pieces: &'a [String], part: &str) -> &'a str {
-    let start = format!(r#"{{"part":"{part}","items":["#);
-    pieces.iter().find_map(|piece| piece.strip_prefix(&start)?.strip_suffix("]}")).unwrap_or_default()
+    common::items(pieces, part)[0]
 }
 
 #[test]

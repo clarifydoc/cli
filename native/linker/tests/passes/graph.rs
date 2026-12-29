@@ -1,8 +1,6 @@
 //! The input of the graph insights as it comes in: whole, in pieces, and wrong.
 
-mod common;
-
-use common::numbers;
+use crate::common::{numbers, pieces};
 use linker::{BlastRadius, GraphInput, GraphPart, Left, Pass, Topology};
 
 /// Two files of a club that link to each other.
@@ -26,7 +24,7 @@ fn club(changed: Option<(GraphPart, &[i32])>) -> GraphInput {
 fn lists(input: GraphInput) -> Result<Vec<String>, String> {
     let mut left = Left::default();
     let steps = [input.run(&mut left)?, Topology.run(&mut left)?, BlastRadius.run(&mut left)?];
-    Ok(steps.into_iter().flat_map(|mut output| std::iter::from_fn(move || output.next_piece())).collect())
+    Ok(steps.into_iter().flat_map(pieces).collect())
 }
 
 #[test]

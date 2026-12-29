@@ -1,5 +1,6 @@
-//! A small project through the whole module: the input in pieces, the run, the output in pieces.
+//! The linker on a small project.
 
+use crate::common::{self, items, pieces};
 use linker::{Input, Left, Part, Pass};
 
 const SHARED: &str = r#"{"shared":{"sourceExtension":{"source":"\\.ts$","flags":""}},"manifests":{"typescript":{"has":{"standardImport":true,"importedFile":true}}},"loaded":{"typescript":{"hasLoaded":{}}}}"#;
@@ -23,27 +24,14 @@ fn pending(name: &str, line: u32, more: &str) -> String {
 
 /// The project with this rest of the input and these pending links.
 fn project(rest: &str, pending: &[String]) -> Result<Input, String> {
-    let mut input = Input::default();
-    let line = |json: &str| json.replace('\n', "") + "\n";
-    // Two lines in one piece, and two pieces of one part.
-    input.take(Part::Paths, b"\"src/club.ts\"\n\"src/kit.ts\"\n")?;
-    input.take(Part::Analyses, line(CLUB).as_bytes())?;
-    input.take(Part::Analyses, line(KIT).as_bytes())?;
-    input.take(Part::PluginFacts, SHARED.as_bytes())?;
-    input.take(Part::Rest, rest.as_bytes())?;
+    let mut input = common::project(&["src/club.ts", "src/kit.ts"], &[CLUB, KIT], SHARED, rest)?;
     input.take(Part::PendingLinks, pending.join("\n").as_bytes())?;
     Ok(input)
 }
 
 /// What stands in the output, a piece a line.
 fn output(rest: &str, pending: &[String]) -> Result<Vec<String>, String> {
-    let mut output = project(rest, pending)?.run(&mut Left::default())?;
-    Ok(std::iter::from_fn(|| output.next_piece()).collect())
-}
-
-fn items<'a>(pieces: &'a [String], part: &str) -> Vec<&'a str> {
-    let start = format!(r#"{{"part":"{part}","items":["#);
-    pieces.iter().filter_map(|piece| piece.strip_prefix(&start)?.strip_suffix("]}")).collect()
+    project(rest, pending)?.run(&mut Left::default()).map(pieces)
 }
 
 const WASH: &str =

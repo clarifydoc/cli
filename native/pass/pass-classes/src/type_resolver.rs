@@ -2,26 +2,27 @@ use link_api::{NumberMap, Run, Text};
 use link_core::{closest_by_dir, same_type_space};
 use model::{ExportInfoKind, FileId};
 
-/// What a [`TypeResolver`] knows of the definitions, and what it says of a name that the asking file defines itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Defines {
-    /// The classes by the names that they were read with. A name of the asking file is of that file.
-    Read,
-    /// The classes by the names that the linker gave them, with the classes and interfaces that a file exports and no plugin
-    /// has as classes. A name of the asking file has no answer: what refers to its own file depends on nothing.
-    Known,
+/// What a [`TypeResolver`] knows, and what it answers.
+#[derive(Clone, Copy, Debug)]
+pub struct TypeOptions {
+    /// Also the classes and interfaces that a file exports and no plugin has as classes.
+    pub include_exports: bool,
+    /// A name that the asking file defines is of that file. Without it such a name has no answer.
+    pub allow_own_file: bool,
+    /// The classes by the names that the linker gave them, not by those that they were read with.
+    pub given_names: bool,
 }
 
 /// Which file defines a type, by its name alone.
 pub struct TypeResolver<'r, 'm> {
     run: &'r Run<'m>,
-    defines: Defines,
+    allow_own_file: bool,
     files: NumberMap<Text, Vec<FileId>>,
 }
 
 impl<'r, 'm> TypeResolver<'r, 'm> {
     // port: src/core/class-index.ts#createTypeResolver@4940f1255619
-    pub fn new(run: &'r Run<'m>, defines: Defines) -> Self {
+    pub fn new(run: &'r Run<'m>, options: TypeOptions) -> Self {
         let model = run.model();
         let mut files: NumberMap<Text, Vec<FileId>> = NumberMap::default();
         for file in run.files() {
@@ -33,14 +34,14 @@ impl<'r, 'm> TypeResolver<'r, 'm> {
                 }
             };
             for class in file.classes.of(model) {
-                define(if defines == Defines::Read { class.name.into() } else { run.class_name(class) });
+                define(if options.given_names { run.class_name(class) } else { class.name.into() });
             }
-            if defines == Defines::Known {
+            if options.include_exports {
                 let types = file.exports.of(model).iter().filter(|export| matches!(export.kind, ExportInfoKind::Interface | ExportInfoKind::Class));
                 types.for_each(|export| define(export.name.into()));
             }
         }
-        TypeResolver { run, defines, files }
+        TypeResolver { run, allow_own_file: options.allow_own_file, files }
     }
 
     /// The one file that defines the type for `from`: of its own language before another one of the family, then the one of
@@ -49,7 +50,7 @@ impl<'r, 'm> TypeResolver<'r, 'm> {
         let run = self.run;
         let mut files: Vec<FileId> = self.files.get(&name)?.iter().copied().filter(|file| same_type_space(run, from, *file)).collect();
         if files.contains(&from) {
-            return (self.defines == Defines::Read).then_some(from);
+            return self.allow_own_file.then_some(from);
         }
         let here = run.analysis(from);
         if files.iter().any(|file| run.language_of(*file) == here.language) {

@@ -1,4 +1,4 @@
-use crate::{Defines, ImportIndex, TypeResolver};
+use crate::{ImportIndex, TypeOptions, TypeResolver};
 use js_regex::{js_regex, JsRegex};
 use link_api::{Res, Text};
 use link_core::{bare_supertype_name, before_brackets, Cx, Told};
@@ -60,7 +60,8 @@ impl<'r, 'm> ClassIndex<'r, 'm> {
                 return self.by_package_path(from, texts.get(source), name);
             }
         }
-        let types = self.types.get_or_init(|| TypeResolver::new(cx.run, Defines::Read));
+        let options = TypeOptions { include_exports: false, allow_own_file: true, given_names: false };
+        let types = self.types.get_or_init(|| TypeResolver::new(cx.run, options));
         Ok(types.file_of(name, from).and_then(|file| self.class_named(file, name)))
     }
 

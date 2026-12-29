@@ -2,13 +2,14 @@ use crate::graph::Graph;
 use link_api::{NumberSet, Res, Text};
 use link_core::{bare_supertype_name, before_brackets, declared_supertypes, Cx};
 use model::{ClassInfo, FileAnalysis, FileId, Id};
-use pass_classes::{ClassIndex, Defines, TypeResolver};
+use pass_classes::{ClassIndex, TypeOptions, TypeResolver};
 
 /// The edges from a class to what it extends or implements where no import says so: a type of the same namespace or package
 /// needs none. A base that is written with its package is the class that this names, and never a namesake.
 // port: src/core/inheritance-edges.ts#enrichGraphFromInheritance@bbce502c96bb
 pub(crate) fn add_inheritance(graph: &mut Graph, cx: Cx) -> Res<()> {
-    let bases = Bases { cx, types: TypeResolver::new(cx.run, Defines::Known), classes: ClassIndex::new(cx) };
+    let options = TypeOptions { include_exports: true, allow_own_file: false, given_names: true };
+    let bases = Bases { cx, types: TypeResolver::new(cx.run, options), classes: ClassIndex::new(cx) };
     for file in cx.run.files().iter().filter(|file| !file.classes.is_empty()) {
         let imports = cx.run.imports_of(file.file_path).iter();
         let imported: NumberSet<Text> = imports.flat_map(|import| cx.run.specifiers(import).iter()).collect();

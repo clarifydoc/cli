@@ -1,7 +1,8 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { vi } from "vitest";
-import type { FileAnalysis, Language, SubProject, SymbolLink } from "../types/analysis.js";
+import { EXTENSION_TO_LANGUAGE } from "../extractors/registry.js";
+import type { FileAnalysis, SubProject, SymbolLink } from "../types/analysis.js";
 import { tempTree } from "./files-testkit.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput, ChainOutput, LinkerInput } from "./linker-boundary.js";
@@ -14,8 +15,6 @@ import { analyzeEach } from "./scan-testkit.js";
  * Vitest helper: one small project in many languages that holds a case of everything the symbol linker reads and gives,
  * for the tests about its input and output as data, and what records a run of the linker. Not imported by the product.
  */
-
-const LANGUAGES: Record<string, Language> = { ts: "typescript", js: "javascript", rb: "ruby", go: "go", cs: "csharp", h: "cpp", cpp: "cpp", rs: "rust", java: "java", scala: "scala", dfm: "dfm", pas: "pascal" };
 
 /** The files of the project. */
 export const LEAGUE_FILES: Record<string, string> = {
@@ -131,8 +130,8 @@ public class GetClubsHandler : IRequestHandler<GetClubsQuery, string> {
 const GARAGE: SubProject = { id: "garage", name: "garage", root: "garage", kind: "go", markers: ["go.mod"], packageName: "example.com/league/garage", packageEcosystem: "go" };
 
 /** The analyses of `files` in path order, each read in the language of its ending. */
-export const analysesOf = async (files: Record<string, string>): Promise<FileAnalysis[]> =>
-  (await analyzeEach(files, { language: (rel) => LANGUAGES[rel.split(".").pop()!]! })).sort(byOrdinalKey((a) => a.filePath));
+export const analysesOf = async (files: Record<string, string>, projectOf?: (rel: string) => string): Promise<FileAnalysis[]> =>
+  (await analyzeEach(files, { language: (rel) => EXTENSION_TO_LANGUAGE[`.${rel.split(".").pop()!}`]!, ...(projectOf ? { projectOf } : {}) })).sort(byOrdinalKey((a) => a.filePath));
 
 /** The analyses of the project, in path order. */
 export const leagueAnalyses = (): Promise<FileAnalysis[]> => analysesOf(LEAGUE_FILES);

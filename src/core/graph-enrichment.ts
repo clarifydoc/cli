@@ -39,6 +39,11 @@ export function enrichGraphFromSymbolLinks(
   }
 }
 
+/** The link of two files of which only an edge of the component graph is known. */
+export function importPair(source: string, target: string): LinkInfo {
+  return { source, target, proximity: 3 as LinkProximity, reason: "import dependency", calls: [] };
+}
+
 /**
  * Enrich the link graph with edges from the component graph.
  * For languages where buildLinkGraph can't resolve import sources (e.g. Go package imports),
@@ -58,13 +63,7 @@ export function enrichLinkGraphFromComponentGraph(
       const key = `${source}\u2192${target}`;
       if (!existingEdges.has(key)) {
         existingEdges.add(key);
-        linkGraph.push({
-          source,
-          target,
-          proximity: 3 as LinkProximity,
-          reason: "import dependency",
-          calls: [],
-        });
+        linkGraph.push(importPair(source, target));
       }
     }
   }

@@ -1,14 +1,14 @@
 /** The linker in Rust gives what the TypeScript gives, and writes the same into its input. */
 import { resolve } from "node:path";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
-import { takeEngineDifferences } from "./engine-switch.js";
+import { needsLinker, resetEngines } from "./engine-testkit.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
 import { analysesOf, CHAIN_FILES, LEAGUE_FILES, leagueInput } from "./linker-project-testkit.js";
 import { CHAIN_OUTPUT_SHAPE, EDGES_SHAPES, LINKER_SHAPES, SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
-import { hasNativeModule, nativeInstance, nativeModule } from "./native-module.js";
+import { nativeInstance, nativeModule } from "./native-module.js";
 
 // scripts/lib/type-shapes.mjs is plain JavaScript a script runs; a variable path keeps tsc out of it.
 const path = "../../scripts/lib/type-shapes.mjs";
@@ -57,11 +57,8 @@ describe("the linker in Rust", () => {
   beforeAll(async () => {
     analyses = await analysesOf({ ...LEAGUE_FILES, ...CHAIN_FILES });
   }, 60_000);
-  beforeEach((context) => context.skip(!hasNativeModule("linker"), "native/linker.wasm is not built: node scripts/build-engine.mjs"));
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    takeEngineDifferences();
-  });
+  needsLinker();
+  resetEngines();
 
   const input = (): ChainInput => ({ ...leagueInput([]), analyses: structuredClone(analyses), pendingLinks: [{ ...PAIR }, { ...PAIR, sourceLine: 7 }] });
   const link = (engine: string, own: ChainInput): { output: ChainOutput; warnings: string[] } => {

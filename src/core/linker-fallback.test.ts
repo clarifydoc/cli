@@ -1,7 +1,7 @@
 /** What a run does whose module traps, says an error, is another version's or is not there. */
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
-import { takeEngineDifferences } from "./engine-switch.js";
+import { resetEngines } from "./engine-testkit.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput } from "./linker-boundary.js";
 
@@ -25,10 +25,7 @@ vi.mock("./native-module.js", async (original) => {
 });
 
 beforeEach(() => Object.assign(pit, { there: true, version: 4, said: "", finish: () => 0, pieces: [] }));
-afterEach(() => {
-  vi.unstubAllEnvs();
-  takeEngineDifferences();
-});
+resetEngines();
 
 const PENDING: SymbolLink = { sourceFile: "club.h", sourceSymbol: "sell", sourceLine: 1, callName: "definition", targetFile: "club.cpp", targetSymbol: "sell", targetLine: 2, confidence: "EXTRACTED", strategy: "header-pair", relation: "reference" };
 const input = (): ChainInput => ({ analyses: [] as FileAnalysis[], packageKeys: [], testDirectories: [], pendingLinks: [{ ...PENDING }] });

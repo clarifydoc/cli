@@ -1,15 +1,12 @@
 /** The graph insights in Rust are those of TypeScript, and a project whose module fails gets those of TypeScript. */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Confidence, FileReference, LinkInfo, SymbolLink } from "../types/analysis.js";
-import { takeEngineDifferences } from "./engine-switch.js";
+import { resetEngines } from "./engine-testkit.js";
 import { graphInsights, insightSteps, type GraphInput } from "./graph-insights.js";
 import { insightsWithModule } from "./graph-module.js";
 import { hasNativeModule } from "./native-module.js";
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  takeEngineDifferences();
-});
+resetEngines();
 
 /** Numbers that a seed decides. */
 function dice(seed: number): { below(count: number): number; often(share: number): boolean; pick<T>(list: readonly T[]): T } {

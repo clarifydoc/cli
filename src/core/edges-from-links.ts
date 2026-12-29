@@ -1,10 +1,10 @@
-import type { ComponentLaunch, FileAnalysis, ForeignBindingRule, LinkInfo, LinkProximity, SymbolLink } from "../types/analysis.js";
+import type { ComponentLaunch, FileAnalysis, ForeignBindingRule, LinkInfo, SymbolLink } from "../types/analysis.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { buildComponentLaunches, buildFormLaunches } from "./component-launches.js";
 import { addFileEdges, embeddedFiles } from "./embedded-file-edges.js";
 import { agreeBetween, engineOf, runUnit } from "./engine-switch.js";
 import { foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
-import { enrichGraphFromSymbolLinks, enrichLinkGraphFromComponentGraph } from "./graph-enrichment.js";
+import { enrichGraphFromSymbolLinks, enrichLinkGraphFromComponentGraph, importPair } from "./graph-enrichment.js";
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
 import type { LinkerSession } from "./linker-module.js";
 import { SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
@@ -135,13 +135,13 @@ function joined({ analyses, classes }: EdgesFromLinks, known: SymbolLink[], { co
   return { links, launches: [...buildComponentLaunches(links), ...buildFormLaunches(analyses, links)] };
 }
 
-/** The lists that the pass gives (`edges` in `native/linker/src/edges.rs`). An empty one is left out. */
+/** The lists that the pass gives (`edges` in `native/linker/src/edges.rs`). Each comes, an empty one too. */
 interface EdgeParts {
-  gone?: number[];
-  bridge?: SymbolLink[];
-  edges?: Array<[source: number, targets: number[]]>;
-  linkPairs?: Array<[source: number, target: number]>;
-  launches?: ComponentLaunch[];
+  gone: number[];
+  bridge: SymbolLink[];
+  edges: Array<[source: number, targets: number[]]>;
+  linkPairs: Array<[source: number, target: number]>;
+  launches: ComponentLaunch[];
 }
 
 /** The same on the session of the linker. The graphs change once the whole output is here. */
@@ -164,15 +164,14 @@ function joinedOn(session: LinkerSession, { rules, componentGraph, linkGraph, em
   ]);
   const path = (number: number): string => paths.texts[number]!;
 
-  for (const [source, targets] of parts.edges ?? []) {
+  for (const [source, targets] of parts.edges) {
     const file = path(source);
     const deps = ownValue(componentGraph, file) ?? (componentGraph[file] = []);
     for (const target of targets) deps.push(path(target));
   }
-  for (const [source, target] of parts.linkPairs ?? []) {
-    linkGraph.push({ source: path(source), target: path(target), proximity: 3 as LinkProximity, reason: "import dependency", calls: [] });
+  for (const [source, target] of parts.linkPairs) {
+    linkGraph.push(importPair(path(source), path(target)));
   }
   const gone = new Set(parts.gone);
-  const bridges = parts.bridge ?? [];
-  return { links: [...session.links.filter((_, at) => !gone.has(at)), ...bridges], bridges: bridges.length, launches: parts.launches ?? [] };
+  return { links: [...session.links.filter((_, at) => !gone.has(at)), ...parts.bridge], bridges: parts.bridge.length, launches: parts.launches };
 }

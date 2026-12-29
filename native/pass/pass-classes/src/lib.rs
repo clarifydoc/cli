@@ -10,4 +10,4 @@ mod type_resolver;
 
 pub use class_index::{ClassIndex, ClassRef};
 pub use import_index::ImportIndex;
-pub use type_resolver::{Defines, TypeResolver};
+pub use type_resolver::{TypeOptions, TypeResolver};
