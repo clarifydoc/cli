@@ -33,7 +33,7 @@ impl Reader {
         };
         #[cfg(feature = "faults")]
         fault(path);
-        let test_directories: Vec<&str> = directories.lines().collect();
+        let test_directories: Vec<&str> = directories.split('\n').filter(|folder| !folder.is_empty()).collect();
         self.written = read(&File { text, path, language, project, test_directories: &test_directories }, spec, &self.hints);
         Ok(())
     }
