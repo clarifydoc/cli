@@ -451,6 +451,7 @@ dependencies = [
  "link-core",
  "link-plugins",
  "model",
+ "pass-graph",
 ]
 
 [[package]]
@@ -474,6 +475,14 @@ dependencies = [
 name = "model_output"
 version = "0.1.0"
 dependencies = [
+ "model",
+]
+
+[[package]]
+name = "pass-graph"
+version = "0.1.0"
+dependencies = [
+ "lookup",
  "model",
 ]
 
