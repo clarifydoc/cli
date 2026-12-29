@@ -31,7 +31,7 @@ struct Open {
 impl<'m> Picking<'_, '_, 'm> {
     /// The overloads without those that take an argument only boxed or unboxed while another one surely takes every argument as
     /// it is, and without those that declare the box of another type. The other is sure where each argument is known to be
-    /// taken, or stands at a parameter that the two declare alike (`withoutBoxing`, symbol-linker.ts:3348). The list is not
+    /// taken, or stands at a parameter that the two declare alike (`withoutBoxing`). The list is not
     /// empty.
     pub(super) fn without_boxing(&self, fits: Vec<OverloadId>, site: &CallSite<'m>, link: LinkId) -> Res<Unboxed> {
         if self.overload(fits[0]).type_key.is_none() || site.arg_kinds(self.cx.run.model()).is_none() {

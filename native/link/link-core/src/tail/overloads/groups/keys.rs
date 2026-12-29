@@ -28,15 +28,15 @@ fn without_new(name: &str) -> &str {
     name.strip_prefix("new").filter(|rest| rest.starts_with(is_space)).map_or(name, |rest| rest.trim_start_matches(is_space))
 }
 
-/// The last name of a path, without `new` and type arguments (`leafOf`, symbol-linker.ts:3198).
+/// The last name of a path, without `new` and type arguments (`leafOf`).
 pub(in crate::tail::overloads) fn leaf_of(name: &str) -> &str {
     last_step(before_generics(without_new(name)))
 }
 
 impl<'r, 'm> Picking<'_, 'r, 'm> {
-    /// The key of the type as it is written in the file: an alias of a primitive as what it stands for (`keyIn`,
-    /// symbol-linker.ts:3157). `language` is the one whose spelling counts, that of the overload. `variable` is the caller,
-    /// where the type is that of one of its variables: an alias that stands for nothing known is then `~Offset`.
+    /// The key of the type as it is written in the file: an alias of a primitive as what it stands for (`keyIn`). `language`
+    /// is the one whose spelling counts, that of the overload. `variable` is the caller, where the type is that of one of its
+    /// variables: an alias that stands for nothing known is then `~Offset`.
     pub(in crate::tail::overloads) fn key_in(
         &self,
         language: Language,
@@ -98,7 +98,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         Ok(folded)
     }
 
-    /// The key that an argument of the kind is held against at the parameter (`keyFor`, symbol-linker.ts:3190). `written` is
+    /// The key that an argument of the kind is held against at the parameter (`keyFor`). `written` is
     /// the type of the parameter, or what the type parameters of its class make of it. None where nothing is known, as for a
     /// `null` that the parameter takes though its type has the key of a value (`int?`).
     pub(in crate::tail::overloads) fn key_for(
@@ -124,7 +124,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         Ok((!takes_null).then_some(key))
     }
 
-    /// The parameters of the overload as the types of them spell alike (`Club,int`, `signatureOf`, symbol-linker.ts:4135). It
+    /// The parameters of the overload as the types of them spell alike (`Club,int`, `signatureOf`). It
     /// reads the file, the parameters and how they are compared, so it is asked of a function that is no overload too.
     pub(in crate::tail::overloads) fn signature_of(
         &self,
@@ -157,7 +157,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// The types of the project with what the language of the file states of its library beside them
-    /// (`typesWithLanguageHooks`, symbol-linker.ts:2973).
+    /// (`typesWithLanguageHooks`).
     pub(in crate::tail::overloads) fn types_of_language(&self, file: FileId) -> Res<TypeFacts<'r, 'm>> {
         let run = self.cx.run;
         let types = TypeFacts::of(run, self.cx.type_hierarchy()?);
@@ -174,7 +174,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// Whether the last name of the call is the one that the target bears, so that its arguments are the target's
-    /// (`namesTarget`, symbol-linker.ts:3205): a super call that reached the method of its caller's name, and a call that
+    /// (`namesTarget`): a super call that reached the method of its caller's name, and a call that
     /// builds a class (`Club.Create(x)`) onto the constructor of it, name the target too.
     pub(in crate::tail::overloads) fn names_target(&self, link: LinkId, call_leaf: &str) -> Res<bool> {
         let (cx, texts, link) = (self.cx, &self.cx.run.texts, self.link(link));

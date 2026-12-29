@@ -69,7 +69,7 @@ impl LambdaTargets {
 
 impl Picking<'_, '_, '_> {
     /// What the language of the overload says of a closure of the kind, where a parameter is written with the type
-    /// (`refusesClosure`, symbol-linker.ts:3011). None where it says nothing. `written_out`: the call writes the closure itself;
+    /// (`refusesClosure`). None where it says nothing. `written_out`: the call writes the closure itself;
     /// that a parameter takes one of any number of parameters is said of such a closure alone, since a value keeps the count
     /// that it is declared with.
     pub(in crate::tail::overloads) fn refuses_closure(&self, overload: OverloadId, kind: &str, r#type: &str, written_out: bool) -> Res<Option<bool>> {
@@ -93,7 +93,7 @@ impl Picking<'_, '_, '_> {
 
     /// The overloads without those that a closure of no parameters fills only by a type parameter standing for nothing
     /// (`(T) -> Void`), where the language calls another one that takes the closure as it is written, whatever the bodies of
-    /// the closures do (`withoutVoidFills`, symbol-linker.ts:3141). `kinds` is what was read of the arguments, `written` what
+    /// the closures do (`withoutVoidFills`). `kinds` is what was read of the arguments, `written` what
     /// the call states of them.
     pub(in crate::tail::overloads) fn without_void_fills(&self, family: Vec<OverloadId>, kinds: &[Text], written: &[Text]) -> Res<Vec<OverloadId>> {
         let (cx, run, texts) = (self.cx, self.cx.run, &self.cx.run.texts);
@@ -159,7 +159,7 @@ impl Picking<'_, '_, '_> {
         Ok(kept)
     }
 
-    /// The key that a closure is held against where only a function type takes one (`onlyFunctions`, symbol-linker.ts:2999). A
+    /// The key that a closure is held against where only a function type takes one (`onlyFunctions`). A
     /// type of the project takes none. A name that nothing declares may be an alias of a function type.
     pub(in crate::tail::overloads) fn only_functions(&self, key: Text) -> Res<Text> {
         let (run, texts) = (self.cx.run, &self.cx.run.texts);

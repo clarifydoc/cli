@@ -97,7 +97,7 @@ impl<'r, 'm> Reading<'_, '_, 'r, 'm> {
 impl<'m> Picking<'_, '_, 'm> {
     /// The kinds of the arguments of the call, each variable by its declared type, as the language of the overload keys them.
     /// Only asked of an overload with a type key. One choice asks for them several times, its filters and then its ranking
-    /// (`argumentsOf`, symbol-linker.ts:3267).
+    /// (`argumentsOf`).
     pub(in crate::tail::overloads) fn arguments_of(&self, site: &CallSite<'m>, link: LinkId, overload: OverloadId) -> Res<Rc<ArgumentKinds>> {
         let own = self.overload(overload);
         let Some(language) = own.type_key else { outside!(3269) };
@@ -110,7 +110,7 @@ impl<'m> Picking<'_, '_, 'm> {
         Ok(read)
     }
 
-    /// (`readArguments`, symbol-linker.ts:3274)
+    /// (`readArguments`)
     fn read_arguments(&self, site: &CallSite<'m>, link: LinkId, language: Language, ranked: Ranking<'m>) -> Res<ArgumentKinds> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let link = self.link(link);

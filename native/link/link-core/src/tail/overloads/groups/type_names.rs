@@ -63,7 +63,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The type parameters that the call sees: of its caller, of what holds that, of its class and the supertypes of it
-    /// (`typeParametersAt`, symbol-linker.ts:3057). None where the site has another reading of its caller than the first.
+    /// (`typeParametersAt`). None where the site has another reading of its caller than the first.
     pub(in crate::tail::overloads) fn type_parameters_at(&self, site: &CallSite<'m>) -> Res<Rc<NameSet>> {
         let known = self.groups.names.in_sight.get_or_try(site.file, || Res::Ok(Rc::new(self.read_parameters_in_sight(site.file)?)))?;
         let seen = known.get(&site.function).filter(|_| site.reading == 0);
@@ -89,8 +89,7 @@ impl<'m> Picking<'_, '_, 'm> {
         Ok(types.filter_map(|of| of_classes.get(&of)).flatten().copied().collect())
     }
 
-    /// The same for every function of the file, which is read once from its first line to its last (`readParametersInSight`,
-    /// symbol-linker.ts:3027).
+    /// The same for every function of the file, which is read once from its first line to its last (`readParametersInSight`).
     fn read_parameters_in_sight(&self, file: FileId) -> Res<Seen> {
         let model = self.cx.run.model();
         let analysis = self.cx.run.analysis(file);
@@ -126,7 +125,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The names that an alias of the project declares, one that is named as its type too: each may stand for another type than
-    /// a class of the name (`projectAliases`, symbol-linker.ts:3064).
+    /// a class of the name (`projectAliases`).
     pub(in crate::tail::overloads) fn project_aliases(&self) -> Res<Rc<ProjectAliases>> {
         let run = self.cx.run;
         let read = || {
@@ -149,7 +148,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The simple names that the project gives a meaning: of its classes, those inside others too, of its aliases and of its
-    /// type parameters (`projectTypeNames`, symbol-linker.ts:3075).
+    /// type parameters (`projectTypeNames`).
     pub(in crate::tail::overloads) fn project_type_names(&self) -> Res<Rc<NameSet>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let read = || {
@@ -171,7 +170,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether a type of the path (`Club::Kit`) is declared where the call can mean it: in its file, else in its language
     /// family, not private to a file of its own, and in its sub-project where it sees the file, or in a package that it
-    /// imports by name. The same name declared anywhere else says nothing (`declaredFor`, symbol-linker.ts:3089).
+    /// imports by name. The same name declared anywhere else says nothing (`declaredFor`).
     pub(in crate::tail::overloads) fn declared_for(&self, site: &CallSite<'m>, path: &str) -> Res<bool> {
         let (cx, run) = (self.cx, self.cx.run);
         let declarations = self.groups.names.declarations.get_or_init(|| {
@@ -224,7 +223,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether the call passes a type as a value that the parameter of the overload surely does not take, as the language of
-    /// the overload says (`refusesTypeArgument`, symbol-linker.ts:3107).
+    /// the overload says (`refusesTypeArgument`).
     pub(in crate::tail::overloads) fn refuses_type_argument(&self, overload: OverloadId, site: &CallSite<'m>, group: &[OverloadId], link: LinkId) -> Res<bool> {
         let (run, model, texts) = (self.cx.run, self.cx.run.model(), &self.cx.run.texts);
         let declared = self.overload(overload);

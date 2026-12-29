@@ -42,7 +42,7 @@ struct Caller<'m> {
     in_blocks: bool,
 }
 
-/// Reads the calls of one file (`record`, symbol-linker.ts:2831).
+/// Reads the calls of one file (`record`).
 struct Reader<'p, 'a, 'r, 'm> {
     picking: &'p Picking<'a, 'r, 'm>,
     file: FileId,
@@ -169,8 +169,7 @@ fn seen_at<'m>(run: &Run<'m>, function: Id<FunctionInfo>, line: u32, all: &[Seen
     (seen.len() < all.len()).then_some(seen)
 }
 
-/// Whether two calls of one name on a line pass the same: what they pass chooses one overload for both.
-// `passesAlike`, symbol-linker.ts:2782.
+/// Whether two calls of one name on a line pass the same: what they pass chooses one overload for both (`passesAlike`).
 fn passes_alike(run: &Run, x: &CallInfo, y: &CallInfo) -> bool {
     let model = run.model();
     let numbers = |a: Option<List<u32>>, b: Option<List<u32>>| a.map(|a| a.of(model)) == b.map(|b| b.of(model));
@@ -218,7 +217,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether the row of the link is another reading of a call that its function lists too: a route's body, the callback of a
     /// hook. It may state less than the function's own row, so its site is found by the column it begins at, else by what it
-    /// passes (`secondReading`, symbol-linker.ts:2791).
+    /// passes (`secondReading`).
     fn is_second_reading(&self, link: LinkId, call: Id<CallInfo>) -> bool {
         self.cx.run.texts.get(self.link(link).source_symbol).starts_with("route:") || !self.groups.reading.borrow().rows.contains(&call)
     }
@@ -328,7 +327,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The call whose written scope is that of the link: its own, else one that stands for all of its name on its line. None
     /// too where these write different scopes (`rank(x) + ::rank(x)`).
-    // The three lines that `throughWrittenNamespace` and `nearestNamespace` share (`writtenScopesOf`, symbol-linker.ts:4580).
+    // The three lines that `throughWrittenNamespace` and `nearestNamespace` share (`writtenScopesOf`).
     pub(in crate::tail::overloads) fn call_with_scope(&self, link: LinkId) -> Res<Option<Id<CallInfo>>> {
         let of = self.link(link);
         // The rows of the file are read before one of them is looked for.
@@ -338,7 +337,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The tie of the whole list, for a call whose arguments could not be counted and that no counted call of the name shares,
-    /// where the language says that it may then mean any of them (`uncountedTie`, symbol-linker.ts:2907). So too for one whose
+    /// where the language says that it may then mean any of them (`uncountedTie`). So too for one whose
     /// count was only read off its text and that no overload takes: the count is wrong, or the overload is not in the list.
     pub(in crate::tail::overloads) fn uncounted_tie(&self, list: &[OverloadId], link: LinkId) -> Res<Option<Choice>> {
         let (of, model) = (self.link(link), self.cx.run.model());
@@ -361,7 +360,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The site as a route's body types it: a changed copy with a number and a reading of its own, else the site as it is
-    /// (`routeSite`, symbol-linker.ts:2921). A call of a route is one that the function around it lists too. Its variables are
+    /// (`routeSite`). A call of a route is one that the function around it lists too. Its variables are
     /// typed in that function, with the names first that the route itself binds: the list of the function is flat, so a name
     /// that each case of a handler binds would have the type of the first case in all of them.
     pub(in crate::tail::overloads) fn route_site(&self, site: &Rc<CallSite<'m>>, link: LinkId) -> Res<Rc<CallSite<'m>>> {

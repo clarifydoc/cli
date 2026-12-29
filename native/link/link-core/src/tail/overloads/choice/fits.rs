@@ -19,7 +19,7 @@ pub(super) fn fit_of<'m>(kind: &str, key: Option<&str>, types: &TypeFacts<'_, 'm
 
 impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// How the overload takes each argument, where the languages on both sides order overloads by whether they box. None
-    /// where they do not (`takingOf`, symbol-linker.ts:3326).
+    /// where they do not (`takingOf`).
     pub(in crate::tail::overloads) fn taking_of(&self, overload: OverloadId, site: &CallSite<'m>, link: LinkId) -> Res<Option<Taking>> {
         let (run, own) = (self.cx.run, self.overload(overload));
         let Some(language) = own.type_key.filter(|_| self.has_hook(own.file, CallFactsHas::ValueForm)) else { return Ok(None) };
@@ -57,7 +57,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
 
     /// Whether the call may reach an overload of a library that the class does not declare: the language says what a value may
     /// be passed as, so the type of a library's parameter is known, and the class has a supertype that the project does not
-    /// declare or only adds to (`reachesLibrary`, symbol-linker.ts:3452).
+    /// declare or only adds to (`reachesLibrary`).
     pub(super) fn reaches_library(&self, link: LinkId) -> Res<bool> {
         let (run, link) = (self.cx.run, self.link(link));
         let owner = before_last(run.texts.get(link.target_symbol), ".");
@@ -68,7 +68,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// Whether a literal, a primitive or an array cannot be passed: the parameter is of a reference type that the value does
-    /// not convert to, whether the project declares that type or not (`valueMisfit`, symbol-linker.ts:3462).
+    /// not convert to, whether the project declares that type or not (`valueMisfit`).
     pub(in crate::tail::overloads) fn value_misfit(&self, overload: OverloadId, kinds: &[Text]) -> Res<bool> {
         let run = self.cx.run;
         let is_value = |kind: &str| is_value_kind(run, kind, &[]) || kind.ends_with("[]");
@@ -77,8 +77,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
 
     /// Whether an argument of a class of the project meets a parameter of a value: `RgbKit(colour)`, whose one constructor of
     /// the count takes a byte. A `null` and a value say nothing here, since the box of a value reads as the value, nor does a
-    /// parameter of a class, which a hierarchy that is declared in part may still take (`classArgumentMisfit`,
-    /// symbol-linker.ts:3477).
+    /// parameter of a class, which a hierarchy that is declared in part may still take (`classArgumentMisfit`).
     pub(super) fn class_argument_misfit(&self, overload: OverloadId, kinds: &[Text], params: &[Param<'m>]) -> Res<bool> {
         let (run, own) = (self.cx.run, self.overload(overload));
         if own.type_key.is_none() {
@@ -115,8 +114,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
 
     /// Whether nothing that the arguments are confirms the overload, so that one of a library may be meant: it has a parameter
     /// of a class, and each such parameter meets an argument that nothing is known of. Its parameters of values say nothing,
-    /// since the library's overload may take the same ones. `raw`: the kinds as the call has them (`unconfirmedBy`,
-    /// symbol-linker.ts:3497).
+    /// since the library's overload may take the same ones. `raw`: the kinds as the call has them (`unconfirmedBy`).
     pub(super) fn unconfirmed_by(&self, overload: OverloadId, kinds: &[Text], raw: Option<&[Text]>) -> Res<bool> {
         let (run, own) = (self.cx.run, self.overload(overload));
         let Some(language) = own.type_key else { return Ok(false) };
@@ -149,7 +147,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// Whether the arguments confirm the overload: none misfits, and one is known to be what a parameter of a class takes
-    /// (`confirmedBy`, symbol-linker.ts:3520).
+    /// (`confirmedBy`).
     pub(in crate::tail::overloads) fn confirmed_by(&self, overload: OverloadId, kinds: &[Text]) -> Res<bool> {
         let (texts, own) = (&self.cx.run.texts, self.overload(overload));
         let Some(language) = own.type_key else { return Ok(false) };
@@ -167,7 +165,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         Ok(confirming)
     }
 
-    /// Whether an argument is known to misfit the overload (`misfitBy`, symbol-linker.ts:3535).
+    /// Whether an argument is known to misfit the overload (`misfitBy`).
     pub(super) fn misfit_by(&self, overload: OverloadId, kinds: &[Text]) -> Res<bool> {
         let (texts, own) = (&self.cx.run.texts, self.overload(overload));
         let Some(language) = own.type_key else { return Ok(false) };
@@ -183,7 +181,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// Whether a function is passed where the overload takes a value: `tall { m => m.id }` on `tall(s: String)`
-    /// (`functionForValue`, symbol-linker.ts:3614).
+    /// (`functionForValue`).
     pub(super) fn function_for_value(&self, overload: OverloadId, kinds: &[Text]) -> Res<bool> {
         let (run, own) = (self.cx.run, self.overload(overload));
         let Some(language) = own.type_key else { return Ok(false) };

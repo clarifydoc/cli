@@ -52,7 +52,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// The type that the receiver of the call is declared with, as a class and its type arguments (`ops.push(x)` on
-    /// `Queue<match> ops`). None where it has none (`receiverArguments`, symbol-linker.ts:3249).
+    /// `Queue<match> ops`). None where it has none (`receiverArguments`).
     pub(super) fn receiver_arguments(&self, site: &CallSite<'m>) -> Res<Option<(Text, Vec<Text>)>> {
         let (cx, run) = (self.cx, self.cx.run);
         let Some(head) = js_regex!(r"^(?:this(?:\.|->))?(\w+)(?:\.|->)\w+$").exec(run.text(site.call.of(run.model()).name), 0).and_then(|found| found.get(1))
@@ -64,14 +64,14 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         Ok(cx.parse_generic_type(declared).filter(|(_, args)| !args.is_empty()))
     }
 
-    /// Whether the file states the name as one of its string constants (`fileStringConstant`, symbol-linker.ts:3256).
+    /// Whether the file states the name as one of its string constants (`fileStringConstant`).
     pub(super) fn is_file_string_constant(&self, file: FileId, name: &str) -> bool {
         let run = self.cx.run;
         run.analysis(file).string_constants(run.model()).is_some_and(|constants| constants.rows(run.model()).iter().any(|own| run.text(own.key) == name))
     }
 
     /// What the type at the head of a declaration holds where it is an alias, through the aliases that it names in turn
-    /// (`aliasedAs`, symbol-linker.ts:3638). Nothing where one of them does not say.
+    /// (`aliasedAs`). Nothing where one of them does not say.
     pub(super) fn aliased_as(&self, head: &str, site: &CallSite<'m>) -> Res<Told<AliasedValue>> {
         let (cx, texts) = (self.cx, &self.cx.run.texts);
         if head.is_empty() || !cx.is_name_of_alias(head) {
@@ -93,7 +93,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// What a name of the call stands for as a value: the mark of the language, settled by what only the project says. That is
     /// the declaration of a field that another file declares, and the alias that a variable is declared with, which may hold a
     /// value only read, a reference or a pointer. `as_object`: the value that a member is called on, reached through a pointer
-    /// or not (`settledValue`, symbol-linker.ts:3652).
+    /// or not (`settledValue`).
     pub(super) fn settled_value(&self, mark: Option<Mark>, name: Option<Text>, site: &CallSite<'m>, as_object: bool) -> Res<Option<Value>> {
         let (cx, run) = (self.cx, self.cx.run);
         let (mark, name) = match (mark, name) {
@@ -118,7 +118,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// Whether a class of the project declares a method of the name, one of an instance that is built in place aside
-    /// (`projectDeclaresMethod`, symbol-linker.ts:5511).
+    /// (`projectDeclaresMethod`).
     // port: src/core/symbol-linker.ts#projectDeclaresMethod@27b74c4e5589
     pub(super) fn project_declares_method(&self, name: Text) -> bool {
         let model = self.cx.run.model();

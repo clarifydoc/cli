@@ -19,7 +19,7 @@ pub(super) struct Applicable {
 }
 
 impl<'m> Picking<'_, '_, 'm> {
-    /// Those classes, for the members of one language (`declaringMember`, symbol-linker.ts:3546).
+    /// Those classes, for the members of one language (`declaringMember`).
     fn declaring_member(&self, language: Language) -> Res<Rc<Applicable>> {
         self.choice.applicable.get_or_try(language, || {
             let (run, model) = (self.cx.run, self.cx.run.model());
@@ -49,7 +49,7 @@ impl<'m> Picking<'_, '_, 'm> {
     ///
     /// Of a property only a type of a library says so, and that not where an extension of the project adds such a member to
     /// anything, for its own type is known by a name that another class may bear. What the closure in a property gives is not
-    /// its type (`resultApplies`, symbol-linker.ts:3565).
+    /// its type (`resultApplies`).
     pub(in crate::tail::overloads) fn result_applies(&self, overload: OverloadId) -> Res<Option<bool>> {
         if self.facts_of(self.overload(overload).file).is_none_or(|calls| calls.result_application.is_none()) {
             return Ok(Some(false));
@@ -101,7 +101,7 @@ impl<'m> Picking<'_, '_, 'm> {
         Ok(above.filter(|above| above.closed && !is_property).map(|_| false))
     }
 
-    /// [`Picking::result_applies`], where a result of an unknown type may take one (`resultTakesList`, symbol-linker.ts:3584).
+    /// [`Picking::result_applies`], where a result of an unknown type may take one (`resultTakesList`).
     pub(super) fn result_takes_list(&self, overload: OverloadId) -> Res<bool> {
         Ok(self.overload(overload).result != Applied::Never && self.result_applies(overload)? != Some(false))
     }
@@ -109,7 +109,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// Whether a call may hand its arguments to the value of the property. In the body of the property itself a call that
     /// writes labels means a method of its name (`var crest: Crest { crest(for: 1) }`), unless the project declares that the
     /// type of the value takes a call, for a closure is called without labels. A call of another language that passes nothing
-    /// reads the property (`[board motto]`). Only asked of a property (`propertyTakesCall`, symbol-linker.ts:3591).
+    /// reads the property (`[board motto]`). Only asked of a property (`propertyTakesCall`).
     pub(in crate::tail::overloads) fn property_takes_call(&self, overload: OverloadId, site: &CallSite<'m>) -> Res<bool> {
         let (model, own) = (self.cx.run.model(), self.overload(overload));
         if site.arg_count(model).unwrap_or(0) == 0 && self.calls_language(site.file) != self.calls_language(own.file) {
@@ -125,14 +125,14 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether the overload is a getter to whose result the first list of a call may be handed: any count is its own then
-    /// (`handsOn`, symbol-linker.ts:3599).
+    /// (`handsOn`).
     pub(in crate::tail::overloads) fn hands_on(&self, overload: OverloadId) -> Res<bool> {
         Ok(self.overload(overload).lists == Some(0) && self.result_takes_list(overload)?)
     }
 
     /// Whether the result of the getter may be what takes the arguments of the call: not where the language states the one list
     /// that a type takes (a `String` or a `List` an `Int`, `calls.resultApplication.takes`) and they misfit it. A class of the
-    /// project that is called so states its own (`resultTakesArguments`, symbol-linker.ts:3605).
+    /// project that is called so states its own (`resultTakesArguments`).
     pub(super) fn result_takes_arguments(&self, overload: OverloadId, site: &CallSite<'m>, link: LinkId) -> Res<bool> {
         let (cx, run, own) = (self.cx, self.cx.run, self.overload(overload));
         let (Some(result), Some(language)) = (said_result(own.result), own.type_key) else { return Ok(true) };

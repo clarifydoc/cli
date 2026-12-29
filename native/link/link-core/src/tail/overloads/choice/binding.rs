@@ -143,8 +143,8 @@ impl<'m> Picking<'_, '_, 'm> {
     /// The overloads left once those are out that the object of the call or an argument cannot be bound to (`wash()` of an object
     /// that is only read, on a member that changes it; a named `Kit` for a `Kit&&`), and those that another one, alike but for
     /// what it binds, takes better (`begin()` beside `begin() const` on an object that may be changed). An argument is refused
-    /// only where its type is that of the parameter. All of them where every one is refused (`boundBest`,
-    /// symbol-linker.ts:3670). The list is not empty and all of it are the overloads of one file.
+    /// only where its type is that of the parameter. All of them where every one is refused (`boundBest`). The list is not
+    /// empty and all of it are the overloads of one file.
     pub(in crate::tail::overloads) fn bound_best(&self, fits: Vec<OverloadId>, site: &CallSite<'m>, link: LinkId) -> Res<Vec<OverloadId>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let first = self.overload(fits[0]);
@@ -204,7 +204,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether a construction from one value of the class runs the copy that the language gives every class: none of its
     /// constructors takes a value of the class, or of a type that nobody states. `maybe`: also where the text of the call does not
-    /// tell the class of the value (`copiesImplicitly`, symbol-linker.ts:3734). A list of none has nothing to say (a reference that
+    /// tell the class of the value (`copiesImplicitly`). A list of none has nothing to say (a reference that
     /// every constructor misfits).
     pub(in crate::tail::overloads) fn copies_implicitly(&self, list: &[OverloadId], site: &CallSite<'m>, link: LinkId, maybe: bool) -> Res<bool> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());

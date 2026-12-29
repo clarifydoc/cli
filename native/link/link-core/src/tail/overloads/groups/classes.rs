@@ -9,7 +9,7 @@ use model::{ClassInfo, FileId};
 
 impl<'m> Picking<'_, '_, 'm> {
     /// The class whose constructor the symbol names (`Club.Club`, `Club.__init__`). None for any other symbol
-    /// (`constructorOwner`, symbol-linker.ts:2941).
+    /// (`constructorOwner`).
     pub(in crate::tail::overloads) fn constructor_owner(&self, symbol: Text) -> Res<Option<Text>> {
         let texts = &self.cx.run.texts;
         let written = texts.get(symbol);
@@ -17,7 +17,7 @@ impl<'m> Picking<'_, '_, 'm> {
         Ok((!class.is_empty() && names_constructor(&written[class.len() + 1..], class)).then(|| texts.keep(class)))
     }
 
-    /// The declaration of the class in the file that is no part of it (`ownDeclaration`, symbol-linker.ts:2946).
+    /// The declaration of the class in the file that is no part of it (`ownDeclaration`).
     pub(in crate::tail::overloads) fn class_declared_in(&self, file: FileId, class: Text) -> Res<Option<&'m ClassInfo>> {
         let run = self.cx.run;
         let mut classes = run.analysis(file).classes.of(run.model()).iter();
@@ -25,7 +25,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Moves a link onto a constructor to the class that it builds, where `file` declares that (`None`: the file of the
-    /// target). Says whether it does (`restOnClass`, symbol-linker.ts:2948).
+    /// target). Says whether it does (`restOnClass`).
     pub(in crate::tail::overloads) fn rest_on_class(&self, link: LinkId, file: Option<FileId>) -> Res<bool> {
         let of = self.link(link);
         let file = file.unwrap_or(of.target_file);

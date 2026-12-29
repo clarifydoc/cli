@@ -111,7 +111,7 @@ impl<'m> Making<'_, '_, 'm> {
         }
     }
 
-    /// The definitions of a file (`for (const a of analyses)`, symbol-linker.ts:2632).
+    /// The definitions of a file (`for (const a of analyses)`).
     fn read(&mut self, file: FileId) -> Res<()> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         if run.call_facts(run.language_of(file)).is_some_and(|calls| calls.no_overloads == Some(true)) {
@@ -247,7 +247,7 @@ impl<'m> Making<'_, '_, 'm> {
         Ok(())
     }
 
-    /// Puts the definition at the end of a group of `file` (`add`, symbol-linker.ts:2544).
+    /// Puts the definition at the end of a group of `file` (`add`).
     fn add(&mut self, rules: &Rules<'m>, file: FileId, name: Text, defined: Defined<'_, 'm>) -> Draft {
         let (cx, model) = (self.cx, self.cx.run.model());
         let run = cx.run;
@@ -315,7 +315,7 @@ impl<'m> Making<'_, '_, 'm> {
     }
 
     /// A definition whose declaration stands in another file is an overload of that file's group too, on the line of the
-    /// declaration (`addDeclared`, symbol-linker.ts:2589): the calls of a header choose among its declarations. Gives that file.
+    /// declaration (`addDeclared`): the calls of a header choose among its declarations. Gives that file.
     fn add_declared(&mut self, rules: &Rules<'m>, name: Text, defined: Defined<'_, 'm>) -> Res<Option<FileId>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let Some(pair) = defined.function.paired_with(model).map(|pair| pair.of(model)) else { return Ok(None) };
@@ -332,8 +332,7 @@ impl<'m> Making<'_, '_, 'm> {
         Ok(Some(file))
     }
 
-    /// Several bodies of one declaration are one overload, held by the body in the file that declares it where there is one
-    /// (symbol-linker.ts:2712).
+    /// Several bodies of one declaration are one overload, held by the body in the file that declares it where there is one.
     fn merge(&mut self) -> Res<()> {
         let keys: Vec<(FileId, Text)> = self.groups.rows().iter().map(|(key, _)| *key).collect();
         for key in keys {
@@ -369,7 +368,7 @@ impl<'m> Making<'_, '_, 'm> {
         Ok(())
     }
 
-    /// The types of the parameters, as two declarations on one line differ by them (`keyed`, symbol-linker.ts:2716).
+    /// The types of the parameters, as two declarations on one line differ by them (`keyed`).
     fn types_of(&self, draft: Draft) -> Res<String> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let overload = &self.drafts[draft];

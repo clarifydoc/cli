@@ -1,4 +1,4 @@
-//! The choice of one call by how well each argument fits (in `chooseIn`, symbol-linker.ts:3900).
+//! The choice of one call by how well each argument fits (in `chooseIn`).
 
 use super::super::chosen::ArgumentKinds;
 use super::super::groups::keys::{plain_param_type, variadic_element};

@@ -114,7 +114,7 @@ impl<'r> ClassIndex<'r> {
 }
 
 /// Whether a rule reads the imports that a build file gives every file of its sub-project. One place of `linkFiles` asks
-/// without them (`symbol-linker.ts:23981`).
+/// without them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectWide {
     Read,

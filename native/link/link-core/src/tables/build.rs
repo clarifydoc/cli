@@ -74,7 +74,7 @@ const TYPE_LOOK_UP: &[&str] = &[
 ];
 
 /// `linkFiles` up to `ready`. A table that the TypeScript hands on before it is made is empty here too: the class catalog
-/// while `buildClassCatalog` asks `addsToDeclared` (`symbol-linker.ts:376` and 404). What `linkFiles` makes on demand
+/// while `buildClassCatalog` asks `addsToDeclared`. What `linkFiles` makes on demand
 /// (`projectWideImports`, `unbuiltImports`, `ownPackageWords`, the four answers of the name scope) is no step but an answer in
 /// the caches.
 const ORDER: &[Step] = &[

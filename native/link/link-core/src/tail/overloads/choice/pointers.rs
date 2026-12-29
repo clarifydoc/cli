@@ -17,7 +17,7 @@ struct Pointer {
 
 impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// Whether the argument is a variable that is declared as a pointer to a class of the project: one of the function, or a
-    /// field that no parameter and no local hides (`isPointerVariable`, symbol-linker.ts:3377).
+    /// field that no parameter and no local hides (`isPointerVariable`).
     fn is_pointer_variable(&self, site: &CallSite<'m>, at: usize, kind: Text) -> Res<bool> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         let call = site.call.of(model);
@@ -50,8 +50,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         Ok(hook.and_then(|is_const| is_const(written)))
     }
 
-    /// Whether the parameter is a pointer that the argument fits, or has the type of a template parameter (`takesPointer`,
-    /// symbol-linker.ts:3385).
+    /// Whether the parameter is a pointer that the argument fits, or has the type of a template parameter (`takesPointer`).
     fn takes_pointer(&self, overload: OverloadId, at: usize, site: &CallSite<'m>, link: LinkId) -> Res<bool> {
         let (cx, texts, own) = (self.cx, &self.cx.run.texts, self.overload(overload));
         let Some(param) = own.params.get(at) else { return Ok(false) };
@@ -83,8 +82,8 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
 
     /// The overloads without those that take what a pointer points at, where the call passes the pointer: the key of a class
     /// drops the star, so `park(const Car&)` reads as an exact match of a `Car*` and would come before
-    /// `template <typename T> park(T*)`. Only where one is left that takes such a pointer or any type (`withoutPointees`,
-    /// symbol-linker.ts:3398). The list is not empty.
+    /// `template <typename T> park(T*)`. Only where one is left that takes such a pointer or any type (`withoutPointees`).
+    /// The list is not empty.
     pub(super) fn without_pointees(&self, fits: Vec<OverloadId>, site: &CallSite<'m>, link: LinkId) -> Res<Vec<OverloadId>> {
         let first = self.overload(fits[0]);
         let written = site.arg_kinds(self.cx.run.model()).filter(|_| self.has_hook(first.file, CallFactsHas::PointeeConst));
@@ -131,7 +130,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// Of `check(const Car*)` beside `check(Car*)` the one whose pointer is as the variable of the call is declared (in
-    /// `chooseIn`, symbol-linker.ts:3859). The list is not empty.
+    /// `chooseIn`). The list is not empty.
     pub(super) fn with_same_pointers(&self, fits: Vec<OverloadId>, site: &CallSite<'m>, link: LinkId) -> Res<Vec<OverloadId>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let marks =
