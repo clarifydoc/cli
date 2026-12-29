@@ -4,6 +4,7 @@ mod arg_kinds;
 pub mod dispatch;
 mod elements;
 mod exceptions;
+pub mod facts;
 mod packages;
 mod services;
 mod tuple_elements;

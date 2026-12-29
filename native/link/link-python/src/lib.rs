@@ -2,6 +2,7 @@
 
 mod calls;
 pub mod dispatch;
+pub mod facts;
 mod fixtures;
 mod imports;
 mod kept_routes;

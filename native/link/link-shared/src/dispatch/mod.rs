@@ -3,9 +3,11 @@
 //! its language; the linker runs all of them behind its other steps and knows none by name.
 
 mod link;
+mod route_data;
 mod seen;
 
 pub use link::{DispatchLink, Spot, Usage};
+pub use route_data::{facts_of, read_data, Data};
 pub use seen::SeenFiles;
 
 use crate::FilePathMap;

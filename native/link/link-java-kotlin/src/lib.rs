@@ -4,6 +4,7 @@ mod arg_kinds;
 mod collection_element;
 pub mod dispatch;
 mod elements;
+pub mod facts;
 mod jdk_types;
 mod services;
 
