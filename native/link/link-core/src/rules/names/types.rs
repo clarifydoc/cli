@@ -70,8 +70,9 @@ impl<'m> Cx<'_, 'm> {
         let answer = self.type_ref_anew(name, file, project, watched, as_written)?;
         // A type that is written through a namespace is no class that the file keeps to itself in another one.
         let elsewhere = |found: &ResolvedType, written: &str| {
-            let has_class = |name: &str| run.texts.find(name).is_some_and(|name| !self.tables.class_files.of(name).is_empty());
-            self.declared_in_other_namespace(self.class_info(found.class), written, run.texts.get(name), run.language_of(file), has_class)
+            self.declared_in_other_namespace(self.class_info(found.class), written, run.texts.get(name), run.language_of(file), |name| {
+                self.declares_class(name)
+            })
         };
         let answer = answer.filter(|found| !as_written.is_some_and(|written| elsewhere(found, written)));
         if !scope_asked.get() {

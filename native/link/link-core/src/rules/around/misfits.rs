@@ -2,12 +2,13 @@
 //! that the type of an argument brings in, or one of a library.
 
 use crate::basics::arg_fit::{arg_fit, Ranking, TypeFacts, NEVER};
+use crate::basics::fit::stated_params;
 use crate::calls::{Place, Segment};
 use crate::name_set::NameSet;
 use crate::rules::names::variables::VariableSite;
 use crate::{Cx, Res, Site, SymbolDef, TypeRef};
 use link_api::{Asked, CallHooks, OverloadTypeKey, Run, Text};
-use model::{said, CallFactsHas, CallInfo, FileId, List, ParamInfo, Str, TypeAliasInfo};
+use model::{said, CallFactsHas, CallInfo, FileId, List, Str, TypeAliasInfo};
 use std::borrow::Cow;
 
 /// How the types of a caller's language are compared.
@@ -41,11 +42,6 @@ fn is_told(kind: &str) -> bool {
     kind != "?" && !kind.starts_with('@')
 }
 
-/// The parameters that the arguments fill.
-pub(super) fn filled<'m>(run: &Run<'m>, params: impl Iterator<Item = &'m ParamInfo>) -> Vec<&'m ParamInfo> {
-    params.filter(|param| param.is_receiver(run.model()) != Some(true)).collect()
-}
-
 /// Whether the variable of the argument is written again between its declaration and the call.
 pub(super) fn is_rebound(run: &Run, call: &CallInfo, place: usize) -> bool {
     call.rebound_args(run.model()).is_some_and(|places| places.of(run.model()).iter().any(|rebound| *rebound as usize == place))
@@ -69,7 +65,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(def) = self.symbol_in(file, head.name) else { return Ok(false) };
         let Some(target) = self.function_of_def(file, *def) else { return Ok(false) };
-        let params = filled(run, target.function.of(model).params.of(model).iter());
+        let params: Vec<_> = stated_params(model, target.function.of(model).params).collect();
         let Some(key_of) = run.call_hook(language, |calls| calls.overload_type_key())? else { return Ok(false) };
         let compared = Comparison::of(self, file, key_of)?;
         let class = self.class_of(TypeRef { name: consumer, file }).map(|class| (file, class));
@@ -107,7 +103,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(false);
         }
         let Some(target) = self.function_of_def(target_file, *def) else { return Ok(false) };
-        let params = filled(run, target.function.of(model).params.of(model).iter());
+        let params: Vec<_> = stated_params(model, target.function.of(model).params).collect();
         if kinds.len() > params.len() || params.iter().any(|param| param.variadic(model) == Some(true)) {
             return Ok(false);
         }

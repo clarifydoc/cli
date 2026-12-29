@@ -1,5 +1,6 @@
 //! `self.init(…)`, which hands the making of an instance to another initializer.
 
+use crate::basics::fit::stated_params;
 use crate::basics::limits::SELF_HEADS;
 use crate::classes::declaration::is_constructor;
 use crate::{Cx, Link, TypeRef};
@@ -41,8 +42,7 @@ impl Cx<'_, '_> {
         let Some(labels) = call.filter(|call| call.trailing_closure(model).is_none()).and_then(|call| call.arg_labels(model)) else { return true };
         let labels = labels.of(model).iter().map(|label| run.text(*label)).collect::<Vec<_>>().join(":");
         let written = |method: &FunctionInfo| {
-            let params = method.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true));
-            let names = params.map(|param| run.text(param.argument_label.unwrap_or(param.name)));
+            let names = stated_params(model, method.params).map(|param| run.text(param.argument_label.unwrap_or(param.name)));
             names.filter(|label| *label != "_").collect::<Vec<_>>().join(":")
         };
         let is_other = |(place, other): (usize, &FunctionInfo)| place != at && run.text(other.name) == name && written(other) == labels;

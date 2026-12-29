@@ -5,6 +5,7 @@
 
 use super::super::site::SeenLocal;
 use super::super::{CallSite, Picking};
+use crate::basics::fit::stated_params;
 use crate::basics::limits::MAX_RECEIVER_CHAIN;
 use crate::basics::names::{awaited_type, type_arguments_of, type_head_name};
 use crate::calls::guards;
@@ -359,7 +360,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
     fn project_point(&self, owner: Written) -> Res<Option<TypeRef>> {
         let cx = self.cx();
         let head = type_head_name(self.text(owner.text));
-        if !cx.run.texts.find(head).is_some_and(|head| !cx.tables.class_files.of(head).is_empty()) {
+        if !cx.declares_class(head) {
             return Ok(None);
         }
         let point = cx.returned_point(Some(owner.text), owner.file, Receiver::none(Text::EMPTY), false, None)?;
@@ -375,16 +376,14 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
             let written = written.filter(|written| !written.is_empty() && !cx.is_declared_type_parameter(self.file(), written));
             written.map(|written| Written { text: run.texts.keep(written), file: self.file() })
         };
-        let mut params = self.site.function.of(model).params.of(model).iter();
-        if let Some(param) = params.find(|param| Text::from(param.name) == name && param.is_receiver(model) != Some(true)) {
+        if let Some(param) = stated_params(model, self.site.function.of(model).params).find(|param| Text::from(param.name) == name) {
             return Ok(stated(param.r#type.map(|written| run.text(written))));
         }
         let mut locals = self.locals(name);
         let Some(first) = locals.next() else {
-            let is_class = |class: &str| run.texts.find(class).is_some_and(|class| !cx.tables.class_files.of(class).is_empty());
             let site = self.picking.variable_site(self.site);
             let site = crate::rules::names::variables::VariableSite { class: site.class.map(|(_, class)| (self.file(), class)), ..site };
-            return Ok(stated(cx.declared_among(self.text(name), site, &[], &is_class)?));
+            return Ok(stated(cx.declared_among(self.text(name), site, &[], &|class| cx.declares_class(class))?));
         };
         let reads = |seen: &SeenLocal<'m>| (seen.written(run), seen.from(), seen.local.awaited == Some(true));
         if locals.any(|local| reads(local) != reads(first)) {
@@ -522,8 +521,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
         if in_route {
             let Some(declared) = declared_by(first)? else { return Ok(None) };
             let held = self.awaited_held(declared, is_awaited(&first)).written.filter(|held| !held.is_empty());
-            let is_class = |held: &&str| run.texts.find(type_head_name(held)).is_some_and(|head| !cx.tables.class_files.of(head).is_empty());
-            return held.filter(is_class).map(|held| key_of(run.texts.keep(held))).transpose();
+            return held.filter(|held| cx.declares_class(type_head_name(held))).map(|held| key_of(run.texts.keep(held))).transpose();
         }
         class_of(cx.scoped_name(self.place(), name, 0, None)?).map(|class| key_of(class.name)).transpose()
     }

@@ -1,5 +1,6 @@
 //! Whether the type of a receiver speaks against the member that a guess by its name has picked.
 
+use crate::basics::fit::stated_params;
 use crate::basics::limits::{MAX_INITIALIZER_DEPTH, MAX_RECEIVER_CHAIN, SELF_HEADS};
 use crate::basics::names::{before_last_point, last_step};
 use crate::calls::{Chain, Initializer, Place};
@@ -175,7 +176,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return false;
         }
         let callee = self.enclosing_callable(target.0, target.1);
-        let own = callee.and_then(|callee| callee.of(model).params.of(model).iter().find(|param| param.is_receiver(model) != Some(true)));
+        let own = callee.and_then(|callee| stated_params(model, callee.of(model).params).next());
         let Some(own) = own else { return true };
         own.r#type.is_some_and(|written| Text::from(written).said().is_some() && written != *last)
     }

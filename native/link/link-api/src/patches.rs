@@ -1,5 +1,5 @@
 use crate::{NumberMap, Run, Text};
-use model::{ClassInfo, FileId, Id, ImportInfo, Str};
+use model::{ClassInfo, FileId, FunctionInfo, Id, ImportInfo, Str};
 
 /// A fact of a record that only the whole project tells, by the place of the record in its file (`AnalysisPatch`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +93,16 @@ impl<'m> Run<'m> {
 
     pub fn class_namespace(&self, class: &ClassInfo) -> Option<Text> {
         self.class_patch(class).map(|patched| patched.1).or(class.namespace.map(Text::from))
+    }
+
+    /// The namespace that a class stands in: its own, else that of the code around it.
+    pub fn namespace_around_class(&self, class: &ClassInfo) -> Option<Text> {
+        self.class_namespace(class).or_else(|| class.scope_namespace(self.model()).map(Text::from))
+    }
+
+    /// The namespace that a function stands in: its own, else that of the code around it.
+    pub fn namespace_around(&self, function: &FunctionInfo) -> Option<Text> {
+        function.namespace(self.model()).or_else(|| function.scope_namespace(self.model())).map(Text::from)
     }
 
     /// The names that an import of the model lists.

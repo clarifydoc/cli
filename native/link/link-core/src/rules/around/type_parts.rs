@@ -131,8 +131,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // `MatchEvent::Goal { … }` builds what the type `MatchEvent` holds (a variant), never the type `Goal` that the part adds
         // to.
         if let Some(holder) = holder {
-            let is_class = run.texts.find(holder).is_some_and(|holder| !self.tables.class_files.of(holder).is_empty());
-            if is_class && !steps(run.texts.get(run.class_name(part.of(run.model())))).contains(&holder) {
+            if self.declares_class(holder) && !steps(run.texts.get(run.class_name(part.of(run.model())))).contains(&holder) {
                 return Ok(None);
             }
         }

@@ -1,6 +1,7 @@
 //! What the project adds to the types of libraries (`extension String { … }`, `impl Badge for String`).
 
 use super::memo::OfFamily;
+use crate::basics::fit::stated_params;
 use crate::calls::{FitDef, TypePart};
 use crate::classes::declaration::is_type_part;
 use crate::classes::Hit;
@@ -149,7 +150,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// A method as the choice between overloads reads it: what a call passes, without the receiver.
     pub(crate) fn fit_def(self, method: &'m FunctionInfo) -> FitDef<'m> {
         let model = self.run.model();
-        let params = method.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true)).collect();
+        let params = stated_params(model, method.params).collect();
         FitDef { line: method.line, params, variadic: method.variadic(model) == Some(true), min: None, max: None }
     }
 

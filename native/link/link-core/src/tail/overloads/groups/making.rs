@@ -6,7 +6,7 @@ use super::super::Group;
 use super::enclosed::{enclosed_methods, enclosing_spans};
 use super::{Bound, Nested, State, WholeClass};
 use crate::basics::arg_fit::Ranking;
-use crate::basics::fit::passed_params;
+use crate::basics::fit::{passed_params, stated_params};
 use crate::basics::names::{before_last_point, without_spaces};
 use crate::basics::overloads::arity_of;
 use crate::classes::declaration::is_constructor;
@@ -167,7 +167,7 @@ impl<'m> Making<'_, '_, 'm> {
                 self.state.scope_bound.insert((file, name, line, Bound::SomeColumn));
             }
             if is_nested {
-                let own = function.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true));
+                let own = stated_params(model, function.params);
                 let (min, max) = arity_of(model, own, function.variadic(model) == Some(true));
                 let receiver = rules.receiver_passed && receiver_of(model, function).is_some();
                 self.state.same_line_nested.entry((file, name, line)).or_default().push(Nested { min, max, receiver });
@@ -257,8 +257,8 @@ impl<'m> Making<'_, '_, 'm> {
         let (min, max) = arity_of(model, params.iter().copied(), states_rest);
         let receiver_param = receiver_of(model, function).filter(|_| rules.receiver_passed);
         let own_names = function.type_parameter_names(model).map_or(&[][..], |names| names.of(model));
-        let space = function.namespace(model).or(function.scope_namespace(model)).filter(|_| owner.is_none());
-        let namespace = space.map(|space| cx.without_inline_namespaces(run.language_of(file), run.text(space))).filter(|space| !space.is_empty());
+        let space = run.namespace_around(function).filter(|_| owner.is_none());
+        let namespace = space.map(|space| cx.without_inline_namespaces(run.language_of(file), run.texts.get(space))).filter(|space| !space.is_empty());
         let pair = function.paired_with(model).map(|pair| pair.of(model));
         let lists = match function.param_lists(model).map(Num::get).filter(|lists| *lists > 0) {
             None if rules.results_applied && function.getter(model).is_some() && function.params.of(model).is_empty() => Some(0),
@@ -477,7 +477,7 @@ fn type_parameters_of(model: &Model, own: &[Str], owner: Option<&ClassInfo>, ran
 fn member_signature(run: &Run, method: &FunctionInfo) -> String {
     let model = run.model();
     let mut signature = format!("{}(", run.text(method.name));
-    for (at, param) in method.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true)).enumerate() {
+    for (at, param) in stated_params(model, method.params).enumerate() {
         let written = param.type_as_written.or(param.r#type).map_or("", |written| run.text(written));
         signature += if at > 0 { "," } else { "" };
         signature += run.text(param.argument_label.unwrap_or(param.name));

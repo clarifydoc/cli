@@ -66,8 +66,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let texts = &self.run.texts;
         let head = path[path.len() - 1];
-        let is_class = || self.run.texts.find(head).is_some_and(|head| !self.tables.class_files.of(head).is_empty());
-        if !segment.test(head) || is_class() || !self.names_module_file(site.file, texts.keep(head)) {
+        if !segment.test(head) || self.declares_class(head) || !self.names_module_file(site.file, texts.keep(head)) {
             return None;
         }
         let rule = self.path_rule(site)?;

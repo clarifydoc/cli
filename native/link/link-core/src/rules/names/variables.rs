@@ -1,5 +1,6 @@
 //! What a variable that a call hands over is declared as: a parameter or a local of the function around it, or a field.
 
+use crate::basics::fit::stated_params;
 use crate::tables::InFile;
 use crate::{Cx, Res};
 use js_regex::js_regex;
@@ -87,7 +88,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The parameter of the name, which is no receiver.
     fn param_named(self, name: &str, site: VariableSite) -> Option<&'m ParamInfo> {
         let (run, model) = (self.run, self.run.model());
-        site.function.of(model).params.of(model).iter().find(|param| run.text(param.name) == name && param.is_receiver(model) != Some(true))
+        stated_params(model, site.function.of(model).params).find(|param| run.text(param.name) == name)
     }
 
     /// The field of the name that the class itself declares.

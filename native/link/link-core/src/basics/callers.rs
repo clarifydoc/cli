@@ -73,10 +73,7 @@ impl<'m> Cx<'_, 'm> {
         let owner = run.texts.get(symbol).rfind('.').filter(|dot| *dot > 0).map(|_| self.shape(symbol).owner);
         let stated = caller.map(|caller| caller.of(model)).map_or([None, None], |caller| [caller.namespace(model), caller.scope_namespace(model)]);
         let class = owner.flatten().filter(|_| !stated.into_iter().any(says)).and_then(|owner| self.tables.class_at.get(file, owner));
-        let of_class = || {
-            let class = class?.of(model);
-            run.class_namespace(class).or_else(|| class.scope_namespace(model).map(Text::from))
-        };
+        let of_class = || run.namespace_around_class(class?.of(model));
         let placed = stated.into_iter().flatten().next().map(Text::from).or_else(of_class);
         if placed.is_some() {
             return placed;
@@ -115,10 +112,9 @@ impl<'m> Cx<'_, 'm> {
     /// Whether the definition is of a function that stands in another namespace than the caller.
     // port: src/core/symbol-linker.ts#inAnotherNamespace@17255f80bb89
     pub(crate) fn in_another_namespace(self, site: Site<'m>, (file, def): (FileId, SymbolDef)) -> bool {
-        let model = self.run.model();
         let Some(caller) = self.find_enclosing_callable(site, site.symbol) else { return false };
         let Some(target) = self.function_at(file, def) else { return false };
-        let namespace = |function: Id<FunctionInfo>| function.of(model).namespace(model).or(function.of(model).scope_namespace(model));
+        let namespace = |function: Id<FunctionInfo>| self.run.namespace_around(function.of(self.run.model()));
         namespace(caller) != namespace(target)
     }
 

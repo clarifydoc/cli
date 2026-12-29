@@ -38,8 +38,7 @@ impl Cx<'_, '_> {
     pub(crate) fn called_template_local(self, file: FileId, symbol: Text, local: &FunctionInfoLocalTypes) -> Res<bool> {
         let (run, language) = (self.run, self.run.language_of(file));
         let Some(called) = local.called_as(run.model()).filter(|_| local.r#type != Str::EMPTY) else { return Ok(false) };
-        let class = run.texts.find(type_head_name(run.text(local.r#type)));
-        if class.is_some_and(|class| !self.tables.class_files.of(class).is_empty()) {
+        if self.declares_class(type_head_name(run.text(local.r#type))) {
             return Ok(false);
         }
         let Some(call) = TemplateCall::of(run.text(called)) else { return Ok(false) };

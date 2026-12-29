@@ -285,7 +285,7 @@ impl<'m> Cx<'_, 'm> {
             result.push_str(before);
             left = after;
             let Some(parameter) = place_of(word) else {
-                foreign |= call.qualified && run.texts.find(word).is_some_and(|word| !self.tables.class_files.of(word).is_empty());
+                foreign |= call.qualified && self.declares_class(word);
                 result.push_str(word);
                 continue;
             };

@@ -42,10 +42,15 @@ impl Fit {
     }
 }
 
+/// The parameters without the receiver, which some languages write among them.
+pub(crate) fn stated_params<S: HasModel>(model: &S, params: List<ParamInfo>) -> impl Iterator<Item = &ParamInfo> + Clone {
+    params.of(model).iter().filter(move |param| param.is_receiver(model) != Some(true))
+}
+
 /// The parameters that a call passes something for: neither the receiver nor the operand of an operator.
 // port: src/core/overload-fit.ts#passedParams@4422bef1a0a3
 pub(crate) fn passed_params<S: HasModel>(model: &S, params: List<ParamInfo>) -> impl Iterator<Item = &ParamInfo> + Clone {
-    params.of(model).iter().filter(move |param| param.is_receiver(model) != Some(true) && param.is_operand(model).is_none())
+    stated_params(model, params).filter(move |param| param.is_operand(model).is_none())
 }
 
 impl<'m> Cx<'_, 'm> {

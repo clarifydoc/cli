@@ -268,13 +268,12 @@ impl<'r, 'm> Cx<'r, 'm> {
             Told::Unsaid => path,
         };
         let qualifier = before_last(path, "::");
-        let known = |name: Option<&str>| name.and_then(|name| texts.find(name));
-        if known(Some(after_last(qualifier, "::"))).is_some_and(|last| !self.tables.class_files.of(last).is_empty()) {
+        if self.declares_class(after_last(qualifier, "::")) {
             return Ok(false);
         }
         // A head that a namespace of the project bears is the project's, from wherever it is written.
         let own = self.project_namespace_names(self.run.language_of(site.file));
-        if known(qualifier.split("::").next()).is_some_and(|first| own.contains(first)) {
+        if qualifier.split("::").next().and_then(|first| texts.find(first)).is_some_and(|first| own.contains(first)) {
             return Ok(false);
         }
         let scope = || -> Res<NamespaceScope> { self.namespace_scope(site.file, site.symbol) };

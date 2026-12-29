@@ -3,6 +3,7 @@
 use super::super::{ArgumentKinds, CallSite, Group, Line, LinkId, OverloadId, Picking};
 use super::argument_types::Argument;
 use crate::basics::arg_fit::{Ranking, NUMERIC};
+use crate::basics::fit::stated_params;
 use crate::basics::names::{after_last, is_value_key};
 use crate::{Fit, Link, Res};
 use js_regex::js_regex;
@@ -173,7 +174,7 @@ impl<'m> Picking<'_, '_, 'm> {
         if !lines.contains(&holder) {
             return Ok(None);
         }
-        let params: Vec<_> = function.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true)).collect();
+        let params: Vec<_> = stated_params(model, function.params).collect();
         let siblings: Vec<OverloadId> =
             list.iter().copied().filter(|own| self.overload(*own).line != holder && lines.contains(&self.overload(*own).line)).collect();
         let takes_any = |overload: OverloadId, at: usize| {

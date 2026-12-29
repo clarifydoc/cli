@@ -2,7 +2,7 @@
 
 use super::super::{Fits, Line, LinkId, OverloadId, Param, Picking, Sites, Taking};
 use super::{no_longer_sure, LibraryKey};
-use crate::basics::fit::passed_params;
+use crate::basics::fit::{passed_params, stated_params};
 use crate::basics::names::{after_last, before_last_point};
 use crate::basics::overloads::arity_of;
 use crate::calls::FitDef;
@@ -107,7 +107,7 @@ impl<'m> Picking<'_, '_, 'm> {
     fn takes_all(&self, file: FileId, symbol: Text, taken: Taken) -> Res<bool> {
         let (cx, model) = (self.cx, self.cx.run.model());
         for method in self.methods_here(file, symbol) {
-            let params = || method.params.of(model).iter().filter(|param| param.is_receiver(model) != Some(true));
+            let params = || stated_params(model, method.params);
             let (min, max) = arity_of(model, params(), method.variadic(model) == Some(true));
             if !taken.counts.iter().all(|count| (min..=max).contains(count)) {
                 continue;

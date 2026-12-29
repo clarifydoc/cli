@@ -28,13 +28,12 @@ impl<'r, 'm> Cx<'r, 'm> {
         let (run, model) = (self.run, self.run.model());
         let analysis = run.analysis(link.target_file);
         if let Some(namespace) = self.namespace_on_line(link) {
-            return Some(TargetScope { namespace: namespace.map_or("", |namespace| run.text(namespace)), member: false, constructs: false });
+            return Some(TargetScope { namespace: namespace.map_or("", |namespace| run.texts.get(namespace)), member: false, constructs: false });
         }
         let symbol = run.texts.get(link.target_symbol);
         for class in analysis.classes.of(model) {
             let name = run.texts.get(run.class_name(class));
-            let namespace = run.class_namespace(class).or_else(|| class.scope_namespace(model).map(Text::from));
-            let namespace = namespace.map_or("", |namespace| run.texts.get(namespace));
+            let namespace = run.namespace_around_class(class).map_or("", |namespace| run.texts.get(namespace));
             if class.line == link.target_line && js_regex!(r"\(.*$").replace(symbol, "") == name {
                 return Some(TargetScope { namespace, member: true, constructs: true });
             }

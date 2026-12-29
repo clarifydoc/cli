@@ -120,8 +120,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         self.caches.rules.modules.known_namespaces.get_or(language, || {
             let mut named: Vec<Text> = Vec::new();
             for file in files_of(run, language) {
-                let of_functions = file.functions.of(model).iter().filter_map(|function| function.namespace(model).or(function.scope_namespace(model)));
-                named.extend(of_functions.map(Text::from));
+                named.extend(file.functions.of(model).iter().filter_map(|function| run.namespace_around(function)));
                 // A file that only extends a class which another one declares has no namespace by it.
                 let declared = file.classes.of(model).iter().filter(|class| class.extension.is_none());
                 named.extend(declared.filter_map(|class| run.class_namespace(class)));

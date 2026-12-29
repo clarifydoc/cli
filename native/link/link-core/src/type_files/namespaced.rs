@@ -40,8 +40,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn namespaced_type_ref(self, written: &str, file: FileId, scope_of: ScopeOf) -> Res<Told<TypeRef>> {
         let path = written.strip_prefix("::").unwrap_or(written);
         let Some((qualifier, leaf)) = path.rsplit_once("::") else { return self.bare_in_namespaces(path, file, scope_of) };
-        let whole = self.run.texts.find(path);
-        if whole.is_some_and(|whole| !self.tables.class_files.of(whole).is_empty()) {
+        if self.declares_class(path) {
             return self.class_of_full_path([path, qualifier], file, scope_of);
         }
         if !self.declared_in_spaces(self.run.texts.keep(leaf), file).iter().any(|decl| decl.namespace != Text::EMPTY) {

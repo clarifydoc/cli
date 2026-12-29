@@ -1,7 +1,8 @@
 //! What a bare call hands over, and which functions can take it.
 
-use super::misfits::{filled, is_rebound};
+use super::misfits::is_rebound;
 use crate::basics::arg_fit::{arg_fit, Ranking, TypeFacts, ASSIGNABLE, NEVER};
+use crate::basics::fit::stated_params;
 use crate::basics::limits::MAX_RESULT_DEPTH;
 use crate::basics::names::{before_generics, is_deferred_kind, is_value_key, type_head_name};
 use crate::basics::overloads::arity_of;
@@ -106,7 +107,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     // port: src/core/symbol-linker.ts#takesCall@e6f5f4d90da6
     pub(crate) fn takes_call(self, function: &'m FunctionInfo, file: FileId, count: u32, passed: Option<&Passed<'r, 'm>>) -> bool {
         let (run, model) = (self.run, self.run.model());
-        let params = filled(run, function.params.of(model).iter());
+        let params: Vec<_> = stated_params(model, function.params).collect();
         let (min, max) = arity_of(model, params.iter().copied(), function.variadic(model) == Some(true));
         if count < min || count > max {
             return false;
@@ -299,7 +300,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return None;
         }
         let function = own.find(|function| {
-            let params = filled(run, function.params.of(model).iter());
+            let params: Vec<_> = stated_params(model, function.params).collect();
             let takes = |(place, param): (usize, &&model::ParamInfo)| {
                 let written = param.r#type.map_or("", |written| run.text(written));
                 param.variadic(model) != Some(true) && self.argument_meets(passed, place, written, file) == Some(true)

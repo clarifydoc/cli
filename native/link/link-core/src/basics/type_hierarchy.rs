@@ -99,7 +99,7 @@ impl ProjectTypes {
                         add_once(&mut seen, name);
                         let refused = class.refuses_temporary_of(model).unwrap_or_default().of(model);
                         into.refusing.push(Refusing {
-                            namespace: run.class_namespace(class).or(class.scope_namespace(model).map(Text::from)),
+                            namespace: run.namespace_around_class(class),
                             name,
                             keys: refused.iter().map(|of| Box::from(&*key_of(run.text(*of)))).collect(),
                         });

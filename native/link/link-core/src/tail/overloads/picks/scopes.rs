@@ -83,11 +83,11 @@ impl<'m> Picking<'_, '_, 'm> {
         };
         let Some(id) = caller.filter(|id| (id.of(model).line..=id.of(model).end_line).contains(&of.source_line)) else { return Ok(None) };
         let function = id.of(model);
-        let mut own = function.namespace(model).or(function.scope_namespace(model)).map(Text::from);
+        let mut own = run.namespace_around(function);
         if own.is_none() && !(analysis.functions.ids().any(|known| known == id) && !run.text(function.name).contains('.')) {
             let holds = |class: &&ClassInfo| class.methods.ids().any(|known: Id<_>| known == id);
             let Some(owner) = analysis.classes.of(model).iter().find(holds) else { return Ok(None) };
-            own = self.namespace_of(owner);
+            own = run.namespace_around_class(owner);
         }
         let Some(own) = own.and_then(Text::said) else { return Ok(Some(Text::EMPTY)) };
         // Defined through an alias (`namespace lg = league; int lg::seed(…)`): the namespace that this names. Behind an alias of
@@ -112,17 +112,12 @@ impl<'m> Picking<'_, '_, 'm> {
         self.cx.run.texts.keep(&self.cx.without_inline_namespaces(language, namespace))
     }
 
-    /// The namespace that a class is declared in (`namespace ?? scopeNamespace`).
-    fn namespace_of(&self, class: &ClassInfo) -> Option<Text> {
-        self.cx.run.class_namespace(class).or_else(|| class.scope_namespace(self.cx.run.model()).map(Text::from))
-    }
-
     /// The namespaces in which some file of the language declares a type.
     fn namespaces_of_types(&self, language: Language) -> Rc<NumberSet<Text>> {
         self.picks.type_namespaces.get_or(language, || {
             let run = self.cx.run;
             let files = run.files().iter().filter(|file| file.language == language);
-            let written = files.flat_map(|file| file.classes.of(run.model())).map(|class| self.namespace_of(class).unwrap_or(Text::EMPTY));
+            let written = files.flat_map(|file| file.classes.of(run.model())).map(|class| run.namespace_around_class(class).unwrap_or(Text::EMPTY));
             let mut namespaces: NumberSet<Text> = NumberSet::default();
             written.for_each(|written| {
                 namespaces.insert(self.without_inline(language, run.texts.get(written)));
@@ -215,7 +210,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let is_known = declared(name).next().is_some() && !declared(name).any(is_template);
         let Some(above) = above.filter(|above| is_known && above.closed) else { return Ok(true) };
         let is_there = |class: &ClassInfo| {
-            let written = self.namespace_of(class).unwrap_or(Text::EMPTY);
+            let written = run.namespace_around_class(class).unwrap_or(Text::EMPTY);
             self.without_inline(language, run.texts.get(written)) == namespace
         };
         Ok([name].iter().chain(above.names.iter()).any(|name| declared(*name).any(is_there)))

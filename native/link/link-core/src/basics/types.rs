@@ -36,6 +36,11 @@ impl<'r, 'm> Cx<'r, 'm> {
         self.tables.class_files.of(name).iter().any(|file| self.class_info(TypeRef { name, file: *file }).is_some_and(states))
     }
 
+    /// Whether some file of the project declares a class of the name.
+    pub(crate) fn declares_class(self, name: &str) -> bool {
+        self.run.texts.find(name).is_some_and(|name| !self.tables.class_files.of(name).is_empty())
+    }
+
     /// The type that a definition is a member of, by its class or by a part that the file adds to it.
     // port: src/core/symbol-linker.ts#memberPartOf@ad7cd3eaf514
     pub(crate) fn member_part_of(self, file: FileId, def: SymbolDef) -> Option<Text> {

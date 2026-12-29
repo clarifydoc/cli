@@ -2,6 +2,7 @@
 
 use super::super::{CallSite, Picking};
 use super::argument_types::Argument;
+use crate::basics::fit::stated_params;
 use crate::rules::declared::library_types::is_dynamic_type;
 use crate::{Link, Res, TypeRef};
 use js_regex::js_regex;
@@ -25,8 +26,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         // Blocks beside each other may bind the name to other types, and one call of a name stands for its repeats.
         let locals = site.whole.as_ref().unwrap_or(&site.locals).iter().filter(|seen| Text::from(seen.local.name) == name);
-        let params = site.function.of(model).params.of(model).iter();
-        let params = params.filter(|param| Text::from(param.name) == name && param.is_receiver(model) != Some(true));
+        let params = stated_params(model, site.function.of(model).params).filter(|param| Text::from(param.name) == name);
         let mut types = locals.map(|seen| seen.written(run)).chain(params.map(|param| param.r#type.map_or("", |written| run.text(written))));
         let Some(written) = types.next() else { return Ok(None) };
         if types.any(|other| other != written) {

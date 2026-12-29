@@ -6,9 +6,9 @@ use crate::classes::declaration::is_type_part;
 use crate::classes::plain_symbol;
 use crate::scopes::span_holds;
 use crate::{Cx, Link, Site, TypeRef};
-use link_api::{NumberMap, Text};
+use link_api::{is_said, NumberMap, Text};
 use link_shared::written::is_one_word;
-use model::{says, CallInfoWritten, DeclarationSpan, FileId, FunctionInfo, FunctionInfoAccessor, Id, Language, Str, SymbolLinkStrategy};
+use model::{CallInfoWritten, DeclarationSpan, FileId, FunctionInfo, FunctionInfoAccessor, Id, Language, SymbolLinkStrategy};
 
 impl<'r, 'm> Cx<'r, 'm> {
     /// Whether the class of the target declares a field of the name: `.kit.wash()` on a value of that class calls `wash` on
@@ -51,17 +51,17 @@ impl<'r, 'm> Cx<'r, 'm> {
         if symbol.contains('.') || symbol.contains("::") {
             return false;
         }
-        self.namespace_on_line(link).is_some_and(|namespace| !says(namespace))
+        self.namespace_on_line(link).is_some_and(|namespace| !is_said(namespace))
     }
 
     /// The namespace of the function of no class on the line that the link leads to, empty where the function states an empty
     /// one. `None` where no function is there.
-    pub(super) fn namespace_on_line(self, link: &Link) -> Option<Option<Str>> {
+    pub(super) fn namespace_on_line(self, link: &Link) -> Option<Option<Text>> {
         let (run, model) = (self.run, self.run.model());
         let analysis = run.analysis(link.target_file);
         let on_line = |function: &&FunctionInfo| function.line == link.target_line && !run.text(function.name).contains('.');
         let function = analysis.functions.of(model).iter().find(on_line)?;
-        Some(function.namespace(model).or(function.scope_namespace(model)).or(analysis.declared_namespace))
+        Some(run.namespace_around(function).or(analysis.declared_namespace.map(Text::from)))
     }
 
     /// Whether the link ends at a method, and neither at a constructor (`Kit.Kit`) nor at a function.

@@ -14,14 +14,13 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#namespaceScope@c072df68fa5f
     pub(crate) fn namespace_scope(self, file: FileId, symbol: Text) -> Res<NamespaceScope> {
         let (run, model) = (self.run, self.run.model());
-        let caller = self.enclosing_callable(file, symbol).map(|caller| caller.of(model));
-        let of_caller = caller.and_then(|caller| caller.namespace(model).or_else(|| caller.scope_namespace(model)));
+        let caller = self.enclosing_callable(file, symbol);
+        let of_caller = caller.and_then(|caller| run.namespace_around(caller.of(model)));
         let of_owner = || {
             let owner = class_of_caller(run.texts.get(symbol));
-            let class = self.class_info(TypeRef { name: run.texts.find(owner?)?, file })?;
-            run.class_namespace(class).or_else(|| class.scope_namespace(model).map(Text::from))
+            run.namespace_around_class(self.class_info(TypeRef { name: run.texts.find(owner?)?, file })?)
         };
-        let own = of_caller.map(Text::from).or_else(of_owner).map_or("", |namespace| run.texts.get(namespace));
+        let own = of_caller.or_else(of_owner).map_or("", |namespace| run.texts.get(namespace));
         let mut chain = Vec::new();
         let mut around = Some(own).filter(|own| !own.is_empty());
         while let Some(namespace) = around {

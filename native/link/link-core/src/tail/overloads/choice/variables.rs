@@ -108,9 +108,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         let declared = match stated {
             Some(field) => field.r#type.map(|written| run.text(written)),
             None if elsewhere => return Ok(None),
-            None => {
-                self.declared_in(site, run.texts.get(name), &|class| run.texts.find(class).is_some_and(|class| !cx.tables.class_files.of(class).is_empty()))?
-            }
+            None => self.declared_in(site, run.texts.get(name), &|class| cx.declares_class(class))?,
         };
         let alias = declared.filter(|declared| !declared.is_empty()).map_or(Ok(Told::Unsaid), |declared| self.aliased_as(type_head_name(declared), site))?;
         let given = field(mark == Mark::Value(Value::Temporary) && !self.is_own_name(site, name))?;
