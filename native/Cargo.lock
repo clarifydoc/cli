@@ -231,6 +231,7 @@ dependencies = [
 name = "link-pascal"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "model",
@@ -366,6 +367,7 @@ dependencies = [
 name = "link-springxml"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "model",
