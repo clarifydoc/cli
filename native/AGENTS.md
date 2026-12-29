@@ -63,6 +63,7 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 | [rules/](link/link-core/src/rules/mod.rs) | the rules that say what a call means, a folder by what they know of it; `resolve.rs` asks them all for a call |
 | [body.rs](link/link-core/src/body.rs), `body/` | `resolveCallToDefinitionBody`: the order in which the rules are asked, a step a file |
 | [calls/](link/link-core/src/calls/mod.rs) | what holds for one call while it is linked, the guards that put it back, and the loop over the files (`frame.rs`) |
+| [tail/](link/link-core/src/tail/mod.rs) | the steps behind that loop, which work on the list of the links as a whole: a step a file, or a folder where it is long. `solve/` is the solver of `value-flow.ts`, `overloads/` is `pickOverloads` |
 | [basics/](link/link-core/src/basics/mod.rs) | what several folders need of a name, a call, its receiver, a caller, a package or overloads; the limits and names that TypeScript has once stand in `limits.rs`, the cuts of a written path or type in `names.rs`. Look here, in `groups.rs` (lists) and in `languages.rs` before you write a helper |
 | [dump.rs](link/link-core/src/dump.rs), `dump/` | the tables and the answers as text, for the comparison with the TypeScript only |
 
@@ -70,6 +71,8 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
   to the call, which is then left without an answer.
 - **A folder keeps its own answers** in its `Cache` (`memo.rs`), and folders ask each other through functions of `Cx` only.
 - **What changes while a call is linked is changed through a guard** of [guards.rs](link/link-core/src/calls/guards.rs).
+- **A link behind the loop is a number** ([links.rs](link/link-core/src/tail/links.rs)): several lists hold the same link, and
+  a change through one of them shows in all. What TypeScript copies (`{ ...link }`) is a link of its own.
 - **The key of a kept answer holds all that the answer depends on**, the line of the call too where a rule reads it.
 
 ## The hooks of the linker
