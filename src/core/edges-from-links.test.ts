@@ -532,9 +532,12 @@ describe("the edge to what a class extends", () => {
       "pit/shed.py": "class Car:\n    pass\n",
       "pit/apart.py": use("shed"),
       "pit/same.py": use("kit"),
+      // Beside an import of the whole file that one counts.
+      "pit/wide.py": `import pit.kit as parts\n\n${use("shed")}`,
     });
     expect(graph["pit/apart.py"] ?? []).toEqual([]);
     expect(graph["pit/same.py"]).toEqual(["pit/kit.py"]);
+    expect(graph["pit/wide.py"]).toEqual(["pit/kit.py"]);
   });
 });
 
