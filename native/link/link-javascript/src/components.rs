@@ -1,9 +1,57 @@
 //! The components that a file uses without an import of them: those that the project registers for the whole app, and those
 //! that Nuxt finds by their place.
 
+use crate::dispatch::namespace_tags::{Tag, TagSources};
 use js_regex::js_regex;
 use link_api::{NotAnswered, NumberMap, ResolveTarget, Run, Text};
-use model::{FileId, Str};
+use model::{FileAnalysis, FileId, Str};
+
+/// The files among which components are looked for: those of the run, or those that a dispatch resolver sees. The TypeScript is
+/// handed a list of analyses, and which file an import names depends on that list.
+pub trait Among<'m> {
+    fn run(&self) -> &Run<'m>;
+    /// In the order of the analyses.
+    fn files(&self) -> impl Iterator<Item = &'m FileAnalysis>;
+    fn resolve_target(&self, source: &str, from: FileId) -> Result<Option<FileId>, NotAnswered>;
+    /// The components of a file in their order.
+    fn components<'t>(&'t self, user: &'m FileAnalysis) -> impl DoubleEndedIterator<Item = Tag<'t, 'm>>
+    where
+        'm: 't;
+}
+
+/// All files of the run, with their components as they state them.
+pub struct WholeRun<'q, 'm> {
+    run: &'q Run<'m>,
+    resolve: ResolveTarget<'q>,
+    sources: TagSources,
+}
+
+impl<'q, 'm> WholeRun<'q, 'm> {
+    pub fn new(run: &'q Run<'m>, resolve: ResolveTarget<'q>) -> Self {
+        WholeRun { run, resolve, sources: TagSources::default() }
+    }
+}
+
+impl<'m> Among<'m> for WholeRun<'_, 'm> {
+    fn run(&self) -> &Run<'m> {
+        self.run
+    }
+
+    fn files(&self) -> impl Iterator<Item = &'m FileAnalysis> {
+        self.run.files().iter()
+    }
+
+    fn resolve_target(&self, source: &str, from: FileId) -> Result<Option<FileId>, NotAnswered> {
+        (self.resolve)(source, from)
+    }
+
+    fn components<'t>(&'t self, user: &'m FileAnalysis) -> impl DoubleEndedIterator<Item = Tag<'t, 'm>>
+    where
+        'm: 't,
+    {
+        self.sources.components(self.run, user)
+    }
+}
 
 /// The one file of a component by its tag (see [`tag_key`]). A tag that two files claim has none.
 #[derive(Default)]
@@ -28,13 +76,13 @@ pub fn tag_key(name: &str) -> String {
 /// The components that are registered for the whole app (`app.component("ClubCard", ClubCard)`). A name that two registrations
 /// give to different files is left out.
 // port: src/extractors/plugins/javascript/dispatch.ts#globalComponentFiles@9d2c5d9a04ee
-pub fn global_component_files(run: &Run, resolve: ResolveTarget) -> Result<ByTag, NotAnswered> {
-    let model = run.model();
+pub fn global_component_files<'m>(among: &impl Among<'m>) -> Result<ByTag, NotAnswered> {
+    let (run, model) = (among.run(), among.run().model());
     let mut components = ByTag::default();
-    for analysis in run.files() {
-        for component in analysis.sub_components.of(model) {
-            let Some(source) = component.import_source.filter(|source| component.global.is_some() && *source != Str::EMPTY) else { continue };
-            let Some(file) = resolve(run.text(source), analysis.file_path)? else { continue };
+    for analysis in among.files() {
+        for Tag { info: component, source } in among.components(analysis) {
+            let Some(source) = source.filter(|_| component.global.is_some()) else { continue };
+            let Some(file) = among.resolve_target(source, analysis.file_path)? else { continue };
             // `Vue.component(card.name, card)`: the tag is the name that the component gives itself, and one without a name is no tag.
             let own = if component.registered_by_name.is_some() { run.analysis(file).component_name(model) } else { Some(component.name) };
             if let Some(own) = own.filter(|own| *own != Str::EMPTY) {
@@ -49,14 +97,15 @@ pub fn global_component_files(run: &Run, resolve: ResolveTarget) -> Result<ByTag
 /// by its name and by that with its folders before it. `components/club/ClubCard.vue` is `ClubCard` alone, for Nuxt leaves out what the
 /// folders have said. A name that two files claim is left out.
 // port: src/extractors/plugins/javascript/dispatch.ts#autoImportedComponents@814c8f2b99be
-pub fn auto_imported_components(run: &Run) -> NumberMap<Text, ByTag> {
+pub fn auto_imported_components<'m>(among: &impl Among<'m>) -> NumberMap<Text, ByTag> {
+    let run = among.run();
     let mut projects: NumberMap<Text, ByTag> = NumberMap::default();
-    for analysis in run.files() {
+    for analysis in among.files() {
         if js_regex!(r"(?:^|\/)nuxt\.config\.[cm]?[jt]s$").test(run.path(analysis.file_path)) {
             projects.entry(project_of(analysis.project_id)).or_default();
         }
     }
-    for analysis in run.files() {
+    for analysis in among.files() {
         let project = project_of(analysis.project_id);
         if !projects.contains_key(&project) {
             continue;
@@ -78,4 +127,54 @@ pub fn auto_imported_components(run: &Run) -> NumberMap<Text, ByTag> {
 /// The sub-project of a file as [`auto_imported_components`] has it. A file outside of all of them has the empty one.
 pub fn project_of(project: Str) -> Text {
     project.into()
+}
+
+/// The components that a file has without an import: what the app registers comes before what Nuxt finds.
+#[derive(Default)]
+pub struct AppWide {
+    globals: ByTag,
+    auto_imported: NumberMap<Text, ByTag>,
+}
+
+impl AppWide {
+    pub fn among<'m>(among: &impl Among<'m>) -> Result<Self, NotAnswered> {
+        Ok(AppWide { globals: global_component_files(among)?, auto_imported: auto_imported_components(among) })
+    }
+
+    /// The file of a tag in the project of the user.
+    pub fn file(&self, run: &Run, user: &FileAnalysis, tag: &str) -> Option<FileId> {
+        let tag = run.texts.find(&tag_key(tag))?;
+        self.globals.file(tag).or_else(|| self.auto_imported.get(&project_of(user.project_id))?.file(tag))
+    }
+
+    /// What the tags of a file stand for by their name.
+    pub fn tags_of<'t, 'm: 't, A: Among<'m>>(&'t self, among: &'t A, user: &'m FileAnalysis) -> TagsOf<'t, 'm, A> {
+        // The last import of a tag counts.
+        let used = among.components(user).rev().filter(|tag| tag.info.global.is_none());
+        let imported = used.filter_map(|tag| Some((tag_key(among.run().text(tag.info.name)), tag.source?))).collect();
+        TagsOf { app_wide: self, among, user, imported }
+    }
+}
+
+/// The tags of one file by their name.
+pub struct TagsOf<'t, 'm, A> {
+    app_wide: &'t AppWide,
+    among: &'t A,
+    user: &'m FileAnalysis,
+    imported: Vec<(String, &'t str)>,
+}
+
+impl<'t, 'm: 't, A: Among<'m>> TagsOf<'t, 'm, A> {
+    /// What names the file of a tag: its import, before what the app registers and what Nuxt finds. Of those it is the path of the
+    /// file, which the TypeScript reads like the source of an import.
+    pub fn source(&self, tag: &str) -> Option<&'t str> {
+        let key = tag_key(tag);
+        let imported = self.imported.iter().find(|(name, _)| *name == key).map(|(_, source)| *source);
+        imported.or_else(|| self.app_wide.file(self.among.run(), self.user, tag).map(|file| self.among.run().path(file)))
+    }
+
+    /// The file of a tag. None for a component of a package.
+    pub fn child(&self, tag: &str) -> Result<Option<FileId>, NotAnswered> {
+        self.source(tag).map_or(Ok(None), |source| self.among.resolve_target(source, self.user.file_path))
+    }
 }

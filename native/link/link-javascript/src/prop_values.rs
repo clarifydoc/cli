@@ -1,7 +1,7 @@
 //! The names that the users of a component bind its props to (`<Picker kind="player" />`), and the constants that a name of
 //! another module stands for (`:kind="Kind.Club"`).
 
-use crate::components::{auto_imported_components, global_component_files, project_of, tag_key};
+use crate::components::{Among, AppWide, WholeRun};
 use link_api::{NotAnswered, NumberMap, NumberSet, ResolveTarget, Run, Site, Text};
 use model::{Dict, FileId, PropBindingOrigin, Str};
 use std::rc::Rc;
@@ -41,82 +41,73 @@ pub struct PropLiterals {
     pub incomplete: bool,
 }
 
-/// What all users of all components bind.
+/// What all users of all components bind, among the files of the run or among those that a dispatch resolver sees.
 #[derive(Default)]
-struct Bindings {
+pub struct PropBindings {
     bound: NumberMap<Prop, Vec<Binding>>,
     /// The props that some user binds to a value that is no name.
     unread: NumberSet<Prop>,
 }
 
-/// The names that the users of the component `child` bind its prop to. A user that hands on a prop of its own hands on what its own
-/// users bind; the place is then the tag of the child.
-// port: src/extractors/plugins/javascript/vuex.ts#propLiterals@de5bda06db4f
+/// [`PropBindings::literals`] among all files of the run.
 pub fn prop_literals(run: &Run, resolve: ResolveTarget, child: FileId, prop: Text) -> Result<PropLiterals, NotAnswered> {
-    let bindings: Rc<Result<Bindings, NotAnswered>> = run.memo(|| bindings_of(run, resolve));
-    let bindings = bindings.as_ref().as_ref().map_err(Clone::clone)?;
-    let mut found = PropLiterals::default();
-    Walk { run, resolve, bindings, seen: Vec::new() }.follow((child, prop), 0, None, &mut found)?;
-    Ok(found)
+    let among = WholeRun::new(run, resolve);
+    let bindings: Rc<Result<PropBindings, NotAnswered>> = run.memo(|| PropBindings::among(&among, &AppWide::among(&among)?));
+    bindings.as_ref().as_ref().map_err(Clone::clone)?.literals(&among, child, prop)
 }
 
-fn bindings_of(run: &Run, resolve: ResolveTarget) -> Result<Bindings, NotAnswered> {
-    let model = run.model();
-    let globals = global_component_files(run, resolve)?;
-    let auto_imported = auto_imported_components(run);
-    let mut bindings = Bindings::default();
-    for user in run.files() {
-        let file = user.file_path;
-        let bound = user.prop_bindings(model).unwrap_or_default().of(model);
-        let unread = user.unread_prop_bindings.unwrap_or_default().of(model);
-        if bound.is_empty() && unread.is_empty() {
-            continue;
-        }
-        // The last import of a tag counts, before what the app registers and what Nuxt finds. The path of those is read like the
-        // source of an import.
-        let used = user.sub_components.of(model).iter().rev();
-        let imported: Vec<(String, &str)> = used
-            .filter(|component| component.global.is_none())
-            .filter_map(|component| Some((tag_key(run.text(component.name)), run.text(component.import_source.filter(|source| *source != Str::EMPTY)?))))
-            .collect();
-        let auto_imported = auto_imported.get(&project_of(user.project_id));
-        let child_of = |component: Str| {
-            let tag = tag_key(run.text(component));
-            let source = imported.iter().find(|(name, _)| *name == tag).map(|(_, source)| *source).or_else(|| {
-                let tag = run.texts.find(&tag)?;
-                let file = globals.file(tag).or_else(|| auto_imported?.file(tag))?;
-                Some(run.path(file))
-            });
-            source.map_or(Ok(None), |source| resolve(source, file))
-        };
-        for binding in bound {
-            let Some(child) = child_of(binding.component)? else { continue };
-            let prop = (child, binding.prop.into());
-            let to = match binding.origin {
-                PropBindingOrigin::Literal(literal) => Bound::Literal(literal.of(model).value.into()),
-                PropBindingOrigin::Constant(constant) => Bound::Constant(constant.of(model).r#ref),
-                PropBindingOrigin::Prop(handed) => Bound::Prop(handed.of(model).name.into()),
-                _ => {
-                    bindings.unread.insert(prop);
-                    continue;
+impl PropBindings {
+    /// The names that the users of the component `child` bind its prop to. A user that hands on a prop of its own hands on what its
+    /// own users bind; the place is then the tag of the child.
+    // port: src/extractors/plugins/javascript/vuex.ts#propLiterals@de5bda06db4f
+    pub fn literals<'m>(&self, among: &impl Among<'m>, child: FileId, prop: Text) -> Result<PropLiterals, NotAnswered> {
+        let mut found = PropLiterals::default();
+        let resolve = |source: &str, from: FileId| among.resolve_target(source, from);
+        Walk { run: among.run(), resolve: &resolve, bindings: self, seen: Vec::new() }.follow((child, prop), 0, None, &mut found)?;
+        Ok(found)
+    }
+
+    pub fn among<'m>(among: &impl Among<'m>, app_wide: &AppWide) -> Result<Self, NotAnswered> {
+        let (run, model) = (among.run(), among.run().model());
+        let mut bindings = PropBindings::default();
+        for user in among.files() {
+            let file = user.file_path;
+            let bound = user.prop_bindings(model).unwrap_or_default().of(model);
+            let unread = user.unread_prop_bindings.unwrap_or_default().of(model);
+            if bound.is_empty() && unread.is_empty() {
+                continue;
+            }
+            let tags = app_wide.tags_of(among, user);
+            let child_of = |component: Str| tags.child(run.text(component));
+            for binding in bound {
+                let Some(child) = child_of(binding.component)? else { continue };
+                let prop = (child, binding.prop.into());
+                let to = match binding.origin {
+                    PropBindingOrigin::Literal(literal) => Bound::Literal(literal.of(model).value.into()),
+                    PropBindingOrigin::Constant(constant) => Bound::Constant(constant.of(model).r#ref),
+                    PropBindingOrigin::Prop(handed) => Bound::Prop(handed.of(model).name.into()),
+                    _ => {
+                        bindings.unread.insert(prop);
+                        continue;
+                    }
+                };
+                bindings.bound.entry(prop).or_default().push(Binding { at: Site { file, line: binding.line }, to });
+            }
+            for binding in unread {
+                if let Some(child) = child_of(binding.component)? {
+                    bindings.unread.insert((child, binding.prop.into()));
                 }
-            };
-            bindings.bound.entry(prop).or_default().push(Binding { at: Site { file, line: binding.line }, to });
-        }
-        for binding in unread {
-            if let Some(child) = child_of(binding.component)? {
-                bindings.unread.insert((child, binding.prop.into()));
             }
         }
+        Ok(bindings)
     }
-    Ok(bindings)
 }
 
 /// One question about a prop.
 struct Walk<'q, 'm> {
     run: &'q Run<'m>,
     resolve: ResolveTarget<'q>,
-    bindings: &'q Bindings,
+    bindings: &'q PropBindings,
     seen: Vec<Prop>,
 }
 

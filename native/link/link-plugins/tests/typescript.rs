@@ -7,6 +7,8 @@ use link_api::{
     AliasHolds, Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NamesInSight, NotAnswered, Res, Run, RunFacts, Site, Stop, Text, TupleElements,
     TypePlace, ValueForm, ValueHop,
 };
+use link_javascript::dispatch::children::Children;
+use link_javascript::prop_values::PropLiterals;
 use link_javascript::{components, prop_values};
 use link_plugins::{PLUGINS, RESOLVERS};
 use link_shared::dispatch::{Declared, DispatchCx, DispatchLink, Members, Resolver, SeenFiles, Spot, Usage};
@@ -17,6 +19,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+/// The languages whose files the dispatch resolvers of the scripts see.
+const SCRIPTS: &[Language] = &[Language::Typescript, Language::Javascript];
 
 /// `FILES` in `answers.mjs`.
 const EVERY_FILE: &str = "every file";
@@ -61,7 +66,7 @@ struct Asking<'r, 'm> {
     paths: FilePathMap<'r, 'm>,
 }
 
-impl Asking<'_, '_> {
+impl<'r, 'm> Asking<'r, 'm> {
     fn file(&self, path: &Value) -> FileId {
         self.run.file(text(path)).unwrap_or_else(|| panic!("no file {path}"))
     }
@@ -70,13 +75,18 @@ impl Asking<'_, '_> {
         self.run.analysis(self.file(path)).language
     }
 
+    /// What a dispatch resolver is given that sees the files of these languages.
+    fn seeing(&self, languages: &'static [Language]) -> DispatchCx<'r, 'm> {
+        let seen = Rc::new(SeenFiles::new(self.run, languages));
+        DispatchCx { run: self.run, seen, members: Rc::new(NoLinker), dropped_routes: Rc::default() }
+    }
+
     /// The links of a resolver, given by its id and the first language that has it.
     fn dispatched(&self, key: &str) -> Result<Value, NotAnswered> {
         let run = self.run;
         let resolver = RESOLVERS.iter().find(|resolver| format!("{}.{}", resolver.id, id(resolver.of[0])) == key);
         let resolver = resolver.unwrap_or_else(|| panic!("no resolver {key}"));
-        let seen = Rc::new(SeenFiles::new(run, resolver.languages));
-        let links = match (resolver.resolve)(&DispatchCx { run, seen, members: Rc::new(NoLinker), dropped_routes: Rc::default() }) {
+        let links = match (resolver.resolve)(&self.seeing(resolver.languages)) {
             Ok(links) => links,
             Err(Stop::NotAnswered(hook)) => return Err(hook),
             Err(Stop::Outside((at, line))) => panic!("{key} stops at {at}:{line}"),
@@ -99,6 +109,11 @@ impl Asking<'_, '_> {
         let resolve = |source: &str, file| self.paths.resolve_target(source, file);
         let number = |file: Option<FileId>| file.map_or(Value::Null, |file| json!(file.index()));
         let has_file = |path: &str| run.file(path).is_some();
+        let named_props = |read: &PropLiterals| {
+            let places = |places: &[Site]| places.iter().map(|place| json!([place.file.index(), place.line])).collect::<Vec<_>>();
+            let names = read.names.iter().map(|(name, at)| json!([run.texts.get(*name), places(at)])).collect::<Vec<_>>();
+            json!([names, read.incomplete])
+        };
         let imported = |file: ImportedFile| match file {
             ImportedFile::Unknown => json!("unknown"),
             ImportedFile::Outside => json!("outside"),
@@ -285,19 +300,23 @@ impl Asking<'_, '_> {
 
             ("tagKey", [name]) => json!(components::tag_key(text(name))),
             ("globalComponent", [tag]) => {
-                let components = components::global_component_files(run, &resolve)?;
+                let components = components::global_component_files(&components::WholeRun::new(run, &resolve))?;
                 number(run.texts.find(text(tag)).and_then(|tag| components.file(tag)))
             }
             ("autoImportedComponent", [project, tag]) => {
-                let components = components::auto_imported_components(run);
+                let components = components::auto_imported_components(&components::WholeRun::new(run, &resolve));
                 let of_project = run.texts.find(text(project)).and_then(|project| components.get(&project));
                 number(run.texts.find(text(tag)).and_then(|tag| of_project?.file(tag)))
             }
-            ("propLiterals", [child, prop]) => {
-                let read = prop_values::prop_literals(run, &resolve, self.file(child), run.texts.keep(text(prop)))?;
-                let places = |places: &[Site]| places.iter().map(|place| json!([place.file.index(), place.line])).collect::<Vec<_>>();
-                let names = read.names.iter().map(|(name, at)| json!([run.texts.get(*name), places(at)])).collect::<Vec<_>>();
-                json!([names, read.incomplete])
+            ("propLiterals", [child, prop]) => named_props(&prop_values::prop_literals(run, &resolve, self.file(child), run.texts.keep(text(prop)))?),
+            ("propLiteralsSeen", [child, prop]) => {
+                let cx = self.seeing(SCRIPTS);
+                named_props(&Children::of(&cx)?.prop_literals(self.file(child), run.texts.keep(text(prop)))?)
+            }
+            ("tagSources", [from]) if !SCRIPTS.contains(&self.language_of(from)) => Value::Null,
+            ("tagSources", [from]) => {
+                let cx = self.seeing(SCRIPTS);
+                Children::of(&cx)?.components(run.analysis(self.file(from))).map(|tag| json!(tag.source)).collect()
             }
             ("recordChoice", [from, prop, keys]) => {
                 let keys: Vec<&str> = list(keys).iter().map(text).collect();

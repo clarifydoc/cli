@@ -104,6 +104,18 @@ function whole(analysis) {
   return { ...lists("exports", "routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "events", "screens"), ...analysis, functions: functions(analysis.functions), classes };
 }
 
+/** The scripts of a world as their dispatch resolvers see them: the list that a resolver is handed when it is asked with this one. */
+function scriptsSeen(registry, analyses) {
+  const wrapped = registry.pluginFor("typescript").dispatchResolvers[0];
+  const resolver = Object.getPrototypeOf(wrapped);
+  resolver.resolve = (seen) => seen;
+  try {
+    return wrapped.resolve(analyses.filter((analysis) => wrapped.languages.includes(analysis.language)).map(whole));
+  } finally {
+    delete resolver.resolve;
+  }
+}
+
 /** What a dispatch resolver is given beside the analyses, without the member lookup, which is the linker's. */
 function dispatchRun() {
   const values = new Map();
@@ -128,6 +140,11 @@ function asked(ts, { analyses, subProjects, ask }) {
   const packageRoots = importDirectories.packageRootsOf(subProjects);
   const hook = (file, name) => registry.manifestFor(languageOf.get(file))[name];
   const file = (path) => (path == null ? null : (number.get(path) ?? path));
+  const propLiterals = (held, child, prop) => {
+    const [files, byPath] = [linkScoring.buildFilePathMap(held), new Map(held.map((one) => [one.filePath, one]))];
+    const read = propValues.propLiterals(held, files, byPath, { filePathMap: files, byPath });
+    return [[...read(child, prop)].map(([name, places]) => [name, places.map((place) => [file(place.file), place.line])]), !read.complete(child, prop)];
+  };
   const functions = {
     resolveTarget: (source, from) => file(linkScoring.resolveTarget(source, from, map)),
     isExternalPackage: linkScoring.isExternalPackage,
@@ -229,10 +246,10 @@ function asked(ts, { analyses, subProjects, ask }) {
     tagKey: components.tagKey,
     globalComponent: (tag) => file(components.globalComponentFiles(analyses, map).get(tag)),
     autoImportedComponent: (project, tag) => file(components.autoImportedComponents(analyses).get(project)?.get(tag)),
-    propLiterals: (child, prop) => {
-      const read = propValues.propLiterals(analyses, map, byPath, { filePathMap: map, byPath });
-      return [[...read(child, prop)].map(([name, places]) => [name, places.map((place) => [file(place.file), place.line])]), !read.complete(child, prop)];
-    },
+    propLiterals: (child, prop) => propLiterals(analyses, child, prop),
+    propLiteralsSeen: (child, prop) => propLiterals(scriptsSeen(registry, analyses), child, prop),
+    /** Each component of a file with what names its own, as the dispatch resolvers read it. */
+    tagSources: (from) => scriptsSeen(registry, analyses).find((held) => held.filePath === from)?.subComponents.map((tag) => tag.importSource || null) ?? null,
     recordChoice: (from, prop, keys) => {
       const chosen = registry.pluginFor(languageOf.get(from)).recordChoice(analyses)(from, { kind: "prop", name: prop }, keys);
       return chosen && keys.flatMap((key, place) => (chosen.has(key) ? [[place, chosen.get(key).map((at) => [file(at.file), at.line])]] : []));

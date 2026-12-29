@@ -23,6 +23,9 @@ const reExport = (name, source, sourceName) => ({ name, kind: "re-export", line:
 const literal = (value) => ({ kind: "literal", value });
 const bound = (component, prop, line, origin) => ({ component, prop, line, origin });
 const used = (name, importSource) => ({ name, importSource, props: [], line: 1 });
+const exported = (name) => ({ name, kind: "function", line: 1 });
+/** A tag of a namespace: `<UI.Dialog />`. */
+const member = (head, name, source, through) => ({ ...used(`${head}.${name}`, null), namespaceMember: { source, member: name, ...(through === undefined ? {} : { through }) } });
 const registered = (name, importSource, more) => ({ ...used(name, importSource), global: true, ...more });
 
 const MODULE_FUNCTIONS = ["clubRoutes", "League.clubRoutes", "Cup.clubRoutes", "carRoutes", "default", "League.default", "defaults", ""];
@@ -119,6 +122,62 @@ export const worlds = [
       { path: "src/RingB.vue", facts: { subComponents: [used("A", "./RingA.vue")], propBindings: [bound("A", "kind", 1, { kind: "prop", name: "kind" }), bound("A", "kind", 2, literal("b"))] } },
     ],
     ask: [["propLiterals", FILES, ["kind", "ring"]]],
+  },
+  {
+    // What a tag stands for behind a module that only hands it on: a member of a namespace, and a plain import from a barrel.
+    files: [
+      { path: "src/ui/index.ts", facts: { exports: [
+        reExport("ConfirmDialog", "./ConfirmDialog"), reExport("Sheet", "./Sheet.vue", "default"), reExport("Kit", "./Kit.vue", "default"), reExport("Referee", "./people", "Umpire"), reExport("Lost", "./Lost"),
+        reExport("*", "./stars"), reExport("*", "./moreStars"), reExport("*", ""), reExport("Forms", "./forms", "*"), reExport("Tables", "./people", "Lists"), reExport("Bare", "./Bare.vue", "default"), exported("Here"),
+      ] } },
+      { path: "src/ui/ConfirmDialog.tsx", facts: { exports: [exported("ConfirmDialog"), { name: "default", kind: "default", line: 2 }] } },
+      { path: "src/ui/Sheet.vue" },
+      { path: "src/ui/Kit.vue", facts: { exports: [reExport("default", "./Kits.svelte")] } },
+      { path: "src/ui/Kits.svelte", language: "typescript" },
+      { path: "src/ui/Bare.vue", facts: { exports: [{ name: "default", kind: "default", line: 1 }] } },
+      { path: "src/ui/people.ts", facts: { exports: [exported("Umpire"), reExport("Lists", "./forms/lists", "*"), reExport("People", "./forms", "Dialogs")] } },
+      { path: "src/ui/stars.ts", facts: { exports: [exported("Whistle"), exported("Twice"), exported("default"), reExport("Ring", "./moreStars", "Ring")] } },
+      { path: "src/ui/moreStars.ts", facts: { exports: [exported("Twice"), reExport("Ring", "./stars", "Ring"), reExport("*", "./deep1"), reExport("*", "./index")] } },
+      ...[1, 2, 3, 4, 5].map((level) => ({ path: `src/ui/deep${level}.jsx`, facts: { exports: [exported(`Deep${level}`), reExport("*", `./deep${level + 1}`)] } })),
+      { path: "src/ui/forms/index.ts", facts: { exports: [reExport("Dialogs", "./lists", "*"), exported("Field")] } },
+      { path: "src/ui/forms/lists.mts", facts: { exports: [exported("Dialog"), exported("Row")] } },
+      { path: "src/ui/own.tsx", imports: [["./own", "Own"], ["./index", "Here"]], facts: { exports: [exported("Own")], subComponents: [used("Own", "./own"), used("Here", "./index"), member("ui", "Own", "./own")] } },
+      { path: ".ui/hidden.ts", facts: { exports: [reExport("Hidden", "./parts/Hidden")] } },
+      { path: ".ui/parts/Hidden.tsx", facts: { exports: [exported("Hidden")] } },
+      { path: "main.ts", imports: [["./.ui/hidden", "Hidden"], ["./src/ui", "Sheet"]], facts: { subComponents: [used("Hidden", "./.ui/hidden"), used("Sheet", "./src/ui")] } },
+      { path: "src/pages/form.php" },
+      {
+        path: "src/pages/club.tsx",
+        imports: [
+          { source: "../ui", specifiers: ["ConfirmDialog"], isType: true }, { source: "../ui", specifiers: ["Whole"], isNamespace: true }, { source: "../ui", specifiers: ["Lazy"], dynamic: true },
+          ["../ui", "ConfirmDialog", "Sheet", "Kit", "Lost", "Whistle", "Twice", "Ring", "Deep1", "Deep2", "Deep3", "Deep4", "Forms", "Here", "Bare", "Unknown"],
+          { source: "../ui", specifiers: ["Judge", "Dialog"], aliases: { Judge: "Referee", Dialog: "ConfirmDialog" } }, { source: "../ui/stars", specifiers: ["Star", "Whistle"], isDefault: true },
+          { source: "../ui/ConfirmDialog", specifiers: ["Confirm", "Other"], isDefault: true }, ["club-kit", "Crest"], ["../ui/deep1", "Deep5"],
+        ],
+        facts: { subComponents: [
+          ...["ConfirmDialog", "Sheet", "Kit", "Lost", "Whistle", "Twice", "Ring", "Deep1", "Deep2", "Deep3", "Deep4", "Forms", "Here", "Bare", "Unknown", "Judge", "Dialog", "Whole", "Lazy", "NotImported"].map((name) => used(name, "../ui")),
+          used("Star", "../ui/stars"), used("Confirm", "../ui/ConfirmDialog"), used("Other", "../ui/ConfirmDialog"), used("Crest", "club-kit"), used("Deep5", "../ui/deep1"), used("None", null), used("Empty", ""), registered("Sheet", "../ui"),
+          ...["ConfirmDialog", "Sheet", "Referee", "Whistle", "Twice", "Forms.Field", "Forms.Dialogs.Row", "Forms.Row", "Tables.Dialog", "Forms", "Missing", "Missing.Row", "default", "", "Forms.", ".Row", "NoSuchName", "No.Such"].map((name) => member("UI", name, "../ui")),
+          member("People", "People.Row", "../ui/people"), member("Forms", "Field", "../ui", "Forms"), member("Forms", "Dialogs.Row", "../ui", "Forms"), member("Forms", "Field", "../ui", "Lost"), member("Forms", "Field", "../ui", "NoSuchModule"),
+          member("Forms", "Here", "../ui", ""), member("Kit", "Crest", "club-kit"), { ...member("UI", "ConfirmDialog", "../ui"), importSource: "../ui" }, { ...member("UI", "Whistle", "../ui"), importSource: "" },
+        ] },
+      },
+      { path: "src/app.js", facts: { subComponents: [registered("AppSheet", "./ui"), { ...member("UI", "Sheet", "./ui"), name: "NamedSheet", global: true }] } },
+      {
+        path: "src/pages/match.vue",
+        imports: [["../ui", "ConfirmDialog"]],
+        facts: { subComponents: [used("ConfirmDialog", "../ui"), member("UI", "Sheet", "../ui")], propBindings: [bound("ConfirmDialog", "kind", 1, literal("cup")), bound("UI.Sheet", "kind", 2, literal("league")), bound("NamedSheet", "kind", 3, literal("app"))] },
+      },
+    ],
+    ask: [["tagSources", FILES], ["propLiteralsSeen", ["src/ui/ConfirmDialog.tsx", "src/ui/Sheet.vue", "src/ui/index.ts"], ["kind"]], ["propLiterals", ["src/ui/ConfirmDialog.tsx", "src/ui/Sheet.vue", "src/ui/index.ts"], ["kind"]]],
+  },
+  {
+    // Without a barrel among the files a plain import stays as it is, and a namespace is followed all the same.
+    files: [
+      { path: "src/ui.tsx", facts: { exports: [exported("Badge")] } },
+      { path: "src/page.jsx", imports: [["./ui", "Badge"]], facts: { subComponents: [used("Badge", "./ui"), member("UI", "Badge", "./ui"), member("UI", "Badge", "./page")] } },
+    ],
+    ask: [["tagSources", FILES]],
   },
   { files: [{ path: "src/pages/Club.vue" }, { path: "nuxt.config.mjs" }, { path: "components/Club/Kit.vue" }, { path: "components/kit/Kit.vue" }], ask: [["autoImportedComponent", ["", "web"], ["kit", "clubkit", "kitkit", "club"]]] },
   {
