@@ -112,8 +112,18 @@ pub fn is_test_file(path: &str, language: impl Into<Option<Language>>, run: &Run
 // port: src/core/test-file-detector.ts#pathRole@53041f8cf054
 pub fn is_test_support(path: &str, language: Language, run: &Run) -> bool {
     let of_role = |is| has_role_folder(path, Some(language), run, is);
-    !js_regex::js_regex!(r"\.(?:stories|story)\.[^.\\/]+$", "i").test(path)
-        && (is_test_file(path, language, run) || of_role(is_double_folder) || of_role(is_fixture_folder))
+    !is_story(path) && (is_test_file(path, language, run) || of_role(is_double_folder) || of_role(is_fixture_folder))
+}
+
+/// A story by its file name (`club.stories.tsx`).
+fn is_story(path: &str) -> bool {
+    js_regex::js_regex!(r"\.(?:stories|story)\.[^.\\/]+$", "i").test(path)
+}
+
+/// Whether the path is that of a test or of a story: code that shows other code, and is no caller in production.
+// port: src/core/test-file-detector.ts#isTestOrStory@d8af410d78d2
+pub fn is_test_or_story(path: &str, language: Language, run: &Run) -> bool {
+    is_story(path) || is_test_file(path, language, run)
 }
 
 /// Whether the path is in a folder of test data. A file there has the names of real code by design, so no production code

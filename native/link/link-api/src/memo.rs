@@ -9,18 +9,27 @@ use std::rc::Rc;
 /// What the languages keep during a run: one value for each type, built when it is first asked for. The type is private
 /// to the language, so nobody else can ask for it. It is dropped with the run. All of the run reads the same value, so
 /// `build` asks for no `package_root`, which one of the two forms of [`ImportCx`](crate::ImportCx) does not know.
+///
+/// The files that the dispatch resolvers of the same languages see have one of their own, beside that of the run.
 #[derive(Default)]
 pub struct Memo(RefCell<Vec<Rc<dyn Any>>>);
 
 impl Memo {
     /// The value of the type `T`; `build` may ask for values of other types.
     pub fn of<T: 'static>(&self, build: impl FnOnce() -> T) -> Rc<T> {
+        let Ok(value) = self.of_or_try(|| Ok::<T, Infallible>(build()));
+        value
+    }
+
+    /// The same where making it may fail. An error is not kept.
+    pub fn of_or_try<T: 'static, E>(&self, build: impl FnOnce() -> Result<T, E>) -> Result<Rc<T>, E> {
         let known = self.0.borrow().iter().find_map(|value| Rc::clone(value).downcast::<T>().ok());
-        known.unwrap_or_else(|| {
-            let value = Rc::new(build());
-            self.0.borrow_mut().push(value.clone());
-            value
-        })
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let value = Rc::new(build()?);
+        self.0.borrow_mut().push(value.clone());
+        Ok(value)
     }
 }
 
@@ -107,6 +116,13 @@ mod tests {
         assert_eq!(goals.get_or_try(3, || Ok::<u32, &str>(3)), Ok(3));
         goals.keep(4, 5);
         assert_eq!([goals.known(&4), goals.known(&5)], [Some(5), None]);
+    }
+
+    #[test]
+    fn there_is_one_value_of_a_type() {
+        let memo = Memo::default();
+        assert_eq!(memo.of_or_try(|| Err::<u32, _>("rain")), Err("rain"));
+        assert_eq!((*memo.of(|| 1u32 + u32::from(*memo.of(|| 1u8))), *memo.of(|| 9u32), *memo.of(|| 9u8)), (2, 2, 1));
     }
 
     #[test]

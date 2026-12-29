@@ -36,6 +36,33 @@ pub fn destructured_props(pattern: &str) -> Vec<(&str, Option<&str>)> {
     out
 }
 
+/// The properties that an object pattern takes apart as an array, each with the locals that it binds by their places:
+/// `{ pair: [club, , setClub] }`. `None` for a hole, for the rest and for an element that is taken apart further. As in
+/// [`destructured_props`] a name that comes twice keeps its first place and its last locals.
+// port: src/extractors/shared/destructuring.ts#destructuredArrayProps@bdc77c5a61ee
+pub fn destructured_array_props(pattern: &str) -> Vec<(&str, Vec<Option<&str>>)> {
+    let mut out: Vec<(&str, Vec<Option<&str>>)> = Vec::new();
+    let Some(body) = trim(pattern).strip_prefix('{') else { return out };
+    for part in pattern_parts(body).unwrap_or_default().into_iter().map(trim) {
+        let Some(colon) = top_level_index(part, ':').filter(|_| !part.starts_with("...")) else { continue };
+        let key = unquoted(trim(&part[..colon]));
+        let Some(elements) = trim(&part[colon + 1..]).strip_prefix('[').and_then(pattern_parts).filter(|_| !key.is_empty()) else { continue };
+        let locals = elements.into_iter().map(without_default).map(|local| is_identifier(local).then_some(local)).collect();
+        match out.iter_mut().find(|(known, _)| *known == key) {
+            Some(known) => known.1 = locals,
+            None => out.push((key, locals)),
+        }
+    }
+    out
+}
+
+/// The local that takes what an object pattern does not name: `others` of `{ club, ...others }`.
+// port: src/extractors/shared/destructuring.ts#destructuredRest@737fc9aaed36
+pub fn destructured_rest(pattern: &str) -> Option<&str> {
+    let body = trim(pattern).strip_prefix('{')?;
+    pattern_parts(body)?.into_iter().find_map(|part| trim(part).strip_prefix("...").map(trim).filter(|rest| is_identifier(rest)))
+}
+
 /// `/^[A-Za-z_$][\w$]*$/`.
 fn is_identifier(text: &str) -> bool {
     text.starts_with(|first: char| !first.is_ascii_digit()) && text.chars().all(|c| is_word(c) || c == '$')
@@ -138,6 +165,22 @@ mod tests {
             let props = destructured_props(pattern);
             assert_eq!(props, if pattern.contains('9') { vec![("9", None)] } else { vec![] }, "{pattern}");
         }
+    }
+
+    #[test]
+    fn an_array_in_an_object_pattern_binds_by_place() {
+        let props = destructured_array_props("{ pair: [club, , setClub = (a, b) => a], 'on-pick': [{ id }, ...rest] = [], kit: { size }, ...others }");
+        assert_eq!(props, [("pair", vec![Some("club"), None, Some("setClub")]), ("on-pick", vec![None, None])]);
+        assert_eq!(destructured_array_props("{ a: [b], c: [d], a: [e] }"), [("a", vec![Some("e")]), ("c", vec![Some("d")])]);
+        for pattern in ["props", "[club]", "{ pair: [club }", "{ '': [club] }", "{ ...pair: [club] }"] {
+            assert_eq!(destructured_array_props(pattern), [], "{pattern}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_an_object_pattern_has_a_local() {
+        let rests = ["{ club, ...others }", " { ... others } ", "{ ...{ kit } }", "{ club }", "[...others]", "{ ...others"].map(destructured_rest);
+        assert_eq!(rests, [Some("others"), Some("others"), None, None, None, None]);
     }
 
     #[test]

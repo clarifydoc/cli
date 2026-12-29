@@ -55,3 +55,14 @@ pub fn join(dir: &str, path: &str) -> String {
     let between = if dir.is_empty() || path.is_empty() { "" } else { "/" };
     normalize(&[dir, between, path].concat())
 }
+
+/// `path.posix.relative` of two paths that both begin where the project does. Node puts the folder that it runs in before
+/// each of them, which changes nothing as long as neither leaves the project.
+pub fn relative(from: &str, to: &str) -> String {
+    let (from, to) = (normalize(from), normalize(to));
+    let parts = |path: &str| path.split('/').filter(|part| !matches!(*part, "" | ".")).map(str::to_string).collect::<Vec<_>>();
+    let (from, to) = (parts(&from), parts(&to));
+    let shared = from.iter().zip(&to).take_while(|(one, other)| one == other).count();
+    let up = from[shared..].iter().map(|_| "..");
+    up.chain(to[shared..].iter().map(String::as_str)).collect::<Vec<_>>().join("/")
+}

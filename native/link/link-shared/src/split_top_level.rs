@@ -38,6 +38,7 @@ impl Default for Split<'_> {
 /// The pieces of the text between the separators where no bracket is open. A closing bracket that nothing opened counts too:
 /// after it nothing is cut until one more is open. A string that nothing closes goes on to the end.
 // port: src/extractors/shared/split-top-level.ts#splitTopLevel@497b34274a70
+// port: src/extractors/shared/split-top-level.ts#bracketSets@291038c0a396
 pub fn split_top_level<'t>(text: &'t str, by: Split) -> Vec<&'t str> {
     let (mut pieces, mut start, mut depth) = (Vec::new(), 0, 0i32);
     let mut quote = None;
