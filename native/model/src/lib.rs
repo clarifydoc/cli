@@ -37,6 +37,7 @@ mod ordered;
 mod rare;
 mod read;
 pub mod recording;
+mod resolver_ids;
 mod strings;
 mod values;
 mod write;

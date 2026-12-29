@@ -1,5 +1,6 @@
 //! Every string of a run once, in one buffer, and the number that names it.
 
+use crate::resolver_ids::RESOLVER_IDS;
 use std::hash::{BuildHasher, RandomState};
 use std::num::NonZeroU32;
 
@@ -32,6 +33,19 @@ impl Str {
         (Str::PARAM_ARG, "param-arg"),
     ];
 
+    /// The same for the links of a dispatch resolver, by its id. An id that is not listed ends the build where it is a
+    /// constant that asks.
+    pub const fn of_resolver(id: &str) -> Str {
+        let mut at = 0;
+        while at < RESOLVER_IDS.len() {
+            if same(RESOLVER_IDS[at].as_bytes(), id.as_bytes()) {
+                return Str(NonZeroU32::MIN.saturating_add((Str::FIXED.len() + at) as u32));
+            }
+            at += 1;
+        }
+        panic!("RESOLVER_IDS has no such id")
+    }
+
     pub(crate) fn number(self) -> u32 {
         self.0.get()
     }
@@ -40,6 +54,15 @@ impl Str {
     pub(crate) fn from_number(number: u32) -> Str {
         Str(NonZeroU32::new(number).expect("a string has a number"))
     }
+}
+
+/// `one == other`, which no constant can ask.
+const fn same(one: &[u8], other: &[u8]) -> bool {
+    let mut at = 0;
+    while at < one.len() && at < other.len() && one[at] == other[at] {
+        at += 1;
+    }
+    at == one.len() && at == other.len()
 }
 
 /// A text of the facts that says something: `""` is false in JavaScript, as an absent text is.
@@ -66,6 +89,9 @@ impl Default for Strings {
         let mut strings = Strings { text: String::new(), ends: vec![0], slots: Slots::default(), hasher: RandomState::new() };
         for (string, text) in Str::FIXED {
             assert_eq!(strings.intern(text), string);
+        }
+        for id in RESOLVER_IDS {
+            assert_eq!(strings.intern(id), Str::of_resolver(id));
         }
         strings
     }
@@ -193,7 +219,7 @@ mod tests {
         assert_eq!(strings.intern(""), Str::EMPTY);
         assert_eq!(strings.find("Club"), Some(club));
         assert_eq!(strings.find("Clu"), None);
-        assert_eq!(strings.len(), 2 + Str::FIXED.len());
+        assert_eq!(strings.len(), 2 + Strings::default().len());
     }
 
     #[test]
@@ -205,7 +231,7 @@ mod tests {
             assert_eq!(strings.get(*string), text);
             assert_eq!(strings.find(text), Some(*string));
         }
-        assert_eq!(strings.len(), 5000 + Str::FIXED.len());
+        assert_eq!(strings.len(), 5000 + Strings::default().len());
     }
 
     #[test]
