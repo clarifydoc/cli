@@ -1,5 +1,6 @@
 //! `replace`, `split` and the global `match`, with JavaScript's results.
 
+use crate::halves::Halved;
 use crate::pattern::{JsRegex, Match};
 use crate::text::Text;
 
@@ -7,6 +8,7 @@ use crate::text::Text;
 pub struct Matches<'r, 't> {
     re: &'r JsRegex,
     text: Text<'t>,
+    halves: Option<Halved>,
     next: usize,
 }
 
@@ -14,7 +16,7 @@ impl<'t> Iterator for Matches<'_, 't> {
     type Item = Match<'t>;
 
     fn next(&mut self) -> Option<Match<'t>> {
-        let found = self.re.exec(self.text, self.next)?;
+        let found = self.re.exec_in(self.text, self.halves.as_ref(), self.next)?;
         self.next = if found.is_empty() { self.text.step(found.end()) } else { found.end() };
         Some(found)
     }
@@ -23,7 +25,8 @@ impl<'t> Iterator for Matches<'_, 't> {
 impl JsRegex {
     /// `text.matchAll(re)`, and the matches of `text.match(re)` with `g`.
     pub fn match_all<'r, 't>(&'r self, text: impl Into<Text<'t>>) -> Matches<'r, 't> {
-        Matches { re: self, text: text.into(), next: 0 }
+        let text = text.into();
+        Matches { re: self, text, halves: self.halved(text), next: 0 }
     }
 
     /// `text.replace(re, replacement)`: every match with the `g` flag, the first one without it. `$&`, `$1`, `$<name>`,
@@ -88,21 +91,21 @@ impl JsRegex {
     /// matches everywhere, also with the `y` flag.
     pub fn split<'t>(&self, text: impl Into<Text<'t>>, limit: Option<usize>) -> Vec<Option<&'t str>> {
         let text = text.into();
-        let source = text.as_str();
+        let (source, halves) = (text.as_str(), self.halved(text));
         let limit = limit.unwrap_or(usize::MAX);
         let mut out = Vec::new();
         if limit == 0 {
             return out;
         }
         if source.is_empty() {
-            if self.search(text, 0).is_none() {
+            if self.search(text, halves.as_ref(), 0).is_none() {
                 out.push(Some(source));
             }
             return out;
         }
         let (mut piece, mut from) = (0, 0);
         while from < source.len() {
-            let Some(found) = self.search(text, from) else { break };
+            let Some(found) = self.search(text, halves.as_ref(), from) else { break };
             if found.start() >= source.len() {
                 break;
             }

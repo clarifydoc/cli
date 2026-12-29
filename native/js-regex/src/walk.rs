@@ -29,6 +29,8 @@ pub struct Walk {
     any_case: bool,
     /// With `iu` two characters outside ASCII belong to `\w`.
     ascii_only: bool,
+    /// `Tree::counts`: the walk ends at a character past U+FFFF, open.
+    counts: bool,
 }
 
 /// The ASCII characters of a set by bit, in words that a module reads without a call.
@@ -245,7 +247,7 @@ impl Walk {
         }
         let any_case = flags.contains('i');
         let steps = Reading { lines: flags.contains('m'), any_case }.steps(&tree.items, Rest::NOTHING, true)?;
-        Some(Walk { steps, any_case, ascii_only: any_case && flags.contains('u') })
+        Some(Walk { steps, any_case, ascii_only: any_case && flags.contains('u'), counts: tree.counts })
     }
 
     /// Whether texts with this property can be walked.
@@ -256,7 +258,7 @@ impl Walk {
 
     /// Walks the pattern from `at`, where a character of the UTF-8 `text` begins.
     pub fn from(&self, text: &[u8], at: usize) -> Walked {
-        let mut walker = Walker { text, any_case: self.any_case, found: [NOWHERE; MOST_GROUPS], open: false, stopped: false };
+        let mut walker = Walker { text, any_case: self.any_case, counts: self.counts, found: [NOWHERE; MOST_GROUPS], open: false, stopped: false };
         match walker.walk(&self.steps, at, &mut [0; MOST_GROUPS]) {
             Some(end) => Walked::Match(end, walker.found),
             None if walker.stopped => Walked::Open,
@@ -268,6 +270,7 @@ impl Walk {
 struct Walker<'t> {
     text: &'t [u8],
     any_case: bool,
+    counts: bool,
     found: Spans,
     /// A choice that could have gone otherwise was made in the parts being walked.
     open: bool,
@@ -292,7 +295,7 @@ impl Walker<'_> {
         if byte < 128 {
             return set.ascii.holds(byte).then_some(at + 1);
         }
-        self.stopped |= set.far == Far::Some;
+        self.stopped |= set.far == Far::Some || (byte >= 0xf0 && self.counts);
         (set.far == Far::All).then(|| at + width(byte))
     }
 
@@ -342,7 +345,7 @@ impl Walker<'_> {
                             self.found = found;
                         }
                         let next = if times < *most { self.take(set, at) } else { None };
-                        let Some(next) = next else { break };
+                        let Some(next) = next.filter(|_| !self.stopped) else { break };
                         at = next;
                         times += 1;
                     }
@@ -453,7 +456,7 @@ impl Walker<'_> {
         let text = self.text;
         let end = text.len().min(from.saturating_add(most));
         let mut at = from;
-        let mut far = false;
+        let (mut far, mut pair) = (false, false);
         while at < end {
             let byte = text[at];
             if byte < 128 {
@@ -463,7 +466,10 @@ impl Walker<'_> {
             } else {
                 match set.far {
                     Far::None => break,
-                    Far::All => far = true,
+                    Far::All => {
+                        far = true;
+                        pair |= byte >= 0xf0;
+                    }
                     // The answer is open already. Reading on would read a long run again from each place in it.
                     Far::Some => {
                         self.stopped = true;
@@ -474,7 +480,7 @@ impl Walker<'_> {
             at += 1;
         }
         // Here bytes are counted for characters.
-        self.stopped |= far && (least > 1 || most < usize::MAX);
+        self.stopped |= far && (least > 1 || most < usize::MAX || (pair && self.counts));
         if *others != May::NONE && at - from > least {
             self.open |= text[from + least..at].iter().any(|&b| others.holds(b));
         }

@@ -14,17 +14,24 @@
 //! - a range with a class in it, as in `[\w-x]`;
 //! - a group that asks for its own text, as in `(\w+\1)+`;
 //! - `\k<club>` where two arms each have a group `club`;
-//! - half a surrogate pair with `i`;
+//! - a character past U+FFFF with a repetition right behind it and no `u`, where only its second half is repeated: write
+//!   `(?:🏆)+`;
+//! - half a surrogate pair with `i`, and beside a repetition that is counted;
 //! - a counted repetition with a choice in it inside another repetition.
 //!
-//! What differs is what a text in UTF-8 cannot tell. A character past U+FFFF is one character to every pattern, not two
-//! without `u`: `masked` stands for `/[^\n]/g`, and a pattern that asks for the two halves,
-//! `[\ud800-\udbff][\udc00-\udfff]`, finds nothing. Half of a pair is U+FFFD.
+//! A count counts what JavaScript counts: `[^']{4,}` without `u` is found in `🏆🏆`, which is four UTF-16 units. `halves.rs`
+//! does that for `{2}`, `{2,}` and `{0,80}` of whatever takes characters past U+FFFF.
+//!
+//! What differs is what a text in UTF-8 cannot tell. A match that would begin or end in the middle of a character past
+//! U+FFFF reaches over all of it. Where nothing is counted such a character is one to every pattern, not two without
+//! `u`: `.` takes it whole and `..` does not match it, `masked` stands for `/[^\n]/g`, and a pattern that asks for the
+//! two halves, `[\ud800-\udbff][\udc00-\udfff]`, finds nothing. Half of a pair is U+FFFD.
 //!
 //! With the flags `iu` a class that holds `\W` differs too: `[\W_]` matches `k` and `s` and `[^\W]` does not, because
 //! `K` (Kelvin) and `ſ` fold to them. So does `\1` with `i` on such a letter.
 mod facts;
 mod fold;
+mod halves;
 mod kept;
 mod ops;
 mod pattern;

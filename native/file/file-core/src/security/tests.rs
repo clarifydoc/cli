@@ -91,6 +91,17 @@ fn a_quoted_value_with_the_name_of_a_credential_is_found() {
 }
 
 #[test]
+fn the_length_of_a_credential_is_counted_in_utf16() {
+    // `🏆` counts twice: four units for the value of a name, three for the password of a connection.
+    for (value, count) in [("🏆🏆", 1), ("a🏆b", 1), ("🏆ab", 1), ("🏆a", 0), ("éab", 0), ("éabc", 1)] {
+        assert_eq!(found(&format!("$token: '{value}';")).len(), count, "{value}");
+    }
+    for (pass, count) in [("🏆a", 1), ("a🏆", 1), ("🏆", 0), ("éa", 0), ("éab", 1)] {
+        assert_eq!(found(&format!("redis://coach:{pass}@garage")).len(), count, "{pass}");
+    }
+}
+
+#[test]
 fn a_placeholder_is_no_credential() {
     let values = [
         "${CLUB}",
