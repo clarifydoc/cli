@@ -35,3 +35,4 @@ dist-base/
 # Rust build output (native/*-reader.wasm is committed, the linker's module is not)
 native/target/
 native/linker.wasm
+native/file-reader.wasm

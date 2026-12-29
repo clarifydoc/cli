@@ -9,6 +9,7 @@
   "files": [
     "dist",
     "!dist/**/*.map",
+    "!dist/native/file-reader.wasm",
     "!dist/native/linker.wasm",
     "docker",
     "ci",

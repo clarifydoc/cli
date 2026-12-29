@@ -16,7 +16,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LINKER, NATIVE_READERS } from "./native-readers.mjs";
+import { ENGINE_MODULES, NATIVE_READERS } from "./native-readers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const strict = process.argv.includes("--strict");
@@ -81,9 +81,11 @@ for (const { name } of NATIVE_READERS) {
   }
   copyFileSync(from, join(nativeOut, wasm));
 }
-// The linker is there only where somebody built it (scripts/build-linker.mjs); the package leaves it out.
-const linker = join(root, "native", `${LINKER}.wasm`);
-if (existsSync(linker)) copyFileSync(linker, join(nativeOut, `${LINKER}.wasm`));
+// A module of the engine in Rust is there only where somebody built it (scripts/build-engine.mjs); the package leaves it out.
+for (const name of ENGINE_MODULES) {
+  const module = join(root, "native", `${name}.wasm`);
+  if (existsSync(module)) copyFileSync(module, join(nativeOut, `${name}.wasm`));
+}
 // The licences of every crate the readers link, which scripts/check-licences.mjs compares with the crates themselves.
 const licences = join(root, "native", "licences");
 for (const licence of readdirSync(licences)) copyFileSync(join(licences, licence), join(nativeOut, licence));
