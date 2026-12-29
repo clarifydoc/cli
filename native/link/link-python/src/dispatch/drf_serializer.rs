@@ -2,22 +2,23 @@
 //! `validate_<field>` and `validate`, `serializer.save()` runs `create` or, for a serializer that was built with an instance, `update`,
 //! and a read of `.data` runs `to_representation`.
 
-use super::drf::{is_generic_view, on_local, serializer_runs, ClassAt, ClassIndex, SerializerRun};
-use link_api::{NumberSet, Res, Run, Text};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
-use link_shared::written::{after_last, is_class_like};
+use super::classes::ClassAt;
+use super::drf::{is_generic_view, on_local, serializer_runs, SerializerRun, Serializers};
+use link_api::{once_or_try, NumberSet, Res, Run, Text};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
+use link_shared::written::{after_last, ends_with_part, is_class_like};
 use model::{said, CallInfo, Confidence, FileAnalysis, FunctionInfo, FunctionInfoLocalTypes, Str};
+use std::cell::OnceCell;
 
 /// The links of `drf-serializer`.
 // port: src/extractors/plugins/python/django/serializer-dispatch.ts#DrfSerializerResolver.resolve@2888ebaa1f79
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let mut links = Vec::new();
     let mut seen = NumberSet::default();
-    let Some((index, sites)) = serializer_sites(cx)? else { return Ok(links) };
-    for site in sites {
-        serializer_runs(&index, site.serializer, site.run, &mut |file, symbol, line| {
-            if seen.insert((site.source, (file, symbol))) {
-                let target = Spot { file, symbol, line };
+    let serializers = OnceCell::new();
+    for site in serializer_sites(cx, &serializers)? {
+        serializer_runs(once_or_try(&serializers, || Serializers::new(cx))?, site.serializer, site.run, &mut |target| {
+            if seen.insert((site.source, (target.file, target.symbol))) {
                 links.push(DispatchLink { by_text: true, ..DispatchLink::between(site.source, site.call_name, target, Confidence::Inferred) });
             }
         })?;
@@ -33,13 +34,6 @@ struct Site<'m> {
     run: SerializerRun,
 }
 
-/// How a serializer is built: `save()` of one without an instance creates.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Create,
-    Update,
-}
-
 /// The parts of the key that the extraction gives the building of a serializer (`drf-serializer:update:data`).
 // port: src/extractors/plugins/python/django/drf.ts#keyParts@4e5e5e61594f
 fn key_parts<'m>(call: &CallInfo, run: &Run<'m>) -> impl Iterator<Item = &'m str> {
@@ -47,10 +41,11 @@ fn key_parts<'m>(call: &CallInfo, run: &Run<'m>) -> impl Iterator<Item = &'m str
     parts.into_iter().flat_map(|parts| parts.split(':'))
 }
 
+/// What `save()` does with a serializer that a call builds: one without an instance creates.
 // port: src/extractors/plugins/python/django/drf.ts#saveModeOf@10424fc6b51c
-fn save_mode(call: &CallInfo, run: &Run) -> Option<Mode> {
+fn save_mode(call: &CallInfo, run: &Run) -> Option<SerializerRun> {
     let says = |mode| key_parts(call, run).any(|part| part == mode);
-    says("update").then_some(Mode::Update).or_else(|| says("create").then_some(Mode::Create))
+    says("update").then_some(SerializerRun::Update).or_else(|| says("create").then_some(SerializerRun::Create))
 }
 
 // port: src/extractors/plugins/python/django/drf.ts#readsSerializerData@c653387198ff
@@ -68,25 +63,22 @@ fn calls_serializer(function: &FunctionInfo, run: &Run) -> bool {
     function.calls.of(run.model()).iter().any(|call| on_serializer(run.text(call.name)).is_some() || reads_data(call, run))
 }
 
-/// The places in the files, and the classes they were found with. None where no function has a call to look at.
+/// The places in the files. `serializers` is made where a function has a call to look at.
 // port: src/extractors/plugins/python/django/serializer-dispatch.ts#serializerSites@82e4554788d0
-fn serializer_sites<'c, 'r, 'm>(cx: &'c DispatchCx<'r, 'm>) -> Res<Option<(ClassIndex<'c, 'r, 'm>, Vec<Site<'m>>)>> {
-    let mut found = None;
+fn serializer_sites<'c, 'r, 'm>(cx: &'c DispatchCx<'r, 'm>, serializers: &OnceCell<Serializers<'c, 'r, 'm>>) -> Res<Vec<Site<'m>>> {
+    let mut sites = Vec::new();
     for file in cx.files() {
         for (class, function) in functions_of(cx.run, file).filter(|(_, function)| calls_serializer(function, cx.run)) {
-            if found.is_none() {
-                found = Some((ClassIndex::new(cx)?, Vec::new()));
-            }
-            let (index, sites) = found.as_mut().expect("it was made above");
-            Scan { index, file, function, view: class.map(|class| ClassAt { class, file }) }.sites(sites)?;
+            let serializers = once_or_try(serializers, || Serializers::new(cx))?;
+            Scan { serializers, file, function, view: class.map(|class| ClassAt { class, file }) }.sites(&mut sites)?;
         }
     }
-    Ok(found)
+    Ok(sites)
 }
 
 /// A function that is looked at, and the class that it is a method of.
 struct Scan<'e, 'c, 'r, 'm> {
-    index: &'e ClassIndex<'c, 'r, 'm>,
+    serializers: &'e Serializers<'c, 'r, 'm>,
     file: &'m FileAnalysis,
     function: &'m FunctionInfo,
     view: Option<ClassAt<'m>>,
@@ -94,17 +86,16 @@ struct Scan<'e, 'c, 'r, 'm> {
 
 impl<'m> Scan<'_, '_, '_, 'm> {
     fn sites(&self, sites: &mut Vec<Site<'m>>) -> Res<()> {
-        let run = self.index.cx.run;
+        let run = self.serializers.classes.cx.run;
         let model = run.model();
-        let symbol = symbol_of(run, self.view.map(|view| view.class), self.function);
+        let source = Spot::of_method(run, self.file.file_path, self.view.map(|view| view.class), self.function);
         for call in self.function.calls.of(model) {
             let name = run.text(call.name);
             let used = if let Some((local, method)) = on_serializer(name) {
                 self.type_of(local)?.and_then(|(serializer, mode)| {
                     let run = match (method, mode) {
                         ("is_valid", _) => SerializerRun::IsValid,
-                        (_, Some(Mode::Create)) => SerializerRun::Create,
-                        (_, Some(Mode::Update)) => SerializerRun::Update,
+                        (_, Some(run)) => run,
                         (_, None) => return None,
                     };
                     Some((serializer, run))
@@ -116,8 +107,7 @@ impl<'m> Scan<'_, '_, '_, 'm> {
                 None
             };
             if let Some((serializer, run)) = used {
-                let source = Spot { file: self.file.file_path, symbol, line: call.line };
-                sites.push(Site { source, call_name: call.name.into(), serializer, run });
+                sites.push(Site { source: source.at(call.line), call_name: call.name.into(), serializer, run });
             }
         }
         Ok(())
@@ -137,23 +127,23 @@ impl<'m> Scan<'_, '_, '_, 'm> {
     }
 
     fn serializer_named(&self, written: &str) -> Res<Option<ClassAt<'m>>> {
-        let Some(class) = self.index.class_named(written, self.file)? else { return Ok(None) };
-        Ok(self.index.is_serializer(class)?.then_some(class))
+        let Some(class) = self.serializers.classes.class_named(written, self.file)? else { return Ok(None) };
+        Ok(self.serializers.is_serializer(class)?.then_some(class))
     }
 
     /// The serializer of the view that has the function.
     fn view_serializer(&self) -> Res<Option<ClassAt<'m>>> {
         let Some(view) = self.view else { return Ok(None) };
-        let chain = self.index.chain_of(view)?;
-        if chain.external.iter().any(|base| is_generic_view(self.index.cx.run.texts.get(*base))) {
-            return self.index.view_serializer(&chain);
+        let chain = self.serializers.classes.chain_of(view)?;
+        if chain.external.iter().any(|base| is_generic_view(self.serializers.classes.cx.run.texts.get(*base))) {
+            return self.serializers.view_serializer(&chain);
         }
         Ok(None)
     }
 
     /// The way in which the function builds its serializer, where all of its calls that do say the same.
-    fn mode_of(&self, builds: impl Fn(&str) -> bool) -> Option<Mode> {
-        let run = self.index.cx.run;
+    fn mode_of(&self, builds: impl Fn(&str) -> bool) -> Option<SerializerRun> {
+        let run = self.serializers.classes.cx.run;
         let mut modes = self.function.calls.of(run.model()).iter().filter(|call| builds(run.text(call.name))).map(|call| save_mode(call, run));
         let first = modes.next()?;
         first.filter(|_| modes.all(|mode| mode == first))
@@ -161,8 +151,8 @@ impl<'m> Scan<'_, '_, '_, 'm> {
 
     /// The serializer that a local holds: what it was built as, or what the library hands to `perform_create` and
     /// `perform_update`. A local that is built in two ways has none.
-    fn type_of(&self, local: &str) -> Res<Option<(ClassAt<'m>, Option<Mode>)>> {
-        let run = self.index.cx.run;
+    fn type_of(&self, local: &str) -> Res<Option<(ClassAt<'m>, Option<SerializerRun>)>> {
+        let run = self.serializers.classes.cx.run;
         let model = run.model();
         let mut types = self.function.local_types.unwrap_or_default().of(model).iter().filter(|held| run.text(held.name) == local);
         if let Some(first) = types.next() {
@@ -171,7 +161,7 @@ impl<'m> Scan<'_, '_, '_, 'm> {
                 return Ok(None);
             }
             if let Some(written) = said(Some(first.r#type)).map(|written| run.text(written)) {
-                let builds = |name: &str| name.strip_suffix(written).is_some_and(|before| before.is_empty() || before.ends_with('.'));
+                let builds = |name: &str| ends_with_part(name, written, ".");
                 return Ok(self.serializer_named(written)?.map(|serializer| (serializer, self.mode_of(builds))));
             }
             if first.from.is_some_and(|from| run.text(from) == "self.get_serializer()") {
@@ -180,8 +170,8 @@ impl<'m> Scan<'_, '_, '_, 'm> {
             return Ok(None);
         }
         let mode = match run.text(self.function.name) {
-            "perform_create" => Mode::Create,
-            "perform_update" => Mode::Update,
+            "perform_create" => SerializerRun::Create,
+            "perform_update" => SerializerRun::Update,
             _ => return Ok(None),
         };
         let given = self.function.params.of(model).iter().map(|param| run.text(param.name)).find(|name| *name != "self");

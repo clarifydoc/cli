@@ -17,5 +17,5 @@ link/link-core/src/tail/parameters/dispatch.rs symbol-linker 1300 parameterDispa
 link/link-core/src/tail/solve/solver.rs value-flow 396 solveValueFlow@793073a3e106+21
 link/link-java-kotlin/src/dispatch/aop_advice/pointcut.rs extractors/plugins/java-kotlin/aop-advice 325 parsePointcut@fb287a084c06+281
 link/link-javascript/src/dispatch/flows/event_bus.rs extractors/plugins/javascript/bus-events 238 JsEventBusResolver.resolve@b90626c73111+501
-link/link-python/src/dispatch/drf/mod.rs extractors/plugins/python/django/drf 216 PythonClassIndex.moduleFile@982514764bfd+31
+link/link-python/src/dispatch/classes.rs extractors/plugins/python/django/drf 216 PythonClassIndex.moduleFile@982514764bfd+31
 link/link-python/src/dispatch/drf/runs.rs extractors/plugins/python/django/drf 464 serializerRuns@72bf5913e142+264

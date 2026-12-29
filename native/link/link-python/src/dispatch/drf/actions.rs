@@ -1,6 +1,6 @@
 //! What the library runs for the action of a view, and which of its bases provides the action.
 
-use super::{Chain, ClassIndex};
+use crate::dispatch::classes::{Chain, ClassIndex};
 use js_regex::js_regex;
 
 /// Whether a base is one of the generic views of the library.

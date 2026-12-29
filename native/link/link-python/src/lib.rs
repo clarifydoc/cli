@@ -1,5 +1,6 @@
 //! What the Python plugin gives the linker.
 
+mod builtins;
 mod calls;
 pub mod dispatch;
 pub mod facts;

@@ -66,7 +66,6 @@ fn the_views_and_the_serializers_of_django() {
     read(&facts, SERIALIZER_FIELDS, SerializerFields::read, |run, read| {
         let only = |text: &str| vec![run.texts.keep(text)];
         let whole = SerializerFields {
-            meta_model: run.texts.find("Club"),
             method_fields: only("get_size"),
             nested: only("PlayerSerializer"),
             fields: only("size"),

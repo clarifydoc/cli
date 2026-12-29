@@ -1,6 +1,7 @@
 //! The dispatch resolvers of the plugin, each in a file of its own.
 
 pub mod aiosql;
+mod classes;
 pub mod django_command;
 pub mod django_template_url;
 mod drf;

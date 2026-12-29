@@ -28,8 +28,6 @@ pub fn serializer_class(run: &Run, fact: &RouteFact) -> Res<Option<Text>> {
 /// The body of a serializer (`DrfSerializerFieldsFact`). A field that is not there is an empty list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SerializerFields {
-    /// `Meta.model`, the last part of its name.
-    pub meta_model: Option<Text>,
     /// The methods that compute a field: `size = SerializerMethodField()` has `get_size`.
     pub method_fields: Vec<Text>,
     /// The classes of the fields that are serializers themselves.
@@ -53,7 +51,6 @@ impl SerializerFields {
         let mut read = SerializerFields::default();
         read_data(run, fact, &mut |data, field| {
             match field {
-                "metaModel" => read.meta_model = Some(data.text()?),
                 "methodFields" => {
                     read.method_fields = data.list(|data| {
                         let mut method = Text::EMPTY;
