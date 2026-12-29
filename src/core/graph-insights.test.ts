@@ -96,6 +96,49 @@ describe.skipIf(!hasNativeModule("linker"))("the graph insights in Rust", () => 
     }
   }, 120_000);
 
+  /** Clubs of six files that all name each other, and files alone up to `count`; the first of each club names one of each of the next two. */
+  function league(count: number, clubs: number): GraphInput {
+    const paths = Array.from({ length: count }, (_, at) => `league/${String((at * 7919) % count).padStart(4, "0")}.ts`);
+    const pairs: Array<[number, number]> = [];
+    for (let club = 0; club < clubs; club++) {
+      for (let a = 0; a < 6; a++) for (let b = 0; b < a; b++) pairs.push([club * 6 + a, club * 6 + b]);
+      for (const next of [1, 2]) pairs.push([club * 6, ((club + next) % clubs) * 6 + next]);
+    }
+    const componentGraph: Record<string, string[]> = {};
+    for (const [from, to] of pairs) (componentGraph[paths[from]!] ??= []).push(paths[to]!);
+    return {
+      files: paths.map((path) => ({ path, lineCount: 10 })),
+      linkGraph: pairs.map(([from, to]) => ({ source: paths[from]!, target: paths[to]!, proximity: 1, reason: "imports", calls: [] })),
+      componentGraph, symbolLinks: [],
+    };
+  }
+
+  it("change their way above 1000 and above 5000 files, as TypeScript does", () => {
+    const at = (count: number) => {
+      const [ts, rust] = both(league(count, 5));
+      expect(rust, `${count} files`).toBe(ts);
+      const { communities, suggestedQuestions } = JSON.parse(rust) as ReturnType<typeof insightSteps>;
+      return { communities: Object.keys(communities).length, bridges: suggestedQuestions.filter(({ type }) => type === "bridge-node").map(({ why }) => /\((.*?)\)/.exec(why)![1]) };
+    };
+    // Up to 1000 files a bridge is what most paths lead over, behind that what most links meet: a whole number.
+    expect(at(1000).bridges).not.toEqual(at(1001).bridges);
+    expect(at(1001)).toEqual({ communities: 5 + 1001 - 30, bridges: ["7.000", "7.000", "7.000"] });
+    // Behind 5000 files there are no communities, and no bridge between them.
+    expect(at(5000)).toEqual({ communities: 5 + 5000 - 30, bridges: ["7.000", "7.000", "7.000"] });
+    expect(at(5001)).toEqual({ communities: 0, bridges: [] });
+  });
+
+  it("leave a community whole that is too large and has no parts, as TypeScript does", () => {
+    // More than ten files are too many here. Graphs above have such communities that come apart.
+    for (const count of [10, 11, 12, 40]) {
+      const paths = Array.from({ length: count }, (_, at) => `club${at}.ts`);
+      const linkGraph = paths.slice(1).map((source): LinkInfo => ({ source, target: paths[0]!, proximity: 1, reason: "imports", calls: [] }));
+      const [ts, rust] = both({ files: paths.map((path) => ({ path })), linkGraph, componentGraph: {}, symbolLinks: [] });
+      expect(rust, `${count} files`).toBe(ts);
+      expect((JSON.parse(rust) as ReturnType<typeof insightSteps>).communities).toEqual({ 0: paths.sort() });
+    }
+  });
+
   it("know a file of the name __proto__ as TypeScript does", () => {
     // An object that was read from JSON has the name as a key of its own.
     const componentGraph = JSON.parse('{"__proto__": ["club.ts"], "club.ts": ["__proto__"]}') as Record<string, string[]>;
