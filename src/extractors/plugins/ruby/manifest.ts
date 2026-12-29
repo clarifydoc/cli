@@ -23,6 +23,7 @@ export const rubyManifest: LanguagePluginManifest = {
   testCommand: rubyTestCommand,
   projectCommands: rubyProjectCommands,
   language: "ruby",
+  ownObjectWords: { methods: ["self"], fields: ["self"] },
   lexicalClassRanges: true,
   callPathsFromHead: true,
   family: "ruby",

@@ -34,7 +34,7 @@ export const MANIFEST_FACTS = [
   "candidateTypeUnions", "classMemberHolders", "explicitSelfMembers", "interfacesGiveClassMembers", "memberBlocks",
   "memberForwarders", "mixinsCallIncluders", "multipleInheritance", "namedArgumentsByDeclaredType", "overloadsDelegate",
   "platformFunctionTypes", "rightmostBaseFirst", "selfReceivers", "selfTypedMembers", "untypedReceiverMembers",
-  "untypedReceiverNeedsClassInSight", "asyncResultTypes", "bindsStructFields",
+  "untypedReceiverNeedsClassInSight", "asyncResultTypes", "bindsStructFields", "ownObjectWords",
   // what a language is for
   "clientOnly", "apiContract", "schemaFormat", "handlerByServiceTie", "testCasesAreNoLinkTarget",
   // what file and member names mean

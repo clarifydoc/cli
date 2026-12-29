@@ -4,10 +4,9 @@ use super::RouteLinks;
 use crate::calls::guards;
 use crate::tables::{bare_class_name, ClassEntry};
 use crate::{Link, Res, Site, TypeRef};
-use js_regex::js_regex;
 use link_api::Text;
 use link_shared::written::is_one_word;
-use model::{CallInfo, ClassInfo, Confidence, FunctionInfo, SymbolLinkStrategy};
+use model::{CallInfo, ClassInfo, Confidence, FunctionInfo, LanguagePluginManifestOwnObjectWords, List, Str, SymbolLinkStrategy};
 
 /// The class that a route belongs to, and the class around the route whose method handles it.
 #[derive(Clone, Copy)]
@@ -16,6 +15,8 @@ struct Owner<'m> {
     entry: ClassEntry,
     class: Option<&'m ClassInfo>,
     host: &'m ClassInfo,
+    /// What the language writes before a member of the current object.
+    words: Option<&'m LanguagePluginManifestOwnObjectWords>,
 }
 
 impl<'m> RouteLinks<'_, '_, 'm> {
@@ -23,7 +24,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
     /// through the `GetById` of `RestController`, which calls the abstract `GetResourceById`, reaches
     /// `MatchController.GetResourceById`, and never that of another subclass. Before them the body of the class itself: what it
     /// states there (`queryset = Club.objects.all()`) is what the handlers it inherits serve.
-    // port: src/core/symbol-linker.ts#ownerOverrideLinks@2da031a00b9a
+    // port: src/core/symbol-linker.ts#ownerOverrideLinks@c17d1a21fb46
     pub(in crate::calls) fn owner_override_links(&self, owner: Text, handler: Text) -> Res<Vec<Link>> {
         let (cx, run, model, line) = (self.cx, self.cx.run, self.cx.run.model(), self.route.line);
         let written = run.texts.get(handler);
@@ -48,8 +49,9 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         let on_line = handlers.clone().find(|method| method.line <= line && line <= method.end_line);
         let Some(action) = on_line.or_else(|| handlers.next()) else { return Ok(Vec::new()) };
         let mut links: Vec<Link> = body.into_iter().collect();
+        let words = run.facts_for(run.language_of(self.file)).and_then(|stated| stated.own_object_words).map(|words| words.of(model));
         for call in action.calls.of(model) {
-            links.extend(self.of_owner(Owner { name: owner, entry, class, host }, handler, call)?);
+            links.extend(self.of_owner(Owner { name: owner, entry, class, host, words }, handler, call)?);
         }
         Ok(links)
     }
@@ -65,7 +67,10 @@ impl<'m> RouteLinks<'_, '_, 'm> {
             let Some(link) = link else { return Ok(None) };
             return self.with_type_arguments(Link { strategy: SymbolLinkStrategy::RouteOverride, ..link }, handed, owner).map(Some);
         }
-        let Some(name) = own_member(run.text(call.name)).and_then(|name| run.texts.find(name)).filter(|name| *name != handler) else { return Ok(None) };
+        let own = self.behind_word(run.text(call.name), owner.words.map(|words| words.methods));
+        let Some(name) = Some(own).filter(|name| is_one_word(name)).and_then(|name| run.texts.find(name)).filter(|name| *name != handler) else {
+            return Ok(None);
+        };
         if !owner.host.methods.of(run.model()).iter().any(|method| Text::from(method.name) == name) {
             return Ok(None);
         }
@@ -76,15 +81,24 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         self.with_type_arguments(link, run.texts.get(owner.name), owner).map(Some)
     }
 
+    /// The name without the word that it begins with, where that is one of these: `rest` of `this.rest`.
+    // port: src/core/symbol-linker.ts#behindWord@9cf2f2109ca5
+    fn behind_word<'t>(&self, name: &'t str, words: Option<List<Str>>) -> &'t str {
+        let run = self.cx.run;
+        let words = words.map_or(&[][..], |words| words.of(run.model()));
+        words.iter().find_map(|word| name.strip_prefix(run.text(*word))?.strip_prefix('.')).unwrap_or(name)
+    }
+
     /// The type that the class of the route hands its base for the field that a call is made on: `_factory.All()`.
     fn handed_to_field(&self, owner: Owner<'m>, call: &CallInfo) -> Option<&'m str> {
         let (cx, run) = (self.cx, self.cx.run);
-        let read = js_regex!(r"^(?:this\.)?(\w+)\.(\w+)$", "").exec(run.text(call.name), 0)?;
+        let on_field = self.behind_word(run.text(call.name), owner.words.map(|words| words.fields));
+        let (field, _) = on_field.split_once('.').filter(|(field, method)| is_one_word(field) && is_one_word(method))?;
         let class = owner.class?;
         if bare_class_name(run.text(class.extends?)) != run.texts.get(run.class_name(owner.host)) {
             return None;
         }
-        cx.handed_type(class, owner.host, run.texts.find(read.get(1)?)?).filter(|handed| !handed.is_empty())
+        cx.handed_type(class, owner.host, run.texts.find(field)?).filter(|handed| !handed.is_empty())
     }
 
     /// The link, with the types that the class of its target is used with where a value of the written type is called.
@@ -93,10 +107,4 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         let type_args = types.map(|types| self.cx.caches.calls.keep_type_arguments(types.into()));
         Ok(Link { type_args: type_args.or(link.type_args), ..link })
     }
-}
-
-/// The member that a call on the object itself names: `rest` of `rest`, `this.rest`, `self.rest` and `base.rest`.
-pub(super) fn own_member(name: &str) -> Option<&str> {
-    let bare = ["this.", "self.", "base."].iter().find_map(|head| name.strip_prefix(head)).unwrap_or(name);
-    is_one_word(bare).then_some(bare)
 }

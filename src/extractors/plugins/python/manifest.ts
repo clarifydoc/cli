@@ -51,6 +51,7 @@ export const pythonManifest: LanguagePluginManifest = {
   extensions: [".py", ".pyw", ".ipynb"],
   // A field is only reached through the instance (`this.x`); a bare name never is one.
   explicitSelfMembers: true,
+  ownObjectWords: { methods: ["self"], fields: ["self"] },
   // A parameter, or a class declared in a function, shadows the module's and an import's namesake.
   lexicalCallScope: true,
   // pytest hands a fixture to every parameter of its name, from the test's own file or a `conftest.py` above it.

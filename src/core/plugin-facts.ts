@@ -171,6 +171,7 @@ const manifestRecord = (plugin: LanguagePluginManifest): Stated<ManifestFacts> =
   platformFunctionTypes: plugin.platformFunctionTypes,
   rightmostBaseFirst: plugin.rightmostBaseFirst,
   selfReceivers: plugin.selfReceivers,
+  ownObjectWords: plugin.ownObjectWords,
   selfTypedMembers: plugin.selfTypedMembers,
   untypedReceiverMembers: plugin.untypedReceiverMembers,
   untypedReceiverNeedsClassInSight: plugin.untypedReceiverNeedsClassInSight,

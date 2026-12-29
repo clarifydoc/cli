@@ -1,4 +1,3 @@
-use super::super::overrides::own_member;
 use super::*;
 use crate::tests::{call, class, classes, params, typed};
 use SymbolLinkStrategy::Direct;
@@ -22,12 +21,15 @@ fn club(methods: &[&str], more: &str) -> String {
     classes(&[class("Club", [2, 19], &methods, &fields(&[r#""extends":"Rest""#, more]))])
 }
 
+/// What stands before a member of the object itself.
+const WORDS: &str = r#""ownObjectWords":{"methods":["this","self","base"],"fields":["this"]}"#;
+
 const BODY: &str = "src/club.ts Club:2 RouteOverride Inferred";
 
 #[test]
 fn the_class_of_a_route_gives_what_it_overrides() {
-    let project =
-        Project::of([(ROUTES, rest(&["this.find", "save", "self.byId", "base.save", "kit.find", "rest"], "")), (CLUB, club(&["find", "byId", "rest"], ""))]);
+    let calls = rest(&["this.find", "save", "self.byId", "base.save", "kit.find", "rest"], "");
+    let project = Project { stated: WORDS, ..Project::of([(ROUTES, calls), (CLUB, club(&["find", "byId", "rest"], ""))]) };
     assert_eq!(overriding(&project, "Club", "Rest.byId"), [BODY, "src/club.ts Club.find:3 RouteOverride Inferred"]);
     assert_eq!(overriding(&project, "Club", "Rest#byId").len(), 2);
     project.ask(r#""handler":null"#, |links| {
@@ -76,7 +78,8 @@ fn a_field_that_the_class_hands_its_base_has_the_type_it_hands() {
     let own = function("constructor", [3, 4], &fields(&[r#""isConstructor":true"#, &params(&[typed("store", "KitStore")])]));
     let club = |base: &str| classes(&[class("Club", [2, 19], std::slice::from_ref(&own), &format!(r#""extends":"{base}","superArgs":["${{store}}"]"#))]);
     let project = |call_name: &'static str, base: &str| {
-        Project::of([(ROUTES, host(call_name)), (CLUB, club(base)), (CUP, String::new())]).means(call_name, (ROUTE, CUP, "KitStore.all", 6, Direct))
+        let files = [(ROUTES, host(call_name)), (CLUB, club(base)), (CUP, String::new())];
+        Project { stated: WORDS, ..Project::of(files) }.means(call_name, (ROUTE, CUP, "KitStore.all", 6, Direct))
     };
     let linked = [BODY, "src/cup.ts KitStore.all:6 RouteOverride Inferred"];
     for (call_name, base) in [("this._kits.all", "Rest"), ("_kits.all", "Rest<Kit>")] {
@@ -84,6 +87,7 @@ fn a_field_that_the_class_hands_its_base_has_the_type_it_hands() {
     }
     assert_eq!(overriding(&project("this._kits.all", "Base"), "Club", "byId"), [BODY], "it hands the field to another class");
     assert_eq!(overriding(&project("this._kits.cup.all", "Rest"), "Club", "byId"), [BODY], "a longer chain is of another object");
+    assert_eq!(overriding(&project("base._kits.all", "Rest"), "Club", "byId"), [BODY], "a word that stands before methods only");
     assert_eq!(overriding(&project("this._cars.all", "Rest"), "Club", "byId"), [BODY], "a field that is not handed on");
 }
 
@@ -115,8 +119,17 @@ fn the_question_for_a_handed_field_is_read_in_the_file_of_the_class() {
     });
 }
 
+/// The calls of the inherited handler that reach what the class of the route overrides.
+fn own_calls(stated: &'static str, calls: &[&str]) -> usize {
+    let project = Project { stated, ..Project::of([(ROUTES, rest(calls, "")), (CLUB, club(&["find", "save"], ""))]) };
+    overriding(&project, "Club", "byId").len() - 1
+}
+
 #[test]
-fn a_member_of_the_object_itself_has_one_word() {
-    assert_eq!(["find", "this.find", "self.find", "base.find"].map(own_member), [Some("find"); 4]);
-    assert_eq!(["kit.find", "this.kit.find", "", "this.", "super.find", "this.self.find"].map(own_member), [None; 6]);
+fn a_language_says_what_stands_before_a_member_of_the_object_itself() {
+    let mine = r#""ownObjectWords":{"methods":["mine","base"],"fields":["mine"]}"#;
+    let own = |name: &str| own_calls(mine, &[name]) == 1;
+    assert_eq!(["find", "mine.find", "base.find"].map(own), [true; 3]);
+    assert_eq!(["this.find", "minefind", "mine", "mine.", "kit.find", "mine.kit.find", "mine.base.find", ""].map(own), [false; 8]);
+    assert_eq!(["find", "this.find", "self.find", "base.find"].map(|name| own_calls("", &[name])), [1, 0, 0, 0], "a language without a word");
 }

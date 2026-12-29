@@ -319,6 +319,7 @@ crate::arenas! { [S: HasModel] S; ModelArenas {
     language_plugin_manifest_self_typed_members: LanguagePluginManifestSelfTypedMembers,
     language_plugin_manifest_nested_classes_are_members: LanguagePluginManifestNestedClassesAreMembers,
     language_plugin_manifest_member_blocks: LanguagePluginManifestMemberBlocks,
+    language_plugin_manifest_own_object_words: LanguagePluginManifestOwnObjectWords,
     language_plugin_manifest_path_call_types_need_scope: LanguagePluginManifestPathCallTypesNeedScope,
     language_plugin_manifest_imports_bind_names: LanguagePluginManifestImportsBindNames,
     entry_manifest_facts_has_true: Entry<ManifestFactsHas, True>,

@@ -2261,6 +2261,13 @@ export interface LanguagePluginManifest {
    */
   selfReceivers?: readonly string[];
   /**
+   * The words before a method and before a field of the current object (C# `this.Find()` and `base.Find()`, `this._kits`; Python
+   * `self.find()`). Where the action of a base class handles a route of a subclass, what it calls on itself reaches what the
+   * subclass overrides or hands it (link strategy `route-override`). Unset: a call without such a word alone (`Find()`,
+   * `_kits.All()`) is one on the object itself there. Leaf data.
+   */
+  ownObjectWords?: { methods: readonly string[]; fields: readonly string[] };
+  /**
    * An extension method (`ParamInfo.isReceiver`) links only from a file that has its declaring file in
    * scope by this language's import rules: the same file, a `using` of its namespace (or `using static`
    * of its class), its own or an enclosing namespace, a project-wide import, an imported project. Needs

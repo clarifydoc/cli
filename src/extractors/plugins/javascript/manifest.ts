@@ -131,6 +131,9 @@ const NPM_FRAMEWORK_HINTS: Readonly<Record<string, string>> = {
   "kysely": "kysely",
 };
 
+/** `self` is the usual name of a kept `this`. */
+const OWN_OBJECT_WORDS = { methods: ["this", "self"], fields: ["this"] } as const;
+
 /** A file of one of these is one component: a `.vue` or a `.svelte` is read as the language of its script. */
 const COMPONENT_EXTENSIONS = [".vue", ".jsx", ".tsx", ".svelte"] as const;
 
@@ -172,6 +175,7 @@ export const typescriptManifest: LanguagePluginManifest = {
   testCommand: jsTestCommand,
   projectCommands: jsProjectCommands,
   language: "typescript",
+  ownObjectWords: OWN_OBJECT_WORDS,
   overloadedMembers: true,
   lexicalClassRanges: true,
   statesModuleNames: true,
@@ -242,6 +246,7 @@ export const javascriptManifest: LanguagePluginManifest = {
   routerOutlet: JS_ROUTER_OUTLET,
   testCommand: jsTestCommand,
   language: "javascript",
+  ownObjectWords: OWN_OBJECT_WORDS,
   lexicalClassRanges: true,
   statesModuleNames: true,
   statesServerListens: true,

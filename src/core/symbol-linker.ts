@@ -26506,6 +26506,12 @@ function buildSubclassIndex(ctx: LinkContext): Map<string, Array<{ name: string;
   return out;
 }
 
+/** `name` without the word it begins with, where that is one of `words` (`this.find`: `find`). */
+function behindWord(name: string, words: readonly string[] | undefined): string {
+  const word = words?.find((w) => name.startsWith(`${w}.`));
+  return word === undefined ? name : name.slice(word.length + 1);
+}
+
 /**
  * The overrides a route's own class supplies for the methods its base-class
  * handler calls on itself: a route served by `MatchController` through the
@@ -26552,9 +26558,10 @@ function ownerOverrideLinks(
       relation: "calls",
     });
   }
+  const words = factsFor(analysis.language)?.ownObjectWords;
   for (const call of action.calls) {
     // `_providerFactory.All()` on a field the owner handed the base: on the owner's type.
-    const onField = /^(?:this\.)?(\w+)\.(\w+)$/.exec(call.name);
+    const onField = /^(\w+)\.\w+$/.exec(behindWord(call.name, words?.fields));
     const handed = onField && ownerClass && bareClassName(ownerClass.extends) === host.name ? handedType(ownerClass, host, onField[1]!) : null;
     if (handed) {
       // The owner writes the type, so its imports say which class it is.
@@ -26571,8 +26578,8 @@ function ownerOverrideLinks(
       }
       continue;
     }
-    const name = /^(?:this\.|self\.|base\.)?(\w+)$/.exec(call.name)?.[1];
-    if (!name || name === handlerName || !own.has(name)) continue;
+    const name = behindWord(call.name, words?.methods);
+    if (name === handlerName || !/^\w+$/.test(name) || !own.has(name)) continue;
     const override = findMethodInClass(ctx, route.owner!, owner.file, name);
     if (!override || override.symbol === `${host.name}.${name}`) continue;
     const typeArgs = typeArgumentsAt(ctx, route.owner!, owner.file, override.file, override.symbol);

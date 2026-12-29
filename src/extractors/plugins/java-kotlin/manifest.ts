@@ -136,6 +136,9 @@ const JVM_UNWRAP_CALLS: Readonly<Record<string, readonly string[]>> = {
   block: ["Mono"],
 };
 
+/** `self` is the usual name of the proxy that a bean is handed of itself. */
+const OWN_OBJECT_WORDS = { methods: ["this", "self"], fields: ["this"] } as const;
+
 export const javaManifest: LanguagePluginManifest = {
   docComments: C_STYLE_DOCS,
   migrationFiles: jvmMigrationFiles,
@@ -143,6 +146,7 @@ export const javaManifest: LanguagePluginManifest = {
   projectCommands: jvmProjectCommands,
   language: "java",
   overloadedMembers: true,
+  ownObjectWords: OWN_OBJECT_WORDS,
   lexicalClassRanges: true,
   ownerPathTypes: true,
   callPathsFromHead: true,
@@ -194,6 +198,7 @@ export const kotlinManifest: LanguagePluginManifest = {
   blockingCalls: /^(?:runBlocking|Thread\.sleep)$/,
   language: "kotlin",
   overloadedMembers: true,
+  ownObjectWords: OWN_OBJECT_WORDS,
   namedArgumentsByDeclaredType: true,
   lexicalClassRanges: true,
   ownerPathTypes: true,

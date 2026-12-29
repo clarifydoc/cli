@@ -34,6 +34,8 @@ export const phpManifest: LanguagePluginManifest = {
   extensions: [".php", ".inc"],
   // A field is only reached through the instance (`this.x`); a bare name never is one.
   explicitSelfMembers: true,
+  // `$this->find()` and `self::find()`.
+  ownObjectWords: { methods: ["this", "self"], fields: ["this"] },
   mixinsCallIncluders: true,
   // `$this->writeUTF()` calls the declared `writeUtf`; `$Repo` is still not `$repo`.
   caseInsensitiveCallables: true,

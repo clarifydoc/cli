@@ -79,6 +79,7 @@ crate::records! { [S: HasModel] S;
             binding_labels: LanguagePluginManifestBindingLabels = "bindingLabels",
             named_arguments_by_declared_type: bool = "namedArgumentsByDeclaredType",
             self_receivers: List<Str> = "selfReceivers",
+            own_object_words: Id<LanguagePluginManifestOwnObjectWords> = "ownObjectWords",
             extensions_need_import: bool = "extensionsNeedImport",
             library_parts_need_interface_in_scope: bool = "libraryPartsNeedInterfaceInScope",
             parts_extend_library_types: bool = "partsExtendLibraryTypes",
@@ -177,6 +178,12 @@ crate::records! { [S: HasModel] S;
         required {
             self_: Str = "self",
             self_type: Str = "selfType",
+        }
+    }
+    LanguagePluginManifestOwnObjectWords {
+        required {
+            methods: List<Str> = "methods",
+            fields: List<Str> = "fields",
         }
     }
     LanguagePluginManifestPathCallTypesNeedScope {
