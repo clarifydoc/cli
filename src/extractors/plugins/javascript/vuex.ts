@@ -1,5 +1,5 @@
 import type { Node, Tree } from "web-tree-sitter";
-import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo, Language, PropBinding, SymbolLink } from "../../../types/analysis.js";
+import type { CallInfo, ClassInfo, FileAnalysis, FunctionInfo, Language, PropBinding, ShapeExpr, SymbolLink } from "../../../types/analysis.js";
 import type { DispatchResolver } from "../../dispatch/base.js";
 import { buildFilePathMap, resolveTarget } from "../../shared/link-scoring.js";
 import { factoryActions, importedName, type FactoryAction, type FactoryContext } from "./vuex-factories.js";
@@ -257,6 +257,13 @@ type Target = { file: string; symbol: string; line: number; viaType?: string; vi
 type Hit = { file: FileAnalysis; fn?: FunctionInfo; also?: Target[] };
 export type Module = { file: FileAnalysis; exported: string };
 
+/** The value a module is built of in its file: the one under its exported or its local name, or the one that names in turn. */
+function moduleValue(mod: Module): ShapeExpr | undefined {
+  const values = mod.file.storeShapes?.values;
+  const value = ownValue(values, mod.exported) ?? ownValue(values, localName(mod.file, mod.exported));
+  return (value && "ref" in value ? ownValue(values, value.ref) : undefined) ?? value;
+}
+
 /**
  * The mutations a module's table holds that are written in a file other than the module's own: the tables it spreads or
  * merges (`...baseMutations`, `Object.assign({}, mutations, extra)`, as `literalAction` reads them) and what a project factory
@@ -281,9 +288,7 @@ export function foreignMutations(stores: VuexStores, mod: Module): { tables: Set
     };
     for (const name of f.storeShapes?.spreads?.mutations ?? []) take(f, name, 0);
   }
-  const values = mod.file.storeShapes?.values;
-  let value = values?.[mod.exported] ?? values?.[localName(mod.file, mod.exported)];
-  if (value && "ref" in value && values?.[value.ref]) value = values[value.ref];
+  const value = moduleValue(mod);
   if (value) {
     for (const hits of factoryActions(mod.file, value, ctx, "mutations").values()) {
       for (const a of hits) {
@@ -501,13 +506,10 @@ export class VuexDispatchResolver implements DispatchResolver {
     /** A module a project factory builds: the action its `actions` object names (vuex-factories.ts). */
     const tables = new Map<string, Map<string, FactoryAction[]>>();
     const factoryAction = (mod: Module, act: string, section: Section): Hit | null => {
-      const values = mod.file.storeShapes?.values;
-      if (!values) return null;
       const memoKey = `${section}\0${mod.file.filePath}\0${mod.exported}`;
       let table = tables.get(memoKey);
       if (!table) {
-        let value = values[mod.exported] ?? values[localName(mod.file, mod.exported)];
-        if (value && "ref" in value && values[value.ref]) value = values[value.ref];
+        const value = moduleValue(mod);
         table = value ? factoryActions(mod.file, value, ctx, section) : new Map();
         tables.set(memoKey, table);
       }

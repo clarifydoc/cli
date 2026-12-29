@@ -5,7 +5,7 @@
 
 use super::names::{follow_name, function_named, function_of};
 use crate::prop_values::at_key;
-use link_api::{outside, NumberTable, Res, Text};
+use link_api::{NumberTable, Res, Text};
 use link_shared::dispatch::DispatchCx;
 use model::{Dict, FileId, FunctionInfo, Num, ShapeEntry, ShapeExpr, ShapeFunction};
 use std::rc::Rc;
@@ -16,9 +16,8 @@ const MAX_CALLS: u32 = 8;
 /// How deep the objects are followed that an object spreads in.
 const MAX_SPREADS: u32 = 4;
 
-/// How deep one expression is worked out inside the other. The facts hold none that is written so deep: only a name that stands for
-/// itself (`const kit = { home: kit.home }`) comes here, for which the TypeScript runs out of its stack.
-const MAX_NESTING: u32 = 500;
+/// How many expressions are worked out one inside the other. What is written by hand nests a few.
+const MAX_NESTING: usize = 500;
 
 /// A table of a store module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,11 +83,11 @@ struct Scope<'m> {
     depth: u32,
 }
 
-/// The names that are just worked out, each with the depth of its scope.
-type Open = Vec<(u32, Text)>;
+/// The expressions that are just worked out, each with the scope that it stands in.
+type Open<'m> = Vec<(*const ShapeExpr, *const Scope<'m>)>;
 
 /// The table of the module that the value builds. Empty where the value is no call of a factory whose result has such a table.
-// port: src/extractors/plugins/javascript/vuex-factories.ts#factoryActions@7dcc89c92b34
+// port: src/extractors/plugins/javascript/vuex-factories.ts#factoryActions@816fb561fa28
 pub fn factory_actions<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, value: &'m ShapeExpr, section: Section) -> Res<FactoryActions<'m>> {
     let factories = Factories { cx };
     let top = Rc::new(Scope { file, bound: Rc::default(), locals: None, depth: 0 });
@@ -119,7 +118,7 @@ struct Factories<'c, 'r, 'm> {
 
 impl<'m> Factories<'_, '_, 'm> {
     /// The members of an object, with those that it spreads in. A later one takes the place of an earlier one.
-    // port: src/extractors/plugins/javascript/vuex-factories.ts#collect@10e546ea3fe4
+    // port: src/extractors/plugins/javascript/vuex-factories.ts#collect@a13649d829a3
     fn collect(&self, table: &Value<'m>, own: &mut NumberTable<Text, FactoryAction<'m>>, depth: u32) -> Res<()> {
         let Value::Object(entries, scope) = table else { return Ok(()) };
         if depth > MAX_SPREADS {
@@ -175,18 +174,29 @@ impl<'m> Factories<'_, '_, 'm> {
 
     /// The values of an expression that stands at the beginning of a question.
     fn values(&self, expression: Option<&'m ShapeExpr>, scope: &Rc<Scope<'m>>) -> Res<Values<'m>> {
-        self.evaluate(expression, scope, &mut Open::new(), 0)
+        self.evaluate(expression, scope, &mut Open::new())
     }
 
-    /// The values that an expression can have, one for each branch. A name that stands for nothing here is itself the value.
-    // port: src/extractors/plugins/javascript/vuex-factories.ts#evaluate@fafba5b1a189
-    // port: src/extractors/plugins/javascript/vuex-factories.ts#union@49fb0da34d37
-    fn evaluate(&self, expression: Option<&'m ShapeExpr>, scope: &Rc<Scope<'m>>, open: &mut Open, nesting: u32) -> Res<Values<'m>> {
-        let Some(expression) = expression.filter(|_| scope.depth <= MAX_CALLS) else { return Ok(Vec::new()) };
-        if nesting > MAX_NESTING {
-            outside!("extractors/plugins/javascript/vuex-factories", 378)
+    /// The values that an expression can have, one for each branch. One that is made of itself (`const kit = { home: kit.home }`) has
+    /// none there.
+    // port: src/extractors/plugins/javascript/vuex-factories.ts#evaluate@f6e013146039
+    fn evaluate(&self, expression: Option<&'m ShapeExpr>, scope: &Rc<Scope<'m>>, open: &mut Open<'m>) -> Res<Values<'m>> {
+        let Some(expression) = expression.filter(|_| scope.depth <= MAX_CALLS && open.len() < MAX_NESTING) else { return Ok(Vec::new()) };
+        let place = (std::ptr::from_ref(expression), Rc::as_ptr(scope));
+        if open.contains(&place) {
+            return Ok(Vec::new());
         }
-        let (run, inner) = (self.cx.run, nesting + 1);
+        open.push(place);
+        let values = self.values_of(expression, scope, open);
+        open.pop();
+        values
+    }
+
+    /// The values of one expression whose parts are worked out by `evaluate`. A name that stands for nothing here is itself the value.
+    // port: src/extractors/plugins/javascript/vuex-factories.ts#valuesOf@33480d66b60d
+    // port: src/extractors/plugins/javascript/vuex-factories.ts#union@49fb0da34d37
+    fn values_of(&self, expression: &'m ShapeExpr, scope: &Rc<Scope<'m>>, open: &mut Open<'m>) -> Res<Values<'m>> {
+        let run = self.cx.run;
         let model = run.model();
         Ok(match expression {
             ShapeExpr::Ref(name) => {
@@ -194,37 +204,32 @@ impl<'m> Factories<'_, '_, 'm> {
                 if let Some((_, values)) = scope.bound.iter().rev().find(|(bound, _)| *bound == name) {
                     return Ok(values.clone());
                 }
-                let Some(local) = at_key(run, scope.locals, name) else { return Ok(vec![Value::Name(scope.file, name)]) };
-                let key = (scope.depth, name);
-                if open.contains(&key) {
-                    return Ok(Vec::new());
+                match at_key(run, scope.locals, name) {
+                    Some(local) => self.evaluate(local.as_ref(), scope, open)?,
+                    None => vec![Value::Name(scope.file, name)],
                 }
-                open.push(key);
-                let values = self.evaluate(local.as_ref(), scope, open, inner);
-                open.pop();
-                values?
             }
             ShapeExpr::Member(member) => {
                 let member = member.of(model);
                 let mut values = Vec::new();
-                for object in self.evaluate(member.member.as_ref(), scope, open, inner)? {
+                for object in self.evaluate(member.member.as_ref(), scope, open)? {
                     let Value::Object(entries, scope) = object else { continue };
                     let entry = entries.iter().rev().find_map(|entry| match entry {
                         ShapeEntry::Key(entry) => Some(entry.of(model)).filter(|entry| entry.key == member.key),
                         ShapeEntry::Spread(_) => None,
                     });
                     if let Some(entry) = entry {
-                        values.extend(self.evaluate(entry.value.as_ref(), &scope, &mut Open::new(), inner)?);
+                        values.extend(self.evaluate(entry.value.as_ref(), &scope, open)?);
                     }
                 }
                 values
             }
             ShapeExpr::Call(call) => {
                 let call = call.of(model);
-                let arguments = call.args.of(model).iter().map(|argument| self.evaluate(argument.as_ref(), scope, open, inner));
+                let arguments = call.args.of(model).iter().map(|argument| self.evaluate(argument.as_ref(), scope, open));
                 let arguments = Rc::new(arguments.collect::<Res<Vec<_>>>()?);
                 let mut values = Vec::new();
-                for callee in self.evaluate(call.call.as_ref(), scope, open, inner)? {
+                for callee in self.evaluate(call.call.as_ref(), scope, open)? {
                     let (returns, called) = match callee {
                         Value::Name(file, name) => {
                             let Some((file, shape)) = self.shape_named(file, name)? else {
@@ -242,7 +247,7 @@ impl<'m> Factories<'_, '_, 'm> {
                         _ => continue,
                     };
                     for returned in returns {
-                        values.extend(self.evaluate(returned.as_ref(), &called, &mut Open::new(), inner)?);
+                        values.extend(self.evaluate(returned.as_ref(), &called, open)?);
                     }
                 }
                 values
@@ -256,7 +261,7 @@ impl<'m> Factories<'_, '_, 'm> {
             ShapeExpr::Either(branches) => {
                 let mut values = Vec::new();
                 for branch in branches.of(model).either.of(model) {
-                    values.extend(self.evaluate(branch.as_ref(), scope, open, inner)?);
+                    values.extend(self.evaluate(branch.as_ref(), scope, open)?);
                 }
                 values
             }

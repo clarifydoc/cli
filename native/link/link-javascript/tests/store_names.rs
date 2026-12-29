@@ -1,4 +1,5 @@
-//! Where the resolvers of the stores stop, as the TypeScript throws there.
+//! The resolvers of the stores over names that every object has and over values that are made of themselves: both once ended the
+//! analysis.
 
 use link_api::{no_plugin_facts, Res, Run, RunFacts, Stop, Text};
 use link_javascript::dispatch::stores::{vuex_action, vuex_state_watch};
@@ -46,11 +47,10 @@ fn module(exported: &str, values: &str, functions: &str) -> Result<usize, Stop> 
 
 #[test]
 fn a_module_with_the_name_of_a_method_of_every_object() {
-    let stop = Err(Stop::Outside(("extractors/plugins/javascript/vuex", 509)));
     assert_eq!(module("club", "{}", "{}"), Ok(0));
-    assert_eq!(module("toString", "{}", "{}"), stop);
+    assert_eq!(module("toString", "{}", "{}"), Ok(0));
     assert_eq!(module("toString", r#"{"toString":{"object":[]}}"#, "{}"), Ok(0), "a value of its own");
-    assert_eq!(module("club", r#"{"club":{"ref":"valueOf"}}"#, "{}"), stop);
+    assert_eq!(module("club", r#"{"club":{"ref":"valueOf"}}"#, "{}"), Ok(0));
     assert_eq!(module("__proto__", "{}", "{}"), Ok(0), "an object of nothing");
     assert_eq!(module("club", r#"{"club":{"ref":"__proto__"}}"#, "{}"), Ok(0));
 }
@@ -63,10 +63,7 @@ fn a_value_that_is_made_of_itself() {
         )
     };
     let created = r#"{"club":{"call":{"ref":"create"},"args":[]}}"#;
-    assert_eq!(
-        module("club", created, &returning(r#"{"member":{"ref":"kit"},"key":"home"}"#)),
-        Err(Stop::Outside(("extractors/plugins/javascript/vuex-factories", 378)))
-    );
+    assert_eq!(module("club", created, &returning(r#"{"member":{"ref":"kit"},"key":"home"}"#)), Ok(0));
     assert_eq!(module("club", created, &returning(r#"{"ref":"kit"}"#)), Ok(0), "it is worked out only where it is asked for");
 }
 
@@ -84,7 +81,7 @@ fn a_watched_module_with_the_name_of_a_method_of_every_object() {
         asked(vuex_state_watch::resolve, &[("store.js", &store), ("club.js", club), ("add.js", add), ("page.js", page)])
     };
     assert_eq!(watched("club"), Ok(0));
-    assert_eq!(watched("toString"), Err(Stop::Outside(("extractors/plugins/javascript/vuex", 285))));
+    assert_eq!(watched("toString"), Ok(0));
 }
 
 /// Every module that a mutation may belong to is asked, also after one has given the link.
@@ -104,5 +101,5 @@ fn a_module_that_is_asked_after_the_link_is_found() {
         asked(vuex_state_watch::resolve, &[("store.js", &store), ("club.js", &club), ("garage.js", &garage), ("add.js", add), ("page.js", page)])
     };
     assert_eq!(watched("garage"), Ok(1));
-    assert_eq!(watched("toString"), Err(Stop::Outside(("extractors/plugins/javascript/vuex", 285))));
+    assert_eq!(watched("toString"), Ok(1));
 }

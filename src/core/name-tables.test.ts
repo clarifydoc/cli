@@ -67,6 +67,16 @@ describe("check-name-tables", () => {
     expect(run.found).toEqual(["a.ts:2 read", "b.ts:2 in"]);
   });
 
+  it("tells a table from a list of the same name by the field it is read from", () => {
+    const TYPES = "export interface Club { names?: Record<string, string> }\nexport interface Cup { names: string[] }\nexport interface Match { club?: Club; cup: Cup }\n";
+    const run = check({
+      "a.ts": `${TYPES}export const of = (match: Match, name: string) => match.club?.names?.[name];`,
+      "b.ts": `${TYPES}export const of = (match: Match, name: string) => { const known = match.club?.names; return known?.[name]; };`,
+      "c.ts": `${TYPES}export const of = (match: Match, at: number) => match.cup.names[at];`,
+    });
+    expect(run.found).toEqual(["a.ts:4 field", "b.ts:4 read"]);
+  });
+
   it("passes a written key, a write, a Map, a list, a shadowing name, a field that is also a list, and own look-ups", () => {
     const run = check(
       files([

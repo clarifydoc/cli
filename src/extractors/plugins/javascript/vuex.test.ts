@@ -353,6 +353,51 @@ export const missing = () => store.dispatch('clubs/markSquadRead');`,
   });
 });
 
+describe("vuex-action dispatch into a module whose value is not what its name says", () => {
+  /** The store with one module more, and a page that dispatches `open` and `close` to it. */
+  const withModule = (path: string, source: string, bound: string, more: Record<string, string> = {}): Record<string, string> => ({
+    ...FACTORY,
+    [path]: source,
+    "src/store/index.js": `import { createStore } from 'vuex';
+import clubs from './modules/clubs';
+import ${bound} from './${path.slice("src/store/".length, -".js".length)}';
+export default createStore({ modules: { clubs, ground: ${bound.replace(/[{} ]/g, "")} } });`,
+    "src/pages/GroundPage.js": `import { useStore } from 'vuex';
+const store = useStore();
+export const open = () => store.dispatch('ground/open');
+export const close = () => store.dispatch('ground/close');`,
+    ...more,
+  });
+
+  it.each(["ground", "toString", "constructor"])("a module exported as `%s` has the actions it is written with and no others", async (name) => {
+    const source = `import { createStore } from '../factory';
+export const extra = createStore({ name: 'Extra' });
+export const ${name} = { namespaced: true, actions: { open() {} } };`;
+    const links = await vuexLinks(withModule("src/store/modules/ground.js", source, `{ ${name} }`));
+    expect(show(links, "src/pages/GroundPage.js").map((l) => l.replace(/#.*\./, "#"))).toEqual(["open -dispatch:ground/open-> src/store/modules/ground.js#open"]);
+    expect(show(links, "src/pages/ClubPage.js").length).toBeGreaterThan(0);
+  });
+
+  it("a factory's local made of itself is nothing, and its other members stay", async () => {
+    const factory = (home: string) => ({
+      "src/store/ringFactory.js": `import { getRecords, updateRecord } from './factoryHelpers';
+export const ringStore = options => {
+  const { API } = options;
+  const kit = { open: getRecords({}, API), home: ${home} };
+  const { away, close } = { away: close, close: away };
+  return { namespaced: true, actions: { open: kit.open, close: kit.home ?? away } };
+};`,
+    });
+    const source = "import ClubsAPI from '../../api/clubs';\nimport { ringStore } from '../ringFactory';\nexport default ringStore({ name: 'Ring', API: ClubsAPI });";
+    const linksWith = async (home: string) => show(await vuexLinks(withModule("src/store/modules/ground.js", source, "ground", factory(home))), "src/pages/GroundPage.js").filter((l) => l.includes("Helpers"));
+    const opened = "open -dispatch:ground/open-> src/store/factoryHelpers.js#getRecords";
+    expect(await linksWith("kit.home")).toEqual([opened]);
+    expect(await linksWith("kit.home ?? kit.home")).toEqual([opened]);
+    expect(await linksWith("kit.home ?? updateRecord({}, API)")).toEqual([opened, "close -dispatch:ground/close-> src/store/factoryHelpers.js#updateRecord"]);
+    expect(await linksWith("updateRecord({}, API)")).toEqual([opened, "close -dispatch:ground/close-> src/store/factoryHelpers.js#updateRecord"]);
+  });
+});
+
 describe("vuex-action dispatch of an action written as a method in a factory call", () => {
   it("records `actions: types => ({ async sync() {…} })` as the module's action, with its calls", async () => {
     const files = {

@@ -34,6 +34,11 @@ describe("checkContracts", () => {
     expect(found[0]!.route).toEqual({ file: "api/players.ts", line: 12, path: "/api/players/:id" });
   });
 
+  it("a sent field named like a method of every object is as unknown as any other", () => {
+    const sent: JsonSchemaNode = { type: "object", properties: { email: { type: "string" }, age: { type: "integer" }, toString: { type: "string" } as JsonSchemaNode } };
+    expect(checkContracts([link()], [call(sent)], [route(declared)]).map((f) => [f.kind, f.field])).toEqual([["unknown-field", "toString"]]);
+  });
+
   it("judges nothing it cannot know: an open body, an open schema, an untyped value, a guessed link", () => {
     const open: JsonSchemaNode = { type: "object", properties: { email: {} }, additionalProperties: true };
     expect(checkContracts([link()], [call(open)], [route(declared)])).toEqual([]);

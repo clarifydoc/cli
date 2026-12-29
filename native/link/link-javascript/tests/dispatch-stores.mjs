@@ -341,4 +341,26 @@ const templates = {
   ask: asks("lwc-template.typescript"),
 };
 
-export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched, scoped, twoForms, unscoped, scriptless, inlineHandlers, farAbove, bindings, templates];
+/** Modules under names that every object has, and factories with locals made of themselves. */
+const reached = (path, of, functions = {}) => ({ path, functions: [at("actions.load", 3), at("mutations.SET", 5)], facts: { exports: [exported(of)], storeShapes: { values: { extra: calls(ref("createExtra")) }, functions } } });
+const kitHome = member(ref("kit"), "home");
+const ringed = (name, home, more = {}) => ({
+  path: `src/store/${name}.js`, functions: [at("load", 30), at("wash", 34)],
+  facts: { exports: [exported(name)], storeShapes: { values: { [name]: calls(ref("create"), object()) }, functions: { create: { params: ["options"], locals: { kit: object(key("load", ref("load")), key("home", home)), ...more }, returns: [object(key("actions", object(key("load", member(ref("kit"), "load")), key("wash", kitHome))))] } } } },
+});
+const either = (...branches) => ({ either: branches });
+const circles = {
+  files: [
+    { path: "src/store/index.js", imports: [["./sign", "toString"], ["./build", "constructor"], ["./worth", "worth"], ["./ring", "ring"], ["./fork", "fork"], ["./saved", "saved"], ["./round", "round"], ["./handed", "handed"], ["./plain", "plain"]],
+      facts: { storeModules: modules(["sign", "toString"], ["build", "constructor"], "worth", "ring", "fork", "saved", "round", "handed", "plain") } },
+    reached("src/store/sign.js", "toString"), reached("src/store/build.js", "constructor"),
+    { path: "src/store/worth.js", functions: [at("actions.load", 3)], facts: { exports: [exported("worth")], storeShapes: { values: { worth: ref("valueOf") } } } },
+    ringed("ring", kitHome), ringed("fork", either(kitHome, kitHome)), ringed("saved", either(kitHome, ref("wash"))),
+    ringed("round", ref("away"), { away: member(ref("far"), "home"), far: object(key("home", ref("away"))) }),
+    ringed("handed", calls(ref("create"), object(key("kit", kitHome)))), ringed("plain", ref("wash")),
+  ],
+  ask: [...asks("vuex-action.typescript")],
+};
+circles.files.push(page("src/views/Circles.vue", [], "store.dispatch", ["sign", "build", "worth", "ring", "fork", "saved", "round", "handed", "plain"].flatMap((name) => [`${name}/load`, `${name}/wash`, `commit:${name}/SET`])));
+
+export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched, scoped, twoForms, unscoped, scriptless, inlineHandlers, farAbove, bindings, templates, circles];

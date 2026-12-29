@@ -18,7 +18,7 @@ const OF_ROOT: char = '/';
 
 /// The links of `vuex-action`: from `store.dispatch('club/load')` to the action `load` of the module that a store registers as
 /// `club`, and from `store.commit('club/SET')` to its mutation. The two sides share only that text.
-// port: src/extractors/plugins/javascript/vuex.ts#VuexDispatchResolver.resolve@e29f18577810
+// port: src/extractors/plugins/javascript/vuex.ts#VuexDispatchResolver.resolve@bc13b8f24c4d
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let Some(stores) = Stores::of(cx)? else { return Ok(Vec::new()) };
     let (run, model) = (cx.run, cx.run.model());

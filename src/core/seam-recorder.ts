@@ -15,6 +15,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteSync } from "./atomic-write.js";
 import { canonicalText, type Shape } from "./canonical-json.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 import type { UnitShapes } from "./engine-switch.js";
 
 /**
@@ -73,7 +74,7 @@ function textOf(call: Recording, part: string, value: () => unknown, shape: Shap
 export function recordStep(name: string, value: () => unknown): void {
   const call = open.at(-1);
   if (!call) return;
-  const text = textOf(call, `step ${name}`, value, call.shapes.steps?.[name]);
+  const text = textOf(call, `step ${name}`, value, ownValue(call.shapes.steps, name));
   if (text !== null) call.steps.push(`{"name":${JSON.stringify(name)},"value":${text}}`);
 }
 

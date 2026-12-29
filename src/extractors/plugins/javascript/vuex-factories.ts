@@ -28,6 +28,8 @@ const MAX_ENTRIES = 40;
 const MAX_SHAPES_SIZE = 24_000;
 /** Most function calls one evaluation follows. */
 const MAX_CALL_DEPTH = 8;
+/** Most expressions worked out inside one another; what is written by hand nests a few. */
+const MAX_NESTING = 500;
 
 /** The tables of a module a project builds out of other objects: its actions (`dispatch`) and its mutations (`commit`). */
 const SECTIONS = ["actions", "mutations"] as const;
@@ -209,19 +211,22 @@ function addFunction(out: Record<string, ShapeFunction>, name: string, fn: Node)
   out[name] = { params, ...(Object.keys(locals).length ? { locals } : {}), returns };
 }
 
-/** `{ API, actions: custom, type = 'vuex' } = options` → API = options.API, custom = options.actions, type = options.type. */
+/**
+ * `{ API, actions: custom, type = 'vuex' } = options` → API = options.API, custom = options.actions, type = options.type.
+ * Each has its own copy of `options`, as it has once the facts are written and read again: `evaluate` tells expressions apart.
+ */
 function bindPattern(pattern: Node, of: ShapeExpr, locals: Record<string, ShapeExpr | null>): void {
   for (const p of pattern.namedChildren) {
     if (!p) continue;
-    if (p.type === "shorthand_property_identifier_pattern") locals[p.text] = { member: of, key: p.text };
+    if (p.type === "shorthand_property_identifier_pattern") locals[p.text] = { member: structuredClone(of), key: p.text };
     else if (p.type === "object_assignment_pattern") {
       const left = p.childForFieldName("left");
-      if (left?.type === "shorthand_property_identifier_pattern") locals[left.text] = { member: of, key: left.text };
+      if (left?.type === "shorthand_property_identifier_pattern") locals[left.text] = { member: structuredClone(of), key: left.text };
     } else if (p.type === "pair_pattern") {
       const key = keyName(p.childForFieldName("key"));
       let value = p.childForFieldName("value");
       if (value?.type === "assignment_pattern") value = value.childForFieldName("left");
-      if (key && value?.type === "identifier") locals[value.text] = { member: of, key };
+      if (key && value?.type === "identifier") locals[value.text] = { member: structuredClone(of), key };
     }
   }
 }
@@ -325,13 +330,13 @@ export interface FactoryContext {
 export function factoryActions(file: FileAnalysis, value: ShapeExpr, ctx: FactoryContext, section: Section = "actions"): Map<string, FactoryAction[]> {
   const table = new Map<string, FactoryAction[]>();
   const root: Scope = { file, env: new Map(), locals: {}, depth: 0 };
-  for (const built of evaluate(value, root, ctx, new Set())) {
+  for (const built of evaluate(value, root, ctx)) {
     if (built.k !== "object") continue;
     // A branch building a module: its `actions` object, members in order, later ones overriding.
     const own = new Map<string, FactoryAction>();
     for (const entry of built.entries) {
       if (!("key" in entry) || entry.key !== section) continue;
-      for (const actions of evaluate(entry.value, built.scope, ctx, new Set())) if (actions.k === "object") collect(actions, own, ctx, 0);
+      for (const actions of evaluate(entry.value, built.scope, ctx)) if (actions.k === "object") collect(actions, own, ctx, 0);
     }
     for (const [key, action] of own) (table.get(key) ?? table.set(key, []).get(key)!).push(action);
   }
@@ -342,10 +347,10 @@ function collect(obj: Extract<Val, { k: "object" }>, into: Map<string, FactoryAc
   if (depth > 4) return;
   for (const entry of obj.entries) {
     if ("spread" in entry) {
-      for (const v of evaluate(entry.spread, obj.scope, ctx, new Set())) if (v.k === "object") collect(v, into, ctx, depth + 1);
+      for (const v of evaluate(entry.spread, obj.scope, ctx)) if (v.k === "object") collect(v, into, ctx, depth + 1);
       continue;
     }
-    const vals = evaluate(entry.value, obj.scope, ctx, new Set());
+    const vals = evaluate(entry.value, obj.scope, ctx);
     into.set(entry.key, vals.length === 1 ? actionOf(vals[0]!, ctx) : { unknown: true });
   }
 }
@@ -375,56 +380,61 @@ function union(parts: Val[][]): Val[] {
   return parts.flat();
 }
 
-function evaluate(e: ShapeExpr | null | undefined, scope: Scope, ctx: FactoryContext, resolving: Set<string>): Val[] {
-  if (!e || scope.depth > MAX_CALL_DEPTH) return [];
+/** The expressions being worked out, each with the scope it stands in. */
+type Open = Array<{ e: ShapeExpr; scope: Scope }>;
+
+/** The values an expression can have, one per branch. One made of itself (`const kit = { home: kit.home }`) has none there. */
+function evaluate(e: ShapeExpr | null | undefined, scope: Scope, ctx: FactoryContext, open: Open = []): Val[] {
+  if (!e || scope.depth > MAX_CALL_DEPTH || open.length >= MAX_NESTING) return [];
+  if (open.some((o) => o.e === e && o.scope === scope)) return [];
+  open.push({ e, scope });
+  const out = valuesOf(e, scope, ctx, open);
+  open.pop();
+  return out;
+}
+
+function valuesOf(e: ShapeExpr, scope: Scope, ctx: FactoryContext, open: Open): Val[] {
   if ("ref" in e) {
     const bound = scope.env.get(e.ref);
     if (bound) return bound;
-    if (Object.hasOwn(scope.locals, e.ref)) {
-      const key = `${scope.depth}\0${e.ref}`;
-      if (resolving.has(key)) return [];
-      resolving.add(key);
-      const out = evaluate(ownValue(scope.locals, e.ref), scope, ctx, resolving);
-      resolving.delete(key);
-      return out;
-    }
+    if (Object.hasOwn(scope.locals, e.ref)) return evaluate(ownValue(scope.locals, e.ref), scope, ctx, open);
     return [{ k: "name", file: scope.file, name: e.ref }];
   }
   if ("member" in e) {
     const out: Val[] = [];
-    for (const v of evaluate(e.member, scope, ctx, resolving)) {
+    for (const v of evaluate(e.member, scope, ctx, open)) {
       if (v.k !== "object") continue;
       // The last member of that name wins, as in the object it builds.
       const entry = [...v.entries].reverse().find((x) => "key" in x && x.key === e.key);
-      if (entry && "key" in entry) out.push(...evaluate(entry.value, v.scope, ctx, new Set()));
+      if (entry && "key" in entry) out.push(...evaluate(entry.value, v.scope, ctx, open));
     }
     return out;
   }
   if ("call" in e) {
-    const args = e.args.map((a) => evaluate(a, scope, ctx, resolving));
+    const args = e.args.map((a) => evaluate(a, scope, ctx, open));
     const out: Val[] = [];
-    for (const callee of evaluate(e.call, scope, ctx, resolving)) {
+    for (const callee of evaluate(e.call, scope, ctx, open)) {
       if (callee.k === "name") {
         const factory = shapeFunctionNamed(callee.file, callee.name, ctx);
         if (factory) {
           const env = new Map<string, Val[]>();
           factory.shape.params.forEach((p, i) => p && env.set(p, args[i] ?? []));
           const inner: Scope = { file: factory.file, env, locals: factory.shape.locals ?? {}, depth: scope.depth + 1 };
-          out.push(...union(factory.shape.returns.map((r) => evaluate(r, inner, ctx, new Set()))));
+          out.push(...union(factory.shape.returns.map((r) => evaluate(r, inner, ctx, open))));
           continue;
         }
         const fn = functionNamed(callee.file, callee.name, ctx);
         if (fn) out.push({ k: "helper", file: fn.file, fn: fn.fn, args });
       } else if (callee.k === "fn" && callee.returns) {
         const inner: Scope = { ...callee.scope, depth: scope.depth + 1 };
-        out.push(...union(callee.returns.map((r) => evaluate(r, inner, ctx, new Set()))));
+        out.push(...union(callee.returns.map((r) => evaluate(r, inner, ctx, open))));
       }
     }
     return out;
   }
   if ("object" in e) return [{ k: "object", entries: e.object, scope }];
   if ("fn" in e) return [{ k: "fn", line: e.fn, ...(e.end ? { end: e.end } : {}), ...(e.returns ? { returns: e.returns } : {}), scope }];
-  if ("either" in e) return union(e.either.map((x) => evaluate(x, scope, ctx, resolving)));
+  if ("either" in e) return union(e.either.map((x) => evaluate(x, scope, ctx, open)));
   return [];
 }
 

@@ -240,7 +240,7 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
 
     /// The action of a module that a function of the project builds.
     fn factory_action(&self, module: Module, action: &str, section: Section) -> Res<Option<Hit<'m>>> {
-        let table = self.factories.get_or_try((section, module), || self.stores.built_by_factory(module, section, 509).map(Rc::new))?;
+        let table = self.factories.get_or_try((section, module), || self.stores.built_by_factory(module, section).map(Rc::new))?;
         let actions = self.stores.cx.run.texts.find(action).and_then(|action| table.get(action)).map_or(&[][..], Vec::as_slice);
         let mut hits = Vec::new();
         for action in actions {

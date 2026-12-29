@@ -1,3 +1,4 @@
+import { ownValue } from "../extractors/shared/own-value.js";
 import type { ApiRouteLink, ContractFinding, DataSourceInfo, JsonSchemaNode, RouteInfo } from "../types/analysis.js";
 
 type CallRow = DataSourceInfo & { filePath: string };
@@ -82,7 +83,7 @@ function compare(sent: JsonSchemaNode, declared: JsonSchemaNode, prefix: string,
   for (const [name, schema] of Object.entries(sent.properties)) {
     if (!prefix && pathParams.has(name.toLowerCase())) continue;
     // Binders match names case-insensitively (ASP.NET, Jackson with the common setting).
-    const key = declaredProps[name] ? name : lowerDeclared.get(name.toLowerCase());
+    const key = ownValue(declaredProps, name) ? name : lowerDeclared.get(name.toLowerCase());
     if (!key) {
       if (declaredClosed) report("unknown-field", prefix + name);
       continue;

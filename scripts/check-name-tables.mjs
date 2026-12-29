@@ -9,8 +9,8 @@
 //  2. in     — `name in TABLE`, which is true for what is inherited too. Use `Object.hasOwn(TABLE, name)`.
 //  3. filled — a `Record<string, …>` that starts as `{}`, is filled by a computed key and read by one. Start it as
 //              `Object.create(null)`.
-//  4. field  — `facts.field[name]` where the types of src/ declare the field as `Record<string, …>` and as nothing else.
-//              Use `ownValue`. A local that holds such a field (`const known = facts.field`) is a table as in 1 and 2.
+//  4. field  — `facts.field[name]` where the types of src/ declare the field as `Record<string, …>` and as nothing else, or
+//              where `facts` is itself a field of a type that does (`match.facts.field`). Use `ownValue`. A local that holds such a field (`const known = facts.field`) is a table as in 1 and 2.
 //
 // Read with tree-sitter's TypeScript grammar, in src/core, src/extractors and src/parsers (tests left out). It knows no types: a
 // table whose type is not written beside it, one handed on as a parameter, and a key typed by a union are not seen.
@@ -85,6 +85,9 @@ const exported = new Map();
 const fields = new Set();
 const mapFields = new Set();
 const others = new Set(["env"]);
+/** The tables of each interface, and the types of each field: they tell `shapes.values`, a table, from a `values` that is a list. */
+const tablesOf = new Map();
+const typesOf = new Map();
 for (const { rel } of files) {
   const root = trees.get(rel).rootNode;
   const names = new Set();
@@ -95,7 +98,12 @@ for (const { rel } of files) {
   exported.set(rel, names);
   for (const p of root.descendantsOfType(["property_signature", "public_field_definition"])) {
     const type = p.childForFieldName("type")?.text ?? "";
-    (NAME_TABLE.test(type) ? fields : others).add(p.childForFieldName("name").text);
+    const name = p.childForFieldName("name").text;
+    (NAME_TABLE.test(type) ? fields : others).add(name);
+    const owner = p.parent.parent.childForFieldName("name")?.text;
+    if (owner && NAME_TABLE.test(type)) (tablesOf.get(owner) ?? tablesOf.set(owner, new Set()).get(owner)).add(name);
+    const named = /^:\s*(\w+)$/.exec(type)?.[1];
+    if (named) (typesOf.get(name) ?? typesOf.set(name, new Set()).get(name)).add(named);
     if (MAP_OF_TABLES.test(type) || MAP_OF_TABLES.test(p.childForFieldName("value")?.text.replace(/^new\s+/, "") ?? "")) mapFields.add(p.childForFieldName("name").text);
   }
 }
@@ -113,6 +121,16 @@ function importedTables(rel, root) {
     for (const s of node.descendantsOfType("import_specifier")) if (given.has(s.childForFieldName("name").text)) names.add((s.childForFieldName("alias") ?? s.childForFieldName("name")).text);
   }
   return names;
+}
+
+/** Whether `club.nicknames` is a table: by its name alone, or by the type of the field it is read from (`match.club.nicknames`). */
+function isTableField(node) {
+  if (node?.type !== "member_expression") return false;
+  const name = node.childForFieldName("property")?.text;
+  if (fields.has(name)) return true;
+  const from = bare(node.childForFieldName("object"));
+  const types = from?.type === "member_expression" ? typesOf.get(from.childForFieldName("property")?.text) : undefined;
+  return [...(types ?? [])].some((type) => tablesOf.get(type)?.has(name));
 }
 
 /** Whether the look-up is written to and not read: the left side of `=`, or what `delete` takes. */
@@ -153,7 +171,7 @@ function check(rel) {
   const isField = (value) => {
     let node = bare(value);
     while (node?.type === "binary_expression" && /^(?:\?\?|\|\|)$/.test(node.childForFieldName("operator")?.text)) node = bare(node.childForFieldName("left"));
-    return node?.type === "member_expression" && fields.has(node.childForFieldName("property")?.text);
+    return isTableField(node);
   };
   /** Whether a name holds a table that is not its own to fill. */
   const isFull = (at) => {
@@ -181,7 +199,7 @@ function check(rel) {
     if (written(node.childForFieldName("index"))) continue;
     const write = isWrite(node);
     if (table?.type === "member_expression") {
-      if (!write && fields.has(table.childForFieldName("property")?.text)) report(node, "field");
+      if (!write && isTableField(table)) report(node, "field");
       continue;
     }
     if (isFromMap(table) && !write) report(node, "read");

@@ -224,7 +224,7 @@ class Builder {
       if (hit) return hit;
     }
     // No field of that name: fall back to the position the language declared.
-    const at = this.spec.shapes?.[n.type]?.[part];
+    const at = ownValue(this.spec.shapes, n.type)?.[part];
     if (at === undefined) return null;
     const named = this.named(n);
     return (at < 0 ? named[named.length + at] : named[at]) ?? null;
@@ -869,7 +869,7 @@ function resolveDeclaration(
       const hit = n.childForFieldName(name);
       if (hit) return hit;
     }
-    const at = spec.shapes?.[n.type]?.body;
+    const at = ownValue(spec.shapes, n.type)?.body;
     if (at === undefined) return null;
     const named = n.children.filter((c) => c.isNamed);
     const candidate = (at < 0 ? named[named.length + at] : named[at]) ?? null;

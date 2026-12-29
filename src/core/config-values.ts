@@ -6,6 +6,7 @@ import { urlValue } from "./url-values.js";
 import { byOrdinal } from "./ordinal.js";
 import { readDockerfile } from "./dockerfiles.js";
 import { CONFIG_SOURCES, PROXY_SOURCES, ROUTE_BASE_SPECS } from "../extractors/registry.js";
+import { ownValue } from "../extractors/shared/own-value.js";
 import type { Language, ProxyRule, SubProject } from "../types/analysis.js";
 import type { ConfigEntry, ConfigSourceSpec, ProxySourceSpec, RouteBase } from "../types/language-plugin.js";
 
@@ -163,7 +164,7 @@ function withImageEnv(target: string, projectRoot: string, file: string): string
   for (let n = parts.length; n >= 0; n--) {
     const env = readDockerfile(resolve(projectRoot), [...parts.slice(0, n), "Dockerfile"].join("/"))?.env;
     if (!env) continue;
-    return target.replace(/\$\{([A-Za-z_]\w*)\}/g, (hole, name: string) => env[name] ?? hole);
+    return target.replace(/\$\{([A-Za-z_]\w*)\}/g, (hole, name: string) => ownValue(env, name) ?? hole);
   }
   return target;
 }

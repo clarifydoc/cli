@@ -3,7 +3,7 @@
 use super::factories::{factory_actions, FactoryActions, Section};
 use super::names::{imported_name, local_name};
 use crate::prop_values::at_key;
-use link_api::{NotAnswered, NumberMap, NumberSet, NumberTable, PerFile, Res, Stop, Text};
+use link_api::{NotAnswered, NumberMap, NumberSet, NumberTable, PerFile, Res, Text};
 use link_shared::dispatch::DispatchCx;
 use link_shared::shared_directories;
 use model::{FileAnalysis, FileId, Id, ShapeExpr, StoreShapes};
@@ -11,22 +11,6 @@ use std::rc::Rc;
 
 /// How deep the modules of a module are followed.
 const MAX_MODULES_DEEP: u32 = 6;
-
-/// What JavaScript gives every object. The TypeScript asks the values of a file for a name without a look at whose they are, and
-/// comes to one of these functions, of which it then reads the arguments.
-const OF_EVERY_OBJECT: [&str; 11] = [
-    "constructor",
-    "hasOwnProperty",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "toLocaleString",
-    "toString",
-    "valueOf",
-    "__defineGetter__",
-    "__defineSetter__",
-    "__lookupGetter__",
-    "__lookupSetter__",
-];
 
 /// A module of a store: its file and the name that this exports it under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -236,30 +220,24 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
         })
     }
 
-    /// The table of a module that a function of the project builds. Empty for one that is written out. `line` is where the TypeScript
-    /// asks for the value.
-    pub fn built_by_factory(&self, module: Module, section: Section, line: u32) -> Res<FactoryActions<'m>> {
-        let Some(values) = shapes_of(self.cx, module.file).and_then(|shapes| shapes.values) else { return Ok(FactoryActions::default()) };
-        let value_of = |name: Text| -> Res<Option<&'m ShapeExpr>> {
-            let own = at_key(self.cx.run, Some(values), name);
-            if own.is_none() && OF_EVERY_OBJECT.contains(&self.cx.run.texts.get(name)) {
-                return Err(Stop::Outside(("extractors/plugins/javascript/vuex", line)));
-            }
-            Ok(own)
-        };
-        // `__proto__` is an object of nothing in the TypeScript, and so the name behind it is not asked for.
-        let is_bare = |name: Text| self.cx.run.texts.get(name) == "__proto__";
-        let mut value = value_of(module.exported)?;
-        if value.is_none() && !is_bare(module.exported) {
-            value = value_of(local_name(self.cx, module.file, module.exported))?;
-        }
-        if let Some(ShapeExpr::Ref(name)) = value {
-            let name = Text::from(name.of(self.cx.run.model()).r#ref);
-            value = if is_bare(name) { value_of(name)? } else { value_of(name)?.or(value) };
-        }
-        match value {
+    /// The table of a module that a function of the project builds. Empty for one that is written out.
+    pub fn built_by_factory(&self, module: Module, section: Section) -> Res<FactoryActions<'m>> {
+        match self.value_of(module) {
             Some(value) => factory_actions(self.cx, module.file, value, section),
             None => Ok(FactoryActions::default()),
+        }
+    }
+
+    /// The value that a module is built of in its file: the one under its exported or its local name, or the one which that names in
+    /// turn.
+    // port: src/extractors/plugins/javascript/vuex.ts#moduleValue@5683f58f98f6
+    fn value_of(&self, module: Module) -> Option<&'m ShapeExpr> {
+        let run = self.cx.run;
+        let values = shapes_of(self.cx, module.file).and_then(|shapes| shapes.values);
+        let value = at_key(run, values, module.exported).or_else(|| at_key(run, values, local_name(self.cx, module.file, module.exported)));
+        match value {
+            Some(ShapeExpr::Ref(name)) => at_key(run, values, name.of(run.model()).r#ref.into()).or(value),
+            _ => value,
         }
     }
 
@@ -267,7 +245,7 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
     ///
     /// A helper file that several modules import holds mutations only for those whose table takes them in: to import the file is not to
     /// register what it declares.
-    // port: src/extractors/plugins/javascript/vuex.ts#foreignMutations@1fc4b4324f80
+    // port: src/extractors/plugins/javascript/vuex.ts#foreignMutations@53ec030d49b4
     pub fn foreign_mutations(&self, module: Module) -> Res<ForeignMutations> {
         let mut foreign = ForeignMutations::default();
         let mutations = self.cx.run.texts.keep(Section::Mutations.name());
@@ -276,7 +254,7 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
                 foreign.take(self.cx, file, table, 0)?;
             }
         }
-        for (_, actions) in self.built_by_factory(module, Section::Mutations, 285)?.rows() {
+        for (_, actions) in self.built_by_factory(module, Section::Mutations)?.rows() {
             foreign.functions.extend(actions.iter().filter_map(|action| action.function()).map(|(file, function)| (file, function.name.into())));
         }
         Ok(foreign)
