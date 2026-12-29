@@ -1,7 +1,6 @@
 //! What a file imports by name from a module of the project, and the walk through what a module hands on of others.
 
 use crate::dispatch::tags::scripts::Scripts;
-use crate::prop_values::at_key;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
 use model::{says, ExportInfoKind, FileAnalysis, FileId, ImportInfo, Str};
@@ -27,7 +26,7 @@ pub fn import_of(run: &Run, file: FileId, name: Text, counts: impl Fn(&ImportInf
     for import in run.imports_of(file) {
         let is_named = !import.is_type && import.executes(model).is_none() && !import.is_default && !import.is_namespace;
         if is_named && run.specifiers(import).has(name) && counts(import)? {
-            let own = at_key(run, import.aliases(model), name).map(|own| Text::from(*own));
+            let own = run.at_key(import.aliases(model), name).map(|own| Text::from(*own));
             return Ok(Some(Imported { source: import.source, name: own.unwrap_or(name) }));
         }
     }

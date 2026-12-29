@@ -4,10 +4,10 @@
 
 use super::typed_values::own_name;
 use super::Code;
-use crate::prop_values::own_value;
 use link_api::{NotAnswered, NumberMap, NumberSet, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use link_shared::is_test_or_story;
+use link_shared::own_value;
 use model::{said, Confidence, FileAnalysis, FileId, Str, SubjectFlows, SubjectFlowsSubjects};
 
 /// How many members that only show another one are followed to the subject.

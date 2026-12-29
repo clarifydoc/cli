@@ -32,11 +32,6 @@ pub(crate) fn behind<'t>(name: &'t str, owner: &str) -> Option<&'t str> {
     name.strip_prefix(owner)?.strip_prefix('.')
 }
 
-/// Whether the path is `tail` or ends in it behind a separator.
-pub(crate) fn ends_at(path: &str, tail: &str, separator: &str) -> bool {
-    path.strip_suffix(tail).is_some_and(|before| before.is_empty() || before.ends_with(separator))
-}
-
 /// Whether the path is `head` or goes on from it with a separator.
 pub(crate) fn begins_at(path: &str, head: &str, separator: &str) -> bool {
     path.strip_prefix(head).is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))

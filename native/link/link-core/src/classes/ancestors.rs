@@ -6,12 +6,11 @@ use crate::basics::limits::MAX_BASE_DEPTH;
 use crate::basics::names::after_last;
 use crate::context::Told;
 use crate::languages::{imports_share_scope, namespaced_owner_path, types_span_files};
-use crate::shape::ends_at;
 use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res, SymbolDef};
 use link_api::{NumberTable, Text};
-use link_shared::written::{is_capitalized, last_part};
+use link_shared::written::{ends_with_part, is_capitalized, last_part};
 use model::{ClassInfoKind, ClassInfoMixins, ClassInfoMixinsKind, FileId, Language};
 
 /// The classes that a walk along ancestors has passed.
@@ -83,14 +82,14 @@ impl<'m> Cx<'_, 'm> {
         // `LeagueCore::Valve`, where the file declares `Valve` in the namespace `LeagueCore`.
         if let Some(name) = texts.find(leaf).filter(|_| !within.is_empty()) {
             let namespace = namespace_text(run, self.class_info(TypeRef { name, file }));
-            if !namespace.is_empty() && ends_at(namespace, within, "::") {
+            if !namespace.is_empty() && ends_with_part(namespace, within, "::") {
                 return Ok(name);
             }
         }
         // A name that nobody has kept is that of no class.
         let Some(leaf) = texts.find(last_part(path)) else { return Ok(written) };
         let (paths, mut found) = (self.type_paths()?, None);
-        for ending in self.paths_ending_in(leaf)?.filter(|ending| ends_at(texts.get(*ending), path, "::")) {
+        for ending in self.paths_ending_in(leaf)?.filter(|ending| ends_with_part(texts.get(*ending), path, "::")) {
             for declared in paths.get(ending).into_iter().flatten().filter(|declared| declared.file == file) {
                 if *found.get_or_insert(declared.name) != declared.name {
                     return Ok(written);

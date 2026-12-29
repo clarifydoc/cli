@@ -5,11 +5,11 @@ use super::scope::own_packages;
 use crate::context::{ClassIndex, ProjectWide};
 use crate::languages::{imports_bind_names, nested_needs_owner, of_type_space};
 use crate::lookup::evidence::package_at;
-use crate::shape::{before, begins_at, behind, ends_at};
+use crate::shape::{before, begins_at, behind};
 use crate::{Cx, Res};
 use link_api::Text;
 use link_shared::is_below;
-use link_shared::written::{first_part, is_capitalized, is_one_word};
+use link_shared::written::{ends_with_part, first_part, is_capitalized, is_one_word};
 use model::{ClassInfo, FileId, ImportInfo};
 
 /// From how many files on the list of the files that declare a name may lack the one that is meant.
@@ -32,7 +32,7 @@ fn leads_into_file(path: &[&str], file: &str, project_root: &str) -> bool {
     let spelled = path.join("/");
     let stem = file.rsplit_once('.').filter(|(_, ending)| is_one_word(ending)).map_or(file, |(stem, _)| stem);
     let in_project = if project_root.is_empty() { Some(file) } else { file.strip_prefix(project_root).and_then(|rest| rest.strip_prefix('/')) };
-    path.len() > 1 && ends_at(stem, &spelled, "/") || in_project.is_some_and(|file| is_below(file, &spelled))
+    path.len() > 1 && ends_with_part(stem, &spelled, "/") || in_project.is_some_and(|file| is_below(file, &spelled))
 }
 
 impl<'r, 'm> Cx<'r, 'm> {

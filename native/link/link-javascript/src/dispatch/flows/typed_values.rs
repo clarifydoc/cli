@@ -1,12 +1,12 @@
 //! What a local, a type or a factory stands for: the class or the function whose members a call through a value reaches.
 
 use super::Spans;
-use crate::prop_values::own_value;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
-use link_shared::dispatch::{DispatchCx, Spot};
+use link_shared::dispatch::{class_named, DispatchCx, Spot};
+use link_shared::own_value;
 use link_shared::{is_identifier, only};
-use model::{said, ClassInfo, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoReturnedMembersKind, ImportInfo, Str};
+use model::{said, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoReturnedMembersKind, ImportInfo, Str};
 
 /// What declares the members of a value: a class, or the function that returns them (`const clubApi = useClubApi()`).
 #[derive(Clone, Copy)]
@@ -43,14 +43,10 @@ pub enum Declares {
 impl Declares {
     fn is_in<'m>(self, run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> bool {
         match self {
-            Declares::Class => class_of(run, file, name).is_some(),
+            Declares::Class => class_named(run, file, name).is_some(),
             Declares::Function => functions_of(run, file, name).next().is_some(),
         }
     }
-}
-
-fn class_of<'m>(run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> Option<&'m ClassInfo> {
-    file.classes.of(run.model()).iter().find(|class| run.class_name(class) == name)
 }
 
 /// The functions of a file that have the name; a method has none by its own.

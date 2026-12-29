@@ -4,10 +4,10 @@ use crate::shared::compiled;
 use crate::{Asked, Cached, CallHooks, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
 use js_regex::JsRegex;
 use model::{
-    CallFacts, CallFactsHas, FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable,
-    SharedFacts,
+    CallFacts, CallFactsHas, Dict, Entry, FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem,
+    PluginFactsTable, SharedFacts,
 };
-use model::{Id, LinkerInput, LinkerInputWants, ManifestFactsHas, PackageKey, PackageNames, Pattern, Str, SubProject};
+use model::{Id, LinkerInput, LinkerInputWants, ManifestFactsHas, PackageKey, PackageNames, Pattern, Stored, Str, SubProject};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -249,6 +249,15 @@ impl<'m> Run<'m> {
 
     pub fn text(&self, string: Str) -> &'m str {
         self.facts.model.strings.get(string)
+    }
+
+    /// The value of an object of the facts at a name that the source chose. It is one of its own, never one that JavaScript gives
+    /// every object (`toString`).
+    pub fn at_key<V>(&self, of: Option<Dict<V>>, key: Text) -> Option<&'m V>
+    where
+        Entry<Str, V>: Stored<Model>,
+    {
+        of?.get(self.facts.model, self.texts.in_model(key)?)
     }
 
     /// The analyzed file of a path.

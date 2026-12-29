@@ -2,10 +2,10 @@
 //! has its path. The link goes from the handler of the element to the method of the controller that serves the route.
 
 use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{is_braced, is_served, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{is_served, DispatchCx, DispatchLink, Spot};
 use link_shared::only;
 use link_shared::written::before_last;
-use model::{said, ClassInfo, Confidence, FileAnalysis, RouteInfo, RouteInfoKind, Str};
+use model::{said, ClassInfo, Confidence, FileAnalysis, RouteInfo, RouteInfoKind, Str, LINE_ENDS};
 
 type ClassAt<'m> = (&'m FileAnalysis, &'m ClassInfo);
 type RouteAt<'m> = (&'m FileAnalysis, &'m RouteInfo);
@@ -68,6 +68,11 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     Ok(links)
 }
 
+/// A step of a route that stands for any: `{club}`, `{club?}`.
+fn is_braced(step: &str) -> bool {
+    step.len() > 1 && step.starts_with('{') && step.ends_with('}') && !step.contains(LINE_ENDS)
+}
+
 /// The method that a route names (`ClubController#update`), where one class of the project has it. Of several controllers of one
 /// name it is the one in the namespace that the route states.
 fn action_of<'m>(run: &Run<'m>, classes: &NumberMap<Text, Vec<ClassAt<'m>>>, route: &RouteInfo, project: Str) -> Option<Spot> {
@@ -87,4 +92,17 @@ fn action_of<'m>(run: &Run<'m>, classes: &NumberMap<Text, Vec<ClassAt<'m>>>, rou
         });
     }
     only(owners).map(|(_, method)| method)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_braced;
+    use js_regex::js_regex;
+
+    #[test]
+    fn a_step_in_braces_is_what_the_pattern_says() {
+        for step in ["{a}", "{}", "{", "}", "", "{a", "a}", "{a}b", "{a\nb}", "{a\u{2028}}", "{{a}}"] {
+            assert_eq!(is_braced(step), js_regex!(r"^\{.*\}$").test(step), "{step:?}");
+        }
+    }
 }

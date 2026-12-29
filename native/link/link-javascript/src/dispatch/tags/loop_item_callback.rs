@@ -4,7 +4,6 @@
 use crate::dispatch::tags::markup::members_read;
 use crate::dispatch::tags::scripts::{Script, Scripts};
 use crate::dispatch::targets::Span;
-use crate::prop_values::at_key;
 use link_api::{NumberSet, Res};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use model::{said, Confidence};
@@ -22,7 +21,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             for variable in element.scope.unwrap_or_default().of(model).iter().filter(|variable| variable.callbacks.is_some()) {
                 let name = run.text(variable.name);
                 for member in members_read(run.text(handler), name) {
-                    let Some(functions) = run.texts.find(member).and_then(|member| at_key(run, variable.callbacks, member)) else { continue };
+                    let Some(functions) = run.texts.find(member).and_then(|member| run.at_key(variable.callbacks, member)) else { continue };
                     let call_name = run.texts.keep(&[name, ".", member].concat());
                     for span in functions.of(model).iter().flat_map(|function| named(scripts.read(parent.file_path), run.text(*function))) {
                         if seen.insert((element.line, call_name, span.symbol)) {

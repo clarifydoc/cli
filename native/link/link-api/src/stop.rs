@@ -10,9 +10,9 @@ pub enum Stop {
 }
 
 impl Stop {
-    /// All of a function that is named otherwise than by a line, as a dispatch resolver by its id. No line is 0.
-    pub const fn not_written(name: &'static str) -> Self {
-        Stop::Outside((name, 0))
+    /// A value of the facts has another form than its reader knows: `what` names the value. No line is 0.
+    pub const fn unknown_form(what: &'static str) -> Self {
+        Stop::Outside((what, 0))
     }
 }
 

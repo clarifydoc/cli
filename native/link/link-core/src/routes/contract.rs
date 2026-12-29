@@ -14,7 +14,7 @@ use crate::{Cx, Link, LinkForm, Res, SymbolDef, TypeRef};
 use js_regex::js_regex;
 use link_api::{ByText, Text};
 use link_shared::services::bases_of;
-use link_shared::written::before_angles;
+use link_shared::written::{before_angles, upper_first};
 use link_shared::{file_name, only};
 use model::{said, ClassInfo, Confidence, DataSourceInfoKind, FileId, RouteInfo, RouteInfoKind, SymbolLinkStrategy};
 
@@ -132,15 +132,15 @@ impl<'r, 'm> Cx<'r, 'm> {
         let named = |segment: &&str| !segment.is_empty() && !segment.contains(['{', ':', '}']);
         let last = run.text(route.path).split('/').rfind(named).unwrap_or("");
         let mut words = last.split(['-', '_']).filter(|word| !word.is_empty());
-        let camel = words.next().map(|first| words.fold(first.to_owned(), |name, word| name + &capitalized(word)));
+        let camel = words.next().map(|first| words.fold(first.to_owned(), |name, word| name + &upper_first(word)));
         let operation = match said(route.handler) {
             Some(handler) => Some(after_last(run.text(handler), ".")),
             None => route.contract(run.model()).map(|contract| run.text(contract.of(run.model()).method)),
         };
         let operation = operation.filter(|operation| !operation.is_empty());
-        let lowered = operation.map(|operation| with_first(operation, |first| first.to_lowercase().collect()));
+        let lowered = operation.map(lower_first);
         let of_path = camel.filter(|_| !has_twin);
-        let of_verb = of_path.as_ref().filter(|_| !verb.is_empty()).map(|camel| format!("{verb}{}", capitalized(camel)));
+        let of_verb = of_path.as_ref().filter(|_| !verb.is_empty()).map(|camel| format!("{verb}{}", upper_first(camel)));
         let other_form = lowered.clone().filter(|lowered| operation != Some(lowered));
         let candidates = operation.map(str::to_owned).into_iter().chain(other_form).chain(of_verb).chain(of_path).collect();
         Names { operation, lowered, candidates }
@@ -284,16 +284,11 @@ fn top_folder(path: &str) -> &str {
     path.split_once('/').map_or("", |(folder, _)| folder)
 }
 
-/// `name[0].toUpperCase() + name.slice(1)`.
-fn capitalized(name: &str) -> String {
-    with_first(name, |first| first.to_uppercase().collect())
-}
-
-/// The text with its first character changed. JavaScript changes the first half of a character that has two, which is itself.
-fn with_first(text: &str, change: impl Fn(char) -> String) -> String {
+/// `text[0].toLowerCase() + text.slice(1)`, as [`upper_first`] does it the other way.
+fn lower_first(text: &str) -> String {
     let mut rest = text.chars();
     match rest.next() {
-        Some(first) if first.len_utf16() == 1 => change(first) + rest.as_str(),
+        Some(first) if first.len_utf16() == 1 => first.to_lowercase().chain(rest).collect(),
         _ => text.to_owned(),
     }
 }
@@ -517,10 +512,10 @@ mod tests {
 
     #[test]
     fn the_first_letter_alone_changes() {
-        assert_eq!(capitalized("clubTypes"), "ClubTypes");
-        assert_eq!(capitalized("ßa"), "SSa");
-        assert_eq!(capitalized("𐐨a"), "𐐨a", "half of it is no letter");
-        assert_eq!(capitalized(""), "");
+        assert_eq!(lower_first("ClubTypes"), "clubTypes");
+        assert_eq!(lower_first("İa"), "i\u{307}a");
+        assert_eq!(lower_first("𐐀a"), "𐐀a", "half of it is no letter");
+        assert_eq!(lower_first(""), "");
         assert_eq!(top_folder("api/two/club.yaml"), "api");
         assert_eq!(top_folder("club.yaml"), "");
     }

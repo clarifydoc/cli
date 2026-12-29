@@ -2,10 +2,10 @@
 //! starts is the lambda of the `AddOrUpdate` with the same id. The link goes from the function that triggers a job to the
 //! method that its registration runs.
 
-use super::classes::{each_callable, each_class, Callable, ClassAt, Classes};
+use super::callables::{each_callable, Callable};
 use js_regex::{js_regex, JsRegex};
 use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{each_class, ClassAt, Classes, DispatchCx, DispatchLink, Spot};
 use link_shared::only;
 use link_shared::services::bases_of;
 use link_shared::written::{after_last, before_angles};
@@ -23,7 +23,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     if triggers().next().is_none() {
         return Ok(Vec::new());
     }
-    let classes = Classes::of(cx)?;
+    let classes = Classes::of(cx);
     let jobs = registered_jobs(cx, &classes);
     let (mut links, mut seen) = (Vec::new(), NumberSet::default());
     for (callable, call, arguments) in triggers() {
@@ -101,9 +101,9 @@ fn methods_run(cx: &DispatchCx, classes: &Classes, registering: &Callable, writt
     if written.is_empty() {
         return registering.class.map_or(Vec::new(), |class| of_class(registering.file, class));
     }
-    let (name, is_interface) = (bare(written), |at: &ClassAt| at.class(cx).kind == Some(ClassInfoKind::Interface));
-    let named = classes.written(cx, name);
-    let mut targets: Vec<Spot> = named.iter().filter(|at| !is_interface(at)).flat_map(|at| of_class(at.file, at.class(cx))).collect();
+    let (name, is_interface) = (bare(written), |at: &ClassAt| at.class(run).kind == Some(ClassInfoKind::Interface));
+    let named = classes.written(run, name);
+    let mut targets: Vec<Spot> = named.iter().filter(|at| !is_interface(at)).flat_map(|at| of_class(at.file, at.class(run))).collect();
     if named.iter().any(is_interface) {
         let implements = |(at, class): &(ClassAt, &ClassInfo)| bases_of(class, run).any(|base| bare(base) == name) && !named.contains(at);
         if let Some((at, class)) = only(each_class(cx).filter(implements)) {
@@ -125,11 +125,11 @@ fn value_of(cx: &DispatchCx, classes: &Classes, expression: &str, own: Option<&C
     let value = |class: &ClassInfo| class.field_values(run.model())?.get(run.model(), constant).copied();
     let values: Vec<Str> = match (found.get(1).filter(|holder| !holder.is_empty()), own) {
         (Some(holder), _) => {
-            let holders = classes.written(cx, after_last(holder, "."));
+            let holders = classes.written(run, after_last(holder, "."));
             if holders.is_empty() {
                 each_class(cx).filter_map(|(_, class)| value(class)).collect()
             } else {
-                holders.iter().filter_map(|at| value(at.class(cx))).collect()
+                holders.iter().filter_map(|at| value(at.class(run))).collect()
             }
         }
         (None, Some(own)) => value(own).into_iter().collect(),

@@ -7,9 +7,9 @@ use crate::basics::links::receiver_namespace;
 use crate::basics::names::{after_last, before_last, outward_names};
 use crate::calls::{guards, NamespaceCall};
 use crate::groups::{add_once, kept};
-use crate::shape::ends_at;
 use crate::{CallAt, Link, Res, Told};
 use link_api::{is_said, NumberSet, Text};
+use link_shared::written::ends_with_part;
 use link_shared::{only, written::is_name};
 use model::{ClassInfo, FileId, Id, Language, Num};
 use std::rc::Rc;
@@ -59,7 +59,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let kept = if call.global_scope(model).is_some() {
             of_namespace(&|namespace| !is_said(namespace))
         } else if let Some(path) = path.filter(|path| !path.is_empty()) {
-            let fits = |namespace: Option<Text>| namespace.is_some_and(|namespace| ends_at(run.texts.get(namespace), path, "::"));
+            let fits = |namespace: Option<Text>| namespace.is_some_and(|namespace| ends_with_part(run.texts.get(namespace), path, "::"));
             let reached = self.on_line(list, self.line_of(link)).map(|overload| self.overload(overload).namespace);
             let fitting = of_namespace(&fits);
             match reached {
@@ -303,7 +303,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// both the directive and the one it names: past `nearest` they are hidden.
     fn is_opened(&self, usings: &Usings, (file, name, call): (FileId, Text, NamespaceCall), (namespace, nearest): (&str, &str), caller: Text) -> Res<bool> {
         let texts = &self.cx.run.texts;
-        let names = |written: Text| ends_at(namespace, texts.get(written), "::");
+        let names = |written: Text| ends_with_part(namespace, texts.get(written), "::");
         if usings.declared.iter().any(|(leaf, from)| *leaf == name && names(*from)) {
             return Ok(true);
         }

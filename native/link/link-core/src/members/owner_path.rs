@@ -6,13 +6,13 @@ use crate::basics::names::{after_last, before_generics, before_last};
 use crate::groups::add_once;
 use crate::languages::nested_needs_owner;
 use crate::lookup::pick::path_to;
-use crate::shape::{before, begins_at, ends_at};
+use crate::shape::{before, begins_at};
 use crate::tables::{OwnerPackage, TypeRef, CLASS_FILES_CAP};
 use crate::{Cx, Res};
 use js_regex::js_regex;
 use link_api::{Run, Text};
 use link_shared::only;
-use link_shared::written::{is_capitalized, is_class_like};
+use link_shared::written::{ends_with_part, is_capitalized, is_class_like};
 use model::{is_space, trim, FileAnalysis, FileId, FunctionInfo, ImportInfo, Language, ManifestFactsHas, Str};
 
 /// How many supertypes an owner path is followed through.
@@ -178,7 +178,7 @@ impl<'r> Cx<'r, '_> {
     /// Whether a file declares the class at the top of the namespace, or of one that ends in it.
     fn in_namespace(self, space: &str, leaf: &str, env: &dyn OwnerPathEnv) -> bool {
         let leaf = self.run.texts.keep(leaf);
-        let holds = |file| ends_at(self.package_of_class(file, leaf), space, ".") && self.top_level_class(file, leaf);
+        let holds = |file| ends_with_part(self.package_of_class(file, leaf), space, ".") && self.top_level_class(file, leaf);
         env.files_named(leaf).into_iter().any(holds)
     }
 

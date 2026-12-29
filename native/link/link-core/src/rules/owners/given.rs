@@ -4,11 +4,11 @@
 use super::memo::{GlobalKey, Macros};
 use crate::classes::Hit;
 use crate::languages::imports_share_scope;
-use crate::shape::ends_at;
 use crate::tables::InFile;
 use crate::{Cx, Res, TypeRef};
 use link_api::{NumberMap, NumberSet, Text};
 use link_shared::only;
+use link_shared::written::ends_with_part;
 use model::{says, FileId, Id, List, MacroInfo, ProjectGlobal, Str};
 
 /// How many files deep the macros of an include are looked for, the file itself among them.
@@ -162,7 +162,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             .map(|name| run.texts.get(key(name)))
             .collect();
         // A root namespace may stand before the one that is written.
-        let opens = |path: &str| opened.iter().any(|open| ends_at(open, path, "."));
+        let opens = |path: &str| opened.iter().any(|open| ends_with_part(open, path, "."));
         let in_sight = |global: &ProjectGlobal| {
             let Some(namespace) = global.namespace.filter(|namespace| says(Some(*namespace))).map(text) else { return true };
             // The import may open the module itself.

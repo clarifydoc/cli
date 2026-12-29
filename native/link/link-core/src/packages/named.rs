@@ -4,12 +4,13 @@ use crate::basics::names::after_last;
 use crate::context::{ClassIndex, ProjectWide};
 use crate::groups::add_once;
 use crate::languages::{nested_needs_owner, of_type_space};
-use crate::shape::{before, behind, ends_at};
+use crate::shape::{before, behind};
 use crate::tables::stands_around;
 use crate::type_files::inherits::holds_class;
 use crate::Cx;
 use js_regex::js_regex;
 use link_api::Text;
+use link_shared::written::ends_with_part;
 use model::{FileId, ImportInfo};
 use std::borrow::Borrow;
 
@@ -263,7 +264,7 @@ impl<'m> Cx<'_, 'm> {
                 }
                 let from = from_import_root(run.text(other.source));
                 let exported = run.texts.get(self.own_value(other.aliases(run.model()), head).unwrap_or(head));
-                let read = if ends_at(from, exported, ".") { [from, &rest].concat() } else { [from, ".", exported, &rest].concat() };
+                let read = if ends_with_part(from, exported, ".") { [from, &rest].concat() } else { [from, ".", exported, &rest].concat() };
                 add_once(&mut paths, read);
             }
         }

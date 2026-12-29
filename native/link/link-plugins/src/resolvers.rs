@@ -1,22 +1,33 @@
 //! The dispatch resolvers of all plugins, in the one order that the linker runs equal priorities in: a resolver stands
 //! where the first language that has it stands in the plugin registry. The plugin table does not list them.
 
-use link_shared::dispatch::Resolver;
+use link_shared::dispatch::{Owner, Resolver};
 use model::Language;
 
-const SCRIPTS: &[Language] = &[Language::Typescript, Language::Javascript];
-const JAVA_KOTLIN: &[Language] = &[Language::Java, Language::Kotlin];
-/// The languages that load the plugin of C#.
-const DOTNET: &[Language] = &[Language::Csharp, Language::Vb, Language::Xaml];
-/// Those that load the plugin of Delphi, which its forms do too.
-const PASCAL: &[Language] = &[Language::Pascal, Language::Dfm];
-/// Those that load the plugin of QML: a program of Qt is written in C++.
-const QML: &[Language] = &[Language::C, Language::Cpp, Language::Objc, Language::Qml];
-/// Those that load the plugin of Spring's files.
-const SPRING: &[Language] = &[Language::Java, Language::Jsp, Language::Springxml];
-/// Those of the one plugin of the template languages.
-const TEMPLATES: &[Language] =
-    &[Language::Handlebars, Language::Liquid, Language::Velocity, Language::Razor, Language::Gotemplate, Language::Freemarker, Language::Ejs];
+const JAVASCRIPT: Owner = Owner::alone(&[Language::Typescript, Language::Javascript]);
+const CSHARP: Owner = Owner { of: &[Language::Csharp], loaded_with: &[Language::Csharp, Language::Vb, Language::Xaml] };
+const PYTHON: Owner = Owner::alone(&[Language::Python]);
+const JAVA_KOTLIN: Owner = Owner::alone(&[Language::Java, Language::Kotlin]);
+/// The forms of Delphi load its plugin too.
+const PASCAL: Owner = Owner { of: &[Language::Pascal], loaded_with: &[Language::Pascal, Language::Dfm] };
+const PHP: Owner = Owner::alone(&[Language::Php]);
+const RUST: Owner = Owner::alone(&[Language::Rust]);
+const RUBY: Owner = Owner::alone(&[Language::Ruby]);
+const SQL: Owner = Owner::alone(&[Language::Sql]);
+const DART: Owner = Owner::alone(&[Language::Dart]);
+const ELIXIR: Owner = Owner::alone(&[Language::Elixir]);
+const ERB: Owner = Owner::alone(&[Language::Erb]);
+/// One plugin has all template languages, and Razor alone the resolver.
+const RAZOR: Owner = Owner {
+    of: &[Language::Razor],
+    loaded_with: &[Language::Handlebars, Language::Liquid, Language::Velocity, Language::Razor, Language::Gotemplate, Language::Freemarker, Language::Ejs],
+};
+/// A program of Qt is written in C++.
+const QML: Owner = Owner { of: &[Language::Qml], loaded_with: &[Language::C, Language::Cpp, Language::Objc, Language::Qml] };
+const SPRINGXML: Owner = Owner { of: &[Language::Springxml], loaded_with: &[Language::Java, Language::Jsp, Language::Springxml] };
+const R: Owner = Owner::alone(&[Language::R]);
+const SFMARKUP: Owner = Owner::alone(&[Language::Sfmarkup]);
+
 /// The languages whose files hold markup with scripts in it.
 const PAGES: &[Language] = &[
     Language::Javascript,
@@ -34,80 +45,68 @@ const PAGES: &[Language] = &[
 ];
 
 pub static RESOLVERS: &[Resolver] = &[
-    Resolver::new("component-emit", [SCRIPTS, SCRIPTS], SCRIPTS, 30, link_javascript::dispatch::tags::component_emit::resolve),
-    Resolver::new("vuex-action", [SCRIPTS, SCRIPTS], SCRIPTS, 31, link_javascript::dispatch::stores::vuex_action::resolve),
-    Resolver::new("vuex-state-watch", [SCRIPTS, SCRIPTS], SCRIPTS, 32, link_javascript::dispatch::stores::vuex_state_watch::resolve),
-    Resolver::new("prop-callback", [SCRIPTS, SCRIPTS], SCRIPTS, 32, link_javascript::dispatch::tags::prop_callback::resolve),
-    Resolver::new("renders", [SCRIPTS, SCRIPTS], SCRIPTS, 31, link_javascript::dispatch::tags::renders::resolve),
-    Resolver::new("renders-open", [SCRIPTS, SCRIPTS], SCRIPTS, 31, link_javascript::dispatch::tags::renders::resolve_open),
-    Resolver::new("provide-inject", [SCRIPTS, SCRIPTS], SCRIPTS, 33, link_javascript::dispatch::tags::provide_inject::resolve),
-    Resolver::new("prop-flow", [SCRIPTS, SCRIPTS], SCRIPTS, 34, link_javascript::dispatch::flows::prop_flow::resolve),
-    Resolver::new("store-watch", [SCRIPTS, SCRIPTS], SCRIPTS, 35, link_javascript::dispatch::flows::store_watch::resolve),
-    Resolver::new("provide-inject-typed", [SCRIPTS, SCRIPTS], SCRIPTS, 35, link_javascript::dispatch::flows::provide_inject_typed::resolve),
-    Resolver::new("param-type", [SCRIPTS, SCRIPTS], SCRIPTS, 36, link_javascript::dispatch::flows::param_type::resolve),
-    Resolver::new("slot-scope", [SCRIPTS, SCRIPTS], SCRIPTS, 34, link_javascript::dispatch::tags::slot_scope::resolve),
-    Resolver::new("loop-item-callback", [SCRIPTS, SCRIPTS], SCRIPTS, 35, link_javascript::dispatch::tags::loop_item_callback::resolve),
-    Resolver::new("event-bus", [SCRIPTS, SCRIPTS], SCRIPTS, 34, link_javascript::dispatch::flows::event_bus::resolve),
+    Resolver::new("component-emit", JAVASCRIPT, JAVASCRIPT.of, 30, link_javascript::dispatch::tags::component_emit::resolve),
+    Resolver::new("vuex-action", JAVASCRIPT, JAVASCRIPT.of, 31, link_javascript::dispatch::stores::vuex_action::resolve),
+    Resolver::new("vuex-state-watch", JAVASCRIPT, JAVASCRIPT.of, 32, link_javascript::dispatch::stores::vuex_state_watch::resolve),
+    Resolver::new("prop-callback", JAVASCRIPT, JAVASCRIPT.of, 32, link_javascript::dispatch::tags::prop_callback::resolve),
+    Resolver::new("renders", JAVASCRIPT, JAVASCRIPT.of, 31, link_javascript::dispatch::tags::renders::resolve),
+    Resolver::new("renders-open", JAVASCRIPT, JAVASCRIPT.of, 31, link_javascript::dispatch::tags::renders::resolve_open),
+    Resolver::new("provide-inject", JAVASCRIPT, JAVASCRIPT.of, 33, link_javascript::dispatch::tags::provide_inject::resolve),
+    Resolver::new("prop-flow", JAVASCRIPT, JAVASCRIPT.of, 34, link_javascript::dispatch::flows::prop_flow::resolve),
+    Resolver::new("store-watch", JAVASCRIPT, JAVASCRIPT.of, 35, link_javascript::dispatch::flows::store_watch::resolve),
+    Resolver::new("provide-inject-typed", JAVASCRIPT, JAVASCRIPT.of, 35, link_javascript::dispatch::flows::provide_inject_typed::resolve),
+    Resolver::new("param-type", JAVASCRIPT, JAVASCRIPT.of, 36, link_javascript::dispatch::flows::param_type::resolve),
+    Resolver::new("slot-scope", JAVASCRIPT, JAVASCRIPT.of, 34, link_javascript::dispatch::tags::slot_scope::resolve),
+    Resolver::new("loop-item-callback", JAVASCRIPT, JAVASCRIPT.of, 35, link_javascript::dispatch::tags::loop_item_callback::resolve),
+    Resolver::new("event-bus", JAVASCRIPT, JAVASCRIPT.of, 34, link_javascript::dispatch::flows::event_bus::resolve),
     Resolver::new(
         "contract-call",
-        [SCRIPTS, SCRIPTS],
+        JAVASCRIPT,
         &[Language::Typescript, Language::Javascript, Language::Solidity],
         36,
         link_javascript::dispatch::flows::contract_call::resolve,
     ),
-    Resolver::new("subject", [SCRIPTS, SCRIPTS], SCRIPTS, 35, link_javascript::dispatch::flows::subject::resolve),
-    Resolver::new("template-ref", [SCRIPTS, SCRIPTS], SCRIPTS, 34, link_javascript::dispatch::flows::template_ref::resolve),
-    Resolver::new("scoped-handler", [SCRIPTS, SCRIPTS], PAGES, 42, link_javascript::dispatch::stores::scoped_handler::resolve),
-    Resolver::new("dom-binding", [SCRIPTS, SCRIPTS], PAGES, 43, link_javascript::dispatch::stores::dom_binding::resolve),
-    Resolver::new("job-event", [SCRIPTS, SCRIPTS], SCRIPTS, 33, link_javascript::dispatch::flows::job_event::resolve),
+    Resolver::new("subject", JAVASCRIPT, JAVASCRIPT.of, 35, link_javascript::dispatch::flows::subject::resolve),
+    Resolver::new("template-ref", JAVASCRIPT, JAVASCRIPT.of, 34, link_javascript::dispatch::flows::template_ref::resolve),
+    Resolver::new("scoped-handler", JAVASCRIPT, PAGES, 42, link_javascript::dispatch::stores::scoped_handler::resolve),
+    Resolver::new("dom-binding", JAVASCRIPT, PAGES, 43, link_javascript::dispatch::stores::dom_binding::resolve),
+    Resolver::new("job-event", JAVASCRIPT, JAVASCRIPT.of, 33, link_javascript::dispatch::flows::job_event::resolve),
     Resolver::new(
         "lwc-template",
-        [SCRIPTS, SCRIPTS],
+        JAVASCRIPT,
         &[Language::Javascript, Language::Typescript, Language::Html],
         58,
         link_javascript::dispatch::stores::lwc_template::resolve,
     ),
-    Resolver::new("mediatr", [&[Language::Csharp], DOTNET], &[Language::Csharp], 10, link_csharp::dispatch::mediatr::resolve),
-    Resolver::new("assembly-scan", [&[Language::Csharp], DOTNET], &[Language::Csharp], 11, link_csharp::dispatch::assembly_scan::resolve),
-    Resolver::new("hangfire-trigger", [&[Language::Csharp], DOTNET], &[Language::Csharp], 12, link_csharp::dispatch::hangfire_trigger::resolve),
-    Resolver::new(
-        "dotnet-ui",
-        [&[Language::Csharp], DOTNET],
-        &[Language::Csharp, Language::Vb, Language::Xaml, Language::Blazor],
-        20,
-        link_csharp::dispatch::dotnet_ui::resolve,
-    ),
-    Resolver::new("pytest-fixture", [&[Language::Python], &[Language::Python]], &[Language::Python], 60, link_python::dispatch::pytest_fixture::resolve),
-    Resolver::new("aiosql", [&[Language::Python], &[Language::Python]], &[Language::Python, Language::Sql], 56, link_python::dispatch::aiosql::resolve),
-    Resolver::new(
-        "django-template-url",
-        [&[Language::Python], &[Language::Python]],
-        &[Language::Python, Language::Html],
-        58,
-        link_python::dispatch::django_template_url::resolve,
-    ),
-    Resolver::new("django-command", [&[Language::Python], &[Language::Python]], &[Language::Python], 59, link_python::dispatch::django_command::resolve),
-    Resolver::new("drf-action", [&[Language::Python], &[Language::Python]], &[Language::Python], 61, link_python::dispatch::drf_action::resolve),
-    Resolver::new("drf-serializer", [&[Language::Python], &[Language::Python]], &[Language::Python], 62, link_python::dispatch::drf_serializer::resolve),
+    Resolver::new("mediatr", CSHARP, CSHARP.of, 10, link_csharp::dispatch::mediatr::resolve),
+    Resolver::new("assembly-scan", CSHARP, CSHARP.of, 11, link_csharp::dispatch::assembly_scan::resolve),
+    Resolver::new("hangfire-trigger", CSHARP, CSHARP.of, 12, link_csharp::dispatch::hangfire_trigger::resolve),
+    Resolver::new("dotnet-ui", CSHARP, &[Language::Csharp, Language::Vb, Language::Xaml, Language::Blazor], 20, link_csharp::dispatch::dotnet_ui::resolve),
+    Resolver::new("pytest-fixture", PYTHON, PYTHON.of, 60, link_python::dispatch::pytest_fixture::resolve),
+    Resolver::new("aiosql", PYTHON, &[Language::Python, Language::Sql], 56, link_python::dispatch::aiosql::resolve),
+    Resolver::new("django-template-url", PYTHON, &[Language::Python, Language::Html], 58, link_python::dispatch::django_template_url::resolve),
+    Resolver::new("django-command", PYTHON, PYTHON.of, 59, link_python::dispatch::django_command::resolve),
+    Resolver::new("drf-action", PYTHON, PYTHON.of, 61, link_python::dispatch::drf_action::resolve),
+    Resolver::new("drf-serializer", PYTHON, PYTHON.of, 62, link_python::dispatch::drf_serializer::resolve),
     Resolver::new(
         "android-manifest",
-        [JAVA_KOTLIN, JAVA_KOTLIN],
+        JAVA_KOTLIN,
         &[Language::Springxml, Language::Java, Language::Kotlin],
         12,
         link_java_kotlin::dispatch::android_manifest::resolve,
     ),
-    Resolver::new("aop-advice", [JAVA_KOTLIN, JAVA_KOTLIN], JAVA_KOTLIN, 13, link_java_kotlin::dispatch::aop_advice::resolve),
-    Resolver::new("dfm-ui", [&[Language::Pascal], PASCAL], &[Language::Pascal, Language::Dfm], 20, link_pascal::dispatch::dfm_ui::resolve),
-    Resolver::new("codeigniter-view", [&[Language::Php], &[Language::Php]], &[Language::Php], 56, link_php::dispatch::codeigniter_view::resolve),
-    Resolver::new("laravel-events", [&[Language::Php], &[Language::Php]], &[Language::Php], 12, link_php::dispatch::laravel_events::resolve),
-    Resolver::new("laravel-view", [&[Language::Php], &[Language::Php]], &[Language::Php], 57, link_php::dispatch::laravel_view::resolve),
-    Resolver::new("livewire-view", [&[Language::Php], &[Language::Php]], &[Language::Php], 58, link_php::dispatch::livewire_view::resolve),
-    Resolver::new("af-dispatch", [&[Language::Rust], &[Language::Rust]], &[Language::Rust, Language::Dart], 45, link_rust::dispatch::af_dispatch::resolve),
-    Resolver::new("rails-view", [&[Language::Ruby], &[Language::Ruby]], &[Language::Ruby], 56, link_ruby::dispatch::rails_view::resolve),
-    Resolver::new("ruby-node-renderer", [&[Language::Ruby], &[Language::Ruby]], &[Language::Ruby], 58, link_ruby::dispatch::node_renderer::resolve),
+    Resolver::new("aop-advice", JAVA_KOTLIN, JAVA_KOTLIN.of, 13, link_java_kotlin::dispatch::aop_advice::resolve),
+    Resolver::new("dfm-ui", PASCAL, &[Language::Pascal, Language::Dfm], 20, link_pascal::dispatch::dfm_ui::resolve),
+    Resolver::new("codeigniter-view", PHP, PHP.of, 56, link_php::dispatch::codeigniter_view::resolve),
+    Resolver::new("laravel-events", PHP, PHP.of, 12, link_php::dispatch::laravel_events::resolve),
+    Resolver::new("laravel-view", PHP, PHP.of, 57, link_php::dispatch::laravel_view::resolve),
+    Resolver::new("livewire-view", PHP, PHP.of, 58, link_php::dispatch::livewire_view::resolve),
+    Resolver::new("af-dispatch", RUST, &[Language::Rust, Language::Dart], 45, link_rust::dispatch::af_dispatch::resolve),
+    Resolver::new("rails-view", RUBY, RUBY.of, 56, link_ruby::dispatch::rails_view::resolve),
+    Resolver::new("ruby-node-renderer", RUBY, RUBY.of, 58, link_ruby::dispatch::node_renderer::resolve),
     Resolver::new(
         "sql-routine",
-        [&[Language::Sql], &[Language::Sql]],
+        SQL,
         &[
             Language::Sql,
             Language::Csharp,
@@ -138,37 +137,13 @@ pub static RESOLVERS: &[Resolver] = &[
         56,
         link_sql::dispatch::routine::resolve,
     ),
-    Resolver::new("drift-query", [&[Language::Dart], &[Language::Dart]], &[Language::Dart, Language::Sql], 57, link_dart::dispatch::drift_query::resolve),
-    Resolver::new(
-        "phoenix-event",
-        [&[Language::Elixir], &[Language::Elixir]],
-        &[Language::Elixir, Language::Heex],
-        41,
-        link_elixir::dispatch::phoenix_event::resolve,
-    ),
-    Resolver::new("rails-view", [&[Language::Erb], &[Language::Erb]], &[Language::Erb, Language::Ruby], 40, link_erb::dispatch::rails_view::resolve),
-    Resolver::new("razor-target", [&[Language::Razor], TEMPLATES], &[Language::Razor, Language::Csharp], 42, link_templates::dispatch::razor_target::resolve),
-    Resolver::new("qml-cpp", [&[Language::Qml], QML], &[Language::Qml, Language::Cpp, Language::C, Language::Objc], 40, link_qml::dispatch::qml_cpp::resolve),
-    Resolver::new(
-        "webflow",
-        [&[Language::Springxml], SPRING],
-        &[Language::Springxml, Language::Jsp, Language::Java],
-        50,
-        link_springxml::dispatch::webflow::resolve,
-    ),
-    Resolver::new(
-        "mybatis",
-        [&[Language::Springxml], SPRING],
-        &[Language::Springxml, Language::Java, Language::Kotlin],
-        55,
-        link_springxml::dispatch::mybatis::resolve,
-    ),
-    Resolver::new("s4-generic", [&[Language::R], &[Language::R]], &[Language::R], 60, link_r::dispatch::s4_generic::resolve),
-    Resolver::new(
-        "sf-markup",
-        [&[Language::Sfmarkup], &[Language::Sfmarkup]],
-        &[Language::Sfmarkup, Language::Javascript, Language::Apex],
-        59,
-        link_sfmarkup::dispatch::sf_markup::resolve,
-    ),
+    Resolver::new("drift-query", DART, &[Language::Dart, Language::Sql], 57, link_dart::dispatch::drift_query::resolve),
+    Resolver::new("phoenix-event", ELIXIR, &[Language::Elixir, Language::Heex], 41, link_elixir::dispatch::phoenix_event::resolve),
+    Resolver::new("rails-view", ERB, &[Language::Erb, Language::Ruby], 40, link_erb::dispatch::rails_view::resolve),
+    Resolver::new("razor-target", RAZOR, &[Language::Razor, Language::Csharp], 42, link_templates::dispatch::razor_target::resolve),
+    Resolver::new("qml-cpp", QML, &[Language::Qml, Language::Cpp, Language::C, Language::Objc], 40, link_qml::dispatch::qml_cpp::resolve),
+    Resolver::new("webflow", SPRINGXML, &[Language::Springxml, Language::Jsp, Language::Java], 50, link_springxml::dispatch::webflow::resolve),
+    Resolver::new("mybatis", SPRINGXML, &[Language::Springxml, Language::Java, Language::Kotlin], 55, link_springxml::dispatch::mybatis::resolve),
+    Resolver::new("s4-generic", R, R.of, 60, link_r::dispatch::s4_generic::resolve),
+    Resolver::new("sf-markup", SFMARKUP, &[Language::Sfmarkup, Language::Javascript, Language::Apex], 59, link_sfmarkup::dispatch::sf_markup::resolve),
 ];

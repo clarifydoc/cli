@@ -20,6 +20,6 @@ impl Run<'_> {
     }
 
     fn is_alias(&self, import: &ImportInfo, name: Text) -> bool {
-        self.texts.in_model(name).is_some_and(|name| import.aliases(self.model()).unwrap_or_default().get(self.model(), name).is_some())
+        self.at_key(import.aliases(self.model()), name).is_some()
     }
 }

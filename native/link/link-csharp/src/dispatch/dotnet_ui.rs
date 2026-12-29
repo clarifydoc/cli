@@ -3,10 +3,9 @@
 //! `Garage.razor.cs`, and `Open.Click += Open_Click;` in `Main.Designer.cs` one of another part of the class. The files are
 //! joined by the name of the class. Of several classes with it the one whose path is most like that of the elements counts.
 
-use super::classes::{ClassAt, Classes};
 use js_regex::js_regex;
 use link_api::{NumberSet, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{ClassAt, Classes, DispatchCx, DispatchLink, Spot};
 use link_shared::written::is_name;
 use link_shared::{cut, file_name, pick_by_path_affinity, with_slashes};
 use model::{said, Confidence, FileAnalysis, FunctionInfo, InteractiveElementInfo, Language, Str};
@@ -21,7 +20,7 @@ struct Wiring<'c, 'r, 'm> {
 /// The links of `dotnet-ui`.
 // port: src/extractors/plugins/csharp/ui-bridge.ts#CsharpUiBridgeResolver.resolve@3b888ace9180
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
-    let (run, classes) = (cx.run, Classes::of(cx)?);
+    let (run, classes) = (cx.run, Classes::of(cx));
     let (mut links, mut seen) = (Vec::new(), NumberSet::default());
     for file in cx.files() {
         let elements = file.interactive_elements.of(run.model());
@@ -98,7 +97,7 @@ impl<'m> Wiring<'_, '_, 'm> {
     /// The classes of a name in the files that are code.
     fn classes_named(&self, name: &str) -> Vec<ClassAt> {
         let is_code = |at: &&ClassAt| !matches!(self.run().language_of(at.file), Language::Xaml | Language::Blazor);
-        self.classes.written(self.cx, name).iter().filter(is_code).copied().collect()
+        self.classes.written(self.run(), name).iter().filter(is_code).copied().collect()
     }
 
     /// The method that a handler names.
@@ -118,7 +117,7 @@ impl<'m> Wiring<'_, '_, 'm> {
         let (run, model) = (self.run(), self.run().model());
         let base = handler.strip_suffix("Command").filter(|base| is_name(base))?;
         let made_with = |at: &ClassAt| {
-            let property = at.class(self.cx).properties.of(model).iter().find(|property| run.text(property.name) == handler)?;
+            let property = at.class(self.run()).properties.of(model).iter().find(|property| run.text(property.name) == handler)?;
             property.command_handler(model).and_then(said)
         };
         let from_property = || {
@@ -138,7 +137,7 @@ impl<'m> Wiring<'_, '_, 'm> {
     fn nearest(&self, candidates: &[ClassAt], is_asked: impl Fn(&FunctionInfo) -> bool) -> Option<Spot> {
         let run = self.run();
         let found = candidates.iter().filter_map(|at| {
-            let class = at.class(self.cx);
+            let class = at.class(self.run());
             let method = class.methods.of(run.model()).iter().find(|method| is_asked(method))?;
             Some(Spot { file: at.file, symbol: run.texts.member(run.class_name(class), method.name), line: method.line })
         });

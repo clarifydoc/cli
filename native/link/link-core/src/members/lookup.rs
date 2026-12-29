@@ -8,10 +8,10 @@ use crate::languages::{imports_share_scope, namespaced_owner_path, of_type_space
 use crate::lookup::evidence::package_at;
 use crate::lookup::pick::Keep;
 use crate::markers::has_marker;
-use crate::shape::ends_at;
 use crate::tables::{bare_class_name, declares_types, type_decls, FileSet, TypeRef};
 use crate::{ClassIndex, Cx, ProjectWide, Res, Told};
 use link_api::{Cached, PerFile, Run, Text};
+use link_shared::written::ends_with_part;
 use link_shared::{is_below, only, FilePathMap};
 use model::{said, says, ClassInfo, FileAnalysis, FileId, Id, ImportInfo, ManifestFactsHas};
 
@@ -376,7 +376,7 @@ impl<'r, 'm> Making<'r, 'm> {
         let is_there = |file: &FileId| {
             let class = self.class(*file, name).filter(|class| class.file_local(run.model()).is_none());
             let own = namespace_text(run, class);
-            !own.is_empty() && ends_at(own, space, "::")
+            !own.is_empty() && ends_with_part(own, space, "::")
         };
         let files: Vec<FileId> = self.classes().files.of(name).iter().copied().filter(is_there).collect();
         let mut found = self.declared_first(name, &of_type_space(run, file, &files));

@@ -7,9 +7,9 @@ use super::twin_classes::{nested_are_members, twins_known_by_owner, written, Blo
 use super::Twins;
 use crate::imports::bindings::is_wildcard_import;
 use crate::imports::Imports;
-use crate::shape::ends_at;
 use crate::{Res, Told};
 use link_api::{Cached, NumberMap, NumberTable, Run, Text};
+use link_shared::written::ends_with_part;
 use lookup::LookupMap;
 use model::{ClassInfo, FileId, ImportInfo, List, Str};
 use std::cmp::Reverse;
@@ -176,7 +176,7 @@ impl Twins {
     // port: src/core/twin-classes.ts#functionLocalClass@1a5216b64b33
     pub(crate) fn function_local_class(&self, run: &Run, leaf: Text, line: u32) -> Option<u32> {
         let (classes, leaf) = (self.classes(run), run.texts.get(leaf));
-        let is_called = |class: &ClassInfo| ends_at(run.texts.get(run.class_name(class)), leaf, "::");
+        let is_called = |class: &ClassInfo| ends_with_part(run.texts.get(run.class_name(class)), leaf, "::");
         let around = |holder: &Holder| holder.block.0 <= line && line <= holder.block.1;
         let holders = &self.nesting(run).holders;
         let held = (0..).zip(classes).filter(|(c, class)| class.extension.is_none() && holders[*c as usize].as_ref().is_some_and(around) && is_called(class));
@@ -492,7 +492,7 @@ impl<'q, 'm> Question<'q, 'm> {
             let file = self.run.path(self.target.file);
             return spelling.module == Some(cut) || (cut > spelling.module.unwrap_or(0) && names_module(file, spelling.path[cut - 1]));
         }
-        ends_at(self.target.package(self.run), &spelling.path[..cut].join("."), ".")
+        ends_with_part(self.target.package(self.run), &spelling.path[..cut].join("."), ".")
     }
 
     /// What the imports say of the name.
@@ -523,7 +523,7 @@ impl<'q, 'm> Question<'q, 'm> {
     /// The path that the written names stand for, where the import binds the first of them.
     fn bound_by(&self, import: &ImportInfo) -> Option<Spelling<'q>> {
         let (run, model, imports) = (self.run, self.run.model(), &self.from.imports);
-        let renamed = import.aliases(model).and_then(|aliases| aliases.get(model, run.texts.in_model(self.head)?)).map(|name| Text::from(*name));
+        let renamed = run.at_key(import.aliases(model), self.head).map(|name| Text::from(*name));
         let exported = run.texts.get(renamed.or_else(|| imports.lists(run, import, self.head).then_some(self.head))?);
         let mut path: Vec<&str> = run.text(import.source).split('.').collect();
         let module = Some(path.len());

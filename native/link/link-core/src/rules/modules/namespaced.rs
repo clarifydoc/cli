@@ -7,7 +7,7 @@ use crate::basics::overloads::accepts_count;
 use crate::calls::NamespaceCall;
 use crate::imports::Defined;
 use crate::members::owner_path::in_library_namespace;
-use crate::shape::before;
+use crate::shape::{before, SETUP};
 use crate::tables::Rest;
 use crate::{Cx, Link, Res, SymbolDef, Told};
 use link_api::Text;
@@ -102,7 +102,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     fn add_namespaced(self, index: &mut NamespacedFunctions, file: &FileAnalysis, function: &FunctionInfo) {
         let (run, model) = (self.run, self.run.model());
         let (id, language, name) = (file.file_path, file.language, run.text(function.name));
-        if name == "<setup>" || name.contains('.') {
+        if name == SETUP || name.contains('.') {
             return;
         }
         let Some(def) = self.tables.symbols.get(id, function.name.into()) else { return };

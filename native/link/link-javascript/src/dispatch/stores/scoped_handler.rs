@@ -1,5 +1,4 @@
 use super::pages::{ends_with_path, is_script, path_within, Imported};
-use crate::prop_values::at_key;
 use link_api::{NotAnswered, NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use link_shared::written::after_last;
@@ -156,7 +155,7 @@ impl Components<'_, '_, '_> {
         owners.set(scope.into(), None);
         for (file, registration) in self.registered.get(scope).into_iter().flatten() {
             let Some(value) = said(registration.value) else { continue };
-            let names = |import: &&model::ImportInfo| run.specifiers(import).has(value.into()) || at_key(run, import.aliases(model), value.into()).is_some();
+            let names = |import: &&model::ImportInfo| run.specifiers(import).has(value.into()) || run.at_key(import.aliases(model), value.into()).is_some();
             let from = match run.analysis(*file).imports.of(model).iter().find(names) {
                 Some(import) => self.imported.file(run.text(import.source), *file)?,
                 None => None,

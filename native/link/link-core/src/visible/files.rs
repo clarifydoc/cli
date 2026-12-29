@@ -3,11 +3,11 @@
 use super::packages::project_of;
 use crate::groups::Groups;
 use crate::languages::package_scoped;
-use crate::shape::ends_at;
 use crate::tables::FileSet;
 use crate::{Cx, Res};
 use link_api::Text;
 use link_shared::file_name;
+use link_shared::written::ends_with_part;
 use model::{FileId, ImportInfo};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -111,7 +111,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             .visible
             .files_by_name
             .get_or_init(|| Groups::new(run.files().iter().map(|file| (run.texts.keep(file_name(run.path(file.file_path))), file.file_path)).collect()));
-        let ends_there = |file: &FileId| ends_at(run.path(*file), suffix, "/");
+        let ends_there = |file: &FileId| ends_with_part(run.path(*file), suffix, "/");
         by_name.of_text(&run.texts, file_name(suffix)).filter(ends_there).collect()
     }
 

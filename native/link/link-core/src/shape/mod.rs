@@ -9,18 +9,16 @@ mod types;
 
 pub use declared::{declared_leaf_names, DeclaredLeaves};
 pub use maps::{family_holds_maps, MapFamilies};
-pub(crate) use spelling::{before, begins_at, behind, binds_name, dotted_leaf, ends_at, is_plain_name, names_twin, HAS_ANGLE, HAS_COLONS, NEW_WORD};
+pub(crate) use spelling::{before, begins_at, behind, binds_name, dotted_leaf, is_plain_name, names_twin, HAS_ANGLE, HAS_COLONS, NEW_WORD};
 
 use crate::Cx;
 use link_api::{PerFile, Text};
+pub(crate) use link_shared::dispatch::SETUP;
 use link_shared::written::is_class_like;
 use model::{FunctionInfo, Id};
 pub(crate) use spelling::CLASS_HEAD;
 use spelling::*;
 use std::cell::{Cell, RefCell};
-
-/// The function that a component's set-up code is.
-pub(crate) const SETUP: &str = "<setup>";
 
 /// What the text of a name says, made once for each different one (`split`, `slice`, `toLowerCase` and the patterns).
 #[derive(Clone, Copy, Debug)]

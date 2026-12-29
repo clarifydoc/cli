@@ -1,5 +1,3 @@
-use model::LINE_ENDS;
-
 /// Whether a route answers the verb of a request: it is the same, the route takes any, or they are PUT and PATCH, which Rails and
 /// Phoenix bring to one action.
 // port: src/extractors/plugins/erb/rails-view-resolver.ts#sameVerb@e971408078cb
@@ -20,12 +18,7 @@ pub fn is_served(route: &str, request: &str, is_parameter: impl Fn(&str) -> bool
     serves(request) || request.strip_suffix('/').is_some_and(serves)
 }
 
-/// A step of a route in Laravel that stands for any: `{club}`, `{club?}`.
-pub fn is_braced(step: &str) -> bool {
-    step.len() > 1 && step.starts_with('{') && step.ends_with('}') && !step.contains(LINE_ENDS)
-}
-
-/// The same in Rails and Phoenix: `:id`, `*path`.
+/// A step of a route in Rails and Phoenix that stands for any: `:id`, `*path`.
 pub fn is_marked(step: &str) -> bool {
     step.starts_with([':', '*'])
 }
@@ -84,7 +77,8 @@ mod tests {
     #[test]
     fn a_route_serves_what_its_pattern_finds() {
         let mut served = 0;
-        for is_parameter in [is_braced, is_marked] {
+        let is_opened = |step: &str| step.starts_with('{');
+        for is_parameter in [is_opened, is_marked] {
             for route in ROUTES {
                 let steps: Vec<_> = route.split('/').map(|step| if is_parameter(step) { "[^/]+".to_owned() } else { js_regex::escape(step) }).collect();
                 let pattern = js_regex::dynamic(&format!("^{}/?$", steps.join("/")), "").unwrap();
@@ -95,13 +89,6 @@ mod tests {
             }
         }
         assert!(served > 50, "{served}");
-    }
-
-    #[test]
-    fn a_step_in_braces_is_what_the_pattern_says() {
-        for step in ["{a}", "{}", "{", "}", "", "{a", "a}", "{a}b", "{a\nb}", "{a\u{2028}}", "{{a}}"] {
-            assert_eq!(is_braced(step), js_regex::js_regex!(r"^\{.*\}$").test(step), "{step:?}");
-        }
     }
 
     #[test]

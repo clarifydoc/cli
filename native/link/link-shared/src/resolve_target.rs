@@ -1,4 +1,5 @@
 use crate::file_path_map::{aliased_extension, compiled_extension, cut, stem_of};
+use crate::written::ends_with_part;
 use crate::{extension_family, has_own_import_rules, is_external_package, is_fragment_extension, is_standard_import};
 use crate::{pick_by_path_affinity, posix, relative_module_path, FilePathMap};
 use js_regex::{js_regex, offset_of, units};
@@ -353,10 +354,7 @@ impl FilePathMap<'_, '_> {
     // port: src/extractors/shared/link-scoring.ts#uniquePathEnding@de268c189292
     fn unique_path_ending(&self, name: &str) -> Found {
         let lower = name.to_lowercase();
-        unique_of(self.by_stem(stem_of(&lower, self.run)).iter().copied(), |file| {
-            let path = self.run.path(file).to_lowercase();
-            path.strip_suffix(lower.as_str()).is_some_and(|before| before.is_empty() || before.ends_with('/'))
-        })
+        unique_of(self.by_stem(stem_of(&lower, self.run)).iter().copied(), |file| ends_with_part(&self.run.path(file).to_lowercase(), &lower, "/"))
     }
 
     /// The file of a path as an import may write it: with its ending, with the one of the compiled script, without any, as

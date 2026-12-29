@@ -3,10 +3,10 @@
 use super::names::head_of_type;
 use super::FilesBy;
 use crate::languages::{package_scoped, same_type_space};
-use crate::shape::ends_at;
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::{Run, Text};
+use link_shared::written::ends_with_part;
 use link_shared::{dir_of, dir_with_slash};
 use model::{says, FileId, Language};
 
@@ -65,7 +65,7 @@ impl<'r> Cx<'r, '_> {
         let type_name = run.texts.keep(name);
         let folder = package.replace('.', "/");
         let in_package = |holder: FileId| {
-            ends_at(dir_of(run.path(holder)), &folder, "/") || run.analysis(holder).package_name(model).is_some_and(|stated| run.text(stated) == package)
+            ends_with_part(dir_of(run.path(holder)), &folder, "/") || run.analysis(holder).package_name(model).is_some_and(|stated| run.text(stated) == package)
         };
         let declaring = self.tables.class_files.of(type_name).iter().copied();
         let mut files: Vec<FileId> = declaring.filter(|holder| in_package(*holder) && same_type_space(run, file, *holder)).collect();

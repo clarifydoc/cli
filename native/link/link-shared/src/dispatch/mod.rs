@@ -2,31 +2,53 @@
 //! event, a command, a click in a page) to the code that then runs, where no call names it. A resolver lies in the crate of
 //! its language; the linker runs all of them behind its other steps and knows none by name.
 
+mod classes;
 mod functions;
 mod link;
 mod route_data;
 mod route_paths;
 mod seen;
+#[cfg(test)]
+mod tests;
+mod without_linker;
 
-pub use functions::{functions_of, symbol_of};
-pub use link::{DispatchLink, Spot, Usage};
+pub use classes::{each_class, ClassAt, Classes};
+pub use functions::{class_named, function_named, functions_of, setup_of, symbol_of, COMPONENT, SETUP};
+pub use link::{DispatchLink, Spot, Usage, Ways};
 pub use route_data::{facts_of, read_data, Data};
-pub use route_paths::{is_braced, is_marked, is_served, same_verb};
+pub use route_paths::{is_marked, is_served, same_verb};
 pub use seen::SeenFiles;
+pub use without_linker::without_linker;
 
 use crate::FilePathMap;
 use link_api::{NotAnswered, NumberSet, Res, Run, Text};
 use model::{ClassInfo, FileAnalysis, FileId, FunctionInfo, Language, RouteInfo, Str};
 use std::rc::Rc;
 
+/// Whose a resolver is: the plugin that has it.
+#[derive(Clone, Copy)]
+pub struct Owner {
+    /// The languages of the plugin that have the resolver. It runs once for all of them.
+    pub of: &'static [Language],
+    /// The languages of which one file is enough for the plugin to be loaded. Without one the resolver does not run, though
+    /// there be files that it sees.
+    pub loaded_with: &'static [Language],
+}
+
+impl Owner {
+    /// A plugin that files of its own languages load, and no others.
+    pub const fn alone(of: &'static [Language]) -> Self {
+        Owner { of, loaded_with: of }
+    }
+}
+
 /// A resolver (`DispatchResolver`). The table of them is in `link-plugins`.
 pub struct Resolver {
     /// Not a name for it alone: two resolvers of two languages can have the same one.
     pub id: &'static str,
-    /// The languages whose plugins have it. Several share it, and it then runs once.
+    /// The languages whose plugins have it ([`Owner::of`]).
     pub of: &'static [Language],
-    /// The languages of which one file is enough for a plugin of `of` to be loaded. Without one the resolver does not run,
-    /// though there be files that it sees.
+    /// [`Owner::loaded_with`].
     pub loaded_with: &'static [Language],
     /// The languages of the files it sees.
     pub languages: &'static [Language],
@@ -42,8 +64,8 @@ pub struct Resolver {
 pub type Resolve = fn(&DispatchCx) -> Res<Vec<DispatchLink>>;
 
 impl Resolver {
-    pub const fn new(id: &'static str, [of, loaded_with]: [&'static [Language]; 2], languages: &'static [Language], priority: i32, resolve: Resolve) -> Self {
-        Resolver { id, of, loaded_with, languages, priority, resolve, strategy: Str::of_resolver(id) }
+    pub const fn new(id: &'static str, owner: Owner, languages: &'static [Language], priority: i32, resolve: Resolve) -> Self {
+        Resolver { id, of: owner.of, loaded_with: owner.loaded_with, languages, priority, resolve, strategy: Str::of_resolver(id) }
     }
 }
 
@@ -92,6 +114,11 @@ impl<'r, 'm> DispatchCx<'r, 'm> {
     /// The file that an import names (`resolveTarget(source, from, filePathMap)`). `from` is a file the resolver sees.
     pub fn resolve_target(&self, source: &str, from: FileId) -> Result<Option<FileId>, NotAnswered> {
         self.paths()?.resolve_target(source, from)
+    }
+
+    /// The same, where the resolver sees that file.
+    pub fn resolve_seen(&self, source: &str, from: FileId) -> Result<Option<FileId>, NotAnswered> {
+        Ok(self.resolve_target(source, from)?.filter(|file| self.sees(*file)))
     }
 
     /// The routes of a file but for those that the linker has dropped, since nothing registers them: whoever reads

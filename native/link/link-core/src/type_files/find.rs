@@ -9,11 +9,11 @@ use crate::languages::{
     types_span_files,
 };
 use crate::lookup::pick::Keep;
-use crate::shape::ends_at;
 use crate::tables::TypeRef;
 use crate::visible::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::written::ends_with_part;
 use link_shared::{dir_with_slash, only};
 use model::{says, ClassInfo, FileId, ImportInfo, ManifestFactsHas};
 
@@ -270,7 +270,7 @@ impl<'m> Cx<'_, 'm> {
     fn declared_in_namespace(self, asked: Asked, _: &Imports<'m>) -> Res<Told<FileId>> {
         let name = self.run.texts.get(asked.name);
         Ok(match self.namespaced_type_ref(name, asked.file, None)? {
-            Told::Is(class) => Told::or_nothing(ends_at(name, self.run.texts.get(class.name), "::").then_some(class.file)),
+            Told::Is(class) => Told::or_nothing(ends_with_part(name, self.run.texts.get(class.name), "::").then_some(class.file)),
             Told::Nothing => Told::Nothing,
             Told::Unsaid => Told::Unsaid,
         })

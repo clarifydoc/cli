@@ -10,6 +10,7 @@ mod external;
 mod file_path_map;
 pub mod inflection;
 mod jvm_library;
+mod own_value;
 mod paths;
 pub mod posix;
 mod reactive;
@@ -29,6 +30,7 @@ pub use destructuring::{destructured_array_props, destructured_props, destructur
 pub use external::{has_own_import_rules, is_external_import_source, is_external_package, is_standard_import, names_package_of};
 pub use file_path_map::{cut, FilePathMap};
 pub use jvm_library::jvm_library_ancestors;
+pub use own_value::own_value;
 pub use paths::*;
 pub use reactive::same_cell;
 pub use split_top_level::{split_top_level, Split, Tail};

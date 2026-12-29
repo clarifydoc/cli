@@ -4,10 +4,9 @@
 use crate::basics::fit::{exact_args, passed_params};
 use crate::basics::names::{is_deferred_kind, is_value_key, pointer_parts};
 use crate::rules::paths_down_to;
-use crate::shape::ends_at;
 use crate::{Cx, Res, Site};
 use link_api::{OverloadTypeKey, Run, Text};
-use link_shared::written::is_word;
+use link_shared::written::{ends_with_part, is_word};
 use model::{CallFactsHas, ClassInfo, FunctionInfo, Id, List, ParamInfo};
 use std::borrow::Cow;
 
@@ -76,7 +75,7 @@ impl<'m> Cx<'_, 'm> {
         for around in paths_down_to(run.texts.get(owner)) {
             reach.extend(self.classes_above(run.texts.keep(around))?.classes);
         }
-        let ends_in = |path: &str, last: &str| ends_at(path, last, "::");
+        let ends_in = |path: &str, last: &str| ends_with_part(path, last, "::");
         let is_near = |of_class: &str| {
             reach.iter().map(|class| run.texts.get(run.class_name(class.of(model)))).any(|class| ends_in(class, of_class) || ends_in(of_class, class))
         };

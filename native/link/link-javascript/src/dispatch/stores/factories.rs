@@ -4,7 +4,6 @@
 //! a call gives to its parameters.
 
 use super::names::{follow_name, function_named, function_of};
-use crate::prop_values::at_key;
 use link_api::{NumberTable, Res, Text};
 use link_shared::dispatch::DispatchCx;
 use model::{Dict, FileId, FunctionInfo, Num, ShapeEntry, ShapeExpr, ShapeFunction};
@@ -204,7 +203,7 @@ impl<'m> Factories<'_, '_, 'm> {
                 if let Some((_, values)) = scope.bound.iter().rev().find(|(bound, _)| *bound == name) {
                     return Ok(values.clone());
                 }
-                match at_key(run, scope.locals, name) {
+                match run.at_key(scope.locals, name) {
                     Some(local) => self.evaluate(local.as_ref(), scope, open)?,
                     None => vec![Value::Name(scope.file, name)],
                 }
@@ -282,7 +281,7 @@ impl<'m> Factories<'_, '_, 'm> {
         let run = self.cx.run;
         Ok(follow_name(self.cx, file, name, |file, name| {
             let shapes = run.analysis(file).store_shapes(run.model()).map(|shapes| shapes.of(run.model()));
-            let own = at_key(run, shapes.and_then(|shapes| shapes.functions), name);
+            let own = run.at_key(shapes.and_then(|shapes| shapes.functions), name);
             own.map(Some).or_else(|| function_of(self.cx, file, name).map(|_| None))
         })?)
     }

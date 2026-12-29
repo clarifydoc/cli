@@ -59,9 +59,8 @@ impl<'r, 'm> ImportCx<'r, 'm> {
         let (run, name) = (self.run, self.find(name)?);
         let binds = |import: &&ImportInfo| !import.is_type && (run.specifiers(import).has(name) || import.include_stem.is_some_and(|stem| stem == name));
         let import = run.imports_of(file).iter().find(binds)?;
-        let own = |aliases: model::Dict<model::Str>| aliases.get(run.model(), run.texts.in_model(name)?).copied();
-        let there = import.aliases(run.model()).and_then(own);
-        Some(NamedImport { source: run.text(import.source), name: there.map_or(run.texts.get(name), |there| run.text(there)) })
+        let there = run.at_key(import.aliases(run.model()), name);
+        Some(NamedImport { source: run.text(import.source), name: there.map_or(run.texts.get(name), |there| run.text(*there)) })
     }
 
     /// The paths that a file writes as texts of its code.

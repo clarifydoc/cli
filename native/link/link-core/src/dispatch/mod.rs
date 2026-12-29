@@ -102,16 +102,18 @@ mod tests {
     use crate::tests::{with_facts, with_run, Given, NO_FACTS};
     use crate::Links;
     use link_api::Run;
-    use link_shared::dispatch::Usage;
+    use link_shared::dispatch::{Owner, Usage};
     use model::{Confidence, Str, SymbolLinkRelation};
 
     const GO: &[Language] = &[Language::Go];
     const PAGES: &[Language] = &[Language::Go, Language::Html];
 
+    const STOP: Stop = Stop::Outside(("event-bus", 1));
+
     static RESOLVERS: &[Resolver] = &[
-        Resolver::new("subject", [GO, GO], PAGES, 20, files_seen),
-        Resolver::new("renders", [GO, &[Language::Html]], GO, 10, |_| Ok(Vec::new())),
-        Resolver::new("event-bus", [GO, GO], GO, 10, |_| Err(Stop::not_written("event-bus"))),
+        Resolver::new("subject", Owner::alone(GO), PAGES, 20, files_seen),
+        Resolver::new("renders", Owner { of: GO, loaded_with: &[Language::Html] }, GO, 10, |_| Ok(Vec::new())),
+        Resolver::new("event-bus", Owner::alone(GO), GO, 10, |_| Err(STOP)),
     ];
 
     /// A link from each file that the resolver sees to itself.
@@ -141,7 +143,7 @@ mod tests {
             let links = dispatch.ask(&RESOLVERS[0]).unwrap();
             assert_eq!(links.iter().map(|link| dispatch.cx.run.path(link.source.file)).collect::<Vec<_>>(), ["club.html", "club.go"]);
             assert!(Rc::ptr_eq(&dispatch.seen_by(PAGES), &dispatch.seen_by(PAGES)), "one table for the resolvers of the same languages");
-            assert_eq!(dispatch.ask(&RESOLVERS[2]), Err(Stop::not_written("event-bus")));
+            assert_eq!(dispatch.ask(&RESOLVERS[2]), Err(STOP));
         });
     }
 
@@ -177,7 +179,7 @@ mod tests {
     fn the_first_resolver_that_stops_is_named() {
         with_run(Given { files: &[("club.go", "")], ..Given::default() }, |cx| {
             let mut tail = Tail::new(cx, Links::default());
-            assert_eq!(link_dispatch(&mut tail, RESOLVERS), Err(("event-bus", Stop::not_written("event-bus"))));
+            assert_eq!(link_dispatch(&mut tail, RESOLVERS), Err(("event-bus", STOP)));
             assert_eq!(link_dispatch(&mut tail, &RESOLVERS[..1]), Ok(()));
             assert_eq!(tail.links.iter().count(), 1);
         });

@@ -2,7 +2,6 @@
 
 use super::factories::{factory_actions, FactoryActions, Section};
 use super::names::{imported_name, local_name};
-use crate::prop_values::at_key;
 use link_api::{NotAnswered, NumberMap, NumberSet, NumberTable, PerFile, Res, Text};
 use link_shared::dispatch::DispatchCx;
 use link_shared::shared_directories;
@@ -60,7 +59,7 @@ pub fn is_namespaced(cx: &DispatchCx, module: Module) -> bool {
 
 /// The tables that a table of the file spreads in (`mutations: { ...baseMutations }`).
 pub fn spread_in<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, table: Text) -> impl Iterator<Item = Text> + use<'m> {
-    let spreads = shapes_of(cx, file).and_then(|shapes| at_key(cx.run, shapes.spreads, table));
+    let spreads = shapes_of(cx, file).and_then(|shapes| cx.run.at_key(shapes.spreads, table));
     spreads.map_or(&[][..], |names| names.of(cx.run.model())).iter().map(|name| Text::from(*name))
 }
 
@@ -234,9 +233,9 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
     fn value_of(&self, module: Module) -> Option<&'m ShapeExpr> {
         let run = self.cx.run;
         let values = shapes_of(self.cx, module.file).and_then(|shapes| shapes.values);
-        let value = at_key(run, values, module.exported).or_else(|| at_key(run, values, local_name(self.cx, module.file, module.exported)));
+        let value = run.at_key(values, module.exported).or_else(|| run.at_key(values, local_name(self.cx, module.file, module.exported)));
         match value {
-            Some(ShapeExpr::Ref(name)) => at_key(run, values, name.of(run.model()).r#ref.into()).or(value),
+            Some(ShapeExpr::Ref(name)) => run.at_key(values, name.of(run.model()).r#ref.into()).or(value),
             _ => value,
         }
     }

@@ -3,12 +3,13 @@
 use crate::basics::names::{before_brackets, before_generics};
 use crate::context::Told;
 use crate::languages::same_type_space;
-use crate::shape::{begins_at, ends_at};
+use crate::shape::begins_at;
 use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
 use link_shared::only;
+use link_shared::written::ends_with_part;
 use model::{ClassInfoKind, FileId, ImportInfo};
 
 impl Cx<'_, '_> {
@@ -21,7 +22,7 @@ impl Cx<'_, '_> {
         let package = self.package_of(file);
         let first = || qualifier.split('.').next().and_then(|first| self.run.texts.find(first));
         package.is_empty()
-            || ends_at(package, qualifier, ".")
+            || ends_with_part(package, qualifier, ".")
             || begins_at(qualifier, package, ".")
             || first().is_some_and(|first| self.tables.class_at.has(file, first))
     }

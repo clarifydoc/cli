@@ -18,7 +18,7 @@ pub fn facts_of<'m>(run: &Run<'m>, file: &'m FileAnalysis, kind: &'static str) -
 pub fn read_data(run: &Run, fact: &RouteFact, field: &mut dyn FnMut(&mut Data, &str) -> Read<()>) -> Res<()> {
     let Opaque(json) = fact.data;
     let mut data = Data { reader: Reader::new(run.text(json)), run };
-    data.record(field).map_err(|_| Stop::not_written("another form of RouteFact.data"))
+    data.record(field).map_err(|_| Stop::unknown_form("another form of RouteFact.data"))
 }
 
 /// A place in the data. The texts that are read become texts of the run, so that they compare with the names of the facts.

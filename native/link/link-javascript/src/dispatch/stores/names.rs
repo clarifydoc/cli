@@ -1,6 +1,5 @@
 //! What a name of a module stands for in the module that it is imported from.
 
-use crate::prop_values::at_key;
 use link_api::{NotAnswered, Text};
 use link_shared::dispatch::DispatchCx;
 use model::{says, FileId, FunctionInfo};
@@ -15,7 +14,7 @@ pub fn imported_name(cx: &DispatchCx, file: FileId, name: Text) -> Result<Option
     let run = cx.run;
     let binds = |import: &&model::ImportInfo| run.specifiers(import).has(name) && !import.is_type;
     let Some(import) = run.imports_of(file).iter().find(binds).filter(|import| !import.is_namespace) else { return Ok(None) };
-    let exported = || match at_key(run, import.aliases(run.model()), name) {
+    let exported = || match run.at_key(import.aliases(run.model()), name) {
         Some(alias) => Text::from(*alias),
         None if import.is_default => run.texts.keep("default"),
         None => name,

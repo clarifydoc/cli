@@ -46,6 +46,11 @@ pub fn first_part(text: &str, separator: char) -> &str {
     text.split(separator).next().unwrap_or(text)
 }
 
+/// Whether a text is `part` or ends in it behind a separator: `com.league.Club` in `league.Club`, and not in `eague.Club`.
+pub fn ends_with_part(text: &str, part: &str, separator: &str) -> bool {
+    text.strip_suffix(part).is_some_and(|before| before.is_empty() || before.ends_with(separator))
+}
+
 /// `/^[A-Za-z_][\w.]*$/`: names with dots anywhere behind the first letter.
 pub fn is_dotted_name(text: &str) -> bool {
     text.starts_with(|first: char| first != '.' && !first.is_ascii_digit()) && text.chars().all(|c| is_word(c) || c == '.')
@@ -288,6 +293,14 @@ mod tests {
         for written in ["Match", "Match<Club>", "Kit<a>.Bag<b>", "Kit<a\nb>", "Kit<a\n[b]<c>", "Kit\u{2028}<é>", "<\r", "<", "a\u{2029}", "\n<a", ""] {
             assert_eq!(before_angles(written), arguments.replace(written, ""), "{written:?}");
         }
+    }
+
+    #[test]
+    fn a_text_ends_with_whole_parts() {
+        let ends = |text, part| ends_with_part(text, part, "::");
+        assert!(ends("league::Club", "Club") && ends("Club", "Club") && ends("a::league::Club", "league::Club"));
+        assert!(!ends("league::MyClub", "Club") && !ends("league:Club", "Club") && !ends("Club", "league::Club"));
+        assert!(ends_with_part("", "", "/") && ends_with_part("club/", "", "/") && !ends_with_part("club", "", "/"), "no part at all");
     }
 
     #[test]

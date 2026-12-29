@@ -3,9 +3,9 @@
 
 use crate::context::Told;
 use crate::groups::add_once;
-use crate::shape::ends_at;
 use crate::{Cx, Res};
 use link_api::{ByText, Cached, ImportedDirectory, NumberMap, Package, Patch, Run, Text};
+use link_shared::written::ends_with_part;
 use link_shared::{dir_of, file_name, only};
 use model::{said, says, ClassInfo, FileAnalysis, FileId, ImportInfo, Key, Language, ManifestFactsHas};
 
@@ -281,7 +281,7 @@ fn below(mut path: &str) -> &str {
 fn bare_extension_namespace(run: &Run, scope: &FileScope, name: Text, declared: &Declared) -> Option<Text> {
     let included = |file: &FileId| {
         let path = run.path(*file);
-        scope.includes.iter().any(|include| ends_at(path, include, "/"))
+        scope.includes.iter().any(|include| ends_with_part(path, include, "/"))
     };
     let opened = |namespace: Text| {
         let namespace = run.texts.get(namespace);

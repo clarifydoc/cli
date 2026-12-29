@@ -2,11 +2,10 @@
 
 use crate::basics::names::{after_last, before_last};
 use crate::languages::package_scoped;
-use crate::shape::ends_at;
 use crate::type_files::inherits::holds_class;
 use crate::{Cx, Res, Told};
 use link_api::Text;
-use link_shared::written::{first_part, is_word};
+use link_shared::written::{ends_with_part, first_part, is_word};
 use model::{ClassInfo, FileId, ImportInfo, Language, Str};
 
 /// The files that declare a class of the name, as who asks sees them.
@@ -54,7 +53,7 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(said);
             }
         }
-        let mut named = packages.iter().filter(|(_, package)| ends_at(package, qualifier, "."));
+        let mut named = packages.iter().filter(|(_, package)| ends_with_part(package, qualifier, "."));
         Ok(match (named.next(), named.next()) {
             (Some((file, _)), None) => Told::Is(*file),
             (None, _) if !self.may_be_nested_or_alias(qualifier, name, files_of, from)? => Told::Nothing,
@@ -131,7 +130,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(class) = class.filter(|class| class.file_local(self.run.model()).is_some()) else { return false };
         let space = self.run.class_namespace(class).map(|space| self.run.texts.get(space));
-        !space.is_some_and(|space| ends_at(space, qualifier, "::"))
+        !space.is_some_and(|space| ends_with_part(space, qualifier, "::"))
     }
 }
 

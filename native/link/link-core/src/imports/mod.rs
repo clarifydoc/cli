@@ -81,7 +81,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// The value of a key that the analyzed source chose. The facts hold no other keys than the written ones.
     // port: src/extractors/shared/own-value.ts#ownValue@73feddd85bf5
     pub(crate) fn own_value(self, map: Option<Dict<Str>>, key: Text) -> Option<Text> {
-        map?.get(self.run.model(), self.run.texts.in_model(key)?).map(|value| Text::from(*value))
+        self.run.at_key(map, key).map(|value| Text::from(*value))
     }
 
     // port: src/core/symbol-linker.ts#importPath@d571f97d0dab

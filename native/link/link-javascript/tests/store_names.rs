@@ -1,39 +1,19 @@
 //! The resolvers of the stores over names that every object has and over values that are made of themselves: both once ended the
 //! analysis.
 
-use link_api::{no_plugin_facts, Res, Run, RunFacts, Stop, Text};
+use link_api::{Res, Stop};
 use link_javascript::dispatch::stores::{vuex_action, vuex_state_watch};
-use link_shared::dispatch::{Declared, DispatchCx, DispatchLink, Members, SeenFiles};
-use model::{FileId, FunctionInfo, Language, Model};
-use std::rc::Rc;
+use link_shared::dispatch::{without_linker, DispatchCx, DispatchLink};
+use model::Language;
 
 const SCRIPTS: &[Language] = &[Language::Typescript, Language::Javascript];
-
-struct NoLinker;
-
-impl<'m> Members<'m> for NoLinker {
-    fn declared(&self, _: Text, _: FileId, _: Text) -> Res<Vec<Declared<'m>>> {
-        Ok(Vec::new())
-    }
-
-    fn fitting(&self, _: &[&'m FunctionInfo], _: u32) -> Vec<usize> {
-        Vec::new()
-    }
-}
 
 type Resolver = fn(&DispatchCx) -> Res<Vec<DispatchLink>>;
 
 /// What the resolver says to files with these fields.
 fn asked(resolver: Resolver, files: &[(&str, &str)]) -> Result<usize, Stop> {
-    let mut model = Model::default();
-    let table = no_plugin_facts(&mut model);
-    model.list_files(files.iter().map(|(path, _)| *path));
-    let file = |(path, fields): &(&str, &str)| format!(r#"{{"filePath":"{path}","language":"javascript",{fields}}}"#);
-    let files: Vec<_> = files.iter().map(|held| model::read(&mut model, &file(held)).unwrap()).collect();
-    let run = Run::new(RunFacts::over(&model, &files, &table), &[]);
-    let seen = Rc::new(SeenFiles::new(&run, SCRIPTS));
-    let cx = DispatchCx { run: &run, seen, members: Rc::new(NoLinker), dropped_routes: Rc::default() };
-    resolver(&cx).map(|links| links.len())
+    let files: Vec<_> = files.iter().map(|(path, fields)| [*path, "javascript", *fields]).collect();
+    without_linker(&files, SCRIPTS, |cx| resolver(cx).map(|links| links.len()))
 }
 
 /// A page that says a mutation of a module whose value is `values`, and the name under which its file exports it.

@@ -2,10 +2,10 @@
 //! `IRequestHandler<GetClubQuery, …>`, and no call names it. The link goes from the function that sends to the handler of each
 //! type that it makes, gets from a call or has as a parameter.
 
-use super::classes::{each_callable, each_class, Callable, ClassAt, Classes};
+use super::callables::{each_callable, Callable};
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{each_class, ClassAt, Classes, DispatchCx, DispatchLink, Spot};
 use link_shared::only;
 use link_shared::services::bases_of;
 use link_shared::written::{after_last, after_word, before_angles, before_last, is_word, split_type_args};
@@ -25,7 +25,7 @@ type Handlers = NumberMap<Text, Handled>;
 /// The links of `mediatr`.
 // port: src/extractors/plugins/csharp/dispatch.ts#CSharpMediatrResolver.resolve@62dc54cd516b
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
-    let (run, classes) = (cx.run, Classes::of(cx)?);
+    let (run, classes) = (cx.run, Classes::of(cx));
     let mut handlers = Handlers::default();
     for (at, _) in each_class(cx) {
         let Some((request, is_notification)) = handled_type(cx, &classes, at) else { continue };
@@ -60,7 +60,7 @@ fn handled_type(cx: &DispatchCx, classes: &Classes, at: ClassAt) -> Option<(Stri
     let interface = js_regex!(r"\bI(Request|Notification|StreamRequest)Handler\s*<\s*([^,>]+)");
     let (mut current, mut given) = (at, Vec::new());
     for _ in 0..5 {
-        let class = current.class(cx);
+        let class = current.class(run);
         if let Some(found) = bases_of(class, run).find_map(|base| interface.exec(base, 0)) {
             let written = trim(found.get(2).unwrap_or_default());
             let from_below = given_to(&given, written);
@@ -69,10 +69,10 @@ fn handled_type(cx: &DispatchCx, classes: &Classes, at: ClassAt) -> Option<(Stri
                 return None;
             }
             let request = bare_type(from_below.unwrap_or(written));
-            return (!has_type_parameter(run, at.class(cx), request)).then(|| (request.to_string(), found.get(1) == Some("Notification")));
+            return (!has_type_parameter(run, at.class(run), request)).then(|| (request.to_string(), found.get(1) == Some("Notification")));
         }
         let (base, arguments) = base_class(cx, classes, current)?;
-        let parameters = type_parameters(run, base.class(cx)).iter().map(|parameter| run.text(*parameter));
+        let parameters = type_parameters(run, base.class(run)).iter().map(|parameter| run.text(*parameter));
         given = parameters.zip(arguments).map(|(parameter, argument)| (parameter, given_to(&given, argument).unwrap_or(argument))).collect();
         current = base;
     }
@@ -98,7 +98,7 @@ fn handle_method(cx: &DispatchCx, classes: &Classes, at: ClassAt) -> Option<Spot
     let run = cx.run;
     let mut current = at;
     for _ in 0..5 {
-        let class = current.class(cx);
+        let class = current.class(run);
         let is_handler = |method: &&FunctionInfo| matches!(run.text(method.name), "Handle" | "HandleAsync");
         if let Some(method) = class.methods.of(run.model()).iter().find(is_handler) {
             return Some(Spot { file: current.file, symbol: run.texts.member(run.class_name(class), method.name), line: method.line });
@@ -112,11 +112,11 @@ fn handle_method(cx: &DispatchCx, classes: &Classes, at: ClassAt) -> Option<Spot
 // port: src/extractors/plugins/csharp/dispatch.ts#baseClass@d37cbc2e9798
 fn base_class<'m>(cx: &DispatchCx<'_, 'm>, classes: &Classes, at: ClassAt) -> Option<(ClassAt, Vec<&'m str>)> {
     let run = cx.run;
-    let written = trim(run.text(at.class(cx).extends.and_then(said)?));
+    let written = trim(run.text(at.class(run).extends.and_then(said)?));
     let found = js_regex!(r"^([\w.]+)\s*(?:<(.*)>)?\s*$").exec(written, 0)?;
     let arguments = found.get(2).map_or(Vec::new(), split_type_args);
-    let fits = |base: &&ClassAt| type_parameters(run, base.class(cx)).len() == arguments.len() && **base != at;
-    let base = only(classes.written(cx, after_last(found.get(1)?, ".")).iter().filter(fits))?;
+    let fits = |base: &&ClassAt| type_parameters(run, base.class(run)).len() == arguments.len() && **base != at;
+    let base = only(classes.written(run, after_last(found.get(1)?, ".")).iter().filter(fits))?;
     Some((*base, arguments))
 }
 

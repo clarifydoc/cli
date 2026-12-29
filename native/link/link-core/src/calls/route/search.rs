@@ -8,13 +8,10 @@ use crate::classes::Hit;
 use crate::shape::SETUP;
 use crate::{Link, Point, Res, Site, TypeRef};
 use link_api::Text;
+use link_shared::dispatch::COMPONENT;
 use link_shared::written::is_one_word;
 use link_shared::{family_name, file_name};
 use model::{Confidence, FileId, FileRef, ImportInfo, RouteInfoKind, SymbolLinkStrategy};
-
-/// Stands for a component that declares nothing: one that has only a template, or a script of imports. A route leads to its
-/// page all the same.
-const COMPONENT: &str = "<component>";
 
 impl<'m> RouteLinks<'_, '_, 'm> {
     /// `unseen`: the name is one of the file's own functions, nested where the route does not see it.
@@ -94,6 +91,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
         };
         let root = || self.symbol_of(file, SETUP).or_else(|| self.symbol_of(file, stem(run.path(file))));
         let found = def.map(|def| Hit::of(file, def)).or_else(|| root().filter(|_| !renamed));
+        // A component that has only a template, or a script of imports, declares nothing: the route leads to its page all the same.
         Ok(found.unwrap_or((file, run.texts.keep(COMPONENT), 1).into()))
     }
 

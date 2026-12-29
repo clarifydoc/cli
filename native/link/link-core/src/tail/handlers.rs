@@ -7,6 +7,7 @@ use crate::rules::BY_RECEIVER_TYPE;
 use crate::{Cx, Link, Res, TypeRef};
 use js_regex::js_regex;
 use link_api::{NumberSet, Text};
+use link_shared::dispatch::COMPONENT;
 use model::{says, ClassInfo, FileId, InteractiveElementInfo, SymbolLinkStrategy};
 
 /// Adds the links of handlers that name a method which the class of the component inherits (`(click)="cancel()"` in a dialog
@@ -36,7 +37,7 @@ pub(super) fn inherited_handler_links(tail: &mut Tail) -> Res<()> {
             }
             for class in classes.iter().filter(|class| says(class.extends)) {
                 if let Some(target) = cx.inherited_from_another(class, analysis.file_path, name)? {
-                    let link = Link::between((analysis.file_path, run.texts.keep("<component>"), element.line), name, target);
+                    let link = Link::between((analysis.file_path, run.texts.keep(COMPONENT), element.line), name, target);
                     tail.links.add(link.by(SymbolLinkStrategy::Inheritance));
                     break;
                 }
@@ -70,7 +71,7 @@ pub(super) fn field_handler_links(tail: &mut Tail) -> Res<()> {
                 let symbol = run.texts.member(run.class_name(class), run.texts.keep("<template>"));
                 let found = cx.resolve_call_to_definition(Site::unwritten(analysis.file_path, symbol, called, element.line))?;
                 if let Some(link) = found.filter(|link| BY_RECEIVER_TYPE.contains(&link.strategy)) {
-                    tail.links.add(Link { source_symbol: run.texts.keep("<component>"), call_name: chain, ..link });
+                    tail.links.add(Link { source_symbol: run.texts.keep(COMPONENT), call_name: chain, ..link });
                     break;
                 }
             }

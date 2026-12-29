@@ -2,11 +2,10 @@
 //! `AddConsumers(…)` of MassTransit, `new EndpointConfiguration(…)` of NServiceBus. The link goes from the function that
 //! registers them to each method that the library calls.
 
-use super::classes::{ClassAt, Classes};
 use crate::facts::{AssemblyScan, ASSEMBLY_SCAN};
 use js_regex::{js_regex, JsRegex};
 use link_api::{NumberSet, Res, Run, Text};
-use link_shared::dispatch::{facts_of, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{facts_of, ClassAt, Classes, DispatchCx, DispatchLink, Spot};
 use link_shared::services::bases_of;
 use model::{ClassInfo, ClassInfoKind, Confidence, FileAnalysis, FunctionInfo, Str};
 
@@ -33,7 +32,7 @@ struct Scanned<'m> {
 /// The links of `assembly-scan`.
 // port: src/extractors/plugins/csharp/assembly-scan.ts#CSharpAssemblyScanResolver.resolve@47c4e2689c3e
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
-    let (run, model, classes) = (cx.run, cx.run.model(), Classes::of(cx)?);
+    let (run, model, classes) = (cx.run, cx.run.model(), Classes::of(cx));
     let (mut links, mut seen) = (Vec::new(), NumberSet::default());
     for registering in cx.files() {
         for fact in facts_of(run, registering, ASSEMBLY_SCAN) {

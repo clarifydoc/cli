@@ -6,11 +6,10 @@ use crate::basics::names::without_spaces;
 use crate::calls::{Receiver, Written};
 use crate::classes::plain_symbol;
 use crate::groups::add_once;
-use crate::shape::ends_at;
 use crate::tables::Overload;
 use crate::{Cx, Literals, Place, Point, Res, Segment, SymbolDef};
 use link_api::{is_said, Text};
-use link_shared::written::is_word;
+use link_shared::written::{ends_with_part, is_word};
 use model::{said, trim, FileId, FunctionInfoGeneric, Id, Language};
 
 /// A type parameter is counted by its place among those of the function.
@@ -178,7 +177,7 @@ impl<'m> Cx<'_, 'm> {
             let Some(link) = self.qualified_function_link(file, symbol, self.dotted_path(&chain))? else { return Ok(None) };
             let Some(def) = self.linked_def(&link)? else { return Ok(None) };
             let (name, last) = (self.run.texts.get(def.name), self.run.texts.get(last.name));
-            if !ends_at(name, last, ".") {
+            if !ends_with_part(name, last, ".") {
                 return Ok(None);
             }
             return self.generic_of_def(def, GenericCall { callee: link.target_file, ..called });

@@ -4,7 +4,6 @@ use super::bindings::declares_prop;
 use super::{is_callback_name, Component};
 use crate::dispatch::tags::scripts::{functions_of, Script, Scripts, TEMPLATE};
 use crate::dispatch::targets::{clean_handler, Span};
-use crate::prop_values::at_key;
 use link_api::{Run, Text};
 use link_shared::dispatch::Spot;
 use link_shared::written::first_part;
@@ -165,7 +164,7 @@ impl<'q, 'r, 'm> PropCalls<'q, 'r, 'm> {
     /// The local of a Svelte component for a prop.
     fn renamed(&self, prop: &str) -> Option<&'m str> {
         let locals = self.file.prop_locals(self.run.model());
-        at_key(self.run, locals, self.run.texts.find(prop)?).map(|local| self.run.text(*local))
+        self.run.at_key(locals, self.run.texts.find(prop)?).map(|local| self.run.text(*local))
     }
 }
 

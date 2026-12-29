@@ -1,22 +1,9 @@
 //! Serializers that are fields of each other, as deep as they are followed and one deeper.
 
-use link_api::{no_plugin_facts, Res, Run, RunFacts, Stop, Text};
+use link_api::Stop;
 use link_python::dispatch::drf_serializer;
-use link_shared::dispatch::{Declared, DispatchCx, Members, SeenFiles};
-use model::{FileId, FunctionInfo, Language, Model};
-use std::rc::Rc;
-
-struct NoLinker;
-
-impl<'m> Members<'m> for NoLinker {
-    fn declared(&self, _: Text, _: FileId, _: Text) -> Res<Vec<Declared<'m>>> {
-        Ok(Vec::new())
-    }
-
-    fn fitting(&self, _: &[&'m FunctionInfo], _: u32) -> Vec<usize> {
-        Vec::new()
-    }
-}
+use link_shared::dispatch::without_linker;
+use model::Language;
 
 /// The bases of every serializer here: each hands `to_representation` on to the next, which takes the most of the stack.
 const BASES: usize = 7;
@@ -44,19 +31,12 @@ fn read_with(inside: usize, last: &str) -> Result<usize, Stop> {
             r#"{{"kind":"drf:serializer-fields","line":1,"owner":"Cup{n}Serializer","data":{{"methodFields":[{{"field":"name","method":"get_name"}}],"nested":[{nested}],"fields":[],"validators":[]}}}}"#
         )
     });
-    let file = format!(
-        r#"{{"filePath":"league/cups.py","language":"python","functions":[{{"name":"show","line":90001,"endLine":90009,"calls":[{{"name":"Cup0Serializer","kind":"internal","line":90002,"key":"drf-serializer:data"}}]}}],"classes":[{}],"routeFacts":[{}]}}"#,
+    let fields_of_file = format!(
+        r#""functions":[{{"name":"show","line":90001,"endLine":90009,"calls":[{{"name":"Cup0Serializer","kind":"internal","line":90002,"key":"drf-serializer:data"}}]}}],"classes":[{}],"routeFacts":[{}]"#,
         bases.chain(cups).collect::<Vec<_>>().join(","),
         fields.collect::<Vec<_>>().join(",")
     );
-    let mut model = Model::default();
-    let table = no_plugin_facts(&mut model);
-    model.list_files(["league/cups.py"]);
-    let files = [model::read(&mut model, &file).unwrap()];
-    let run = Run::new(RunFacts::over(&model, &files, &table), &[]);
-    let seen = Rc::new(SeenFiles::new(&run, &[Language::Python]));
-    let cx = DispatchCx { run: &run, seen, members: Rc::new(NoLinker), dropped_routes: Rc::default() };
-    drf_serializer::resolve(&cx).map(|links| links.len())
+    without_linker(&[["league/cups.py", "python", &fields_of_file]], &[Language::Python], |cx| drf_serializer::resolve(cx).map(|links| links.len()))
 }
 
 #[test]

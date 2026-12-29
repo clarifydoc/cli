@@ -3,7 +3,8 @@
 
 use crate::components::{Among, AppWide, WholeRun};
 use link_api::{NotAnswered, NumberMap, NumberSet, ResolveTarget, Run, Site, Text};
-use model::{Dict, Entry, FileId, Model, PropBindingOrigin, Stored, Str};
+use link_shared::own_value;
+use model::{FileId, PropBindingOrigin, Str};
 use std::rc::Rc;
 
 /// How many levels up a prop is followed that a user hands on from its own.
@@ -194,22 +195,4 @@ fn declared_constant(run: &Run, resolve: ResolveTarget, file: FileId, key: &str,
 /// The plain string constant of the file under the name, a member of an object by its path.
 fn own_constant(run: &Run, file: FileId, name: &str) -> Option<Text> {
     own_value(run, run.analysis(file).string_constants(run.model()), name).map(Text::from)
-}
-
-/// What a record of the facts holds under a key.
-// port: src/extractors/shared/own-value.ts#ownValue@73feddd85bf5
-pub(crate) fn own_value<'m, V: Copy + 'm>(run: &Run<'m>, of: Option<Dict<V>>, key: &str) -> Option<V>
-where
-    Entry<Str, V>: Stored<Model>,
-{
-    at_key(run, of, run.texts.find(key)?).copied()
-}
-
-/// The value of an object of the facts at a name that the source chose. It is one of its own, never one that JavaScript gives every
-/// object (`toString`).
-pub(crate) fn at_key<'m, V>(run: &Run<'m>, of: Option<Dict<V>>, key: Text) -> Option<&'m V>
-where
-    Entry<Str, V>: Stored<Model>,
-{
-    of?.get(run.model(), run.texts.in_model(key)?)
 }

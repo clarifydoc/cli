@@ -2,11 +2,12 @@
 
 use crate::imports::bindings::takes_all;
 use crate::languages::{imports_bind_names, nested_needs_owner};
-use crate::shape::{before, ends_at};
+use crate::shape::before;
 use crate::{Cx, Res};
 use js_regex::js_regex;
 use link_api::Text;
 use link_shared::is_below;
+use link_shared::written::ends_with_part;
 use model::{FileId, ImportInfo};
 
 impl Cx<'_, '_> {
@@ -122,7 +123,7 @@ impl Cx<'_, '_> {
         self.run.imports_of(file).iter().any(|import| {
             let namespace = js_regex!(r"[\\/:]+", "g").replace(self.run.text(import.source), ".");
             let namespace = namespace.trim_matches('.');
-            namespace.contains('.') && ends_at(&directory, namespace, ".")
+            namespace.contains('.') && ends_with_part(&directory, namespace, ".")
         })
     }
 }
