@@ -14,13 +14,19 @@ import type { FileTask } from "./file-analyzer.js";
  * end the process), and a fresh worker takes the rest of the queue. A file
  * that never finishes is killed at the deadline the same way.
  */
+const NEVER_RETURNS = [
+  "0061736d01000000", "010401600000", "03020100", // the header, the type of a function without arguments or result, one such function
+  "070d0109726561645f66696c650000", // it is exported as `read_file`
+  "0a0901070003400c000b0b", // loop br 0 end
+].join("");
 let dir: string;
 let workerUrl: URL;
 let brokenUrl: URL;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "clarifydoc-pool-"));
   const script = join(dir, "worker.mjs");
-  // Behaves by file name: answers, exits, throws outside the task, or spins; told to end, it closes its port.
+  // Behaves by file name: answers, exits, throws outside the task, or spins (in JavaScript, or in a WebAssembly module
+  // whose one function never returns); told to end, it closes its port.
   // `marks` names a file it leaves behind when its thread ends; `beat` counts up for as long as the thread lives,
   // which then outlives its port.
   writeFileSync(
@@ -37,6 +43,7 @@ parentPort.on("message", ({ id, task, end }) => {
   if (name.startsWith("throw")) setTimeout(() => { throw new Error("gearbox seized"); });
   else if (name.startsWith("late")) setTimeout(() => parentPort.postMessage({ id, result: { analysis: { filePath: name } } }), 200);
   else if (name.startsWith("spin")) for (;;) {}
+  else if (name.startsWith("stay")) new WebAssembly.Instance(new WebAssembly.Module(Buffer.from("${NEVER_RETURNS}", "hex"))).exports.read_file();
   else if (name.startsWith("differ")) parentPort.postMessage({ id, result: null, differences: [name] });
   else if (task.write) parentPort.postMessage({ id, result: { received: task.write.map((f) => f.data.byteLength) } });
   else parentPort.postMessage({ id, result: { analysis: { filePath: name } } });
@@ -107,6 +114,21 @@ describe("AnalysisWorkerPool", () => {
       const [spun, next] = await Promise.all([pool.run(task("spin-engine.c")), pool.run(task("wheel.c"))]);
       expect(spun).toEqual({ failed: "no result within 1.5 s" });
       expect(next).toEqual({ analysis: { filePath: "wheel.c" } });
+      expect(fallback).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+      await pool.destroy();
+    }
+  });
+
+  it("kills a file whose WebAssembly module does not return, as any other", async () => {
+    const fallback = vi.fn(async () => null);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const pool = AnalysisWorkerPool.create(1, fallback, { workerUrl, deadlineMs: 1000 })!;
+    try {
+      const [stayed, next] = await Promise.all([pool.run(task("stay-in-bay.scss")), pool.run(task("wheel.scss"))]);
+      expect(stayed).toEqual({ failed: "no result within 1 s" });
+      expect(next).toEqual({ analysis: { filePath: "wheel.scss" } });
       expect(fallback).not.toHaveBeenCalled();
     } finally {
       errors.mockRestore();
