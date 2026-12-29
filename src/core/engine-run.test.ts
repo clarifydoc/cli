@@ -40,6 +40,11 @@ vi.mock("./link-chain.js", async (original) => {
   const real = await original<typeof import("./link-chain.js")>();
   return { ...real, linkChain: (...[input]: Parameters<typeof real.linkChain>) => real.linkChain(input, {}) };
 });
+/** So have the graph insights (graph-insights.test.ts), which are in the same module. */
+vi.mock("./graph-insights.js", async (original) => {
+  const real = await original<typeof import("./graph-insights.js")>();
+  return { ...real, graphInsights: (...[input]: Parameters<typeof real.graphInsights>) => real.insightSteps(input, () => {}) };
+});
 vi.mock("./health-scorer.js", async (original) => {
   const real = await original<typeof import("./health-scorer.js")>();
   return {

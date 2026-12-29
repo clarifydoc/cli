@@ -3,12 +3,12 @@
 //!
 //! A pass has a number and parts of its own, and no export of its own: `begin` chooses it, `take` reads its input, `finish`
 //! runs it and `next_piece` writes its output. Then `begin` can choose the next one. The first one is the linker, which leaves
-//! the session that the others run on.
+//! the session that the others run on. The graph insights (`take_graph`, `graph_step`) need no session and stand beside that.
 //!
-//! `take`, `finish` and `next_piece` answer with a status: 0 done, 1 there is a piece, -1 an error, whose text or whose
-//! piece lies at `result_ptr` until the next call.
+//! `take`, `finish`, `take_graph`, `graph_step` and `next_piece` answer with a status: 0 done, 1 there is a piece, -1 an
+//! error. The text of the error, or the piece, lies at `result_ptr` until the next call.
 
-use crate::{edges, link, Done, EdgesInput, EdgesPart, Input, Output, Part, Session, VERSION};
+use crate::{edges, link, Done, EdgesInput, EdgesPart, Graph, GraphInput, GraphPart, Input, Output, Part, Session, Step, VERSION};
 
 const DONE: i32 = 0;
 const PIECE: i32 = 1;
@@ -20,6 +20,8 @@ pub struct Linker {
     /// It takes its input until it runs.
     pass: Option<Box<dyn Pass>>,
     session: Option<Session>,
+    graph_input: GraphInput,
+    graph: Option<Graph>,
     output: Option<Output>,
     result: String,
 }
@@ -90,8 +92,22 @@ impl Linker {
         Ok(DONE)
     }
 
+    fn take_graph(&mut self, part: u32, piece: &[u8]) -> Done<i32> {
+        let part = GraphPart::of(part).ok_or_else(|| format!("there is no part {part} of the graph"))?;
+        self.graph_input.take(part, piece).map(|()| DONE)
+    }
+
+    fn graph_step(&mut self, step: u32) -> Done<i32> {
+        let step = Step::of(step).ok_or_else(|| format!("there is no step {step}"))?;
+        if self.graph.is_none() {
+            self.graph = Some(std::mem::take(&mut self.graph_input).whole()?);
+        }
+        self.output = self.graph.as_mut().map(|graph| graph.step(step)).transpose()?;
+        Ok(DONE)
+    }
+
     fn next_piece(&mut self) -> Done<i32> {
-        match self.output.as_mut().ok_or("no pass has run")?.next_piece() {
+        match self.output.as_mut().ok_or("there is no output yet")?.next_piece() {
             Some(piece) => self.result = piece,
             None => return Ok(DONE),
         }
@@ -150,6 +166,26 @@ pub unsafe extern "C" fn take(linker: *mut Linker, part: u32, ptr: *const u8, le
 #[no_mangle]
 pub unsafe extern "C" fn finish(linker: *mut Linker) -> i32 {
     let done = (*linker).finish();
+    (*linker).say(done)
+}
+
+/// Reads a piece of the part of the graph with this number.
+///
+/// # Safety
+/// `linker` is of `linker_open`, and `len` bytes were written at `ptr`.
+#[no_mangle]
+pub unsafe extern "C" fn take_graph(linker: *mut Linker, part: u32, ptr: *const u8, len: usize) -> i32 {
+    let done = (*linker).take_graph(part, std::slice::from_raw_parts(ptr, len));
+    (*linker).say(done)
+}
+
+/// Works out the step of the graph insights with this number. The first one ends the input.
+///
+/// # Safety
+/// `linker` is of `linker_open`.
+#[no_mangle]
+pub unsafe extern "C" fn graph_step(linker: *mut Linker, step: u32) -> i32 {
+    let done = (*linker).graph_step(step);
     (*linker).say(done)
 }
 

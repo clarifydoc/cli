@@ -453,6 +453,7 @@ dependencies = [
  "link-plugins",
  "model",
  "pass-edges",
+ "pass-graph",
 ]
 
 [[package]]
@@ -501,6 +502,14 @@ dependencies = [
  "lookup",
  "model",
  "pass-classes",
+]
+
+[[package]]
+name = "pass-graph"
+version = "0.1.0"
+dependencies = [
+ "lookup",
+ "model",
 ]
 
 [[package]]

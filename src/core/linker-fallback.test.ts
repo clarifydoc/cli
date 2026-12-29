@@ -6,13 +6,13 @@ import { linkChain } from "./link-chain.js";
 import type { ChainInput } from "./linker-boundary.js";
 
 /** A module that takes everything and links nothing. */
-const pit = vi.hoisted(() => ({ there: true, version: 1, said: "", finish: (): number => 0, pieces: [] as string[] }));
+const pit = vi.hoisted(() => ({ there: true, version: 3, said: "", finish: (): number => 0, pieces: [] as string[] }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const memory = new WebAssembly.Memory({ initial: 64 });
   let [length, taken] = [0, 0];
   const exports = {
-    memory, alloc: () => 1024, dealloc: () => {}, linker_version: () => pit.version, linker_open: () => 1, take: () => 0,
+    memory, alloc: () => 1024, dealloc: () => {}, linker_version: () => pit.version, linker_open: () => 1, begin: () => 0, take: () => 0,
     finish: () => pit.finish(),
     next_piece: () => {
       const piece = pit.pieces[taken++];
@@ -24,7 +24,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance: () => ((taken = 0), { exports, said: () => pit.said }) };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 1, said: "", finish: () => 0, pieces: [] }));
+beforeEach(() => Object.assign(pit, { there: true, version: 3, said: "", finish: () => 0, pieces: [] }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -66,8 +66,8 @@ it("an error while the output comes leaves nothing of it behind", () => {
 });
 
 it("a module of another version is not asked", () => {
-  pit.version = 2;
-  expect(link("rust").warnings).toEqual([`${FAILED} linker module is version 2, expected 1`]);
+  pit.version = 4;
+  expect(link("rust").warnings).toEqual([`${FAILED} linker module is version 4, expected 3`]);
 });
 
 it("where both run, a trap is a difference", () => {

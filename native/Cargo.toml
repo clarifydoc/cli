@@ -41,6 +41,7 @@ lookup = { path = "lookup" }
 model = { path = "model" }
 pass-classes = { path = "pass/pass-classes" }
 pass-edges = { path = "pass/pass-edges" }
+pass-graph = { path = "pass/pass-graph" }
 reader_core = { path = "reader-core" }
 tree-sitter = "=0.25.10"
 
