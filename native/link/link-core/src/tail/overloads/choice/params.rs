@@ -3,7 +3,7 @@
 use super::super::groups::keys::plain_param_type;
 use super::super::{OverloadId, Param, Picking};
 use link_api::{Asked, CallHooks, Text};
-use model::{CallFacts, CallFactsHas, FileId};
+use model::FileId;
 
 impl<'m> Param<'m> {
     /// The type, where one is written.
@@ -26,16 +26,6 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// The hooks for the calls of the language of the file (`callsOf`).
     pub(super) fn hooks_of(&self, file: FileId) -> Option<Asked<'r, CallHooks>> {
         self.cx.run.ask(self.cx.run.language_of(file)).calls()
-    }
-
-    /// What the language of the file states of its calls (`callFactsOf`).
-    pub(super) fn facts_of(&self, file: FileId) -> Option<&'m CallFacts> {
-        self.cx.run.call_facts(self.cx.run.language_of(file))
-    }
-
-    /// Whether the language of the file has the hook (`callFactsOf(file)?.has`).
-    pub(super) fn has_hook(&self, file: FileId, hook: CallFactsHas) -> bool {
-        self.cx.run.gives_for_calls(self.cx.run.language_of(file), hook)
     }
 
     /// Whether the written type is a name that the signature of the overload leaves open.

@@ -28,7 +28,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         }
         let read = self.arguments_of(site, link, overload)?;
         let Some(forms) = &read.forms else { return Ok(None) };
-        let form_of = self.hooks_of(own.file).map_or(Ok(None), |calls| calls.value_form())?;
+        let form_of = self.cx.call_hook(own.file, |calls| calls.value_form())?;
         let types = self.types_of_language(own.file)?;
         let mut at = Vec::with_capacity(read.kinds.len());
         for (place, kind) in read.kinds.iter().enumerate() {
@@ -133,7 +133,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
             // The language may say by its conventions what a chain gives (`cs.getTime(12)` a `Time`).
             let chain = raw.and_then(|raw| raw.get(at)).map(|raw| run.texts.get(*raw)).filter(|raw| raw.starts_with('.'));
             if let Some(chain) = chain.filter(|_| self.has_hook(own.file, CallFactsHas::ResultTypeHint)) {
-                let hint = self.hooks_of(own.file).map_or(Ok(None), |calls| calls.result_type_hint())?;
+                let hint = self.cx.call_hook(own.file, |calls| calls.result_type_hint())?;
                 let named = hint.and_then(|hint| hint(chain)).filter(|named| !named.is_empty());
                 if let Some(named) = named {
                     if self.groups.type_key(self.cx, language, run.texts.keep(named))? == key {

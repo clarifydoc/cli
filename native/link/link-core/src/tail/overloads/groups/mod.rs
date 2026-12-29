@@ -77,7 +77,7 @@ impl State<'_> {
     /// The written type as the language compares it, or the text itself where it compares none.
     pub(super) fn type_key(&self, cx: Cx, language: Language, written: Text) -> Res<Text> {
         self.type_keys.get_or_try((language, written), || {
-            let key_of = cx.run.ask(language).calls().map_or(Ok(None), |calls| calls.overload_type_key())?;
+            let key_of = cx.run.call_hook(language, |calls| calls.overload_type_key())?;
             Ok(key_of.map_or(written, |key_of| cx.run.texts.keep(&key_of(cx.run.texts.get(written)))))
         })
     }

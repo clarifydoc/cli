@@ -141,8 +141,7 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
     /// the requirement runs.
     pub(in crate::tail) fn may_be_default(&self, file: FileId, requirement: &FunctionInfo, body: &FunctionInfo) -> Res<bool> {
         let run = self.cx.run;
-        let language = run.language_of(file);
-        if run.call_facts(language).is_some_and(|facts| facts.no_overloads == Some(true)) {
+        if self.cx.has_no_overloads(file) {
             return Ok(true);
         }
         Ok(may_be_default_of(run, requirement, body, self.cx.same_of(file)?))

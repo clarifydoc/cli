@@ -22,7 +22,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if site.kind != CallInfoKind::CrossFile || texts.get(site.name).contains('.') || link.is_some_and(|link| link.target_file == file) {
             return Ok(link);
         }
-        if !run.call_facts(run.language_of(file)).is_some_and(|calls| calls.imports_bind_over_own_functions == Some(true)) {
+        if !run.states_of_calls(run.language_of(file), |calls| calls.imports_bind_over_own_functions) {
             return Ok(link);
         }
         let Some(count) = exact_args(site.call) else { return Ok(link) };

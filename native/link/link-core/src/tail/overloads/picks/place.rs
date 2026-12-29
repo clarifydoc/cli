@@ -206,7 +206,7 @@ impl Picking<'_, '_, '_> {
         if list.len() < 2 || of.strategy != SymbolLinkStrategy::InterfaceRedirect {
             return Ok(list);
         }
-        if run.call_facts(run.language_of(of.target_file)).is_some_and(|calls| calls.overloads_chosen_at_runtime == Some(true)) {
+        if run.states_of_calls(run.language_of(of.target_file), |calls| calls.overloads_chosen_at_runtime) {
             return Ok(list);
         }
         let Some(lines) = self.exposed_lines(of.target_file, of.target_symbol)? else { return Ok(list) };

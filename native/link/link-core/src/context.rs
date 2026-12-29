@@ -1,8 +1,8 @@
 use crate::tables::{ClassAt, ClassFiles, OwnerFunctions, OwnerIndex, Tables, TypeRef};
 use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, routes, rules, scopes, shape, tail, type_files, visible};
-use link_api::{NotAnswered, PerFile, Run};
+use link_api::{Asked, CallHooks, NotAnswered, PerFile, Run};
 use link_shared::FilePathMap;
-use model::{ClassInfo, Id};
+use model::{ClassInfo, FileId, Id};
 
 /// Why a question has no answer. It is never "no link": who asked leaves the call to the TypeScript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +132,11 @@ pub struct Cx<'r, 'm> {
 }
 
 impl<'m> Cx<'_, 'm> {
+    /// A hook of the calls of the file's language, or nothing where that has no such rule.
+    pub(crate) fn call_hook<H>(self, file: FileId, hook: impl FnOnce(Asked<CallHooks>) -> Result<Option<H>, NotAnswered>) -> Res<Option<H>> {
+        Ok(self.run.call_hook(self.run.language_of(file), hook)?)
+    }
+
     /// The class that the file means by the name.
     pub(crate) fn class_of(self, class: TypeRef) -> Option<Id<ClassInfo>> {
         self.tables.class_at.get(class.file, class.name).copied()

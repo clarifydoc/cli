@@ -186,7 +186,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// What the plugin says a member of a library type gives, in the language of the call.
     fn library_member(&self, owner: &str, member: Text, handed: Option<&str>, file: FileId) -> Res<Option<Written>> {
-        let hook = self.picking.hooks_of(self.file()).map_or(Ok(None), |calls| calls.library_member_result())?;
+        let hook = self.cx().call_hook(self.file(), |calls| calls.library_member_result())?;
         let given = hook.and_then(|result| result(owner, self.text(member), handed)).filter(|given| !given.is_empty());
         Ok(given.map(|given| Written { text: self.cx().run.texts.keep(&given), file }))
     }
@@ -226,7 +226,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
         let owner = self.argument_type(&chain[..chain.len() - 1], depth + 1)?;
         let name = self.text(head.name);
         if owner.is_none() && chain.len() == 2 && last.call && !head.call && starts_capital(name) && cx.tables.class_files.of(head.name).is_empty() {
-            let hook = self.picking.hooks_of(self.file()).map_or(Ok(None), |calls| calls.library_static_result())?;
+            let hook = self.cx().call_hook(self.file(), |calls| calls.library_static_result())?;
             if let Some(given) = hook.and_then(|result| result(name, self.text(last.name))).filter(|given| !given.is_empty()) {
                 return Ok(Some(Written { text: cx.run.texts.keep(given), file: self.file() }));
             }
@@ -314,7 +314,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
 
     /// What the operators of a type hand on, in the language of the call.
     fn handed_arguments(&self, of: Written) -> Res<Option<Vec<Written>>> {
-        let hook = self.picking.hooks_of(self.file()).map_or(Ok(None), |calls| calls.handed_arguments())?;
+        let hook = self.cx().call_hook(self.file(), |calls| calls.handed_arguments())?;
         let args = hook.and_then(|handed| handed(self.text(of.text)));
         Ok(args.map(|args| args.iter().map(|arg| Written { text: self.cx().run.texts.keep(arg), file: of.file }).collect()))
     }
@@ -420,7 +420,7 @@ impl<'r, 'm> Argument<'_, '_, 'r, 'm> {
             return Ok(None);
         }
         let library = || {
-            let hook = self.picking.hooks_of(owner.file).map_or(Ok(None), |calls| calls.library_member_result())?;
+            let hook = self.cx().call_hook(owner.file, |calls| calls.library_member_result())?;
             let given = hook.and_then(|result| result(written, self.text(member.name), None)).filter(|given| !given.is_empty());
             // The element of a `List<T>` is what `T` stands for, which its name does not say.
             let given = given.filter(|given| !cx.is_declared_type_parameter(owner.file, given));

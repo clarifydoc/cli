@@ -1,7 +1,7 @@
 use crate::hooks::Facts;
 use crate::packages::{Importable, Package, Packages};
 use crate::shared::compiled;
-use crate::{Asked, Cached, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
+use crate::{Asked, Cached, CallHooks, Hooks, ImportCx, ImportKey, Memo, NotAnswered, NumberMap, Patches, PerFile, Plugin, Shared, Text, Texts};
 use js_regex::JsRegex;
 use model::{
     CallFacts, CallFactsHas, FileAnalysis, FileId, ImportInfo, Key, Language, LoadedFacts, ManifestFacts, Model, PackageEcosystem, PluginFactsTable,
@@ -209,6 +209,17 @@ impl<'m> Run<'m> {
         self.call_facts(language).is_some_and(|calls| calls.has.get(self.facts.model, hook).is_some())
     }
 
+    /// Whether a language states a flag of its calls as `true`: [`Run::states`] for those. Panics where
+    /// [`Run::loaded_facts_for`] does.
+    pub fn states_of_calls(&self, language: Language, flag: impl FnOnce(&CallFacts) -> Option<bool>) -> bool {
+        self.call_facts(language).and_then(flag) == Some(true)
+    }
+
+    /// A hook of the calls, or nothing where the language has no such rule: `run.call_hook(language, |calls| calls.value_form())`.
+    pub fn call_hook<H>(&self, language: Language, hook: impl FnOnce(Asked<CallHooks>) -> Result<Option<H>, NotAnswered>) -> Result<Option<H>, NotAnswered> {
+        self.ask(language).calls().map_or(Ok(None), hook)
+    }
+
     fn facts_of(&self, language: Language) -> Facts<'m> {
         Facts { language, model: self.facts.model, stated: self.stated[language as usize], loaded: self.loaded[language as usize] }
     }
@@ -345,7 +356,7 @@ impl NotAnsweredCounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CallHooks, PackageRules, ResultApplication};
+    use crate::{PackageRules, ResultApplication};
     use model::List;
 
     static HOOKS: Hooks = Hooks {

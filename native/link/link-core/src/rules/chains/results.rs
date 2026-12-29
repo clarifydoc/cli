@@ -70,7 +70,7 @@ impl<'m> Cx<'_, 'm> {
             let tasks = run.facts_for(language).and_then(|facts| facts.async_result_types).map_or(&[][..], |types| types.of(run.model()));
             let held = awaited_type(run, text, tasks);
             // A generator over another wrapper binds what that one holds.
-            let binds_element = || run.call_facts(language).is_some_and(|calls| calls.generator_binds_element == Some(true));
+            let binds_element = || run.states_of_calls(language, |calls| calls.generator_binds_element);
             if held == text && text.contains(['<', '[']) && binds_element() {
                 let element = self.sole_type_argument(text).map(|element| texts.keep(element));
                 return self.returned_point(element, declared_in, receiver, false, by);

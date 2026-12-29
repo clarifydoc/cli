@@ -56,7 +56,7 @@ impl<'m> Cx<'_, 'm> {
             if !self.tables.class_files.of(name).is_empty() {
                 return Ok(None);
             }
-            let key = run.ask(run.language_of(file)).calls().map_or(Ok(None), |calls| calls.overload_type_key())?;
+            let key = self.call_hook(file, |calls| calls.overload_type_key())?;
             let value = key.map_or(spelled.into(), |key| key(spelled));
             Ok(is_value_key(run, &value, &[]).then(|| TypeIdentity::Value(texts.keep(&value))))
         })

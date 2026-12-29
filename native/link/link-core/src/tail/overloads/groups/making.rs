@@ -114,7 +114,7 @@ impl<'m> Making<'_, '_, 'm> {
     /// The definitions of a file (`for (const a of analyses)`).
     fn read(&mut self, file: FileId) -> Res<()> {
         let (run, model) = (self.cx.run, self.cx.run.model());
-        if run.call_facts(run.language_of(file)).is_some_and(|calls| calls.no_overloads == Some(true)) {
+        if self.cx.has_no_overloads(file) {
             return Ok(());
         }
         let rules = self.rules(file);
@@ -435,7 +435,7 @@ impl<'m> Making<'_, '_, 'm> {
         let mut group = |list: &[Draft]| -> Group { list.iter().map(|at| number(*at)).collect() };
         for ((file, _), constructor) in state.constructors.rows() {
             let key = (*file, *constructor);
-            let copied = || cx.run.call_facts(cx.run.language_of(*file)).is_some_and(|calls| calls.implicit_copies == Some(true));
+            let copied = || cx.run.states_of_calls(cx.run.language_of(*file), |calls| calls.implicit_copies);
             if let Some(list) = groups.get(key).filter(|list| is_lone(list) && copied()) {
                 state.lone_constructors.set(key, group(list));
             }

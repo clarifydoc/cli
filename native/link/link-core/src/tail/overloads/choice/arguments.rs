@@ -7,7 +7,7 @@ use crate::basics::names::{after_last, is_value_key};
 use crate::{Fit, Link, Res};
 use js_regex::js_regex;
 use link_api::{Text, ValueForm, ValueFormOf};
-use model::{CallFactsHas, FileId, Language, Set, Str, SymbolLinkStrategy};
+use model::{FileId, Language, Set, Str, SymbolLinkStrategy};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -116,11 +116,8 @@ impl<'m> Picking<'_, '_, 'm> {
         let link = self.link(link);
         // The body of a route is typed in the scope of the callable around it.
         let link = Link { source_symbol: site.typing.unwrap_or(link.source_symbol), ..link };
-        let form_of = match self.has_hook(site.file, CallFactsHas::ValueForm) {
-            true => self.hooks_of(site.file).map_or(Ok(None), |calls| calls.value_form())?,
-            false => None,
-        };
-        let open = self.facts_of(site.file).is_some_and(|facts| facts.undeclared_types_unknown == Some(true));
+        let form_of = self.cx.call_hook(site.file, |calls| calls.value_form())?;
+        let open = run.states_of_calls(run.language_of(site.file), |calls| calls.undeclared_types_unknown);
         let reading = Reading { picking: self, argument: Argument { picking: self, link, site }, language, ranked, form_of, open, folded: Cell::new(None) };
         let calling = run.language_of(site.file);
         let given = site.arg_kinds(model).unwrap_or_default();

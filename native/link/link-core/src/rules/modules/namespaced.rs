@@ -193,9 +193,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// language has no overloads.
     // port: src/core/symbol-linker.ts#acceptingOverload@d5a50fcc801c
     fn accepting_overload(self, file: FileId, hits: &[Defined], call: NamespaceCall) -> Option<NamespacedHit> {
-        let (run, model) = (self.run, self.run.model());
+        let model = self.run.model();
         let count = call.arg_count?;
-        if run.call_facts(run.language_of(file)).is_some_and(|calls| calls.no_overloads == Some(true)) {
+        if self.has_no_overloads(file) {
             return None;
         }
         let takes = |function: Id<FunctionInfo>| accepts_count(model, function.of(model), count);

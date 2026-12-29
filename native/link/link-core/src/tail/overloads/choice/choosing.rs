@@ -130,7 +130,7 @@ impl<'m> Picking<'_, '_, 'm> {
         }
         let unknown = run.texts.keep("?");
         let calling = run.language_of(from.source_file);
-        let form_of = run.ask(calling).calls().map_or(Ok(None), |calls| calls.value_form())?;
+        let form_of = run.call_hook(calling, |calls| calls.value_form())?;
         let mut keys = Vec::new();
         for of in types.iter().flatten() {
             keys.push(match of {

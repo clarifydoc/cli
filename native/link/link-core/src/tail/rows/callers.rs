@@ -211,8 +211,7 @@ impl<'r, 'm> Callers<'r, 'm> {
     // port: src/core/symbol-linker.ts#answersRequirement@4aa2079b7edd
     fn answers_requirement(&self, link: &Link) -> Res<bool> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
-        let language = run.language_of(link.target_file);
-        if run.call_facts(language).is_some_and(|calls| calls.no_overloads == Some(true)) {
+        if cx.has_no_overloads(link.target_file) {
             return Ok(true);
         }
         let requirement = cx.member_declared_at(link.source_file, link.source_symbol, link.source_line);

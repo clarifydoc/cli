@@ -28,8 +28,7 @@ impl Same {
 impl Cx<'_, '_> {
     /// How the language of a body in this file holds its parameters against those of another.
     pub(in crate::tail) fn same_of(self, file: FileId) -> Res<Same> {
-        let run = self.run;
-        let type_key = run.ask(run.language_of(file)).calls().map_or(Ok(None), |calls| calls.overload_type_key())?;
+        let type_key = self.call_hook(file, |calls| calls.overload_type_key())?;
         Ok(Same { type_key, labels_bind: self.labels_bind(file) })
     }
 }

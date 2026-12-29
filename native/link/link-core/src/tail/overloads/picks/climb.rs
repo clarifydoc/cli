@@ -74,7 +74,7 @@ impl<'m> Picking<'_, '_, 'm> {
                 declared.extend(self.bound_type(&of, site, run.texts.keep(word))?);
             }
         }
-        let hides = run.call_facts(run.language_of(of.target_file)).is_some_and(|calls| calls.hides_inherited_overloads == Some(true));
+        let hides = run.states_of_calls(run.language_of(of.target_file), |calls| calls.hides_inherited_overloads);
         if hides || !self.states_supertype(of.target_file, owner) {
             return Ok(None);
         }
@@ -150,7 +150,7 @@ impl<'m> Picking<'_, '_, 'm> {
     fn written(&self, overload: OverloadId) -> Res<Written> {
         let run = self.cx.run;
         let of = self.overload(overload);
-        let form_of = run.ask(run.language_of(of.file)).calls().map_or(Ok(None), |calls| calls.value_form())?;
+        let form_of = self.cx.call_hook(of.file, |calls| calls.value_form())?;
         let form = |param: &Param| {
             let written = match param {
                 Param::Declared(param) => run.text(param.r#type?),

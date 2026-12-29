@@ -40,7 +40,7 @@ impl<'m> Cx<'_, 'm> {
             return own.map_or(Ok(true), |own| self.super_may_reach(site.file, own, owner));
         }
         let language = run.language_of(site.file);
-        let Some(is_function_type) = run.ask(language).calls().map_or(Ok(None), |calls| calls.is_function_type())? else { return Ok(false) };
+        let Some(is_function_type) = run.call_hook(language, |calls| calls.is_function_type())? else { return Ok(false) };
         let Some(caller) = self.find_enclosing_callable(site, site.symbol) else { return Ok(false) };
         for handing in caller.of(model).calls.of(model) {
             if handing.line > site.line || handing.trailing_closure(model).is_none() {

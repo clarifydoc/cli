@@ -224,7 +224,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether the language of the file says that a call whose arguments could not be counted may mean any overload.
     fn uncounted_calls_tie(&self, file: FileId) -> bool {
-        self.cx.run.call_facts(self.cx.run.language_of(file)).is_some_and(|calls| calls.uncounted_calls_tie == Some(true))
+        self.cx.run.states_of_calls(self.cx.run.language_of(file), |calls| calls.uncounted_calls_tie)
     }
 
     /// The calls of the file, read when one of them is first asked for.

@@ -52,7 +52,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         let spelled = texts.get(written);
         let whole = key_of(written)?;
         // `Ticket.Tag` is what `Ticket` declares under that name, an alias perhaps, and never the class `Tag` of another scope.
-        if run.call_facts(run.language_of(file)).is_some_and(|calls| calls.undeclared_types_unknown == Some(true)) && is_class(texts.get(whole)) {
+        if run.states_of_calls(run.language_of(file), |calls| calls.undeclared_types_unknown) && is_class(texts.get(whole)) {
             let path = js_regex!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", "").exec(before_generics(spelled), 0);
             let ends_so = |path: &&str| path.strip_suffix(texts.get(whole)).is_some_and(|before| before.ends_with('.'));
             if let Some(path) = path.map(|path| path.text()).filter(ends_so) {
@@ -115,10 +115,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         if kind.is_none_or(|kind| run.texts.get(kind) != "null") || !is_value_key(run, run.texts.get(key), &[]) {
             return Ok(Some(key));
         }
-        let refuses = match run.ask(run.language_of(file)).calls() {
-            Some(calls) => calls.refuses_argument()?,
-            None => None,
-        };
+        let refuses = self.cx.call_hook(file, |calls| calls.refuses_argument())?;
         let declared = param.written().map_or("", |of| run.texts.get(of));
         let takes_null = refuses.is_some_and(|refuses| refuses("null", declared, &NamesInSight::NONE) == Some(false));
         Ok((!takes_null).then_some(key))

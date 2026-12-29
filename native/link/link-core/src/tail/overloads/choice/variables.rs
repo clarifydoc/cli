@@ -85,7 +85,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
             // The name of a class too, and no alias of it is nearer: it means the class.
             return Ok(if cx.tables.class_files.of(head).is_empty() { Told::Nothing } else { Told::Unsaid });
         }
-        let read = self.hooks_of(site.file).map_or(Ok(None), |calls| calls.aliased_value())?;
+        let read = self.cx.call_hook(site.file, |calls| calls.aliased_value())?;
         let held: Vec<Option<AliasedValue>> = steps.iter().map(|step| read.and_then(|read| read(texts.get(*step)))).collect();
         Ok(Told::or_nothing(aliased_through(&held)))
     }

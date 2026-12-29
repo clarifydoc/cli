@@ -165,7 +165,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
         if inexact.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(forwarded) = picking.hooks_of(self.file).map_or(Ok(None), |calls| calls.forwarded_parameter())? else { return Ok(Vec::new()) };
+        let Some(forwarded) = picking.cx.call_hook(self.file, |calls| calls.forwarded_parameter())? else { return Ok(Vec::new()) };
         let forwards = |at: &usize| {
             let own = picking.overload(fits[*at]);
             inexact.iter().any(|place| {
@@ -292,7 +292,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
             let heads = run.analysis(own.file).template_parameter_names(run.model()).map_or(&[][..], |names| names.of(run.model()));
             let written = written.unwrap_or("");
             if !heads.is_empty() {
-                let is_list = picking.hooks_of(self.file).map_or(Ok(None), |calls| calls.braced_list_type())?;
+                let is_list = picking.cx.call_hook(self.file, |calls| calls.braced_list_type())?;
                 let names_head = || {
                     let mut words = js_regex!(r"[A-Za-z_]\w*", "g").match_all(written);
                     words.any(|word| heads.iter().any(|head| run.text(*head) == word.as_str()))

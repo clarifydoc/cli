@@ -121,7 +121,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         let unsaid = info.filter(|_| overloads.len() > 1).map_or(found, |info| Hit { file: class.file, symbol: class.name, line: info.line });
-        let copies = || run.call_facts(run.language_of(class.file)).is_some_and(|calls| calls.implicit_copies == Some(true));
+        let copies = || run.states_of_calls(run.language_of(class.file), |calls| calls.implicit_copies);
         let Some(count) = call.arg_count.map(Num::get).filter(|_| !(self.may_pass_own_class(call) && copies())) else { return Ok(Some(unsaid)) };
         let is_found = |hit: Hit| hit.file == found.file && hit.line == found.line;
         if !overloads.iter().any(|(hit, _)| is_found(*hit)) {

@@ -70,7 +70,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(def) = self.symbol_in(file, head.name) else { return Ok(false) };
         let Some(target) = self.function_of_def(file, *def) else { return Ok(false) };
         let params = filled(run, target.function.of(model).params.of(model).iter());
-        let Some(key_of) = run.ask(language).calls().map_or(Ok(None), |calls| calls.overload_type_key())? else { return Ok(false) };
+        let Some(key_of) = run.call_hook(language, |calls| calls.overload_type_key())? else { return Ok(false) };
         let compared = Comparison::of(self, file, key_of)?;
         let class = self.class_of(TypeRef { name: consumer, file }).map(|class| (file, class));
         let site = VariableSite { function, line: self.line_of_call_in(symbol), class, inherited: true };

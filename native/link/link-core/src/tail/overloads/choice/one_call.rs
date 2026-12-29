@@ -228,7 +228,7 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
         let (picking, run, model) = (self.picking, self.picking.cx.run, self.picking.cx.run.model());
         let Some(written) = self.call.template_args(model) else { return Ok(fits) };
         if fits.len() > 1 && picking.has_hook(file, CallFactsHas::TemplateArgumentKind) {
-            let kind_of = picking.hooks_of(file).map_or(Ok(None), |calls| calls.template_argument_kind())?;
+            let kind_of = picking.cx.call_hook(file, |calls| calls.template_argument_kind())?;
             let kinds: Vec<Option<TemplateKind>> = written.of(model).iter().map(|written| kind_of.and_then(|kind_of| kind_of(run.text(*written)))).collect();
             fits = picking.narrowed(fits, |overload| {
                 let function = picking.overload(overload).function;
@@ -282,7 +282,7 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
         }
         let (picking, texts) = (self.picking, &self.picking.cx.run.texts);
         let own = picking.overload(overload);
-        let is_function = picking.hooks_of(own.file).map_or(Ok(None), |calls| calls.is_function_type())?;
+        let is_function = picking.cx.call_hook(own.file, |calls| calls.is_function_type())?;
         let takes_function = |at: usize| {
             let written = own.params[at].typed();
             is_function.zip(written).is_some_and(|(is_function, written)| is_function(texts.get(written)))

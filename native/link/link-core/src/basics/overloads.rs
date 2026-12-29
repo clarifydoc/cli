@@ -41,14 +41,18 @@ impl<'r, 'm> Cx<'r, 'm> {
         })
     }
 
+    /// Whether a class of the file has one body for a name, as its language has no overloads.
+    pub(crate) fn has_no_overloads(self, file: FileId) -> bool {
+        self.run.states_of_calls(self.run.language_of(file), |calls| calls.no_overloads)
+    }
+
     /// The definition, or where the functions of its name return different types (the one in the index then states none), what
     /// those say together that take as many arguments as the caller passes: `pick(1)` beside `Club pick(int)` and
     /// `Garage pick(int, int)` is a `Club`. `args` is the text between the parentheses.
     // port: src/core/symbol-linker.ts#overloadsTakingCount@70160a93f9d0
     pub(crate) fn overloads_taking_count(self, file: FileId, symbol: Text, hit: Defined, args: Option<Text>) -> Res<SymbolDef> {
         let (run, model) = (self.run, self.run.model());
-        let calls = run.call_facts(run.language_of(file));
-        if self.rest_of(hit.def).return_type.is_some() || calls.is_some_and(|calls| calls.no_overloads == Some(true)) {
+        if self.rest_of(hit.def).return_type.is_some() || self.has_no_overloads(file) {
             return Ok(hit.def);
         }
         if self.functions_named(hit.file, hit.def.name).len() < 2 {

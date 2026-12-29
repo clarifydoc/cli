@@ -344,10 +344,7 @@ impl<'m> Picking<'_, '_, 'm> {
             }
             return Ok(());
         }
-        let is_list = match run.ask(run.language_of(of.target_file)).calls() {
-            Some(calls) => calls.braced_list_type()?,
-            None => None,
-        };
+        let is_list = self.cx.call_hook(of.target_file, |calls| calls.braced_list_type())?;
         let owner = self.cx.cut_at_last_dot(of.target_symbol).map(|(owner, _)| owner);
         let in_class = of.source_file == of.target_file && owner.is_some_and(|owner| self.cx.is_member_of(of.source_symbol, owner));
         let takes_list = |overload: &Overload| {

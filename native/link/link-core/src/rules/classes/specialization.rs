@@ -53,7 +53,7 @@ impl<'m> Cx<'_, 'm> {
     pub(crate) fn means_specialization(self, site: Site<'m>, owner: Text, name: Text) -> Res<Specialized> {
         let (run, model, call, file) = (self.run, self.run.model(), site.call, site.file);
         let language = run.language_of(file);
-        let states_them = run.call_facts(language).is_some_and(|facts| facts.explicit_specializations == Some(true));
+        let states_them = run.states_of_calls(language, |calls| calls.explicit_specializations);
         if !states_them || !run.gives_for_calls(language, CallFactsHas::OverloadTypeKey) {
             return Ok(Specialized::No);
         }

@@ -75,10 +75,7 @@ impl Picking<'_, '_, '_> {
     pub(in crate::tail::overloads) fn refuses_closure(&self, overload: OverloadId, kind: &str, r#type: &str, written_out: bool) -> Res<Option<bool>> {
         let (run, texts, state) = (self.cx.run, &self.cx.run.texts, &self.groups.closures);
         let declared = self.overload(overload);
-        let refuses = match run.ask(run.language_of(declared.file)).calls() {
-            Some(calls) => calls.refuses_argument()?,
-            None => None,
-        };
+        let refuses = self.cx.call_hook(declared.file, |calls| calls.refuses_argument())?;
         let Some(refuses) = refuses else { return Ok(None) };
         let refused = state.refusals.get_or((overload, texts.keep(kind), texts.keep(r#type)), || {
             let tuples = state.tuple_aliases.get_or_init(|| {
@@ -96,14 +93,11 @@ impl Picking<'_, '_, '_> {
     /// the closures do (`withoutVoidFills`). `kinds` is what was read of the arguments, `written` what
     /// the call states of them.
     pub(in crate::tail::overloads) fn without_void_fills(&self, family: Vec<OverloadId>, kinds: &[Text], written: &[Text]) -> Res<Vec<OverloadId>> {
-        let (cx, run, texts) = (self.cx, self.cx.run, &self.cx.run.texts);
+        let (cx, texts) = (self.cx, &self.cx.run.texts);
         if family.len() < 2 || !kinds.iter().any(|kind| function_arities_match(texts.get(*kind), "->0")) {
             return Ok(family);
         }
-        let picks = match run.ask(run.language_of(self.overload(family[0]).file)).calls() {
-            Some(calls) => calls.empty_closure_picks()?,
-            None => None,
-        };
+        let picks = cx.call_hook(self.overload(family[0]).file, |calls| calls.empty_closure_picks())?;
         let Some(picks) = picks else { return Ok(family) };
         let is_closure = |at: usize| texts.get(kinds[at]).starts_with("->");
         let closures: Vec<usize> = (0..kinds.len()).filter(|at| is_closure(*at)).collect();

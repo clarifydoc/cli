@@ -29,6 +29,7 @@ use super::{LinkId, LinkSet, Links, Tail};
 use crate::{Cx, Link, Res};
 use chosen::{ArgumentKinds, Choice, Ranked, Taking};
 use link_api::NumberMap;
+use model::{CallFacts, CallFactsHas, FileId};
 use overload::{Body, Group, Line, Overload, OverloadId, Overloads, Param};
 use site::{CallSite, Sites};
 use std::cell::RefCell;
@@ -95,6 +96,16 @@ impl<'a, 'r, 'm> Picking<'a, 'r, 'm> {
     fn rest_at(&self, link: LinkId, Line { past, line }: Line) {
         self.links.borrow_mut().change(link).target_line = line;
         self.past.borrow_mut().insert(link, past);
+    }
+
+    /// What the language of the file states of its calls (`callFactsOf`).
+    fn facts_of(&self, file: FileId) -> Option<&'m CallFacts> {
+        self.cx.run.call_facts(self.cx.run.language_of(file))
+    }
+
+    /// Whether the language of the file has the hook (`callFactsOf(file)?.has`).
+    fn has_hook(&self, file: FileId, hook: CallFactsHas) -> bool {
+        self.cx.run.gives_for_calls(self.cx.run.language_of(file), hook)
     }
 
     fn overload(&self, overload: OverloadId) -> &Overload<'m> {

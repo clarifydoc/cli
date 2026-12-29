@@ -321,7 +321,7 @@ impl<'r, 'm> Builder<'r, 'm> {
         // constructs: no strategy may land on one.
         let schema = declares_schema_types(run, file.language);
         let schema_classes: LookupSet<Text> = classes.iter().filter(|_| schema).map(|c| run.class_name(c)).collect();
-        let is_function_type = run.ask(file.language).calls().map_or(Ok(None), |calls| calls.is_function_type())?;
+        let is_function_type = run.call_hook(file.language, |calls| calls.is_function_type())?;
         let registered =
             |class: usize| Registered { file: path, language: file.language, is_function_type, class: &classes[class], names: members.of_class(class) };
         let mut bare_names = BareNames::default();

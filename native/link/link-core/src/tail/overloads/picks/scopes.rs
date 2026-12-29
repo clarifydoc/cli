@@ -268,7 +268,7 @@ impl<'m> Picking<'_, '_, 'm> {
     pub(super) fn nearest_namespace(&self, link: LinkId, list: &[OverloadId]) -> Res<Option<InScope>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let of = self.link(link);
-        let calls = run.call_facts(run.language_of(of.source_file));
+        let calls = self.facts_of(of.source_file);
         let looks_up = calls.is_some_and(|calls| calls.argument_dependent_lookup == Some(true));
         if !looks_up || !is_name(run.texts.get(of.call_name)) || of.call_name != of.target_symbol || !self.has_namespaces(list) {
             return Ok(None);

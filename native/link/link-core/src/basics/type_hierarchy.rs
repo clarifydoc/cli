@@ -77,8 +77,8 @@ impl ProjectTypes {
         let mut own: Vec<Text> = Vec::new();
         let mut builders: NumberMap<Text, Builders> = NumberMap::default();
         for file in run.files() {
-            let converts = run.call_facts(file.language).is_some_and(|calls| calls.converting_constructors == Some(true))
-                && run.gives_for_calls(file.language, CallFactsHas::OverloadTypeKey);
+            let converts =
+                run.states_of_calls(file.language, |calls| calls.converting_constructors) && run.gives_for_calls(file.language, CallFactsHas::OverloadTypeKey);
             let key_of = match run.ask(file.language).calls().filter(|_| converts) {
                 Some(calls) => calls.overload_type_key()?,
                 None => None,

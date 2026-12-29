@@ -45,7 +45,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// one that is no pointer.
     fn pointee_const(&self, overload: OverloadId, at: usize) -> Res<Option<bool>> {
         let own = self.overload(overload);
-        let hook = self.hooks_of(own.file).map_or(Ok(None), |calls| calls.pointee_const())?;
+        let hook = self.cx.call_hook(own.file, |calls| calls.pointee_const())?;
         let written = own.params.get(at).and_then(|param| param.whole()).map_or("", |written| self.cx.run.texts.get(written));
         Ok(hook.and_then(|is_const| is_const(written)))
     }

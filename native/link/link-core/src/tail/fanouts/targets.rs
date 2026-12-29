@@ -62,7 +62,7 @@ impl<'m> Cx<'_, 'm> {
         let Some(Beside { class, name, candidates }) = self.overloads_beside(target) else { return Ok(vec![target.into()]) };
         let on_line = |own: Id<FunctionInfo>| Target { at: Hit { line: own.of(model).line, ..target }, chosen: true };
         let requirement = stated.method.of(model);
-        if self.has_one_body_per_name(target.file) {
+        if self.has_no_overloads(target.file) {
             // A target that is none of these is of another class of the name in the file.
             let is_declared = candidates.iter().any(|own| own.of(model).line == target.line);
             let body = is_declared.then(|| body_answering(run, requirement, &candidates)).flatten();
@@ -132,7 +132,7 @@ impl<'m> Cx<'_, 'm> {
         let methods = |class: Id<ClassInfo>| class.of(model).methods.ids().filter(of_name);
         // The class by that name can be a namesake without the method, such as a companion: the overloads stand beside the
         // target.
-        let is_namesake = !self.has_one_body_per_name(file) && methods(declared).next().is_none();
+        let is_namesake = !self.has_no_overloads(file) && methods(declared).next().is_none();
         let has_target = |part: &Id<ClassInfo>| methods(*part).any(|own| own.of(model).line == target.line);
         let class = is_namesake.then(|| named().find(has_target)).flatten().unwrap_or(declared);
         // The extensions of the class in the file declare overloads too.
@@ -147,12 +147,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#countBinds@5ddc2824aa77
     fn count_binds(self, file: FileId, of_requirement: FileId) -> bool {
         let language = self.run.language_of(file);
-        language == self.run.language_of(of_requirement) && self.run.states(language, |stated| stated.overloaded_members) && !self.has_one_body_per_name(file)
-    }
-
-    /// Whether a class of the file has one body for a name, as its language has no overloads.
-    fn has_one_body_per_name(self, file: FileId) -> bool {
-        self.run.call_facts(self.run.language_of(file)).is_some_and(|facts| facts.no_overloads == Some(true))
+        language == self.run.language_of(of_requirement) && self.run.states(language, |stated| stated.overloaded_members) && !self.has_no_overloads(file)
     }
 
     /// The aliases that the parts of a type declare. A name that two parts give to different types binds nothing.
