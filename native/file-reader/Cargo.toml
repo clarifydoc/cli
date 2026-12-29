@@ -1,0 +1,16 @@
+[package]
+name = "file_reader"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# A file whose path says so ends the instance or keeps it for ever, to see what the other side does then. No release has it.
+faults = []
+
+[dependencies]
+file-core = { workspace = true }
+file-stylesheet = { workspace = true }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "linker", "file/*"]
+members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "linker", "file/*", "file-reader"]
 
 [workspace.dependencies]
 file-core = { path = "file/file-core" }

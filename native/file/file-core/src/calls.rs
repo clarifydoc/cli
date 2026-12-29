@@ -1,0 +1,267 @@
+//! The calls of a function's body.
+
+use std::borrow::Cow;
+
+use lookup::LookupSet;
+
+use crate::code::Blanked;
+use crate::facts::Call;
+use crate::lines::Line;
+use crate::spec::CallPattern;
+
+/// Words of a program that a name before a `(` is not a call of, in any case.
+// port: src/extractors/plugins/shared/regex-base.ts#isControlFlowKeyword@6000176d08dc
+pub fn is_keyword(name: &str) -> bool {
+    const LONGEST: usize = 12;
+    let mut small = [0; LONGEST];
+    let Some(small) = small.get_mut(..name.len()) else { return false };
+    small.copy_from_slice(name.as_bytes());
+    small.make_ascii_lowercase();
+    matches!(
+        &*small,
+        b"if"
+            | b"else"
+            | b"elseif"
+            | b"elsif"
+            | b"elif"
+            | b"for"
+            | b"foreach"
+            | b"while"
+            | b"do"
+            | b"switch"
+            | b"case"
+            | b"when"
+            | b"unless"
+            | b"until"
+            | b"try"
+            | b"catch"
+            | b"finally"
+            | b"return"
+            | b"throw"
+            | b"sizeof"
+            | b"typeof"
+            | b"goto"
+            | b"with"
+            | b"using"
+            | b"synchronized"
+            | b"await"
+            | b"yield"
+            | b"defer"
+            | b"and"
+            | b"or"
+            | b"not"
+            | b"function"
+    )
+}
+
+/// Names that every library has: a call of one says nothing, unless its receiver is a type.
+fn is_noise(leaf: &str) -> bool {
+    matches!(
+        leaf,
+        "len"
+            | "print"
+            | "println"
+            | "printf"
+            | "sprintf"
+            | "format"
+            | "write"
+            | "writeln"
+            | "append"
+            | "make"
+            | "new"
+            | "delete"
+            | "close"
+            | "open"
+            | "push"
+            | "pop"
+            | "map"
+            | "filter"
+            | "each"
+            | "select"
+            | "reject"
+            | "collect"
+            | "to_s"
+            | "to_i"
+            | "to_f"
+            | "to_h"
+            | "to_a"
+            | "to_json"
+            | "puts"
+            | "p"
+            | "raise"
+            | "require"
+            | "include"
+            | "extend"
+            | "isset"
+            | "empty"
+            | "unset"
+            | "echo"
+            | "var_dump"
+            | "die"
+            | "exit"
+            | "nil?"
+            | "empty?"
+            | "present?"
+            | "blank?"
+            | "String"
+            | "Int"
+            | "Float"
+            | "Bool"
+            | "Array"
+            | "Dict"
+            | "Set"
+            | "Ok"
+            | "Err"
+            | "Some"
+            | "None"
+            | "vec"
+            | "Box"
+            | "Arc"
+            | "Rc"
+    )
+}
+
+/// The type that a call of a member names before the point, where what stands there is spelled as one: `Kit` of `Kit.map`,
+/// and nothing of `KIT.map` or `kit.map`.
+///
+// port: src/core/typed-receivers.ts#classReceiver@17466d725100
+fn type_receiver(name: &str) -> Option<&str> {
+    let (head, leaf) = name.split_once('.')?;
+    let shaped = head.starts_with(|c: char| c.is_ascii_uppercase())
+        && head.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && head.bytes().any(|b| b.is_ascii_lowercase());
+    (shaped && !leaf.contains('.') && !matches!(head, "None" | "NoneType")).then_some(head)
+}
+
+/// The calls of one body, each name once: where it stands first.
+#[derive(Default)]
+pub struct Calls<'t> {
+    found: Vec<Call<'t>>,
+    /// Calls of a member with a name of every library, each with its place among `found`.
+    held: Vec<(usize, Call<'t>)>,
+    seen: Seen<'t>,
+    row: u32,
+    column: u32,
+}
+
+impl<'t> Calls<'t> {
+    /// Reads a line of the body, or what a declaration line has of it from `from` on. `row` counts from 0.
+    pub fn read(&mut self, patterns: &[CallPattern], line: &Line<'t>, (row, from): (usize, usize), blanked: &mut Blanked) {
+        let part = if from == 0 { *line } else { Line::new(&line.text[from..]) };
+        if !patterns.iter().any(|pattern| (pattern.may_be_in)(&part)) {
+            return;
+        }
+        self.row = row as u32 + 1;
+        self.column = line.column(from) as u32;
+        let code = blanked.line(&part);
+        for pattern in patterns {
+            if (pattern.may_be_in)(&part) {
+                (pattern.read)(&part, code, self);
+            }
+        }
+    }
+
+    /// Takes a call: its name, the last part of it, and where in the line it stands.
+    ///
+    // port: src/extractors/plugins/shared/regex-base.ts#callRecorder@44ad97d17b2f
+    // port: src/extractors/shared/call-graph.ts#holdNoiseCall@dc861765ee99
+    pub fn add(&mut self, line: &Line, name: impl Into<Cow<'t, str>>, leaf: &str, at: usize) {
+        let name = name.into();
+        if name.is_empty() || (!name.contains('.') && is_keyword(leaf)) || !self.seen.insert(&name) {
+            return;
+        }
+        let member = name.contains('.');
+        let call = Call { name, line: self.row, column: self.column + line.column(at) as u32 };
+        if !is_noise(leaf) {
+            self.found.push(call);
+        } else if member {
+            self.held.push((self.found.len(), call));
+        }
+    }
+
+    /// Whether a call was found that a name of every library does not hide.
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    /// The calls, with those held back whose receiver is a type.
+    ///
+    // port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
+    // port: src/extractors/shared/call-graph.ts#restoreHeldCalls@79660cd37d2c
+    pub fn finish(self) -> Vec<Call<'t>> {
+        let mut calls = self.found;
+        let mut inserted = 0;
+        for (at, call) in self.held {
+            if type_receiver(&call.name).is_some() {
+                calls.insert(at + inserted, call);
+                inserted += 1;
+            }
+        }
+        calls
+    }
+}
+
+/// The names that were taken: a list while they are few, as they are in most bodies.
+#[derive(Default)]
+struct Seen<'t> {
+    few: Vec<Cow<'t, str>>,
+    many: LookupSet<Cow<'t, str>>,
+}
+
+impl<'t> Seen<'t> {
+    const FEW: usize = 16;
+
+    /// Whether the name is a new one.
+    #[expect(clippy::ptr_arg, reason = "a borrowed name stays borrowed in the set")]
+    fn insert(&mut self, name: &Cow<'t, str>) -> bool {
+        if self.few.contains(name) || (self.few.len() == Self::FEW && self.many.contains(name)) {
+            return false;
+        }
+        if self.few.len() < Self::FEW {
+            self.few.push(name.clone());
+        } else {
+            self.many.insert(name.clone());
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(calls: Vec<Call>) -> Vec<String> {
+        calls.into_iter().map(|call| call.name.to_string()).collect()
+    }
+
+    #[test]
+    fn a_name_is_taken_once_and_a_keyword_never() {
+        let mut calls = Calls::default();
+        let line = Line::new("é kit");
+        for (name, at) in [("kit", 3), ("If", 0), ("club.if", 0), ("kit", 0), ("", 0), ("SYNCHRONIZED", 0), ("synchronizedly", 0)] {
+            calls.add(&line, name, name.rsplit('.').next().unwrap(), at);
+        }
+        let calls = calls.finish();
+        assert_eq!(calls[0].column, 2);
+        assert_eq!(names(calls), ["kit", "club.if", "synchronizedly"]);
+    }
+
+    #[test]
+    fn a_name_of_every_library_counts_on_a_type() {
+        let mut calls = Calls::default();
+        let line = Line::new("");
+        for name in ["map", "Kit.map", "goal", "Kit.each", "kit.map", "KIT.map", "None.map", "Ki-t.map", "Club.kit.map"] {
+            calls.add(&line, name, name.rsplit('.').next().unwrap(), 0);
+        }
+        assert_eq!(names(calls.finish()), ["Kit.map", "goal", "Kit.each"]);
+    }
+
+    #[test]
+    fn many_names_are_told_apart_too() {
+        let mut calls = Calls::default();
+        for name in (0..100).chain(0..100) {
+            calls.add(&Line::new(""), format!("goal{name}"), "goal", 0);
+        }
+        assert_eq!(calls.finish().len(), 100);
+    }
+}
