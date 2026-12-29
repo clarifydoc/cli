@@ -317,6 +317,7 @@ dependencies = [
 name = "link-ruby"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "lookup",
