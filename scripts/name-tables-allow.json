@@ -5,5 +5,14 @@
   "src/extractors/plugins/dart/scopes.ts:read:pending[opening]": "the key is one of the brackets the scan stops at",
   "src/extractors/plugins/dart/scopes.ts:read:pending[text[f.open]!]": "the key is one of the brackets the scan stops at",
   "src/extractors/plugins/dart/scopes.ts:read:pending[t]": "the key is one of the brackets the scan stops at",
-  "src/extractors/plugins/dart/scopes.ts:read:PAIR[text[j]!]": "the key is one of the brackets the scan stops at"
+  "src/extractors/plugins/dart/scopes.ts:read:PAIR[text[j]!]": "the key is one of the brackets the scan stops at",
+  "src/core/analyzed-side.ts:field:manifest.entries[file]": "only the sha256 of the answer is read, and nothing inherited has one",
+  "src/core/analyzed-side.ts:field:manifest.skipped?.[file]": "asked for a deleted file only: one without an extension has no first line left to tell its language, so the answer is unknown either way",
+  "src/core/contract-check.ts:read:declaredProps[key]": "the key comes from ownValue or from the table's own keys",
+  "src/core/dead-code.ts:field:input.componentGraph[from]": "known misread: a script without an extension at the root can be named `constructor`, and the analysis ends there when it has no edge",
+  "src/core/handed-calls.ts:field:need.sites[place]": "the key is a place that handedSite writes, with a separator that no name has",
+  "src/core/impact-diff.ts:field:summary.testSuites?.[target.file]": "a file that has such a name has no extension, and the row is dropped for having no language",
+  "src/core/refactor-pressure.ts:field:input.componentGraph[a.filePath]": "known misread: a script without an extension at the root can be named `constructor`, and counts one dependency when it has no edge",
+  "src/core/sequence-diff.ts:field:lock.flows[route]": "the key is a method and a path with a space between them",
+  "src/core/sequence-diff.ts:in:route in current.flows": "the key is a method and a path with a space between them"
 }

@@ -77,6 +77,28 @@ describe("check-name-tables", () => {
     expect(run.found).toEqual(["a.ts:4 field", "b.ts:4 read"]);
   });
 
+  it("tells the type of a name that a table is read from by its declaration, or by the field that it is set from", () => {
+    const TYPES = "export interface Club { names?: Record<string, string> }\nexport interface Cup { names: string[] }\nexport interface Match { club: Club; cup: Cup }\n";
+    const run = check({
+      "a.ts": `${TYPES}export const of = (club: Club, name: string) => club.names?.[name];`,
+      "b.ts": `${TYPES}export const of = (match: Match, name: string) => { const club = match.club; return club.names?.[name]; };`,
+      "c.ts": `${TYPES}export const of = (cup: Cup, at: number) => cup.names[at];`,
+      "d.ts": `${TYPES}export const of = (match: Match, at: number) => { const cup = match.cup; return cup.names[at]; };`,
+    });
+    expect(run.found).toEqual(["a.ts:4 field", "b.ts:4 field"]);
+  });
+
+  it("reads a type past the `undefined` and the `null` beside it", () => {
+    const TYPES = "export interface Club { names?: Record<string, string> }\nexport interface Cup { names: string[] }\nexport interface Match { club: Club | undefined; guest: null | Club; cup: Cup | null }\n";
+    const run = check({
+      "a.ts": `${TYPES}export const of = (match: Match, name: string) => match.club?.names?.[name];`,
+      "b.ts": `${TYPES}export const of = (match: Match, name: string) => match.guest?.names?.[name];`,
+      "c.ts": `${TYPES}export const of = (club: Club | undefined, name: string) => club?.names?.[name];`,
+      "d.ts": `${TYPES}export const of = (match: Match, at: number) => match.cup?.names[at];`,
+    });
+    expect(run.found).toEqual(["a.ts:4 field", "b.ts:4 field", "c.ts:4 field"]);
+  });
+
   it("passes a written key, a write, a Map, a list, a shadowing name, a field that is also a list, and own look-ups", () => {
     const run = check(
       files([

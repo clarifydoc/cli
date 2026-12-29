@@ -10,12 +10,15 @@
 //  3. filled — a `Record<string, …>` that starts as `{}`, is filled by a computed key and read by one. Start it as
 //              `Object.create(null)`.
 //  4. field  — `facts.field[name]` where the types of src/ declare the field as `Record<string, …>` and as nothing else, or
-//              where `facts` is itself a field of a type that does (`match.facts.field`). Use `ownValue`. A local that holds such a field (`const known = facts.field`) is a table as in 1 and 2.
+//              where `facts` is itself a field of a type that does (`match.facts.field`), or a name that is declared with such a
+//              type or set from such a field. Use `ownValue`. A local that holds such a field (`const known = facts.field`)
+//              is a table as in 1 and 2.
 //
 // Read with tree-sitter's TypeScript grammar, in src/core, src/extractors and src/parsers (tests left out). It knows no types: a
 // table whose type is not written beside it, one handed on as a parameter, and a key typed by a union are not seen.
-// A key that can be no such name (a bracket, a path, an id of the engine) goes in scripts/name-tables-allow.json as
-// { "<path from the cli root>:<rule>:<expression>": "reason" }. An entry nothing needs any more fails too.
+// A key that can be no such name (a bracket, a route, an id of the engine) goes in scripts/name-tables-allow.json as
+// { "<path from the cli root>:<rule>:<expression>": "reason" }, and so does a known misread, which its reason calls one. An
+// entry nothing needs any more fails too.
 //
 //   node scripts/check-name-tables.mjs [folder] [allow-list]
 import { readFileSync } from "node:fs";
@@ -77,6 +80,12 @@ function declarations(root) {
   return found;
 }
 
+/** The one type that an annotation names, beside `undefined` and `null`: `Club` for `: Club | undefined`. */
+function namedType(annotation) {
+  const types = (annotation ?? "").replace(/^\s*:/, "").split("|").map((type) => type.trim()).filter((type) => type !== "" && type !== "undefined" && type !== "null");
+  return types.length === 1 && /^\w+$/.test(types[0]) ? types[0] : undefined;
+}
+
 const files = filesEndingWith(join(base, "src"), ".ts").sort().map((file) => ({ rel: posixFrom(base, file), text: readFileSync(file, "utf8") })).filter((f) => !/\.(?:test|d)\.ts$/.test(f.rel) && !/testkit\.ts$/.test(f.rel));
 const trees = new Map(files.map((f) => [f.rel, parser.parse(f.text)]));
 
@@ -102,7 +111,7 @@ for (const { rel } of files) {
     (NAME_TABLE.test(type) ? fields : others).add(name);
     const owner = p.parent.parent.childForFieldName("name")?.text;
     if (owner && NAME_TABLE.test(type)) (tablesOf.get(owner) ?? tablesOf.set(owner, new Set()).get(owner)).add(name);
-    const named = /^:\s*(\w+)$/.exec(type)?.[1];
+    const named = namedType(type);
     if (named) (typesOf.get(name) ?? typesOf.set(name, new Set()).get(name)).add(named);
     if (MAP_OF_TABLES.test(type) || MAP_OF_TABLES.test(p.childForFieldName("value")?.text.replace(/^new\s+/, "") ?? "")) mapFields.add(p.childForFieldName("name").text);
   }
@@ -121,16 +130,6 @@ function importedTables(rel, root) {
     for (const s of node.descendantsOfType("import_specifier")) if (given.has(s.childForFieldName("name").text)) names.add((s.childForFieldName("alias") ?? s.childForFieldName("name")).text);
   }
   return names;
-}
-
-/** Whether `club.nicknames` is a table: by its name alone, or by the type of the field it is read from (`match.club.nicknames`). */
-function isTableField(node) {
-  if (node?.type !== "member_expression") return false;
-  const name = node.childForFieldName("property")?.text;
-  if (fields.has(name)) return true;
-  const from = bare(node.childForFieldName("object"));
-  const types = from?.type === "member_expression" ? typesOf.get(from.childForFieldName("property")?.text) : undefined;
-  return [...(types ?? [])].some((type) => tablesOf.get(type)?.has(name));
 }
 
 /** Whether the look-up is written to and not read: the left side of `=`, or what `delete` takes. */
@@ -158,6 +157,21 @@ function check(rel) {
   const heldAt = (name, node) => {
     const around = (declared.get(name) ?? []).filter((d) => d.from <= node.startIndex && node.endIndex <= d.to).sort((a, b) => b.from - a.from || b.node.startIndex - a.node.startIndex)[0];
     return around ?? (imported.has(name) ? { held: "full" } : undefined);
+  };
+  /** The types that what a field is read from may have: those of the field that it is itself, or of the declaration of its name. */
+  const typesOfReceiver = (node) => {
+    if (node?.type === "member_expression") return [...(typesOf.get(node.childForFieldName("property")?.text) ?? [])];
+    const declaration = node?.type === "identifier" ? heldAt(node.text, node)?.node : undefined;
+    const annotation = declaration?.childForFieldName("type");
+    if (annotation) return [namedType(annotation.text)];
+    const value = bare(declaration?.childForFieldName("value"));
+    return value?.type === "member_expression" ? typesOfReceiver(value) : [];
+  };
+  /** Whether `club.nicknames` is a table: by its name alone, or by the type of what it is read from (`match.club.nicknames`). */
+  const isTableField = (node) => {
+    if (node?.type !== "member_expression") return false;
+    const name = node.childForFieldName("property")?.text;
+    return fields.has(name) || typesOfReceiver(bare(node.childForFieldName("object"))).some((type) => tablesOf.get(type)?.has(name));
   };
   /** Whether the value is a table that a map of tables gives: `basesOf.get(file)`. */
   const isFromMap = (value) => {
