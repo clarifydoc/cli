@@ -23,6 +23,7 @@ import {
 import { analyzeBlastRadius } from "./blast-radius.js";
 import { denormalizeProject, denormalizeFileAnalysis } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";
+import { ensureLanguagesLoaded } from "../extractors/registry.js";
 import { visibleName } from "./visible-text.js";
 import { parseJson } from "./cut-text.js";
 
@@ -107,6 +108,9 @@ export async function updateLsp(options: UpdateLspOptions): Promise<UpdateLspRes
       }
     }
   }
+
+  // The passes below ask the plugin of each file's language, and no file was read here that would have loaded it.
+  await ensureLanguagesLoaded(new Set(perFileAnalyses.map((a) => a.language)));
 
   // 2. Reconstruct DiscoveredFile[] from analyses
   const discoveredFiles: DiscoveredFile[] = perFileAnalyses.map((a) => ({

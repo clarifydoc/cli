@@ -42,6 +42,7 @@ function project(name: string, files: Record<string, string>) {
   }
   return {
     root,
+    outputDir,
     /** Analyzes the folder as a new process does: with no plugin loaded. Answers the links of the component's calls. */
     async analyze(incremental = false): Promise<string[]> {
       vi.resetModules();
@@ -74,4 +75,19 @@ it("finishes an incremental run after the last file of that language is deleted"
   expect(await league.analyze(true)).toEqual(["classes/ClubController.cls ClubController.getClubs"]);
   rmSync(join(league.root, "classes"), { recursive: true });
   expect(await league.analyze(true)).toEqual([]);
+}, 60_000);
+
+// `lsp-update` reads a finished analysis, never a source file: nothing else loads the plugins its passes ask. Here they
+// ask whether the imported base class is the one of that name in the project.
+it("adds a language server's answers to an analysis of an earlier process", async () => {
+  const club = "from django.db import models\n\n\nclass Club(models.Model):\n    def promote(self):\n        return 1\n";
+  const player = "class Model:\n    pass\n\n\nclass Player(Model):\n    def promote(self):\n        return 2\n";
+  const league = project("answers", { "club.py": club, "player.py": player, "season.py": "def finish(winner):\n    return winner.promote()\n" });
+  await league.analyze();
+  const answers = join(dir, "answers.json");
+  writeFileSync(answers, JSON.stringify({ source: "editor", servers: ["python"], answers: [{ file: "season.py", line: 2, column: 18, targets: [{ file: "club.py", line: 5 }] }] }));
+
+  vi.resetModules();
+  const updated = await (await import("./lsp-updater.js")).updateLsp({ analysisDir: league.outputDir, projectRoot: league.root, answers });
+  expect(updated).toMatchObject({ source: "editor", lspResolvedCount: 1 });
 }, 60_000);
