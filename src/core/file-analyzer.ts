@@ -46,6 +46,10 @@ import {
   type TaintFacts,
 } from "../types/analysis.js";
 
+let regexFileModule: Promise<typeof import("./regex-file.js")> | undefined;
+/** Loaded with the first file that needs it, and asked for once: an `import()` takes its time for every file. */
+const regexFile = () => (regexFileModule ??= import("./regex-file.js"));
+
 // ─── Per-file analysis task / result ─────────────────────────────────────
 
 /**
@@ -359,7 +363,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
     // A file that nothing but its patterns reads goes from its text to its JSON in one call.
     if (filePlugin?.readInRust && rawSource.length <= GENERATED_MAX_CHARS) {
-      const { readRegexFile, readsInOneCall } = await import("./regex-file.js");
+      const { readRegexFile, readsInOneCall } = await regexFile();
       if (readsInOneCall(file.language, file.relativePath)) {
         const { analysis, json } = readRegexFile({ source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite ? { json: outputOpts.pretty ? "indented" : "compact" } : {}) });
         return { analysis, rawSource: null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...(json ? { json } : await store(analysis)) };
@@ -407,7 +411,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       const regexLanguage = pre?.language ?? file.language;
       const read = await readWithParser(regexLanguage, regexSource, file.relativePath, flags.generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
       const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => flags.generated || flags.minified || isTestFile(file.relativePath, regexLanguage));
-      const { analyzeRegexFile } = await import("./regex-file.js");
+      const { analyzeRegexFile } = await regexFile();
       const analysis = analyzeRegexFile(
         { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from },
         flags,
