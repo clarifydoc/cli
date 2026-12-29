@@ -1,13 +1,13 @@
 //! The forms and links of a Blade template: `<form action="{{ route('clubs.update', $club) }}">` names a route, `href="/clubs"`
 //! has its path. The link goes from the handler of the element to the method of the controller that serves the route.
 
-use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{is_served, DispatchCx, DispatchLink, Spot};
+use crate::names::namespace_of;
+use link_api::{NumberMap, Res, Run, Text};
+use link_shared::dispatch::{is_served, ClassAt, Classes, DispatchCx, DispatchLink, Spot, Ways};
 use link_shared::only;
 use link_shared::written::before_last;
-use model::{said, ClassInfo, Confidence, FileAnalysis, RouteInfo, RouteInfoKind, Str, LINE_ENDS};
+use model::{said, Confidence, FileAnalysis, RouteInfo, RouteInfoKind, Str, LINE_ENDS};
 
-type ClassAt<'m> = (&'m FileAnalysis, &'m ClassInfo);
 type RouteAt<'m> = (&'m FileAnalysis, &'m RouteInfo);
 
 /// The links of `laravel-view`. A name finds its routes whatever their verb is, since a form states that of `@method` elsewhere; a
@@ -16,14 +16,9 @@ type RouteAt<'m> = (&'m FileAnalysis, &'m RouteInfo);
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let run = cx.run;
     let model = run.model();
-    let mut links = Vec::new();
-    let mut classes: NumberMap<Text, Vec<ClassAt>> = NumberMap::default();
     let mut routes: Vec<RouteAt> = Vec::new();
     let mut by_name: NumberMap<Text, Vec<RouteAt>> = NumberMap::default();
     for file in cx.files() {
-        for class in file.classes.of(model) {
-            classes.entry(run.class_name(class)).or_default().push((file, class));
-        }
         let is_action = |route: &&RouteInfo| route.kind == RouteInfoKind::Api && route.handler.is_some_and(|handler| run.text(handler).contains('#'));
         for route in cx.routes_of(file.file_path).filter(is_action) {
             routes.push((file, route));
@@ -33,9 +28,10 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         }
     }
     if routes.is_empty() {
-        return Ok(links);
+        return Ok(Vec::new());
     }
-    let mut seen = NumberSet::default();
+    let classes = Classes::of(cx);
+    let mut ways = Ways::default();
     for view in cx.files() {
         for element in view.interactive_elements.of(model) {
             let Some(request) = element.request.map(|request| request.of(model)) else { continue };
@@ -58,14 +54,12 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             };
             for (_, route) in served {
                 let Some(action) = action_of(run, &classes, route, view.project_id) else { continue };
-                if seen.insert(((view.file_path, handler), (action.file, action.symbol))) {
-                    let source = Spot { file: view.file_path, symbol: handler, line: element.line };
-                    links.push(DispatchLink::between(source, handler, action, Confidence::Inferred));
-                }
+                let source = Spot { file: view.file_path, symbol: handler, line: element.line };
+                ways.add(DispatchLink::between(source, handler, action, Confidence::Inferred));
             }
         }
     }
-    Ok(links)
+    Ok(ways.into_links())
 }
 
 /// A step of a route that stands for any: `{club}`, `{club?}`.
@@ -75,23 +69,21 @@ fn is_braced(step: &str) -> bool {
 
 /// The method that a route names (`ClubController#update`), where one class of the project has it. Of several controllers of one
 /// name it is the one in the namespace that the route states.
-fn action_of<'m>(run: &Run<'m>, classes: &NumberMap<Text, Vec<ClassAt<'m>>>, route: &RouteInfo, project: Str) -> Option<Spot> {
+fn action_of(run: &Run, classes: &Classes, route: &RouteInfo, project: Str) -> Option<Spot> {
     let mut parts = run.text(route.handler?).split('#');
     let (controller, action) = (parts.next()?, parts.next()?);
-    let method_of = |&(file, class): &ClassAt<'m>| {
+    let method_of = |at: &ClassAt| {
+        let class = at.class(run);
         let method = class.methods.of(run.model()).iter().rfind(|method| run.text(method.name) == action)?;
-        Some((file, Spot { file: file.file_path, symbol: run.texts.member(run.class_name(class), method.name), line: method.line }))
+        Some(Spot::of_method(run, at.file, Some(class), method))
     };
-    let all = classes.get(&run.texts.find(controller)?)?.iter().filter(|(file, _)| file.project_id == project);
-    let mut owners: Vec<(&FileAnalysis, Spot)> = all.filter_map(method_of).collect();
+    let all = classes.written(run, controller).iter().filter(|at| run.analysis(at.file).project_id == project);
+    let mut owners: Vec<Spot> = all.filter_map(method_of).collect();
     let namespace = route.owner.map_or("", |owner| before_last(run.text(owner), "\\")).to_lowercase();
     if owners.len() > 1 && !namespace.is_empty() {
-        owners.retain(|(file, _)| {
-            let own = file.declared_namespace.map(|own| run.text(own));
-            own.is_some_and(|own| own.strip_prefix('\\').unwrap_or(own).to_lowercase() == namespace)
-        });
+        owners.retain(|method| namespace_of(run, run.analysis(method.file)).to_lowercase() == namespace);
     }
-    only(owners).map(|(_, method)| method)
+    only(owners)
 }
 
 #[cfg(test)]

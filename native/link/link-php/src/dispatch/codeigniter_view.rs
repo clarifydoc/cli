@@ -4,8 +4,8 @@
 
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, Res};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
-use model::{Confidence, SymbolLinkRelation};
+use link_shared::dispatch::{functions_of, setup_of, DispatchCx, DispatchLink, Spot};
+use model::Confidence;
 
 /// The links of `codeigniter-view`. A view is one of the caller's project, and case does not tell two of them apart.
 // port: src/extractors/plugins/php/view-resolver.ts#CodeIgniterViewResolver.resolve@8444215d8313
@@ -16,8 +16,8 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let mut views = NumberMap::default();
     for file in cx.files() {
         let Some(name) = php_view_key(run.path(file.file_path)) else { continue };
-        if let Some(setup) = file.functions.of(model).iter().find(|function| run.text(function.name) == "<setup>") {
-            views.insert((file.project_id, run.texts.keep(&name.to_lowercase())), Spot { file: file.file_path, symbol: setup.name.into(), line: setup.line });
+        if let Some(setup) = setup_of(run, file) {
+            views.insert((file.project_id, run.texts.keep(&name.to_lowercase())), Spot::of(file.file_path, setup));
         }
     }
     if views.is_empty() {
@@ -30,13 +30,9 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 let Some(name) = call.key(model).and_then(|key| run.text(key).strip_prefix("ci-view:")) else { continue };
                 let name = run.texts.find(&name.to_lowercase());
                 let Some(view) = name.and_then(|name| views.get(&(file.project_id, name))).filter(|view| view.file != file.file_path) else { continue };
-                let source = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: call.line };
+                let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
                 if seen.insert(((source.file, source.symbol), view.file)) {
-                    links.push(DispatchLink {
-                        by_text: true,
-                        relation: Some(SymbolLinkRelation::Dispatch),
-                        ..DispatchLink::between(source, call.name.into(), *view, Confidence::Inferred)
-                    });
+                    links.push(DispatchLink::between(source, call.name.into(), *view, Confidence::Inferred).by_text());
                 }
             }
         }

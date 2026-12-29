@@ -2,6 +2,7 @@
 
 mod collection_element;
 pub mod dispatch;
+mod names;
 
 use link_api::{Hooks, PackageRules};
 use link_shared::written::whole_import_key;

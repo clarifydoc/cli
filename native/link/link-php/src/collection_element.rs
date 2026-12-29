@@ -1,3 +1,4 @@
+use crate::names::without_root;
 use link_api::ElementUse;
 use link_shared::collection_element_text;
 use link_shared::written::{is_word, split_type_args, type_arguments};
@@ -9,7 +10,7 @@ const SCALARS: [&str; 14] = ["int", "string", "float", "bool", "array", "mixed",
 
 /// `/^\\?[A-Za-z_][\w\\]*$/`: the name of a class, with its namespaces or without.
 fn is_class_path(text: &str) -> bool {
-    let name = text.strip_prefix('\\').unwrap_or(text);
+    let name = without_root(text);
     name.starts_with(|first: char| first != '\\' && !first.is_ascii_digit()) && name.chars().all(|c| is_word(c) || c == '\\')
 }
 
