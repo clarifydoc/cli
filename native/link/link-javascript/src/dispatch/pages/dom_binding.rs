@@ -25,14 +25,18 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let scripts = FilesByName::of(run, scripts);
     let mut links = named_handler_links(cx, &ScopedHandlers::of(cx)?.handled)?;
     for page in cx.files().filter(|file| !is_script(file.language)) {
-        let bindable = page.interactive_elements.of(model).iter().filter_map(|element| Some((element.line, said(element.selector)?)));
-        let elements: Vec<(u32, Compound)> = bindable.map(|(line, selector)| (line, Compound::of(run.text(selector)))).collect();
-        if elements.is_empty() {
+        let mut bindable = page.interactive_elements.of(model).iter().filter_map(|element| Some((element.line, said(element.selector)?))).peekable();
+        if bindable.peek().is_none() {
             continue;
         }
         let loaded = distinct(page.imports.of(model).iter().filter_map(|import| scripts.named(run, run.text(import.source), |_| true)));
+        let bindings_of = |script: FileId| run.analysis(script).dom_bindings(model).unwrap_or_default().of(model);
+        if loaded.iter().all(|script| bindings_of(*script).is_empty()) {
+            continue;
+        }
+        let elements: Vec<(u32, Compound)> = bindable.map(|(line, selector)| (line, Compound::of(run.text(selector)))).collect();
         for script in &loaded {
-            for binding in run.analysis(*script).dom_bindings(model).unwrap_or_default().of(model) {
+            for binding in bindings_of(*script) {
                 let Some(target) = handler_in(cx, binding.handler, binding.line, *script, &loaded) else { continue };
                 let wanted = run.text(binding.selector).split(',').map(|selector| Compound::of(last_compound(selector)));
                 let wanted: Vec<Compound> =
