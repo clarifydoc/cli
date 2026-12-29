@@ -12,7 +12,7 @@
  * A question:  [function, ...lists]: it is asked for every combination of one item per list, `FILES` being all files.
  *              The answers come in that order; a file is its number in the world.
  *              `["dispatch", ["aiosql.python"]]` asks a dispatch resolver, by its id and the first language that has it, for its links
- *              over the world. The lists of a file that the world leaves out are empty for it. It has no member lookup.
+ *              over the world. The lists of a file that the world leaves out are empty for it, and its member lookup is that of `dispatchRun`.
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { posix } from "node:path";
