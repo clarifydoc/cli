@@ -199,6 +199,7 @@ const pytest = {
       ],
       classes: [klass("TestCup", [], 50, [method("test_play", 51, ["self.save", "club.save"], given("self", "club")), method("setup", 55, ["club.save"], given("club"))]), klass("Helpers", [], 90, [method("test_play", 91, ["club.save"], given("club"))])],
     },
+    { path: "test_cut.p/conftest.py", functions: [fixture("shadowed", "Club")] }, { path: "test_cut.py", functions: [method("test_cut", 1, ["club.save", "shadowed.save", "shadowed.play"], given("club", "shadowed"))] },
     { path: "test_root.py", functions: [method("test_root", 1, ["club.save", "shadowed.save", "shadowed.play"], given("club", "shadowed"))] },
   ],
   ask: [["dispatch", ["pytest-fixture.python"]]],

@@ -67,11 +67,14 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     Ok(links)
 }
 
-/// The fixture of a name that a test sees: the one of its own file, else that of the nearest `conftest.py` above it.
+/// The fixture of a name that a test sees: the one of its own file, else that of the nearest `conftest.py` above it. Above a test at
+/// the root it asks first in a folder of its name without the last letter, `test_club.p/`: `slice(0, -1)`, where no slash is found.
 fn fixture_for<'m>(run: &Run<'m>, fixtures: &Fixtures<'m>, test: FileId, name: Text) -> Option<&'m FunctionInfo> {
     let of_file = |file| fixtures.get(&file)?.get(&name).copied();
     let of_dir = |dir: &str| of_file(run.file(&if dir.is_empty() { "conftest.py".to_string() } else { format!("{dir}/conftest.py") })?);
-    of_file(test).or_else(|| ancestor_dirs(run.path(test)).find_map(of_dir))
+    let path = run.path(test);
+    let cut = path.char_indices().next_back().filter(|_| !path.contains('/')).map(|(last, _)| &path[..last]);
+    of_file(test).or_else(|| cut.into_iter().chain(ancestor_dirs(path)).find_map(of_dir))
 }
 
 /// The class that a fixture of a return type hands to a test: `Club` for `Club`, `models.Club` and `Iterator[Club]`.
