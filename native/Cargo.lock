@@ -149,6 +149,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-erb"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
 name = "link-gdscript"
 version = "0.1.0"
 dependencies = [
@@ -219,6 +228,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-pascal"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
 name = "link-php"
 version = "0.1.0"
 dependencies = [
@@ -237,6 +255,7 @@ dependencies = [
  "link-csharp",
  "link-dart",
  "link-elixir",
+ "link-erb",
  "link-gdscript",
  "link-go",
  "link-groovy",
@@ -244,14 +263,21 @@ dependencies = [
  "link-java-kotlin",
  "link-javascript",
  "link-jcl",
+ "link-pascal",
  "link-php",
  "link-python",
+ "link-qml",
+ "link-r",
  "link-ruby",
  "link-rust",
  "link-scala",
+ "link-sfmarkup",
  "link-shared",
+ "link-springxml",
+ "link-sql",
  "link-swift",
  "link-systemverilog",
+ "link-templates",
  "model",
  "serde_json",
 ]
@@ -264,6 +290,24 @@ dependencies = [
  "link-api",
  "link-shared",
  "lookup",
+ "model",
+]
+
+[[package]]
+name = "link-qml"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
+name = "link-r"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
  "model",
 ]
 
@@ -299,12 +343,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-sfmarkup"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
 name = "link-shared"
 version = "0.1.0"
 dependencies = [
  "js_regex",
  "link-api",
  "lookup",
+ "model",
+]
+
+[[package]]
+name = "link-springxml"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
+name = "link-sql"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-shared",
  "model",
 ]
 
@@ -323,6 +394,15 @@ name = "link-systemverilog"
 version = "0.1.0"
 dependencies = [
  "js_regex",
+ "link-api",
+ "link-shared",
+ "model",
+]
+
+[[package]]
+name = "link-templates"
+version = "0.1.0"
+dependencies = [
  "link-api",
  "link-shared",
  "model",

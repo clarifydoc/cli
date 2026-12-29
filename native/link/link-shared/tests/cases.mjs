@@ -274,6 +274,7 @@ export const worlds = [
     ask: [
       ...["relativeModulePath", "stripTypeArguments", "stripAngleGroups", "trimTrailingSlashes", "isNamespacePath", "inStandardNamespace", "dirOf", "ancestorDirs", "dirname", "extname", "normalize", "isExternalPackage"].map((name) => [name, TEXTS]),
       ["join", TEXTS.slice(0, 45), TEXTS.slice(0, 32)],
+      ["relative", ["a", "a/b", "a/b/", ".", "", "./a/../c", "a/bc"], ["a", "a/b/club.ts", "a/bc/club.ts", "club.ts", "c//club.ts", ".", ""]],
       ["commonPrefixLength", TEXTS.slice(-20), TEXTS.slice(-20)],
       ["pickByPathAffinity", [[], ["a/b", "a/c", "a/b"], ["\u{1f698}/a", "\u{1f697}/b", "x"], ["", "a"]], ["a/c/d", "\u{1f697}/c", "", "x/y"]],
     ],

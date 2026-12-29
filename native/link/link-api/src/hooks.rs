@@ -4,11 +4,6 @@ use model::{CallFacts, CallFactsHas, ClassInfo, FileId, FunctionInfo, FunctionIn
 use model::{LoadedFacts, LoadedFactsHasLoaded, ManifestFacts, ManifestFactsHas, Model, PackageEcosystem, ValueBinding};
 use std::borrow::Cow;
 
-/// The form of a function that nobody has written down yet. It has no value, so nobody has one here. Who ports the first
-/// one replaces it with a type of its own.
-#[derive(Clone, Copy, Debug)]
-pub enum Unwritten {}
-
 /// The answer to a question about a hook that a language has and that is not ported: what it would say is not known, which
 /// is never the same as a language without the rule. It ends the work that needed the answer (`?`), up to where the linker
 /// leaves the call unanswered.
@@ -517,20 +512,6 @@ hooks! {
 pub struct PackageRules {
     pub ecosystem: PackageEcosystem,
     pub import_key: ImportKey,
-}
-
-/// A rule that links a message to its handler (`DispatchResolver`).
-pub struct Resolver {
-    /// Not a name for it alone: two resolvers of two languages can have the same one.
-    pub id: &'static str,
-    /// The languages whose plugins have it. Several share it, and it then runs once.
-    pub of: &'static [Language],
-    /// The languages of the files it sees.
-    pub languages: &'static [Language],
-    /// Where its links come in the output: the resolvers run by this number, equal ones in the order of their list.
-    pub priority: i32,
-    /// `None`: not ported.
-    pub resolve: Option<Unwritten>,
 }
 
 /// A language with a crate.

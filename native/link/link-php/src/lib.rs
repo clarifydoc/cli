@@ -1,6 +1,7 @@
 //! What the PHP plugin gives the linker.
 
 mod collection_element;
+pub mod dispatch;
 
 use link_api::{Hooks, PackageRules};
 use link_shared::written::whole_import_key;

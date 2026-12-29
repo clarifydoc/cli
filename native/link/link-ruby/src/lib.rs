@@ -2,6 +2,7 @@
 
 mod autoload;
 mod constants;
+pub mod dispatch;
 mod packages;
 mod require_paths;
 

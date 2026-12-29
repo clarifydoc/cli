@@ -4,17 +4,19 @@
 //! `CLARIFYDOC_LINK_CASES=<file>` asks the questions of one more file of that form.
 
 use link_api::{
-    AliasHolds, Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NamesInSight, NotAnswered, Run, RunFacts, Site, TupleElements, TypePlace,
-    ValueForm, ValueHop,
+    AliasHolds, Asked, CallHooks, ElementUse, ImportedDirectory, ImportedFile, NamesInSight, NotAnswered, Res, Run, RunFacts, Site, Stop, Text, TupleElements,
+    TypePlace, ValueForm, ValueHop,
 };
 use link_javascript::{components, prop_values};
 use link_plugins::{PLUGINS, RESOLVERS};
+use link_shared::dispatch::{Declared, DispatchCx, DispatchLink, Members, Resolver, SeenFiles, Spot, Usage};
 use link_shared::{posix, FilePathMap};
-use model::{FileAnalysis, FileId, Key, Language, List, Model, PackageEcosystem, PluginFactsTable, SubProject};
+use model::{FileAnalysis, FileId, FunctionInfo, Key, Language, List, Model, PackageEcosystem, PluginFactsTable, SubProject};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// `FILES` in `answers.mjs`.
 const EVERY_FILE: &str = "every file";
@@ -66,6 +68,29 @@ impl Asking<'_, '_> {
 
     fn language_of(&self, path: &Value) -> Language {
         self.run.analysis(self.file(path)).language
+    }
+
+    /// The links of a resolver, given by its id and the first language that has it.
+    fn dispatched(&self, key: &str) -> Result<Value, NotAnswered> {
+        let run = self.run;
+        let resolver = RESOLVERS.iter().find(|resolver| format!("{}.{}", resolver.id, id(resolver.of[0])) == key);
+        let resolver = resolver.unwrap_or_else(|| panic!("no resolver {key}"));
+        let seen = Rc::new(SeenFiles::new(run, resolver.languages));
+        let links = match (resolver.resolve)(&DispatchCx { run, seen, members: Rc::new(NoLinker), dropped_routes: Rc::default() }) {
+            Ok(links) => links,
+            Err(Stop::NotAnswered(hook)) => return Err(hook),
+            Err(Stop::Outside((at, line))) => panic!("{key} stops at {at}:{line}"),
+        };
+        let end = |spot: &Spot| json!([spot.file.index(), run.texts.get(spot.symbol), spot.line]);
+        let through = |usage: &Usage| usage.through.iter().map(|(file, line)| json!([file.index(), line])).collect::<Value>();
+        let usage = |usage: &Usage| json!([usage.file.index(), usage.line, through(usage)]);
+        let link = |link: &DispatchLink| {
+            let relation = link.relation.map(|relation| relation.text(run.model()));
+            let via_type = link.via_type.map(|(name, file)| json!([run.texts.get(name), file.map(FileId::index)]));
+            let via_usage = link.via_usage.as_ref().map(|usages| usages.iter().map(usage).collect::<Value>());
+            json!([end(&link.source), run.texts.get(link.call_name), end(&link.target), id(link.confidence), relation, link.by_text, via_type, via_usage])
+        };
+        Ok(links.iter().map(link).collect())
     }
 
     /// What the crates say to a question of `answers.mjs`.
@@ -316,9 +341,24 @@ impl Asking<'_, '_> {
             ("dirname", [path]) => json!(posix::dirname(text(path))),
             ("extname", [path]) => json!(posix::extname(text(path))),
             ("normalize", [path]) => json!(posix::normalize(text(path))),
+            ("relative", [from, to]) => json!(posix::relative(text(from), text(to))),
+            ("dispatch", [key]) => self.dispatched(text(key))?,
             ("join", [dir, path]) => json!(posix::join(text(dir), text(path))),
             _ => panic!("no question {name} of {} texts", of.len()),
         })
+    }
+}
+
+/// The linker is not here, so nobody finds a member.
+struct NoLinker;
+
+impl<'m> Members<'m> for NoLinker {
+    fn declared(&self, _: Text, _: FileId, _: Text) -> Res<Vec<Declared<'m>>> {
+        panic!("a resolver that asks for a member has its questions beside the linker")
+    }
+
+    fn fitting(&self, _: &[&'m FunctionInfo], _: u32) -> Vec<usize> {
+        panic!("a resolver that asks for an overload has its questions beside the linker")
     }
 }
 
@@ -460,7 +500,8 @@ fn the_open_hooks_are_those_of_the_list() {
 fn the_resolvers_are_those_of_the_plugins_in_their_order() {
     let plugins = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugins.json"));
     let ids = |languages: &[Language]| languages.iter().copied().map(id).collect::<Vec<_>>();
-    let rows = RESOLVERS.iter().map(|resolver| json!({ "id": resolver.id, "languages": ids(resolver.languages), "priority": resolver.priority }));
+    let row = |resolver: &Resolver| json!({ "id": resolver.id, "languages": ids(resolver.languages), "priority": resolver.priority, "loadedWith": ids(resolver.loaded_with) });
+    let rows = RESOLVERS.iter().map(row);
     assert_eq!(rows.collect::<Value>(), plugins["resolvers"]);
     for (number, resolver) in RESOLVERS.iter().enumerate() {
         let having = list(&plugins["languages"]).iter().filter(|row| list(&row["resolvers"]).contains(&json!(number)));

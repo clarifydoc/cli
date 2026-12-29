@@ -13,7 +13,6 @@ pub mod nim;
 pub mod ocaml;
 pub mod perl;
 pub mod powershell;
-pub mod r;
 pub mod raku;
 pub mod vlang;
 pub mod zig;

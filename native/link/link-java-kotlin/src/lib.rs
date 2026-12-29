@@ -2,6 +2,7 @@
 
 mod arg_kinds;
 mod collection_element;
+pub mod dispatch;
 mod elements;
 mod jdk_types;
 mod services;

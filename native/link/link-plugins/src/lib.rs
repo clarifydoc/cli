@@ -37,7 +37,7 @@ pub const PLUGINS: &[Plugin] = &[
     Plugin { language: Language::Php, hooks: &link_php::HOOKS },
     Plugin { language: Language::Powershell, hooks: &link_import_keys::powershell::HOOKS },
     Plugin { language: Language::Python, hooks: &link_python::HOOKS },
-    Plugin { language: Language::R, hooks: &link_import_keys::r::HOOKS },
+    Plugin { language: Language::R, hooks: &link_r::HOOKS },
     Plugin { language: Language::Racket, hooks: &link_import_keys::lisp::RACKET },
     Plugin { language: Language::Raku, hooks: &link_import_keys::raku::HOOKS },
     Plugin { language: Language::Ruby, hooks: &link_ruby::HOOKS },

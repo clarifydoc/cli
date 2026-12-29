@@ -1,5 +1,6 @@
 //! What the Dart plugin gives the linker.
 
+pub mod dispatch;
 mod imports;
 
 use link_api::{Hooks, PackageRules};

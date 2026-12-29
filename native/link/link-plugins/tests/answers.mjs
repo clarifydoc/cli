@@ -6,11 +6,13 @@
  *   node native/link/link-plugins/tests/answers.mjs     writes them after a change of a plugin, a function or a question
  *
  * A world:     { files: [{ path, language?, project?, package?, pathReferences?, imports?, functions?, classes?, typeReferences?, facts? }], packages?, subProjects?, ask }
- *              a function is its name or the fields of `FunctionInfo` with the names of its calls, a type reference the type as written,
+ *              a function is its name or the fields of `FunctionInfo` with its calls, each its name or the fields of `CallInfo`; a type reference is the type as written,
  *              an import is [source, ...names] or the fields of `ImportInfo`, a class its name or the fields of `ClassInfo`; a package is [ecosystem, name, root, external?]
  *              and stands for a sub-project of its own, `subProjects` for those as they are; `facts` are more fields of `FileAnalysis`, as they are
  * A question:  [function, ...lists]: it is asked for every combination of one item per list, `FILES` being all files.
  *              The answers come in that order; a file is its number in the world.
+ *              `["dispatch", ["aiosql.python"]]` asks a dispatch resolver, by its id and the first language that has it, for its links
+ *              over the world. The lists of a file that the world leaves out are empty for it. It has no member lookup.
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { posix } from "node:path";
@@ -68,14 +70,18 @@ function plugins({ registry, lists, facts }) {
       resolvers: (plugin.dispatchResolvers ?? []).map(numberOf),
     };
   });
-  return { languages, resolvers: resolvers.map(({ id, languages: of, priority }) => ({ id, languages: of, priority })) };
+  // A resolver runs where its plugin is loaded: for a file of its language, and for one of each that is loaded together with it.
+  const loadedWith = (resolver) => registry.REGISTERED_LANGUAGES.filter((language) =>
+    [...registry.pluginScopeOf([language])].some((loaded) => registry.pluginFor(loaded)?.dispatchResolvers?.includes(resolver)));
+  return { languages, resolvers: resolvers.map((resolver) => ({ id: resolver.id, languages: resolver.languages, priority: resolver.priority, loadedWith: loadedWith(resolver) })) };
 }
 
 /** A file as the analysis states it, without what no question reads. */
 function analysisOf(file, sharedFacts) {
   const ending = file.path.slice(file.path.lastIndexOf(".")).toLowerCase();
   const named = (name) => ({ name });
-  const calling = (held) => ({ params: [], ...held, calls: (held.calls ?? []).map((name) => ({ name, kind: "internal", line: 1 })) });
+  const call = (held) => (typeof held === "string" ? { name: held, kind: "internal", line: 1 } : { kind: "internal", line: 1, ...held });
+  const calling = (held) => ({ params: [], ...held, calls: (held.calls ?? []).map(call) });
   return {
     filePath: file.path,
     language: file.language ?? sharedFacts.languageOfExtension[ending] ?? "bash",
@@ -88,6 +94,20 @@ function analysisOf(file, sharedFacts) {
     classes: (file.classes ?? []).map((held) => (typeof held === "string" ? named(held) : { ...held, ...(held.methods ? { methods: held.methods.map(calling) } : {}) })),
     ...file.facts,
   };
+}
+
+/** The analysis with every list that its type states, for a function that reads whole analyses. */
+function whole(analysis) {
+  const lists = (...names) => Object.fromEntries(names.map((name) => [name, []]));
+  const functions = (held = []) => held.map((one) => ({ ...lists("params", "decorators", "calls"), returnType: null, ...one }));
+  const classes = analysis.classes.map((held) => ({ extends: null, ...lists("implements", "decorators", "properties"), ...held, methods: functions(held.methods) }));
+  return { ...lists("exports", "routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "events", "screens"), ...analysis, functions: functions(analysis.functions), classes };
+}
+
+/** What a dispatch resolver is given beside the analyses, without the member lookup, which is the linker's. */
+function dispatchRun() {
+  const values = new Map();
+  return { memo: (key, build) => (values.has(key) ? values : values.set(key, build())).get(key) };
 }
 
 /** The packages of a world as the sub-projects state them: each on a project of its own. */
@@ -217,6 +237,17 @@ function asked(ts, { analyses, subProjects, ask }) {
       const chosen = registry.pluginFor(languageOf.get(from)).recordChoice(analyses)(from, { kind: "prop", name: prop }, keys);
       return chosen && keys.flatMap((key, place) => (chosen.has(key) ? [[place, chosen.get(key).map((at) => [file(at.file), at.line])]] : []));
     },
+    dispatch: (key) => {
+      const [id, language] = key.split(".");
+      const resolver = registry.pluginFor(language).dispatchResolvers.find((held) => held.id === id);
+      const seen = analyses.filter((analysis) => resolver.languages.includes(analysis.language)).map(whole);
+      const end = (link, side) => [file(link[`${side}File`]), link[`${side}Symbol`], link[`${side}Line`]];
+      const usage = ({ file: from, line, through = [] }) => [file(from), line, through.map((above) => [file(above.file), above.line])];
+      return resolver.resolve(seen, dispatchRun()).map((link) => [
+        ...[end(link, "source"), link.callName, end(link, "target"), link.confidence, link.relation ?? null, link.resolvedBy === "text"],
+        ...[link.viaType === undefined ? null : [link.viaType, file(link.viaTypeFile)], link.viaUsage?.map(usage) ?? null],
+      ]);
+    },
     constantValue: (from, written) => propValues.constantValue(byPath.get(from), written, { filePathMap: map, byPath }),
 
     declares: context.declares,
@@ -246,6 +277,7 @@ function asked(ts, { analyses, subProjects, ask }) {
     extname: posix.extname,
     normalize: posix.normalize,
     join: posix.join,
+    relative: posix.relative,
   };
   return ask.map(([name, ...lists]) => {
     const of = lists.map((list) => (list === FILES ? paths : list));

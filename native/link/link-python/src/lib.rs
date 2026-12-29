@@ -1,6 +1,7 @@
 //! What the Python plugin gives the linker.
 
 mod calls;
+pub mod dispatch;
 mod fixtures;
 mod imports;
 mod kept_routes;

@@ -1,3 +1,7 @@
+//! What the R plugin gives the linker.
+
+pub mod dispatch;
+
 use link_api::{Hooks, PackageRules};
 use link_shared::written::is_dotted_name;
 use model::PackageEcosystem;

@@ -1,6 +1,7 @@
 //! What the Rust plugin gives the linker.
 
 mod collection_element;
+pub mod dispatch;
 mod function_types;
 mod modules;
 mod privacy;

@@ -1,6 +1,7 @@
 //! What the plugin of JavaScript and TypeScript gives the linker: the two languages have the same functions.
 
 pub mod components;
+pub mod dispatch;
 mod imports;
 mod kept_routes;
 pub mod prop_values;

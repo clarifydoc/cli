@@ -1,5 +1,6 @@
 //! What the Elixir plugin gives the linker.
 
+pub mod dispatch;
 mod module_imports;
 mod packages;
 

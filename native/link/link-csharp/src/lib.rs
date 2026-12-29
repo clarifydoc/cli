@@ -1,6 +1,7 @@
 //! What the C# plugin gives the linker.
 
 mod arg_kinds;
+pub mod dispatch;
 mod elements;
 mod exceptions;
 mod packages;

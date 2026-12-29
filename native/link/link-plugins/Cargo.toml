@@ -11,6 +11,7 @@ link-cpp = { workspace = true }
 link-csharp = { workspace = true }
 link-dart = { workspace = true }
 link-elixir = { workspace = true }
+link-erb = { workspace = true }
 link-gdscript = { workspace = true }
 link-go = { workspace = true }
 link-groovy = { workspace = true }
@@ -18,15 +19,22 @@ link-import-keys = { workspace = true }
 link-java-kotlin = { workspace = true }
 link-javascript = { workspace = true }
 link-jcl = { workspace = true }
+link-pascal = { workspace = true }
 link-php = { workspace = true }
 link-python = { workspace = true }
+link-qml = { workspace = true }
+link-r = { workspace = true }
 link-ruby = { workspace = true }
 link-rust = { workspace = true }
 link-scala = { workspace = true }
+link-sfmarkup = { workspace = true }
+link-shared = { workspace = true }
+link-springxml = { workspace = true }
+link-sql = { workspace = true }
 link-swift = { workspace = true }
 link-systemverilog = { workspace = true }
+link-templates = { workspace = true }
 model = { workspace = true }
 
 [dev-dependencies]
-link-shared = { workspace = true }
 serde_json = "1"
