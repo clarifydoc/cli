@@ -1,4 +1,8 @@
-//! What the resolvers share that join the page of a server and the scripts that it loads.
+//! What an element of a page runs in a script: of a page that a server renders, or of a component that has its markup in a file beside it.
+
+pub mod dom_binding;
+pub mod lwc_template;
+pub mod scoped_handler;
 
 use js_regex::js_regex;
 use link_api::{NotAnswered, NumberTable, Run, Text};

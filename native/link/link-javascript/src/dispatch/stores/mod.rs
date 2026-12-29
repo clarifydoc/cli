@@ -1,14 +1,11 @@
-//! What a store, a page or a template binds to a name.
+//! What a store binds to a name.
 
 mod actions;
-pub mod dom_binding;
 mod factories;
 mod getters;
-pub mod lwc_template;
+mod methods;
 mod names;
-mod pages;
 mod registry;
-pub mod scoped_handler;
 pub mod vuex_action;
 pub mod vuex_state_watch;
 

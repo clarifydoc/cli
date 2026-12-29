@@ -1,5 +1,5 @@
-use super::pages::{is_script, FilesByName, ImportedFiles};
 use super::scoped_handler::{has_handler, ScopedHandlers};
+use super::{is_script, FilesByName, ImportedFiles};
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, COMPONENT};

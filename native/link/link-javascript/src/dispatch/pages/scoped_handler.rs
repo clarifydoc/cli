@@ -1,4 +1,4 @@
-use super::pages::{is_script, path_within, ImportedFiles};
+use super::{is_script, path_within, ImportedFiles};
 use link_api::{NotAnswered, NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, COMPONENT};
 use link_shared::written::{after_last, ends_with_part};
