@@ -2,10 +2,12 @@
 //! event, a command, a click in a page) to the code that then runs, where no call names it. A resolver lies in the crate of
 //! its language; the linker runs all of them behind its other steps and knows none by name.
 
+mod functions;
 mod link;
 mod route_data;
 mod seen;
 
+pub use functions::{functions_of, symbol_of};
 pub use link::{DispatchLink, Spot, Usage};
 pub use route_data::{facts_of, read_data, Data};
 pub use seen::SeenFiles;

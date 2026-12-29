@@ -1,0 +1,14 @@
+use link_api::{Run, Text};
+use model::{ClassInfo, FileAnalysis, FunctionInfo};
+
+/// The functions of a file, and behind them the methods of its classes with their class.
+pub fn functions_of<'m>(run: &Run<'m>, file: &'m FileAnalysis) -> impl Iterator<Item = (Option<&'m ClassInfo>, &'m FunctionInfo)> + use<'m> {
+    let model = run.model();
+    let functions = file.functions.of(model).iter().map(|function| (None, function));
+    functions.chain(file.classes.of(model).iter().flat_map(move |class| class.methods.of(model).iter().map(move |method| (Some(class), method))))
+}
+
+/// What a link calls a function: its name, `Club.play` for a method. It is kept, so it is asked for the end of a link only.
+pub fn symbol_of(run: &Run, class: Option<&ClassInfo>, function: &FunctionInfo) -> Text {
+    class.map_or(function.name.into(), |class| run.texts.member(run.class_name(class), function.name))
+}
