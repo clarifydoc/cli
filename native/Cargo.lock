@@ -417,6 +417,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "linker"
+version = "0.1.0"
+dependencies = [
+ "link-api",
+ "link-core",
+ "link-plugins",
+ "model",
+]
+
+[[package]]
 name = "lookup"
 version = "0.1.0"
 

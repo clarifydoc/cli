@@ -65,6 +65,8 @@ pub struct Tail<'r, 'm> {
     pub pending: Vec<Made>,
     /// The routes that nothing reaches, each by its file and its number there. `15-live` fills it.
     pub dropped_routes: Vec<(FileId, u32)>,
+    /// How many links the resolvers found, repeats and all (`ChainOutput.dispatchLinks`). [`link_dispatch`](crate::link_dispatch) says it.
+    pub dispatch_links: u32,
 }
 
 impl<'r, 'm> Tail<'r, 'm> {
@@ -81,6 +83,7 @@ impl<'r, 'm> Tail<'r, 'm> {
             overloaded: LinkSet::default(),
             pending: Vec::new(),
             dropped_routes: Vec::new(),
+            dispatch_links: 0,
         }
     }
 

@@ -1,0 +1,23 @@
+//! The linker as a WebAssembly module: what `linkChain` of `src/core/link-chain.ts` does, in one run.
+//!
+//! `src/core/linker-module.ts` is the other side. It hands the input over in pieces, a part after the other ([`Part`]), asks
+//! for the run and takes the output in pieces. An instance serves one run and is dropped with it, so what is read and built
+//! stays where it is until then. What the module cannot do is an error with its text; a panic ends the instance.
+
+mod exports;
+mod input;
+mod output;
+mod pending;
+mod run;
+mod written;
+
+pub use input::{Input, Part};
+pub use output::Output;
+pub use run::link;
+
+/// What the two sides agree on: the exports, the parts of the input and those of the output. `LINKER_VERSION` of
+/// `src/core/linker-module.ts` is the same number.
+pub const VERSION: u32 = 1;
+
+/// Why there is no output.
+pub type Done<T> = Result<T, String>;

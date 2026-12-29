@@ -20,6 +20,15 @@ impl Writer {
         self.out
     }
 
+    /// How many bytes are written so far.
+    pub fn len(&self) -> usize {
+        self.out.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.out.is_empty()
+    }
+
     pub fn open(&mut self, kind: Kind) {
         self.out.push(if kind == Kind::List { '[' } else { '{' });
         self.after_item = false;

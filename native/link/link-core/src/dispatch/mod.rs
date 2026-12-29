@@ -92,6 +92,7 @@ pub fn link_dispatch(tail: &mut Tail, resolvers: &'static [Resolver]) -> Result<
     let ask = |resolver: &'static Resolver| dispatch.ask(resolver).map(|links| (resolver, links)).map_err(|stop| (resolver.id, stop));
     let heard = dispatch.running().into_iter().map(ask).collect::<Result<Vec<_>, _>>()?;
     tail.pending = dispatch.stamped(heard).into_iter().map(|link| Made { link, call: None }).collect();
+    tail.dispatch_links = tail.pending.len() as u32;
     (APPENDED.run)(tail).map_err(|stop| (APPENDED.part, stop))
 }
 
@@ -181,7 +182,8 @@ mod tests {
             let mut tail = Tail::new(cx, Links::default());
             assert_eq!(link_dispatch(&mut tail, RESOLVERS), Err(("event-bus", STOP)));
             assert_eq!(link_dispatch(&mut tail, &RESOLVERS[..1]), Ok(()));
-            assert_eq!(tail.links.iter().count(), 1);
+            assert_eq!(link_dispatch(&mut tail, &RESOLVERS[..1]), Ok(()));
+            assert_eq!((tail.links.iter().count(), tail.dispatch_links), (1, 1), "a repeat counts and is no other link");
         });
     }
 

@@ -1,11 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*"]
+members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "linker"]
 
 [workspace.dependencies]
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
 link-cobol = { path = "link/link-cobol" }
+link-core = { path = "link/link-core" }
 link-cpp = { path = "link/link-cpp" }
 link-csharp = { path = "link/link-csharp" }
 link-dart = { path = "link/link-dart" }
@@ -20,6 +21,7 @@ link-javascript = { path = "link/link-javascript" }
 link-jcl = { path = "link/link-jcl" }
 link-pascal = { path = "link/link-pascal" }
 link-php = { path = "link/link-php" }
+link-plugins = { path = "link/link-plugins" }
 link-python = { path = "link/link-python" }
 link-qml = { path = "link/link-qml" }
 link-r = { path = "link/link-r" }
