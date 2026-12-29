@@ -1,0 +1,32 @@
+{
+"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".r":"r"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"r":"r"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(r)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[],"externalModulePrefixes":["re","file"],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"r":{"has":{},"packageEcosystems":["cran"]}},"loaded":{"r":{"hasLoaded":{},"calls":{"has":{}}}}},
+"worlds": [
+{
+"files": [
+{"filePath":"R/generics.R","language":"r","imports":[],"functions":[{"params":[],"name":"describe","line":1,"endLine":4,"calls":[],"markers":["setGeneric"]},{"params":[],"name":"score","line":5,"endLine":8,"calls":[],"markers":["export","setGeneric"]},{"params":[],"name":"plain","line":9,"endLine":12,"calls":[],"markers":["export"]},{"params":[],"name":"bare","line":13,"endLine":16,"calls":[]},{"params":[],"name":"alone","line":17,"endLine":20,"calls":[],"markers":["setGeneric"]}],"classes":[]},
+{"filePath":"R/club.R","language":"r","imports":[],"functions":[],"classes":[{"name":"Club","extends":null,"implements":[],"line":1,"endLine":41,"methods":[{"params":[],"name":"describe","line":2,"endLine":5,"calls":[{"name":"describe","kind":"internal","line":1},{"name":"score","kind":"internal","line":1}]},{"params":[],"name":"plain","line":6,"endLine":9,"calls":[]},{"params":[],"name":"describe","line":8,"endLine":11,"calls":[]}]},{"name":"Player","extends":null,"implements":[],"line":50,"endLine":90,"methods":[{"params":[],"name":"describe","line":51,"endLine":54,"calls":[]},{"params":[],"name":"score","line":55,"endLine":58,"calls":[]},{"params":[],"name":"bare","line":59,"endLine":62,"calls":[]}]}]},
+{"filePath":"R/report.R","language":"r","imports":[],"functions":[{"params":[],"name":"report","line":1,"endLine":4,"calls":[{"kind":"internal","line":2,"name":"describe"},{"kind":"internal","line":2,"name":"describe"},{"kind":"internal","line":3,"name":"describe"},{"kind":"internal","line":2,"name":"score"},{"kind":"internal","line":4,"name":"plain"},{"kind":"internal","line":5,"name":"bare"},{"kind":"internal","line":6,"name":"alone"},{"kind":"internal","line":7,"name":"club.describe"}]},{"params":[],"name":"report","line":1,"endLine":4,"calls":[{"kind":"internal","line":2,"name":"describe"}]},{"params":[],"name":"Cup.draw","line":20,"endLine":23,"calls":[{"kind":"internal","line":21,"name":"score"}]}],"classes":[{"name":"Cup","extends":null,"implements":[],"line":30,"endLine":70,"methods":[{"params":[],"name":"draw","line":31,"endLine":34,"calls":[{"kind":"internal","line":21,"name":"score"},{"kind":"internal","line":33,"name":"score"}]}]}]},
+{"filePath":"R/late.R","language":"r","imports":[],"functions":[],"classes":[{"name":"Late","extends":null,"implements":[],"line":1,"endLine":41,"methods":[{"params":[],"name":"score","line":2,"endLine":5,"calls":[]}]}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["s4-generic.r"]],"answers":[[[[1,"Club.describe",1],"describe",[1,"Club.describe",2],"INFERRED",null,false,null,null],[[1,"Club.describe",1],"describe",[1,"Player.describe",51],"INFERRED",null,false,null,null],[[1,"Club.describe",1],"score",[1,"Player.score",55],"INFERRED",null,false,null,null],[[1,"Club.describe",1],"score",[3,"Late.score",2],"INFERRED",null,false,null,null],[[2,"report",2],"describe",[1,"Club.describe",2],"INFERRED",null,false,null,null],[[2,"report",2],"describe",[1,"Player.describe",51],"INFERRED",null,false,null,null],[[2,"report",3],"describe",[1,"Club.describe",2],"INFERRED",null,false,null,null],[[2,"report",3],"describe",[1,"Player.describe",51],"INFERRED",null,false,null,null],[[2,"report",2],"score",[1,"Player.score",55],"INFERRED",null,false,null,null],[[2,"report",2],"score",[3,"Late.score",2],"INFERRED",null,false,null,null],[[2,"Cup.draw",21],"score",[1,"Player.score",55],"INFERRED",null,false,null,null],[[2,"Cup.draw",21],"score",[3,"Late.score",2],"INFERRED",null,false,null,null],[[2,"Cup.draw",33],"score",[1,"Player.score",55],"INFERRED",null,false,null,null],[[2,"Cup.draw",33],"score",[3,"Late.score",2],"INFERRED",null,false,null,null]]]}
+]
+},
+{
+"files": [
+{"filePath":"R/club.R","language":"r","imports":[],"functions":[],"classes":[{"name":"Club","extends":null,"implements":[],"line":1,"endLine":41,"methods":[{"params":[],"name":"describe","line":2,"endLine":5,"calls":[{"name":"describe","kind":"internal","line":1},{"name":"score","kind":"internal","line":1}]},{"params":[],"name":"plain","line":6,"endLine":9,"calls":[]},{"params":[],"name":"describe","line":8,"endLine":11,"calls":[]}]},{"name":"Player","extends":null,"implements":[],"line":50,"endLine":90,"methods":[{"params":[],"name":"describe","line":51,"endLine":54,"calls":[]},{"params":[],"name":"score","line":55,"endLine":58,"calls":[]},{"params":[],"name":"bare","line":59,"endLine":62,"calls":[]}]}]},
+{"filePath":"R/report.R","language":"r","imports":[],"functions":[{"params":[],"name":"report","line":1,"endLine":4,"calls":[{"kind":"internal","line":2,"name":"describe"},{"kind":"internal","line":2,"name":"describe"},{"kind":"internal","line":3,"name":"describe"},{"kind":"internal","line":2,"name":"score"},{"kind":"internal","line":4,"name":"plain"},{"kind":"internal","line":5,"name":"bare"},{"kind":"internal","line":6,"name":"alone"},{"kind":"internal","line":7,"name":"club.describe"}]},{"params":[],"name":"report","line":1,"endLine":4,"calls":[{"kind":"internal","line":2,"name":"describe"}]},{"params":[],"name":"Cup.draw","line":20,"endLine":23,"calls":[{"kind":"internal","line":21,"name":"score"}]}],"classes":[{"name":"Cup","extends":null,"implements":[],"line":30,"endLine":70,"methods":[{"params":[],"name":"draw","line":31,"endLine":34,"calls":[{"kind":"internal","line":21,"name":"score"},{"kind":"internal","line":33,"name":"score"}]}]}]},
+{"filePath":"R/late.R","language":"r","imports":[],"functions":[],"classes":[{"name":"Late","extends":null,"implements":[],"line":1,"endLine":41,"methods":[{"params":[],"name":"score","line":2,"endLine":5,"calls":[]}]}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["s4-generic.r"]],"answers":[[]]}
+]
+}
+]
+}
