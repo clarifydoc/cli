@@ -7,7 +7,7 @@ import { takeEngineDifferences } from "./engine-switch.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
 import { analysesOf, CHAIN_FILES, LEAGUE_FILES, leagueInput } from "./linker-project-testkit.js";
-import { CHAIN_OUTPUT_SHAPE, LINKER_SHAPES, SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
+import { CHAIN_OUTPUT_SHAPE, EDGES_SHAPES, LINKER_SHAPES, SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
 import { hasNativeModule, nativeInstance, nativeModule } from "./native-module.js";
 
 // scripts/lib/type-shapes.mjs is plain JavaScript a script runs; a variable path keeps tsc out of it.
@@ -34,6 +34,7 @@ describe("the shapes of the unit", () => {
     const { shapes, table, unread } = await readShapes([
       { name: "output", file: "src/core/linker-boundary.ts", type: "ChainOutput" },
       { name: "link", file: "src/types/analysis.ts", type: "SymbolLink" },
+      { name: "edges", file: "src/core/edges-from-links.ts", type: "JoinedEdges" },
     ]);
     /** A shape with every name replaced by what it stands for, and the fields of a record in one order. */
     const spelled = (shape: Shape): unknown => {
@@ -46,6 +47,7 @@ describe("the shapes of the unit", () => {
     };
     expect([...unread]).toEqual([]);
     expect(spelled(CHAIN_OUTPUT_SHAPE)).toEqual(spelled(shapes.output!));
+    expect(spelled(EDGES_SHAPES.output!)).toEqual(spelled(shapes.edges!));
     expect(spelled(SYMBOL_LINK_SHAPE)).toEqual(spelled(shapes.link!));
   });
 });
@@ -65,7 +67,10 @@ describe("the linker in Rust", () => {
   const link = (engine: string, own: ChainInput): { output: ChainOutput; warnings: string[] } => {
     const warnings: string[] = [];
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-    return { output: linkChain(own, undefined, (message) => warnings.push(message)), warnings };
+    const { session, ...output } = linkChain(own, undefined, (message) => warnings.push(message));
+    if (engine === "ts") expect(session).toBeUndefined();
+    session?.close();
+    return { output, warnings };
   };
 
   it("is built from the sources that stand here: node scripts/build-engine.mjs", () => {

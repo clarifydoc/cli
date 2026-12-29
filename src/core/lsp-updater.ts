@@ -16,10 +16,7 @@ import {
   type OutputOptions,
 } from "./output-writer.js";
 import { loadReportSummary } from "./report-payload.js";
-import {
-  enrichGraphFromSymbolLinks,
-  enrichLinkGraphFromComponentGraph,
-} from "./analyzer.js";
+import { enrichGraphFromSymbolLinks, enrichLinkGraphFromComponentGraph } from "./graph-enrichment.js";
 import { analyzeBlastRadius } from "./blast-radius.js";
 import { denormalizeProject, denormalizeFileAnalysis } from "./element-registry.js";
 import { loadManifestRaw } from "./manifest.js";

@@ -93,10 +93,10 @@ import { linkChain } from "./link-chain.js";
 import type { ChainInput } from "./linker-boundary.js";
 import { recorded } from "./linker-recording.js";
 import { declaredPackageImports, outsidePackageImports, packageKeysIn, packageNamesOf } from "./outside-packages.js";
-import { collectForeignBindingRules, foreignBindingLinks, withForeignBindingLinks } from "./foreign-bindings.js";
+import { edgesFromLinks } from "./edges-from-links.js";
+import { collectForeignBindingRules } from "./foreign-bindings.js";
 import { namespacedPartPlaces } from "./class-namespaces.js";
 import { applyPatches } from "./analysis-patches.js";
-import { enrichGraphFromInheritance } from "./inheritance-edges.js";
 import { declarationNodes } from "./declaration-nodes.js";
 import { addTransitiveThrows, joinMemberEffects } from "./member-effects.js";
 import { joinAttributeWrites } from "./attribute-writes.js";
@@ -124,7 +124,6 @@ import { nameCommunities } from "./community-names.js";
 import { buildTestCoverage, COVERAGE_CANDIDATES, isSqliteFile, parallelCoverageFiles, parseCoverage, readCoverageDb, routeTestCoverage, type CoverageReportInput } from "./test-coverage.js";
 import { diskFileExists, joinConfigFiles } from "./config-files.js";
 import { inProjectTestDirectory, isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
-import { addEmbeddedFileEdges } from "./embedded-file-edges.js";
 import { composeScreenNavigation } from "./screen-navigation.js";
 import { checkContracts } from "./contract-check.js";
 import { joinEnvVars } from "./env-vars.js";
@@ -147,7 +146,7 @@ import { dropYieldedClasses } from "./yielded-classes.js";
 import { computeHealthScore, failingImportCycles } from "./health-scorer.js";
 import { generateSuggestions } from "./suggestions-engine.js";
 import { graphInsights } from "./graph-insights.js";
-import { dedupSymbolLinks, dedupSymbolLinksAppend, dropNameCollisionReferences } from "./symbol-dedup.js";
+import { dedupSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { isDockerAvailable } from "../lsp/docker-runner.js";
 import { getConfigsForLanguages } from "../lsp/lsp-configs.js";
 import { computeParamOrigins } from "./param-origins.js";
@@ -194,7 +193,7 @@ import { bindMixinSelfAccess, captureMixinReceivers } from "./mixin-self.js";
 import { joinMqttTopicFilters, resolveMqttTopicHoles, scopeChannelTopics } from "./channel-topics.js";
 import { resolveQueueEnvTargets } from "./queue-env-targets.js";
 import type { ProjectContext } from "../types/project.js";
-import { buildComponentLaunches, buildFormLaunches, markStartupScreens } from "./component-launches.js";
+import { markStartupScreens } from "./component-launches.js";
 import { buildImportIndex, starReexportTargets, importResolveContext, resolveImportSource, resolveDataSourceStringConstants, type ImportIndex } from "./import-index.js";
 import { buildModuleValueLookup, resolveBindingConditions, resolveRouteTemplates, resolveTargetRefs } from "./module-values.js";
 import { buildImportDirectoryResolver, packageRootsOf } from "./import-directories.js";
@@ -1460,34 +1459,28 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const { pendingLinks } = projectPassResult;
   const chainInput: ChainInput = { analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames, packageKeys, pendingLinks };
-  const { links, needs: handedNeeds, attributeWrites: attributeWriteSites = [], libraryTypes, droppedRoutes, dispatchLinks } = recorded(chainInput, (watch) => linkChain(chainInput, watch, (message) => progress.warn(message)));
-  let symbolLinks = links;
+  const { links, session, needs: handedNeeds, attributeWrites: attributeWriteSites = [], libraryTypes, droppedRoutes, dispatchLinks } = recorded(chainInput, (watch) => linkChain(chainInput, watch, (message) => progress.warn(message)));
   if (pendingLinks.length > 0 && verbose) progress.detail(`  Project-pass links: ${pendingLinks.length}`);
   if (droppedRoutes > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${droppedRoutes}`);
   if (dispatchLinks > 0) progress.detail(`  Dispatch links: ${dispatchLinks}`);
-  // Calls through a generated language bridge (flutter_rust_bridge, wasm-bindgen) to the function it binds.
-  const bridgeLinks = foreignBindingLinks(allAnalyses, collectForeignBindingRules(projectRoot, subProjects, allAnalyses));
-  if (bridgeLinks.length > 0) {
-    symbolLinks = withForeignBindingLinks(symbolLinks, bridgeLinks);
-    progress.detail(`  Calls through generated bindings: ${bridgeLinks.length}`);
-  }
 
   // Step 4b: LSP enhancement (optional)
   let lspStats: import("../types/analysis.js").LspStats | undefined;
-  if (options.lsp !== false) {
+  const enhanced = async (known: typeof links): Promise<typeof links> => {
+    let better = known;
     try {
       const { enhanceWithLsp } = await import("../lsp/lsp-enhancer.js");
       progress.step("Running LSP enhancement...");
       const lspResult = await enhanceWithLsp({
         projectRoot,
         analyses: allAnalyses,
-        existingLinks: symbolLinks,
+        existingLinks: known,
         files,
         verbose: !!verbose,
         timeout: options.lspTimeout,
         dockerProbe,
       });
-      symbolLinks = dedupSymbolLinks(lspResult.enhancedLinks);
+      better = dedupSymbolLinks(lspResult.enhancedLinks);
       lspStats = {
         serversUsed: lspResult.serversUsed,
         lspResolvedCount: lspResult.lspResolvedCount,
@@ -1504,39 +1497,30 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     } catch (err) {
       progress.detail(`LSP enhancement skipped: ${(err as Error).message}`);
     }
-  }
-  progress.status("Enriching graphs, reading deployment and the route map...");
-  // Drop same-name definition-collision "references" (e.g. three microservices
-  // each defining `InternalsController.Ping` get cross-linked by LSP/text
-  // reference resolution into a false clique → bogus circular dependency). Must
-  // run before graph enrichment so the false edges never reach the graph.
-  symbolLinks = dropNameCollisionReferences(symbolLinks, allAnalyses);
-
-  // What each file imports, before call edges join the graph: the screen flow's "uses" —
-  // a child's emit linked to its parent's handler is no use of the parent.
-  const importsOnly: Record<string, string[]> = Object.fromEntries(Object.entries(componentGraph).map(([f, deps]) => [f, [...deps]]));
-  // Enrich component graph with edges from symbol links
-  // This catches cross-file dependencies that import resolution missed
-  // (e.g. Java package imports, Python absolute imports, C# usings)
-  enrichGraphFromSymbolLinks(componentGraph, symbolLinks);
-  // …and from extends/implements that no import names (same namespace/package),
-  // so an interface's dependents include its implementations.
-  enrichGraphFromInheritance(componentGraph, allAnalyses, classIndex);
-  // …and from the files a source embeds at compile time (`include_str!`).
-  await addEmbeddedFileEdges(componentGraph, allAnalyses, diskFileExists(projectRoot));
-
-  // Enrich link graph from component graph edges that buildLinkGraph missed
-  // (e.g. Go package imports resolved via directory matching)
-  enrichLinkGraphFromComponentGraph(linkGraph, componentGraph);
-
-  // Dynamic-import "opens component" edges (dialogs, lazy components) derived
-  // from the finalized symbol links.
-  // Delphi navigates by constructing a form class rather than importing it, so
-  // those edges come from the form registry instead of the link table.
-  const componentLaunches = [
-    ...buildComponentLaunches(symbolLinks),
-    ...buildFormLaunches(allAnalyses, symbolLinks),
-  ];
+    return better;
+  };
+  // Step 4c: what the final links say to the graphs, on the session the linker left where it ran in Rust.
+  const joined = await edgesFromLinks({
+    analyses: allAnalyses,
+    links,
+    session,
+    rules: () => collectForeignBindingRules(projectRoot, subProjects, allAnalyses),
+    classes: classIndex,
+    componentGraph,
+    linkGraph,
+    onDisk: diskFileExists(projectRoot),
+    ...(options.lsp !== false ? { enhanced } : {}),
+    bridged: (count) => {
+      if (count > 0) progress.detail(`  Calls through generated bindings: ${count}`);
+    },
+    joining: () => progress.status("Enriching graphs, reading deployment and the route map..."),
+    inTypeScript: (why) => {
+      if (verbose) progress.detail(`  Edges of the links: worked out in TypeScript, ${why}`);
+    },
+    warn: (message) => progress.warn(message),
+  });
+  const { importsOnly, launches: componentLaunches } = joined;
+  let symbolLinks = joined.links;
 
   // Step 2d (after the files): deployment topology from compose, Kubernetes, Terraform and Dockerfiles,
   // plus the infrastructure code declares (FileAnalysis.deployedResources — CDK stacks).
@@ -4531,76 +4515,6 @@ export function buildComponentGraph(
   }
 
   return graph;
-}
-
-/**
- * Enrich the component graph with edges from symbolLinks.
- * SymbolLinks represent resolved cross-file call traces — if file A calls
- * a function defined in file B, that's a dependency edge even if the import
- * resolution missed it.
- */
-export function enrichGraphFromSymbolLinks(
-  graph: Record<string, string[]>,
-  symbolLinks: import("../types/analysis.js").SymbolLink[],
-): void {
-  // Pre-build edge sets for O(1) duplicate checks
-  const edgeSets = new Map<string, Set<string>>();
-  for (const [src, targets] of Object.entries(graph)) {
-    edgeSets.set(src, new Set(targets));
-  }
-
-  for (const link of symbolLinks) {
-    if (link.sourceFile === link.targetFile) continue;
-    // Navigational fan-out (interface→impl) is not a real dependency — skip it
-    // so it doesn't fabricate cycles across every implementor of an interface.
-    if (link.navigational) continue;
-    // Nor is a dispatch back to the user that bound it (`viaUsage`: a child's emit reaching the handler
-    // its parent bound on its tag): the parent depends on the child, which it imports, not the reverse —
-    // a shared dialog would otherwise close a cycle with, and count as a dependent of, every page using it.
-    if (link.viaUsage?.length) continue;
-
-    let edgeSet = edgeSets.get(link.sourceFile);
-    if (!edgeSet) {
-      edgeSet = new Set();
-      edgeSets.set(link.sourceFile, edgeSet);
-      graph[link.sourceFile] = [];
-    }
-    if (!edgeSet.has(link.targetFile)) {
-      edgeSet.add(link.targetFile);
-      graph[link.sourceFile].push(link.targetFile);
-    }
-  }
-}
-
-/**
- * Enrich the link graph with edges from the component graph.
- * For languages where buildLinkGraph can't resolve import sources (e.g. Go package imports),
- * the component graph may have edges that the link graph doesn't.
- */
-export function enrichLinkGraphFromComponentGraph(
-  linkGraph: import("../types/analysis.js").LinkInfo[],
-  componentGraph: Record<string, string[]>,
-): void {
-  const existingEdges = new Set<string>();
-  for (const link of linkGraph) {
-    existingEdges.add(`${link.source}\u2192${link.target}`);
-  }
-
-  for (const [source, targets] of Object.entries(componentGraph)) {
-    for (const target of targets) {
-      const key = `${source}\u2192${target}`;
-      if (!existingEdges.has(key)) {
-        existingEdges.add(key);
-        linkGraph.push({
-          source,
-          target,
-          proximity: 3 as import("../types/analysis.js").LinkProximity,
-          reason: "import dependency",
-          calls: [],
-        });
-      }
-    }
-  }
 }
 
 import type { FunctionInfo, ImportInfo, RouteInfo, SubProject, UnreadCode } from "../types/analysis.js";

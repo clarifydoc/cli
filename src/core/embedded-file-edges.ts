@@ -16,13 +16,19 @@ export async function addEmbeddedFileEdges(
   analyses: readonly FileAnalysis[],
   exists: (file: string) => Promise<boolean>,
 ): Promise<void> {
+  addFileEdges(componentGraph, await embeddedFiles(analyses, exists));
+}
+
+/** Each file with a file it embeds, as they are read. The disk is asked here and nowhere behind it. */
+export async function embeddedFiles(analyses: readonly FileAnalysis[], exists: (file: string) => Promise<boolean>): Promise<Array<[file: string, embedded: string]>> {
+  const pairs: Array<[string, string]> = [];
   const analyzed = new Set<string>();
   let any = false;
   for (const a of analyses) {
     analyzed.add(a.filePath);
     if (!any && a.filePathReads?.some((r) => r.embedded)) any = true;
   }
-  if (!any) return;
+  if (!any) return pairs;
   for (const a of analyses) {
     for (const read of a.filePathReads ?? []) {
       if (!read.embedded) continue;
@@ -32,8 +38,16 @@ export async function addEmbeddedFileEdges(
       const target = posix.normalize(dir === "." ? rel : `${dir}/${rel}`);
       if (target === ".." || target.startsWith("../") || target === a.filePath) continue;
       if (!analyzed.has(target) && !(await exists(target))) continue;
-      const deps = ownValue(componentGraph, a.filePath) ?? (componentGraph[a.filePath] = []);
-      if (!deps.includes(target)) deps.push(target);
+      pairs.push([a.filePath, target]);
     }
+  }
+  return pairs;
+}
+
+/** An edge for each pair that has none yet. */
+export function addFileEdges(componentGraph: Record<string, string[]>, pairs: ReadonlyArray<readonly [file: string, target: string]>): void {
+  for (const [file, target] of pairs) {
+    const deps = ownValue(componentGraph, file) ?? (componentGraph[file] = []);
+    if (!deps.includes(target)) deps.push(target);
   }
 }

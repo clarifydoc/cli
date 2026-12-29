@@ -30,6 +30,11 @@ export const CHAIN_OUTPUT_SHAPE = record("droppedRoutes dispatchLinks", {
   libraryTypes: list(record("file", { names: list(list(VALUE)) })),
 });
 
+/** `JoinedEdges` of edges-from-links.ts. */
+export const EDGES_SHAPES: UnitShapes = {
+  output: record("bridges", { links: list(SYMBOL_LINK_SHAPE), launches: list(record("sourceFile sourceSymbol targetFile launcher line")) }),
+};
+
 /**
  * What the unit `linker` takes and gives (`linkChain`), as `readShapes` reads it from the types; a test holds the two
  * together. Of the input only the pending links are described: the rest starts as one value on both sides, so the

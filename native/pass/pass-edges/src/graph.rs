@@ -48,7 +48,7 @@ impl Graph {
 
     /// The edges of the calls that are linked. No dependency is a link that only helps to read a trace, nor one back to the user
     /// that bound what it reaches: there the target depends on the source.
-    // port: src/core/analyzer.ts#enrichGraphFromSymbolLinks@21a764c8efe2
+    // port: src/core/graph-enrichment.ts#enrichGraphFromSymbolLinks@a1325f63856e
     pub fn add_links(&mut self, cx: Cx, links: &[&Link]) {
         for link in links {
             if link.source_file != link.target_file && !link.navigational && !is_from_usage(cx, link) {
@@ -64,7 +64,7 @@ impl Graph {
     }
 
     /// The edges that the graph of the links does not have, in the order in which an object lists the paths of the rows.
-    // port: src/core/analyzer.ts#enrichLinkGraphFromComponentGraph@3613a946ad52
+    // port: src/core/graph-enrichment.ts#enrichLinkGraphFromComponentGraph@ecf5ad46e10d
     pub fn missing_in<'a>(self, mut links: NumberSet<(Node, Node)>, path_of: impl Fn(Node) -> &'a str) -> Vec<(Node, Node)> {
         let rows = self.rows.into_object_rows(path_of);
         let edges = rows.iter().flat_map(|(source, row)| row.targets.iter().map(|target| (*source, *target)));

@@ -15,7 +15,7 @@
  * `CLARIFYDOC_RECORD_SEAM=<folder>` writes every call of a unit down as a test case (seam-recorder.ts).
  */
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
-import { LINKER_SHAPES } from "./linker-shapes.js";
+import { EDGES_SHAPES, LINKER_SHAPES } from "./linker-shapes.js";
 import { hasNativeModule } from "./native-module.js";
 import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
 import { shortened } from "./cut-text.js";
@@ -58,6 +58,12 @@ export const ENGINE_UNITS: Record<string, EngineUnit> = {
     description: "a file that nothing but patterns reads, from its text to its JSON (regex-file.ts)",
     default: "ts",
     require: needsModule("file-reader", "the file reader"),
+  },
+  edges: {
+    description: "what the final links say to the graphs, on the session of the linker (edges-from-links.ts)",
+    default: "ts",
+    shapes: EDGES_SHAPES,
+    require: needsModule("linker", "the edges of the links"),
   },
   graph: {
     description: "the communities, the topology insights and the blast radius of a project (graph-insights.ts)",
@@ -173,6 +179,14 @@ function agree(where: string, what: string, a: unknown, b: unknown, shape: Shape
   const order = first.kind === "keys" ? "the order of the keys, " : first.kind === "length" ? "the length, " : "";
   const more = [...fields.values()].reduce((sum, n) => sum + n, 0) - 1;
   differ(where, `${what} at ${first.path}, ${order}${shown(first.a)} in TypeScript and ${shown(first.b)} in Rust${more > 0 ? `, and ${more} more` : ""}`);
+}
+
+/**
+ * Compares, where `both` run, what each implementation of an earlier unit left on its own side and a later unit starts
+ * from: it is no part of that unit's input.
+ */
+export function agreeBetween(where: string, what: string, ts: unknown, rust: unknown, shape?: Shape): void {
+  agree(where, what, ts, rust, shape);
 }
 
 type Outcome<O> = { output: O } | { error: unknown };
