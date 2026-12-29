@@ -15,7 +15,7 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [link/link-api/](link/link-api/src/lib.rs) | what a language gives the linker (`Hooks`) and what the linker gives it back (`Run`, `ImportCx`, `Memo`, `Texts`) |
 | [link/link-shared/](link/link-shared/src/lib.rs) | what core and the languages share of the linker: paths, and the resolution of an import by path rules (`FilePathMap`) |
 | [link/link-core/](link/link-core/src/lib.rs) | the linker itself: which definition a call means. Nothing calls it yet: a build of the CLI links with the TypeScript |
-| [link/link-cpp/](link/link-cpp/src/lib.rs), [link/link-csharp/](link/link-csharp/src/lib.rs), [link/link-dart/](link/link-dart/src/lib.rs), [link/link-elixir/](link/link-elixir/src/lib.rs), [link/link-go/](link/link-go/src/lib.rs), [link/link-groovy/](link/link-groovy/src/lib.rs), [link/link-java-kotlin/](link/link-java-kotlin/src/lib.rs), [link/link-javascript/](link/link-javascript/src/lib.rs), [link/link-php/](link/link-php/src/lib.rs), [link/link-python/](link/link-python/src/lib.rs), [link/link-ruby/](link/link-ruby/src/lib.rs), [link/link-rust/](link/link-rust/src/lib.rs), [link/link-scala/](link/link-scala/src/lib.rs), [link/link-swift/](link/link-swift/src/lib.rs) | the hooks of one plugin folder each |
+| `link/link-<folder>/` | the hooks of one plugin folder each, where it gives more than how an import names a package; `[workspace.metadata.languages]` in [Cargo.toml](Cargo.toml) names them |
 | [link/link-import-keys/](link/link-import-keys/src/lib.rs) | the plugin folders that give nothing yet but how an import names a package, a file each; one that gives more gets a crate |
 | [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: the languages with a crate or a file in one, and `RESOLVERS`: the dispatch resolvers of all plugins; its tests compare both with TypeScript |
 
@@ -55,7 +55,8 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 
 ## The linker
 
-[link-core](link/link-core/src/lib.rs) is `symbol-linker.ts` and what it asks. How it is laid out:
+[link-core](link/link-core/src/lib.rs) is `symbol-linker.ts` and what it asks; `tail/` is also `value-flow.ts`, `symbol-dedup.ts`,
+`route-liveness.ts` and the smaller files that work on the links of a whole run (their `port:` marks name them). How it is laid out:
 
 | Part of `link-core/src/` | Holds |
 | --- | --- |
@@ -65,11 +66,12 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 | [calls/](link/link-core/src/calls/mod.rs) | what holds for one call while it is linked, the guards that put it back, and the loop over the files (`frame.rs`) |
 | [tail/](link/link-core/src/tail/mod.rs) | the steps behind that loop, which work on the list of the links as a whole: a step a file, or a folder where it is long. `solve/` is the solver of `value-flow.ts`, `overloads/` is `pickOverloads` |
 | [basics/](link/link-core/src/basics/mod.rs) | what several folders need of a name, a call, its receiver, a caller, a package or overloads; the limits and names that TypeScript has once stand in `limits.rs`, the cuts of a written path or type in `names.rs`. Look here, in `groups.rs` (lists) and in `languages.rs` before you write a helper |
-| [dump.rs](link/link-core/src/dump.rs), `dump/` | the tables and the answers as text, for the comparison with the TypeScript only |
+| [dump.rs](link/link-core/src/dump.rs), `dump/` | the tables and the answers as text, for the comparison with the TypeScript only. So are the two `questions.rs` in `tail/overloads/` and `tail/solve/`, which need private parts of their folders |
 
 - **A question gives `Res<…>`.** A `Stop` means that a line is reached which is not ported, never "no link". It goes up
   to the call, which is then left without an answer.
-- **A folder keeps its own answers** in its `Cache` (`memo.rs`), and folders ask each other through functions of `Cx` only.
+- **A folder keeps its own answers** in its `Cache` (in `memo.rs` below `rules/`, else in `mod.rs`), and folders ask each other through
+  functions of `Cx` only. What a single pass over the links keeps is a `State` (`tail/overloads/`).
 - **What changes while a call is linked is changed through a guard** of [guards.rs](link/link-core/src/calls/guards.rs).
 - **A link behind the loop is a number** ([links.rs](link/link-core/src/tail/links.rs)): several lists hold the same link, and
   a change through one of them shows in all. What TypeScript copies (`{ ...link }`) is a link of its own.
@@ -88,7 +90,8 @@ list.
   and language. It ends the work that needed the answer, up to where the linker leaves the call unanswered. It never
   becomes `None`, a default or a kept answer: that would say the language has no such rule. `run.hooks(language)` has the
   functions alone and says nothing of a missing one. The hooks that are not ported stand in
-  [open-hooks.txt](open-hooks.txt), a line for each language and hook; take the line out when you port one.
+  [open-hooks.txt](open-hooks.txt), a line for each language and hook; take the line out when you port one. None is
+  open now.
 - **What is ported in part keeps the shape of the answer.** A function that so far finds nothing or stops returns `Res<()>`;
   one that TypeScript answers with yes or no returns `Res<bool>`, so that its caller already reads as it will.
 - **A dispatch resolver has no flag.** All of them are rows of
@@ -105,7 +108,8 @@ list.
 
 To port a hook:
 
-1. Give it its form in [hooks.rs](link/link-api/src/hooks.rs) where that still says `Unwritten`.
+1. Give it its form in [hooks.rs](link/link-api/src/hooks.rs) where that still says `Unwritten`, as now only the
+   `resolve` of a dispatch resolver does.
 2. Write it in the crate of its plugin folder. A new crate is `link/link-<folder>`: a line in `[workspace.dependencies]`
    and one in `[workspace.metadata.languages]`, and a row in [PLUGINS](link/link-plugins/src/lib.rs). Its record states
    what is ported and ends with `..Hooks::NONE`.
