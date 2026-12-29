@@ -173,7 +173,8 @@ What it keeps to:
 
 The workflow is [native-readers.yml](../.github/workflows/native-readers.yml). It runs `check-rust.mjs`, builds the
 modules again on Linux (the bytes may differ between systems, so it compares what both read from the Rust and Go
-standard libraries), packs the CLI and runs it from the tarball.
+standard libraries), packs the CLI and runs it from the tarball. Its job `linker` builds `linker.wasm`, which is not
+committed, runs the tests that need it and links the CLI's own sources with both linkers.
 
 ## Building the modules
 

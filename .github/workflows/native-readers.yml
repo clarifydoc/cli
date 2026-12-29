@@ -5,12 +5,16 @@ name: Native readers
 #   rebuild  native/*.wasm is committed, so a build needs no Rust. The modules are built again with the pinned compiler
 #            (native/rust-toolchain.toml) and wasi-sdk (WASI_SDK in scripts/build-native.mjs), and a committed module
 #            that was built from other sources or reads a file differently fails (scripts/check-native.mjs)
+#   linker   native/linker.wasm is not committed. It is built here, its tests run with it (without it they are skipped),
+#            and the CLI's own sources are linked with both linkers, which fails on a difference. The module is kept
+#            as an artifact of the run
 #   package  the packed npm package loads every module (scripts/smoke-tarball.mjs), as release.yml checks a release
 on:
   push:
     branches: [main]
     paths:
       - "native/**"
+      - "scripts/build-linker.mjs"
       - "scripts/build-native.mjs"
       - "scripts/check-licences.mjs"
       - "scripts/check-native.mjs"
@@ -20,10 +24,16 @@ on:
       - "scripts/lib/files.mjs"
       - "scripts/native-readers.mjs"
       - "scripts/smoke-tarball.mjs"
+      - "src/core/engine-switch.ts"
+      - "src/core/link-chain.ts"
+      - "src/core/linker-*.ts"
+      - "src/core/symbol-linker.ts"
+      - "src/core/value-flow.ts"
       - ".github/workflows/native-readers.yml"
   pull_request:
     paths:
       - "native/**"
+      - "scripts/build-linker.mjs"
       - "scripts/build-native.mjs"
       - "scripts/check-licences.mjs"
       - "scripts/check-native.mjs"
@@ -33,6 +43,11 @@ on:
       - "scripts/lib/files.mjs"
       - "scripts/native-readers.mjs"
       - "scripts/smoke-tarball.mjs"
+      - "src/core/engine-switch.ts"
+      - "src/core/link-chain.ts"
+      - "src/core/linker-*.ts"
+      - "src/core/symbol-linker.ts"
+      - "src/core/value-flow.ts"
       - ".github/workflows/native-readers.yml"
   workflow_dispatch:
 
@@ -76,6 +91,34 @@ jobs:
         run: |
           rustup component add rust-src
           node ../scripts/check-native.mjs "$(rustc --print sysroot)/lib/rustlib/src/rust/library" "$(go env GOROOT)/src"
+
+  linker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install the pinned Rust toolchain
+        working-directory: native
+        run: rustup toolchain install
+      - run: npm ci
+      - run: node scripts/build-linker.mjs
+      - run: npm run build
+      - run: npx vitest run src/core/linker-module.test.ts src/core/linker-fallback.test.ts src/core/engine-switch.test.ts src/core/engine-run.test.ts
+      - name: Both linkers agree on the CLI's own sources
+        env:
+          CLARIFYDOC_ENGINE: both
+        run: |
+          node dist/cli.js analyze src -o "$RUNNER_TEMP/both" --no-lsp --no-git-history
+          grep -q '"extractorVersion": "[^"]*both:linker"' "$RUNNER_TEMP/both/src/manifest.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linker
+          path: native/linker.wasm
+          if-no-files-found: error
+          retention-days: 7
 
   package:
     runs-on: ubuntu-latest
