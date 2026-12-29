@@ -1,3 +1,4 @@
+import { dispatchWorlds } from "./dispatch.mjs";
 import { IMPORT_SOURCES } from "../../link-plugins/tests/import-sources.mjs";
 import { SHARED_TYPES, USES } from "../../link-plugins/tests/written-types.mjs";
 
@@ -8,4 +9,4 @@ const TYPES = [
   ...["int[]", "Int[]", "mixed[]", "FALSE[]", "self[]", "static[]", "selfish[]", "\\int[]", "Club[]|null", "?Club[]", "\\League\\Club[]", "list<string>", "array<int, int>", "list<list<Club>>"],
 ];
 
-export const worlds = [{ files: [{ path: "Kits.php" }], ask: [["collectionElementOf", ["php"], [...SHARED_TYPES, ...TYPES], USES], ["importKey", ["composer"], IMPORT_SOURCES]] }];
+export const worlds = [{ files: [{ path: "Kits.php" }], ask: [["collectionElementOf", ["php"], [...SHARED_TYPES, ...TYPES], USES], ["importKey", ["composer"], IMPORT_SOURCES]] }, ...dispatchWorlds];
