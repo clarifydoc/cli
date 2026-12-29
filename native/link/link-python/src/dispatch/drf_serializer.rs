@@ -4,7 +4,7 @@
 
 use super::drf::{is_generic_view, on_local, serializer_runs, ClassAt, ClassIndex, SerializerRun};
 use link_api::{NumberSet, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
 use link_shared::written::{after_last, is_class_like};
 use model::{said, CallInfo, Confidence, FileAnalysis, FunctionInfo, FunctionInfoLocalTypes, Str};
 
@@ -71,22 +71,14 @@ fn calls_serializer(function: &FunctionInfo, run: &Run) -> bool {
 /// The places in the files, and the classes they were found with. None where no function has a call to look at.
 // port: src/extractors/plugins/python/django/serializer-dispatch.ts#serializerSites@82e4554788d0
 fn serializer_sites<'c, 'r, 'm>(cx: &'c DispatchCx<'r, 'm>) -> Res<Option<(ClassIndex<'c, 'r, 'm>, Vec<Site<'m>>)>> {
-    let model = cx.run.model();
-    let calls = |function: &&FunctionInfo| calls_serializer(function, cx.run);
     let mut found = None;
     for file in cx.files() {
-        let functions = file.functions.of(model).iter().filter(calls).map(|function| (function, None));
-        let methods = file
-            .classes
-            .of(model)
-            .iter()
-            .flat_map(|class| class.methods.of(model).iter().filter(calls).map(move |method| (method, Some(ClassAt { class, file }))));
-        for (function, view) in functions.chain(methods) {
+        for (class, function) in functions_of(cx.run, file).filter(|(_, function)| calls_serializer(function, cx.run)) {
             if found.is_none() {
                 found = Some((ClassIndex::new(cx)?, Vec::new()));
             }
             let (index, sites) = found.as_mut().expect("it was made above");
-            Scan { index, file, function, view }.sites(sites)?;
+            Scan { index, file, function, view: class.map(|class| ClassAt { class, file }) }.sites(sites)?;
         }
     }
     Ok(found)
@@ -104,8 +96,7 @@ impl<'m> Scan<'_, '_, '_, 'm> {
     fn sites(&self, sites: &mut Vec<Site<'m>>) -> Res<()> {
         let run = self.index.cx.run;
         let model = run.model();
-        let name = Text::from(self.function.name);
-        let symbol = self.view.map_or(name, |view| run.texts.member(run.class_name(view.class), name));
+        let symbol = symbol_of(run, self.view.map(|view| view.class), self.function);
         for call in self.function.calls.of(model) {
             let name = run.text(call.name);
             let used = if let Some((local, method)) = on_serializer(name) {

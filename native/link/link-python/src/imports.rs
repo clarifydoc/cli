@@ -73,6 +73,12 @@ fn is_module_text(text: &str) -> bool {
     js_regex!(r"^[\p{XID_Start}_]\p{XID_Continue}*(?:\.\p{XID_Continue}+)*$", "u").test(text)
 }
 
+/// Whether a text is one name.
+// port: src/extractors/plugins/python/identifiers.ts#isName@51fb80c72e67
+pub(crate) fn is_name(text: &str) -> bool {
+    js_regex!(r"^[\p{XID_Start}_]\p{XID_Continue}*$", "u").test(text)
+}
+
 // port: src/extractors/plugins/python/identifiers.ts#isDottedName@9cecdeb6a0bd
 fn is_dotted_name(text: &str) -> bool {
     js_regex!(r"^[\p{XID_Start}_]\p{XID_Continue}*(?:\.[\p{XID_Start}_]\p{XID_Continue}*)*$", "u").test(text)

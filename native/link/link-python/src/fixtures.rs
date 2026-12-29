@@ -10,7 +10,7 @@ pub(crate) fn parameter_injector(decorators: &[&str], declaring: &str, caller: &
 }
 
 /// `/^(?:pytest\.)?fixture\b/`
-fn is_fixture(decorator: &str) -> bool {
+pub(crate) fn is_fixture(decorator: &str) -> bool {
     let behind = decorator.strip_prefix("pytest.").unwrap_or(decorator).strip_prefix("fixture");
     behind.is_some_and(|behind| !behind.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_'))
 }
