@@ -621,10 +621,82 @@ const loopItemCallback = [
           ],
         },
       },
+      { path: "src/plain.vue", functions: [fn("sell", 1, 2)] },
       { path: "src/other.vue", functions: [fn("sell", 1, 2)], facts: { interactiveElements: [button("item.action()", 30, { scope: [{ name: "item", callbacks: { action: ["sell", "repair"] } }] })] } },
     ],
     ask: ask("loop-item-callback"),
   },
 ];
 
-export const worlds = [...propCallback, ...componentEmit, ...renders, ...slotScope, ...loopItemCallback];
+const provides = (key, name, line, more) => ({ kind: "provide", key, name, line, ...more });
+const injects = (key, name = key, line = 1) => ({ kind: "inject", key, name, line });
+const values = (...contextValues) => ({ contextValues });
+/** A call that hands a function back: `return { transfer: doTransfer }`. */
+const handsBack = (name, returnedAs, line) => call(name, line, { passed: "return", returnedAs });
+/** A page that provides a function of its own, with what it renders. */
+const above = (name, below, ...keys) => ({ path: `src/${name}.vue`, functions: [fn(`by${name}`, 1, 2)], facts: { ...values(...keys.map((key) => provides(key, `by${name}`, 3))), ...uses(...below.map((child) => tag(child, `./${child}.vue`))) } });
+const provideInject = [
+  {
+    // One provider of each key: whoever takes it gets that function, from wherever it is rendered.
+    files: [
+      {
+        path: "src/page.vue",
+        functions: [fn("onTransfer", 1, 2), fn("onTransfer", 3, 4), fn("useBench", 10, 20, { calls: [handsBack("doBench", "bench", 19), handsBack("doBench", "seat", 19)] }), fn("doBench", 5, 6), fn("doBench", 12, 13), fn("doBench", 30, 31)],
+        classes: [{ name: "PageStore", methods: [fn("reset", 40, 41)] }],
+        imports: [["./squad", "useSquad", "useStand"], ["squads", "usePackage"], ["./squad", "useNothing"]],
+        facts: values(
+          ...[provides("transfer", "onTransfer", 50), provides("reset", "reset", 51), provides("bench", "bench", 52, { from: "useBench", member: "bench" }), provides("missing", "missing", 53), provides("half", "half", 54, { from: "useBench" })],
+          ...["swap", "after", "tail", "dotted", "argument", "gone", "unknown"].map((name) => provides(name, name, 60, { from: "useSquad", member: name })),
+          ...[provides("package", "package", 61, { from: "usePackage", member: "swap" }), provides("nothing", "nothing", 62, { from: "useNothing", member: "swap" }), provides("unimported", "unimported", 63, { from: "useOther", member: "swap" }), provides("stand", "stand", 64, { from: "useStand", member: "stand" })],
+          ...[{ kind: "provide-typed", key: "typed", name: "onTransfer", line: 65 }, injects("transfer")],
+        ),
+      },
+      {
+        path: "src/squad.ts",
+        functions: [
+          fn("useSquad", 10, 30, { calls: [handsBack("doSwap", "swap", 29), handsBack("doAfter", "after", 29), handsBack("doTail", "tail", 29), handsBack("squad.dotted", "dotted", 29), call("doArgument", 29, { passed: "argument", returnedAs: "argument" }), handsBack("doGone", "gone", 29), handsBack("doOther", "other", 29)] }),
+          ...[fn("doSwap", 1, 2), fn("doSwap", 10, 11), fn("doSwap", 12, 13), fn("doSwap", 14, 15), fn("doAfter", 3, 4), fn("doAfter", 25, 31), fn("doTail", 20, 30), fn("dotted", 5, 6), fn("doArgument", 7, 8)],
+          fn("useStand", 40, 50, { calls: [handsBack("stand", "stand", 49)] }),
+        ],
+        classes: [{ name: "Squad", methods: [fn("stand", 60, 61)] }],
+      },
+      {
+        path: "src/deep.vue",
+        functions: [
+          fn("send", 1, 9, { calls: [call("transfer", 2, { boundLocally: true }), call("transfer", 3), call("transfer", 4), call("this.transfer", 5)] }),
+          fn("local", 11, 19, { calls: [call("transfer", 12, { boundLocally: true })] }),
+          fn("all", 21, 29, { calls: ["back", "bench", "missing", "half", "swap", "after", "tail", "dotted", "argument", "gone", "unknown", "package", "nothing", "unimported", "stand", "typed", "nobody"].map((name) => call(name, 22)) }),
+        ],
+        classes: [{ name: "DeepStore", methods: [fn("send", 31, 39, { calls: [call("transfer", 32)] })] }],
+        facts: {
+          ...values(injects("transfer"), injects("reset", "back"), ...["bench", "missing", "half", "swap", "after", "tail", "dotted", "argument", "gone", "unknown", "package", "nothing", "unimported", "stand", "typed", "nobody"].map((key) => injects(key)), { kind: "inject-typed", key: "transfer", name: "all", line: 1 }),
+          interactiveElements: [button("transfer()", 60)],
+        },
+      },
+      { path: "src/markup.vue", facts: { ...values(injects("transfer", "move"), injects("reset")), interactiveElements: [button(null, 1), button("remove()", 2), button("() => move()", 3), button("move(player)", 4), button("move", 5)] } },
+      { path: "tools/page.vue", functions: [fn("onTools", 1, 2)], project: "tools", facts: values(provides("transfer", "onTools", 3)) },
+      { path: "tools/deep.vue", functions: [fn("send", 1, 2, { calls: [call("transfer", 2), call("reset", 2)] })], project: "tools", facts: values(injects("transfer"), injects("reset")) },
+    ],
+    ask: ask("provide-inject"),
+  },
+  {
+    // Several providers: the nearest of those whose markup leads to the component.
+    files: [
+      ...[above("Top", ["Middle", "Top"], "save"), above("Middle", ["Row", "Row", "Chart"], "save", "open"), above("Side", ["Row"], "save"), above("Alone", [], "save", "open", "far", "lone"), above("Else", [], "lone")],
+      ...["A", "B", "C", "D", "E"].map((name) => above(`Many${name}`, ["Cell"], "pick")),
+      ...[above("Far1", ["Far2"], "far"), above("Far2", ["Far3"], "deep"), above("Far3", ["Far4"]), above("Far4", ["Far5", "Far3"]), above("Far5", ["Far6"]), above("Far6", ["Far7"]), above("Far7", ["Cell"]), above("Other", [], "deep")],
+      { path: "src/Row.vue", functions: [fn("send", 1, 2, { calls: [call("save", 1), call("open", 2), call("lone", 2)] })], facts: { ...values(injects("save"), provides("save", "send", 1), injects("open"), injects("lone")) } },
+      { path: "src/Cell.vue", functions: [fn("send", 1, 2, { calls: [call("pick", 1), call("far", 2), call("deep", 2)] })], facts: values(injects("pick"), injects("far"), injects("deep")) },
+      { path: "src/Far7Row.vue", functions: [fn("send", 1, 2, { calls: [call("far", 1), call("wide", 2)] })], facts: values(injects("far"), injects("wide")) },
+      { path: "src/Wide.vue", functions: [fn("wide", 1, 2)], facts: { ...values(provides("wide", "wide", 3)), ...uses(tag("WideRow", null)) } },
+      { path: "src/Wider.vue", functions: [fn("wide", 1, 2)], facts: values(provides("wide", "wide", 3)) },
+      { path: "src/main.js", facts: uses(tag("WideRow", "./Far7Row.vue", 1, { global: true })) },
+      { path: "src/Second.vue", facts: uses(tag("Far7Row", "./Far7Row.vue"), tag("Chart", "charts"), tag("Missing", null)) },
+    ],
+    ask: ask("provide-inject"),
+  },
+  // Nobody provides anything.
+  { files: [{ path: "src/deep.vue", functions: [fn("send", 1, 2, { calls: [call("transfer", 1)] })], facts: values(injects("transfer")) }], ask: ask("provide-inject") },
+];
+
+export const worlds = [...propCallback, ...componentEmit, ...renders, ...slotScope, ...loopItemCallback, ...provideInject];
