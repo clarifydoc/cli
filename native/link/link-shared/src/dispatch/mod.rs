@@ -5,11 +5,13 @@
 mod functions;
 mod link;
 mod route_data;
+mod route_paths;
 mod seen;
 
 pub use functions::{functions_of, symbol_of};
 pub use link::{DispatchLink, Spot, Usage};
 pub use route_data::{facts_of, read_data, Data};
+pub use route_paths::{is_braced, is_marked, is_served, same_verb};
 pub use seen::SeenFiles;
 
 use crate::FilePathMap;
