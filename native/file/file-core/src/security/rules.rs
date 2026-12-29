@@ -3,7 +3,7 @@
 use js_regex::{js_regex, JsRegex};
 use model::{trim_end, SecurityCategory, SecuritySeverity};
 
-use crate::Mark;
+use crate::marks::Mark;
 
 pub(super) struct Rule {
     pub mark: Mark,

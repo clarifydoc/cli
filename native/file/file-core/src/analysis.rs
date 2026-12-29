@@ -14,8 +14,8 @@ use crate::lines::Texts;
 use crate::marks::Marks;
 use crate::measures::{complexities, type_references};
 use crate::security::scan;
+use crate::source::Source;
 use crate::spec::{imports, Spec};
-use crate::Source;
 
 /// A file and what the project says of it.
 #[derive(Clone, Copy)]
@@ -174,13 +174,14 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
         out.key("confidence").text("INFERRED");
         out.close(Kind::Object);
     });
-    out.some_list("complexities", &complexities, |out, complexity| {
+    let measured: Vec<_> = functions[exported..].iter().zip(complexities).collect();
+    out.some_list("complexities", &measured, |out, (function, complexity)| {
         out.open(Kind::Object);
-        out.key("functionName").text(complexity.function);
-        out.key("complexity").whole(complexity.value.into());
-        out.key("line").whole(complexity.line.into());
-        out.key("endLine").whole(complexity.end_line.into());
-        out.key("paramCount").whole(complexity.params as i64);
+        out.key("functionName").text(function.name);
+        out.key("complexity").whole((*complexity).into());
+        out.key("line").whole(function.line.into());
+        out.key("endLine").whole(function.end_line.into());
+        out.key("paramCount").whole(function.params.len() as i64);
         out.key("approximate").boolean(true);
         out.close(Kind::Object);
     });

@@ -40,11 +40,3 @@ pub struct TypeReference<'t> {
     pub line: u32,
     pub function: &'t str,
 }
-
-pub struct Complexity<'t> {
-    pub function: &'t str,
-    pub value: u32,
-    pub line: u32,
-    pub end_line: u32,
-    pub params: usize,
-}

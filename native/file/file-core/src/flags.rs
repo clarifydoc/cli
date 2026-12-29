@@ -5,7 +5,8 @@ use std::borrow::Cow;
 use js_regex::{js_regex, offset_of, units};
 use model::trim_start;
 
-use crate::{Mark, Marks, Source};
+use crate::marks::{Mark, Marks};
+use crate::source::Source;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags {

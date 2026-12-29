@@ -7,7 +7,7 @@ mod blocks;
 mod calls;
 mod code;
 mod facts;
-pub mod flags;
+mod flags;
 mod frameworks;
 mod functions;
 mod indented;
@@ -17,17 +17,14 @@ mod measures;
 mod params;
 #[cfg(any(test, feature = "testing"))]
 pub mod pieces;
-pub mod security;
+mod security;
 mod source;
 mod spec;
 
 pub use analysis::{read, File, Written};
 pub use blocks::{brace_end, indent_end};
 pub use calls::Calls;
-pub use facts::{Function, Import, Param};
-pub use flags::Flags;
+pub use facts::{Function, Param};
 pub use frameworks::FrameworkHints;
 pub use lines::{has, Line};
-pub use marks::{Mark, Marks};
-pub use source::Source;
 pub use spec::{CallPattern, ImportPattern, Pattern, Spec};

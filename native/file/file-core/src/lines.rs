@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use js_regex::units;
 use model::trim_start;
 
-use crate::Source;
+use crate::source::Source;
 
 /// What stands somewhere in a line, a string or a comment included. A pattern that needs one of them is not run on a
 /// line without it.

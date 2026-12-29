@@ -4,29 +4,21 @@ use js_regex::js_regex;
 use model::{is_space, is_word_byte};
 
 use crate::code::Blanked;
-use crate::facts::{Complexity, Function, TypeReference, SETUP};
+use crate::facts::{Function, TypeReference};
 use crate::lines::Line;
 
-/// The complexity of each function: one, and one for each branch, logical operator and conditional value in its body.
+/// The complexity of each function, which has a body of its own: one, and one for each branch, logical operator and conditional value in its body.
 ///
 // port: src/extractors/shared/complexity-defaults.ts#REGEX_COMPLEXITY_DEFAULT@36d41261292a
 // port: src/core/control-flow-regex.ts#TERNARY@1d5d6b3c5ad2
 // port: src/core/control-flow-regex.ts#ternaryCount@312b3ef771d0
 // port: src/core/complexity-regex.ts#computeRegexComplexity@c87c793b9cea
-pub fn complexities<'t>(lines: &[Line], functions: &[Function<'t>], blanked: &mut Blanked) -> Vec<Complexity<'t>> {
-    let mut found = Vec::new();
-    for function in functions.iter().filter(|function| function.name != SETUP) {
+pub fn complexities(lines: &[Line], functions: &[Function], blanked: &mut Blanked) -> Vec<u32> {
+    let of = |function: &Function| {
         let body = &lines[function.line as usize..(function.end_line as usize).clamp(function.line as usize, lines.len())];
-        let decisions: u32 = body.iter().map(|line| decisions(blanked.line_without_backticks(line))).sum();
-        found.push(Complexity {
-            function: function.name,
-            value: 1 + decisions,
-            line: function.line,
-            end_line: function.end_line,
-            params: function.params.len(),
-        });
-    }
-    found
+        1 + body.iter().map(|line| decisions(blanked.line_without_backticks(line))).sum::<u32>()
+    };
+    functions.iter().map(of).collect()
 }
 
 /// The decisions of a line without strings and comments. `end if` closes one and is none.
