@@ -317,4 +317,26 @@ const bindings = {
   ask: PAGES,
 };
 
-export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched, scoped, twoForms, unscoped, scriptless, inlineHandlers, farAbove, bindings];
+/** Lightning web components: the script and the template of one name in a folder of this name. */
+const lightning = (methods, more) => cls("ClubList", 3, methods, { extends: "LightningElement", ...more });
+const FROM_LWC = [["lwc", "LightningElement", "api"]];
+const component = (name, classes, more = {}) => ({ path: `app/lwc/${name}/${name}.js`, imports: FROM_LWC, classes, ...more });
+const template = (name, ...handlers) => markup(`app/lwc/${name}/${name}.html`, [], handlers.map((handler, place) => element(place + 3, handler)));
+const setup = (calls = [call(4, "getClubs")]) => fn("<setup>", 2, 9, calls);
+const templates = {
+  files: [
+    component("clubList", [cls("Helper", 1, [at("save", 2), at("help", 2)]), lightning([at("save", 5), at("save", 9), at("connectedCallback", 12), at("drop", 15)]), lightning([at("late", 40)], { name: "Second" })], { functions: [setup([]), at("free", 50), setup()] }),
+    template("clubList", "save", "save", null, "", "missing", "help", "late", "free", "drop", "connectedCallback"),
+    { path: "app/lwc/clubList/clubRow.js", imports: FROM_LWC, classes: [lightning([at("save", 5)])] }, markup("app/lwc/clubList/clubRow.html", [], [element(3, "save")]),
+    component("wired", [lightning([at("load", 5)])], { functions: [setup()] }), template("wired", "load"),
+    component("other", [lightning([at("load", 5)])], { imports: [["lwc/kit", "LightningElement"]] }), template("other", "load"),
+    component("plain", [cls("Plain", 3, [at("load", 5)], { extends: "Element" }), cls("Bare", 40, [at("load", 42)])], { functions: [setup()] }), template("plain", "load"),
+    component("alone", [lightning([at("load", 5)])]),
+    // A template with two scripts: what both name on one line is linked to the first.
+    component("twin", [lightning([at("load", 5), at("connectedCallback", 8)])], { functions: [setup()] }), { ...component("twin", [lightning([at("load", 25), at("save", 28)])], { functions: [setup()] }), path: "app/lwc/twin/twin.ts" }, template("twin", "load", "save"),
+    { path: "web/clubList/clubList.js", imports: FROM_LWC, classes: [lightning([at("save", 5)])] }, markup("web/clubList/clubList.html", [], [element(3, "save")]),
+  ],
+  ask: asks("lwc-template.typescript"),
+};
+
+export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched, scoped, twoForms, unscoped, scriptless, inlineHandlers, farAbove, bindings, templates];
