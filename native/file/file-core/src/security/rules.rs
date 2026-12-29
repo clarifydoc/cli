@@ -1,7 +1,7 @@
 //! The rules, each with the mark that its matches have and the pattern that tells one.
 
 use js_regex::{js_regex, JsRegex};
-use model::{SecurityCategory, SecuritySeverity};
+use model::{is_space, SecurityCategory, SecuritySeverity};
 
 use crate::Mark;
 
@@ -15,18 +15,35 @@ pub(super) struct Rule {
     pub cwe: &'static str,
     /// It reads the text as it is written, comments too.
     pub raw: bool,
-    /// It reads the text as a whole, not line by line.
-    pub across_lines: bool,
+    pub reads: Reads,
+    /// Whether what every match holds, the end of it above all, is in what the pattern would read: a pattern that finds a
+    /// beginning reads on for the end from each one.
+    pub can_match: fn(&str) -> bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reads {
+    /// Each line with a mark. A match on a line is one in the text too.
+    Lines,
+    /// Each line with a mark, when there is a match in the text: the pattern looks behind, and there the line before counts.
+    LinesOfMatch,
+    /// The text as a whole.
+    Text,
 }
 
 const HIGH: SecuritySeverity = SecuritySeverity::High;
 
 const fn secret(mark: Mark, pattern: fn() -> &'static JsRegex, message: &'static str, raw: bool) -> Rule {
-    Rule { mark, category: SecurityCategory::HardcodedSecret, severity: HIGH, pattern, message, cwe: "CWE-798", raw, across_lines: false }
+    Rule { mark, category: SecurityCategory::HardcodedSecret, severity: HIGH, pattern, message, cwe: "CWE-798", raw, reads: Reads::Lines, can_match: |_| true }
 }
 
-const fn injection(mark: Mark, pattern: fn() -> &'static JsRegex, message: &'static str, across_lines: bool) -> Rule {
-    Rule { mark, category: SecurityCategory::SqlInjection, severity: HIGH, pattern, message, cwe: "CWE-89", raw: false, across_lines }
+const fn injection(mark: Mark, pattern: fn() -> &'static JsRegex, message: &'static str, reads: Reads, can_match: fn(&str) -> bool) -> Rule {
+    Rule { mark, category: SecurityCategory::SqlInjection, severity: HIGH, pattern, message, cwe: "CWE-89", raw: false, reads, can_match }
+}
+
+/// Whether a quoted text is followed by a `+`.
+fn has_quote_plus(text: &str) -> bool {
+    text.match_indices('+').any(|(at, _)| text[..at].trim_end_matches(is_space).ends_with(['"', '\'', '`']))
 }
 
 /// The credentials that their form tells, whatever they are called.
@@ -78,7 +95,8 @@ pub(super) static RULES: [Rule; 12] = [
             )
         },
         "Possible SQL injection via string concatenation. Use parameterized queries.",
-        true,
+        Reads::Text,
+        has_quote_plus,
     ),
     injection(
         Mark::Statement,
@@ -89,7 +107,8 @@ pub(super) static RULES: [Rule; 12] = [
             )
         },
         "Possible SQL injection via template literal. Use parameterized queries.",
-        false,
+        Reads::Lines,
+        |line| line.contains("${"),
     ),
     Rule {
         mark: Mark::Eval,
@@ -103,6 +122,7 @@ pub(super) static RULES: [Rule; 12] = [
         message: "eval() executes arbitrary code. Avoid or validate input strictly.",
         cwe: "CWE-95",
         raw: false,
-        across_lines: false,
+        reads: Reads::LinesOfMatch,
+        can_match: |_| true,
     },
 ];

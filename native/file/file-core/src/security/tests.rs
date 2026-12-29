@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use super::*;
 
 /// The findings of a text that is not a test's.
@@ -309,4 +311,30 @@ fn a_finding_quotes_its_line_without_a_credential() {
     // Cut in UTF-16, never through a character.
     assert_eq!(snippet::of(&format!("{}🏆", "x".repeat(99)), false), "x".repeat(99));
     assert_eq!(snippet::of(&format!("{}🏆y", "x".repeat(98)), true), format!("{}🏆", "x".repeat(98)));
+}
+
+#[test]
+fn a_large_text_takes_no_longer_than_its_length() {
+    // Read again from every word on, most of these take minutes. Those of one line are called minified, and are not
+    // scanned: their marks are looked for all the same.
+    let blank = "\n".repeat(3000);
+    let texts = [
+        "query".into(),
+        "executeQuery".into(),
+        "token".into(),
+        format!("password{blank}="),
+        format!("query({blank}"),
+        "query(\"SELECT goal\n".into(),
+        "query(\"it's a goal`\n".into(),
+        "select goal,\n".into(),
+        format!("select{blank}"),
+        format!("select {}${{\n", "goal, ".repeat(20)),
+        format!("function{blank}eval(\n"),
+    ];
+    for text in texts {
+        let large = format!("goal('a' + b)\n{}", text.repeat(400_000 / text.len()));
+        let begin = Instant::now();
+        assert_eq!(findings(&large), [], "{}", text.trim_end());
+        assert!(begin.elapsed() < Duration::from_secs(20), "{}", text.trim_end());
+    }
 }
