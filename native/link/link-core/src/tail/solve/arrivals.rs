@@ -18,7 +18,7 @@ pub(super) const DEPTH: usize = 4;
 /// The places that a walk visits at most for one place, and all walks for the places of one file: a tangled file never costs
 /// another one its answers.
 const PLACES: usize = 20_000;
-const PLACES_PER_FILE: usize = 200_000;
+pub(super) const PLACES_PER_FILE: usize = 200_000;
 
 /// Whether what a function stores in a place outlives its run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

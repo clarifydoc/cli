@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import * as importDirectories from "../core/import-directories.js";
 import * as importIndex from "../core/import-index.js";
@@ -41,12 +41,19 @@ describe("the answers of the ported functions", () => {
     expect(COMPILED_EXTENSION.flags + ALIASED_EXTENSION.flags).toBe("");
   });
 
-  it("stop at the limits of `symbol-linker.ts`", () => {
+  it("stop at the limits of `symbol-linker.ts` and `value-flow.ts`", () => {
     const source = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
-    const limits = [...source("native/link/link-core/src/basics/limits.rs").matchAll(/^pub\(crate\) const (\w+): (?:usize|[ui]\d+) = ([^;]+);/gm)];
-    expect(limits.length).toBeGreaterThan(2);
-    const linker = source("src/core/symbol-linker.ts");
-    const inTypeScript = (name: string) => linker.match(new RegExp(`^(?:export )?const ${name} = ([^;]+);`, "m"))?.[1];
-    expect(limits.map(([, name, limit]) => [name, limit])).toEqual(limits.map(([, name]) => [name, inTypeScript(name)]));
+    const linker = source("src/core/symbol-linker.ts") + source("src/core/value-flow.ts");
+    const inTypeScript = new Map([...linker.matchAll(/^(?:export )?const (\w+) = (\d[\d_]*);/gm)].map(([, name, limit]) => [name, limit]));
+    // Wherever a constant stands in the ported linker, one that has the name of a limit there is that limit.
+    const core = "native/link/link-core/src";
+    const files = readdirSync(new URL(`../../${core}`, import.meta.url), { recursive: true, encoding: "utf-8" }).filter((file) => file.endsWith(".rs"));
+    const constants = files.flatMap((file) =>
+      [...source(`${core}/${file}`).matchAll(/\bconst (\w+): (?:usize|[ui]\d+) = ([^;]+);/g)].map(([, name, limit]) => ({ name, limit, file })),
+    );
+    const limits = constants.filter(({ name }) => inTypeScript.has(name));
+    // Fewer than these: a limit has another name on one side, and nothing compares it any more.
+    expect(limits.length).toBeGreaterThanOrEqual(17);
+    expect(limits).toEqual(limits.map((limit) => ({ ...limit, limit: inTypeScript.get(limit.name) })));
   });
 });

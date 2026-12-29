@@ -5,7 +5,7 @@
 //! nothing of one caller. The solver knows more: which argument of which call holds `write`. That stands in a table of needs,
 //! and a link names a row of it.
 
-use super::arrivals::{FlowGraph, Into, Lasting, OpenCall, OpenCalls, Queue, DEPTH};
+use super::arrivals::{FlowGraph, Into, Lasting, OpenCall, OpenCalls, Queue, DEPTH, PLACES_PER_FILE};
 use super::graph::TargetId;
 use super::keys::{Cell, SiteId};
 use super::scopes::Owner;
@@ -15,9 +15,6 @@ use crate::Res;
 use link_api::{NumberMap, NumberSet, NumberTable};
 use model::FileId;
 use std::rc::Rc;
-
-/// The places that all walks for the places of one file visit at most. Past it a link states no need.
-const PLACES_PER_FILE: usize = 200_000;
 
 /// What the walks need beside the graph.
 pub(super) trait HandedGraph: FlowGraph {
