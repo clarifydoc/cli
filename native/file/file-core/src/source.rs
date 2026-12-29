@@ -12,11 +12,15 @@ const MAX_READ_LINE: usize = 100_000;
 pub struct Source<'t> {
     text: Text<'t>,
     all: Vec<&'t str>,
+    feeds: usize,
+    longest: usize,
 }
 
 impl<'t> Source<'t> {
     pub fn new(text: &'t str) -> Self {
-        Self { text: Text::new(text), all: split_all_lines(text) }
+        let mut source = Self { text: Text::new(text), all: Vec::new(), feeds: 0, longest: 0 };
+        source.split_all_lines(text);
+        source
     }
 
     pub fn text(&self) -> Text<'t> {
@@ -28,11 +32,63 @@ impl<'t> Source<'t> {
         &self.all
     }
 
+    /// The line that holds a place of the text, from 0.
+    pub fn row_at(&self, offset: usize) -> usize {
+        let place = self.text.as_str().as_ptr() as usize + offset;
+        self.all.partition_point(|line| line.as_ptr() as usize <= place) - 1
+    }
+
+    /// How many line feeds the text has.
+    pub fn feeds(&self) -> usize {
+        self.feeds
+    }
+
+    /// The most bytes that stand between two line feeds.
+    pub fn longest(&self) -> usize {
+        self.longest
+    }
+
     /// The lines as a reader of lines gets them: a long run of white space cut, and a line that is still too long empty.
     ///
     // port: src/extractors/shared/source-lines.ts#splitLines@e78e05070f7e
     pub fn lines(&self) -> Vec<Cow<'t, str>> {
         self.all.iter().map(|line| read_line(line)).collect()
+    }
+
+    /// Eight bytes at a time: a line is longer than that, and every text comes through here.
+    // port: src/extractors/shared/source-lines.ts#splitAllLines@8e9f6262f25e
+    fn split_all_lines(&mut self, text: &'t str) {
+        let bytes = text.as_bytes();
+        let (mut start, mut after_feed) = (0, 0);
+        let mut end_at = |at: usize| {
+            let feed = bytes[at] == b'\n';
+            // The feed of a pair: its return has ended the line.
+            if at >= start {
+                self.all.push(&text[start..at]);
+                start = at + 1 + usize::from(!feed && bytes.get(at + 1) == Some(&b'\n'));
+            }
+            if feed {
+                self.feeds += 1;
+                self.longest = self.longest.max(at - after_feed);
+                after_feed = at + 1;
+            }
+        };
+        let (words, rest) = bytes.as_chunks::<8>();
+        for (n, word) in words.iter().enumerate() {
+            let word = u64::from_le_bytes(*word);
+            let mut ends = places_of(b'\n', word) | places_of(b'\r', word);
+            while ends != 0 {
+                end_at(n * 8 + ends.trailing_zeros() as usize / 8);
+                ends &= ends - 1;
+            }
+        }
+        for (n, byte) in rest.iter().enumerate() {
+            if matches!(byte, b'\n' | b'\r') {
+                end_at(words.len() * 8 + n);
+            }
+        }
+        self.all.push(&text[start..]);
+        self.longest = self.longest.max(bytes.len() - after_feed);
     }
 }
 
@@ -47,30 +103,18 @@ fn read_line(line: &str) -> Cow<'_, str> {
     if units(&cut) > MAX_READ_LINE {
         return Cow::Borrowed("");
     }
-    if cut.len() == line.len() { Cow::Borrowed(line) } else { Cow::Owned(cut) }
+    if cut.len() == line.len() {
+        Cow::Borrowed(line)
+    } else {
+        Cow::Owned(cut)
+    }
 }
 
-// port: src/extractors/shared/source-lines.ts#splitAllLines@8e9f6262f25e
-fn split_all_lines(text: &str) -> Vec<&str> {
-    let bytes = text.as_bytes();
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut at = 0;
-    while at < bytes.len() {
-        let end = at;
-        match bytes[at] {
-            b'\r' if bytes.get(at + 1) == Some(&b'\n') => at += 2,
-            b'\r' | b'\n' => at += 1,
-            _ => {
-                at += 1;
-                continue;
-            }
-        }
-        lines.push(&text[start..end]);
-        start = at;
-    }
-    lines.push(&text[start..]);
-    lines
+/// The bytes of a word that are `byte`, each as its highest bit.
+fn places_of(byte: u8, word: u64) -> u64 {
+    const LOW: u64 = u64::MAX / 255 * 0x7f;
+    let other = word ^ (u64::MAX / 255 * u64::from(byte));
+    !(((other & LOW) + LOW) | other | LOW)
 }
 
 #[cfg(test)]
@@ -81,6 +125,25 @@ mod tests {
     fn a_line_ends_at_every_kind_of_line_end() {
         assert_eq!(Source::new("club\r\nmatch\rgoal\n").all_lines(), ["club", "match", "goal", ""]);
         assert_eq!(Source::new("").all_lines(), [""]);
+    }
+
+    #[test]
+    fn a_line_ends_wherever_it_stands_in_the_text() {
+        // Every text of ten characters of these three: each kind of end at each place of a word of bytes.
+        for n in 0..3usize.pow(10) {
+            let text: String = (0..10).map(|k| ['x', '\r', '\n'][n / 3usize.pow(k) % 3]).collect();
+            let source = Source::new(&text);
+            let plain: Vec<String> = text.replace("\r\n", "\n").replace('\r', "\n").split('\n').map(str::to_string).collect();
+            assert_eq!(source.all_lines(), plain, "{text:?}");
+            assert_eq!(source.feeds(), text.matches('\n').count(), "{text:?}");
+            assert_eq!(Some(source.longest()), text.split('\n').map(str::len).max(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_is_on_the_line_that_holds_it() {
+        let source = Source::new("club\r\n\nmatch");
+        assert_eq!([0, 4, 6, 7, 11].map(|at| source.row_at(at)), [0, 0, 1, 2, 2]);
     }
 
     #[test]
