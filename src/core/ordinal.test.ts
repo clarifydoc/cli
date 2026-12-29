@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { globSync } from "tinyglobby";
-import { byOrdinal, byOrdinalKey } from "./ordinal.js";
+import { byOrdinal, byOrdinalKey, inOrdinalOrder } from "./ordinal.js";
 
 const REPO_ROOT = resolve(__dirname, "..", "..");
 
@@ -26,6 +26,16 @@ describe("byOrdinal", () => {
   it("byOrdinalKey sorts by a derived key", () => {
     const rows = [{ p: "b" }, { p: "A" }, { p: "a" }];
     expect(rows.sort(byOrdinalKey((r) => r.p)).map((r) => r.p)).toEqual(["A", "a", "b"]);
+  });
+
+  it("inOrdinalOrder copies a list only where its order changes", () => {
+    const [a, b, again] = [{ p: "a" }, { p: "b" }, { p: "a" }];
+    const [sorted, mixed] = [[a, again, b], [b, a, again]];
+    expect(inOrdinalOrder(sorted, (r) => r.p)).toBe(sorted);
+    const ordered = inOrdinalOrder(mixed, (r) => r.p);
+    expect(ordered[0]).toBe(a);
+    expect(ordered[1]).toBe(again);
+    expect(mixed[0]).toBe(b);
   });
 });
 

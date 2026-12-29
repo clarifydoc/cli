@@ -26,3 +26,9 @@ export function byOrdinal(a: string, b: string): number {
 export function byOrdinalKey<T>(key: (item: T) => string): (a: T, b: T) => number {
   return (a, b) => byOrdinal(key(a), key(b));
 }
+
+/** The list in the order of a string key: itself where it has that order already, else a copy. */
+export function inOrdinalOrder<L extends readonly unknown[]>(list: L, key: (item: L[number]) => string): L | Array<L[number]> {
+  const compare = byOrdinalKey(key);
+  return list.every((item, at) => at === 0 || compare(list[at - 1], item) <= 0) ? list : [...list].sort(compare);
+}

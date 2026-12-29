@@ -38,7 +38,7 @@ export interface LinkerOutput {
 
 /** What the linker and the steps after it (`linkChain`) read. */
 export interface ChainInput extends LinkerInput {
-  /** In path order: the dispatch links come in the order of the files. The steps after the linker write in them. */
+  /** In any order: `linkChain` hands them to every step in path order. The steps after the linker write in them. */
   analyses: FileAnalysis[];
   /** Links the passes before the linker found, that it cannot see. A repeat is folded into its first link: they are written into too. */
   pendingLinks: readonly SymbolLink[];

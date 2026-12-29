@@ -6,10 +6,9 @@ import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
 import { takeEngineDifferences } from "./engine-switch.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
-import { hasLinkerModule } from "./linker-module.js";
-import { analysesOf, leagueAnalyses, leagueInput } from "./linker-project-testkit.js";
+import { analysesOf, CHAIN_FILES, LEAGUE_FILES, leagueInput } from "./linker-project-testkit.js";
 import { CHAIN_OUTPUT_SHAPE, LINKER_SHAPES, SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
-import { nativeModule } from "./native-module.js";
+import { hasNativeModule, nativeModule } from "./native-module.js";
 
 // scripts/lib/type-shapes.mjs is plain JavaScript a script runs; a variable path keeps tsc out of it.
 const path = "../../scripts/lib/type-shapes.mjs";
@@ -24,33 +23,6 @@ interface Native {
 }
 const nativePath = "../../scripts/native-readers.mjs";
 const native = (await import(/* @vite-ignore */ nativePath)) as Native;
-
-/** What the test project of the linker has no case of: a route nothing registers, and a request handed to a mediator. */
-const MORE: Record<string, string> = {
-  "old/routes.js": `const express = require("express");
-const { sell } = require("./shop");
-const app = express();
-app.get("/clubs", (req, res) => { res.send(sell()); });
-function registerOld(router) {
-  router.get("/old-clubs", (req, res) => { res.send(sell()); });
-}
-`,
-  "old/shop.js": `function sell() { return 1; }
-module.exports = { sell };
-`,
-  "league/ClubsController.cs": `namespace League;
-public class ClubsController {
-  private readonly IMediator _mediator;
-  public object All() { return _mediator.Send(new GetClubsQuery()); }
-}
-`,
-  "league/GetClubs.cs": `namespace League;
-public class GetClubsQuery : IRequest<string> { }
-public class GetClubsHandler : IRequestHandler<GetClubsQuery, string> {
-  public string Handle(GetClubsQuery request) { return "clubs"; }
-}
-`,
-};
 
 /** A link of an earlier pass. */
 const PAIR: SymbolLink = {
@@ -82,9 +54,9 @@ describe("the shapes of the unit", () => {
 describe("the linker in Rust", () => {
   let analyses: FileAnalysis[];
   beforeAll(async () => {
-    analyses = [...(await leagueAnalyses()), ...(await analysesOf(MORE))].sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
+    analyses = await analysesOf({ ...LEAGUE_FILES, ...CHAIN_FILES });
   }, 60_000);
-  beforeEach((context) => context.skip(!hasLinkerModule(), "native/linker.wasm is not built: node scripts/build-linker.mjs"));
+  beforeEach((context) => context.skip(!hasNativeModule(native.LINKER), "native/linker.wasm is not built: node scripts/build-linker.mjs"));
   afterEach(() => {
     vi.unstubAllEnvs();
     takeEngineDifferences();
@@ -121,10 +93,11 @@ describe("the linker in Rust", () => {
     expect(output.links).toContain(theirs.pendingLinks[0]);
   });
 
-  it("agrees where both run, with little asked for as well", () => {
+  it("agrees where both run, with little asked for and in any order of the files as well", () => {
     expect(link("both", input()).output.links.length).toBeGreaterThan(0);
     const { wants: _, packages: _packages, ...little } = input();
     expect(link("both", { ...little, loopOrder: little.analyses.map((_a, at) => at).reverse() }).output).not.toHaveProperty("attributeWrites");
+    expect(link("both", { ...input(), analyses: structuredClone(analyses).reverse() }).output).toEqual(link("ts", input()).output);
     expect(link("both", { analyses: [], packageKeys: [], testDirectories: [], pendingLinks: [] }).output.links).toEqual([]);
   });
 
@@ -134,7 +107,6 @@ describe("the linker in Rust", () => {
     const { output, warnings } = link("rust", { ...own, pendingLinks: [stranger] });
     expect(warnings).toEqual(["The linker in Rust failed, so TypeScript links this project: a pending link names engine/lost.h, which has no analysis"]);
     expect(output).toEqual(link("ts", { ...input(), pendingLinks: [stranger] }).output);
-    expect(link("rust", { ...own, analyses: own.analyses.reverse(), pendingLinks: [] }).warnings).toEqual([expect.stringContaining("not in the order of their paths")]);
     expect(() => link("both", { ...input(), pendingLinks: [stranger] })).toThrow('differ in unit "linker": only Rust fails (a pending link names engine/lost.h');
   });
 });

@@ -116,6 +116,36 @@ describe("runUnit", () => {
     expect(() => runUnit("garage", {}, { ts: flat, rust: () => { throw new Error("no fuel"); } })).toThrow('both fail, with "flat tyre" in TypeScript and "no fuel" in Rust');
   });
 
+  it("asks for what the Rust implementation needs before it runs, and for nothing where TypeScript runs alone", () => {
+    ENGINE_UNITS.garage!.require = () => { throw new Error("the garage is not built"); };
+    const warnings: string[] = [];
+    const washed = () => runUnit("garage", { cars: ["Ada's"] }, { ts: wash, rust: wash }, (why) => warnings.push(why));
+    expect(washed()).toEqual({ first: "Ada's", count: 1 });
+    for (const engine of ["rust", "both"]) {
+      process.env.CLARIFYDOC_ENGINE = engine;
+      expect(washed).toThrow(/^the garage is not built$/);
+    }
+    expect(warnings).toEqual([]);
+    expect(takeEngineDifferences()).toEqual([]);
+  });
+
+  it("falls back to TypeScript with one warning where the caller takes one, but not where both run", () => {
+    const warnings: string[] = [];
+    const input: Bay = { cars: ["Ada's"] };
+    const flat = () => { throw new Error("flat tyre"); };
+    const washed = (ts: (b: Bay) => unknown = wash) => runUnit("garage", input, { ts, rust: flat }, (why) => warnings.push(why));
+    process.env.CLARIFYDOC_ENGINE = "rust";
+    expect(washed()).toEqual({ first: "Ada's", count: 1 });
+    expect(input.washed).toBe(1);
+    expect(warnings).toEqual(["flat tyre"]);
+    expect(() => washed(() => { throw new Error("no fuel"); })).toThrow(/^no fuel$/);
+    expect(() => runUnit("garage", input, { ts: wash, rust: flat })).toThrow(/^flat tyre$/);
+    warnings.length = 0;
+    process.env.CLARIFYDOC_ENGINE = "both";
+    expect(() => washed()).toThrow("only Rust fails (flat tyre)");
+    expect(warnings).toEqual([]);
+  });
+
   it("remembers a difference for a caller that swallowed the error", () => {
     process.env.CLARIFYDOC_ENGINE = "both";
     const early = engineCheck();

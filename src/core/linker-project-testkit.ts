@@ -6,6 +6,7 @@ import { tempTree } from "./files-testkit.js";
 import { linkChain } from "./link-chain.js";
 import type { ChainInput, ChainOutput, LinkerInput } from "./linker-boundary.js";
 import { recorded, RECORDINGS } from "./linker-recording.js";
+import { byOrdinalKey } from "./ordinal.js";
 import { packageKeysOf } from "./plugin-facts.js";
 import { analyzeEach } from "./scan-testkit.js";
 
@@ -16,7 +17,8 @@ import { analyzeEach } from "./scan-testkit.js";
 
 const LANGUAGES: Record<string, Language> = { ts: "typescript", js: "javascript", rb: "ruby", go: "go", cs: "csharp", h: "cpp", cpp: "cpp", rs: "rust", java: "java", scala: "scala", dfm: "dfm", pas: "pascal" };
 
-const FILES: Record<string, string> = {
+/** The files of the project. */
+export const LEAGUE_FILES: Record<string, string> = {
   // Function values handed on, one helper handing its parameter to itself, an interface with two classes and other names for them, a nested function.
   "web/helper.ts": `export function save(job: () => void) { job(); }
 export function wrap(job: () => void) { save(job); }
@@ -99,13 +101,41 @@ public class Till {
 `,
 };
 
+/** What the steps after the linker are for: a route that nothing registers, and a request handed to a mediator, whose handler only the resolver of that pattern knows. */
+export const CHAIN_FILES: Record<string, string> = {
+  "old/routes.js": `const express = require("express");
+const { sell } = require("./shop");
+const app = express();
+app.get("/clubs", (req, res) => { res.send(sell()); });
+function registerOld(router) {
+  router.get("/old-clubs", (req, res) => { res.send(sell()); });
+}
+`,
+  "old/shop.js": `function sell() { return 1; }
+module.exports = { sell };
+`,
+  "league/ClubsController.cs": `namespace League;
+public class ClubsController {
+  private readonly IMediator _mediator;
+  public object All() { return _mediator.Send(new GetClubsQuery()); }
+}
+`,
+  "handlers/GetClubs.cs": `namespace League;
+public class GetClubsQuery : IRequest<string> { }
+public class GetClubsHandler : IRequestHandler<GetClubsQuery, string> {
+  public string Handle(GetClubsQuery request) { return "clubs"; }
+}
+`,
+};
+
 const GARAGE: SubProject = { id: "garage", name: "garage", root: "garage", kind: "go", markers: ["go.mod"], packageName: "example.com/league/garage", packageEcosystem: "go" };
 
-/** The analyses of `files`, each read in the language of its ending. */
-export const analysesOf = (files: Record<string, string>): Promise<FileAnalysis[]> => analyzeEach(files, { language: (rel) => LANGUAGES[rel.split(".").pop()!]! });
+/** The analyses of `files` in path order, each read in the language of its ending. */
+export const analysesOf = async (files: Record<string, string>): Promise<FileAnalysis[]> =>
+  (await analyzeEach(files, { language: (rel) => LANGUAGES[rel.split(".").pop()!]! })).sort(byOrdinalKey((a) => a.filePath));
 
 /** The analyses of the project, in path order. */
-export const leagueAnalyses = async (): Promise<FileAnalysis[]> => (await analysesOf(FILES)).sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
+export const leagueAnalyses = (): Promise<FileAnalysis[]> => analysesOf(LEAGUE_FILES);
 
 /** The packages it uses. */
 const PACKAGES = { declared: [{ ecosystem: "npm", name: "squad-kit" }], workspaceNames: [] } as const;

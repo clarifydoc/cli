@@ -67,7 +67,7 @@ import { packageMatchingFor } from "../extractors/registry.js";
 import { declaresSchemaTypes, factsFor, hooksFor, loadedFactsFor, packageEcosystemsOf, packageKeysOf, sharedFacts } from "./plugin-facts.js";
 import { buildImportDirectoryResolver, narrowedImportBindings, packageRootLookup, packageRootsOf, packagesOfLanguage, type ImportDirectoryResolver } from "./import-directories.js";
 import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
-import { byOrdinal, byOrdinalKey } from "./ordinal.js";
+import { inOrdinalOrder } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
 import { lambdaTargets } from "./lambda-targets.js";
@@ -315,9 +315,9 @@ function linkFiles(
 ): LinkerOutput {
   // In path order, whatever order the caller holds them in: where two
   // candidates tie, which one an index met first must not depend on it.
-  const sorted = input.every((a, i) => i === 0 || byOrdinal(input[i - 1]!.filePath, a.filePath) <= 0)
-    ? input
-    : [...input].sort(byOrdinalKey((a) => a.filePath));
+  // `linkChain` hands them over in that order; who runs the linker
+  // alone need not.
+  const sorted = inOrdinalOrder(input, (a) => a.filePath);
   const packageDirectory = buildImportDirectoryResolver(sorted, subProjects);
   const keyOfPackage = packageKeysIn(packageKeys);
   const thirdPartyImport = packages && outsidePackageImports(packages, keyOfPackage);

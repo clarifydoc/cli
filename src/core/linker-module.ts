@@ -1,9 +1,8 @@
-import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
+import type { SymbolLink } from "../types/analysis.js";
 import { applyPatches, type AnalysisPatch } from "./analysis-patches.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
-import { checkNativeVersion, hasNativeModule, nativeInstance, nativeModule, type NativeExports, type NativeInstance } from "./native-module.js";
-import { byOrdinalKey } from "./ordinal.js";
-import { pluginFactsTable } from "./plugin-facts.js";
+import { checkNativeVersion, nativeInstance, nativeModule, type NativeExports, type NativeInstance } from "./native-module.js";
+import { languagesOf, pluginFactsTable } from "./plugin-facts.js";
 
 /** The crate's `VERSION` (`native/linker/src/lib.rs`): what the two sides hand each other. */
 const LINKER_VERSION = 1;
@@ -38,33 +37,19 @@ interface LinkedParts {
   dispatchLinks: [number];
 }
 
-/** Whether there is a module to link with. */
-export const hasLinkerModule = (): boolean => hasNativeModule(LINKER);
-
-/** Ends a run that asks for the module where there is none. */
-export function requireLinkerModule(): void {
-  if (!hasLinkerModule()) {
-    throw new Error("CLARIFYDOC_ENGINE asks for the linker in Rust, and native/linker.wasm is not built: run `node scripts/build-linker.mjs`, then build the CLI, or unset the variable");
-  }
-}
-
 let compiled: WebAssembly.Module | undefined;
 
 /**
  * Does what `linkChain` does with the linker in Rust: one instance of the module takes the input in pieces, links, and
- * hands the output back in pieces. Nothing is written into `input` before the whole output is here, so a run that ends
- * with an error has changed nothing.
+ * hands the output back in pieces. The files have to be in path order: the module takes them in no other. Nothing is written
+ * into `input` before the whole output is here.
  */
 export function linkWithModule(input: ChainInput): ChainOutput {
-  const { analyses } = input;
-  const inPathOrder = byOrdinalKey<FileAnalysis>((a) => a.filePath);
-  // The dispatch resolvers of the TypeScript take the files as they come, those of the module by their paths.
-  if (analyses.some((a, at) => at > 0 && inPathOrder(analyses[at - 1]!, a) >= 0)) throw new Error("the analyses are not in the order of their paths");
   const instance = nativeInstance<LinkerExports>(LINKER, (compiled ??= nativeModule(LINKER)));
-  return applied(analyses, input.pendingLinks, run(instance, input, analyses));
+  return applied(input, run(instance, input));
 }
 
-function run({ exports: x, said }: NativeInstance<LinkerExports>, input: ChainInput, analyses: readonly FileAnalysis[]): LinkedParts {
+function run({ exports: x, said }: NativeInstance<LinkerExports>, { analyses, pendingLinks, ...rest }: ChainInput): LinkedParts {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   checkNativeVersion(LINKER, x.linker_version(), LINKER_VERSION);
@@ -103,8 +88,7 @@ function run({ exports: x, said }: NativeInstance<LinkerExports>, input: ChainIn
   };
   write(PARTS.paths, analyses.map((a) => a.filePath));
   write(PARTS.analyses, analyses);
-  write(PARTS.pluginFacts, [pluginFactsTable([...new Set(analyses.map((a) => a.language))].sort())]);
-  const { analyses: _files, pendingLinks, ...rest } = input;
+  write(PARTS.pluginFacts, [pluginFactsTable(languagesOf(analyses))]);
   write(PARTS.rest, [{ ...rest, analyses: [] }]);
   write(PARTS.pendingLinks, pendingLinks);
 
@@ -119,14 +103,10 @@ function run({ exports: x, said }: NativeInstance<LinkerExports>, input: ChainIn
 }
 
 /** Writes into the analyses and the pending links what linking changes in them, and gives what `linkChain` returns. */
-function applied(analyses: readonly FileAnalysis[], pending: readonly SymbolLink[], parts: LinkedParts): ChainOutput {
+function applied({ analyses, pendingLinks: pending }: ChainInput, parts: LinkedParts): ChainOutput {
   applyPatches(analyses, parts.patches);
-  const dropped = new Map<number, Set<number>>();
-  for (const [file, route] of parts.droppedRoutes) dropped.set(file, (dropped.get(file) ?? new Set()).add(route));
-  for (const [file, routes] of dropped) {
-    const a = analyses[file]!;
-    a.routes = a.routes.filter((_, at) => !routes.has(at));
-  }
+  const dropped = new Set(parts.droppedRoutes.map(([file, route]) => analyses[file]!.routes[route]!));
+  for (const a of new Set(parts.droppedRoutes.map(([file]) => analyses[file]!))) a.routes = a.routes.filter((route) => !dropped.has(route));
   for (const [link, alsoAt] of parts.pending) pending[link]!.alsoAt = alsoAt;
   return {
     links: parts.links.map((link) => (typeof link === "number" ? pending[link]! : link)),

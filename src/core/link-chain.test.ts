@@ -4,24 +4,13 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
 import { linkChain } from "./link-chain.js";
-import { analysesOf, recordRun } from "./linker-project-testkit.js";
+import { analysesOf, CHAIN_FILES, recordRun } from "./linker-project-testkit.js";
 import type { RecordedState } from "./linker-recording.js";
 import { readJson, readList, readRecording, replayOutput, replaySteps } from "./linker-replay-testkit.js";
 import { getProjectTestDirectories, withProjectTestDirectories } from "./test-file-detector.js";
 
 const FILES: Record<string, string> = {
-  // Nothing calls the function that registers the old route; its handler is a function of the project.
-  "web/routes.js": `const express = require("express");
-const { sell } = require("./club");
-const app = express();
-app.get("/clubs", (req, res) => { res.send(sell()); });
-function registerOld(router) {
-  router.get("/old-clubs", (req, res) => { res.send(sell()); });
-}
-`,
-  "web/club.js": `function sell() { return 1; }
-module.exports = { sell };
-`,
+  ...CHAIN_FILES,
   // The pass that joins a declaration with its definition runs before the linker.
   "engine/club.h": `class Club {
 public:
@@ -31,42 +20,41 @@ public:
   "engine/club.cpp": `#include "club.h"
 int Club::sell() { return 1; }
 `,
-  // The request is handed to a mediator: only the resolver of that pattern knows who handles it.
-  "api/ClubsController.cs": `namespace League;
-public class ClubsController {
-  private readonly IMediator _mediator;
-  public object All() { return _mediator.Send(new GetClubsQuery()); }
-}
-`,
-  "handlers/GetClubs.cs": `namespace League;
-public class GetClubsQuery : IRequest<string> { }
-public class GetClubsHandler : IRequestHandler<GetClubsQuery, string> {
-  public string Handle(GetClubsQuery request) { return "clubs"; }
-}
-`,
 };
 
 const said = (link: SymbolLink): string => `${link.sourceFile} ${link.sourceSymbol} > ${link.targetFile} ${link.targetSymbol}`;
 const PENDING: SymbolLink = { sourceFile: "engine/club.h", sourceSymbol: "Club.sell", sourceLine: 3, callName: "definition", targetFile: "engine/club.cpp", targetSymbol: "Club.sell", targetLine: 2, confidence: "EXTRACTED", strategy: "header-pair", relation: "reference", navigational: true };
-const OLD_ROUTE = "web/routes.js route:GET /old-clubs > web/club.js sell";
-const HANDLED = "api/ClubsController.cs ClubsController.All > handlers/GetClubs.cs GetClubsHandler.Handle";
+const OLD_ROUTE = "old/routes.js route:GET /old-clubs > old/shop.js sell";
+const HANDLED = "league/ClubsController.cs ClubsController.All > handlers/GetClubs.cs GetClubsHandler.Handle";
 
 describe("the steps after the linker", () => {
   let analyses: FileAnalysis[];
   beforeAll(async () => {
-    analyses = (await analysesOf(FILES)).sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
+    analyses = await analysesOf(FILES);
   }, 60_000);
 
   it("join the links of earlier passes and of dispatch, and take out the routes nothing reaches with their links", () => {
     const own = structuredClone(analyses);
     const result = linkChain({ analyses: own, packageKeys: [], testDirectories: [], pendingLinks: [PENDING, PENDING] });
     const links = result.links.map(said);
-    expect(links).toEqual(expect.arrayContaining([said(PENDING), HANDLED, "web/routes.js route:GET /clubs > web/club.js sell"]));
+    expect(links).toEqual(expect.arrayContaining([said(PENDING), HANDLED, "old/routes.js route:GET /clubs > old/shop.js sell"]));
     expect(links.filter((link) => link === said(PENDING))).toHaveLength(1);
     expect(links).not.toContain(OLD_ROUTE);
     expect(own.flatMap((a) => a.routes.map((r) => r.path))).toEqual(["/clubs"]);
     expect(result).toMatchObject({ droppedRoutes: 1, dispatchLinks: 1 });
     expect(result).not.toHaveProperty("patches");
+  });
+
+  it("take the files in path order, whatever order they come in", async () => {
+    const { "league/ClubsController.cs": clubs } = CHAIN_FILES;
+    const sorted = await analysesOf({ ...CHAIN_FILES, "league/SeasonController.cs": clubs!.replace("ClubsController", "SeasonController") });
+    const linked = (files: FileAnalysis[]) => linkChain({ analyses: files, packageKeys: [], testDirectories: [], pendingLinks: [] });
+    const own = structuredClone(sorted).reverse();
+    const result = linked(own);
+    expect(result.dispatchLinks).toBe(2);
+    expect(own.map((a) => a.filePath)).toEqual(sorted.map((a) => a.filePath).reverse());
+    expect(result).toEqual(linked(structuredClone(sorted)));
+    expect(own.reverse().flatMap((a) => a.routes.map((r) => r.path))).toEqual(["/clubs"]);
   });
 
   it("take the folders that hold test code from their input, whatever the process has declared", () => {

@@ -16,6 +16,7 @@
  */
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
 import { LINKER_SHAPES } from "./linker-shapes.js";
+import { hasNativeModule } from "./native-module.js";
 import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
 import { shortened } from "./cut-text.js";
 import { byOrdinalKey } from "./ordinal.js";
@@ -38,14 +39,27 @@ export interface EngineUnit {
   description: string;
   default: "ts" | "rust";
   shapes?: UnitShapes;
+  /** Throws where something is not there that the Rust implementation needs. Asked before every run that is not TypeScript's alone. */
+  require?: () => void;
 }
 
 /** The units this build has two implementations of, by name (lower case, no comma, colon or plus). */
 export const ENGINE_UNITS: Record<string, EngineUnit> = {
-  linker: { description: "the symbol links of a project (link-chain.ts)", default: "ts", shapes: LINKER_SHAPES },
+  linker: {
+    description: "the symbol links of a project (link-chain.ts)",
+    default: "ts",
+    shapes: LINKER_SHAPES,
+    require: () => {
+      if (hasNativeModule("linker")) return;
+      throw new Error("CLARIFYDOC_ENGINE asks for the linker in Rust, and native/linker.wasm is not built: run `node scripts/build-linker.mjs`, then build the CLI, or unset the variable");
+    },
+  },
 };
 
-/** The two implementations of a unit. Each may change the input it is given. */
+/**
+ * The two implementations of a unit. Each may change the input it is given. The one in Rust of a unit that falls back
+ * (the `warn` of {@link runUnit}) changes it only once nothing can fail any more: TypeScript goes on with the same input.
+ */
 export interface UnitImplementations<I, O> {
   ts: (input: I) => O;
   rust: (input: I) => O;
@@ -153,11 +167,23 @@ function attempt<O>(run: () => O): Outcome<O> {
  * Under `both` the Rust implementation gets a copy of the input, so the two start from the same data, and what
  * TypeScript gave is what the caller goes on with. Where both fail with the same message, that error is the unit's:
  * the message ends up in the output of an analysis.
+ *
+ * With a `warn`, a unit whose Rust implementation fails under `rust` is run by TypeScript, and `warn` is told why once.
+ * Under `both` that failure is a difference all the same.
  */
-export function runUnit<I, O>(name: string, input: I, implementations: UnitImplementations<I, O>): O {
-  const shapes = unitNamed(name).shapes ?? {};
+export function runUnit<I, O>(name: string, input: I, implementations: UnitImplementations<I, O>, warn?: (why: string) => void): O {
+  const { shapes = {}, require } = unitNamed(name);
   const engine = engineOf(name);
-  if (engine !== "both") return recordCall(name, shapes, input, () => implementations[engine](input));
+  if (engine !== "ts") require?.();
+  if (engine !== "both") {
+    return recordCall(name, shapes, input, () => {
+      if (engine === "ts" || !warn) return implementations[engine](input);
+      const rust = attempt(() => implementations.rust(input));
+      if ("output" in rust) return rust.output;
+      warn(messageOf(rust.error));
+      return implementations.ts(input);
+    });
+  }
 
   const copy = attempt(() => structuredClone(input));
   if ("error" in copy) differ(name, `its input is no plain data (${messageOf(copy.error)})`);
