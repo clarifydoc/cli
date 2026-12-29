@@ -93,6 +93,11 @@ pub fn global_component_files<'m>(among: &impl Among<'m>) -> Result<ByTag, NotAn
     Ok(components)
 }
 
+/// Whether the file configures a project of Nuxt (`NUXT_CONFIG`).
+pub(crate) fn is_nuxt_config(path: &str) -> bool {
+    js_regex!(r"(?:^|\/)nuxt\.config\.[cm]?[jt]s$").test(path)
+}
+
 /// The components that a Nuxt project uses without an import line, by the sub-project: each `.vue` file in a directory `components`,
 /// by its name and by that with its folders before it. `components/club/ClubCard.vue` is `ClubCard` alone, for Nuxt leaves out what the
 /// folders have said. A name that two files claim is left out.
@@ -101,7 +106,7 @@ pub fn auto_imported_components<'m>(among: &impl Among<'m>) -> NumberMap<Text, B
     let run = among.run();
     let mut projects: NumberMap<Text, ByTag> = NumberMap::default();
     for analysis in among.files() {
-        if js_regex!(r"(?:^|\/)nuxt\.config\.[cm]?[jt]s$").test(run.path(analysis.file_path)) {
+        if is_nuxt_config(run.path(analysis.file_path)) {
             projects.entry(project_of(analysis.project_id)).or_default();
         }
     }

@@ -188,4 +188,75 @@ const injected = {
 const nothingProvided = { files: [...VALUES, file("src/Row.vue", [], [fn("setup", 1, 9, ["league.load@4"])], { contextValues: [injects("league", "league"), provides("LostKey", "league")] }), file("src/Page.vue", [], [], {})], ask: ask("provide-inject-typed") };
 const nothingInjected = { files: [file("src/Page.vue", [], [], { contextValues: [provides("league", "league")] })], ask: ask("provide-inject-typed") };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected];
+const reads = (factory, ...paths) => paths.map((path) => ({ factory, path }));
+const watches = (name, line, of, more = {}) => ({ function: name, line, reads: of, ...more });
+const stored = (store, path, name, line, more = {}) => ({ store, path, function: name, line, spelling: `this.${path}`, ...more });
+const typed = (name, type, line = 1) => fn(name, line, line + 1, [], { returnType: type });
+
+/** A watcher runs when what it reads of a store is written, in the store or by another component. */
+const stores = {
+  files: [
+    file("src/stores/club.ts", [], [typed("useClubStore", "ClubStore"), typed("useBare", "Missing", 4), typed("useEmpty", "", 6)], { storeWatch: {
+      writes: [
+        stored("ClubStore", "filters", "setFilters", 5), stored("ClubStore", "filters.league", "setLeague", 6), stored("ClubStore", "filters.league.name", "setName", 7), stored("ClubStore", "picked.[]", "pick", 8), stored("ClubStore", "", "reset", 9, { spelling: "" }),
+        stored("ClubStore", "page", "clear", 10, { falsy: true }), stored("ClubStore", "clubs", "load", 11), stored("OtherStore", "filters.league", "setOther", 12), stored("useClubStore", "filters.league", "setOuter", 13), stored("ClubStore", "filters.league", "setLeague", 6),
+      ],
+      derived: [{ store: "ClubStore", member: "total", reads: ["page"] }, { store: "ClubStore", member: "total", reads: ["clubs*", "picked"] }, { store: "OtherStore", member: "count", reads: ["filters"] }],
+    } }, [cls("ClubStore", ["load"]), cls("OtherStore", [])]),
+    file("src/stores/index.ts", [], [], { exports: [
+      { name: "useKit", kind: "re-export", line: 1, source: "./kit" }, { name: "useClubStore", kind: "re-export", line: 1, source: "./lost" }, { name: "*", kind: "re-export", line: 2, source: "./kit" }, { name: "*", kind: "re-export", line: 3, source: "./club" },
+      { name: "useRenamed", kind: "re-export", line: 4, source: "./club", sourceName: "useClubStore" }, { name: "useClubStore", kind: "function", line: 5 }, { name: "useClubStore", kind: "re-export", line: 5, source: "" },
+    ] }),
+    file("src/stores/kit.ts", [], [], { exports: [{ name: "*", kind: "re-export", line: 1, source: "./index" }] }),
+    ...[1, 2, 3, 4, 5].map((hop) => file(`src/far/hop${hop}.ts`, [], [], { exports: [{ name: "*", kind: "re-export", line: 1, source: hop === 5 ? "../stores/club" : `./hop${hop + 1}` }] })),
+    file("src/List.vue", [["../src/stores/club", "useClubStore", "useBare", "useEmpty"]], [
+      fn("<setup>", 1, 30), ...["onLeague", "onFilters", "onAll", "onPicked", "onPage", "onTotal", "onTotalDeep", "onAny", "onOnce", "onKnown", "onEach"].map((name, place) => fn(name, place + 2, place + 2)), fn("onLeague", 40, 41),
+    ], {
+      reactiveCells: { writes: [], triggers: [{ cells: [], function: "onKnown", line: 12, immediate: true }, { cells: [], function: "onOnce", line: 11 }, { cells: [], function: "onOnce", line: 11, immediate: false }] },
+      storeWatch: {
+        watchers: [
+          watches("onLeague", 2, reads("useClubStore", "filters.league")), watches("onFilters", 3, reads("useClubStore", "filters")), watches("onAll", 4, reads("useClubStore", "filters*")), watches("onPicked", 5, reads("useClubStore", "picked*", "picked")),
+          watches("onPage", 6, reads("useClubStore", "page"), { truthyOnly: true }), watches("onPage", 6, reads("useClubStore", "page"), { truthyOnly: false }), watches("onTotal", 7, reads("useClubStore", "total.value")), watches("onTotalDeep", 8, reads("useClubStore", "total*")), watches("onAny", 9, reads("useClubStore", "*")),
+          watches("onOnce", 11, reads("useClubStore", "none"), { immediate: true }), watches("onOnce", 11, [], { immediate: true }), watches("onKnown", 12, [], { immediate: true }), watches("<setup>", 1, reads("useClubStore", "page"), { immediate: true }), watches("onEach", 13, [], { immediate: false }), watches("gone", 14, reads("useClubStore", "filters")),
+          watches("List.shown", 15, reads("useClubStore", "page")), watches("onPage", 16, [...reads("useBare", "page"), ...reads("useEmpty", "page"), ...reads("useNowhere", "page")]),
+        ],
+        writes: [stored("useClubStore", "page", "onPage", 6, { viaFactory: true }), stored("useClubStore", "page", "turn", 20, { viaFactory: true, spelling: "store.page" }), stored("useNowhere", "page", "turn", 21, { viaFactory: true }), stored("ClubStore", "page", "turn", 22)],
+      },
+    }, [cls("List", [fn("shown", 15, 16)])]),
+    file("src/Barrel.vue", [{ source: "./stores", specifiers: ["useClubStore", "useRenamed", "useStore"], aliases: { useStore: "useClubStore" } }, ["./far/hop1", "useClubStore2"], { source: "./far/hop1", specifiers: ["useFar"], aliases: { useFar: "useClubStore" } }, { source: "./far/hop2", specifiers: ["useNear"], aliases: { useNear: "useClubStore" } }, ["pinia-kit", "useKitStore"]], [
+      fn("a", 1, 2), fn("b", 3, 4), fn("c", 5, 6), fn("d", 7, 8), fn("e", 9, 10), fn("f", 11, 12),
+    ], { storeWatch: { watchers: [["a", "useClubStore"], ["b", "useRenamed"], ["c", "useStore"], ["d", "useFar"], ["e", "useNear"], ["f", "useKitStore"]].map(([name, factory], place) => watches(name, place, reads(factory, "clubs"), { immediate: true })) } }),
+    file("src/plain.ts", [], []),
+  ],
+  ask: ask("store-watch"),
+};
+
+/** A store without an import: the one function of the project, and a composable without a type only where Nuxt finds it. */
+const nuxtStores = {
+  files: [
+    { ...file("web/nuxt.config.ts", [], []), project: "web" }, { ...file("shop/nuxt.config.json.ts", [], []), project: "shop" },
+    ...["web", "shop", "app"].map((project) => ({ ...file(`${project}/stores/club.ts`, [], [typed("useClubStore", "ClubStore"), fn("useClubs", 5, 6), ...(project === "app" ? [] : [typed("useTwice", "ClubStore", 7), typed("useTwice", "ClubStore", 9)]), ...(project === "web" ? [typed("useOnce", "ClubStore", 11), fn("useWeb", 13, 14), fn("useWeb", 15, 16)] : [])], {
+      storeWatch: { writes: [stored("ClubStore", "page", "turn", 3), stored("useClubs", "clubs", "load", 6), stored("other", "clubs", "load", 6), ...(project === "web" ? [stored("useWeb", "clubs", "load", 15)] : [])] },
+    }, [cls("ClubStore", [])]), project })),
+    ...["web", "shop", "app", "none"].map((project) => ({ ...file(`${project}/Page.vue`, [], [fn("onPage", 1, 2), fn("onClubs", 3, 4), fn("onTwice", 5, 6), fn("onOnce", 7, 8), fn("onWeb", 9, 10)], { storeWatch: { watchers: [
+      watches("onPage", 1, reads("useClubStore", "page")), watches("onClubs", 3, reads("useClubs", "clubs")), watches("onTwice", 5, reads("useTwice", "page")), watches("onOnce", 7, reads("useOnce", "page")), watches("onWeb", 9, reads("useWeb", "clubs")),
+    ] } }), ...(project === "none" ? {} : { project }) })),
+  ],
+  ask: ask("store-watch"),
+};
+
+/** The state that each call of a composable makes anew is changed only by what the component itself calls. */
+const composables = {
+  files: [
+    file("src/useClubs.ts", [], [fn("useClubs", 1, 20), fn("load", 3, 4), fn("reload", 5, 6), fn("useCount", 30, 31), fn("useNothing", 33, 34)], { storeWatch: {
+      writes: [stored("useClubs", "clubs", "load", 4, { instance: true }), stored("useClubs", "clubs", "reload", 6, { instance: true }), stored("useClubs", "clubs", "drop", 7), stored("useClubs", "~seen", "drop", 8), stored("useNothing", "clubs", "drop", 9, { viaFactory: true })],
+      derived: [{ store: "useCount", member: "total", reads: ["clubs"] }, { store: "useClubs", member: "total", reads: ["clubs*", "~seen"] }],
+    } }),
+    file("src/Bare.vue", [["./useClubs", "useClubs", "useCount", "useNothing"]], [fn("onClubs", 1, 2, ["load@2", "xreload@2"]), fn("onTotal", 3, 4)], { storeWatch: { watchers: [watches("onClubs", 1, reads("useClubs", "clubs")), watches("onTotal", 3, [...reads("useClubs", "total"), ...reads("useCount", "total"), ...reads("useNothing", "clubs")])] } }),
+    file("src/Member.vue", [["./useClubs", "useClubs"]], [fn("onClubs", 1, 2)], { storeWatch: { watchers: [watches("onClubs", 1, reads("useClubs", "clubs"))] } }, [cls("Member", [fn("open", 5, 6, ["clubs.reload@5"])])]),
+  ],
+  ask: ask("store-watch"),
+};
+const nothingWatched = { files: [file("src/a.ts", [], [fn("onPage", 1, 2)], { storeWatch: { watchers: [watches("onPage", 1, [], { immediate: true })] } }), file("src/b.ts", [], [], { storeWatch: { writes: [] } })], ask: ask("store-watch") };
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched];

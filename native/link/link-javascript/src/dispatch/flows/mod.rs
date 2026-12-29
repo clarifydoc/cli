@@ -44,6 +44,11 @@ impl<'m> Code<'m> {
         functions.chain(methods)
     }
 
+    /// The first of the file under a symbol.
+    fn named(run: &Run<'m>, file: &'m FileAnalysis, symbol: Text) -> Option<Code<'m>> {
+        Code::all_of(run, file).find(|code| code.symbol(run) == symbol)
+    }
+
     /// Its name, that of a method with the class before it (`ClubPage.save`).
     fn symbol(self, run: &Run) -> Text {
         match self.class {
