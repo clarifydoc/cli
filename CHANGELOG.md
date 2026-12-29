@@ -3,6 +3,18 @@
 User-facing changes to the `clarifydoc` CLI, its MCP server and its library exports. Earlier versions are
 recorded in the git history only.
 
+## Unreleased
+
+### Changed
+
+- **New license.** ClarifyDoc moves from the MIT License to the [Apache License 2.0](LICENSE). It stays open source and
+  free, commercial use included. New: who passes it or a work based on it on to others keeps the attribution in
+  `NOTICE` and marks the files they changed. Version 1.4.0 and earlier stay under the MIT License.
+
+### Added
+
+- `NOTICE` and `THIRD-PARTY-NOTICES.md`: the attribution to keep, and where the license of each component of others is.
+
 ## 1.4.0 — 2026-12-22
 
 Extractor 1.775.0 → 1.846.0: every cached analysis is read again once.

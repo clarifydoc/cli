@@ -14,6 +14,8 @@
     "ci",
     "CHANGELOG.md",
     "SECURITY.md",
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md",
     "server.json"
   ],
   "bin": {
@@ -38,7 +40,7 @@
     "documentation"
   ],
   "author": "",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "dependencies": {
     "antlr4ng": "^3.0.16",
     "commander": "^15.1.0",

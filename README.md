@@ -614,4 +614,8 @@ Every analyzed file is tracked in `manifest.json` by **SHA-256 of its contents**
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Security reports: [SECURITY.md](SECURITY.md).
+Apache License 2.0 — see [LICENSE](LICENSE). Who passes ClarifyDoc or a work based on it on to others keeps the license
+and the attribution in [NOTICE](NOTICE), and marks the files they changed. Version 1.4.0 and earlier are under the MIT
+License. Components of others keep their own licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Security reports: [SECURITY.md](SECURITY.md).
