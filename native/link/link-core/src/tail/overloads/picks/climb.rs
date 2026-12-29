@@ -12,7 +12,7 @@ use crate::classes::{
 };
 use crate::rules::BY_RECEIVER_TYPE;
 use crate::tables::TypeRef;
-use crate::{Fit, MemberSide, Res, Stop};
+use crate::{Fit, MemberSide, Res};
 use link_api::{is_said, NumberMap, Text, ValueForm};
 use model::{CallFactsHas, FileId, FunctionInfo, SymbolLinkRelation, SymbolLinkStrategy};
 use std::cell::{Cell, RefCell};
@@ -80,21 +80,10 @@ impl<'m> Picking<'_, '_, 'm> {
         }
         let own = (of.target_file, of.target_symbol);
         let climb_from = |class: TypeRef| -> Res<Option<Hit>> {
-            let stopped: Cell<Option<Stop>> = Cell::new(None);
-            let unusable = |file: FileId, symbol: Text| {
-                taken.past_own && (file, symbol) == own
-                    || match self.takes_all(file, symbol, taken) {
-                        Ok(takes) => !takes,
-                        Err(stop) => {
-                            stopped.set(Some(stop));
-                            false
-                        }
-                    }
-            };
+            let unusable = |file: FileId, symbol: Text| Ok(taken.past_own && (file, symbol) == own || !self.takes_all(file, symbol, taken)?);
             let walk =
                 MemberWalk { through_implements: true, unusable: Some(&unusable), ..MemberWalk::of(method, Some(of.source_file), MemberSide::Instance, false) };
-            let hit = cx.method_along_ancestors(class, walk, &mut Seen::default())?;
-            stopped.take().map_or(Ok(hit), Err)
+            cx.method_along_ancestors(class, walk, &mut Seen::default())
         };
         let Some(hit) = climb_from(TypeRef { name: owner, file: of.target_file })? else { return Ok(None) };
         if (hit.file, hit.symbol) == own || !self.takes_all(hit.file, hit.symbol, taken)? {
@@ -272,19 +261,9 @@ impl<'m> Picking<'_, '_, 'm> {
                 }
                 Ok(false)
             };
-            let stopped: Cell<Option<Stop>> = Cell::new(None);
-            let unusable = |file: FileId, symbol: Text| match adds(file, symbol) {
-                Ok(adds) => !adds,
-                Err(stop) => {
-                    stopped.set(Some(stop));
-                    false
-                }
-            };
+            let unusable = |file: FileId, symbol: Text| adds(file, symbol).map(|adds| !adds);
             let walk = MemberWalk { through_implements: true, unusable: Some(&unusable), ..MemberWalk::of(method, None, MemberSide::Instance, false) };
             let hit = cx.method_along_ancestors(TypeRef { name: owner, file: of.target_file }, walk, &mut Seen::default())?;
-            if let Some(stop) = stopped.take() {
-                return Err(stop);
-            }
             hit.map_or(Ok(false), |hit| adds(hit.file, hit.symbol))
         })
     }

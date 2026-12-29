@@ -213,7 +213,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !asks_only(hit.file, hit.symbol) {
             return Ok(Some(hit));
         }
-        let walk = MemberWalk { unusable: Some(&asks_only), ..MemberWalk::of(method, None, side, true) };
+        let walk = MemberWalk { unusable: Some(&|file, symbol| Ok(asks_only(file, symbol))), ..MemberWalk::of(method, None, side, true) };
         if let Some(body) = self.method_along_ancestors(TypeRef { name, file }, walk, &mut Seen::default())? {
             return Ok(Some(body));
         }

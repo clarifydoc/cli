@@ -183,7 +183,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         if !takes_none(class) {
             return Ok(None);
         }
-        let cannot = |_: FileId, symbol: Text| texts.find(before_last_point(texts.get(symbol))).is_none_or(takes_none);
+        let cannot = |_: FileId, symbol: Text| Ok(texts.find(before_last_point(texts.get(symbol))).is_none_or(takes_none));
         let from = TypeRef { name: class, file: site.file };
         let asked = MemberWalk { through_implements: true, unusable: Some(&cannot), ..MemberWalk::of(name, None, MemberSide::Instance, false) };
         let hit = self.method_along_ancestors(from, asked, &mut Seen::default())?;

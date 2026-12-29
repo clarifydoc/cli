@@ -8,7 +8,6 @@ use crate::{Cx, Res, TypeRef};
 use link_api::{NumberSet, Text};
 use link_shared::only;
 use model::FileId;
-use std::cell::Cell;
 
 /// Makes the links from the methods of the interfaces to the methods of the classes that implement them, into [`Tail::fanout`].
 /// It is the part of the TypeScript that `linkFiles` holds itself. A call lands on the one implementation where it is linked,
@@ -91,21 +90,10 @@ impl Cx<'_, '_> {
             return Ok(own);
         }
         // The overloads of the class itself have other parameters. Those of a base may have these.
-        let stopped = Cell::new(None);
-        let unusable = |file: FileId, symbol: Text| match answering(Hit { file, symbol, line: 0 }) {
-            Ok(found) => found.is_empty(),
-            Err(stop) => {
-                stopped.set(Some(stop));
-                false
-            }
-        };
+        let unusable = |file: FileId, symbol: Text| answering(Hit { file, symbol, line: 0 }).map(|found| found.is_empty());
         let walk = MemberWalk { unusable: Some(&unusable), ..MemberWalk::of(method, None, MemberSide::Instance, false) };
         let above = self.method_along_ancestors(class, walk, &mut Seen::default())?;
-        match (stopped.take(), above) {
-            (Some(stop), _) => Err(stop),
-            (None, Some(above)) => answering(above),
-            (None, None) => Ok(Vec::new()),
-        }
+        above.map_or_else(|| Ok(Vec::new()), answering)
     }
 
     /// The classes that implement one of the interfaces, each once.

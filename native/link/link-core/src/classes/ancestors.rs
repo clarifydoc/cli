@@ -36,7 +36,7 @@ pub(crate) struct MemberWalk<'w> {
     /// Behind the superclass come the interfaces too, each with its own ancestors.
     pub through_implements: bool,
     /// The declaration does not count as the answer, and the walk goes on past it.
-    pub unusable: Option<&'w dyn Fn(FileId, Text) -> bool>,
+    pub unusable: Option<&'w dyn Fn(FileId, Text) -> Res<bool>>,
 }
 
 impl MemberWalk<'_> {
@@ -129,7 +129,7 @@ impl<'m> Cx<'_, 'm> {
         if !self.no_call_reaches(hit.file, hit.symbol, near) {
             return Ok(Some(hit));
         }
-        let unusable = |file, symbol| self.no_call_reaches(file, symbol, near);
+        let unusable = |file, symbol| Ok(self.no_call_reaches(file, symbol, near));
         let past = MemberWalk { unusable: Some(&unusable), ..asked };
         Ok(self.method_along_ancestors(class, past, &mut Seen::default())?.or(Some(hit)))
     }
@@ -188,7 +188,7 @@ impl<'m> Cx<'_, 'm> {
             }
         }
         if let Some(def) = self.member_symbol(class, asked.method).filter(|def| asked.counts(def)) {
-            if !asked.unusable.is_some_and(|unusable| unusable(class.file, def.name)) {
+            if !asked.unusable.map_or(Ok(false), |unusable| unusable(class.file, def.name))? {
                 // The accessor of a property of a base (`Count` → `GetCount`) runs as the class at the start overrides it.
                 let accessor = below.map_or(Ok(None), |below| self.accessor_override(def.name, asked.method, below, asked.near))?;
                 return Ok(Told::Is(accessor.unwrap_or(Hit::of(class.file, def))));
