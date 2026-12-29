@@ -6,6 +6,7 @@ mod composables;
 mod subscriptions;
 mod targets;
 
+use crate::components::has_tag_key;
 use crate::dispatch::tags::markup::{emitted_names, markup_emit, only_emits};
 use crate::dispatch::tags::scripts::{Scripts, TEMPLATE};
 use crate::dispatch::targets::distinct_targets;
@@ -63,11 +64,11 @@ impl Links {
         let key = run.texts.get(event);
         // A component that declares its events has no others: one that it leaves out is an event of the element itself.
         let declared = child.declared_emits(model);
-        if declared.is_some_and(|names| !names.of(model).iter().any(|name| is_event(run.text(*name), key))) {
+        if declared.is_some_and(|names| !names.of(model).iter().any(|name| has_tag_key(run.text(*name), key))) {
             return Ok(());
         }
         let in_markup = markup_emit(run, child, key);
-        let events: Vec<&EventInfo> = child.events.of(model).iter().filter(|known| is_event(run.text(known.name), key)).collect();
+        let events: Vec<&EventInfo> = child.events.of(model).iter().filter(|known| has_tag_key(run.text(known.name), key)).collect();
         // A component that emits by its data (`$emit(button.event)`) emits what a user states as such an event.
         let by_data = child.dynamic_emits(model).unwrap_or_default().of(model);
         let is_by_data = events.is_empty() && in_markup.is_none();
@@ -116,10 +117,6 @@ impl Links {
         }
         Ok(())
     }
-}
-
-fn is_event(name: &str, key: &str) -> bool {
-    crate::components::tag_key(name) == key
 }
 
 /// The lines that emit an event: those that it states, or else its own.

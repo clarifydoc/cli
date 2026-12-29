@@ -1,6 +1,6 @@
 //! What the attributes of a template say of events, and the tags of Angular.
 
-use crate::components::{tag_key, ByTag};
+use crate::components::{has_tag_key, tag_key, ByTag};
 use js_regex::{dynamic, escape, js_regex};
 use link_api::Run;
 use link_shared::dispatch::DispatchCx;
@@ -27,7 +27,7 @@ pub fn markup_emit<'m>(run: &Run<'m>, component: &FileAnalysis, event: &str) -> 
     component.interactive_elements.of(run.model()).iter().find_map(|element| {
         let handler = run.text(element.handler?);
         let output = output_emitted(handler).filter(|_| run.text(element.event).starts_with('('));
-        let name = emitted_names(handler).into_iter().chain(output).find(|name| tag_key(name) == event)?;
+        let name = emitted_names(handler).into_iter().chain(output).find(|name| has_tag_key(name, event))?;
         Some((name, element.line))
     })
 }

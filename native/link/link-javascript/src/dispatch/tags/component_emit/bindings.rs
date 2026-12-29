@@ -1,6 +1,6 @@
 //! What the users of the components bind to their events.
 
-use crate::components::tag_key;
+use crate::components::{has_tag_key, tag_key};
 use crate::dispatch::tags::attribute_function;
 use crate::dispatch::tags::markup::Selectors;
 use crate::dispatch::tags::scripts::Scripts;
@@ -87,8 +87,8 @@ impl Binding<'_> {
         let model = run.model();
         let tag = tag_key(run.text(self.tag));
         let by_tag = self.parent.event_literals_by_tag(model);
-        let own = by_tag.and_then(|by_tag| by_tag.rows(model).iter().find(|known| tag_key(run.text(known.key)) == tag).map(|known| known.value));
+        let own = by_tag.and_then(|by_tag| by_tag.rows(model).iter().find(|known| has_tag_key(run.text(known.key), &tag)).map(|known| known.value));
         let stated = own.or_else(|| self.parent.event_literals(model)).unwrap_or_default();
-        stated.of(model).iter().any(|name| tag_key(run.text(*name)) == event)
+        stated.of(model).iter().any(|name| has_tag_key(run.text(*name), event))
     }
 }

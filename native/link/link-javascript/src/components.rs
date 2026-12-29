@@ -70,7 +70,22 @@ impl ByTag {
 /// A tag as it is compared: `ClubCard` is `club-card`.
 // port: src/extractors/plugins/javascript/dispatch.ts#tagKey@869798e4d9a3
 pub fn tag_key(name: &str) -> String {
+    if name.is_ascii() {
+        return ascii_tag_key(name).map(char::from).collect();
+    }
     name.to_lowercase().replace('-', "")
+}
+
+fn ascii_tag_key(name: &str) -> impl Iterator<Item = u8> + '_ {
+    name.bytes().filter(|letter| *letter != b'-').map(|letter| letter.to_ascii_lowercase())
+}
+
+/// Whether a name has this [`tag_key`], without a new text for a name of ASCII letters.
+pub fn has_tag_key(name: &str, key: &str) -> bool {
+    if name.is_ascii() {
+        return ascii_tag_key(name).eq(key.bytes());
+    }
+    tag_key(name) == key
 }
 
 /// The components that are registered for the whole app (`app.component("ClubCard", ClubCard)`). A name that two registrations
@@ -181,5 +196,21 @@ impl<'t, 'm: 't, A: Among<'m>> TagsOf<'t, 'm, A> {
     /// The file of a tag. None for a component of a package.
     pub fn child(&self, tag: &str) -> Result<Option<FileId>, NotAnswered> {
         self.source(tag).map_or(Ok(None), |source| self.among.resolve_target(source, self.user.file_path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_and_its_tag_have_one_key() {
+        // The last letter of a Greek word has a lower case of its own.
+        for (name, key) in [("ClubCard", "clubcard"), ("club-card", "clubcard"), ("-", ""), ("", ""), ("ΣΑΣ-Club", "σαςclub"), ("Fußball-Card", "fußballcard")]
+        {
+            assert_eq!(tag_key(name), key);
+            assert!(has_tag_key(name, key), "{name}");
+            assert!(!has_tag_key(name, "club"), "{name}");
+        }
     }
 }

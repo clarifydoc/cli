@@ -1,7 +1,7 @@
 //! A file whose template has the tag of a component that hands something back to its users. Such a file is one of the users, also where
 //! it binds nothing on the tag: nobody comes through it to what another page binds.
 
-use crate::components::tag_key;
+use crate::components::{has_tag_key, tag_key};
 use crate::dispatch::children::Children;
 use crate::dispatch::tags::prop_callback::is_prop;
 use crate::dispatch::targets::Spans;
@@ -34,16 +34,16 @@ fn links_of(cx: &DispatchCx, is_open: bool) -> Res<Vec<DispatchLink>> {
             if child == parent.file_path || !bound.0.contains(&child) {
                 continue;
             }
+            if tag.info.props.of(model).iter().any(|prop| run.text(*prop) == "...spread") != is_open {
+                continue;
+            }
             let name = run.text(tag.info.name);
             let spans = spans.in_file(run, child);
             let of_name = |name: &str| {
                 let key = tag_key(name);
-                spans.iter().find(|span| tag_key(run.texts.get(span.symbol)) == key)
+                spans.iter().find(|span| has_tag_key(run.texts.get(span.symbol), &key))
             };
             let Some(span) = of_name(stem(run.path(child))).or_else(|| of_name(name)).or_else(|| spans.first()) else { continue };
-            if tag.info.props.of(model).iter().any(|prop| run.text(*prop) == "...spread") != is_open {
-                continue;
-            }
             let source = Spot { file: parent.file_path, symbol: run.texts.keep("(reference)"), line: tag.info.line };
             let link = DispatchLink::between(source, run.texts.keep(&["render:", name].concat()), span.at(child), Confidence::Extracted);
             links.push(DispatchLink { relation: Some(SymbolLinkRelation::Reference), ..link });
