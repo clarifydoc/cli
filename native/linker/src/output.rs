@@ -27,6 +27,7 @@ struct Part {
 /// - `links`: a link, or the number of the pending link that stands there itself;
 /// - `needs`, `attributeWrites`, `libraryTypes`: as `ChainOutput` has them;
 /// - `dispatchLinks`: one number.
+#[derive(Default)]
 pub struct Output {
     parts: Vec<Part>,
     /// The next item: its part, and its place there.
@@ -37,7 +38,7 @@ pub struct Output {
 impl Output {
     pub(crate) fn of(tail: &'static Tail<'static, 'static>, dispatch_links: usize) -> Self {
         let (cx, pending) = (tail.cx, &tail.pending_ids);
-        let mut output = Output { parts: Vec::new(), part: 0, at: 0 };
+        let mut output = Output::default();
         output.list("patches", &cx.tables.patches, move |w, patch| written::patch(w, cx, patch));
         output.list("droppedRoutes", &tail.dropped_routes, |w, (file, route)| two(w, |w| w.whole(file.index() as i64), |w| w.whole((*route).into())));
         let folded: Vec<_> = pending.iter().enumerate().filter_map(|(at, link)| Some((at, tail.links.get(*link).also_at?))).collect();
@@ -59,7 +60,7 @@ impl Output {
         output
     }
 
-    fn list<T: 'static>(&mut self, name: &'static str, items: impl AsRef<[T]> + 'static, write: impl Fn(&mut Writer, &T) + 'static) {
+    pub(crate) fn list<T: 'static>(&mut self, name: &'static str, items: impl AsRef<[T]> + 'static, write: impl Fn(&mut Writer, &T) + 'static) {
         self.parts.push(Part { name, count: items.as_ref().len(), item: Box::new(move |w, at| write(w, &items.as_ref()[at])) });
     }
 

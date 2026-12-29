@@ -12,3 +12,4 @@ link-api = { workspace = true }
 link-core = { workspace = true }
 link-plugins = { workspace = true }
 model = { workspace = true }
+pass-graph = { workspace = true }

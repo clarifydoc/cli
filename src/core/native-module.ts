@@ -91,22 +91,29 @@ export function checkNativeVersion(name: string, version: number, expected: numb
   if (version !== expected) throw new Error(`${name} module is version ${version}, expected ${expected}`);
 }
 
-/**
- * Writes texts into the memory of an instance, one at a time and as UTF-8, and says where the text lies. All of them go
- * into one buffer, which grows for a longer text.
- */
-export function textWriter(x: NativeExports): (text: string) => { ptr: number; length: number } {
-  const encoder = new TextEncoder();
+/** Gives a place in the memory of an instance with room for so many bytes: always the same one, moved where it has to grow. */
+function room(x: NativeExports): (need: number) => { ptr: number; size: number } {
   let [ptr, size] = [0, 0];
-  return (text) => {
-    // UTF-8 takes at most three bytes per UTF-16 code unit.
-    const need = text.length * 3;
+  return (need) => {
     if (need > size || size === 0) {
       if (size > 0) x.dealloc(ptr, size);
       size = Math.max(need, size * 2, 1 << 16);
       // An address behind 2 GB comes back as a negative number.
       ptr = x.alloc(size) >>> 0;
     }
+    return { ptr, size };
+  };
+}
+
+/**
+ * Writes texts into the memory of an instance, one at a time and as UTF-8, and says where the text lies. All of them go
+ * into one buffer, which grows for a longer text.
+ */
+export function textWriter(x: NativeExports, roomFor = room(x)): (text: string) => { ptr: number; length: number } {
+  const encoder = new TextEncoder();
+  return (text) => {
+    // UTF-8 takes at most three bytes per UTF-16 code unit.
+    const { ptr, size } = roomFor(text.length * 3);
     // A memory that has grown has a new buffer, so the view is made for each text.
     const { written } = encoder.encodeInto(text, new Uint8Array(x.memory.buffer, ptr, size));
     return { ptr, length: written };
@@ -124,8 +131,11 @@ const [DONE, PIECE] = [0, 1];
 /** A piece of an input is cut behind the line that makes it longer than this: the whole of it can be longer than any string. */
 const PIECE_LENGTH = 1 << 20;
 
-/** A call of a module that is given a text, which lies in its memory. */
-type TextCall = (ptr: number, length: number) => number;
+/** So many numbers go over in one call. */
+const NUMBERS = 1 << 18;
+
+/** A call of a module that is given a text, or a list of numbers, which lies in its memory. */
+export type TextCall = (ptr: number, length: number) => number;
 
 /** The calls of one state of a module. */
 export interface NativeCalls {
@@ -135,6 +145,11 @@ export interface NativeCalls {
   askWith(text: string, call: TextCall): number;
   /** Hands over a list, each value a line of JSON, in as many calls as its length takes. An empty list takes none. */
   hand(values: Iterable<unknown>, take: TextCall): void;
+  /**
+   * Hands over a list of whole numbers, four bytes each, the lowest first, in as many calls as its length takes. `write`
+   * gets the function that adds one. An empty list takes no call.
+   */
+  handNumbers(write: (add: (number: number) => void) => void, take: TextCall): void;
   /** What the last call gave. It lies in the memory of the module until the next one. */
   result(): Uint8Array;
   /** The same as text. */
@@ -146,7 +161,8 @@ export interface NativeCalls {
 /** The calls of a state that the module has opened. All texts go through one buffer. */
 export function nativeCalls({ exports: x, said }: NativeInstance<AnsweringExports>, state: number): NativeCalls {
   const decoder = new TextDecoder();
-  const put = textWriter(x);
+  const roomFor = room(x);
+  const put = textWriter(x, roomFor);
   const result = (): Uint8Array => new Uint8Array(x.memory.buffer, x.result_ptr(state) >>> 0, x.result_len(state));
   const text = (): string => decoder.decode(result());
   const ask = (call: () => number): number => {
@@ -176,6 +192,23 @@ export function nativeCalls({ exports: x, said }: NativeInstance<AnsweringExport
         lines = "";
       }
       if (lines) askWith(lines, take);
+    },
+    handNumbers(write, take) {
+      const numbers = new DataView(new ArrayBuffer(NUMBERS * 4));
+      let length = 0;
+      const send = (): void => {
+        const { ptr } = roomFor(length);
+        new Uint8Array(x.memory.buffer, ptr, length).set(new Uint8Array(numbers.buffer, 0, length));
+        ask(() => take(ptr, length));
+        length = 0;
+      };
+      write((number) => {
+        if (number !== (number | 0)) throw new Error(`${number} is no whole number of four bytes`);
+        numbers.setInt32(length, number, true);
+        length += 4;
+        if (length === numbers.byteLength) send();
+      });
+      if (length > 0) send();
     },
     result,
     text,

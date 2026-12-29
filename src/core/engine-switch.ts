@@ -59,6 +59,11 @@ export const ENGINE_UNITS: Record<string, EngineUnit> = {
     default: "ts",
     require: needsModule("file-reader", "the file reader"),
   },
+  graph: {
+    description: "the communities, the topology insights and the blast radius of a project (graph-insights.ts)",
+    default: "ts",
+    require: needsModule("linker", "the graph insights"),
+  },
   linker: {
     description: "the symbol links of a project (link-chain.ts)",
     default: "ts",

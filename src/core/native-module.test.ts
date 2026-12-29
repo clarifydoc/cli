@@ -56,7 +56,7 @@ describe("the calls of a state", () => {
       new Uint8Array(exports.memory.buffer, at, length).set(bytes);
       return answer.startsWith("{") ? 1 : -1;
     };
-    return { calls, handed, take, next, said };
+    return { exports, calls, handed, take, next, said };
   }
 
   it("a list goes over in lines, and is cut behind the one that makes a piece long enough", () => {
@@ -68,6 +68,19 @@ describe("the calls of a state", () => {
     expect(handed).toEqual([`"Club\\n"\n{"goals":3}\n"${long}"\n`, '"away"\nnull\n']);
     calls.hand([long], take);
     expect(handed).toHaveLength(3);
+  });
+
+  it("numbers go over four bytes each, in calls of a million bytes", () => {
+    const { calls, exports } = pit();
+    const taken: Int32Array[] = [];
+    const take = (ptr: number, size: number): number => (taken.push(new Int32Array(exports.memory.buffer.slice(ptr, ptr + size))), 0);
+    calls.handNumbers(() => {}, take);
+    expect(taken).toEqual([]);
+    const goals = Array.from({ length: (1 << 18) + 2 }, (_, at) => at - 7);
+    calls.handNumbers((add) => goals.forEach(add), take);
+    expect(taken.map((list) => list.length)).toEqual([1 << 18, 2]);
+    expect(taken.flatMap((list) => [...list])).toEqual(goals);
+    for (const no of [1.5, 2 ** 31, Number.NaN, undefined as never]) expect(() => calls.handNumbers((add) => add(no), take)).toThrow(`${no} is no whole number of four bytes`);
   });
 
   it("an answer in pieces is its lists by name, whatever the name", () => {

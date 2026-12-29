@@ -2,9 +2,10 @@
 //!
 //! `src/core/linker-module.ts` is the other side. It hands the input over in pieces, a part after the other ([`Part`]), asks
 //! for the run and takes the output in pieces. An instance serves one run and is dropped with it, so what is read and built
-//! stays where it is until then. What the module cannot do is an error with its text; a panic ends the instance.
+//! stays where it is until then. `src/core/graph-module.ts` asks an instance for the graph insights (`graph.rs`) in the same way. What the module cannot do is an error with its text; a panic ends the instance.
 
 mod exports;
+mod graph;
 mod input;
 mod output;
 mod pending;
@@ -13,13 +14,14 @@ mod room;
 mod run;
 mod written;
 
+pub use graph::{Graph, GraphInput, GraphPart, Step};
 pub use input::{Input, Part};
 pub use output::Output;
 pub use run::link;
 
 /// What the two sides agree on: the exports, the parts of the input and those of the output. `LINKER_VERSION` of
 /// `src/core/linker-module.ts` is the same number.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Why there is no output.
 pub type Done<T> = Result<T, String>;

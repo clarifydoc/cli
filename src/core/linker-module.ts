@@ -1,11 +1,11 @@
 import type { SymbolLink } from "../types/analysis.js";
 import { applyPatches, type AnalysisPatch } from "./analysis-patches.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
-import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeInstance } from "./native-module.js";
+import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls } from "./native-module.js";
 import { languagesOf, pluginFactsTable } from "./plugin-facts.js";
 
 /** The crate's `VERSION` (`native/linker/src/lib.rs`): what the two sides hand each other. */
-const LINKER_VERSION = 1;
+const LINKER_VERSION = 2;
 const LINKER = "linker";
 
 interface LinkerExports extends AnsweringExports {
@@ -13,6 +13,8 @@ interface LinkerExports extends AnsweringExports {
   linker_open(): number;
   take(linker: number, part: number, ptr: number, len: number): number;
   finish(linker: number): number;
+  take_graph(linker: number, part: number, ptr: number, len: number): number;
+  graph_step(linker: number, step: number): number;
   next_piece(linker: number): number;
 }
 
@@ -33,21 +35,26 @@ interface LinkedParts {
 
 let compiled: WebAssembly.Module | undefined;
 
+/** A linker of its own in a new instance of the module, and the calls of it. */
+export function openLinker(): { exports: LinkerExports; linker: number; calls: NativeCalls } {
+  const instance = nativeInstance<LinkerExports>(LINKER, (compiled ??= nativeModule(LINKER)));
+  const { exports } = instance;
+  checkNativeVersion(LINKER, exports.linker_version(), LINKER_VERSION);
+  const linker = exports.linker_open();
+  return { exports, linker, calls: nativeCalls(instance, linker) };
+}
+
 /**
  * Does what `linkChain` does with the linker in Rust: one instance of the module takes the input in pieces, links, and
  * hands the output back in pieces. The files have to be in path order: the module takes them in no other. Nothing is written
  * into `input` before the whole output is here.
  */
 export function linkWithModule(input: ChainInput): ChainOutput {
-  const instance = nativeInstance<LinkerExports>(LINKER, (compiled ??= nativeModule(LINKER)));
-  return applied(input, run(instance, input));
+  return applied(input, run(input));
 }
 
-function run(instance: NativeInstance<LinkerExports>, { analyses, pendingLinks, ...rest }: ChainInput): LinkedParts {
-  const { exports: x } = instance;
-  checkNativeVersion(LINKER, x.linker_version(), LINKER_VERSION);
-  const linker = x.linker_open();
-  const calls = nativeCalls(instance, linker);
+function run({ analyses, pendingLinks, ...rest }: ChainInput): LinkedParts {
+  const { exports: x, linker, calls } = openLinker();
   const hand = (part: number, values: Iterable<unknown>): void => calls.hand(values, (ptr, length) => x.take(linker, part, ptr, length));
   hand(PARTS.paths, analyses.map((a) => a.filePath));
   hand(PARTS.analyses, analyses);

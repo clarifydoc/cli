@@ -35,7 +35,7 @@ import {
 import { detectSubProjects, assignProjectId } from "./project-detector.js";
 import { DeployRejects } from "./deploy-rejects.js";
 import { detectDeployment } from "./deployment.js";
-import { readInfraReferences, withReferenceEdges } from "./infra-references.js";
+import { readInfraReferences } from "./infra-references.js";
 import { procfileEntries, repoFiles } from "./dockerfiles.js";
 import { detectGitopsReleases } from "./gitops-releases.js";
 import { resolveViewBySuffix, pickByPathAffinity, extensionFamily, isFragmentExtension, escapeRegex } from "../extractors/plugins/shared/path-utils.js";
@@ -137,7 +137,6 @@ import { TOOL_VERSION } from "./version.js";
 import { SCHEMA_VERSION } from "./element-registry.js";
 import { detectDuplicates } from "./duplication-detector.js";
 import { classifyFileLayers, detectLayerViolations, detectRuleViolations, layerDisagreements, layerEvidence, ruleVerdicts, type LayerTier } from "./layer-analyzer.js";
-import { analyzeBlastRadius } from "./blast-radius.js";
 import { attachTraceImpact } from "./trace-impact.js";
 import { attachRiskVerdicts } from "./risk-verdict.js";
 import { computeImpactDiff } from "./impact-diff.js";
@@ -147,8 +146,7 @@ import { dropUnseenNoiseCalls } from "./noise-calls.js";
 import { dropYieldedClasses } from "./yielded-classes.js";
 import { computeHealthScore, failingImportCycles } from "./health-scorer.js";
 import { generateSuggestions } from "./suggestions-engine.js";
-import { detectCommunities, groupCommunities } from "./community-detector.js";
-import { findGodNodes, findSurprisingConnections, suggestQuestions } from "./topology-analyzer.js";
+import { graphInsights } from "./graph-insights.js";
 import { dedupSymbolLinks, dedupSymbolLinksAppend, dropNameCollisionReferences } from "./symbol-dedup.js";
 import { isDockerAvailable } from "../lsp/docker-runner.js";
 import { getConfigsForLanguages } from "../lsp/lsp-configs.js";
@@ -2245,19 +2243,11 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     }
     if (sketched) progress.detail(`  Seam sketches: ${sketched} god file(s)`);
   }
-  progress.status("Detecting communities...");
-  const fileList = allAnalyses.map((a) => a.filePath);
-  const { communities, cohesion } = detectCommunities(linkGraph, fileList);
-
-  progress.status("Computing topology insights...");
-  const godNodes = findGodNodes(componentGraph, fileList, 10);
-  const surprisingConnections = findSurprisingConnections(linkGraph, communities, componentGraph, 5);
-  const suggestedQuestions = suggestQuestions(linkGraph, communities, cohesion, componentGraph, fileList, 7);
-
-  progress.status("Computing blast radius and health score...");
-  const lineCounts = new Map<string, number>();
-  for (const a of allAnalyses) if (a.lineCount !== undefined) lineCounts.set(a.filePath, a.lineCount);
-  const blastRadius = analyzeBlastRadius(withReferenceEdges(componentGraph, fileReferences), symbolLinks, allAnalyses.length, { lineCounts, codeFiles: knownFiles });
+  const { communities, cohesion, communityGroups, godNodes, surprisingConnections, suggestedQuestions, blastRadius } = graphInsights(
+    { files: allAnalyses.map((a) => ({ path: a.filePath, lineCount: a.lineCount })), linkGraph, componentGraph, fileReferences, symbolLinks },
+    (message) => progress.status(message),
+    (message) => progress.warn(message),
+  );
 
   progress.status("Building entity and data-access graphs...");
   // Per-class type-usage blast — attach to the BlastRadiusInfo for the file
@@ -2890,7 +2880,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
             projects: subProjects,
             routes: allRoutes,
             access: symbolDataAccess,
-            groups: groupCommunities(linkGraph, communities),
+            groups: communityGroups,
             links: linkGraph,
             anchors: new Set([...allRoutes.map((r) => r.filePath ?? ""), ...allScreens.map((x) => x.filePath)].filter(Boolean)),
           }),
