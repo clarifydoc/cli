@@ -1,5 +1,5 @@
 {
-"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".java":"java",".kt":"kotlin",".jsp":"jsp",".jspx":"jsp",".xml":"springxml"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"java":"jvm","kt":"jvm"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(java|kt)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[],"externalModulePrefixes":["re","Path","string","file"],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"java":{"has":{"collectionElementOf":true},"importsDeclaredPackages":true,"packageEcosystems":["maven"],"valueOut":{"arrayIndex":true}},"kotlin":{"has":{"collectionElementOf":true},"importsDeclaredPackages":true,"packageEcosystems":["maven"],"valueOut":{"index":"get"}},"jsp":{"has":{}},"springxml":{"has":{}}},"loaded":{"java":{"hasLoaded":{"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"refusesArgument":true,"handedArguments":true,"valueForm":true,"valueSupertypes":true,"libraryAncestors":true,"resultTypeHint":true,"libraryMemberResult":true,"libraryStaticResult":true}}},"jsp":{"hasLoaded":{}},"kotlin":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"refusesArgument":true,"valueSupertypes":true,"libraryAncestors":true,"resultTypeHint":true}}},"springxml":{"hasLoaded":{}}}},
+"table": {"shared":{"builtinMembers":[],"languageOfExtension":{".java":"java",".kt":"kotlin",".kts":"kotlin",".jsp":"jsp",".jspx":"jsp",".xml":"springxml"},"languageOfNamedFile":{},"pathScopedExtensions":[],"extensionsOfFamily":{},"familyOfExtension":{"java":"jvm","kt":"jvm","kts":"jvm"},"fragmentExtensions":{},"sourceExtension":{"source":"\\.(java|kt|kts)$","flags":"i"},"matchExtensions":[".ts",".tsx",".js",".jsx",".vue",".py",".java",".kt",".cs",".pas",".go",".rs",".rb",".php",".swift",".lua",".scala",".pl",".pm",".vb",".bas"],"ownImportRuleExtensions":[],"externalModulePrefixes":["re","Path","string","file"],"packageSeparators":{},"ecosystemsWithImportKey":[]},"manifests":{"java":{"has":{"collectionElementOf":true},"importsDeclaredPackages":true,"packageEcosystems":["maven"],"valueOut":{"arrayIndex":true}},"kotlin":{"has":{"collectionElementOf":true},"importsDeclaredPackages":true,"packageEcosystems":["maven"],"valueOut":{"index":"get"}},"jsp":{"has":{}},"springxml":{"has":{}}},"loaded":{"java":{"hasLoaded":{"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"refusesArgument":true,"handedArguments":true,"valueForm":true,"valueSupertypes":true,"libraryAncestors":true,"resultTypeHint":true,"libraryMemberResult":true,"libraryStaticResult":true}}},"jsp":{"hasLoaded":{}},"kotlin":{"hasLoaded":{"tupleElementsOf":true,"grpcServiceOf":true},"calls":{"has":{"overloadTypeKey":true,"refusesArgument":true,"valueSupertypes":true,"libraryAncestors":true,"resultTypeHint":true}}},"springxml":{"hasLoaded":{}}}},
 "worlds": [
 {
 "files": [
@@ -80,6 +80,94 @@
 ],
 "questions": [
 {"ask":"dispatch","of":[["webflow.springxml"]],"answers":[[]]}
+]
+},
+{
+"files": [
+{"filePath":"web/ClubMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"findClub","line":1,"markers":["select","namespace = \"com.league.ClubMapper\""],"calls":[]},{"params":[],"name":"saveClub","line":2,"markers":["select","namespace = \"com.league.ClubMapper\""],"calls":[]},{"params":[],"name":"missing","line":3,"markers":["select","namespace = \"com.league.ClubMapper\""],"calls":[]},{"params":[],"name":"findClub","line":4,"markers":["select","namespace = \"com.league.ClubMapper\""],"calls":[]},{"params":[],"name":"constructor","line":5,"markers":["select","namespace = \"com.league.ClubMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/PlayerMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"findPlayer","line":6,"markers":["select","namespace = \"com.league.PlayerMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/CoachMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"findCoach","line":7,"markers":["select","namespace = \"com.league.CoachMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/TwiceMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":8,"markers":["select","namespace = \"com.league.TwiceMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/PathlessMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":9,"markers":["select","namespace = \"com.league.PathlessMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/ClassMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":10,"markers":["select","namespace = \"com.league.ClassMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/GoneMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":11,"markers":["select","namespace = \"com.league.GoneMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/Short.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":12,"markers":["select","namespace = \"ShortMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/Dot.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":13,"markers":["select","namespace = \"com.league.\""],"calls":[]}],"classes":[]},
+{"filePath":"web/ScriptMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":14,"markers":["select","namespace = \"com.league.ScriptMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/PairMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":15,"markers":["select","namespace = \"com.league.PairMapper\""],"calls":[]},{"params":[],"name":"save","line":16,"markers":["select","namespace = \"com.league.PairMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/NearMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"find","line":17,"markers":["select","namespace = \"com.league.NearMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/Written.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"none","line":18,"markers":[],"calls":[]},{"params":[],"name":"findClub","line":19,"calls":[]},{"params":[],"name":"findClub","line":20,"markers":["namespace = \"\"","x namespace = \"\" namespace = \"com.league.ClubMapper\""],"calls":[]},{"params":[],"name":"findClub","line":21,"markers":["namespace=\"com.league.ClubMapper\""],"calls":[]},{"params":[],"name":"saveClub","line":22,"markers":["namespace = \"com.league.ClubMapper"],"calls":[]},{"params":[],"name":"saveClub","line":23,"markers":["namespace = \"com.league.PlayerMapper\"","namespace = \"com.league.ClubMapper\""],"calls":[]},{"params":[],"name":"saveClub","line":24,"markers":["namespace = \"com.league.ClubMapper\" namespace = \"com.league.PlayerMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"web/beans.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"findClub","line":25,"markers":["bean"],"calls":[]}],"classes":[]},
+{"filePath":"src/com/league/ClubMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"ClubMapper","kind":"interface","line":26,"methods":[{"params":[],"name":"findClub","isExported":true,"line":27,"calls":[]},{"params":[],"name":"findClub","isExported":true,"line":28,"calls":[]},{"params":[],"name":"saveClub","isExported":true,"line":29,"calls":[]}]}]},
+{"filePath":"old/org/league/ClubMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"ClubMapper","kind":"interface","line":30,"methods":[{"params":[],"name":"findClub","isExported":true,"line":31,"calls":[]},{"params":[],"name":"missing","isExported":true,"line":32,"calls":[]}]}]},
+{"filePath":"src/com/league/PlayerMapper.kt","language":"kotlin","imports":[],"functions":[],"classes":[{"name":"PlayerMapper","kind":"interface","line":33,"methods":[{"params":[],"name":"findPlayer","isExported":true,"line":34,"calls":[]}]},{"name":"Player","kind":"class","line":35,"methods":[{"params":[],"name":"findPlayer","isExported":true,"line":36,"calls":[]}]}]},
+{"filePath":"other/Mappers.java","language":"java","imports":[],"functions":[],"classes":[{"name":"CoachMapper","kind":"interface","line":37,"methods":[{"params":[],"name":"findCoach","isExported":true,"line":38,"calls":[]}]},{"name":"ShortMapper","kind":"interface","line":39,"methods":[{"params":[],"name":"find","isExported":true,"line":40,"calls":[]}]},{"name":"","kind":"interface","line":41,"methods":[{"params":[],"name":"find","isExported":true,"line":42,"calls":[]}]}]},
+{"filePath":"a/com/league/TwiceMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"TwiceMapper","kind":"interface","line":43,"methods":[{"params":[],"name":"find","isExported":true,"line":44,"calls":[]}]}]},
+{"filePath":"b/com/league/TwiceMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"TwiceMapper","kind":"interface","line":45,"methods":[{"params":[],"name":"find","isExported":true,"line":46,"calls":[]}]}]},
+{"filePath":"a/PathlessMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"PathlessMapper","kind":"interface","line":47,"methods":[{"params":[],"name":"find","isExported":true,"line":48,"calls":[]}]}]},
+{"filePath":"b/PathlessMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"PathlessMapper","kind":"interface","line":49,"methods":[{"params":[],"name":"find","isExported":true,"line":50,"calls":[]}]}]},
+{"filePath":"src/com/league/ClassMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"ClassMapper","kind":"class","line":51,"methods":[{"params":[],"name":"find","isExported":true,"line":52,"calls":[]}]}]},
+{"filePath":"src/com/league/ScriptMapper.kts","language":"kotlin","imports":[],"functions":[],"classes":[{"name":"ScriptMapper","kind":"interface","line":53,"methods":[{"params":[],"name":"find","isExported":true,"line":54,"calls":[]}]}]},
+{"filePath":"src/com/league/PairMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"PairMapper","kind":"interface","line":55,"methods":[{"params":[],"name":"find","isExported":true,"line":56,"calls":[]}]},{"name":"PairMapper","kind":"interface","line":57,"methods":[{"params":[],"name":"find","isExported":true,"line":58,"calls":[]}]}]},
+{"filePath":"src/telecom/league/NearMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"NearMapper","kind":"interface","line":59,"methods":[{"params":[],"name":"find","isExported":true,"line":60,"calls":[]}]}]},
+{"filePath":"src/com/league/NearMapper.JAVA","language":"java","imports":[],"functions":[],"classes":[{"name":"NearMapper","kind":"interface","line":61,"methods":[{"params":[],"name":"find","isExported":true,"line":62,"calls":[]}]}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["mybatis.springxml"]],"answers":[[[[14,"ClubMapper.findClub",27],"findClub",[0,"findClub",1],"EXTRACTED","dispatch",true,null,null],[[14,"ClubMapper.saveClub",29],"saveClub",[0,"saveClub",2],"EXTRACTED","dispatch",true,null,null],[[14,"ClubMapper.findClub",27],"findClub",[0,"findClub",4],"EXTRACTED","dispatch",true,null,null],[[16,"PlayerMapper.findPlayer",34],"findPlayer",[1,"findPlayer",6],"EXTRACTED","dispatch",true,null,null],[[17,"CoachMapper.findCoach",38],"findCoach",[2,"findCoach",7],"EXTRACTED","dispatch",true,null,null],[[17,"ShortMapper.find",40],"find",[7,"find",12],"EXTRACTED","dispatch",true,null,null],[[17,".find",42],"find",[8,"find",13],"EXTRACTED","dispatch",true,null,null],[[23,"ScriptMapper.find",54],"find",[9,"find",14],"EXTRACTED","dispatch",true,null,null],[[25,"NearMapper.find",60],"find",[11,"find",17],"EXTRACTED","dispatch",true,null,null],[[14,"ClubMapper.findClub",27],"findClub",[12,"findClub",20],"EXTRACTED","dispatch",true,null,null],[[14,"ClubMapper.saveClub",29],"saveClub",[12,"saveClub",24],"EXTRACTED","dispatch",true,null,null]]]}
+]
+},
+{
+"files": [
+{"filePath":"garage/CarMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"park","line":63,"markers":["select","namespace = \"garage.CarMapper\""],"calls":[]},{"params":[],"name":"wash","line":64,"markers":["select","namespace = \"garage.CarMapper\""],"calls":[]},{"params":[],"name":"sell","line":65,"markers":["select","namespace = \"garage.CarMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"garage/fleet/CarMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"park","line":66,"markers":["select","namespace = \"garage.CarMapper\""],"calls":[]},{"params":[],"name":"count","line":67,"markers":["select","namespace = \"garage.CarMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"garage/fleet/FleetMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"count","line":68,"markers":["select","namespace = \"garage.fleet.FleetMapper\""],"calls":[]},{"params":[],"name":"park","line":69,"markers":["select","namespace = \"garage.fleet.FleetMapper\""],"calls":[]}],"classes":[]},
+{"filePath":"garage/CarMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"CarMapper","kind":"interface","line":70,"methods":[{"params":[],"name":"park","isExported":true,"line":71,"calls":[]},{"params":[],"name":"wash","isExported":true,"line":72,"calls":[]},{"params":[],"name":"count","isExported":true,"line":73,"calls":[]}]}]},
+{"filePath":"garage/fleet/FleetMapper.kt","language":"kotlin","imports":[],"functions":[],"classes":[{"name":"FleetMapper","kind":"interface","line":74,"methods":[{"params":[],"name":"count","isExported":true,"line":75,"calls":[]}]}]},
+{"filePath":"garage/fleet/FleetMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"FleetMapper","kind":"class","line":76,"methods":[{"params":[],"name":"park","isExported":true,"line":77,"calls":[]}]}]},
+{"filePath":"garage/Fleet.java","language":"java","imports":[],"functions":[],"classes":[{"name":"Fleet","kind":"interface","line":78,"methods":[{"params":[],"name":"count","isExported":true,"line":79,"calls":[]}]}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["mybatis.springxml"]],"answers":[[[[3,"CarMapper.park",71],"park",[0,"park",63],"EXTRACTED","dispatch",true,null,null],[[3,"CarMapper.wash",72],"wash",[0,"wash",64],"EXTRACTED","dispatch",true,null,null],[[3,"CarMapper.park",71],"park",[1,"park",66],"EXTRACTED","dispatch",true,null,null],[[3,"CarMapper.count",73],"count",[1,"count",67],"EXTRACTED","dispatch",true,null,null],[[4,"FleetMapper.count",75],"count",[2,"count",68],"EXTRACTED","dispatch",true,null,null]]]}
+]
+},
+{
+"files": [
+{"filePath":"web/ClubMapper.xml","language":"springxml","imports":[],"functions":[{"params":[],"name":"findClub","line":80,"markers":["select","namespace = \"com.league.ClubMapper\""],"calls":[]}],"classes":[]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["mybatis.springxml"]],"answers":[[]]}
+]
+},
+{
+"files": [
+{"filePath":"src/com/league/ClubMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"ClubMapper","kind":"interface","line":26,"methods":[{"params":[],"name":"findClub","isExported":true,"line":27,"calls":[]},{"params":[],"name":"findClub","isExported":true,"line":28,"calls":[]},{"params":[],"name":"saveClub","isExported":true,"line":29,"calls":[]}]}]},
+{"filePath":"old/org/league/ClubMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"ClubMapper","kind":"interface","line":30,"methods":[{"params":[],"name":"findClub","isExported":true,"line":31,"calls":[]},{"params":[],"name":"missing","isExported":true,"line":32,"calls":[]}]}]},
+{"filePath":"src/com/league/PlayerMapper.kt","language":"kotlin","imports":[],"functions":[],"classes":[{"name":"PlayerMapper","kind":"interface","line":33,"methods":[{"params":[],"name":"findPlayer","isExported":true,"line":34,"calls":[]}]},{"name":"Player","kind":"class","line":35,"methods":[{"params":[],"name":"findPlayer","isExported":true,"line":36,"calls":[]}]}]},
+{"filePath":"other/Mappers.java","language":"java","imports":[],"functions":[],"classes":[{"name":"CoachMapper","kind":"interface","line":37,"methods":[{"params":[],"name":"findCoach","isExported":true,"line":38,"calls":[]}]},{"name":"ShortMapper","kind":"interface","line":39,"methods":[{"params":[],"name":"find","isExported":true,"line":40,"calls":[]}]},{"name":"","kind":"interface","line":41,"methods":[{"params":[],"name":"find","isExported":true,"line":42,"calls":[]}]}]},
+{"filePath":"a/com/league/TwiceMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"TwiceMapper","kind":"interface","line":43,"methods":[{"params":[],"name":"find","isExported":true,"line":44,"calls":[]}]}]},
+{"filePath":"b/com/league/TwiceMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"TwiceMapper","kind":"interface","line":45,"methods":[{"params":[],"name":"find","isExported":true,"line":46,"calls":[]}]}]},
+{"filePath":"a/PathlessMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"PathlessMapper","kind":"interface","line":47,"methods":[{"params":[],"name":"find","isExported":true,"line":48,"calls":[]}]}]},
+{"filePath":"b/PathlessMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"PathlessMapper","kind":"interface","line":49,"methods":[{"params":[],"name":"find","isExported":true,"line":50,"calls":[]}]}]},
+{"filePath":"src/com/league/ClassMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"ClassMapper","kind":"class","line":51,"methods":[{"params":[],"name":"find","isExported":true,"line":52,"calls":[]}]}]},
+{"filePath":"src/com/league/ScriptMapper.kts","language":"kotlin","imports":[],"functions":[],"classes":[{"name":"ScriptMapper","kind":"interface","line":53,"methods":[{"params":[],"name":"find","isExported":true,"line":54,"calls":[]}]}]},
+{"filePath":"src/com/league/PairMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"PairMapper","kind":"interface","line":55,"methods":[{"params":[],"name":"find","isExported":true,"line":56,"calls":[]}]},{"name":"PairMapper","kind":"interface","line":57,"methods":[{"params":[],"name":"find","isExported":true,"line":58,"calls":[]}]}]},
+{"filePath":"src/telecom/league/NearMapper.java","language":"java","imports":[],"functions":[],"classes":[{"name":"NearMapper","kind":"interface","line":59,"methods":[{"params":[],"name":"find","isExported":true,"line":60,"calls":[]}]}]},
+{"filePath":"src/com/league/NearMapper.JAVA","language":"java","imports":[],"functions":[],"classes":[{"name":"NearMapper","kind":"interface","line":61,"methods":[{"params":[],"name":"find","isExported":true,"line":62,"calls":[]}]}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["mybatis.springxml"]],"answers":[[]]}
 ]
 }
 ]
